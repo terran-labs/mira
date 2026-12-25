@@ -136,7 +136,11 @@ export class WorldArch implements System {
   private handingBack = false
   /** The vehicle was let go behind the far view: its opening stands where this world's arch does, and the picture follows the camera. */
   private following = false
-  /** Whether a driver may be let go behind the far view at all. Off until what is in the picture is also what is solid (#993). */
+  /**
+   * Whether a driver may be let go behind the far view at all. Off until what is in the picture is also what is solid (#993).
+   * Never on without the room having been asked first, a public one too: what people have shaped and built there comes
+   * only with its answer and is not in the picture (main.ts `asksRoom` and `asPictured`, archTransit.ts `mayDriveOn`).
+   */
   letDriveOn = false
   /** The plane a vehicle has come out of with its camera still behind it: until that is out too, the opening is empty. */
   private emerging: PortalPose | null = null

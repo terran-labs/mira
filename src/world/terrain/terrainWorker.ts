@@ -17,6 +17,7 @@ import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
 import { insetHoleCells } from './terrainInsets'
 import { applyRealHoleOpenings, realHoleTransfers, serializeRealHoleState } from './caves/realHoles'
+import { archOnPlanet, type ArchSeat } from '../arch/archGround'
 
 interface PlanetMapRequest {
   kind: 'planetMap'
@@ -31,7 +32,7 @@ interface PlanetMapRequest {
 }
 
 /** `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762). */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[] }
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; arch?: ArchSeat }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
   if (!event.data) return
@@ -59,13 +60,13 @@ scope.onmessage = event => {
     }
     return
   }
-  const { key, seed, settings, rtinLevels, sculpt, pathTuning, scatter, scatterKeepOut } = event.data
+  const { key, seed, settings, rtinLevels, sculpt, pathTuning, scatter, scatterKeepOut, arch } = event.data
   const paths = parsePaths(event.data.paths)
   try {
     const start = performance.now()
     // A word after every stage, so a slow phone still at work is not taken for a silent worker (#840).
     const working = (stage: string) => scope.postMessage({ key, progress: stage })
-    const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}) })
+    const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}), ...(arch ? { arch: archOnPlanet(arch) } : {}) })
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null

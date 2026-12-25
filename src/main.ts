@@ -1131,6 +1131,7 @@ async function main(): Promise<void> {
     return {
       sculpt: landInPlay(key, 0, archRoomLeft), paths: pathsInPlay(key, 0, archRoomLeft),
       scatter: scatterInPlay(key, 0, archRoomLeft), keepOut: keepOutFor(key, 0, archRoomLeft),
+      arch: { recipe: destination.recipe, sea: archWorldSea(destination) },
     }
   }
   let archStagedBefore: boolean | undefined
@@ -1210,10 +1211,13 @@ async function main(): Promise<void> {
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = false
     },
     // Let go before the far world is drawn, where the picture can follow and shows the very ground
-    // that stands. A private room is asked first: its friends may have changed that world.
+    // that stands. A private room is asked first: its friends may have changed that world. So is a public one
+    // whose server carries builds, and a room that has answered is waited for until all it holds is here:
+    // its hills are not in the picture, and would come up under a driver already let go.
     canDriveOn: () => worldArchSystem.canDriveOn,
-    asPictured: () => (terrain as { worldArchAsOffered?: boolean }).worldArchAsOffered === true,
-    asksRoom: destination => !joinedRoom || archDestinationRoom(joinedRoom, currentPlanet().id, destination.recipe)?.shared !== 'public',
+    asPictured: () => (terrain as { worldArchAsOffered?: boolean }).worldArchAsOffered === true
+      && !(sessionNetwork?.connected && roomBuild.heldWorld !== null && !roomBuild.ready(roomBuild.heldWorld)),
+    asksRoom: destination => roomBuild.live || !joinedRoom || archDestinationRoom(joinedRoom, currentPlanet().id, destination.recipe)?.shared !== 'public',
     // A ground the room changes now is built in one go, under a paused frame, as when a host changes it in play.
     driveOn: () => { archUnstage(); worldArchSystem.driveOn() },
     // The camera stands with the held vehicle and goes through the same turn, so it has nothing to catch up on.

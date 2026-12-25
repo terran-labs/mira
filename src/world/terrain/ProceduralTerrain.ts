@@ -29,6 +29,7 @@ import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
 import { withoutArchPlants } from '../arch/archClearing'
 import { type ArchSea, archGroundOf, archHeading, archSite } from '../arch/archLayout'
+import { archOnPlanet, archSeatKey, type ArchSeat } from '../arch/archGround'
 import type { ArchSite } from '../arch/contract'
 import { worldArch } from '../arch/params'
 import type { UnseenSolids } from '../arch/unseenSolids'
@@ -197,11 +198,19 @@ export interface HandWork {
   readonly paths: PlayerPaths
   readonly scatter: readonly ScatterStamp[]
   readonly keepOut: readonly KeepOut[]
+  /** The world's arch, or null while it has none: none of this moves it, and its ground is held. */
+  readonly arch: ArchSeat | null
 }
 /** A world as its seed makes it. */
-export const NO_HAND_WORK: HandWork = { sculpt: [], paths: NO_PATHS, scatter: [], keepOut: [] }
+export const NO_HAND_WORK: HandWork = { sculpt: [], paths: NO_PATHS, scatter: [], keepOut: [], arch: null }
+/** The sea as the arch's search takes it. The setting, not the eased level: the site must not wander while the sea glides to it. */
+const archSeaNow = (): ArchSea => ({ level: worldLavaAltitude.value as number, frozen: seaFrozen() && (worldSeaKind.value as number) === 1 })
+const archRecipe = (look: number): string => recipeIdForLook(Math.round(look)) ?? 'volcanic'
+const archSeatNow = (): ArchSeat | null => worldArch.value ? { recipe: archRecipe(currentTerrainSettings().look), sea: archSeaNow() } : null
 /** What the world now in the parameters is made with. */
-const handWork = (): HandWork => ({ sculpt: currentSculpt(), paths: currentPaths(), scatter: currentScatter(), keepOut: currentKeepOut() })
+const handWork = (): HandWork => ({ sculpt: currentSculpt(), paths: currentPaths(), scatter: currentScatter(), keepOut: currentKeepOut(), arch: archSeatNow() })
+/** For the keys: the arch, where there is ground or planting that must stand clear of it. */
+const archPart = (arch: ArchSeat | null, made: string): string => made && arch ? `:arch ${archSeatKey(arch)}` : ''
 
 export class ProceduralTerrain implements Terrain {
   /** Side of the current tile in metres. Changes with the planet size setting. */
@@ -811,7 +820,9 @@ export class ProceduralTerrain implements Terrain {
       const t = performance.now()
       this.builtKey = ProceduralTerrain.key(this.seed, currentTerrainSettings())
       this.standing = ProceduralTerrain.groundKey(this.seed, currentTerrainSettings())
-      const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt: currentSculpt(), ...(hasPaths(currentPaths()) ? { paths: currentPaths(), pathTuning: pathTuning() } : {}), scatter: currentScatter(), scatterKeepOut: currentKeepOut() })
+      const arch = archSeatNow()
+      if (arch) this.worldArchSea = arch.sea
+      const data = generateTerrain(this.seed, currentTerrainSettings(), { ...(arch ? { arch: archOnPlanet(arch) } : {}), sculpt: currentSculpt(), ...(hasPaths(currentPaths()) ? { paths: currentPaths(), pathTuning: pathTuning() } : {}), scatter: currentScatter(), scatterKeepOut: currentKeepOut() })
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
       // The far row and column are the image of the first: make them identical so the
@@ -1242,12 +1253,13 @@ export class ProceduralTerrain implements Terrain {
   }
   /** A world is its seed, its settings, any ground the player shaped by hand (sculpt.ts), any roads and rivers they laid (playerPaths.ts) and any plants they painted (scatter.ts). */
   private static key(seed: number, settings: TerrainSettings, work = handWork()): string {
-    return `${ProceduralTerrain.groundKey(seed, settings, work.sculpt, work.paths)}${scatterKey(work.scatter)}${keepOutKey(work.keepOut)}`
+    const planted = `${scatterKey(work.scatter)}${keepOutKey(work.keepOut)}`
+    return `${ProceduralTerrain.groundKey(seed, settings, work.sculpt, work.paths, work.arch)}${planted}${archPart(work.arch, planted)}`
   }
   /** The part of it that decides the heights: not the plants. */
-  private static groundKey(seed: number, settings: TerrainSettings, sculpt = currentSculpt(), laid = currentPaths()): string {
-    const paths = pathsKey(laid)
-    return `${seed | 0}:${JSON.stringify(settings)}:${sculptKey(sculpt)}${paths ? `:${paths}` : ''}`
+  private static groundKey(seed: number, settings: TerrainSettings, sculpt = currentSculpt(), laid = currentPaths(), arch = archSeatNow()): string {
+    const shape = sculptKey(sculpt), paths = pathsKey(laid)
+    return `${seed | 0}:${JSON.stringify(settings)}:${shape}${paths ? `:${paths}` : ''}${archPart(arch, shape + paths)}`
   }
   /** What the ground now standing was made with. */
   private standing = ''
@@ -1280,7 +1292,7 @@ export class ProceduralTerrain implements Terrain {
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
       // that could not run or went silent is not used again.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, work.sculpt, work.paths, work.scatter, work.keepOut).then(result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, work.sculpt, work.paths, work.scatter, work.keepOut, work.arch).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
@@ -1416,6 +1428,7 @@ export class ProceduralTerrain implements Terrain {
     const settings = currentTerrainSettings()
     let key = ProceduralTerrain.key(this.seed, settings), ground = ProceduralTerrain.groundKey(this.seed, settings)
     this.builtKey = key
+    this.worldArchSea = archSeaNow()
     if (token !== 0 && !this.prepared.has(key)) {
       // The worker makes one world at a time, so one is asked of it at a time (#542): brush strokes
       // in quick succession wait here, all but the newest give way, and none is timed while it queues.
@@ -1424,6 +1437,7 @@ export class ProceduralTerrain implements Terrain {
         if (superseded()) return
         this.builtKey = key = ProceduralTerrain.key(this.seed, settings)
         ground = ProceduralTerrain.groundKey(this.seed, settings)
+        this.worldArchSea = archSeaNow()
       }
       yield this.prepare(this.seed, settings)
       if (superseded()) return
@@ -1491,7 +1505,8 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     // A reshape of the same world is told apart from a rebuild: what it left alone stays (#542).
-    const reshaping = asked && old.seed === this.data.seed && old.size === this.data.size
+    // Not so where the arch has moved with the sea: all that keeps clear of it is another world's to place.
+    const reshaping = asked && old.seed === this.data.seed && old.size === this.data.size && sameValue(old.worldArch ?? null, this.data.worldArch ?? null)
     stage(ready ? 'adopt worker heights' : 'generate')
     const forest = reshaping ? null : this.trees.rebuildSteps()
     const colliderStart = longFrames.start()
@@ -2497,15 +2512,10 @@ export class ProceduralTerrain implements Terrain {
     return worldArch.value ? this.data.worldArch ?? null : null
   }
 
-  /** The sea as the arch's search takes it. The setting, not the eased level: the site must not wander while the sea glides to it. */
-  private worldArchSeaNow(): ArchSea {
-    return { level: worldLavaAltitude.value as number, frozen: seaFrozen() && (worldSeaKind.value as number) === 1 }
-  }
-
   /** The place an arch was found on a world ahead of its rebuild, under everything the search reads. */
   private worldArchFound?: { key: string; site: ArchSite }
   private static worldArchKey(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea, work?: HandWork): string {
-    return `${recipe}:${sea.level}:${sea.frozen}:${ProceduralTerrain.key(seed, settings, work)}`
+    return `${archSeatKey({ recipe, sea })}:${ProceduralTerrain.key(seed, settings, work)}`
   }
   /**
    * Hand over the place the far view's worker found for the arch of a world about to be entered, so
@@ -2523,18 +2533,19 @@ export class ProceduralTerrain implements Terrain {
    * world last offered: the one in the far view.
    */
   get worldArchAsOffered(): boolean {
-    const found = this.worldArchFound, sea = this.worldArchSeaNow()
+    const found = this.worldArchFound, sea = archSeaNow()
     const is = (seed: number, settings: TerrainSettings): boolean =>
-      found?.key === ProceduralTerrain.worldArchKey(recipeIdForLook(Math.round(settings.look)) ?? 'volcanic', seed, settings, sea)
+      found?.key === ProceduralTerrain.worldArchKey(archRecipe(settings.look), seed, settings, sea)
     return !this.pending && this.basesVersion === this.version && !realHoleTrial() && is(this.data.seed, this.data.settings) && is(this.seed, currentTerrainSettings())
   }
 
   /**
-   * Where the arch belongs on this ground. A pure function of the generated ground, the recipe, the
-   * seed and the room's sea setting, so every client finds the same site.
+   * Where the arch belongs on this ground, which nobody has shaped, built on or planted: ground
+   * somebody has comes with its arch's place (generate.ts). A pure function of the generated ground,
+   * the recipe, the seed and the room's sea setting, so every client finds the same site.
    */
   private findWorldArch(sea: ArchSea): ArchSite {
-    const recipe = recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic'
+    const recipe = archRecipe(this.data.settings.look)
     const found = this.worldArchFound
     // A trial of other cave openings changes the ground under the same settings.
     if (found && !realHoleTrial() && found.key === ProceduralTerrain.worldArchKey(recipe, this.data.seed, this.data.settings, sea)) return found.site
@@ -2553,9 +2564,12 @@ export class ProceduralTerrain implements Terrain {
     const stands = this.worldArchSite()
     // A rebuild on its way seats the arch by the sea it finds.
     if (!stands || this.disposed || this.pending || this.replacing || this.building !== 0) return
-    const sea = this.worldArchSeaNow(), was = this.worldArchSea
+    const sea = archSeaNow(), was = this.worldArchSea
     if (was && was.level === sea.level && was.frozen === sea.frozen) return
     this.worldArchSea = sea
+    // Ground made by hand is not the planet it is looked for on. The generator, which has that, looks: a
+    // reshape, off the main thread, that leaves everything where it is unless the arch moves.
+    if (ProceduralTerrain.key(this.seed, currentTerrainSettings()) !== ProceduralTerrain.key(this.seed, currentTerrainSettings(), NO_HAND_WORK)) { this.reshape(); return }
     const site = this.findWorldArch(sea)
     if (site.wet !== stands.wet || site.pose.p.some((v, i) => v !== stands.pose.p[i]) || site.pose.n.some((v, i) => v !== stands.pose.n[i])) this.queueRebuild()
   }
@@ -2586,8 +2600,8 @@ export class ProceduralTerrain implements Terrain {
     const data = this.data
     this.worldArchTrees = plannedTrees(data)
     if (!worldArch.value) return
-    const sea = this.worldArchSea = this.worldArchSeaNow()
-    const site = data.worldArch = this.findWorldArch(sea)
+    // Ground made by hand comes with it, for the sea there was when it was asked for (generate.ts).
+    const site = data.worldArch ??= this.findWorldArch(this.worldArchSea = archSeaNow())
     const cleared = withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord)
     if (!cleared) return
     data.trees = cleared.trees

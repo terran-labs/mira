@@ -393,8 +393,9 @@ export interface TerrainData {
    */
   fireHistory?: FireHistory | null
   /**
-   * Where the world arch stands (#993), set by ProceduralTerrain while `world.arch` is on and
-   * absent otherwise. Never set by a pass: scenery reserves its ground (sceneryOccupancy.ts).
+   * Where the world arch stands (#993), set while `world.arch` is on and absent otherwise: by
+   * ProceduralTerrain, and by generateTerrain before anything made by hand goes on, so that its ground
+   * is held. Never set by a pass: scenery reserves its ground (sceneryOccupancy.ts).
    */
   worldArch?: ArchSite | null
   /** Milliseconds spent in each pass, for profiling. */
@@ -420,6 +421,12 @@ export interface GenerateOptions {
   /** Roads and rivers the player laid (playerPaths.ts), with the tuning they are laid by. */
   paths?: PlayerPaths
   pathTuning?: PathTuning
+  /**
+   * The world arch (#993), while the world has one. `find` is asked where it stands on the planet as its
+   * seed makes it, so nothing made by hand moves it, and its ground is then held (heldGround.ts). `key`
+   * says what the answer hangs on beside the planet. A world with nothing made by hand never asks.
+   */
+  arch?: { readonly key: string; find(planet: TerrainData): ArchSite }
   /** Called as each pass finishes, with its name: the terrain worker reports it is still at work (#840). */
   onPass?: (name: string) => void
 }
@@ -1593,7 +1600,7 @@ function now(): number {
  * Every edit of one world starts from the same planet, so the next one starts from a copy of this and
  * runs only the player's passes and the forest. One world's worth, and only once something is shaped.
  */
-let lastPlanet: { key: string; data: TerrainData } | null = null
+let lastPlanet: { key: string; data: TerrainData; arch?: { key: string; site: ArchSite } } | null = null
 /** Forget it, so the next world is generated whole (tests compare the two). */
 export function forgetPlanet(): void { lastPlanet = null }
 
@@ -1606,7 +1613,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   let t = now()
   const terrainSettings = { ...terrainGenerationSettings(settings) }
   // Composed from core world traits (rev 0 & rev 1 identical), then the player's own passes.
-  const { planet, after } = options.passes ? { planet: options.passes, after: [] } : splitPasses(passesForWorld({ settings: terrainSettings }), options)
+  const { planet, grown, after } = options.passes ? { planet: options.passes, grown: [], after: [] } : splitPasses(passesForWorld({ settings: terrainSettings }), options)
   const run = (data: TerrainData, passes: readonly TerrainPass[]): void => {
     for (const pass of passes) {
       t = now()
@@ -1615,20 +1622,35 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
       options.onPass?.(pass.name)
     }
   }
-  const finish = (data: TerrainData): TerrainData => {
-    run(data, after)
+  /** Where the arch stands on the kept planet, grown as if nobody had touched it. Looked for once, for every edit of one world. */
+  const archOn = (kept: NonNullable<typeof lastPlanet>, arch: NonNullable<GenerateOptions['arch']>): ArchSite => {
+    if (kept.arch?.key === arch.key) return kept.arch.site
+    const from = now()
+    const site = arch.find(finish(structuredClone(kept.data), grown))
+    kept.arch = { key: arch.key, site }
+    timings.worldArch = now() - from
+    options.onPass?.('worldArch')
+    return site
+  }
+  const finish = (data: TerrainData, passes: readonly TerrainPass[]): TerrainData => {
+    run(data, passes)
     // The sea renderer, maps and vehicle effects use the world's actual dry setting.
     data.settings.dry = settings.dry
     // Water lookups wrap across the tile's edge (lava.ts lavaSurfaceAt).
     data.lava.size = data.size
     return data
   }
+  /** What was made by hand, on the planet, with the arch's ground known first. */
+  const made = (data: TerrainData): TerrainData => {
+    if (options.arch && lastPlanet && after.length) data.worldArch = archOn(lastPlanet, options.arch)
+    return finish(data, after)
+  }
   const key = after.length ? JSON.stringify([seed | 0, size, resolution, terrainSettings]) : ''
   if (key && lastPlanet?.key === key) {
     const data = structuredClone(lastPlanet.data)
     data.timings = timings
     timings.planetKept = now() - t
-    return finish(data)
+    return made(data)
   }
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
@@ -1648,7 +1670,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   }
   run(data, planet)
   if (key) lastPlanet = { key, data: structuredClone(data) }
-  return finish(data)
+  return made(data)
 }
 
 /**
@@ -1669,8 +1691,11 @@ export function playerPasses(base: TerrainPass[], options: PlayerWork): TerrainP
 
 type PlayerWork = Pick<GenerateOptions, 'sculpt' | 'paths' | 'pathTuning' | 'scatter' | 'scatterKeepOut'>
 
-/** The same list in two parts: the planet's own work, and what comes from the player's first pass on (none: empty). */
-function splitPasses(base: TerrainPass[], options: PlayerWork): { planet: TerrainPass[]; after: TerrainPass[] } {
+/**
+ * The same list in two parts: the planet's own work, and what comes from the player's first pass on (none: empty).
+ * `grown`: what would come there on a planet nobody has touched.
+ */
+function splitPasses(base: TerrainPass[], options: PlayerWork): { planet: TerrainPass[]; grown: TerrainPass[]; after: TerrainPass[] } {
   const ground: TerrainPass[] = []
   if (options.sculpt?.length) ground.push(sculptPass(options.sculpt))
   // Roads before anything is poured: a pond keeps clear of them and a river fords them.
@@ -1682,10 +1707,10 @@ function splitPasses(base: TerrainPass[], options: PlayerWork): { planet: Terrai
   const plants: TerrainPass[] = options.scatterKeepOut?.length ? [keepOffPass(options.scatterKeepOut)] : []
   // Painted plants after every generated one stands.
   if (options.scatter?.length) plants.push(scatterPass(options.scatter, options.scatterKeepOut ?? []))
-  if (!ground.length && !plants.length) return { planet: base, after: [] }
+  if (!ground.length && !plants.length) return { planet: base, grown: [], after: [] }
   const forest = base.indexOf(forestPass)
   const at = forest >= 0 ? forest : base.length
-  return { planet: base.slice(0, at), after: [...ground, ...base.slice(at), ...plants] }
+  return { planet: base.slice(0, at), grown: base.slice(at), after: [...ground, ...base.slice(at), ...plants] }
 }
 
 /** Order-sensitive checksum of the heights, handy for comparing worlds across machines. */

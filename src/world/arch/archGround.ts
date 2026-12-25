@@ -17,11 +17,11 @@ import { sanitize } from '../../../shared/params'
 import { currentLinkVersion, linkVersionValues } from '../../../shared/worldLinkVersion'
 import { planetById, PLANETS, type PlanetRecipe } from '../planetRecipes'
 import { applyRealHoleOpenings } from '../terrain/caves/realHoles'
-import type { TerrainData } from '../terrain/generate'
+import type { GenerateOptions, TerrainData } from '../terrain/generate'
 import { sealSeam } from '../terrain/sampler'
 import { defaultTerrainSettings, TERRAIN_PARAMS, type TerrainSettings } from '../terrain/settings'
-import type { ArchSea } from './archLayout'
-import type { ArchDestination } from './contract'
+import { type ArchSea, archGroundOf, archSite } from './archLayout'
+import type { ArchDestination, ArchSite } from './contract'
 
 /** `world.spaceBases` as a public world is played (main.ts sets it on entry; the registry default is off). */
 export const ARCH_WORLD_SPACE_BASES = 2
@@ -62,6 +62,18 @@ export function archWorldSettings(world: ArchDestination): TerrainSettings {
 export function archWorldSea(world: ArchDestination): ArchSea {
   const values = archWorldRecipe(world).values, level = values['world.lavaAltitude']
   return { level: typeof level === 'number' && Number.isFinite(level) ? level : 0, frozen: values['world.seaKind'] !== 0 && values['world.seaFrozen'] === true }
+}
+
+/** What the arch's place hangs on beside the planet it stands on: the recipe, and the sea as the room has it. */
+export interface ArchSeat {
+  readonly recipe: string
+  readonly sea: ArchSea
+}
+export const archSeatKey = ({ recipe, sea }: ArchSeat): string => `${recipe}:${sea.level}:${sea.frozen}`
+
+/** For ground somebody has shaped, built on or planted (generate.ts `arch`): the place the arch has on the planet as its seed makes it. */
+export function archOnPlanet(seat: ArchSeat): NonNullable<GenerateOptions['arch']> {
+  return { key: archSeatKey(seat), find: (planet): ArchSite => archSite(archGroundOf(asPlayed(planet), seat.sea), seat.recipe, planet.seed) }
 }
 
 /**

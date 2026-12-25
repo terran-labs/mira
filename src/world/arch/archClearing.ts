@@ -2,9 +2,10 @@
  * World arch (#993): the ground the arch keeps clear of trees, rocks and plants.
  *
  * The plinth's footprint, and the corridor a vehicle drives through it: the approach in front
- * and the run-out behind. One shape, used three ways: the scenery systems reserve it
+ * and the run-out behind. One shape, used four ways: the scenery systems reserve it
  * (terrain/sceneryOccupancy.ts), the forest's plants inside it are left out at planting
- * (ProceduralTerrain), and the test checks nothing stands in it.
+ * (ProceduralTerrain), its ground keeps its shape under a player's brush (terrain/heldGround.ts),
+ * and the test checks nothing stands in it.
  *
  * Imports only the contract, so the terrain's layout modules can use it without a cycle.
  */

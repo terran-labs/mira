@@ -37,6 +37,7 @@ import type { ArchPrimitive } from '../architecture/grammar'
 import { districtFootprintClear } from '../architecture/siteFootprint'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
 import { ROAD_DIST_CAP, SPAWN_FLAT_RADIUS, type TerrainData } from '../terrain/generate'
+import { plannedTrees } from '../terrain/forest'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { HeightSampler } from '../terrain/sampler'
@@ -363,9 +364,9 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   for (const a of data.arches ?? []) disc(a.x, a.z, a.halfSpan + a.pierRadius + 20)
   for (const a of data.architectures ?? []) disc(a.x, a.z, a.radius * Math.max(1, a.scale) + 10)
 
-  // Trees within reach of any candidate, so scoring can prefer open ground.
+  // Trees within reach of any candidate, so scoring can prefer open ground: the forest as planned, on every page and in the far view.
   const standing: number[] = []
-  const trees = data.trees
+  const trees = plannedTrees(data)
   const reach = sq(ARCH_FARTHEST + 140)
   for (let i = 0; i + 4 < trees.length; i += 5) {
     const dx = wrapCoord(trees[i] - landing.x, size), dz = wrapCoord(trees[i + 2] - landing.z, size)
