@@ -7,7 +7,8 @@
  *  - soft wet mud, pitted, rippled on its high spots, with a film of water lying in its hollows
  *    that catches the sky (never on a slope);
  *  - a drift line of dead reed stems left at high water, and stray stems above it;
- *  - dry crust, cracked into plates whose edges curl up.
+ *  - dry crust, cracked into plates whose edges curl up: a net of wandering main cracks round
+ *    groups of plates, hairlines and small cracks inside them, each dying away to a point.
  *
  * Two ranges. The film, the lines and the drift line's tone are broad and are drawn at any
  * distance. Plates, pits, ripples and single stems are drawn near the camera only, each faded out
@@ -15,7 +16,7 @@
  * placed by noise the ground already has.
  *
  * Cost on the bare shore near the camera: one loop over nine cells for the plates and pits, one loop
- * of three turns for the stems (one hash a turn), and six sines or cosines. Beyond
+ * of three turns for the stems (one hash a turn), and twelve sines or cosines. Beyond
  * `MIRE_SURFACE.reach`, or where plates are finer than a pixel: neither loop. On every other world:
  * the caller's uniform test.
  *
@@ -23,7 +24,7 @@
  * ground's shader is the last thing an entry waits for, so each pattern is one short loop whose
  * length is a uniform (no compiler can write it out nine times) over a hash of a few operations.
  */
-import { Fn, If, Loop, abs, array, cos, float, floor, fract, max, min, mix, renderGroup, sin, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, abs, array, cos, float, floor, fract, max, min, mix, renderGroup, select, sin, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { MIRE_MUD_DROWNED } from './mireZones'
 
 // TSL's own node types do not compose across calls.
@@ -39,8 +40,17 @@ export const MIRE_SURFACE = {
   drift: [0.78, 1.02],
   /** Stems: the cells to the metre of the first of the three grids they lie on (one stem to a cell, so 10 to 20 cm long), and the pixel footprints (m) between which single stems fade out. */
   stem: 2.6, stemFade: [0.004, 0.012],
-  /** Of the seams between plates, the share that stay hairlines; and the widest crack, in plates. */
-  hairlines: 0.34, crackWidth: 0.075,
+  /**
+   * Plates fall into groups of a few. The seams between groups are the main cracks, which so join
+   * into a net; inside a group this share of the seams stay hairlines and the rest open a little.
+   * `group` is a group's width in plates, `groupPush` how far a plate may be pushed into the next
+   * group (so groups differ in size and shape), `crackWidth` the widest crack in plates.
+   */
+  group: 2.7, groupPush: 1.9, hairlines: 0.6, crackWidth: 0.075,
+  /** How far from a corner where three plates meet (in plates) a crack has its whole width. */
+  taper: 0.3,
+  /** How far the place is bent before the plates are read, in plates, slowly and quickly: no seam runs straight. */
+  wander: [0.11, 0.035],
   /** The share of the wet mud's sites that hold a pit. */
   pits: 0.38,
   /** Ripples to the metre on wet mud. */
@@ -75,16 +85,17 @@ const cellHash = (cell: GroundNode): GroundNode => {
 }
 
 /**
- * vec4(nearest, seam, own, next) from the points scattered one to a unit cell: the squared distance
- * from `uv` to the nearest point; the distance (in cells) to the line halfway between the nearest two,
- * which is the seam between two plates; and each of those two points' own number, 0 to 1. One loop
- * over the nine cells round `uv`; call it once, inside a shader function.
+ * The three nearest of the points scattered one to a unit cell, and what lies between them. `near`
+ * is the squared distance from `uv` to the nearest; `seam` the distance (in cells) to the line
+ * halfway between the nearest two, which is the seam between two plates; `corner` the distance to
+ * the point where the three plates meet. `a`, `b` and `c` are the three points, nearest first:
+ * each is vec4(the way to it, its own number 0 to 1, its group's number). One loop over the nine
+ * cells round `uv`; call it once, inside a shader function.
  */
-function nearestTwo(uv: GroundNode): GroundNode {
+function nearestThree(uv: GroundNode): Record<'near' | 'seam' | 'corner' | 'a' | 'b' | 'c', GroundNode> {
   const home: GroundNode = floor(uv).toVar(), within: GroundNode = uv.sub(home).toVar()
-  // The way to each of the nearest two points, with the point's own number in z.
-  const first: GroundNode = vec3(8, 8, 0).toVar(), second: GroundNode = vec3(8, 8, 0).toVar()
-  const d1: GroundNode = float(128).toVar(), d2: GroundNode = float(128).toVar()
+  const a: GroundNode = vec4(8, 8, 0, 0).toVar(), b: GroundNode = vec4(8, 8, 0, 0).toVar(), c: GroundNode = vec4(8, 8, 0, 0).toVar()
+  const da: GroundNode = float(128).toVar(), db: GroundNode = float(128).toVar(), dc: GroundNode = float(128).toVar()
   Loop({ start: 0, end: turnsOf(9), type: 'int', condition: '<', name: 'mireCell' } as never, ({ mireCell }: GroundNode) => {
     const k: GroundNode = float(mireCell).toVar()
     const row: GroundNode = floor(k.add(0.5).mul(1 / 3)).toVar()
@@ -92,16 +103,33 @@ function nearestTwo(uv: GroundNode): GroundNode {
     const own: GroundNode = cellHash(home.add(cell)).toVar()
     const to: GroundNode = cell.add(own).sub(within).toVar()
     const d: GroundNode = to.dot(to).toVar()
-    If(d.lessThan(d1), () => {
-      second.assign(first); d2.assign(d1)
-      first.assign(vec3(to, own.x)); d1.assign(d)
-    }).ElseIf(d.lessThan(d2), () => {
-      second.assign(vec3(to, own.x)); d2.assign(d)
+    // Its group: the coarser cell it lands in once pushed by its own number. Two groups next to
+    // each other never share this number.
+    const group = floor(home.add(cell).add(own.yx.mul(MIRE_SURFACE.groupPush)).mul(1 / MIRE_SURFACE.group)).dot(vec2(0.37, 0.61))
+    const site: GroundNode = vec4(to, own.x, group).toVar()
+    If(d.lessThan(da), () => {
+      c.assign(b); dc.assign(db); b.assign(a); db.assign(da); a.assign(site); da.assign(d)
+    }).ElseIf(d.lessThan(db), () => {
+      c.assign(b); dc.assign(db); b.assign(site); db.assign(d)
+    }).ElseIf(d.lessThan(dc), () => {
+      c.assign(site); dc.assign(d)
     })
   })
-  const span: GroundNode = second.xy.sub(first.xy).toVar()
-  const seam = first.xy.add(second.xy).dot(span).div(max(span.length(), 1e-4).mul(2))
-  return vec4(d1, seam, first.z, second.z)
+  const span: GroundNode = b.xy.sub(a.xy).toVar()
+  const seam = a.xy.add(b.xy).dot(span).div(max(span.length(), 1e-4).mul(2))
+  // The corner is as far from each of the three points as from the others.
+  const turn: GroundNode = a.x.mul(b.y.sub(c.y)).add(b.x.mul(c.y.sub(a.y))).add(c.x.mul(a.y.sub(b.y))).mul(2).toVar()
+  const corner = vec2(
+    da.mul(b.y.sub(c.y)).add(db.mul(c.y.sub(a.y))).add(dc.mul(a.y.sub(b.y))),
+    da.mul(c.x.sub(b.x)).add(db.mul(a.x.sub(c.x))).add(dc.mul(b.x.sub(a.x))),
+  ).div(select(abs(turn).lessThan(1e-4), float(1e-4), turn)).length()
+  return { near: da, seam, corner, a, b, c }
+}
+
+/** How far the seam between two of those points opens, 0 to 1: a main crack between two groups, a hairline or a small crack inside one. */
+const seamOpens = (p: GroundNode, q: GroundNode): GroundNode => {
+  const r: GroundNode = fract(p.z.add(q.z).mul(5.3)).toVar()
+  return mix(smoothstep(MIRE_SURFACE.hairlines, 1, r).mul(0.55), r.mul(0.45).add(0.55), step(0.01, abs(p.w.sub(q.w))))
 }
 
 /** The three grids stems lie on: cosine and sine of each grid's turn, and where on it the pattern starts. */
@@ -220,34 +248,43 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
         const cellPixel = foot.mul(S.plates).toVar()
         const plates = float(1).sub(smoothstep(0.15, 0.4, cellPixel)).mul(near).toVar()
         If(plates.greaterThan(0.002), () => {
-          // One read of the cells. The line halfway between the nearest two sites is the seam between
-          // two plates of the crust: a crack. At a site in soft mud, a pit.
-          const uv = q.mul(S.plates).add(vec2(fine, mid).mul(0.8)).toVar()
-          const sites: GroundNode = nearestTwo(uv).toVar()
-          const seam = sites.y
+          // One read of the cells, at a place bent a little so that no seam runs straight. The line
+          // halfway between the nearest two sites is the seam between two plates of the crust: a
+          // crack. At a site in soft mud, a pit.
+          const flat2 = q.mul(S.plates).add(vec2(fine, mid).mul(0.8)).toVar()
+          const uv = flat2.add(vec2(
+            sin(flat2.y.mul(2.9).add(fine.mul(4))).mul(S.wander[0]).add(sin(flat2.y.mul(9.7).add(flat2.x.mul(3.1))).mul(S.wander[1])),
+            sin(flat2.x.mul(2.3).sub(mid.mul(7))).mul(S.wander[0]).add(sin(flat2.x.mul(8.3).sub(flat2.y.mul(4.3))).mul(S.wander[1])),
+          )).toVar()
+          const sites = nearestThree(uv)
+          const seam: GroundNode = sites.seam.toVar(), nearest: GroundNode = sites.near.toVar()
           const cracked = smoothstep(0.1, 0.55, dry).toVar()
-          // Each seam has a number of its own from its two plates. A third of them stay hairlines,
-          // so plates run together into larger ones; the rest open by that number.
-          const open = smoothstep(S.hairlines, 1, fract(sites.z.add(sites.w).mul(5.3))).toVar()
+          // Toward the corner where three plates meet, a seam narrows to the wider of the two seams
+          // it meets there: a crack keeps its width only where another as wide carries on, and
+          // otherwise dies away to a point.
+          const whole: GroundNode = seamOpens(sites.a, sites.b).toVar()
+          const met = min(whole, max(seamOpens(sites.a, sites.c), seamOpens(sites.b, sites.c)))
+          const open = mix(met, whole, smoothstep(0, S.taper, sites.corner)).toVar()
           const wide = open.mul(open).mul(S.crackWidth).add(0.008).mul(dry.mul(0.6).add(0.6)).toVar()
           // A crack finer than a pixel is drawn a pixel wide and that much fainter.
           const crack = float(1).sub(smoothstep(wide.mul(0.35), wide.add(cellPixel.mul(1.4)), seam))
             .mul(cracked).mul(smoothstep(0, 0.2, open).mul(0.55).add(0.45)).mul(wide.div(wide.add(cellPixel))).toVar()
-          // A plate's edge curls up beside an open crack.
+          // A plate dishes: its edge curls up toward an open crack, with a raised rim at the lip.
           const curl = float(1).sub(smoothstep(0.03, 0.3, seam)).mul(cracked).mul(float(1).sub(crack)).mul(open.mul(0.75).add(0.25)).toVar()
+          const rim = smoothstep(wide, wide.add(0.025), seam).mul(float(1).sub(smoothstep(wide.add(0.025), wide.add(0.14), seam))).mul(open).mul(open).mul(cracked).toVar()
           // Each plate its own tone; each pit its own size, most of them small.
-          const own = fract(sites.z.mul(9.7)).toVar()
+          const own = fract(sites.a.z.mul(9.7)).toVar()
           const reach2 = own.mul(own).mul(own).mul(0.075).add(0.006).toVar()
-          const holed = step(1 - S.pits, sites.z).mul(soft).toVar()
-          const pit = float(1).sub(smoothstep(reach2.mul(0.45), reach2, sites.x)).mul(holed).toVar()
-          const lip = smoothstep(reach2, reach2.mul(1.3), sites.x).mul(float(1).sub(smoothstep(reach2.mul(1.3), reach2.mul(2.6), sites.x))).mul(holed)
-          height.addAssign(curl.mul(S.curl).sub(crack.mul(open.mul(0.6).add(0.4)).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.3)).mul(plates))
-          marks.addAssign(curl.mul(0.2).sub(crack.mul(0.62)).sub(pit.mul(0.42)).add(own.sub(0.5).mul(0.14).mul(cracked)).mul(plates))
+          const holed = step(1 - S.pits, sites.a.z).mul(soft).toVar()
+          const pit = float(1).sub(smoothstep(reach2.mul(0.45), reach2, nearest)).mul(holed).toVar()
+          const lip = smoothstep(reach2, reach2.mul(1.3), nearest).mul(float(1).sub(smoothstep(reach2.mul(1.3), reach2.mul(2.6), nearest))).mul(holed)
+          height.addAssign(curl.add(rim.mul(0.7)).mul(S.curl).sub(crack.mul(open.mul(0.6).add(0.4)).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.3)).mul(plates))
+          marks.addAssign(curl.mul(0.2).add(rim.mul(0.1)).sub(crack.mul(0.62)).sub(pit.mul(0.42)).add(own.sub(0.5).mul(0.14).mul(cracked)).mul(plates))
 
           // Ripples on the high spots of the wet mud (the hollows hold the film): two trains of
           // them a few degrees apart, so they fork and die out, pushed about by the sites.
           const rippled = float(1).sub(smoothstep(0.25, 0.75, foot.mul(S.ripple * 1.6))).mul(near).mul(soft).mul(smoothstep(0.1, 0.5, fine)).toVar()
-          const wobble = sites.x.mul(3)
+          const wobble = nearest.mul(3)
           const wave = sin(q.x.mul(S.ripple * 5.1).add(q.y.mul(S.ripple * 3.6)).add(fine.mul(6.5)).add(mid.mul(21)).add(wobble))
             .add(sin(q.x.mul(S.ripple * 6.6).add(q.y.mul(S.ripple * 2.3)).sub(fine.mul(4)).add(mid.mul(9)).sub(wobble.mul(0.6)))).mul(0.5).toVar()
           height.addAssign(wave.mul(S.rippleHeight).mul(rippled))
