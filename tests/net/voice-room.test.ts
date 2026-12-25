@@ -387,11 +387,12 @@ describe('room voice through the SFU', () => {
 
   // The bug (#977): a join the room drops in silence leaves the player reading "On" with the microphone
   // open and nobody hearing it.
-  it('answers every request to join, also too many at once and with the message budget spent', async () => {
+  it('answers every request to join, also past the limit and with the message budget spent', async () => {
     const f = fixture()
     const a = f.join()
     const answers = () => a.all('voice-session').length + a.all('voice-end').length
     for (let i = 1; i <= 8; i++) {
+      f.advance(1_500) // no browser asks sooner
       await f.voiceJoin(a)
       expect(answers()).toBe(i)
       f.send(a, { type: 'voice-leave' })
@@ -402,6 +403,22 @@ describe('room voice through the SFU', () => {
     await f.voiceJoin(a)
     expect(answers()).toBe(9)
     expect(a.messages.at(-1)?.type).toBe('voice-session')
+    // The microphone track that follows, and the answer to the other speakers', are not lost to a busy moment either.
+    await f.publish(a)
+    expect(a.all('voice-answer')).toHaveLength(1)
+    await f.speak(f.join())
+    const settled = f.sfu.ops('renegotiate').length
+    for (let i = 0; i < 200; i++) f.send(a, { type: 'ping', t: 0 })
+    await f.answerAll(a)
+    expect(f.sfu.ops('renegotiate').length).toBeGreaterThan(settled)
+  })
+
+  it('does not answer a flood of joins one for one', async () => {
+    const f = fixture()
+    const a = f.join()
+    for (let i = 0; i < 500; i++) f.send(a, { type: 'voice-join' })
+    await flush()
+    expect(a.all('voice-session').length + a.all('voice-end').length).toBeLessThan(10)
   })
 
   it('starts over when a player in voice asks to join again', async () => {

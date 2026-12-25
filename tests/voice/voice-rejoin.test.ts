@@ -321,7 +321,7 @@ describe('voice comes back by itself', () => {
   // "Reconnecting", the mute button vanishing, or a mute tapped in that second being lost.
   it('keeps the control reading on across a renewal, and holds a mute tapped during it', async () => {
     const c = await turnedOn()
-    const inner = c.vc as unknown as { summary(): string; join: { textContent: string }; mic: { hidden: boolean; onclick(): void } }
+    const inner = c.vc as unknown as { summary(): string; join: { textContent: string }; mic: { hidden: boolean; onclick(): void }; chip: { textContent: string } }
     await c.frame(true, VOICE_RENEW_MIN_AGE_MS + 1)
     const shown = { summary: inner.summary(), join: inner.join.textContent, mic: inner.mic.hidden }
     expect(shown.mic).toBe(false)
@@ -339,6 +339,9 @@ describe('voice comes back by itself', () => {
       expect(c.live()).toBe(0) // between the two sessions
       expect({ summary: inner.summary(), join: inner.join.textContent, mic: inner.mic.hidden }).toEqual(shown)
       c.mute() // tapped while there is no live session
+      // The bug: a chip that still read "Mic on" earned a second tap, which opened the microphone again.
+      expect(inner.chip.textContent).toContain('muted')
+      expect(inner.summary()).toContain('muted')
       release()
       for (let i = 0; i < 10 && c.live() === 0; i++) await c.frame()
     } finally {
@@ -645,6 +648,25 @@ describe('a join the room has not answered yet (#977)', () => {
     made.at(-1)!.set({ waiting: false })
     expect(inner.chip.textContent).toContain('Mic on')
     expect(inner.summary()).toBe('On')
+  })
+})
+
+describe('a room that never lets the player speak (#977)', () => {
+  // The bug: attempts that each took long to fail counted as voice having worked, so the microphone
+  // opened and closed for ever.
+  it('is given up after a few tries, however long each one takes', async () => {
+    nextEnable = 'waiting'
+    const c = await turnedOn()
+    for (let i = 0; i < 40; i++) {
+      await c.frame(true, 26_000)
+      const last = made.at(-1)!
+      if (!last.disposed) last.set({ status: 'error', ended: 'timeout', waiting: false })
+    }
+    const tries = made.length
+    await c.frame(true, 60_000)
+    await c.frame()
+    expect(made.length).toBe(tries)
+    expect(c.live()).toBe(0)
   })
 })
 
