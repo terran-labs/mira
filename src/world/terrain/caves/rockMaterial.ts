@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, normalGeometry, normalView, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, normalGeometry, normalView, normalViewGeometry, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -174,6 +174,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
   material.userData.ownNightMinimum = true
+  // Expose the unperturbed geometric normal so grazing vehicle headlights on flat tunnel floors
+  // stay smooth while steep cave walls keep full rock relief (#1278).
+  ;(material as unknown as { headlightBaseNormal?: N }).headlightBaseNormal = normalViewGeometry
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
   // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
   material.userData.airVolume = false

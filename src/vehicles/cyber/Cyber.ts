@@ -1472,6 +1472,7 @@ export class Cyber extends Vehicle {
     const bumpY = this.bumpY
     const minY = bumpY - this.build.travel - this.build.droop
     const skin = this.skinReady ? this.skin : null
+    if (skin) skin.setSuspensionRestY(this.build.restHubY - this.lift)
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i]
       const drop = this.lastDrop[i] + (this.drop[i] - this.lastDrop[i]) * alpha

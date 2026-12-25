@@ -614,14 +614,9 @@ function cargoSail(parts: StockParts, spec: OmegaShapeSpec, side: number) {
 }
 
 function fixedGlassAndLinks(parts: StockParts, spec: OmegaShapeSpec, side: number) {
+  // Dynamic articulated linkages are always mounted by OmegaLinkage (#1269); do not bake static
+  // frozen bars that duplicate or clip through the moving suspension arms on fallback stock bodies.
   cargoSail(parts, spec, side)
-
-  const armLength = Math.max(0.08, spec.hubX - spec.wheelHalfWidth - 0.02 - 0.5)
-  if (spec.build !== 2)
-    for (const y of spec.axles)
-      for (const dy of [-0.11, 0.11]) {
-        parts.box('silver', [armLength, 0.05, 0.04], [side * (0.5 + armLength / 2), y + dy, spec.restHub - 0.09])
-      }
 }
 
 export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false) {
