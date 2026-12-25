@@ -1,11 +1,12 @@
-import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
+import { RECIPE_IDS, worldIdOf, type RecipeId } from '../../../shared/recipes'
 import type { Exhibit } from './types'
-import { worldIdOf } from './worlds'
 import { exhibits as structures } from './structures'
 import { exhibits as flora } from './flora'
 import { exhibits as vehicles } from './vehicles'
 import { exhibits as rey } from './rey'
 import { ANIMALS, exhibits as animals } from './animals'
+import { exhibits as wafts } from './waft'
+import { exhibits as eels } from './eels'
 import { exhibits as creatures } from './life'
 import { exhibits as effects } from './effects'
 
@@ -14,7 +15,7 @@ import { exhibits as chime } from '../../world/chime/labExhibit'
 
 /** Who to meet first on the NPCs page, which opens on the first of them: the deer, the Yetis, the polar bears, Rey. */
 const FIRST = [/^deer-/, /^yeti/, /^polar-bear/, /^rey$/]
-const homes = new Map(ANIMALS.map(({ id, world }) => [id, world]))
+const homes = new Map<string, string>([...ANIMALS.map(({ id, world }): [string, string] => [id, world]), ['waft', 'swamp'], ['garden-eels', 'archipelago']])
 /** Then everybody else, world by world, and last the shoals and lights that belong to no one world. */
 function rank({ id, category }: Exhibit): number {
   if (category !== 'NPCs') return 0
@@ -22,5 +23,5 @@ function rank({ id, category }: Exhibit): number {
   return first >= 0 ? first : FIRST.length + (home ? RECIPE_IDS.indexOf(worldIdOf(home as RecipeId)) : RECIPE_IDS.length)
 }
 
-export const exhibits: Exhibit[] = [...structures, ...flora, ...vehicles, ...rey, ...animals, ...creatures, ...effects, ...specimens, ...chime]
+export const exhibits: Exhibit[] = [...structures, ...flora, ...vehicles, ...rey, ...animals, ...wafts, ...eels, ...creatures, ...effects, ...specimens, ...chime]
   .sort((a, b) => rank(a) - rank(b))

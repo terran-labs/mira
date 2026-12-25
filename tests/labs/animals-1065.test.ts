@@ -8,12 +8,13 @@ import { FIRST, cornersOf, holdsFrom, towards } from '../../src/dev/theLab/aim'
 import { ANIMALS } from '../../src/dev/theLab/animals'
 import { groundOf, standAnimal } from '../../src/dev/theLab/animalStand'
 import type { Model } from '../../src/dev/theLab/types'
-import { DEFAULT_FAUNA_RECIPES } from '../../src/world/creatures/worldFauna'
+import { CAST } from '../../src/world/creatures/cast'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
 it('has an entry for every family the game can mount', () => {
-  const shown = new Set(ANIMALS.map(animal => animal.family))
-  expect(DEFAULT_FAUNA_RECIPES.map(family => family.id).filter(id => !shown.has(id))).toEqual([])
+  // The Waft tend the grottos of a whole world: one stands over a mushroom of its own (waft.ts).
+  const shown = new Set([...ANIMALS.map(animal => animal.family), 'waft'])
+  expect(CAST.map(family => family.id).filter(id => !shown.has(id))).toEqual([])
   expect(new Set(ANIMALS.map(animal => animal.id)).size).toBe(ANIMALS.length)
 })
 

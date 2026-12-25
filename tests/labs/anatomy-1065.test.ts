@@ -50,17 +50,25 @@ it('tells a skin over bones from hard parts on joints, from what a shader bends,
   expect(says(skin, hidden)).toBe('How it moves: skin over 2 bones.')
 })
 
-it.each(ANIMALS.filter(({ id }) => ['deer-doe', 'yeti', 'polar-bear', 'chipmunk', 'painted-turtle', 'loon'].includes(id)))('$name has all its bones in one piece, inside its picture, and goes on as it was', animal => {
+/** One of each family and each way of being made. */
+const COUNTED = ['deer-doe', 'yeti', 'polar-bear', 'chipmunk', 'painted-turtle', 'loon', 'penguin', 'arctic-fox', 'narwhal', 'basalt-tortoise', 'chime', 'fennec-fox', 'burrowing-owl', 'capybara', 'day-octopus']
+
+it.each(ANIMALS.filter(({ id }) => COUNTED.includes(id)))('$name has all its bones in one piece, inside its picture, and goes on as it was', animal => {
   const model = standAnimal(animal), anatomy = new Anatomy(model), root = model.object.getObjectByName(animal.body)!
   model.choices!().find(({ id }) => id === 'pose')!.set(model.choices!()[0].options[1].value)
-  const poseOf = () => { const found: number[] = []; model.object.updateMatrixWorld(true); root.traverse(each => found.push(...each.position.toArray(), ...each.quaternion.toArray())); return found }
+  const poseOf = () => { const found: { name: string; at: THREE.Vector3; turn: THREE.Quaternion }[] = []; root.traverse(({ name, position, quaternion }) => found.push({ name, at: position.clone(), turn: quaternion.clone() })); return found }
   const was = poseOf()
   // A skin is one where a point follows more than one bone.
   const bends = anatomy.drawn().some(mesh => { const { skinWeight } = mesh.geometry.attributes; return Array.from({ length: skinWeight.count }, (_, i) => skinWeight.getX(i)).some(most => most < .9 && most > .1) })
   expect(anatomy.says).toMatch(bends ? /skin over \d+ bones/ : /hard parts on \d+ joints\.$/)
   // Every animal here is drawn as skins. The shadow under a Yeti and the wake behind a loon are not.
   expect(anatomy.drawn().filter(mesh => !(mesh as THREE.SkinnedMesh).isSkinnedMesh)).toEqual([])
-  poseOf().forEach((now, i) => expect(now).toBeCloseTo(was[i], 3))
+  // In the same place and the same pose. A breath and a glance run on the game's own clock, which does not start over.
+  const moved = poseOf().flatMap(({ name, at, turn }, i) => {
+    const far = at.distanceTo(was[i].at), degrees = turn.angleTo(was[i].turn) * 180 / Math.PI
+    return far > .02 || degrees > 4 ? [`${name || i}: ${(1000 * far).toFixed(1)} mm, ${degrees.toFixed(1)} degrees`] : []
+  })
+  expect(moved).toEqual([])
 
   const ends: THREE.Vector3[] = [], piece: number[] = [], room = model.frame!.clone().expandByScalar(.05)
   const of = (i: number) => { while (piece[i] !== i) i = piece[i]; return i }

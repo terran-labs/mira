@@ -12,14 +12,18 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
 import { qualityProfile } from '../../core/quality'
+import { drain } from '../../core/sliced'
+import { CAST, type CastMember } from '../../world/creatures/cast'
 import { placeOf } from '../../world/creatures/chain'
-import { DEFAULT_FAUNA_RECIPES, type WorldFaunaHandle } from '../../world/creatures/worldFauna'
 import { skinPlacer } from '../../world/creatures/worldFauna/skin'
 import { faunaShield } from '../../../shared/faunaParams'
 import { applyPlanet } from '../../world/planets'
 import { setDayClock } from '../../world/sky/dayCycle'
 import { generateTerrain, type TerrainData } from '../../world/terrain/generate'
+import { LeadKeeper } from '../../world/terrain/leadKeeper'
 import { HeightSampler } from '../../world/terrain/sampler'
+import { seaFrozen, setSeaLeads } from '../../world/terrain/seaIce'
+import { leadEdgeAt } from '../../world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../world/terrain/settings'
 import { studioFloor } from './studio'
 import type { Choice, Model } from './types'
@@ -28,9 +32,9 @@ import type { Choice, Model } from './types'
 export interface Doing {
   does: string
   x: number; y: number; z: number
-  /** A height the stand keeps to, metres, for something that is about going up and down: a dive in the lake. */
+  /** A height the stand keeps to, metres, for something that is about going up and down: a dive in the lake, a leap out of the sea. */
   level?: number
-  /** Whether its feet are on the ground, where that is not always so of what lives where it does: a turtle out on its log. */
+  /** Whether its feet are on the ground, where that is not always so of what lives where it does: a turtle out on its log, a penguin in the water. */
   afoot?: boolean
 }
 /** An animal's round, read from the plan its family follows: how long until it repeats, and what it does when. */
@@ -42,7 +46,7 @@ export interface Life {
 }
 /** A family mounted and running, and the body asked for. */
 export interface Mounted {
-  cast: WorldFaunaHandle
+  cast: CastMember
   ground: Pick<HeightSampler, 'heightAt'>
   root: THREE.Object3D
   camera: THREE.Object3D
@@ -55,14 +59,18 @@ export interface Animal {
   name: string
   /** The planet it lives on, a recipe id. */
   world: string
-  /** Its family's id among the recipes of `creatures/worldFauna`, and the name of its body there. */
+  /** Its family's id in the cast (`creatures/cast.ts`), and the name of its body there. */
   family: string
   body: string
   lives: 'land' | 'water' | 'air'
   /** How far the game's camera keeps from it, metres, where one that is crowded dives and stays under. */
   apart?: number
-  /** Others that belong in the picture with it: whoever it carries. The picture is still framed on the animal. */
+  /** Others that belong in the picture with it: whoever it carries, the den it lives in. The picture is still framed on the animal. */
   beside?: readonly string[]
+  /** The picture holds those beside it too: a bird on its back, or two that greet. */
+  together?: true
+  /** Shown from the side, where one of two that stand nose to nose would hide the other. */
+  side?: true
   life(family: Mounted): Life
 }
 
@@ -82,22 +90,26 @@ const LOOKS = 5
 const HEIGHTS = [1.2, 2.2, 4, 7, 11, 16, 24, 34, 48, 70, 100, 140, 190, 240, 320, 420]
 const LEVELS = ['near', 'middle', 'far'] as const
 
-const worlds = new Map<string, { data: TerrainData; sampler: HeightSampler }>()
+const worlds = new Map<string, { data: TerrainData; sampler: HeightSampler; leads: LeadKeeper }>()
 /** Make this planet the world in force, and its ground. The ground is kept: a second animal of the same world opens at once. */
 export function groundOf(world: string) {
   applyPlanet(world, SEED, { nameSeed: 1, fresh: true })
   let ground = worlds.get(world)
   if (!ground) {
     const data = generateTerrain(SEED, currentTerrainSettings())
-    worlds.set(world, ground = { data, sampler: new HeightSampler(data) })
+    worlds.set(world, ground = { data, sampler: new HeightSampler(data), leads: new LeadKeeper() })
+    ground.leads.sync(data, 1, seaFrozen())
   }
+  // The open water in a frozen sea, which some of its animals live in. The terrain hands it on the same way (`handOverLeads`).
+  const { plan, tops } = ground.leads
+  setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), null, plan)
   return ground
 }
 
 /** One family of animals, mounted as a world mounts it. */
 function mountFamily(id: string, world: string, phone: boolean) {
-  const { data, sampler } = groundOf(world), scene = new THREE.Group(), camera = new THREE.PerspectiveCamera()
-  const family = DEFAULT_FAUNA_RECIPES.find(each => each.id === id)
+  const { data, sampler, leads } = groundOf(world), scene = new THREE.Group(), camera = new THREE.PerspectiveCamera()
+  const family = CAST.find(each => each.id === id)
   if (!family?.matches(data)) throw new Error(`${world} has no ${id}`)
   const game = { scene, camera, isPaused: false, add() {}, remove() {} } as unknown as Game
   // No hull comes near them here, so nobody needs a force field.
@@ -105,9 +117,9 @@ function mountFamily(id: string, world: string, phone: boolean) {
   const profile = qualityProfile as { value: number }, before = profile.value
   profile.value = phone ? 1 : 2
   try {
-    const cast: WorldFaunaHandle = family.create({
-      data, sampler, game, liquidHeightAt: () => 0,
-    })
+    const made = family.create({ data, sampler, game, liquidHeightAt: () => 0, leads: leads.plan })
+    // The game makes a large family a piece a frame. Here nobody is driving meanwhile.
+    const cast: CastMember = Symbol.iterator in made ? drain(made) : made
     let clock = EPOCH, seconds = 0
     /** Bring everybody to time `t` of the room's clock. A step longer than play ever takes makes a family read the clock afresh. */
     const run = (t: number, dt = 1) => { clock = t; seconds += dt; setDayClock(() => clock); cast.update(seconds) }
@@ -140,7 +152,7 @@ const slug = (name: string) => name.toLowerCase().replace(/ /g, '-')
 const rank = (name: string) => { const i = ORDER.indexOf(name); return i < 0 ? ORDER.length : i }
 
 interface Live {
-  cast: WorldFaunaHandle
+  cast: CastMember
   run(t: number, dt?: number): void
   scene: THREE.Group
   camera: THREE.PerspectiveCamera
@@ -185,7 +197,33 @@ function mount(animal: Animal, phone: boolean): Live {
     drawn.push({ node, ours: node.name !== 'Wildlife warm-up' && within(skin.isSkinnedMesh ? skin.skeleton.bones[0] : node) })
   })
   const life = animal.life({ cast, ground: sampler, root: bodies[0], camera, run }), moments = momentsOf(life)
+  const earth = drawn.flatMap(({ node, ours }) => ours && (node as THREE.Mesh).geometry?.index && !(node as THREE.SkinnedMesh).isSkinnedMesh && !under(node, bodies[0]) ? [node as THREE.Mesh] : [])
+  if (earth.length) {
+    const visited = moments.flatMap(({ at, lasts }) => Array.from({ length: Math.floor(2 * lasts) + 1 }, (_, i) => life.at(EPOCH + at + i / 2)))
+    scene.updateMatrixWorld(true)
+    for (const mesh of earth) keepNear(mesh, visited)
+  }
   return { cast, run, scene, camera, sampler, root: bodies[0], bodies, drawn, life, moments }
+}
+
+const under = (node: THREE.Object3D | null, above: THREE.Object3D) => { while (node && node !== above) node = node.parent; return Boolean(node) }
+
+/** How near an animal comes to a piece of its ground, metres, for the piece to belong in the picture. */
+const NEAR = .6
+/**
+ * Leave of an animal's own ground only the pieces it goes to. The mounds of a burrow town are one mesh, and those that lie
+ * further off than the stand's disc reaches hung in the air behind the sentinel.
+ */
+function keepNear({ geometry, matrixWorld }: THREE.Mesh, visited: readonly { x: number; z: number }[]): void {
+  const index = geometry.index!, { position } = geometry.attributes, piece = Uint32Array.from({ length: position.count }, (_, i) => i)
+  const of = (i: number) => { while (piece[i] !== i) i = piece[i] = piece[piece[i]]; return i }
+  for (let i = 0; i < index.count; i += 3) for (const k of [1, 2]) piece[of(index.getX(i + k))] = of(index.getX(i))
+  const near = new Set<number>()
+  for (let i = 0; i < position.count; i++) {
+    corner.fromBufferAttribute(position, i).applyMatrix4(matrixWorld)
+    if (visited.some(({ x, z }) => Math.hypot(x - corner.x, z - corner.z) < NEAR)) near.add(of(i))
+  }
+  if (near.size) geometry.setIndex(Array.from(index.array).filter((_, i) => near.has(of(index.getX(i - i % 3)))))
 }
 
 const place = new THREE.Vector3(), turn = new THREE.Quaternion(), facing = new THREE.Vector3(), corner = new THREE.Vector3()
@@ -241,7 +279,7 @@ export function standAnimal(animal: Animal): Model {
   let level = 0, phone = false, night = false, chosen = '', showing = 0
   /**
    * What the picture has to hold for each thing it does: all of the animal from the beginning of it to the end. Every one
-   * has its own: a turtle on its log and the same one deep in the lake are not in one place.
+   * has its own: a turtle on its log and the same one deep in the lake are not in one place, nor is an owl on its mound and on the wing.
    */
   let pictures: Picture[] = []
   const land = animal.lives === 'land'
@@ -324,13 +362,13 @@ export function standAnimal(animal: Animal): Model {
     while (up && !live.bodies.includes(up)) up = up.parent
     return up ?? undefined
   }
-  /** Widen a box to hold its skin as it is now, wherever the page has put the stand. */
+  /** Widen a box to hold its skin as it is now, and theirs whom the picture holds too, wherever the page has put the stand. */
   function measure(box: THREE.Box3): void {
     object.updateMatrixWorld(true)
     const into = object.matrixWorld.clone().invert()
     for (const { node, ours } of live.drawn) {
       const mesh = node as THREE.SkinnedMesh
-      if (!ours || !mesh.isSkinnedMesh || !mesh.visible || whose(mesh) !== live.root) continue
+      if (!ours || !mesh.isSkinnedMesh || !mesh.visible || !animal.together && whose(mesh) !== live.root) continue
       const at = skinPlacer(mesh, into)
       for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) box.expandByPoint(at(i, corner))
     }
@@ -343,7 +381,7 @@ export function standAnimal(animal: Animal): Model {
     const moment = live.moments[showing], afoot = moment.afoot ?? land
     const y = afoot ? Math.max(live.sampler.heightAt(place.x, place.z), floor(animal)) : moment.level ?? place.y
     // Facing whoever opens the page, a little to one side.
-    spin.rotation.y = Math.PI + Math.atan2(facing.z, facing.x)
+    spin.rotation.y = Math.PI * (animal.side ? .5 : 1) + Math.atan2(facing.z, facing.x)
     shift.position.set(-place.x, -y, -place.z)
     if (patch) patch.mesh.visible = afoot
     if (afoot) patch?.lay(place.x, y, place.z)

@@ -1,9 +1,5 @@
-import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
+import { RECIPE_IDS, worldIdOf } from '../../../shared/recipes'
 import type { Category } from './types'
-
-/** Worlds that joined another one (#1093). `shared/recipes.ts` on fix/1093-merged-worlds has this same function: take that one, and delete this. */
-const JOINED: Partial<Record<RecipeId, RecipeId>> = { obsidian: 'volcanic', badlands: 'ares' }
-export const worldIdOf = (id: RecipeId): RecipeId => JOINED[id] ?? id
 
 /** The looks a page's biome list and lineup offer. Plants and rocks are compared on every ground there is. Animals
  *  live in worlds, and a world that joined another is not one any more. */

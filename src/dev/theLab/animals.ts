@@ -1,15 +1,22 @@
 /**
  * Every animal of the game that the laboratory can stand in front of you (#1065). One entry per animal and age.
  *
- * An entry names a world, a family of `creatures/worldFauna` and the name of a body in it, and reads what that body
+ * An entry names a world, a family of the cast (`creatures/cast.ts`) and the name of a body in it, and reads what that body
  * does and when from the plan its family follows. How it is built and how it moves are never repeated here: see animalStand.ts.
  * A new family gets its first entry in the change that adds it, or tests/labs/animals-1065.test.ts fails.
  */
 import * as THREE from 'three/webgpu'
+import type { CastMember } from '../../world/creatures/cast'
+import type { DrylandsHandle } from '../../world/creatures/drylandFauna'
+import type { Frame, Role } from '../../world/creatures/drylandFauna/pose'
 import type { GlacialResidentsHandle } from '../../world/creatures/glacialFauna'
+import type { IceFaunaHandle } from '../../world/creatures/iceFauna'
+import type { mountChime } from '../../world/creatures/obsidianFauna/chimeSite'
 import type { CreaturePlan } from '../../world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../world/creatures/pose'
+import type { FamilyPose } from '../../world/creatures/volcanicFauna/pose'
 import type { WorldFaunaHandle } from '../../world/creatures/worldFauna'
+import { effectiveDayLength } from '../../world/sky/dayCycle'
 import type { HeightSampler } from '../../world/terrain/sampler'
 import { standAnimal, type Animal, type Doing, type Life, type Mounted } from './animalStand'
 import type { Exhibit } from './types'
@@ -30,6 +37,21 @@ function walks(plan: CreaturePlan, group: number, index: number, ground: Pick<He
       const does = pose.moving ? pose.speed > .5 * (pose.gait === species.fast ? species.fast : species.walk).speed * member.spec.scale ? called[pose.gait === species.fast ? 'fast' : 'walk'] : ''
         : activity ? called[activity] : ''
       return { does, x: pose.x, y: pose.y, z: pose.z }
+    },
+  }
+}
+
+type Wet = Record<string, 'under' | 'top'>
+/** Somebody the family itself can tell about: what it calls each thing they do, in the laboratory's words. `wet` is what is done in
+ * the water: `under` it, or at its `top`, where the stand keeps still and the animal comes up through it. */
+function told(family: IceFaunaHandle, run: (t: number) => void, who: string, cycle: number, names: Record<string, string>, wet: Wet = {}): Life {
+  return {
+    cycle,
+    at(t) {
+      run(t)
+      const one = family.animals().find(each => each.name === who)
+      if (!one) throw new Error(`nobody is called ${who}`)
+      return { does: names[one.act] ?? '', x: one.x, y: one.y, z: one.z, afoot: !wet[one.act], level: wet[one.act] === 'top' ? 0 : undefined }
     },
   }
 }
@@ -58,15 +80,33 @@ function seen({ run, root, camera }: Mounted, cycle: number, says: (speed: numbe
   }
 }
 
-const glacial = (cast: WorldFaunaHandle) => cast as GlacialResidentsHandle
+/** What one of the desert's animals is about, of the things its pose is made of, in the laboratory's words. They ease from one
+ * into the next for a second or more: half sat down is not sitting, and nobody stops there to be looked at. */
+const WHOLLY = new Set(['sit', 'curl', 'greet'])
+/** On the wing it is long before it is wholly so, but one about to touch down does not stand yet. */
+const EASED = new Set([...WHOLLY, 'flight'])
+const settled = (look: Frame['look'], names: Looks, otherwise: string) => {
+  let doing = otherwise
+  for (const key of Object.keys(names) as (keyof Looks)[]) {
+    if (look[key] > (WHOLLY.has(key) ? .95 : .6)) return names[key]!
+    if (EASED.has(key) && look[key] > .05) doing = ''
+  }
+  return doing
+}
+type Looks = Partial<Record<keyof Frame['look'], string>>
+/** Some do one thing by day and another by night. */
+const day = () => Math.min(3600, effectiveDayLength())
+
+const alpine = (cast: CastMember) => cast as WorldFaunaHandle
+const glacial = (cast: CastMember) => cast as GlacialResidentsHandle
 
 const deer = (id: string, name: string, body: string, index: number): Animal => ({
   id, name, world: 'alpine', family: 'alpine-valley-fauna', body, lives: 'land',
-  life: ({ cast, ground }) => walks(cast.creatures, 0, index, ground),
+  life: ({ cast, ground }) => walks(alpine(cast).creatures, 0, index, ground),
 })
 const small = (id: string, name: string, body: string, group: number, index: number): Animal => ({
   id, name, world: 'alpine', family: 'alpine-valley-fauna', body, lives: 'land',
-  life: ({ cast, ground }) => walks(cast.smallCreatures, group, index, ground),
+  life: ({ cast, ground }) => walks(alpine(cast).smallCreatures, group, index, ground),
 })
 const yeti = (id: string, name: string, body: string, index: number, names: Names, more: Partial<Animal> = {}): Animal => ({
   id, name, world: 'ice', family: 'glacial-residents', body, lives: 'land', ...more,
@@ -79,11 +119,44 @@ const bear = (id: string, name: string, body: string, group: number, index: numb
 /** Out on the frozen sea they walk on the ice, not on its bed. */
 const onIce = (ground: Pick<HeightSampler, 'heightAt'>) => ({ heightAt: (x: number, z: number) => Math.max(0, ground.heightAt(x, z)) })
 
+const icy = (id: string, name: string, body: string, cycle: (family: IceFaunaHandle) => number, names: Record<string, string>, wet?: Wet, lives: Animal['lives'] = 'land'): Animal => ({
+  id, name, world: 'ice', family: 'glacial-ice', body, lives,
+  life: ({ cast, run }) => told(cast as IceFaunaHandle, run, body, cycle(cast as IceFaunaHandle), names, wet),
+})
+const narwhal = (id: string, name: string, body: string) =>
+  icy(id, name, body, () => 600, { travel: 'Swimming', breathe: 'Breathing', rest: 'Resting', tusk: 'Crossing tusks' }, { travel: 'under', breathe: 'top', rest: 'under', tusk: 'under' }, 'water')
+
+/** Somebody who has a home only where the world has room for one. */
+function atHome<T>(there: T | undefined): T {
+  if (!there) throw new Error('nobody lives here')
+  return there
+}
+const tortoises = (cast: CastMember) => {
+  const { plan, frames } = cast as CastMember & { plan?: CreaturePlan; frames?: FamilyPose[] }
+  return { plan: atHome(plan), frames: atHome(frames) }
+}
+const dry = (id: string, name: string, world: string, body: string, role: Role, names: Looks, otherwise: string, more: Partial<Animal> = {}): Animal => ({
+  id, name, world, family: 'drylands-cast', body, lives: 'land', beside: world === 'badlands' && role !== 'west' ? ['Burrow town'] : [], ...more,
+  life(family) {
+    const { look } = atHome((family.cast as DrylandsHandle).animals.find(each => each.role === role)).frame
+    return seen(family, day(), () => { const does = settled(look, names, otherwise); return does && does === names.flight ? { does, afoot: false } : does }, more.together ? undefined : 32)
+  },
+})
+/** The Mire's own, shown from end to end of a round too: two minutes on the bank, twenty seconds on a leaf. */
+const mire = (id: string, name: string, body: string, still: string, more: Partial<Animal> = {}, moving = 'Walking', round = 120): Animal => ({
+  id, name, world: 'swamp', family: 'mire-cast', body, lives: 'land', together: true, ...more,
+  life: family => seen(family, round, speed => speed > .05 ? moving : still, round),
+})
+/** The Tropic seabed's own, over sand all the time. */
+const bed = (id: string, name: string, body: string, beside: string, round: number, says: (speed: number, body: THREE.Object3D) => string): Animal => ({
+  id, name, world: 'archipelago', family: 'tropic-sea', body, lives: 'water', beside: [beside],
+  life: mounted => seen(mounted, round, speed => ({ does: says(speed, mounted.root), afoot: true })),
+})
 /** The Alpine lake's own. What they are about shows in how high they lie, metres over its surface (`up`), and how far they have rolled. */
 const lake = (id: string, name: string, body: string, cycle: number, says: (up: number, roll: number, speed: number) => string | Partial<Doing>, whole?: number): Animal => ({
   id, name, world: 'alpine', family: 'alpine-valley-fauna', body, lives: 'water', apart: 2.8,
   life(family) {
-    const { waterY } = family.cast.freshwater!, pose = family.root.children.find(each => each.name.endsWith(' pose'))!
+    const { waterY } = alpine(family.cast).freshwater!, pose = family.root.children.find(each => each.name.endsWith(' pose'))!
     // From high enough that one coming up from a dive does not find the camera there.
     return seen(family, cycle, (speed, at) => {
       const doing = says(at.y - waterY, pose.rotation.x, speed)
@@ -108,6 +181,41 @@ export const ANIMALS: readonly Animal[] = [
   bear('polar-bear-mother', 'Polar bear, mother', 'Polar bear mother', 0, 0),
   bear('polar-bear-cub', 'Polar bear, cub', 'Polar bear cub', 0, 1, { graze: 'Playing', look: 'Sitting' }),
   bear('polar-bear-small-cub', 'Polar bear, small cub', 'Small polar bear cub', 0, 2, { graze: 'Playing', look: 'Sitting' }),
+  icy('penguin', 'Penguin', 'Penguin 0.0', ice => atHome(ice.plan().files[0]).period, { mill: 'Looking about', wait: 'Waiting', dither: 'Dithering', file: 'Walking', slide: 'Sliding' }),
+  icy('penguin-swimming', 'Penguin, crossing open water', 'Lead penguin 0.0', () => 450, { mill: 'Looking about', queue: 'Queueing', file: 'Walking', swim: 'Swimming', porpoise: 'Leaping' }, { swim: 'under', porpoise: 'top' }),
+  icy('weddell-seal', 'Weddell seal', 'Weddell seal 0', ice => atHome(ice.plan().seals[0]).period, { lounge: 'Looking about', doze: 'Dozing', hitch: 'Hitching along', roll: 'Rolling over', scratch: 'Scratching', arch: 'Arching', yawn: 'Yawning' }),
+  icy('arctic-fox', 'Arctic fox', 'Arctic fox 0.0', ice => ice.plan().files[atHome(ice.plan().foxes[0]).file].period, { rest: 'Resting', curl: 'Asleep', trail: 'Walking', trot: 'Trotting', listen: 'Listening', leap: 'Leaping', play: 'Playing', shake: 'Shaking' }),
+  narwhal('narwhal', 'Narwhal', 'Narwhal 0'),
+  narwhal('narwhal-calf', 'Narwhal, calf', 'Narwhal 3'),
+  { id: 'basalt-tortoise', name: 'Basalt tortoise', world: 'volcanic', family: 'volcanic-cast', body: 'Basalt tortoise 1', lives: 'land',
+    life: ({ cast, ground }) => walks(tortoises(cast).plan, 0, 0, ground, { graze: 'Browsing', fast: 'Walking' }) },
+  { id: 'cinder-moth', name: 'Cinder moth', world: 'volcanic', family: 'volcanic-cast', body: 'Cinder moth 1', lives: 'air',
+    life(family) {
+      const { plan, frames: [{ moths: [{ wings }] }] } = tortoises(family.cast)
+      return seen(family, plan.groups[0].cycle, () => wings.spread > .5 ? 'Flying' : 'Resting on a shell')
+    } },
+  // It sings the word its plates write, a breath to a plate, and listens until the word comes round again.
+  { id: 'chime', name: 'Chime', world: 'volcanic', family: 'chime', body: 'Chime', lives: 'land',
+    life(family) {
+      const { air } = atHome((family.cast as Partial<ReturnType<typeof mountChime>>).singer).bones
+      return seen(family, 30, () => Math.max(air.x, air.y) > .5 ? 'Singing' : Math.max(air.x, air.y) < .01 ? 'Listening' : '')
+    } },
+  dry('fennec-fox', 'Fennec fox', 'desert', 'Fennec fox', 'fox', { curl: 'Asleep', dig: 'Digging', sit: 'Sitting', trot: 'Trotting' }, 'Looking about'),
+  dry('jerboa', 'Jerboa', 'desert', 'Jerboa', 'jerboa', { hop: 'Hopping', groom: 'Washing' }, 'Looking about'),
+  dry('prairie-dog', 'Prairie dog', 'badlands', 'Prairie dog west', 'west', { greet: '', walk: 'Walking' }, 'Looking about'),
+  // Nose to nose with the other, which is half of what there is to see.
+  dry('prairie-dogs-greeting', 'Prairie dogs, greeting', 'badlands', 'Prairie dog west', 'west', { greet: 'Greeting' }, '', { beside: ['Prairie dog east'], together: true, side: true }),
+  dry('prairie-dog-sentinel', 'Prairie dog, sentinel', 'badlands', 'Prairie dog sentinel', 'sentinel', {}, 'Keeping watch'),
+  dry('burrowing-owl', 'Burrowing owl', 'badlands', 'Burrowing owl', 'owl', { flight: 'Flying', stretchLeft: 'Stretching a wing' }, 'Looking about'),
+  mire('capybara', 'Capybara', 'Capybara', 'Resting'),
+  mire('capybara-calf', 'Capybara, calf', 'Capybara calf', 'Resting'),
+  mire('great-blue-heron', 'Great blue heron', 'Wading heron', 'Standing'),
+  mire('heron-and-capybara', 'Heron that rides a capybara', 'Capybara with a passenger', 'Resting', { beside: ['Visiting heron'] }),
+  // High on a leaf, with no ground under it.
+  mire('tree-frog', 'Tree frog', 'Tree frog crown 1', 'Sitting', { lives: 'air' }, '', 20),
+  bed('day-octopus', 'Day octopus', 'Day octopus 0', 'Octopus den 0', 300, speed => speed > .03 ? 'Out along the reef' : 'At home'),
+  // It leans into the sand as it ploughs a spoke, and glides level to the next.
+  bed('pufferfish', 'Pufferfish at its circle', 'Pufferfish 0', 'Pufferfish circle 0', 90, (_speed, { rotation }) => rotation.z < -.15 ? 'Drawing its circle' : rotation.z > -.02 ? 'Gliding over it' : ''),
   small('cottontail', 'Cottontail', 'Cottontail', 0, 0),
   small('cottontail-young', 'Cottontail, young', 'Young cottontail', 0, 1),
   small('chipmunk', 'Chipmunk', 'Chipmunk', 1, 0),

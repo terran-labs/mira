@@ -41,16 +41,30 @@ const onFoot = (dt: number, reset: boolean, pace: number) => ({
   bankRad: 0, glideBlend: 0, towed: false, crouch: 0, terrain: flat,
 })
 
-/** The box round everything drawn of an object as it is posed now. */
-function boundsOf(object: THREE.Object3D): THREE.Box3 {
+/** The box round everything drawn of an object as it is posed now, or round every so many points of it. */
+export function boundsOf(object: THREE.Object3D, every = 1): THREE.Box3 {
   const box = new THREE.Box3(), corner = new THREE.Vector3()
   object.updateMatrixWorld(true)
   object.traverseVisible(node => {
     const mesh = node as THREE.Mesh
     if (!mesh.isMesh) return
-    for (let i = 0; i < mesh.geometry.attributes.position.count; i++) box.expandByPoint(mesh.getVertexPosition(i, corner).applyMatrix4(mesh.matrixWorld))
+    for (let i = 0; i < mesh.geometry.attributes.position.count; i += every) box.expandByPoint(mesh.getVertexPosition(i, corner).applyMatrix4(mesh.matrixWorld))
   })
   return box
+}
+
+/** Rey standing still, boots on the ground at the origin and facing +Z, for something else to be measured by. */
+export function stillRey(): { object: THREE.Object3D; dispose(): void } {
+  const object = new THREE.Group(), rig = new ReyRig()
+  let clock = NOON
+  setDayClock(() => clock)
+  rig.setColors(BODY, ACCENT)
+  rig.object.position.y = REY_REST_HEIGHT
+  // The boots find their places before Rey is moved anywhere.
+  for (let t = 0; t < LEAD; t += 1 / 30) { clock += 1 / 30; rig.update(onFoot(1 / 30, !t, 0)) }
+  object.rotation.y = Math.PI
+  object.add(rig.object)
+  return { object, dispose: () => rig.dispose() }
 }
 
 export function standRey(): Model {
