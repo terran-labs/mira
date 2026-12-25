@@ -138,7 +138,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'hud.guideHue': 'The colour of the arrow, the map marker and the chip that point to what you picked.',
   'hud.mapZorb': 'Replace the vehicle marker with a circle in Zorb mode.',
   'hud.mapWhaleSharks': 'Show one shark per nearby pod or lone adult.',
-  'hud.mapWildlife': 'Show custom icons for large land wildlife such as Alpine deer.',
+  'hud.mapWildlife': 'Show animals and peoples such as the Chime and the Waft on the map.',
   'hud.mapSurfBreaks': 'Mark breaking waves with a pair of curves.',
   'hud.mapOpenWater': 'Mark cracks and pools of open water in a frozen sea, so you can see them coming.',
   'hud.mapOpenWaterWidth': 'The narrowest a crack is drawn on the map. Raise it if cracks are hard to see on a small screen.',

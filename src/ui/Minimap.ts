@@ -483,6 +483,15 @@ export class Minimap {
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
   private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  // Chime in profile. The crest sweeps back to the flared mouth of the horn.
+  private readonly chime = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-8 8 C0 6 -5 -2 1 -4.8 Q-4 -5 -7 -3.8 Q-8.8 -5 -7.5 -9.4 Q-3.5 -7 2.3 -7 Q5 -7 6 -4.6 ' +
+    'Q12 -1.2 5.4 -2 C-.1 -3 3 11 -8 9Z M5 -4.6 A1.1 1.1 0 1 0 2.8 -4.6 A1.1 1.1 0 1 0 5 -4.6Z')
+  // The Waft's low cap with three petals drifting to one side.
+  private readonly waft = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-9 -2 C-7 -9 6 -10 9 -3 Q10 0 7 .3 Q7 4.4 3.6 6.7 C2.1 7.7 .6 6.5 2.1 4.9 Q3.1 3.5 3 .4 ' +
+    'C2.5 5.6 -3.4 10.2 -5.1 8.2 C-6.4 6.4 -1.2 5.4 -.7 1 Q-2.8 5 -7 5.8 C-9 6 -9.8 4 -7.5 3 ' +
+    'Q-5 2 -4.9 0 Q-10.1 1.7 -9 -2Z')
   // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
   private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
@@ -921,7 +930,7 @@ export class Minimap {
       const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.sharkPlace)
       if (at.distance <= rimDistance) this.drawShark(ctx, at, m)
     }
-    // World-agnostic large wildlife marks (Alpine deer today; future bears, elk, etc.).
+    // Animals and peoples share the Wildlife switch.
     // Never emits rim edge arrows; fades out smoothly before the rim ring.
     this.wildlifeMarks.update(size, mapWildlife.value)
     const rimFadeBand = HANDOVER * (size * (1 / UNITS))
@@ -1443,6 +1452,19 @@ export class Minimap {
         ctx.fill(this.yetiHead)
         ctx.fillStyle = '#56657a'
         ctx.fill(this.yetiFace)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'chime' || kind === 'waft') {
+      const icon = kind === 'chime' ? this.chime : this.waft
+      if (icon) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
+        ctx.lineWidth = 2.4
+        ctx.stroke(icon)
+        ctx.fillStyle = kind === 'chime' ? '#ffce68' : '#ffb6d1'
+        ctx.fill(icon)
       }
       ctx.restore()
       return
