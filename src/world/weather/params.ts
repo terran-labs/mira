@@ -55,6 +55,18 @@ export const nightClouds = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
+/**
+ * Projected 2D volumetric cloud shadow map (Slice B of Moonshot B): renders a sun-projected
+ * 256^2 (mobile) / 512^2 (desktop) RG8 optical-depth + base-height map over the wrapping world
+ * (4/6 Beer-Lambert vertical steps, amortized 1 quadrant/frame) so ground, water, and fog read
+ * strictly one 2D texture instead of the weather map + 3D shape atlas (freeing 1 #772 terrain slot).
+ * Off by default: off emits the exact single-slice shader from 30b335fdd.
+ */
+export const weatherCloudShadowMap = defineParam({
+  id: 'weather.cloudShadowMap', label: 'Projected 2D volumetric cloud shadow map (preview)',
+  group, scope: 'client', default: false, deferred: true,
+})
+
 /** Terrain-driven windward cloud build-up and downwind rain-shadow clearing (0 off, 1 default, 1.5 strong). */
 export const weatherOrographic = defineParam({
   id: 'weather.orographic', label: 'Orographic clouds and rain shadows', group, scope: w,

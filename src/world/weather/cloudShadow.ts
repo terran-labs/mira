@@ -24,13 +24,13 @@
  * noise. `weather.cloudShadows` is the setting; the quality table gives it to the levels that
  * draw the volumetric clouds.
  */
-import { Vector2, Vector3 } from 'three/webgpu'
+import { DataTexture, LinearFilter, RepeatWrapping, UnsignedByteType, Vector2, Vector3, type Texture } from 'three/webgpu'
 import { Fn, If, clamp, float, positionWorld, renderGroup, smoothstep, texture, texture3D, time, uniform, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, localCover } from '../../fx/post/cloudLook'
 import { bakedCloudAtlas, blankCloudVolume } from '../../fx/post/cloudAtlas'
 import { neutralWeatherTexture, sampleWeatherMap, type WeatherMapData, type WeatherSample } from './weatherMap'
-import type { DataTexture } from 'three/webgpu'
+import { weatherCloudShadowMap } from './params'
 
 type N = any // TSL node
 
@@ -129,6 +129,9 @@ const u = {
   /** Metres along the ground per metre of rise, toward the light. */
   reach: uniform(new Vector2()).setGroup(renderGroup) as N,
   deckHeight: uniform(400).setGroup(renderGroup) as N,
+  /** Base height and slab thickness (m) read only by the opt-in 2D projected shadow map path. */
+  deckBase: uniform(300).setGroup(renderGroup) as N,
+  deckThickness: uniform(160).setGroup(renderGroup) as N,
   /** 1 / world size; shape tiles per metre; the wind's drift in tiles. */
   invSize: uniform(1 / 2048).setGroup(renderGroup) as N,
   tileScale: uniform(1 / 500).setGroup(renderGroup) as N,
@@ -144,7 +147,46 @@ const INV_SHADOW_SPAN = 1 / (2 * SHADOW_SOFT)
 const uShade = uniform(new Vector3(0, 0, 0)).setGroup(renderGroup) as N
 const uSpeedRate = uniform(0).setGroup(renderGroup) as N
 let weatherNode: N = null, shapeNode: N = null
-let shadeFn: N = null
+let shadeLegacyFn: N = null
+let shadowMapNode: N = null
+let shadeMapFn: N = null
+let neutralShadowMapTex: DataTexture | null = null
+let boundWeatherTex: DataTexture | null = null
+
+function neutralCloudShadowMapTexture(): DataTexture {
+  if (neutralShadowMapTex) return neutralShadowMapTex
+  // R = 0 (open sky, zero attenuation), G = 255 (normalized base 1.0), B = 0, A = 255.
+  neutralShadowMapTex = new DataTexture(new Uint8Array([0, 255, 0, 255]), 1, 1)
+  neutralShadowMapTex.type = UnsignedByteType
+  neutralShadowMapTex.minFilter = LinearFilter
+  neutralShadowMapTex.magFilter = LinearFilter
+  neutralShadowMapTex.wrapS = RepeatWrapping
+  neutralShadowMapTex.wrapT = RepeatWrapping
+  neutralShadowMapTex.generateMipmaps = false
+  neutralShadowMapTex.needsUpdate = true
+  neutralShadowMapTex.name = 'Cloud shadow map stand-in'
+  return neutralShadowMapTex
+}
+
+const cloudShadeMapEvalF16 = wgslFn(`
+fn cloudShadeMapEvalF16(
+  attenIn : f32, baseFracIn : f32, strengthIn : f32,
+  baseHeightIn : f32, thicknessIn : f32, worldYIn : f32
+) -> f32 {
+  let atten = f16(attenIn);
+  if (atten <= 0.002h) {
+    return 1.0;
+  }
+  let cloudBaseY = baseHeightIn + baseFracIn * thicknessIn;
+  let rise = cloudBaseY - worldYIn;
+  if (rise <= 0.0) {
+    return 1.0;
+  }
+  let nr = clamp(f16(min(rise, ${SHADOW_NEAR_DECK.toFixed(1)})) * ${(1 / SHADOW_NEAR_DECK).toFixed(5)}h, 0.0h, 1.0h);
+  let fade = nr * nr * (3.0h - nr * 2.0h);
+  return f32(1.0h - atten * f16(strengthIn) * fade);
+}
+`)
 
 /**
  * Share of direct sunlight that reaches this fragment through the cloud deck, 1 in the open,
@@ -176,11 +218,49 @@ fn cloudShadeEvalF16(
 `)
 
 export function cloudShade(world: N = positionWorld): N {
-  if (shadeFn) return shadeFn(world)
+  if (weatherCloudShadowMap.value) {
+    if (shadeMapFn) return shadeMapFn(world)
+    shadowMapNode = texture(neutralCloudShadowMapTexture())
+    shadeMapFn = Fn(([placeInWorld]: N[], builder: N) => {
+      const useF16 = useShaderF16(builder)
+      if (useF16) enableF16(builder)
+      const light = float(1).toVar()
+      If(u.strength.greaterThan(0.001), () => {
+        const topHeight = u.deckBase.add(u.deckThickness)
+        const riseToBase = u.deckBase.sub(placeInWorld.y).toVar()
+        If(placeInWorld.y.lessThan(topHeight), () => {
+          const clampedRise = riseToBase.max(0)
+          const place = placeInWorld.xz.add(u.reach.mul(clampedRise))
+          const shadowSample = shadowMapNode.sample(place.mul(u.invSize).add(0.5)).level(float(0)).toVar()
+          if (useF16) {
+            light.assign(cloudShadeMapEvalF16({
+              attenIn: shadowSample.r,
+              baseFracIn: shadowSample.g,
+              strengthIn: u.strength,
+              baseHeightIn: u.deckBase,
+              thicknessIn: u.deckThickness,
+              worldYIn: placeInWorld.y,
+            }))
+          } else {
+            If(shadowSample.r.greaterThan(0.002), () => {
+              const cloudBaseY = u.deckBase.add(shadowSample.g.mul(u.deckThickness))
+              const rise = cloudBaseY.sub(placeInWorld.y).toVar()
+              If(rise.greaterThan(0), () => {
+                light.assign(float(1).sub(shadowSample.r.mul(u.strength).mul(smoothstep(0, SHADOW_NEAR_DECK, rise))))
+              })
+            })
+          }
+        })
+      })
+      return light
+    })
+    return shadeMapFn(world)
+  }
+  if (shadeLegacyFn) return shadeLegacyFn(world)
   weatherNode = texture(neutralWeatherTexture())
   // The baked atlas takes this stand-in's place when a look 2 cloud graph has made it.
   shapeNode = texture3D(blankCloudVolume())
-  shadeFn = Fn(([placeInWorld]: N[], builder: N) => {
+  shadeLegacyFn = Fn(([placeInWorld]: N[], builder: N) => {
     const useF16 = useShaderF16(builder)
     if (useF16) enableF16(builder)
     const light = float(1).toVar()
@@ -215,7 +295,7 @@ export function cloudShade(world: N = positionWorld): N {
     })
     return light
   })
-  return shadeFn(world)
+  return shadeLegacyFn(world)
 }
 
 /** The uniforms, for tests and tools. */
@@ -241,22 +321,35 @@ export interface CloudShadowFrame extends CloudShadowState {
   weatherTexture: DataTexture | null
 }
 
-/** Keep the shared weather texture binding on a live texture (never a disposed WeatherMap). */
-export function syncCloudShadowTexture(weatherTexture: DataTexture | null): void {
-  if (!weatherNode) return
-  const next = weatherTexture ?? neutralWeatherTexture()
-  if (weatherNode.value !== next) weatherNode.value = next
+/** Bind the live 2D projected CloudShadowMap texture (falls back to neutral 1x1 stand-in when null). */
+export function setCloudShadowMapTexture(tex: Texture | null): void {
+  if (!shadowMapNode) return
+  const next = tex ?? neutralCloudShadowMapTexture()
+  if (shadowMapNode.value !== next) shadowMapNode.value = next
 }
 
-/** Zero cloud-shadow strength and release any world weather texture back to the neutral stand-in. */
+/** Currently bound 2D cloud shadow map texture on the opt-in shadow-map node (for tests). */
+export function cloudShadowMapTexture(): Texture | null {
+  return (shadowMapNode?.value as Texture | null) ?? null
+}
+
+/** Keep the shared weather texture binding on a live texture (never a disposed WeatherMap). */
+export function syncCloudShadowTexture(weatherTexture: DataTexture | null): void {
+  const next = weatherTexture ?? neutralWeatherTexture()
+  boundWeatherTex = next
+  if (weatherNode && weatherNode.value !== next) weatherNode.value = next
+}
+
+/** Zero cloud-shadow strength and release any world weather/shadow-map textures back to stand-ins. */
 export function resetCloudShadow(): void {
   u.strength.value = 0
   syncCloudShadowTexture(null)
+  setCloudShadowMapTexture(null)
 }
 
 /** Currently bound weather map texture on the shared cloud-shadow node (for tests). */
 export function cloudShadowWeatherTexture(): DataTexture | null {
-  return (weatherNode?.value as DataTexture | null) ?? null
+  return (weatherNode?.value as DataTexture | null) ?? boundWeatherTex
 }
 
 /** Per frame, from Environment: the numbers the shade reads. No allocation. */
@@ -281,6 +374,8 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
   const safePlanetCover = Number.isFinite(f.planetCover) ? Math.max(0, f.planetCover) : 0
   const invWorld = 1 / Math.max(1, safeWorldSize)
   const tiles = atlasTiles(safeCells), tileScale = tiles * invWorld
+  u.deckBase.value = safeBase
+  u.deckThickness.value = safeThickness
   u.deckHeight.value = safeBase + safeThickness * SHADOW_DECK_SHARE
   u.invSize.value = invWorld
   u.tileScale.value = tileScale

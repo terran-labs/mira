@@ -64,6 +64,7 @@ import { fogLayersOf } from '../weather/fog'
 import { airTo, applyAir } from '../weather/atmosphere'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
+import { weatherCloudShadowMap } from '../weather/params'
 import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
 import { resolvedQualityProfile } from '../../core/quality'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
@@ -1734,11 +1735,12 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // time when off (one-way latch in update() rebuilds cleanly if enabled later).
   let landInGraph = Number(landShadow.value) > 0
   let cloudsInGraph = Number(weatherCloudShadows.value) > 0
+  let shadowMapInGraph = Boolean(weatherCloudShadowMap.value)
   let refractInGraph = midPassCopyAllowed()
   // The builder cache retains the mode and wave bindings from the first material it builds.
   // The apron and inland meshes can have identical layouts, so include the surface mode in
   // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
-  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}`
+  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}${shadowMapInGraph ? 'm' : ''}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()
@@ -2140,10 +2142,12 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       level.value = l
       const wantLand = !landInGraph && Number(landShadow.value) > 0
       const wantClouds = !cloudsInGraph && Number(weatherCloudShadows.value) > 0
+      const wantShadowMap = (cloudsInGraph || wantClouds) && Boolean(weatherCloudShadowMap.value) !== shadowMapInGraph
       const wantRefract = !refractInGraph && midPassCopyAllowed()
-      if (wantLand || wantClouds || wantRefract) {
+      if (wantLand || wantClouds || wantShadowMap || wantRefract) {
         if (wantLand) landInGraph = true
         if (wantClouds) cloudsInGraph = true
+        if (wantShadowMap) shadowMapInGraph = Boolean(weatherCloudShadowMap.value)
         if (wantRefract) refractInGraph = true
         material.needsUpdate = true
       }

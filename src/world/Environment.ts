@@ -58,13 +58,14 @@ import { atmoShade, setAtmoShadeMaps, shaftSkyFloorAt, spaceSunCrisp, writeAtmoL
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../fx/post/cloudHandover'
-import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudHandover, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
+import { postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudHandover, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, sierraCloudSheets, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyShaftSkyFloorLow, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize, terrainMarsRealism } from '../../shared/previewParams'
 import { marsRealismActive } from './terrain/marsRegolith'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
-import { cloudShade, cloudShadowNoiseReady, resetCloudShadow, syncCloudShadowTexture, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
+import { cloudShade, cloudShadowNoiseReady, resetCloudShadow, syncCloudShadowTexture, updateCloudShadow } from './weather/cloudShadow'
+import { CloudShadowMap, type CloudShadowMapFrame } from './weather/cloudShadowMap'
 import { disposeAirVolume } from './weather/airVolume'
 import { deferTextureDispose } from '../core/textureLifecycle'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
@@ -80,7 +81,7 @@ import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
 import { createWorldWeather } from './weather/worldWeather'
-import { adoptSharedWeather, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, weatherShared } from './weather/params'
+import { adoptSharedWeather, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, weatherCloudShadowMap, weatherShared } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
@@ -333,6 +334,8 @@ class QualitySunShadow extends CSMShadowNode {
   land = false
   /** Cloud shadows join the cascades' only once weather.cloudShadows is enabled (omits 2D weather + 3D atlas bindings on Mobile Minimal..High). */
   clouds = false
+  /** Whether the compiled cloud shadow node uses the opt-in 2D projected CloudShadowMap (`weather.cloudShadowMap`). */
+  cloudShadowMap = false
 
   _setLightBreaks() {
     const active = Math.max(1, Math.min(this.cascades, this.activeCascades || this.cascades))
@@ -588,9 +591,10 @@ export function createEnvironment(
     // The land's and cloud deck's shadows are part of the shadow graph: the first time either turns on builds the node anew.
     const land = landInGraph()
     const clouds = cloudsInGraph()
+    const shadowMap = Boolean(weatherCloudShadowMap.value)
     // Latch the compiled cascade count once constructed so uncovered Auto drops (e.g. Ultra 4 -> Cinematic 3 -> High 2 -> 0)
     // never call light.dispose() or recompile lit scene shaders (#408). Unused outer cascades skip shadow-map draws.
-    if (csm && cascades <= cascadeCount && csm.land === land && csm.clouds === clouds) {
+    if (csm && cascades <= cascadeCount && csm.land === land && csm.clouds === clouds && csm.cloudShadowMap === shadowMap) {
       csm.enabled.value = enabled
       csm.activeCascades = cascades
       csm.resetCadence()
@@ -630,6 +634,7 @@ export function createEnvironment(
     csm.enabled.value = enabled
     csm.land = land
     csm.clouds = clouds
+    csm.cloudShadowMap = shadowMap
     csm.fade = !flashSwitches.shadowFade0
     ;(light.shadow as unknown as { shadowNode: unknown }).shadowNode = csm
   }
@@ -901,10 +906,13 @@ export function createEnvironment(
     castForPreparation()
     sky.discoverViewLut(game.renderer)
     reflections.discover()
+    const map = ensureCloudShadowMap()
+    if (map && game.renderer) map.discover(game.renderer, cloudShadowFrame)
   }
   const prepareWorldDraw = () => {
     castForPreparation()
     prepareReflections()
+    if (weatherCloudShadowMap.value && game.renderer) syncCloudShadow(true)
   }
   const prepareReflections = () => {
     sky.updateViewLut(game.renderer)
@@ -939,7 +947,12 @@ export function createEnvironment(
   let cloudVolumeShare = 1, fairDomeShare = 0
   /** The cloud shadow and limb shaft strengths as last seen, for the handover across a level step (#954). */
   const stepHold = newStepHold()
-  const cloudShadowFrame: CloudShadowFrame = {
+  let cloudShadowMap: CloudShadowMap | null = null
+  const ensureCloudShadowMap = (): CloudShadowMap | null => {
+    if (!weatherCloudShadowMap.value || !game.renderer) return null
+    return (cloudShadowMap ??= new CloudShadowMap(resolvedQualityProfile()))
+  }
+  const cloudShadowFrame: CloudShadowMapFrame = {
     setting: 0, lightY: 1, light: { x: 0, y: 1, z: 0 }, cover: 0, planetCover: 0, atmosphere: 0, matchesClouds: false,
     base: 300, thickness: 160, worldSize: 2048, cells: 17, driftX: 0, driftZ: 0, speed: 0, weatherAmount: 1, weatherTexture: null,
   }
@@ -967,13 +980,14 @@ export function createEnvironment(
   const ensureWeatherResolution = (): boolean => {
     if (!weatherMap.ensureResolution()) return false
     syncCloudShadowTexture(weatherMap.texture)
+    cloudShadowMap?.syncWeatherTexture(weatherMap.texture)
     if (atmoShade.strength > 0) setAtmoShadeMaps(skyShade.texture, weatherMap.texture)
     else setAtmoShadeMaps(null, null)
     return true
   }
 
   // A paused capture can switch the cloud graph between simulation updates.
-  const syncCloudShadow = () => {
+  const syncCloudShadow = (forceFullShadowMap = false) => {
     ensureWeatherResolution()
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
     // Fair Alpine keeps its 3D volumetric deck at every altitude (#800): never suppress deck shadows.
@@ -998,7 +1012,14 @@ export function createEnvironment(
     f.speed = clouds.speed
     f.weatherAmount = postCloudWeather.value
     f.weatherTexture = weatherMap.texture
+    f.weatherRevision = weatherMap.revision
+    f.weatherVersion = weatherMap.version
+    f.spread = postCloudBaseSpread.value
+    f.usualKind = Math.min(1, Math.max(0, 0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil))
+    f.anvilScale = strata.anvil * 0.3
     updateCloudShadow(f)
+    const map = ensureCloudShadowMap()
+    if (map && game.renderer) map.update(game.renderer, f, forceFullShadowMap)
   }
 
   // One weather for everyone (#954) is another shader wherever cloud noise turns, so a switch of it waits for the
@@ -1028,6 +1049,9 @@ export function createEnvironment(
     }
     else if (id === landShadow.def.id) { if (csm?.land !== landInGraph()) buildLight(P.shadowQuality.value); rebuildHemi() }
     else if (id === weatherCloudShadows.def.id) { if (csm?.clouds !== cloudsInGraph()) buildLight(P.shadowQuality.value) }
+    else if (id === weatherCloudShadowMap.def.id) {
+      if (csm && csm.cloudShadowMap !== Boolean(weatherCloudShadowMap.value)) buildLight(P.shadowQuality.value)
+    }
     else if (id === P.skyPresetPicker.def.id) {
       const name = SKY_PRESET_NAMES[(value as number) - 1]
       if (name) {
@@ -2184,6 +2208,8 @@ export function createEnvironment(
       atmoShade.strength = 0
       atmoShade.crisp = 0
       resetCloudShadow()
+      cloudShadowMap?.dispose()
+      cloudShadowMap = null
       banks.dispose()
       terrainShade.dispose()
       skyShade.dispose()
