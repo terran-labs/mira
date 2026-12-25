@@ -13,6 +13,7 @@ import {
   hasSweepsScript,
   readSweepsResult,
   sweepsVerdict,
+  currentSweeps,
   sweepsResultPath,
   browserNotes,
   browsersOfScript,
@@ -553,6 +554,24 @@ test('the long sweeps are one report line at promotion and never refuse it', asy
   assert.match(sweepsVerdict(undefined).line, /the receipt says nothing about them/)
   assert.equal(sweepsVerdict(absent).line, 'LONG SWEEPS: none at this commit, nothing to run.')
 
+  // The fault (#1103, review): the machine that made the receipt could not read the commit, wrote
+  // "not present", and the promotion repeated it as "nothing to run" for sweeps that never ran.
+  // With no result file the receipt's entry counts only when it is a real pass.
+  const forgotten = currentSweeps({ receiptEntry: absent, fileResult: null, commit, present: true, path: '/stable/tiers/sweeps.json' })
+  assert.deepEqual([forgotten.ok, forgotten.counted], [false, 'no saved result'])
+  assert.equal(sweepsVerdict(forgotten, { required: true }).refuse, true)
+  const unread = currentSweeps({ receiptEntry: absent, fileResult: null, commit, present: null })
+  assert.equal(unread.ok, false, 'a commit git cannot read is not a commit without sweeps')
+  assert.match(unread.reason, /git on this machine cannot read a54c0cbfd/)
+  assert.equal(currentSweeps({ receiptEntry: absent, fileResult: null, commit, present: false }).ok, true, 'no script at a commit git can read: nothing to run')
+  assert.equal(currentSweeps({ receiptEntry: passed, fileResult: null, commit, present: null }), passed, 'a real pass in the receipt stands')
+  assert.equal(currentSweeps({ receiptEntry: passed, fileResult: { ...result, passed: false, check: { ...result.check, ok: false } }, commit, present: true }).ok, false, 'the file beside the receipt is newer than the receipt')
+  assert.equal(currentSweeps({ receiptEntry: passed, fileResult: {}, commit, present: true }).counted, 'unreadable result')
+  // The setting refuses a promotion. The M5's own run promotes nothing and must not say it does.
+  const onM5 = sweepsVerdict(forgotten, { required: true, promoting: false })
+  assert.equal(onM5.refuse, false)
+  assert.match(onM5.line, /A promotion of this build will be refused \(MIRA_SWEEPS_REQUIRED=1\)\.$/)
+
   // NOTE and LOOK under the summary, and a missing or failed sweep leaves the tier passing with its receipt.
   const report = () => ({ tier: 'production', id: 'frozen-x', passed: true, checks: [{ name: 'gl-error-probe', ok: true, counted: '2/2' }], reports: [] })
   assert.match(formatSummary({ ...report(), reports: [passed] }), /NOTE  long-sweeps\s+files 7\/7, tests 41\/41, saved .*\(report only\)/)
@@ -619,7 +638,8 @@ test('the production tier refuses without a saved core browser pass, and --only 
   // single checks added up to a receipt nobody ran in full.
   const dir = mkdtempSync(join(tmpdir(), 'mira-tier-core-'))
   try {
-    const commit = 'a54c0cbfdf8a3d775adfa91556f5eb7b232110bd'
+    // A commit no clone has: git here cannot read it, as on a machine that never fetched the beta.
+    const commit = '0123456789abcdef0123456789abcdef01234567'
     mkdirSync(join(dir, 'frozen/dist'), { recursive: true })
     mkdirSync(join(dir, 'tiers'))
     writeFileSync(join(dir, 'frozen/dist/build.json'), JSON.stringify({ id: 'frozen-a', version: 'v26.12.2407', commit }))
@@ -667,6 +687,8 @@ test('the production tier refuses without a saved core browser pass, and --only 
     writeFileSync(receipt, JSON.stringify({
       tier: 'production', format: RECEIPT_FORMAT, id: 'frozen-a', fingerprint: 'fp-a', content: hashFrozenCopy(frozen), passed: true, ranBy,
       checks: names.map((name) => ({ name, ok: true, counted: 'ok', ranBy, ...(name === 'browser-core' ? { expected: 10 } : {}) })),
+      // What the M5 wrote when its git could not read the commit. The promotion must not repeat it.
+      reports: [{ name: 'long-sweeps', ok: true, counted: 'not present at this commit (no npm run test:sweeps)' }],
     }))
     const promote = () => spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'production',
       '--frozen', frozen, '--fingerprint', 'fp-a', '--receipt', receipt, '--require-receipt'], { encoding: 'utf8', env: { ...env, MIRA_HEAVY_TIMEOUT_S: '600' } })
@@ -679,6 +701,11 @@ test('the production tier refuses without a saved core browser pass, and --only 
       '--frozen', frozen, '--fingerprint', 'fp-a', '--receipt', receipt, '--require-receipt'], { encoding: 'utf8', env: { ...env, MIRA_HEAVY_TIMEOUT_S: '600', MIRA_SWEEPS_REQUIRED: '1' } })
     assert.equal(required.status, 1, 'with the setting on, a promotion without a sweeps pass is refused')
     assert.match(required.stdout, /This promotion is refused \(MIRA_SWEEPS_REQUIRED=1\)/)
+    // The same receipt found by a run that promotes nothing (the M5's own) is not a refusal.
+    const plain = spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'production',
+      '--frozen', frozen, '--fingerprint', 'fp-a', '--receipt', receipt, '--allow-short-timeout'], { encoding: 'utf8', env: { ...env, MIRA_HEAVY_TIMEOUT_S: '600', MIRA_SWEEPS_REQUIRED: '1' } })
+    assert.equal(plain.status, 0, plain.stderr + plain.stdout)
+    assert.match(plain.stdout, /NOT PASSED ON THIS BUILD .*A promotion of this build will be refused/)
     writeFileSync(join(frozen, 'dist/build.json'), JSON.stringify({ id: 'frozen-a', version: 'v26.12.2407', commit }) + ' ')
     const changed = promote()
     assert.equal(changed.status, 1)
@@ -686,6 +713,15 @@ test('the production tier refuses without a saved core browser pass, and --only 
     assert.match(changed.stderr, /NO PRODUCTION RECEIPT/)
     writeFileSync(join(frozen, 'dist/build.json'), JSON.stringify({ id: 'frozen-a', version: 'v26.12.2407', commit }))
     rmSync(receipt)
+
+    // The fault (#1103, review): a promotion that runs the checks here (the override, no receipt)
+    // never asked about the sweeps. With the setting on it is refused before the first check.
+    const overridden = spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'production',
+      '--frozen', frozen, '--fingerprint', 'fp-a', '--receipt', receipt, '--allow-short-timeout'], { encoding: 'utf8', env: { ...env, MIRA_HEAVY_TIMEOUT_S: '600', MIRA_TIER_PROMOTING: '1', MIRA_SWEEPS_REQUIRED: '1' } })
+    assert.equal(overridden.status, 1, overridden.stderr + overridden.stdout)
+    assert.match(overridden.stdout, /^LONG SWEEPS: NOT PASSED ON THIS BUILD .*This promotion is refused/m)
+    assert.match(overridden.stdout, /No check was started\./)
+    assert.doesNotMatch(overridden.stdout, /^-- /m, 'no check started')
 
     // A receipt is for the tier as written: a full run with a probe pointed at one level is refused.
     const narrowed = spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'production',
@@ -843,8 +879,12 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   assert.ok(!/CORE_LINE "\$CORE_RESULT".*\|\| fail/.test(release), 'a failed core browser run must not fail the beta')
   // The long sweeps: release.sh only prints the line to queue, after BETA OK, and says so when the
   // commit has no such script. It never runs them itself.
-  assert.ok(at('run $COMMIT_FULL long-sweeps --limit 2000') > at('echo "BETA OK:'))
-  assert.match(release, /nexus-queue\.py add --by <your thread id> run \$COMMIT_FULL long-sweeps/, 'the printed line names a thread, so the queue tells somebody')
+  // 1200 is the queue's day limit: a longer ask is held until midnight, and every promotion on
+  // the day of its beta then read NOT PASSED for sweeps that take a minute and a half.
+  assert.ok(at('run $COMMIT_FULL long-sweeps --limit 1200') > at('echo "BETA OK:'))
+  // --by: the queue tells somebody. --base: the record commit moves the branch a minute after the
+  // beta, and without it the next beta's sweeps make this job stale and it is skipped unrun.
+  assert.match(release, /nexus-queue\.py add --base --by <your thread id> run \$COMMIT_FULL long-sweeps/)
   assert.match(release, /are not present at \$COMMIT: nothing to queue/)
   assert.ok(!/^\s*(?:node tools\/release-tiers\.mjs sweeps|npm run test:sweeps)/m.test(release), 'release.sh must not run the sweeps')
   assert.ok(at('# --- Deploy') < at('\n  DEPLOYED=1\n'))
@@ -1167,5 +1207,5 @@ test('a promotion reads the cave driving report Nexus made of the exact commit a
   const lines = []
   assert.equal(await finishProductionTier({ report: { ...passing }, runReport: async () => readNexusCaveReport(short, { commit, tree }), log: (line) => lines.push(line) }), 0)
   assert.match(lines.join('\n'), /LOOK  cave-drive-report\s+1 worlds, 60 drives, 2 stopped short/)
-  assert.match(nexusCaveHowTo(commit, '/x/cave.json'), /add run a{40} cave-drive-report --limit 1200 -- 'bash "\$HOME\/mira-runner\/nexus-cave\.sh"'/)
+  assert.match(nexusCaveHowTo(commit, '/x/cave.json'), /add --base --by <your thread id> run a{40} cave-drive-report --limit 1200 -- 'bash "\$HOME\/mira-runner\/nexus-cave\.sh"'/)
 })
