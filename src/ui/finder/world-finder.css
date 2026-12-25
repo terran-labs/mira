@@ -1,8 +1,9 @@
 /* Search in the world (#1155): the card under Search (WorldFinder.ts) and the chip in the bottom
    strip (GuideChip.ts). --guide is the marker's colour, set from hud.guideHue by WorldGuide.ts. */
 .mira-shell.exploration-ui .world-inspector .world-finder {
-  flex: 0 1 auto; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; min-height: 0;
-  max-height: min(52dvh, 460px); padding: 12px 6px 8px; color: var(--s3-ink);
+  /* Never squeezed by the settings under it: they scroll in what is left. */
+  flex: 0 0 auto; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; min-height: 0;
+  max-height: min(46dvh, 460px); padding: 12px 6px 8px; color: var(--s3-ink);
 }
 .mira-shell .world-finder[hidden], .mira-shell .world-finder [hidden] { display: none !important; }
 /* The empty field's categories lie over the cards, so opening them moves nothing. */
@@ -46,7 +47,12 @@ html[data-glass-material] .mira-shell.exploration-ui[data-ui-frost="off"] .world
 /* One open panel has the whole stack on touch and small screens; the finder leaves with Search. */
 html .mira-shell.exploration-ui .world-inspector.is-single > .world-finder { display: none; }
 @media (pointer: coarse) { .mira-shell.exploration-ui .world-inspector button.finder-chip { min-height: 44px; padding: 0 14px; } }
-@media (max-height: 500px) { .mira-shell.exploration-ui .world-inspector .world-finder { max-height: 60dvh; gap: 6px; padding-top: 8px; } }
+@media (max-height: 500px) { .mira-shell.exploration-ui .world-inspector .world-finder { max-height: 42dvh; gap: 6px; padding-top: 8px; } }
+/* The room under the top row that the cards keep on a tall desktop (exploration.css, "Room under the top row") goes to whichever comes first. */
+@media (min-height: 701px) and (min-width: 701px) {
+  .mira-shell.exploration-ui .world-inspector .world-finder { margin-top: calc(var(--edge-top) - 7px); }
+  .mira-shell.exploration-ui .world-inspector:not(.lobby-settings) > .world-finder:not([hidden], .is-over) + .wi-cards { margin-top: 0; }
+}
 
 /* The chip: one line, the clear button a full thumb wide. */
 .mira-shell .guide-chip {
