@@ -767,7 +767,9 @@ export function planFlight(
   const perches = air.perches?.length ? [...air.perches] : surveyed!.perches
   const paths: FlightPath[] = []
   let lead: Circuit | undefined, leadPhase = 0, leadPath: FlightPath | undefined
-  // Two seats each and no sharing: a hawk and a raven given the same one sat inside each other.
+  // Reserve a seat for each remaining lead before offering a second one.
+  // Mates and the rest of the raven group take their lead's circuit.
+  let leads = specs.filter((spec, i) => !i || !spec.follows).length
   let free = perches
   specs.forEach((spec, i) => {
     let c: Circuit, phase: number
@@ -779,8 +781,10 @@ export function planFlight(
       c = beside(world, lead, spec.follows)
       phase = leadPhase - spec.follows.behind
     } else {
-      if (free.length < 2) free = perches
-      c = layOut(world, spec, thermals, free, home, i)
+      if (!free.length) free = perches
+      const available = free.length > leads ? free : free.slice(0, 1)
+      leads--
+      c = layOut(world, spec, thermals, available, home, i)
       const taken = c.used
       free = free.filter(p => !taken.includes(p))
       phase = (hash(world.seed ^ 0xf17, i) % 4096) / 4096 * c.t
