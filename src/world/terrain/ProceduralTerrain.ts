@@ -2044,8 +2044,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
-  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetReply | undefined {
-    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others)
+  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], lifting?: boolean): MeetReply | undefined {
+    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others, lifting)
   }
 
   /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */

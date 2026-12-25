@@ -53,6 +53,8 @@ export interface LinkWorld {
   planet?: string
   /** The people who stand somewhere already, as far as they have been heard from: the start and its lens keep clear of them. */
   others?: readonly { x: number; y: number; z: number }[]
+  /** The cover is about to lift: the last time a start is asked for (`MeetStart.lifts`). */
+  lifting?: boolean
 }
 
 export interface LinkStart {
@@ -125,11 +127,11 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       used = true
       return start as MeetStart
     },
-    again({ terrain, aspect, others }) {
-      const start = used && animal !== undefined ? terrain.meetStart?.(animal, aspect, others) : undefined
+    again({ terrain, aspect, others, lifting }) {
+      const start = used && animal !== undefined ? terrain.meetStart?.(animal, aspect, others, lifting) : undefined
       if (!start) return undefined
       if (!start.position) { log('[meet] somebody is there already, and there is no room for one more; starting at the pad'); return null }
-      log(`[meet] somebody is there already; starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}`)
+      log(`[meet] ${lifting ? 'the cover lifts' : 'somebody is there already'}; starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}`)
       return start as MeetStart
     },
   }

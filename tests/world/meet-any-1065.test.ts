@@ -66,8 +66,8 @@ function worldOf(planet: RecipeId) {
 
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
 it('keeps a vehicle company beside every animal that notices one, on each world, and nowhere else', () => {
-  const quiet = new Set(['cinder-moth'])
-  for (const planet of ['alpine', 'ice', 'volcanic', 'desert', 'badlands', 'swamp'] as const) {
+  const quiet = new Set(['cinder-moth', 'great-whale-calf'])
+  for (const planet of ['alpine', 'ice', 'volcanic', 'desert', 'badlands', 'swamp', 'archipelago'] as const) {
     const { fauna, ground, size } = worldOf(planet)
     try {
       fauna!.update(1)

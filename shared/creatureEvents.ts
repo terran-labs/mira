@@ -35,6 +35,7 @@ export const CREATURE_PLANS = {
   sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4,
   // 5 belongs to Bigfoot in the Alpine treeline.
   mireWaft: 6,
+  tropicWhales: 7,
   fireChime: 8,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
@@ -58,6 +59,8 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.fireChime]: [1],
   // Only the first gardener leaves its mushroom to welcome a visitor.
   [CREATURE_PLANS.mireWaft]: [1],
+  // Only the two adults stand watch. The calf stays below.
+  [CREATURE_PLANS.tropicWhales]: [2],
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */

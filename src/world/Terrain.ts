@@ -68,6 +68,10 @@ export interface MeetStart extends MeetAnswer, SpawnPoint {
   beside: readonly { x: number; z: number }[]
   /** What was found, for the console line. */
   note: string
+  /** The vehicle lent for this visit, where the start is on the water. The one the player chose stays their choice. */
+  lend?: 'hovercraft'
+  /** The place depends on the moment the player first sees the world: it is asked for once more as the cover lifts. */
+  lifts?: boolean
 }
 
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
@@ -185,7 +189,7 @@ export interface Terrain {
    * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height;
    * `others` are the people who stand somewhere already.
    */
-  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], lifting?: boolean): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */

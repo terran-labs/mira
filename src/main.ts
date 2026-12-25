@@ -115,8 +115,8 @@ async function main(): Promise<void> {
   // reload resumes where the player drove to. Read once here; the start is asked for once, at the first arrival, when the
   // room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
   const linkStart = readLinkStart(query, undefined, reloaded)
-  let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
-  const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again = false) => {
+  let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined, linkLifts = false
+  const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again: boolean | 'lifting' = false) => {
     // Nobody is moved once they can see the world.
     if (again && game.worldInView) return undefined
     const room = hostControls()
@@ -128,10 +128,14 @@ async function main(): Promise<void> {
       aspect: game.camera.aspect,
       planet: currentPlanet().id,
       others,
+      lifting: again === 'lifting',
     })
     // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
     if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) return undefined
+    // On the water: a hull lent for this visit. What the player chose stays chosen, and the next visit has it again.
+    if (start.lend && slot.current.kind !== start.lend && swapVehicle(start.lend)?.kind !== start.lend) return undefined
+    linkLifts = start.lifts === true
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
       ground: (x, z) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
       clear: (x, z, r) => terrain.meetClear?.(x, z, r) ?? true,
@@ -954,6 +958,7 @@ async function main(): Promise<void> {
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
+    if (first && linkLifts) sessionNetwork?.placeAsCoverLifts()
     preparedArrival = true
     if (first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)) {
       shell.entryTint(saved?.colors)

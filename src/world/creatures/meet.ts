@@ -43,6 +43,7 @@ export const MEET = {
   chime: { planet: 'volcanic', lives: 'A Chime sings' },
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
   waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
+  'great-whale': { planet: 'archipelago', lives: 'Great whales live' },
 } as const satisfies Record<string, MeetEntry>
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
@@ -110,6 +111,19 @@ export interface MeetAbout {
   camp?: MeetCamp
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
   view?: { entry: { x: number; z: number }; eye: Place; aim: Place }
+  /** For one that lives in open water: where a visitor's hull rests to meet it, if they see the world from room time `t` on. */
+  seat?(t: number): MeetSeat
+}
+
+/** A place to meet an animal from on the water, in a hull lent for the visit. */
+export interface MeetSeat {
+  /** Which of the family is met there. */
+  who: number
+  /** Where the hull rests, and after it the places of others who open the same link. */
+  places: readonly { x: number; z: number }[]
+  /** Where its face comes to rest over the water, and in how many seconds it shows there. */
+  aim: Place
+  up: number
 }
 
 /** Where a member of a walking plan is at room time `t`, how tall it is and where the rest of its group are. */
@@ -363,6 +377,29 @@ export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly 
   }
   const heading = Math.atan2(near(x - aim.x), near(z - aim.z))
   return pose && { ...spot, heading, look: heading, distance: Math.hypot(near(aim.x - x), near(aim.z - z)), seen: true, pose }
+}
+
+/** A lens over the water: how far from the face, how far over the calm sea, and the least water under a hull, metres. */
+const SEAT_BACK = 12, SEAT_UP = 2.2, SEAT_DEEP = 3
+/**
+ * The start on the water beside an animal that comes up: a hull at rest, its nose to where the face shows, and a lens between them that
+ * waits there and never moves. Whoever stands there already keeps their place, and the next hull rests beside theirs, behind their lens.
+ * Undefined where there is no room or no water.
+ */
+export function meetSeat(seat: MeetSeat, ground: MeetGround, aspect: number = MEET_ASPECT, others: readonly Place[] = []): MeetSpot | undefined {
+  const { aim } = seat, size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
+  const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect)
+  for (const place of seat.places) {
+    const x = near(place.x), z = near(place.z), y = ground.liquidHeightAt(x, z)
+    if (!(y - ground.heightAt(x, z) > SEAT_DEEP) || ground.lavaAt(x, z) || ground.clear?.(x, z, HULL + HULL_ROOM) === false) continue
+    if (others.some(one => Math.hypot(near(one.x - x), near(one.z - z)) < APART)) continue
+    const dx = near(x - aim.x), dz = near(z - aim.z), distance = Math.hypot(dx, dz), way = Math.atan2(dx, dz)
+    const eye = { x: near(aim.x + Math.sin(way) * SEAT_BACK), y: y + SEAT_UP, z: near(aim.z + Math.cos(way) * SEAT_BACK) }
+    if (distance < SEAT_BACK + HULL + HULL_ROOM || !(ground.liquidHeightAt(eye.x, eye.z) > ground.heightAt(eye.x, eye.z))) continue
+    const pitch = Math.atan2(aim.y - eye.y, SEAT_BACK * Math.cos(turned)) - Math.atan((VIEW_UP - .5) * 2 * MEET_LENS)
+    return { x, y, z, heading: way, look: way - asideAt(distance, aspect), distance, seen: true, pose: { ...eye, yaw: way - turned, pitch, near: NEAR, still: 1 } }
+  }
+  return undefined
 }
 
 /** How far round from the way to the vehicle the lens is tried, as the animal sees it, radians: never more than 60 degrees, so its face is to the lens. */
@@ -622,11 +659,12 @@ export type MeetReply = MeetStart | (MeetAnswer & { position?: undefined })
  * for, where it will be as the arrival's cover lifts.
  * `others` are the people who stand there already: a link is shared, and the next to open it is not put before their lens, nor
  * given one that stands at their vehicle. Of an animal that answers only near, they get no start where it does not hear them.
+ * `lifting`: the cover is about to lift, so the time is now and not some seconds on. Only one met on the water asks (`MeetAbout.seat`).
  *
  * One of a herd may have a neighbour standing before its face, and the lens, which looks through nobody, shows its back (nine of 64
  * capybara starts, 25 December 2026). Then the neighbour is met, if its own face is free, and else the one asked for all the same.
  */
-export function meetReply(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others: readonly Place[] = []): MeetReply | undefined {
+export function meetReply(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others: readonly Place[] = [], lifting = false): MeetReply | undefined {
   const here = ask(now)
   if (!here) return undefined
   const about = here.about?.(), camp = about?.camp, home = about?.home ?? here.x, hour = about?.hour
@@ -651,6 +689,11 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       for (const most of [0, OWN_NEAR, IN_MINE]) for (const place of [undefined, ...places]) spot ??= meetCamp(camp, ground, aspect, crowd, place, most)
     }
     return reply(camp.hearth, spot ?? fire, 'the family at its fire')
+  }
+  if (about?.seat) {
+    const seat = about.seat(now + (lifting ? 0 : MEET_LATER)), best = meetSeat(seat, ground, aspect, others)
+    if (!best) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
+    return { ...reply(seat.aim, best, `afloat, ${best.distance.toFixed(0)} m from number ${seat.who + 1}, ${seat.up > 0 ? `up in ${seat.up.toFixed(0)} s` : 'who is up'}`), lend: 'hovercraft', lifts: true, beside: seat.places.slice(1) }
   }
   const first = ask(now + MEET_LATER) ?? here
   // Two who tend one place are seen together from where the way to it begins, so neither is met in the other's stead.

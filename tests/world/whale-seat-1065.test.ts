@@ -1,0 +1,101 @@
+/**
+ * A link to a great whale (#1065) opens on the water, in a hull lent for the visit. The bugs this would catch: nobody up while the
+ * visitor looks, though at night one of the two always is; a lens that looks past her; and two friends put into one hull.
+ */
+import { expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { meetReply, meetThrough, MEET_LATER, type MeetGround } from '../../src/world/creatures/meet'
+import { whaleSeat } from '../../src/world/creatures/seaFauna/whaleSeat'
+import { WHALE_DEPTH, type WhaleSite } from '../../src/world/creatures/seaFauna/whaleSite'
+import { WhaleSky, WhaleWatch, watchClock } from '../../src/world/creatures/seaFauna/whaleWatch'
+import { WhaleVisitor } from '../../src/world/creatures/seaFauna/whaleVisitor'
+import { hourWhere } from '../../src/world/sky/hourWhere'
+import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { wrapCoord, wrapDistance } from '../../shared/wrap'
+
+const SIZE = 2048, T = 1_800_000_000, SCREENS = [1.6, 390 / 844]
+const site = (scale: number, x = 1010): WhaleSite => ({ x, z: 300, bearing: 1.3, scale, depth: WHALE_DEPTH }) as WhaleSite
+const ground: MeetGround = { heightAt: () => -62, liquidHeightAt: () => 0, lavaAt: () => false, upAt: () => 1, size: SIZE }
+
+/** The hour at the family's home, held still for the test. */
+function at<R>(hour: number, home: WhaleSite, run: () => R): R {
+  const before = [sunDayLength.value, sunTimeOfDay.value] as const
+  try {
+    sunDayLength.value = 0
+    sunTimeOfDay.value = (sunTimeOfDay.value + hour - hourWhere(home.x, SIZE, T) + 48) % 24
+    return run()
+  } finally { [sunDayLength.value, sunTimeOfDay.value] = before }
+}
+const linkTo = (home: WhaleSite, now: number, aspect: number, others: readonly { x: number; y: number; z: number }[] = [], lifting = true) =>
+  meetReply('great-whale', () => ({ x: home.x, y: -8, z: home.z, hx: 1, hz: 0, about: () => ({ home: home.x, hour: 23, way: [], seat: t => whaleSeat(home, SIZE, 0, t) }) }), now, ground, aspect, others, lifting)
+
+/** The live animal, awake for half a minute before the visitor is there, and where her eye is each tenth of a second after. */
+function live(home: WhaleSite, who: number, from: number, hull: { x: number; z: number }, seconds: number, night: boolean) {
+  const sky = new WhaleSky().at(home, SIZE, from), watch = new WhaleWatch(who), visitor = new WhaleVisitor(who)
+  const boat = { id: 1, x: hull.x, y: .7, z: hull.z, vx: 0, vz: 0, radius: 2.8 }, eyes: THREE.Vector3[] = []
+  for (let i = -300; i <= seconds * 10; i++) {
+    const t = from + i * .1, here = i < 0 ? [] : [boat]
+    watch.update(home, SIZE, 0, t, .1, sky, visitor.pick(here, watch.position, SIZE, 0, t, watchClock(t + home.bearing * 13 + 43 * who), night), here)
+    if (i >= 0) eyes.push(new THREE.Vector3(9.64 * home.scale, 0, 0).applyQuaternion(watch.turn).add(watch.position))
+  }
+  return eyes
+}
+
+it('has a great whale up before its visitor in seconds at night, in the picture of a phone and a desktop, at any moment of the watch', () => {
+  // Each moment of her 108 seconds, for the smallest family and the largest, one of them across the seam of the world.
+  for (const home of [site(.75), site(1), site(1, 1023)]) at(23, home, () => {
+    for (let c = 0; c < 108; c += 6) for (const aspect of SCREENS) {
+      const now = T + c, start = linkTo(home, now, aspect), say = `scale ${home.scale}, ${c} s, ${aspect.toFixed(1)}`
+      expect(start?.position && start.pose, `${say}: no start`).toBeDefined()
+      const { x, z } = start!.position!, pose = (start as { pose: Parameters<typeof meetThrough>[0] }).pose
+      expect(start!.position && start.lend, say).toBe('hovercraft')
+      const eyes = live(home, whaleSeat(home, SIZE, 0, now).who, now, { x, z }, 20, true), first = eyes.findIndex(eye => eye.y > .3)
+      expect(first, `${say}: nobody comes up`).toBeGreaterThanOrEqual(0)
+      expect(first, `${say}: a long wait at an empty sea`).toBeLessThan(100)
+      for (const eye of eyes.slice(first, first + 60).filter(one => one.y > .3)) {
+        const shown = meetThrough(pose, eye.x, eye.y, eye.z, aspect, SIZE)
+        expect(shown.ahead > 5 && shown.at > .15 && shown.at < .85 && shown.up > .335 && shown.up < .7, `${say}: she is out of the picture`).toBe(true)
+      }
+    }
+  })
+})
+
+it('looks by day where she comes up to whoever waits', () => {
+  const home = site(1)
+  at(12, home, () => {
+    for (let c = 0; c < 108; c += 12) {
+      const now = T + c, start = linkTo(home, now, 390 / 844), eyes = live(home, 0, now, start!.position!, 20, false), first = eyes.findIndex(eye => eye.y > .1)
+      expect(first, `${c} s: she never comes`).toBeGreaterThanOrEqual(0)
+      const eye = eyes[Math.min(first + 20, eyes.length - 1)], shown = meetThrough((start as { pose: Parameters<typeof meetThrough>[0] }).pose, eye.x, eye.y, eye.z, 390 / 844, SIZE)
+      expect(shown.at > .1 && shown.at < .9 && shown.up > .335 && shown.up < .7, `${c} s: she is out of the picture`).toBe(true)
+    }
+  })
+})
+
+it('rests each friend in a hull of their own, out of the first picture, and nobody on land or in a sixth hull', () => {
+  const home = site(1)
+  at(23, home, () => {
+    const hulls: { x: number; y: number; z: number }[] = [], first = linkTo(home, T, 1.6)
+    for (let i = 0; i < 5; i++) {
+      const start = linkTo(home, T, 1.6, hulls)
+      expect(start?.position, `visitor ${i + 1}: no place`).toBeDefined()
+      const { x, y, z } = start!.position!
+      for (const other of hulls) expect(wrapDistance(x, z, other.x, other.z, SIZE), `visitor ${i + 1}: in another's hull`).toBeGreaterThan(7)
+      const shown = meetThrough((first as { pose: Parameters<typeof meetThrough>[0] }).pose, x, y + 1, z, 1.6, SIZE)
+      expect(shown.ahead > .1 && shown.at > 0 && shown.at < 1, `visitor ${i + 1}: a hull in the picture`).toBe(false)
+      hulls.push({ x: wrapCoord(x, SIZE), y, z })
+    }
+    expect(linkTo(home, T, 1.6, hulls)?.position).toBeUndefined()
+    // A shoal under the hull is no place for it.
+    const shoal = meetReply('great-whale', () => ({ x: home.x, y: -8, z: home.z, hx: 1, hz: 0, about: () => ({ home: home.x, hour: 23, way: [], seat: t => whaleSeat(home, SIZE, 0, t) }) }), T, { ...ground, heightAt: () => -2 }, 1.6)
+    expect(shoal?.position).toBeUndefined()
+  })
+})
+
+it('chooses who is met as the cover lifts, and for the arrival some seconds before by when it will', () => {
+  const home = site(1)
+  at(23, home, () => {
+    const early = linkTo(home, T - MEET_LATER, 1.6, [], false), lifting = linkTo(home, T, 1.6)
+    expect(early!.position).toEqual(lifting!.position)
+  })
+})
