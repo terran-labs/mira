@@ -222,7 +222,9 @@ async function main() {
   if (fern) {
     const geometry = view === 'far' ? largeFern(seed, 'far', look) : view === 'mid' ? mid : hero
     const fernMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 })
-    fernMaterial.opacityNode = fernCoverage()
+    const coverage = fernCoverage()
+    fernMaterial.opacityNode = coverage
+    fernMaterial.maskShadowNode = coverage.greaterThan(0.5)
     fernMaterial.alphaTest = 0.5
     fernMaterial.alphaToCoverage = true
     useSubsurfaceLighting(fernMaterial, float(1), LEAF_TINT, false)
