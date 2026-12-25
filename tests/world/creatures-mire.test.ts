@@ -187,8 +187,8 @@ it.each([373048,7])('grazes the mother and calf on even ground near the start, t
       pair.forEach((root,i) => {
         let down = 0, still = 0
         legs[i].forEach((foot,k) => {
-          // The ankle is .032 m over the sole.
-          foot.localToWorld(paw.set(0,-.032,0))
+          // A foot's joint lies at its sole (solveLimb in creatures/rig.ts).
+          foot.getWorldPosition(paw)
           const gap = paw.y-sampler.heightAt(paw.x,paw.z)
           expect(gap,root.name+' paw under the turf at '+j/8).toBeGreaterThan(-.01)
           expect(gap,root.name+' paw in the air at '+j/8).toBeLessThan(.1)
@@ -233,9 +233,9 @@ it.each([90210,41])('stands the wading heron on the rise near the start, everybo
       camera.position.copy(wader.position)
       family.update(j/8+1)
       scene.updateMatrixWorld(true)
-      // It steps, and rests on one leg: one foot always carries it, and neither goes into the ground. The ankle is .01 m over the sole.
+      // It steps, and rests on one leg: one foot always carries it, and neither goes into the ground.
       const gaps = feet.map(foot => {
-        foot.localToWorld(sole.set(0,-.01,0))
+        foot.getWorldPosition(sole)
         const ground = sampler.heightAt(sole.x,sole.z)
         expect(ground).toBeGreaterThan(water+1)
         return sole.y-ground
