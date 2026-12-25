@@ -2038,17 +2038,21 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const streamFrequency = uniform(riverCausticScale.value).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
   // A fall is a thin sheet, however long the sight line down it: its lip is not deep water.
   const sheet = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
-  const behind = (distance: N, marked?: N): N => least && marked ? mix(distance, distance.max(sightPath(least.min(20), grazingHere)), marked) : distance
+  // What a receiver marked in part is hidden by: a share of the cover, not of the metres, because water darkens so fast
+  // with its depth that half the metres hide nearly all.
+  const hiding = (distance: N, marked: N | undefined, cover: (metres: N) => N): N => least && marked
+    ? mix(cover(distance), cover(distance.max(sightPath(least.min(20), grazingHere))), marked)
+    : cover(distance)
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
     marked: least !== undefined,
-    opacity: (distance, marked) => callWaterOpacity(float(0), foamOpacity, sheet(behind(distance, marked)), extinction, opticalGrazing),
+    opacity: (distance, marked) => hiding(distance, marked, metres => callWaterOpacity(float(0), foamOpacity, sheet(metres), extinction, opticalGrazing)),
     // What `least` hides it hides evenly: the light loses its colours to the water it really came through. By the
     // taken depth a pale shelf went through a glowing violet blue before it was gone.
     absorb: distance => absorbExtra(sheet(distance)),
     coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
     // Keep the bed's shore coverage over a hull just under the surface.
     // Receiver distance still drives the light transmitted through it.
-    coverageAt: (distance, marked) => max(max(shoreClear, hermite(behind(distance, marked), 0, invShoreFade)), foamOpacity)
+    coverageAt: (distance, marked) => max(max(shoreClear, hiding(distance, marked, metres => hermite(metres, 0, invShoreFade))), foamOpacity)
       .mul(inAirSurface)
       // A stream is all there within a few centimetres of its edge: clear water shows its stones
       // because it is clear, not because it is missing. Its foam still thins out over the shallows.

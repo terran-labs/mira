@@ -137,8 +137,11 @@ export const waterSceneCopy = uniform(0).setGroup(renderGroup).onRenderUpdate(fr
 /**
  * The alpha a marked receiver writes (SurfaceOptics.marked). Far below 0, because light drawn over it adds its whole
  * alpha however faint it is: over a mark of 0 a headlamp's cone cut a pale disc out of a crack's dark water (#1019).
+ * The mark is whole from MARK_WHOLE on, so about thirty lights may lie over it. Below that it counts by its share, so a
+ * hull's smoothed edge and thin glass over a marked thing keep their share of the picture.
  */
-export const WATER_MARK = -32
+export const WATER_MARK = -256
+const MARK_WHOLE = -224
 
 interface SurfaceOptics {
   opacity: (distance: N, marked?: N) => N
@@ -289,7 +292,7 @@ export function refractThrough(
               If(hasReceiver.greaterThan(0.5), () => {
                 const distance = sampleView.sub(positionView).length().toVar()
                 const copied = optics.marked ? colour.sample(sampleUv).level(float(0)).toVar() : undefined
-                const marked = copied ? copied.a.negate().clamp(0, 1).toVar() : undefined
+                const marked = copied ? copied.a.div(MARK_WHOLE).clamp(0, 1).toVar() : undefined
                 if (optics.coverageAt) cover.assign(optics.coverageAt(distance, marked))
                 const opacity = optics.opacity(distance, marked).toVar()
                 If(opacity.lessThan(0.998), () => {
