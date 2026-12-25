@@ -23,6 +23,9 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
     const rows = [[base-.006,-.002,0,.026,.032],[base+.012,.001,0,.028,.034],
       [base+plum.bill*.45,.004,0,.024,.025],[bill-.017,.001,0,.019,.018],
       [bill-.005,point*.38,0,.013,.011],[bill,point,0,.001,.001]]
+    if (plum.billDepth) {
+      for (const row of rows) row[3] *= plum.billDepth
+    }
     s.loft(tier === 2 ? [rows[0],rows[5]] : tier ? [rows[0],rows[2],rows[4],rows[5]] : rows,
       (_,top,_side,t) => mix(color(t < .33 ? plum.cere : 0x23232b),color(0xb2bfca),.15*Math.max(top,0)),
       { rings: [9,6,3][tier], steps: 1 })
@@ -133,6 +136,19 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
           [x-.025,.042+.061*h,.059*f,.002,.009]],
         (p,top,edge,u) => plum.nape(p,h,f,.28+.64*u).multiplyScalar(1-.27*Math.abs(edge)),
         { rings: 4, steps: 1, axis: [0,-f,h] })
+      }
+    }
+    if (plum.beard && !tier) {
+      // Ragged throat feathers grow back from the chin. The unequal
+      // points follow the neck and breast as the head turns above them.
+      for (let i = -5; i <= 5; i++) {
+        const side = i/5, z = .058*side
+        const y = -.118 + .048*side*side + .012*Math.cos(3*i)
+        const end = .129 + .012*Math.sin(4*i)
+        s.loft([[end,y,z,.001,.002],[.166,y+.02,z,.009,.012],
+          [x-.033,y+.061,.83*z,.007,.01]],
+        (p,h,f,t) => plum.nape(p,h,f,t).multiplyScalar(.73+.43*t-.19*Math.abs(f)),
+        { rings: 4, steps: 1 })
       }
     }
     for (const w of wings) w.draw(s,tier)

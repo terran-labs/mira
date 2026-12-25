@@ -11,6 +11,7 @@ export interface Plumage {
   length: number
   span: number
   bill: number
+  billDepth?: number
   /** Tip and orbit measured from the skull pivot, in body lengths. */
   tip?: number
   eye?: [number, number, number]
