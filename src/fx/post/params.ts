@@ -355,6 +355,12 @@ export const postFroxelLampForward = defineParam({ id: 'post.froxelLampForward',
  */
 export const postFroxelBeamKeep = defineParam<number>({ id: 'post.froxelBeamKeep', label: 'Froxel volume: beam kept from the side (0 none, preview)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
 /**
+ * A floor under the green of the sun that lights the volume (#860): 1 raises it to the lesser of the sun's
+ * red and blue, so a sun with a hole where its green should be lights its fog pale and not mauve. A sun
+ * whose green already stands above either is unchanged. 0 leaves every sun as it is.
+ */
+export const postFogSunGreen = defineParam<number>({ id: 'post.fogSunGreen', label: 'Froxel volume: green floor of the sun (0 off, preview)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+/**
  * Headlight beams added up exactly along each line of sight (#860, beamSum.ts) in place of the froxel
  * volume's own, where the volume draws them: their brightness against the painted cones'. 0 builds none.
  * Part of the post graph's key by being above 0; its value is live.

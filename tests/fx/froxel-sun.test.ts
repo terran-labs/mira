@@ -3,7 +3,7 @@ import { Color, DataTexture, GLSLNodeBuilder, Matrix4, PerspectiveCamera, QuadMe
 import { float, texture, uniform } from 'three/tsl'
 import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import { froxelGrid } from '../../src/fx/post/froxelGrid'
-import { FroxelSun, froxelTurnCut, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
+import { FroxelSun, froxelTurnCut, sunGreenFloor, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
 import { cloudShade } from '../../src/world/weather/cloudShadow'
 import { henyeyGreenstein, FOG_HAZE_GLOW, fogSunShaftShare } from '../../src/fx/post/volumetricFog'
 import type { TerrainShade } from '../../src/world/weather/terrainShade'
@@ -31,6 +31,17 @@ it('retains registered history on translation and rejects it across fast camera 
   const view = old.clone().invert()
   expect(froxelTurnCut(old.clone().setPosition(3, 5, 7), view)).toBe(false)
   for (const angle of [-0.5, 0.5]) expect(froxelTurnCut(old.clone().multiply(new Matrix4().makeRotationX(angle)), view)).toBe(true)
+})
+
+// A player would see mauve cloud banks round a sun with no green in it, or another world's sunset recoloured.
+it('fills only a sun with less green than both its red and its blue (#860)', () => {
+  const mire = [1, 0.24, 0.8], noon = [1, 0.95, 0.85], dusk = [1, 0.45, 0.15], cold = [0.4, 0.7, 1]
+  for (const sun of [mire, noon, dusk, cold]) expect(sunGreenFloor(new Vector3(...sun), 0).toArray()).toEqual(sun)
+  for (const sun of [noon, dusk, cold]) expect(sunGreenFloor(new Vector3(...sun), 1).toArray()).toEqual(sun)
+  expect(sunGreenFloor(new Vector3(...mire), 1).toArray()).toEqual([1, 0.8, 0.8])
+  const half = sunGreenFloor(new Vector3(...mire), 0.5)
+  expect(half.y).toBeGreaterThan(0.24)
+  expect(half.y).toBeLessThan(0.8)
 })
 
 it('matches fogSunShaftShare across night, twilight and daylight while preserving night mist and vacuum suppression', () => {

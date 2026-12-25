@@ -8,7 +8,7 @@ import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { addedMistDensity, type MistMatch } from '../../world/weather/mistLayer'
 import { shaftLook } from '../../world/weather/shaftLooks'
 import type { SunSource } from './PostChain'
-import { postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShafts, postVolumetricFogShade } from './params'
+import { postFogSunGreen, postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShafts, postVolumetricFogShade } from './params'
 import { FROXEL_FAR } from './froxelGrid'
 import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, fogSunShaftShare, usableCascades } from './volumetricFog'
 
@@ -44,6 +44,13 @@ export interface FroxelSunInputs {
 
 /** Derivative of the scene's squared-exponential weather optical depth (density * distance)^2. */
 export function weatherExtinctionSlope(density: number): number { return 2 * density * density }
+
+/** Raise a light's green toward the lesser of its red and blue, by `share` (post.fogSunGreen, #860). In place. */
+export function sunGreenFloor(light: Vector3, share: number): Vector3 {
+  const floor = Math.min(light.x, light.z)
+  if (share > 0 && light.y < floor) light.y += (floor - light.y) * Math.min(1, share)
+  return light
+}
 
 /** Camera backward axes in current world and previous view matrices. Translation is handled by reprojection. */
 export function froxelTurnCut(world: Matrix4, previousView: Matrix4): boolean {
@@ -91,6 +98,7 @@ export class FroxelSun {
     // keys do not paint a milky forward-scattered corona across the upper night sky (#603).
     const strength = fogSunShaftShare(source.sunDirection.y, dir.y)
     this.sunlight.value.set((direct?.r ?? 0) * look.tint[0], (direct?.g ?? 0) * look.tint[1], (direct?.b ?? 0) * look.tint[2]).multiplyScalar(strength)
+    sunGreenFloor(this.sunlight.value, postFogSunGreen.value)
     this.sky.value.set(ambient?.r ?? 0, ambient?.g ?? 0, ambient?.b ?? 0).add(fogLighting.scatter).multiplyScalar(postVolumetricFogAmbient.value * look.fill)
     // The material has already coloured the bank. Limit the extra sky illumination
     // in opaque carrier fog to 0.08 linear radiance per channel, even at high exposure inputs.
