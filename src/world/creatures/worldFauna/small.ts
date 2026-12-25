@@ -615,10 +615,10 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
   const mask = (p: THREE.Vector3, base: THREE.Color) => {
     // A dark stroke runs from the nose through the eye to the ear. Follow
     // it over the orbital rim so the lid never cuts a square out of the stripe.
-    const d = Math.abs(p.y-.064+.26*(p.x-.082))
-    const side = smooth(Math.abs(p.z),.005,.016)*smooth(p.x,.049,.061)*(1-smooth(p.x,.103,.121))
-    const line = 1-smooth(Math.abs(d-.01),.0014,.0058)
-    return mix(mix(base,cream,side*line),dark,side*(1-smooth(d,.0033,.007)))
+    const d = Math.abs(p.y-.064+.25*(p.x-.082))
+    const side = smooth(Math.abs(p.z),.008,.019)*smooth(p.x,.056,.069)*(1-smooth(p.x,.103,.121))
+    const line = 1-smooth(Math.abs(d-.0105),.0016,.0056)
+    return mix(mix(base,cream,side*line),dark,side*(1-smooth(d,.0034,.0073)))
   }
   const coat: Paint = (p,h) => {
     const base = mix(buff,russet,Math.max(1-smooth(p.x,-.079,-.032),smooth(p.x,.019,.065)))
@@ -627,18 +627,27 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
     // Each half has two outer black stripes with buff between them.
     // Only the channel beside the centre stripe on each side is cream.
     const band = Math.acos(THREE.MathUtils.clamp(h,-1,1))
-    const line = .5+.5*Math.cos(10*band)
-    const field = mix(grey,cream,1-smooth(Math.abs(band-Math.PI/10),.06,.3))
-    const strength = smooth(p.x,-.073,-.053)*(1-smooth(p.x,.025,.049))*smooth(h,0,.25)
-    return mix(flank,mix(field,dark,line),strength)
+    // Let the outside stripe end above the thigh, before its forward
+    // sweep can cut a square out of it. Each tip narrows to its centre.
+    const stripe = Math.round(5*band/Math.PI)
+    const offset = Math.abs(band - stripe*Math.PI/5)
+    const across = Math.min(4,(5*band/Math.PI)**2)
+    const ends = smooth(p.x,-.078+.01*across,-.053+.01*across) *
+      (1-smooth(p.x,.025-.003*across,.049-.002*across))
+    const ink = 1-smooth(offset,.05*ends,.06+.24*ends)
+    const light = 1-smooth(Math.abs(band-Math.PI/10),.06,.3)
+    const field = mix(grey,cream,light)
+    return mix(flank,mix(field,dark,ink),ends*smooth(h,.02,.26))
   }
   // Forty samples near, twenty on a phone and at middle. Each dark and
   // light centre lands on a vertex at all three resolutions.
-  skin.loft([[-.083,.045,0,.012,.012],[-.065,.043,0,.027,.026],[-.041,.044,0,.029,.029],
-    [-.006,.043,0,.029,.027],[.023,.043,0,.028,.025],[.044,.046,0,.026,.024],
-    [.06,.052,0,.027,.025],[.078,.054,0,.028,.029],[.095,.052,0,.022,.025],
-    [.112,.05,0,.012,.015],[.122,.05,0,.005,.0065]],coat,
-    { rings: 33, nearRings: ctx.mobile ? 29 : 40, steps: 3, sockets: holes.all, fixedUp: [0,1,0], grain: 5 })
+  skin.loft([[-.083,.045,0,.012,.012],[-.07,.046,0,.025,.023],[-.055,.048,0,.029,.028],
+    [-.036,.048,0,.03,.029],[-.014,.046,0,.029,.028],[.008,.044,0,.028,.026],
+    [.024,.043,0,.027,.025],[.04,.045,0,.026,.024],[.053,.049,0,.026,.024],
+    [.065,.053,0,.028,.027],[.078,.054,0,.028,.029],[.086,.053,0,.026,.028],
+    [.096,.052,0,.022,.025],[.106,.051,0,.016,.02],[.115,.05,0,.01,.012],
+    [.122,.05,0,.005,.0065]],coat,
+    { rings: 33, nearRings: ctx.mobile ? 29 : 40, steps: 2, sockets: holes.all, fixedUp: [0,1,0], grain: 5 })
   for (const leg of b.legs) {
     const fur: Paint = (_p,_h,_f,t) => mix(buff,cream,smooth(t,.32,.86))
     if (leg.spec.fore) {
@@ -658,32 +667,40 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
       [.056,.085,.021*s,.0055,.0105],[.053,.091,.022*s,.004,.008],[.052,.094,.023*s,.001,.002]],
       (_p,h,f,t) => mix(chestnut,cream,.85*smooth(Math.abs(f)+.55*t,.72,1.24)+.13*h),{rings:9,steps:2})
   })
-  skin.over(tailSkin(b)).limb(holes.tail,[[-.083,.045,0,.007,.009],[-.101,.06,0,.007,.01],
-    [-.119,.088,0,.008,.013],[-.128,.115,0,.01,.014],[-.131,.138,0,.009,.013],
-    [-.129,.156,0,.005,.009],[-.124,.164,0,.001,.002]],
+  skin.over(tailSkin(b)).limb(holes.tail,[[-.083,.045,0,.004,.005],[-.101,.06,0,.005,.007],
+    [-.119,.088,0,.009,.011],[-.128,.115,0,.011,.0135],[-.131,.138,0,.008,.011],
+    [-.129,.156,0,.004,.007],[-.124,.164,0,.0015,.0025]],
     (_p,h,f,t) => mix(mix(dark,ash,.18+.41*Math.abs(h)),ivory,smooth(Math.abs(f)+.3*smooth(t,.76,1),.72,1.06)),
     {rings:10,nearRings:15,steps:3,grain:4,axis:[0,0,1]})
   muzzle(ctx,skin,b,holes.eyes,russet,.0046,ivory,.031,mask)
   skin.over(fixed(root,seed)).loft([[.107,.0415,0,.001],[.112,.0415,0,.0048,.0058],
     [.117,.0415,0,.004],[.121,.0415,0,.0006]],(_p,h) => mix(chestnut,straw,.51+.4*h),
     {rings:7,steps:1,near:true})
-  const average = mix(mix(cream,grey,.54),dark,.5)
+  const ground = mix(dark,grey,.31), bars = mix(grey,cream,.53)
   skin.finish(true,groom(ctx,{
-    hairs:[1350,960,120,0], root:.76, tip:1.22, length:.005,
-    thick: p => p.x < -.083 ? 6 : p.x < .04 && p.y > .025 ? 1 : 0,
-    lie(p,n,random,along) {
-      const tail = p.x < -.083
-      along.set(-.63,tail ? .82 : -.15,n.z*.4).normalize()
-      return (tail ? .007 : .004)*(.72+.48*random())
+    hairs:[1260,960,120,0], root:.88, tip:1.24, length:.005,
+    thick: p => p.x < -.083 ? 9 : p.x < .04 && p.y > .025 ? 1 : 0,
+    lie(p,n,random,along,hair) {
+      if (p.x < -.083) {
+        const tip = smooth(p.y,.08,.155)
+        along.set(-.74+tip,.84,n.z*.36).normalize()
+        hair.spread = 1.52
+        hair.tip = 1.37
+        return .005*(.69+.39*random())
+      }
+      along.set(-.63,-.15,n.z*.4).normalize()
+      return .004*(.72+.48*random())
     },
     under(p,_uv,n,c,level) {
-      // At far the samples no longer resolve alternating stripes. Preserve
-      // the mean over the back and keep the russet sides and pale underside.
+      // Eleven samples round the distant body resolve two light bars.
+      // Keep them over the darker average of the back between the bars.
       if (level !== 2 || p.x < -.072 || p.x > .042 || p.y < .043) return
-      const t = smooth(n.y,.06,.39)
-      c.x += t*(average.r*1.34-c.x)
-      c.y += t*(average.g*1.34-c.y)
-      c.z += t*(average.b*1.34-c.z)
+      const t = smooth(n.y,.04,.36)
+      const bar = 1-smooth(Math.abs(Math.abs(p.z)-.014),.001,.012)
+      const shade = mix(ground,bars,bar)
+      c.x += t*(shade.r*1.34-c.x)
+      c.y += t*(shade.g*1.34-c.y)
+      c.z += t*(shade.b*1.34-c.z)
     },
   }))
   // Use the stop clock for the hands, the bite and the pouches alike.
