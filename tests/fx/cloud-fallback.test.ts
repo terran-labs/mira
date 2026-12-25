@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import type { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
+import { averageCloudCover } from '../../src/world/sky/evenClouds'
 
 function fixture() {
   const scene = new THREE.Scene()
@@ -36,6 +37,41 @@ function fixture() {
 }
 
 describe('sky reflections', () => {
+  it('puts no shapes of hidden painted clouds in the picture, and gives the sky back its clouds (issue 1244)', () => {
+    const { map, sky, renderer } = fixture()
+    const clouds = {
+      cloudScale: { value: 0.0002 }, cloudSpeed: { value: 0.00001 }, cloudOffset: { value: new THREE.Vector2(0.3, 0.7) },
+      cloudCoverage: { value: 0.45 }, cloudDensity: { value: 0.5 }, cloudGlacialSheets: { value: 0.2 }, paintedDeck: { mode: { value: 0 } },
+    }
+    Object.assign(sky, clouds, { cloudLayerVisible: true, cloudDomeBlend: 1 })
+    const settings = () => [clouds.cloudScale.value, clouds.cloudSpeed.value, ...clouds.cloudOffset.value.toArray(),
+      clouds.cloudCoverage.value, clouds.cloudDensity.value, clouds.cloudGlacialSheets.value]
+    const before = settings()
+    const captured: number[][] = []
+    const draw = renderer.render.getMockImplementation()!
+    renderer.render.mockImplementation((object: THREE.Object3D) => { if (object instanceof THREE.Scene) captured.push(settings()); draw(object) })
+    // The painted clouds are the ones in view: they are mirrored as they are.
+    map.update(0, 2)
+    expect(captured).toHaveLength(6)
+    for (const seen of captured) expect(seen).toEqual(before)
+    // The volume takes over under a still sun: a new picture, with the same clouds' light and no pattern.
+    captured.length = 0
+    Object.assign(sky, { cloudLayerVisible: false, cloudDomeBlend: 0 })
+    map.update(1 / 60, 2)
+    expect(captured).toHaveLength(6)
+    for (const [scale, speed, x, y, coverage, density, sheets] of captured) {
+      expect([scale, speed, x, y, sheets]).toEqual([0, 0, 0, 0, 0])
+      expect(1 - Math.exp(-12 * density * (coverage - 0.5))).toBeCloseTo(averageCloudCover(0.45, 0.5), 6)
+    }
+    expect(settings()).toEqual(before)
+    // And the sky on screen keeps its settings when a face of the picture fails.
+    map.invalidate()
+    renderer.render.mockImplementationOnce(() => { throw new Error('Injected face failure') })
+    expect(() => map.update(1, 2)).toThrow('Injected face failure')
+    expect(settings()).toEqual(before)
+    map.dispose()
+  })
+
   it('publishes complete roughness levels and bounds each periodic callback to one cube', () => {
     const { map, scene, draws, sky } = fixture()
     map.update(0, 2)

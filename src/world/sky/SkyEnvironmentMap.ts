@@ -3,6 +3,7 @@ import { Fn, If, Loop, cubeTexture, float, max, mix, positionWorldDirection, smo
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { AlienSkyMesh } from './AlienSkyMesh'
+import { evenClouds, paintedCloudsHidden } from './evenClouds'
 
 /** Lower-hemisphere terrain ground bounce gain folded into SkyEnvironmentMap IBL (#549 Option B, calibrated for #659). */
 export const IBL_GROUND_BOUNCE_GAIN = 1.15
@@ -165,6 +166,7 @@ export class SkyEnvironmentMap {
   private readonly capturedBounce = new THREE.Vector3()
   private capturedBounceGain = 0
   private capturedBounceReplace = 0
+  private capturedEven = false
   private readonly previous: THREE.Texture | null
   private readonly previousIntensity: number
   private readonly previousStats: unknown
@@ -271,7 +273,9 @@ export class SkyEnvironmentMap {
 
   update(dt: number, quality: number, immediate = false) {
     if (this.disposed) return
-    if (immediate) this.dirty = true
+    // The volume clouds came or went: a still sun would keep the other sky in the reflections.
+    const even = paintedCloudsHidden(this.sky)
+    if (immediate || (this.ready && even !== this.capturedEven)) this.dirty = true
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     this.elapsed += safeDt
     if (this.ready && !this.dirty && safeDt <= 0) return // Another draw of the same simulation frame.
@@ -291,6 +295,7 @@ export class SkyEnvironmentMap {
     const filteredMips = this.target.texture.mipmapsAutoUpdate
     const visible = this.sky.cloudLayerVisible
     const disc = this.sky.showSunDisc.value
+    let restoreClouds: (() => void) | null = null
     const start = longFrames.start()
     try {
       if (mrt) renderer.setMRT(null)
@@ -305,7 +310,10 @@ export class SkyEnvironmentMap {
         // rarely, as by day, each refresh drew that lottery once. The sun's own light and highlight are
         // the directional light's, so nothing is lost but the pulse.
         this.sky.showSunDisc.value = 0
+        // Clouds the player does not see give their light but no shapes (issue 1244).
+        if (even) restoreClouds = evenClouds(this.sky)
         this.skyCamera.update(renderer, this.capture)
+        this.capturedEven = even
         this.capturedSun.copy(this.sky.sunDirection.value)
         this.capturedBounce.copy(this.groundBounce.value as THREE.Vector3)
         this.capturedBounceGain = this.groundBounceGain.value as number
@@ -342,6 +350,7 @@ export class SkyEnvironmentMap {
       if (mrt) renderer.setMRT(mrt)
       renderer.autoClear = autoClear
       renderer.autoClearColor = autoClearColor
+      restoreClouds?.()
       this.sky.cloudLayerVisible = visible
       this.sky.showSunDisc.value = disc
       this.stats.lastCpuMs = performance.now() - start
