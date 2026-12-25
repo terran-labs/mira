@@ -50,6 +50,10 @@ J n-dawn cost 9 900 x "\"aside_since\":$((${E% *} - 1))"; J n-noon cost 8 900 x 
 ( gone n-dawn; sleep 3; Q drain ) > /dev/null &
 Q work --hours 0.03 --memory 40 > "$H/dawn.log"; wait; cp "$W/n-noon.json" "$H/noon.txt"; rm -f "$W/n-noon.json"
 cp "$D/n-calm.json" "$H/n-calm.txt"; for i in n-calm n-hour n-dawn; do tail -2 "$H/mira-queue/results/$i.txt"; done > "$H/n-said.txt"; rm -f "$D"/n-*.json
+# A capture that measures in a scene of its own has the box to itself, though two captures would start together.
+export NEXUS_NIGHT=0-0; J s-alone capture 9 600 'node tools/grove.mjs' '"alone":true'; J s-one capture 8 600 'node a.mjs'; J s-two capture 7 600 'node b.mjs'; Q list > "$H/alone.txt"
+export NEXUS_NIGHT=0-24; ( gone s-two; gone s-one; Q drain ) > /dev/null &
+Q work --hours 0.03 --memory 40 > "$H/alone.log"; wait; rm -f "$D"/s-*.json
 # At night: the long ones first, though an older job of the day waits as well, and a release before them.
 export NEXUS_NIGHT=0-24
 rm -f "$D"/a-*.json; fill; J z-old capture 80 600 'node tools/look.mjs'; J z-release capture 1 600 'node tools/look.mjs' '"first":true'
@@ -58,7 +62,7 @@ Q work --hours 0.05 --memory 6 > "$H/night.log"; wait
 # What `add` says. The commit is one Nexus has.
 C=$(git -C "$H/mira" rev-parse HEAD); export NEXUS_NIGHT=0-0
 Q add --by t --night run $C sums -- 'node sums.mjs' > "$H/add1.txt"; Q add --by t capture $C tide-sweep --limit 2000 -- 'node tide.mjs' > "$H/add2.txt"; Q add --by t capture $C look --limit 2000 -- 'node look.mjs' > "$H/add3.txt"
-Q add --by t --night suite $C > "$H/add4.txt"
+Q add --by t --night suite $C > "$H/add4.txt"; Q add --by t --alone run $C grove -- 'node grove.mjs' > "$H/add5.txt"; grep -l '"alone": true' "$W"/*.json 2>/dev/null | wc -l >> "$H/add5.txt"
 cut -c1-170 "$H/day.log" "$H/late.log" "$H/night.log"; echo "== list by day"; cut -c1-150 "$H/day.txt"
 python3 -I - "$H" <<'PY'
 import json, re, sys
@@ -67,7 +71,7 @@ h = Path(sys.argv[1])
 t = lambda f: (h / f).read_text()
 started = lambda f: re.findall(r'\] (\S+) \S* ?started', t(f))
 night = started('night.log')
-add = [t(f'add{n}.txt') for n in (1, 2, 3, 4)]
+add = [t(f'add{n}.txt') for n in (1, 2, 3, 4, 5)]
 checks = {
     'by day the five long ones wait, one of them marked `next` as well': t('day-waits.txt').split() == [f'a-{n}.json' for n in ('cost', 'film', 'flag', 'marked', 'sweep')],
     'and the rest runs: a film of 20 minutes, a long capture that measures nothing, a short sweep, the operator\'s cost run': t('day-done.txt').split() == [f'b-{n}.json' for n in ('film', 'long', 'op', 'sweep')],
@@ -81,8 +85,11 @@ checks = {
     'the operator\'s has its hour, by day and at night': bool(re.search(r'stood aside for 0 minutes and the load .*UNMEASURED', t('n-said.txt'))),
     'one that no quiet stretch came for is UNMEASURED when the night ends': bool(re.search(r'until the night ended, .*UNMEASURED', t('n-said.txt'))) and 'n-dawn' not in started('dawn.log'),
     'one that stood aside by day waits for the next night': 'aside_since' not in t('noon.txt') and 'n-noon' in t('noon.txt'),
+    'a capture added with --alone waits for the night as well': bool(re.search(r's-alone .*waits for midnight, alone', t('alone.txt'))) and len(re.findall('waits for midnight', t('alone.txt'))) == 1,
+    'and has the box to itself while it runs': re.findall(r'\] (s-\S+) (?:\S+ )?(started|ended)', t('alone.log'))[:4] == [('s-alone', 'started'), ('s-alone', 'ended'), ('s-one', 'started'), ('s-two', 'started')],
     'add says that it is held, and how to run by day when only the limit is too long': 'held until midnight' in add[0] and 'or less runs by day' not in add[0] and 'held until midnight' in add[1] and '1200 or less runs by day' in add[1],
     'and says nothing of it for a long capture that measures nothing': 'midnight' not in add[2] and 'capture' in add[2],
+    '--alone is kept with the job, which add says is held': 'held until midnight' in add[4] and add[4].split()[-1] == '1',
     'a suite is refused with --night': 'nothing was added' in add[3],
     'each start tells what the file event service holds and how short the memory is': sorted(re.findall(r'beside the start of (\S+): (?:.*pressure \d|fseventsd not read)', t('day.log'))) == sorted(started('day.log')) != [],
 }

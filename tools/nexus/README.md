@@ -23,6 +23,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add --base ...` | An older commit on purpose, the "before" of a comparison: never skipped as stale |
 | `add --here capture ...` | Keeps a capture on Nexus; otherwise the M5 may make it |
 | `add --away capture ...` | Only the M5 may make it, and it waits for that however long it takes. For WebKit, which crashes on Nexus, and for a page Nexus cannot reach |
+| `add --alone ...` | A capture or run that measures frame cost in a scene of its own: held like a cost run, and nothing of ours runs beside it. Its own script has to say when the load went above the cores |
 | `add --night ...` | A long measurement: held until midnight. A cost run, a long film and a long sweep wait so without being told (see "The night") |
 | `add --replaces <id> --by <thread id> ...` | A new tip under another name: withdraws that waiting job and takes over the time it has waited (see "Pushed a new tip?") |
 | `list` | Every job in the order it will start, its state and its last line |
@@ -279,7 +280,7 @@ counts there with the 9 minutes it usually takes and not with its limit, so one 
 
 | Waits for midnight | Runs by day |
 |---|---|
-| Any `add cost` | A release operator's job, whatever it is |
+| Any `add cost`, and anything added with `--alone` | A release operator's job, whatever it is |
 | A film with a `--limit` above 1200 | A film of 20 minutes or less |
 | A capture or a run with a `--limit` above 1200 whose name or command says sweep, cost, benchmark, perf, fps or frame time | The same with a `--limit` of 1200 or less, which is then stopped there |
 | Anything added with `--night` | Everything else, however long: 201 of the 366 captures that asked for more than 20 minutes that day took less |

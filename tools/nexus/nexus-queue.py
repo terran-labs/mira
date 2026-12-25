@@ -18,7 +18,9 @@
         Mac however long that takes, and never starts here. `add --night ...` is for a long measurement: the job
         waits until midnight and starts before 7:00 (America/Los_Angeles), as long as its limit ends by then. Some wait
         so without being told, and `add` says it: a cost run, a film that asks for more than 20 minutes, and a capture
-        or a run that asks for more and is a sweep or measures cost. A release operator's job never waits so
+        or a run that asks for more and is a sweep or measures cost. A release operator's job never waits so.
+        `add --alone ...` is for a capture or a run that measures frame cost in a scene of its own: like a cost run it
+        waits for the night, for its turn and for a load within the cores, and nothing of ours runs beside it
         `add --replaces <id> --by <thread id> ...` withdraws a waiting job of the same thread, issue and kind and takes
         over the time it has waited, for a new tip under another name. What that job had itself taken over it cannot
         pass on, and a mark does not go along. Under the same name on the same branch none of this is needed: `add`
@@ -245,12 +247,17 @@ def rank(job, accept):
     return (2, job['added'] + HEAD_START_S), 'in turn'
 
 
+def alone(job):
+    """Whether no other job of ours may run beside it: a frame cost run, or another measurement added with --alone."""
+    return job['type'] == 'cost' or bool(job.get('alone'))
+
+
 def for_night(job):
     """Whether this is a long measurement: added with --night, or one by its kind, its limit and what it says of itself.
     The release operator's jobs are not held, whatever they are."""
     if NIGHT == 'off' or job['type'] in ('suite', 'rest') or job.get('first') or job.get('by') and job['by'] in listed('operator'):
         return False
-    return bool(job.get('night') or job['type'] == 'cost' or asks(job) > LONG_S and (job['type'] == 'film' or MEASURES.search(f"{job.get('name', '')} {job['args'][-1]}")))
+    return bool(job.get('night') or alone(job) or asks(job) > LONG_S and (job['type'] == 'film' or MEASURES.search(f"{job.get('name', '')} {job['args'][-1]}")))
 
 
 def night_hours():
@@ -408,7 +415,7 @@ def take_place(job, old):
     job['added'] = min(job['added'], old.get('own', old['added']))
 
 
-def add(kind, args, by=None, base=False, here=False, away=False, night=False, replaces=None):
+def add(kind, args, by=None, base=False, here=False, away=False, night=False, lone=False, replaces=None):
     commits = 2 if kind == 'cost' else 1
     if kind not in SCRIPT or len(args) < commits:
         sys.exit(__doc__)
@@ -419,8 +426,8 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, re
         sys.exit(f'{name!r} cannot be a name, so nothing was added: it becomes a folder, so letters, digits, dots, dashes and underscores only, a letter or digit first, and no link to somewhere else')
     if kind == 'suite' and len(args) != 1:
         sys.exit('a suite takes the commit and nothing else')
-    if night and kind in ('suite', 'rest'):
-        sys.exit(f'--night is for a long measurement and not for a {kind}, so nothing was added')
+    if (night or lone) and kind in ('suite', 'rest'):
+        sys.exit(f"{'--night' if night else '--alone'} is for a long measurement and not for a {kind}, so nothing was added")
     options = args[:args.index('--')] if '--' in args else args
     for limit in [b for a, b in zip(options, options[1:]) if a == '--limit']:
         if not re.fullmatch(r'\d+(\.\d+)?', limit) or not 0 < float(limit) <= ASKS_MOST_S:
@@ -439,7 +446,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, re
     while any((d / f'{jid}.json').exists() for d in (WAITING, RUNNING, DONE)):
         n += 1
         jid = re.sub(r'(~\d+)?$', f'~{n}', jid, count=1)
-    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {}), **({'here': True} if here else {}), **({'away': True} if away else {}), **({'night': True} if night else {})})
+    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {}), **({'here': True} if here else {}), **({'away': True} if away else {}), **({'night': True} if night else {}), **({'alone': True} if lone else {})})
     if away and (here or not may_be_lent(job)):
         sys.exit('--away is for one capture that another Mac can make, so nothing was added. It cannot go with --here, with something that measures time, or with a path that only this machine has')
     if replaces:
@@ -454,7 +461,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, re
         if old.get('type') != kind or not old.get('name', '') == job['name']:
             continue
         if old['args'] == args:
-            more = {word: True for word, on in (('here', here), ('away', away), ('night', night)) if on and not old.get(word)}
+            more = {word: True for word, on in (('here', here), ('away', away), ('night', night), ('alone', lone)) if on and not old.get(word)}
             # Where it may be made is news about the same job, unless it starts at this very moment.
             waits = not more or change(old['id'], without=('here', 'away') if here or away else (), **more)
             print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{', from now on with --' + next(iter(more)) if more and waits else ''}", file=sys.stderr)
@@ -486,7 +493,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, re
         print(f'this run asks for {asks(job):.0f} s, so it waits in the ordinary line. With --limit {FAST_ASKS_S} or less it could take the fast lane' if asks(job) > FAST_ASKS_S
               else f'{several(job)} starts several programs side by side, so this run waits in the ordinary line. With && between them and no lone & it could take the fast lane', file=sys.stderr)
     if waits_for_night(job):
-        why = '' if night or kind == 'cost' else f' (it asks for {asks(job):.0f} s; {LONG_S} or less runs by day and is stopped there)'
+        why = '' if night or alone(job) else f' (it asks for {asks(job):.0f} s; {LONG_S} or less runs by day and is stopped there)'
         print(f'a long measurement, so it is held until midnight and starts before 7:00{why}. No mark lifts that. If the branch moves on before then it is skipped as stale: add it again, or add it with --base', file=sys.stderr)
     if away:
         print('this capture waits for another Mac and never starts here. ' + (' '.join(f"{h.upper()}: {note_of(h).get('say') or 'ready'}" for h in hosts() if time.time() - note_of(h).get('seen', 0) < 180) or 'None is taking jobs now'), file=sys.stderr)
@@ -534,7 +541,7 @@ def show():
     for j in jobs(RUNNING):
         print(f"running  {j['id']}  {j.get('name', '')}  {(time.time() - j['started']) / 60:.0f} min{', fast lane' if j.get('fast') else ''}{', on the ' + j['host'].upper() if j.get('host') else ''}" if 'started' in j else f"running  {j['id']}")
     for i, j in enumerate(order, 1):
-        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{', alone' if j['type'] == 'cost' else ''}{', only on another Mac' if j.get('away') else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
+        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{', alone' if alone(j) else ''}{', only on another Mac' if j.get('away') else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
     held = sum(map(waits_for_night, order))
     left, ours = ({k: sum(j['type'] == k for j in some) for k in MOST} for some in (order, [j for j in order if not j.get('away') and not waits_for_night(j)]))
     minutes = max([ours[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + ours['cost'] * MINUTES['cost'] if order else 0
@@ -661,7 +668,7 @@ def texts_of(job):
 def may_be_lent(job, kind='capture'):
     """Whether another Mac may do this job: a capture, or a short run made of typechecks and named tests alone,
     with nothing sent along that is in no commit (nexus_short.py). Nothing that measures time goes."""
-    if job['type'] != kind or job.get('here') or not is_folder_name(job['args'][1]) or NOT_LENT.search(f"{job.get('name', '')} {job['args'][-1]}"):
+    if job['type'] != kind or job.get('here') or alone(job) or not is_folder_name(job['args'][1]) or NOT_LENT.search(f"{job.get('name', '')} {job['args'][-1]}"):
         return False
     if asks(job) > LENT_ASKS_S and not job.get('away'):
         return False
@@ -1004,7 +1011,7 @@ def most(job):
 
 
 def may_be_fast(job):
-    return job['type'] == 'run' and not job.get('slow') and asks(job) <= FAST_ASKS_S and not several(job)
+    return job['type'] == 'run' and not job.get('slow') and not alone(job) and asks(job) <= FAST_ASKS_S and not several(job)
 
 
 def several(job):
@@ -1040,8 +1047,9 @@ def starts_several(commit, given, command):
 
 
 def slot_kind(job):
-    """What a running job counts as: one in the fast lane takes none of the ordinary runs' places."""
-    return 'fast' if job.get('fast') else job['type']
+    """What a running job counts as: one in the fast lane takes none of the ordinary runs' places, and beside one that
+    runs alone nothing starts, whatever it is."""
+    return 'fast' if job.get('fast') else 'cost' if alone(job) else job['type']
 
 
 def holds(box):
@@ -1264,7 +1272,7 @@ def work(hours, memory):
             # Those that could start now. One that the gate holds as well would only take the box from a measurement.
             release = [j for j in order if rank(j, accept)[0][0] == 0 and (not why or may_pass_gate(j))]
             for jid, (job, child, log, _) in list(live.items()):
-                if job['type'] == 'cost' and release:  # a release does not wait for a measurement: it runs again later
+                if alone(job) and release:  # a release does not wait for a measurement: it runs again later
                     os.killpg(child.pid, signal.SIGTERM)
                     try:
                         child.wait(timeout=40)
@@ -1296,7 +1304,7 @@ def work(hours, memory):
                     break  # two at a time, then look again at what the box has left
                 if kind == 'capture' and lane(job) in away and not job.get('next') and rank(job, accept)[0][0] > 0 and may_be_lent(job):
                     continue  # its pictures are being made on the other Mac
-                if kind == 'cost':
+                if alone(job):
                     # Its turn has come when nothing that goes before it still waits. From then on nothing else starts:
                     # what is running finishes, the cost run goes alone, and the queue goes on when it ends. No clock is
                     # involved, so it holds other work back for its own length and no longer. nexus-alone.py then closes
@@ -1350,7 +1358,7 @@ def work(hours, memory):
                 if not start(job, accept, kinds, fresh, past=why):
                     continue  # dropped a moment ago, or skipped as stale
                 started += 1
-                if kind == 'cost':
+                if alone(job):
                     break
             # The fast lane, after the ordinary line had its turn. `line` is the whole line: `order` is empty while the
             # gate holds. Nothing starts here while a cost run runs or waits for the box to empty.
@@ -1376,7 +1384,7 @@ if what in ('wait', 'drop', 'first', 'next', 'release', 'returned', 'lend', 'len
     sys.exit(f'{rest[0]!r} is not the id of a job or the name of a machine')
 if what == 'add' and rest:
     by, said, replaces = None, set(), None
-    while len(rest) > 2 and rest[0] in ('--by', '--base', '--here', '--away', '--night', '--replaces'):  # before the kind of job, so a job's own arguments are never read
+    while len(rest) > 2 and rest[0] in ('--by', '--base', '--here', '--away', '--night', '--alone', '--replaces'):  # before the kind of job, so a job's own arguments are never read
         if rest[0] == '--by':
             by, rest = rest[1], rest[2:]
         elif rest[0] == '--replaces':
@@ -1388,7 +1396,7 @@ if what == 'add' and rest:
             rest = rest[1:]
     if not by:
         print('no --by <thread id>: nobody can be told when this job ends', file=sys.stderr)
-    add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said, away='--away' in said, night='--night' in said, replaces=replaces)
+    add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said, away='--away' in said, night='--night' in said, lone='--alone' in said, replaces=replaces)
 elif what == 'list':
     show()
 elif what == 'ended' and (not rest or rest[0] == '--since' and len(rest) == 2 and rest[1].isdigit()):
