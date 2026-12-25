@@ -391,6 +391,17 @@ export async function terrainPbrPackForEntry(): Promise<void> {
 
 let entered: { packId: TerrainPbrPackId | null; withheld: TerrainPbrPackId | null } | null = null
 
+/**
+ * True when this visit's ground is built without the photographs this world normally has here, because their file
+ * failed or, on Alpine, came too late. The next entry will most likely ask for a different ground shader, so nothing
+ * learned about shaders on this visit is worth keeping (#904). False when the player has them switched off or the device
+ * has no texture for them: that is how the ground is every time. Settled once the entry's wait is over.
+ */
+export function groundGeneratedForVisit(): boolean {
+  const packId = entered?.packId
+  return !!packId && !flashSwitches.pbrRocks0 && terrainPbrRocks.value > 0.5 && !pbrRocksActive(packId)
+}
+
 /** Which ground the entered world is wearing and why, for the copied Diagnostics report. */
 setGroundReport(() => {
   const granted = `${grantedSampledTextures()} textures per shader granted`

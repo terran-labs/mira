@@ -4,18 +4,19 @@
  * The bugs this catches: the entry waits for a whole download because it started only after the
  * ground was built; a player on a slow line pays for two worlds' files; a file that comes late
  * changes the ground, and builds its shader again, while they are driving; or Alpine, which has no
- * ground under its photographs, is driven in flat stand-in colours for a whole visit.
+ * ground under its photographs, is driven in flat stand-in colours for a whole visit; or the shaders
+ * of one slow visit are remembered as the ones this world always needs (#904).
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-interface Asked { id: string; signal: AbortSignal; arrive(): void }
+interface Asked { id: string; signal: AbortSignal; arrive(): void; fail(): void }
 const asked = vi.hoisted(() => [] as Asked[])
 vi.mock('../../src/world/terrain/pbrTerrainPackLoad', () => ({
   fetchAndTranscodeTerrainPack: (id: string, _tier: string, _renderer: unknown, signal: AbortSignal) => new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return }
     signal.addEventListener('abort', () => reject(signal.reason))
-    asked.push({ id, signal, arrive: () => resolve({ texture: new THREE.CompressedArrayTexture([], 4, 4, 8, THREE.RGBA_ASTC_4x4_Format), url: id, wireBytes: 1, fetchMs: 0, transcodeMs: 0, totalMs: 0 }) })
+    asked.push({ id, signal, fail: () => reject(new Error('no such file')), arrive: () => resolve({ texture: new THREE.CompressedArrayTexture([], 4, 4, 8, THREE.RGBA_ASTC_4x4_Format), url: id, wireBytes: 1, fetchMs: 0, transcodeMs: 0, totalMs: 0 }) })
   }),
 }))
 
@@ -115,6 +116,8 @@ it('lets the player in without a file that comes a second and a half after every
   // The version decides the ground's shader, the other whether its photographs show.
   expect(packs.pbrPackVersion('volcanic')).toBe(entry.seen)
   expect(packs.terrainPbrPackReady('volcanic').value).toBe(0)
+  // Its ground shader is the same with and without them.
+  expect(packs.groundGeneratedForVisit()).toBe(false)
   vi.useRealTimers()
 
   // The next entry has them.
@@ -144,6 +147,7 @@ it('drives Alpine on its generated ground when its file is late, and with its ph
   asked[0].arrive()
   await vi.advanceTimersByTimeAsync(100)
   expect(packs.pbrRocksActive('alpine')).toBe(false)
+  expect(packs.groundGeneratedForVisit()).toBe(true)
   vi.useRealTimers()
 
   packs.fetchTerrainPbrPackAhead('alpine')
@@ -151,6 +155,7 @@ it('drives Alpine on its generated ground when its file is late, and with its ph
   asked[1].arrive()
   await packs.terrainPbrPackForEntry()
   expect(told).toEqual([false, true])
+  expect(packs.groundGeneratedForVisit()).toBe(false)
   expect(packs.terrainPbrStats('alpine')?.ready).toBe(true)
   expect(groundReportLine()).toContain('alpine photographs')
 })
@@ -167,4 +172,18 @@ it('gives Alpine its photographs again after a late visit and another world betw
   packs.setResidentTerrainPbrPack(null)
   await packs.terrainPbrPackForEntry()
   expect(packs.pbrRocksActive('alpine')).toBe(true)
+})
+
+it('tells a visit whose file failed from one where the player has the photographs switched off', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  packs.fetchTerrainPbrPackAhead('volcanic')
+  await settled()
+  asked[0].fail()
+  await packs.terrainPbrPackForEntry()
+  expect(packs.pbrRocksActive('volcanic')).toBe(false)
+  expect(packs.groundGeneratedForVisit()).toBe(true)
+
+  const { params } = await import('../../shared/params')
+  params.set(packs.terrainPbrRocks.def.id, 0)
+  expect(packs.groundGeneratedForVisit()).toBe(false)
 })
