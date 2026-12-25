@@ -106,7 +106,7 @@ describe('loading audio', () => {
       audio['followFireSong'](2, true)
       expect(atFire(3)).toBeCloseTo(quiet * audio['duck']())
       audio.setSpeechPresence(0)
-      expect(atFire(3.5)).toBeGreaterThan(quiet * 10 ** (-songMusicDip.value / 20))
+      expect(audio['musicLevel']()).toBeCloseTo(quiet)
     } finally { audio.dispose() }
   })
 
