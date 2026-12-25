@@ -1,4 +1,8 @@
 import * as THREE from 'three/webgpu'
+import { initPhysics } from '../../src/core/physics'
+import { createVehicle } from '../../src/vehicles'
+import { chassisGap } from '../../src/world/terrain/sceneryContact'
+import { harness } from '../vehicles2/harness'
 import { createGlacialResidents, GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
 import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
@@ -325,6 +329,62 @@ describe('Glacial residents (#1012)', () => {
       sunDayLength.value = day
       sunTimeOfDay.value = hour
       syncCamp()
+    }
+  })
+
+  it('keeps arriving walkers clear of a truck leaving the arch in either direction', async () => {
+    await initPhysics()
+    const { gathering, yeti, syncCamp } = plans
+    if (!yeti || !gathering || !syncCamp || gathering.local) throw Error('Need the public walk home')
+    const { hearth: h, approach: a } = gathering
+    const { group } = yeti
+    const day = sunDayLength.value, hour = sunTimeOfDay.value
+    const shift = hourWhere(yeti.x, data.size, BASE) - hour
+    const { world, game, terrain } = harness(0, false)
+    try {
+      for (const [kind, config] of [['cyber', 3], ['omega', 1]] as const) for (const forward of [false, true]) {
+        const heading = Math.atan2(a.x, a.z) + (forward ? Math.PI : 0)
+        const truck = createVehicle(game, terrain, kind, new THREE.Vector3(0, 1, 0), heading, config, false)
+        try {
+          for (const stopped of [true, false]) {
+            sunDayLength.value = stopped ? 0 : 1200
+            sunTimeOfDay.value = (19 - shift + 24) % 24
+            syncCamp()
+            const family = new Residents(plans, sampler, data.size)
+            // Sweep the real hull, starting before the rear pair take their last steps.
+            // Also change directly to dusk, where there is no walk to the seats.
+            const arrivals = group.members.map(m => m.legs.find(l => !l.still && l.to === group.stops.length - 1))
+            const ends = arrivals.map(l => l ? l.start + l.pre + l.move : 0)
+            const depart = stopped ? .8 : Math.max(...ends) - 1
+            const start = stopped ? 0 : Math.min(...ends) - 9
+            let gap = Infinity, walking = false
+            for (let t = start; t < depart + 10; t += .05) {
+              const dt = t - depart, v = -5.2 + 1.5 * Math.max(0, dt)
+              const at = { x: h.x + v*a.x, y: h.y + 1.4, z: h.z + v*a.z }
+              truck.body.setTranslation(at, true)
+              world.step()
+              const cars = [{ ...at, chassis: truck.body, id: 7, driving: dt >= 0 }]
+              const shown = group.cycle + t - group.phase
+              family.watch(cars, shown, .05)
+              for (const one of family.yeti) {
+                family.advance(one, shown, shown, [], cars)
+                const { pose, member: { spec } } = one
+                if (dt >= 0 && dt < .1 && pose.moving) walking = true
+                const distance = chassisGap(truck.body, { x: pose.x, y: at.y, z: pose.z })
+                gap = Math.min(gap, distance - spec.species.radius * spec.scale)
+              }
+            }
+            if (!stopped) expect(walking).toBe(true)
+            expect(gap, `${kind} forward=${forward} stopped=${stopped}`).toBeGreaterThan(.1)
+            family.dispose()
+          }
+        } finally { truck.dispose() }
+      }
+    } finally {
+      sunDayLength.value = day
+      sunTimeOfDay.value = hour
+      syncCamp()
+      world.free()
     }
   })
 

@@ -211,6 +211,7 @@ export class Residents {
     const { plan, planKey, group, index, pose, ground } = one
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
     const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
+    if (one.kind === 'yeti') this.passage?.approach(one, byFire, frozen)
     if (byFire && !one.member.legs.length) {
       one.activity = 'rest'
       pose.since = pose.until = 60
