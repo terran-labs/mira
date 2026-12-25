@@ -150,7 +150,7 @@ function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], 
       { bone: cannon, at: wrist, way: down, soft: fore ? .075 : .099 },
       { bone: foot, at: V(footX, ankle), way: down, soft: .05 },
     ])
-    return { hipX, side: Math.sign(hipZ), hold }
+    return { hipX, side: Math.sign(hipZ), hold, forearm: fore ? lower : undefined }
   })
   const bones = [...new Set(limbs.flatMap(l => l.hold.bones))]
   const patch = (own?: typeof limbs[number]): Hold => ({
@@ -166,6 +166,16 @@ function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], 
       const share = own ? 1 - smooth(p.y, .362, .54) * (1 - flank) : flank
       back.weigh(p, amount * (1 - share), shares)
       limb.hold.weigh(p, amount * share, shares)
+      // At full reach the forearm swings clear of the chest. Keep its
+      // pull off the ribs and give it back gradually down the inside of the leg.
+      if (limb.forearm) {
+        const arm = shares.get(limb.forearm) ?? 0
+        const ribs = (1 - smooth(p.x, .225, .4)) * (own ? smooth(p.y, .27, .47) : 1)
+        if (arm && ribs) {
+          shares.set(limb.forearm, arm * (1 - ribs))
+          shares.set(b.chest, (shares.get(b.chest) ?? 0) + arm * ribs)
+        }
+      }
     },
   })
   return { body: patch(), legs: limbs.map(patch) }

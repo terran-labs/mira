@@ -34,15 +34,19 @@ export function comb(ctx: Coat, patch: Patch, length: number, kid = false) {
       const curl = Math.sin(19 * y + 12 * z + Math.sin(21 * x))
       const wave = Math.sin(53 * (x - .36 * y) + 31 * Math.abs(z) + 1.9 * curl)
       const tuft = Math.sin(122 * x - 46 * y + 57 * Math.abs(z) + 2.4 * wave)
-      const relief = .64 * wave + .36 * tuft
       const face = trunk ? smooth(x, .49, .655) : 0
+      // A short, plain undercoat in the hollow where the elbow slides.
+      const shoulder = ctx.mobile && level === 0 ? .87 : .6
+      const hollow = trunk ? smooth(x, -.02, .1) * (1 - smooth(x, .22, .34))
+        * smooth(y, .29, .41) * (1 - smooth(y, shoulder - .06, shoulder + .06)) : 0
+      const relief = (.64 * wave + .36 * tuft) * (1 - hollow)
       if (trunk) {
-        // On the coarse neck rings a long fibre can turn a corner at
-        // each triangle. Shorten the run as it climbs the shoulder.
-        // Across the nose, keep a row at the same distance from the midline.
         const across = Math.sqrt(z * z + .0009)
-        const front = smooth(x, .02, .32)
+        // Below the shoulder, shorten a whole row together. Changing
+        // length halfway along a row can fold the texture back on itself.
+        const front = smooth(x + .46 * Math.max(0, shoulder - y), .02, .32)
         const flank = x - .46 * y
+        // Across the nose keep each row at a fixed distance from the midline.
         const row = flank + smooth(x, .36, .7) * (.31 + 1.35 * z - flank)
         const along = -1.32 * y - .42 * x + .76 * across + front * (4.1 * x - 8.6 * (y - .58))
         uv.set(along * (kid ? 1.5 : 1) + face * 3.6 * (x - y + .38) + .009 * wave, 3.45 * (row + .003 * curl))
