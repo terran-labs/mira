@@ -255,6 +255,8 @@ function spire(s: Shape, tier: Tier, random: () => number) {
 const REED_LIGHT = [1, 1.118, 0.676]
 /** The same for the coals in a globe's heart, which the wider leaves of the far shapes hide more or less of. */
 const COAL_LIGHT = [1, 1.095, 0.86]
+/** And for the tips of a fern's fronds. */
+const FERN_LIGHT = [0.9, 1.06, 0.795]
 
 /** Five jointed stems from one root, out of a dark ragged sheath of the stems before them. */
 function reed(s: Shape, tier: Tier, random: () => number) {
@@ -321,14 +323,18 @@ function reed(s: Shape, tier: Tier, random: () => number) {
 
 function fern(s: Shape, tier: Tier, random: () => number) {
   // The warm note on dark ground, not the brightest thing on it: a step down, and a little toward the ground's wine.
-  const settle = (c: T.Color) => c.multiplyScalar(0.62).lerp(s.ground, 0.22)
+  // The heart is the ground's own colour and the copper comes in along the frond: one tone all over, and after dark
+  // the whole plant was a cut-out laid on the black (#1093).
+  const settle = (c: T.Color, t: number) => c.multiplyScalar(0.62).lerp(s.ground, 1 - 0.78 * smooth(0.05, 0.8, t))
+  /** The last leaflets of each frond hold an ember at their tips. */
+  const lit = (t: number) => FERN_LIGHT[tier] * smooth(0.84, 0.96, t)
   const fronds = 8
   for (let i = 0; i < fronds; i++) {
     const a = i * TAU / fronds + 0.35 * (random() - 0.5), long = 0.55 * (0.82 + 0.18 * random()), high = 0.47 * (0.75 + 0.45 * random())
     const dir = v3(cos(a), 0, sin(a)), side = v3(-sin(a), 0, cos(a)), young = random()
     // Up from the crack, over, and down at the tip.
     const spine = (t: number) => dir.clone().multiplyScalar(long * t ** 1.05 + 0.02).add(v3(0, -0.05 + high * 1.16 * sin(PI * 0.66 * t ** 0.8) * (1 - 0.18 * t), 0))
-    const paint = (t: number, e: number) => settle(mixInk(0x430f29, 0x86301f, 0.1 + 0.6 * young + 0.25 * t).lerp(ink(0xd18a5c), 0.04 + 0.5 * e))
+    const paint = (t: number, e: number) => settle(mixInk(0x430f29, 0x86301f, 0.1 + 0.6 * young + 0.25 * t).lerp(ink(0xd18a5c), 0.04 + 0.5 * e), t)
     const up = (p: V) => v3(p.x * 0.6, 0.75, p.z * 0.6)
     const reach = (t: number) => 0.2 * sin(PI * (0.2 + 0.77 * t)) ** 0.75
     if (tier === 2) {
@@ -336,12 +342,12 @@ function fern(s: Shape, tier: Tier, random: () => number) {
       s.patch(2, 6, (u, t) => {
         const e = u * 2 - 1
         const w = t >= 1 ? 0 : reach(t) * (Math.round(t * 6) % 2 ? 0.44 : 0.22)
-        return { p: spine(t).addScaledVector(side, e * w).add(v3(0, -0.3 * Math.abs(e) * w, 0)), tint: paint(t, 0.7 * Math.abs(e)), sway: 0.1 * t, soft: 0.8 }
+        return { p: spine(t).addScaledVector(side, e * w).add(v3(0, -0.3 * Math.abs(e) * w, 0)), tint: paint(t, 0.7 * Math.abs(e)), sway: 0.1 * t, soft: 0.8, ember: lit(t) }
       }, up, 0.5)
       continue
     }
     s.patch(1, tier ? 4 : 7, (u, t) => ({
-      p: spine(t).addScaledVector(side, (u - 0.5) * 0.024 * (1 - 0.7 * t)), tint: t < 0.08 ? s.ground : settle(mixInk(0x5a1f24, 0xb06a44, t)), sway: 0.1 * t,
+      p: spine(t).addScaledVector(side, (u - 0.5) * 0.024 * (1 - 0.7 * t)), tint: settle(mixInk(0x5a1f24, 0xb06a44, t), t), sway: 0.1 * t,
     }), up, 0.5)
     const pairs = tier ? 9 : 15
     for (let k = 0; k < pairs; k++) for (const hand of [-1, 1]) {
@@ -352,7 +358,7 @@ function fern(s: Shape, tier: Tier, random: () => number) {
         const e = u * 2 - 1, w = wide * (1 - v * v) * (0.8 + 0.5 * v)
         const p = root.clone().addScaledVector(side, hand * len * v).addScaledVector(along, len * 0.3 * v * v + e * w)
         p.y -= len * 0.34 * v * v + wide * 0.35 * Math.abs(e) * (1 - v)
-        return { p, tint: paint(t, 0.25 + 0.75 * v * v), sway: 0.1 * t, soft: 0.5 + 0.5 * v }
+        return { p, tint: paint(t, 0.25 + 0.75 * v * v), sway: 0.1 * t, soft: 0.5 + 0.5 * v, ember: lit(t) * v }
       }, up, 0.5)
     }
   }
@@ -366,36 +372,60 @@ function fern(s: Shape, tier: Tier, random: () => number) {
     }
     const count = [20, 14, 6][tier]
     stem(s, [5, 4, 3][tier], Array.from({ length: count + 1 }, (_, k) => k / count), path,
-      t => (tier === 2 ? 0.026 : 0.019) * (1 - 0.55 * t), t => ({ tint: settle(mixInk(0x6e2c20, 0xd98f5c, 0.1 + 0.9 * t)), sway: 0.05 * t, soft: 0.8 }))
+      t => (tier === 2 ? 0.026 : 0.019) * (1 - 0.55 * t), t => ({ tint: settle(mixInk(0x6e2c20, 0xd98f5c, 0.1 + 0.9 * t), t), sway: 0.05 * t, soft: 0.8 }))
   }
 }
 
-/** One low mat: gold in the middle, rust at a wandering edge where it thins into the ground, soft bumps all over. */
+/**
+ * One low mat of cushions, crowded into round lobes at its edge, with a few single tufts just outside it. The cushions
+ * come down together and lie level with the ground where they already have its colour and its light. A mat that still
+ * stood 7 cm high there showed as a plate with a rim round every cushion (#1093).
+ */
 function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
-  // On Fire its rim is the ground's colour already, and must not be darker than it.
-  s.foot = onFire ? 0.02 : 0.12
-  const wave = [random() * TAU, random() * TAU, random() * TAU], BUMPS = 36
-  // Lobes of four sizes, so no cushion is an oval. Together they stay inside the room it is given (OBSIDIAN_SHAPE).
-  const rim = (a: number) => 0.77 * (1 + 0.045 * sin(2 * a + wave[0]) + 0.06 * sin(3 * a + wave[1]) + 0.05 * sin(5 * a + wave[2]) + 0.035 * sin(9 * a + wave[0] + wave[1]))
-  const bumps = Array.from({ length: BUMPS }, (_, i) => {
-    const a = i * GOLDEN + 0.5 * random(), r = 0.95 * Math.sqrt((i + 0.4 + 0.3 * random()) / BUMPS) * rim(a)
-    return { x: cos(a) * r, z: sin(a) * r, wide: 0.11 + 0.06 * random(), high: 0.6 + 0.4 * random() }
+  // Its rim is the ground's colour already, and must not be darker than it.
+  s.foot = 0.02
+  const LOBES = 9, BUMPS = 38, wave = random() * TAU
+  const lobes = Array.from({ length: LOBES }, (_, i) => {
+    // Broad and small ones by turns, never evenly spaced.
+    const a = (i + 0.8 * random()) * TAU / LOBES, wide = 0.08 + 0.17 * random() ** 1.5, out = 0.76 - wide - 0.17 * random()
+    return { x: cos(a) * out, z: sin(a) * out, wide, high: 0.7 + 0.3 * random() }
   })
-  s.disc([17, 10, 7][tier], (q, a) => {
-    const r = q * rim(a), x = cos(a) * r, z = sin(a) * r
+  /** Metres from the middle to the edge that shows: a round heart and its lobes, the same in all three shapes. */
+  const rim = (a: number) => lobes.reduce((far, l) => {
+    const along = l.x * cos(a) + l.z * sin(a), off = l.x * sin(a) - l.z * cos(a)
+    return Math.max(far, along + Math.sqrt(Math.max(0, l.wide * l.wide - off * off)))
+  }, 0.5 + 0.04 * sin(2 * a + wave) + 0.03 * sin(3 * a - wave))
+  const bumps = [...lobes, ...Array.from({ length: BUMPS }, (_, i) => {
+    const a = i * GOLDEN + 0.5 * random(), r = 0.92 * Math.sqrt((i + 0.4 + 0.3 * random()) / BUMPS) * rim(a)
+    return { x: cos(a) * r, z: sin(a) * r, wide: 0.09 + 0.07 * random(), high: 0.6 + 0.4 * random() }
+  })]
+  // Dark olive into rust on Fire, gold into rust in a world saved with the old Obsidian look.
+  const [low, high, dryLow, dryHigh] = onFire ? [0x1f2012, 0x4d4e2b, 0x271912, 0x573a26] : [0x55401c, 0xb2943f, 0x421f18, 0x8f5130]
+  /** Round (x, z), `n` rings: the last but one is the edge that shows, and the last lies `dive` further out under the ground. */
+  const mat = (n: number, x: number, z: number, edgeAt: (a: number) => number, dive: number, lift: (t: number, x: number, z: number, inside: number) => [number, number]) =>
+    s.disc(n, (q, a) => {
+      const edge = edgeAt(a), under = q === 1, t = under ? 1 : q * n / (n - 1), r = under ? edge + dive : t * edge
+      const p = v3(x + cos(a) * r, 0, z + sin(a) * r), [y, bump] = lift(t, p.x, p.z, edge - r)
+      p.y = under ? -1.2 * dive : y
+      // Moss as far as it stands up, and the ground where it lies down to it: cushions keep their colour, hollows lose it.
+      const rust = smooth(0.5, 1, t + 0.16 * sin(7 * p.x + 5 * p.z + wave)), ground = 1 - smooth(0.002, 0.034, p.y)
+      return {
+        p, tint: mixInk(low, high, bump).lerp(mixInk(dryLow, dryHigh, bump), 0.85 * rust).lerp(s.ground, ground),
+        soft: 0.25 * (1 - ground), tilt: v3(0, 4 * ground, 0),
+      }
+    }, p => v3((p.x - x) * 0.4, 0.6, (p.z - z) * 0.4), 0.15)
+  mat([14, 9, 6][tier], 0, 0, rim, 0.1, (t, x, z, inside) => {
     let bump = 0
     for (const b of bumps) bump = Math.max(bump, b.high * Math.max(0, 1 - ((x - b.x) ** 2 + (z - b.z) ** 2) / (b.wide * b.wide)))
-    const sunk = Math.max(0, (q - 0.86) / 0.14)
-    const y = 0.035 + 0.13 * (1 - q * q) + [0.07, 0.065, 0.045][tier] * Math.sqrt(bump) * (1 - 0.85 * q * q) - 0.18 * sunk * sunk * (3 - 2 * sunk)
-    const rust = Math.min(1, Math.max(0, (q + 0.09 * sin(3 * a + wave[1]) + 0.06 * sin(7 * x + 5 * z + wave[2]) - 0.42) / 0.5))
-    const gold = mixInk(0x55401c, 0xb2943f, Math.sqrt(bump)), red = mixInk(0x421f18, 0x8f5130, Math.sqrt(bump))
-    const p = v3(x, y, z)
-    if (!onFire) return { p, tint: gold.lerp(red, rust * rust * (3 - 2 * rust)), soft: 0.6 }
-    // Dark olive into rust; then, over the last hand's width that shows, wholly the ground: its colour, and its light.
-    const olive = mixInk(0x1f2012, 0x4d4e2b, Math.sqrt(bump)), dry = mixInk(0x271912, 0x573a26, Math.sqrt(bump))
-    const edge = smooth(0.64, 0.85, q + 0.06 * sin(9 * x - 7 * z + wave[0]))
-    return { p, tint: olive.lerp(dry, 0.85 * smooth(0, 1, rust)).lerp(s.ground, edge), soft: 0.25 * (1 - edge), tilt: v3(0, 4 * edge, 0) }
-  }, p => v3(p.x * 0.4, 0.6, p.z * 0.4), 0.15)
+    const round = Math.sqrt(bump)
+    return [(0.05 + 0.055 * (1 - t * t) + [0.085, 0.08, 0.06][tier] * round) * smooth(0, 0.21, inside), round]
+  })
+  // Single tufts, each in the deepest gap of its quarter. With them it still covers no more than MOSS_COVERS (sites.ts).
+  for (let i = 0; i < 4; i++) {
+    const a = Array.from({ length: 12 }, (_, k) => (i + k / 12) * TAU / 4).reduce((best, at) => rim(at) < rim(best) ? at : best)
+    const wide = 0.055 + 0.035 * random(), out = Math.min(0.77 - wide, rim(a) + 0.5 * wide + 0.05 * random())
+    mat([4, 2, 2][tier], cos(a) * out, sin(a) * out, () => wide, 0.06, t => [0.8 * wide * (1 - smooth(0.1, 1, t)), 0.9 - 0.4 * t])
+  }
 }
 
 /** `onFire`: for Fire's own glass, and not a world saved with the old Obsidian look, whose moss is gold. */
