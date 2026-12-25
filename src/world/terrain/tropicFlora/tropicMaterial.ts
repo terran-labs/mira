@@ -116,7 +116,7 @@ class TropicBotanicalLighting extends SubsurfaceLighting {
     ;(reflectedLight.directDiffuse as any).addAssign(
       (lightColor as any).mul(leaf.mul(nl.add(0.25)).mul(rim3).mul(this.sheenStrength)),
     )
-    if (this.barkNight) lightBarkAtNight(input, this.barkNight)
+    if (this.barkNight) lightBarkAtNight(input, this.barkNight, builder)
   }
 
   override indirectSpecular(builder: THREE.NodeBuilder): void { plantIndirectSpecular(this, builder) }
