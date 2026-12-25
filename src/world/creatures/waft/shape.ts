@@ -3,10 +3,10 @@ import { SIDES, SLEEVE_SCALE, sleeve, type WaftRig } from './rig'
 
 export type Detail = 'near' | 'phone' | 'middle' | 'far'
 const resolution = {
-  near:   { shell: 56, rows: 29, inner: 32, arm: 14, along: 35, eye: 16, finger: 8 },
-  phone:  { shell: 32, rows: 20, inner: 20, arm: 10, along: 22, eye: 10, finger: 6 },
-  middle: { shell: 24, rows: 15, inner: 16, arm: 8, along: 16, eye: 8, finger: 5 },
-  far:    { shell: 16, rows: 9, inner: 12, arm: 5, along: 9, eye: 6, finger: 3 },
+  near:   { shell: 72, rows: 29, inner: 32, arm: 14, along: 35, eye: 16, finger: 8 },
+  phone:  { shell: 48, rows: 20, inner: 20, arm: 10, along: 22, eye: 10, finger: 6 },
+  middle: { shell: 36, rows: 15, inner: 16, arm: 8, along: 16, eye: 8, finger: 5 },
+  far:    { shell: 28, rows: 9, inner: 12, arm: 5, along: 9, eye: 6, finger: 3 },
 }
 const { PI, sin, cos, exp } = Math
 const tau = PI * 2
@@ -74,6 +74,14 @@ function ring(n: number, point: (a: number, i: number) => number) {
 const reed = new Color(0x3b6352), sage = new Color(0x85a776), wax = new Color(0xe9c882)
 const shade = new Color(0x213d38)
 
+// A cross section through the turned edge of a petal. The sheet rolls
+// back a little in angle, then returns underneath its neighbour. Distances
+// are along the local surface normal so the overlap follows the underside.
+const overlap = [
+  [0, 0, 1], [.16, .004, 1.03], [.285, .019, 1.12],
+  [.309, .001, 1.04], [.215, -.037, .71], [.35, -.03, .86],
+]
+
 export function waftShape(rig: WaftRig, detail: Detail) {
   const d = resolution[detail]
   const skin = new Skin(rig), shell = new Skin(rig)
@@ -97,23 +105,24 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     const path = new CatmullRomCurve3(sleeve(side), false, 'catmullrom', .48)
     let last = opening
     for (let i = 1; i <= d.along; i++) {
-      const t = i / d.along, along = t * 7.04, centre = path.getPoint(along / 8)
+      const t = i / d.along, along = t * 6.89, centre = path.getPoint(along / 8)
       const tangent = path.getTangent(along / 8)
       const root = 1 - smooth(t, .02, .31)
       const width = new V(-side * tangent.y, side * tangent.x * (1 - root), 0).normalize()
       centre.y -= .128 * root
-      const radius = .149 - .087 * smooth(t, .09, .97) + .012 * sin(PI * t)
-      const index = Math.min(5, Math.floor(along - .5))
+      const radius = .149 - .082 * smooth(t, .09, .97) + .012 * sin(PI * t)
+      const index = Math.floor(along - .5)
       const aBone = index < 0 ? rig.hem : run[index], bBone = run[index + 1]
       const row = ring(d.arm, angle => {
         const a = angle - PI * .75
         const rib = exp(-38 * sin(a) ** 2)
         const flute = .5 + .5 * cos(6 * a + .75 * t)
         const p = centre.clone().addScaledVector(width, sin(a) * radius)
-        p.z -= side * cos(a) * (radius * .285 + .011 * rib + .007 * flute + .035 * root)
-        const edge = smooth(t, .84, 1)
-        p.y -= edge * (.027 * sin(a) + .009 * flute)
-        const paint = reed.clone().lerp(sage, .34 + .28 * flute).lerp(wax, .86 * root + edge * .65)
+        const edge = smooth(t, .73, 1)
+        const depth = radius * .285 + .011 * rib + .007 * flute + .035 * root
+        p.z += .006 * edge - side * cos(a) * MathUtils.lerp(depth, .033, edge)
+        p.y -= edge * (.009 * sin(a) + .003 * flute)
+        const paint = reed.clone().lerp(sage, .34 + .28 * flute).lerp(wax, .86 * root + edge * .78)
         const light = (.51 + .27 * flute + 1.15 * root + .23 * edge) * (1 - .21 * rib)
         return shell.point(p, paint, light, .72 + .1 * rib + .04 * flute - .42 * root,
           aBone, bBone, smooth(along, index + .5, index + 1.5))
@@ -121,18 +130,19 @@ export function waftShape(rig: WaftRig, detail: Detail) {
       shell.join(last, row)
       last = row
     }
-    // Turn the cloth inward to a shadowed cuff, with the hand set inside it.
+    // Give the wrist and the palm the same profile where they meet.
+    // Both follow the last joint as the hand comes out of the sleeve.
     const wrist = path.getPoint(6.25 / 8)
-    shell.join(last, [shell.point(wrist, shade, .08, .87, run[6])])
+    shell.join(last, [shell.point(wrist, sage, .37, .78, run[6])])
     // A flattened palm overlaps the inside of the cuff. The pad of the
     // middle finger stays centred on the point the arm reaches for.
     for (const [j, [drop, width, depth]] of [
-      [-.124, .036, .017], [-.058, .061, .032], [.002, .078, .037], [.042, .067, .029], [.068, .006, .005],
+      [-.124, .036, .017], [-.058, .058, .028], [-.013, .067, .033], [.008, .072, .035], [.042, .067, .029], [.068, .006, .005],
     ].entries()) {
       const row = ring(d.arm, a => {
         const p = new V(side * .485 + sin(a) * width, -1.19 * SLEEVE_SCALE - drop, .006 + cos(a) * depth)
-        return skin.point(p, sage.clone().lerp(wax, .48 + j * .13), .45 + j * .084, 1,
-          run[6], run[7], smooth(drop, -.12, .005))
+        return skin.point(p, sage.clone().lerp(wax, .48 + j * .104), .45 + j * .068, 1,
+          run[6], run[7], smooth(drop, -.061, .033))
       })
       if (j) skin.join(row, last)
       last = row
@@ -184,30 +194,40 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     const t = j <= hemRow ? 3 / 11 * j / hemRow : (3 + 8 * (j - hemRow) / (d.rows - hemRow)) / 11
     const section = profile.getPoint(t)
     const lip = 1 - smooth(t, .22, .44), top = smooth(t, .78, 1)
-    const row = ring(d.shell, a => {
+    const tangent = profile.getTangent(t)
+    const roll = smooth(t, .045, .17) * (1 - smooth(t, .286, .51))
+    const quarter = d.shell / 4
+    const row = ring(d.shell, (angle, column) => {
+      const i = column % quarter
+      const [offset, depth, tint] = overlap[i] ?? [
+        MathUtils.lerp(.35, PI / 2, (i - 5) / (quarter - 5)), 0, 1,
+      ]
+      const turn = Math.floor(column / quarter) * PI / 2 + offset
+      const a = MathUtils.lerp(angle, turn, roll)
       const rib = .5 + .5 * cos(7 * a + .36 * sin(3 * a + t * 4) - .52 * t)
       const fold = rib ** 2
       // Four long waves carry the folds round the skirt together. Holding
       // their phase through the roll keeps the inside away from the outside.
       const wave = cos(4 * a + .26) + .35 * sin(2 * a - .1)
       const lobe = lip * smooth(t, 0, .18) * wave
-      const r = section.x * (1 + (.026 + top * .031) * (1 - .85 * lip) * (rib * 2 - 1)
+      const r = depth * roll * tangent.y + section.x * (1 + (.026 + top * .031) * (1 - .85 * lip) * (rib * 2 - 1)
         + .021 * sin(3 * a - 4 * t) + .046 * lobe)
       const front = smooth(cos(a), .18, .62)
       const hood = front * exp(-(((t - .43) / .15) ** 2))
-      const y = section.y + .087 * lobe + .035 * top * (rib - .4) + hood * .065
+      const y = section.y - depth * roll * tangent.x + .087 * lobe + .035 * top * (rib - .4) + hood * .065
       // A shallow hollow hugs the eyes. Above them the skin rounds forward
       // into the brow, leaving both upper lids clear when the bell bows.
-      const cheek = front * smooth(y, .09, .26) * (1 - smooth(y, .525, .77))
-      const p = new V(sin(a) * MathUtils.lerp(r, .469, cheek) - .058 * t * t,
-        y, cos(a) * MathUtils.lerp(r * .913, .371, cheek))
+      const cheek = smooth(cos(a), -.09, .76) * smooth(y, .085, .28) * (1 - smooth(y, .435, .95))
+      const p = new V(sin(a) * MathUtils.lerp(r, .493, cheek) - .058 * t * t,
+        y, cos(a) * MathUtils.lerp(r * .913, .369, cheek))
       const warmth = 1 - smooth(y, .36, 1.07)
       const heart = front * exp(-(((y - .33) / .295) ** 2))
       const tissue = sage.clone().lerp(reed, .35 + .6 * fold).lerp(wax, .59 * lip + .22 * heart)
         .lerp(shade, .72 * (1 - warmth))
       tissue.multiplyScalar(.85 + .08 * cos(a * 11 - t * 9) + .07 * sin(a * 4 + t * 8))
       const light = .012 + .64 * lip + warmth * (.68 + .58 * heart + 1.19 * (1 - fold))
-      const v = bodyPoint(shell, p, tissue, light, .74 + .16 * fold + .07 * top + .075 * lip)
+      const edge = MathUtils.lerp(1, tint, roll)
+      const v = bodyPoint(shell, p, tissue.multiplyScalar(edge), light * edge, .74 + .16 * fold + .07 * top + .075 * lip)
       const swing = smooth(t, 0, .17) * (1 - smooth(t, .28, .4)) * (1 - .85 * cheek)
       if (swing > 0) {
         const sector = MathUtils.euclideanModulo((4 * a + .26 - PI) / tau, 4)

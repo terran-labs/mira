@@ -99,7 +99,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     let u = 0
     if (step) {
       const distance = legDistance(step.leg, step.into)
-      // Slow to a shared pause, then pass left hem to left hem. Both
+      // Slow to a shared pause, then pass hem to hem. Both
       // traverse the same leg, half a round apart, so nobody has to
       // remember whether the other has arrived.
       const offset = distance / length - .5
@@ -133,7 +133,9 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     }
     const shift = aside / Math.max(1, total)
     const heading = atan2(hx, hz)
-    const yaw = heading + shift * (1 - cross) + sign * cross * Math.PI / 2
+    // Turn side by side first. Their eyes meet before the petals do
+    // and stay turned as the two bells drift apart.
+    const yaw = heading + shift * (1 - cross) + cross * Math.PI / 2
     withdraw /= Math.max(1, total)
     back += .14 * withdraw
     // While passing, let the pair give way together. The separation
@@ -157,7 +159,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     result.listen = smoothstep(elapsed, linger - 4, linger - 1) * (1 - smoothstep(elapsed, linger, linger + 2))
     result.greeting = greeting
     result.turn = 1.3
-    result.look = lerp(sign * .31 * result.listen, -.54, cross) + .36 * attention / Math.max(total, 1)
+    result.look = lerp(sign * .31 * result.listen, -sign * .54, cross) + .36 * attention / Math.max(total, 1)
   }
 
   function pairAt(t: number, visitors: readonly WorldPerson[], size: number) {

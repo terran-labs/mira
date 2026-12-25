@@ -122,20 +122,30 @@ describe('the Waft on the stand', () => {
   it('keeps the steadying fingertip on the drawn cap while the other hand brushes', () => {
     const study = createWaftStudy(51, 'near')
     const cap = study.root.getObjectByName('Mushroom')!
-    const pad = study.root.getObjectByName('Left hand')!.children[0]
+    const steady = study.root.getObjectByName('Left hand')!.children[0]
+    const brush = study.root.getObjectByName('Right hand')!.children[0]
     const ray = new Raycaster()
     ray.ray.direction.set(0, -1, 0)
     try {
-      for (let t = 9; t <= 17; t += .5) {
-        study.update(t)
-        study.root.updateMatrixWorld(true)
+      const gap = (pad: typeof steady) => {
         pad.getWorldPosition(ray.ray.origin)
         ray.ray.origin.y += .5
         const [hit] = ray.intersectObject(cap)
         expect(hit).toBeDefined()
-        // A gap or penetration wider than the fingertip reads as a missed touch.
-        expect(Math.abs(hit.distance - .5)).toBeLessThan(.035)
+        return hit.distance - .5
       }
+      let touches = false, clears = false
+      for (let t = 9; t <= 17; t += .25) {
+        study.update(t)
+        study.root.updateMatrixWorld(true)
+        // A gap or penetration wider than the fingertip reads as a missed touch.
+        expect(Math.abs(gap(steady))).toBeLessThan(.035)
+        const distance = gap(brush)
+        expect(distance).toBeGreaterThan(-.035)
+        if (distance < .035) touches = true
+        if (distance > .035) clears = true
+      }
+      expect(touches && clears).toBe(true)
     } finally { study.dispose() }
   })
 

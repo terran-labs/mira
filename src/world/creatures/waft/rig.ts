@@ -87,7 +87,8 @@ export function createRig(seed: number) {
     const bow = .065 + tending * .24 - .27 * listen + .11 * greeting
     gaze.eyes = gaze.head = gaze.neck = gaze.chest = 0
     followGaze(gaze, task.look, .57, task.turn)
-    face.rotation.set(.61 * bow + .022 * sin(time), gaze.head * .59, .025 * sin(time * .6) + .19 * listen - .07 * greeting)
+    face.rotation.set(.61 * bow + .022 * sin(time), gaze.head * (.59 + .5 * greeting),
+      .025 * sin(time * .6) + .19 * listen - .15 * gaze.head * greeting)
     pod.rotation.set(.54 * bow + .041 * sin(time - .65), gaze.neck * .24, .021 * sin(time - .8))
     pod.scale.set(1 + breathe * .032, 1 - breathe * .018, 1 + breathe * .032)
     crown.rotation.set(.47 * bow + .074 * sin(time - 1.2), gaze.chest * .15, .06 * cos(time - 1.4))
@@ -120,22 +121,27 @@ export function createRig(seed: number) {
       })
       // Gather the cuffs in front between caps. Both poses reach from the
       // same rest curve, so seeking in either direction never snaps a joint.
-      const restX = side * (.16 + .035 * sin(time * .82))
-      const restY = -.44 + .052 * cos(time + side)
-      const restZ = .56 + side * .095 + .031 * sin(time * .76) - .11 * greeting
+      const restX = side * MathUtils.lerp(.16 + .035 * sin(time * .82), .069, listen)
+      const restY = MathUtils.lerp(-.44 + .052 * cos(time + side), -.365 + side * .012, listen)
+      const restZ = .56 + side * (.095 - .07 * listen) + .031 * sin(time * .76) - .11 * greeting
+      // Brush outwards against the dome. Lift for the return only, then
+      // set the pad down before starting the next stroke. The other palm
+      // keeps its place as the bell moves above it.
+      const stroke = time * 1.64
+      const lift = side > 0 ? MathUtils.smoothstep(-cos(stroke), .12, .86) : 0
       if (tending > 0) {
-        const brush = side > 0 ? .105 * sin(time * 1.64) : .024 * cos(time)
         reach.copy(cap)
-        const x = side * .195 + brush, z = side * .075
+        const x = side > 0 ? .195 + .105 * sin(stroke) : -.195
+        const z = side > 0 ? .064 + .016 * cos(stroke) : -.075
         reach.x += x
         reach.z += z
         if (task.dome) reach.y += domeHeight(task.dome, x, z, task.yaw ?? 0)
-        reach.y += .004 + (side > 0 ? .21 * (.5 + .5 * cos(time * 1.64)) : 0)
+        reach.y += .002 + .285 * lift
         reach.lerp(rest.set(restX, restY, restZ), 1 - tending)
       } else reach.set(restX, restY, restZ)
       chain.reach(reach)
       const open = MathUtils.smoothstep(tending, .24, .89)
-      const spread = -.045 + .245 * open + (side > 0 ? .037 * open * cos(time * 1.64) : 0)
+      const spread = -.045 + (.245 - .16 * lift) * open
       fingers[0].rotation.z = -spread
       fingers[1].rotation.z = spread
     }
