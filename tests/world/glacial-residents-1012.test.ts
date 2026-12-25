@@ -215,7 +215,17 @@ describe('Glacial residents (#1012)', () => {
   })
 
   it('greets a parked driver with one wave at noon even when the family stays home', () => {
-    const land = generateTerrain(2, settingsForRecipe(planetById('ice')!))
+    // A change to the planting can open a full walk in a former stay at home world.
+    const settings = settingsForRecipe(planetById('ice')!)
+    function findCamp() {
+      for (let seed = 1; seed <= 24; seed++) {
+        const land = generateTerrain(seed, settings)
+        const snow = new HeightSampler(land)
+        if (planResidents(land, snow).gathering?.local) return { data: land, sampler: snow }
+      }
+      throw Error('No family staying home among the first 24 worlds')
+    }
+    const camp = findCamp()
     const camera = new THREE.PerspectiveCamera()
     const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
     const day = sunDayLength.value, hour = sunTimeOfDay.value
@@ -224,10 +234,10 @@ describe('Glacial residents (#1012)', () => {
     try {
       sunDayLength.value = 0
       family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
-        data: land, sampler: new HeightSampler(land), liquidHeightAt: () => 0 })
+        ...camp, liquidHeightAt: () => 0 })
       const { gathering, yeti } = family.plans
       if (!gathering?.local || !yeti) throw Error('Need a family that stays by its fire')
-      const shift = hourWhere(yeti.x, land.size, clock) - hour
+      const shift = hourWhere(yeti.x, camp.data.size, clock) - hour
       camera.position.set(gathering.parking.x, gathering.hearth.y + 2, gathering.parking.z)
       // Only the grown walkers raise a shoulder to wave. Children tilt their heads.
       const shoulders = family.group.children.filter(root => root instanceof THREE.Group &&
@@ -252,7 +262,7 @@ describe('Glacial residents (#1012)', () => {
       sunTimeOfDay.value = hour
       setDayClock(roomSeconds)
     }
-  })
+  }, 60_000)
 
   it('keeps the speaker and the visible mouth together at the parked vehicle, even on a paused redraw', () => {
     const { gathering, campRest, yeti } = plans
