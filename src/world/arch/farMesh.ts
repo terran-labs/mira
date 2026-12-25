@@ -9,6 +9,7 @@ import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE, ARCH_RING_CENTRE_Y,
   ARCH_RING_RADIUS, type ArchSite,
 } from './contract'
+import { mixc, monumentColours, rgb, type RGB } from '../terrain/monumentShapes'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_WORLD_CELLS, farHeightAt, type FarWorld } from './farWorld'
 
 /** Vertices a side of the far ground: two tiles of the coarse copy. Fixed, so its buffers never change layout. */
@@ -199,6 +200,14 @@ const WAY_HALF = 7, CAUSEWAY_HALF = 4.5
 /** How far a causeway may run to reach its shore, metres (archShapes.ts). */
 const CAUSEWAY_REACH = 140
 const LEVEL_ROWS = 6, RAMP_ROWS = 6
+
+/** The colour of the arch's stone on a world, linear, before its weather: archShapes.ts' `body` (`buildArchShape`), which paves the deck too. */
+export function farDeckStone(look: number): RGB {
+  const base = monumentColours(look)
+  if (look === 2) return rgb(0x405356)
+  const dark = mixc(base.body, base.paving, 0.3), value = 0.2126 * dark[0] + 0.7152 * dark[1] + 0.0722 * dark[2]
+  return mixc(dark, base.paving, Math.min(1, Math.max(0, (0.06 - value) / 0.06)) * 0.45)
+}
 
 /**
  * The footing as the stone builds it (archShapes.ts `footing`), without the monolith on it: the

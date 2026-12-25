@@ -42,7 +42,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot, exp,
+  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot, exp, exp2,
   float, floor, fract, fwidth, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, mrt, mx_noise_float, normalize, output, positionGeometry, pow, reflect, screenCoordinate, screenUV, select, sign, sin,
   smoothstep, sqrt, step, texture, texture3D, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -70,11 +70,12 @@ import {
 } from './contract'
 import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, emptyFarDay, farDaySteps, type FarDay } from './farAir'
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, worldGrade } from './farGrade'
-import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
+import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farDeckStone, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import {
   FAR_LAYERS, FAR_LAYERS_ARC, FAR_LAYERS_HEIGHT, FAR_LAYERS_SLICES, FAR_LAYERS_WIDTH, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_ROWS_LEVEL, farWorldRows, type FarLayer, type FarRows,
 } from './farLayers'
 import { drawnAt, farEyeOverSill, farLines, horizonFall, type FarLines } from './farSight'
+import { own } from './farLight'
 import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
 import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farStarFrame, farWorldSteps, type FarWorld } from './farWorld'
 import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
@@ -417,10 +418,14 @@ export class FarView {
   private readonly uStone: N = uniform(new THREE.Color())
   private readonly uInlay: N = uniform(new THREE.Color())
   private readonly uAccent: N = uniform(new THREE.Color())
+  /** How much of its sky a polished face returns, over all (`light.skyReflection`). */
+  private readonly uSkyShare: N = uniform(0.15)
   private readonly uSettle: N = uniform(new THREE.Color())
   private readonly uSoil: N = uniform(new THREE.Color())
-  /** settleUp, settleFoot, creep (archMaterial.ts `ARCH_WEATHER`). */
-  private readonly uWeather: N = uniform(new THREE.Vector3())
+  /** settleUp, settleFoot, creep, settleRough (archMaterial.ts `ARCH_WEATHER`). */
+  private readonly uWeather: N = uniform(new THREE.Vector4())
+  /** 1 where the arch stands in water, and its stone is dark and glossy with it. */
+  private readonly uWetSite: N = uniform(0)
   // The opening.
   private readonly uR: N = uniform(new THREE.Vector3(1, 0, 0))
   private readonly uU: N = uniform(new THREE.Vector3(0, 1, 0))
@@ -1247,6 +1252,7 @@ export class FarView {
     if (flat > 1e-5) this.uSunFlat.value.set(sky.sun[0] / flat, 0, sky.sun[2] / flat)
     this.uFillSky.value.fromArray(light.fillSky)
     this.uFillGround.value.fromArray(light.fillGround)
+    this.uSkyShare.value = own('light.skyReflection', 0.15)
     this.farExposure = sky.exposure
     this.uExpose.value = sky.exposure
     this.uClouds.value = sky.clouds
@@ -1323,15 +1329,15 @@ export class FarView {
   /** The far arch's stone as its own world leaves it: archShapes.ts' body colour and archMaterial.ts' weathering. */
   private weatherStone(look: number, site: ArchSite): void {
     const base = monumentColours(look), w = ARCH_WEATHER[look] ?? ARCH_WEATHER[0], pal = paletteFor(look)
-    const dark = mixc(base.body, base.paving, 0.3), value = 0.2126 * dark[0] + 0.7152 * dark[1] + 0.0722 * dark[2]
-    this.uStone.value.setRGB(...mixc(dark, base.paving, Math.min(1, Math.max(0, (0.06 - value) / 0.06)) * 0.45))
+    this.uStone.value.setRGB(...farDeckStone(look))
     this.uInlay.value.setRGB(...mixc(base.pale, base.inlay, 0.4))
     this.uAccent.value.setHex(MONUMENT_ACCENT_HEX[look] ?? 0x48e8d8)
     this.uSettle.value.setHex(w.settle)
     this.uSoil.value.setHex(pal.groundDark).lerp(new THREE.Color(pal.groundLight), 0.3).multiplyScalar(0.8)
-    this.uWeather.value.set(w.settleUp, w.settleFoot, w.creep)
-    const own = orthonormalPortalFrame(site.pose.n, site.pose.up)
-    this.uSiteR.value.fromArray(own.right); this.uSiteN.value.fromArray(own.n)
+    this.uWeather.value.set(w.settleUp, w.settleFoot, w.creep, w.settleRough)
+    this.uWetSite.value = site.wet ? 1 : 0
+    const frame = orthonormalPortalFrame(site.pose.n, site.pose.up)
+    this.uSiteR.value.fromArray(frame.right); this.uSiteN.value.fromArray(frame.n)
     this.uSill.value = site.pose.p[1] - H / 2
   }
 
@@ -1453,6 +1459,29 @@ export class FarView {
   /** Sky radiance toward a unit direction, from the table. Below the horizon it is the horizon's. */
   private skyAt(dir: N): N { return this.skyRead(dir).rgb }
 
+  /**
+   * What a polished face gives back, by the sums the game's own materials do (three's standard
+   * shading, for a face that reflects 4% head on): its sky, spread as wide as the face is rough,
+   * at the game's own strength (`light.skyReflection`), with the ground's light in its lower half
+   * as `SkyEnvironmentMap.ts` has it; and the highlight of the sun, or of the night's key.
+   * `shade`: the share of that direct light which reaches the face.
+   */
+  private polish(n: N, sight: N, rough: N, shade: N): N {
+    const toEye: N = sight.negate(), nv: N = clamp(dot(toEye, n), 0, 1).toVar(), nl: N = clamp(dot(n, this.uKey), 0, 1).toVar()
+    const a: N = rough.mul(rough).toVar(), a2: N = a.mul(a).toVar()
+    // Karis' fit to how much of a sky a rough face returns, by the angle it is seen at.
+    const r: N = float(1).sub(rough), dip: N = min(r.mul(r), exp2(nv.mul(-9.28))).mul(r).add(rough.mul(-0.0275).add(0.0425))
+    const share: N = dip.mul(0.9984).add(rough.mul(-0.00088).add(0.0016))
+    const to: N = reflect(sight, n).toVar(), above: N = smoothstep(a.negate().sub(0.22), a.add(0.16), to.y)
+    const sky: N = this.skyAt(normalize(vec3(to.x, max(to.y, 0).add(a.mul(0.6)), to.z))).toVar()
+    const round: N = mix(max(sky, this.uFillGround), sky, above).mul(share).mul(this.uSkyShare)
+    const half: N = normalize(toEye.add(this.uKey)), nh: N = clamp(dot(n, half), 0, 1), peak: N = nh.mul(nh).mul(a2.sub(1)).add(1)
+    const spread: N = nl.mul(sqrt(a2.add(nv.mul(nv).mul(float(1).sub(a2))))).add(nv.mul(sqrt(a2.add(nl.mul(nl).mul(float(1).sub(a2))))))
+    const fresnel: N = pow(float(1).sub(clamp(dot(toEye, half), 0, 1)), 5).mul(0.96).add(0.04)
+    const gleam: N = a2.div(peak.mul(peak).mul(Math.PI)).mul(float(0.5).div(max(spread, 1e-4))).mul(fresnel).mul(nl).mul(shade)
+    return round.add(this.uSunlight.mul(gleam))
+  }
+
   /** The same, and in `a` how much of a star's light the air lets through there. */
   private skyRead(dir: N): N {
     const az = atan(dir.z, dir.x).div(Math.PI * 2).add(0.5 / FAR_SKY_AZ)
@@ -1538,37 +1567,41 @@ export class FarView {
       const dist = length(world.sub(cameraPosition))
       const under = (x: N, lo: N, hi: N): N => float(1).sub(smoothstep(lo, hi, x))
       const close = under(dist, 10, 34)
-      const big = fastNoise3(p.mul(0.21)), mid = fastNoise3(p.mul(1.1).add(17.3)), fine = fastNoise3(p.mul(5.3)).mul(under(dist, 60, 160)), grit = fastNoise3(p.mul(23)).mul(close)
-      const up = smoothstep(0.35, 0.8, n.y), bare = 0.844
-      // Panels 5.5 m square, parted by hairline seams.
+      const big: N = fastNoise3(p.mul(0.21)), mid: N = fastNoise3(p.mul(1.1).add(17.3)), fine: N = fastNoise3(p.mul(5.3)).mul(under(dist, 60, 160)), grit: N = fastNoise3(p.mul(23)).mul(close)
+      const up: N = smoothstep(0.35, 0.8, n.y), bare = 0.844, near: N = under(dist, 60, 160)
+      // A tall course of panels, 4.1 m by 8.2, with one fine joint across each one.
       const side = step(0.5, abs(dot(n, this.uSiteR)))
-      const run = mix(p.x, p.z, side), rise = mix(p.y, p.z, step(0.5, n.y))
-      const off = (v: N): N => { const f = fract(v.mul(1 / 5.5).add(0.5)); return min(f, float(1).sub(f)).mul(5.5) }
-      const seam = dist.mul(0.0003).add(0.012)
-      const groove = under(min(off(run), off(rise)), seam, seam.mul(2.2)).mul(under(dist, 45, 130))
-      const stone = this.uStone.mul(big.mul(0.07).add(mid.mul(0.035)).add(fine.mul(0.03)).add(grit.mul(0.025)).add(1)).mul(float(1).sub(groove.mul(0.88)))
+      const run: N = mix(p.x, p.z, side), rise: N = mix(p.y, p.z, step(0.5, n.y))
+      const colF: N = run.mul(1 / 4.1).add(0.5), rowF: N = rise.mul(1 / 8.2).add(0.5)
+      const toRow: N = abs(fract(rowF).sub(0.5)).mul(8.2), toCol: N = abs(fract(colF).sub(0.5)).mul(4.1)
+      const toJoint: N = min(float(4.1).sub(toRow), float(2.05).sub(toCol)), seam: N = dist.mul(0.0003).add(0.017)
+      const groove: N = max(under(toJoint, seam, seam.mul(2.2)), under(toRow, float(0.006), seam).mul(under(dist, 20, 65)).mul(0.55)).mul(under(dist, 65, 155))
+      const lip: N = under(toJoint, seam.mul(2.2), seam.mul(3.8)).mul(near)
+      const plate: N = fract(sin(floor(rowF).mul(12.9898).add(floor(colF).mul(78.233))).mul(43758.5453)).sub(0.5)
+      const stone: N = this.uStone.mul(big.mul(0.07).add(mid.mul(0.035)).add(fine.mul(0.08)).add(grit.mul(0.12)).add(1)).mul(float(1).sub(groove.mul(0.9)).add(lip.mul(0.18)).add(plate.mul(0.14)))
       // The floor plates' inlay: a hexagon and the chevron in it, each side of the forecourt.
       const q = vec2(abs(p.x).sub(PLATE_X), p.z.sub(PLATE_Z)), hex = max(dot(abs(q), vec2(Math.cos(Math.PI / 6), 0.5)), abs(q.y)).sub(PLATE_RADIUS * Math.cos(Math.PI / 6))
       const width = dist.mul(0.0012).add(0.08), ring = under(abs(hex), width, width.mul(1.5))
       const arrow = under(abs(dot(vec2(q.x.sub(0.5), abs(q.y)), vec2(0.6866, 0.7270))), width, width.mul(1.5)).mul(step(abs(q.y), 0.85))
-      const inlay = max(ring, arrow).mul(up).mul(step(2, p.z))
-      // What the world leaves on it: drifts on the level, more where the ground is near, and its soil at the foot.
-      const edge = mid.mul(0.7).add(fine.mul(0.45)).add(grit.mul(0.3))
-      const onTop = up.mul(this.uWeather.x).mul(smoothstep(0.05, 0.5, edge.add(big.mul(0.6)))).mul(0.6)
-      const creep = this.uWeather.z.mul(big.mul(0.45).add(0.75))
+      const inlay: N = max(ring, arrow).mul(up).mul(step(2, p.z))
+      // What the world leaves on it. Wheels clear the paving: growth and dust keep to the joints and the sheltered foot of each pier, and its soil lies at the edges.
+      const edge: N = mid.mul(0.7).add(fine.mul(0.45)).add(grit.mul(0.3))
+      const pier = smoothstep(ARCH_SILL_HALF_WIDTH - 0.8, ARCH_SILL_HALF_WIDTH, abs(p.x)).mul(under(abs(p.z), 2.5, 4.1)).mul(under(abs(p.x), 11, 14))
+      const onTop = up.mul(this.uWeather.x).mul(max(pier, lip.mul(0.6)).mul(smoothstep(-0.25, 0.45, edge)))
+      const creep = this.uWeather.z.mul(big.mul(0.45).add(0.75)).mul(mix(float(1), float(0.22), up))
       const atFoot = under(bed, creep.mul(0.25), creep).mul(this.uWeather.y).mul(smoothstep(-0.45, 0.2, edge))
-      const shed = float(1).sub(inlay)
-      const settled = clamp(max(onTop, atFoot).add(groove.mul(this.uWeather.x).mul(0.12)), 0, 1).mul(bare).mul(shed)
-      const soilTop = mid.mul(0.3).add(0.78).add(grit.mul(0.08)).mul(mix(float(1), float(0.3), up))
-      const soil = under(bed, soilTop.mul(0.3), soilTop).mul(shed)
-      const weathered = mix(mix(stone, this.uInlay, inlay), this.uSettle.mul(fine.mul(0.25).add(grit.mul(0.2)).add(1)), settled)
-      const albedo = mix(weathered, this.uSoil.mul(grit.mul(0.3).add(mid.mul(0.15)).add(1)), soil)
-      const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
-      const lit = albedo.mul(this.uSunlight.mul(max(dot(n, this.uKey), 0)).mul(this.archShade(at)).add(fill)).div(Math.PI).toVar()
-      // Bare stone is satin: at the low angle a driver sees it from it holds some of its sky.
-      const sight: N = normalize(world.sub(cameraPosition)), facing = clamp(dot(sight.negate(), n), 0, 1)
-      const sheen = under(facing, 0.05, 0.5).mul(0.13).add(0.02).mul(float(1).sub(settled)).mul(float(1).sub(soil))
-      lit.addAssign(this.skyAt(reflect(sight, n)).mul(sheen))
+      const shed: N = float(1).sub(inlay)
+      const settled: N = clamp(max(onTop, atFoot).add(groove.mul(this.uWeather.x).mul(0.12)), 0, 1).mul(bare).mul(shed)
+      const soilTop = mid.mul(0.3).add(0.58).add(grit.mul(0.08)).mul(mix(float(1), float(0.3), up))
+      const soil: N = under(bed, soilTop.mul(0.3), soilTop).mul(shed)
+      const soaked: N = under(min(bed, at.y.add(0.7)), 0, 1.25).mul(this.uWetSite).mul(bare).mul(shed)
+      const weathered: N = mix(mix(stone, this.uInlay, inlay), this.uSettle.mul(fine.mul(0.25).add(grit.mul(0.2)).add(1)), settled)
+      const albedo: N = mix(weathered, this.uSoil.mul(grit.mul(0.3).add(mid.mul(0.15)).add(1)), soil).mul(float(1).sub(soaked.mul(0.36)))
+      const rough: N = clamp(mix(mix(mid.mul(0.04).add(fine.mul(0.03)).add(plate.mul(0.07)).add(groove.mul(0.3)).add(0.39), this.uWeather.w, settled), float(0.96), soil).sub(soaked.mul(0.62)), 0.06, 1)
+      const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5)), shade: N = this.archShade(at).toVar()
+      // A little of the stone is metal (`metalnessNode`), which has no colour of its own but in its reflection.
+      const lit: N = albedo.mul(0.87).mul(this.uSunlight.mul(max(dot(n, this.uKey), 0)).mul(shade).add(fill)).div(Math.PI).toVar()
+      lit.addAssign(this.polish(n, normalize(world.sub(cameraPosition)), rough, shade))
       lit.addAssign(this.uAccent.mul(inlay.mul(0.5)))
       return this.stored(this.aired(lit, world, float(0), n))
     })()

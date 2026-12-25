@@ -19,11 +19,12 @@ import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
+import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
 import { FarView } from '../../src/world/arch/FarView'
 import { FAR_GRADE_SIDE, gradeCube, graded, packFar, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
-import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farGroundRings, farRingIndices } from '../../src/world/arch/farMesh'
+import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farDeckStone, farGroundRings, farRingIndices } from '../../src/world/arch/farMesh'
 import { FAR_DAY_SHARE, emptyFarDay, farDaySteps } from '../../src/world/arch/farAir'
 import { FAR_LAYERS, farWorldRows } from '../../src/world/arch/farLayers'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
@@ -289,6 +290,21 @@ describe('world arch threshold', () => {
         expect(Math.abs(far - near)).toBeLessThan(0.0007)
         if (nearRadius === farRadius && nearSill === farSill) expect(farOver).toBeCloseTo(over, 6)
       }
+    }
+  })
+})
+
+describe('world arch far threshold\'s stone', () => {
+  it('is cut from the stone the real one is, on every world: the deck does not change colour as the driver comes out on it', () => {
+    for (let look = 0; look < 10; look++) {
+      const { position, normal, color, mark } = buildArchShape(0, { look, designation: 'A-1', groundDrop: 1, ground: () => -1 }).lods[0], stone = farDeckStone(look)
+      let paving = 0
+      for (let v = 0; v < mark.length; v++) {
+        if (mark[v] !== MARK_STONE || normal[v * 3 + 1] < 0.99 || Math.abs(position[v * 3 + 1] + ARCH_OPENING_HEIGHT / 2) > 0.01) continue
+        paving++
+        for (let c = 0; c < 3; c++) expect(color[v * 3 + c], `look ${look}`).toBeCloseTo(stone[c], 4)
+      }
+      expect(paving, `look ${look}`).toBeGreaterThan(0)
     }
   })
 })
