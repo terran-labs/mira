@@ -98,6 +98,8 @@ export interface FoxPose extends IceHeadPose {
   ears: number
   /** 0 .. 1 the playful "bow": forequarters down, hindquarters and tail up. */
   playBow: number
+  /** Powder left on the nose as the fox shakes itself out of a snow dive. */
+  snow?: number
 }
 
 export interface IceModel<P> {
