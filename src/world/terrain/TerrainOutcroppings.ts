@@ -223,6 +223,36 @@ export class TerrainOutcroppings implements System {
     return this.solidObstaclesList
   }
 
+  /** On reload or rebuild the collider may not have streamed in yet. Cast up through
+   * its source triangles. An underside first means open space beneath a ledge. */
+  buriedTop(x: number, y: number, z: number): number {
+    if (this.activeRecipe?.id !== 'mars-buttes') return -Infinity
+    for (const { item: it, geometry } of this.solidSpecs) {
+      const dx = x - nearestImage(it.x, x, this.size), dz = z - nearestImage(it.z, z, this.size)
+      if (dx * dx + dz * dz > it.radius * it.radius) continue
+      // Mars sites have only yaw. Their footprints do not overlap.
+      const cos = Math.cos(it.yaw), sin = Math.sin(it.yaw)
+      const origin = new THREE.Vector3((dx * cos - dz * sin) / it.sx, (y - it.y) / it.sy, (dz * cos + dx * sin) / it.sz)
+      const ray = new THREE.Ray(origin, new THREE.Vector3(0, 1, 0))
+      const a = new THREE.Vector3(), b = a.clone(), c = a.clone(), hit = a.clone()
+      const p = geometry.getAttribute('position'), idx = geometry.index!.array
+      let first = Infinity, top = -Infinity, inside = false
+      for (let i = 0; i < idx.length; i += 3) {
+        a.fromBufferAttribute(p, idx[i])
+        b.fromBufferAttribute(p, idx[i + 1])
+        c.fromBufferAttribute(p, idx[i + 2])
+        if (!ray.intersectTriangle(a, b, c, false, hit) || hit.y <= origin.y) continue
+        top = Math.max(top, hit.y)
+        if (hit.y < first) {
+          first = hit.y
+          inside = b.sub(a).cross(c.sub(a)).y > 0
+        }
+      }
+      return inside ? it.y + top * it.sy : -Infinity
+    }
+    return -Infinity
+  }
+
   setDrawDistance(distance: number): void {
     const next = Math.max(260, effectiveFarObjectCap(DEFAULT_DRAW_DISTANCE, distance))
     if (next !== this.drawDistance) {

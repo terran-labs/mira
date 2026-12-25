@@ -1458,8 +1458,9 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** See Terrain.supportBelow: on a real-hole trial world, a tunnel floor under its roof counts. */
-  supportBelow(x: number, y: number, z: number): number {
-    return supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
+  supportBelow(x: number, y: number, z: number, mode?: 'reseat'): number {
+    const floor = supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
+    return mode === 'reseat' ? Math.max(floor, this.outcroppings.buriedTop(x, y, z)) : floor
   }
 
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */

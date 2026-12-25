@@ -111,7 +111,7 @@ export function resumesHere(saved: ResumeSnapshot | null, room: string, kind: st
 type ResumeGround = Pick<Terrain, 'size' | 'heightAt' | 'supportBelow'>
 /** The ground at a saved position. Under a roof (#705 trial) it is the floor beneath, not the hill above. */
 const savedGround = ({ p: [x, y, z] }: ResumeSnapshot, terrain: ResumeGround): number =>
-  terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
+  terrain.supportBelow ? terrain.supportBelow(x, y, z, 'reseat') : terrain.heightAt(x, z)
 
 /**
  * Whether a saved position names a place in this world. Only a broken pose is refused: not a
@@ -197,7 +197,7 @@ export class ResumeSession implements System {
       const q = new Quaternion(...s.q).normalize()
       if (groundRoseOver(s, o.terrain)) {
         // The same spot on the new surface, upright, still and facing the same way, as after a rebuild in play.
-        o.player.teleport(reseatPosition({ x: s.p[0], y: s.p[1], z: s.p[2] }, o.terrain, o.player.restHeight()), headingOf(q))
+        o.player.teleport(reseatPosition({ x: s.p[0], y: s.p[1], z: s.p[2] }, o.terrain, o.player.restHeight(), 'reseat'), headingOf(q))
       } else {
         o.player.teleport(new Vector3(...s.p))
         o.player.body.setRotation(q, true)

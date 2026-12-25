@@ -1,11 +1,16 @@
 import { loadavg } from 'node:os'
 import type { BotTerrain } from '../../src/bots/BotBrain'
 import { SolidAvoidBuffer, solidAvoidMargin } from '../../src/bots/mind/obstacleSteer'
-import { beforeAll, expect, it } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { wrapDelta } from '../../shared/wrap'
 import { params } from '../../shared/params'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
+import { seatAfterRebuild } from '../../src/core/worldEntry'
+import { createVehicle } from '../../src/vehicles'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { harness } from '../vehicles2/harness'
 import { qualityProfile } from '../../src/core/quality'
 import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
@@ -22,6 +27,75 @@ import { rockFlatness } from '../lib/rockFlatness'
 import { validateShaderMesh } from '../lib/shaderScope'
 
 beforeAll(initPhysics)
+
+// Pick an open gap under an actual ledge in the world-space drawing. The
+// collision mesh is still unloaded when the saved vehicle is restored.
+function underLedge(mesh: THREE.Mesh, sampler: HeightSampler): [number, number, number] {
+  const p = mesh.geometry.getAttribute('position'), idx = mesh.geometry.index!.array
+  const triangle = new THREE.Triangle(), mid = new THREE.Vector3()
+  for (let i = 0; i < idx.length; i += 3) {
+    triangle.setFromAttributeAndIndices(p, idx[i], idx[i + 1], idx[i + 2])
+    if (triangle.getNormal(mid).y > -0.5) continue
+    const { x, y, z } = triangle.getMidpoint(mid)
+    if (y < sampler.heightAt(x, z) + 3) continue
+    const hits = new THREE.Raycaster(new THREE.Vector3(x, y - 1, z), new THREE.Vector3(0, 1, 0)).intersectObject(mesh)
+    if (hits[0]?.face && hits[0].face.normal.y < 0 && hits[0].distance > 0.95) return [x, y - 1, z]
+  }
+  throw new Error('Missing overhang in Ares 4')
+}
+
+it.each(['buried', 'sheltered'])('restores a %s buggy at its saved map position on Ares 4', state => {
+  applyPlanet('ares', 4, { fresh: true })
+  const data = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
+  const sampler = new HeightSampler(data), h = harness(3.71, false)
+  const outcroppings = new TerrainOutcroppings(h.game.scene, h.world, sampler, new THREE.PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, true)
+  const terrain = Object.assign(h.terrain, { data, outcroppings, size: data.size,
+    heightAt: sampler.heightAt.bind(sampler), supportBelow: ProceduralTerrain.prototype.supportBelow })
+  const mesh = outcroppings.group.children[0] as OutcropBatch
+  mesh.geometry.setDrawRange(0, Infinity)
+  const drawing = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  const vehicle = createVehicle(h.game, terrain, 'buggy', new THREE.Vector3(0, 2, 0))
+  const p: ResumeSnapshot['p'] = state === 'buried' ? [457.662, 17.638, -263.391] : underLedge(drawing, sampler)
+  const [x, y, z] = p
+  const saved: ResumeSnapshot = {
+    version: 1, savedAt: Date.now(), room: 'lobby', seed: 4, wasHost: true, world: {}, kind: 'buggy',
+    colors: { body: '#123456', accent: '#abcdef' }, p, q: [0, 0, 0, 1], v: [8, 0, 3], w: [0, 1, 0],
+    wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
+  }
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('document', new EventTarget())
+  const session = new ResumeSession({ game: h.game, terrain, player: vehicle, room: 'lobby', saved, storage: { setItem: () => {} }, toast: () => {} })
+  try {
+    expect(session.restoreOnEntry(true)).toBe(true)
+    const at = vehicle.body.translation()
+    expect(at.x).toBeCloseTo(x, 4)
+    expect(at.z).toBeCloseTo(z, 4)
+    if (state === 'sheltered') {
+      expect(at.y).toBeCloseTo(y, 4)
+      expect(vehicle.body.linvel().x).toBe(8)
+      return
+    }
+    const top = new THREE.Raycaster(new THREE.Vector3(x, 1000, z), new THREE.Vector3(0, -1, 0)).intersectObject(drawing)[0].point.y
+    expect(top).toBeGreaterThan(y)
+    expect(at.y - vehicle.restHeight()).toBeCloseTo(top, 3)
+    expect(vehicle.body.linvel()).toMatchObject({ x: 0, y: 0, z: 0 })
+    expect(terrain.supportBelow(x, y, z)).toBeLessThan(y)
+    outcroppings.syncColliders(x, z)
+    h.step(vehicle, 120)
+    const after = vehicle.body.translation()
+    expect(after.y).toBeGreaterThan(sampler.heightAt(after.x, after.z))
+    expect(outcroppings.buriedTop(after.x, after.y, after.z)).toBe(-Infinity)
+    vehicle.teleport(new THREE.Vector3(x, y, z))
+    seatAfterRebuild(vehicle, terrain, false, 0)
+    expect(vehicle.body.translation().y).toBeCloseTo(at.y, 3)
+  } finally {
+    session.dispose()
+    vi.unstubAllGlobals()
+    drawing.material.dispose()
+    outcroppings.dispose()
+    h.world.free()
+  }
+})
 
 it('keeps each rock closed, grounded and inside the avoidance footprint at all four levels', () => {
   let worstMs = 0, slowest = 0
