@@ -227,7 +227,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
             const through = inBeds.fract().toConst()
             const inside = smoothstep(0.2, 1, min(through, float(1).sub(through)).div(bedFade)).toVar()
             detail.assign(mix(vec3(1), detail, inside))
-            const wallTilt = mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
+            const wallTilt: GroundNode = mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
             tilted = vec4(wallTilt.xyz.mul(inside), mix(look.wallRoughness, wallTilt.w, inside))
           } else {
             const broad = 1 / look.tile[role][0], close = 1 / look.tile[role][1]
