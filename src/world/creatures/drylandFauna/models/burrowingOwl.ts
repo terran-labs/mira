@@ -107,10 +107,11 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
     // edge when the wing opens.
     feathers.over(fixed(frame,coverts))
     for (let j=0;j<4;j++) {
-      const z = 8.61+1.35*j, end = -7.7-.41*j+.16*(j-1.5)**2
-      feathers.loft([[-1.62,17.58,s*z,.49,.22],[-4.31,17.97,s*(z+.21),.94,.29],
-        [end+.83,17.78,s*(z+.37),.84,.22],[end,17.44,s*(z+.41),.29,.1]],
-      (_,h,__,u) => mix(umber,wheat,.1+.27*smooth(u,.65,.96)+.29*smooth(1-Math.abs(h),.55,.98)),
+      const z = 8.64+1.31*j, end = -7.8-.72*Math.sin(j*.91)+.28*j
+      feathers.loft([[-1.62,17.49,s*z,.49,.22],[-4.31,17.96,s*z,.96,.26],
+        [end+1.34,17.67,s*(z-.12),.87,.23],[end+.52,17.23,s*(z-.24),.64,.15],
+        [end,16.69,s*(z-.36),.21,.069]],
+      (_,h,__,u) => mix(umber,wheat,.065+.24*smooth(u,.7,.98)+.21*smooth(1-Math.abs(h),.5,.94)),
       { rings:6,steps:1,fixedUp:[0,0,1],near:'only',grain })
     }
     return { arm,elbow,wrist,mantle,coverts,s }
