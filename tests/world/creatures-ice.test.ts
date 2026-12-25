@@ -21,6 +21,7 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { buildPenguin, buildSeal, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
+import { iceSkin } from '../../src/world/creatures/iceFauna/skin'
 import { crossingPenguinAt, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, PENGUIN_WALK, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from '../../src/world/creatures/iceFauna/pose'
@@ -288,6 +289,21 @@ describe('everyone agrees', () => {
 })
 
 describe('the mounted family', () => {
+  it.each([false, true])('headlights keep a penguin’s black hood and pupils dark from the first frame (mobile %s)', mobile => {
+    const batch = new FaunaBatch(), top = new THREE.Group(), palette = iceSkin(mobile)
+    try {
+      const { root } = buildPenguin({ random: () => .5, mobile, palette, batch })
+      top.add(root)
+      batch.build(top, palette.fur, palette.polished, false)
+      // The headlight shader reads this mark at warmup. Cloning a material can lose it.
+      const warm = new Set(Array.from(batch.warmMeshes(new THREE.PerspectiveCamera()), mesh => mesh.material))
+      for (const material of [palette.fur, palette.polished]) {
+        expect(warm.has(material), material.name).toBe(true)
+        expect(material).toHaveProperty('lampsAsPainted', true)
+      }
+    } finally { batch.dispose(); palette.dispose() }
+  })
+
   it('a penguin on its belly lies on the ice, as one on its feet stands on it', () => {
     // The bug: a sliding penguin hovered 16 cm up, since it tips over about its middle.
     const batch = new FaunaBatch(), top = new THREE.Group(), palette = materials(false)
