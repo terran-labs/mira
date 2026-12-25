@@ -108,9 +108,22 @@ function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook,
   }
 }
 
+// The two moving corners stay on the root and tip edges. Interpolate the
+// finished attributes (including crown occlusion) along those edges so
+// both triangles retain their original shading and texture coordinates.
+function trimCorner(out: MeshOut, corner: number, fixed: number, fraction: number) {
+  for (const values of [out.position, out.normal, out.color, out.uv]) {
+    const stride = values === out.uv ? 2 : 3
+    for (let i = 0; i < stride; i++) {
+      const k = corner * stride + i
+      values[k] += fraction * (values[fixed * stride + i] - values[k])
+    }
+  }
+}
+
 /** One feathered shoot. Attach its centreline to the limb, then twist
  * the tip down independently of the neighbouring sprays. */
-function spray(out: MeshOut, root: Vec, tip: Vec, width: number, roll: number, tone: number) {
+function spray(out: MeshOut, cards: number[], root: Vec, tip: Vec, width: number, roll: number, tone: number) {
   const d = norm(sub(tip, root))
   const side = norm(cross(d, v3(0, 1, 0)))
   const up = cross(side, d)
@@ -126,6 +139,7 @@ function spray(out: MeshOut, root: Vec, tip: Vec, width: number, roll: number, t
       out.vertex(q, n, tone * (0.57 + depth * 0.37 + i * 0.13), [1, 1, 1], sprayUV('pine', i, (hand + 1) / 2), 1)
     }
   }
+  cards.push(first)
   out.quad(first, first + 1, first + 3, first + 2)
 }
 
@@ -158,7 +172,7 @@ function stub(out: MeshOut, root: Vec, tip: Vec, a: number, look: RedwoodLook) {
 }
 
 /** Mid is permanent. Detail fills the same boughs, hero emits their union for the lab. */
-export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel | 'far', look: RedwoodLook = DEFAULT_REDWOOD_LOOK) {
+export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel | 'far' | 'bake', look: RedwoodLook = DEFAULT_REDWOOD_LOOK) {
   const { foliage, spread } = REDWOOD_LOOKS[look]
   const out = new MeshOut()
   const random = rng(seed)
@@ -166,6 +180,7 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
   const broken = form === 'giant' && (seed & 1) === 0
   const torn = form === 'giant' && !broken
   const tree = trunk(seed, young, broken)
+  const cards: number[] = []
   const far = level === 'far'
   if (level !== 'detail') column(out, tree, look, far)
   const base = level !== 'detail', detail = level === 'detail' || level === 'hero'
@@ -229,7 +244,7 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
         const rise = top && j === 1 ? (secondary ? -0.83 : 0.23) : -(far ? 4.9 : 3.85) * extent
         const outer = add(add(anchor, forward, (top ? 1.45 : 2.24) * extent), across, hand * 2.06 * extent)
         const point = add(outer, v3(0, 1, 0), rise)
-        spray(out, anchor, point, extent * (far ? 2.57 : 1.48), hand * 0.56, foliage * 0.86)
+        spray(out, cards, anchor, point, extent * (far ? 2.57 : 1.48), hand * 0.56, foliage * 0.86)
       }
     }
     // Divert a few outer sprays from the crowded lower whorls to
@@ -240,13 +255,13 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
       const bearing = i * 2.4 + phase
       const foot = add(axis, radial(bearing), 0.81)
       const tip = add(add(foot, radial(bearing + 0.41), 2.85), v3(0, -3.97, 0))
-      spray(out, foot, tip, 2.28, 0.17, foliage * 0.87)
+      spray(out, cards, foot, tip, 2.28, 0.17, foliage * 0.87)
     }
     if (far) {
       for (const hand of [-1, 1]) {
         if (scar && hand < 0) continue
         const outer = add(add(end, side, hand * reach * 0.24), v3(0, -1, 0), reach * 0.19)
-        spray(out, add(root, sub(elbow, root), 0.46), outer, reach * spread * 0.41, hand * 0.84, foliage)
+        spray(out, cards, add(root, sub(elbow, root), 0.46), outer, reach * spread * 0.41, hand * 0.84, foliage)
       }
       continue
     }
@@ -269,7 +284,7 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
         const tip = add(outer, v3(0, -1, 0), span * ((hanging ? 0.86 : 0.32) + 0.31 * shoots()))
         const roll = hand * ((hanging ? 0.98 : 0.08) + 0.66 * shoots())
         if (scar && j === 0 && hand < 0) continue
-        if (fine || base) spray(out, p, tip, Math.min(1.31, span * (fine ? 0.3 : 0.35) * spread), roll, foliage)
+        if (fine || base) spray(out, cards, p, tip, Math.min(1.31, span * (fine ? 0.3 : 0.35) * spread), roll, foliage)
       }
     }
   }
@@ -300,6 +315,13 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
       out.position[k] *= scale
       out.position[k + 2] *= scale
     }
+  }
+  // Trim after the clearance clamp so even the outermost sprays keep
+  // their shape. The two cuts leave a filtering margin in the 244 texel
+  // mask. The bake needs the full cards for its coarser alpha samples.
+  if (level !== 'bake') for (const first of cards) {
+    trimCorner(out, first + 1, first, 72 / 244)
+    trimCorner(out, first + 2, first + 3, 39 / 244)
   }
   return out.build()
 }

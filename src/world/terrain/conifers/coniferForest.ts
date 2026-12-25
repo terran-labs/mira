@@ -14,6 +14,7 @@ import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { retire } from '../../../core/retire'
 import { CONIFER_FADE } from './coniferMaterial'
+import { redwoodTree } from '../redwoods/redwoodTree'
 import { geometryFromRaw } from './rawGeometry'
 import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
 import { takePreparedVariants } from './coniferPrep'
@@ -111,6 +112,21 @@ export function coniferVariants(deep = true): Built[] {
   })
   built.set(deep, made)
   return made
+}
+
+/** Only the four redwood pictures need untrimmed middle cards. Keep
+ * those meshes just for the bake and reuse every other live mesh. */
+export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Built[], sprays: THREE.Texture,
+  frame: number, upright?: readonly boolean[]): ImpostorAtlas {
+  const meshes = pictured.map(({ base }, i) => {
+    const def = CONIFER_VARIANTS[i]
+    return def.form === 'redwood' ? redwoodTree(def.age ?? 'giant', def.seed, 'bake') : base
+  })
+  try {
+    return bakeImpostors(renderer, meshes, sprays, frame, upright)
+  } finally {
+    meshes.forEach((mesh, i) => { if (mesh !== pictured[i].base) mesh.dispose() })
+  }
 }
 
 // One forest exists at a time. Its uniforms and the impostor material are shared by every
@@ -284,7 +300,7 @@ export class ConiferForest {
       // Mesh-only variants, last in the table, take no block.
       const pictured = this.variants.filter(v => !v.meshOnly)
       const upright = this.grove ? pictured.map((_, v) => !!CONIFER_VARIANTS[v].upright) : undefined
-      const atlas = bakeImpostors(renderer, pictured.map(v => v.base), this.material.map!, frame, upright)
+      const atlas = bakeForestPictures(renderer, pictured, sprays, frame, upright)
       // A variant with a far mesh is a picture only past its own reach.
       pictured.forEach((v, i) => { if (v.farReach > 0) atlas.variants[i].near = v.farReach })
       impostorCache = { key, atlas }

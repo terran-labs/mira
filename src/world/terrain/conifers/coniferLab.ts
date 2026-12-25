@@ -120,9 +120,10 @@ async function main() {
   const stump = shrub === 'stump'
   const fern = shrub === 'fern'
   const woody = tree || log || stump
+  const redwoodAge = age === 'old' || age === 'young' ? age : 'giant'
   const model = (level: 'hero' | 'mid' | 'detail' | 'far') => stump ? redwoodStump(seed, level === 'hero' ? 'near' : 'far', look)
     : log ? redwoodLog(seed, level === 'far' ? 'mid' : level, look)
-    : redwoodTree(age === 'old' || age === 'young' ? age : 'giant', seed, level, look)
+    : redwoodTree(redwoodAge, seed, level, look)
   const spec = woody || fern ? { height: tree ? 62 : log || stump ? 4 : 1.5 } : riparian ? { height: riparian === 'willow' ? 10 : 16 } : shrub === 'willow' ? { height: 1.65 } : shrub === 'alder' || shrub === 'alderShrub' ? { height: 8.2 } : shrub === 'krumMat' ? { height: 2.7 } : coniferSpec(form, STEM[form], 6 / 1.15)
   const t1 = performance.now()
   const skeleton = woody || fern || riparian || shrub === 'willow' || shrub === 'alder' || shrub === 'alderShrub' || shrub === 'krumMat' ? { boughs: [] } : growConifer(spec as ReturnType<typeof coniferSpec>, seed)
@@ -141,15 +142,17 @@ async function main() {
   const tris = (g: THREE.BufferGeometry) => (g.index?.count ?? g.getAttribute('position').count) / 3
   const t4 = performance.now()
   const frame = Number(q.get('frame') ?? (tree ? q.get('views') === '2' ? 64 : 80 : 96))
-  const atlasI = fern || stump ? null : bakeImpostors(renderer, [tree || log ? mid : hero], atlas, frame)
+  const picture = tree ? redwoodTree(redwoodAge, seed, 'bake', look) : log ? mid : hero
+  const atlasI = fern || stump ? null : bakeImpostors(renderer, [picture], atlas, frame)
+  if (tree) picture.dispose()
   const bakeMs = performance.now() - t4
   // The game's full set: every variant into one atlas, as covered entry does it.
   let allBakeMs = -1
   if (q.has('bakeAll')) {
-    const { coniferVariants } = await import('./coniferForest')
-    const heroes = coniferVariants().map(v => v.base)
+    const { coniferVariants, bakeForestPictures } = await import('./coniferForest')
+    const heroes = coniferVariants()
     const t5 = performance.now()
-    bakeImpostors(renderer, heroes, atlas, Number(q.get('frame') ?? 96)).dispose()
+    bakeForestPictures(renderer, heroes, atlas, Number(q.get('frame') ?? 96)).dispose()
     allBakeMs = performance.now() - t5
   }
   const impostors = impostorGeometry(256)
