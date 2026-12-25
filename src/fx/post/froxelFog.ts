@@ -432,7 +432,7 @@ export class FroxelFogNode extends Node {
           }
           near.mulAssign(stepRatio)
         })
-        if (this.sun) gatheredLight.addAssign(sunColor.mul(this.sun.kept(glow.x, glow)))
+        if (this.sun) gatheredLight.addAssign(sunColor.mul(this.sun.kept(glow!.x, glow)))
         out.assign(vec4(gatheredLight, extraDepth ? exp(extraDepth.negate()).oneMinus() : through))
       })
       return out
