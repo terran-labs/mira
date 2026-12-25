@@ -256,6 +256,25 @@ describe('Space-base guardrails (#542)', () => {
     }
   })
 
+  it('stands every part of a base even when one piece is too flat to be solid', () => {
+    // #1115: the physics refuses a solid with no volume, which would have left the whole base without its towers.
+    const { collider } = buildSpaceBaseGeometry(fixture(RAMP)), n = collider.vertices.length / 3
+    const at = { x: 60, z: 20 }, flat = [[at.x - 1, 0, at.z], [at.x + 1, 0, at.z], [at.x + 1, 4, at.z], [at.x - 1, 4, at.z]]
+    const vertices = new Float32Array([...collider.vertices, ...flat.flat()])
+    const indices = new Uint32Array([...collider.indices, n, n + 1, n + 2, n, n + 2, n + 3])
+    const { world } = harness(9.81, false), others = world.colliders.len()
+    try {
+      const solids = [...collider.solids ?? [], [indices.length - 6, indices.length]] as const
+      const surface = attachSpaceBaseCollider(world, { collider: { ...collider, vertices, indices, solids } } as unknown as Parameters<typeof attachSpaceBaseCollider>[1])
+      world.step()
+      expect(world.intersectionWithShape({ ...at, y: 2 }, { x: 0, y: 0, z: 0, w: 1 }, new RAPIER.Ball(0.2))).not.toBeNull()
+      removeSpaceBaseCollider(world, surface)
+      expect(world.colliders.len()).toBe(others)
+    } finally {
+      world.free()
+    }
+  })
+
   it('keeps the cut-back Pavilion roof approach open while retaining the guard beside it', () => {
     const roof: RoomSpec = {
       kind: 'room', x: 0, y: 1, z: 0, yaw: 0, halfWidth: 18, length: 56, ceilingHeight: 6,
