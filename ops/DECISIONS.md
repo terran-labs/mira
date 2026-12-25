@@ -8,7 +8,7 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 
 **Why.** He had asked on the same day for arrivals that face "the most interesting direction" with "no large walls, cliffs, etc. right in front of it" (`#1104`).
 
-**What it changes.** The landing stays before a ramp, but the view chooser of `#1104` now picks the way you face there too, and closes every bearing with a part of the base on it. Where a landing has the base on one side and cliffs on the rest, the site search takes a landing nearby with an open side. In a sample of 88 worlds that changes the ground in 9.
+**What it changes.** The landing stays before a ramp, but the view chooser of `#1104` now picks the way you face there too, and closes every bearing with a part of the base on it. Where a landing has the base on one side and cliffs on the rest, the site search takes a landing nearby with an open side, but never at the price of the base's outer district. That moves the ground in about one world in ten: 9 of the 88 worlds the base studies use, and 18 of 175 fresh ones. All 263 keep the size of base they had. A landing closed all round still faces the ramp; none of the 88 is.
 
 ## Thursday 24 December (about 11:47 AM PST): the art guide is approved, and loading a prepared mesh becomes a question to test (`#1065`)
 

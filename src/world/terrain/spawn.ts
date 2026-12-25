@@ -285,7 +285,7 @@ const baseApproach = ({ data }: HeightSampler) => {
 const standing = new WeakMap<HeightSampler['data'], readonly Standing[]>()
 
 /** Everything solid of the base a world is entered beside, in the world. */
-function baseParts({ data }: HeightSampler): readonly Standing[] {
+export function baseParts({ data }: HeightSampler): readonly Standing[] {
   let parts = standing.get(data)
   if (!parts) {
     const { x, y, z, yaw, plan } = data.spaceBases![0], c = Math.cos(yaw), s = Math.sin(yaw)

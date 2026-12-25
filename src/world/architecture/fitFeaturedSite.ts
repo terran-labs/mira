@@ -99,8 +99,10 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
   return sites.sort((a, b) => a.score - b.score)
 }
 
-/** Shelves tried for the whole base before its core alone will do, and past the first that takes either, for a landing with an open side. */
-const DISTRICT_SHELVES = 16, OPEN_SHELVES = 24
+/** Shelves tried for the whole base before its core alone will do. */
+const DISTRICT_SHELVES = 16
+/** Shelves tried past the first that takes the base, for a landing with an open side. */
+const OPEN_SHELVES = 24
 
 /** Apply the first successful grade only. The Lab passes a copy, normal generation owns its heightfield. */
 export function fitFeaturedSite(
@@ -160,14 +162,15 @@ export function fitFeaturedSite(
     }
     return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined }
   }
-  // The best seat so far. An open landing comes first, since every way off the others faces the base or a cliff (#1119),
-  // and the whole base before its core alone. A whole base with an open landing is taken at once.
+  // The best seat so far: the whole base before its core alone, then an open landing, since every way off the others
+  // faces the base or a cliff (#1119). A whole base with an open landing is taken at once.
   let best: { rank: number; args: Parameters<typeof seat> } | undefined, last = Infinity
   const offer = (open: boolean | undefined, whole: boolean, ...args: Parameters<typeof seat>) => {
-    const rank = (open ? 2 : 0) + (whole ? 1 : 0)
-    if (!best) last = Math.max(DISTRICT_SHELVES, shelves + OPEN_SHELVES)
-    if (open) last = Math.max(DISTRICT_SHELVES, shelves)
-    if (!best || rank > best.rank) best = { rank, args }
+    const rank = (whole ? 2 : 0) + (open ? 1 : 0)
+    if (best && rank <= best.rank) return
+    // Only a better seat moves the end of the search. A core with an open landing waits for a whole base no longer than any core does.
+    last = Math.max(DISTRICT_SHELVES, open ? shelves : shelves + OPEN_SHELVES)
+    best = { rank, args }
   }
   const standsAlone = !regularCore || givesLanding(regularCore)
   const opens: Opens = (height, at, standing) => opensOnCountry(height, (x, z) => lavaSurfaceAt(data.lava, x, z, sea) > height(x, z), at, standing, data.size)
@@ -196,7 +199,7 @@ export function fitFeaturedSite(
       }
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
-      if (available && standsAlone && (!best || best.rank < 2)) {
+      if (available && standsAlone && (!best || best.rank < 1)) {
         const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, reachable, opens)
         if (site?.grade.lanes.length && (!best || site.open) && coreFree() && (!joined || joins(site))) offer(site.open, false, core, site, yaw, joined)
       }

@@ -110,7 +110,7 @@ export interface ArrivalView {
   closed: boolean
   /** Every bearing in the ring is closed: a fault in where the pad is, not in which way it faces. */
   hemmed: boolean
-  /** 1 open cone, dry and a way to drive off, 2 open cone, 3 open bearing, 4 nothing open. */
+  /** 1 open cone, dry and a way to drive off, 2 open cone, dry if one is, 3 open bearing, 4 nothing open. */
   tier: 1 | 2 | 3 | 4
   ring: ArrivalBearing[]
 }
@@ -277,7 +277,8 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   const clear = (b: ArrivalBearing) => welcoming(b) && b.clearance >= room
   const kept = clear(ring[nearest])
   let chosen = kept ? nearest : pick(clear)
-  if (chosen < 0) { tier = 2; chosen = pick(b => b.coneOpen) }
+  if (chosen < 0) { tier = 2; chosen = pick(b => b.coneOpen && !b.waterNear) }
+  if (chosen < 0) chosen = pick(b => b.coneOpen)
   if (chosen < 0) { tier = 3; chosen = pick(b => !b.closed) }
   const hemmed = chosen < 0
   if (hemmed) tier = 4
@@ -289,7 +290,8 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
 /**
  * Whether a landing beside a base has a side worth facing: a view cone with no part of the base, no wall and no water
  * near, and a way to drive off. Asked while the ground is still being shaped, which every player's machine must shape
- * alike, so it reads the shipped settings and never a slider.
+ * alike, so it reads the shipped settings and never a slider. It looks at ground, base and liquid only. A monument, an
+ * arch or a cave can still close a bearing afterwards, when `readArrivalView` picks the way you face.
  */
 export function opensOnCountry(
   height: (x: number, z: number) => number, wet: (x: number, z: number) => boolean,

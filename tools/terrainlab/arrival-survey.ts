@@ -17,7 +17,7 @@ import { readArrivalView } from '../../src/world/terrain/arrivalView'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { designedArrival, materializationPointOf } from '../../src/world/terrain/spawn'
+import { baseParts, designedArrival, materializationPointOf } from '../../src/world/terrain/spawn'
 
 const asked = (process.argv[2] ?? '1,7,42,1104,4242,90210,373048,555555').split(',').map(Number).filter(Number.isFinite)
 const deg = (h: number) => ((h * 180 / Math.PI) % 360 + 360) % 360
@@ -34,13 +34,14 @@ for (const planet of PLANETS) {
     const data = generateTerrain(seed, currentTerrainSettings())
     const sampler = new HeightSampler(data)
     const d = designedArrival(sampler)
-    readArrivalView(sampler, d.x, d.z, d.heading)
+    const base = d.rule === 'base' ? baseParts(sampler) : undefined
+    readArrivalView(sampler, d.x, d.z, d.heading, base)
     const t = performance.now()
-    const view = readArrivalView(sampler, d.x, d.z, d.heading)
+    const view = readArrivalView(sampler, d.x, d.z, d.heading, base)
     times.push(performance.now() - t)
     const actual = materializationPointOf(sampler).heading
     const was = nearest(view.ring, d.heading), now = nearest(view.ring, actual)
-    const lane = d.rule === 'route' || d.rule === 'base'
+    const lane = d.rule === 'route'
     tally.worlds++
     if (was.closed) tally.designedClosed++
     if (was.waterNear) tally.designedWet++

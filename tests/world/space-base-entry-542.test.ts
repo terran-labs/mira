@@ -13,6 +13,7 @@ import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { lobbyOrbitPlanets, planetById } from '../../src/world/planetRecipes'
+import { arrivalViewCone } from '../../src/world/terrain/arrivalView'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import {
@@ -258,8 +259,8 @@ it.each(views)('faces open country, with the base beside or behind: $0.label, se
   try {
     bases.syncColliders(px, pz)
     world.step()
-    const met: string[] = []
-    for (let turn = -20; turn <= 20; turn += 2) for (const up of [1, 3, 8]) {
+    const met: string[] = [], cone = arrivalViewCone.def.default
+    for (let turn = -cone; turn <= cone; turn += 2) for (const up of [1, 3, 8]) {
       const a = heading + turn * Math.PI / 180, ray = new RAPIER.Ray({ x: px, y: floor + up, z: pz }, { x: -Math.sin(a), y: 0, z: -Math.cos(a) })
       const hit = world.castRay(ray, 120, true, undefined, undefined, undefined, undefined, c => c.shape.type !== RAPIER.ShapeType.HeightField)
       if (hit) met.push(`the base ${hit.timeOfImpact.toFixed(0)} m ahead, ${turn} degrees aside, ${up} m up`)
