@@ -198,7 +198,9 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
       const rise = forest ? .145 * smooth(h, .09, .39) : 0
       return [hx + x*size + .13*extra, hy + (h + rise)*size, 0, d*size - .10*extra, w*ruff - .042*extra]
     })
-  skin.loft([...trunk, ...crown], body, { ...outline(27, 36), fixedUp: [-1, 0, 0], sockets: [...hips, ...shoulders] })
+  // At a distance the longer forest coat can carry the outline. Pay for it
+  // with fewer sides under the fur and no hidden skin behind the eyes.
+  skin.loft([...trunk, ...crown], body, { ...outline(forest ? 20 : 27, 36), fixedUp: [-1, 0, 0], sockets: [...hips, ...shoulders] })
 
   for (const [i, leg] of b.limbs.entries()) {
     const { upper, lower, cannon, foot, toes } = leg
@@ -224,7 +226,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
       const hide = mix(look.skin, look.skinLight, .48 * smooth(p.y, 0, .09))
       const boot = mix(look.under, look.fur, .56 + .21 * smooth(p.y, .14, .84))
       return mix(hide, boot, smooth(p.y - .28 * p.x, .058, .15))
-    }, { ...outline(15, 18), direction: 1 })
+    }, { ...outline(forest ? 10 : 15, 18), direction: 1 })
     // Wider big toe on the inside. All five roll off the forefoot together.
     const side = Math.sign(sole.z)
     for (let k = 0; k < 5; k++) {
@@ -260,7 +262,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
       const shade = mix(frost, look.under, .17 + .3 * smooth(-s*f, -.24, .97) + .18 * smooth(shoulder.y-p.y, 0, arm))
       const pads = smooth(p.x, .022*arm, .091*arm) * (1-smooth(p.y, wrist.y-.135*arm, wrist.y))
       return mix(mix(look.skin, look.skinLight, pads), shade, smooth(p.y, wrist.y-.055*arm, wrist.y+.096*arm))
-    }, { ...outline(15, 20), direction: 1 })
+    }, { ...outline(forest ? 10 : 15, 20), direction: 1 })
     for (let k = 0; k < 4; k++) {
       const f = (k-1.5)*.062, end = -.368 + .014 * (k-1)**2
       skin.loft([palm(.021, -.16, f, .032), palm(.029, -.236, f*1.06, .035),
@@ -339,7 +341,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
     ruff.loft([[.222, .112+lift, 0, .075+brow, .045], [.24, .13+lift, s*.093, .083+brow, .053+brow*.48],
       [.214, .115+lift, s*.196, .092+brow, .062+brow*.33], [.153, .057, s*.283, .085, .066], [.079, -.06, s*.327, .04, .04]],
     (p, h) => mix(hood, look.under, .57*(1-smooth(p.y, .031, .13))), { rings: 9, nearRings: ctx.mobile ? 12 : 16, steps: 2, axis:[1, 0, 0] })
-    skin.over(smile).oval([.205, -.028, z], [.068, e*1.23, e*1.29], mix(look.faceLight, look.pale, .32), 0, 12)
+    skin.over(smile).oval([.205, -.028, z], [.068, e*1.23, e*1.29], mix(look.faceLight, look.pale, .32), 0, 12, forest ? 'only' : false)
     glass.loft([[-.061, 0, z, .38*e], [-.034, 0, z, .9*e], [-.005, 0, z, e, e*1.03],
       [.019, 0, z, .92*e], [.034, 0, z, .76*e], [.041, 0, z, .64*e], [.049, 0, z, .14*e]],
     (p, h, f, t) => {
@@ -359,7 +361,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
     lid.loft([[-.012, .28*e+left, z-1.15*e, .018, .012], [-.012, .69*e+left, z-.79*e, .88*e, .021],
       [-.012, 1.045*e, z, 1.29*e, .026], [-.012, .69*e+right, z+.79*e, .88*e, .021], [-.012, .28*e+right, z+1.15*e, .018, .012]],
       p => mix(look.face, look.faceLight, .32 + .58 * smooth(p.y, .035, .078)), { rings: 7, nearRings: 12, steps: 2, fixedUp:[1, 0, 0], near:'only' })
-    if (forest) wet.oval([.338, -.123, s*.047], [.009, .011, .019], 0x140d0e, 0, 6, true)
+    if (forest) wet.oval([.338, -.123, s*.047], [.009, .011, .019], 0x140d0e, 0, 6, 'only')
     else wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }
   ruff.finish(true, fringe)
