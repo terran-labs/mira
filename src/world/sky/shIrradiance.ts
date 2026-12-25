@@ -311,6 +311,10 @@ export function updateShIrradiance(inp: ShIrradianceInputs, state: ShIrradianceS
   // Soft per-channel calibration: keep raw chromaticity contrast (sunset warm vs indigo anti-solar)
   // while anchoring overall sky brightness to hemiColor.
   const lumScale = rawZenLum > 1e-6 ? clamp(targetZenLum / rawZenLum, 0, 20) : 0
+  // Soft hue-preserving luminance knee on scaled sky samples: prevents the 1-deg direct solar
+  // aureole (already cast by TerminatorSunLight) from dominating L2 SH and causing ringing, while
+  // keeping the full golden-sunset vs cool-anti-solar chromaticity intact.
+  const skySampleCeil = Math.max(targetZenLum * 3.8, 0.08)
   // Cloud softening + night damping of Preetham contrast (at night, starlight + aurora carry direction).
   const skyContrast = cloudSoft * (1 - 0.55 * night)
 
@@ -346,9 +350,19 @@ export function updateShIrradiance(inp: ShIrradianceInputs, state: ShIrradianceS
     const dy = q.y
     const dz = q.u * hz + q.v * sz
     const raw = _upperSamples[i]
-    let r = inp.hemiColor[0] + (raw[0] * lumScale - inp.hemiColor[0]) * skyContrast
-    let g = inp.hemiColor[1] + (raw[1] * lumScale - inp.hemiColor[1]) * skyContrast
-    let b = inp.hemiColor[2] + (raw[2] * lumScale - inp.hemiColor[2]) * skyContrast
+    let sr = raw[0] * lumScale
+    let sg = raw[1] * lumScale
+    let sb = raw[2] * lumScale
+    const sLum = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb
+    if (sLum > 1e-6) {
+      // Smooth Reinhard shoulder preserves exact RGB hue while excluding the direct sun disk spike.
+      const compressed = (sLum * skySampleCeil) / (sLum + skySampleCeil)
+      const k = compressed / sLum
+      sr *= k; sg *= k; sb *= k
+    }
+    let r = inp.hemiColor[0] + (sr - inp.hemiColor[0]) * skyContrast
+    let g = inp.hemiColor[1] + (sg - inp.hemiColor[1]) * skyContrast
+    let b = inp.hemiColor[2] + (sb - inp.hemiColor[2]) * skyContrast
 
     // Directional aurora curtain lobe: concentrated toward the magnetic pole at mid-sky elevation.
     if (aurora > 1e-5) {
@@ -411,44 +425,40 @@ export function updateShIrradiance(inp: ShIrradianceInputs, state: ShIrradianceS
   const k20 = A2_NORM * Y20 * 3 * scale
   const k22 = A2_NORM * Y22 * scale
 
-  // Soft clamp directional magnitudes relative to total ambient energy so extreme sunset/alien
-  // skies never drive negative irradiance lobes or blow out vertical cliffs.
+  // Hue-preserving vector clamp relative to total ambient energy: never clip RGB channels
+  // independently (which desaturates golden sunset lobes toward white), while keeping directional
+  // contrast cleanly bounded against ringing or over-brightening vertical cliffs.
   const maxAmbient = Math.max(
     0.05,
     inp.hemiColor[0], inp.hemiColor[1], inp.hemiColor[2],
     inp.groundColor[0], inp.groundColor[1], inp.groundColor[2],
   )
-  const cap = maxAmbient * 1.35 * Math.min(strength, 1.5)
-  const clampC = (v: number) => (Number.isFinite(v) ? clamp(v, -cap, cap) : 0)
+  const cap = maxAmbient * 0.75 * Math.min(strength, 1.5)
+  const writeBand = (dst: RGB, rIn: number, gIn: number, bIn: number) => {
+    const r = Number.isFinite(rIn) ? rIn : 0
+    const g = Number.isFinite(gIn) ? gIn : 0
+    const b = Number.isFinite(bIn) ? bIn : 0
+    const mag = Math.max(Math.abs(r), Math.abs(g), Math.abs(b))
+    const s = mag > cap ? cap / mag : 1
+    dst[0] = r * s
+    dst[1] = g * s
+    dst[2] = b * s
+  }
 
   // c[0]: n.x (L1,1 -> index 3)
-  state.c[0][0] = clampC(_shR[3] * k1)
-  state.c[0][1] = clampC(_shG[3] * k1)
-  state.c[0][2] = clampC(_shB[3] * k1)
+  writeBand(state.c[0], _shR[3] * k1, _shG[3] * k1, _shB[3] * k1)
   // c[1]: n.z (L1,0 -> index 2)
-  state.c[1][0] = clampC(_shR[2] * k1)
-  state.c[1][1] = clampC(_shG[2] * k1)
-  state.c[1][2] = clampC(_shB[2] * k1)
+  writeBand(state.c[1], _shR[2] * k1, _shG[2] * k1, _shB[2] * k1)
   // c[2]: n.x * n.z (L2,1 -> index 7)
-  state.c[2][0] = clampC(_shR[7] * k2m)
-  state.c[2][1] = clampC(_shG[7] * k2m)
-  state.c[2][2] = clampC(_shB[7] * k2m)
+  writeBand(state.c[2], _shR[7] * k2m, _shG[7] * k2m, _shB[7] * k2m)
   // c[3]: n.y * n.z (L2,-1 -> index 5)
-  state.c[3][0] = clampC(_shR[5] * k2m)
-  state.c[3][1] = clampC(_shG[5] * k2m)
-  state.c[3][2] = clampC(_shB[5] * k2m)
+  writeBand(state.c[3], _shR[5] * k2m, _shG[5] * k2m, _shB[5] * k2m)
   // c[4]: n.x * n.y (L2,-2 -> index 4)
-  state.c[4][0] = clampC(_shR[4] * k2m)
-  state.c[4][1] = clampC(_shG[4] * k2m)
-  state.c[4][2] = clampC(_shB[4] * k2m)
+  writeBand(state.c[4], _shR[4] * k2m, _shG[4] * k2m, _shB[4] * k2m)
   // c[5]: n.x^2 - n.z^2 (L2,2 -> index 8)
-  state.c[5][0] = clampC(_shR[8] * k22)
-  state.c[5][1] = clampC(_shG[8] * k22)
-  state.c[5][2] = clampC(_shB[8] * k22)
+  writeBand(state.c[5], _shR[8] * k22, _shG[8] * k22, _shB[8] * k22)
   // c[6]: n.y^2 - 1 (L2,0 -> index 6; vanishes at zenith & nadir, peaks at horizon)
-  state.c[6][0] = clampC(_shR[6] * k20)
-  state.c[6][1] = clampC(_shG[6] * k20)
-  state.c[6][2] = clampC(_shB[6] * k20)
+  writeBand(state.c[6], _shR[6] * k20, _shG[6] * k20, _shB[6] * k20)
 
   state.active = strength
   state.bentStrength = clamp(0.75 * strength, 0, 1.25)
