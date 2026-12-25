@@ -8,6 +8,8 @@ import { sections } from './sections'
 
 interface Coverts {
   extraReach: number
+  rootWeight: number
+  foldedShoulder: [number, number, number]
   breast: (s: Sculpt, tier: Tier, sockets: Socket[]) => void
   feather: (height: number, row: number, along: number) => Color
 }
@@ -22,7 +24,9 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
   const skin: Hold = {
     root: spine.root, bones: [...spine.bones, ...wings.flatMap(w => w.hold.bones)],
     weigh(p, amount, shares) {
-      const wingShare = smooth(Math.abs(p.z),root-.009,root+.015)
+      const z = Math.abs(p.z)
+      const wingShare = cover.rootWeight*smooth(z,root-.009,root)
+        + (1-cover.rootWeight)*smooth(z,root,root+.015)
       if (wingShare < 1) spine.weigh(p,amount*(1-wingShare),shares)
       if (wingShare > 0) wings[p.z < 0 ? 0 : 1].hold.weigh(p,amount*wingShare,shares)
     },
@@ -60,13 +64,16 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
       const section = (x: number, y: number, z: number, width: number, depth: number) =>
         [x-.097-.022*bib*row*row*smooth(x,-.03,.09),y+row*width,
           side*(z-.42*depth*row*row+.026*bib*smooth(x,-.104,.043)),.46*width,depth]
+      // Keep the arch over the shoulder even in the distant silhouette.
+      // A straight cut from the flank to the tip exposes the pale lining.
       s.loft(sections(tier,[section(-.498-.019*i,.018,.021,.002,.002),
         section(-.417,.011,.051,.019,.013),section(-.327,.003,.078,.029,.018),
         section(-.229,.002,.094,.042,.021),section(-.143,.008,.104,.05,.022),
         section(-.056,.009,.106,.052,.021),section(.011,.014,.098,.047,.018),
-        section(.059,.023,.078,.036,.013),section(.092,.031,.051,.011,.004)],[2,4,6],[4]),
+        section(.059,.023,.078,.036,.013),section(.092,.031,.051,.011,.004)],
+        bib ? [2,4,5,6,7] : [2,4,6],bib ? [4,6,7] : [4]),
       (v,h,f,t) => cover.feather(h,row,t),
-      { rings: [7,4,3][tier], steps: 1, fixedUp: [0,1,0] })
+      { rings: [7,4,bib ? 4 : 3][tier], steps: 1, fixedUp: [0,1,0] })
     }
   })
   return (p: BirdPose, ripple: number, brake: number) => {
@@ -78,10 +85,10 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
       // rump, then let the two hands cross just past the fork of the tail.
       const [shoulder,inner,hand] = w.hold.bones
       const turn = sides[i]*closed
-      shoulder.position.x = -.015*closed
-      // Carry the root back as it comes in. Otherwise the rear of
-      // the first ring crosses its seam on the breast at full fold.
-      shoulder.position.z = .014*turn
+      // The two breast profiles need different clearance as the inner
+      // feathers turn edge-on. The shoulder joint itself stays in place.
+      const [x,y,z] = cover.foldedShoulder
+      shoulder.position.set(x*closed,y*closed,z*turn)
       shoulder.rotation.y -= .19*turn
       inner.parent!.rotation.y += .135*turn
       inner.position.y = .006*closed

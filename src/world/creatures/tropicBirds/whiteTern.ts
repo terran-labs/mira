@@ -170,7 +170,7 @@ export function whiteTern(ctx: Coat, root: Group): BirdModel & { pose(p: TernPos
     { bone: head, at: V(.206,.037), way: V(1,-.15), soft: .034 },
   ])
   const wings = mantle(ctx,body,spine,plum,{
-    extraReach: 1,
+    extraReach: 1, rootWeight: .8, foldedShoulder: [-.015,0,.014],
     breast(s,tier,sockets) {
       s.loft(sections(tier,[
         [-.292,.017,0,.009,.017],[-.244,.014,0,.035,.042],[-.206,.013,0,.048,.056],

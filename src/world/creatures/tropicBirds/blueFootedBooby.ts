@@ -136,7 +136,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
   const body = joint(frame,'Mantle',0,height)
   const { neck, head, jaw, lids, beakTip, coat } = neckAndFace(ctx,body,sex)
   const wings = mantle(ctx,body,coat,plum,{
-    extraReach: 0,
+    extraReach: 0, rootWeight: .52, foldedShoulder: [.01,-.012,.006],
     breast(s,tier,sockets) {
       // Each ring runs from back to belly, then nape to throat. Its two
       // ends follow different curves as the breast rolls up into the neck.
