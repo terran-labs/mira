@@ -126,9 +126,13 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   } else {
     material.normalNode = normalViewGeometry
   }
-  const coverage = sprayOpacity(atlas)
+  // Every scatter pattern goes in the mask, never the opacity: alpha to coverage would thin the
+  // pixels it keeps too, and sky would show through the crown (ditherThreshold, #1158).
+  material.opacityNode = sprayOpacity(atlas)
+  const clearOfEye = foliageClearOfEye()
+  material.maskNode = clearOfEye
   if (fade) {
-    // Zero coverage where the dither hands the pixel to the impostor; the alpha test drops it.
+    // Masked where the dither hands the pixel to the impostor.
     // Use the same wrapped trunk origin as the CPU and billboard. Measuring
     // individual fragments left the near branches opaque at mesh removal.
     const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
@@ -142,14 +146,12 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
     const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
     const out = toImpostor.max(detailOut.mul(detailLayer))
     const threshold = ditherThreshold()
-    material.opacityNode = out.greaterThan(threshold).or(fromMid.lessThan(threshold)).select(float(0), coverage)
+    material.maskNode = out.lessThanEqual(threshold).and(fromMid.greaterThanEqual(threshold)).and(clearOfEye)
     // Mesh shadows end where the forest stops choosing shadow casters, dissolved over a band
     // in the shadow map so the ground's shadow thins out instead of switching off a tree.
     const fromEye = length(positionWorld.sub(CONIFER_FADE.eye))
     const shadowOut = fromEye.sub(CONIFER_FADE.shadowFar.sub(CONIFER_FADE.shadowBand)).div(CONIFER_FADE.shadowBand).clamp()
     material.maskShadowNode = shadowOut.lessThanEqual(ditherThreshold())
-  } else {
-    material.opacityNode = coverage
   }
   useFoliageLighting(material, attribute('leaf', 'float'))
   return material
@@ -211,11 +213,16 @@ export function sprayOpacity(atlas: THREE.Texture): Node<'float'> {
   const leaf = attribute('leaf', 'float')
   const shell = leaf.lessThan(0.985).select(float(1), float(0))
   const edge = smoothstep(0.04, 0.2, facing).mul(mix(float(1), smoothstep(0.25, 0.55, facing), shell))
-  // Foliage right at the camera dissolves in the impostor hand-over's dither: gone inside
-  // 1 m, solid beyond 2.5 m, so a camera among the boughs sees past them, not a green wall.
-  const near = smoothstep(1, 2.5, positionView.length())
-  const keep = near.greaterThanEqual(ditherThreshold()).select(float(1), float(0))
   // A slight mip bias on coverage: the mips keep their coverage, so this trades needle
   // flicker at mid range for a steadier outline.
-  return texture(atlas, uv()).bias(float(0.6)).a.mul(mix(float(1), edge.mul(keep), attribute('leaf', 'float'))) as Node<'float'>
+  return texture(atlas, uv()).bias(float(0.6)).a.mul(mix(float(1), edge, leaf)) as Node<'float'>
+}
+
+/**
+ * Foliage right at the camera dissolves in the impostor hand-over's dither: gone inside
+ * 1 m, solid beyond 2.5 m, so a camera among the boughs sees past them, not a green wall.
+ */
+function foliageClearOfEye(): Node<'bool'> {
+  const near = smoothstep(1, 2.5, positionView.length())
+  return attribute('leaf', 'float').lessThan(0.5).or(near.greaterThanEqual(ditherThreshold())) as Node<'bool'>
 }
