@@ -1,4 +1,4 @@
-import { defineParam, params, voiceVolume, type LobbySettingsGroup } from '../../shared/params'
+import { defineParam, params, voiceDuck, voiceVolume, type LobbySettingsGroup } from '../../shared/params'
 import { rememberSettings } from '../core/rememberedSettings'
 import { localStore } from '../core/safeStorage'
 import { deviceClassSync } from '../core/device'
@@ -150,7 +150,7 @@ export const landmarkAnswer = defineParam({ id: 'audio.landmarkAnswer', label: '
 // Mute music and every volume a player can move survive a reload (#975). A new volume joins this list.
 rememberSettings([
   musicMuted, masterVolume, musicVolume, effectsVolume, engineVolume, dirtVolume, slipVolume, windVolume,
-  worldVolume, cuesVolume, remoteVolume, voiceVolume,
+  worldVolume, cuesVolume, remoteVolume, voiceVolume, voiceDuck,
   splashVolume, footstepVolume, impactVolume, scrapeVolume, landmarkVolume, baseHumVolume, wildlifeVolume, yetiVolume,
   leadVolume, leadDaylight, leadLobby,
 ])
