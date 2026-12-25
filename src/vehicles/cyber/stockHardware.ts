@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import type { SliceStep } from '../../core/sliced'
 import { box, carve, intersect, offset, solidGroup, type Solid } from './cyberSolid'
 import { lightBarClip, stockCyberEnvelope } from './stockHull'
 import { buildCyberWindowCutters } from './stockGlassCuts'
@@ -406,6 +407,14 @@ function lightsAndGlass() {
   ]
 }
 
-export function buildCyberSharedHardware() {
-  return [...lightsAndGlass(), ...cabin(), thrusters()]
+/** The cabin, glass and lights every Cyber shares, a piece at a time (#866). */
+export function* cyberSharedHardwareSteps(): Generator<SliceStep, T.Group[]> {
+  // Kept once made; the glass, the lamps and the cabin all measure from it.
+  stockCyberEnvelope()
+  yield
+  const lights = lightsAndGlass()
+  yield
+  const inside = cabin()
+  yield
+  return [...lights, ...inside, thrusters()]
 }

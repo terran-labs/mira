@@ -1,4 +1,5 @@
 import { ShapeUtils, Vector2, Vector3 } from 'three/webgpu'
+import { drain, type SliceStep } from '../../core/sliced'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, hermite, quarterBulge, stockSpec, xPlan } from './stockShell'
 import { CARGO_SAIL_BELT_Y, fixedRoofZ, glassX, planSweep, stockCrown } from './stockTrim'
@@ -1002,5 +1003,12 @@ function rearReceiver(p: StockParts, rear: number, hybrid: boolean) {
 }
 
 export function buildStockHardware(hybrid = false, tracks = false) {
-  return [...buildStockFront(hybrid, hybrid && tracks), buildStockRear(hybrid)]
+  return drain(stockHardwareSteps(hybrid, tracks))
+}
+
+/** The front and the rear hardware, a piece at a time (#866). */
+export function* stockHardwareSteps(hybrid = false, tracks = false): Generator<SliceStep, ReturnType<typeof buildStockFront>> {
+  const front = buildStockFront(hybrid, hybrid && tracks)
+  yield
+  return [...front, buildStockRear(hybrid)]
 }

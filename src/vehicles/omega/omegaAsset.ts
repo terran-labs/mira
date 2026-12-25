@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { breathe } from '../../core/sliced'
 import { downloadMeshoptGlb, loadMeshoptGlb } from '../skins/meshoptGlb'
 import { omegaAssetNode } from './omegaGlb'
 
@@ -68,7 +69,10 @@ function sculptGroups(scene: T.Group): Sculpt {
 function loadSource(url: string): Promise<Sculpt> {
   let pending = sources.get(url)
   if (!pending) {
-    pending = loadMeshoptGlb(url).then(({ scene }) => sculptGroups(scene)).catch(err => {
+    pending = loadMeshoptGlb(url).then(async ({ scene }) => {
+      await breathe()
+      return sculptGroups(scene)
+    }).catch(err => {
       sources.delete(url)
       throw err
     })
@@ -85,6 +89,7 @@ export async function downloadOmegaAsset(url: string): Promise<void> {
 /** Keep decoded sources immutable. Each build owns the nodes it installs in the stock mount. */
 export async function loadOmegaAsset(baseUrl: string, variantUrl: string): Promise<Sculpt> {
   const [base, variant] = await Promise.all([loadSource(baseUrl), loadSource(variantUrl)])
+  await breathe()
   const sculpt = Object.fromEntries(groups.map(group => {
     const node = new T.Group()
     node.add(...[...base[group].children, ...variant[group].children].map(part => part.clone()))

@@ -1,39 +1,53 @@
 import { Group } from 'three/webgpu'
 import { CYBER_CONFIG } from './params'
-import { buildCyberHull } from './stockHull'
-import { aeroWheel, buildCyberSharedHardware } from './stockHardware'
+import { drain, runBreathing, type SliceStep } from '../../core/sliced'
+import { cyberHullSteps } from './stockHull'
+import { aeroWheel, cyberSharedHardwareSteps } from './stockHardware'
 
 let shared: { scene: Group; hardware: Group[] } | undefined
 let standard: Group | undefined
 
-function sharedBase() {
+// Two trucks may load at once and take turns here. Nothing is kept or joined to the shared scene until it is
+// whole, and whoever is whole first is the one both use.
+function* sharedBaseSteps(): Generator<SliceStep, NonNullable<typeof shared>> {
   if (!shared) {
-    const hardware = buildCyberSharedHardware()
-    const scene = new Group()
-    scene.add(...hardware)
-    shared = { scene, hardware }
+    const hardware = yield* cyberSharedHardwareSteps()
+    if (!shared) {
+      const scene = new Group()
+      scene.add(...hardware)
+      shared = { scene, hardware }
+    }
   }
   return shared
 }
 
 /** Standard and variants share the immutable cabin, glass and lights. */
-export function stockCyberBase(): Group {
+function* stockCyberBaseSteps(): Generator<SliceStep, Group> {
   if (!standard) {
-    const { scene, hardware } = sharedBase()
-    scene.add(...aeroWheel(), ...buildCyberHull(hardware))
-    standard = scene
+    const { scene, hardware } = yield* sharedBaseSteps()
+    yield
+    const wheel = aeroWheel()
+    yield
+    const hull = yield* cyberHullSteps(hardware)
+    if (!standard) {
+      scene.add(...wheel, ...hull)
+      standard = scene
+    }
   }
   return standard
 }
+
+/** The same shape made in one go. */
+export const stockCyberBase = (): Group => drain(stockCyberBaseSteps())
 
 /** Tracks takes its wheel scene from the separately loaded fleet pod. */
 export async function loadCyberShape(config: number): Promise<[base: Group, delta: Group | null, wheels: Group | null]> {
   if (config === CYBER_CONFIG.knobby || config === CYBER_CONFIG.tracks || config === CYBER_CONFIG.leviathan) {
     const variant = import('./cyberVariant')
-    const { scene, hardware } = sharedBase()
+    const { scene, hardware } = drain(sharedBaseSteps())
     const { body, wheels } = (await variant).cyberVariant(config, hardware)
     return [scene, body, wheels]
   }
-  const stock = stockCyberBase()
+  const stock = await runBreathing(stockCyberBaseSteps())
   return [stock, null, stock]
 }

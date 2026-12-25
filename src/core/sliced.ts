@@ -53,6 +53,41 @@ export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise
   }
 }
 
+/** Let the page take a turn: a frame that is due is drawn first. A nested timer would wait at least 4 ms each time. */
+const nextTurn = (): Promise<void> => new Promise(resolve => {
+  const { port1, port2 } = new MessageChannel()
+  port1.onmessage = () => { port1.close(); resolve() }
+  port2.postMessage(0)
+})
+
+let turnStart = -Infinity, hurried = 0
+
+/**
+ * Give the page a turn if work has held it for `budgetMs` since it last had one. For work under a cover or behind
+ * other waits, where waiting for the next animation frame would be idle time.
+ */
+export async function breathe(budgetMs = 8): Promise<void> {
+  if (hurried || performance.now() - turnStart < budgetMs) return
+  await nextTurn()
+  turnStart = performance.now()
+}
+
+/** Someone waits for `work` now: until it settles, nothing takes further turns (`breathe`). */
+export function hurry(work: Promise<unknown>): void {
+  hurried++
+  const done = () => { hurried-- }
+  work.then(done, done)
+}
+
+/** Run `job` to the end with a turn for the page between its pieces (`breathe`), and give back what it returns. */
+export async function runBreathing<T>(job: Iterator<SliceStep, T>, budgetMs = 8): Promise<T> {
+  for (;;) {
+    await breathe(budgetMs)
+    const step = job.next()
+    if (step.done) return step.value
+  }
+}
+
 /** Run `job` to the end now and give back what it returns. Promises it yields are not waited for. */
 export function drain<T>(job: Iterator<SliceStep, T>): T {
   for (;;) {

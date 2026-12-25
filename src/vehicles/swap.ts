@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { recordEntryWarmIssue } from '../core/diagnostics'
 import { longFrames } from '../core/longFrames'
+import { breathe, hurry } from '../core/sliced'
 import type { CoveredWarm, Game } from '../core/Game'
 import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
 import { coverPose } from '../core/coveredFleet'
@@ -199,6 +200,8 @@ export function createVehicleSwapper(
   const warmStats = { pending: true, current: null as string | null, get active() { return slot.current } }
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null
+  /** The parked trucks being made under the cover, one a turn (prefetchEntryFleet). */
+  let building: Promise<void> | null = null
   let treadsWarmed = false
 
   const entryWarmEntries = (): { kind: VehicleKind; config: number }[] => {
@@ -220,6 +223,9 @@ export function createVehicleSwapper(
     for (const kind of order) entries.push({ kind, config: 0 })
     return entries
   }
+
+  /** A body the player is waiting for is finished without further pauses, and mounts only once it is whole. */
+  const finishNow = (vehicle: Vehicle) => { if (!vehicle.bodyReady) hurry(vehicle.waitForCoveredBody()) }
 
   const ensureParkedVehicle = (kind: VehicleKind, config: number): Vehicle | undefined => {
     const key = cacheKey(kind, config)
@@ -243,13 +249,16 @@ export function createVehicleSwapper(
   async function warmVehicles(warm: CoveredWarm, includeParkedRide = !!warm.stage): Promise<void> {
     warmStats.pending = true
     try {
+      finishNow(slot.current)
       const entries = entryWarmEntries()
       // Kick off all missing entry vehicles up front so GLB-backed skins (cyber, omega) fetch and
-      // parse concurrently rather than serializing one network request per loop iteration.
+      // parse concurrently rather than serializing one network request per loop iteration. Each takes a
+      // turn of its own: made in one go they held the page, and the cloud over it, for all of them (#866).
       for (const { kind, config } of entries) {
         if (disposed) return
-        const key = cacheKey(kind, config)
-        if (cache.has(key)) continue
+        if (cache.has(cacheKey(kind, config))) continue
+        await breathe()
+        if (disposed) return
         ensureParkedVehicle(kind, config)
       }
       for (const { kind, config } of entries) {
@@ -311,6 +320,7 @@ export function createVehicleSwapper(
       if (!vehicle || vehicle === slot.current || !vehicle.mountsUnseen || vehicle.bodyReady || bodyWaited.has(vehicle)) return null
       // No time limit here, unlike an arrival: the player keeps the truck they have until the new
       // one is whole. A failed load settles at once and the switch goes ahead with the stand-in.
+      finishNow(vehicle)
       const done = () => { bodyWaited.add(vehicle) }
       return vehicle.waitForCoveredBody().then(done, done)
     },
@@ -339,6 +349,7 @@ export function createVehicleSwapper(
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
+        finishNow(next)
         next.teleport(position, place.heading)
         next.setParked(false)
         // Teleport resets the cached controller. Seed the exact pose and interpolation before
@@ -456,10 +467,15 @@ export function createVehicleSwapper(
       const kinds = entryWarmKinds()
       // Build the selectable preview trucks (config 0) and fetch the alternate tread modules in parallel with entry
       // prep. Only under the cover: this makes the vehicles on the page, so the dive downloads instead (#866).
-      for (const kind of ['cyber', 'omega'] as const) {
-        if (kinds.includes(kind) && !cache.has(cacheKey(kind, 0))) ensureParkedVehicle(kind, 0)
-      }
       prefetchAlternateTreadModules(kinds)
+      building ??= (async () => {
+        for (const kind of ['cyber', 'omega'] as const) {
+          if (!kinds.includes(kind) || cache.has(cacheKey(kind, 0))) continue
+          await breathe()
+          if (disposed) return
+          ensureParkedVehicle(kind, 0)
+        }
+      })().finally(() => { building = null })
     },
     async warmCpuDuringBatch(yieldFrame) {
       if (disposed || treadsWarmed) return

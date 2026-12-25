@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { drain, type SliceStep } from '../../core/sliced'
 import { cyberArches } from './shape'
 import { buildCyberWindowCutters } from './stockGlassCuts'
 import {
@@ -335,14 +336,18 @@ function formedWellCeilings(panels: Solid, hull: Solid, wells: Solid[], guards: 
   })
 }
 
-export function steelShell(
+export function steelShell(...shape: Parameters<typeof steelShellSteps>): Solid {
+  return drain(steelShellSteps(...shape))
+}
+
+function* steelShellSteps(
   hull: Solid,
   cabin: Solid,
   wells: Solid[],
   detail: boolean,
   tubGuards = wells.length ? wellCutters(0.03) : [],
   bells = true,
-) {
+): Generator<SliceStep, Solid> {
   const windows = buildCyberWindowCutters(),
     cuts = [...windows, ...wells]
   if (detail) {
@@ -374,14 +379,17 @@ export function steelShell(
     }
     return result
   })
+  yield
   const inner = carve(cabin, keep).flatMap((f) => {
     let fs: Solid = [{ ...f, pts: [...f.pts].reverse(), plane: f.plane.clone().negate() }]
     for (const cut of cuts) fs = fs.flatMap((q) => outside(q, cut))
     return fs
   })
+  yield
   const tub = rear && wells === wellCutters(0)
     ? formedWellCeilings(outer, hull, wells, tubGuards, [...cuts.filter(cut => !wells.includes(cut)), rear.opening])
     : outer
+  yield
   const exterior = rear ? [...sideSeamBands(dressApertures(tailgateGrooves(tub, hull), windows)), ...rear.bezel] : tub
   return tonneau([...exterior, ...inner], detail)
 }
@@ -952,12 +960,17 @@ export function distant(geometry: Solid[], hardware: readonly T.Group[], level: 
     }
   return g
 }
-export function buildCyberHull(hardware: readonly T.Group[]): T.Group[] {
+/** Standard's body and its distant builds, a piece at a time (#866). */
+export function* cyberHullSteps(hardware: readonly T.Group[]): Generator<SliceStep, T.Group[]> {
   const { hull, rough, cabin, wells } = stockCyberEnvelope()
-  const skin = solidGroup('LOD0_Steel', [steelShell(hull, cabin, wells, true)])
+  const skin = solidGroup('LOD0_Steel', [yield* steelShellSteps(hull, cabin, wells, true)])
+  yield
   const trim = solidGroup('LOD0_Cladding', cladding(hull, 0))
+  yield
   const midTrim = cladding(rough, 1)
-  const medium = distant([steelShell(rough, cabin, wells, false), ...midTrim], hardware, 1)
+  yield
+  const medium = distant([yield* steelShellSteps(rough, cabin, wells, false), ...midTrim], hardware, 1)
+  yield
   const farGeometry = farFoldedShell()
   const far = distant(farGeometry, hardware, 2)
   return [skin, trim, medium, far]
