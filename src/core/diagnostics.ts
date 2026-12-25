@@ -2,6 +2,7 @@ import type { Game } from './Game'
 import type { PerformanceEnvironment } from './performance'
 import { deviceLostMessage, rendererBackendReason } from './renderOptions'
 import type { StartFailure } from './graphicsSupport'
+import type { KeptReport } from './keptPipelines'
 
 /**
  * Startup phase timing, always on. Each phase is a performance.measure named
@@ -28,6 +29,8 @@ export interface StartupTiming {
   fallbackReason?: string
   /** Sampled textures per fragment shader the renderer was granted (core/textureBudget.ts, #772). */
   sampledTextures?: number
+  /** What the last entry did with pipeline requests kept from an earlier visit (keptPipelines.ts, #904). */
+  kept?: KeptReport
   /** Why the lobby drew the flat wordmark instead of the name in the scene (src/ui/galaxy/Galaxy.ts), if it did. */
   wordmarkFallback?: string
   /** Set when the renderer's GPU device or WebGL context was lost. */
@@ -247,7 +250,17 @@ let lastStartupPipeFragment = -1
 let lastStartupFallback: string | undefined
 let lastStartupLost: string | undefined
 let lastStartupSampledTextures: number | undefined
+let lastStartupKept = ''
 let lastStartupFormatted = ''
+
+function keptLine(k: KeptReport | undefined): string {
+  if (!k) return ''
+  const ms = (n: number | undefined) => n === undefined ? '?' : n.toFixed(n < 10 ? 1 : 0)
+  return `kept shaders (${k.planet}, level ${k.level}): ${k.from}, handed over ${k.handed}, used ${k.used} of ${k.asked} needed, wasted ${k.wasted.length}`
+    + (k.handed ? `, from ${ms(k.firstAt)} to ${ms(k.lastAt)} ms after the tap, longest piece ${ms(k.longestMs)} ms` : '')
+    + (k.textMs === undefined ? '' : `, ground's text written at the tap in ${ms(k.textMs)} ms`)
+    + (k.storeBytes ? `, store ${(k.storeBytes / 1024).toFixed(0)} KB` : '')
+}
 
 /** One line per phase for the overlay: start, duration and name. */
 export function formatStartup(timing: StartupTiming = startupTiming): string {
@@ -255,6 +268,7 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
   const pipeCompute = timing.pipelines?.compute ?? -1
   const pipeVertex = timing.pipelines?.vertexShaders ?? -1
   const pipeFragment = timing.pipelines?.fragmentShaders ?? -1
+  const kept = keptLine(timing.kept)
   if (
     timing === lastStartupTimingRef
     && timing.phases.length === lastStartupPhaseLen
@@ -266,6 +280,7 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
     && timing.fallbackReason === lastStartupFallback
     && timing.deviceLost === lastStartupLost
     && timing.sampledTextures === lastStartupSampledTextures
+    && kept === lastStartupKept
   ) return lastStartupFormatted
   const nav = timing.navigation
   const fmt = (n: number) => Number.isFinite(n) ? n.toFixed(0) : '0'
@@ -273,6 +288,7 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
   if (nav) lines.unshift(`html ${fmt(nav.responseEndMs)}, ${nav.scripts} scripts ${fmt(nav.scriptBytes / 1024)} KB, last script ${fmt(nav.lastScriptEndMs)}, DOMContentLoaded ${fmt(nav.domContentLoadedMs)}`)
   if (timing.pipelines) lines.push(`pipelines ${timing.pipelines.render} render, ${timing.pipelines.compute} compute, shaders ${timing.pipelines.vertexShaders} vertex / ${timing.pipelines.fragmentShaders} fragment`)
   if (timing.sampledTextures !== undefined) lines.push(`textures per shader: ${timing.sampledTextures}`)
+  if (kept) lines.push(kept)
   if (timing.fallbackReason) lines.push(`fallback: ${timing.fallbackReason}`)
   if (timing.deviceLost) lines.push(`lost: ${timing.deviceLost}`)
   const out = lines.join('\n')
@@ -286,6 +302,7 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
   lastStartupFallback = timing.fallbackReason
   lastStartupLost = timing.deviceLost
   lastStartupSampledTextures = timing.sampledTextures
+  lastStartupKept = kept
   lastStartupFormatted = out
   return out
 }

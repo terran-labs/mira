@@ -1018,6 +1018,22 @@ export class ProceduralTerrain implements Terrain {
     this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
   }
 
+  /**
+   * Run `write` while the near ground wears the look of a world not built yet, so its shader text can be
+   * written at the tap (Game.writeGroundText, #904). One synchronous piece: nothing is drawn, no terrain
+   * data changes, and this world has its own look back however `write` ends. Not for a world with a lava
+   * lake: whether it has one is only known once it is generated.
+   */
+  wearLook(settings: TerrainSettings, write: () => void): void {
+    const look = this.clip?.look
+    if (!look) return
+    const target = { settings, layout: this.data.layout }
+    try {
+      look.setLook(settings.look, false, false, terrainSnowHeight(target), false, alpineLandscapeEnabled(target), settings.alpineRelief)
+      write()
+    } finally { this.lightLake() }
+  }
+
   /** Height where snow starts, or a huge number on a world with none. */
   private snowHeight(): number {
     return terrainSnowHeight(this.data)

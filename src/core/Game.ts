@@ -1,4 +1,5 @@
 import { CoveredPipelines } from './coveredPipelines'
+import { KeptPipelines, type KeptWorker } from './keptPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
 import { stageCoveredFleet, warmCoveredFleet, type StageCoveredPose, type StagedCoveredFleet } from './coveredFleet'
 import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
@@ -69,7 +70,7 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { GOVERNOR, QualityController, thermalGuard, entrySliceMs, entryTapPipelines, qualityProfile, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { deferTextureDispose } from './textureLifecycle'
@@ -233,6 +234,8 @@ export interface System {
   drawEntrySubmarine?(draw: (root: THREE.Object3D) => void): void
   /** Discover off-screen helper pass pipelines asynchronously inside CoveredPipelines during entry discovery (#151). */
   discoverCoveredHelpers?(): void
+  /** The part of it the ground's own shader text depends on: the sky's light (Game.writeGroundText). */
+  discoverGroundLight?(): void
   /** Apply scene-wide material inputs to any model temporarily attached for this draw. */
   prepareCoveredDraw?(): void
   /** Apply world render state after updates can attach actors or switch their materials. */
@@ -350,6 +353,16 @@ export function createClampedSizedRenderer(
       renderer.setSize(w, h, updateStyle)
     },
   }
+}
+
+declare const __MIRA_COMMIT__: string | null | undefined
+declare const __MIRA_FREEZE_ID__: string | null | undefined
+declare const __MIRA_BUILD__: string | undefined
+/** What names this build to the kept pipeline requests; empty (keep nothing) in development, where one commit has many texts. */
+function keptBuild(): string {
+  if (import.meta.env?.DEV) return ''
+  const parts = [typeof __MIRA_FREEZE_ID__ === 'string' ? __MIRA_FREEZE_ID__ : '', typeof __MIRA_COMMIT__ === 'string' ? __MIRA_COMMIT__ : '', typeof __MIRA_BUILD__ === 'string' ? __MIRA_BUILD__ : '']
+  return parts.some(Boolean) ? parts.join(' ') : ''
 }
 
 export class Game {
@@ -498,6 +511,13 @@ export class Game {
     installEmptyDrawSkip(this.renderer)
     installShaderModuleCache(this.renderer)
     installRenderPipelineCache(this.renderer)
+    // Over the two caches: a request handed over at the tap and the entry's own are then one (#904).
+    if (flashSwitches.tapPipes === null ? entryTapPipelines.value : flashSwitches.tapPipes > 0) {
+      this.kept = KeptPipelines.install(this.renderer, keptBuild(), () => typeof Worker === 'undefined' ? null
+        : new Worker(new URL('./keptPipelines.worker.ts', import.meta.url), { type: 'module' }) as unknown as KeptWorker)
+      // After the lobby has settled, so its first seconds share the processor with nothing new.
+      if (this.kept) setTimeout(() => this.kept?.open(), 3000)
+    }
     installOpaqueShadowStrip(this.renderer)
     this.blankFrames = new BlankFrameRecorder(this.renderer as never, {
       level: () => this.quality.governor.level,
@@ -1152,14 +1172,24 @@ export class Game {
   }
 
   /**
+   * True while nobody has entered a world and the galaxy owns the picture: in the lobby, and on the
+   * dive from the tap until the cloud covers the view (every entry joins right after that, Shell.descent).
+   * The world does not step then. It used to on the dive, 5 times a second, so its first tick fell in the
+   * dive's first frame: on a phone about a second of planting, cave building and physics (#904), often
+   * for a world the tap was about to replace.
+   */
+  private worldAsleep(): boolean {
+    // Asleep is always coveredIdle too, which the systems ask. Only the preloading lobby is idle and awake.
+    return !!this.isPreEntry?.() && (this.holdDraws || !lobbyWorldPreload.value) && this.coveredIdle
+  }
+
+  /**
    * Run lightweight audio and lobby-UI ticks (~15 Hz) while pre-entry defers world physics and
    * WebGPU draws (#505), keeping the adaptive lobby score scheduled well inside its 0.35 s
    * lookahead without running Rapier or scene rendering.
    */
   private stepLobbyTick(): void {
-    if (this.paused) return
-    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
-    if (!deferLobby) return
+    if (this.paused || !this.worldAsleep()) return
     // coveredTickSkipped() bypasses step() throughout pre-entry deferLobby, so clear the startup
     // load flag and hide the unseen world canvas here just as 3a858055b intended (#745).
     if (this.quality?.isLoading) this.quality.finishLobbyLoad?.()
@@ -1185,17 +1215,15 @@ export class Game {
   isPreEntry?: () => boolean
 
   private coveredTickSkipped(rafTime?: DOMHighResTimeStamp): boolean {
+    // Nobody sees or shares this world yet: no tick at all, so neither the lobby nor the dive stalls on one.
+    if (this.worldAsleep()) return true
     // The galaxy owns the moving picture throughout a held flight, even though its
-    // descent class normally means the world is visible. Cold startup must also wait
-    // unless world shader compilation is deferred to first world entry.
-    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
-    if (!this.holdDraws && !deferLobby && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
+    // descent class normally means the world is visible.
+    if (!this.holdDraws && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
     const now = rafTime !== undefined && Number.isFinite(rafTime) && rafTime > 0 ? rafTime : performance.now()
     const elapsed = Math.max(0, now - this.last)
-    // Before first world entry nobody sees or shares this world: while the galaxy lobby covers
-    // the screen, skip simulation ticks completely so Rapier WASM never stalls lobby drag frames.
-    // During held flights (`holdDraws` with `view === 'lobby'`), keep 5 Hz pacing.
-    if (this.isPreEntry?.()) return deferLobby ? true : elapsed < 200
+    // The lobby with its world preloading (gfx.lobbyWorldPreload), once that has settled.
+    if (this.isPreEntry?.()) return elapsed < 200
     return !coveredTickDue(elapsed, flashSwitches.frameCap30 ? 30 : frameCapMs())
   }
 
@@ -2080,6 +2108,73 @@ export class Game {
     }
   }
 
+  /** Pipeline requests kept from earlier visits (gfx.entryTapPipelines); null while that is off. */
+  private kept: KeptPipelines | null = null
+  /** What decides a text besides the planet: the level, and which profile's version of it. */
+  private keptLevel(): string { return `${this.quality.governor.level}-${qualityProfile.value}` }
+  /**
+   * The player is going to `planet`: hand the browser the pipelines it asked for last time, paced one
+   * a frame while the dive is in view, or in short slices where a cover is already up.
+   */
+  requestTapPipelines(planet: string, covered = false): void {
+    // A hot device enters a level lower (quality.prepareForEntry): what is asked for now would be thrown away.
+    if (!this.kept || (thermalGuard.value && (thermalStatus() ?? 0) >= GOVERNOR.thermalDropAt)) return
+    startupTiming.kept = this.kept.tap(this.keptLevel(), planet, covered)
+    this.tapped = true
+  }
+  private tapped = false
+  /** The pipelines writeGroundText asked for, for the entry to wait on. */
+  private groundAsked: Promise<boolean> | null = null
+  /** ?tapPipes=2, and nothing is kept for this planet at this level: write the ground's text before the flight. */
+  groundTextDue(planet: string): boolean { return flashSwitches.tapPipes === 2 && this.tapped && !!this.kept && !this.kept.has(this.keptLevel(), planet) }
+  /**
+   * The first entry to a planet: write the shader text of its ground, the largest there is, and ask for
+   * its pipeline, in one piece before the flight starts (#904). The ground is drawn alone in discovery,
+   * through the real post chain, so the request is the entry's own; no draw is submitted. It needs the
+   * sky's light first, which asks for the sky dome too, the slowest shader every planet shares.
+   * `wear` runs the drawing, with the ground wearing the tapped planet's look where the lobby has another.
+   */
+  writeGroundText(wear: (write: () => void) => void = write => write()): void {
+    if (!this.kept || !this.holdDraws || this.applyingQuality || this.climbJob || this.lobbyWarm?.pending || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
+    const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+    if (!batch) return
+    const ground = new Set<THREE.Object3D>(), masked: [THREE.Object3D, number][] = [], culled: THREE.Object3D[] = [], hidden: THREE.Object3D[] = []
+    this.scene.traverse(o => {
+      const material = (o as THREE.Mesh).material as THREE.Material | undefined
+      if (material?.name === 'terrain') ground.add(o)
+      else if (material) masked.push([o, o.layers.mask])
+    })
+    if (!ground.size) return
+    try {
+      this.kept.early(() => runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+        batch.runHelpers(() => { for (const system of this.systems) system.discoverGroundLight?.() })
+        for (const [o] of masked) o.layers.disableAll()
+        for (const o of ground) {
+          if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) }
+          for (let p: THREE.Object3D | null = o; p && p !== this.scene; p = p.parent) if (!p.visible) { p.visible = true; hidden.push(p) }
+        }
+        this.postChain?.setCovered?.(true)
+        wear(() => { batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)) })
+      }))
+      this.groundAsked = batch.ready()
+    } catch (error) {
+      console.warn('The ground shader could not be asked for at the tap', error)
+    } finally {
+      this.postChain?.setCovered?.(false)
+      for (const [o, mask] of masked) o.layers.mask = mask
+      for (const o of culled) o.frustumCulled = true
+      for (const o of hidden) o.visible = false
+    }
+  }
+  /** The cloud covers the view: hand over the rest. */
+  coverTapPipelines(): void { this.kept?.cover() }
+  /** The way in is over, however it ended: nothing more is handed over in view. */
+  stopTapPipelines(): void { this.tapped = false; this.kept?.stop() }
+  /** The entry's pipelines are all built. Keep its requests for the next one, unless it was cut short or changed level. */
+  keepEntryPipelines(planet: string): void {
+    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet)
+  }
+
   /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */
   prefetchEntryFleet(): void {
     for (const system of this.systems) system.prefetchEntryFleet?.()
@@ -2604,7 +2699,10 @@ export class Game {
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
       progress?.('Compiling graphics pipelines')
-      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
+      // The ground asked for at the tap is this world's own where the lobby had built it: three has its
+      // request already and makes no second one, so this batch does not know of it (writeGroundText).
+      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true), this.groundAsked && wait(this.groundAsked)])
+      this.groundAsked = null
       if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       recordEntryStep('pipeline wait')
       check()
