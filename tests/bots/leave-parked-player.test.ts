@@ -16,7 +16,7 @@ beforeAll(initPhysics)
 
 /** One bot `gap` metres from a player parked at `side`, turned `off` radians from facing it, sent `bearing` radians round or left to itself. `ahead`: what stands 2.9 m past the bot. */
 function leave(gap: number, off: number, bearing: number | null, side = 0.6, ahead?: 'trunk' | 'drop'): { shoved: number; closest: number; clear: number; went: number } {
-  const w = testWorld(ahead === 'drop' ? (_x, z) => z > gap + 3 ? -20 : 0 : () => 0, 400, ahead === 'drop' ? 1 : 4)
+  const w = testWorld(ahead === 'drop' ? (_x, z) => z > gap + 3 ? -2.8 : 0 : () => 0, 400, ahead === 'drop' ? 1 : 4)
   if (ahead === 'trunk') w.terrain.forEachSolidObstacleNear = (x, z, r, visit) => { if (Math.hypot(x, z - gap - 2.9) < r + 0.4) visit(0, gap + 2.9, 0.4) }
   ;(w.game as unknown as { input: Input }).input = new Input(new EventTarget() as unknown as Window)
   const player = new MiraBuggy(w.game, w.terrain, new Vector3(0, 1, 0), side)
