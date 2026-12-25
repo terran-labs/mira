@@ -18,10 +18,17 @@
  *   all the way, with the planet's bend applied to both. Trees, rocks and haze are not read, and
  *   nothing asks how large it looks: the line prints its distance and how high it stands so a
  *   speck 1.5 km off can be argued with.
- *   Known to undercount: the eye is the driver's, 3 m up. The chase camera sits higher and sees
- *   over the pad's own lip, and on this small planet the ground 70 m off is drawn about 4 m lower.
- *   On Alpine 373048 the pond the owner faced, 3 m below the pad and 68 m off, is hidden from
- *   this eye by the lip of the pad. Rerun with arrival.eyeHeight raised to test that.
+ *   It is counted from two eyes, side by side:
+ *     driver: arrival.eyeHeight (3 m) over the middle of the pad, the eye the wall check uses.
+ *     camera: where the chase camera stands on a fresh Buggy arrival, CAMERA_BACK behind the pad
+ *       along the bearing and CAMERA_UP over the pad's ground. Back is camera.distance 6.25 +
+ *       camera.offset 3 (ChaseCamera.ts defaults). Up is camera.height 0.15 of that arm over a
+ *       vehicle riding 0.6 m, the figure the `?meet=` start code took from a game trace
+ *       (creatures/meet.ts on the #1065 branch, MEET_CAMERA_UP). Not measured by this script.
+ *   Both undercount water below the pad: the pad is a flat shelf, and on this small planet ground
+ *   70 m off is drawn about 4 m lower, so a pond 3 m below the pad and 68 m away (Alpine 373048,
+ *   the arrival the owner described) is behind the pad's own lip from either eye. The frames are
+ *   the judge of what an arrival looks like; this count only says where to look.
  *
  * Each planet's lobby seed is always included, and Alpine 894493 (the coordinator's lead for
  * the arrival the owner described). ONLY=alpine surveys one planet and only the seeds given.
@@ -43,6 +50,7 @@ const nearest = (ring: { heading: number }[], h: number) => ring[((Math.round(h 
 const times: number[] = []
 /** Half the width of the view a landmark must lie in, degrees each side of the arrival bearing. */
 const LANDMARK_FIELD = 30
+const CAMERA_BACK = 9.25, CAMERA_UP = 2
 
 /** The landmarks of a world: a name and the point the eye would look at. */
 function landmarksOf(sampler: HeightSampler): { name: string; x: number; y: number; z: number }[] {
@@ -68,10 +76,11 @@ function landmarksOf(sampler: HeightSampler): { name: string; x: number; y: numb
 }
 
 /** What is in view on a bearing from the pad: the nearest landmark seen, or the nearest one at all and why not. */
-function landmarkInView(sampler: HeightSampler, x: number, z: number, heading: number): { seen: boolean; text: string } {
+function landmarkInView(sampler: HeightSampler, padX: number, padZ: number, heading: number, up: number, back: number): { seen: boolean; text: string } {
   const size = sampler.data.size, curve = Number(params.get('world.curve')?.value ?? 0)
   const bend = curve > 0 && size > 0 ? curve * Math.sqrt(Math.PI) / size : 0
-  const eye = sampler.heightAt(x, z) + arrivalEyeHeight.value
+  const x = padX + Math.sin(heading) * back, z = padZ + Math.cos(heading) * back
+  const eye = sampler.heightAt(padX, padZ) + up
   let seen: { name: string; d: number; up: number } | null = null, missed: { name: string; d: number; why: string } | null = null
   for (const mark of landmarksOf(sampler)) {
     const ox = wrapDelta(x, mark.x, size), oz = wrapDelta(z, mark.z, size), d = Math.hypot(ox, oz)
@@ -93,10 +102,11 @@ function landmarkInView(sampler: HeightSampler, x: number, z: number, heading: n
 }
 
 const only = process.env.ONLY
+console.log(`LANDMARK COUNT: the frames are the judge; this only says where to look. Driver's eye ${arrivalEyeHeight.value} m over the pad. Camera's eye ${CAMERA_UP} m up and ${CAMERA_BACK} m behind the pad (from the camera's default settings and a traced ride height, not measured here). In view: within ${LANDMARK_FIELD} degrees of the bearing with a line that clears the ground.`)
 for (const planet of PLANETS) {
   if (only && planet.id !== only) continue
   const seeds = [...new Set(only ? asked : [canonicalSeed(planet.id), ...(planet.id === 'alpine' ? [894493] : []), ...asked])].filter(s => Number.isFinite(s) && s > 0)
-  const tally = { worlds: 0, designedClosed: 0, designedWet: 0, turned: 0, lane: 0, laneClosed: 0, hemmed: 0, facesClosed: 0, widened: 0, noLandmark: 0, noLandmarkBefore: 0 }
+  const tally = { worlds: 0, designedClosed: 0, designedWet: 0, turned: 0, lane: 0, laneClosed: 0, hemmed: 0, facesClosed: 0, widened: 0, noLandmark: 0, noLandmarkBefore: 0, noLandmarkCam: 0, noLandmarkCamBefore: 0 }
   for (const seed of seeds) {
     applyPlanet(planet.id, seed, { fresh: true, resetWorld: true, nameSeed: 0, source: 'preset' })
     const data = generateTerrain(seed, currentTerrainSettings())
@@ -117,9 +127,12 @@ for (const planet of PLANETS) {
     if (view.hemmed) tally.hemmed++
     if (now.closed) tally.facesClosed++
     const open = view.ring.filter(b => !b.closed).length
-    const mark = landmarkInView(sampler, d.x, d.z, actual), markBefore = landmarkInView(sampler, d.x, d.z, d.heading)
+    const mark = landmarkInView(sampler, d.x, d.z, actual, arrivalEyeHeight.value, 0), markBefore = landmarkInView(sampler, d.x, d.z, d.heading, arrivalEyeHeight.value, 0)
+    const cam = landmarkInView(sampler, d.x, d.z, actual, CAMERA_UP, CAMERA_BACK), camBefore = landmarkInView(sampler, d.x, d.z, d.heading, CAMERA_UP, CAMERA_BACK)
     if (!mark.seen) tally.noLandmark++
     if (!markBefore.seen) tally.noLandmarkBefore++
+    if (!cam.seen) tally.noLandmarkCam++
+    if (!camBefore.seen) tally.noLandmarkCamBefore++
     // What the score alone picked before the widest open run came first: how far that ruling moves this arrival.
     let scored = -1
     if (!lane && !view.kept && view.tier === 1) {
@@ -132,10 +145,10 @@ for (const planet of PLANETS) {
     console.log(`${planet.id.padEnd(11)} seed ${String(seed).padStart(6)} size ${data.size} rule ${d.rule.padEnd(8)} `
       + `designed ${deg(d.heading).toFixed(0).padStart(3)} deg, skyline ${was.wall.toFixed(1).padStart(5)} deg${was.closed ? ' CLOSED' : ''}${was.waterNear ? ' WATER-NEAR' : ''}; `
       + `arrives ${deg(actual).toFixed(0).padStart(3)} deg, skyline ${now.wall.toFixed(1).padStart(5)} deg${now.closed ? ' CLOSED' : ''}${now.waterNear ? ' WATER-NEAR' : ''}; `
-      + `welcome would pick ${deg(view.heading).toFixed(0).padStart(3)} deg tier ${view.tier}; open bearings ${open}/${view.ring.length}, run ${now.openRun.toFixed(0)} deg; ${mark.text}${view.hemmed ? ' HEMMED' : ''}`)
+      + `welcome would pick ${deg(view.heading).toFixed(0).padStart(3)} deg tier ${view.tier}; open bearings ${open}/${view.ring.length}, run ${now.openRun.toFixed(0)} deg; driver ${mark.text}; camera ${cam.text}${view.hemmed ? ' HEMMED' : ''}`)
   }
   console.log(`TABLE ${planet.id}: worlds ${tally.worlds}, designed closed ${tally.designedClosed}, designed water-near ${tally.designedWet}, `
-    + `on a lane ${tally.lane} (closed ${tally.laneClosed}), turned by welcome ${tally.turned}, moved by the widest-run rule ${tally.widened}, arrives closed ${tally.facesClosed}, hemmed ${tally.hemmed}, no landmark in view ${tally.noLandmark} (on the designed bearing ${tally.noLandmarkBefore})`)
+    + `on a lane ${tally.lane} (closed ${tally.laneClosed}), turned by welcome ${tally.turned}, moved by the widest-run rule ${tally.widened}, arrives closed ${tally.facesClosed}, hemmed ${tally.hemmed}, no landmark in view from the driver's eye ${tally.noLandmark} (on the designed bearing ${tally.noLandmarkBefore}), from the camera's eye ${tally.noLandmarkCam} (on the designed bearing ${tally.noLandmarkCamBefore})`)
 }
 times.sort((a, b) => a - b)
 console.log(`TIME one ring read, second call per world, Node ${process.version}: median ${times[times.length >> 1].toFixed(3)} ms, worst ${times[times.length - 1].toFixed(3)} ms over ${times.length} worlds`)
