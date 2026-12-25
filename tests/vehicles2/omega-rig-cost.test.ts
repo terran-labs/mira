@@ -9,10 +9,14 @@ import { setRole, wrapTrackScroll } from '../../src/vehicles/skins/showroom'
 import { mountTrackPodCorner, updateTrackPodAnim } from '../../src/vehicles/trackPod'
 import { stockTrackPod } from '../../src/vehicles/tracks/stockTrackPod'
 
+// The hybrid mount transfers the shell's children. Leave the sight lines
+// clear so only the generated hardware can block a ray.
+const shellStub = () => new T.Group().add(new T.Object3D())
+
 it('keeps the cached Behemoth wheel attached when assembling the hybrid variant', () => {
   const generated = omegaVariant(1)
   const generatedWheel = generated.getObjectByName('omega-wheel')!
-  const hybrid = omegaHybridVariant(1, new T.Group())
+  const hybrid = omegaHybridVariant(1, shellStub())
   const hybridWheel = hybrid.getObjectByName('omega-wheel')!
 
   expect(omegaVariant(1)).toBe(generated)
@@ -47,7 +51,7 @@ it('blocks the view of the road through the wheel from either side and inside th
 
 it('closes the view through Leviathan above the front tyre while leaving room to steer', () => {
   const spec = omegaVariantSpec(3)
-  const body = omegaHybridVariant(3, new T.Group()).getObjectByName('omega-body')!
+  const body = omegaHybridVariant(3, shellStub()).getObjectByName('omega-body')!
   body.updateWorldMatrix(true, true)
   const axle = spec.axles[0]
   const y = (spec.restHub + spec.wheelRadius + spec.archHeight(axle)) / 2
