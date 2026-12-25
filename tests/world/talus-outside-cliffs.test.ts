@@ -1,3 +1,4 @@
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
@@ -9,6 +10,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { DEFAULT_OUTCROP_RECIPES, plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
+import { buildKnob } from '../../src/world/terrain/alpineCliffs/meadow'
 import { outsideCliffs, plantTalus, talusCore } from '../../src/world/terrain/graniteBoulders/talus'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -19,6 +21,14 @@ afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 // #821: some talus fans were planted inside a neighbouring cliff (5 of 113 fans' stones on these
 // seeds, 60 buried colliders). The fix filters after planting, so it must never move a stone.
+// Since #1033 a meadow outcrop is a knob with its own shell and its own scree: talus is planted
+// below walls only, and both kinds of stone stay out of the rock of both kinds of outcrop.
+// What a player would hit if this failed: a boulder half swallowed by a cliff or a knob, with a
+// collider buried in the rock; a stone drawn that a vehicle drives through; or a collider with no
+// stone drawn, which is an invisible wall on open ground. The collider count is there for the
+// last of those: every stone collider must belong to a stone that is drawn, and no more.
+
+interface Drawer { stats: { boulders: number; cobbles: number } }
 
 /** Brute-force parity against the cliff shell, independent of the grid in outsideCliffs. */
 function insideAny(p: THREE.Vector3, walls: readonly THREE.Matrix4[], shell: THREE.BufferGeometry, reach: number, size: number) {
@@ -51,7 +61,8 @@ function insideAny(p: THREE.Vector3, walls: readonly THREE.Matrix4[], shell: THR
   return false
 }
 
-it.each([894493, 373048, 4, 7, 12345])('plants no talus inside a cliff and moves none on seed %i', seed => {
+// Two seeds block a beta; three more run with the long sweeps (#1103).
+for (const [run, seeds] of [[true, [894493, 373048]], [LONG_SWEEPS, [4, 7, 12345]]] as [boolean, number[]][]) it.runIf(run).each(seeds)(sweepName(seeds.length === 3, 'plants no talus inside a cliff and moves none on seed %i'), seed => {
   const previous = qualityProfile.value
   params.set(qualityProfile.def.id, 2)
   applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
@@ -60,11 +71,12 @@ it.each([894493, 373048, 4, 7, 12345])('plants no talus inside a cliff and moves
   const cliffs = new TerrainOutcroppings(new THREE.Scene(), createWorld(9.81), sampler, new THREE.PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, false)
   try {
     const items = composeBands(sampler, plantAlpineOutcroppings(data, sampler))
-    const shell = buildButtress(0)
+    const wallItems = items.filter(it => !it.variant), knobItems = items.filter(it => it.variant)
+    const shell = buildButtress(0), knobShell = buildKnob(0)
     const t0 = performance.now()
-    const raw = plantTalus(data, sampler, items)
+    const raw = plantTalus(data, sampler, wallItems)
     const t1 = performance.now()
-    outsideCliffs(raw, items, shell, data.size)
+    outsideCliffs(outsideCliffs(raw, wallItems, shell, data.size), knobItems, knobShell, data.size)
     const t2 = performance.now()
     const kept = cliffs.talusStones
 
@@ -76,33 +88,41 @@ it.each([894493, 373048, 4, 7, 12345])('plants no talus inside a cliff and moves
       expect(stone).toEqual(raw[at++])
     }
 
-    // No kept stone's core inside any cliff, by brute force.
-    let reach = 0
-    const pos = shell.getAttribute('position')
-    for (let i = 0; i < pos.count; i++) reach = Math.max(reach, Math.hypot(pos.getX(i), pos.getY(i), pos.getZ(i)))
-    const walls = items.map(it => new THREE.Matrix4().compose(new THREE.Vector3(it.x, it.y, it.z),
+    // No kept stone's core inside any cliff or knob, by brute force, and no knob's scree either.
+    const reachOf = (g: THREE.BufferGeometry) => {
+      const pos = g.getAttribute('position')
+      let reach = 0
+      for (let i = 0; i < pos.count; i++) reach = Math.max(reach, Math.hypot(pos.getX(i), pos.getY(i), pos.getZ(i)))
+      return reach
+    }
+    const placed = (list: typeof items) => list.map(it => new THREE.Matrix4().compose(new THREE.Vector3(it.x, it.y, it.z),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(it.pitch, it.yaw, it.roll, 'YXZ')), new THREE.Vector3(it.sx, it.sy, it.sz)))
-    for (const stone of kept) {
+    const walls = placed(wallItems), knobs = placed(knobItems)
+    const wallReach = reachOf(shell), knobReach = reachOf(knobShell)
+    const scree = cliffs.knobStones
+    for (const stone of [...kept, ...scree]) {
       if (!stone.solid) continue
-      const c = talusCore(stone)
-      expect(insideAny(new THREE.Vector3(c.x, c.y, c.z), walls, shell, reach, data.size), `solid talus inside a cliff at ${c.x}, ${c.z}`).toBe(false)
+      const c = talusCore(stone), p = new THREE.Vector3(c.x, c.y, c.z)
+      expect(insideAny(p, walls, shell, wallReach, data.size), `solid stone inside a cliff at ${c.x}, ${c.z}`).toBe(false)
+      expect(insideAny(p, knobs, knobShell, knobReach, data.size), `solid stone inside a knob at ${c.x}, ${c.z}`).toBe(false)
     }
 
     // Drawn, collided and listed for bots: the same stones.
-    const internal = cliffs as unknown as { solidSpecs: { item: object }[]; talus?: { stats: { boulders: number; cobbles: number } } }
-    const solid = kept.filter(s => s.solid)
-    const talusSpecs = internal.solidSpecs.filter(spec => 'kind' in spec.item)
-    expect(talusSpecs.length).toBe(solid.length)
-    for (const spec of talusSpecs) expect(kept).toContain(spec.item)
+    const internal = cliffs as unknown as { solidSpecs: { item: object }[]; talus?: Drawer; knobScree?: Drawer }
+    const solid = kept.filter(s => s.solid), screeSolid = scree.filter(s => s.solid)
+    const stoneSpecs = internal.solidSpecs.filter(spec => 'kind' in spec.item)
+    expect(stoneSpecs.length).toBe(solid.length + screeSolid.length)
+    for (const spec of stoneSpecs) expect([...kept, ...scree] as readonly object[]).toContain(spec.item)
     const obstacles = cliffs.obstacles()
-    for (const s of solid) expect(obstacles.some(o => o.x === s.x && o.z === s.z && o.radius === s.radius)).toBe(true)
+    for (const s of [...solid, ...screeSolid]) expect(obstacles.some(o => o.x === s.x && o.z === s.z && o.radius === s.radius)).toBe(true)
     const keptAt = new Set(kept.map(s => `${s.x},${s.z}`))
     const dropped = raw.filter(s => !keptAt.has(`${s.x},${s.z}`))
     for (const s of dropped) if (s.solid) expect(obstacles.some(o => o.x === s.x && o.z === s.z && o.radius === s.radius)).toBe(false)
-    const drawn = internal.talus ? internal.talus.stats.boulders + internal.talus.stats.cobbles : 0
-    expect(drawn).toBe(kept.length)
+    const drawnBy = (d?: Drawer) => d ? d.stats.boulders + d.stats.cobbles : 0
+    expect(drawnBy(internal.talus)).toBe(kept.length)
+    expect(drawnBy(internal.knobScree)).toBe(scree.length)
 
-    console.log(`Talus seed ${seed}: planted ${raw.length}, kept ${kept.length}, dropped ${dropped.length} (${dropped.filter(s => s.solid).length} solid); plant ${(t1 - t0).toFixed(1)} ms, filter ${(t2 - t1).toFixed(1)} ms`)
+    console.log(`Talus seed ${seed}: planted ${raw.length}, kept ${kept.length}, dropped ${dropped.length} (${dropped.filter(s => s.solid).length} solid), knob scree ${scree.length} (${screeSolid.length} solid); plant ${(t1 - t0).toFixed(1)} ms, filter ${(t2 - t1).toFixed(1)} ms`)
   } finally {
     params.set(qualityProfile.def.id, previous)
   }

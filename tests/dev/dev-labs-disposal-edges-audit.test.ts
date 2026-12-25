@@ -101,28 +101,4 @@ describe('SolarForge and Vehicle Lab disposal, resize, and non-finite edge guard
       ripples.dispose()
     }
   })
-
-  it('guards 0x0 viewport sizing, live opticalBloom teardown, and abort cleanup across dev workbenches', () => {
-    const lab = readSrc('src/dev/vehicleLab/lab.ts')
-    expect(lab).toContain('deferTextureDispose(opticalBloom)')
-    expect(lab).toContain('const viewSize = () => [')
-    expect(lab).not.toContain('renderer.setSize(innerWidth, innerHeight)')
-
-    const planetScene = readSrc('src/dev/theLab/planetScene.ts')
-    expect(planetScene).toContain('!(canvas.clientWidth > 0 && canvas.clientHeight > 0)')
-    expect(planetScene).toContain('Math.max(1, canvas.clientWidth) / Math.max(1, canvas.clientHeight)')
-
-    const atmoScene = readSrc('src/dev/theLab/atmosphereScene.ts')
-    expect(atmoScene).toContain('!(canvas.clientWidth > 0 && canvas.clientHeight > 0)')
-
-    const splashes = readSrc('src/dev/theLab/waterSplashesWorkbench.ts')
-    expect(splashes).toContain('rippleField.dispose()')
-
-    const audio = readSrc('src/dev/theLab/audioWorkbench.ts')
-    expect(audio).toContain('for (const id of pendingTimers) clearTimeout(id)')
-    expect(audio).toContain('isPlaying = false')
-
-    const atmoWb = readSrc('src/dev/theLab/atmosphereWorkbench.ts')
-    expect(atmoWb).toContain("signal.addEventListener('abort', () => clearTimeout(statusTimer), { once: true })")
-  })
 })

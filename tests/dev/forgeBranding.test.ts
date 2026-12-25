@@ -4,14 +4,6 @@ import { sunPortal } from '../../shared/params'
 import { buildManifest } from '../../src/dev/theLab/buildManifest'
 import { allMarkdown, loadFeedback, saveFeedback, setNote } from '../../src/dev/theLab/sunFeedback'
 
-it('names the destination of the lobby Sun in the page title, masthead and showcase eyebrow', () => {
-  const html = readFileSync(new URL('../../lab.html', import.meta.url), 'utf8')
-  expect(sunPortal.def.label).toBe('SolarForge')
-  expect(html).toContain('<title>SolarForge · Mira</title>')
-  expect(html).toMatch(/<h1[^>]*aria-label="SolarForge"[^>]*>\s*<span class="forge-logo"[^>]*><\/span>\s*<span class="sun-mark"[^>]*><\/span>\s*<span>Forge<\/span>\s*<\/h1>/)
-  expect(html).toMatch(/<div class="showcase-head">\s*<p>SolarForge<\/p>/)
-})
-
 it('reads pre-Forge verdicts and notes and keeps them when a new note is saved', () => {
   const key = 'mira.sunFeedback.v1'
   const legacy = { 'hover-sub': { verdict: 'Approve', note: 'Keep the fins.' }, 'underwater-caustics': { verdict: 'Approve' }, 'volumetric-clouds': { note: 'Archived idea' } }

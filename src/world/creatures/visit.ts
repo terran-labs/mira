@@ -12,11 +12,11 @@
  * It is curiosity, never alarm: the animal walks at its ordinary pace, stops well short of the
  * person and is in no hurry to leave. Nothing here can make an animal run.
  */
-import { legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg } from './plan'
+import { legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath, type MemberSpec } from './plan'
 import {
   ASIDE_WALK, ASIDE_WALK_PER_SCALE, CREATURE_ASIDE, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_FAR, VISIT_KEEPS, VISIT_NEAR,
 } from '../../../shared/creatureEvents'
-import { pathSeat, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose, type CreatureSeat } from './pose'
+import { pathSeat, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose, type CreatureSeat, type CreatureStep } from './pose'
 
 export interface CreatureVisit {
   member: number
@@ -35,6 +35,12 @@ export interface CreatureVisit {
   face?: CreatureLeg
   /** Whether it looks at the person it walked toward. An animal stepping aside does not. */
   gaze: boolean
+  /** The seat of its round it ends on, when that is not `home`: its group has moved on (makeWay.ts). */
+  rejoin?: CreatureSeat
+  /** What it was in the middle of when this trip began, and pulls up from first. */
+  halt?: CreatureStep
+  /** The trip this one broke off, which is what it was doing until `start`. */
+  prior?: CreatureVisit
 }
 
 // How close a visiting animal comes to the person it is curious about, and the nearest and
@@ -62,6 +68,20 @@ export const VISIT_TRIP = { rest: 7, least: CREATURE_TRIP_LIMITS[CREATURE_VISIT]
 export const ASIDE_TRIP = { rest: 5, least: CREATURE_TRIP_LIMITS[CREATURE_ASIDE].least, gaze: false } as const
 
 /**
+ * The turn that brings an animal at the end of `path` round to the way it faces on `seat`. Within a
+ * hair of that already, the path is made to arrive on it exactly, so its feet land where they stood,
+ * the one it had ahead at the water included.
+ */
+export function arriveFacing(path: CreaturePath, spec: MemberSpec, seat: CreatureSeat, returned: CreatureSeat): CreatureLeg | undefined {
+  const face = turnOnSpot(spec, seat.x, seat.z, returned.hx, returned.hz, seat.hx, seat.hz, 0)
+  if (!face) {
+    path.hx[path.n - 1] = returned.hx = seat.hx; path.hz[path.n - 1] = returned.hz = seat.hz
+  }
+  if (seat.ahead) (face?.path ?? path).ahead = seat.ahead
+  return face
+}
+
+/**
  * Plan a walk for member `index` from the seat `home` to (tx, tz) and back, starting at room
  * time `start` with `spare` seconds before it must be standing on `home` again. It stands at
  * the far end for up to `rest` seconds and no fewer than `least`.
@@ -77,13 +97,13 @@ export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat
   const returned = pathSeat(backPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
   const gait = spec.species.walk, pace = .9 * gait.speed * scale
   const out = legOn(outPath, gait, scale, pace, 0), back = legOn(backPath, gait, scale, pace, 0)
-  const face = turnOnSpot(spec, home.x, home.z, returned.hx, returned.hz, home.hx, home.hz, 0)
+  const face = arriveFacing(backPath, spec, home, returned)
   const moving = span(out) + span(back) + (face ? span(face) : 0)
   const hold = Math.min(rest, spare - moving)
   if (hold < least) return
   return {
     member: index, start, end: start + moving + hold, gaze,
-    home: { x: home.x, z: home.z, hx: home.hx, hz: home.hz }, far, returned, out, hold, back, face,
+    home: { x: home.x, z: home.z, hx: home.hx, hz: home.hz, ahead: home.ahead }, far, returned, out, hold, back, face,
   }
 }
 
@@ -92,16 +112,71 @@ export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat
  * them and stands looking.
  */
 export function planVisit(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
-  px: number, pz: number, spare: number, opts?: VisitOptions): CreatureVisit | undefined {
+  px: number, pz: number, spare: number, opts?: VisitOptions, parked?: VisitParked): CreatureVisit | undefined {
   const rest = opts?.rest ?? VISIT_TRIP.rest
   const least = opts?.least ?? VISIT_TRIP.least
   // As far as it would like to come, or less where the ground between them will not let it.
   for (const share of VISIT_SHARES) {
-    const target = visitTarget(group, index, home, px, pz, share, opts)
-    if (!target) return
-    const trip = planTrip(group, index, home, start, target[0], target[1], rest, least, spare, VISIT_TRIP.gaze)
-    if (trip) return trip
+    const straight = visitTarget(group, index, home, px, pz, share, opts)
+    if (!straight) return
+    // Beside the nose first; straight at the person, as before, where the ground there will not have it.
+    const beside = parked && visitTarget(group, index, home, px, pz, share, opts, parked)
+    for (const target of beside && (beside[0] !== straight[0] || beside[1] !== straight[1]) ? [beside, straight] : [straight]) {
+      const trip = planTrip(group, index, home, start, target[0], target[1], rest, least, spare, VISIT_TRIP.gaze)
+      if (trip) return trip
+    }
   }
+}
+
+/**
+ * A parked vehicle a visit is paid to: the way it faces (radians about +Y, 0 facing -Z, as a
+ * spawn heading) and the radius of its hull seen from above (`WorldPerson.hull`).
+ */
+export interface VisitParked {
+  heading: number
+  hull?: number
+}
+
+/**
+ * A visitor to a parked vehicle stops at least this far to one side of the line through its
+ * nose, metres, or `VISIT_BESIDE_ROOM` outside the circle round its hull where that is wider
+ * (#1065). An animal that stops dead ahead is hidden from the driver by the hull: the chase
+ * camera looks along that line from behind.
+ */
+export const VISIT_BESIDE = 3
+const VISIT_BESIDE_ROOM = .4
+/** An animal within this of the line through the nose is dead ahead: it goes to the left. Metres. */
+const VISIT_DEAD_AHEAD = .5
+
+/**
+ * The stop wide of a parked vehicle's nose for an animal that would have stopped at (sx, sz) on
+ * its straight walk from `home` to the vehicle at (px, pz), or nothing where that stop needs no
+ * moving: it is behind the vehicle, or wide of it already. The stop is on the side the animal
+ * comes from, as near the place it would have stopped as a walk no longer than `maxWalk` allows.
+ */
+function stopBeside(home: CreatureSeat, px: number, pz: number, sx: number, sz: number, maxWalk: number, parked: VisitParked): [number, number] | undefined {
+  const h = parked.heading
+  if (!Number.isFinite(h)) return
+  const hull = Number.isFinite(parked.hull) ? Math.max(0, parked.hull!) : 0
+  // The vehicle's own right and forward, on the ground.
+  const rx = Math.cos(h), rz = -Math.sin(h), fx = -Math.sin(h), fz = -Math.cos(h)
+  const across = (sx - px) * rx + (sz - pz) * rz, ahead = (sx - px) * fx + (sz - pz) * fz
+  const wide = Math.max(VISIT_BESIDE, hull + VISIT_BESIDE_ROOM)
+  if (ahead < -hull || Math.abs(across) >= wide) return
+  const from = (home.x - px) * rx + (home.z - pz) * rz, along = (home.x - px) * fx + (home.z - pz) * fz
+  let side = (from > VISIT_DEAD_AHEAD ? 1 : -1) * wide, at: number
+  const over = side - from, spare = maxWalk * maxWalk - over * over
+  if (spare > 0) {
+    // It can reach that line: the place on it nearest where it would have stopped.
+    const k = Math.sqrt(spare)
+    at = Math.min(Math.max(ahead, along - k), along + k)
+  } else {
+    // Too far across for its walk: as far toward the place as it goes.
+    const d = Math.hypot(over, ahead - along)
+    side = from + over / d * maxWalk
+    at = along + (ahead - along) / d * maxWalk
+  }
+  return [px + rx * side + fx * at, pz + rz * side + fz * at]
 }
 
 /** The shares of its wished walk a visit tries in turn, until one plans. */
@@ -110,9 +185,10 @@ export const VISIT_SHARES = [1, .7, .45] as const
 /**
  * Where a visit from `home` toward a person at (px, pz) walks to at `share` of the walk it would
  * like, on the quarter metre, or nothing when the person is too near, too far, or the walk would
- * be too short to read.
+ * be too short to read. With `parked`, the vehicle that person sits in, the animal stops wide of
+ * its nose instead of in front of it (`stopBeside`), where that walk is long enough to read.
  */
-export function visitTarget(group: CreatureGroup, index: number, home: CreatureSeat, px: number, pz: number, share = 1, opts?: VisitOptions): [number, number] | undefined {
+export function visitTarget(group: CreatureGroup, index: number, home: CreatureSeat, px: number, pz: number, share = 1, opts?: VisitOptions, parked?: VisitParked): [number, number] | undefined {
   if (!Number.isFinite(px + pz + share)) return
   const spec = group.members[index].spec, scale = spec.scale
   const dx = px - home.x, dz = pz - home.z
@@ -122,7 +198,16 @@ export function visitTarget(group: CreatureGroup, index: number, home: CreatureS
   if (distance < near || distance > far) return
   const maxWalk = opts?.maxWalk ?? (2.2 + 2.2 * scale)
   const reach = Math.min(distance - keeps, maxWalk) * share
-  if (reach < 1.2 * spec.species.radius * scale + (opts ? .35 : .4)) return
+  const least = 1.2 * spec.species.radius * scale + (opts ? .35 : .4)
+  if (reach < least) return
+  if (parked && share > 0) {
+    const whole = reach / share
+    const beside = stopBeside(home, px, pz, home.x + dx / distance * whole, home.z + dz / distance * whole, maxWalk, parked)
+    if (beside) {
+      const bx = (beside[0] - home.x) * share, bz = (beside[1] - home.z) * share
+      if (Math.hypot(bx, bz) >= least) return [quarter(home.x + bx), quarter(home.z + bz)]
+    }
+  }
   // Quantised, so two clients that see the person a hand's breadth apart still agree.
   return [quarter(home.x + dx / distance * reach), quarter(home.z + dz / distance * reach)]
 }
@@ -170,11 +255,21 @@ export function asideTarget(group: CreatureGroup, index: number, home: CreatureS
  * stands looking), or -1 when `t` is outside the visit and the shared round applies.
  */
 export function visitPose(group: CreatureGroup, visit: CreatureVisit, t: number, ground: CreatureGround, out: CreaturePose): number {
-  if (!Number.isFinite(t) || t < visit.start || t >= visit.end) return -1
+  if (!Number.isFinite(t) || t >= visit.end) return -1
+  if (t < visit.start) return visit.prior ? visitPose(group, visit.prior, t, ground, out) : -1
   const member = group.members[visit.member]
   out.graze = out.look = out.rest = out.drink = 0
   out.since = 0; out.until = 0
   let into = t - visit.start, alert = 0
+  if (visit.halt) {
+    const { leg, into: begun, from } = visit.halt
+    if (into < span(leg) - begun) {
+      walkPose(member, leg, begun + into, from, ground, out)
+      settlePose(member, ground, out)
+      return 0
+    }
+    into -= span(leg) - begun
+  }
   if (into < span(visit.out)) {
     walkPose(member, visit.out, into, visit.home, ground, out)
     alert = visit.gaze ? Math.min(1, into / 1.5) * .6 : 0
@@ -188,7 +283,7 @@ export function visitPose(group: CreatureGroup, visit: CreatureVisit, t: number,
     alert = visit.gaze ? Math.max(0, 1 - into / 1.2) * .6 : 0
   } else if (visit.face) {
     walkPose(member, visit.face, into - span(visit.back), visit.returned, ground, out)
-  } else standPose(member, visit.home, ground, out)
+  } else standPose(member, visit.rejoin ?? visit.home, ground, out)
   settlePose(member, ground, out)
   return alert
 }

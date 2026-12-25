@@ -1,4 +1,5 @@
-import { defineParam, params, type LobbySettingsGroup } from '../../shared/params'
+import { defineParam, params, voiceVolume, type LobbySettingsGroup } from '../../shared/params'
+import { rememberSettings } from '../core/rememberedSettings'
 import { localStore } from '../core/safeStorage'
 import { deviceClassSync } from '../core/device'
 
@@ -134,6 +135,8 @@ export const landmarkVolume = defineParam({ id: 'audio.landmark', label: 'Landma
 export const baseHumVolume = defineParam({ id: 'audio.baseHum', label: 'Space base hum volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 /** Deer hooves and the loon's call against their designed level (1). 0 silences them (#849). */
 export const wildlifeVolume = defineParam({ id: 'audio.wildlife', label: 'Wildlife sounds volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/** The Yetis' voices against their designed level (1). 0 silences them (#1087). */
+export const yetiVolume = defineParam({ id: 'audio.yetiVoice', label: 'Yeti voices volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 /** Metres from the landmark where its chord is first heard, faintly; it opens up from there in. */
 export const landmarkRange = defineParam({ id: 'audio.landmarkRange', label: 'Landmark heard from (m)', group: 'Audio', scope: 'client', default: 360, min: 80, max: 900, step: 10 })
 /** Echoes timed from a cave's own width, height and length (#870). On for everyone: the owner's choice by ear, 24 December 2026. */
@@ -143,3 +146,11 @@ export const caveShapeEcho = defineParam({ id: 'audio.caveShape', label: 'Caves 
  * overtone shimmer and the brightening of its inlay light (MonumentSystem.ts). 0 keeps it still.
  */
 export const landmarkAnswer = defineParam({ id: 'audio.landmarkAnswer', label: 'Landmark answer strength', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+
+// Mute music and every volume a player can move survive a reload (#975). A new volume joins this list.
+rememberSettings([
+  musicMuted, masterVolume, musicVolume, effectsVolume, engineVolume, dirtVolume, slipVolume, windVolume,
+  worldVolume, cuesVolume, remoteVolume, voiceVolume,
+  splashVolume, footstepVolume, impactVolume, scrapeVolume, landmarkVolume, baseHumVolume, wildlifeVolume, yetiVolume,
+  leadVolume, leadDaylight, leadLobby,
+])
