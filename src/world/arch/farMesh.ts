@@ -132,13 +132,49 @@ const UNDER_DECK = 0.35, DECK_CLEAR = FAR_FINE_CELL * Math.SQRT2, DECK_EASE = 8
  * across the slab. It is held down under the deck and a cell beyond it, and past that only what
  * stands over the sill is eased back: the hold must end close by. As a slope that rose from the deck
  * without end it took the top off every steep hill in sight. `right` and `along` are metres in the arch's frame.
+ *
+ * Off each end it comes back sooner, with the ramp: the ramp's foot is laid that far under the true
+ * ground, and where the land rises it would stand clear over ground still held down. It rises from under the
+ * slab to the true ground at the foot, past there by at most one in two, and never so fast that a
+ * triangle reaching back under the slab comes up through its edge.
  */
-function heldUnderDeck(height: number, right: number, along: number, sill: number): number {
+function heldUnderDeck(height: number, right: number, along: number, sill: number, ways: readonly FarWay[]): number {
   const over = height - (sill - UNDER_DECK)
   if (over <= 0) return height
   const ox = Math.max(0, Math.abs(right) - ARCH_DECK_HALF_WIDTH), oz = Math.max(0, along - ARCH_DECK_FRONT, -ARCH_DECK_BACK - along)
-  const t = Math.min(1, Math.max(0, (Math.hypot(ox, oz) - DECK_CLEAR) / DECK_EASE))
-  return height - over * (1 - t * t * (3 - 2 * t))
+  const t = Math.min(1, Math.max(0, (Math.hypot(ox, oz) - DECK_CLEAR) / DECK_EASE)), held = height - over * (1 - t * t * (3 - 2 * t))
+  const way = ways[along > 0 ? 0 : 1], down = Math.abs(along) - way.start
+  if (oz <= 0 || down <= 0) return held
+  const k = Math.min(1, down / way.length), ramp = way.end * k + UNDER_DECK * (2 * k - 1) + Math.max(0, down - way.length) / 2
+  const edge = oz < DECK_CLEAR ? UNDER_DECK * (DECK_CLEAR / (DECK_CLEAR - oz) - 1) : Infinity
+  return Math.max(held, Math.min(height, sill + Math.min(ramp, edge)))
+}
+
+/** The way off one end of the far deck, metres in the arch's frame. */
+interface FarWay {
+  /** 1 out of the front, -1 out of the back. */
+  dir: 1 | -1
+  /** Where the deck ends and where the ramp begins: apart only by a causeway. */
+  from: number; start: number
+  /** The ramp's run, and its foot's height over the sill. */
+  length: number; end: number
+  half: number
+}
+
+/** Height over the sill of this copy's own ground, nothing held down, at metres right and out in the arch's frame. */
+function groundOver(w: FarWorld | null, site: ArchSite): (right: number, along: number) => number {
+  const { rx, rz, nx, nz } = groundAxes(site), sill = site.pose.p[1] - ARCH_OPENING_HEIGHT / 2
+  return (x, z) => (w ? farDrawnHeight(w, site.pose.p[0] + rx * x + nx * z, site.pose.p[2] + rz * x + nz * z) - sill : -1)
+}
+
+/** The ways off the front and the back, walked as the stone's own are, over the ground as it is: walked over the held ground a ramp ended short of the real one. */
+function farWays(w: FarWorld | null, site: ArchSite): [FarWay, FarWay] {
+  const over = groundOver(w, site)
+  const way = (dir: 1 | -1): FarWay => {
+    const from = dir > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK, causeway = site.wet && dir > 0, start = causeway ? archShore(out => over(0, out)) : from
+    return { dir, from, start, ...archRampRun(out => over(0, dir * (start + out))), half: causeway ? CAUSEWAY_HALF : WAY_HALF }
+  }
+  return [way(1), way(-1)]
 }
 
 /**
@@ -149,11 +185,11 @@ export function buildFarFineMesh(w: FarWorld, cx: number, cz: number, site: Arch
   const s = FAR_FINE_SIDE, half = (s - 1) / 2, cell = FAR_FINE_CELL
   let H = w.fine.heights
   if (site) {
-    const { rx, rz, nx, nz } = groundAxes(site), sill = site.pose.p[1] - ARCH_OPENING_HEIGHT / 2
+    const { rx, rz, nx, nz } = groundAxes(site), sill = site.pose.p[1] - ARCH_OPENING_HEIGHT / 2, ways = farWays(w, site)
     H = new Float32Array(H)
     for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) {
       const dx = w.fine.cx + (i - half) * cell - site.pose.p[0], dz = w.fine.cz + (j - half) * cell - site.pose.p[2]
-      H[j * s + i] = heldUnderDeck(H[j * s + i], dx * rx + dz * rz, dx * nx + dz * nz, sill)
+      H[j * s + i] = heldUnderDeck(H[j * s + i], dx * rx + dz * rz, dx * nx + dz * nz, sill, ways)
     }
   }
   const { positions, normals, colors } = out
@@ -216,8 +252,8 @@ export function farDeckStone(look: number): RGB {
  */
 export function buildFarDeck(w: FarWorld | null, site: ArchSite): FarDeck {
   const { rx, rz, nx, nz } = groundAxes(site), sill = site.pose.p[1] - ARCH_OPENING_HEIGHT / 2
-  const height = (x: number, z: number): number => (w ? farDrawnHeight(w, site.pose.p[0] + rx * x + nx * z, site.pose.p[2] + rz * x + nz * z) : sill - 1)
-  const ground = (x: number, z: number): number => heldUnderDeck(height(x, z), x, z, sill) - sill
+  const over = groundOver(w, site), ways = farWays(w, site)
+  const ground = (x: number, z: number): number => heldUnderDeck(over(x, z), x, z, 0, ways)
   const positions: number[] = [], normals: number[] = [], local: number[] = [], bed: number[] = [], indices: number[] = []
   const grid = (columns: number, rows: number, at: (i: number, j: number) => [number, number, number], normal: (i: number, j: number) => [number, number, number]): void => {
     const first = bed.length
@@ -248,12 +284,7 @@ export function buildFarDeck(w: FarWorld | null, site: ArchSite): FarDeck {
   wall(6, k => [hw, -back + long * k], [1, 0])
   wall(6, k => [-hw, -back + long * k], [-1, 0])
   // The way off each end: level to the shore where there is a causeway, then the ramp to the ground.
-  for (const dir of [1, -1] as const) {
-    const from = dir > 0 ? front : back, causeway = site.wet && dir > 0, half = causeway ? CAUSEWAY_HALF : WAY_HALF
-    // Walked as the stone's own are. A causeway may come ashore on ground that is held down beside the
-    // deck here and not there: its ramp goes by the ground as it is, or it would end short of the real one.
-    const shore = causeway ? archShore(out => ground(0, out)) : from
-    const { length, end } = archRampRun(out => (causeway ? height(0, shore + out) - sill : ground(0, dir * (shore + out))))
+  for (const { dir, from, start: shore, length, end, half } of ways) {
     const rows = LEVEL_ROWS + RAMP_ROWS
     const line = (j: number): [number, number] => (j <= LEVEL_ROWS ? [from + ((shore - from) * j) / LEVEL_ROWS, 0] : [shore + (length * (j - LEVEL_ROWS)) / RAMP_ROWS, (end * (j - LEVEL_ROWS)) / RAMP_ROWS])
     grid(4, rows, (i, j) => { const [z, y] = line(j); return [-half + (half * i) / 2, y, dir * z] }, (_, j) => (j < LEVEL_ROWS ? [0, 1, 0] : [0, length, -end * dir]))
