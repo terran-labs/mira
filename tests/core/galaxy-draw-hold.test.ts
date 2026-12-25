@@ -482,6 +482,13 @@ it.each([
   expect(governor).toEqual({ level: 2, pendingLevel: 3 })
 })
 
+it('does not climb on WebGL 2', async () => {
+  const { game, governor, enter } = earnedClimb()
+  game.backend = 'webgl'
+  await enter(true)
+  expect(governor).toEqual({ level: 2, pendingLevel: 3 })
+})
+
 it('prepares the world even when one system cannot take up the new level', async () => {
   const { game, phases, enter } = earnedClimb(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   game.systems.unshift({ prepareClimb() { throw new Error('no room') } })

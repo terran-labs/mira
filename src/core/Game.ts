@@ -1429,8 +1429,10 @@ export class Game {
   /**
    * Take a level climb Auto has earned in play, behind the cover of an entry into another world.
    *
-   * A climb needs the whole world prepared at the new level, and entering another world prepares the
-   * whole of it anyway. Going back into the world just left does not climb: the player asked for the
+   * A climb needs the whole world prepared at the new level, and entering another world prepares all of
+   * it already. It is the cheapest place, not a free one: about 5 s more from Medium to High and 4 s more
+   * from High to Cinematic (Nexus, WebGPU, shaders new to the machine, load 31 to 43, 25 December 2026).
+   * Going back into the world just left does not climb: the player asked for the
    * game, and gets it at the level they left (#932). The climb keeps until another world is entered.
    *
    * Nothing climbs in the lobby either. Prepared there, High stalled the galaxy nine to eleven times,
@@ -1439,10 +1441,11 @@ export class Game {
    * (Nexus, WebGPU, shaders new to the machine, 25 December 2026).
    *
    * Phones and tablets wait for a measurement on a real one: High is over the reference phone's budget
-   * in Chrome, and a browser on either reports no thermal status to hold a climb back.
+   * in Chrome, and a browser on either reports no thermal status to hold a climb back. WebGL 2 stays out
+   * for its cost: Low to Medium added 8 to 9 s to an entry of 27 s, and such machines are often slower.
    */
   private async takeEntryClimb(): Promise<void> {
-    if (!this.holdDraws || !this.rebuiltUnplayed || deviceClassSync() !== 'desktop') return
+    if (!this.holdDraws || !this.rebuiltUnplayed || this.backend === 'webgl' || deviceClassSync() !== 'desktop') return
     if (!this.quality.pendingClimbReady() || !this.quality.takePendingClimb()) return
     // From here a crash is this level's: marked before anything is built for it (finishLoad clears it).
     this.quality.beginEntryLoad()
