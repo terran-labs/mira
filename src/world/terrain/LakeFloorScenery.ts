@@ -43,7 +43,7 @@ import { swimHome } from '../creatures/worldFauna/speciesSmall'
 import type { TerrainData } from './generate'
 import { sameValue, type GroundTiles } from './groundTiles'
 import { sierraBasinFrame } from './glacialBasinFrame'
-import { keepPlants, laidOnce, madeGround, plantBuiltOver, roadCame } from './madeGround'
+import { builtOn, keepPlants, laidOnce, madeGround, roadCame } from './madeGround'
 import { hash2, smoothstep, subSeed } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import type { HeightSampler } from './sampler'
@@ -414,7 +414,7 @@ function standingFloor(now: HeightSampler, laid: LakeFloorLayout): LakeFloorLayo
   for (const log of laid.logs) {
     const { start, end, waterY, kind } = log
     const { x: mx, z: mz, radius } = middle(log)
-    if (roadCame(now, mx, mz, ROAD_FLAT_HALF + radius) || plantBuiltOver(now.data, mx, mz, radius)) continue
+    if (roadCame(now, mx, mz, ROAD_FLAT_HALF + radius) || builtOn(now.data, mx, mz, radius)) continue
     const hStart = land(start.x, start.z), hMid = land(mx, mz), hEnd = land(end.x, end.z)
     const riseStart = hStart - was(start.x, start.z), riseEnd = hEnd - was(end.x, end.z)
     const moved = riseStart !== 0 || riseEnd !== 0
@@ -437,7 +437,7 @@ function standingFloor(now: HeightSampler, laid: LakeFloorLayout): LakeFloorLayo
   }
   for (const lodge of laid.lodges) {
     const { x, z } = lodge.anchor.lodgeCenter, { waterY, outX, outZ } = lodge
-    if (roadCame(now, x, z, ROAD_FLAT_HALF + DAM_HALF) || plantBuiltOver(now.data, x, z, LODGE_RADIUS) || !lodgeGround(land, waterY, x, z, outX, outZ, SHALLOW_LODGE)) continue
+    if (roadCame(now, x, z, ROAD_FLAT_HALF + DAM_HALF) || builtOn(now.data, x, z, LODGE_RADIUS) || !lodgeGround(land, waterY, x, z, outX, outZ, SHALLOW_LODGE)) continue
     lodges.push(lodgeOn(land, waterY, x, z, outX, outZ, lodge.anchor.lake))
   }
   for (const vent of laid.bubbles) {

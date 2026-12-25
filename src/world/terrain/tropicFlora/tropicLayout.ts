@@ -4,7 +4,7 @@ import { nearCavern } from '../caves/cavernLayout'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
-import { keepPlants, laidOnce, plantBuiltOver, standing } from '../madeGround'
+import { builtOn, keepPlants, laidOnce, standing } from '../madeGround'
 import { fbm, hash2, rng, subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { ROAD_FLAT_HALF } from '../roadConstants'
@@ -71,7 +71,7 @@ export function buildTropicFloraLayout(data: TerrainData, sea = 0, seaKind = 1, 
   return {
     ...laid,
     canopy,
-    lagoon: laid.lagoon.filter(p => !plantBuiltOver(data, p.x, p.z, p.radius) && hasLagoonDepth(now, sea, p.x, p.z, p.radius) && !(lavaSurfaceAt(data.lava, p.x, p.z, sea) > sea) && sampleGrid(data, data.roadDist, p.x, p.z) >= TROPIC_ROAD_CLEAR + p.radius),
+    lagoon: laid.lagoon.filter(p => !builtOn(data, p.x, p.z, p.radius) && hasLagoonDepth(now, sea, p.x, p.z, p.radius) && !(lavaSurfaceAt(data.lava, p.x, p.z, sea) > sea) && sampleGrid(data, data.roadDist, p.x, p.z) >= TROPIC_ROAD_CLEAR + p.radius),
   }
 }
 

@@ -88,7 +88,7 @@ import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
-import { type WaterIn, madeGround } from './madeGround'
+import { type WaterIn, builtOn, madeGround } from './madeGround'
 import { HeightSampler, sealSeam } from './sampler'
 import { currentSculpt, sculptKey, type SculptStamp } from './sculpt'
 import { currentKeepOut, currentScatter, keepOutKey, scatterKey, type KeepOut, type ScatterStamp } from './scatter'
@@ -324,7 +324,7 @@ export class ProceduralTerrain implements Terrain {
     this.fauna?.update(this.game.time)
   }
   private fauna?: CastHandle
-  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
+  /** False where a trunk, a rock or a player's piece fills the disc: what the animals plan round, kept for a visit that starts beside one. */
   private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   /** What the animals living here planned their rounds from. Their ground keeps following the world. */
@@ -362,7 +362,7 @@ export class ProceduralTerrain implements Terrain {
       : (flora.plants ?? []).flatMap(p => [p.x, p.reach, p.z, p.trunkRadius])
     const forest = forestOccupancy(data), solid = new SceneryOccupancy(data.size)
     for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
-    const clear = this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
+    const clear = this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) && !builtOn(data, x, z, r)
     const context: WorldFaunaContext = {
       data,
       game: this.game,

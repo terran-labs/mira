@@ -14,7 +14,7 @@ import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { forestOccupancy } from '../forest'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
-import { carried, keepPlants, laidOnce, madeGround, plantBuiltOver, type WaterIn } from '../madeGround'
+import { builtOn, carried, keepPlants, laidOnce, madeGround, type WaterIn } from '../madeGround'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
@@ -62,7 +62,7 @@ export function mireSites(now: HeightSampler, water: WaterIn, grottos: readonly 
     // What floats needs its pool, what is rooted its dry bank.
     if (p.floating) {
       const y = level(p.x, p.z)
-      return !plantBuiltOver(now.data, p.x, p.z, girth(p)) && poolFits(now, level, p.x, p.z, y, p.scale) ? [y === p.y ? p : { ...p, y }] : []
+      return !builtOn(now.data, p.x, p.z, girth(p)) && poolFits(now, level, p.x, p.z, y, p.scale) ? [y === p.y ? p : { ...p, y }] : []
     }
     const radius = girth(p)
     const rise = carried(now, water, p.x, p.z, { radius, up: .964, dry: 1.9, road: ROAD_FLAT_HALF + radius + 2, trees: 0 })

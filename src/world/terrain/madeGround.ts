@@ -30,6 +30,9 @@ export function madeGround(now: HeightSampler): HeightSampler {
   return sampler
 }
 
+/** Everything about the sea that decides where a plant may stand. */
+export const seaNow = (): string => `${seaLevel()}|${worldSeaKind.value}|${waterSeaFrozen.value}`
+
 const plantings = new WeakMap<TerrainData, Map<string, unknown>>()
 /**
  * A planting of the made world, worked out once for as long as a shaped world stands on it: every
@@ -40,7 +43,7 @@ export function laidOnce<T>(now: HeightSampler, name: string, lay: () => T): T {
   if (!made) return lay()
   let kept = plantings.get(made)
   if (!kept) plantings.set(made, kept = new Map())
-  const key = `${name}|${seaLevel()}|${worldSeaKind.value}|${waterSeaFrozen.value}`
+  const key = `${name}|${seaNow()}`
   if (!kept.has(key)) kept.set(key, lay())
   return kept.get(key) as T
 }
@@ -58,29 +61,30 @@ function builtOver<S extends Spot>(data: TerrainData, thing: S, room: Room<S>): 
   if (data.built) for (const k of data.built) if (pieceGap(k, thing.x, thing.z, data.size) < room(thing, k.r)) return true
   return false
 }
-export const plantBuiltOver = (data: TerrainData, x: number, z: number, radius: number): boolean => builtOver(data, { x, z }, plantRoom(() => radius))
+/** Whether a piece reaches into this disc. */
+export const builtOn = (data: TerrainData, x: number, z: number, radius: number): boolean => builtOver(data, { x, z }, plantRoom(() => radius))
 
-const laidOut = new WeakMap<TerrainData, Map<string, { laid: readonly Spot[]; room: Room<never> }>>()
-/** Keeps what a world was planted with in view of `makesRoom`. `world`: the one the list was laid on, or a shaping of it. */
-function keep<S extends Spot>(world: TerrainData, name: string, laid: readonly S[], room: Room<S>): void {
+const inTheWay = new WeakMap<TerrainData, Map<string, (piece: KeepOut) => boolean>>()
+/** Lets something in a world say which pieces it would make room for (`makesRoom`). `world`: the one it stands in, or a shaping of it. */
+export function keepInView(world: TerrainData, name: string, asks: ((piece: KeepOut) => boolean) | undefined): void {
   const made = world.made ?? world
-  let lists = laidOut.get(made)
-  if (!lists) laidOut.set(made, lists = new Map())
-  if (laid.length) lists.set(name, { laid, room: room as Room<never> })
-  else lists.delete(name)
+  let named = inTheWay.get(made)
+  if (!named) inTheWay.set(made, named = new Map())
+  if (asks) named.set(name, asks)
+  else named.delete(name)
 }
+const keep = <S extends Spot>(world: TerrainData, name: string, laid: readonly S[], room: Room<S>): void =>
+  keepInView(world, name, laid.length ? k => laid.some(thing => pieceGap(k, thing.x, thing.z, world.size) < room(thing, k.r)) : undefined)
 export const keepPlants = <S extends Spot>(world: TerrainData, name: string, laid: readonly S[], radius: (plant: S) => number): void => keep(world, name, laid, plantRoom(radius))
 export const keepRocks = <S extends Spot & { radius: number }>(world: TerrainData, name: string, laid: readonly S[]): void => keep(world, name, laid, rockRoom)
 
 /**
- * Whether anything the world was planted with would make room for a piece here, trees aside
+ * Whether anything that grows, lies or lives in the world would make room for a piece here, trees aside
  * (scatter.ts treeInsideKeepOut): build mode has the world made again after a piece is placed only
  * then. It may say yes for a thing that has already gone, never no for one that stands.
  */
 export function makesRoom(data: TerrainData, k: KeepOut): boolean {
-  for (const { laid, room } of laidOut.get(data.made ?? data)?.values() ?? []) {
-    for (const thing of laid) if (pieceGap(k, thing.x, thing.z, data.size) < (room as Room<Spot>)(thing, k.r)) return true
-  }
+  for (const asks of inTheWay.get(data.made ?? data)?.values() ?? []) if (asks(k)) return true
   return false
 }
 
@@ -121,7 +125,7 @@ export function carried(now: HeightSampler, water: WaterIn, x: number, z: number
   const made = madeGround(now)
   if (made === now) return 0
   const data = now.data, before = made.data
-  if (plantBuiltOver(data, x, z, footing.radius)) return null
+  if (builtOn(data, x, z, footing.radius)) return null
   let changed = false
   /** Whether liquid has come within `margin` of the ground at a place it kept clear of before. */
   const floods = (px: number, pz: number, margin: number): boolean => {

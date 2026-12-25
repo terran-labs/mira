@@ -4,8 +4,8 @@
  * A home is the best place in the whole world, or in the first view of it (arrival.ts). Chosen on the ground
  * as it stands, a hollow dug on one hillside could make another place the best, and the family would be gone
  * from where a player had just met it. So it lives where it lived when the world was made, which nothing a
- * player does can change, for as long as its own ground is as it was. Only a stroke, a road, a pond or a tree
- * on that ground sends it looking again, on the world as it now is. Everybody who opens the world finds it in
+ * player does can change, for as long as its own ground is as it was. Only a stroke, a road, a pond, a tree or a
+ * piece on that ground sends it looking again, on the world as it now is. Everybody who opens the world finds it in
  * the same place, whatever order the strokes were made in.
  */
 import { worldLavaAltitude } from '../../../shared/params'
@@ -14,8 +14,9 @@ import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
 import { sameValue } from '../terrain/groundTiles'
 import { lavaSurfaceAt } from '../terrain/lava'
-import { madeGround, roadCame } from '../terrain/madeGround'
+import { keepInView, madeGround, roadCame } from '../terrain/madeGround'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
+import { pieceGap } from '../terrain/scatter'
 import { seaFrozen } from '../terrain/seaIce'
 import { Arrival } from './arrival'
 import type { WorldFaunaContext } from './worldFauna'
@@ -62,11 +63,21 @@ function madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: boole
   return { plan, asMade: true }
 }
 
-export const homeOf = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Home<T> =>
-  madeHome(ctx, recipe, true) ?? { plan: recipe.plan(ctx), asMade: false }
+/** A piece set down on a home has the world made again (BuildHost.standsIn), and the family finds another. */
+function inView<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, { plan }: Home<T>): void {
+  keepInView(ctx.data, recipe.family, plan && (piece =>
+    !recipe.stands(plan, (x, z, radius) => pieceGap(piece, x, z, ctx.data.size) >= piece.r + radius, ctx)))
+}
+
+export function homeOf<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Home<T> {
+  const home = madeHome(ctx, recipe, true) ?? { plan: recipe.plan(ctx), asMade: false }
+  inView(ctx, recipe, home)
+  return home
+}
 
 /** True when a reshape leaves a family living as it does; undefined when only the ground its plan read can tell. */
 export function staysHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, living: Home<T>): true | undefined {
+  inView(ctx, recipe, living)
   const now = living.asMade ? madeHome(ctx, recipe, false) : undefined
   return (now && sameValue(living.plan, now.plan)) || undefined
 }

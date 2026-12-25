@@ -135,8 +135,8 @@ export interface BuildHost {
   /** Lift or lower the player's vehicle to this height, otherwise just as it is: only for coming back to a base that has moved (arriveClear). */
   carryTo?(y: number): void
   /**
-   * Whether anything the world grew or strewed here would make room for a piece on this ground (its
-   * footprint): a tree (scatter.ts treeInsideKeepOut), or a giant plant, a coral or a rock
+   * Whether anything the world put here would make room for a piece on this ground (its footprint): a tree
+   * (scatter.ts treeInsideKeepOut), or a giant plant, a coral, a rock or a family of animals at home
    * (madeGround.ts makesRoom). True means the world has to be made again for it to go. Absent: never asked.
    */
   standsIn?(footprint: { x: number; z: number; x2: number; z2: number; r: number }): boolean

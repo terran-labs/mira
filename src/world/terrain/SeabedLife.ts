@@ -42,7 +42,7 @@ import { emitFaunaFlash } from '../water/AbyssalFauna'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
-import { keepPlants, laidOnce, madeGround, plantBuiltOver } from './madeGround'
+import { builtOn, keepPlants, laidOnce, madeGround } from './madeGround'
 import type { TerrainMaterial } from './material'
 import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
@@ -378,7 +378,7 @@ const laidAs = new WeakMap<readonly unknown[], { laid: readonly { x: number; z: 
 function standingLife(now: HeightSampler, sea: number, laid: SeabedLifeLayout): SeabedLifeLayout {
   const made = madeGround(now), n = { x: 0, y: 1, z: 0 }
   const keep = <T extends { x: number; z: number }>(list: T[], room: (item: T) => number, as: (item: T) => T | null): T[] => {
-    const each = list.map(item => (plantBuiltOver(now.data, item.x, item.z, room(item)) ? null : as(item))), out = each.filter(item => item !== null)
+    const each = list.map(item => (builtOn(now.data, item.x, item.z, room(item)) ? null : as(item))), out = each.filter(item => item !== null)
     if (out.length < list.length) laidAs.set(out, { laid: list, now: each })
     return out
   }

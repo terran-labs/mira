@@ -2,7 +2,7 @@ import { wrapCoord } from '../../../../shared/wrap'
 import { nearCavern } from '../caves/cavernLayout'
 import { bankAt, bankMarginNow, type BankSources } from '../lavaBanks'
 import type { TerrainData } from '../generate'
-import { laidOnce, madeGround, standing, type WaterIn } from '../madeGround'
+import { laidOnce, madeGround, seaNow, standing, type WaterIn } from '../madeGround'
 import { rng, subSeed } from '../noise'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
@@ -32,22 +32,27 @@ export const FIRE_BANK_MARGIN = 4
 const hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
 const offBank = (banks: BankSources, margin: number) => (p: FireSite) => !bankAt(banks, p.x, p.z, margin + rootRadius(p.kind, p.scale), hit)
 
-const laidIn = (now: HeightSampler, water: WaterIn, margin: number) => {
+/** The plants a Fire world was made with, off its own rivers of lava: nothing a player pours or digs takes one from this list. */
+export function fireLaid(now: HeightSampler, water: WaterIn, margin: number): FireSite[] {
   const made = madeGround(now)
   return laidOnce(now, `fire ${margin}`, () => layFire(made, (x, z) => water(x, z, made.data), margin))
 }
 
-/** The plants a Fire world was made with, off its own rivers of lava: nothing a player pours or digs takes one from this list. */
-export const fireLaid = (now: HeightSampler, water: WaterIn, margin: number): FireSite[] =>
-  laidOnce(now, `fire off the lava ${margin}`, () => laidIn(now, water, margin).filter(offBank(channels(madeGround(now).data), margin)))
-
-/** The plants of a Fire world, on its ground as it now is (madeGround.ts). The lava as drawn (`banks`) takes what stands in its way. */
+const stood = new WeakMap<BankSources, { data: TerrainData; key: string; sites: FireSite[] }>()
+/**
+ * The plants of a Fire world, on its ground as it now is (madeGround.ts). The lava as drawn (`banks`) takes what stands
+ * in its way. After a stroke the plants and the animals both ask, for the same lava: the second is given the first's list.
+ */
 export function fireSites(now: HeightSampler, water: WaterIn, banks: BankSources, margin = Math.max(FIRE_BANK_MARGIN, bankMarginNow())): FireSite[] {
-  const laid = laidIn(now, water, margin).filter(offBank(banks, margin)), clear = now.data.made ? laid.filter(offBank(channels(now.data), margin)) : laid
-  return standing(now, 'fire', water, clear, (p) => {
+  const key = `${margin}|${seaNow()}`, last = stood.get(banks)
+  if (last && last.data === now.data && last.key === key) return last.sites
+  const laid = fireLaid(now, water, margin).filter(offBank(banks, margin)), clear = now.data.made ? laid.filter(offBank(channels(now.data), margin)) : laid
+  const sites = standing(now, 'fire', water, clear, (p) => {
     const radius = rootRadius(p.kind, p.scale)
     return { radius: margin + radius, up: isTall(p.kind) ? 0.85 : 0.93, dry: 1.3, road: ROAD_FLAT_HALF + radius + Math.max(3, now.data.cell * 0.75) }
   })
+  stood.set(banks, { data: now.data, key, sites })
+  return sites
 }
 
 /** Reservations are local to this layout. These plants never enter the physics forest. */

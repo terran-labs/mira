@@ -27,7 +27,7 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import type { TerrainData } from './generate'
-import { keepPlants, plantBuiltOver } from './madeGround'
+import { builtOn, keepPlants } from './madeGround'
 import { hash2 } from './noise'
 import { BANK_LOOKS, type BankSources, bankGround, bankStyleNow } from './lavaBanks'
 import { freezeMatrix } from '../staticMatrix'
@@ -177,7 +177,7 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
   if (!world) return out
   const reach = (stone: BankStone) => Math.max(stone.sx, stone.sz)
   keepPlants(world, 'lava stones', out, reach)
-  return world.built ? out.filter(stone => !plantBuiltOver(world, stone.x, stone.z, reach(stone))) : out
+  return world.built ? out.filter(stone => !builtOn(world, stone.x, stone.z, reach(stone))) : out
 }
 
 /** A smooth welded blob: an icosphere pushed about by a few broad lumps, flat underneath. */
