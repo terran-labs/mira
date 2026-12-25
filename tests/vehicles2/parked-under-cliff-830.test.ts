@@ -132,17 +132,20 @@ const report = (name: string, from: number[], buggy: Vehicle, more: object) => {
   console.info(`[830 parked] ${name}: from ${from.map(n => n.toFixed(1))} to ${[p.x, p.y, p.z].map(n => n.toFixed(1))}, inside ${insideRock(p)}, ${JSON.stringify(more)}`)
 }
 
-/** How a player gets it a vehicle's length away with the controls they have, or null if none of them do. */
-function getsAway(buggy: Vehicle, play: (seconds: number) => { moved: number }): 'driving' | 'flipped, then driving' | 'in the Zorb' | null {
+const WAYS: Record<string, [ahead: number, wheel: number][]> = { ahead: [[1, 0]], astern: [[-1, 0]], 'with the wheel over': [[1, 1], [1, -1], [-1, 1], [-1, -1]] }
+/** The first of the player's own controls that takes it a vehicle's length away, or null when none does. */
+function getsAway(buggy: Vehicle, play: (seconds: number) => { moved: number }): string | null {
   const state = game.input.state
-  // Ahead and astern, each straight and with the wheel over.
-  const drive = () => [1, -1].some(y => [0, 1, -1].some(x => { state.y = y; state.x = x; return play(4).moved > length(buggy) }))
+  const drive = () => Object.entries(WAYS).find(([, tries]) => tries.some(([y, x]) => { state.y = y; state.x = x; return play(4).moved > length(buggy) }))?.[0]
   try {
-    if (drive()) return 'driving'
+    const way = drive()
+    if (way) return way
     state.y = state.x = 0; play(1)
-    if (buggy.flipUpright() && drive()) return 'flipped, then driving'
+    const flipped = buggy.flipUpright() && drive()
+    if (flipped) return `flipped, then ${flipped}`
     game.input.toggleZorb(); play(1)
-    return buggy.zorbed && drive() ? 'in the Zorb' : null
+    const rolled = buggy.zorbed && drive()
+    return rolled ? `in the Zorb, ${rolled}` : null
   } finally { state.y = state.x = 0; state.zorb = false }
 }
 const length = (buggy: Vehicle) => 2 * hullOf(buggy.body).halfLength
