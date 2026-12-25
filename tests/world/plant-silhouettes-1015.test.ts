@@ -1,6 +1,7 @@
 import { type BufferGeometry, Color, MathUtils, Triangle, Vector3 } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { buildFernGeometry } from '../../src/world/terrain/ArchipelagoFerns'
+import { grow as desert } from '../../src/world/terrain/biomeFlora/desertSpecies'
 import { grow as fire, species as firePlants } from '../../src/world/terrain/fireFlora/plants'
 import { grow as mire, species as mirePlants } from '../../src/world/terrain/mireFlora/flora'
 import { bloomGeometry } from '../../src/world/terrain/starBloom/bloomGeometry'
@@ -121,6 +122,14 @@ it('keeps the same plant in view as the player approaches', () => {
   for (const kind of mirePlants) {
     const levels = [mire(kind, 0, 802), mire(kind, 1, 802), mire(kind, 2, 802)]
     checkTransitions(kind, levels, kind === 'crown' ? { leaf: crownPetal, area: 'both', tint: 'both' } : undefined)
+  }
+  const desertLeaves: [Parameters<typeof desert>[0], Leaf][] = [
+    ['Sunvault', ({ attributes: { uv } }, i) => uv.getX(i) < .5 && uv.getY(i) > .5],
+    ['Dawnwheel', ({ attributes: { uv } }, i) => uv.getX(i) > .5 && uv.getY(i) < .5],
+    ['Ember Harp', ({ attributes: { uv, sap } }, i) => uv.getX(i) > .5 && uv.getY(i) > .5 && sap.getW(i) < 1],
+  ]
+  for (const [kind, leaf] of desertLeaves) {
+    checkTransitions(kind, [desert(kind, 0, 802), desert(kind, 1, 802), desert(kind, 2, 802)], { leaf, area: 'both', tint: 'both' })
   }
   for (const [pose, phase] of [['bud', -Math.PI / 2], ['opening', 0], ['open', Math.PI / 2]] as const) {
     checkTransitions('star-bloom ' + pose, [starBloom('mid', phase), starBloom('far', phase)])
