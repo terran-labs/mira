@@ -399,7 +399,11 @@ export class CaveGlowWorms implements System {
     const silk = silkCount > 0 ? instanced(material, 'cave-glow-worm-silk', silkCount, silkCopy) : null
     const mirrorCopy = copy(KIND_MIRROR, i => plan.data[i * 4 + 3])
     const mirrors = plan.overWater.length > 0
-      ? instanced(material, 'cave-glow-worm-mirrors', plan.overWater.length, (i, pos, nrm, dat) => mirrorCopy(i, pos, nrm, dat, plan.overWater[i]))
+      ? instanced(material, 'cave-glow-worm-mirrors', plan.overWater.length, (i, pos, nrm, dat) => {
+        mirrorCopy(i, pos, nrm, dat, plan.overWater[i])
+        // A reflection has no use for the rock's normal; it carries the lip it is seen under.
+        nrm.set(plan.lips.subarray(i * 3, i * 3 + 3), i * 3)
+      })
       : null
     // The wash lies on the rock and is drawn first; the lights and their silk over it.
     if (washes) washes.renderOrder = 1

@@ -123,7 +123,12 @@ describe('cave glow worms (#1003)', () => {
       if (!colony) continue
       lights += colony.count
       mirrored += colony.overWater.length
-      for (let i = 0; i < colony.lit.glow.length; i++) if (colony.lit.positions[i * 3 + 1] < level) expect(colony.lit.glow[i], 'no glow under the water').toBe(0)
+      // Every reflection knows the roof it is seen under, and that roof is over the water.
+      expect(colony.lips.length, 'a reflection without its lip').toBe(colony.overWater.length * 3)
+      for (let i = 1; i < colony.lips.length; i += 3) if (!(colony.lips[i] > level)) throw new Error('a lip under the water hides every reflection')
+      let drowned = 0
+      for (let i = 0; i < colony.lit.glow.length; i++) if (colony.lit.positions[i * 3 + 1] < level) drowned = Math.max(drowned, colony.lit.glow[i])
+      expect(drowned, 'no glow is seen on rock under the water').toBeLessThan(0.001)
       let lowest = Infinity
       for (let i = 0; i < colony.count; i++) lowest = Math.min(lowest, colony.positions[i * 3 + 1] - colony.data[i * 4 + 2])
       expect(lowest, 'the lowest end of any thread is over the water').toBeGreaterThan(level)

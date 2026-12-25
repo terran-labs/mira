@@ -22,6 +22,7 @@
 import type { TerrainData } from '../../generate'
 import {
   type CavernPlacement,
+  centreline,
   floorAt,
   hasChamber,
   chamberCentreS,
@@ -63,6 +64,11 @@ export interface GlowWormColony {
   lit: { positions: Float32Array; glow: Float32Array; indices: Uint32Array }
   /** The brightest lights that hang over water, as rising indices into the arrays above. */
   overWater: Uint32Array
+  /**
+   * For each of those, the lowest roof on the way to it from the mouth, relative like the lights: past
+   * it a reflection in the water shows no more of the roof than the eye would.
+   */
+  lips: Float32Array
 }
 
 /** Most lights one cavern may carry: the buffers and the frame are sized to this. */
@@ -254,11 +260,34 @@ export function* planGlowWormSteps(
   // In the lights' own order again, so the first of them are the reflections of the first lights.
   wetOnes.sort((p, q) => p - q)
 
-  return {
-    count, positions, normals, data: out,
-    lit,
-    overWater: new Uint32Array(wetOnes),
+  const lips = new Float32Array(wetOnes.length * 3), found = new Map<number, [number, number, number]>()
+  for (let k = 0; k < wetOnes.length; k++) {
+    const i = wetOnes[k], s = plan[order[i] * 2], t = plan[order[i] * 2 + 1]
+    // Lights within two metres of each other are seen under the same lip.
+    const key = (Math.floor(s / 2) + 4096) * 8192 + Math.floor(t / 2) + 4096
+    let lip = found.get(key)
+    if (!lip) found.set(key, lip = yield* lipBefore(c, drawn, s, t, out[i * 4 + 3]))
+    lips.set(lip, k * 3)
   }
+
+  return { count, positions, normals, data: out, lit, overWater: new Uint32Array(wetOnes), lips }
+}
+
+/** The roof that stands lowest in the way of a light over (s, t) for an eye at the mouth, by its reflection in water at `level`. */
+function* lipBefore(c: CavernPlacement, drawn: DrawnRock, s: number, t: number, level: number): Generator<undefined, [number, number, number], unknown> {
+  const s0 = c.portal, t0 = centreline(c, s0), n = Math.ceil(Math.hypot(s - s0, t - t0))
+  // The eye in the mirror is as far under the water as a driver's is over it.
+  const eye = level - 1.5
+  let steepest = Infinity, ls = s, lt = t, ly = 1e4
+  for (let k = 1; k < n - 1; k++) {
+    const a = k / n, ps = s0 + (s - s0) * a, pt = t0 + (t - t0) * a
+    if (!(yield* drawn.over(ps, pt)).roofOver(ps, pt, level + 0.3, _roof)) continue
+    const steep = (_roof.y - eye) / k
+    if (steep < steepest) { steepest = steep; ls = ps; lt = pt; ly = _roof.y }
+  }
+  yield
+  const { x, z } = toWorld(c, ls, lt, _w)
+  return [x - c.centreX, ly, z - c.centreZ]
 }
 
 /**
