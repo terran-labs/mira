@@ -418,14 +418,20 @@
           location.reload();
           return true;
         };
-        // 0: the server has them all. 1: it says one is not there. 2: no answer, or none in time.
+        // 1: the server says one is not there (404). That settles it at once: the server can be reached,
+        // and nothing it says about the others changes it. 2: no answer about one, none in time, or a
+        // server in trouble. 0: it has them all.
         var ask = function(files) {
-          return Promise.all(files.map(function(file) {
-            return new Promise(function(done) {
-              setTimeout(function() { done(2); }, ANSWER_MS);
-              fetch(file, { method: "HEAD", cache: "no-store" }).then(function(answer) { done(answer.ok ? 0 : 1); }, function() { done(2); });
-            });
-          })).then(function(answers) { return Math.max.apply(null, answers); });
+          return new Promise(function(settle) {
+            Promise.all(files.map(function(file) {
+              return new Promise(function(done) {
+                setTimeout(function() { done(2); }, ANSWER_MS);
+                fetch(file, { method: "HEAD", cache: "no-store" }).then(function(answer) {
+                  if (answer.status === 404) settle(1); else done(answer.ok ? 0 : 2);
+                }, function() { done(2); });
+              });
+            })).then(function(answers) { settle(Math.max.apply(null, answers)); });
+          });
         };
         var say = function(text, gaveUp) {
           if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", function() { say(text, gaveUp); }); return; }
