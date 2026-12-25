@@ -7,6 +7,9 @@
  *
  * The ground is built as texture-budget-772.test.ts builds it, in the real lit scene, and its fragment
  * shader is read as text. The mud's two loops name their counters, so its text can be told by name.
+ *
+ * A right shader is not enough: three keeps drawing a rebuilt material's old one unless the material's cache
+ * key changed too. The first film of this gate showed the Mire's colours on the beta's ground for that reason.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -81,14 +84,19 @@ describe('the Mire mud surface in the ground shader (#919)', () => {
       // One traveller's ground: each stop has what a fresh ground there has, coming and going.
       params.set(mireWetland.def.id, 1)
       const g = createTerrainMaterial(new ClipmapField().nodes())
+      const key = () => g.material.customProgramCacheKey()
+      let muddyKey = ''
       for (const w of OTHERS) {
-        go(g, MIRE); expect(read(g) === on, `the Mire before ${w.name}`).toBe(true)
+        go(g, MIRE); expect(read(g) === on, `the Mire before ${w.name}`).toBe(true); muddyKey = key()
         go(g, w); expect(read(g) === plain.get(w.name), `${w.name} after the Mire`).toBe(true)
+        expect(key(), `${w.name} is drawn anew after the Mire`).not.toBe(muddyKey)
       }
       go(g, MIRE)
       // The setting moved while standing there.
       params.set(mireWetland.def.id, 0); expect(read(g) === off, 'the look turned off on the Mire').toBe(true)
+      expect(key(), 'the Mire is drawn anew when the look is turned off').not.toBe(muddyKey)
       params.set(mireWetland.def.id, 1); expect(read(g) === on, 'the look turned on again').toBe(true)
+      expect(key()).toBe(muddyKey)
       g.dispose()
     } finally { geo.dispose(); env.dispose?.() }
   }, 60_000) // One real shader build per stop, about a quarter second each on a quiet machine.

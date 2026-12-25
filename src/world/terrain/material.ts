@@ -3084,7 +3084,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }
   }
-  material.customProgramCacheKey = () => `${useSnowSss() ? 'terrain-sss' : 'terrain'}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}`
+  // three draws a rebuilt material with its old shader unless this text changed with it. The Mire's mud is in the text, so
+  // the look turned on or off, or a flight to or from the Mire, reaches the drawn ground (#919).
+  material.customProgramCacheKey = () => `${useSnowSss() ? 'terrain-sss' : 'terrain'}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeMire ? ':mire' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}`
   const stopMicroEnable = clipmap?.onMicroEnable?.(() => { material.needsUpdate = true }) ?? null
   applyLightingModel()
 
