@@ -104,8 +104,9 @@ describe('local Rey / Omega transfer', () => {
     },
   )
 
-  it.each(['cliff', 'rolling'] as const)('keeps the ordinary swap and records no false landing at a %s exit', async mode => {
-    const { world, rey, omega, swapper, presentation, dispose } = await setup()
+  it.each(['cliff', 'rolling', 'disabled'] as const)('keeps the ordinary swap and records no false landing at a %s exit', async mode => {
+    const { game, terrain, world, rey, omega, swapper, presentation, dispose } = await setup()
+    const materialize = new Materialize(game, terrain)
     try {
       // The truck fits on top. Every candidate boot position is beyond the edge.
       const height = mode === 'cliff' ? 3 : 0
@@ -124,14 +125,52 @@ describe('local Rey / Omega transfer', () => {
       omega.wheelsGrounded = 4
       const pose = capturePlayerSwap(omega, world)
       const before = rey.footfalls
-      swapper.swap('rey', 0, pose, presentation)
+      swapper.swap('rey', 0, pose, { ...presentation, permitted: () => mode !== 'disabled' })
       expect(rey.rig.object.parent).toBe(rey.object)
       expect(omega.object.parent).toBeNull()
       expect(rey.body.linvel()).toEqual(pose.linvel)
       expect(rey.body.translation().x).toBe(pose.position.x)
       expect(rey.body.translation().z).toBe(pose.position.z)
       expect(rey.footfalls).toBe(before)
-    } finally { dispose() }
+      void materialize.begin(rey, swapper.arrivalOptions(rey, pose))
+      expect(materialize.isHeld(rey)).toBe(pose.atRest)
+      expect(materialize['looks'].some(look => look.active)).toBe(true)
+    } finally { materialize.dispose(); dispose() }
+  })
+
+  it.each(['release', 'interrupt'] as const)('shows the dismount without a second arrival through %s', async end => {
+    const { game, terrain, world, rey, omega, swapper, presentation, frame, dispose } = await setup()
+    const materialize = new Materialize(game, terrain)
+    try {
+      swapper.swap('omega')
+      omega.wheelsGrounded = 4
+      const pose = capturePlayerSwap(omega, world)
+      swapper.swap('rey', 0, pose, { ...presentation, isHeld: v => materialize.isHeld(v) })
+      const finished = materialize.begin(rey, { ...swapper.arrivalOptions(rey, pose), holdSeconds: .5 })
+      expect(materialize.isHeld(rey)).toBe(true)
+      expect(rey.body.isKinematic()).toBe(true)
+      materialize.update(.1)
+      frame(.1)
+      expect(rey.rig.object.parent).toBe(game.scene)
+      expect(omega.object.visible && rey.rig.object.visible && rey.object.visible).toBe(true)
+      expect(materialize['looks'].some(look => look.active)).toBe(false)
+      if (end === 'interrupt') {
+        rey.input.y = 1
+        frame(FIXED_DT)
+        expect(rey.rig.object.parent).toBe(rey.object)
+        expect(rey.object.visible).toBe(true)
+        expect(materialize.isHeld(rey)).toBe(true)
+        materialize.cancel(rey)
+      } else materialize.fixedUpdate(.5)
+      await finished
+      expect(materialize.cloud.emitted).toBe(0)
+      expect(materialize.isHeld(rey)).toBe(false)
+      expect(rey.body.isKinematic()).toBe(false)
+      if (end === 'interrupt') {
+        void materialize.begin(rey, swapper.arrivalOptions(rey, pose))
+        expect(materialize['looks'].some(look => look.active)).toBe(true)
+      }
+    } finally { materialize.dispose(); dispose() }
   })
 
   it('reuses one rider and a parked hull in reverse without changing the active swap pose', async () => {
@@ -453,7 +492,8 @@ describe('local Rey / Omega transfer', () => {
       rey.wheelsGrounded = 2
       const pose = capturePlayerSwap(rey, world)
       swapper.swap('omega', 0, pose, { ...presentation, isHeld: v => materialize.isHeld(v) })
-      void materialize.begin(omega, { swap: 'resting', holdSeconds: 2 * FIXED_DT, hover: 1.5 })
+      void materialize.begin(omega, { ...swapper.arrivalOptions(omega, pose), holdSeconds: 2 * FIXED_DT, hover: 1.5 })
+      expect(materialize['looks'].some(look => look.active)).toBe(true)
       const start = rey.rig.object.position.clone()
       frame(FIXED_DT)
       expect(materialize.isHeld(omega)).toBe(true)
