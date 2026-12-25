@@ -107,8 +107,12 @@ function mantle(ctx: Coat, body: Group, spine: Hold) {
       w.move(p,ripple,brake)
       // The tern has a long, narrow hand. Leave the wrist outside the
       // rump, then let the two hands cross just past the fork of the tail.
-      const [,inner,hand] = w.hold.bones
+      const [shoulder,inner,hand] = w.hold.bones
       const turn = sides[i]*closed
+      shoulder.position.x = -.015*closed
+      shoulder.rotation.y -= .19*turn
+      shoulder.scale.x *= 1 - .35*closed
+      shoulder.scale.y *= 1 - .45*closed
       inner.parent!.rotation.y += .135*turn
       inner.position.y = .006*closed
       inner.scale.y *= 1 - .73*closed
