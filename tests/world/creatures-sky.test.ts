@@ -3,6 +3,7 @@
  * A player would see a failure here as a bird flying through a hillside or a fir, snapping round
  * in the air, sitting beside its perch, or in a different place on another player's screen.
  */
+import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { params } from '../../shared/params'
@@ -16,9 +17,14 @@ import { zoneTop, ZONE_ASPECT } from '../../src/world/terrain/elevationZones'
 import { zoneSnowLine } from '../../src/world/terrain/elevationZonesShader'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { forestOccupancy } from '../../src/world/terrain/forest'
+import { LakeFloorScenery } from '../../src/world/terrain/LakeFloorScenery'
+import { MarsRocks } from '../../src/world/terrain/MarsRocks'
+import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SceneryOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { evalTerrainSnowCover, SNOW_SURFACE_THRESHOLD } from '../../src/world/terrain/snowCover'
 import { sampleGrid } from '../../src/world/terrain/surface'
+import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
 import { multiLakeFaunaFrame } from '../../src/world/creatures/worldFauna/species'
 import { sharedTerrain } from './sharedTerrain'
 import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
@@ -235,14 +241,33 @@ describe('creatures-sky', () => {
 
   it('gives both eagles and all three ravens a place to rest on public Alpine', () => {
     const seed = canonicalSeed('alpine')
-    const { terrain, sampler, ground, clear, home } = currentSierra(seed)
+    const { terrain, sampler, ground, clear: treeless, home } = currentSierra(seed)
     const { grassy, stillWater } = faunaGround(sampler, WATER)
-    const plan = planAlpineSky({ seed, canopy: ALPINE_CANOPY, ground, water: stillWater, grassy, clear }, home, terrain)
-    for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
-      if (kind.spec.style !== 'eagle' && kind.spec.style !== 'raven') continue
-      const path = plan.paths[i]
-      expect(path.perches.length, kind.name).toBeGreaterThan(0)
-      expect(path.knots.some((k, j) => k.mode === MODE_PERCH && path.knots[j + 1]?.mode === MODE_PERCH), kind.name).toBe(true)
+    // Use the game's full crag footprints. The smaller discs a vehicle
+    // steers round can leave a seat inside the overhang.
+    const scene = new Scene(), camera = new PerspectiveCamera()
+    const world = { createCollider: () => ({ isValid: () => false }), removeCollider() {} } as unknown as import('@dimforge/rapier3d-compat').World
+    const rocks = new MarsRocks(scene, world, sampler, camera, true)
+    const cliffs = new TerrainOutcroppings(scene, world, sampler, camera, DEFAULT_OUTCROP_RECIPES, true)
+    const lake = new LakeFloorScenery(scene, world, sampler, camera)
+    try {
+      const solids = new SceneryOccupancy(terrain.size)
+      for (const system of [rocks, cliffs, lake]) for (const { x, z, radius } of system.obstacles()) {
+        solids.register({ x, z, radius, category: 'rock', clearance: 0 })
+      }
+      const clear = (x: number, z: number, r: number) => treeless(x, z, r) && !solids.overlaps(x, z, r)
+      const bare = (x: number, z: number, r: number) => clear(x, z, r) && !cliffs.drawnOver(x, z, r)
+      const plan = planAlpineSky({ seed, canopy: ALPINE_CANOPY, ground, water: stillWater, grassy, clear, bare }, home, terrain)
+      for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
+        if (kind.spec.style !== 'eagle' && kind.spec.style !== 'raven') continue
+        const path = plan.paths[i]
+        expect(path.perches.length, kind.name).toBeGreaterThan(0)
+        expect(path.knots.some((k, j) => k.mode === MODE_PERCH && path.knots[j + 1]?.mode === MODE_PERCH), kind.name).toBe(true)
+      }
+    } finally {
+      lake.dispose()
+      cliffs.dispose()
+      rocks.dispose()
     }
   })
 
