@@ -36,6 +36,8 @@ export interface MapEntity {
   /** Whoever is "it" in Tag. */
   it?: boolean
   zorbed?: boolean
+  /** The viewer hears this player speaking in room voice (#852): a ring in their colour. */
+  speaking?: boolean
   self?: boolean
 }
 /** Only filters the marker list the room already permits. */
@@ -54,12 +56,23 @@ export function mapPoint(x: number, z: number, size: number, pixels: number): [n
   return [(x / size + .5) * pixels, (z / size + .5) * pixels]
 }
 /**
+ * Where the baked ground tile's corner sits, in tile pixels within (-pixels, 0], so that world
+ * coordinate `c` is at the middle of the map. The one scroll of the map (#1005): the ground
+ * picture is drawn at exactly this offset and every mark is placed from the same centre in the
+ * same draw, so a fixed place stays under its mark. Never round it. A whole-pixel scroll made the
+ * picture hop a tile pixel at a time (12.8 m on a 2048 m world) under marks that glided.
+ */
+export function mapScroll(c: number, size: number, pixels: number): number {
+  const p = (c / size + .5) * pixels
+  return -((((p - pixels * .5) % pixels) + pixels) % pixels)
+}
+/**
  * Luma (sRGB, 0 to 1) a world's map colours are fitted into, hue and saturation kept. Marks
  * are at least luma .5 with dark outlines, so on pale ice and bright lava alike they stand
  * out from a map no brighter than MAP_LUMA[1].
  */
 export const MAP_LUMA = [.16, .55] as const
-type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'mapColourAt' | 'liquidKindAt'>
+type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'viewHeightAt' | 'mapColourAt' | 'liquidKindAt'>
 /**
  * The map's picture, sampled once per world (and again when its sea changes); drawing marks
  * never resamples. With Terrain.mapColourAt it is the world's own colours under a hillshade
@@ -81,7 +94,8 @@ export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSu
     const row = z * pixels
     for (let x = 0; x < pixels; x++) {
       const wx = ((x + .5) * invPixels - .5) * size
-      const value = terrain.heightAt(wx, wz)
+      // From above, shade the hill over a magma chamber. The heightfield there is its buried floor.
+      const value = terrain.viewHeightAt?.(wx, wz, Infinity) ?? terrain.heightAt(wx, wz)
       const height = Number.isFinite(value) ? value : 0
       heights[row + x] = height
       if (height < min) min = height
@@ -176,6 +190,13 @@ const CROWD = 6
 const REDRAW_TURN = .05
 /** Cap turning 2D canvas redraws to 20 Hz while CSS transforms keep tracking at 60/120 Hz. */
 const TURN_REDRAW_MS = 50
+/**
+ * How far (device pixels) the map may scroll under the player before both layers are redrawn.
+ * A quarter pixel is below what an eye can follow, so the scroll is smooth at any speed. This adds
+ * redraws while the player moves; the ten a second in update(), which keep other vehicles' marks
+ * and fading flares current, still run when parked (#1005: that timer had been the only clock).
+ */
+const MOVE_REDRAW_PX = .25
 
 /** CIE L* (0..100) to relative luminance (0..1). */
 function luminance(lightness: number): number {
@@ -372,7 +393,7 @@ export function markColor(hex: string | undefined): string {
 
 /** Pooled per-entity state; filled at the network rate, read at the draw rate. */
 interface Slot {
-  x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean
+  x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean; speaking: boolean
   feature?: TerrainLandmark['feature']
   landmark: LandmarkKind; tier: LandmarkTier
   color: string; shades: readonly string[]; accent: string
@@ -385,7 +406,7 @@ interface Slot {
   /** A flare's remaining life, 1 new to 0 gone. */
   life: number
 }
-const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, landmark: 'monument', tier: 2, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, rawLandmark: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
+const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, speaking: false, landmark: 'monument', tier: 2, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, rawLandmark: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
 
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
@@ -511,7 +532,10 @@ export class Minimap {
   private canvasCtx: CanvasRenderingContext2D | null = null
   private marksCtx: CanvasRenderingContext2D | null = null
   constructor(private readonly terrain: Terrain, parent: HTMLElement) {
-    this.element.className = 'shell-minimap'; this.canvas.width = this.canvas.height = this.base.width = this.base.height = this.pixels
+    this.element.className = 'shell-minimap'; this.canvas.width = this.canvas.height = this.pixels
+    // The tile twice each way, so one blit at any fractional scroll covers the map with real
+    // pixels across the world's seam (four separate blits would each feather their own edges).
+    this.base.width = this.base.height = 2 * this.pixels
     this.marks.className = 'shell-minimap-marks'; this.marks.width = this.marks.height = 2 * UNITS
     this.canvas.setAttribute('role', 'img'); this.describe()
     this.marks.setAttribute('aria-hidden', 'true')
@@ -532,6 +556,9 @@ export class Minimap {
       // Draw at the device's own resolution so edges are crisp at 1x, 2x and 3x.
       const device = Math.max(64, Math.round(width * (window.devicePixelRatio || 1)))
       if (this.marks.width !== device) { this.marks.width = this.marks.height = device; this.shadows.clear(); this.glows.clear(); this.auras.clear(); this.marksStyled = false }
+      // The ground picture at the same resolution as the marks: the tile is magnified onto it at
+      // a fractional offset, so it scrolls by device pixels like they do (#1005).
+      if (this.canvas.width !== device) { this.canvas.width = this.canvas.height = device; this.lastRx = NaN }
       this.px = UNITS / device
       this.marksK = device / UNITS
       // Where the N label rests (north up), measured without the turn, in mark units so
@@ -595,7 +622,9 @@ export class Minimap {
     this.cutaways.prepare(this.terrain, this.width)
     this.lastRx = NaN; this.lastRz = NaN
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
-    data.data.set(heightPixels(this.terrain, this.pixels, surfaceSelection())); ctx.putImageData(data, 0, 0)
+    data.data.set(heightPixels(this.terrain, this.pixels, surfaceSelection()))
+    const n = this.pixels
+    ctx.putImageData(data, 0, 0); ctx.putImageData(data, n, 0); ctx.putImageData(data, 0, n); ctx.putImageData(data, n, n)
     this.element.dataset.revision = String(Number(this.element.dataset.revision || 0) + 1)
   }
   private regenerate(): void {
@@ -612,7 +641,9 @@ export class Minimap {
       const existed = n < this.count
       const slot = this.slots[n] ?? (this.slots[n] = newSlot()); n++
       const zorbed = Boolean(entity.zorbed)
-      if (!existed || slot.zorbed !== zorbed) changed = true
+      const speaking = Boolean(entity.speaking)
+      if (!existed || slot.zorbed !== zorbed || slot.speaking !== speaking) changed = true
+      slot.speaking = speaking
       const kind = entity.kind ?? 'person'
       const landmark: LandmarkKind = entity.landmark ?? 'monument'
       slot.x = entity.x; slot.z = entity.z; slot.heading = entity.heading; slot.zorbed = zorbed
@@ -687,7 +718,9 @@ export class Minimap {
     // Every frame the terrain, ticks, N and marks turn by transforms; the marks are redrawn
     // at the new angle only once they have been carried REDRAW_TURN and at most once per
     // TURN_REDRAW_MS, so rapid steering turns keep 60/120 Hz CSS rotation without spamming 2D redraws.
-    if (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN && now - this.lastDraw >= TURN_REDRAW_MS) { this.lastDraw = now; this.draw(now) }
+    // The scroll is not carried by a transform (the rim's glyphs and your own mark stay put), so
+    // a map that has moved MOVE_REDRAW_PX under the player is redrawn, both layers in one draw.
+    if (this.scrolled() || (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN && now - this.lastDraw >= TURN_REDRAW_MS)) { this.lastDraw = now; this.draw(now) }
     else this.placeNorth()
     // The map's colours follow the sea: a gliding sea level or a freezing sea changes the
     // hook's key. Checked twice a second, rebaked at most once a second while it moves.
@@ -697,6 +730,17 @@ export class Minimap {
       if (key !== this.bakedKey && now - this.baked > 1000) this.regenerate()
     }
     if (now - this.lastDraw > 100) { this.lastDraw = now; this.draw(now) }
+  }
+  /** The map centre both layers were last drawn at. */
+  private drawnX = 0
+  private drawnZ = 0
+  /** True once the player has moved MOVE_REDRAW_PX device pixels of map since the last draw. */
+  private scrolled(): boolean {
+    const me = this.self, size = this.terrain.size
+    if (!me || !Number.isFinite(me.x) || !Number.isFinite(me.z) || !(size > 0)) return false
+    const k = this.marks.width / size
+    const dx = wrapDelta(this.drawnX, me.x, size) * k, dz = wrapDelta(this.drawnZ, me.z, size) * k
+    return dx * dx + dz * dz >= MOVE_REDRAW_PX * MOVE_REDRAW_PX
   }
   /** Changes whenever Terrain.mapColourAt would answer differently; cheap, never bakes. */
   private colourKey(): string | undefined { return this.terrain.mapColourKey?.() }
@@ -719,19 +763,15 @@ export class Minimap {
     const k = this.width > 0 ? UNITS / this.width : 0
     turnOffset(0, -1, this.drawnTurn, this.offset)
     this.northX = this.offset.x * this.labelRadius * k; this.northY = this.offset.y * this.labelRadius * k
-    // Where the tile's top left corner lands so that (cx, cz) is at the centre, wrapped into
-    // (-n, 0], then the tile is tiled four times to fill the square.
-    const invSize = 1 / size
-    const px = (cx * invSize + .5) * n, pz = (cz * invSize + .5) * n
-    const halfN = n * 0.5
-    const rx = Math.round(-((((px - halfN) % n) + n) % n)), rz = Math.round(-((((pz - halfN) % n) + n) % n))
-    // Skip all 4 base-map canvas blits when the scrolled tile offset is unchanged (e.g. rotating in place).
+    this.drawnX = cx; this.drawnZ = cz
+    // The picture and the marks below take the same centre (cx, cz). The picture's scroll is
+    // mapScroll, unrounded, magnified from tile pixels to this canvas's device pixels.
+    const rx = mapScroll(cx, size, n), rz = mapScroll(cz, size, n)
+    // Skip the blit when the scroll is unchanged (e.g. rotating in place).
     if (rx !== this.lastRx || rz !== this.lastRz) {
       this.lastRx = rx; this.lastRz = rz
-      ctx.drawImage(this.base, rx, rz)
-      ctx.drawImage(this.base, rx + n, rz)
-      ctx.drawImage(this.base, rx, rz + n)
-      ctx.drawImage(this.base, rx + n, rz + n)
+      const k = this.canvas.width / n
+      ctx.drawImage(this.base, rx * k, rz * k, 2 * n * k, 2 * n * k)
     }
     this.drawMarks(cx, cz, size, now)
   }
@@ -1400,6 +1440,16 @@ export class Minimap {
       } else {
         this.solid(ctx, person ? FORMS[Minimap.markStyle] : FORMS.bot, x, y, s.heading - this.turn, (person ? ARROW.person : ARROW.bot) * m, s.shades, s.accent, inside * (person ? 1 : .85), person ? 1 : .7)
         if (s.it && mapTag.value) this.itMark(ctx, x, y, (person ? ARROW.person + 5 : ARROW.bot + 5) * m, inside)
+      }
+      if (s.speaking && person) {
+        // Speaking in room voice: one ring in the player's own colour, clear of the Tag mark.
+        // A dark ring under the coloured one, so it stays findable on bright terrain at the map's
+        // true size on a phone (the first version was a single thin stroke and got lost there).
+        const ring = ((zorbed ? ZORB_DOT.person : ARROW.person) + 3.5) * m
+        ctx.beginPath(); ctx.arc(x, y, ring, 0, Math.PI * 2)
+        ctx.globalAlpha = inside * .45; ctx.strokeStyle = '#000'; ctx.lineWidth = 3.6 * this.px; ctx.stroke()
+        ctx.globalAlpha = inside; ctx.strokeStyle = s.color; ctx.lineWidth = 2.2 * this.px; ctx.stroke()
+        ctx.globalAlpha = 1
       }
     }
     if (outside > .01) this.rimGlyph(ctx, s, outside, m)

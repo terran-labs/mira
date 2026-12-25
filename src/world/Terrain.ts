@@ -220,7 +220,10 @@ export interface Terrain {
    * instead of in one frame. Only for while the world is covered; see `whenReady`.
    */
   staged?: boolean
-  /** False while a staged rebuild is still in progress. */
+  /**
+   * False from the moment a new world's rebuild is queued until it has finished. A place judged
+   * or taken before then belongs to the ground about to be replaced (#968).
+   */
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
@@ -275,6 +278,8 @@ export interface Terrain {
   worldForceAt?(x: number, y: number, z: number, out: { x: number; y: number; z: number }, vx?: number, vz?: number): void
   /** Proximity [0, 1] to the nearest cascading waterfall drop, for ambient audio. */
   waterfallProximity?(p: { x: number; y: number; z: number }): number
+  /** How near a space base is and whether the point is under one of its domes, for its hum (#850). */
+  spaceBaseHum?(p: { x: number; y: number; z: number }, out: { near: number; dome: number; x: number; z: number }): { near: number; dome: number; x: number; z: number }
   /** Proximity [0, 1] to the planet monolith landmark, for resonant ambient audio. */
   monumentProximity?(p: { x: number; y: number; z: number }): number
   /** Normalized [0, 1] Venturi tunnel intensity when driving or flying through a natural arch. */

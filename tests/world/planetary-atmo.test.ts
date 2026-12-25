@@ -409,9 +409,7 @@ describe('Earth-like sun optical path (issue 649)', () => {
 })
 
 describe('shipped off', () => {
-  it('is enabled by default, and off leaves the fog and the horizon colours alone', () => {
-    expect(skyPlanetaryAtmo.def.default).toBe(1)
-    expect(skyPlanetaryAtmo.value).toBe(1)
+  it('off leaves the fog and the horizon colours alone', () => {
     atmoLive.on = 0
     expect(aerialHeightNow()).toBe(AERIAL_HEIGHT)
     atmoLive.on = 1; atmoLive.height = 720

@@ -24,6 +24,7 @@ import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
 import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../gear/Gear'
+import { persistGatewayGun } from '../gear/portal/preference'
 import { GearSelector, type GearSource } from './gear/GearSelector'
 import { tagModeFor } from './tagStick'
 import { postTier } from '../fx/post/gate'
@@ -85,7 +86,7 @@ import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
-import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
+import { DEFAULT_TRIM, isBotId, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode } from './inspector/params'
 import { confirmedMapAdmin, mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
@@ -94,8 +95,9 @@ import { resetButton } from './resetControl'
 import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } from './interfaceMode'
 import { RESUME_KEY } from '../core/resume'
 import { qualityLevel } from './quality/ladder'
-import { uiFrostState } from './hudFrost'
+import { glassBlur, uiFrostState } from './hudFrost'
 import { Vector3 } from 'three/webgpu'
+import { mountHornTap } from './hornTap'
 import { LOBBY_ORBIT_HIDDEN, lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
 import { CockpitZoomHud } from './CockpitZoomHud'
@@ -662,7 +664,10 @@ export class Shell implements System {
     this.element.querySelector('.galaxy-ui')!.append(totals)
     this.lobbyTotals = mountLobbyTotals(totals)
     this.abort.signal.addEventListener('abort', () => this.lobbyTotals.dispose(), { once: true })
+    this.game.input.onHorn = down => { if (down) this.audio.hornDown(); else this.audio.hornUp() }
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
+    // The world's composition, named once as its music comes in (#848). Keyed, so a change of world replaces it.
+    this.audio.onNowPlaying = title => this.toast(`Now playing: ${title}`, { key: 'music', durationMs: 5000 })
     // Unified gameplay action toasts for camera mode (C) and headlights toggles (#540).
     this.toastParamUnsub = params.onChange((id, _value, source) => {
       if (!this.started || this.transitioning || source === 'preset') return
@@ -689,6 +694,7 @@ export class Shell implements System {
       leave: () => this.playerPanel.leave(),
       openId: () => this.playerPanel?.openId ?? null,
     })
+    this.abort.signal.addEventListener('abort', persistGatewayGun(), { once: true })
     this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.available)
     // TAG reads the gear in hand: Plasma Tag streams while held, other gear sends on the lift,
     // and Cancel drops a charge or carry the way the in-play guide does (src/ui/tagStick.ts).
@@ -1342,6 +1348,9 @@ export class Shell implements System {
   }
   private boundCanvas?: HTMLCanvasElement
   private canvasAbort?: AbortController
+  /** The vehicle the player drives, for the tap that sounds its horn on touch (#847). Set by main. */
+  hornVehicle?: () => { object: { position: Vector3 }; hullPlanRadius(): number } | null
+  private readonly hornTapTarget = { position: new Vector3(), radius: 0 }
   /** Attach pointer/input listeners to the active game canvas (re-run if Game.init replaced it for WebGL 2). */
   bindCanvas(canvas: HTMLCanvasElement = this.game.canvas): void {
     if (this.boundCanvas === canvas) return
@@ -1365,6 +1374,19 @@ export class Shell implements System {
     document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) this.game.input.mouseFire = false }, { signal })
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) canvas.addEventListener(name, () => { this.game.input.mouseFire = false }, { signal })
     window.addEventListener('blur', () => { this.game.input.mouseFire = false }, { signal })
+    // On touch, a finger on your own vehicle sounds its horn for as long as it stays (#847, #1039).
+    mountHornTap(canvas, {
+      active: () => this.playing && !this.userPaused && !this.game.input.suspended && !this.game.input.typing,
+      camera: () => this.game.camera,
+      vehicle: () => {
+        const v = this.hornVehicle?.()
+        if (!v) return null
+        const target = this.hornTapTarget
+        target.position = v.object.position; target.radius = v.hullPlanRadius()
+        return target
+      },
+      horn: down => { if (down) this.game.input.pressHorn('touch'); else this.game.input.releaseHorn('touch') },
+    }, signal, new Vector3())
   }
   private updateRoomLabels(): void {
     this.updateInvite()
@@ -1766,6 +1788,15 @@ export class Shell implements System {
       ? resolveVehicleConfig(canonical, requestedConfig)
       : carryOverVehicleConfig(this.activeVehicleKind, this.activeVehicleConfig, canonical, savedTarget)
     if (sameKind && config === this.activeVehicleConfig) return
+    // A vehicle whose body is still on its way is built parked first, and the switch follows once
+    // the body has mounted out of sight: the player never drives a stand-in that then changes
+    // (#1025). The latest choice wins; an earlier one still waiting is dropped.
+    const turn = ++this.vehiclePrepareTurn
+    const body = this.vehicleSwap ? this.vehiclePrepare?.(kind, config) : null
+    if (body) {
+      void body.then(() => { if (turn === this.vehiclePrepareTurn) this.switchVehicle(kind, requestedConfig) })
+      return
+    }
     const nextConfigs = { ...(this.choice.vehicleConfigs ?? {}) }
     if (config > 0) nextConfigs[kind] = config; else delete nextConfigs[kind]
     const savedConfigs = Object.keys(nextConfigs).length ? nextConfigs : undefined
@@ -1820,6 +1851,10 @@ export class Shell implements System {
   private vehicleSwap?: (kind: VehicleKind, config?: number) => Vehicle | null
   /** main.ts hands over the in-place vehicle swap. Without it the selector reloads the page. */
   setVehicleSwap(swap: (kind: VehicleKind, config?: number) => Vehicle | null): void { this.vehicleSwap = swap }
+  private vehiclePrepare?: (kind: VehicleKind, config?: number) => Promise<void> | null
+  private vehiclePrepareTurn = 0
+  /** How the game readies a vehicle before a switch: null when it can be shown now (VehicleSwapper.prepare). */
+  setVehiclePrepare(prepare: (kind: VehicleKind, config?: number) => Promise<void> | null): void { this.vehiclePrepare = prepare }
   setLoadingMessages(messages: string[]): void { bootLoading?.setMessages(messages) }
   setParamPanel(panel: ParamPanel): void { this.paramPanel = panel }
   showPanel(id: string): void {
@@ -1877,6 +1912,7 @@ export class Shell implements System {
     if (this.dropping) return
     this.stopAttract()
     if (this.started) {
+      if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
       if (this.leftWorld && descend && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         void this.descent(galaxyId)
       } else this.closeMenu()
@@ -1977,6 +2013,15 @@ export class Shell implements System {
   /** True from a drop's tap until the player is on the ground. */
   private dropping = false
   private leftWorld = false
+  /**
+   * The player-made public planet this player was the last to leave. The room service retires it then, so
+   * there is nothing to return to: the lobby offers the standing planet of that kind instead (#974).
+   */
+  private retiredRoom?: string
+  private get returnIsGone(): boolean {
+    return this.leftWorld && this.retiredRoom !== undefined && this.sessionNet()?.room === this.retiredRoom
+      && this.canSwitchPublicPlanet(currentPlanet().id)
+  }
   /** True while a descent into a world or an ascent out of one is running. */
   get transitioning(): boolean { return this.dropping || this.savedEntering }
   /** A saved world is being entered (enterSavedWorld): it opens in a private room of its own. */
@@ -1988,6 +2033,8 @@ export class Shell implements System {
     this.closeAbout()
     this.lobbyAddress?.showLobby()
     if (this.exitAsking) this.setExitAsking(false)
+    const enter = this.element.querySelector<HTMLButtonElement>('.shell-play')
+    if (enter) enter.textContent = this.returnIsGone ? 'Enter World ›' : 'Return to Game ›'
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     setNativeGameState(false, 'none')
     this.releaseCursor()
@@ -2391,6 +2438,7 @@ export class Shell implements System {
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
     this.lobbySpotlight?.close(false)
+    if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
     if (this.leftWorld) { void this.enterWithoutFlight(undefined, false, { arrivalCue: false }); return }
     recordInvitedPlay()
     // A welcome may have replaced the proposed recipe. Only replace the previous
@@ -2633,7 +2681,10 @@ export class Shell implements System {
       this.leftWorld = true
       clearMushroomTrips()
       this.onLeaveWorld?.()
-      this.sessionNet()?.leaveWorld()
+      const net = this.sessionNet()
+      // Bots do not keep a planet: with no other person here, leaving retires one a player made.
+      this.retiredRoom = net && createdPublicRoom(net.room) && [...net.players.keys()].every(id => id === net.id || isBotId(id)) ? net.room : undefined
+      net?.leaveWorld()
       void this.ascent()
     }
     else this.element.querySelector<HTMLButtonElement>(this.userPaused ? '.pause-exit' : '.exit-world')?.focus({ preventScroll: true })
@@ -4684,11 +4735,7 @@ export class Shell implements System {
         const world = worlds.find(w => w.id === id)
         return world && !world.forming ? world.recipe ?? world.id : undefined
       },
-      nameOf: id => {
-        if (this.planetCardEntry?.id === id) return this.planetCardEntry.name
-        const world = worlds.find(w => w.id === id)
-        return world && !world.forming ? planetLabelText(world).name : undefined
-      },
+      pinnedNameOf: id => this.planetCardEntry?.id === id ? this.planetCardEntry.name : undefined,
       onShown: shownId => {
         for (const [key, chip] of chips) chip.classList.toggle('is-card-open', key === shownId)
       },
@@ -5879,6 +5926,7 @@ export class Shell implements System {
   private lastQualityLevel = -1
   private lastGfxLevelVal: unknown = null
   private lastFrostLevel = -1
+  private lastGlassBlur: boolean | null = null
   private lastFrostPlaying = false
   private bootSettled = false
   private lastLobbySeed: number | null = null
@@ -5994,14 +6042,15 @@ export class Shell implements System {
     const qLevel = qualityLevel()
     const gfxVal = graphicsLevel.value
     const liveLevel = levelNumber(qualityParam.value)
-    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal || liveLevel !== this.lastFrostLevel || this.playing !== this.lastFrostPlaying) {
+    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal || liveLevel !== this.lastFrostLevel || glassBlur.value !== this.lastGlassBlur || this.playing !== this.lastFrostPlaying) {
       this.lastQualityLevel = qLevel
       this.lastGfxLevelVal = gfxVal
       this.lastFrostLevel = liveLevel
+      this.lastGlassBlur = glassBlur.value
       this.lastFrostPlaying = this.playing
       const gfxNum = qLevel >= 2 ? 0 : levelNumber(gfxVal)
-      // In play below High the glass drops its blur (#810, hudFrost.ts).
-      const frost = uiFrostState({ budgetFrost: qualityBudget().uiFrost, ladderStep: qLevel, level: liveLevel, playing: this.playing })
+      // In play below High the glass drops its blur (#810, hudFrost.ts). GlassPost reads the same setting.
+      const frost = uiFrostState({ budgetFrost: qualityBudget().uiFrost, ladderStep: qLevel, blurInPlay: glassBlur.value, playing: this.playing })
       if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
       if (this.lastDocGfxNum !== gfxNum) { this.lastDocGfxNum = gfxNum; document.documentElement.dataset.gfx = String(gfxNum) }
     }

@@ -4,6 +4,8 @@ import { NEWSLETTER_URL } from '../newsletter'
 import { ACCORDION_ARROW } from '../accordionArrow'
 import { frozenResourceURL } from '../../core/frozenResources'
 import { GEAR_DESCRIPTIONS, GEAR_LABELS } from '../../gear/Gear'
+import { gatewayGunOffered } from '../../gear/portal/params'
+import { params } from '../../../shared/params'
 import { VEHICLE_GLYPHS } from '../VehicleChoice'
 import { WELCOME_SHOTS } from './shots.generated'
 import { ringHtml, wireRing, type RingShot } from './ring'
@@ -32,7 +34,7 @@ const machineGlyph = (id: 'buggy-syn3h' | 'jet' | 'hovercraft') => {
   return glyph ? `<svg class="welcome-machine-glyph" viewBox="0 0 24 14" aria-hidden="true" focusable="false"><path d="${glyph}"/></svg>` : ''
 }
 
-/** The five pieces of gear, each with a mark drawn in SVG. Order as the gear rack shows them. */
+/** The pieces of gear, each with a mark drawn in SVG. Order as the gear rack shows them. */
 const GEAR_MARKS: Record<keyof typeof GEAR_LABELS, string> = {
   beam: '<path d="M3 12h11"/><path d="M14 8l6 4-6 4"/><circle cx="3" cy="12" r="1.6"/>',
   bungee: '<circle cx="18" cy="6" r="2.4"/><path d="M16.3 7.7C12 12 9 9 6 14s1 7 3 4"/>',
@@ -41,7 +43,7 @@ const GEAR_MARKS: Record<keyof typeof GEAR_LABELS, string> = {
   pester: '<circle cx="7" cy="9" r="1.8"/><circle cx="11" cy="6" r="1.3"/><circle cx="10" cy="12" r="1.5"/><path d="M13 12h4"/><path d="M15 9l4 3-4 3"/>',
   portal: '<ellipse cx="8" cy="12" rx="4.2" ry="7.2" fill="none" stroke="currentColor" stroke-width="2"/><ellipse cx="16" cy="12" rx="4.2" ry="7.2" fill="none" stroke="currentColor" stroke-width="2" opacity=".7"/>',
 }
-const gearList = (Object.keys(GEAR_LABELS) as (keyof typeof GEAR_LABELS)[]).map(id => `<li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${GEAR_MARKS[id]}</svg><div><strong>${escape(GEAR_LABELS[id])}</strong><span>${escape(GEAR_DESCRIPTIONS[id])}</span></div></li>`).join('')
+const gearList = (Object.keys(GEAR_LABELS) as (keyof typeof GEAR_LABELS)[]).map(id => `<li data-gear="${id}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${GEAR_MARKS[id]}</svg><div><strong>${escape(GEAR_LABELS[id])}</strong><span>${escape(GEAR_DESCRIPTIONS[id])}</span></div></li>`).join('')
 
 /**
  * A phone on its side with the touch controls where the game puts them (TouchControls.ts and
@@ -80,7 +82,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
 </ul>
 <p>Switch machines from the panels whenever you like. On any of them, ${k('Z')} closes a Zorb ball around you: roll it, bounce it, shove your friends with it.</p>
 <h3>Gear</h3>
-<p>Five tools ride in the rack on the left. Pick one with the number keys, or click or tap it in the rack. ${k('L')} or a click in the world uses it; on a phone, <strong>TAG</strong> does. In Explore they are toys. In a match they are tactics.</p>
+<p><span data-gear-count>Five</span> tools ride in the rack on the left. Pick one with the number keys, or click or tap it in the rack. ${k('L')} or a click in the world uses it; on a phone, <strong>TAG</strong> does. In Explore they are toys. In a match they are tactics.</p>
 <ul class="welcome-gear">${gearList}</ul>
 <h3>Ways to play</h3>
 <dl class="welcome-modes">
@@ -102,6 +104,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
       <li><span>${k('1')}<i>to</i>${k('5')}</span>choose gear</li>
       <li><span>${k('Z')}</span>Zorb ball</li>
       <li><span>${k('U')}</span>flip upright, when nearly stopped</li>
+      <li><span>${k('T')}</span>horn, for as long as you hold it</li>
       <li><span>${k('click')}</span>capture the mouse to look round</li>
       <li><span>${k('C')}</span>camera views</li>
       <li><span>${k('H')}</span>this vehicle’s controls</li>
@@ -122,6 +125,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
       <li><span><b class="welcome-pill">TAG</b></span>use it: hold, and drag to aim</li>
       <li><span><b class="welcome-pill">WINGS</b></span>wings; in the jet it reads <b class="welcome-pill">MODE</b> and switches between hover and cruise</li>
       <li><span><b class="welcome-pill">FLIP</b></span>on your side or roof: back onto your wheels</li>
+      <li><span>Your vehicle</span>touch it to sound the horn, hold it to keep it sounding; from inside, the middle of the view</li>
       <li><span><b class="welcome-pill">Controls</b></span>vehicle, game mode, world and chat</li>
     </ul>
   </section>
@@ -211,6 +215,14 @@ export function mountWelcome(body: HTMLElement, options: WelcomeOptions = {}): W
     requestAnimationFrame(openAnchor)
   }
   window.addEventListener('hashchange', () => { if (body.getClientRects().length) reveal() }, { signal: options.signal })
+  // The portal pair is in the guide only while the player's own setting has it in the rack (#1038).
+  const syncGear = () => {
+    body.querySelector<HTMLElement>('[data-gear="portal"]')!.style.display = gatewayGunOffered.value ? '' : 'none'
+    body.querySelector('[data-gear-count]')!.textContent = gatewayGunOffered.value ? 'Six' : 'Five'
+  }
+  syncGear()
+  const unparam = params.onChange(id => { if (id === gatewayGunOffered.def.id) syncGear() })
+  options.signal?.addEventListener('abort', unparam, { once: true })
   const ring = wireRing(body.querySelector<HTMLElement>('.welcome-ring')!, RING_SHOTS, options.signal)
   return { opened: () => { loadShots(body); ring.measure(); reveal() } }
 }

@@ -142,6 +142,25 @@ export class ConiferForest {
   private readonly warm: THREE.InstancedMesh[] = []
   private readonly order: number[] = []
   private readonly dist: Float32Array
+  /** Trees entering a mesh this update: the only ones whose relative order matters (#865). */
+  private readonly fresh: number[] = []
+  private nearest = new Float32Array(16)
+  private readonly byDistance = (a: number, b: number) => this.dist[a] - this.dist[b]
+  /**
+   * The selection before #865: sort every tree in reach by distance on each update. It draws
+   * exactly the same thing, and stays only so tests/world/conifer-selection-865.test.ts can
+   * hold the two side by side.
+   */
+  referenceSort = false
+  /**
+   * Work done by the last update: how many sorts ran, how many trees they held, how many
+   * tree matrices were written and how many meshes had their instance buffers sent again.
+   */
+  readonly work = { sorts: 0, sorted: 0, written: 0, uploads: 0 }
+  /** Which copy of the wrapped world each tree was last drawn in, and whether that changed. */
+  private readonly wrapX: Int16Array
+  private readonly wrapZ: Int16Array
+  private readonly moved: Uint8Array
   private readonly m = new THREE.Matrix4()
   private readonly q = new THREE.Quaternion()
   private readonly p = new THREE.Vector3()
@@ -158,6 +177,9 @@ export class ConiferForest {
     this.count = trees.length
     this.data = new Float32Array(trees.length * STRIDE)
     this.dist = new Float32Array(trees.length)
+    this.wrapX = new Int16Array(trees.length)
+    this.wrapZ = new Int16Array(trees.length)
+    this.moved = new Uint8Array(trees.length)
     this.uniforms.worldSize.value = worldSize
     this.cellsPerSide = Math.max(1, Math.round(worldSize / CELL))
     trees.forEach((t, i) => {
@@ -302,32 +324,21 @@ export class ConiferForest {
     order.length = 0
     const d = this.data
     const seen = span * 2 + 1 >= this.cellsPerSide
-    const visit = (list: number[]) => {
-      for (const i of list) {
-        const o = i * STRIDE
-        let dx = d[o] - cam.x, dz = d[o + 2] - cam.z
-        if (size > 0) { dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size) }
-        const v = this.variants[d[o + 7]]
-        // The material and billboard dissolve by distance to the trunk root.
-        // Only culling and shadows need the scaled crown's centre and radius.
-        const dist = Math.hypot(dx, d[o + 1] - cam.y, dz)
-        if (dist > reach) continue
-        const radius = v.radius * Math.max(d[o + 4], d[o + 5])
-        if (frustum && !(view.shadows && dist < radius + 12)) {
-          this.sphere.center.set(cam.x + dx, d[o + 1] + v.centerY * d[o + 5], cam.z + dz)
-          this.sphere.radius = radius
-          if (!frustum.intersectsSphere(this.sphere)) continue
-        }
-        this.dist[i] = dist
-        order.push(i)
-      }
-    }
-    if (seen) for (const list of this.cells.values()) visit(list)
+    if (seen) for (const list of this.cells.values()) this.visit(list, cam, frustum, view.shadows, reach)
     else for (let z = -span; z <= span; z++) for (let x = -span; x <= span; x++) {
       const list = this.cells.get(this.cellKey(cx + x, cz + z))
-      if (list) visit(list)
+      if (list) this.visit(list, cam, frustum, view.shadows, reach)
     }
-    order.sort((a, b) => this.dist[a] - this.dist[b])
+    const work = this.work
+    work.sorts = work.sorted = work.written = work.uploads = 0
+    // Nothing below needs the trees in reach in distance order: a tree that keeps its level
+    // keeps its slot wherever it stands in the list. Only the trees entering a mesh take slots
+    // nearest first, and they are sorted where they enter (a few on most frames, none on many).
+    if (this.referenceSort) {
+      order.sort(this.byDistance)
+      work.sorts++
+      work.sorted += order.length
+    }
     // Choose each tree's level, then keep every tree in the instance slot it already has
     // while it stays at that level. Motion vectors compare a slot with its own previous
     // matrix (three's previousInstanceMatrix), so re-sorting slots by distance each frame
@@ -341,11 +352,8 @@ export class ConiferForest {
     let target = 0
     if (view.heroCount > 0 && view.heroReach > 0) {
       target = view.heroReach
-      let seen = 0
-      for (const i of order) {
-        if (!this.variants[d[i * STRIDE + 7]].detail) continue
-        if (++seen === view.heroCount) { target = Math.min(target, this.dist[i] + DETAIL_BAND_SHARE * view.heroReach); break }
-      }
+      const nth = this.nthNearestDetail(view.heroCount)
+      if (nth >= 0) target = Math.min(target, nth + DETAIL_BAND_SHARE * view.heroReach)
     }
     // The first update after planting jumps there: the world enters already detailed.
     const step = this.detailPrimed ? Math.max(-DETAIL_RATE, Math.min(DETAIL_RATE, target - this.detailNear)) : target - this.detailNear
@@ -390,26 +398,37 @@ export class ConiferForest {
         mesh.setMatrixAt(slot, HIDDEN)
         dirty = true
       }
+      const fresh = this.fresh
+      fresh.length = 0
       for (const i of want) {
-        let slot = slots.of.get(i)
-        if (slot === undefined) {
-          const reuse = slots.free.values().next()
-          if (!reuse.done) { slot = reuse.value; slots.free.delete(slot) }
-          else if (mesh.count < mesh.instanceMatrix.count) slot = mesh.count++
-          else continue
-          slots.of.set(i, slot)
-          const t = d[i * STRIDE + 6]
-          mesh.setColorAt(slot, this.c.setRGB(t, t * 0.98, t * 0.94))
-        }
-        // Rewritten every time: identical while the tree stays put, moved a world's width
-        // when the camera crosses the seam.
-        const o = i * STRIDE
-        let x = d[o], z = d[o + 2]
-        if (size > 0) { x -= size * Math.round((x - cam.x) / size); z -= size * Math.round((z - cam.z) / size) }
-        const yaw = d[o + 3] / 2
-        this.q.set(0, Math.sin(yaw), 0, Math.cos(yaw))
-        this.m.compose(this.p.set(x, d[o + 1], z), this.q, this.s.set(d[o + 4], d[o + 5], d[o + 4]))
-        mesh.setMatrixAt(slot, this.m)
+        const slot = slots.of.get(i)
+        if (slot === undefined) { fresh.push(i); continue }
+        // A tree that keeps its slot has the same matrix as last time unless the camera
+        // crossed the seam and it is now drawn a world's width away. Writing it again only
+        // sent an unchanged buffer to the GPU on every camera move.
+        if (!this.moved[i] && !this.referenceSort) continue
+        this.place(mesh, slot, i, cam)
+        work.written++
+        dirty = true
+      }
+      // Entering trees take free slots nearest first, ties in the order they were visited
+      // (the sort is stable), exactly as when the whole list was sorted.
+      if (fresh.length > 1 && !this.referenceSort) {
+        fresh.sort(this.byDistance)
+        work.sorts++
+        work.sorted += fresh.length
+      }
+      for (const i of fresh) {
+        let slot: number
+        const reuse = slots.free.values().next()
+        if (!reuse.done) { slot = reuse.value; slots.free.delete(slot) }
+        else if (mesh.count < mesh.instanceMatrix.count) slot = mesh.count++
+        else continue
+        slots.of.set(i, slot)
+        const t = d[i * STRIDE + 6]
+        mesh.setColorAt(slot, this.c.setRGB(t, t * 0.98, t * 0.94))
+        this.place(mesh, slot, i, cam)
+        work.written++
         dirty = true
       }
       // Give back trailing empty slots so the draw does not grow without end.
@@ -418,6 +437,7 @@ export class ConiferForest {
       // An empty level is not drawn at all (no zero-count draw, one draw call fewer).
       mesh.visible = mesh.count > 0
       if (!dirty || !mesh.count) continue
+      work.uploads++
       mesh.instanceMatrix.clearUpdateRanges()
       mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16)
       mesh.instanceMatrix.needsUpdate = true
@@ -425,6 +445,71 @@ export class ConiferForest {
       mesh.instanceColor!.addUpdateRange(0, mesh.count * 3)
       mesh.instanceColor!.needsUpdate = true
     }
+  }
+
+  /** Gather the trees of one cell that are in reach and in view, with their distances. */
+  private visit(list: number[], cam: THREE.Vector3, frustum: THREE.Frustum | null, shadows: boolean, reach: number): void {
+    const d = this.data, size = this.worldSize
+    for (const i of list) {
+      const o = i * STRIDE
+      let dx = d[o] - cam.x, dz = d[o + 2] - cam.z
+      let kx = 0, kz = 0
+      if (size > 0) { kx = Math.round(dx / size); kz = Math.round(dz / size); dx -= size * kx; dz -= size * kz }
+      const v = this.variants[d[o + 7]]
+      // The material and billboard dissolve by distance to the trunk root.
+      // Only culling and shadows need the scaled crown's centre and radius.
+      const dist = Math.hypot(dx, d[o + 1] - cam.y, dz)
+      if (dist > reach) continue
+      const radius = v.radius * Math.max(d[o + 4], d[o + 5])
+      if (frustum && !(shadows && dist < radius + 12)) {
+        this.sphere.center.set(cam.x + dx, d[o + 1] + v.centerY * d[o + 5], cam.z + dz)
+        this.sphere.radius = radius
+        if (!frustum.intersectsSphere(this.sphere)) continue
+      }
+      // The same rounding `place` uses. A tree gathered on the last update too (every tree
+      // that kept a slot was) compares against the copy it was drawn in then.
+      this.moved[i] = kx !== this.wrapX[i] || kz !== this.wrapZ[i] ? 1 : 0
+      this.wrapX[i] = kx
+      this.wrapZ[i] = kz
+      this.dist[i] = dist
+      this.order.push(i)
+    }
+  }
+
+  /**
+   * Distance of the `n`th nearest gathered tree that has a detail layer, or -1 when there are
+   * fewer (or `n` is not a whole number, which the old count never reached either). Keeps the
+   * `n` smallest distances in a short sorted run instead of sorting every tree.
+   */
+  private nthNearestDetail(n: number): number {
+    if (!Number.isInteger(n) || n < 1) return -1
+    if (this.nearest.length < n) this.nearest = new Float32Array(n)
+    const near = this.nearest, d = this.data
+    let filled = 0
+    for (const i of this.order) {
+      if (!this.variants[d[i * STRIDE + 7]].detail) continue
+      const dist = this.dist[i]
+      if (filled === n && !(dist < near[n - 1])) continue
+      let at = filled < n ? filled++ : n - 1
+      for (; at > 0 && near[at - 1] > dist; at--) near[at] = near[at - 1]
+      near[at] = dist
+    }
+    return filled === n ? near[n - 1] : -1
+  }
+
+  /**
+   * Write a tree's matrix into its slot. Rewritten every time: identical while the tree stays
+   * put, moved a world's width when the camera crosses the seam.
+   */
+  private place(mesh: THREE.InstancedMesh, slot: number, i: number, cam: THREE.Vector3): void {
+    const d = this.data, size = this.worldSize
+    const o = i * STRIDE
+    let x = d[o], z = d[o + 2]
+    if (size > 0) { x -= size * Math.round((x - cam.x) / size); z -= size * Math.round((z - cam.z) / size) }
+    const yaw = d[o + 3] / 2
+    this.q.set(0, Math.sin(yaw), 0, Math.cos(yaw))
+    this.m.compose(this.p.set(x, d[o + 1], z), this.q, this.s.set(d[o + 4], d[o + 5], d[o + 4]))
+    mesh.setMatrixAt(slot, this.m)
   }
 
   dispose(): void {
