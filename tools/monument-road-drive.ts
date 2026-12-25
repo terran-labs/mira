@@ -32,9 +32,10 @@
  * is all there is to turn on, and the furthest wheel from the centreline says if it was enough.
  *
  * --from-base drives from the place a new player stands, beside the planet's base, to the monument
- * or to the summit road's end. The way is the bots' route map's, kept off the base's walls, and the
- * base stands in the world as the game builds it. --recipe takes the planet as an older link opens
- * it. --grade is the steepest ground the way may take; the bots' own limit is 0.45.
+ * or to the summit road's end. The way is the bots' route map's, kept off the base's walls, and
+ * where that map finds none it is the roads'. The base stands in the world as the game builds it.
+ * --recipe takes the planet as an older link opens it. --grade is the steepest ground the way may
+ * take; the bots' own limit is 0.45.
  */
 import { params, worldGravity } from '../shared/params'
 import { initPhysics } from '../src/core/physics'
@@ -120,17 +121,31 @@ if (goal) {
     }
     const sea = data.settings.dry > 0 ? -Infinity : Number(recipe.values['world.lavaAltitude'] ?? 0), terrain = terrainOf(data, sea)
     const map = createNavigator({ ...terrain, heightAt: (x, z) => sampler.heightAt(x, z) + (walls.has(cellKey(x, z)) ? 40 : 0) })
-    const maxGrade = Number(arg('--grade') ?? GROUND.maxGrade), route = map.route(from, to, { ...GROUND, maxGrade })
-    if (!route?.reached) { console.log(`${world}: NO WAY from the base to the ${goal} on ground under a grade of ${maxGrade}; the route map ends ${route ? Math.round(Math.hypot(route.points.at(-1)!.x - to.x, route.points.at(-1)!.z - to.z)) + ' m short' : 'at its start'}`); bad = true; continue }
+    const maxGrade = Number(arg('--grade') ?? GROUND.maxGrade)
+    let route = map.route(from, to, { ...GROUND, maxGrade }), byRoad: { x: number; z: number }[] = [], how = ''
+    if (!route?.reached) {
+      const short = route ? `${Math.round(Math.hypot(route.points.at(-1)!.x - to.x, route.points.at(-1)!.z - to.z))} m short` : 'at its start'
+      // A person would take the road: to the nearest road the map can reach, then along the roads.
+      const near = data.roads.flatMap(r => r.points.filter((_, i) => i % 8 === 0)).sort((a, b) => Math.hypot(a.x - from.x, a.z - from.z) - Math.hypot(b.x - from.x, b.z - from.z))
+      for (const p of near.slice(0, 60)) {
+        const first = map.route(from, p, { ...GROUND, maxGrade }), then = first?.reached && wayByRoad(data.roads, p, to)
+        if (first && then) { route = first; byRoad = then.line; break }
+      }
+      // Where the map refuses the very road that gets there.
+      const refused = byRoad.filter(p => !map.passable(p.x, p.z, { ...GROUND, maxGrade }))
+      const wet = refused.filter(p => terrain.liquidHeightAt(p.x, p.z) > sampler.heightAt(p.x, p.z) - 0.5).length
+      how = `; the route map alone ends ${short} under a grade of ${maxGrade}${refused.length ? `, and refuses ${refused.length} points of the road, ${wet} of them wet, the first at x ${refused[0].x.toFixed(0)} z ${refused[0].z.toFixed(0)}` : ''}`
+      if (!byRoad.length) { console.log(`${world}: NO WAY from the base to the ${goal}, over the ground or by road${how}`); bad = true; continue }
+    }
     // The driver looks a few points ahead, so the way is given to it every 4 m like a road.
-    const corners = [from, ...route.points.slice(1), ...own.slice(1)], line = [{ x: from.x, z: from.z }]
+    const corners = [from, ...route!.points.slice(1), ...byRoad, ...own.slice(1)], line = [{ x: from.x, z: from.z }]
     for (let i = 1; i < corners.length; i++) {
       const a = corners[i - 1], b = corners[i], n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.z - a.z) / 4))
       for (let k = 1; k <= n; k++) line.push({ x: a.x + (b.x - a.x) * k / n, z: a.z + (b.z - a.z) * k / n })
     }
     const d = driveLine(data, sampler, line, normalPace(), worldGravity.value, w => attachSpaceBaseCollider(w, built, { x: base.x, y: base.y, z: base.z }, base.yaw))
     if (!d.reached) bad = true
-    console.log(`${world} from the base to the ${goal}: ${d.reached ? 'ARRIVED' : `${d.flipped ? 'FLIPPED' : 'STOPPED'} ${d.along.toFixed(0)} m along at x ${d.x.toFixed(0)} z ${d.z.toFixed(0)} (${d.why})`}; route ${d.length.toFixed(0)} m, ${d.seconds.toFixed(0)} s, mean ${(d.along / Math.max(1, d.seconds)).toFixed(1)} m/s; longest air ${d.air.toFixed(2)} s; strayed ${d.off.toFixed(1)} m at most`)
+    console.log(`${world} from the base to the ${goal}: ${d.reached ? 'ARRIVED' : `${d.flipped ? 'FLIPPED' : 'STOPPED'} ${d.along.toFixed(0)} m along at x ${d.x.toFixed(0)} z ${d.z.toFixed(0)} (${d.why})`}; route ${d.length.toFixed(0)} m, ${d.seconds.toFixed(0)} s, mean ${(d.along / Math.max(1, d.seconds)).toFixed(1)} m/s; longest air ${d.air.toFixed(2)} s; strayed ${d.off.toFixed(1)} m at most${how}`)
   }
   process.exit(bad ? 1 : 0)
 }
