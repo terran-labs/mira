@@ -45,7 +45,10 @@ describe.each([[7, 2], [23, 2], [29, 1]])('on Alpine seed %i, revision %i', (see
   const bands = planGoats(data, sampler, TUNING, openGround(data, [cliffs]))
 
   it('no goat walks or stands inside a cliff, nose to tail', () => {
-    expect(inside(walls.map(({ x, z }) => [x, z]), .75).length, 'cliffs found by standing in the middle of each').toBeGreaterThan(walls.length / 2)
+    for (const [k, [, own]] of shells.entries()) {
+      const mine = walls.filter(own)
+      if (mine.length) expect(inside(mine.map(({ x, z }) => [x, z]), .75).length, `${k ? 'knobs' : 'walls'} found by standing in the middle of each`).toBeGreaterThan(mine.length / 2)
+    }
     expect(bands.homes.length, 'bands').toBeGreaterThan(0)
     for (const [k, band] of bands.plan.groups.entries()) for (const [m, { spec: { scale }, legs }] of band.members.entries()) {
       const spots = legs.flatMap(({ path: { n, x, z, hx, hz } }) => Array.from({ length: n }, (_, i) => i).filter(i => i % 4 === 0 || i === n - 1)
