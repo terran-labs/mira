@@ -113,7 +113,7 @@ import { createStarBlooms } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
 import { ObsidianFlora } from './obsidianFlora/ObsidianFlora'
 import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
-import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
+import { BiomeFloraSystem, LOOK_DESERT } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { MoonMarker } from './MoonMarker'
 import type { RockShell } from './graniteBoulders/rockShell'
@@ -928,10 +928,17 @@ export class ProceduralTerrain implements Terrain {
     // The Alpine forest, if its worker has answered by now: planted here it is not part of the entry.
     yield* this.trees.plantReadySteps()
 
+    // Checking the water in Grottos.update can itself signal that the sea has
+    // settled. Join that change before sampling the Desert canopy in the open.
+    let desertChange: { mushrooms?: () => boolean } | undefined
     // Fire and Glacial reserve the mushrooms before planning both plants and homes.
     // Update them together so an arriving player gets the same world as the host.
     this.grottos.onLayoutChange = replant => {
       const look = this.data.settings.look
+      if (look === LOOK_DESERT && desertChange) {
+        desertChange.mushrooms = replant
+        return
+      }
       if (look !== LOOK_GLACIAL && look !== 0) { replant(); return }
       const apply = () => {
         if (this.disposed || !replant()) return
@@ -998,12 +1005,18 @@ export class ProceduralTerrain implements Terrain {
       this.waterLevelMapVersion = -1
       this.ensureWaterLevelMap()
       this.tropicFlora.syncSeaLevel()
-      if (this.biomeFlora.seaChanged) {
+      if (this.biomeFlora.seaChanged && !desertChange) {
         const data = this.data
+        desertChange = {}
         const apply = () => {
-          if (this.disposed || this.data !== data || !this.biomeFlora.seaChanged) return
-          this.biomeFlora.replant()
-          this.grottos.rebuild()
+          const replant = desertChange?.mushrooms
+          desertChange = undefined
+          if (this.disposed) return
+          const changed = this.data === data && this.biomeFlora.seaChanged
+          if (changed) this.biomeFlora.replant()
+          // The deferred callback also clears the grottos' pending flag. A
+          // smaller tide change can miss their rounded key but move a tree.
+          if (!replant?.() && changed) this.grottos.rebuild()
         }
         if (game.quality) game.quality.preparePostChange('Moving the Desert plants', apply)
         else apply()
