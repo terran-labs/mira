@@ -15,11 +15,11 @@
  * fog (terminatorNodes.ts caches it per shader build).
  */
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, texture, uniform, vec2, wgslFn } from 'three/tsl'
+import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, smoothstep, texture, uniform, vec2, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -363,6 +363,12 @@ export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(rende
   return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 
+/** (light.nightGroundOwnColour, light.nightGroundRelief) for the open ground's night minimum (#1035). */
+const openShapeValue = new Vector2()
+export const openGroundMinimumShape: N = uniform(openShapeValue).setGroup(renderGroup).onRenderUpdate(() => {
+  const own = nightGroundOwnColour.value, relief = nightGroundRelief.value
+  return openShapeValue.set(Number.isFinite(own) ? Math.min(1, Math.max(0, own)) : 0, Number.isFinite(relief) ? Math.max(0, relief) : 0)
+})
 /**
  * The same minimum for what stands on the ground (sky/dimLightNodes.ts, #1156): the radiance that shows as the
  * setting through the tone curve that is really on screen.
@@ -414,6 +420,23 @@ const nightSkyU: N = uniform(nightSkyValue).setGroup(renderGroup).onRenderUpdate
 export const nightFaceLight = (n: N, skyShare: N | null = null): N => {
   const sky = dot(n, nightSkyU.xyz).add(nightSkyU.w).max(0)
   return (skyShare ? sky.mul(skyShare) : sky).add(dot(n, nightKeyU).max(0))
+}
+const nightUpValue = new Vector3()
+/** Straight up in view space. */
+const nightUpU: N = uniform(nightUpValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  nightUpValue.set(0, 1, 0)
+  return frame.camera ? nightUpValue.transformDirection(frame.camera.matrixWorldInverse) : nightUpValue
+})
+/**
+ * How many times the ground's night minimum a surface takes: 1 on the darkest, more on paler ground (#1035), and
+ * the more only as the night's light falls on the face (`light`, its nightFaceLight), so cliffs and the far sides of
+ * boulders and dunes keep their shade. The same arithmetic as nightReliefOnFace and nightMinimumShare
+ * (skyAccessParams.ts). The minimum the ground emits and the part a hill's shadow gives back (sky/dimLightNodes.ts)
+ * must both use this, or pale ground in shade comes out darker than turf.
+ */
+export const openGroundMinimumRise = (reflectance: N, n: N, light: N): N => {
+  const face = light.add(NIGHT_RELIEF_LEAST).div(nightGroundLightU.add(NIGHT_RELIEF_LEAST)).min(NIGHT_RELIEF_FACE_MAX).mul(smoothstep(NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, dot(n, nightUpU)))
+  return openGroundMinimumShape.y.mul(smoothstep(NIGHT_RELIEF_FROM, NIGHT_RELIEF_TO, reflectance)).mul(face).add(1)
 }
 /** 1 while the directional light is the starlight key, 0 while it is the sun. */
 export const keyIsSkyU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.keyIsSky)

@@ -1,21 +1,46 @@
 import { Fn, If, color, diffuseColor, dot, float, mix, positionView, positionViewDirection, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3, fastNoise3 } from '../../../core/shaderF16'
-import { nightFaceLight, openGroundMinimumRadiance } from '../caves/skyAccessNodes'
+import { nightFaceLight, openGroundMinimumRadiance, openGroundMinimumRise, openGroundMinimumShape } from '../caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../caves/skyAccessParams'
 import { dimReflectance } from '../../sky/dimLightNodes'
 import type { GroundNode } from '../material'
 
-/** The outdoor part of the ground's night minimum. Do not bind the cave
- * access field on exposed walls. Only add what the sky leaves unlit.
+/**
+ * The outdoor part of the ground's night minimum. Do not bind the cave
+ * access field on exposed walls. Only add what the sky's own light falls short by.
+ *
+ * A minimum light, not a minimum grey (#1035): it takes the surface's own hue
+ * (light.nightGroundOwnColour) and is a little brighter on paler ground
+ * (light.nightGroundRelief), so ground the night leaves black keeps its colour and
+ * its light and dark instead of becoming one flat sheet. Paler ground never comes out
+ * darker than darker ground on the same slope, and the extra falls as starlight does, so
+ * hills and rock keep their shape. The same arithmetic as nightMinimumShare (skyAccessParams.ts).
+ * Plants call this too, so a blade takes the minimum of the ground it stands on. Nothing
+ * runs by day: the radiance is 0.
  * A material that adds this itself sets `userData.ownNightMinimum`, or the sky light
- * (terminatorNodes.ts) adds the minimum light of everything else on top (#1156). */
+ * (terminatorNodes.ts) adds the minimum light of everything else on top (#1156).
+ */
 export function outdoorMinimum(viewNormal: GroundNode) {
   const form = viewNormal.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).toVar()
-  const open = openGroundMinimumRadiance.mul(form).toVar()
-  const weights = vec3(0.2126, 0.7152, 0.0722)
-  const already = dimReflectance(diffuseColor.rgb).mul(nightFaceLight(viewNormal))
-  const openLum = dot(open, weights).max(1e-6)
-  return { form, floor: open.mul(float(1).sub(already.div(openLum)).clamp(0, 1)) }
+  const floor = Fn(() => {
+    const out = vec3(0).toVar()
+    const weights = vec3(0.2126, 0.7152, 0.0722)
+    const minLum = dot(openGroundMinimumRadiance, weights).toVar()
+    If(minLum.greaterThan(1e-7), () => {
+      const own = vec3(diffuseColor.rgb).toVar()
+      const reflectance = dot(own, weights).toVar()
+      const light = nightFaceLight(viewNormal).toVar()
+      const lit = dimReflectance(own).mul(light).div(minLum.mul(form))
+      const share = openGroundMinimumRise(reflectance, viewNormal, light).sub(lit).max(0)
+      // Both hues at unit luminance, so the mix changes colour and not brightness. A near-black
+      // surface has no hue worth scaling up: it keeps the cool tint.
+      const cool = openGroundMinimumRadiance.div(minLum)
+      const hue = mix(cool, own.div(reflectance.max(1e-4)).min(vec3(3)), openGroundMinimumShape.x.mul(smoothstep(0.002, 0.012, reflectance)))
+      out.assign(hue.mul(minLum).mul(form).mul(share))
+    })
+    return out
+  })()
+  return { form, floor }
 }
 
 // Solid 3D grain has the same scale across all three projections. Keep

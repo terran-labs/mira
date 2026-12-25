@@ -56,6 +56,83 @@ export const nightGroundMinimum = defineParam({
   id: 'light.nightGroundMinimum', label: 'Open ground at night never goes black: least brightness on screen', group: 'Light', scope: 'client',
   default: 0.03, min: 0, max: 0.2, step: 0.005,
 })
+/**
+ * How much of a surface's own colour the open ground's night minimum keeps (#1035). The owner, 24 December
+ * 2026, of an Alpine meadow before dawn: "It looks very, very odd under the moonlight. Almost just like a
+ * gray sheet." At night level 0.25 starlight on level meadow shows as 0 to 2 of 255, so the whole meadow
+ * was the minimum, and the minimum was one cool grey whatever lay under it. 0 is that grey; 1 gives the
+ * minimum the surface's own hue, so a meadow is dark green and sand is dark sand.
+ */
+export const nightGroundOwnColour = defineParam({
+  id: 'light.nightGroundOwnColour', label: 'Open ground at night: how much of its own colour the minimum keeps', group: 'Light', scope: 'client',
+  default: 0.5, min: 0, max: 1, step: 0.05,
+})
+/**
+ * How much brighter the night minimum is on paler ground than on the darkest (#1035), so ground held up
+ * by the minimum keeps its light and dark patches and does not read as a flat sheet. The night's own light
+ * counts towards it, so ground the stars already show past its minimum takes nothing more. It falls on a face as
+ * starlight does (nightReliefOnFace): level rock rises with the palest turf, a cliff does not rise at all.
+ * The darkest ground still shows light.nightGroundMinimum, never less. 0 is one brightness for everything.
+ */
+export const nightGroundRelief = defineParam({
+  id: 'light.nightGroundRelief', label: 'Open ground at night: how much brighter the minimum is on paler ground', group: 'Light', scope: 'client',
+  default: 0.55, min: 0, max: 2, step: 0.05,
+})
+/**
+ * The reflectance (luminance) over which the relief rises from none to all of it: dark humus to pale turf.
+ * Measured on the owner's Alpine meadow, turf and blades lie between 0.034 and 0.104 and its rock above 0.17.
+ * The range used to end at 0.25, which spent the relief on rock and left the whole meadow one flat green.
+ */
+export const NIGHT_RELIEF_FROM = 0.03
+export const NIGHT_RELIEF_TO = 0.11
+/**
+ * How far a face must look up to take the relief: none below the first cosine with straight up, all of it above
+ * the second. Level ground, dunes and meadow slopes take it, cliffs do not.
+ */
+export const NIGHT_RELIEF_UP_FROM = 0.35
+export const NIGHT_RELIEF_UP_TO = 0.75
+/** The most a face turned to the starlight key takes, as a multiple of level ground's relief. */
+export const NIGHT_RELIEF_FACE_MAX = 1.5
+/** Added to both sides of the light's ratio (radiance before exposure), so a sky with no light at all leaves level ground its relief. */
+export const NIGHT_RELIEF_LEAST = 1e-6
+
+/**
+ * The share of the relief a face takes (#1035): 1 on level ground, less on a face the night's light falls on less,
+ * none on a cliff. `up` is the cosine between the face and straight up, `light` the night's light on the face and
+ * `level` the same on level ground (nightLightOnFace). One relief for every face lit mountains and boulders to a
+ * single tone and turned them into flat grey cut-outs; falling as starlight does, it leaves them their shape.
+ */
+export function nightReliefOnFace(up: number, light: number, level: number): number {
+  const t = Math.min(1, Math.max(0, (up - NIGHT_RELIEF_UP_FROM) / (NIGHT_RELIEF_UP_TO - NIGHT_RELIEF_UP_FROM)))
+  const share = (Math.max(0, light) + NIGHT_RELIEF_LEAST) / (Math.max(0, level) + NIGHT_RELIEF_LEAST)
+  return Math.min(NIGHT_RELIEF_FACE_MAX, share) * t * t * (3 - 2 * t)
+}
+
+/**
+ * The open ground's night minimum for a surface, as a multiple of the minimum's own luminance: what the
+ * shader adds (alpineCliffs/surface.ts outdoorMinimum), and the tests read.
+ * `reflectance` is the surface's luminance, `lit` what the night's own light already shows of it as a
+ * share of the minimum. Never under `1 - lit` for any surface: the darkest ground keeps the full minimum.
+ * What shows, `lit` and this together, never falls as the ground gets paler. A share that faded with `lit`
+ * did: a pale streak came out darker than the turf round it, inside a bright rim.
+ * `face` is the share of the relief this face takes (nightReliefOnFace), 1 on level ground.
+ */
+export function nightMinimumShare(reflectance: number, lit: number, relief: number, face = 1): number {
+  const t = Math.min(1, Math.max(0, (reflectance - NIGHT_RELIEF_FROM) / (NIGHT_RELIEF_TO - NIGHT_RELIEF_FROM)))
+  return Math.max(0, 1 + Math.max(0, relief) * Math.max(0, face) * t * t * (3 - 2 * t) - Math.max(0, lit))
+}
+
+/**
+ * What ground shows at night, as a multiple of the minimum, where a hill's shadow leaves `skyShare` of the sky's
+ * light (#1156): the light that is there, the minimum it emits as if in the open, and what the shade took of it
+ * given back (sky/dimLightNodes.ts dimMinimumLight). What is given back must rise with the ground's paleness as
+ * the minimum does, or a pale streak in shade comes out darker than the turf beside it (#1035).
+ */
+export function nightGroundShown(reflectance: number, lit: number, skyShare: number, relief: number, face = 1): number {
+  const here = lit * skyShare, need = nightMinimumShare(reflectance, 0, relief, face)
+  return here + nightMinimumShare(reflectance, lit, relief, face) + Math.min(lit, need) - Math.min(here, need)
+}
+
 /** The open-ground minimum is held at least this many times the cave minimum, so caves stay darker. */
 export const OPEN_OVER_CAVE = 1.5
 /** The open ground's on-screen minimum for given settings: never under OPEN_OVER_CAVE times the cave's. */

@@ -4,7 +4,7 @@
  */
 import { Vector2, type Material, type NodeBuilder } from 'three/webgpu'
 import { Fn, If, diffuseColor, dot, float, max, min, normalView, pow, renderGroup, uniform, vec3 } from 'three/tsl'
-import { nightFaceLight, nightGroundLightU, openGroundMinimumRadiance, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
+import { nightFaceLight, nightGroundLightU, openGroundMinimumRadiance, openGroundMinimumRise, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_GROUND_PART, DIM_LEAST, dimLight } from './dimLight'
 
@@ -81,6 +81,7 @@ export function dimMinimumLight(material: Material, skyShare: N | null): N {
     return standingMinimumRadiance.div(dot(diffuseColor.rgb, WEIGHTS).mul(dimGainOf(diffuseColor.rgb, 1, gainMax(material))).max(dimU.y)).sub(here).max(0).mul(Math.PI)
   }
   if (!skyShare) return null
-  const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(CAVE_MIN_EDGE).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
-  return min(nightFaceLight(normalView), need).sub(min(nightFaceLight(normalView, skyShare), need)).mul(Math.PI)
+  const open = nightFaceLight(normalView).toVar()
+  const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(CAVE_MIN_EDGE).mul(openGroundMinimumRise(dot(diffuseColor.rgb, WEIGHTS), normalView, open)).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
+  return min(open, need).sub(min(nightFaceLight(normalView, skyShare), need)).mul(Math.PI)
 }
