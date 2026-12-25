@@ -22,6 +22,8 @@ import { WhaleSharks } from './WhaleSharks'
 export interface WhaleSharkGameHooks {
   /** The generated world in play, or null before one exists. */
   data(): TerrainData | null
+  /** True while the settings are already the next world's and `data` is still the last one's. */
+  awaitsGround?(): boolean
   /** This player's vehicle position. */
   vehicle(out: THREE.Vector3): THREE.Vector3
   /** This player's room id (0 offline). */
@@ -44,7 +46,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     // The settled sea (the target of its glide), so a rising sea replans once, not every frame.
     const sea = { sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() }
     const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${JSON.stringify(o)}`
-    if (data && (data !== lastData || k !== key)) {
+    if (data && (data !== lastData || k !== key) && !hooks.awaitsGround?.()) {
       lastData = data
       key = k
       plan = planWorldWhaleSharks(data, sea, o)

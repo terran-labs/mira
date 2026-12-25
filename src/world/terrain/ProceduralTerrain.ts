@@ -1152,6 +1152,13 @@ export class ProceduralTerrain implements Terrain {
   private slowSystem: SlowSystem | null = null
   /** Asked by those systems. Once the rebuild has ended, what comes up is theirs again. */
   private readonly leavesSlowWork = (): boolean => this.spreadsSlowWork && !this.ready
+  /**
+   * True from such a change of the settings until its ground is in: they are the next world's already, and
+   * whatever is worked out from both together would be of a world that never exists.
+   */
+  get awaitsGround(): boolean { return this.spreadsSlowWork && (this.pending || (this.building !== 0 && this.groundOf !== this.building)) }
+  /** The staged rebuild whose ground is in. */
+  private groundOf = 0
   /** The cover is going: what has been begun is finished now, and the rest is done as it is in play. */
   finishSlowWork(): void {
     const system = this.slowSystem
@@ -1355,6 +1362,7 @@ export class ProceduralTerrain implements Terrain {
     try { snapSeaLevel() } finally { this.replacing = false }
     // Slow work left from the ground before this is of a world that is gone.
     this.slowSystem = null
+    this.groundOf = token
     const old = this.data
     const ready = this.prepared.get(key)
     if (ready) {

@@ -1223,8 +1223,10 @@ async function main(): Promise<void> {
   // Water effects follow their normal-entry defaults and explicit player controls.
   game.add(new WaterEffects(game, terrain, slot, bots), 'Water effects')
   // Whale shark families in liquid water oceans (issue 717): the same for every player in a room.
+  const awaitsGround = () => (terrain as { awaitsGround?: boolean }).awaitsGround === true
   const whaleSharks = mountWhaleSharks(game, {
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    awaitsGround,
     vehicle: out => { const p = slot.current.body.translation(); return out.set(p.x, p.y, p.z) },
     selfId: () => net?.id ?? 0,
     *others() {
@@ -1235,7 +1237,7 @@ async function main(): Promise<void> {
   })
   game.add(whaleSharks, 'Whale sharks')
   // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
-  const skyFloor = mountSkyFloor(game, { data: () => (terrain as unknown as { data?: TerrainData }).data ?? null })
+  const skyFloor = mountSkyFloor(game, { data: () => (terrain as unknown as { data?: TerrainData }).data ?? null, awaitsGround })
   game.add(skyFloor, 'Sky floor')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
