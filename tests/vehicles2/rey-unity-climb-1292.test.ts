@@ -230,6 +230,38 @@ describe('Rey in the cabin and on foot', () => {
     } finally { params.set(reyBootSize.def.id, original); dispose() }
   })
 
+  it.each([0, 1, 2])('lets the suspension settle and finishes the climb before driving build %i', async config => {
+    const { omega, rey, game, frame, enter, materialize, dispose } = await fixture(config)
+    try {
+      enter()
+      expect(omega.boarding).toBe(true)
+      const start = rey.rig.object.position.clone()
+      game.input.state.y = 1
+      let crossedSill = false
+      // Run a real drop. A bounce must neither start the climb in the air
+      // nor cancel it and send a held throttle straight to an empty seat.
+      for (let i = 0; i < 500 && omega.boarding; i++) {
+        materialize.fixedUpdate(FIXED_DT)
+        omega.fixedUpdate(FIXED_DT)
+        game.world.step()
+        omega.postPhysics(FIXED_DT)
+        omega.update(FIXED_DT, 1)
+        frame()
+        expect(omega.input.y).toBe(0)
+        if (materialize.isHeld(omega)) expect(rey.rig.object.position).toEqual(start)
+        if (omega.boarding && rey.rig.object.position.y > start.y + .6) {
+          expect(omega.wheelsGrounded).toBeGreaterThan(0)
+          crossedSill = true
+        }
+      }
+      expect(crossedSill).toBe(true)
+      expect(omega.boarding).toBe(false)
+      expect(omega.craft.driver.object.visible).toBe(true)
+      omega.fixedUpdate(FIXED_DT)
+      expect(omega.input.y).toBeGreaterThan(0)
+    } finally { dispose() }
+  })
+
   it('unwinds the rider and solid hull on a second switch, even during a pending departure', async () => {
     const { rey, omega, game, frame, enter, land, exit, materialize, dispose, swapper } = await fixture()
     try {
