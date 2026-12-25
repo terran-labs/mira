@@ -42,7 +42,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot, exp, exp2,
+  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, cross, dFdx, dFdy, dot, exp, exp2,
   float, floor, fract, fwidth, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, mrt, mx_noise_float, normalize, output, positionGeometry, pow, reflect, screenCoordinate, screenUV, select, sign, sin,
   smoothstep, sqrt, step, texture, texture3D, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -55,7 +55,11 @@ import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, NOSE_HEIGHT, geologyStyle } from '../terrain/cliffGeology'
-import { KALRAITH_OBSIDIAN_COLORS, LOOK_KALRAITH } from '../terrain/regionalGeology'
+import {
+  BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
+  STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
+} from '../terrain/macroRelief'
+import { KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, LOOK_KALRAITH } from '../terrain/regionalGeology'
 import { galacticSkyNode } from '../sky/galacticSky'
 import { SUN_DISC_COS, SUN_DISC_EDGE } from '../sky/marsSky'
 import { milkyWayLook } from '../sky/milkyWayParams'
@@ -420,6 +424,8 @@ export class FarView {
   private readonly uAccent: N = uniform(new THREE.Color())
   /** How much of its sky a polished face returns, over all (`light.skyReflection`). */
   private readonly uSkyShare: N = uniform(0.15)
+  /** The player's own strengths for the relief in the ground's light: rock, all of it, and the rock beds' ledges. */
+  private readonly uRelief: N = uniform(new THREE.Vector3(0.35, 0.2, 1))
   private readonly uSettle: N = uniform(new THREE.Color())
   private readonly uSoil: N = uniform(new THREE.Color())
   /** settleUp, settleFoot, creep, settleRough (archMaterial.ts `ARCH_WEATHER`). */
@@ -1253,6 +1259,7 @@ export class FarView {
     this.uFillSky.value.fromArray(light.fillSky)
     this.uFillGround.value.fromArray(light.fillGround)
     this.uSkyShare.value = own('light.skyReflection', 0.15)
+    this.uRelief.value.set(own('terrain.cliffRelief', 0.35), own('terrain.relief', 0.2), own('terrain.cliffGeologyRelief', 1))
     this.farExposure = sky.exposure
     this.uExpose.value = sky.exposure
     this.uClouds.value = sky.clouds
@@ -1631,9 +1638,10 @@ export class FarView {
       const facing = dot(n, this.uKey), through = pow(max(dot(sight, this.uKey), 0), 4).mul(0.35)
       const sun = mix(max(facing, 0), max(facing.mul(0.75).add(0.25), 0).add(through), leaf)
       const lit = albedo.mul(this.uSunlight.mul(sun).add(fill)).div(Math.PI).toVar()
-      // A dome's glass: each facet holds its own piece of sky, more of it the more it is seen edge on.
-      const edgeOn = pow(float(1).sub(clamp(dot(sight.negate(), n), 0, 1)), 2.4)
-      lit.assign(mix(lit, lit.mul(0.5).add(this.skyAt(reflect(sight, n)).mul(edgeOn.mul(0.65).add(0.12))), glass))
+      // A dome's glass (`biosphereFx.ts`): clear face on, so half of what lies behind it is taken for
+      // light, and closer to a pane of its own colour and sky the more it is seen edge on. A pool is fuller.
+      const pane: N = pow(float(1).sub(clamp(dot(sight.negate(), n), 0, 1)), 2.4).mul(0.46).add(0.14).add(smoothstep(0.82, 0.96, abs(n.y)).mul(0.32)).toVar()
+      lit.assign(mix(lit, lit.mul(mix(float(0.5), float(1), pane)).add(this.polish(n, sight, float(0.2), float(1)).mul(pane)), glass))
       lit.addAssign(albedo.mul(glow).mul(this.uLamps))
       return this.stored(this.aired(lit, world, float(0), n))
     })()
@@ -1678,10 +1686,8 @@ export class FarView {
       // The game's own two slow fields, at the same places on that world, so its bands of rock lie here where they lie there.
       const at = world.add(vec3(this.uTile.x, 0, this.uTile.y)).toVar()
       const big = mx_noise_float(at.mul(0.012)).toVar(), mid = mx_noise_float(at.mul(0.09)).toVar()
-      // Between the coarse samples: grain, and a bent normal for the light to catch.
-      const g2 = fastNoise3(world.mul(0.31).add(7.3)), g3 = fastNoise3(world.mul(0.31).add(31.7))
-      // And at the scale of a boulder field or a dune's ripple, which a 16 m sample cannot hold.
-      const g4 = fastNoise3(world.mul(0.11).add(13.1)), g5 = fastNoise3(world.mul(0.11).add(57.9))
+      // Between the coarse samples: grain.
+      const g2 = fastNoise3(world.mul(0.31).add(7.3))
       // Close to the doorway the ground needs grain at the scale of a hand and a boot, or it reads as a smear.
       const dist = length(world.sub(cameraPosition)).toVar()
       const close = smoothstep(140, 16, dist)
@@ -1695,21 +1701,20 @@ export class FarView {
       // Snow, a road, a shore and trees lie over the rock.
       const shown = cliff.mul(float(1).sub(rocks.b)).toVar()
       const albedo = mix(pow(tint.rgb, vec3(2.2)), rock, shown).mul(varied).toVar()
-      const n = normalize(base.add(vec3(g2, 0, g3).mul(float(0.45).mul(this.uDetail))).add(vec3(g4, 0, g5).mul(float(0.55).mul(this.uDetail))).sub(vec3(0, rise.mul(shown), 0))).toVar()
+      const n: N = normalize(this.relieved(base, world, at, big, mid, shown, dist).sub(vec3(0, rise.mul(shown).mul(this.uRelief.z), 0))).toVar()
       // Lit as the game lights its ground: the sun's light by the angle it strikes at, and the
       // sky's hemisphere fill, both over pi for a matt surface. No strength of its own to tune.
       const sun = max(dot(n, this.uKey), 0)
       const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
-      const shaded = coarse ? sun : sun.mul(this.archShade(vec3(dot(world, this.uSiteR), world.y.sub(this.uSill), dot(world, this.uSiteN))))
+      const open: N = coarse ? float(1) : this.archShade(vec3(dot(world, this.uSiteR), world.y.sub(this.uSill), dot(world, this.uSiteN))).toVar()
+      const shaded = sun.mul(open)
       const lit = albedo.mul(this.uSunlight.mul(shaded).add(fill)).div(Math.PI).toVar()
       const sight: N = normalize(world.sub(cameraPosition)).toVar()
-      // Fire's volcanic glass is polished: it holds the sun as a soft streak and, at a low angle, its sky.
-      const glass = rocks.g.mul(shown).toVar()
-      const toEye = sight.negate(), half = normalize(toEye.add(this.uKey)), a2 = 0.42 ** 4, nh = max(dot(n, half), 0), lh = max(dot(toEye, half), 0.05)
-      const peak = nh.mul(nh).mul(a2 - 1).add(1)
-      const streak = float(a2 * 0.04 / (Math.PI * 4 * (0.42 + 0.5))).div(peak.mul(peak).mul(lh.mul(lh)))
-      const facing = clamp(dot(toEye, n), 0, 1), grazing = float(1).sub(facing)
-      lit.addAssign(this.uSunlight.mul(shaded).mul(streak).add(this.skyAt(reflect(sight, n)).mul(grazing.mul(grazing).mul(grazing).mul(grazing).mul(grazing).mul(0.35).add(0.03))).mul(glass))
+      // Its shine, most of all on Fire's volcanic glass: as rough as the game leaves glass, rock and
+      // soil, and rougher where one pixel spans a bend.
+      const polished: N = max(mix(float(0.87), float(0.72), shown).sub(rocks.g.mul(float(1).sub(rocks.b)).mul(cliff.mul(0.52).add(0.78)).mul(KALRAITH_OBSIDIAN_GLOSS)), 0.11)
+      const bentX: N = dFdx(n).toVar(), bentY: N = dFdy(n).toVar(), bends: N = min(dot(bentX, bentX).add(dot(bentY, bentY)).mul(SPECULAR_AA_GAIN), SPECULAR_AA_CAP)
+      lit.addAssign(this.polish(n, sight, sqrt(sqrt(pow(polished, 4).add(bends))).toVar(), open))
       // The least open ground shows at night, less what its light already gives it (alpineCliffs/surface.ts `outdoorMinimum`).
       const weights = vec3(0.2126, 0.7152, 0.0722), least = this.uLeast.xyz.mul(clamp(dot(n, sight.negate()), 0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE))
       lit.addAssign(least.mul(clamp(float(1).sub(dot(albedo, weights).mul(this.uLeast.w).div(max(dot(least, weights), 1e-6))), 0, 1)))
@@ -1722,6 +1727,30 @@ export class FarView {
       return this.stored(this.aired(lit, world, edge, n))
     })()
     return m
+  }
+
+  /**
+   * Which way the ground faces with the relief the game's own shader gives it (`terrain/material.ts`
+   * `buildNormal`, `terrain/macroRelief.ts`): low swells near by, ledges and crags on a near cliff,
+   * strata and buttresses on a far one, each gone before it is finer than a pixel. It is slight, and
+   * the light must not be given more: a highlight that follows a stronger noise is a pale scribble
+   * over the whole cliff. Call inside an `Fn`.
+   */
+  private relieved(base: N, world: N, at: N, big: N, mid: N, rock: N, dist: N): N {
+    const sx: N = dFdx(world).toVar(), sy: N = dFdy(world).toVar(), foot: N = sqrt(max(dot(sx, sx), dot(sy, sy))).toVar()
+    const whole = (perMetre: number): N => float(1).sub(smoothstep(0.25, 0.75, foot.mul(perMetre)))
+    const crag = mx_noise_float(vec3(at.x.mul(0.32), at.y.mul(0.68), at.z.mul(0.32)).add(19)).mul(0.32).mul(whole(0.68))
+    const near = sin(at.y.mul(0.95).add(big.mul(5.5)).add(mid.mul(2.2))).mul(0.28).mul(whole(0.5)).add(crag).mul(float(1).sub(smoothstep(60, 380, dist)))
+    const strata = abs(sin(at.y.mul(STRATA_RATE).add(big.mul(STRATA_BIG)).add(mid.mul(STRATA_MID)))).mul(STRATA_HEIGHT).mul(whole(STRATA_FREQUENCY))
+    const far = strata.add(mid.mul(CRAG_HEIGHT).add(big.mul(BUTTRESS_HEIGHT)).mul(whole(CRAG_FREQUENCY)))
+      .mul(smoothstep(MACRO_FROM, MACRO_FULL, dist)).mul(float(1).sub(smoothstep(MACRO_FADE, MACRO_TO, dist)))
+    const swell = mid.mul(0.5).mul(float(1).sub(smoothstep(40, 220, dist)))
+    const height: N = near.add(far).mul(MACRO_GAIN).mul(rock).mul(this.uRelief.x).add(swell).mul(this.uRelief.y).mul(this.uDetail).toVar()
+    // Mikkelsen's bump from the height's own screen derivatives, as in the game.
+    const r1: N = cross(sy, base).toVar(), det: N = dot(sx, r1).toVar()
+    const lean: N = r1.mul(dFdx(height)).add(cross(base, sx).mul(dFdy(height))).mul(sign(det))
+    const bent: N = abs(det).mul(base).sub(lean).toVar(), size: N = length(bent).toVar()
+    return select(size.greaterThan(1e-12), bent.div(max(size, 1e-12)), base)
   }
 
   /**
