@@ -32,13 +32,13 @@ export interface SharkLod {
 // Tight loops turn the lips inward. Between the cheek and the shoulder,
 // alternate ridges and troughs follow the five gill slits.
 const NEAR = [
-  0, .0018, .004, .008, .014, .022, .032, .045, .057, .068, .078, .088, .101, .118, .137, .157,
+  0, .0018, .004, .008, .014, .022, .032, .045, .051, .057, .063, .068, .078, .088, .101, .118, .137, .157,
   .165, .173, .181, .189, .197, .205, .213, .221, .229, .237, .245, .255, .27, .286, .301,
   .32, .34, .362, .385, .409, .432, .46, .487, .514, .54, .567, .596, .626, .657, .687,
   .716, .745, .773, .8, .824, .848, .869, .891, .913, .935, .954, .972, .985, .995, 1,
 ]
-const MIDDLE = [0, .014, .045, .085, .14, .204, .27, .36, .46, .55, .65, .74, .82, .89, .946, 1]
-const FAR = [0, .055, .265, .54, .828, 1]
+const MIDDLE = [0, .014, .057, .085, .14, .204, .27, .36, .46, .55, .65, .74, .82, .89, .946, 1]
+const FAR = [0, .057, .265, .54, .828, 1]
 
 /** Discrete levels of detail: near, mid, far. Triangle counts are held by a test. */
 export const SHARK_LODS: readonly SharkLod[] = [
@@ -114,9 +114,25 @@ function addBody(b: Builder, lod: SharkLod, build: number): void {
   for (const a of rings) {
     // End in a wide oval rim, not a pole. Pull the mouth corners back.
     const muzzle = 1 - smooth01(a / .066)
-    const s = bodySection(a + .014 * muzzle, build)
+    // The stock narrows to one point inside the caudal blade. The
+    // tip and the blade there both follow the fork joint completely.
+    if (a === 1) {
+      b.pos.push(0, 0, -.482)
+      b.surf.push(.982, .5, 0, 0)
+      break
+    }
+    const stock = smooth01((a - .932) / .068)
+    const station = a - .018 * stock
+    const s = bodySection(station + .014 * muzzle, build)
     for (let j = 0; j <= segments; j++) {
-      const around = j / segments
+      // Put two short rows either side of each eye. They fan back
+      // into the ordinary spacing before the shoulder.
+      let around = j / segments
+      if (rings === NEAR && a < .12 && j % (segments / 2) !== 0) {
+        const side = around < .5 ? .25 : .75
+        const offset = around - side
+        around -= .57 * offset * bump(offset, 0, .086) * bump(a, .057, .028)
+      }
       const th = around * Math.PI * 2
       // around 0 is the top; increasing goes down the right side (-x).
       const sx = -Math.sin(th), sy = Math.cos(th)
@@ -129,17 +145,19 @@ function addBody(b: Builder, lod: SharkLod, build: number): void {
       y = y * (1 - .86 * Math.exp(-a / .006)) - .005 * muzzle
       const gill = a < .165 || a > .245 ? 0 : Math.sin((a - .165) * Math.PI / .016) ** 2
         * smooth01((.77 - Math.abs(sy)) / .53)
-      const x = sx * (s.w * ridge - .0036 * gill)
+      const orbit = bump(a, .057, .007) * bump(Math.abs(around - .5), .255, .028)
+      const x = sx * (s.w * ridge - .0036 * gill + .003 * orbit)
       const sweep = .018 * muzzle * sx * sx + .008 * sy * sy * bump(a, .205, .055)
-      b.pos.push(x, y, .5 - a - sweep)
-      b.surf.push(a, around, 0, -.55 * gill)
+      b.pos.push(x * (1 - stock), y * (1 - stock), .5 - station - sweep)
+      b.surf.push(station, around, 0, -.55 * gill)
     }
   }
   for (let i = 0; i < rings.length - 1; i++) {
     for (let j = 0; j < segments; j++) {
       const p = base + i * (segments + 1) + j
       const q = p + segments + 1
-      b.idx.push(p, q, p + 1, p + 1, q, q + 1)
+      if (i === rings.length - 2) b.idx.push(p, q - j, p + 1)
+      else b.idx.push(p, q, p + 1, p + 1, q, q + 1)
     }
   }
   // Roll the lip back into the mouth. A dark hollow remains between
@@ -160,6 +178,15 @@ function addBody(b: Builder, lod: SharkLod, build: number): void {
   for (let j = 0; j < segments; j++) b.idx.push(palate, rim + j, rim + j + 1)
 }
 
+// Aim the last diagonal through the thick part of the section. Otherwise
+// the two sides cancel at a tip shared only by coplanar triangles.
+function bladeQuad(b: Builder, p: number, q: number, reverse: boolean, tip: boolean) {
+  const a = tip ? p : q, c = tip ? q + 1 : p + 1
+  const left = tip ? q : q + 1, right = tip ? p + 1 : p
+  if (reverse) b.idx.push(a, c, left, a, right, c)
+  else b.idx.push(a, left, c, a, c, right)
+}
+
 /**
  * A fin: a thin, double-sided blade with a rounded section, rooted along the body at
  * `rootA0..rootA1` and reaching out along `dir` (unit, in the unit shark's space) by `span`,
@@ -177,8 +204,9 @@ function addFin(
     for (const [u, v] of [[0, 0], [.55, 0], [1, .5], [.55, 1], [0, 1]]) {
       const a = rootA0 + (rootA1 - rootA0) * (.5 + (v - .5) * (1 - .82 * u)) + sweep * u * u
       const s = bodySection(a, build), th = rootAround * Math.PI * 2
-      b.pos.push(-Math.sin(th) * s.w * .92 + dir[0] * span * u,
-        Math.cos(th) * s.h * .92 + s.lift + dir[1] * span * u + curve * u * u, .5 - a)
+      const inset = u === 0 ? .79 : .92
+      b.pos.push(-Math.sin(th) * s.w * inset + dir[0] * span * u,
+        Math.cos(th) * s.h * inset + s.lift + dir[1] * span * u + curve * u * u, .5 - a)
       b.surf.push(a, rootAround, part, u)
     }
     b.idx.push(base, base + 1, base + 4, base + 4, base + 1, base + 3, base + 1, base + 2, base + 3)
@@ -214,8 +242,7 @@ function addFin(
       for (let j = 0; j < nC; j++) {
         const p = offs + i * (nC + 1) + j
         const q = p + nC + 1
-        if (face === 1) b.idx.push(p, q, p + 1, p + 1, q, q + 1)
-        else b.idx.push(p, p + 1, q, p + 1, q + 1, q)
+        bladeQuad(b, p, q, face < 0, i === nA - 1 && j === nC - 1)
       }
     }
   }
@@ -223,11 +250,13 @@ function addFin(
 
 /** Tail: a crescent, upper lobe longer than the lower, set vertically at the tail fork. */
 function addTail(b: Builder, lod: SharkLod, build: number): void {
-  const nA = Math.max(2, lod.finAlong || 2), nC = Math.max(1, lod.finAcross || 1)
+  const nA = lod.finAlong || 4, nC = lod.finAcross || 1
   const upper = build === 1 ? 0.32 : build === 2 ? 0.24 : 0.26
   const lower = 0.17
   const base = b.pos.length / 3
-  for (const face of [1, -1]) {
+  // At a single chord segment the sides coincide. Draw one two-sided
+  // surface and spend the other four triangles on the crescent.
+  for (const face of nC === 1 ? [1] : [1, -1]) {
     for (let i = 0; i <= nA; i++) {
       const u = i / nA * 2 - 1 // -1 lower tip .. 0 root .. +1 upper tip
       const lobe = u >= 0 ? upper : lower
@@ -237,13 +266,13 @@ function addTail(b: Builder, lod: SharkLod, build: number): void {
       const chord = 0.085 * (1 - 0.85 * Math.abs(u))
       for (let j = 0; j <= nC; j++) {
         const v = chordAt(j, nC)
-        const y = Math.sign(u) * reach * (u >= 0 ? 0.92 : 0.85) + 0.012
+        const y = Math.sign(u) * reach * (u >= 0 ? 0.92 : 0.85) + 0.012 * Math.abs(u)
         const z = -0.47 - sweepBack - chord * v + 0.03 * (1 - Math.abs(u))
         // The same aerofoil as the fins, thick at the fork and closing round each lobe's tip.
         const sec = 2 * finSection(v) * (1 - 0.5 * Math.abs(u)) * Math.sqrt(Math.max(0, 1 - Math.abs(u)))
         const x = face * 0.013 * sec
         b.pos.push(x, y, z)
-        b.surf.push(0.92 + 0.08 * Math.abs(u), 0, 2, Math.abs(u))
+        b.surf.push(Math.min(1, .5 - z), .125 * v, 2, Math.abs(u))
       }
     }
     const offs = base + (face === 1 ? 0 : (nA + 1) * (nC + 1))
@@ -251,8 +280,8 @@ function addTail(b: Builder, lod: SharkLod, build: number): void {
       for (let j = 0; j < nC; j++) {
         const p = offs + i * (nC + 1) + j
         const q = p + nC + 1
-        if (face === 1) b.idx.push(p, q, p + 1, p + 1, q, q + 1)
-        else b.idx.push(p, p + 1, q, p + 1, q + 1, q)
+        const tip = (i === 0 && j === 0) || (i === nA - 1 && j === nC - 1)
+        bladeQuad(b, p, q, face > 0, tip)
       }
     }
   }

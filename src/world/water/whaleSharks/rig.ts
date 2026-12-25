@@ -31,7 +31,7 @@ export class SharkRig {
       joint(FIN + 2 * side + 1, arm, label + ' paddle', s * .073, -.024, -.046)
       joint(GILL + side, skull, label + ' gills', s * .11, 0, spine[0] - .166)
     }
-    joint(JAW, skull, 'Jaw', 0, -.012, spine[0] - .1)
+    joint(JAW, skull, 'Jaw', 0, -.012, spine[0] - .24)
   }
 
   /** Evaluate the room-clock phase as a double. Putting that angle into an
@@ -64,7 +64,11 @@ export class SharkRig {
       bones[FIN + 2 * side + 1].rotation.z = .075 * turn + s * .055 * sin(.5 * phase + .57)
       bones[GILL + side].rotation.y = -s * (.016 + .075 * breath + .031 * feed)
     }
-    bones[JAW].rotation.x = .012 * breath + feed * (.206 + .125 * breath)
+    // The hinge reaches back to the gills. A small drop as it opens
+    // fills the throat instead of drawing the chin up to a hard corner.
+    const opening = .005 * breath + feed * (.086 + .052 * breath)
+    bones[JAW].rotation.x = opening * .64
+    bones[JAW].position.y = -.012 - opening * .086
   }
 }
 
@@ -90,14 +94,19 @@ export function weightShark(geometry: THREE.BufferGeometry) {
       joints[k + 3] = joints[k + 2] + 1
       weights[k + 2] = limb * (1 - tip)
       weights[k + 3] = limb * tip
-    } else if (part === 0 && a < .12) {
-      limb = (1 - smoothstep(a, .052, .12)) * (1 - smoothstep(y, -.008, -.002))
-      joints[k + 2] = JAW
-      weights[k + 2] = limb
     } else if (part === 0 && a < .27) {
-      limb = smoothstep(a, .158, .19) * (1 - smoothstep(a, .229, .267)) * smoothstep(abs(x), .055, .09)
-      joints[k + 2] = GILL + side
-      weights[k + 2] = limb
+      // The lip itself opens right up to the corners. Behind it the
+      // weight recedes below the eye and blends into the chest.
+      const throat = smoothstep(a, .008, .065)
+      const lower = 1 - smoothstep(y, -.008 - .02 * throat, -.002 - .004 * throat)
+      const jaw = lower * (1 - smoothstep(a, .081, .245))
+      const gill = smoothstep(a, .158, .19) * (1 - smoothstep(a, .229, .267))
+        * smoothstep(abs(x), .055, .09) * (1 - jaw)
+      joints[k + 2] = JAW
+      joints[k + 3] = GILL + side
+      weights[k + 2] = jaw
+      weights[k + 3] = gill
+      limb = jaw + gill
     }
     joints[k] = first
     joints[k + 1] = first + 1

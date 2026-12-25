@@ -21,7 +21,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, attribute, cameraViewMatrix, cos, dot, float, floor, fract, length, max, mix, normalize, positionLocal,
+  Fn, If, abs, attribute, cameraViewMatrix, cos, dot, faceDirection, float, floor, fract, fwidth, length, max, mix, normalize, positionLocal,
   sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import {
@@ -157,10 +157,10 @@ export class WhaleSharks {
   constructor(private readonly scene: THREE.Scene, private readonly hooks: WhaleSharkHooks, world: RAPIER.World | null) {
     const material = this.material()
     for (let l = 0; l < SHARK_LODS.length; l++) {
-      // Five geometry buffers and two instance buffers. Pose and glow share
+      // Five geometry buffers and two instance buffers. Pose, glow and gaze share
       // a stride so the skin fits the eight vertex buffers available on phones.
       const at = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.StreamDrawUsage)
-      const movement = new THREE.InstancedInterleavedBuffer(new Float32Array(CAPACITY * 8), 8, 1)
+      const movement = new THREE.InstancedInterleavedBuffer(new Float32Array(CAPACITY * 10), 10, 1)
       movement.setUsage(THREE.StreamDrawUsage)
       this.buf.push({ at, movement })
       const mesh = batch(buildSharkGeometry(l, this.build), { at, movement }, material, `whale-sharks-lod${l}`)
@@ -195,13 +195,14 @@ export class WhaleSharks {
     const { position: p, normal: n } = this.skin.nodes(pose.w)
     const local = xb.mul(p.x).add(ub.mul(p.y)).add(fwd.mul(p.z))
     mat.positionNode = at.xyz.add(local.mul(at.w))
-    mat.normalNode = normalize(cameraViewMatrix.mul(vec4(xb.mul(n.x).add(ub.mul(n.y)).add(fwd.mul(n.z)), 0)).xyz.toVarying('vSharkNormal'))
+    mat.normalNode = normalize(cameraViewMatrix.mul(vec4(xb.mul(n.x).add(ub.mul(n.y)).add(fwd.mul(n.z)), 0)).xyz.toVarying('vSharkNormal')).mul(faceDirection)
 
     // Fragment: countershading, the spot pattern, and the spots as the glow.
     const sv: N = surf.toVarying('vSharkSurf')
     // Spot seed, glow seed, hook flare, and young (from length: the young are under 9 m).
     const seeds: N = vec4(glow.x, glow.y, glow.z, smoothstep(10, 8, at.w)).toVarying('vSharkSeeds')
-    const activity: N = glow.w.toVarying('vSharkActivity')
+    const focus: N = vec3(attribute('sharkLook', 'vec2'), glow.w).toVarying('vSharkFocus')
+    const activity: N = focus.z
     const along: N = sv.x, around: N = sv.y
     const top: N = cos(around.mul(Math.PI * 2)) // 1 on the back, -1 on the belly
     const finTop = smoothstep(0.5, 1.0, sv.z)
@@ -229,7 +230,28 @@ export class WhaleSharks {
     // Fins carry fainter spots and no bars.
     const mark: N = max(spot.mul(mix(float(1), float(0.45), finTop.max(smoothstep(0.5, 1.0, sv.z)))), bar.mul(0.55)).mul(skin)
     const crease = max(0, sv.w.negate())
-    mat.colorNode = mix(mix(base, vec3(0.86, 0.9, 0.93), mark.mul(0.85)), vec3(.014, .019, .03), crease)
+    const coat = mix(mix(base, vec3(0.86, 0.9, 0.93), mark.mul(0.85)), vec3(.014, .019, .03), crease)
+    // The same eye is drawn on the cheek at each distance. Only the
+    // pupil travels. Fade the ring and glint as they fall below a pixel.
+    const eyeUV: N = vec2(float(.057).sub(along).div(.0065), abs(around.sub(.5)).sub(.255).div(.025))
+    const eyeRadius: N = length(eyeUV)
+    const footprint: N = fwidth(eyeRadius).toVar()
+    const eye: N = Fn(() => {
+      const pigment = vec4(0).toVar()
+      If(footprint.lessThan(3).and(eyeRadius.lessThan(1.45)), () => {
+        const detail = float(1).sub(smoothstep(.14, .8, footprint))
+        const pupil = eyeUV.sub(focus.xy)
+        const iris = mix(vec3(.006, .009, .016), vec3(.082, .072, .048), smoothstep(.47, .64, length(pupil)))
+        const rim = float(1).sub(smoothstep(.048, .16, abs(eyeRadius.sub(.89))))
+        const dark = mix(iris, vec3(.028, .043, .055), smoothstep(.93, 1.15, eyeRadius))
+        const gleam = float(1).sub(smoothstep(.048, .115, length(pupil.sub(vec2(.18, .24)))))
+        const colour = mix(dark, vec3(.68, .73, .68), rim.mul(detail)).add(gleam.mul(detail).mul(.86))
+        pigment.assign(vec4(colour, float(1).sub(smoothstep(1.03, 1.45, eyeRadius))))
+      })
+      return pigment
+    })()
+    mat.colorNode = mix(coat, eye.rgb, eye.a)
+    mat.roughnessNode = mix(float(.42), float(.14), eye.a)
     // Glow: a calm rest, an occasional slow swell travelling nose to tail (each animal its own
     // rhythm, #188), a single ripple outward from a hook. Brighter at night.
     // The light lives: a slow breathing swell of its own (#188), a little brighter the busier the
@@ -245,7 +267,7 @@ export class WhaleSharks {
     const ripple = seeds.z.mul(smoothstep(0.6, 1, sin(along.mul(18).sub(time.mul(2.2))).mul(0.5).add(0.5)))
     const youngSoft = mix(float(1), float(0.7), seeds.w)
     const dayDim = mix(float(0.18), float(1), nightVisNode)
-    mat.emissiveNode = this.hueU.mul(mark).mul(float(1).sub(crease)).mul(level.add(ripple)).mul(this.glowU).mul(nightBloomNode).mul(dayDim).mul(youngSoft).mul(0.9)
+    mat.emissiveNode = this.hueU.mul(mark).mul(float(1).sub(crease)).mul(float(1).sub(eye.a)).mul(level.add(ripple)).mul(this.glowU).mul(nightBloomNode).mul(dayDim).mul(youngSoft).mul(0.9)
     applyCurve(mat)
     return mat
   }
@@ -348,7 +370,7 @@ export class WhaleSharks {
    * across batches, and the stable ID stays with the shark across a sort. */
   private write(level: number, k: number, row: number, id: number | string,
     x: number, y: number, z: number, length: number, yaw: number, pitch: number, bank: number,
-    spots: number, glow: number, flare: number, activity: number): void {
+    spots: number, glow: number, flare: number, activity: number, visitor?: THREE.Vector3): void {
     const { at, movement } = this.buf[level]
     at.setXYZW(k, x, y, z, length)
     const v = movement.array, i = k * movement.stride
@@ -356,7 +378,22 @@ export class WhaleSharks {
     v[i + 4] = unit01(spots); v[i + 5] = unit01(glow); v[i + 6] = flare; v[i + 7] = activity
     // Also supply the shader's body frame to the laboratory bone overlay.
     this.frame.makeRotationFromEuler(this.angles.set(-pitch, yaw, bank))
-      .scale(this.size.setScalar(length)).setPosition(x, y, z)
+    // Resolve the visitor against the head, along the forward and up
+    // axes of this banked animal. Write once with the pose so pause
+    // also freezes the gaze as a spectator moves the camera.
+    v[i + 8] = v[i + 9] = 0
+    if (visitor) {
+      const dx = visitor.x - x, dy = visitor.y - y, dz = visitor.z - z
+      const e = this.frame.elements
+      const forward = dx * e[8] + dy * e[9] + dz * e[10] - .443 * length
+      const up = dx * e[4] + dy * e[5] + dz * e[6]
+      const distance = Math.hypot(dx, dy, dz)
+      const attention = .29 * Math.max(0, 1 - distance / GAZE_REACH)
+      const scale = attention / Math.max(1, Math.hypot(forward, up, .12 * length))
+      v[i + 8] = forward * scale
+      v[i + 9] = up * scale
+    }
+    this.frame.scale(this.size.setScalar(length)).setPosition(x, y, z)
     this.skin.write(row, id, this.frame)
   }
 
@@ -463,7 +500,7 @@ export class WhaleSharks {
       const flare = since >= 0 && since < 5 ? Math.sin(Math.PI * since / 5) : 0
       const activity = Math.min(1.5, .35 * Math.min(2, speed) + 1.2 * Math.min(1, Math.abs(p.turn)) + Math.min(1, Math.abs(p.vy) / 6) + flare)
       this.write(level, counts[level]++, row, sharkKey(fi, mi), eye.x + dx, p.y, eye.z + dz, m.length,
-        p.yaw, p.pitch, p.bank, m.spotSeed, m.glowSeed, flare, activity)
+        p.yaw, p.pitch, p.bank, m.spotSeed, m.glowSeed, flare, activity, eye)
     }
     this.upload(counts)
   }
@@ -662,6 +699,7 @@ function batch(
   g.setAttribute('sharkAt', b.at)
   g.setAttribute('sharkPose', new THREE.InterleavedBufferAttribute(b.movement, 4, 0))
   g.setAttribute('sharkGlow', new THREE.InterleavedBufferAttribute(b.movement, 4, 4))
+  g.setAttribute('sharkLook', new THREE.InterleavedBufferAttribute(b.movement, 2, 8))
   g.instanceCount = 0
   const mesh = new THREE.Mesh(g, material)
   mesh.name = name
