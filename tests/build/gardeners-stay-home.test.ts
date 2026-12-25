@@ -11,8 +11,9 @@ import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { Arrival } from '../../src/world/creatures/arrival'
-import { createCast } from '../../src/world/creatures/cast'
+import { createCast, reshapeCast } from '../../src/world/creatures/cast'
 import { homeOf } from '../../src/world/creatures/home'
+import { Keepsakes } from '../../src/world/creatures/keepsakes'
 import { WAFT_HOME } from '../../src/world/creatures/waft/plant'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
@@ -20,6 +21,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
 import { Grottos, worldGrottoSeed } from '../../src/world/terrain/Grottos'
+import { NotingSampler, changedGround } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import type { WaterIn } from '../../src/world/terrain/madeGround'
 import { mireLaid, mireSites } from '../../src/world/terrain/mireFlora/grove'
@@ -48,27 +50,38 @@ async function marsh(seed: number) {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
   const grottos = new Grottos(game.scene, world, sampler, game.camera, water, (x, z, of) => groundOf(of).heightAt(x, z) <= water(x, z, of), true)
   done.push(() => { grottos.dispose(); world.free() })
-  let ground: HeightSampler
+  // The ground the animals are given follows the world, and notes what they ask of it (ProceduralTerrain.refreshFauna).
+  const ground = new NotingSampler(sampler.data), keep = new Keepsakes()
   const context = (): WorldFaunaContext => {
     const { data } = sampler, forest = forestOccupancy(data), laid = grottos.laid()
-    ground = new HeightSampler(data)
+    ground.data = data
     return {
-      data, game, sampler: ground, clear: (x, z, r) => !forest.overlaps(x, z, r), liquidHeightAt: (x, z) => water(x, z, data), garden: grottos,
+      data, game, sampler: ground, clear: (x, z, r) => { ground.note(x, z); return !forest.overlaps(x, z, r) },
+      liquidHeightAt: (x, z) => { ground.note(x, z); return water(x, z, data) }, garden: grottos,
       grove: { waterAt: water, grottos: laid, plants: mireSites(ground, water, laid) }, asMade: { grove: { waterAt: water, grottos: laid, plants: mireLaid(ground, water, laid) } },
     }
   }
   /** One stroke, or none: true when the animals live on, false when they are made afresh. */
-  let cast = createCast(context())!, planned = ground!
-  done.push(() => cast.dispose())
+  let cast = createCast(context(), undefined, keep)!
+  done.push(() => { cast.dispose(); keep.dispose() })
   const shape = (how: GenerateOptions): boolean => {
-    // The ground the animals were made on follows the world (ProceduralTerrain.faunaPlan).
-    sampler.data = planned.data = make(how)
+    const old = sampler.data, worn = materials(), was = cast
+    sampler.data = ground.data = make(how)
+    const moved = changedGround(old, sampler.data)!
     grottos.rebuild()
-    const now = context()
-    if (cast.stays(now)) return true
-    cast.dispose()
-    cast = createCast(now)!; planned = ground
-    return false
+    cast = reshapeCast(cast, context(), asked => !moved.meets(asked), keep)!
+    // Made again, they draw with the shaders they had. New ones would be built in the player's view.
+    for (const [material, version] of materials()) expect(worn.get(material), `the ${material.name || material.type} was there before`).toBe(version)
+    return cast === was
+  }
+  /** Everything the gardeners and the herd are painted with. */
+  function materials(): Map<THREE.Material, number> {
+    const out = new Map<THREE.Material, number>()
+    for (const child of game.scene.children) if (/^(Waft|Mire wildlife)/.test(child.name)) child.traverse(node => {
+      const { material } = node as THREE.Mesh
+      if (material) out.set(material as THREE.Material, (material as THREE.Material).version)
+    })
+    return out
   }
   const stands = (caps: readonly { x: number; z: number }[]) => caps.filter(p => grottos.footprints?.overlaps(p.x, p.z, .1)).length
   // As the cast asks: with a first view. Without one there is no bed by the start, and the answer is a wild grove they do not work in.
@@ -83,7 +96,7 @@ async function marsh(seed: number) {
   const waft = () => cast.whereabouts('waft', 1_800_000_000)
   /** Where somebody who joins now finds them. */
   const joined = () => { const other = createCast(context())!, at = other.whereabouts('waft', 1_800_000_000); other.dispose(); return at }
-  return { size, sampler, grottos, make, shape, stands, home, lay, joined, stays: () => cast.stays(context()), waft }
+  return { size, sampler, grottos, make, shape, stands, home, lay, joined, stays: () => cast.living.find(one => one.family.id === 'waft')!.member.stays!(context(), () => true), waft }
 }
 
 const stroke = (t: number, x: number, z: number, r: number, a: number, size: number) => ({ sculpt: [{ t, x: wrapCoord(x, size), z: wrapCoord(z, size), r, a }] }) as unknown as GenerateOptions

@@ -45,15 +45,18 @@ import {
   type CreatureShieldState, type ShieldActor,
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
+import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, scenery } from '../worldFauna/sculpt'
 import type { WorldFaunaContext, WorldFaunaHandle, WorldFaunaRecipe } from '../worldFauna'
-import { SEA_LEVEL } from '../../terrain/generate'
+import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
+import { sameValue } from '../../terrain/groundTiles'
+import type { LeadPlan } from '../../terrain/seaLeads'
 import { waterSeaFrozen } from '../../water/params'
 import { BEAR_FAMILIES, bearSlide } from './bearFamily'
-import { iceOrLand } from './habitat'
+import { iceOrLand, leadsMoveBears } from './habitat'
 import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
-import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
+import { planResidents, Residents, samePlans, walkBy, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride, transferTime } from './yetiCarry'
 import { coatSlots, yetiCoats } from './yetiCoats'
@@ -95,6 +98,8 @@ interface Body {
 }
 
 export interface GlacialResidentsHandle extends WorldFaunaHandle {
+  /** After somebody shaped the world (cast.ts). They plan again on it, and live on where that comes out the same. */
+  stays(ctx: WorldFaunaContext, spared: () => boolean): boolean
   /** The plans and every resident's live pose, for tools, the lab and tests. */
   residents: Residents
   plans: ResidentPlans
@@ -150,6 +155,27 @@ function layShade(patch: THREE.Mesh, pose: CreaturePose, ground: CreatureGround)
   patch.rotation.set(Math.atan2(-right, 2 * d), 0, Math.atan2(ahead, 2 * d))
 }
 
+/** Plans made to learn whether a family stays, for the family that is made next when it does not. */
+const planned = new WeakMap<TerrainData, { leads: LeadPlan | null | undefined; plans: ResidentPlans }>()
+function plansFor({ data, sampler, clear, plants, leads }: WorldFaunaContext): ResidentPlans {
+  const known = planned.get(data)
+  planned.delete(data)
+  return known && known.leads === leads ? known.plans : planResidents(data, sampler, residentLinger.value, clear, undefined, plants, leads)
+}
+
+/** Metres round the hearth that the camp lies on: its back wall stands nearly nine away. */
+const CAMP = 13
+/** The heights that were read once, as the family was built: under its camp and its fishing holes, and along the bears' ways, where they slide. */
+function footings(plans: ResidentPlans, ground: CreatureGround): number[] {
+  const out: number[] = [], camp = plans.gathering?.hearth
+  if (camp) for (let x = -CAMP; x <= CAMP; x += 2) for (let z = -CAMP; z <= CAMP; z += 2) if (Math.hypot(x, z) <= CAMP + 2) out.push(ground(camp.x + x, camp.z + z))
+  for (const hole of plans.holes) if (hole) out.push(ground(hole.x, hole.z))
+  for (const { members } of plans.bearPlan.groups) for (const { legs } of members) for (const { path } of legs) {
+    for (let i = 0; i < path.n; i += Math.max(1, Math.round(1 / path.ds))) out.push(ground(path.x[i], path.z[i]))
+  }
+  return out
+}
+
 export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidentsHandle {
   const { game, sampler, data } = ctx, { scene, camera } = game as Game
   const wrapSize = data.size > 0 && Number.isFinite(data.size) ? data.size : 0
@@ -157,7 +183,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const mobile = profile === 'mobile'
   const seed = worldSeed.value
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear, undefined, ctx.plants, ctx.leads)
+  const plans = plansFor(ctx), standing = footings(plans, land)
+  let leads = ctx.leads
   const residents = new Residents(plans, sampler, wrapSize)
   const gathering = plans.gathering
   const exchange = gathering ? createYetiSpeechCue() : undefined
@@ -165,14 +192,14 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const context: YetiContext = { gathering, hour: 0, settled: 0 }
   const group = joint(scene, 'Glacial residents')
   freezeMatrix(group)
-  const palette = materials(mobile, true)
+  const palette = keepsake('coat', () => materials(mobile, true))
   const batch = new FaunaBatch()
   const coat = { mobile, palette, batch, random: randomStream(seed ^ 0x1012a) }
   const poses = randomStream(seed ^ 0x1012b)
   const shade = shadeGeometry()
-  const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
+  const shadeMaterial = keepsake('shade', () => scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-  }), mobile)
+  }), mobile))
   const homes = [plans.yeti, ...plans.bears].map(home => home ? { x: home.x, z: home.z, radius: home.spec.home.radius } : undefined)
   const bodies: Body[] = []
   const body = (name: string, member: CreatureMember, home: number, width: number, length: number): Body => {
@@ -195,14 +222,14 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const yetiVariant = yetiLook.value, bearVariant = bearLook.value
   // The Yeti wears long hair at the budget the setting names. The bears keep their short coat, built lean.
   const shaggy = { ...coat, detail: yetiDetail.value, lockWidth: yetiLockWidth.value }
-  // Walkers of one age wear one body and one combed coat (#1113): size is on the root, and each keeps its own joints.
-  // The carrier's coat is cut for the sling, so it is made by itself.
-  const wardrobe: Partial<Record<YetiAge, object>> = {}
+  const cut = [yetiVariant, shaggy.detail, shaggy.lockWidth, seed].join()
   for (const one of residents.yeti) {
     const info = YETI_FAMILY[one.index], made = body(info.name, one.member, 0, .62, .5)
     made.one = one
     const dress = () => yeti({ ...shaggy, carries: info.carries, random: randomStream(seed ^ info.salt) }, made.root, info.age, yetiVariant, one.member.spec.species.legs, trunkHeight(one.member))
-    const built = info.carries ? dress() : batch.alike(wardrobe[info.age] ??= {}, dress)
+    // Walkers of one age wear one body and one combed coat (#1113): size is on the root, and each keeps its own joints.
+    // The carrier's coat is cut for the sling, so it is made by itself.
+    const built = batch.alike(`yeti ${info.carries ? 'with a sling' : info.age} ${cut}`, dress)
     made.rig = built.rig
     const look = yetiLookAtRest()
     if (gathering) look.cue = newYetiCue()
@@ -215,7 +242,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   if (carrier) {
     const member: CreatureMember = { spec: { species: YETI_RIDER.species, scale: YETI_RIDER.scale, lag: 0, side: 0 }, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: YETI_RIDER.salt }
     rider = body(YETI_RIDER.name, member, 0, .62, .5)
-    const built = yeti({ ...shaggy, random: randomStream(seed ^ YETI_RIDER.salt) }, rider.root, 'baby', yetiVariant, member.spec.species.legs, trunkHeight(member))
+    const { root } = rider
+    const built = batch.alike(`yeti baby ${cut}`, () => yeti({ ...shaggy, random: randomStream(seed ^ YETI_RIDER.salt) }, root, 'baby', yetiVariant, member.spec.species.legs, trunkHeight(member)))
     rider.rig = built.rig
     rider.yeti = { ...built, look: yetiLookAtRest(), age: 'baby', carries: false }
   }
@@ -225,14 +253,17 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     // A patch five centimetres above the ice tints the whole far heel blue.
     // Keep the shade under the cream fur, at the level of the black pads.
     made.shade.position.y = .01
-    const built = polarBear({ ...coat, random: randomStream(seed ^ info.salt) }, made.root, info.kind, bearVariant, one.member.spec.species.legs, trunkHeight(one.member))
+    const built = batch.alike(`bear ${[info.salt, bearVariant, seed].join()}`,
+      () => polarBear({ ...coat, random: randomStream(seed ^ info.salt) }, made.root, info.kind, bearVariant, one.member.spec.species.legs, trunkHeight(one.member)))
     made.rig = built.rig
     const solidIce = (x: number, z: number) => land(x, z) < SEA_LEVEL && ctx.liquidHeightAt(x, z) === -Infinity
     const slideAt = bearSlide(one.plan.groups[one.group], one.index, one.ground, solidIce)
     made.bear = { ...built, kind: info.kind, look: bearLookAtRest(), slideAt }
   }
   // The hole each bear group fishes at: still dark water in a ring of slush, smaller than a wheel.
-  const holeMaterial = scenery(new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: .18, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }), mobile)
+  const holeMaterial = keepsake('fishing hole', () => scenery(new THREE.MeshStandardNodeMaterial({
+    vertexColors: true, roughness: .18, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3,
+  }), mobile))
   const holes: THREE.Mesh[] = []
   for (const [g, hole] of plans.holes.entries()) {
     if (!hole) continue
@@ -804,8 +835,20 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     return { ...at, keep: MEET_BIG, about }
   }
+  function stays(now: WorldFaunaContext, spared: () => boolean): boolean {
+    if (leadsMoveBears(plans.shores, leads, now.leads) || !spared()) {
+      const next = planResidents(now.data, now.sampler, residentLinger.value, now.clear, undefined, now.plants, now.leads)
+      if (!samePlans(plans, next) || !sameValue(standing, footings(plans, land))) {
+        planned.set(now.data, { leads: now.leads, plans: next })
+        return false
+      }
+      walkBy(plans, next)
+    }
+    leads = now.leads
+    return true
+  }
   return {
-    update, dispose, residents, plans, group,
+    update, dispose, stays, residents, plans, group,
     get shownSeconds() { return shown },
     get gatheringMargin() { return gatheringMargin },
     get gatheringState(): GlacialResidentsHandle['gatheringState'] {

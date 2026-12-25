@@ -33,7 +33,7 @@ import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQual
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders, reshapeTerrainColliders } from './collider'
-import { type GroundTiles, NotingSampler, changedGround, movedShore, movedThings, sameValue } from './groundTiles'
+import { GroundTiles, NotingSampler, changedGround, movedShore, movedThings, movedWater, sameValue } from './groundTiles'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
@@ -129,9 +129,10 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { createCast, hasCast, type CastHandle } from '../creatures/cast'
+import { createCast, hasCast, reshapeCast, type CastHandle } from '../creatures/cast'
 import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
+import { Keepsakes } from '../creatures/keepsakes'
 import { hasGlacialBasin } from './worldTraits'
 import { TREE_STRIDE, forestOccupancy, plannedTrees } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
@@ -331,7 +332,11 @@ export class ProceduralTerrain implements Terrain {
   private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   /** What the animals living here planned their rounds from. Their ground keeps following the world. */
-  private faunaPlan: { ground: NotingSampler; data: TerrainData; trees: ArrayLike<number>; rocks: number[]; plants: number[]; habitat: unknown } | null = null
+  private faunaPlan: { data: TerrainData; trees: ArrayLike<number>; rocks: number[]; plants: number[]; habitat: unknown; profile: string } | null = null
+  /** The ground they are given: one for as long as the terrain lasts, and it follows the world. */
+  private faunaGround?: NotingSampler
+  /** What they leave to themselves when a stroke has them made again (creatures/keepsakes.ts). */
+  private readonly faunaKeep = new Keepsakes()
 
   /**
    * What the animals plan round, and the same as the world was made (creatures/home.ts). Fire's plants are as every client
@@ -356,7 +361,7 @@ export class ProceduralTerrain implements Terrain {
 
   /**
    * The leads were planned again under a world that stands: the sea moved, or the host changed how many there are. Where that
-   * reaches a shore of the polar bears, the animals are made again behind the veil, as for somebody who joins now. The seals
+   * reaches a shore of the polar bears, they are made again behind the veil, as for somebody who joins now. The seals
    * and penguins find new places by themselves (iceFauna/index.ts). Changes made while the veil is up are run one after the
    * other under it, so each asks again: the first makes the animals for the leads of that moment, and the rest find it done.
    */
@@ -367,7 +372,7 @@ export class ProceduralTerrain implements Terrain {
       return !this.disposed && !!shores && this.data === data && this.faunaData === data && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)
     }
     if (!moved()) return
-    const apply = () => { if (moved()) this.refreshFauna() }
+    const apply = () => { if (moved()) this.refreshFauna(new GroundTiles(data.size)) }
     if (this.game.quality) this.game.quality.preparePostChange('Moving the bears to solid ice', apply)
     else apply()
   }
@@ -376,9 +381,7 @@ export class ProceduralTerrain implements Terrain {
   private refreshFauna(changed: GroundTiles | null = null): void {
     const data = this.data
     if (!hasCast(data)) {
-      this.fauna?.dispose()
-      this.fauna = undefined
-      this.faunaPlan = null
+      this.dropFauna()
       return
     }
     const started = performance.now(), trees = plannedTrees(data), habitat = this.lakeFloor?.habitat(), flora = this.faunaFlora()
@@ -387,13 +390,16 @@ export class ProceduralTerrain implements Terrain {
       : (flora.plants ?? []).flatMap(p => [p.x, p.reach, p.z, p.trunkRadius])
     const forest = forestOccupancy(data), solid = new SceneryOccupancy(data.size)
     for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
-    const clear = this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
+    this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
+    // Families outlive a stroke, so all they are given here answers for the world of the moment.
+    const ground = this.faunaGround ??= new NotingSampler(data)
+    ground.data = data
     const context: WorldFaunaContext = {
       data,
       game: this.game,
-      sampler: this.sampler,
-      liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear,
+      sampler: ground,
+      liquidHeightAt: (x, z) => { ground.note(x, z); return this.liquidHeightAt(x, z) },
+      clear: (x, z, r) => { ground.note(x, z); return this.faunaClear?.(x, z, r) ?? true },
       lakeHabitat: habitat,
       ...flora,
       garden: this.grottos,
@@ -404,30 +410,35 @@ export class ProceduralTerrain implements Terrain {
         patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
       },
     }
-    const plan = this.faunaPlan, stays = changed ? this.fauna?.stays(context) : undefined
-    if (changed && this.fauna && plan && stays !== false && (stays || (sameValue(plan.data.lava, data.lava, true) && sameValue(plan.data.caves, data.caves, true)
-      && sameValue(plan.habitat, habitat) && !changed.meets(plan.ground.asked)
-      && !movedThings(plan.trees, trees, TREE_STRIDE, data.size).meets(plan.ground.asked)
-      && !movedThings(plan.rocks, rocks, 3, data.size).meets(plan.ground.asked)
-      && !movedThings(plan.plants, plants, 4, data.size).meets(plan.ground.asked)))) {
-      this.faunaPlan = { ground: plan.ground, data, trees, rocks, plants, habitat }
-      this.faunaData = data
+    const plan = this.faunaPlan, profile = resolvedQualityProfile()
+    this.faunaPlan = { data, trees, rocks, plants, habitat, profile }
+    this.faunaData = data
+    this.faunaLeads = this.leads.plan
+    if (changed && this.fauna && plan?.profile === profile) {
+      /** Everything a plan could hang on that is not as it was. Null: it could be anywhere. */
+      let moved: GroundTiles | null | undefined
+      this.fauna = reshapeCast(this.fauna, context, asked => {
+        if (moved === undefined) {
+          moved = sameValue(plan.data.caves, data.caves, true) && sameValue(plan.habitat, habitat) ? movedWater(plan.data.lava, data.lava, data.size) : null
+          moved?.add(changed).add(movedThings(plan.trees, trees, TREE_STRIDE, data.size))
+            .add(movedThings(plan.rocks, rocks, 3, data.size)).add(movedThings(plan.plants, plants, 4, data.size))
+        }
+        return !!moved && !moved.meets(asked)
+      }, this.faunaKeep)
       return
     }
     this.fauna?.dispose()
-    this.faunaData = data
-    this.faunaLeads = this.leads.plan
-    const ground = new NotingSampler(data)
-    this.fauna = createCast({
-      ...context,
-      sampler: ground,
-      liquidHeightAt: (x, z) => { ground.note(x, z); return this.liquidHeightAt(x, z) },
-      clear: (x, z, r) => { ground.note(x, z); return clear(x, z, r) },
-    })
-    ground.settle()
-    this.faunaPlan = { ground, data, trees, rocks, plants, habitat }
+    this.faunaKeep.dispose()
+    this.fauna = createCast(context, undefined, this.faunaKeep)
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
+  }
+
+  private dropFauna(): void {
+    this.fauna?.dispose()
+    this.fauna = undefined
+    this.faunaPlan = null
+    this.faunaKeep.dispose()
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -1486,7 +1497,7 @@ export class ProceduralTerrain implements Terrain {
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
     this.sampler.data = this.data
-    if (this.faunaPlan) this.faunaPlan.ground.data = this.data
+    if (this.faunaGround) this.faunaGround.data = this.data
     this.starBlooms?.dispose()
     this.starBlooms = null
     this.look.setSummit(this.summitHeight())
@@ -2911,8 +2922,7 @@ export class ProceduralTerrain implements Terrain {
     freeBloomSkin(this.bloomSkin.skin)
     this.bloomSkin.skin = undefined
     this.fireFlora?.dispose()
-    this.fauna?.dispose()
-    this.fauna = undefined
+    this.dropFauna()
     this.unsubscribe()
     this.unsubscribeSeaLevel()
     releaseFireHistory(this)

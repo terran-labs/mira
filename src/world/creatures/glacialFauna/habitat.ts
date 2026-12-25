@@ -29,7 +29,7 @@ import { plantClearance, type WorldPlant } from '../plantClearance'
 import { nearCavern } from '../../terrain/caves/cavernLayout'
 import { riverEdgeDistance } from '../../terrain/forest'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
-import { laidOnce, madeGround } from '../../terrain/madeGround'
+import { laidOnce, madeWorld } from '../../terrain/madeGround'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, subSeed } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
@@ -139,7 +139,7 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
   leads?: LeadPlan | null): ResidentSurvey {
   const { size } = data, half = size / 2
   const made = data.made ?? data
-  const reach = laidOnce(sampler, 'glacial-reach', () => drivableReach(made, madeGround(sampler)))
+  const reach = laidOnce(sampler, 'glacial-reach', () => drivableReach(made, madeWorld(sampler)))
   const built = builtDiscs(data)
   const pads = data.layout.spawns
   const drawn = data.lava.rivers.filter(r => r.player), rivers = { ...data, lava: { ...data.lava, rivers: drawn } }
@@ -154,6 +154,7 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
     return Math.sqrt(dx * dx + dz * dz)
   }
   const free = (x: number, z: number, r: number) => {
+    sampler.note(x, z) // a road or a pond on it answers before its height is asked
     if (roadIn(data, x, z) < ROAD_FLAT_HALF + 2 + r) return false
     for (const p of pads) if (apart(x, z, p.x, p.z) < 40 + r) return false
     for (const b of built) if (apart(x, z, b.x, b.z) < b.r + r) return false
@@ -238,7 +239,7 @@ function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x:
  * ground; among equals, snow underfoot, room to stand, and a road near enough to be seen from.
  */
 export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, specAt: (x: number, z: number) => GroupSpec): ResidentHome | undefined {
-  const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1012), made = madeGround(sampler)
+  const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1012), made = madeWorld(sampler)
   const land = (x: number, z: number) => made.heightAt(x, z)
   const phases = glacialFieldPhases(data.seed)
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
@@ -289,7 +290,7 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
  */
 export function bearHomes(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, yeti: { x: number; z: number } | undefined,
   specs: readonly ((x: number, z: number) => GroupSpec)[]): (ResidentHome | undefined)[] {
-  const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1013), made = madeGround(sampler)
+  const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1013), made = madeWorld(sampler)
   const land = (x: number, z: number) => made.heightAt(x, z)
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296

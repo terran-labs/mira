@@ -21,6 +21,7 @@ import { planStepAside, planVisit, visitPlay, visitPose } from '../visit'
 import type { WorldPerson } from '../../people'
 import type { TerrainData } from '../../terrain/generate'
 import { planGlacialFlora } from '../../terrain/glacialFlora/glacialPlacement'
+import { sameValue } from '../../terrain/groundTiles'
 import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
@@ -121,6 +122,28 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),
+  }
+}
+
+/**
+ * Whether everybody in two plans lives by the same: homes, rounds, camp and fishing holes, each on the day's clock as it is.
+ * How a way is checked for trunks is not compared: whoever goes on by the old plan takes that from the new one (`walkBy`).
+ */
+export function samePlans(a: ResidentPlans, b: ResidentPlans): boolean {
+  a.syncCamp?.(); b.syncCamp?.()
+  const group = ({ grid, ...g }: CreatureGroup) => ({ ...g, grid: grid && { ...grid, clearPath: !!grid.clearPath } })
+  const facts = (p: ResidentPlans) => ({
+    homes: [p.yeti, ...p.bears].map(h => h && [h.x, h.z, h.kind, h.spec.home]),
+    groups: [...p.yetiPlan.groups, ...p.bearPlan.groups].map(group), gathering: p.gathering, rest: p.campRest, holes: p.holes,
+  })
+  return sameValue(facts(a), facts(b))
+}
+
+/** Go on by `plans` on the world `next`, its equal, was planned on. */
+export function walkBy(plans: ResidentPlans, next: ResidentPlans): void {
+  plans.shores = next.shores
+  for (const plan of ['yetiPlan', 'bearPlan'] as const) for (const [g, { grid }] of plans[plan].groups.entries()) {
+    if (grid) grid.clearPath = next[plan].groups[g].grid?.clearPath
   }
 }
 

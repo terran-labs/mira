@@ -1,6 +1,7 @@
 /** A folded wool carrier. +X is forward. All cloth measurements are adult metres. */
 import * as THREE from 'three/webgpu'
 import { wovenWool } from './yetiWool'
+import { keepsake } from '../keepsakes'
 import type { ShieldEllipsoid } from '../worldFauna/batch'
 import { useAnimalLight } from '../worldFauna/coatLight'
 import { grip, restOf, skinPlacer } from '../worldFauna/skin'
@@ -74,23 +75,31 @@ function fitter(skin: THREE.BufferGeometry) {
   }
 }
 
-export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail: number) {
+/** What a sling is cut to, once for the coat it is fitted on. */
+interface Cut { geometry: THREE.BufferGeometry[]; loops: { start: number; rows: number; cols: number }[][]; triangles: number[]; dispose(): void }
+const newCut = (): Cut => {
+  const geometry: THREE.BufferGeometry[] = []
+  return { geometry, loops: [[], [], []], triangles: [0, 0, 0], dispose() { for (const g of geometry) g?.dispose() } }
+}
+
+/** `worn`: the coat under it is one already sculpted, so it is not fitted again: it hangs as it was cut then. */
+export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail: number, worn = false) {
   const load = joint(b.chest, 'Sling', -.46 * width, .09)
   // The child rides this point in the taut bag. The cloth slackens only
   // after the child's legs have cleared the rim.
   const offset = -.236
   b.seat.position.set(-.46 * width + offset, .088, 0)
   const bones: THREE.Object3D[] = [b.ribs, b.chest, load]
-  // The rig tests follow these edges to check both seams and strain through each pose.
-  const loops: { start: number; rows: number; cols: number }[][] = [[], [], []]
+  // The rig tests follow the loops' edges to check both seams and strain through each pose.
+  const cut = keepsake('sling', newCut), { loops, triangles } = cut
   const skeleton = new THREE.Skeleton(bones as THREE.Bone[], bones.map(j => restOf(j, b.root).invert()))
-  const cloth = wovenWool(mobile, { dyedVertices: true })
-  const plain = scenery(new THREE.MeshStandardNodeMaterial({
-    side: THREE.DoubleSide, roughness: .95, vertexColors: true,
-  }), mobile)
-  useAnimalLight(plain)
+  const cloth = keepsake('sling wool', () => wovenWool(mobile, { dyedVertices: true }))
+  const plain = keepsake('plain sling wool', () => {
+    const made = scenery(new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: .95, vertexColors: true }), mobile)
+    useAnimalLight(made)
+    return made
+  })
   const meshes: THREE.SkinnedMesh[] = []
-  const triangles = [0, 0, 0]
   const fit = (skin: THREE.BufferGeometry, level: number) => {
     const far = level === 2
     const simple = level > 0 || (mobile && !detail)
@@ -125,6 +134,7 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
       }
     }
 
+    loops[level].length = 0
     const onSkin = fitter(skin)
     const border = (_t: number, u: number) => u === 0 || u === 1 ? reed : u === .5 ? wool : cream
     for (const s of sides) {
@@ -200,7 +210,12 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
     geo.setIndex(indices)
     geo.computeVertexNormals()
     triangles[level] = indices.length / 3
-    const mesh = new THREE.SkinnedMesh(geo, far ? plain : cloth)
+    cut.geometry[level]?.dispose()
+    cut.geometry[level] = geo
+    hang(geo, level)
+  }
+  function hang(geo: THREE.BufferGeometry, level: number) {
+    const mesh = new THREE.SkinnedMesh(geo, level === 2 ? plain : cloth)
     mesh.name = b.root.name + ', ' + ['near', 'middle', 'far'][level] + ' wool pack'
     mesh.bind(skeleton, new THREE.Matrix4())
     mesh.frustumCulled = false
@@ -209,6 +224,7 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
     b.root.add(mesh)
     meshes.push(mesh)
   }
+  if (worn) cut.geometry.forEach(hang)
   return {
     fit, triangles, meshes, load, loops,
     pose(level: number, stride: number, pace: number, down: number) {
@@ -247,7 +263,8 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
       shell.radius = Math.max(shell.rx * .85, shell.rz + .12)
     },
     dispose() {
-      for (const mesh of meshes) { mesh.removeFromParent(); mesh.geometry.dispose() }
+      for (const mesh of meshes) mesh.removeFromParent()
+      cut.dispose()
       skeleton.dispose()
       cloth.dispose()
       plain.dispose()

@@ -15,6 +15,7 @@ import { attribute, float, uniform, vec3, vertexColor } from 'three/tsl'
 import { faunaShade } from '../../../shared/faunaParams'
 import { retire } from '../../core/retire'
 import { skyAccessLight } from '../terrain/caves/skyAccessNodes'
+import { keepsake } from './keepsakes'
 import { scenery, type Ground } from './worldFauna/sculpt'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -124,21 +125,25 @@ export class GroundShade {
   private readonly laid: Float64Array
   private shown = 0
 
-  constructor(private readonly plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean) {
+  /** `fade`: a factor of its own for a shade that something else thins out, one for each family. */
+  constructor(private readonly plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean, fade?: N) {
     // The middle of the disc is hidden by the body itself. What is seen is the ground about its edge, three
     // quarters of the way out, so the shade is still a third as dark there.
     const geometry = shadeGeometry(r => DARKEST * (1 - r * r) ** 1.25), n = plans.length
     this.dark = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.StreamDrawUsage)
     geometry.setAttribute('aShade', this.dark)
-    const material = scenery(new THREE.MeshBasicNodeMaterial({
-      name: 'Animal ground shade', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-    }), mobile)
-    const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
-    // The shade is painted. Dim its colour with the snow at night, as for the polar bears.
-    const light: N = uniform(1).onFrameUpdate(() => 1 - .95 * skyAccessLight.night)
-    const skin: N = vertexColor()
-    material.colorNode = vec3(skin.rgb).mul(light)
-    material.opacityNode = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1)
+    const material = keepsake(fade ? 'faded ground shade' : 'ground shade', () => {
+      const made = scenery(new THREE.MeshBasicNodeMaterial({
+        name: 'Animal ground shade', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+      }), mobile)
+      const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
+      // The shade is painted. Dim its colour with the snow at night, as for the polar bears.
+      const light: N = uniform(1).onFrameUpdate(() => 1 - .95 * skyAccessLight.night)
+      const skin: N = vertexColor(), dark: N = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1)
+      made.colorNode = vec3(skin.rgb).mul(light)
+      made.opacityNode = fade ? dark.mul(fade) : dark
+      return made
+    })
     this.mesh = new THREE.InstancedMesh(geometry, material, n)
     this.mesh.name = 'Animal ground shade'
     this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)

@@ -122,12 +122,24 @@ describe('Mire star-blooms', () => {
     const { sampler, water } = mire()
     const scene = new T.Scene(), atlas = new T.CanvasTexture({} as HTMLCanvasElement), paint = vi.fn(() => atlas)
     const kept: { skin?: BloomSkin } = {}
-    const first = createStarBlooms(scene, sampler, water, [], paint, kept)!
+    const first = createStarBlooms(scene, sampler, water, [], paint, kept)!, meshes = [...scene.children]
+    first.update(1, first.sites.at(-1)!, undefined, 1)
     const dispose = vi.spyOn(first.surface.material, 'dispose')
     first.dispose()
+    expect(scene.children).toHaveLength(0)
     const again = createStarBlooms(scene, sampler, water, [], paint, kept)!
+    expect(scene.children, 'the meshes, whose shaders are built').toEqual(meshes)
     expect(again.surface.material).toBe(first.surface.material)
     expect(paint).toHaveBeenCalledOnce()
+    // Every plant stands where new meshes would have it: nothing of the last planting is left on these.
+    const apart = new T.Scene(), other = createStarBlooms(apart, sampler, water, [], () => new T.CanvasTexture({} as HTMLCanvasElement))!
+    const eye = { ...again.sites[0] }
+    for (const blooms of [again, other]) blooms.update(1, eye, undefined, 1)
+    const drawn = (from: T.Scene) => (from.children as T.InstancedMesh[]).map(mesh => ({ name: mesh.name, visible: mesh.visible, count: mesh.count,
+      at: [...mesh.instanceMatrix.array.slice(0, 16 * mesh.count)], pose: [...mesh.geometry.getAttribute('bloomPose').array.slice(0, 4 * mesh.count)] }))
+    expect(drawn(scene)).toEqual(drawn(apart))
+    expect(drawn(scene).some(tier => tier.count > 0)).toBe(true)
+    other.dispose()
     again.dispose()
     expect(dispose).not.toHaveBeenCalled()
     freeBloomSkin(kept.skin)

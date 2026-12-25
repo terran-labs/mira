@@ -176,6 +176,8 @@ export interface SeaCast<P> {
 export interface SeaFamilyHandle<P> {
   update(seconds: number): void
   dispose(): void
+  /** After somebody shaped the world (cast.ts): where the seabed moved it plans again, with the animals it has, so it always stays. */
+  stays(ctx: Pick<SeaFamilyContext, 'data'>): true
   plan(): P
   whereabouts(animal: string, t: number): Whereabouts | undefined
   /** Triangles in the skinned animals at the near, middle and far levels. */
@@ -196,13 +198,21 @@ let active: { name: string; plan(): unknown; triangles(): readonly number[] } | 
 /** The sea family mounted now, if any, for diagnostics and capture scripts. */
 export function activeSeaFamily(): { name: string; plan(): unknown; triangles(): readonly number[] } | null { return active }
 
+/** Whether two makings of a world have the same ground under the sea. */
+function sameBed({ heights: a }: TerrainData, { heights: b }: TerrainData, sea: number): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && !(a[i] > sea && b[i] > sea)) return false
+  return true
+}
+
 /** Mount a family: `planOf` plans it for a sea, `build` sculpts its animals before the batch is built. */
 export function mountSeaFamily<P>(
   ctx: SeaFamilyContext, name: string,
   planOf: (data: TerrainData, sea: WhaleSharkSea) => P,
   build: (stage: SeaStage, plan: P) => SeaCast<P>,
 ): SeaFamilyHandle<P> {
-  const { game, data } = ctx
+  const { game } = ctx
+  let { data } = ctx
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
 
@@ -310,6 +320,12 @@ export function mountSeaFamily<P>(
     plan: current,
     whereabouts: (animal, t) => disposed ? undefined : cast.whereabouts?.(animal, t, current()),
     triangles: () => batch.triangles,
+    stays({ data: now }): true {
+      if (!sameBed(data, now, worldLavaAltitude.value)) key = ''
+      data = now
+      current()
+      return true
+    },
     dispose(): void {
       if (disposed) return
       if (active === entry) active = null

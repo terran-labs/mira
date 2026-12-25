@@ -69,6 +69,9 @@ export interface IceFaunaContext {
 export interface IceFaunaHandle {
   update(seconds: number): void
   dispose(): void
+  /** After somebody shaped the world (cast.ts): their bodies fit any plan, so they plan again where they are, and are never made again. */
+  stays(ctx: IceFaunaContext, spared: () => boolean): boolean
+  reseat(ctx: IceFaunaContext): void
   /** The plan as it stands, for tools, the lab and tests. */
   plan(): IcePlan
   /** Where the first penguin, seal or fox is at room time `t`, and where the narwhals next show themselves (`cast.ts`). */
@@ -148,7 +151,8 @@ interface Animal<P> {
 }
 
 export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
-  const { game, data } = ctx
+  const { game } = ctx
+  let { data, sampler, clear } = ctx
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const group = new THREE.Group()
@@ -162,13 +166,15 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   let crossings: LeadCrossing[] = []
   let pod: NarwhalPod | null = null
   let leadsNow: LeadPlan | null = null
+  /** They planned again by themselves, so the ground their mounting asked about is no longer all of it. */
+  let loose = false
   const current = (): IcePlan => {
     const ice = currentSeaLeads()?.sea ?? worldLavaAltitude.value
     const rev = seaLeadRevision()
     if (ice !== key || rev !== leadKey) {
-      key = ice; leadKey = rev
+      key = ice; leadKey = rev; loose = true
       const leads = currentSeaLeads()
-      world = iceWorldOf(data, ctx.sampler, ice, ctx.clear, leads)
+      world = iceWorldOf(data, sampler, ice, clear, leads)
       // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
       crossings = planLeadCrossings(world, leads)
       plan = planIce(world, crossings)
@@ -179,6 +185,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     return plan
   }
   current()
+  loose = false
 
   // Two batches: the smooth animals on the ice skin (skin.ts), the foxes on the fur coat. Both share
   // the skin palette's polished material for eyes, so the family adds exactly one material (the
@@ -339,7 +346,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     const b = a.body
     // While the sea glides the animals on the ice and in the leads go with it; those on land stay on the land.
     if (lift !== 0) {
-      const land = ctx.sampler.heightAt(b.x, b.z)
+      const land = sampler.heightAt(b.x, b.z)
       b.y += Math.max(land, world.ice + lift) - Math.max(land, world.ice)
     }
     a.x = b.x + Math.round((eye.x - b.x) / size) * size
@@ -624,6 +631,18 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       name: a.root.name, act: 'curl' in a.pose && a.pose.curl > 0.95 ? 'curl' : a.body.act,
       x: a.x, y: a.body.y, z: a.z, shown: a.root.visible,
     })),
+    stays(now, spared): boolean {
+      if (loose || !spared()) return false
+      ;({ data, sampler } = now)
+      world = iceWorldOf(data, sampler, world.ice, clear, leadsNow)
+      return true
+    },
+    reseat(now): void {
+      ;({ data, sampler, clear } = now)
+      key = NaN
+      current()
+      loose = false
+    },
     dispose(): void {
       if (active === handle) active = null
       disposed = true

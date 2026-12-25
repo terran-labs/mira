@@ -19,6 +19,7 @@ import { retire } from '../../../core/retire'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { overHorizon } from '../../curve'
 import { footprintOf, GroundShade, type Footprint } from '../groundShade'
+import { keepsake } from '../keepsakes'
 import type { Ground } from './sculpt'
 import { skinPlacer } from './skin'
 
@@ -51,6 +52,13 @@ interface Mould {
   parts: Part['levels'][]
   meshes: (THREE.BufferGeometry | undefined)[]
   sculpted: boolean
+  /** The plan on the ground of each animal in it, by name. */
+  plans: Map<string, Footprint>
+  dispose(): void
+}
+const newMould = (): Mould => {
+  const meshes: Mould['meshes'] = []
+  return { parts: [], meshes, sculpted: false, plans: new Map(), dispose() { for (const geometry of meshes) geometry?.dispose() } }
 }
 
 interface Animal {
@@ -227,7 +235,7 @@ function shownMatrixWorld(this: THREE.Object3D, force?: boolean): void {
 export class FaunaBatch {
   private readonly parts: Part[] = []
   private readonly animals: Animal[] = []
-  private readonly moulds = new Map<object, Mould>()
+  private readonly moulds = new Map<object | string, Mould>()
   private mould: Mould | undefined
   private next = 0
   /** The group given to `build`, unturned and unscaled: an animal's place in the world is its own place plus this one's. */
@@ -254,18 +262,21 @@ export class FaunaBatch {
   /**
    * Build one of several animals of a single shape. The first is sculpted; the others get their own joints
    * and wear its meshes, so a colony costs one animal's sculpting and one animal's memory. `shape` names it:
-   * the builder itself will do.
+   * the builder itself will do. Named in words, a shape is also kept for the family's next making (keepsakes.ts). Such a
+   * name stands for all its builder is given that shows in the shape, and holds for every batch of the family.
    *
    * Only for a builder that makes the same animal every time: what it takes from the random stream (tufts of
    * fur) is the first animal's for all of them, and any difference in size is on the root's scale. Its paint
    * is asked for the first animal alone, so it must not keep anything there that a pose reads (the seal does,
    * and is built one by one).
    */
-  alike<T>(shape: object, build: () => T): T {
+  alike<T>(shape: object | string, build: () => T): T {
     let mould = this.moulds.get(shape)
-    if (!mould) this.moulds.set(shape, mould = { parts: [], meshes: [], sculpted: false })
+    if (!mould) this.moulds.set(shape, mould = typeof shape === 'string' ? keepsake(`shape: ${shape}`, newMould) : newMould())
     this.mould = mould
     this.next = 0
+    // One that was never finished is begun again.
+    if (!mould.sculpted) mould.parts.length = 0
     const animal = build()
     mould.sculpted = true
     this.mould = undefined
@@ -307,7 +318,7 @@ export class FaunaBatch {
       const mould = parts[0].mould
       for (const level of [0, 1, 2]) for (const glossy of [false, true]) {
         const slot = animal.meshes.length
-        const geometry = mould?.meshes[slot] ?? merge(parts, slots, glossy, level)
+        const geometry = mould && slot in mould.meshes ? mould.meshes[slot] : merge(parts, slots, glossy, level)
         if (mould) mould.meshes[slot] = geometry
         if (!geometry) { animal.meshes.push(undefined); continue }
         this.triangles[level] += geometry.index!.count / 3
@@ -354,9 +365,19 @@ export class FaunaBatch {
       top.add(mesh)
       this.warm.push(mesh)
     }
-    for (const part of this.parts) for (const geometry of part.levels) geometry?.dispose()
+    for (const part of this.parts) {
+      for (const geometry of part.levels) geometry?.dispose()
+      // The merged meshes hold it all. A shape may be kept for as long as its world is.
+      part.levels.length = 0
+    }
     if (ground && this.animals.length) {
-      this.shade = new GroundShade(this.animals.map(a => a.root.userData.afloat ? undefined : plan(a)), ground, !shadows)
+      const planOf = (animal: Animal): Footprint => {
+        const known = animal.parts[0].mould?.plans, { name } = animal.root
+        let found = known?.get(name)
+        if (!found) { found = plan(animal); known?.set(name, found) }
+        return found
+      }
+      this.shade = new GroundShade(this.animals.map(a => a.root.userData.afloat ? undefined : planOf(a)), ground, !shadows)
       top.add(this.shade.mesh)
     }
   }
@@ -514,10 +535,12 @@ export class FaunaBatch {
     }
     this.warm.length = 0
     this.warmBone.removeFromParent()
+    for (const mould of this.moulds.values()) mould.dispose()
+    this.moulds.clear()
     for (const animal of this.animals) for (const mesh of animal.meshes) {
       if (!mesh) continue
       mesh.removeFromParent()
-      mesh.geometry.dispose()
+      if (!animal.parts[0].mould) mesh.geometry.dispose()
       skeletons.add(mesh.skeleton)
       retire(mesh)
     }

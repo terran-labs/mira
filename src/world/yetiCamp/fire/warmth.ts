@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, diffuseColor, float, materialEmissive, normalWorld, positionWorld, uniform, vec3 } from 'three/tsl'
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyFireBlend } from '../../../vehicles/effects/sprites'
+import { keepsake } from '../../creatures/keepsakes'
 import { applyCurve } from '../../curve'
 import type { WorldFaunaContext } from '../../creatures/worldFauna'
 import { perlin, smoothstep } from '../../terrain/noise'
@@ -57,21 +58,23 @@ export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>
     p.needsUpdate = true
     g.computeBoundingSphere()
   }
-  const m = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -1 })
-  applyFireBlend(m)
-  applyCurve(m)
-  const pool = attribute('spill', 'vec2')
-  m.colorNode = light.mul(pool.x)
-  m.opacityNode = pool.y
+  const m = keepsake('hearth on snow', () => {
+    const made = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -1 })
+    applyFireBlend(made)
+    applyCurve(made)
+    const pool = attribute('spill', 'vec2')
+    made.colorNode = light.mul(pool.x)
+    made.opacityNode = pool.y
+    return made
+  }, light)
   const mesh = new THREE.Mesh(g, m)
   // Light the snow before blending the residents' soft contact shadows.
   mesh.renderOrder = -1
   return { mesh, followSnow }
 }
 
-/** Illuminate only the hearth and its chosen neighbours. No scene lights or shadow passes.
- * The fauna skin is already in world space, including the animal's copy at the map seam. */
-export function fireLight(root: THREE.Group, worldSize: number) {
+/** The light itself, and every material lit by it: a copy each, made once for as long as the family keeps its things (keepsakes.ts). */
+function newLamp(worldSize: number) {
   const source = uniform(new THREE.Vector3())
   const tint = uniform(new THREE.Vector3())
   const span = uniform(worldSize > 0 ? worldSize : 1)
@@ -80,20 +83,36 @@ export function fireLight(root: THREE.Group, worldSize: number) {
   const toLight = vec3(near.x, delta.y, near.y)
   const d2 = toLight.dot(toLight)
   const facing = normalWorld.dot(toLight).div(d2.max(.01).sqrt()).mul(.8).add(.2).clamp()
+  const spills = new Map<number, THREE.Node<'vec3'>>()
   function spill(radius: number): THREE.Node<'vec3'> {
-    const amount = float(1).sub(d2.div(radius * radius)).clamp().mul(facing).div(d2.add(.9))
-    return diffuseColor.rgb.mul(tint).mul(amount)
+    let light = spills.get(radius)
+    if (!light) {
+      const amount = float(1).sub(d2.div(radius * radius)).clamp().mul(facing).div(d2.add(.9))
+      spills.set(radius, light = diffuseColor.rgb.mul(tint).mul(amount))
+    }
+    return light
   }
+  const copies = new Map<THREE.MeshStandardNodeMaterial, THREE.MeshStandardNodeMaterial>()
+  return { source, tint, spill, copies, dispose() { for (const copy of copies.values()) copy.dispose(); copies.clear() } }
+}
+
+/** Illuminate only the hearth and its chosen neighbours. No scene lights or shadow passes.
+ * The fauna skin is already in world space, including the animal's copy at the map seam. */
+export function fireLight(root: THREE.Group, worldSize: number) {
+  const lamp = keepsake('hearth light', () => newLamp(worldSize), worldSize), { source, tint, spill, copies } = lamp
   const warmth = spill(reach)
 
   // One private copy per material, including the copies on the off-screen warm-up meshes.
   // Keep the original outside this group untouched, even if another family borrows it.
-  const copies = new Map<THREE.MeshStandardNodeMaterial, THREE.MeshStandardNodeMaterial>()
   const restore = new Map<THREE.Mesh, () => void>()
-  const gone = new WeakSet<THREE.Material>()
+  const heard = new Set<THREE.Material>(), gone = new WeakSet<THREE.Material>()
   const disposed = (event: { target: THREE.Material }) => { gone.add(event.target) }
   function warmed(m: THREE.Material, light: THREE.Node<'vec3'>) {
     if (!(m instanceof THREE.MeshStandardNodeMaterial) || m.transparent) return m
+    if (!heard.has(m)) {
+      heard.add(m)
+      m.addEventListener('dispose', disposed)
+    }
     let copy = copies.get(m)
     if (!copy) {
       copy = m.clone()
@@ -108,12 +127,11 @@ export function fireLight(root: THREE.Group, worldSize: number) {
       const original = (m.emissiveNode ?? materialEmissive) as THREE.Node<'vec3'>
       copy.emissiveNode = vec3(original).add(light)
       copies.set(m, copy)
-      m.addEventListener('dispose', disposed)
     }
     return copy
   }
   function warm(group: THREE.Object3D, radius = reach) {
-    const light = radius === reach ? warmth : spill(radius)
+    const light = spill(radius)
     group.traverse(mesh => {
       if (!(mesh instanceof THREE.Mesh) || restore.has(mesh) || mesh.parent === root) return
       const original = mesh.material as THREE.Material | THREE.Material[]
@@ -144,11 +162,9 @@ export function fireLight(root: THREE.Group, worldSize: number) {
       tint.value.setScalar(0)
       for (const undo of restore.values()) undo()
       restore.clear()
-      for (const [original, copy] of copies) {
-        original.removeEventListener('dispose', disposed)
-        copy.dispose()
-      }
-      copies.clear()
+      for (const original of heard) original.removeEventListener('dispose', disposed)
+      heard.clear()
+      lamp.dispose()
     },
   }
 }

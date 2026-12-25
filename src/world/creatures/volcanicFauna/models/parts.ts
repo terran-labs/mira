@@ -29,6 +29,7 @@ export function part(ctx: Coat, parent: THREE.Group, name: string,
     return s.finish(true)
   }
   const anchor = joint(parent, name)
+  if (ctx.batch.worn) { ctx.batch.add(anchor, gloss, []); return anchor }
   const staging = new THREE.Group()
   const levels = [0, 1, 2].map(level => {
     if (level > last) return
