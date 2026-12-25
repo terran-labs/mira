@@ -15,7 +15,7 @@ import { CYBER_CONFIG } from '../../vehicles/cyber/params'
 import { isSafeGround, type BotTerrain } from '../BotBrain'
 import { roadPaths, roadWaypoint } from '../navigation'
 import { freeSpirit, jetCruiseSpeed, jetForwardFlight, roadSpeed } from '../params'
-import type { DriveGoal, Navigator, NavPoint, Pilot, PilotPose, PilotStatus, Route } from '../pilot/types'
+import type { DriveGoal, Navigator, NavPoint, Pilot, PilotPose, PilotStatus, Route, StandingThing } from '../pilot/types'
 import { planningBudget, type PlanningBudget } from '../nav/budget'
 import { hashString, seededRandom } from '../random'
 import { nearestImage } from '../../../shared/wrap'
@@ -103,6 +103,14 @@ const SWERVES = [0, 0.3, -0.3, 0.6, -0.6, 1, -1, 1.5, -1.5]
 const SWERVE_COS = SWERVES.map(a => Math.cos(a))
 const SWERVE_SIN = SWERVES.map(a => Math.sin(a))
 const FLIGHT_LOOK_REACHES = [12, 25, 45, 70] as const
+/** How far round a flying bot the standing things are listed for its pilot, m: room to climb over the tallest base on wings. */
+const STANDING_REACH = 420
+/** How far beyond its edge a standing thing is kept clear of, m; the route planner (nav/grid.ts) keeps the same. */
+const STANDING_MARGIN = 14
+/** The same for one part of a base, a rock or a pier, m: a jet's half span and a little. */
+const PART_MARGIN = 7
+/** Rocks, piers and the monument are listed this far round, m: as far as a pilot reads the ground ahead. */
+const SOLID_REACH = 260
 const FLEE_TURNS = [0, 0.7, -0.7, 1.4, -1.4] as const
 const FLEE_COS = FLEE_TURNS.map(a => Math.cos(a))
 const FLEE_SIN = FLEE_TURNS.map(a => Math.sin(a))
@@ -157,6 +165,8 @@ export class Mind {
   private readonly normal = new Vector3()
   private readonly avoidBuf: { x: number; y: number; z: number }[] = []
   private readonly avoidPool: { x: number; y: number; z: number }[] = []
+  private readonly standing: StandingThing[] = []
+  private standingTime = -Infinity
   private readonly followDest: NavPoint = { x: 0, z: 0 }
   private readonly fleeDest: NavPoint = { x: 0, z: 0 }
   private readonly cavernGoal: NavPoint = { x: 0, z: 0 }
@@ -283,6 +293,7 @@ export class Mind {
       const wrap = this.terrain.wrapSize
       const sx = wrap ? Math.round(jx / wrap) * wrap : 0, sz = wrap ? Math.round(jz / wrap) * wrap : 0
       const rjx = jx - sx, rjz = jz - sz
+      this.standingTime = -Infinity
       if ((sx || sz) && rjx * rjx + rjz * rjz < 900) this.shiftPlan(sx, sz)
       else this.reset()
     }
@@ -420,6 +431,8 @@ export class Mind {
     goal.special = false; goal.stopWithin = undefined; goal.altitude = undefined
     goal.keepWings = false; goal.targetAltitudeY = undefined; goal.matchSpeed = undefined; goal.avoidPeers = undefined
     goal.reverse = false
+    goal.placeAt = undefined; goal.rests = false
+    if (this.pilot.profile.flies) goal.standing = this.standingNear(here)
     const invFlatF = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
     const fwdX = this.forward.x * invFlatF, fwdZ = this.forward.z * invFlatF
     // What is behind matters to a pilot that backs out of trouble: look two lengths back and
@@ -434,6 +447,7 @@ export class Mind {
     const act = this.activity
     this.wildlifeObs.count = 0
     if (act.kind === 'pause') {
+      goal.placeAt = 0; goal.rests = true
       goal.x = here.x + this.forward.x * 10; goal.z = here.z + this.forward.z * 10; goal.speed = 0; goal.stopWithin = 1e6
       if (!this.pilot.profile.flies) this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize)
     } else if (act.kind === 'donut') {
@@ -458,6 +472,10 @@ export class Mind {
         this.followDest.x = wrap ? nearestImage(rawL.x, here.x, wrap) : rawL.x
         this.followDest.z = wrap ? nearestImage(rawL.z, here.z, wrap) : rawL.z
         target = this.followDest
+      }
+      if (this.pilot.profile.flies && target !== here) {
+        goal.placeAt = Math.hypot(target.x - here.x, target.z - here.z)
+        goal.rests = act.kind === 'hold'
       }
       this.aimFor(here, target, speed, dt)
       let aimX = this.waypoint?.x ?? target.x, aimZ = this.waypoint?.z ?? target.z
@@ -1328,6 +1346,42 @@ export class Mind {
     // flank rolls a wheeled vehicle. Reject ground tilted past the descent limit any way.
     if (profile.liquid === 'blocked' && this.terrain.normalAt(bx, bz, this.normal).y < this.minNormalY) return NaN
     return bSurf
+  }
+
+  /**
+   * The space bases, arches, rocks and the like a flying bot may cross soon, for its pilot to climb over or
+   * go round (#1208): the terrain under them says nothing of them. A base it only passes is one hill.
+   * A base it is in, or that its place is in (somebody to keep up with, a hill to hold, a sight), is its
+   * separate towers, decks and roads, each at its own height, so that it comes down between them.
+   */
+  private standingNear(here: { x: number; y: number; z: number }): readonly StandingThing[] {
+    if (this.time < this.standingTime) return this.standing
+    this.standingTime = this.time + 0.5
+    this.standing.length = 0
+    const a = this.activity, wrap = this.terrain.wrapSize
+    const place = a.kind === 'hold' || a.kind === 'follow' || a.kind === 'visit' ? a.destination : null
+    let among = false
+    for (const o of this.terrain.staticObstacles?.() ?? []) {
+      if (o.groundOnly && !among) continue
+      const x = wrap ? nearestImage(o.x, here.x, wrap) : o.x, z = wrap ? nearestImage(o.z, here.z, wrap) : o.z
+      const whole = Boolean(o.airOnly && !o.groundOnly), far = whole || Boolean(o.groundOnly)
+      const r = o.radius + (whole ? STANDING_MARGIN : PART_MARGIN), reach = (far ? STANDING_REACH : SOLID_REACH) + r
+      const dx = x - here.x, dz = z - here.z, apart = dx * dx + dz * dz
+      if (whole) among = false
+      if (apart > reach * reach) continue
+      const under = here.y < o.topY
+      if (whole) {
+        const leaving = dx * this.forward.x + dz * this.forward.z < 0
+        among = under && apart < (leaving ? r * r : o.radius * o.radius)
+        if (!among && place) {
+          const px = (wrap ? nearestImage(place.x, x, wrap) : place.x) - x, pz = (wrap ? nearestImage(place.z, z, wrap) : place.z) - z
+          among = px * px + pz * pz < r * r
+        }
+        if (among) continue
+      } else if (under && apart < o.radius * o.radius) continue
+      this.standing.push({ x, z, r, topY: o.topY, far })
+    }
+    return this.standing
   }
 
   /** True if terrain or liquid surface at (x, z) exceeds `ceiling`, short-circuiting on ground height. */

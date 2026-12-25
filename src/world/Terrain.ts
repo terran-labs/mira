@@ -126,7 +126,7 @@ export interface TerrainStaticObstacle {
   radius: number
   topY: number
   airOnly?: boolean
-  /** Only wheels keep clear of it: aircraft have a wider mark for the whole. */
+  /** One part of the `airOnly` mark listed before it, at its own height. Wheels keep clear of it; aircraft read the whole, or its parts once they go in among them. With `airOnly` too, a part held out over open ground: wheels pass under it. */
   groundOnly?: boolean
 }
 

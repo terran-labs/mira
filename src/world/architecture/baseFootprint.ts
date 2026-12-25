@@ -13,7 +13,8 @@ import type { ArchPrimitive, SpaceBasePlan } from './grammar'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 import { skybridgeCenterline } from './roadRibbon'
 
-export interface BaseDisc { readonly x: number; readonly z: number; readonly r: number }
+/** `top` is the world height (m) of what stands on it. */
+export interface BaseDisc { readonly x: number; readonly z: number; readonly r: number; readonly top: number }
 
 type Point = readonly [number, number, number]
 
@@ -58,6 +59,32 @@ function solid(p: ArchPrimitive): number | undefined {
     // A new kind of part does not compile until it is listed: unlisted, it would be open ground to bots.
     default: { const unlisted: never = p; return unlisted }
   }
+}
+
+/**
+ * What a part holds out over ground it does not stand on, in slices by height: [x, z, r, how high the slice ends].
+ * Wheels pass under it, and a jet does not (#1208): the tip of a tall blade is 16 m from its foot.
+ */
+function overhang(p: ArchPrimitive): readonly (readonly [number, number, number, number])[] {
+  if (p.kind === 'shard') {
+    const lean = Math.hypot(p.leanX, p.leanZ), n = Math.ceil(lean / 6)
+    return Array.from({ length: n }, (_, i) => {
+      const middle = (i + 0.5) / n
+      return [p.x + p.leanX * middle, p.z + p.leanZ * middle, (p.width + lean / n) * 0.5, p.y + p.height * (i + 1) / n]
+    })
+  }
+  if (p.kind === 'sail') {
+    // The cloth, as sail.ts hangs it: widest at its foot, on a mast that rakes the same way.
+    const n = 4, dx = Math.cos(p.heading), dz = Math.sin(p.heading), high = (t: number) => p.foot + (p.height - p.foot) * t
+    const rake = (t: number) => p.rake * (high(t) / p.height) ** 2
+    return Array.from({ length: n }, (_, i) => {
+      const from = rake(i / n), to = rake((i + 1) / n) + p.reach * (0.05 + 0.95 * (1 - i / n) ** 0.72), middle = (from + to) * 0.5
+      return [p.x + dx * middle, p.z + dz * middle, Math.hypot((to - from) * 0.5, p.belly), p.y + high((i + 1) / n) + (i ? 0 : p.reach * 0.14)]
+    })
+  }
+  // An onion dome swells past its drum, ribs and all, and is back inside it by half its height (meshBuilder.ts).
+  if (p.kind === 'onion-dome') return [[p.x, p.z, p.radius * ((p.swell ?? 1.18) + 0.05), p.y + p.drumHeight + p.domeHeight * 0.5]]
+  return []
 }
 
 /** How high a part reaches above its base's own ground (m), with whatever its planet grows on a garden dome. */
@@ -107,17 +134,17 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   if (known) return known
   const plan = base.plan
   if (!plan) {
-    const whole = [{ x: base.x, z: base.z, r: outerRadius(base) }]
+    const high = base.y + STATION_TOP, whole = [{ x: base.x, z: base.z, r: outerRadius(base), top: high }]
     cache.set(base, whole)
     // Its graded ground runs out past the ramps and is open to drive on.
-    solids.set(base, [{ x: base.x, z: base.z, r: base.footprintRadius + STATION_CLEAR }])
+    solids.set(base, [{ x: base.x, z: base.z, r: base.footprintRadius + STATION_CLEAR, top: high }])
     return whole
   }
   const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
   const discs: BaseDisc[] = [], hard: BaseDisc[] = []
-  // `open`: ground kept clear that a vehicle may still stand on.
-  const add = (lx: number, lz: number, r: number, open = false) => {
-    const disc = { x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r }
+  // `high`: how far what stands there reaches above the base's own ground. `open`: ground kept clear that a vehicle may still stand on.
+  const add = (lx: number, lz: number, r: number, high: number, open = false) => {
+    const disc = { x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r, top: base.y + high }
     discs.push(disc)
     if (!open) hard.push(disc)
   }
@@ -131,15 +158,15 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
       const n = Math.max(1, Math.ceil(length / step))
       for (let k = 0; k < n; k++) {
         const t = k / n
-        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, open)
+        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, Math.max(a[1], b[1]) + 2, open)
       }
     }
     const last = points[closed ? 0 : points.length - 1]
-    add(last[0], last[2], r, open)
+    add(last[0], last[2], r, last[1] + 2, open)
   }
   for (const p of plan.primitives) {
     const r = solid(p)
-    if (r !== undefined && 'x' in p && 'z' in p) { add(p.x, p.z, r); continue }
+    if (r !== undefined && 'x' in p && 'z' in p) { add(p.x, p.z, r, top(p)); continue }
     if (p.kind === 'skybridge') { ribbon(skybridgeCenterline(p.from, p.to, p.halfWidth), p.halfWidth, false); continue }
     if (p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'avenue') continue
     if (p.points.length < 2) continue
@@ -150,10 +177,10 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
     const dx = toe[0] - uphill[0], dz = toe[2] - uphill[2]
     const length = Math.hypot(dx, dz) || 1
     for (let d = p.halfWidth; d <= RUN_OUT; d += p.halfWidth) {
-      add(toe[0] + dx / length * d, toe[2] + dz / length * d, p.halfWidth + 2, true)
+      add(toe[0] + dx / length * d, toe[2] + dz / length * d, p.halfWidth + 2, 0, true)
     }
   }
-  if (plan.arrivalDisc) add(plan.arrivalDisc.x, plan.arrivalDisc.z, plan.arrivalDisc.radius + 4, true)
+  if (plan.arrivalDisc) add(plan.arrivalDisc.x, plan.arrivalDisc.z, plan.arrivalDisc.radius + 4, 0, true)
   cache.set(base, discs)
   // A raised deck or road may reach over the edge of the arrival pad, and a plinth's buried skirt under the
   // places beside it where later players arrive (#1200): the ground there is open.
@@ -164,9 +191,23 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   ]
   solids.set(base, hard.flatMap(d => {
     const r = open.reduce((least, o) => Math.min(least, Math.hypot(d.x - o.x, d.z - o.z) - o.r), d.r)
-    return r > 1 ? [{ x: d.x, z: d.z, r }] : []
+    return r > 1 ? [{ x: d.x, z: d.z, r, top: d.top }] : []
   }))
   return discs
+}
+
+const overhead = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
+
+/** What a base holds out over open ground, for aircraft to clear along with `spaceBaseSolids`. */
+export function spaceBaseOverhangs(base: SpaceBasePlacement): readonly BaseDisc[] {
+  let known = overhead.get(base)
+  if (!known) {
+    const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
+    known = (base.plan?.primitives ?? []).flatMap(p => overhang(p).map(([lx, lz, r, high]) =>
+      ({ x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r, top: base.y + high })))
+    overhead.set(base, known)
+  }
+  return known
 }
 
 /**
