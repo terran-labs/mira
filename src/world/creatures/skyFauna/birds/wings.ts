@@ -45,11 +45,11 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // Once the wrist comes home the narrow hand follows the slope of
     // the tail, with the two outermost primaries crossing at the rump.
     const settle = pack * (1 - p.level)
-    const back = 1.51 * pack + .49 * bend + .12 * brake
-    const forward = 1.77 * pack - .45 * bend - .21 * brake
-    const sweep = 1.84 * pack + .76 * bend - .09 * brake
-    const length = 1 + pack * (.593 / reach - 1)
-    arm.position.set(.078 * pack, height - .028 * pack, side * (shoulder + .022 * pack))
+    const back = 1.46 * pack + .49 * bend + .12 * brake
+    const forward = 1.85 * pack - .45 * bend - .21 * brake
+    const sweep = 1.9 * pack + .76 * bend - .09 * brake
+    const length = 1 + pack * (.562 / reach - 1)
+    arm.position.set(.04 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.z = span * elbowAt * length
     elbow.rotation.set(side * (.14 * stroke - .205 * settle), side * (back - forward), 0, 'YXZ')
@@ -58,10 +58,11 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.4 * pack
-    coverts.rotation.z = twist
+    // The small shoulder turns through only part of the wrist's arc.
+    coverts.rotation.z = -.74 * pack
     inner.rotation.z = twist + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake
-    coverts.scale.set(1 - .51 * pack, .9 + .1 * open - .31 * pack, length)
+    coverts.scale.set(1 - .66 * pack, .9 + .1 * open - .31 * pack, length)
     inner.scale.set(1 - .52 * pack, 1 - .37 * pack, length)
     hand.scale.set(1 - .8 * pack - .2 * bend, 1 - .85 * pack, length)
   }
@@ -89,8 +90,9 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // Parallel sections keep the wrist round as its leading edge bows.
     s.limb(socket, rows, (v, top, flank, along) => {
       const u = (side*v.z - shoulder) / reach, chord = .5 + .5 * side * flank
-      v.x += centers[Math.round(along*(rows.length-1))]
-      const relief = smooth(rows[Math.round(along*(rows.length-1))][4],.01,.075)
+      const row = Math.round(along*(rows.length-1))
+      v.x += centers[row]
+      const relief = smooth(rows[row][4],.01,.075)
       v.y += .018 * Math.sin(Math.PI*chord) * (1 - .7*u) * relief
       const scallop = .5 - .5*Math.cos(2*Math.PI*(u*21 - .3*chord))
       v.x += .009 * relief * scallop * smooth(chord,.77,1)
@@ -117,8 +119,11 @@ export function wing(body: Group, side: number, plum: Plumage) {
     }
     if (tier) return
     // Round overlapping ends break the trailing edge behind the elbow.
+    // Keep even the innermost vane outside the breast at bind time.
+    // On a short wing its inner corner can otherwise stick to the body.
+    const first = Math.max(.078, .035 + .049/reach)
     for (let i = 0; i < 12; i++) {
-      const t = .078 + .047*i, z = side*shoulder + span*t
+      const t = first + (.595-first)*i/11, z = side*shoulder + span*t
       const a = t < elbowAt ? 0 : t < wristAt ? 1 : 2
       const u = (t - stations[a]) / (stations[a+1] - stations[a])
       const x = outline[a][1]*(1-u) + outline[a+1][1]*u - (a === 1 ? .042 : .023)*4*u*(1-u)
