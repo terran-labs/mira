@@ -116,10 +116,9 @@ it('interrupts both directions at forty points without losing a press or moving 
     rey.input[control] = 0
     rey.wheelsGrounded = 2
     expect(swap().hold).toBe(false)
-    const approach = .36
-    const t = fraction * (approach + BUGGY_ENTRY_SECONDS)
-    frame(Math.min(t, approach))
-    if (t > approach) frame(t - approach)
+    // Sample the approach as well as the climb, at the same cadence as play.
+    const frames = Math.floor(fraction * (BUGGY_ENTRY_SECONDS + .36) * 60)
+    for (let j = 0; j < frames; j++) frame()
     const seat = car.getEntryPoints()!.seat.position
     car.input[control] = -1
     frame()

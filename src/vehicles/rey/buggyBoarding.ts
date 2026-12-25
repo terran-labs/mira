@@ -50,7 +50,8 @@ export function planBoarding(car: MiraBuggy, rey: Rey, entering: boolean, terrai
   const heading = Math.atan2(-f.x, -f.z)
   const route: T.Vector3[] = []
   if (entering) {
-    const start = car.object.worldToLocal(rey.object.position.clone())
+    // The render pose may still be one interpolation behind a teleport.
+    const start = car.object.worldToLocal(new T.Vector3().copy(pose.position))
     if (Math.hypot(start.x, start.z) > 3) return
     route.push(start)
     // Approach the driver's side around the nearer end, never through the tub.

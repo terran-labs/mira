@@ -42,6 +42,7 @@ export class ReyRig extends ReySkeleton {
   private lastPose?: ReyPoseInput
   private transferGather = 0
   private transferTail = 0
+  private glanceReturn?: { elapsed: number; joints: { bone: T.Bone; from: T.Quaternion }[] }
   private readonly transferPose = {
     dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
     steer: 0, grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0,
@@ -133,10 +134,23 @@ export class ReyRig extends ReySkeleton {
     return pickReyEnergyHex(accent, trim === undefined ? [body] : [body, trim])
   }
 
+  /** Keep looking back as the walk controller takes over the planted boots. */
+  releaseLook(): void {
+    const joints = [this.torso, this.neck, this.nape, this.head].map(bone => ({ bone, from: bone.quaternion.clone() }))
+    this.glanceReturn = { elapsed: 0, joints }
+  }
+
   update(p: ReyPoseInput): void {
     if (this.paint.cloth !== reyClothValue.value) this.setColors(this.paint.body, this.paint.accent, this.paint.trim)
     this.lastPose = p
     this.motion.update(p, this)
+    if (this.glanceReturn) {
+      const glance = this.glanceReturn
+      glance.elapsed += Math.max(0, p.dt || 0)
+      const weight = 1 - T.MathUtils.smoothstep(glance.elapsed, 0, .2)
+      for (const { bone, from } of glance.joints) bone.quaternion.slerp(from, weight)
+      if (!weight) this.glanceReturn = undefined
+    }
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
     sculpt.update(boardBlend, this.level === 0 && reyEyeMotion.value ? this.motion.eyes : undefined, this.motion.inhalation)

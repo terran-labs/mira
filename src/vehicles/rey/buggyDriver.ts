@@ -91,7 +91,7 @@ export class BuggyDriver {
     this.turn.copy(rig.object.quaternion)
     this.leg++
     if (last) {
-      this.climb = new BuggyClimb(rig, plan.entry, plan.ground)
+      this.climb = new BuggyClimb(rig, plan.entry, plan.ground, true)
       this.climb.pose(0, dt)
     }
   }
@@ -131,8 +131,12 @@ export class BuggyDriver {
       }
     }
     if (t < 1) return
-    if (!this.entering) { this.detach(); return }
-    this.climb.entry.open(false)
+    if (!this.entering) {
+      rig.releaseLook()
+      this.detach()
+      return
+    }
+    car.getEntryPoints()?.open(false)
     this.finished = true
     this.unregister = registerVehicleDetail(car.object, distance => {
       const level = distance > 12 ? 1 : 0

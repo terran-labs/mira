@@ -22,6 +22,8 @@ export class BuggyClimb {
   private readonly rotation = new T.Quaternion()
   private readonly turn = new T.Euler()
   private readonly lean: number
+  private readonly approach?: { bone: T.Bone; from: T.Quaternion }[]
+  private blending = false
   private readonly palms = [-1, 1].map(side => {
     const p = buggyRim(side, -.37).position
     // Keep the three pads just over the sloping crown, the wrist inside.
@@ -31,8 +33,9 @@ export class BuggyClimb {
     }
   })
 
-  constructor(readonly rig: ReyRig, readonly entry: BuggyEntry, readonly ground: readonly [number, number]) {
+  constructor(readonly rig: ReyRig, readonly entry: BuggyEntry, readonly ground: readonly [number, number], walking = false) {
     this.lean = new T.Euler().setFromQuaternion(entry.seat.rotation).x
+    if (walking) this.approach = rig.skeleton.bones.map(bone => ({ bone, from: bone.quaternion.clone() }))
     for (const joint of rig.skeleton.bones) joint.quaternion.identity()
     rig.pelvis.position.set(0, -.02, 0)
   }
@@ -45,6 +48,10 @@ export class BuggyClimb {
     const r = T.MathUtils.clamp((local - pushAt) / .11, -1, 1)
     const t = (local - .11 * r * (1 - Math.abs(r)) ** 2) / (BUGGY_ENTRY_SECONDS - holdPush)
     const { rig, entry, ground } = this
+    if (this.blending && this.approach) {
+      for (const { bone } of this.approach) bone.quaternion.identity()
+      this.blending = false
+    }
     const lift = smoothstep(t, .25, .49)
     const across = smoothstep(t, .45, .71)
     const sit = smoothstep(t, .65, .878)
@@ -73,6 +80,11 @@ export class BuggyClimb {
     this.foot(1, t)
     this.hand(-1, t)
     this.hand(1, t)
+    if (this.approach && t < .11) {
+      this.blending = true
+      const weight = 1 - smoothstep(t, 0, .11)
+      for (const { bone, from } of this.approach) bone.quaternion.slerp(from, weight)
+    }
     rig.syncPose(dt, smoothstep(t, .12, .58), -.58 * push, smoothstep(t, .66, .865), smoothstep(t, .64, 1))
   }
 
