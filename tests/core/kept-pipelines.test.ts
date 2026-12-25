@@ -154,6 +154,14 @@ describe('a second visit', () => {
     expect(await go('3')).toMatchObject({ handed: 3, wasted: [] })
   })
 
+  it('does not tie a ground to its seed because something else changed it, a setting for one', async () => {
+    const table: Table = new Map()
+    const go = async (seed: string, look: string) => (await enter(visit(async () => backend(table)), 'alpine', WORLD.map(([n, b]) => [n, n === 'terrain' ? `let ground = ${look};` : b]), '2-0', seed)).report
+    await go('1', 'photographs')
+    expect(await go('1', 'generated')).toMatchObject({ wasted: ['terrain'] })
+    expect(await go('2', 'generated')).toMatchObject({ handed: 3, wasted: [] })
+  })
+
   it('is kept on a phone that is never idle, before the player has gone again', async () => {
     vi.stubGlobal('requestIdleCallback', (fn: () => void, { timeout }: { timeout: number }) => setTimeout(fn, timeout))
     const table: Table = new Map(), world = Array.from({ length: 60 }, (_, i): [string, string] => [`thing${i}`, `let x = ${i}.0;`])

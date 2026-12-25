@@ -186,7 +186,9 @@ export class KeptStore {
     if (!kept.length) return null
     const text = JSON.stringify(kept)
     const refs = [...new Set(kept.flatMap(r => r.fs ? [r.vs, r.fs] : [r.vs]))].map((s): [string, number] => [s, known.get(s)!])
-    const record: SetRecord = { data: await pack(text), sum: await hash(text), at: Date.now(), refs, seed, bound: missed || stored.get(own)?.bound === true }
+    // A wrong ground says that the text follows the seed only if the seed is another one: a setting may have changed it.
+    const last = stored.get(own), bound = last?.bound === true || (missed && !!last && last.seed !== seed)
+    const record: SetRecord = { data: await pack(text), sum: await hash(text), at: Date.now(), refs, seed, bound }
     stored.delete(own)
     // Newest first, as many as fit. A set that does not fit alone is not kept at all.
     const live = new Map(refs)
