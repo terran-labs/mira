@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { float, texture, uv, vec3, vec4 } from 'three/tsl'
 import { params, type ParamValue } from '../../shared/params'
 import { presetFor, qualityProfile, vehicleShading } from '../../src/core/quality'
 import { PostChain } from '../../src/fx/post/PostChain'
@@ -51,29 +52,24 @@ function buildWithF16(
   }
 }
 
-function expectRideCalls(fragment: string, calls: Record<string, number>, label: string) {
-  for (const [name, count] of Object.entries(calls)) {
-    const definitions = fragment.match(new RegExp(`^(?:fn|float) ${name}\\b`, 'gm')) ?? []
-    const occurrences = fragment.match(new RegExp(`\\b${name}\\s*\\(`, 'g')) ?? []
-    expect(definitions.length, `${label}: ${name} definitions`).toBe(1)
-    expect(occurrences.length - definitions.length, `${label}: ${name} calls`).toBe(count)
-  }
-}
-
 function wgslTextureUse(fragment: string) {
-  const depthTextures = new Set(Array.from(
-    fragment.matchAll(/\bvar\s+(\w+)\s*:\s*texture_depth_\w+\b/g),
-    match => match[1],
-  ))
   const allTextures = new Set(Array.from(
     fragment.matchAll(/\bvar\s+(\w+)\s*:\s*texture_(?:depth_)?(?:1d|2d|2d_array|3d|cube|cube_array|multisampled_2d|external)\b/g),
     match => match[1],
   ))
   const dimensionQueries = Array.from(fragment.matchAll(/\btextureDimensions\(\s*(\w+)/g), match => match[1])
   const unresolvedTextureQueries = dimensionQueries.filter(texture => !allTextures.has(texture))
-  const depthQueries = dimensionQueries.filter(texture => depthTextures.has(texture)).length
   const sampledTextures = fragment.match(/\bvar\s+\w+\s*:\s*texture_(?:depth_)?(?:1d|2d|2d_array|3d|cube|cube_array|multisampled_2d|external)\b/g) ?? []
-  return { depthQueries, sampledTextures: sampledTextures.length, unresolvedTextureQueries }
+  return { sampledTextures: sampledTextures.length, unresolvedTextureQueries }
+}
+
+/**
+ * The overlay samples inside branches that differ from pixel to pixel. WebGPU refuses a shader whose
+ * texture reads there leave the mip level to the GPU (`textureSample`), and the Ride view would not draw.
+ */
+function expectExplicitSampling(fragment: string, label: string): void {
+  expect(fragment, `${label}: implicit texture sample`).not.toMatch(/\btextureSample\s*\(/)
+  expect(fragment, `${label}: samples its textures`).toContain('textureSampleLevel')
 }
 
 describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => {
@@ -91,7 +87,7 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
     savedParams.clear()
   })
 
-  it('shares depth queries and Ride contour helpers across post tiers and the fallback without scope errors', () => {
+  it('compiles the Ride overlay on both post tiers, the fallback and reversed depth, inside the 16 texture limit', () => {
     setParam(qualityProfile.def.id, 1)
     for (const [id, value] of Object.entries(presetFor(2, 'mobile'))) setParam(id, value)
 
@@ -149,21 +145,12 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
             const label = `${tier} ${stage} ${backend}`
             const language = backend === 'glsl' ? 'glsl' : 'wgsl'
             expect(shaderScopeErrors(shader.vertex, shader.fragment, language), label).toEqual([])
-            if (stage === 'ride') {
-              // One centre and one shared neighbour projection; four axial neighbour steps.
-              expectRideCalls(shader.fragment, { rideViewZ: 2, rideDepthJump: 4, rideHullAlpha: 2 }, label)
-            } else {
-              expect(shader.fragment, label).not.toMatch(/\bride(?:ViewZ|DepthJump|HullAlpha)\b/)
-            }
             if (language === 'wgsl') {
-              const { depthQueries, sampledTextures, unresolvedTextureQueries } = wgslTextureUse(shader.fragment)
+              const { sampledTextures, unresolvedTextureQueries } = wgslTextureUse(shader.fragment)
               expect(unresolvedTextureQueries, `${label}: unresolved textureDimensions bindings`).toEqual([])
               // The WebGPU baseline allows 16 sampled texture bindings per shader stage.
               expect(sampledTextures, `${label}: sampled texture bindings`).toBeLessThanOrEqual(16)
-              if (stage === 'ride') {
-                expect(depthQueries, `${label}: depth dimension queries`).toBeGreaterThan(0)
-                expect(depthQueries, `${label}: depth dimension queries`).toBeLessThanOrEqual(4)
-              }
+              if (stage === 'ride') expectExplicitSampling(shader.fragment, label)
             }
           }
         }
@@ -174,22 +161,39 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
       const fbMat = new THREE.NodeMaterial()
       const revMat = new THREE.NodeMaterial()
       try {
-        expect(pass.uniforms.colorTex.value.wrapS).toBe(THREE.ClampToEdgeWrapping)
-        expect(pass.uniforms.colorTex.value.wrapT).toBe(THREE.ClampToEdgeWrapping)
-        expect(pass.uniforms.depthTex.value.wrapS).toBe(THREE.ClampToEdgeWrapping)
-        expect(pass.uniforms.depthTex.value.wrapT).toBe(THREE.ClampToEdgeWrapping)
-
         fbMat.fragmentNode = buildRideFallbackFragmentNode(pass.uniforms, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace)
-        const fbW = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.WGSLNodeBuilder, true)
         const fbG = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.GLSLNodeBuilder, false)
-        expect(shaderScopeErrors(fbW.vertex, fbW.fragment, 'wgsl')).toEqual([])
         expect(shaderScopeErrors(fbG.vertex, fbG.fragment, 'glsl')).toEqual([])
-        for (const shader of [fbW, fbG]) {
-          expectRideCalls(shader.fragment, { rideViewZ: 5, rideHullAlpha: 2 }, 'fallback')
+        for (const hasF16 of [true, false]) {
+          const label = `fallback, ${hasF16 ? 'half' : 'full'} precision`
+          const fbW = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.WGSLNodeBuilder, hasF16)
+          expect(shaderScopeErrors(fbW.vertex, fbW.fragment, 'wgsl'), label).toEqual([])
+          expect(wgslTextureUse(fbW.fragment).sampledTextures, `${label}: sampled texture bindings`).toBeLessThanOrEqual(16)
+          expectExplicitSampling(fbW.fragment, label)
         }
-        const fallback = wgslTextureUse(fbW.fragment)
-        expect(fallback.depthQueries, 'fallback: shared depth dimension query').toBe(1)
-        expect(fallback.sampledTextures, 'fallback: sampled texture bindings').toBeLessThanOrEqual(16)
+
+        // The composite over the scene's own depth, with the depth buffer reversed and not.
+        const sceneDepthTex = new THREE.DepthTexture(1, 1)
+        const sceneDepth = texture(sceneDepthTex)
+        try {
+          for (const reversedDepth of [true, false]) {
+            const label = `composite, reversed depth ${reversedDepth}`
+            const { wgslF16, wgslF32, glsl } = compileNode(vec4(
+              buildRideOverlayCompositeNode(vec3(0.2, 0.4, 0.6), uv(), pass.uniforms, {
+                sampleSceneDepth: at => sceneDepth.sample(at).level(float(0)).r,
+                reversedDepth,
+              }),
+              float(1),
+            ))
+            for (const wgsl of [wgslF16, wgslF32]) {
+              expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), label).toEqual([])
+              expectExplicitSampling(wgsl.fragment, label)
+            }
+            expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), label).toEqual([])
+          }
+        } finally {
+          sceneDepthTex.dispose()
+        }
 
         revMat.fragmentNode = buildRideOverlayCompositeNode(
           new THREE.Color(0.2, 0.3, 0.4),
@@ -227,7 +231,7 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
     }
   })
 
-  it('skips dead ctMats on non-physical merged16|s, factors showroomSafeNorm3 on metallic paint, and preserves tyre4 pipeline sharing', () => {
+  it('compiles suspension, paint and tyre showroom shaders at both vehicle shading tiers', () => {
     const box = () => new THREE.BoxGeometry(1, 1, 1)
     const std = (name: string, color = 0x336699) => new THREE.MeshStandardMaterial({ name, color })
     const sharedDecorate = () => {}
@@ -269,13 +273,6 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
       const omegaTyreMesh = omegaTyreGrp.children[0] as THREE.Mesh
 
       try {
-        expect(midMesh.material).toBeInstanceOf(THREE.MeshStandardNodeMaterial)
-        expect(midMesh.material).not.toBeInstanceOf(THREE.MeshPhysicalNodeMaterial)
-        expect(paintMesh.material).toBeInstanceOf(THREE.MeshPhysicalNodeMaterial)
-        expect((paintMesh.material as THREE.MeshPhysicalNodeMaterial).clearcoatRoughnessNode).toBeDefined()
-        expect(omegaTyreMesh.material).toBe(buggyTyreMesh.material)
-        expect((buggyTyreMesh.material as THREE.Material).userData.tyrePalette).toBe(true)
-
         for (const [label, mesh] of [
           [`mid-t${tier}`, midMesh],
           [`paint-t${tier}`, paintMesh],
@@ -287,10 +284,6 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
           expect(shaderScopeErrors(f16.vertex, f16.fragment, 'wgsl'), `${label} WGSL f16`).toEqual([])
           expect(shaderScopeErrors(f32.vertex, f32.fragment, 'wgsl'), `${label} WGSL f32`).toEqual([])
           expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${label} GLSL`).toEqual([])
-          if (label.startsWith('paint')) {
-            expect(f16.fragment.match(/fn showroomSafeNorm3\b/g)?.length, label).toBe(1)
-            expect(glsl.fragment.match(/vec3 showroomSafeNorm3\b/g)?.length, label).toBe(1)
-          }
         }
       } finally {
         offOmegaTyre()

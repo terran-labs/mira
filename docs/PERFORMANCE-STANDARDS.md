@@ -125,6 +125,8 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
 | `fauna.range` | 0.5 | 0.6 | 0.8 | 1 | 1 | 1.2 |
 | `fauna.detail` | 0 | 0 | 0 | 1 | 1 | 1 |
+| `fauna.residentNear` | 0 | 0 | 8 | 16 | 20 | 26 |
+| `fauna.residentMid` | 14 | 20 | 32 | 55 | 70 | 90 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `water.riverStones` | 1 | 2 | default | default | default | default |
@@ -301,6 +303,8 @@ What each phone and tablet level draws where it starts (issue #1041, 24 December
 
 Minimal and Low draw no post effects, and the upscaler used to be tied to the effects, so both ignored their scale and drew the whole canvas. Measured on a Pixel 11 Pro in Chrome, river view, frame cap off, 24 December 2026, before the change: the scene pass took 16.0 ms at a chosen Low against 13.5 and 13.6 ms at Medium, and when Auto stepped from Low to Minimal it went from 11.1 and 11.2 ms up to 13.1 ms. After it, on the same phone the same day, two readings each: 11.1 and 11.0 ms at a chosen Low, 10.4 and 9.1 ms at a chosen Minimal, against 13.6 and 13.5 ms at Medium; Auto's own step from Low to Minimal went from 10.8 ms down to 9.4 and 9.2 ms. `post.upscaleAlone` turns the upscaler on for a level without effects: on at phone Minimal and Low, off on desktops. Phone Minimal therefore has the base post chain, where desktop Minimal has none. A drop for heat arrives at no more than the lower level's own starting pixel ratio.
 
+Phone Cinematic draws the ground around the camera at phone High's grid spacing (issue #1047, 24 December 2026; `terrain.clipmapSpacing` in `MOBILE_PRESET_OVERRIDES`; the settings table above gives the desktop row). Its detail radius and coarsest cell are its own, as before, and phone Ultra and every desktop level are unchanged. Measured on the built change (issue #1047) on a Pixel 11 Pro in Chrome 158, 24 December 2026, one fixed Alpine view, frame cap off, GPU at its full 1286 MHz: GPU time a frame was 38.67 and 38.54 ms on beta v26.12.2406 at the 1 m spacing (one load, thermal status 1) against 35.13 ms at 2 m (three loads, thermal status 2), and triangles went from 336,434 to 322,610. The Pixel is not the reference phone: the Galaxy Z Fold8 has not been measured. The spacing is a uniform and a mesh scale, so the change builds no material. The owner, 24 December 2026: "Yes: 2 m grid only".
+
 On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.ts`):
 
 - The governor never sheds resolution below a pixel ratio of 0.8 (`MOBILE_RESOLUTION_FLOOR`), and Mobile Minimal starts there. Pixel ratios are in CSS pixels: the shared axis's floor of 0.6 is about a fifth of a phone panel each way. Below the floor a phone drops a level.
@@ -381,6 +385,23 @@ creature has at most 12,000 triangles near on desktop and 5,000 near on a phone,
 version and 1,300 far. Some animals in the game are over this today and come inside it when each is
 rebuilt. A creature the owner names as a hero may have up to 35,000 near, inside a scene budget
 (`#1012`).
+
+**Alpine redwoods (#1044, 24 December 2026).** Measured from the generated meshes at
+unit scale. Each cell gives triangles / vertices. Near includes the middle mesh and
+its extra detail. The game bakes the middle mesh for the distant picture. Only mature
+trees have a separate light mesh before that picture takes over.
+
+| Model and seed | Near | Middle | Light mesh |
+|---|---:|---:|---:|
+| Giant 18 | 6,139 / 7,941 | 5,010 / 6,225 | 484 / 778 |
+| Giant 19 | 5,641 / 7,098 | 4,608 / 5,574 | 424 / 673 |
+| Old 20 | 6,619 / 8,772 | 5,394 / 6,864 | 520 / 865 |
+| Young 21 | 5,811 / 8,146 | 4,330 / 5,726 | None |
+
+The ring stump (seed 29) draws 1,524 triangles and 1,309 vertices throughout
+its mesh range. Its separate far model (468 triangles and 451 vertices) is
+available in the lab. Fuller crowns keep the previous triangle counts but cover
+more pixels. Their frame cost has not been measured.
 
 **Terrain rings.** In the clipmap (`terrain.clipmap`, on by default), High-res distance controls the half-width of the
 central grid around the camera. Its displayed reach is the ring radius times the selected
@@ -497,9 +518,13 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
   after entry, through play, a quality change down and back up, four bots arriving and a
   vehicle switch, and fails on any. The production tier then runs it once more at Ultra on WebGPU,
-  dropping the post effects and bringing them back as automatic quality does on a slow machine, then
-  going through the lobby into a second world and driving there, and
-  reports what was built without failing the release (`#915`, 23 December 2026; the second world `#1090`, 24 December 2026). With `gfx.lobbyVehiclePreload` enabled
+  dropping the post effects and bringing them back as automatic quality does on a slow machine, and
+  once more at High on a trip of its own: a hovercraft in Glacial, the lobby, down into Tropic and
+  30 seconds of driving there. Both report what was built without failing the release (`#915`,
+  23 December 2026; the second world `#1090`, 24 December 2026). The trip has a page of its
+  own because a second world at the end of the longer run found nothing on v26.12.2405, where
+  this one found 12 builds in one run and 15 in another (Nexus, headless Chrome, 24 December
+  2026). With `gfx.lobbyVehiclePreload` enabled
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
   player vehicles, bot reserve looks, Zorb shields and gear one cold mesh per available
   frame, then confirms the complete look.
@@ -688,7 +713,7 @@ The method that produced section 1 and 2, and the one a new measurement is compa
 - **The rig.** `tools/device-bench.mjs` holds fixed everything that can be held fixed: a named
   scene (planet, seed, stopped sun clock), a cast with bots absent or parked with their brains
   removed, the governor off and each level set directly, the player teleported to a fixed pad
-  and driven by a scripted input plan keyed on the physics step. Targets: desktop Chrome,
+  (or to the place a scene names) and driven by a scripted input plan keyed on the physics step. Targets: desktop Chrome,
   Android Chrome over the DevTools socket, and the Mira app.
 - **Matched thermal state.** Numbers are taken at the sustained clocks after a minute of play.
   Comparisons across loads run as arms in ABBA order; within a load a feature is toggled base,
@@ -727,8 +752,10 @@ Enforced today, so a change need not re-prove it:
 - `tools/gl-error-probe.mjs`, in the production tier: no GL errors and no builds in view
   through loading, play, a quality change down and up, four bots arriving and a vehicle switch
   (section 6).
-- `tools/quality-frame-cost.mjs`, in the production tier: the frame-cost table for all six
-  levels on both backends finishes with zero GL errors. Its timings are reported, not gated
+- `tools/quality-frame-cost.mjs`, in the production tier: all six levels on both backends. A
+  page error or a WebGL error at any level fails the tier; the frame-cost table from the same
+  run is a report (the owner, 24 December 2026, `#1103`). Timings taken while the one-minute
+  load is above the machine's core count read `LOOK` as unmeasured and stop nothing
   (`ops/RELEASE-PERFORMANCE.md`: frame cost is reported for reference, and releases proceed
   regardless).
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.

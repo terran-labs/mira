@@ -6,12 +6,14 @@ import { params } from '../../shared/params'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
 import type { WildlifeMarkKind } from '../world/wildlifeMarks'
 import {
-  mapBots, mapCutaway, mapFlares, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
+  mapBots, mapCutaway, mapFlares, mapGuide, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
   mapSurfBreaks, mapTag, mapWhaleSharks, mapWildlife, mapZorb, showLandmark, surfaceIds, surfaceSelection,
 } from './minimapLayers'
 import { WhaleSharkMarks } from './whaleSharkMarks'
 import { WildlifeMarks } from './wildlifeMarks'
 import { MapCutaways } from './mapCutaways'
+
+import { guideColor, guideHue } from '../world/guide/params'
 
 export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
 
@@ -408,6 +410,7 @@ interface Slot {
 }
 const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, speaking: false, landmark: 'monument', tier: 2, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, rawLandmark: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
 
+const GUIDE_EDGE = 'rgba(14, 9, 2, .8)'
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
 const MARK_SHADOW = .3, RIM_EDGE = .8
@@ -472,6 +475,15 @@ export class Minimap {
     'M-1.6 -.5 Q-3.8 -2.8 -6.4 -4.8 Q-8.2 -6.2 -9.2 -8.4 M-4.4 -3.2 L-3.4 -6.8 M-6.4 -4.8 L-6.2 -8.8')
   private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
+  // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
+  private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
+  private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
+    'Q-2.4 7.4 -4.2 5.4 Q-6.6 4.2 -6.2 1.6 Q-7.6 -.4 -5.9 -2.2 Q-5.6 -5.6 -2.6 -6.6 Q-1.2 -6.9 0 -8.2Z')
+  private readonly yetiFace = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -3.4 Q3.6 -3.6 3.8 -.2 Q3.6 3.6 0 4.0 Q-3.6 3.6 -3.8 -.2 Q-3.6 -3.6 0 -3.4Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -673,6 +685,13 @@ export class Minimap {
     if (changed) this.lastDraw = -Infinity
   }
   private selfZorbed = false
+  /** What the player picked in Search (#1155), `shown` 1 to 0 as it fades; null for nothing. */
+  setGuide(at: { x: number; z: number } | null, shown = 1): void { this.guide = at; this.guideShown = shown }
+  private guide: { x: number; z: number } | null = null
+  private guideShown = 0
+  private readonly guidePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
+  private guideTint = ''
+  private guideTintHue = NaN
   setSelf(entity: MapEntity): void {
     const z = Boolean(entity.zorbed)
     if (z !== this.selfZorbed) { this.selfZorbed = z; this.lastDraw = -Infinity }
@@ -909,6 +928,11 @@ export class Minimap {
       }
     }
     for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m, now) }
+    const guide = this.guide
+    if (guide && mapGuide.value && this.guideShown > 0) {
+      const dx = wrapDelta(cx, guide.x, size), dz = wrapDelta(cz, guide.z, size)
+      this.drawGuide(ctx, placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.guidePlace), m, this.guideShown)
+    }
     const me = this.self
     if (mapSelf.value && me && Number.isFinite(me.x) && Number.isFinite(me.z) && Number.isFinite(me.heading)) {
       const underground = mapCutaway.value && mapUnderground.value && me.y !== undefined && this.terrain.isInsideCavernAt?.(me.x, me.y, me.z)
@@ -1099,6 +1123,38 @@ export class Minimap {
     ctx.globalAlpha = alpha; ctx.fillStyle = fill
     ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill()
     ctx.strokeStyle = HAIRLINE; ctx.lineWidth = this.px; ctx.stroke()
+    ctx.globalAlpha = 1
+  }
+  /**
+   * The guide marker: a ring with a dot where the target is, and past the map's edge one broad
+   * arrow on the rim. The largest mark at the rim, and the only one with a notch, so it never
+   * reads as a player's tick.
+   */
+  private drawGuide(ctx: CanvasRenderingContext2D, at: MarkPlace, m: number, shown: number): void {
+    if (guideHue.value !== this.guideTintHue) { this.guideTintHue = guideHue.value; this.guideTint = guideColor() }
+    const tint = this.guideTint, glow = this.glow(tint)
+    const inside = shown * (1 - at.blend), rim = shown * at.blend
+    if (inside > .01) {
+      const r = 8 * m
+      ctx.globalAlpha = inside * .5; ctx.drawImage(glow, at.x - r * 2, at.y - r * 2, r * 4, r * 4)
+      ctx.globalAlpha = inside; ctx.beginPath(); ctx.arc(at.x, at.y, r, 0, Math.PI * 2)
+      ctx.strokeStyle = GUIDE_EDGE; ctx.lineWidth = 4.6 * m; ctx.stroke()
+      ctx.strokeStyle = tint; ctx.lineWidth = 2.6 * m; ctx.stroke()
+      this.dot(ctx, at.x, at.y, 2.4 * m, tint, inside, 1)
+    }
+    if (rim > .01) {
+      const x = Math.cos(at.bearing), y = Math.sin(at.bearing), s = 9 * m, r = RIM_UNITS + s * .1
+      const px = x * r, py = y * r
+      ctx.globalAlpha = rim * .55; ctx.drawImage(glow, px - s * 2.4, py - s * 2.4, s * 4.8, s * 4.8)
+      ctx.globalAlpha = rim; ctx.beginPath()
+      ctx.moveTo(px + x * s * 1.35, py + y * s * 1.35)
+      ctx.lineTo(px - x * s * .85 - y * s, py - y * s * .85 + x * s)
+      ctx.lineTo(px - x * s * .3, py - y * s * .3)
+      ctx.lineTo(px - x * s * .85 + y * s, py - y * s * .85 - x * s)
+      ctx.closePath()
+      ctx.strokeStyle = GUIDE_EDGE; ctx.lineWidth = 2.4 * m; ctx.stroke()
+      ctx.fillStyle = tint; ctx.fill()
+    }
     ctx.globalAlpha = 1
   }
   /** Tag's "it": a thin bright ring with a small glow, lighter than a border, unmistakable in green. */
@@ -1351,6 +1407,35 @@ export class Minimap {
         ctx.stroke(this.bearHead)
         ctx.fillStyle = '#e8b982'
         ctx.fill(this.bearHead)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'yeti') {
+      if (this.yetiHead && this.yetiFace) {
+        const scale = .95 * m
+        ctx.scale(scale, scale)
+        // Pale fur with a dark outline that holds against snow, and the bare slate face inside it.
+        ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
+        ctx.lineWidth = 2.4
+        ctx.stroke(this.yetiHead)
+        ctx.fillStyle = '#f4f1e8'
+        ctx.fill(this.yetiHead)
+        ctx.fillStyle = '#56657a'
+        ctx.fill(this.yetiFace)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'capybara') {
+      if (this.capybara) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(34, 22, 12, .86)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.capybara)
+        ctx.fillStyle = '#d9b48a'
+        ctx.fill(this.capybara)
       }
       ctx.restore()
       return

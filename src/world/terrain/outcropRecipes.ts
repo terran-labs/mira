@@ -16,6 +16,7 @@
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { buildButtress } from './alpineCliffs/buttress'
 import { createGranite } from './alpineCliffs/granite'
+import { buildKnob } from './alpineCliffs/meadow'
 import { nearCavern } from './caves/cavernLayout'
 import { ZONE_BANDS, zoneTop } from './elevationZones'
 import { plannedTrees, TREE_STRIDE } from './forest'
@@ -481,6 +482,7 @@ export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   matches: (data: TerrainData) => hasGlacialLandform(data),
   plant: plantAlpineOutcroppings,
   buildGeometry: lod => buildButtress(lod),
+  buildVariantGeometry: lod => buildKnob(lod),
   createMaterial: createGranite,
 }
 
