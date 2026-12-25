@@ -25,6 +25,7 @@ import { landShadeHere, landSkylightHere, landSunlightHere } from '../weather/te
 import { caveInside, caveMinimumRadiance, caveSkyAccess, caveSkyField, doorstepSkyAt, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE, THRESHOLD_OUTSIDE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
+import { isSelfLit } from './selfLit'
 
 type N = any // TSL node
 
@@ -627,8 +628,10 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     let sky = plain
     // The share of the sky's light a hill's shade leaves here, or null: what the night's minimum is measured from.
     let skyShare: N | null = land ? landSkylightHere : null
-    caveAccessHere(builder, litWorld(builder))
-    const cave = accessByBuilder.get(builder)
+    // What makes its own light takes nothing from a cave, so it does not look one up (#1138).
+    const selfLit = isSelfLit(builder.material)
+    if (!selfLit) caveAccessHere(builder, litWorld(builder))
+    const cave = selfLit ? undefined : accessByBuilder.get(builder)
     let unlit: N | null = null
     if (cave?.own && cave.threshold) {
       // Eyes used to the day see little past a cave's door, and get used to its dark as they come up to it. A
@@ -669,9 +672,15 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
     if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
-    // occlusion, which three multiplies into the sky light and the sky reflection alike.
-    const share = getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder)))
-    occlusion.mulAssign(unlit ? share.mul(unlit) : share)
+    // occlusion, which three multiplies into the sky light and the sky reflection alike. three also multiplies
+    // a basic material's whole colour by it, so what makes its own light takes the first and not the second:
+    // a cave dimmed plasma bolts to about a third (#1138). Nor does it take what a cave loses to eyes outside it.
+    const share = getSharedTerminator(builder, litWorld(builder)).terms.w
+    if (selfLit) occlusion.mulAssign(share)
+    else {
+      const within = caveAccessHere(builder, litWorld(builder))
+      occlusion.mulAssign(share.mul(unlit ? within.mul(unlit) : within))
+    }
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
     if (followsDimLight(builder.material)) {
       const least = irradiance ? dimMinimumLight(builder.material, skyShare) : null
