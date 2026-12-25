@@ -7,11 +7,9 @@ import {
   instanceColor,
   mix,
   normalViewGeometry,
-  normalWorld,
   positionGeometry,
   positionView,
   positionViewDirection,
-  positionWorld,
   sin,
   smoothstep,
   step,
@@ -97,12 +95,6 @@ const NEEDLE_NIGHT = 0.45
 /** A flower's or a bell's share of its ground's colour at the foot, gone this many metres up. The shared foot (vegBlend.ts, `rootInGround`) ends 3 cm up a leaf, a hard step for a petal that lies on the ground. */
 const LEAF_FOOT = 0.7
 const LEAF_FADE = 1
-/**
- * How far off its own surface a petal looks for the sun's shadow, in metres, beyond what every surface does. Under ten
- * degrees the sun's shadows are cast as if it still stood there (`light.shadowFloor`), so a petal that leans between the
- * two is lit, and edge-on to its own shadow: it broke into a ladder of fine steps along every curved underside.
- */
-const PETAL_LIFT = 0.06
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -351,7 +343,6 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   const s = surface(atlas)
   // Bark is a closed skin, so its outline must not turn a normal over: only a true back face does.
   material.normalNode = s.normal.mul(mix(s.facing.sign(), faceDirection, s.bark))
-  material.receivedShadowPositionNode = positionWorld.add(normalWorld.mul(s.petal.mul(PETAL_LIFT)))
   const close = smoothstep(BARK_SHADE_NEAR, BARK_SHADE_FAR, positionView.z.negate()).oneMinus()
   // The standard material applies instanceColor once to the diffuse channel.
   material.roughnessNode = float(0.31)
