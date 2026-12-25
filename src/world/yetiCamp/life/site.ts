@@ -1,5 +1,6 @@
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
-import { DRIVE_SLOPE, type ResidentHome } from '../../creatures/glacialFauna/habitat'
+import type { ResidentHome } from '../../creatures/glacialFauna/habitat'
+import { DRIVE_SLOPE } from '../../creatures/glacialFauna/yetiVista'
 import type { YetiGathering, YetiSeat } from '../../creatures/glacialFauna/yetiLife'
 import { YETI_HOME_RADIUS } from '../../creatures/glacialFauna/yetiSpecies'
 import type { CreatureWorld } from '../../creatures/plan'
@@ -102,7 +103,7 @@ function touches(x: number, z: number, dx: number, dz: number, r: number): boole
 
 /** Keep every body clear of the fire, objects and parked vehicle, even between
  * samples. Protect both the parking mark and the earlier 10 m approach point. */
-function offRound(home: ResidentHome, x: number, z: number, ax: number, az: number): boolean {
+export function offRound(home: ResidentHome, x: number, z: number, ax: number, az: number): boolean {
   for (const member of home.group.members) {
     const body = member.spec.species.radius * member.spec.scale
     const inside = (u: number, v: number) => u * u + v * v < (5.6 - body) ** 2
@@ -182,8 +183,9 @@ export function* gatheringSites(seed: number, home: ResidentHome | undefined, su
   // When anchored to the grand Glacial Yeti home cave (#1272), try the curated outdoor welcome
   // terrace right outside the cave mouth first so visitors see outdoor hearth + huts + glowing
   // cave entrance + ridge convection chimney smoke in one frame.
-  const sanctuary = data.caverns?.find(c => c.yetiSanctuary)?.yetiSanctuary
-  if (sanctuary) {
+  const cave = data.caverns?.find(c => c.yetiSanctuary)
+  const sanctuary = cave?.yetiSanctuary
+  if (cave && sanctuary) {
     const tx = nearestImage(sanctuary.terraceX, home.x, data.size)
     const tz = nearestImage(sanctuary.terraceZ, home.z, data.size)
     if (Math.hypot(tx - home.x, tz - home.z) <= limit + 24) {
@@ -194,6 +196,8 @@ export function* gatheringSites(seed: number, home: ResidentHome | undefined, su
       ]
       for (const [u, v] of offsets) {
         const x = tx + u * oz + v * ox, z = tz - u * ox + v * oz
+        const back = Math.hypot(x - cave.x, z - cave.z)
+        if (back < 40 - 1e-8 || back > 60 + 1e-8) continue
         if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
         if (!apron(world, x, z)) continue
         for (const side of [0, .12, -.12, .25, -.25]) {

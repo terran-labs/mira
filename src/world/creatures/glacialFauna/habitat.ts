@@ -21,6 +21,7 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { planCreatures, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
 import { plantClearance, type WorldPlant } from '../plantClearance'
+import { offRound } from '../../yetiCamp/life/site'
 import { nearOneCavern } from '../../terrain/caves/cavernLayout'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
@@ -161,9 +162,9 @@ function roundAt(survey: ResidentSurvey, ice: boolean, spec: GroupSpec): Creatur
 
 /** Best first, each planned in turn, until one holds a whole round for every member. */
 function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x: number, z: number) => GroupSpec,
-  ok: (site: Site) => boolean): ResidentHome | undefined {
+  ok: (site: Site) => boolean, fits?: (home: ResidentHome) => boolean): ResidentHome | undefined {
   sites.sort((a, b) => b.score - a.score || a.order - b.order)
-  let tries = 0
+  let tries = 0, fallback: ResidentHome | undefined
   for (const site of sites) {
     if (tries >= TRIES) break
     if (!ok(site)) continue
@@ -173,8 +174,11 @@ function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x:
     const group = roundAt(survey, ice, spec)
     // A group that found no round stands where it is for ever: that is not a home.
     if (group.stops.length < 3 || group.members.length !== spec.members.length || !group.members[0].legs.length) continue
-    return { x: site.x, z: site.z, kind: site.kind, group, spec }
+    const home = { x: site.x, z: site.z, kind: site.kind, group, spec }
+    if (!fits || fits(home)) return home
+    fallback ??= home
   }
+  return fallback
 }
 
 /**
@@ -215,15 +219,10 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
       // Anchor the Glacial Yeti civilization to the largest cave opening's welcome terrace (#1272).
       // Offer open snowfield centres 24..40 m off the terrace so the 10-Yeti family gets a roomy,
       // gentle daytime walking round while keeping the welcome terrace well inside YETI_HOME_RADIUS.
-      const { terraceX, terraceZ, outX, outZ, side } = c.yetiSanctuary
-      add(wrapCoord(terraceX + 38 * outX, size), wrapCoord(terraceZ + 38 * outZ, size), 'cave', 103)
-      add(wrapCoord(terraceX + side * 30 * outZ + 16 * outX, size), wrapCoord(terraceZ - side * 30 * outX + 16 * outZ, size), 'cave', 102)
-      add(wrapCoord(terraceX - side * 30 * outZ + 16 * outX, size), wrapCoord(terraceZ + side * 30 * outX + 16 * outZ, size), 'cave', 101)
-      add(wrapCoord(terraceX, size), wrapCoord(terraceZ, size), 'cave', 100)
-      // On a narrow bench, keep trying along the graded lane before an unrelated valley.
-      for (const d of [20, 36, 12]) for (const lateral of [0, 9, -9]) {
+      const { terraceX, terraceZ, outX, outZ } = c.yetiSanctuary
+      for (const [i, [d, lateral]] of [[28, 0], [38, 0], [34, 10], [34, -10], [44, 0]].entries()) {
         add(wrapCoord(terraceX + d * outX + lateral * outZ, size),
-          wrapCoord(terraceZ + d * outZ - lateral * outX, size), 'cave', 90)
+          wrapCoord(terraceZ + d * outZ - lateral * outX, size), 'cave', 100 - 5 * i)
       }
     }
     // Out in front of the mouth, clear of its cut.
@@ -238,8 +237,12 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
     if (!(h > SEA_LEVEL + 3) || room < .7) continue
     add(x, z, hollow > 2.5 ? 'bowl' : 'open', hollow > 2.5 ? 1.6 : 0, lay)
   }
+  const a = caverns.find(c => c.yetiSanctuary)?.yetiSanctuary
+  // Try another walk before moving the family fire out of its protected clearing.
   return settle(survey, sites, false, specAt, site =>
-    reachable(survey.reach, size, site.x, site.z) && survey.apart(site.x, site.z, pad.x, pad.z) > RESIDENT_PAD_CLEAR && survey.free(site.x, site.z, 6))
+    reachable(survey.reach, size, site.x, site.z) && survey.apart(site.x, site.z, pad.x, pad.z) > RESIDENT_PAD_CLEAR && survey.free(site.x, site.z, 6),
+    a ? home => survey.apart(home.x, home.z, a.terraceX, a.terraceZ) <= home.spec.home.radius - 10 &&
+      offRound(home, a.terraceX, a.terraceZ, a.outX, a.outZ) : undefined)
 }
 
 /**
