@@ -4,7 +4,11 @@
  *
  *   node tools/arrival-shots.mjs <origin> <out folder> <world code> [<world code> ...]
  *
- * A world code is what `?world=` takes, for example `alpine.894493~terrain.alpineRevision=2`.
+ * A world code is the game's own link for the world, for example `alpine.894493~terrain.alpineRevision=2,v=1`.
+ * A bare `alpine.894493` is an old link and opens the old Alpine ground, which is not the world a visitor gets
+ * today: the first take of these frames made that mistake. The report prints the revision it found.
+ * The clock is pinned (`Date.now`) and the hour set after entry, so every frame is the same early afternoon;
+ * the hour in a link alone left the first take at night.
  * For each world, at desktop and phone size, it enters the world twice from the same build:
  * once with `arrival.welcome=0` (the designed bearing, as before #1104) and once with it on.
  * Same world, pad, vehicle, hour and graphics level; the chase camera is where the game puts it.
@@ -32,19 +36,26 @@ const motion = page => page.evaluate(() => {
   return { speed: +Math.hypot(v.x, v.z).toFixed(3), vertical: +v.y.toFixed(3) }
 })
 
+// One instant for every page, so the sun and the season stand where they stood in the frame beside it.
+const PINNED_NOW = Date.UTC(2026, 11, 22, 20, 0, 0)
 const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const world of worlds) for (const size of Object.keys(VIEW)) for (const welcome of [0, 1]) {
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const context = await browser.newContext({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    await context.addInitScript(t => { Date.now = () => t }, PINNED_NOW)
+    const page = await context.newPage()
     const errors = []
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
-    const code = `${world}${world.includes('~') ? ',' : '~'}arrival.welcome=${welcome},bots.count=0,sun.dayLength=0,sun.timeOfDay=13`
+    const code = `${world}${world.includes('~') ? ',' : '~'}arrival.welcome=${welcome}`
     const url = `${origin}?world=${encodeURIComponent(code)}&autoplay=1&vehicle=buggy&daydream=0&room=arrive-${size}-${welcome}-${Date.now().toString(36)}`
     await page.goto(url)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
     await page.evaluate(() => {
       window.mira.game.quality.setAuto(false)
+      const { params } = window.mira
+      params.set('sun.dayLength', 0); params.set('sun.spatialScale', 0); params.set('sun.timeOfDay', 13)
+      params.set('bots.keepCount', true); params.set('bots.count', 0)
       window.mira.game.input.external.brakes = true
       const canvas = document.querySelector('canvas')
       for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
@@ -80,19 +91,25 @@ try {
         })(),
         level: game.quality.governor.level, backend: game.backend,
         seed: params.get('world.seed').value, revision: params.get('terrain.alpineRevision')?.value,
+        welcome: params.get('arrival.welcome')?.value, hour: params.get('sun.timeOfDay')?.value,
       }
     })
     const file = `${world.replace(/[^a-z0-9.]+/gi, '_')}-${welcome ? 'after' : 'before'}-${size}.png`
     await page.screenshot({ path: `${out}/${file}` })
-    const row = { file, world, size, welcome, atRest, ...facts, trace, errors }
+    const row = { file, world, size, asked: welcome, atRest, ...facts, trace, errors }
     report.push(row)
     console.log(JSON.stringify(row))
-    await page.close()
+    await context.close()
   }
 } finally {
   await browser.close()
 }
 await writeFile(`${out}/arrival-shots.json`, JSON.stringify(report, null, 1))
+// Before and after side by side, to hold against the survey's designed and arrival bearings for the same world.
+for (const world of worlds) for (const size of Object.keys(VIEW)) {
+  const [before, after] = [0, 1].map(w => report.find(r => r.world === world && r.size === size && r.asked === w))
+  console.log(`FACING ${world} ${size}: before ${before?.pad.heading} after ${after?.pad.heading} revision ${after?.revision} hour ${after?.hour}`)
+}
 const bad = report.filter(r => !r.atRest || r.errors.length)
 console.log(`arrival-shots: ${report.length} frames, ${bad.length} not at rest or with errors`)
 process.exitCode = bad.length ? 1 : 0
