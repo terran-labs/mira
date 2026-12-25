@@ -50,6 +50,18 @@ function world(seed: number): { data: TerrainData; ms: number } {
   return { data, ms: performance.now() - t0 }
 }
 
+/** Open water of the inland lakes, square metres: ground under a lake's surface within its radius. */
+function wet(d: TerrainData): number {
+  const n = d.resolution, m = n - 1, c = d.cell, half = d.size / 2, wrap = (i: number) => ((i % m) + m) % m
+  let cells = 0
+  for (const l of d.inlandLakes ?? []) {
+    const r = Math.ceil(l.radius / c), ci = Math.round((l.x + half) / c), cj = Math.round((l.z + half) / c)
+    for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++)
+      if (Math.hypot(i, j) * c <= l.radius && d.heights[wrap(cj + j) * n + wrap(ci + i)] < l.surface) cells++
+  }
+  return cells * c * c
+}
+
 async function report(seed: number) {
   const { data: d, ms } = world(seed)
   const n = d.resolution, m = n - 1, h = d.heights, c = d.cell, half = d.size / 2
@@ -193,7 +205,9 @@ async function report(seed: number) {
       reachPct: +(sum(b => b.reach) / sum(b => b.cells) * 100).toFixed(1),
       reachNoRoadPct: +(sum(b => b.reachNoRoad) / sum(b => b.cells) * 100).toFixed(1),
     },
-    lakes: d.lava.pools.length, inlandLakes: d.inlandLakes?.length ?? 0, roads: d.roads.length,
+    lakes: d.lava.pools.length, inlandLakes: d.inlandLakes?.length ?? 0,
+    // Counting lakes hides a world that swaps three wide ones for three tarns: give their open water too.
+    lakeRadii: (d.inlandLakes ?? []).map(l => l.radius), lakeHectares: +(wet(d) / 1e4).toFixed(2), roads: d.roads.length,
     timings,
   }))
   console.table(rows)

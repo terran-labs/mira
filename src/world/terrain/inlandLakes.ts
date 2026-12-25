@@ -34,6 +34,11 @@ const ROAD_CLEAR = 14, PAD_CLEAR = 70, LAKE_GAP = 140
 /** On the glaciated Alpine range (#1009): how far outside a lake's rim its ring is walked, metres, the ring's
  * samples, and the samples of open ground (45 degrees) that part one mountain from the next. */
 const LAKE_SHORE = 24, SHORE_RING = 48, SHORE_GAP = 6
+/** A lake's surface lies at least this far over the ground at its centre, metres: a natural hollow. */
+const HOLLOW = 1.5
+/** On the glaciated range it may lie this far under it instead. A glacier's valley floor is broad and flat,
+ * with no hollow for the scan to find, and its lake is the bowl it dug there: `carvedHeight` digs it. */
+const FLAT_FLOOR = 2.5
 /** Rim samples. */
 const RIM_SAMPLES = 32
 const RIM_COS = new Float64Array(RIM_SAMPLES)
@@ -171,6 +176,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
     }
     return stretches > 1
   }
+  const hollow = shore ? -FLAT_FLOOR : HOLLOW
   const gridAligned = Math.abs(SCAN_STEP * invCell - Math.round(SCAN_STEP * invCell)) < 1e-6
   const candidates: Candidate[] = []
   for (let z = -half; z < half; z += SCAN_STEP) {
@@ -179,7 +185,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
       const ground = gridAligned
         ? heights[iz0 * n + ((Math.round((x + half) * invCell) % period + period) % period)]
         : s.heightAt(x, z)
-      const minRimExact = ground + 2.3 // rimMin - 0.8 - ground >= 1.5
+      const minRimExact = ground + 0.8 + hollow // rimMin - 0.8 - ground >= hollow
       // Conservative slack for nearest-grid 8-sample pre-screen so exact candidates are never dropped.
       const minRimCoarse = minRimExact - 3.5
       for (const radius of LAKE_RADII) {
@@ -236,7 +242,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
         const surface = rimMin - 0.8
         const basin = surface - ground
         // A lake stands in a hollow or on a valley floor, not on a mountainside.
-        if (basin < 1.5 || rimMax - rimMin > maxSpanExact) continue
+        if (basin < hollow || rimMax - rimMin > maxSpanExact) continue
         // Roads keep their own heights: the carve must not reach under one.
         if (nearRoad(x, z, radius)) continue
         const padDistance = pad ? dist(x, z, pad.x, pad.z) : Infinity
