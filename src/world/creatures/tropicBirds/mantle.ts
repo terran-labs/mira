@@ -15,11 +15,16 @@ interface Coverts {
 export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover: Coverts) {
   const wings = sides.map(side => wing(body,side,plum))
   const stack = joint(body,'Long coverts',.097,0)
+  // The first section of the arm sits just beyond the flank. Let the
+  // breast keep some of that section as the scapulars turn edge-on.
+  // The blend ends before the wing broadens into the secondaries.
+  const root = .076 + .035*(plum.span/(2*plum.length)-.076)
   const skin: Hold = {
     root: spine.root, bones: [...spine.bones, ...wings.flatMap(w => w.hold.bones)],
     weigh(p, amount, shares) {
-      if (Math.abs(p.z) > .104) wings[p.z < 0 ? 0 : 1].hold.weigh(p,amount,shares)
-      else spine.weigh(p,amount,shares)
+      const wingShare = smooth(Math.abs(p.z),root-.009,root+.015)
+      if (wingShare < 1) spine.weigh(p,amount*(1-wingShare),shares)
+      if (wingShare > 0) wings[p.z < 0 ? 0 : 1].hold.weigh(p,amount*wingShare,shares)
     },
   }
   part(ctx,body,'Breast and wings',skin,(s,tier) => {
@@ -54,7 +59,7 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
       const bib = 1-cover.extraReach
       const section = (x: number, y: number, z: number, width: number, depth: number) =>
         [x-.097-.022*bib*row*row*smooth(x,-.03,.09),y+row*width,
-          side*(z-.42*depth*row*row+.02*bib*smooth(x,-.086,.055)),.46*width,depth]
+          side*(z-.42*depth*row*row+.026*bib*smooth(x,-.104,.043)),.46*width,depth]
       s.loft(sections(tier,[section(-.498-.019*i,.018,.021,.002,.002),
         section(-.417,.011,.051,.019,.013),section(-.327,.003,.078,.029,.018),
         section(-.229,.002,.094,.042,.021),section(-.143,.008,.104,.05,.022),

@@ -87,7 +87,7 @@ function neckAndFace(ctx: Coat, body: Group, sex: Sex) {
   const jaw = joint(head,'Lower bill',.035,-.018)
   const lids = joint(head,'Eyelids',.024,.022)
   const beakTip = joint(head,'Bill tip',plum.tip!,-.026)
-  part(ctx,head,'Bill and eyes',skull,s => {
+  part(ctx,head,'Bill and eyes',skull,(s,tier) => {
     s.loft([[.025,-.003,0,.021,.038],[.05,-.002,0,.032,.039],[.085,-.004,0,.026,.03],
       [.149,-.01,0,.016,.018],[.193,-.016,0,.008,.009],[plum.tip!,-.026,0,.001,.001]],
     (_,h,f,t) => mix(mix(dark,bill,.62+.34*h),pearl,.45*smooth(h,.56,1)+.19*t),
@@ -96,11 +96,20 @@ function neckAndFace(ctx: Coat, body: Group, sex: Sex) {
       s.loft([[.003,.007,side*.054,.005,.003],[.024,.003,side*.052,.021,.008],
         [.048,-.004,side*.039,.021,.01],[.076,-.01,side*.029,.011,.005]],
       (_,h) => mix(dark,bill,.52+.4*h),{ rings: 9, steps: 2 })
-      s.oval([.025,.009,side*.057],[.0125,.012,.006],0x202129,0,10)
-      s.oval([.026,.009,side*.058],[.0108,.0105,.006],plum.iris,0,9)
-      const pupil = sex === 'male' ? .0044 : .0086
-      s.oval([.027,.009,side*.061],[pupil,pupil,.0045],0x111321,0,9)
-      s.oval([.03,.012,side*.065],[.0017,.0017,.0012],0xfffaed,0,5)
+      // Lay the iris, soft limbus and pupil on one continuous dome.
+      // Stacking three small globes made the pupil's rim saw through the iris.
+      const pupil = sex === 'male' ? .0043 : .008
+      const eye = (r: number, d: number) => [.025+.32*d,.009,side*(.055+d),r]
+      s.loft(sections(tier,[eye(.0118,-.004),eye(.0122,.002),eye(.0114,.005),
+        eye(.0104,.006),eye(.0096,.0066),eye(pupil+.0004,.0083),
+        eye(pupil-.0003,.0086),eye(.0004,.0091)],[1,3,4,5,6],[1,4,6]),
+      (_,h,f,u) => {
+        const band = Math.round(u*[7,6,4][tier])
+        if (band <= (tier ? 1 : 2)) return mix(dark,color(0x191c2b),.55)
+        if (u > .8 || (tier === 2 && band === 3)) return color(0x0c111d)
+        return mix(color(0xb79b59),color(plum.iris),.84+.14*h)
+      },{ rings: [24,10,7][tier], steps: 1, axis: [-side,0,.32] })
+      if (!tier) s.oval([.029,.012,side*.064],[.0014,.0014,.0008],0xfffaed,0,7)
     }
   },true,1)
   part(ctx,jaw,'Mandible',fixed(frame,jaw),s => {
@@ -197,9 +206,9 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
       steer(pose,.025*high,0)
       const gaze = (p.look ?? 0)*(1-stretch)*(1-sleep)
       const bow = .22*high+.38*walk
-      neck.spread(-.32*gaze-.75*sleep,.16+.27*stretch-bow+.72*sleep,.35*sleep-.061*shift)
-      const pitch = -.12-.31*high-.18*walk+1.53*stretch-1.04*sleep
-      wanted.setFromEuler(angles.set(.073*gaze,-gaze-2.91*sleep,pitch,'YZX'))
+      neck.spread(-.32*gaze-.95*sleep,.16+.27*stretch-bow+1.08*sleep,.16*sleep-.061*shift)
+      const pitch = -.12-.31*high-.18*walk+1.53*stretch-.96*sleep
+      wanted.setFromEuler(angles.set(.073*gaze,-gaze-2.72*sleep,pitch,'YZX'))
       wanted.premultiply(inverse.copy(body.quaternion).invert())
       carryHead(neck,head,origin,wanted,2.27)
       jaw.rotation.z = -.055*stretch

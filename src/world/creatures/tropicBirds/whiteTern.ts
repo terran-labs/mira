@@ -55,7 +55,7 @@ function face(ctx: Coat, head: Group, frame: Group) {
     s.loft(sections(tier,[[-.095,0,0,.015,.018],[-.071,.004,0,.049,.051],[-.034,.005,0,.069,.069],
       [.004,.006,0,.074,.072],[.035,.004,0,.07,.068],[.059,0,0,.058,.056],
       [.078,-.006,0,.036,.035],[.088,-.01,0,.016,.021]],[1,2,3,4,5,6],[2,4,5]),
-    plum.face,{ rings: [36,10,5][tier], steps: tier ? 1 : 2, fixedUp: [0,1,0] })
+    plum.face,{ rings: [36,10,8][tier], steps: tier ? 1 : 2, fixedUp: [0,1,0] })
   })
   const blue = color(plum.cere), ink = color(0x131723)
   part(ctx,head,'Bill and eyes',bone,(s,tier) => {
@@ -69,8 +69,8 @@ function face(ctx: Coat, head: Group, frame: Group) {
       const ring = (d: number, r: number) => [.032+.41*d,.012+.09*d,side*(.066+.908*d),r]
       s.loft(sections(tier,[ring(-.008,.017),ring(-.002,.022),ring(.001,.022),ring(.002,.0195),
         ring(.005,.0165),ring(.007,.011),ring(.008,.002)],[2,4],[2]),
-      (_,h,f,t) => color(t < .47 ? 0x39353e : t < .6 ? plum.iris : 0x080e15),
-      { rings: [18,7,3][tier], steps: 1, axis: [-side*.908,0,.41] })
+      (_,h,f,t) => color(tier === 2 ? 0x171826 : t < .47 ? 0x39353e : t < .6 ? plum.iris : 0x080e15),
+      { rings: [18,7,7][tier], steps: 1, axis: [-side*.908,0,.41] })
       if (tier) continue
       s.oval([.04,.019,side*.0705],[.0026,.0026,.002],0xfff9ef,0,6)
       s.oval([.099,-.004,side*.021],[.006,.0016,.0016],ink,-.08,4)
@@ -180,8 +180,8 @@ export function whiteTern(ctx: Coat, root: Group): BirdModel & { pose(p: TernPos
         [.143,.008,0,.084,.081],[.159,.014,0,.079,.075],
         [.182,.022,0,.074,.071],[.204,.03,0,.073,.071],
         [.221,.035,0,.075,.072],[.236,.039,0,.074,.071],[.252,.04,0,.049,.045],
-      ],[2,4,5,6,7,8,10,12,13,15],[5,8,10,13,15]),plum.breast,
-      { rings: [22,10,4][tier], steps: 1, fixedUp: [0,1,0], sockets })
+      ],[2,4,5,6,7,8,10,12,13,15],[4,6,7,8,10,13,15]),plum.breast,
+      { rings: [22,12,8][tier], steps: 1, fixedUp: [0,1,0], sockets })
     },
     feather: (h,row,t) => mix(pearl,white,.47+.36*h+.1*row).multiplyScalar(.96+.04*t-.093*h*h),
   })
