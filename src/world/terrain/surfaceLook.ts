@@ -18,7 +18,7 @@
  * Plain numbers first (the tests hold them), then the same sums as shader nodes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, diffuseColor, float, normalView, positionViewDirection, renderGroup, uniform, vec3 } from 'three/tsl'
+import { Fn, If, diffuseColor, float, mix, normalView, positionViewDirection, renderGroup, uniform, vec3 } from 'three/tsl'
 import { terrainSubsurfaceLook, terrainWetShores } from '../../../shared/previewParams'
 
 type N = any // TSL node
@@ -109,11 +109,29 @@ type DirectInput = any
 
 /** The standard lighting plus the look above. `weight` is the surface's share as a node. */
 export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
-  constructor(private readonly weight: N, private readonly tint: readonly [number, number, number], private readonly grazing: boolean) { super() }
+  constructor(
+    private readonly weight: N,
+    private readonly tint: readonly [number, number, number],
+    private readonly grazing: boolean,
+    private readonly highlights?: 'needles',
+  ) { super() }
 
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
-    super.direct(input, builder)
     const { lightDirection, lightColor, reflectedLight } = input
+    if (this.highlights === 'needles') {
+      // Both sides of a spray keep the crown normal, so direct specular
+      // reflection at grazing angles can turn a backlit crown white.
+      // Filter only this light's highlight. The atlas and vertex shading
+      // keep the tips brighter than the dense core, even on baked trees.
+      const highlight = vec3(0).toVar()
+      super.direct({ ...input, reflectedLight: { ...reflectedLight, directSpecular: highlight } }, builder)
+      const behind = lightDirection.dot(positionViewDirection).mul(-2).clamp()
+      const backlit = behind.mul(this.weight.mul(2).clamp())
+      const filtered = highlight.min(0.6).mul(diffuseColor.rgb).mul(vec3(3.3, 1.4, 0.2))
+      reflectedLight.directSpecular.addAssign(mix(highlight, filtered, backlit))
+    } else {
+      super.direct(input, builder)
+    }
     const weight = this.weight, tint = this.tint, grazing = this.grazing
     const extra = Fn(() => {
       const out = vec3(0).toVar()
@@ -136,7 +154,7 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
 }
 
 /** Give a material the lighting above. Call before its first build. */
-export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N, tint: readonly [number, number, number], grazing: boolean): void {
-  material.setupLightingModel = () => new SubsurfaceLighting(weight, tint, grazing)
+export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N, tint: readonly [number, number, number], grazing: boolean, highlights?: 'needles'): void {
+  material.setupLightingModel = () => new SubsurfaceLighting(weight, tint, grazing, highlights)
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: N } }).__miraSubsurface = { grazing, active: subsurfaceU }
 }

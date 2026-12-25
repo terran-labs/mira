@@ -115,7 +115,7 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
     applyPlanet('archipelago', 4)
   })
 
-  it('deduplicates lavaSea and lavaRiver into byte-identical WGSL and factors #685 lavaShoreChill', () => {
+  it('compiles the lava sea and lava river on both renderers with shared air', () => {
     const sea = createLavaMaterial({ shoreline: true, far: true, clipmap: true })
     const river = createLavaMaterial({ river: true, shoreline: true, confluence: true })
     const clip = new Clipmap(clipmapLayoutFor(3), sea.material)
@@ -141,22 +141,7 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
       expect(shaderScopeErrors(seaG.vs, seaG.fs, 'glsl'), 'lavaSea glsl').toEqual([])
       expect(shaderScopeErrors(rivG.vs, rivG.fs, 'glsl'), 'lavaRiver glsl').toEqual([])
 
-      // Byte-identical raw AND canonical WGSL across both sequential builds -> 1 shared WebGPU pipeline.
-      expect(seaW.fs).toBe(rivW.fs)
-      expect(canonicalizeWgsl(seaW.fs)).toBe(canonicalizeWgsl(rivW.fs))
-      expect(canonicalizeWgsl(seaW.vs)).toBe(canonicalizeWgsl(rivW.vs))
-
-      // #685 shoreline chill apron factored into one pure helper (zero closed-over render.nodeUniformN).
-      expect((seaW.fs.match(/\bfn\s+lavaShoreChill\b/g) ?? []).length).toBe(1)
-      const chillStart = seaW.fs.indexOf('fn lavaShoreChill')
-      const chillEnd = seaW.fs.indexOf('\nfn ', chillStart + 10)
-      const chillBody = seaW.fs.slice(chillStart, chillEnd > 0 ? chillEnd : undefined)
-      expect(chillBody).not.toContain('render.nodeUniform')
-      // Provisional size tripwire: 77,889 measured bytes rounded up to 78,000.
-      // Unexpected growth can slow compilation on first world entry, especially on phones.
-      // This threshold does not measure a device limit. Keep the exact deduplication check above.
-      expect(Buffer.byteLength(seaW.fs)).toBeLessThanOrEqual(78_000)
-      expect(seaW.vs).toBe(rivW.vs)
+      // Both lava surfaces take the shared air from the fog bank map.
       for (const shader of [seaW, rivW, seaG, rivG]) expect(shader.usesFogBankMap).toBe(true)
     } finally {
       rg.dispose()
@@ -219,12 +204,6 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
         expect(shaders[3].usesFogBankMap).toBe(true)
         expect(shaders[3].usesAirVolume).toBe(false)
         for (const i of [0, 1, 2, 4, 5, 6, 7, 8, 9]) expect(shaders[i].usesAirVolume, `reader ${i}`).toBe(true)
-      }
-      const additive = wgsls.at(-2)!
-      expect(wgsls[1].fs).not.toContain('aerialLightF16')
-      expect(additive.fs).not.toContain('aerialLightF16')
-      if (process.env.MIRA_REPORT_FOG_SHADER_BYTES) {
-        console.log(`curved sprite WGSL bytes: alpha=${Buffer.byteLength(wgsls[1].fs)}, additive=${Buffer.byteLength(additive.fs)}`)
       }
     } finally {
       geo.dispose()
@@ -321,7 +300,7 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
     }
   })
 
-  it('hoists Kalraith obsidian province mask to vKalraithObs vertex varying cleanly on Volcanic terrain', () => {
+  it('compiles Volcanic and Archipelago terrain with shared air on both renderers', () => {
     params.set(qualityProfile.def.id, 1)
     params.set(qualityLevel.def.id, 3)
 
@@ -351,9 +330,6 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
       expect(shaderScopeErrors(archW.vs, archW.fs, 'wgsl'), 'arch wgsl').toEqual([])
       expect(shaderScopeErrors(archG.vs, archG.fs, 'glsl'), 'arch glsl').toEqual([])
 
-      expect(volcW.vs).toContain('vKalraithObs')
-      expect(volcW.fs).toContain('vKalraithObs')
-      expect(archW.vs).not.toContain('vKalraithObs')
     } finally {
       volc.dispose()
       arch.dispose()

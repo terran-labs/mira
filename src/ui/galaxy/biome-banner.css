@@ -91,6 +91,8 @@
 .biome-pane .pc-name { margin: 0 0 9px; }
 .biome-pane .biome-banner-facts { position: relative; min-width: 0; }
 .biome-pane .biome-banner-title { margin-block-end: 14px; }
+/* Who the visitor's link is for (?meet=): the first thing under the name, in the card's own accent. */
+.biome-pane .biome-banner-guest:not([hidden]) { display: block; margin: 0 0 10px; font-size: 13.5px; font-weight: 600; line-height: 1.4; color: var(--pc-heading); text-wrap: pretty; }
 .biome-pane .pc-history { display: block; margin: 0 0 22px; }
 .biome-pane .pc-facts { padding-top: 22px; padding-bottom: 4px; gap: 18px 22px; }
 .biome-pane .pc-fact small { display: block; margin-top: 4px; }
@@ -122,7 +124,16 @@
   white-space: normal;
   text-shadow: 0 1px 2px rgb(0 0 0 / .6), 0 0 8px rgb(0 0 0 / .55);
 }
-:root .mira-shell .biome-pane.planet-card.is-pinned button.biome-banner-new { min-height: 54px; }
+:root .mira-shell .biome-pane.planet-card.is-pinned button:is(.biome-banner-new, .biome-banner-meet) { min-height: 54px; }
+.biome-banner-meet > svg { flex: none; width: 19px; height: 19px; fill: currentColor; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .6)); }
+/* Beside the button to a visitor's animals (?meet=), a new world is the quieter choice. */
+:root .mira-shell .biome-pane.planet-card.is-pinned .biome-banner-meet:not([hidden]) + button.biome-banner-new {
+  margin-top: 8px;
+  background: rgb(255 255 255 / .06);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12);
+}
+:root .mira-shell .biome-pane.planet-card.is-pinned .biome-banner-meet:not([hidden]) + button.biome-banner-new:hover { background: rgb(255 255 255 / .11); }
+:root .mira-shell .biome-pane.planet-card.is-pinned .biome-banner-meet:not([hidden]) + button.biome-banner-new::after { content: none; }
 :root .mira-shell .biome-pane.planet-card.is-pinned button.biome-banner-room {
   letter-spacing: .035em;
   text-transform: none;
@@ -136,13 +147,13 @@
 }
 :root .mira-shell .biome-pane.planet-card.is-pinned button.biome-banner-room:disabled::after { content: none; }
 .biome-banner-new > span:first-child { font-size: 21px; line-height: 1; }
-.biome-banner-new small, .biome-banner-room small {
+.biome-banner-new small, .biome-banner-meet small, .biome-banner-room small {
   display: block;
   font: 400 11.5px/1.35 system-ui, sans-serif;
   letter-spacing: .02em;
   text-transform: none;
 }
-.biome-banner-new small:empty { display: none; }
+:is(.biome-banner-new, .biome-banner-meet) small:empty { display: none; }
 .biome-banner-room > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .biome-banner-seats { margin-inline-start: auto; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
 
@@ -238,6 +249,8 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
 @media (max-width: 650px) and (orientation: portrait) {
   .mira-shell .biome-pane.planet-card:not([hidden]) { height: 54dvh; max-height: 54dvh; }
   .biome-pane-content { grid-template-rows: minmax(0, 1fr) max(132px, 40%); }
+  /* Room for the second button of a visitor's link, and the empty message under both. */
+  .biome-pane-content:has(.biome-banner-meet:not([hidden])) { grid-template-rows: minmax(0, 1fr) max(182px, 46%); }
   .biome-banner-worlds { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .biome-banner-worlds > * { flex: none; }
   .biome-banner-worlds > .biome-banner-scroll { flex: 1 1 auto; min-height: 0; max-height: none; }

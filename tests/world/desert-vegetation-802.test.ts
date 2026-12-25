@@ -32,6 +32,7 @@ import {
   WEBGPU_MAX_VERTEX_BUFFERS,
 } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 beforeAll(async () => {
   await initPhysics()
@@ -156,6 +157,15 @@ describe('Live Desert procedural vegetation (#802)', () => {
     const layoutA = buildDesertFloraLayout(data, sampler, liquidTop, wet)
     const layoutB = buildDesertFloraLayout(data, sampler, liquidTop, wet)
     expect(layoutA).toEqual(layoutB)
+    // The way a driver faces follows live settings. The trunks are solid, so they may not (#1119).
+    const facing = materializationPointOf(sampler).heading
+    params.set('arrival.welcome', false)
+    try {
+      expect(materializationPointOf(sampler).heading).not.toBe(facing)
+      expect(buildDesertFloraLayout(data, sampler, liquidTop, wet)).toEqual(layoutA)
+    } finally {
+      params.set('arrival.welcome', true)
+    }
     expect(layoutA.groves.length).toBeGreaterThanOrEqual(6)
     expect(layoutA.sites.length).toBeGreaterThanOrEqual(100)
 
@@ -180,10 +190,7 @@ describe('Live Desert procedural vegetation (#802)', () => {
         const d = Math.hypot(wrapDelta(s.x, pad.x, data.size), wrapDelta(s.z, pad.z, data.size))
         expect(d).toBeGreaterThanOrEqual(Math.max(38, PAD_VEGETATION_CLEAR))
       }
-      for (const sb of data.spaceBases ?? []) {
-        const d = Math.hypot(wrapDelta(s.x, sb.x, data.size), wrapDelta(s.z, sb.z, data.size))
-        expect(d).toBeGreaterThanOrEqual(Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 9)
-      }
+      expect(spaceBaseBlocker(data.spaceBases, d => wrapDelta(0, d, data.size))(s.x, s.z, 9 - 1e-3)).toBe(false)
       expect(nearCavern(data, s.x, s.z, 18)).toBe(false)
       if (data.monument) {
         const m = data.monument

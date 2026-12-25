@@ -13,6 +13,7 @@
  *    and sealed biosphere dome exterior.
  */
 import * as THREE from 'three/webgpu'
+import { emitSail } from './sail'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
@@ -20,6 +21,7 @@ import { ribbonEdges, ribbonNormals } from './roadRibbon'
 import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
+import { emitShard } from './shardMesh'
 import {
   RAMP_APPROACH,
   LEVIATHAN_MIN_CEILING,
@@ -1470,7 +1472,7 @@ function emitSweepingArch(
   const pt = (lx: number, ly: number, lz: number): V3 => [
     x + lx * cosY + lz * sinY, y + ly, z - lx * sinY + lz * cosY,
   ]
-  const segs = lod === 0 ? 24 : lod === 1 ? 18 : lod === 2 ? 12 : 8
+  const segs = lod === 0 ? a.arcSegments ?? 24 : lod === 1 ? 18 : lod === 2 ? 12 : 8
   for (let i = 0; i < segs; i++) {
     const t0 = i / segs, t1 = (i + 1) / segs
     const ang0 = Math.PI * (1 - t0), ang1 = Math.PI * (1 - t1)
@@ -2105,6 +2107,8 @@ function emitBasePrimitives(
       case 'minaret': emitMinaret(m, prim, lod, localGroundY); break
       case 'girih-rosette': emitGirihRosette(m, prim, lod); break
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
+      case 'sail': emitSail(m, prim, lod, footingBottomY(prim.x, prim.z, -6, localGroundY)); break
+      case 'shard': emitShard(m, prim, lod, localGroundY); break
     }
   }
 }
