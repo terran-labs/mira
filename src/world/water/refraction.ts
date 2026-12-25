@@ -135,7 +135,7 @@ export const waterSceneCopy = uniform(0).setGroup(renderGroup).onRenderUpdate(fr
 )
 
 interface SurfaceOptics {
-  opacity: (distance: N) => N
+  opacity: (distance: N, marked?: N) => N
   absorb: (distance: N) => N
   /** The water's own share where nothing behind it is known (sky, far plane). */
   coverage: N
@@ -143,7 +143,12 @@ interface SurfaceOptics {
    * The water's own share given the measured metres of water to the object seen behind it (#731):
    * the shore fade on that path can increase the surface coverage for a grazing view.
    */
-  coverageAt?: (distance: N) => N
+  coverageAt?: (distance: N, marked?: N) => N
+  /**
+   * Tell `opacity` and `coverageAt` how much of what is seen has marked itself, 0 to 1: an opaque thing drawn before
+   * the water marks itself by writing alpha 0 while `waterSceneCopy` is on. It comes with the colour, so it costs no read.
+   */
+  marked?: boolean
   /**
    * Light on the bed seen through the water at world `point` under `depth` metres (caustics.ts:
    * the caustic web and the bank's contact shade), a multiplier. 1 when absent.
@@ -276,10 +281,12 @@ export function refractThrough(
               const cover = optics.coverage.toVar()
               If(hasReceiver.greaterThan(0.5), () => {
                 const distance = sampleView.sub(positionView).length().toVar()
-                if (optics.coverageAt) cover.assign(optics.coverageAt(distance))
-                const opacity = optics.opacity(distance).toVar()
+                const copied = optics.marked ? colour.sample(sampleUv).level(float(0)).toVar() : undefined
+                const marked = copied ? copied.a.oneMinus().clamp(0, 1).toVar() : undefined
+                if (optics.coverageAt) cover.assign(optics.coverageAt(distance, marked))
+                const opacity = optics.opacity(distance, marked).toVar()
                 If(opacity.lessThan(0.998), () => {
-                  const seen = colour.sample(sampleUv).level(float(0)).rgb
+                  const seen = copied ? copied.rgb : colour.sample(sampleUv).level(float(0)).rgb
                   const sampleDist = sampleView.length().toVar()
                   const point = cameraWorldMatrix.mul(vec4(sampleView, 1)).xyz
                   const ray = cameraWorldMatrix.mul(vec4(sampleView.div(sampleDist.max(1e-6)), 0)).xyz

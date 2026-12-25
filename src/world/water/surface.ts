@@ -736,8 +736,8 @@ fn waterRoughnessF16(
  * fewer uniform buffers per stage than the sea (WebGPU allows 12). Chop, ripples and every optic
  * stay. Off (every other caller): the graph is exactly as before.
  *
- * `least` (#1019): metres of water that whatever lies behind a pixel is taken to be hidden by at the least, seen from
- * above where the frame copy is read. A lead's water passes its shelf's (seaIce.ts leadShelfDepth).
+ * `least` (#1019): metres of water that a marked receiver (refraction.ts SurfaceOptics.marked) is taken to lie under at
+ * the least, seen from above where the frame copy is read. A lead's water passes its shelf's (seaIce.ts leadLipDepth).
  */
 export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false, still = false, least?: THREE.Node<'float'>): WaterSurface {
   if (resolvedQualityProfile() === 'mobile') {
@@ -2038,16 +2038,17 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const streamFrequency = uniform(riverCausticScale.value).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
   // A fall is a thin sheet, however long the sight line down it: its lip is not deep water.
   const sheet = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
-  const behind = (distance: N): N => least ? distance.max(sightPath(least, grazingHere)) : distance
+  const behind = (distance: N, marked?: N): N => least && marked ? mix(distance, distance.max(sightPath(least.min(20), grazingHere)), marked) : distance
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
-    opacity: distance => callWaterOpacity(float(0), foamOpacity, sheet(behind(distance)), extinction, opticalGrazing),
+    marked: least !== undefined,
+    opacity: (distance, marked) => callWaterOpacity(float(0), foamOpacity, sheet(behind(distance, marked)), extinction, opticalGrazing),
     // What `least` hides it hides evenly: the light loses its colours to the water it really came through. By the
     // taken depth a pale shelf went through a glowing violet blue before it was gone.
     absorb: distance => absorbExtra(sheet(distance)),
     coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
     // Keep the bed's shore coverage over a hull just under the surface.
     // Receiver distance still drives the light transmitted through it.
-    coverageAt: distance => max(max(shoreClear, hermite(behind(distance), 0, invShoreFade)), foamOpacity)
+    coverageAt: (distance, marked) => max(max(shoreClear, hermite(behind(distance, marked), 0, invShoreFade)), foamOpacity)
       .mul(inAirSurface)
       // A stream is all there within a few centimetres of its edge: clear water shows its stones
       // because it is clear, not because it is missing. Its foam still thins out over the shallows.

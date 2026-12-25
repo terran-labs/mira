@@ -9,7 +9,7 @@
  * Inland Alpine ice uses the same material and friction with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, min, mix, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, min, mix, output, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { params } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
@@ -19,6 +19,7 @@ import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
 import { clipmapNodes } from '../water/clipmap'
+import { waterSceneCopy } from '../water/refraction'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
 import { ZONE_WIND } from './elevationZones'
@@ -113,8 +114,7 @@ const NEAR_CELLS = 64
 const leadData = uniformArray(Array.from({ length: LEAD_CELLS + NEAR_CELLS }, () => new THREE.Vector4()), 'vec4')
 const leadSlot = (at: THREE.Node<'int'>, block: number): THREE.Node<'vec4'> => leadData.element(at.add(block)) as unknown as THREE.Node<'vec4'>
 const leadShapeCount = uniform(0, 'int')
-/** Metres from a lead's edge to the inner end of its shelf: the shelf's width, and the terrain cell its fall starts in. */
-const leadShelf = uniform(14)
+const leadShelf = uniform(10)
 /** The sea level the leads cut, metres: below it is the shelf mesh, which the hole never removes. */
 const leadSea = uniform(NO_SEA_LEVEL)
 /** The ragged edge (seaLeads.ts RAGGED_OCTAVES): the three octave seeds and the scale; and each octave's cells across the tile, and the tile. */
@@ -159,7 +159,7 @@ function markNearCells(caps: Float64Array, size: number, reachOut: number): void
  * An empty plan shows none. `sea` is always finite: the shelf's cut and the walls compare heights with it.
  */
 export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf: number, size: number, camX: number, camZ: number, sea = NO_SEA_LEVEL,
-  rag?: Pick<LeadPlan, 'ragged' | 'raggedSeeds' | 'raggedCells' | 'cell'>): void {
+  rag?: Pick<LeadPlan, 'ragged' | 'raggedSeeds' | 'raggedCells'>): void {
   const n = Math.max(0, shapes.length - 1)
   const ragged = rag ? rag.ragged : 0
   // A lead's look reaches LOOK_REACH past its edge, and the ragged edge can push the edge out further.
@@ -207,7 +207,7 @@ export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf
   }
   leadShapeCount.value = kept
   leadSea.value = Number.isFinite(sea) ? sea : NO_SEA_LEVEL
-  leadShelf.value = (shelf > 0 ? shelf : 10) + (rag?.cell ?? 4)
+  leadShelf.value = shelf > 0 ? shelf : 10
 }
 
 // The ragged edge's integer hash needs u32 operators the TSL typings do not carry.
@@ -339,14 +339,6 @@ export const seaLeadEdgeHere = (): THREE.Node<'float'> => leadEdge(positionWorld
  */
 export const LEAD_LIP = 1.7
 export const leadLipDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => { const into = edge.min(0); return into.mul(into).mul(LEAD_LIP) }
-/**
- * The same for water that sees what is really behind it, over the shelf alone: what floats farther out is seen as far
- * down as the water is clear. It runs out over LEAD_RUN_OUT metres past the shelf's inner end: stopping at once left a
- * second pale band there, where a slanted look back still meets the shelf.
- */
-const LEAD_DEEPEST = 20
-const LEAD_RUN_OUT = 8
-export const leadShelfDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => leadLipDepth(edge).min(LEAD_DEEPEST).mul(edge.add(leadShelf).div(LEAD_RUN_OUT).add(1).clamp(0, 1))
 
 let leadsPresent = false
 let leadEdgeCpu: (x: number, z: number) => number = () => Infinity
@@ -385,6 +377,9 @@ export function createLeadEdgeMaterial(): THREE.MeshStandardNodeMaterial {
   const sunk = mix(vec3(0.5, 0.72, 0.78), vec3(0.06, 0.16, 0.22), smoothstep(0, 2.6, h.negate()))
   material.colorNode = mix(wall, sunk, shelf)
   material.roughnessNode = mix(mix(float(0.18), float(0.6), snow), float(0.3), shelf)
+  // Under water that reads the frame copy the shelf says that it is one, in the copy's alpha: the lead's water hides the
+  // ice (LEAD_LIP) and nothing else, so a hull or a whale over it stays as clear as in any water (#501).
+  if (resolvedQualityProfile() === 'desktop') material.outputNode = vec4(output.rgb, float(1).sub(shelf.mul(waterSceneCopy)))
   return material
 }
 let currentPlan: LeadPlan | null = null
