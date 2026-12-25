@@ -44,6 +44,11 @@ export function glassRichness(look: number, x: number, z: number, size: number):
   return Math.max(0, (sum / ROUND.length - 0.33) / 0.67)
 }
 
+/** How many of its plants this world has, 0 to 1. A saved request from before the setting names none, and means all of them. */
+export function glassPlantShare(data: Pick<TerrainData, 'settings'>): number {
+  return Math.min(1, Math.max(0, data.settings.obsidianPlants ?? 1))
+}
+
 /** Does this world have any obsidian country to plant? Looks at a coarse grid, so it is cheap enough to ask at boot. */
 export function hasGlassCountry(data: TerrainData): boolean {
   const { size } = data, look = Math.round(data.settings.look), n = 24

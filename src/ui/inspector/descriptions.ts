@@ -36,6 +36,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'world.seaKind': 'What fills the sea: glowing, sticky lava or ordinary water.',
   'world.sunkenGateBoost': 'Strength of the gentle underwater current and buoyant lift inside sunken alien ring gates.',
   'world.sunkenGlow': 'Brightness of lost-fleet wreck lights, alien gate conduits, and underwater signal beams.',
+  'flora.obsidianDensity': 'How many plants grow in the black glass country of the Fire world. Less leaves out whole groups, so more bare glass lies between them; 0 grows none.',
   'terrain.kind': 'What stands at the centre of the planet: a volcano, a great mesa or a horn peak. The colours come from the biome.',
   'terrain.waterwaysV2': 'Seats every river cleanly inside raised natural terrain banks, enlarges spring caverns around a calm central pool with dry stone shore ledges, and routes rivers down true watersheds to the sea or broad natural lakes.',
   'terrain.look': 'The biome: the colours of the ground, sea shore, snow and plants, and the planet\'s name. It does not change the shape of the land.',

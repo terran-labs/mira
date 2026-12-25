@@ -1,9 +1,21 @@
 /**
- * What the native plants of Fire's obsidian country may cost on this device (issue #864). Both are owned by the
- * graphics level (PRESET_TABLE in src/core/quality.ts). They change only what is drawn: where the
- * plants stand is the world's, decided by `flora.livingArrival` (shared/livingArrivalParams.ts).
+ * The native plants of Fire's obsidian country (issues #864, #1093): how many a world has, and what they may cost
+ * on this device.
+ *
+ * No renderer imports here: the room server loads this file, so that it can check the first of them.
  */
 import { defineParam } from './params'
+
+/**
+ * How many of those plants the world has. World scoped, so every player in a room has the same ones.
+ * Less leaves out whole groups and moves none of the rest, so the ground opens between them. 0 grows none.
+ */
+export const obsidianFloraDensity = defineParam<number>({
+  id: 'flora.obsidianDensity', label: 'Obsidian country plants: how many', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
+
+// The two below are owned by the graphics level (PRESET_TABLE in src/core/quality.ts) and change only what is drawn.
 
 /** Metres to which a plant of ordinary height is drawn. Low ones stop sooner, the flowering spires later. */
 export const obsidianFloraReach = defineParam<number>({

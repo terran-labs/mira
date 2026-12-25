@@ -1,7 +1,6 @@
 import * as T from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { floraLivingArrival } from '../../shared/livingArrivalParams'
-import { obsidianFloraBudget, obsidianFloraReach } from '../../shared/obsidianFloraParams'
+import { obsidianFloraBudget, obsidianFloraDensity, obsidianFloraReach } from '../../shared/obsidianFloraParams'
 import { params } from '../../shared/params'
 import { lavaBankMargin, lavaBankStyle } from '../../shared/previewParams'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
@@ -35,9 +34,9 @@ const SEEDS = [373048, 1]
 /** Obsidian is a region of the Fire world (#1093); `obsidian` is a world saved with the old look. */
 type Planet = 'obsidian' | 'volcanic' | 'alpine'
 const WORLDS: [Planet, number][] = [['obsidian', 373048], ['obsidian', 1], ['volcanic', 373048], ['volcanic', 7]]
-function world(seed: number, on = 1, planet: Planet = 'obsidian') {
+function world(seed: number, share = 1, planet: Planet = 'obsidian') {
   applyPlanet(planet, seed)
-  params.set(floraLivingArrival.def.id, on)
+  params.set(obsidianFloraDensity.def.id, share)
   snapSeaLevel()
   return new HeightSampler(sharedTerrain(seed, currentTerrainSettings()))
 }
@@ -57,7 +56,7 @@ function fireForest(sampler: HeightSampler) {
   return fireSites(sampler, liquid, banks).map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) }))
 }
 afterAll(() => {
-  for (const p of [floraLivingArrival, lavaBankMargin, lavaBankStyle, obsidianFloraReach, obsidianFloraBudget, shadowQuality]) params.set(p.def.id, p.def.default)
+  for (const p of [obsidianFloraDensity, lavaBankMargin, lavaBankStyle, obsidianFloraReach, obsidianFloraBudget, shadowQuality]) params.set(p.def.id, p.def.default)
   applyPlanet('volcanic', 1)
   snapSeaLevel()
 })
@@ -227,9 +226,9 @@ describe('two friends in one world', () => {
 })
 
 describe('the setting', () => {
-  it('off, and on a world with no obsidian country, grows nothing and loads nothing', async () => {
-    for (const [on, planet] of [[0, 'obsidian'], [0, 'volcanic'], [1, 'alpine']] as const) {
-      const sampler = world(1, on, planet), scene = new T.Scene()
+  it('at 0, and on a world with no obsidian country, grows nothing and loads nothing', async () => {
+    for (const [share, planet] of [[0, 'obsidian'], [0, 'volcanic'], [1, 'alpine']] as const) {
+      const sampler = world(1, share, planet), scene = new T.Scene()
       expect(obsidianPlantSites(sampler.data, sampler)).toEqual([])
       const flora = new ObsidianFlora(scene, sampler, new T.PerspectiveCamera(), () => true, () => [])
       flora.rebuild()
@@ -239,6 +238,14 @@ describe('the setting', () => {
       expect(scene.children.length).toBe(0)
       flora.dispose()
     }
+  })
+
+  it('leaves whole groups out of a thinner world and moves none of the rest', () => {
+    const grown = (share: number) => { const s = world(7, share, 'volcanic'); return obsidianPlantSites(s.data, s).map(p => JSON.stringify(p)) }
+    const full = new Set(grown(1)), half = grown(0.5)
+    expect(half.filter(p => !full.has(p)), 'moved').toEqual([])
+    expect(half.length).toBeGreaterThan(0)
+    expect(half.length).toBeLessThan(full.size)
   })
 })
 
