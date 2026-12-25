@@ -61,6 +61,7 @@ const BUGGY: Size = { beam: 1.345, long: 2.1, under: .69, top: 1.1 }, LEVIATHAN:
 /**
  * How far up in one metre is a face, metres: that is where a vehicle stops. Of 3,270 drives of a real Buggy and a real Leviathan at full throttle, at 10 to 30 m/s
  * and with the game's own physics, at every such face below these goats' stands on nine hillsides, 542 got up it and 78 came as far as the goat.
+ * Of those 78, 56 drove into it: they come over the edge in the air or on end, and the lift reckons with a car that stands level. This test does not cover them.
  */
 const FACE = 1.2
 /** One standing on the ground at a place, pointing some way: on all four corners, as steep as that is. */
@@ -452,6 +453,11 @@ it('stay on the ground for whoever drives below their ledge or above it, and are
     const { high, deepest } = byThem(1, BUGGY, 14, t => ({ x: way * speed * (t - 6), z: 0, hx: way, hz: 0 }), x => steep * x), say = `${way > 0 ? 'up' : 'down'} a slope of ${steep} at ${speed} m/s`
     expect(high, `metres up for a Buggy ${say}`).toBeGreaterThan(BUGGY.under + BUGGY.top)
     expect(deepest, `metres inside a Buggy ${say}`).toBeLessThan(BRUSH)
+  }
+  // Off the top of a face right above her: she goes as high as the car is, not as high as the face it stood on.
+  for (const [speed, face] of [[3, 15], [16, 6]] as const) {
+    const off = byThem(1, LEVIATHAN, 12, t => { const x = speed * (t - 6), over = Math.max(0, (x + .8) / speed); return { x, y: Math.max(0, face - 4.905 * over ** 2), z: 0, hx: 1, hz: 0 } }, x => x < -.8 ? face : 0)
+    expect(off.high, `metres up for a long one off a face of ${face} m at ${speed} m/s`).toBeLessThan(LEVIATHAN.under + LEVIATHAN.top + 2.2)
   }
   // Slowly up over the lip of a slope its nose is over her while its middle is still below. She is over it by then.
   expect(byThem(1, LEVIATHAN, 16, t => ({ x: 2 * (t - 8), z: 0, hx: 1, hz: 0 }), x => Math.min(0, .7 * (x + 2.2))).over, 'metres of a long one over her hooves, slowly up over a lip').toBeLessThan(BRUSH)
