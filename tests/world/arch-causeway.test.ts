@@ -61,19 +61,29 @@ function floorAt(colliders: readonly MonumentCollider[], right: number, along: n
   }
   return top + ARCH_OPENING_HEIGHT / 2
 }
-/** From the opening to land and on, both ways and a car's width to each side: never deeper than wheels can go, nor a step they cannot take. */
+/**
+ * From the opening to land and 16 m on, both ways: the middle, and at least one side of the way, are never deeper than
+ * wheels can go nor have a step they cannot take, and no rock stands through the causeway on the way there.
+ */
 function expectDryBothWays(on: ArchGround, site: ArchSite) {
   const { shape, ground, liquid } = built(on, site)
-  for (const [end, side, foot] of [['front', 1, site.causeways!.front], ['back', -1, site.causeways!.back]] as const) for (const right of [-5, 0, 5]) {
-    let deepest = 0, step = 0, last = 0
-    for (let out = 0; out <= foot + 8; out++) {
-      const floor = floorAt(shape.colliders, right, out * side), top = Math.max(floor, ground(right, out * side))
-      deepest = Math.max(deepest, liquid(right, out * side) - top)
-      if (right === 0) step = Math.max(step, Math.abs(top - last))
-      last = top
-    }
-    expect(deepest, `${end}, ${right} m to the side: how deep`).toBeLessThan(0.7)
-    expect(step, `${end}: the tallest step`).toBeLessThan(1)
+  for (const [end, side, foot] of [['front', 1, site.causeways!.front], ['back', -1, site.causeways!.back]] as const) {
+    const [middle, ...sides] = [0, -5, 5].map(right => {
+      let deepest = 0, step = 0, through = -Infinity, last = 0
+      for (let out = 0; out <= foot + 16; out++) {
+        const floor = floorAt(shape.colliders, right, out * side), land = ground(right, out * side), top = Math.max(floor, land)
+        deepest = Math.max(deepest, liquid(right, out * side) - top)
+        step = Math.max(step, Math.abs(top - last))
+        // Out over the water, short of the last metres before the shore.
+        if (Math.abs(floor) < 0.01 && ground(0, out * side) < -1 && ground(0, (out + 4) * side) < -1) through = Math.max(through, land)
+        last = top
+      }
+      return { deepest, step, through }
+    })
+    expect(middle.deepest, `${end}: how deep down the middle`).toBeLessThan(0.7)
+    expect(middle.step, `${end}: the tallest step down the middle`).toBeLessThan(1)
+    expect(sides.some(lane => lane.deepest < 0.7 && lane.step < 1), `${end}: a side to keep to`).toBe(true)
+    expect(Math.max(...[middle, ...sides].map(lane => lane.through)), `${end}: rock through the causeway`).toBeLessThan(0.01)
   }
 }
 
@@ -96,14 +106,23 @@ describe('an arch that stands in water', () => {
 
   it('takes a driver ashore from either side of it', () => { expectDryBothWays(COAST, wet) })
 
-  it('passes over a place where either way off it would end over open water', () => {
-    // An island off the coast, and two places without a road: one straight ahead with the coast before it and
-    // the open sea behind, which would win, and one farther off, turned to stand between the coast and the island.
-    const island = (x: number, z: number): number => beach(Math.max(20 - wrapCoord(x, SIZE), Math.min(x - 140, 330 - x, z - 140, 440 - z)))
+  it.each([['open sea', 0], ['a bank six metres wide in deep water', 6]] as const)('passes over a place with %s behind it', (_, width) => {
+    // An island off the coast, and two places without a road: one straight ahead with the coast before it, which
+    // would win, and one farther off, turned to stand between the coast and the island.
+    const island = (x: number, z: number): number => beach(Math.max(20 - wrapCoord(x, SIZE), Math.min(x - 140, 330 - x, z - 140, 440 - z), Math.min(x - 190, 190 + width - x)))
     const sea: ArchGround = {
       ...COAST, heightAt: island, liquidAt: (x, z) => island(x, z) < 0 ? 0 : -Infinity,
       roadDistance: (x, z) => Math.min(Math.hypot(x - 130, z), Math.hypot(x - 80, z - 290)) < 10 ? 999 : 0,
     }
+    const site = archSite(sea, 'archipelago', 1)
+    expect(site.wet).toBe(true)
+    expectDryBothWays(sea, site)
+  })
+
+  it('has no rock standing through the edge of its causeway', () => {
+    // Two pillars to either side of the straight way ashore, past the sixty metres every approach is looked over for.
+    const rocky = (x: number, z: number): number => Math.hypot(x - 80, Math.abs(z) - 5) < 4 ? 3 : bed(x)
+    const sea: ArchGround = { ...COAST, heightAt: rocky, liquidAt: (x, z) => rocky(x, z) < 0 ? 0 : -Infinity }
     const site = archSite(sea, 'archipelago', 1)
     expect(site.wet).toBe(true)
     expectDryBothWays(sea, site)

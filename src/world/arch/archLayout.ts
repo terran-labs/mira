@@ -162,8 +162,10 @@ const WADE = 0.6
 const WET_MAX_DEPTH = 5
 /** What it costs a last-resort site, in points, for each causeway that reaches no clear land: more than anything but standing on a road or on what is built. */
 const NO_SHORE_COST = 100
-/** How far on from a causeway's shore there must be neither a wall nor a drop, metres: room to drive off it and turn. */
+/** How far on from a causeway's shore there must be land to drive on, metres: room to come off it and turn. */
 const SHORE_WALK = 24
+/** Where across a causeway its ground is measured, metres: the middle, and two metres in from each edge. */
+const WAY_LANES = [0, -5, 5]
 /** How far anything built stands from the middle of a causeway, metres: half its width and a metre. */
 const CAUSEWAY_CLEAR = 8
 const LATTICE = 8
@@ -539,6 +541,32 @@ const placeCost = (align: number, turnSin: number, dist: number, tie: number): n
 const alignOf = (lx: number, lz: number, faceX: number, faceZ: number): number => Math.round((-lx * faceX - lz * faceZ) * 16) / 16
 
 /**
+ * Whether the causeway off one end of a wet place takes a driver to land they can drive on. Nothing stands up through it,
+ * and for SHORE_WALK on from its shore there is no wall, no drop and no water too deep for wheels: a bank with the sea
+ * behind it is no shore. One side of the way may be closed there, never the middle: turned down for a rock at one edge,
+ * two of eight drowned worlds got a deck twelve metres in the air instead. Nothing built stands in the way either, past
+ * where the walk of the approach looks. (dx, dz) points out of that end, whose deck stops `deck` metres from the opening.
+ */
+function comesAshore(g: ArchGround, x: number, z: number, dx: number, dz: number, deck: number, sill: number): boolean {
+  const over = (out: number): number => g.heightAt(x + dx * out, z + dz * out) - sill
+  const shore = archShore(deck, over)
+  if (!(over(shore) > -1)) return false
+  /** The lanes met closed so far, a bit each: the middle is the first. */
+  let closed = 0
+  for (let d = deck + STEP; d <= shore + SHORE_WALK; d += STEP) {
+    const past = d - shore
+    for (let lane = 0; lane < WAY_LANES.length; lane++) {
+      const px = x + dx * d - dz * WAY_LANES[lane], pz = z + dz * d + dx * WAY_LANES[lane], h = g.heightAt(px, pz)
+      if (past < 0 ? h <= sill : Math.abs(h - sill) <= ARCH_WALL_STEP + ARCH_WALL_GRADE * past && !(g.liquidAt(px, pz) - h > WADE)) continue
+      closed |= 1 << lane
+      if (past <= -STEP || closed & 1 || closed === 6) return false
+    }
+    if (d > ARCH_APPROACH && g.structureClearance(x + dx * d, z + dz * d) < CAUSEWAY_CLEAR) return false
+  }
+  return true
+}
+
+/**
  * Score one place for one stage, the arch standing at one of the TURNS to the landing, or return
  * Infinity where the stage rules it out. Lower is better. Fills `out` with what the site would be.
  */
@@ -614,19 +642,10 @@ function consider(
   if (known >= beat) return out_('beaten')
   penalty = 0
 
-  // A causeway that ends over open water or against a cliff, or runs into something built past where
-  // the walk below looks, takes nobody to the arch by the front, or off it by the back.
-  if (wet) for (const sign of [1, -1]) {
-    const over = (out: number): number => g.heightAt(x + nx * out * sign, z + nz * out * sign) - sill
-    const shore = archShore(sign > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK, over)
-    let ashore = over(shore) > -1
-    for (let d = STEP; ashore && d <= SHORE_WALK; d += STEP) {
-      ashore = Math.abs(over(shore + d)) <= ARCH_WALL_STEP + ARCH_WALL_GRADE * d
-    }
-    for (let d = ARCH_APPROACH + STEP; ashore && d <= shore; d += STEP) {
-      ashore = g.structureClearance(x + nx * d * sign, z + nz * d * sign) >= CAUSEWAY_CLEAR
-    }
-    if (!ashore) { if (!last) return out_('noShore'); penalty += NO_SHORE_COST }
+  // A causeway that takes nobody to land takes nobody to the arch by the front, or off it by the back.
+  if (wet) for (const sign of [1, -1]) if (!comesAshore(g, x, z, nx * sign, nz * sign, sign > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK, sill)) {
+    if (!last) return out_('noShore')
+    penalty += NO_SHORE_COST
   }
 
   // The approach in front and the run-out behind: no wall, no drop-off, nothing built in the way.
