@@ -723,6 +723,7 @@ export class Minimap {
     const labels = ['Minimap centred on your vehicle.', this.northUp ? 'North is up.' : 'The map turns with the camera.']
     if (mapSelf.value) labels.push('Your marker is white.')
     if (mapCutaway.value) labels.push('Dark channels trace underground passages.')
+    if (showLandmark('base') || showLandmark('sanctuary')) labels.push('Arrows beside a base mark the ways in.')
     if (mapZorb.value) labels.push('Circles mark vehicles in Zorb mode.')
     if (mapRim.value) labels.push('Indicators at the edge point to off-map players and bots.')
     if (mapNorth.value) labels.push('N on the ring marks north.')

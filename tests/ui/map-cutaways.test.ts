@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import { mapLandmarks as roomLandmarks } from '../../shared/mapParams'
+import { effectiveMapLayers, LANDMARK_DEFAULT_COLORS, mapBases, mapLandmarks as roomLandmarks, mapMinorFeatures, shouldShowLandmark } from '../../shared/mapParams'
 import type { Terrain } from '../../src/world/Terrain'
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import type { SpringCavePlacement } from '../../src/world/terrain/springCaveLayout'
 import { MapCutaways, planCutaway } from '../../src/ui/mapCutaways'
 import { mapCutaway, mapLandmarks, mapSanctums } from '../../src/ui/minimapLayers'
-import { planEntries } from '../../src/ui/mapBases'
+import { MapBases, planEntries } from '../../src/ui/mapBases'
 import { BASE_ARCHETYPE_IDS } from '../../src/world/architecture/grammar'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { baseMap } from '../../src/world/architecture/baseMap'
@@ -70,6 +70,39 @@ describe('Map base plans', () => {
       const marks = planEntries(map, width / 2048, star)
       expect(marks.length).toBeGreaterThan(0)
       for (const m of marks) expect(Math.hypot(m.x, m.z)).toBeGreaterThan(star)
+    }
+  })
+})
+
+describe('Map base roads', () => {
+  const kinds = ['base', 'sanctuary'] as const
+  const switches = [mapBases, roomLandmarks, mapMinorFeatures, mapLandmarks.base, mapLandmarks.sanctuary]
+  const previous = switches.map(p => p.value)
+  beforeEach(() => {
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('Path2D', class { moveTo() {} lineTo() {} closePath() {} })
+    for (const p of switches) params.set(p.def.id, true)
+  })
+  afterEach(() => {
+    switches.forEach((p, i) => params.set(p.def.id, previous[i]))
+    vi.unstubAllGlobals()
+  })
+
+  it.each(kinds)('come and go with the star of a %s, whichever switch is turned', kind => {
+    const mark = { x: 0, z: 0, kind, base: { roads: [{ points: [{ x: 0, z: 0 }, { x: 40, z: 0 }], closed: false }], entries: [{ x: 60, z: 0, dx: -1, dz: 0 }] } }
+    const terrain = { size: 2048, landmarks: () => [mark] } as unknown as Terrain
+    const fills: unknown[] = []
+    const ctx = new Proxy({ fillStyle: '', fill() { fills.push(this.fillStyle) } }, { get: (target, key) => Reflect.get(target, key) ?? (() => {}) }) as unknown as CanvasRenderingContext2D
+    const layer = new MapBases()
+    layer.prepare(terrain, 210, 6)
+    const drawn = () => { fills.length = 0; layer.draw(ctx, 0, 0, 2048, 0, 320, .77); return fills.length > 0 }
+    const star = () => shouldShowLandmark(kind, effectiveMapLayers(false)) && mapLandmarks[kind].value
+    expect(drawn(), 'every switch on').toBe(true)
+    expect(fills).toEqual([LANDMARK_DEFAULT_COLORS[kind]])
+    for (const p of switches) {
+      params.set(p.def.id, false)
+      expect(drawn(), `${p.def.id} off`).toBe(star())
+      params.set(p.def.id, true)
     }
   })
 })
