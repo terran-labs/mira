@@ -23,7 +23,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add --base ...` | An older commit on purpose, the "before" of a comparison: never skipped as stale |
 | `add --here capture ...` | Keeps a capture on Nexus; otherwise the M5 may make it |
 | `add --away capture ...` | Only the M5 may make it, and it waits for that however long it takes. For WebKit, which crashes on Nexus, and for a page Nexus cannot reach |
-| `add --alone ...` | A capture or run that measures frame cost in a scene of its own: held like a cost run, and nothing of ours runs beside it. Its own script has to say when the load went above the cores |
+| `add --alone ...` | A capture or run that measures frame cost in a scene of its own: held like a cost run, and nothing of ours runs beside it. Its result ends with `NEXUS ALONE LOAD` and the load before and after. One a night |
 | `add --night ...` | A long measurement: held until midnight. A cost run, a long film and a long sweep wait so without being told (see "The night") |
 | `add --replaces <id> --by <thread id> ...` | A new tip under another name: withdraws that waiting job and takes over the time it has waited (see "Pushed a new tip?") |
 | `list` | Every job in the order it will start, its state and its last line |
@@ -286,7 +286,9 @@ counts there with the 9 minutes it usually takes and not with its limit, so one 
 | Anything added with `--night` | Everything else, however long: 201 of the 366 captures that asked for more than 20 minutes that day took less |
 
 `add` says when a job is held, and `list` shows it as `waits for midnight`. No mark lifts it, and another Mac does not get
-it by day either. At night these jobs go right behind a release. A branch that moves on before midnight makes the job
+it by day either. At night these jobs go right behind a release, those that run alone first, before what is marked `next`
+or has waited long. A capture or run with `--alone` has one place a night (the coordinator, 24 December 2026); the release
+operator's do not count, and with the coordinator's word `NEXUS_ALONE_MOST=2` in front of `add` allows a second. A branch that moves on before midnight makes the job
 stale like any other: add it again, or add it with `--base`. Nothing else is held at night. Held by `tests/night.sh`.
 
 ## Which jobs ended
@@ -321,10 +323,28 @@ A cost run takes its turn only while the one-minute load is at or below the numb
 Above it, the run stands aside and the line moves on; `list` shows `aside since HH:MM`. It is
 tried again each time a later job ends and once a minute, all night if it must: only at 7:00 AM does it end with the
 UNMEASURED line and `rc=unmeasured`, so whoever waits for it is woken and can decide (the coordinator, 24 December 2026).
-The release operator's cost runs are not held for the night and stand aside for an hour at most. The result line of one
-that ran says how long it stood aside and the load at its start and end: `before=12.0 after=14.1 cores=32 aside=47min`. The
+The release operator's cost runs are not held for the night and stand aside for an hour at most. They wait for the box to
+empty without a limit, so one that comes while a long sweep runs keeps the line shut until that sweep ends. The result line of one
+that ran says how long it stood aside and the load at its start and end: `before=12.0 after=14.1 cores=32 aside=47min`, and
+`cut=1` when a release cut it off once and it began again. The
 reason: on 24 December 2026 a cost run held 29 waiting jobs for twelve minutes at a load of 59
 on 32 cores, for a number that could only be reported as unmeasured.
+
+Much of the load is our own, though, and a run that only stands aside lets our next job start and make it again. So at
+night a cost run, or a job with `--alone`, whose turn has come **holds the line**, whatever the load, for 15 minutes at most
+and once an hour for all of them together, a restarted worker included. While it holds:
+
+- nothing else starts, the fast lane neither. What is running finishes. A release job and anything of the release
+  operator's starts as always, and the hold goes on beside it, so that the release has the box to itself too;
+- it starts when our box is empty and the load is within the cores;
+- 15 minutes after it began the hold is over, also when the load has come down and one long job of ours still runs. It
+  ends three minutes after our last job as well: a load that is still above the cores by then belongs to other people.
+  Then the run stands aside and the line goes on. A hold ends at once when its job is dropped, and one for a job that has
+  become stale never begins.
+
+`list` says who the line is held for. The worker's log says `holds the line` and `held the line for 15 minutes: load 41,
+1 of ours still running`, so the holds that came to nothing can be counted. Over the 24 hours before this was built, 3,029
+jobs, what ran at a random moment had ended after 5 minutes in the middle and within 15 minutes nine times in ten. Held by `tests/hold.sh`.
 
 `quiet off` still works and removes a window left by an older version. `quiet HH:MM HH:MM` is
 refused.
