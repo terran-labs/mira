@@ -20,17 +20,28 @@ it.each(['near', 'phone'] as const)('lets a car through the cap without snapping
   })
   // Measure every vertex in world space. A slow root can still whip a hand or the crown around.
   const p = new Vector3()
-  function peak(from: number, until: number, speed = 0, angle = 0) {
+  function peak(from: number, until: number, speed = 0, angle = 0, braking?: number) {
     const vx = speed * Math.sin(angle), vz = speed * Math.cos(angle)
     const car = { id: BOT_ID_BASE, x: 0, z: 0, y: .9, vx, vz, hull: 1.95, radius: 1.6 }
     const traffic = speed ? [car] : []
     let max = 0
     for (let frame = 0; frame <= Math.ceil((until - from) * 60); frame++) {
       const t = from + frame / 60
-      car.x = cap.x + vx * (t - 9)
-      car.z = cap.z + vz * (t - 9)
-      const pose = route.at(start + t, traffic, 1024)
-      if (speed && t === 9) expect(Math.hypot(pose.position.x - home.x, pose.position.z - home.z)).toBeGreaterThan(0)
+      if (braking == null) {
+        car.x = cap.x + vx * (t - 9)
+        car.z = cap.z + vz * (t - 9)
+      } else {
+        // Stop beside the working shoulder, wait, then drive back out.
+        // Zero braking time is a collision that stops the car in one tick.
+        const away = Math.max(7 - t, t - 10, 0)
+        const ramp = Math.min(away, braking)
+        const velocity = braking ? speed * ramp / braking : away ? speed : 0
+        car.x = home.x - 1.5 - velocity * ramp / 2 - speed * (away - ramp)
+        car.z = home.z
+        car.vx = t < 7 ? velocity : -velocity
+      }
+      const pose = route.follow(start + t, traffic, 1024)[0]
+      if (speed && braking == null && t === 9) expect(Math.hypot(pose.position.x - home.x, pose.position.z - home.z)).toBeGreaterThan(0)
       if (speed && t === 14) expect(pose.position).toEqual(returned)
       body.rig.pose(start + t, pose)
       body.root.position.copy(pose.position)
@@ -54,5 +65,32 @@ it.each(['near', 'phone'] as const)('lets a car through the cap without snapping
       const passing = peak(4, 14, speed, angle)
       expect.soft(passing, `${speed} m/s at ${angle} radians`).toBeLessThanOrEqual(limit)
     }
+    for (const braking of [1.2, 0]) {
+      const stop = peak(4, 14, 6, Math.PI / 2, braking)
+      expect.soft(stop, `braking for ${braking} s`).toBeLessThanOrEqual(limit)
+    }
   } finally { body.dispose() }
+})
+
+it('uses elapsed room time for a sudden stop and lets a paused gardener hold her pose', () => {
+  function watch(hz: number) {
+    const route = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
+    const t = 7 - route.group.phase
+    const home = route.at(t, [], 1024).position.clone()
+    const car = { id: BOT_ID_BASE, x: home.x - 1.5, z: home.z, y: .9, radius: 1.6 }
+    route.follow(t, [], 1024)
+    for (let i = 1; i <= hz / 2; i++) route.follow(t + i / hz, [car], 1024)
+    const at = t + .5
+    const pose = route.follow(at, [car], 1024)[0]
+    const position = pose.position.clone()
+    // A link query sees the quiet garden and cannot interrupt the sway.
+    const quiet = route.at(at, [], 1024).position.clone()
+    expect(position).not.toEqual(quiet)
+    expect(route.follow(at, [], 1024)[0].position).toEqual(position)
+    // First sight after a cut takes the current pose, including a parked car.
+    const parked = route.at(t + 4, [car], 1024).position.clone()
+    expect(route.follow(t + 4, [car], 1024)[0].position).toEqual(parked)
+    return position
+  }
+  expect(watch(30).distanceTo(watch(60))).toBeLessThan(1e-8)
 })

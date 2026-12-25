@@ -169,7 +169,7 @@ export function createGardener(ctx: WorldFaunaContext) {
       nearestImage(route.site.z, eye.z, data.size) - eye.z) < 130 * range
     const visitors = near && pending && route ? worldVehicles() : undefined
     if (visitors && route) visit = route.welcome(held, visitors, data.size)
-    const poses = visitors && route ? route.pairAt(held, visitors, data.size, visit) : undefined
+    const poses = visitors && route ? route.follow(held, visitors, data.size, visit) : undefined
     if (poses) { pending = false; located = true }
     for (const [i, resident] of residents.entries()) {
       const { body, point, pool, follow, patch } = resident

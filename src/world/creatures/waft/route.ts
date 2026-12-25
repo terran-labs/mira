@@ -32,6 +32,10 @@ function yieldWeight(gap: number, near: number, far: number, speed: number, trav
   return (1 - smoothstep(gap, near, near + width)) * width / hypot(width, needed)
 }
 
+function toward(previous: number, target: number, step: number) {
+  return MathUtils.clamp(target, previous - step, previous + step)
+}
+
 /** Read the summit of the generated dome, including its lean and the
  * species' proportions. The same target is used at every draw distance. */
 function capAt(seed: number, look: number, site: GrottoSite, p: GrottoPlant) {
@@ -125,7 +129,12 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     pose.warmth = .16 * (1 - smoothstep(age, 0, 180)) + .38 * Math.exp(-age / 2.4)
   }
 
-  function sample(index: number, seconds: number, visitors: readonly WorldPerson[], size: number, visit?: CreatureEvent) {
+  // A car can stop in a single physics tick. Only the live pose carries
+  // the response from one frame to the next. Search and link samples must
+  // never advance it or leave a gardener leaning towards a previous query.
+  const sway = caps.map(() => ({ angle: 0, withdraw: 0, attention: 0, lift: 0, waiting: 0, yielding: false }))
+  function sample(index: number, seconds: number, visitors: readonly WorldPerson[], size: number,
+    visit?: CreatureEvent, travel?: number) {
     const result = pairPose[index], { position, cap } = result
     const t = seconds + index * interval
     const clock = euclideanModulo(t + group.phase, group.cycle)
@@ -174,13 +183,24 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       attention += weight * (dx * hz - dz * hx) / Math.max(1, distance)
       total += weight
     }
+    const weight = Math.max(1, total)
+    aside /= weight
+    withdraw /= weight
+    attention /= weight
+    const last = sway[index]
+    if (travel != null) {
+      const turn = travel / HEM_RADIUS
+      aside = last.angle = toward(last.angle, aside, turn)
+      withdraw = last.withdraw = toward(last.withdraw, withdraw, turn)
+      attention = last.attention = toward(last.attention, attention, turn)
+    }
     // At the caps they can step around the work. Keep the passing
     // lanes intact in between, where there is room to rise instead.
     const freedom = smoothstep(elapsed, 0, 2) * (1 - smoothstep(elapsed, linger - 2, linger))
-    const shift = freedom * (workTurn[stop] + aside / Math.max(1, total))
+    const shift = freedom * (workTurn[stop] + aside)
     // Their eyes meet before the pause and stay turned as they part.
     let yaw = heading + shift * (1 - cross) + cross * Math.PI / 2
-    withdraw *= freedom / Math.max(1, total)
+    withdraw *= freedom
     back += .14 * withdraw
     // Each yields a little beyond the rim, leaving a hand's breadth
     // between the petals even as they trail through the turn.
@@ -197,9 +217,9 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       // Keep the working shoulder over the dome until the hand clears.
       yaw += turn * .8 * driftOut
       glance = turn * (watch - .8 * driftOut)
-      const travel = driftOut * smoothstep(d, 3.2, 5.5) / Math.max(1, d)
-      px += dx * travel
-      pz += dz * travel
+      const reach = driftOut * smoothstep(d, 3.2, 5.5) / Math.max(1, d)
+      px += dx * reach
+      pz += dz * reach
     }
     const wet = water(px, pz)
     const floor = Math.max(ground(px, pz), Number.isFinite(wet) ? wet : -Infinity) + REST_HEIGHT
@@ -230,6 +250,16 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       result.waiting = Math.max(result.waiting, weight * smoothstep(lift, 0, .55))
       position.y = Math.max(position.y, base + weight * lift)
     }
+    if (travel != null) {
+      // A turn can carry the hem towards a taller mushroom. Count that
+      // rise too, but leave the undisturbed crossing on the room clock.
+      const lift = position.y - hover
+      const yielding = aside !== 0 || withdraw !== 0 || result.waiting > 0
+      last.lift = yielding || last.yielding ? toward(last.lift, lift, travel) : lift
+      last.yielding = yielding || last.lift !== lift
+      position.y = hover + last.lift
+      result.waiting = last.waiting = toward(last.waiting, result.waiting, travel / HEM_RADIUS)
+    }
     cap.set(0, summit - position.y, back)
     result.dome = domes[stop].grid
     result.yaw = yaw
@@ -241,13 +271,13 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     result.turnLag = cross - approach(prior)
     result.greeting = greeting
     result.turn = 1.3
-    result.look = -sign * .54 * cross + .36 * attention / Math.max(total, 1) + glance
+    result.look = -sign * .54 * cross + .36 * attention + glance
     trace(index, seconds, elapsed, stop, rise ? age : 0)
   }
 
-  function pairAt(t: number, visitors: readonly WorldPerson[], size: number, visit?: CreatureEvent) {
-    sample(0, t, visitors, size, visit)
-    sample(1, t, visitors, size)
+  function pairAt(t: number, visitors: readonly WorldPerson[], size: number, visit?: CreatureEvent, travel?: number) {
+    sample(0, t, visitors, size, visit, travel)
+    sample(1, t, visitors, size, undefined, travel)
     const [first, second] = pairPose
     // A sloping floor may lift one gardener. Match the higher rim.
     const high = Math.max(first.position.y, second.position.y)
@@ -259,8 +289,18 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     return pairPose
   }
 
+  let lastFrame = -Infinity
+  function follow(t: number, visitors: readonly WorldPerson[], size: number, visit?: CreatureEvent) {
+    const dt = t - lastFrame
+    lastFrame = t
+    // Start at the target after a cut. Hold the sway across a small
+    // backward correction of the room clock or a paused frame.
+    const travel = Math.abs(dt) > .5 ? Infinity : Math.max(0, dt) * drift.speed
+    return pairAt(t, visitors, size, visit, travel)
+  }
+
   function at(t: number, visitors: readonly WorldPerson[], size: number) {
     return pairAt(t, visitors, size)[0]
   }
-  return { site, plants, caps, eye, entry, group, at, pairAt, welcome, radius: species.radius, meeting: linger + legs[0].move / 2 }
+  return { site, plants, caps, eye, entry, group, at, pairAt, follow, welcome, radius: species.radius, meeting: linger + legs[0].move / 2 }
 }
