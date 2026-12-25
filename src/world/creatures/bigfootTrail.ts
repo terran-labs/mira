@@ -1,5 +1,6 @@
 /** A crossing a driver can actually see. Choose an existing tree at the
  * edge of a clearing. The walker passes behind it, never through it. */
+import { worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { GOAT_ASIDE_WALK, toQuarters } from '../../../shared/creatureEvents'
 import { cyclePhaseFromSolarHour, effectiveDayLength } from '../sky/dayCycle'
@@ -12,6 +13,7 @@ import { lavaSurfaceAt } from '../terrain/lava'
 import { hash2 } from '../terrain/noise'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { SceneryOccupancy, type Footprint } from '../terrain/sceneryOccupancy'
+import { isLandlocked } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
 import type { WorldFaunaContext } from './worldFauna'
 import { bigfootSpecies } from './bigfoot'
@@ -28,7 +30,13 @@ export function at(site: Site, along: number, side = 0): Point {
 
 const slope = .29
 
-function groundAt({ data, sampler, clear }: Habitat) {
+// The room's target level, never a frame of the local sea animation.
+// Current Alpine is landlocked. Older revisions can still have a coast.
+function forestWater({ data }: Habitat) {
+  return isLandlocked(data.settings) || data.settings.dry > 0 ? 0 : worldLavaAltitude.value
+}
+
+function groundAt({ data, sampler, clear }: Habitat, water: number) {
   const { seed, size, cell, resolution, layout } = data
   const lakes = freshwaterLakesOf(data)
   const trees = forestOccupancy(data)
@@ -46,7 +54,7 @@ function groundAt({ data, sampler, clear }: Habitat) {
   }
   function onLand(x: number, z: number, r: number) {
     const height = ground(x, z)
-    if (!(height > Math.max(0, lavaSurfaceAt(data.lava, x, z, -Infinity)))) return false
+    if (!(height > Math.max(water, lavaSurfaceAt(data.lava, x, z, -Infinity)))) return false
     const near = (p: Point, radius: number) =>
       wrapDelta(x, p.x, size)**2 + wrapDelta(z, p.z, size)**2 < (radius + r)**2
     for (const lake of lakes) if (height < lake.elevation + .15 && near(lake, lake.radius)) return false
@@ -76,11 +84,11 @@ interface Meadow {
   views: number[]; score: number; cover: Footprint[]; grove: Footprint[]
 }
 
-function* forestEdge(ctx: Habitat): Generator<void, Meadow | undefined> {
+function* forestEdge(ctx: Habitat, water: number): Generator<void, Meadow | undefined> {
   let half: number
   const { trees, size, cell, resolution, roadDist } = ctx.data
   const pad = materializationPointOf(ctx.sampler)
-  const { world, onLand } = groundAt(ctx), { ground } = world
+  const { world, onLand } = groundAt(ctx, water), { ground } = world
   const open = ctx.clear ?? ((x, z, r) => !forestOccupancy(ctx.data).overlaps(x, z, r))
   const index = (x: number) => Math.round((wrapCoord(x, size) + size * .5) / cell)
   const road = (p: Point) => roadDist[index(p.z)*resolution + index(p.x)]
@@ -276,8 +284,8 @@ export const bigfootSeed = (seed: number) => hash2(1099, 1, seed)
 
 /** The walker crosses into the trees at local dusk. Even a stopped sun
  * leaves the clock running, so a fixed evening can keep the same walk. */
-export function* bigfootPlacement(ctx: Habitat) {
-  const edge = yield* forestEdge(ctx)
+function* chooseWalk(ctx: Habitat, water: number) {
+  const edge = yield* forestEdge(ctx, water)
   if (!edge) return
   const { from, to, line, world, half } = edge
   const species = bigfootSpecies()
@@ -330,6 +338,20 @@ export function* bigfootPlacement(ctx: Habitat) {
   }
   sync()
   return { ...edge, length, plan, member, group, sync, crossing, dusk, beyond: continuation(group, edge) }
+}
+
+/** The sampler changes worlds before the old cast is disposed. Leave the
+ * next world to its own cast. A changed shore needs a fresh search. */
+export function* bigfootPlacement(ctx: Habitat) {
+  while (ctx.sampler.data === ctx.data) {
+    const water = forestWater(ctx)
+    const search = chooseWalk(ctx, water)
+    while (ctx.sampler.data === ctx.data && forestWater(ctx) === water) {
+      const step = search.next()
+      if (step.done) return step.value
+      yield
+    }
+  }
 }
 
 /** Tests and offline studies can consume the same deterministic search in one pass. */

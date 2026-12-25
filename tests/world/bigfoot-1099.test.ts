@@ -8,7 +8,7 @@ import { roomSeconds } from '../../src/core/clock'
 import type { Game } from '../../src/core/Game'
 import { BIGFOOT_CAST, createForestWalker } from '../../src/world/creatures/bigfootAlpine'
 import { CAST } from '../../src/world/creatures/cast'
-import { at, planBigfoot } from '../../src/world/creatures/bigfootTrail'
+import { at, bigfootPlacement, planBigfoot } from '../../src/world/creatures/bigfootTrail'
 import { approach, bigfootWalker } from '../../src/world/creatures/bigfootWalker'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
@@ -91,6 +91,14 @@ describe('Alpine tree line', () => {
     }
   })
 
+  it('discards the unfinished trail when the same sampler switches worlds', () => {
+    const { ctx } = edge()
+    const search = bigfootPlacement(ctx)
+    expect(search.next().done).toBe(false)
+    ctx.sampler.data = { ...ctx.data, seed: ctx.data.seed + 1 }
+    expect(search.next()).toEqual({ done: true, value: undefined })
+  })
+
   it.each([25, 45])('looks over a shoulder without breaking stride for a driver %i metres away', range => {
     const { trail, data } = edge()
     const { world, line, member, crossing, group } = trail
@@ -166,7 +174,12 @@ describe('Alpine tree line', () => {
       car.z = z + 5*speed*dz + (t - 5)*car.vz
       walker.advance(start + t, [car], [car])
       const { pose, state } = walker
-      aside ||= !!state.trip && !state.trip.gaze
+      if (!aside && state.trip && !state.trip.gaze) {
+        const trip = state.trip
+        walker.advance(start + t - .02, [car], [car])
+        expect(state.trip).toBe(trip)
+        aside = true
+      }
       expect(Math.hypot(pose.x - previousX, pose.z - previousZ)*20).toBeLessThanOrEqual(speed*1.05)
       previousX = pose.x
       previousZ = pose.z

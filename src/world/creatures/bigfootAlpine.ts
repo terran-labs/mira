@@ -61,7 +61,7 @@ export function createForestWalker(ctx: WorldFaunaContext) {
   }
 
   function update(seconds: number) {
-    if (disposed || !Number.isFinite(seconds)) return
+    if (disposed || ctx.sampler.data !== data || !Number.isFinite(seconds)) return
     guards.finishWarm()
     if (!started && game.worldInView && !game.isPaused) {
       started = true

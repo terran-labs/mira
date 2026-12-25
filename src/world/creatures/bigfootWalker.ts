@@ -133,7 +133,9 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
 
   function advance(t: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[]) {
     const dt = t - last
-    if (!Number.isFinite(t) || dt === 0) return
+    // A room clock correction must not cancel a detour with the walker
+    // still beside the car. Hold the pose until the clock catches up.
+    if (!Number.isFinite(t) || (dt <= 0 && dt > -CREATURE_EVENT_LEAD)) return
     if (dt < 0) {
       guests.clear()
       state.pending = state.trip = state.visitor = state.tripEnd = undefined
