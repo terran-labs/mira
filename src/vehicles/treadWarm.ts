@@ -27,6 +27,15 @@ export function prefetchAlternateTreadModules(kinds: readonly string[]): void {
   if (kinds.includes('cyber') || kinds.includes('omega')) void import('./tracks/stockTrackPod').catch(ignorePrefetchError)
 }
 
+/**
+ * What the tap on a planet may start while the dive is on screen: the Cyber's and the Omega's modules and
+ * files. Nothing here makes a mesh or a vehicle (#866). Building both held the dive for three long frames.
+ */
+export function downloadParkedTrucks(kinds: readonly string[]): void {
+  if (kinds.includes('cyber')) void import('./cyber/stockBase').catch(ignorePrefetchError)
+  if (kinds.includes('omega')) void import('./omega/stockBase').then(module => module.downloadOmegaShape(0)).catch(ignorePrefetchError)
+}
+
 export async function warmAlternateTreads(kinds: readonly string[], yieldFrame: (label: string) => Promise<void>): Promise<void> {
   if (kinds.includes('cyber')) {
     await yieldFrame('Warming Cyber tyres')

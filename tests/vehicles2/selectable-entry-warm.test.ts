@@ -144,6 +144,38 @@ describe('selectable cold-entry warming (#151)', () => {
     }
   })
 
+  it('builds no vehicle for the dive, and each only once however often an entry starts (#866)', async () => {
+    params.set(newTrucks.def.id, 1)
+    setCreatorSession(false)
+    const factory = stubBrowserSkins()
+    const w = makeWorld()
+    const buggy = w.game.add(vehicles.createVehicle(w.game, w.terrain, 'buggy', new T.Vector3(0, 2, 0), 0))
+    buggy.isLocal = true
+    const swapper = createVehicleSwapper(w.game, w.terrain, new PlayerSlot(buggy))
+    const cacheSystem = w.systems.find(s => typeof s.warmEntryFleet === 'function')!
+    const built = () => factory.mock.calls.map(call => call[2]).filter(kind => kind === 'cyber' || kind === 'omega').sort()
+    try {
+      // The player taps a planet, turns back in the dive and taps another.
+      cacheSystem.downloadEntryFleet!()
+      cacheSystem.downloadEntryFleet!()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(built()).toEqual([])
+      expect(swapper.cached('omega', 0)).toBeUndefined()
+
+      // Under the cloud, then away before the bodies are there, and in again.
+      cacheSystem.prefetchEntryFleet!()
+      cacheSystem.downloadEntryFleet!()
+      cacheSystem.prefetchEntryFleet!()
+      await cacheSystem.warmEntryFleet!({ yieldFrame: async () => {}, draw: () => {} })
+      expect(built()).toEqual(['cyber', 'omega'])
+    } finally {
+      swapper.dispose()
+      buggy.dispose()
+      factory.mockRestore()
+      w.physics.free()
+    }
+  })
+
   it('warms Cyber and admin-only Rey across swapper, treadWarm, and BotRenderWarm for authenticated creator sessions', async () => {
     params.set(newTrucks.def.id, 1)
     setCreatorSession(true)

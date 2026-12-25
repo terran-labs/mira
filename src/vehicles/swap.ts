@@ -5,7 +5,7 @@ import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
 import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
 import { coverPose } from '../core/coveredFleet'
-import { prefetchAlternateTreadModules, warmAlternateTreads } from './treadWarm'
+import { downloadParkedTrucks, prefetchAlternateTreadModules, warmAlternateTreads } from './treadWarm'
 import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
@@ -445,10 +445,17 @@ export function createVehicleSwapper(
       }
       submit()
     },
+    downloadEntryFleet() {
+      if (disposed) return
+      const kinds = entryWarmKinds()
+      downloadParkedTrucks(kinds.filter(kind => !cache.has(cacheKey(kind, 0))))
+      prefetchAlternateTreadModules(kinds)
+    },
     prefetchEntryFleet() {
       if (disposed) return
       const kinds = entryWarmKinds()
-      // Start GLB downloads for selectable preview trucks (config 0) and alternate tread modules in parallel with entry prep.
+      // Build the selectable preview trucks (config 0) and fetch the alternate tread modules in parallel with entry
+      // prep. Only under the cover: this makes the vehicles on the page, so the dive downloads instead (#866).
       for (const kind of ['cyber', 'omega'] as const) {
         if (kinds.includes(kind) && !cache.has(cacheKey(kind, 0))) ensureParkedVehicle(kind, 0)
       }

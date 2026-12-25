@@ -2170,8 +2170,8 @@ export class Shell implements System {
   /** A room welcome may replace the selected planet. Compile against the settled world. */
   private async waitForEntryWorld(rejoined = false) {
     recordEntryStep('before world wait')
-    // Kick off non-GPU entry fleet fetches (Cyber/Omega GLBs + tread modules) as soon as Play is
-    // clicked so downloads overlap with room join and terrain readiness. Never runs in the lobby.
+    // The view is covered from here. Build the parked Cyber and Omega while the room answers and the
+    // ground is made; a dive has downloaded their files already. Never runs in the lobby.
     this.game.prefetchEntryFleet?.()
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const joinBy = performance.now() + 8000
@@ -2277,10 +2277,11 @@ export class Shell implements System {
     this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
     setNativeGameState(true, 'content')
-    // Overlap non-GPU entry fleet fetches (Omega/Cyber GLBs + tread modules) and off-thread
-    // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
+    // Overlap the entry fleet's downloads (Omega/Cyber files + tread modules) and off-thread
+    // terrain worker preparation (when switching planets/seeds) with the galaxy dive. The
+    // vehicles themselves are built under the cloud (waitForEntryWorld), never in the dive (#866).
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
-    this.game.prefetchEntryFleet?.()
+    this.game.downloadEntryFleet?.()
     this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
     const skipping = new AbortController()
     let covered = false, entering = false, landed = false, revealed = false

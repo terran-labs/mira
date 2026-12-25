@@ -7,6 +7,7 @@
  * an 8.5 KiB base / 12.3 KiB SIMD WebAssembly kernel inline inside its 28.6 KiB raw / 7.6 KiB
  * gzip JS module, so zero separate `.wasm` file or network request ships.
  */
+import { FileLoader, LoaderUtils } from 'three/webgpu'
 import type { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
 const glbCache = new Map<string, Promise<GLTF>>()
@@ -30,6 +31,25 @@ function getMeshoptGltfLoader(): Promise<GLTFLoader> {
   return loaderPromise
 }
 
+const files = new Map<string, Promise<ArrayBuffer>>()
+
+/** Fetch one GLB's bytes and the modules that read it, and parse nothing. The next `loadMeshoptGlb` takes them. */
+export function downloadMeshoptGlb(url: string): Promise<ArrayBuffer> {
+  let pending = files.get(url)
+  if (!pending) {
+    // A failed import is retried by the load itself.
+    void getMeshoptGltfLoader().catch(() => {})
+    const loader = new FileLoader()
+    loader.setResponseType('arraybuffer')
+    pending = (loader.loadAsync(url) as Promise<ArrayBuffer>).catch(err => {
+      files.delete(url)
+      throw err
+    })
+    files.set(url, pending)
+  }
+  return pending
+}
+
 /**
  * Fetch and decode one meshopt-compressed vehicle GLB URL, shared across all instances of that
  * vehicle. Failed fetches are evicted from the cache so a later spawn retries cleanly.
@@ -37,8 +57,12 @@ function getMeshoptGltfLoader(): Promise<GLTFLoader> {
 export function loadMeshoptGlb(url: string): Promise<GLTF> {
   let pending = glbCache.get(url)
   if (!pending) {
-    pending = getMeshoptGltfLoader()
-      .then(loader => loader.loadAsync(url))
+    pending = Promise.all([getMeshoptGltfLoader(), downloadMeshoptGlb(url)])
+      .then(([loader, data]) => {
+        // The parsed model is kept, so its bytes need not be.
+        files.delete(url)
+        return loader.parseAsync(data, LoaderUtils.extractUrlBase(url))
+      })
       .catch(err => {
         glbCache.delete(url)
         throw err

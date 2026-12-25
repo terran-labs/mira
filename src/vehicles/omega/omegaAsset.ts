@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { loadMeshoptGlb } from '../skins/meshoptGlb'
+import { downloadMeshoptGlb, loadMeshoptGlb } from '../skins/meshoptGlb'
 import { omegaAssetNode } from './omegaGlb'
 
 const groups = ['body', 'rear', 'cabin', 'tub', 'dash', 'steering'] as const
@@ -75,6 +75,11 @@ function loadSource(url: string): Promise<Sculpt> {
     sources.set(url, pending)
   }
   return pending
+}
+
+/** Fetch one file's bytes unless its meshes are here already. */
+export async function downloadOmegaAsset(url: string): Promise<void> {
+  if (!sources.has(url)) await downloadMeshoptGlb(url)
 }
 
 /** Keep decoded sources immutable. Each build owns the nodes it installs in the stock mount. */

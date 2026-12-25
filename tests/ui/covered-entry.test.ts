@@ -1048,19 +1048,21 @@ it('kicks off prefetchEntryFleet when Play enters waitForEntryWorld', async () =
   await waiting
 })
 
-it('starts prefetchEntryFleet at descent start and hands straight to clearCinematicPose(0.9) without a 1.2 s settle stall (#151)', async () => {
+it('downloads the entry fleet at descent start, builds none of it in the dive (#866), and hands straight to clearCinematicPose(0.9) without a 1.2 s settle stall (#151)', async () => {
   const { shell, galaxy } = flight()
-  const prefetchEntryFleet = vi.fn()
+  const prefetchEntryFleet = vi.fn(), downloadEntryFleet = vi.fn()
   const clearCinematicPose = vi.fn()
   const camera = { position: { copy: vi.fn(), distanceTo: () => 50 } }
-  Object.assign(shell.game, { prefetchEntryFleet, camera })
+  Object.assign(shell.game, { prefetchEntryFleet, downloadEntryFleet, camera })
   Object.assign(shell, { cinematic: { setCinematicPose: vi.fn(), clearCinematicPose } })
   const build = vi.fn(() => { shell.started = true })
   const arriving = shell.descent('desert', build)
-  expect(prefetchEntryFleet).toHaveBeenCalledOnce()
+  expect(downloadEntryFleet).toHaveBeenCalledOnce()
   expect(build).not.toHaveBeenCalled()
   expect(galaxy.setSurfaceWorld).not.toHaveBeenCalled()
   expect(shell.descentPose).not.toHaveBeenCalled()
+  // Making the vehicles is under-cover work (waitForEntryWorld, replaced here): it held the dive for long frames.
+  expect(prefetchEntryFleet).not.toHaveBeenCalled()
   galaxy.flightDone = true
   galaxy.afterDiveDraw()
   await vi.advanceTimersByTimeAsync(16)
