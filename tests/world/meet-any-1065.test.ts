@@ -1,7 +1,7 @@
 /**
  * The link's table and its lens, for whichever animals are in the build (#1065). The bugs this would catch: a link that is
- * offered for an animal nobody in its world answers to, so its visitor lands at the pad; and a small animal that opens as a
- * speck, behind the ground, or with the vehicle before it.
+ * offered for an animal nobody in its world answers to, so its visitor lands at the pad; a small animal that opens as a
+ * speck, behind the ground, or with the vehicle before it; and any animal behind the buttons of a phone.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -50,6 +50,31 @@ describe('a link to an animal', () => {
         expect(fauna?.whereabouts?.('nobody', T)).toBeUndefined()
       } finally { fauna?.dispose() }
     }
+  }, 120_000)
+
+  // On an upright phone the speed line ends 70% up the picture, and the drag ring and the buttons reach 33% up it.
+  it('stands between the speed line and the buttons of an upright phone, whoever it is', () => {
+    const shown: Record<string, number> = {}
+    for (const name of MEET_ANIMALS) {
+      const { fauna, ground, size } = worldOf(MEET[name].planet, MEET[name].seed)
+      try {
+        // A Pixel 11 Pro in Chrome, and the narrower page the browser checks use.
+        for (const aspect of [1080 / 2090, 390 / 844]) for (let i = 0; i < 4; i++) {
+          const now = T + i * 97, ask = (t: number) => fauna?.whereabouts?.(name, t), start = meetReply(name, ask, now, ground, aspect)
+          if (!start?.position || !start.pose) continue
+          // The one the lens goes with, as the cover lifts; a family at its fire is pictured by its fire.
+          const at = start.follow ? ask(now + MEET_LATER)! : { ...start.animal, tall: 0 }, say = `${name}, ${i}, ${aspect.toFixed(2)}`
+          const feet = meetThrough(start.pose, at.x, at.y, at.z, aspect, size), head = meetThrough(start.pose, at.x, at.y + (at.tall ?? 0), at.z, aspect, size)
+          expect(feet.up, `${say}: its feet are behind the buttons`).toBeGreaterThan(.335)
+          expect(head.up, `${say}: its head is behind the speed line`).toBeLessThan(.68)
+          expect(feet.at, `${say}: over at the left edge`).toBeGreaterThan(.2)
+          expect(feet.at, `${say}: over the buttons' side`).toBeLessThan(.6)
+          shown[name] = (shown[name] ?? 0) + 1
+        }
+      } finally { fauna?.dispose() }
+      expect(shown[name], `${name}: never shown by a lens of its own`).toBeGreaterThan(0)
+    }
+    console.info('[meet any] phone', shown)
   }, 120_000)
 
   it('shows a small animal large and in the open, with the vehicle out of the picture', () => {
