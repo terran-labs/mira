@@ -57,15 +57,18 @@ export function gardenEelGeometry(level: 0 | 1 | 2) {
     [.091,-.002, .017, .017, 0],
     [.184,-.005, .017, .016, 0],
     [.267,-.004, .016, .015, 0],
-    [.313, .001, .016, .015, .002],
-    [.340, .007, .018, .017, .006],
-    [.358, .016, .021, .020, .010],
+    [.306, .000, .016, .015, .001],
+    [.329, .004, .017, .016, .004],
+    [.346, .010, .019, .018, .008],
+    [.360, .018, .021, .021, .011],
     [.373, .029, .021, .023, .015],
-    [.383, .043, .016, .021, .014],
-    [.390, .053, .010, .013, .009],
+    [.385, .042, .021, .021, .010],
+    [.393, .048, .018, .016, .005],
+    [.398, .054, .010, .009, .001],
   ]
-  const rows = [[0,1,2,3,4,5,6,7,8,9],[0,2,4,6,7,9],[0,4,7]][level]
-  const count = [10,6,4][level]
+  // Two fewer sides buy two more cuts along the neck and the round nose.
+  const rows = [stations.map((_,i) => i),[0,2,4,7,8,10],[0,4,8]][level]
+  const count = [8,6,4][level]
   const positions: number[] = [], colors: number[] = [], uv: number[] = [], indices: number[] = []
   function vertex(x: number, y: number, z: number, across: number) {
     positions.push(x,y,z)
@@ -100,7 +103,7 @@ export function gardenEelGeometry(level: 0 | 1 | 2) {
     b.fromArray(positions,3*Math.min(tip,i+count)).sub(c.fromArray(positions,3*Math.max(0,i-count)))
     a.cross(b).normalize().toArray(normals,normals.length)
   }
-  normals.push(.6,.8,0)
+  normals.push(.24,.971,0)
   const mesh = new THREE.BufferGeometry()
   mesh.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
   mesh.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
