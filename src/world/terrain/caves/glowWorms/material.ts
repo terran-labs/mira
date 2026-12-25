@@ -175,6 +175,9 @@ function calmNode(centre: N, seed: N): N {
   return float(1).sub(smoothstep(seed.mul(0.55), seed.mul(0.55).add(0.4), level).mul(1 - DISTURB_FLOOR))
 }
 
+/** How far the colony being drawn has come up, 0..1: CaveGlowWorms writes it on each mesh. The warm-up's meshes have none. */
+const risen = (): N => uniform(1).onObjectUpdate(({ object }) => object?.userData.glowWormRise ?? 1)
+
 const reachFade = (dist: N): N => float(1).sub(smoothstep(GLOW_WORM_REACH * 0.7, GLOW_WORM_REACH, dist))
 
 /** Quad of a light as bright as `lit` on the screen, in cores: a faint one has no glare to show, and is not paid for. */
@@ -190,6 +193,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
   // The angle one pixel covers, so a light is a steady point at any size of screen.
   const pixelAngle = float(2).div((cameraProjectionMatrix as N).element(1).y.mul(screenSize.y))
   const leastCore = max(pixelAngle.mul(MIN_CORE_PIXELS), float(MIN_CORE_ANGLE))
+  const rise = risen()
 
   // x, y, z: the vertex in the mesh's own space. w: brightness of the whole quad (0 culls it).
   const placed = Fn(() => {
@@ -202,7 +206,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
       const least = leastCore.toVar()
       // Steady, with a few per cent of slow drift of its own.
       const drift = sin(time.mul(seed.mul(0.11).add(0.05)).add(seed.mul(40))).mul(0.06).add(0.94)
-      const awake = calmNode(centre, seed).mul(drift).mul(reachFade(dist)).toVar()
+      const awake = calmNode(centre, seed).mul(drift).mul(reachFade(dist)).mul(rise).toVar()
       const side = normalize(cross(vec3(0, 1, 0), eyeDir).add(vec3(1e-5, 0, 0))).toVar()
       const upward = cross(eyeDir, side).toVar()
 
@@ -380,14 +384,14 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
 /** The light a colony throws on its rock: multiplies the rock already drawn (see the top). */
 export function createGlowWormWashMaterial(): THREE.MeshBasicNodeMaterial {
   const u = glowWormUniforms
-  const aGlow = attribute<'float'>('gwGlow', 'float')
+  const aGlow = attribute<'float'>('gwGlow', 'float'), rise = risen()
   const placed = Fn(() => {
     const at = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xyz.toVar()
     const eye = cameraPosition.sub(at).toVar()
     const dist = eye.length().max(1e-3).toVar()
     // The rock's own triangles, drawn a hair nearer the eye than the rock so that they win over it.
     const on = positionGeometry.add(eye.mul(dist.mul(WASH_PULL).add(0.02).div(dist).min(0.5)))
-    return vec4(on as N, aGlow.mul(calmNode(at, float(0.35))).mul(reachFade(dist)))
+    return vec4(on as N, aGlow.mul(calmNode(at, float(0.35))).mul(reachFade(dist)).mul(rise))
   })().toVar()
   const material = new THREE.MeshBasicNodeMaterial({
     transparent: true, depthWrite: false, side: THREE.FrontSide, fog: false,

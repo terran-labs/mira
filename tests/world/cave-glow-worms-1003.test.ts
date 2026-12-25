@@ -1,21 +1,22 @@
 /**
  * Cave glow worms (#1003). Each test names the bug a player would see if it failed.
  */
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import { presetCell } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { sealSeam } from '../../src/world/terrain/sampler'
+import { type HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { floorAt, toLocal, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { caveGlowWorms, glowWormShare } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
-import { DISTURB_FLOOR, GLOW_WORM_LOOK, createGlowWormMaterial, createGlowWormWashMaterial, glowWormCalm } from '../../src/world/terrain/caves/glowWorms/material'
+import { COLONY_CAP, CaveGlowWorms, caveGlowWorms, glowWormShare } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
+import { DISTURB_FLOOR, GLOW_WORM_LOOK, createGlowWormMaterial, createGlowWormWashMaterial, glowWormCalm, glowWormUniforms } from '../../src/world/terrain/caves/glowWorms/material'
 import { GLOW_WORM_MAX, cavernHostsGlowWorms, planGlowWorms } from '../../src/world/terrain/caves/glowWorms/plan'
 
-afterEach(() => { params.set(terrainCaves.def.id, terrainCaves.def.default) })
+afterEach(() => { params.set(terrainCaves.def.id, terrainCaves.def.default); vi.restoreAllMocks() })
 afterAll(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }) })
 
 function world(planet: string, seed: number) {
@@ -165,6 +166,61 @@ describe('cave glow worms (#1003)', () => {
       expect(glowWormCalm(1, seed)).toBeGreaterThanOrEqual(DISTURB_FLOOR - 1e-9)
     }
   })
+
+  it('mind a fast vehicle, and not a player who looks round or zooms out', () => {
+    const data = world('alpine', 4)
+    const camera = new THREE.PerspectiveCamera()
+    // Far from every cave, so nothing is planned and only the disturbance runs.
+    const c = (data.caverns ?? []).find(h => cavernHostsGlowWorms(data, h))!
+    const x = c.centreX + data.size / 2, z = c.centreZ + data.size / 2
+    let speed = 0
+    const worms = new CaveGlowWorms(new THREE.Scene(), { data } as unknown as HeightSampler, camera, () => -Infinity, () => 1, () => ({ x, z, speed }))
+    const drive = (seconds: number, turn: number): number => {
+      for (let i = 0; i < seconds * 60; i++) {
+        const a = turn * i / 60
+        camera.position.set(x + Math.cos(a) * 18, 5, z + Math.sin(a) * 18)
+        worms.update(1 / 60)
+      }
+      return glowWormUniforms.disturb.value.w
+    }
+    expect(drive(3, 4), 'a parked player spinning a zoomed out camera dims the roof').toBe(0)
+    speed = 60
+    expect(drive(4, 0), 'an engine at full speed troubles nothing').toBeGreaterThan(0.5)
+    worms.dispose()
+  }, 120000)
+
+  it('come up when finished beside the player, are whole for one who starts there, and settle', async () => {
+    const data = world('alpine', 4)
+    const host = (data.caverns ?? []).filter(c => cavernHostsGlowWorms(data, c)).sort((a, b) => a.clearRadius - b.clearRadius).find(c => planGlowWorms(data, c, GLOW_WORM_LOOK))!
+    // One more cave than are kept, all in reach at once. A still clock lets a plan finish in one frame.
+    const near = Array.from({ length: COLONY_CAP + 1 }, () => ({ ...host }))
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(host.centreX, floorAt(host, tunnelEndS(host)) + 2, host.centreZ)
+    const make = () => new CaveGlowWorms(new THREE.Scene(), { data: { ...data, caverns: near } } as unknown as HeightSampler, camera)
+    const worms = make()
+    worms.update(1 / 60)
+    expect(worms.built.length).toBe(1)
+    expect(worms.built[0].rise, 'a whole roof of lights switches on in one frame').toBe(0)
+    let last = 0
+    for (let i = 0; i < 300; i++) {
+      worms.update(1 / 60)
+      const rise = worms.built[0].rise
+      if (rise < last || rise - last > 0.05) throw new Error(`a colony jumps from ${last} to ${rise}`)
+      last = rise
+    }
+    expect(last, 'and it comes all the way up').toBe(1)
+    const kept = worms.built.map(b => b.cavern)
+    expect(kept.length).toBe(COLONY_CAP)
+    for (let i = 0; i < 10; i++) worms.update(1 / 60)
+    expect(worms.built.map(b => b.cavern).every((c, i) => c === kept[i]), 'four caves close together are planned again for ever').toBe(true)
+    worms.dispose()
+
+    const begun = make()
+    await begun.warmCpuDuringBatch(async () => {})
+    expect(begun.built.map(b => b.rise), 'a player who starts in a cave watches its lights come on').toEqual([1])
+    begun.dispose()
+  }, 120000)
 
   it('are drawn at every level on desktop and phone, and default the same on both channels', () => {
     for (const profile of ['desktop', 'mobile'] as const) {

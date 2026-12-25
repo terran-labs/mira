@@ -12,6 +12,8 @@
  *    instance meshes of the same layout, so the first colony to appear compiles nothing.
  *  - A cavern's colony is planned a couple of milliseconds a frame while the player is still a
  *    long way off, and its buffers are made when the plan is done. At most COLONY_CAP are kept.
+ *    One the player starts beside is planned under the entry cover. One that is finished with the
+ *    player already near comes up over RISE_SECONDS: a roof of lights never switches on.
  *  - Cost is set by the level through three registry rows (core/quality.ts): the share of the
  *    lights drawn, whether silk is drawn, whether reflections are. Never by the level's number.
  *    A phone draws a thinner sky with less silk; it is never without glow worms.
@@ -55,19 +57,24 @@ export const glowWormMirror = defineParam({
 export const COLONY_CAP = 3
 /** A cavern's colony is planned once the camera is within this of its edge (m). */
 const PLAN_AHEAD = GLOW_WORM_REACH + 60
-/** Milliseconds a frame spent planning. */
+/** With COLONY_CAP built, another is planned only if it is this much nearer than the farthest of them (m), which it replaces. */
+const CLEARLY_NEARER = 20
+/** A cavern whose edge is within this of the player at the start is planned before play (m). */
+const START_NEAR = 60
+/** Milliseconds a frame spent planning, in play and under the entry cover. */
 const PLAN_BUDGET_MS = 2
+const PLAN_COVERED_MS = 8
+/** Seconds a colony takes to come up when it is finished in sight of the player. */
+const RISE_SECONDS = 2.5
 /** Seconds for a colony to go dim under a disturbance, and to come back. */
 const DIM_SECONDS = 3.5
 const RETURN_SECONDS = 45
 /**
  * The speeds at which an engine starts to trouble a colony and troubles it fully (m/s). A vehicle
- * feeling its way through a cave does not: the roof over a careful driver stays lit. Past the last,
- * nothing drives under a roof: it is a camera cutting from place to place.
+ * feeling its way through a cave does not: the roof over a careful driver stays lit.
  */
 const NOISE_FROM = 9
 const NOISE_FULL = 24
-const NOISE_NOT_AN_ENGINE = 45
 /** How far a lamp's beam alone troubles the lights it falls on, 0..1. */
 const LAMP_TROUBLE = 0.6
 
@@ -84,7 +91,8 @@ interface Colony {
   mirrorCount: number
   mirrorsFor: number
   plan: GlowWormColony
-  lastSeen: number
+  /** 0 when it appears, 1 once it is whole (see RISE_SECONDS). */
+  rise: number
 }
 
 function instanced(material: THREE.Material, name: string, n: number, fill: (i: number, pos: Float32Array, nrm: Float32Array, dat: Float32Array) => void): THREE.Mesh {
@@ -135,11 +143,9 @@ export class CaveGlowWorms implements System {
   private readonly colonies = new Map<CavernPlacement, Colony>()
   private readonly empty = new Set<CavernPlacement>()
   private planning: { cavern: CavernPlacement; steps: Generator<undefined, GlowWormColony | null, unknown> } | null = null
-  private frame = 0
   private level = 0
   private readonly spot = new THREE.Vector3(NaN, NaN, NaN)
   private readonly ahead = new THREE.Vector3()
-  private readonly lastCam = new THREE.Vector3(NaN, NaN, NaN)
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -149,6 +155,8 @@ export class CaveGlowWorms implements System {
     private readonly waterAt: (x: number, z: number) => number = () => -Infinity,
     /** The camera's exposure now. */
     private readonly exposureNow: () => number = () => 1,
+    /** The player's own vehicle: where it is, and its speed (m/s). Null where there is none. */
+    private readonly vehicle: () => { x: number; z: number; speed: number } | null = () => null,
   ) {
     this.group.name = 'cave-glow-worms'
     this.group.matrixAutoUpdate = false
@@ -156,10 +164,10 @@ export class CaveGlowWorms implements System {
     this.rebuild()
   }
 
-  /** Colonies built now, for diagnostics, tools and tests. `rock` is the triangles of rock lit by them. */
-  get built(): readonly { cavern: CavernPlacement; lights: number; drawn: number; silk: number; mirrors: number; rock: number }[] {
+  /** Colonies built now, for diagnostics, tools and tests. `rock` is the triangles of rock lit by them, `rise` how far each has come up. */
+  get built(): readonly { cavern: CavernPlacement; lights: number; drawn: number; silk: number; mirrors: number; rock: number; rise: number }[] {
     return [...this.colonies.values()].map(c => ({
-      cavern: c.cavern, lights: c.count,
+      cavern: c.cavern, lights: c.count, rise: c.rise,
       drawn: (c.lights.geometry as THREE.InstancedBufferGeometry).instanceCount,
       silk: c.silk && c.silk.visible ? (c.silk.geometry as THREE.InstancedBufferGeometry).instanceCount : 0,
       mirrors: c.mirrors && c.mirrors.visible ? (c.mirrors.geometry as THREE.InstancedBufferGeometry).instanceCount : 0,
@@ -277,16 +285,44 @@ export class CaveGlowWorms implements System {
     return this.precompileMeshes()
   }
 
+  /** Metres from a point to a cavern's edge, over the ground, the short way round the world. */
+  private edgeFrom(x: number, z: number, c: CavernPlacement): number {
+    const size = this.sampler.data.size
+    const dx = size > 0 ? wrapDelta(x, c.centreX, size) : c.centreX - x
+    const dz = size > 0 ? wrapDelta(z, c.centreZ, size) : c.centreZ - z
+    return Math.hypot(dx, dz) - c.clearRadius
+  }
+
+  /** A player who starts in or beside a cave finds its colony there, whole: it is planned under the entry cover. */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    const at = this.vehicle() ?? this.camera?.position
+    if (!caveGlowWorms.value || !this.material || !at || !Number.isFinite(at.x + at.z)) return
+    let near: CavernPlacement | null = null, nearD = START_NEAR
+    for (const c of this.hosts) {
+      const d = this.edgeFrom(at.x, at.z, c)
+      if (d < nearD) { near = c; nearD = d }
+    }
+    if (!near || this.colonies.has(near) || this.empty.has(near)) return
+    if (this.planning?.cavern !== near) this.startPlan(near)
+    // A world rebuilt meanwhile drops the plan, and this with it.
+    while (this.planning?.cavern === near) {
+      this.stepPlan(PLAN_COVERED_MS)
+      await yieldFrame('Lighting caverns')
+    }
+    const colony = this.colonies.get(near)
+    if (colony) this.raise(colony, 1)
+  }
+
   update(dt = 0): void {
     const cam = this.camera?.position
     this.group.visible = Boolean(caveGlowWorms.value && this.material && this.hosts.length)
     if (!caveGlowWorms.value || !this.material || !this.hosts.length || !cam || !Number.isFinite(cam.x + cam.y + cam.z)) return
-    this.frame++
+    const step = Number.isFinite(dt) ? Math.max(0, Math.min(0.25, dt)) : 0
     applyGlowWormLook(caveGlowWormBrightness.value)
     glowWormUniforms.exposure.value = 1 / Math.max(0.02, this.exposureNow())
 
     const size = this.sampler.data.size
-    let nearest: CavernPlacement | null = null, nearestD = Infinity
+    let nearest: CavernPlacement | null = null, nearestD = Infinity, farthestD = -Infinity
     for (const c of this.hosts) {
       const dx = size > 0 ? wrapDelta(cam.x, c.centreX, size) : c.centreX - cam.x
       const dz = size > 0 ? wrapDelta(cam.z, c.centreZ, size) : c.centreZ - cam.z
@@ -295,8 +331,9 @@ export class CaveGlowWorms implements System {
       if (colony) {
         const show = d < GLOW_WORM_REACH
         colony.group.visible = show
+        farthestD = Math.max(farthestD, d)
+        if (colony.rise < 1) this.raise(colony, show ? colony.rise + step / RISE_SECONDS : 1)
         if (show) {
-          colony.lastSeen = this.frame
           const x = cam.x + dx, z = cam.z + dz
           if (colony.group.position.x !== x || colony.group.position.z !== z) {
             colony.group.position.set(x, 0, z)
@@ -310,8 +347,19 @@ export class CaveGlowWorms implements System {
         nearestD = d
       }
     }
-    this.plan(nearest)
-    this.disturb(dt, cam)
+    // Past the cap a colony is only ever swapped for one clearly nearer. Without that, four caves
+    // close together would push each other out and be planned again for ever.
+    if (nearest && !this.planning && (this.colonies.size < COLONY_CAP || nearestD < farthestD - CLEARLY_NEARER)) this.startPlan(nearest)
+    this.stepPlan(PLAN_BUDGET_MS)
+    this.disturb(step, cam)
+  }
+
+  /** Bring a colony up to a share of its light, all of its meshes together. */
+  private raise(colony: Colony, rise: number): void {
+    colony.rise = Math.min(1, rise)
+    for (const mesh of [colony.lights, colony.washes, colony.silk, colony.mirrors]) {
+      if (mesh) mesh.userData.glowWormRise = colony.rise * colony.rise * (3 - 2 * colony.rise)
+    }
   }
 
   /** The level's rows, applied to a colony: counts and visibility only, nothing is rebuilt. */
@@ -342,13 +390,14 @@ export class CaveGlowWorms implements System {
     }
   }
 
-  private plan(nearest: CavernPlacement | null): void {
-    if (!this.planning && nearest) {
-      this.planning = { cavern: nearest, steps: planGlowWormSteps(this.sampler.data, nearest, GLOW_WORM_LOOK, this.waterAt) }
-    }
+  private startPlan(cavern: CavernPlacement): void {
+    this.planning = { cavern, steps: planGlowWormSteps(this.sampler.data, cavern, GLOW_WORM_LOOK, this.waterAt) }
+  }
+
+  private stepPlan(budgetMs: number): void {
     const job = this.planning
     if (!job) return
-    const until = performance.now() + PLAN_BUDGET_MS
+    const until = performance.now() + budgetMs
     for (;;) {
       const step = job.steps.next()
       if (step.done) {
@@ -403,26 +452,32 @@ export class CaveGlowWorms implements System {
     this.group.add(group)
     group.updateMatrixWorld(true)
     markStaticCurveTree(this.group)
-    this.colonies.set(cavern, { cavern, group, lights, washes, silk, mirrors, count: plan.count, silkCount, mirrorCount: plan.overWater.length, mirrorsFor: -1, plan, lastSeen: this.frame })
-    if (this.colonies.size > COLONY_CAP) {
-      let oldest: Colony | null = null
-      for (const c of this.colonies.values()) if (c.cavern !== cavern && (!oldest || c.lastSeen < oldest.lastSeen)) oldest = c
-      if (oldest) { this.drop(oldest); this.colonies.delete(oldest.cavern) }
+    const colony: Colony = { cavern, group, lights, washes, silk, mirrors, count: plan.count, silkCount, mirrorCount: plan.overWater.length, mirrorsFor: -1, plan, rise: 0 }
+    this.raise(colony, 0)
+    this.colonies.set(cavern, colony)
+    const at = this.camera?.position
+    if (this.colonies.size > COLONY_CAP && at) {
+      let farthest = colony, farthestD = -Infinity
+      for (const c of this.colonies.values()) {
+        const d = this.edgeFrom(at.x, at.z, c.cavern)
+        if (d > farthestD) { farthest = c; farthestD = d }
+      }
+      this.drop(farthest)
+      this.colonies.delete(farthest.cavern)
     }
   }
 
   /**
    * Light and noise near a colony dim it; quiet and dark bring it back. The camera rides with the
-   * vehicle, so its place is where the disturbance is and its speed stands for the engine.
+   * vehicle, so its place is where the disturbance is. The noise is the vehicle's own speed: the
+   * camera swings round it far faster than it drives, and looking up at the roof makes no sound.
    */
-  private disturb(dt: number, cam: THREE.Vector3): void {
-    const step = Number.isFinite(dt) ? Math.max(0, Math.min(0.25, dt)) : 0
-    const moved = Number.isFinite(this.lastCam.x) && step > 0 ? this.lastCam.distanceTo(cam) / step : 0
-    this.lastCam.copy(cam)
+  private disturb(step: number, cam: THREE.Vector3): void {
+    const speed = this.vehicle()?.speed ?? 0
     // Deep in a cave the lamps are on at any hour (art guide, #715), unless the player has none.
     // Below a phone's Cinematic they are beams with no spot lights (headlights.ts), and still lamps.
     const lamps = (headlightsEnabled.value || headlightCones.value > 0) && headlightBrightness.value > 0 ? 1 : 0
-    const noise = moved > NOISE_NOT_AN_ENGINE ? 0 : Math.min(1, Math.max(0, (moved - NOISE_FROM) / (NOISE_FULL - NOISE_FROM)))
+    const noise = Number.isFinite(speed) ? Math.min(1, Math.max(0, (speed - NOISE_FROM) / (NOISE_FULL - NOISE_FROM))) : 0
     const rate = noise > this.level ? 1 / DIM_SECONDS : 1 / RETURN_SECONDS
     this.level += (noise - this.level) * Math.min(1, step * rate * 3)
     // Where it is follows the camera at once while it grows, and lags as it fades, so the roof
