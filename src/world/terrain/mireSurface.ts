@@ -56,7 +56,9 @@ export const MIRE_SURFACE = {
   /** Ripples to the metre on wet mud. */
   ripple: 9,
   /** Relief, in the ground's height units (material.ts multiplies by terrain.relief). */
-  crackDepth: 0.085, curl: 0.034, pitDepth: 0.04, rippleHeight: 0.008, stemHeight: 0.02,
+  crackDepth: 0.085, curl: 0.026, pitDepth: 0.04, rippleHeight: 0.008, stemHeight: 0.02,
+  /** How much relief the mud's own lie has: the ground's 0.7 a metre noise carries a tenth of its value as height, and the lie half its value, so a fifth. A film of water lies at the same level. */
+  lie: 0.2,
   /** A water film's roughness: a mirror for the sky, broken by the ground's own grain. */
   filmRoughness: 0.055,
 } as const
@@ -285,7 +287,8 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
         const driftBand = smoothstep(S.drift[0] - 0.09, S.drift[0], hd).mul(float(1).sub(smoothstep(S.drift[1], S.drift[1] + 0.16, hd))).toVar()
         const strewn = max(driftBand,smoothstep(S.drift[1], S.drift[1] + 0.5, hd).mul(0.22).mul(float(1).sub(smoothstep(2.2, 3.2, hd)))).toVar()
 
-        const height = float(0).toVar()
+        // The lobes and the crinkle are real relief, so a pool lies where the ground is seen to be low.
+        const height = micro.sub(fine.mul(0.5)).mul(S.lie).toVar()
         // Damp crust is darker than dry, and the soaked margin of a pool darker again.
         const tone = dry.sub(0.55).mul(0.3).mul(z.x).sub(smoothstep(-0.24, -0.02, depth).mul(soft).mul(0.14)).toVar()
         // What the near detail adds to the tone: none of it shows through a film of water.
@@ -334,6 +337,8 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
           const reliefSeen = float(1).sub(smoothstep(0.06, 0.16, cellPixel))
           const wide = open.mul(open).mul(S.crackWidth).add(0.008).mul(dry.mul(0.6).add(0.6)).toVar()
           // A crack finer than a pixel is drawn a pixel wide and that much fainter.
+          // A groove carries relief only where it is a few pixels wide: a finer one is a dark line.
+          const grooved = smoothstep(1, 3, wide.div(max(cellPixel, 1e-5)))
           const crack = float(1).sub(smoothstep(wide.mul(0.35), wide.add(cellPixel.mul(1.4)), seam))
             .mul(cracked).mul(smoothstep(0, 0.2, open).mul(0.55).add(0.45)).mul(wide.div(wide.add(cellPixel))).mul(smallSeen).toVar()
           // A plate dishes: its edge curls up toward an open crack, with a raised rim at the lip.
@@ -343,10 +348,13 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
           const reach2 = own.mul(own).mul(own).mul(0.075).add(0.006).toVar()
           // A pit is gone before it is finer than a pixel.
           const holed = step(1 - S.pits, sites.a.z).mul(soft).mul(float(1).sub(smoothstep(0.4, 2.5, cellPixel.mul(cellPixel).div(reach2)))).toVar()
-          const pit = float(1).sub(smoothstep(reach2.mul(0.45), reach2, nearest)).mul(holed).toVar()
-          const lip = smoothstep(reach2, reach2.mul(1.3), nearest).mul(float(1).sub(smoothstep(reach2.mul(1.3), reach2.mul(2.6), nearest))).mul(holed)
-          height.addAssign(curl.add(rim.mul(0.7)).mul(S.curl).sub(crack.mul(open.mul(0.6).add(0.4)).mul(reliefSeen).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.15)).mul(plates))
-          marks.addAssign(curl.mul(0.2).add(rim.mul(0.1)).sub(crack.mul(0.62)).sub(pit.mul(0.42)).add(own.sub(0.5).mul(0.14).mul(cracked)).mul(plates))
+          // No pit is round: each is drawn out its own way.
+          const drawn: GroundNode = sites.a.xy.dot(vec2(fract(own.mul(5.7)), fract(own.mul(3.1))).sub(0.5).mul(2.2)).toVar()
+          const pitAt: GroundNode = nearest.add(drawn.mul(drawn)).toVar()
+          const pit = float(1).sub(smoothstep(reach2.mul(0.45), reach2, pitAt)).mul(holed).toVar()
+          const lip = smoothstep(reach2, reach2.mul(1.3), pitAt).mul(float(1).sub(smoothstep(reach2.mul(1.3), reach2.mul(2.6), pitAt))).mul(holed)
+          height.addAssign(curl.add(rim.mul(0.3)).mul(S.curl).sub(crack.mul(open.mul(0.6).add(0.4)).mul(reliefSeen).mul(grooved).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.15)).mul(plates))
+          marks.addAssign(curl.mul(0.2).add(rim.mul(0.1)).sub(crack.mul(0.62)).sub(pit.mul(0.3)).add(own.sub(0.5).mul(0.14).mul(cracked)).mul(plates))
 
           // Ripples on the high spots of the wet mud, clear of the pools: two trains of them a few
           // degrees apart, so they fork and die out, and both meander.
@@ -369,7 +377,8 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
 
         const lying = float(1).sub(film)
         out.assign(vec4(
-          height.mul(lying).mul(bare),
+          // Under a film the surface is the water's: level with the pool's edge.
+          height.mul(lying).mul(bare).add(film.mul(level).mul(S.lie).mul(pools)),
           tone.add(marks.mul(lying)).mul(bare),
           film,
           litter.mul(lying).mul(float(1).sub(scum)).sub(scum).mul(bare),

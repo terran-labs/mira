@@ -3453,10 +3453,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         height.addAssign((withSparkle ? close.add(ripple).add(roadMicro) : close.add(roadMicro)).mul(closeFade).mul(uDetail))
       })
     }
-    // The Mire's mud (#919, mireSurface.ts): its plates, pits, ripples and stems; a water film lies flat.
+    // The Mire's mud (#919, mireSurface.ts): its plates, pits, ripples and stems. A water film lies
+    // level: it keeps the ground's broad lumps, which are the lie of the land, and loses all that is
+    // smaller. (Flattened to nothing, a film stood a step above or below the mud round it.)
     If(mireOn.greaterThan(0.5), () => {
       const natural = float(1).sub(paved)
-      height.assign(height.mul(float(1).sub(mireSurf.z.mul(natural).mul(0.92))).add(mireSurf.x.mul(natural)))
+      const broad: GroundNode = pbrAlpine ? float(0) : mid.mul(0.5).mul(invHermite(dist, 40, 1 / 180))
+      height.assign(mix(height, broad, mireSurf.z.mul(natural).mul(0.92)).add(mireSurf.x.mul(natural)))
     })
     // Granite height supplies the relief on these faces. Keep the original
     // normal bands in the uncovered surface, with a gradual handoff at its edges.
