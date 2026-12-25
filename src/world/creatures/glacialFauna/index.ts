@@ -619,7 +619,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
 
   // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised, at every part of its
-  // stride, a grown bear with its paw in the fishing hole, and the young with their arms flung up at play.
+  // stride, a bear at every place of its round, and the young with their arms flung up at play.
   for (const b of bodies) {
     const one = b.one
     if (!one) continue
@@ -654,33 +654,40 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       }
     } else if (b.bear) {
       const bear = b.bear, hole = plans.holes[one.group]
-      const take = (set: Partial<BearLook>, t = 0, own = 0, on: CreatureGround = flat) => samples.push(() => {
-        stand(t, on)
+      const take = (set: Partial<BearLook>, t = 0) => samples.push(() => {
+        stand(t)
         const v = { ...bearLookAtRest(), ...set, stride: one.pose.stride }
-        bear.posture(one.pose, one.member, v, own, on, hole)
+        bear.posture(one.pose, one.member, v, 0, flat, hole)
         applyCreaturePose(b.rig, one.member, one.pose)
-        bear.animate(own, v)
+        bear.animate(0, v)
         applyCreatureLegs(b.rig, one.member, one.pose)
         bear.paws(one.pose, one.member)
       })
       for (const set of [{}, { alert: 1, turn: 2.1 }, { alert: 1, turn: -2.1 }, { sit: 1 }, { feed: 1 },
         { rest: 1 }, { roll: .5 }, { roll: 1 }, { slide: 1 }, { inspect: 1 }] as Partial<BearLook>[]) take(set)
       for (const t of strides) take({ pace: 1 }, t)
-      // At the hole, on the ground there and at the moment it fishes most: its paw right down in the water, and half way there.
-      const stop = hole && plans.bearPlan.groups[one.group].stops[hole.stop]
-      let fishes = NaN, most = 0
-      if (stop && bear.kind !== 'cub') for (let t = 0; t < cycle; t += .5) {
+      // At every place of its round as it is there in play, on that ground and at the moment it is busiest: lying down its paws
+      // follow a slope, and at the hole the leader's goes right down in the water. Then half way there.
+      const { stops } = one.plan.groups[one.group], busiest = stops.map(() => ({ t: NaN, most: 0 }))
+      for (let t = 0; t < cycle; t += .5) {
         stand(t)
         const { x, z, moving, graze, look, rest, drink } = one.pose, busy = Math.max(graze, look, rest, drink)
-        if (!moving && busy > most && Math.hypot(x - stop.x, z - stop.z) < 9) { most = busy; fishes = t }
+        if (moving || !busy) continue
+        const off = (s: number) => Math.hypot(x - stops[s].x, z - stops[s].z)
+        const here = busiest[stops.reduce((near, _, s) => off(s) < off(near) ? s : near, 0)]
+        if (busy > here.most) { here.most = busy; here.t = t }
       }
-      if (most) for (const later of [0, 1.6]) take({ fish: 1 }, fishes, bear.dipsAt + later, one.ground)
+      for (const [s, { t, most }] of busiest.entries()) if (most) for (const later of hole?.stop === s ? [0, 1.6] : [0]) {
+        samples.push(() => { stand(t, one.ground); bear.look.gaze = undefined; driveBear(b, bear.dipsAt + later, []) })
+      }
     }
     const fitted = batch.fitEllipsoid(b.root, samples)
     if (fitted) {
       b.yeti?.pack?.protect(fitted, samples)
       b.root.userData.shieldBounds = b.shield = fitted
     }
+    // Nobody has looked at anything yet.
+    if (b.bear) b.bear.look.gaze = b.bear.look.gazeAt = undefined
   }
   if (rider) rider.shield = { offsetX: 0, offsetY: .32, rx: .45, ry: .5, rz: .42, radius: .45 }
   update(0)
