@@ -22,8 +22,12 @@ export type WaterIn = (x: number, z: number, world: TerrainData) => number
 const samplers = new WeakMap<TerrainData, HeightSampler>()
 /** The world with nothing shaped on it; the ground itself while nobody has shaped it. */
 export function madeGround(now: HeightSampler): HeightSampler {
-  const made = now.data.made
-  if (!made) return now
+  return now.data.made ? madeWorld(now) : now
+}
+
+/** The same, for a plan that wants to know how the world was made and nothing else: no stroke changes that, so nothing of it is noted (groundTiles.ts). */
+export function madeWorld(now: HeightSampler): HeightSampler {
+  const made = now.data.made ?? now.data
   let sampler = samplers.get(made)
   if (!sampler) samplers.set(made, sampler = new HeightSampler(made))
   return sampler

@@ -1,0 +1,275 @@
+/**
+ * The Tropic sea's animals (#863, #1065, #1089): what must stay true whoever lives there, asked of a plain fish.
+ *
+ * Bugs these catch: a home on dry land, inside a wreck or in a sea of lava or ice; two players seeing an animal in
+ * different places; animals that move while the game is paused; a hole in a skin where a fin grows; a pipeline left out of
+ * the loading cover; a family still drawn, warmed or reported after its world is gone; a frame that throws because the sea
+ * was drained; a lit force field left standing where nobody is; a whole sea lost because one animal could not be built.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { faunaRange } from '../../shared/faunaParams'
+import { params } from '../../shared/params'
+import type { Game, System } from '../../src/core/Game'
+import { setWorldVehicles } from '../../src/world/people'
+import { applyPlanet } from '../../src/world/planets'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { seaFrozen } from '../../src/world/terrain/seaIce'
+import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
+import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { createTropicSea, TROPIC_SEA, TROPIC_SEA_FAMILY, type TropicSeaPart } from '../../src/world/creatures/seaFauna'
+import { activeSeaFamily, fromEye2, levelAt, nearX, nearZ, newShielded } from '../../src/world/creatures/seaFauna/family'
+import { placeRoot } from '../../src/world/creatures/seaFauna/rigs'
+import { strokePhase, swimArm, swimBody, swimSpine, swimWave } from '../../src/world/creatures/seaFauna/swimBody'
+import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
+import { dwellerPose, newSwimPose } from '../../src/world/creatures/swim/pose'
+import { color } from '../../src/world/creatures/worldFauna/sculpt'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+import { sharedTerrain } from './sharedTerrain'
+
+// Two real worlds: each costs seconds to generate, and the swim core's own file covers four seeds.
+const SEEDS = [373048, 4242]
+
+function worldFor(planet: string, seed: number) {
+  applyPlanet(planet, seed)
+  snapSeaLevel()
+  return { data: sharedTerrain(seed, currentTerrainSettings()), sea: { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() } }
+}
+afterEach(() => {
+  params.set('fauna.range', faunaRange.def.default)
+  setWorldVehicles(() => [])
+  setDayClock(() => Date.now() / 1000)
+  applyPlanet('volcanic', 1)
+  snapSeaLevel()
+})
+
+/** A metre and a half of plain fish that lives where the first den is. */
+const fish: TropicSeaPart = ({ group, coat, fields }) => {
+  const root = new THREE.Group()
+  root.name = 'Plain fish'
+  group.add(root)
+  const body = swimSpine(root, [0.55, 0.25, -0.2, -0.6], 1), chest = body.spine[1]
+  const grey = () => color(0x708090)
+  swimBody(coat, body, [[-0.8, 0, 0.03, 0.02], [-0.4, 0, 0.1, 0.07], [0, 0, 0.18, 0.12], [0.4, 0, 0.14, 0.1], [0.7, 0, 0.04, 0.03]], grey, [
+    { from: 2, to: 3, angle: Math.PI / 2, sections: [[0.2, 0, 0.1, 0.12, 0.03], [0.1, -0.02, 0.3, 0.06, 0.015], [0.02, -0.04, 0.45, 0.02, 0.005]], paint: grey, ...swimArm(chest, -0.05, 0, 0.1, 0, 0, 0.2) },
+  ])
+  const pose = newSwimPose(), asked = newSwimPose(), field = newShielded()
+  let home = false
+  return {
+    update(frame, plan) {
+      const den = plan.octopuses.dwellers[0]
+      home = root.visible = den !== undefined
+      if (!den) return
+      dwellerPose(den, plan.bed, 0.8, frame.t, pose)
+      const x = nearX(frame, pose.x), z = nearZ(frame, pose.z), d2 = fromEye2(frame, x, pose.y, z)
+      placeRoot(root, pose, x, z, pose.pitch, pose.roll)
+      swimWave(body, strokePhase(frame.t, 0.8, 0), 1, pose.roll, 0, 0, 0)
+      root.visible = d2 < (80 * frame.view.reach) ** 2
+      root.userData.level = levelAt(frame, d2, 10, 30)
+      if (root.visible) fields.sync(field, { radius: 0.5, rx: 0.8, ry: 0.3, rz: 0.3 }, x, pose.y, z, pose.yaw, frame, false)
+    },
+    hide() { root.visible = false },
+    visit(visit) { if (home) visit(pose.x, pose.y, pose.z, 0.8, 3, 'plain-fish', 'a plain fish', true, 0) },
+    whereabouts(animal, t, plan) {
+      const den = plan.octopuses.dwellers[0]
+      if (animal !== 'plain-fish' || !den) return undefined
+      const p = dwellerPose(den, plan.bed, 0.8, t, asked)
+      return { x: p.x, y: p.y, z: p.z, hx: p.hx, hz: p.hz }
+    },
+    dispose() {},
+  }
+}
+
+function mount(seed: number, parts: readonly TropicSeaPart[] = [fish]) {
+  const { data } = worldFor('archipelago', seed)
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), systems = new Set<System>()
+  const game = { scene, camera, isPaused: false, add: (s: System) => systems.add(s), remove: (s: System) => systems.delete(s) }
+  return { data, scene, camera, systems, game, family: createTropicSea({ data, game: game as unknown as Game }, parts) }
+}
+const told = () => {
+  const out: unknown[][] = []
+  forEachWildlife((...animal) => { if (animal[5] === 'plain-fish') out.push(animal) })
+  return out
+}
+/** Every force field that hangs in the scene, lit or not. */
+const shields = (scene: THREE.Scene) => {
+  const out: THREE.Object3D[] = []
+  scene.traverse(o => { if (o.name === 'creature-zorb-shield') out.push(o) })
+  return out
+}
+/** Mounted, with the fish in view and its field lit by a car that has just run into it. */
+function touched(parts?: readonly TropicSeaPart[]) {
+  const sea = mount(373048, parts), room = 500000
+  setDayClock(() => room)
+  const at = sea.family.whereabouts('plain-fish', room)!
+  sea.camera.position.set(at.x, at.y + 1, at.z + 4)
+  sea.camera.updateMatrixWorld(true)
+  sea.family.update(10)
+  setWorldVehicles(() => [{ id: 1, x: at.x + 1, y: at.y, z: at.z, vx: -8, vy: 0, vz: 0, radius: 1.5 }])
+  sea.family.update(10.05)
+  expect(coats(sea.scene).filter(mesh => mesh.visible).length).toBe(1)
+  expect(shields(sea.scene).filter(field => field.visible).length).toBe(1)
+  return sea
+}
+const coats = (scene: THREE.Scene) => {
+  const out: THREE.SkinnedMesh[] = []
+  scene.traverse(o => { if (o instanceof THREE.SkinnedMesh && o.name.startsWith('Plain fish')) out.push(o) })
+  return out
+}
+
+describe('homes in the Tropic sea', () => {
+  it.each(SEEDS)('seed %i: every home is on open bed under salt water, and two players find it in the same place', seed => {
+    const { data, sea } = worldFor('archipelago', seed), plan = planTropicSea(data, sea), again = planTropicSea(data, sea)
+    for (const kind of ['octopuses', 'eels', 'puffers'] as const) {
+      const { dwellers, options } = plan[kind]
+      expect(dwellers.length, kind).toBeGreaterThan(0)
+      expect(again[kind].dwellers).toEqual(dwellers)
+      for (const { x, z } of dwellers) {
+        const bed = plan.bed.oceanDepthAt(x, z)
+        expect(bed).toBeGreaterThanOrEqual(options.minDepth)
+        expect(bed).toBeLessThanOrEqual(options.maxDepth)
+        // The coarse view counts wrecks and reefs as bed: no shallower than the ground says means nothing stands here.
+        expect(plan.sea.oceanDepthAt(x, z)).toBeGreaterThan(bed - 0.25)
+      }
+    }
+    expect(plan.corals.length).toBe(plan.octopuses.dwellers.length)
+  })
+
+  it.each(['volcanic', 'ice', 'moon', 'ares'])('%s has none', planet => {
+    const { data, sea } = worldFor(planet, 373048), plan = planTropicSea(data, sea)
+    expect([plan.octopuses, plan.eels, plan.puffers].flatMap(p => p.dwellers)).toEqual([])
+    expect(TROPIC_SEA_FAMILY.matches(data)).toBe(false)
+  })
+
+  it('mounts on the Tropic world as soon as somebody lives there', () => {
+    expect(TROPIC_SEA_FAMILY.matches(worldFor('archipelago', 373048).data)).toBe(TROPIC_SEA.length > 0)
+  })
+})
+
+describe('the family in a game', () => {
+  it('draws whoever is near, answers where they are, holds every pose while paused and leaves nothing behind', () => {
+    const sources = wildlifeSourceCount(), { scene, camera, systems, game, family } = mount(373048)
+    let room = 500000
+    setDayClock(() => room)
+    const at = family.whereabouts('plain-fish', room)!
+    expect(family.whereabouts('yeti', room)).toBeUndefined()
+    // The far side of the seam: the nearest image is the one that is drawn.
+    camera.position.set(at.x + family.plan().sea.size, at.y + 1, at.z + 4)
+    camera.updateMatrixWorld(true)
+    family.update(10)
+    const root = scene.getObjectByName('Plain fish')!
+    expect(root.visible).toBe(true)
+    expect(root.position.distanceTo(camera.position)).toBeLessThan(6)
+    expect(coats(scene).filter(mesh => mesh.visible).length).toBe(1)
+    // Asked about another hour in between, as a link does.
+    family.whereabouts('plain-fish', room + 5000)
+    expect(told()).toEqual([[at.x, at.y, at.z, 0.8, 3, 'plain-fish', 'a plain fish', true, 0]])
+
+    const bones = () => { scene.updateMatrixWorld(true); return coats(scene)[0].skeleton.bones.flatMap(b => b.matrixWorld.toArray()) }
+    const held = bones()
+    game.isPaused = true
+    // Not a whole number of strokes later, or a moving tail would look held.
+    room += 31.7
+    family.update(40)
+    expect(bones()).toEqual(held)
+    game.isPaused = false
+    family.update(40.1)
+    expect(bones()).not.toEqual(held)
+    // And from one frame to the next, as the game runs.
+    for (let frame = 1; frame <= 30; frame++) {
+      const before = bones()
+      room += 1 / 60
+      family.update(40.1 + frame / 60)
+      expect(bones(), `frame ${frame}`).not.toEqual(before)
+    }
+
+    expect(systems.size).toBe(1)
+    family.dispose()
+    expect([systems.size, wildlifeSourceCount(), activeSeaFamily(), family.whereabouts('plain-fish', room)]).toEqual([0, sources, null, undefined])
+    expect(coats(scene)).toEqual([])
+  })
+
+  it('goes on without a home when the sea is taken away in play, and no field stays lit where nobody is', () => {
+    const { scene, family } = touched()
+    // The host lets the lava in. The same frame plans again, and nobody has a home.
+    params.set('world.seaKind', 0)
+    family.update(10.1)
+    expect(coats(scene).filter(mesh => mesh.visible)).toEqual([])
+    expect(shields(scene)).toEqual([])
+    expect(told()).toEqual([])
+    expect(family.whereabouts('plain-fish', 500000)).toBeUndefined()
+    params.set('world.seaKind', 1)
+    family.update(10.15)
+    expect(coats(scene).filter(mesh => mesh.visible).length).toBe(1)
+    family.dispose()
+  })
+
+  it('takes its lit fields along when the animals are switched off, and when the world goes', () => {
+    const off = touched()
+    params.set('fauna.range', 0)
+    off.family.update(10.1)
+    expect(shields(off.scene)).toEqual([])
+    off.family.dispose()
+    params.set('fauna.range', faunaRange.def.default)
+    const gone = touched()
+    gone.family.dispose()
+    expect(shields(gone.scene)).toEqual([])
+    expect(gone.scene.children).toEqual([])
+  })
+
+  it('keeps the other animals when one of them cannot be built', () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken: TropicSeaPart = ({ group, coat }) => {
+      swimBody(coat, swimSpine(group, [0.2, -0.2], 1), [[-0.3, 0, 0.1, 0.1], [0.3, 0, 0.1, 0.1]], () => color(0x708090), [])
+      throw Error('no such animal')
+    }
+    try {
+      const { scene, systems, family } = touched([fish, broken])
+      expect(said).toHaveBeenCalledTimes(1)
+      expect(scene.children.filter(o => o.name === 'Tropic sea fauna').length).toBe(1)
+      expect(systems.size).toBe(1)
+      family.dispose()
+      expect(scene.children).toEqual([])
+    } finally { said.mockRestore() }
+  })
+
+  it('has every material it draws with in the loading cover', () => {
+    const { scene, systems, family } = mount(373048), warmed = new Set<unknown>()
+    for (const system of systems) for (const mesh of system.precompileMeshes?.() ?? []) warmed.add((mesh as THREE.Mesh).material)
+    for (const mesh of coats(scene)) expect(warmed.has(mesh.material)).toBe(true)
+    family.dispose()
+  })
+
+  it('keeps a skin whole where a fin grows out of it, at every distance and through a stroke', () => {
+    const { scene, camera, family } = mount(373048), p = new THREE.Vector3(), still = new THREE.Matrix4()
+    let room = 500000
+    setDayClock(() => room)
+    const at = family.whereabouts('plain-fish', room)!
+    camera.position.set(at.x, at.y, at.z)
+    camera.updateMatrixWorld(true)
+    expect(coats(scene).length).toBe(3)
+    for (const { geometry } of coats(scene)) {
+      const faces = geometry.index!.array, edges = new Map<string, number>()
+      for (let i = 0; i < faces.length; i += 3) for (let k = 0; k < 3; k++) {
+        const a = faces[i + k], b = faces[i + (k + 1) % 3], key = a < b ? `${a} ${b}` : `${b} ${a}`
+        edges.set(key, (edges.get(key) ?? 0) + (a < b ? 1 : -1))
+      }
+      // Each edge is walked once each way, so nothing is open and no face is turned inside out.
+      expect([...edges.values()].filter(Boolean)).toEqual([])
+    }
+    for (let second = 0; second < 8; second++) {
+      room += 0.17
+      family.update(10 + second * 0.17)
+      scene.updateMatrixWorld(true)
+      for (const mesh of coats(scene)) {
+        const placed = skinPlacer(mesh, still)
+        for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+          placed(i, p)
+          if (!(p.distanceTo(mesh.skeleton.bones[0].getWorldPosition(new THREE.Vector3())) < 3)) throw Error(`${mesh.name}: a point left the body`)
+        }
+      }
+    }
+    family.dispose()
+  })
+})

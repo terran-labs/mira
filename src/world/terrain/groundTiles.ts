@@ -7,6 +7,7 @@
  * (sameValue), and did the ground under it change (GroundTiles)? If neither did, it keeps what stands.
  */
 import type { TerrainData } from './generate'
+import type { LavaFeatures, LavaPool } from './lava'
 import { HeightSampler } from './sampler'
 
 /** Tiles along each side: 32 m each on a 2 km world. */
@@ -153,13 +154,34 @@ export function movedThings(old: ArrayLike<number>, next: ArrayLike<number>, str
   return out
 }
 
-/** The world's ground, noting every place it is asked about until `settle()`: what a plan was made from. */
+/** Where a world's pools and rivers differ from what they were. Null when its lake does: that is seen from everywhere. */
+export function movedWater(old: LavaFeatures, next: LavaFeatures, size: number): GroundTiles | null {
+  if (!sameValue(old.lake, next.lake, true)) return null
+  const out = new GroundTiles(size)
+  const disc = ({ x, z, radius }: LavaPool) => {
+    const step = size / SIDE, n = Math.ceil(radius / step)
+    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) if (Math.hypot(i, j) * step < radius + step) out.mark(x + i * step, z + j * step)
+  }
+  const missing = <T>(from: readonly T[], among: readonly T[]) => from.filter(a => !among.some(b => sameValue(a, b, true) && sameValue(b, a, true)))
+  for (const [a, b] of [[old, next], [next, old]]) {
+    for (const pool of missing(a.pools, b.pools)) disc(pool)
+    for (const { points, width, pool, source } of missing(a.rivers, b.rivers)) {
+      for (const { x, z } of points) disc({ x, z, radius: width, surface: 0 })
+      disc(pool)
+      if (source) disc(source)
+    }
+  }
+  return out
+}
+
+/** The world's ground, noting every place it is asked about from `ask()` until `settle()`: what a plan was made from. */
 export class NotingSampler extends HeightSampler {
-  readonly asked: GroundTiles
-  private noting = true
-  constructor(data: TerrainData) {
-    super(data)
-    this.asked = new GroundTiles(data.size)
+  private asked = new GroundTiles(1)
+  private noting = false
+  /** Begin a new list of places, for whoever plans next. */
+  ask(): GroundTiles {
+    this.noting = true
+    return this.asked = new GroundTiles(this.data.size)
   }
   settle(): void { this.noting = false }
   /** A place asked about in some other way: what grows or flows there. With `reach`, all the ground that far round it. */

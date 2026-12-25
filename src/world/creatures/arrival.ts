@@ -21,7 +21,7 @@ import { spaceBaseDiscs, spaceBaseSolids } from '../architecture/baseFootprint'
 import { curveParam, planetRadius } from '../curve'
 import type { TerrainData } from '../terrain/generate'
 import { SPAWN_FLAT_RADIUS } from '../terrain/generate'
-import { madeGround } from '../terrain/madeGround'
+import { madeWorld } from '../terrain/madeGround'
 import { hash2, subSeed } from '../terrain/noise'
 import { SceneryOccupancy, structuralOccupancy } from '../terrain/sceneryOccupancy'
 import type { HeightSampler } from '../terrain/sampler'
@@ -102,7 +102,7 @@ export class Arrival {
 
   constructor(private readonly data: TerrainData, private readonly sampler: HeightSampler, private readonly clear: Clear = () => true) {
     // The view the world was made with: a hill somebody raises later turns no family out of its home (#542, home.ts).
-    const start = materializationPointOf(madeGround(sampler))
+    const start = materializationPointOf(madeWorld(sampler))
     this.x = start.x
     this.z = start.z
     // The heading is an angle, and engines differ in its last bit. A plan may not, so it is rounded.

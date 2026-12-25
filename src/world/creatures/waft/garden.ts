@@ -13,6 +13,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { Arrival } from '../arrival'
 import { homeOf, staysHome } from '../home'
+import { keepsake } from '../keepsakes'
 import { memberOf, type Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
 import { createBody } from './body'
@@ -23,7 +24,7 @@ import { COMPANION, gardenRoute } from './route'
 // A tilted disc can disappear into a ridge, cutting the light in a
 // straight line. Follow the drawn terrain on its own cell diagonals.
 // Only the centre of the falloff moves between grid crossings.
-function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody>['light']) {
+function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody>['light'], which: number) {
   const { drawnGround, sampler } = ctx
   const cell = ctx.data.cell || .5, radius = 2.75
   const pitch = cell / 2 ** Math.max(0, Math.round(Math.log2(cell / .5)))
@@ -32,14 +33,17 @@ function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody
   geometry.rotateX(-Math.PI / 2)
   const vertices = geometry.getAttribute('position')
   const patch = { spacing: 0, relief: 0, morph: 0 }
-  const centre = uniform(new Vector2()), strength = uniform(0)
-  const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
-    polygonOffset: true, polygonOffsetFactor: -2 })
-  const delta = positionGeometry.xz.sub(centre)
-  const fade = delta.dot(delta).div(radius * radius).oneMinus().max(0)
-  mat.colorNode = light
-  mat.opacityNode = fade.mul(fade).mul(strength)
-  applyCurve(mat)
+  const lit = keepsake('ground light ' + which, () => {
+    const centre = uniform(new Vector2()), strength = uniform(0)
+    const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
+      polygonOffset: true, polygonOffsetFactor: -2 })
+    const delta = positionGeometry.xz.sub(centre)
+    const fade = delta.dot(delta).div(radius * radius).oneMinus().max(0)
+    mat.colorNode = light
+    mat.opacityNode = fade.mul(fade).mul(strength)
+    applyCurve(mat)
+    return { mat, centre, strength, dispose() { mat.dispose() } }
+  }, light), { mat, centre, strength } = lit
   const pool = new Mesh(geometry, mat)
   pool.name = 'Waft ground light'
   pool.frustumCulled = false
@@ -61,7 +65,7 @@ function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody
     vertices.needsUpdate = true
     geometry.computeBoundingSphere()
   }
-  return { pool, follow }
+  return { pool, follow, dispose() { geometry.dispose(); lit.dispose() } }
 }
 
 /** The two gardeners share the same geometry and a path. The botanical
@@ -76,7 +80,9 @@ export function createGardener(ctx: WorldFaunaContext) {
   const second = createBody(data.seed ^ COMPANION, levels, false, first.shapes)
   second.root.name = 'Waft companion'
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
-  const water = (x: number, z: number) => ctx.grove ? ctx.grove.waterAt(x, z, data) : ctx.liquidHeightAt(x, z)
+  // The world as it was at the last stroke. The groves may be laid anew long after they were mounted, and then they choose on this one.
+  let now = ctx, moved = false
+  const water = (x: number, z: number) => now.grove ? now.grove.waterAt(x, z, now.data) : now.liquidHeightAt(x, z)
   // The groves as they were laid. A brush stroke changes which of them stand, and is no change of layout (`stays` answers for it).
   const laid = () => garden.laid?.() ?? garden.layout()
   let living = homeOf(ctx, WAFT_HOME)
@@ -105,8 +111,9 @@ export function createGardener(ctx: WorldFaunaContext) {
         // unclaimed arrival. Keep the mounted capybaras on their own plan.
       }
       if (sites) {
-        const grove = ctx.grove && { waterAt: ctx.grove.waterAt, grottos: layout }
-        living = homeOf({ ...ctx, grove, asMade: ctx.asMade && { grove }, arrival: new Arrival(data, sampler, ctx.clear) }, WAFT_HOME)
+        const grove = now.grove && { waterAt: now.grove.waterAt, grottos: layout }
+        living = homeOf({ ...now, grove, asMade: now.asMade && { grove }, arrival: new Arrival(now.data, now.sampler, now.clear) }, WAFT_HOME)
+        moved = true
       }
       settling = undefined
       sites = layout
@@ -147,13 +154,13 @@ export function createGardener(ctx: WorldFaunaContext) {
     }
   }
 
-  const residents = [first, second].map(body => {
-    const { pool, follow } = groundLight(ctx, body.light)
+  const residents = [first, second].map((body, i) => {
+    const { pool, follow, dispose } = groundLight(ctx, body.light, i)
     body.inner.visible = body.mantle.visible = pool.visible = false
     registerAcrossWater(pool, 'above')
     markStaticCurveTree(body.root)
     scene.add(body.root, pool)
-    return { body, pool, follow, point: new Vector3(), patch: new Vector3(), light: 0 }
+    return { body, pool, follow, dispose, point: new Vector3(), patch: new Vector3(), light: 0 }
   })
   const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
   const warming = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
@@ -242,16 +249,19 @@ export function createGardener(ctx: WorldFaunaContext) {
     unregister()
     garden!.tend([])
     game.remove(warming)
-    for (const [i, { body, pool }] of residents.entries()) {
+    for (const [i, { body, pool, dispose }] of residents.entries()) {
       garden!.lantern(0, 0, 0, 0, i)
       unregisterAcrossWater(pool)
       pool.removeFromParent()
       retire(body.root, pool)
-      pool.material.dispose()
-      pool.geometry.dispose()
+      dispose()
       body.dispose()
     }
   }
-  const stays = (now: WorldFaunaContext) => staysHome(now, WAFT_HOME, living)
+  // Whoever noted what the first plan read knows nothing of a home chosen since: a stroke on that ground has them made afresh.
+  const stays = (next: WorldFaunaContext) => {
+    now = next
+    return staysHome(next, WAFT_HOME, living) ?? (moved ? false : undefined)
+  }
   return { update, dispose, whereabouts, stays, root: first.root, get route() { return currentRoute() } }
 }

@@ -947,7 +947,7 @@ export class Grottos implements System {
   }
 
   private plant(): void {
-    const { bed, tended, laidSites: before } = this
+    const { bed, tended, laidSites: before, builtSeaQ: sea } = this
     this.clear()
     this.recordBuiltSettings()
     this.syncX = this.syncZ = NaN
@@ -963,7 +963,8 @@ export class Grottos implements System {
       (x, z) => this.liquidTop(x, z, made.data), (x, z) => this.wet(x, z, made.data), treatment, worldGrottoSeed.value, worldGrottoDensity.value,
     )
     // The same groves on ground somebody shaped (#542): whoever tends one goes on doing it, in the bed planted for them.
-    const again = sameValue(before, laid)
+    // Not where the sea has moved: a bed that was dry may have no dry way in, though every grove came out the same.
+    const again = Object.is(sea, this.builtSeaQ) && sameValue(before, laid)
     this.laidSites = again ? before : laid
     if (again) this.bed = bed
     this.sites = standingGrottos(this.sampler, this.liquidTop, this.laidSites)

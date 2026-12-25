@@ -20,6 +20,7 @@ import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
 import { homeOf, staysHome } from '../home'
+import { keepsake } from '../keepsakes'
 import { TORTOISES, TORTOISE_SIZE } from './plan'
 import { newFamilyPose, volcanicPose, type FamilyPose, type Visitor } from './pose'
 
@@ -76,19 +77,19 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Volcanic wildlife')
   freezeMatrix(top)
-  const palette = volcanicMaterials(mobile), batch = new FaunaBatch()
+  const palette = keepsake('coat', () => volcanicMaterials(mobile)), batch = new FaunaBatch()
   const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 0x863) }
   const families = group.members.map((member, i) => {
     const root = joint(top, 'Basalt tortoise ' + (i + 1))
     root.scale.setScalar(member.spec.scale)
-    const model = basaltTortoise(coat, root, i)
+    const model = batch.alike(`tortoise ${i}`, () => basaltTortoise(coat, root, i))
     model.rig.tread = land
     const frame = newFamilyPose()
     root.userData.stance = frame.body
     const moths = frame.moths.map((pose, j) => {
-      const wing = joint(top, 'Cinder moth ' + (2 * i + j + 1))
+      const wing = joint(top, 'Cinder moth ' + (2 * i + j + 1)), variant = (2 * i + j) % 4
       wing.scale.setScalar(pose.scale)
-      return { root: wing, model: cinderMoth(coat, wing, (2 * i + j) % 4), pose }
+      return { root: wing, model: batch.alike(`moth ${variant}`, () => cinderMoth(coat, wing, variant)), pose }
     })
     const visitor: Visitor = { attention: 0, side: 0 }
     return { root, model, member, frame, moths, visitor }

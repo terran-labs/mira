@@ -25,6 +25,7 @@ import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
 import { homeOf, staysHome } from '../home'
+import { keepsake } from '../keepsakes'
 import { DRYLAND_HOME, DRYLAND_SIZE, matchesDrylands, type DrylandPlan } from './plan'
 import { CYCLE, drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 
@@ -68,7 +69,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene,'Drylands wildlife')
   const batch = new FaunaBatch()
-  const palette = materials(mobile, true)
+  const palette = keepsake('coat',() => materials(mobile, true))
   const moment: Moment = {
     ground: (x,z) => sampler.heightAt(x,z), size: ctx.data.size, reach: 0, watch: watch.value,
     seconds: 0, hour: 0, visitors: [],
@@ -76,7 +77,8 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
   const roles: readonly Role[] = site.town ? TOWN : SAND
   const rigs = roles.map((role,i) => {
     const root = joint(top,names[role])
-    const model = build(role,{ palette, mobile, batch, random: randomStream(site.seed ^ (863+i*137)) },root)
+    const seed = site.seed ^ (863+i*137)
+    const model = batch.alike(`${role} ${seed}`,() => build(role,{ palette, mobile, batch, random: randomStream(seed) },root))
     const frame = newFrame()
     // Calibrate contact against the actual muzzle, before moving the root.
     if (role === 'west') {

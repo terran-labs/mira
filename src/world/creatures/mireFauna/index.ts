@@ -23,6 +23,7 @@ import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
 import { homeOf, staysHome } from '../home'
+import { keepsake } from '../keepsakes'
 import { CAPYBARA_SIZE, MIRE_HOME, type MirePlan } from './bank'
 import { capybara, CAPYBARA_SCALE, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
 
@@ -49,17 +50,18 @@ function create(ctx: WorldFaunaContext): MireFamily {
 
   const mobile = resolvedQualityProfile() === 'mobile'
   const batch = new FaunaBatch()
-  const palette = materials(mobile, true)
-  const coat = { mobile,batch,palette,random:randomStream(data.seed ^ 0x863) }
+  const palette = keepsake('coat',() => materials(mobile, true))
+  // A stream each: what the first draws for its fur is not drawn when that is kept, and the others are who they were.
+  const coat = (i: number) => ({ mobile,batch,palette,random:randomStream(data.seed ^ (0x863+i*137)) })
   const top = new Group()
   top.name = 'Mire wildlife'
   scene.add(top)
-  const family = [0,1,2].map(i => capybara(coat,plan,i))
-  const birds = [0,1].map(i => heron(coat,plan,i,family[1]))
-  const skin = frogSkin(mobile)
+  const family = [0,1,2].map(i => batch.alike(`capybara ${i}`,() => capybara(coat(i),plan,i)))
+  const birds = [0,1].map(i => batch.alike(`heron ${i}`,() => heron(coat(3+i),plan,i,family[1])))
+  const skin = keepsake('frog skin',() => frogSkin(mobile))
   const frogBatch = new FaunaBatch()
-  const frogCoat = { ...coat, batch:frogBatch, palette:skin }
-  const frogs = plan.frogs.flatMap(plant => [0,1,2].map(i => frogBatch.alike(frog,() => frog(frogCoat,plant,i))))
+  const frogCoat = { ...coat(5), batch:frogBatch, palette:skin }
+  const frogs = plan.frogs.flatMap(plant => [0,1,2].map(i => frogBatch.alike('frog',() => frog(frogCoat,plant,i))))
   const animals = [...family,...birds,...frogs]
   const roots = animals.map(a => a.root)
   top.add(...roots)

@@ -25,6 +25,9 @@ export function bloomSites(now: HeightSampler, water: WaterIn, grottos: readonly
   return standing(now, water, laid, () => ({ radius: 3, up: .98, dry: -.7, road: ROAD_FLAT_HALF + 6, trees: 3 }))
 }
 
+/** The most clusters, and plants in one. */
+const CLUSTERS = 36, CLUSTER = 4, MOST = CLUSTERS * CLUSTER
+
 /** Visual vegetation only. Reservations are local to this planting and never enter physics. */
 function layBlooms(sampler: HeightSampler, water: WaterLevel, grottos: readonly Site[]) {
   const { data } = sampler
@@ -55,12 +58,12 @@ function layBlooms(sampler: HeightSampler, water: WaterLevel, grottos: readonly 
     return true
   }
   // Scatter the first root along a shoreline, then follow its bank into the clearing.
-  const want = Math.min(36, Math.max(6, Math.round(size / 75)))
+  const want = Math.min(CLUSTERS, Math.max(6, Math.round(size / 75)))
   for (let i = 0, clusters = 0; i < 6000 && clusters < want; i++) {
     const x = size * (random() - .5), z = size * (random() - .5)
     if (!plant(x, z, i < 4500 ? .45 : 1.6)) continue
     clusters++
-    for (let j = 0, count = 1; j < 12 && count < 4; j++) {
+    for (let j = 0, count = 1; j < 12 && count < CLUSTER; j++) {
       const a = random() * Math.PI * 2, r = 7 + random() * 12
       if (plant(wrapCoord(x + r * Math.cos(a), size), wrapCoord(z + r * Math.sin(a), size), 1.8)) count++
     }
@@ -72,14 +75,34 @@ const levels = ['hero', 'mid', 'far'] as const
 
 /**
  * The atlas and material, kept by whoever makes the blooms so a world made again draws them with
- * the material already compiled. Shaping the ground makes the world again in play (#542), and a new
- * material each time would build its shaders in view.
+ * the meshes already compiled. Shaping the ground makes the world again in play (#542). New ones each time
+ * would build their shaders in view: an instanced mesh shares its own with no other.
  */
-export interface BloomSkin { atlas: ReturnType<typeof paintVeins>; surface: ReturnType<typeof bloomSurface> }
+export interface BloomSkin { atlas: ReturnType<typeof paintVeins>; surface: ReturnType<typeof bloomSurface>; beds: ReturnType<typeof bedsFor> }
 export function freeBloomSkin(skin: BloomSkin | undefined): void {
   if (!skin) return
+  for (const { mesh } of skin.beds) {
+    mesh.removeFromParent()
+    retire(mesh)
+    mesh.geometry.dispose()
+  }
   skin.surface.material.dispose()
   deferTextureDispose(skin.atlas)
+}
+
+/** One mesh a level, with room for `most` plants. */
+function bedsFor({ material }: ReturnType<typeof bloomSurface>, most: number) {
+  return levels.map(level => {
+    const geometry = bloomGeometry(level)
+    const pose = new T.InstancedBufferAttribute(new Float32Array(most * 4), 4)
+    geometry.setAttribute('bloomPose', pose)
+    const mesh = new T.InstancedMesh(geometry, material, most)
+    mesh.name = 'Mire star-bloom ' + level
+    mesh.receiveShadow = true
+    // The batch can straddle a tile boundary. Cull each plant by range below.
+    mesh.frustumCulled = false
+    return { mesh, pose, count: 0, moved: false, changed: false }
+  })
 }
 
 /** Construct only on world entry. All tiers share one shader, atlas and clock. */
@@ -88,23 +111,16 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
   const sites = bloomSites(sampler, water, grottos)
   if (!sites.length) return null
   const size = sampler.data.size
-  const fresh = (): BloomSkin => { const atlas = paint(802); return { atlas, surface: bloomSurface(atlas) } }
+  const fresh = (): BloomSkin => { const atlas = paint(802), surface = bloomSurface(atlas); return { atlas, surface, beds: bedsFor(surface, MOST) } }
   const skin = kept ? kept.skin ??= fresh() : fresh()
-  const surface = skin.surface
-  const tiers = levels.map(level => {
-    const geometry = bloomGeometry(level)
-    const pose = new T.InstancedBufferAttribute(new Float32Array(sites.length * 4), 4)
-    geometry.setAttribute('bloomPose', pose)
-    const mesh = new T.InstancedMesh(geometry, surface.material, sites.length)
-    mesh.name = 'Mire star-bloom ' + level
-    mesh.receiveShadow = true
-    // The batch can straddle a tile boundary. Cull each plant by range below.
-    mesh.frustumCulled = false
+  const { surface, beds: tiers } = skin
+  for (const { mesh, pose } of tiers) {
+    // Whatever stood here before is laid anew.
+    pose.array.fill(0)
     mesh.visible = false
     mesh.count = 0
     scene.add(mesh)
-    return { mesh, pose, count: 0, moved: false, changed: false }
-  })
+  }
   const translation = new T.Matrix4()
   const warmPos = new T.Vector3()
   const warmScale = new T.Vector3(0.001, 0.001, 0.001)
@@ -174,11 +190,7 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       }
     },
     dispose() {
-      for (const { mesh } of tiers) {
-        mesh.removeFromParent()
-        retire(mesh)
-        mesh.geometry.dispose()
-      }
+      for (const { mesh } of tiers) mesh.removeFromParent()
       if (!kept) freeBloomSkin(skin)
     },
   }

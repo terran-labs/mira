@@ -242,7 +242,7 @@ export class BotRaces {
       for (let ci = 0; ci < nearby.length; ci++) {
         const c = nearby[ci]
         const p = c.vehicle.body.translation()
-        const start = { x: w ? wrapCoord(p.x, w) : p.x, z: w ? wrapCoord(p.z, w) : p.z }
+        const start = { x: w ? wrapCoord(p.x, w) : p.x, y: p.y, z: w ? wrapCoord(p.z, w) : p.z }
         const route = this.navigator.route(start, dest, GROUND_PROFILE)
         if (!route?.reached || !route.points.length) continue
         const pts = route.points

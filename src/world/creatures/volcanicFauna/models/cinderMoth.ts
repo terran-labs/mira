@@ -243,7 +243,7 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
       { bone:hinge, at:new V(0,0,side*.01), way, soft:.006 },
       { bone:rim, at:hinge.position.clone().add(rim.position), way, soft:fore ? .041 : .032 },
     ])
-    const levels = [0,1,2].map(level => fan(hold,hinge.position,fore,side,variant,level))
+    const levels = ctx.batch!.worn ? [] : [0,1,2].map(level => fan(hold,hinge.position,fore,side,variant,level))
     ctx.batch!.add(hinge,false,levels,{
       root, frame:new T.Matrix4(), bones:hold.bones, rests:hold.bones.map(b => restOf(b,root)),
     })

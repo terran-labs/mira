@@ -149,6 +149,6 @@ function carve(variant: number, level: number) {
 
 export function pillowBasalt(ctx: Coat, torso: Group, variant: number) {
   const shell = joint(torso,'Pillow basalt')
-  ctx.batch!.add(shell,false,[0,1,2].map(level=>carve(variant,level)))
+  ctx.batch!.add(shell,false,ctx.batch!.worn ? [] : [0,1,2].map(level=>carve(variant,level)))
   return shell
 }

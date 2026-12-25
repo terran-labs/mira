@@ -284,12 +284,12 @@ export class TowRescue {
   }
 
   /** The next point to drive to on the way to the anchor `a`. */
-  private chooseWay(here: { x: number; z: number }, a: NavPoint): NavPoint {
+  private chooseWay(here: { x: number; y: number; z: number }, a: NavPoint): NavPoint {
     const adx = a.x - here.x, adz = a.z - here.z
     const nav = this.options.navigator
     if (nav && adx * adx + adz * adz > 1600) {
       if (!this.route) {
-        this.route = nav.route({ x: here.x, z: here.z }, a, this.pilot.profile)?.points ?? []
+        this.route = nav.route({ x: here.x, y: here.y, z: here.z }, a, this.pilot.profile)?.points ?? []
         this.routeIdx = 0
       }
       while (this.route.length - this.routeIdx > 1) {

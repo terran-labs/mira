@@ -319,7 +319,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
     skin.loft([palm(.02, -.063, -.09, .041), palm(.065, -.13, -.143, .042),
       palm(.116, -.196, -.138, .03), palm(.119, -.211, -.13, .016)], look.skinLight, { ...outline(6, 10), near: true })
   }
-  const pack = ctx.carries ? makePack(b, g, ctx.mobile, detail) : undefined
+  const pack = ctx.carries ? makePack(b, g, ctx.mobile, detail, ctx.batch?.worn) : undefined
   const fit = {
     pack, detail, arm, seat: y(.825), chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
     wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g, forest: !!forest, longReach: forest?.longReach,

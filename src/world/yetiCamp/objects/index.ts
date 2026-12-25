@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
+import { keepsake } from '../../creatures/keepsakes'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { shelter, windbreak } from './shelter'
 import { sled } from './sled'
@@ -36,10 +37,10 @@ export function createCampObjects({ seed, mobile, ground, glyph }: CampOptions) 
   root.name = 'Yeti camp objects'
   const phase = 2 * PI * randomStream(seed)()
   const visitor = glyph('visitor', seed)
-  const timber = scenery(new THREE.MeshStandardNodeMaterial({
+  const timber = keepsake('camp timber', () => scenery(new THREE.MeshStandardNodeMaterial({
     side: THREE.DoubleSide, vertexColors: true, roughness: .93,
-  }), mobile)
-  const wool = wovenWool(mobile, { band: .087 })
+  }), mobile))
+  const wool = keepsake('camp wool', () => wovenWool(mobile, { band: .087 }))
   const levels = ([0, 1, 2] as const).map(detail => {
     const c = new Camp(ground, detail, mobile, phase)
     shelter(c)

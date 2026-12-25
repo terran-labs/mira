@@ -45,14 +45,16 @@ const mixHex = (a: number, b: number, t: number): number => {
  * Bake the grid, row by row from the north-west corner (x and z from -size/2). About 65,000
  * height, slope and liquid reads: 15 to 40 ms on a desktop, once per world and seed.
  */
-export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>, sea: { sea: number; lava: boolean; frozen: boolean; snow: number },
+export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>,
+  /** `open`: on a frozen sea, true where an open lead leaves water (#892). */
+  sea: { sea: number; lava: boolean; frozen: boolean; snow: number; open?: (x: number, z: number) => boolean },
   /** The river lines the water is drawn at (falls.ts waterRiverLines); planned lines if undefined. */
   rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Uint32Array {
   return drain(mapColourSteps(data, sampler, sea, rivers, layers))
 }
 
 /** The same, a quarter of the grid a step: after a brush stroke it is baked while somebody plays (#542). */
-export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>, sea: { sea: number; lava: boolean; frozen: boolean; snow: number },
+export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>, sea: { sea: number; lava: boolean; frozen: boolean; snow: number; open?: (x: number, z: number) => boolean },
   rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Generator<undefined, Uint32Array> {
   const n = MAP_GRID, invN = 1 / n, size = data.size, pal = paletteFor(data.settings.look), dry = data.settings.dry > 0
   const summit = Math.max(1, data.layout.summitHeight), invSummit = 1 / summit
@@ -118,7 +120,7 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
         else if (seaLava) {
           const d = 1 + (h - seaLevel) / 30
           c = mixHex(0x2a0703, 0xff7a1a, 0.35 + 0.4 * (d > 0 ? d : 0))
-        } else if (seaFrozen && layers?.ice !== false) {
+        } else if (seaFrozen && layers?.ice !== false && !sea.open?.(x, z)) {
           c = frozenColor
         } else {
           c = mixHex(seaDeep, seaShallow, 1 + (h - seaLevel) / 40)
