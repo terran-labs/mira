@@ -42,14 +42,14 @@ import type { HeightSampler } from '../../terrain/sampler'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type CreatureShieldState, type ShieldActor } from '../shield'
-import { WhaleBreath } from '../seaFauna/whaleBreath'
+import { BREATH_BURST, breathLife, WhaleBreath } from '../seaFauna/whaleBreath'
 import { CreatureShieldVisual } from '../shieldVisual'
 import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
-import { leadDepthAt, narwhalAt, narwhalShoreward, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
+import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
@@ -100,14 +100,14 @@ const MAX_POOLED_FIELDS = 2
 const SMALL_KEEP = 5
 /**
  * For `whereabouts`: a tusk crossing this near in time, seconds, is where the narwhals are met; how
- * long the tusks stay crossed; and how far into a breath the blow is (`narwhalAt`, narwhals.ts).
+ * long the tusks stay crossed; and how far into a breath the blow is, and the blowhole opens (`narwhalAt`, narwhals.ts).
  */
-const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_BLOW = 3.5
+const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_BLOW = 3.5, NARWHAL_OPEN = 2.78
 /**
- * A narwhal's breath by the great whales' (28 m long, a breath of three seconds): one low puff about 1.5 m high from its one
- * blowhole, gone in a second and a half. Where that hole is on the body, metres at scale 1.
+ * A narwhal's breath, metres high at scale 1: the great whales' cloud (`WhaleBreath`) at a narwhal's size. And where its
+ * one blowhole is on the body, metres at scale 1.
  */
-const PUFF_SCALE = .28, PUFF_PACE = 2.2, PUFF_MOST = 3, BLOWHOLE = new THREE.Vector3(1.12, .37, 0)
+const PUFF_HEIGHT = 1.8, PUFF_MOST = 3, BLOWHOLE = new THREE.Vector3(1.12, .37, 0)
 
 /** The Glacial world. */
 export function isGlacial(data: Pick<TerrainData, 'settings'>): boolean {
@@ -215,7 +215,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   // The great whales' own breath, one copy of it for both seas.
   const mist = new WhaleBreath(group, mobile, subSeed(data.seed, 0x1019b))
   mist.mesh.name = 'Narwhal breath'
-  const vent = new THREE.Vector3(), sun: Vec3 = [0, 1, 0], sunPlace = { latitude: 0, longitude: 0 }
+  const vent = new THREE.Vector3(), glide = new THREE.Vector3(), blowTurn = new THREE.Quaternion(), blowAngles = new THREE.Euler(0, 0, 0, 'YZX')
+  const blew = { body: newBody(), pose: newWhalePose() }, sun: Vec3 = [0, 1, 0], sunPlace = { latitude: 0, longitude: 0 }
   /** The sun over a place on the sea, by the room's clock. */
   const sunOver = (x: number, z: number): Vec3 => {
     solarCoordinates(x, z, data.size, sunSpatialScale.value, sunTilt.value, sunPlace)
@@ -396,7 +397,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     for (let m = 0; m < narwhals.length; m++) {
       const a = narwhals[m]
       if (!pod || !leadsNow || !pod.members[m]) { hide(a); continue }
-      const n = a.notice
+      const n = a.notice, planX = a.body.x, planZ = a.body.z
       approach(n, a.body.x, a.body.z, a.body.yaw, m === looker ? lookAt : undefined, deepWater, dt)
       if (n.interest > 0) {
         a.body.x += (n.x - a.body.x) * n.lean; a.body.z += (n.z - a.body.z) * n.lean
@@ -409,11 +410,19 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!place(a, NARWHAL_LEVELS, reach, size)) continue
       if (!paused) syncField(a, NARWHAL_FIELD, a.body.y, dt, last, vehicles, mobile)
       a.model.pose(a.pose, shown)
-      if (a.pose.blowhole > 0 && puffs < PUFF_MOST) {
-        const { scale, breathPhase, breathEvery } = pod.members[m], b = (((shown + breathPhase) % breathEvery) + breathEvery) % breathEvery
-        vent.copy(BLOWHOLE).multiplyScalar(scale).applyQuaternion(a.root.quaternion).add(a.root.position)
+      const { scale, breathPhase, breathEvery } = pod.members[m], high = scale * PUFF_HEIGHT
+      const since = (((shown + breathPhase) % breathEvery) + breathEvery) % breathEvery - NARWHAL_OPEN
+      if (since > 0 && since < breathLife(high) && puffs < PUFF_MOST) {
+        // The cloud stays where it was breathed, while the narwhal swims on: its place half way through the exhale.
+        const half = BREATH_BURST * breathLife(high) / 2, { body, pose } = blew
+        narwhalAt(pod, m, leadsNow, world, data.cell, shown - since + half, body, pose)
+        blowTurn.setFromEuler(blowAngles.set(body.roll, body.yaw, body.pitch, 'YZX'))
+        const { x, y, z } = a.root.position
+        vent.copy(BLOWHOLE).multiplyScalar(scale).applyQuaternion(blowTurn)
+        vent.x += x + body.x - planX; vent.y += y + body.y - a.body.y + lift; vent.z += z + body.z - planZ
+        glide.set(NARWHAL_SPEED, 0, 0).applyQuaternion(blowTurn)
         if (!puffs) sunOver(a.body.x, a.body.z)
-        mist.add(vent, eye, a.root.quaternion, sun, (b - NARWHAL_BLOW + .2) * PUFF_PACE, a.pose.blowhole, scale * PUFF_SCALE, 1)
+        mist.add(vent, eye, blowTurn, sun, since, pose.blowhole, high, 1, glide)
         puffs++
       }
     }
