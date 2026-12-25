@@ -1,5 +1,5 @@
 import { Bone, BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute, MathUtils, Uint16BufferAttribute, Vector3 } from 'three/webgpu'
-import { EYE_DEPTH, EYE_HEIGHT, HEM_RADIUS, SIDES, SLEEVE_SCALE, sleeve, type WaftRig } from './rig'
+import { EYE_DEPTH, EYE_HEIGHT, FINGER_REACH, HEM_RADIUS, SIDES, SLEEVE_SCALE, sleeve, type WaftRig } from './rig'
 
 export type Detail = 'near' | 'phone' | 'middle' | 'far'
 const resolution = {
@@ -146,11 +146,14 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     shell.join(last, [shell.point(new V(side * .485, -1.19 * SLEEVE_SCALE - .067, .006), wax, 0, .97, run[7])])
     for (const f of [-1, 0, 1]) {
       const finger = fingers[f + 1]
-      for (const [j, [drop, radius]] of [[.027, .021], [.052, .023], [.088, .017], [.128, .021], [.15, .016], [.16, 0]].entries()) {
+      // Arch the finger between the knuckle and the pad. The last point
+      // on the middle finger is also the target the chain places on the cap.
+      for (const [j, [t, radius]] of [[.13, .021], [.26, .023], [.55, .017], [.82, .021], [.95, .016], [1, 0]].entries()) {
+        const drop = FINGER_REACH * t
         const row = ring(radius ? d.finger : 1, a => {
-          const p = new V(side * (.485 - .005 * drop / .16) + f * (.04 + drop * .038) + sin(a) * radius,
-            (-1.19 - drop + .018 * Math.abs(f)) * SLEEVE_SCALE, .009 * sin(PI * drop / .16) + cos(a) * radius)
-          return skin.point(p, wax, .19 * smooth(drop, .1, .155), .55, run[7], finger, smooth(drop, .039, .114))
+          const p = new V(side * (.485 - .005 * t) + f * (.04 + drop * .038) + sin(a) * radius,
+            (-1.19 - drop + .018 * Math.abs(f)) * SLEEVE_SCALE, .016 * sin(PI * t) + cos(a) * radius)
+          return skin.point(p, wax, .19 * smooth(t, .62, .97), .55, run[7], finger, smooth(drop, .039, .114))
         })
         if (j) skin.join(row, last)
         last = row

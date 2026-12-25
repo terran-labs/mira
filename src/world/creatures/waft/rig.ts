@@ -10,6 +10,8 @@ const V = Vector3
 const workingBend = [.12, .56, .48, -1.45, -3.2, .71, .5, 0]
 export const SIDES = [-1, 1] as const
 export const SLEEVE_SCALE = .8
+/** From the wrist to the middle pad in the unscaled sleeve. */
+export const FINGER_REACH = .21
 /** Radius at the two sides of the rolled hem where gardeners pass. */
 export const HEM_RADIUS = .841
 export const EYE_HEIGHT = .875, EYE_DEPTH = .307
@@ -24,7 +26,7 @@ export const RELEASE = .12
 export function sleeve(side: number) {
   return [
     [.3, .21], [.425, .05], [.51, -.134], [.565, -.34], [.577, -.56],
-    [.538, -.795], [.50, -1.025], [.485, -1.19], [.48, -1.35],
+    [.538, -.795], [.50, -1.025], [.485, -1.19], [.48, -1.19 - FINGER_REACH],
   ].map(([x, y]) => new V(x * side, y * SLEEVE_SCALE, 0))
 }
 
@@ -157,7 +159,7 @@ export function createRig(seed: number) {
       // the actual middle fingertip so it stays on the dome as it bends.
       for (const [i, finger] of fingers.entries()) {
         const curl = side > 0 ? MathUtils.smoothstep(-cos(stroke + .12 * (i - 1)), -.34, .68) : 0
-        finger.rotation.set(curl * open * .58, 0, (i - 1) * spread)
+        finger.rotation.set((.16 + curl * .42) * open, 0, (i - 1) * spread)
       }
       tip.position.copy(pad).applyQuaternion(fingers[1].quaternion).add(fingers[1].position)
       let joint = 0
