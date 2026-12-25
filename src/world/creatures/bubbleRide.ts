@@ -7,7 +7,8 @@
  * of the vehicle's flank and sets it down there. One that is parked on its way it walks round, by the same rules.
  *
  * It is a picture, not a plan: each client works it out from the vehicles it sees, as it does the field's
- * flash, and the goat's place in the world, its trips and the room's records do not change.
+ * flash, and the goat's place in the world, its trips and the room's records do not change. Only on which side
+ * of a vehicle it goes everybody in a room has to agree (`Rider.agreed`).
  */
 import type { CreatureMember, GaitSpec } from './plan'
 import { REACH, creatureHip, legReach, settlePose, type CreatureGround, type CreaturePose } from './pose'
@@ -80,6 +81,8 @@ export interface Rider {
   band?: readonly Companion[]; self?: number
   /** Whether no trunk, boulder or cliff stands within `r` metres of a place in the world. Without it, none does anywhere. */
   clear?: (x: number, z: number, r: number) => boolean
+  /** The same step aside for one vehicle as reckoned from what that told the room, alike on every screen: it says on which side. */
+  agreed?: (id: number) => BubbleRide | undefined
 }
 export interface Companion {
   x: number; z: number; radius: number
@@ -174,6 +177,8 @@ const LIFT = .3, SINK = 1.2
 export const RAISE = 1, CLIMB = 4
 /** How close two of them stand side by side, as a share of the room their bodies take. */
 const ABREAST = .9
+/** Since when at the most the reckoning all agree on has been done with a vehicle that is still in the way here, seconds. */
+const LATELY = .5
 /** The tightest circle a goat supposes a vehicle will go on round, one over metres. */
 const BEND = .25
 /** A vehicle's half width, as a share of the radius of its hull. */
@@ -349,17 +354,19 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const poor = (s: number) => { const spot = to(s); return Math.abs(rise(spot.x, spot.z)) > STEEP || Math.hypot(spot.x, spot.z) > STRAY || poorFooting(spot.x, spot.z) || (!parked && taken(spot.x, spot.z)) || barred(spot.x, spot.z) }
     // It keeps the side it is on, unless it has only just started that way or has time to walk across:
     // never under the vehicle's nose.
-    const near = beside < 0 ? -1 : 1
+    // Which side that is, everybody in a room takes from the same reckoning: the vehicle as each of them has it is never at quite the same place.
+    const shared = goat.agreed?.(v.id), told = shared?.id === v.id && shared.rest < LATELY && shared.round === round && shared.hx * hx + shared.hz * hz > 0 ? shared.side : undefined
+    const near = told ?? (beside < 0 ? -1 : 1)
     // As late as will do at an easy walk: the further it has to go, the sooner it starts. Once begun it goes on.
-    const need = to((meets || speed < CREEP) && poor(near) && !poor(-near) ? -near : near).push
+    const need = to(told === undefined && (meets || speed < CREEP) && poor(near) && !poor(-near) ? -near : near).push
     const begun = same && ride.rest === 0
     if (nudged && poor(near)) nudged = false
     if (!begun && !nudged && time > Math.max(goat.ahead, .4 + 1.2 * need / (meets ? Math.min(easy, slant(speed)) : pace)) + (meets ? TURNS : 0) || time >= soonest) continue
     soonest = time
     const across = Math.abs(beside) < .15 * wide || to(-near).push <= easy * time
-    let side = across && same ? ride.side : near
+    let side = told ?? (across && same ? ride.side : near)
     // It looks at the footing once, as it sets off. Looking again at every step, on broken ground, it would dither.
-    if (across && !begun && poor(side)) {
+    if (told === undefined && across && !begun && poor(side)) {
       // With nowhere to stand on either side, on a ledge no wider than the vehicle, it goes up the hill, poor as that is, and not out over the drop.
       const here = to(side), there = to(-side)
       if (!poor(-side) || rise(there.x, there.z) > rise(here.x, here.z) + .5) side = -side

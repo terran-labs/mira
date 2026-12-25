@@ -17,13 +17,13 @@ import { retire } from '../../../core/retire'
 import { CREATURE_SOUND_HOOVES, emitCreatureSound } from '../../creatureSounds'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
-import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { onVehicleState, worldPeople, worldVehicles, type VehicleState, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
-import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, wayAhead, type BubbleRide, type Companion, type Heading, type Place, type Rammer } from '../bubbleRide'
+import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, wayAhead, type BubbleRide, type Companion, type Heading, type Place, type Rammer, type Rider } from '../bubbleRide'
 import type { CastFamily, CastMember } from '../cast'
 import { creatureKept, creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retellCreatureEvents, type CreatureTripState } from '../events'
 import { followGaze, type Gaze } from '../gaze'
@@ -53,6 +53,8 @@ const GOATS = [
 ] as const
 /** In the same order: how soon each makes up its mind about a vehicle. They do not all move at once. */
 const PROMPT = [.85, 1, .7, .92]
+/** What a vehicle said of itself longer ago than this says nothing of where it is, seconds: its tab is asleep, or it has gone. */
+const STALE = 2
 /** The kid is the curious one: it walks over to a person who has waited quietly nearby. */
 const CURIOUS = 1
 /** How far bots keep from one, as from the deer, metres. */
@@ -82,6 +84,8 @@ interface Goat extends CreatureTripState {
   /** Where it will be over the next few seconds, with a vehicle parked near, and when it last looked. */
   way?: Place[]
   looked?: number
+  /** The same as every screen has it, looked for at every quarter of a second of the room's clock. */
+  shares?: { at: number; way: Place[] }
   /** How far down its head is, eased, since it may be asked to move in the middle of a mouthful. */
   feed?: number
   /** 0 to 1: how far one making way has turned its mind from whoever is near. */
@@ -206,6 +210,11 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }, passing = { x: 0, z: 0, vx: 0, vz: 0 }, soon = newCreaturePose(4)
   /** The vehicles as a goat's bubble needs them, and where the band stands, as last drawn. */
   let rammers: Rammer[] = [], headings = new Map<number, Heading>(), companions: Companion[] = []
+  /** What the vehicles have told the room since the last frame; and for each, by id, the last of it and how the band makes way for that vehicle by it (`agree`). */
+  const heard: VehicleState[] = [], told = new Map<number, { t: number; heading: Heading; rides: BubbleRide[] }>()
+  const unheard = onVehicleState(state => { if (top.visible && heard.push(state) > 600) heard.shift() })
+  const agreed = GOAT_MEMBERS.map((_, index) => (id: number) => { const said = told.get(id); return said && shown - said.t < STALE ? said.rides[index] : undefined })
+  const seats = GOAT_MEMBERS.map(() => newCreaturePose(4))
 
   const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }, bounce = createShieldBounce()
   const placeShield = ({ pose, shield }: Goat, naturalEscape = false) => {
@@ -261,11 +270,54 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
     goat.trip = goat.pending = undefined
     goat.visitor = goat.settled = goat.aside = goat.tripEnd = undefined
   }
+  /** Where a goat is at a time by its round and the trips agreed, before it makes way for anybody. */
+  const planned = (index: number, t: number, out: CreaturePose) => {
+    const { trip } = flock[index]
+    if (!trip || visitPose(bands.plan.groups[band], trip, t, land, out) < 0) creaturePose(bands.plan, band, index, t, land, out)
+    return out
+  }
+  const riderOf = (index: number, now: number, way: Place[] | undefined, band: readonly Companion[]): Rider => {
+    const { species, scale } = flock[index].member.spec
+    return {
+      way, now, radius: species.radius * scale, scale, legs: species.legs, walk: species.walk, ahead: goatAhead.value * PROMPT[index],
+      pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band, self: index, clear,
+    }
+  }
+  /**
+   * Which side of a vehicle a goat goes to (#820). The driver has the vehicle where it is now and a friend has it a tenth of a second
+   * ago: with the goat straight ahead of it, one screen sent it left and the other right, metres apart until the vehicle had gone.
+   * So every screen reckons the step aside a second time, from what the vehicle told the room and nothing else, each word at its own
+   * time and against the goat's planned place then. A friend hears that later, and comes to the same. The goat that is drawn makes
+   * way for the vehicle as it is seen, without waiting for any of this, and only takes the side from here.
+   */
+  function agree() {
+    for (const { id, t, p: [x, y, z], v: [vx, , vz] } of heard.splice(0)) {
+      const vehicle = rammers.find(v => v.id === id), said = told.get(id), dt = said ? t - said.t : 0
+      if (!vehicle || shown - t > 2 * STALE || (said && dt <= 0 && dt > -STALE)) continue
+      if (!said || dt <= 0 || dt > STALE) { told.set(id, { t, heading: turnRate(undefined, vx, vz, 0), rides: flock.map(newBubbleRide) }); continue }
+      const { rides, heading } = said
+      said.t = t; said.heading = turnRate(heading, vx, vz, dt)
+      // Too far off to be in anybody's way: whatever they did for it is long over.
+      if (!flock.some(({ pose }) => apart(pose.x, pose.z, x, z) < 1.5 * FURTHEST)) { if (rides.some(ride => ride.id !== undefined)) said.rides = flock.map(newBubbleRide); continue }
+      // A trip that has begun here has forgotten what it broke off.
+      for (const [i, seat] of seats.entries()) { const { trip } = flock[i]; planned(i, trip && shown >= trip.start ? Math.max(t, trip.start) : t, seat) }
+      const band = seats.map((seat, i) => ({ x: seat.x + rides[i].x, z: seat.z + rides[i].z, ownX: seat.x, ownZ: seat.z, radius: flock[i].member.spec.species.radius * flock[i].member.spec.scale }))
+      const by = [{ id, x, y, z, vx, vz, turn: said.heading.turn, hull: vehicle.hull }], at = Math.floor(t * 4) / 4
+      for (const [i, seat] of seats.entries()) {
+        const goat = flock[i]
+        // One that is parked may be in the way of where the goat itself is going.
+        if (Math.hypot(vx, vz) < goatHeed.value && goat.shares?.at !== at) goat.shares = { at, way: wayAhead(then => planned(i, then, soon), at) }
+        stepBubbleRide(rides[i], seat, riderOf(i, t, goat.shares?.at === at ? goat.shares.way : undefined, band), by, dt, dx, (rx, rz) => land(seat.x + rx, seat.z + rz) - land(seat.x, seat.z))
+      }
+    }
+    if (told.size > rammers.length + 16) for (const id of told.keys()) if (!rammers.some(v => v.id === id)) told.delete(id)
+  }
   /** Forget what a goat was doing: its body is about to be another band's. */
   const release = (goat: Goat) => {
     forgetTrips(goat)
     goat.quietSince = goat.visit = goat.feed = undefined
     goat.ride = newBubbleRide()
+    goat.shares = undefined
     goat.aloof = goat.lastPulse = 0
     goat.touching.clear()
     goat.shieldState = createCreatureShieldState()
@@ -274,6 +326,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
   const hide = () => {
     if (!top.visible) return
     top.visible = false
+    heard.length = 0; told.clear()
     for (const goat of flock) { goat.root.visible = false; goat.quietSince = undefined; hideShield(goat) }
   }
   /** Give the bodies to the band nearest the eye, if one is near enough to see. */
@@ -292,6 +345,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
     if (nearest < 0) { hide(); return false }
     if (nearest !== band) {
       band = nearest
+      heard.length = 0; told.clear()
       for (const [i, goat] of flock.entries()) { release(goat); goat.member = bands.plan.groups[band].members[i] }
     }
     const home = bands.homes[band]
@@ -353,6 +407,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
 
     const { plan } = bands, group = plan.groups[band], key = CREATURE_PLANS.alpineGoats
     let planning = false
+    if (!frozen) agree()
     for (const [index, goat] of flock.entries()) {
       const { member, root, pose, phase, ride } = goat, unseen = index >= goatsDrawn.value
       creaturePose(plan, band, index, shown, land, pose)
@@ -427,15 +482,9 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
       if (!rammers.some(v => Math.hypot(v.vx, v.vz) < goatHeed.value && apart(pose.x, pose.z, v.x, v.z) < FURTHEST)) goat.way = goat.looked = undefined
       else if (!(Math.abs(shown - (goat.looked ?? NaN)) < .25)) {
         goat.looked = shown
-        goat.way = wayAhead(t => {
-          if (!goat.trip || visitPose(group, goat.trip, t, land, soon) < 0) creaturePose(plan, band, index, t, land, soon)
-          return soon
-        }, shown)
+        goat.way = wayAhead(t => planned(index, t, soon), shown)
       }
-      const dodging = stepBubbleRide(ride, pose, {
-        way: goat.way, now: shown, radius: species.radius * scale, scale, legs: species.legs, walk: species.walk, ahead: goatAhead.value * PROMPT[index],
-        pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index, clear,
-      }, rammers, dt, dx, (x, z) => land(pose.x + x, pose.z + z) - land(pose.x, pose.z))
+      const dodging = stepBubbleRide(ride, pose, { ...riderOf(index, shown, goat.way, companions), agreed: agreed[index] }, rammers, dt, dx, (x, z) => land(pose.x + x, pose.z + z) - land(pose.x, pose.z))
       if (dodging) applyBubbleRide(ride, member, land, pose)
 
       const distance = apart(eye.x, eye.z, pose.x, pose.z) ** 2 + (eye.y - pose.y) ** 2
@@ -572,7 +621,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
   function dispose() {
     if (disposed) return
     disposed = true
-    unregisterMarks(); unregisterWildlife(); unhear()
+    unregisterMarks(); unregisterWildlife(); unhear(); unheard()
     top.removeFromParent()
     if (warming) game.remove(warmUp)
     batch.dispose()

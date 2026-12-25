@@ -46,6 +46,28 @@ export function setWorldVehicles(list: () => readonly WorldPerson[]): void { veh
 
 export function worldVehicles(): readonly WorldPerson[] { return vehicles() }
 
+/**
+ * What a vehicle told the room of itself: where it was, metres, how fast it was going, metres a second, and the room time at which it
+ * was so. Everybody there gets the same numbers in the same order, one a moment after another, and the driver's own screen hears
+ * them as they are sent, rounded alike. What is reckoned from these alone comes out the same for all.
+ */
+export interface VehicleState {
+  id: number
+  t: number
+  p: readonly [number, number, number]
+  v: readonly [number, number, number]
+}
+
+const listeners = new Set<(state: VehicleState) => void>()
+
+/** Hear what every vehicle in the room says of itself, ours included. Returns how to stop. */
+export function onVehicleState(listener: (state: VehicleState) => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } }
+
+/** Whether anybody is listening. */
+export const vehicleStatesHeard = () => listeners.size > 0
+
+export function tellVehicleState(state: VehicleState): void { for (const listener of listeners) listener(state) }
+
 let deflector: VehicleDeflector = () => false
 
 /** Register the bounce handler that applies bounded elastic deflections to local vehicles. */
