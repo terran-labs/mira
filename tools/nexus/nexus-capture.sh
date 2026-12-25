@@ -103,13 +103,24 @@ if [ "$SERVER" != none ]; then
     say "the room server answers at the second try"
   fi
 fi
-# Chrome draws on the graphics chip, also for a script that does not ask for it. NEXUS_METAL=0 in the command turns it off.
-export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$RUNNER/nexus-metal.mjs"
+# Chrome is asked to draw on the graphics chip, also for a script that does not ask (nexus-chrome-exec). NEXUS_METAL=0 in the
+# command turns it off. Not in a run, which opens no browser, and not in a job added with --alone, whose numbers are compared
+# with older ones. A record that cannot be read counts as such a job. Another Mac has no records, and never gets one.
+lone() {
+  [ -d "$HOME/mira-queue/running" ] || return 1
+  ! python3 -I -c 'import json, sys; sys.exit(bool(json.load(open(sys.argv[1])).get("alone")))' "$HOME/mira-queue/running/${NEXUS_QUEUE_JOB:-none}.json" 2>/dev/null
+}
+unset NEXUS_METAL; rm -f "$NEXUS_OUT/chrome-starts.log"
+if [ "${NEXUS_LANE:-browser}" != run ]; then
+  if lone; then say "Chrome is left as each script starts it, because this job runs alone or its record cannot be read"; else export NEXUS_METAL=1; fi
+fi
 deadline "$LIMIT"
 limit "$LIMIT" bash -c "$1" 2>&1 | tee "$NEXUS_OUT/capture.log"; RC=${PIPESTATUS[0]}
 [ "$RC" -ge 124 ] || ENDED=1  # one that was stopped, at its limit (124) or by a signal (128 and up), may have left anything
 # A run that includes the tool tests leaves the same loop behind as a suite does (nexus-strays.py).
 echo "strays from this job: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"
+if [ -s "$NEXUS_OUT/chrome-starts.log" ]; then sort "$NEXUS_OUT/chrome-starts.log" | uniq -c | sed 's/^ *\([0-9]*\) /Chrome started \1 times, /'
+elif [ -n "${NEXUS_METAL:-}" ]; then echo "Chrome started 0 times through nexus-chrome-exec"; fi
 ls -la "$NEXUS_OUT"
 echo "NEXUS CAPTURE $([ "$RC" = 0 ] && echo DONE || echo FAILED) $SHA rc=$RC wall=$((SECONDS - START))s checkout=$NEXUS_CHECKOUT out=$NEXUS_OUT"
 exit "$RC"

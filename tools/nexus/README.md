@@ -391,16 +391,16 @@ ones. Nothing sweeps those. With the queue drained and no job running, this clea
     git -C ~/mira worktree list | awk '$1 ~ /mira-wt.noindex/ { print $1 }' | while read -r d; do git -C ~/mira worktree remove --force "$d"; done
     rm -r ~/mira-wt.noindex/kept
 
-## Chrome draws with metal
+## Chrome is asked to draw with metal
 
-A script that starts Chrome without a graphics switch used to have its page drawn on the processor: 10 to 11 cores a job, and
-under 30 frames a second. `nexus-capture.sh` now loads `nexus-metal.mjs` into the command's node processes, and it adds
-`--use-angle=metal --enable-gpu --ignore-gpu-blocklist` when Playwright starts Chrome. The log says `browser draws with metal`,
-or `on the processor` and why, at the first start of each process.
+A script that starts Chrome without a graphics switch has its page drawn on the processor: 10 to 11 cores a job, and under 30
+frames a second. In a capture and in `rest`, `nexus-chrome-exec` adds `--use-angle=metal --enable-gpu --ignore-gpu-blocklist` to
+such a start. A script's own `--use-angle`, `--use-gl` or `--disable-gpu` stays. WebKit, Firefox, runs, cost runs and jobs added
+with `--alone` are left as they were.
 
-A script's own `--use-angle`, `--use-gl` or `--disable-gpu` stays. WebKit, Firefox, cost runs and jobs added with `--alone` are
-left as they were. To draw one job on the processor, for a pair whose first half was: `-- 'NEXUS_METAL=0 node tools/shots.mjs'`.
-A command that sets `NODE_OPTIONS` must keep ours: `NODE_OPTIONS="$NODE_OPTIONS --no-warnings"`.
+The log ends with what Chrome was asked for, such as `Chrome started 3 times, asked to draw with metal`. That is the request, and
+only the page can say what it got. For a pair whose first half was drawn on the processor: `-- 'NEXUS_METAL=0 node tools/shots.mjs'`.
+Held by `tests/metal.sh`.
 
 ## No quiet times
 
