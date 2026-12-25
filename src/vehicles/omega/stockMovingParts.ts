@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
+import { HEADLAMP_STRIP } from './stockHardware'
 import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Y, REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Y, REAR_GLASS_HEADER_Z, ROOF_BAY_Z } from './omegaGlb'
 import { FRONT_ROOF_BAR_TIPS, glassX } from './stockTrim'
 import { TRACK_POD_HALF_WIDTH, TRACK_POD_LIFT, TRACK_POD_TARGET_LENGTH } from '../trackPod'
@@ -325,12 +326,13 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
 function distant(name: string, stations: number, sides: number, spec: OmegaShapeSpec, silhouette = false) {
   const p = new StockParts(),
     points: Point[] = [],
-    facesByRole: Record<string, number[][]> = { paint: [], gloss: [], accent: [] }
+    facesByRole: Record<string, number[][]> = { paint: [], gloss: [], accent: [], head: [], tail: [] }
   const ys = [
     ...new Set([
       2.45,
       ...(silhouette ? [] : [2.05]),
       2.28,
+      HEADLAMP_STRIP.start,
       1.12,
       0.71,
       0.68,
@@ -382,14 +384,40 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
         .map(([x, z]) => [-x, z])
     ].map(([x, z]) => points.push([x, y, z]) - 1)
   })
+  // Cut lenses into the shell itself. Overlaid faces flicker as depth precision
+  // falls with distance. Preserve the ring winding on both sides of the truck.
+  const lensEnds = (ring: number[], j: number, bottom: number, top: number) => {
+    const a = points[ring[j]], b = points[ring[j + 1]]
+    const cut = (z: number) => points.push([mix(a[0], b[0], (z - a[2]) / (b[2] - a[2])), a[1], z]) - 1
+    return a[2] < b[2] ? [cut(bottom), cut(top)] : [cut(top), cut(bottom)]
+  }
   for (let i = 0; i < rings.length - 1; i++)
     for (let j = 0; j < 12; j++) {
       const k = (j + 1) % 12,
         slot = Math.min(j, 11 - j),
         role = slot < 2 ? 'accent' : slot >= 4 && ys[i] <= 1.12 ? 'gloss' : 'paint'
-      facesByRole[role].push([rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]])
+      if (slot === 3 && ys[i + 1] >= HEADLAMP_STRIP.start) {
+        const { height, halfHeight } = HEADLAMP_STRIP
+        const [a, b] = lensEnds(rings[i], j, height - halfHeight, height + halfHeight)
+        const [c, d] = lensEnds(rings[i + 1], j, height - halfHeight, height + halfHeight)
+        facesByRole.paint.push([rings[i][j], a, c, rings[i + 1][j]], [b, rings[i][k], rings[i + 1][k], d])
+        facesByRole.head.push([a, b, d, c])
+      } else facesByRole[role].push([rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]])
     }
-  facesByRole.paint.push([...rings[0]].reverse(), rings[rings.length - 1])
+  // The two rear uprights follow the end cap, including Leviathan's longer bay.
+  const rear = rings[rings.length - 1]
+  const inset = (id: number) => {
+    const [x, y, z] = points[id]
+    return points.push([x - Math.sign(x) * 0.1, y, z]) - 1
+  }
+  const cap = rear.flatMap((id, j) => {
+    if (j !== 3 && j !== 8) return [id]
+    const [a, b] = lensEnds(rear, j, 0.079, 0.429)
+    const innerA = inset(a), innerB = inset(b)
+    facesByRole.tail.push([a, b, innerB, innerA])
+    return [id, a, innerA, innerB, b]
+  })
+  facesByRole.paint.push([...rings[0]].reverse(), cap)
   if (spec.build === 0) {
     for (const [role, faces] of Object.entries(facesByRole)) p.surface(role, points, faces, 40)
   } else {

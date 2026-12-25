@@ -242,8 +242,13 @@ describe('Omega sculpted meshes mounted', () => {
     // Bug caught: the mesh mounted back to front (-Z is forward): headlamps must lead and tail lamps trail.
     // On 6x6 Leviathan, shared rear hardware must shift +OMEGA_6X6_REAR_SHIFT_Z along +Z.
     const head = craft.glbMaterial('head')!, tail = craft.glbMaterial('tail')!
-    expect(meanZ(craft.object, head)).toBeLessThan(-2)
-    expect(meanZ(craft.object, tail)).toBeGreaterThan(OMEGA_BUILDS[id].is6x6 ? 2 + OMEGA_6X6_REAR_SHIFT_Z * 0.8 : 2)
+    // The lit faces must stay connected to the truck's lamps as it recedes.
+    for (const level of [0, 1, 2] as const) {
+      craft.setLevel(level)
+      expect(meanZ(craft.object, head)).toBeLessThan(-2)
+      expect(meanZ(craft.object, tail)).toBeGreaterThan(OMEGA_BUILDS[id].is6x6 ? 2 + OMEGA_6X6_REAR_SHIFT_Z * 0.8 : 2)
+    }
+    craft.setLevel(0)
 
     // Bug caught: the player's colours miss the sculpted body (paint, cladding accent, and trim channel #529).
     v.setColors(0x22aa44, 0xaa2244, 0x334455)
