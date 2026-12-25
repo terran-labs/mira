@@ -20,7 +20,7 @@
  * Everything here is opaque: it writes depth and needs no place in the water's draw order.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, attribute, cameraViewMatrix, float, normalize, vec3, vec4 } from 'three/tsl'
+import { Fn, attribute, cameraViewMatrix, cos, float, normalize, sin, vec3, vec4 } from 'three/tsl'
 import { wrapCoord } from '../../../../shared/wrap'
 import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
@@ -57,7 +57,7 @@ const CROWD_EASE = 2.2
 const EEL_DOWN = 2.2, EEL_UP = 6.5
 /** Radius of a colony, metres, and an eel's height out of the sand. */
 const COLONY_RADIUS = 3.6, EEL_HEIGHT = 0.4
-/** How much further an eel bows over its burrow when something is close, as a share of its height. */
+/** Extra half-angle of the bow at full extension, radians. */
 const EEL_STOOP = 0.5
 
 /** The pufferfish's circle: spokes, rim and hub radii (metres), seconds a spoke takes. */
@@ -82,15 +82,23 @@ export function createGardenEelMaterial(mobile: boolean): THREE.MeshStandardNode
   const v = attribute('uv', 'vec2').y // 0 at the sand, 1 at the head
   const forward = vec3(pose.x, 0, pose.y)
   const right = vec3(pose.y.negate(), 0, pose.x)
+  // Bend just the exposed length into an arc. The head and eyes turn with
+  // the tangent, and the part entering the burrow stays upright.
+  const above = v.sub(float(1).sub(pose.w))
+  const bend = pose.z.mul(2).max(.001)
+  const angle = above.max(0).mul(bend)
+  const c = cos(angle), s = sin(angle)
+  const up = vec3(0, 1, 0)
+  const across = forward.mul(c).sub(up.mul(s))
+  const along = forward.mul(s).add(up.mul(c))
   mat.positionNode = Fn(() => {
-    // It leans further the higher up its own length, and slides straight down into the sand.
-    const lean = v.mul(v).mul(pose.z).mul(EEL_HEIGHT)
-    const down = float(1).sub(pose.w).mul(EEL_HEIGHT)
-    const p = forward.mul(local.x.add(lean)).add(vec3(0, 1, 0).mul(local.y.sub(down))).add(right.mul(local.z))
+    const radius = float(EEL_HEIGHT).div(bend)
+    const arc = forward.mul(float(1).sub(c).mul(radius)).add(up.mul(s.mul(radius).add(above.min(0).mul(EEL_HEIGHT))))
+    const p = arc.add(across.mul(local.x)).add(right.mul(local.z))
     return at.xyz.add(p.mul(at.w))
   })()
   const n = attribute('normal', 'vec3')
-  const worldNormal = forward.mul(n.x).add(vec3(0, 1, 0).mul(n.y)).add(right.mul(n.z)).toVarying('vGardenEelNormal')
+  const worldNormal = across.mul(n.x).add(along.mul(n.y)).add(right.mul(n.z)).toVarying('vGardenEelNormal')
   mat.normalNode = normalize(cameraViewMatrix.mul(vec4(worldNormal, float(0))).xyz)
   return scenery(mat, mobile)
 }
@@ -502,8 +510,8 @@ export class ReefDwellers {
         // The mouth of the burrow sits just under the sand so no foot of the body shows floating.
         at[k] = x; at[k + 1] = y - 0.03; at[k + 2] = z; at[k + 3] = eel.scale
         ps[k] = Math.cos(yaw); ps[k + 1] = -Math.sin(yaw)
-        // It stoops as something comes by, bowing low over its burrow before it slides down into it.
-        ps[k + 2] = 0.28 + 0.2 * Math.sin(t * 0.8 + phase * 5) + EEL_STOOP * (1 - up)
+        // Bow early in the approach, while enough of the eel is out to see the nod.
+        ps[k + 2] = 0.28 + 0.2 * Math.sin(t * 0.8 + phase * 5) + EEL_STOOP * (1 - up*up*up)
         ps[k + 3] = 0.04 + 0.96 * out
       }
     }
