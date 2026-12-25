@@ -305,7 +305,9 @@ export function createChimeLook(curved: boolean): ChimeLook {
   })().toVar()
   const glassColour = vec3(...GLASS), ashColour = vec3(...ASH), ember = vec3(...ASH_EMBER)
   plate.colorNode = mix(mix(glassColour, vec3(...FOOT_GLASS).mul(pitted), under), ashColour, ash)
-  plate.roughnessNode = mix(mix(float(GLASS_ROUGH), clamp(pitted.mul(0.84), 0.6, 1), under), float(0.95), ash)
+  // A little ash already dulls the glass. Blended evenly, a loose plate comes out half polished and the
+  // sun's reflection spreads over the whole of it.
+  plate.roughnessNode = mix(mix(float(GLASS_ROUGH), clamp(pitted.mul(0.84), 0.6, 1), under), float(0.95), smoothstep(0, 0.22, ash))
   plate.emissiveNode = mix(vec3(...RIM_EMBER).mul(rolled).add(vec3(...FOOT_LIGHT).mul(pitted).mul(under)), ember, ash).mul(glow)
   if (curved) applyCurve(plate)
 
