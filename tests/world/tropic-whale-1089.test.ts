@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { tropicWhaleGlow, tropicWhaleLength } from '../../shared/faunaParams'
 import { validateShaderMesh } from '../lib/shaderScope'
@@ -12,14 +12,15 @@ import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
 
 it('keeps the whale recognisable when a visitor returns at night', () => {
-  for (const choice of ['arcs', 'stars'] as const) {
-    const masks = [1089, 1089, 1090].map(seed => whaleMask(seed, choice))
-    const [first, again, other] = masks.map(mask => mask.image.data)
-    expect(first.some(v => v > 0)).toBe(true)
-    expect(first.every((v, i) => v === again[i])).toBe(true)
-    expect(first.some((v, i) => v !== other[i])).toBe(true)
-    masks.forEach(mask => mask.dispose())
-  }
+  const masks = [1089, 1089, 1090].map(seed => whaleMask(seed, 'adult'))
+  masks.push(whaleMask(1089, 'calf'))
+  const [first, again, other, calf] = masks.map(mask => mask.image.data)
+  expect(first.every((v, i) => v === again[i])).toBe(true)
+  expect(first.some((v, i) => v !== other[i])).toBe(true)
+  expect(calf.some(v => v > 0)).toBe(true)
+  expect(calf.every((v, i) => v <= first[i])).toBe(true)
+  expect(first.some((v, i) => v > 0 && !calf[i])).toBe(true)
+  masks.forEach(mask => mask.dispose())
   const now = 1_800_000_000
   const brightness = tropicWhaleGlow.value
   try {
@@ -41,7 +42,7 @@ it('keeps the whale recognisable when a visitor returns at night', () => {
 
 it('builds the light on the same coat at all distances on both renderers', () => {
   const top = new THREE.Group(), batch = new FaunaBatch(), palette = seaSkin(true)
-  const { root, pose } = buildTropicWhale({ mobile: true, batch, palette, random: randomStream(1) }, 1089, 'stars')
+  const { root, pose } = buildTropicWhale({ mobile: true, batch, palette, random: randomStream(1) })
   top.add(root)
   batch.build(top, palette.fur, palette.polished, false)
   pose(1_800_000_000, undefined, 1, 0)
@@ -49,9 +50,16 @@ it('builds the light on the same coat at all distances on both renderers', () =>
   const coats = top.children.filter((o): o is THREE.SkinnedMesh =>
     o instanceof THREE.SkinnedMesh && o.name !== 'Wildlife warm-up' && o.material === palette.fur)
   expect(coats).toHaveLength(3)
-  expect(validateShaderMesh(coats[0])).toEqual([])
-  batch.dispose()
-  palette.dispose()
+  // Three asks the device how many joint matrices fit in one uniform buffer.
+  const builder = THREE.NodeBuilder.prototype as THREE.NodeBuilder & { getUniformBufferLimit(): number }
+  const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
+  try {
+    expect(validateShaderMesh(coats[0])).toEqual([])
+  } finally {
+    limit.mockRestore()
+    batch.dispose()
+    palette.dispose()
+  }
 })
 
 // A pleat or fin built as a separate patch would split from the chest when

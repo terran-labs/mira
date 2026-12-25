@@ -3,18 +3,18 @@
  * uses distance out from the spine instead of height up the flank. */
 import * as THREE from 'three/webgpu'
 import { positionGeometry, select, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
-import { tropicWhaleGlow } from '../../../../../shared/faunaParams'
+import { tropicWhaleGlow, tropicWhaleGlowBreath } from '../../../../../shared/faunaParams'
 import { skipInNormalsPrePass } from '../../../../core/prePassSkip'
 import { deferTextureDispose } from '../../../../core/textureLifecycle'
 import { randomStream, smooth } from '../../worldFauna/sculpt'
 import { strokePhase } from '../swimBody'
 
-export type WhalePattern = 'arcs' | 'stars'
+export type WhaleAge = 'calf' | 'adult'
 const width = 1024, half = 128
 const flank = 3.5, hand = 5.2, shoulder = 3.4, lower = 1.65
-const { min, max, exp, sin, cos, PI } = Math
+const { min, max, exp, cos } = Math
 
-export function whaleMask(seed: number, pattern: WhalePattern) {
+export function whaleMask(seed: number, age: WhaleAge) {
   const pixels = new Uint8Array(width * half * 2)
   const random = randomStream(seed)
   const vary = (amount: number) => (random() * 2 - 1) * amount
@@ -37,47 +37,33 @@ export function whaleMask(seed: number, pattern: WhalePattern) {
     }
   }
 
-  if (pattern === 'stars') {
-    // One bright star in each group, fainter companions, and
-    // stretches of dark water between them. Leave the eye in shadow.
-    function group(x: number, y: number, step: number, slope: number, count: number, size: number, scatter: number, fin = false) {
-      const main = 1 + Math.floor(random() * (count - 2))
-      for (let i = 0; i < count; i++) {
-        const a = x - step * (i + vary(.38))
-        const b = y + i * slope + vary(scatter)
-        const weight = i === main ? 1 : .18 + .53 * random() ** 2
-        dab(a, b, size * (.29 + .71 * weight), weight, fin)
-        if (i === main && x >= -9) dab(a + .17, b + .23, size * .34, .23, fin)
-      }
+  // The brow and one hand always show a family resemblance. A second
+  // stream chooses the dark gaps independently of each group's fine marks.
+  const choose = randomStream(Math.imul(seed, 0x779b43))
+  const calf = age === 'calf'
+  function group(x: number, y: number, step: number, slope: number, count: number, size: number, scatter: number, fin = false) {
+    const main = 1 + Math.floor(random() * (count - 2))
+    for (let i = 0; i < count; i++) {
+      const a = x - step * (i + vary(.38))
+      const b = y + i * slope + vary(scatter)
+      const weight = i === main ? 1 : .18 + .53 * random() ** 2
+      // Let the brightest points come in first. All ages consume the
+      // same draws so no star moves as a calf grows.
+      if (calf && i !== main && i !== main - 1) continue
+      dab(a, b, size * (.29 + .71 * weight), weight * (calf ? .43 : 1), fin)
+      if (!calf && i === main && x >= -9) dab(a + .17, b + .23, size * .34, .23, fin)
     }
-    group(11.58, .57, .32, .085, 6, .071, .26)
-    group(8.84, .54, .27, -.11, 4, .06, .25)
-    group(6.3, .7, .34, -.058, 6, .112, .46)
-    group(2.3, -.33, .39, .1, 8, .113, .46)
-    group(-4, .55, .38, -.088, 6, .093, .28)
-    group(-9.41, .21, .32, -.04, 4, .056, .1)
-    group(4.82, 4.55, .31, .25, 5, .096, .12, true)
-    group(1.22, 6.94, .31, .18, 4, .071, .12, true)
-  } else {
-    function arc(x: number, end: number, y: (x: number) => number, size: number, strength: number, fin = false) {
-      const shift = vary(.075), bend = vary(.105)
-      const steps = Math.ceil((end - x) * width / 14)
-      for (let i = 1; i < steps; i++) {
-        const t = i / steps, u = x + t * (end - x), f = sin(t * PI)
-        dab(u, y(u) + shift + bend * f, .014 + size * f, strength * Math.sqrt(f), fin)
-      }
-    }
-    const brow = (x: number) => .64 + .29 * sin((x - 9.9) * 1.35) - .1 * (x - 10)
-    arc(9.59, 11.95, brow, .044, .64)
-    arc(10.46, 11.31, x => brow(x) + .23, .019, .37)
-    arc(7.08, 9.36, x => .21 + (9.4 - x) * .47 - .082 * (9.4 - x) ** 2, .046, .73)
-    arc(2.27, 6.25, x => .41 - .28 * cos(.83 * (x - 4)), .067, 1)
-    arc(3.21, 5.27, x => .05 - .2 * cos(.8 * (x - 4)), .021, .54)
-    arc(-4.77, .8, x => .23 + .235 * cos(.76 * (x + 3.9)), .056, 1)
-    arc(-10.82, -7.16, x => .14 + .038 * (x + 10.82), .034, .64)
-    arc(3.1, 5.9, x => 4.91 + (4.36 - x) * .8, .078, .8, true)
-    arc(.48, 1.84, x => 7.3 + (1.33 - x) * .68, .066, .59, true)
   }
+  group(11.58, .57, .32, .085, 6, .071, .26)
+  if (choose() < .68) group(8.84, .54, .27, -.11, 4, .06, .25)
+  const gap = Math.floor(choose() * 4)
+  if (gap !== 0) group(6.3, .7, .34, -.058, 6, .112, .46)
+  if (gap !== 1) group(2.3, -.33, .39, .1, 8, .113, .46)
+  if (gap !== 2) group(-1.25, .28, .35, -.106, 5, .087, .35)
+  if (gap !== 3) group(-4, .55, .38, -.088, 6, .093, .28)
+  group(-9.41, .21, .32, -.04, 4, .056, .1)
+  group(4.82, 4.55, .31, .25, 5, .096, .12, true)
+  if (choose() < .63) group(1.22, 6.94, .31, .18, 4, .071, .12, true)
 
   const mask = new THREE.DataTexture(pixels, width, 2 * half, THREE.RedFormat)
   mask.magFilter = THREE.LinearFilter
@@ -90,13 +76,13 @@ export function whaleMask(seed: number, pattern: WhalePattern) {
 // Same dusk interval as the reef lights. The stand supplies its sky
 // directly because the rising whale looks out of the water.
 export function whaleIntensity(seconds: number, daylight: number, offset: number) {
-  const tide = .85 + .15 * cos(strokePhase(seconds, 1 / 16, offset))
+  const tide = 1 - tropicWhaleGlowBreath.value * (.5 - .5 * cos(strokePhase(seconds, 1 / 16, offset)))
   return tropicWhaleGlow.value * (1 - smooth(daylight, .08, .65)) * tide
 }
 
 /** Attach once to the whale's own coat, before building its batch. */
-export function whaleLight(coat: THREE.MeshStandardNodeMaterial, seed: number, pattern: WhalePattern) {
-  const mask = whaleMask(seed, pattern)
+export function whaleLight(coat: THREE.MeshStandardNodeMaterial, seed: number, age: WhaleAge) {
+  const mask = whaleMask(seed, age)
   coat.addEventListener('dispose', () => deferTextureDispose(mask))
   const p = positionGeometry, z = p.z.abs()
   const v = select(z.greaterThan(shoulder),
@@ -104,11 +90,10 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, seed: number, p
     p.y.add(lower).div(2 * flank).clamp(0, .5))
   const ink = texture(mask, vec2(p.x.add(14).div(28), v)).r
   // Rigid eye and vent vertices are in their own local frame, close to z=0.
-  const light = uniform(new THREE.Color(0))
-  coat.emissiveNode = skipInNormalsPrePass(light.mul(ink).mul(smoothstep(.33, .43, z)), vec3(0))
-  const tint = pattern === 'stars' ? new THREE.Color(1, .75, .37) : new THREE.Color(.23, .94, 1)
+  const light = uniform(0)
+  coat.emissiveNode = skipInNormalsPrePass(vec3(1, .75, .37).mul(light).mul(ink).mul(smoothstep(.33, .43, z)), vec3(0))
   const offset = randomStream(Math.imul(seed, 0x779b43))()
   return (seconds: number, daylight: number) => {
-    light.value.copy(tint).multiplyScalar(whaleIntensity(seconds, daylight, offset))
+    light.value = whaleIntensity(seconds, daylight, offset)
   }
 }
