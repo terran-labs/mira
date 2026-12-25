@@ -310,6 +310,7 @@ describe('Chime voice', () => {
     const part = new ChimePart(982014, 2)
     const word = wordFor(982014, 2).map(pitchOf)
     const made = fake.made
+    expect(voice.nodeCount).toBe(made - 1) // The output belongs to the mixer.
     for (const beat of [0, 1, 2, 3, 4]) {
       const at = 30 + beat * 4
       const cue = chimeCue(at - 1.42, at, Math.min(3, beat), beat === 4 ? 7 : undefined)
@@ -318,6 +319,7 @@ describe('Chime voice', () => {
       fake.writes.length = 0
       expect(tick()).toBe(true)
       expect(tick()).toBe(false)
+      expect(voice.nodeCount).toBe(made - 1)
       const pitches = fake.writes.filter(w => w.param === 'osc.frequency')
       const name = vehicleName('buggy')
       const wanted = beat === 4 ? [name, harmony('buggy')] : beat === 3 ? word : [word[beat]]
@@ -333,6 +335,7 @@ describe('Chime voice', () => {
     expect(fake.made).toBe(made)
     voice.dispose()
     voice.dispose()
+    expect(voice.nodeCount).toBe(0)
     expect(fake.connections.size).toBe(0)
   })
 

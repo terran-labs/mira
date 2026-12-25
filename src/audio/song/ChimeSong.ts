@@ -83,6 +83,7 @@ function throat(ctx: BaseAudioContext, target: AudioNode, vibrato: AudioNode, dr
   })
   return {
     plug,
+    nodeCount: 1 + 2 * partials.length,
     sing(hz: number, gain: number, at: number, end: number, reply: boolean) {
       plug.wake(end + shape.ring + .06)
       for (const { osc, env, k, multiple } of partials) {
@@ -105,6 +106,7 @@ function throat(ctx: BaseAudioContext, target: AudioNode, vibrato: AudioNode, dr
 
 export class ChimeSong {
   private readonly tones: ReturnType<typeof throat>[]
+  private readonly nodes: AudioNode[]
   private readonly air: BiquadFilterNode
   private readonly mix: GainNode
   private readonly pan: PannerNode
@@ -130,6 +132,12 @@ export class ChimeSong {
   /** Let the mixer keep its listening level through the rests. */
   get nearby(): boolean { return this.inCircle }
   get plugged(): boolean { return this.plug.connected }
+  get nodeCount(): number {
+    if (this.disposed) return 0
+    let count = this.nodes.length
+    for (const tone of this.tones) count += tone.nodeCount
+    return count
+  }
 
   constructor(private readonly ctx: BaseAudioContext, output: AudioNode) {
     this.mix = ctx.createGain()
@@ -167,6 +175,8 @@ export class ChimeSong {
     this.noise.connect(this.mouth).connect(this.intake).connect(this.close)
     this.noise.start()
     this.breathPlug = new TimedPlug(this.close, this.mix)
+    this.nodes = [this.noise, this.mouth, this.intake, this.close, this.vibrato,
+      this.depth, this.drift, this.pan, this.mix, this.air]
     kRate(this.mix.gain, this.air.frequency, this.close.gain, this.mouth.frequency)
   }
 
@@ -299,7 +309,6 @@ export class ChimeSong {
     this.noise.stop()
     this.vibrato.stop()
     this.drift.stop()
-    this.drift.disconnect()
-    for (const node of [this.noise, this.mouth, this.intake, this.close, this.vibrato, this.depth, this.pan, this.mix, this.air]) node.disconnect()
+    for (const node of this.nodes) node.disconnect()
   }
 }
