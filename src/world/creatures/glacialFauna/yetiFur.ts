@@ -145,6 +145,11 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     return (1 - smooth(x / girth, -.25, .04)) * smooth(y, 1.04, shoulder - .33)
       * (1 - smooth(Math.abs(z / girth), .31, .58))
   }
+  // Long locks on the broad back lie flatter than the ruff. Fade this
+  // treatment out across the shoulder sockets and the sides of the arms.
+  const saddle = (p: THREE.Vector3) => brow ? 0 : smooth(-p.x / girth, .08, .32)
+    * (1 - smooth(Math.abs(p.z) / girth, .39, .57))
+    * (1 - smooth(p.y, shoulder - .28, shoulder + .075)) * smooth(p.y, fit.seat - .06, fit.seat + .05)
   // Follow the same streaks in the short coat and over the surface of
   // the long locks. Distant moss belongs on the back, never the hands.
   const streak = (p: THREE.Vector3, curl: number) => .5 + .5 * Math.sin(36*p.z + 17*p.x + 4*p.y + .55*curl)
@@ -160,8 +165,8 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         const outer = smooth(Math.abs(n.z), .28, .84)
         const seat = smooth(-p.x, .12, .24) * (1 - smooth(Math.abs(p.y - fit.seat - .105), .06, .2))
         const neck = 1 - smooth(Math.abs(p.y - shoulder - .15), .08, .33)
-        const clumps = .68 + 1.58 * outer + 1.36 * mantle(p) + 1.46 * forearm(p, n) +
-          .55 * leg(p) + 2.4 * seat + .53 * ridge + .68 * neck
+        const clumps = .68 + 1.33 * outer + 1.32 * mantle(p) + .82 * forearm(p, n) +
+          .55 * leg(p) + 5.4 * seat + .53 * ridge + .68 * neck + 3.1 * saddle(p)
         return density > .08 ? density * clumps : 0
       }
       if (fit.forest) {
@@ -222,6 +227,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       const taper = smooth((p.y - wrist) / fit.arm, -.02, .46)
       const short = (.038 + .062 * taper) * girth * variation
       let len = THREE.MathUtils.lerp(full, short, sleeve)
+      const back = hair.level === 1 ? saddle(p) : 0
       if (hair.level === 1) {
         const ridge = brow ? 0 : parting(p.x, p.y, p.z)
         const sweep = .28 + .29 * smooth(p.y, shoulder - .54, shoulder)
@@ -233,6 +239,10 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         const elbow = sleeve * smooth(p.y, wrist + .21, wrist + .5)
         const hem = brow ? 0 : (1 - smooth(Math.abs(p.y - fit.seat - .15), .06, .26))
         len *= (brow ? 1.05 : 1.5) + .22 * edge + .38 * elbow + .22 * hem
+        // Each root begins in the shadow of the row above. The same
+        // variation continues on both points of a lock, across the part.
+        hair.root *= 1 - back * (.21 + .21 * edge)
+        len *= 1 - .24 * back
         hair.shade.multiplyScalar(.88 + .14 * edge)
       }
       hair.spread = width * (hair.level ? 1.83 : nearWidth)
@@ -276,7 +286,8 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       hair.lift = THREE.MathUtils.lerp(1.04 + .39 * guard, .75, sleeve)
       if (hair.level) {
         hair.spread = width * (ctx.mobile ? 3.24 : 2.51) * (brow ? .7 : 1)
-        hair.lift *= .65
+        hair.spread *= 1 - .44 * back
+        hair.lift *= .65 - .15 * back
         hair.flare *= .45
       }
       hair.shade.x *= .88
@@ -311,13 +322,14 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
           const fan = 1 - smooth(gap, .065, .19)
           const side = Math.tanh(6 * p.z)
           const drop = Math.max(0, gap + .009 * curl - .003)
-          const out = .047 + .018 * variation + .019 * curl
+          const fringe = hair.level === 1 ? .038 * (.95 + .54 * curl) : 0
+          const out = .047 + .018 * variation + .019 * curl + fringe
           along.set(-out * (1 - .44 * Math.abs(side)), -drop, side * out)
           const run = along.length()
           along.normalize()
           hair.lift *= 1 - .88 * fan
           hair.spread *= 1 + .42 * fan
-          return Math.min(run, reach * (1 + .7 * fan))
+          return Math.min(run, reach * (1 + .7 * fan) + fringe)
         }
         return Math.min(reach, .014 + .008 * curl + .76 * Math.abs(gap))
       }

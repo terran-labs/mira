@@ -12,6 +12,7 @@ export interface GuardHair {
   spread: number
   flare: number
   lift: number
+  root: number
   tip: number
 }
 
@@ -87,7 +88,7 @@ export function groom(ctx: Coat, style: Groom) {
     const triangles = new Index(index.count + count * 3)
     triangles.set(index.array)
     const along = new THREE.Vector3(), width = new THREE.Vector3()
-    const hair: GuardHair = { level, shade, spread: 1, flare: 0, lift: 1, tip: style.tip }
+    const hair: GuardHair = { level, shade, spread: 1, flare: 0, lift: 1, root: style.root, tip: style.tip }
     // Three numbers to a corner. The order of the sums is part of the result: every lock depends on it to the last digit.
     const blend = (dest: THREE.Vector3, from: ArrayLike<number>, ia: number, ib: number, ic: number, r: number, s: number) => {
       const i = ia * 3, j = ib * 3, k = ic * 3, q = 1 - r, t = r - s
@@ -116,6 +117,7 @@ export function groom(ctx: Coat, style: Groom) {
       hair.spread = 1
       hair.flare = 0
       hair.lift = 1
+      hair.root = style.root
       hair.tip = style.tip
       const drawn = style.lie(p, n, random, along, hair)
       const len = typeof drawn === 'number' ? drawn : style.length
@@ -138,7 +140,7 @@ export function groom(ctx: Coat, style: Groom) {
       if (middle) shade.lerp(under, .84)
       const u = random(), v = random()
       for (let k = 0; k < 3; k++) {
-        const gain = k === 2 ? middle ? 1.12 : hair.tip : style.root
+        const gain = k === 2 ? middle ? 1.12 : hair.tip : hair.root
         const tone = middle && k < 2 ? under : shade
         if (k === 2) n.addScaledVector(along, .18).normalize()
         const c = to + k * 3
