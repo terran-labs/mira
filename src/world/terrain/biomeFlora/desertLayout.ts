@@ -9,6 +9,8 @@ import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { designedArrival } from '../spawn'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { PlantSpace, kindProfile, landKinds, plantStack, seatSteps, type Slide } from '../plantSpace'
 import type { Species } from './desertSpecies'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -38,6 +40,20 @@ export interface DesertGroveCenter {
 export interface DesertFloraLayout {
   readonly sites: readonly DesertFloraSite[]
   readonly groves: readonly DesertGroveCenter[]
+}
+
+export function desertPlantStack(site: DesertFloraSite) {
+  const id = 'desert:' + site.species
+  return plantStack(kindProfile(id), id, site)
+}
+
+function sinkOf(species: Species): number {
+  return species === 'Sunvault' ? .34 : species === 'Ember Harp' ? .18 : .075
+}
+
+function fromCorridor(lx: number, lz: number, cosine: number, sine: number) {
+  const along = lx * cosine + lz * sine
+  return Math.abs(-lx * sine + lz * cosine - Math.sin(along * 0.065) * 4.5)
 }
 
 const EMPTY_LAYOUT: DesertFloraLayout = { sites: [], groves: [] }
@@ -70,12 +86,17 @@ function riverEdgeDistance(data: TerrainData, x: number, z: number, within: numb
  * Compute deterministic Desert vegetation groves and drivable-corridor plant sites.
  * Returns an empty layout immediately for any non-Desert biome (`look !== LOOK_DESERT`).
  */
-export function buildDesertFloraLayout(
+export function buildDesertFloraLayout(...args: Parameters<typeof desertLayoutSteps>): DesertFloraLayout {
+  return drain(desertLayoutSteps(...args))
+}
+
+export function* desertLayoutSteps(
   data: TerrainData,
   sampler: HeightSampler,
   liquidTop?: (x: number, z: number) => number,
   wet?: (x: number, z: number) => boolean,
-): DesertFloraLayout {
+  options: { unfiltered?: boolean; space?: PlantSpace } = {},
+): Generator<SliceStep, DesertFloraLayout> {
   if (data.settings.look !== LOOK_DESERT) return EMPTY_LAYOUT
 
   const size = data.size
@@ -88,7 +109,9 @@ export function buildDesertFloraLayout(
 
   const spawns: { x: number; z: number }[] = [...data.layout.spawns]
   // The world's own bearing, not the way this player faces: that follows live settings, and every player's grove has the same solid trunks.
+  yield
   const arrival = designedArrival(sampler)
+  yield
   spawns.push({ x: arrival.x, z: arrival.z })
 
   const exclusions: { x: number; z: number; r2: number }[] = []
@@ -176,6 +199,7 @@ export function buildDesertFloraLayout(
 
   // 1. Scenic Arrival Sightline Grove (~58 to 96 m from arrival pad, clear of pad & roads)
   for (let attempt = 0; attempt < 48; attempt++) {
+    if (attempt % 16 === 0) yield
     const h = hash2(attempt, 11, seed)
     const ang = arrival.heading + (attempt % 2 === 0 ? 1 : -1) * (0.28 + unit(h) * 1.45)
     const dist = 58 + unit(h, 10) * 38
@@ -238,6 +262,7 @@ export function buildDesertFloraLayout(
   const candidates: { x: number; z: number; score: number; angle: number }[] = []
   const ringSteps = 180
   for (let i = 0; i < ringSteps; i++) {
+    if (i % 24 === 0) yield
     const h = hash2(i, 71, seed)
     const h2 = hash2(i, 73, seed)
     const ang = unit(h) * Math.PI * 2
@@ -269,6 +294,7 @@ export function buildDesertFloraLayout(
 
   const sites: DesertFloraSite[] = []
   for (let gIdx = 0; gIdx < groves.length; gIdx++) {
+    yield
     const g = groves[gIdx]
     const cosC = Math.cos(g.corridorAngle)
     const sinC = Math.sin(g.corridorAngle)
@@ -284,9 +310,7 @@ export function buildDesertFloraLayout(
       const lz = Math.sin(a) * dist
 
       // Project onto the grove's curved drive-through corridor: keep a wide >= 15 m drivable swath!
-      const along = lx * cosC + lz * sinC
-      const curveShift = Math.sin(along * 0.065) * 4.5
-      const across = Math.abs(-lx * sinC + lz * cosC - curveShift)
+      const across = fromCorridor(lx, lz, cosC, sinC)
       if (across < CORRIDOR_HALF_WIDTH) continue
 
       const x = wrapCoord(g.x + lx, size)
@@ -319,7 +343,7 @@ export function buildDesertFloraLayout(
       const yaw = unit(h, 20) * Math.PI * 2
       const girth = scale * (0.9 + 0.2 * unit(hash2(gIdx, attempt + 503, seed)))
       const tint = unit(hash2(gIdx, attempt + 701, seed))
-      const sink = species === 'Sunvault' ? .34 : species === 'Ember Harp' ? .18 : .075
+      const sink = sinkOf(species)
 
       sites.push({
         x,
@@ -336,5 +360,29 @@ export function buildDesertFloraLayout(
     }
   }
 
-  return { sites, groves }
+  if (options.unfiltered) return { sites, groves }
+  const reserve = sites.slice()
+  const slide: Slide<DesertFloraSite> = {
+    accepted: site => { reserve.push(site) },
+    moved(site, x, z) {
+      const g = groves[site.groveId]
+      const lx = wrapDelta(g.x, x, size), lz = wrapDelta(g.z, z, size)
+      if (lx * lx + lz * lz > g.radius * g.radius) return null
+      const r = spacing[site.species] * site.height
+      const across = fromCorridor(lx, lz, Math.cos(g.corridorAngle), Math.sin(g.corridorAngle))
+      if (across < CORRIDOR_HALF_WIDTH + r * .5) return null
+      for (const other of reserve) {
+        if (other === site || other.groveId !== site.groveId) continue
+        const dx = wrapDelta(x, other.x, size), dz = wrapDelta(z, other.z, size)
+        const sep = Math.max(r, spacing[other.species] * other.height)
+        if (dx * dx + dz * dz < sep * sep) return null
+      }
+      const ground = isDryClearSite(x, z)
+      if (!ground.ok) return null
+      return { ...site, x, z, y: ground.y - sinkOf(site.species) * site.height }
+    },
+  }
+  const space = options.space ?? new PlantSpace(size)
+  const planted = yield* seatSteps(sites, landKinds.desert, s => s.species, desertPlantStack, space, slide)
+  return { sites: planted, groves }
 }

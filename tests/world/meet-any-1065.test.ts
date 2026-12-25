@@ -29,7 +29,7 @@ import { buildFireFloraPhysics } from '../../src/world/terrain/fireFlora/FireFlo
 import { grow as growFire } from '../../src/world/terrain/fireFlora/plants'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
-import { buildGrottoLayout, grottoWithin, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
+import { grottoWithin } from '../../src/world/terrain/Grottos'
 import { mireSites } from '../../src/world/terrain/mireFlora/grove'
 import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
 import { plantChain, plantChainReach } from '../../src/world/terrain/plantChain'
@@ -46,6 +46,7 @@ import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegi
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 import { firePlants, firePlantSites } from './firePlants'
+import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
 
 const T = 1_800_000_000
 afterAll(() => setDayClock(roomSeconds))
@@ -59,7 +60,7 @@ afterAll(() => plants?.dispose())
 interface Solid { x: number; z: number; wide: number; kind: string }
 
 /** Set out a planet's plants, and say where each solid one stands and how wide it is at a car's height. */
-function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: number, z: number) => number, grottos: ReturnType<typeof buildGrottoLayout> | undefined): Solid[] {
+function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: number, z: number) => number, grottos: ReturnType<typeof plantGrottos> | undefined): Solid[] {
   plants?.dispose(); plants = undefined
   const { data } = sampler, springs: SpringPlantSite[] = [], trunks: SolidTrunkSite[] = [], solids: Solid[] = []
   const post = (x: number, z: number, wide: number, kind: string) => { solids.push({ x, z, wide, kind }) }
@@ -74,11 +75,11 @@ function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: 
     }
     return solids
   }
-  if (planet === 'ice') for (const p of planGlacialFlora(sampler)) {
+  if (planet === 'ice') for (const p of planGlacialFlora(sampler, { grottos })) {
     const radius = glacialFootprint(p).trunkRadius
     if (radius > 0) { trunks.push({ x: p.x, y: p.y, z: p.z, radius, height: 6 }); post(p.x, p.z, radius, p.kind) }
   }
-  if (grottos) for (const p of mireSites(sampler, liquidHeightAt, grottos)) {
+  if (grottos && planet === 'swamp') for (const p of mireSites(sampler, liquidHeightAt, grottos)) {
     const site = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, girth: p.scale, scale: p.scale, radius: 4.1 * p.scale, shape: cachedAstraChainShape('mire:' + p.kind, growMire(p.kind, 1, 802)), soft: p.floating, tilt: new THREE.Quaternion() }
     springs.push(site); sprung(site, p.kind)
   }
@@ -111,13 +112,12 @@ function worldOf(planet: RecipeId) {
     return data.caverns?.length ? cavernMagmaPoolSurfaceAt(data.caverns, x, z, y) : y
   }
   const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), world: shelf, isPaused: false, add() {}, remove() {} }
-  // The Waft tend the tall mushrooms, so theirs is the one family that asks for them.
-  const height = (x: number, z: number) => sampler.heightAt(x, z), grottos = planet === 'swamp' ? buildGrottoLayout(data, height, (x, z) => 1 - sampler.normalAt(x, z, up).y,
-    liquidHeightAt, (x, z) => height(x, z) <= liquidHeightAt(x, z), worldGrottos.value, worldGrottoSeed.value, worldGrottoDensity.value) : undefined
-  const garden = grottos && { grove: { waterAt: liquidHeightAt, grottos }, garden: { layout: () => grottos, tend() {}, lantern() {}, plantGarden: () => true } }
+  const grottos = planet === 'ice' || planet === 'volcanic' ? plantGrottos(sampler, plantGround(sampler, sea).liquid)
+    : planet === 'swamp' ? plantGrottos(sampler, liquidHeightAt) : undefined
+  const garden = planet === 'swamp' && grottos && { grove: { waterAt: liquidHeightAt, grottos }, garden: { layout: () => grottos, tend() {}, lantern() {}, plantGarden: () => true } }
   const solids = plantOut(planet, sampler, liquidHeightAt, grottos)
   // The animals of Fire and Glacial plan their homes clear of these, as the game tells them to (ProceduralTerrain refreshFauna).
-  const footprints = planet === 'volcanic' ? firePlants(sampler, worldLavaAltitude.value) : planet === 'ice' ? planGlacialFlora(sampler).map(glacialFootprint) : []
+  const footprints = planet === 'volcanic' ? firePlants(sampler, worldLavaAltitude.value) : planet === 'ice' ? planGlacialFlora(sampler, { grottos }).map(glacialFootprint) : []
   const fauna = createCast({ game, data, sampler, liquidHeightAt, clear, plants: footprints, ...garden } as unknown as WorldFaunaContext)
   // The Yeti camp's hearth, sleds, racks and shelter.
   const camp = fauna?.glacial?.campObstacles?.() ?? [], open = (x: number, z: number, r: number) => clear(x, z, r) && camp.every(o => wrapDistance(x, z, o.x, o.z, data.size) >= r + o.radius)

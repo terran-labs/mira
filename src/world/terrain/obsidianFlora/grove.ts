@@ -1,3 +1,4 @@
+import type { GrottoSite } from '../Grottos'
 /** The native plants of Fire's obsidian country as drawn (issues #864, #1093): five shapes, three levels of detail each, all instanced. */
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
@@ -78,7 +79,7 @@ export interface FireGround {
   animals?: { clear: (x: number, z: number, radius: number) => boolean; sea: number }
 }
 
-type GroveWorld = [scene: T.Scene, sampler: HeightSampler, grottos: readonly { x: number; z: number }[], ground?: FireGround]
+type GroveWorld = [scene: T.Scene, sampler: HeightSampler, grottos: readonly GrottoSite[], ground?: FireGround]
 
 export const createObsidianGrove = (...world: GroveWorld) => drain(obsidianGroveSteps(...world))
 
@@ -88,7 +89,7 @@ export const obsidianGroveSteps = (...world: GroveWorld) => orTakenBack(made => 
 function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground]: GroveWorld) {
   // Fire's own trees, ferns and cycads were there first. The old glass world has none.
   // They are planned as every client plans them: the bank a player keeps bare on their own screen moves nothing (#1093).
-  const forest = ground ? yield* fireSiteSteps(sampler, ground.liquid, ground.banks, FIRE_BANK_MARGIN) : []
+  const forest = ground ? yield* fireSiteSteps(sampler, ground.liquid, ground.banks, FIRE_BANK_MARGIN, { grottos }) : []
   const onFire = Math.round(sampler.data.settings.look) !== LOOK_OBSIDIAN
   const animals = onFire ? ground?.animals : undefined
   const herd = animals ? yield* plantsLeaveBareSteps(sampler.data, sampler, animals.sea, animals.clear, forest.map(fireFootprint)) : []

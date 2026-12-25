@@ -184,6 +184,7 @@ export class GlacialFlora implements System {
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera,
     world?: RAPIER.World,
+    private readonly grottos?: () => readonly import('../Grottos').GrottoSite[],
   ) {
     this.group.name = 'Glacial flora (#802)'
     this.group.matrixAutoUpdate = false
@@ -256,7 +257,7 @@ export class GlacialFlora implements System {
   get plan(): readonly PlacedGlacialPlant[] {
     if (!this.planned) {
       this.plannedGroves = glacialGroves.value
-      this.planned = planGlacialFlora(this.sampler)
+      this.planned = planGlacialFlora(this.sampler, { grottos: this.grottos?.() })
     }
     return this.planned
   }
@@ -280,7 +281,7 @@ export class GlacialFlora implements System {
   *planSteps(): Generator<SliceStep, readonly PlacedGlacialPlant[]> {
     if (this.planned) return this.planned
     const groves = glacialGroves.value
-    const plants = yield* glacialFloraPlanSteps(this.sampler)
+    const plants = yield* glacialFloraPlanSteps(this.sampler, { grottos: this.grottos?.() })
     // Somebody who needed them at once has them already, and holds that list.
     if (!this.planned) {
       this.plannedGroves = groves
