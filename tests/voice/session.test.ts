@@ -67,6 +67,7 @@ function deferred<T>() {
 
 const ICE = [{ urls: ['turn:turn.example:3478'], username: 'u', credential: 'c' }]
 const session = (gen: number) => ({ type: 'voice-session', gen, iceServers: ICE, ttl: 3600 }) as const
+const accepted = (gen: number) => ({ type: 'voice-answer', gen, sdp: 'v=0\r\nsfu-answer' }) as const
 const offer = (gen: number, tracks: { mid: string; from: number }[]) => ({ type: 'voice-offer', gen, sdp: 'v=0\r\nsfu-offer', tracks }) as const
 
 describe('VoiceSession through the SFU', () => {
@@ -240,6 +241,7 @@ describe('VoiceSession through the SFU', () => {
     const { voice, sent } = setup({ relayOnly: true })
     await voice.enable()
     await voice.receive(session(4))
+    await voice.receive(accepted(4))
     const [peer] = Peer.instances
     expect(peer.config.iceTransportPolicy).toBe('relay')
     await vi.advanceTimersByTimeAsync(3600 * 1000)
@@ -273,14 +275,45 @@ describe('VoiceSession through the SFU', () => {
     expect(sent.at(-1)).toEqual({ type: 'voice-leave' })
   })
 
-  it('stops waiting once the room answers, and is not given up later', async () => {
+  // The same bug one message later: a session granted, and the microphone track offered to it lost.
+  it('is on only once the room has taken the microphone track, and lets the microphone go when it never does', async () => {
     vi.useFakeTimers()
-    const { voice } = setup()
+    const { voice, sent } = setup()
     await voice.enable()
     await voice.receive(session(7))
-    expect(voice.state).toMatchObject({ status: 'live', waiting: false })
+    expect(voice.state).toMatchObject({ status: 'live', waiting: true })
+    await vi.advanceTimersByTimeAsync(VOICE_JOIN_ANSWER_MS + 50)
+    expect(voice.state).toMatchObject({ status: 'error', ended: 'timeout' })
+    expect(track.stop).toHaveBeenCalled()
+    expect(sent.at(-1)).toEqual({ type: 'voice-leave' })
+  })
+
+  it('stops waiting once the room has answered, and is not given up later', async () => {
+    vi.useFakeTimers()
+    const speaker = setup(), listener = setup({ listenOnly: true })
+    for (const { voice } of [speaker, listener]) { await voice.enable(); await voice.receive(session(7)) }
+    await speaker.voice.receive(accepted(7))
+    for (const { voice } of [speaker, listener]) expect(voice.state).toMatchObject({ status: 'live', waiting: false })
     await vi.advanceTimersByTimeAsync(VOICE_JOIN_ANSWER_MS * 2)
-    expect(voice.state.status).toBe('live')
+    for (const { voice } of [speaker, listener]) expect(voice.state.status).toBe('live')
+  })
+
+  // The room's answer to a join given up long ago can arrive after the next join was sent. The bug:
+  // it was taken for the new one, and the microphone went to a session the room had closed.
+  it('follows the newest session when a late one arrives first', async () => {
+    for (const together of [false, true]) {
+      Peer.instances = []
+      const { voice, sent } = setup()
+      await voice.enable()
+      const late = voice.receive(session(7))
+      if (!together) await late
+      await voice.receive(session(8))
+      expect(sent.at(-1)).toMatchObject({ type: 'voice-publish', gen: 8 })
+      for (const old of Peer.instances.slice(0, -1)) expect(old.close).toHaveBeenCalledOnce()
+      await voice.receive(accepted(8))
+      expect(voice.state).toMatchObject({ status: 'live', waiting: false })
+      expect(Peer.instances.at(-1)!.close).not.toHaveBeenCalled()
+    }
   })
 
   // The level is read on the game's audio clock, which stops while the game is muted (#980). The bug:

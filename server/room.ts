@@ -758,6 +758,16 @@ export class Room {
       this.voice.join(peer, player, msg.listen)
       return
     }
+    // Nor the two descriptions that finish what a join began: one lost to a busy moment would leave
+    // the player unheard until voice gives up. Voice refuses any it did not ask for.
+    if (msg.type === 'voice-publish') {
+      this.voice.publish(player, msg.gen, msg.sdp, msg.mid)
+      return
+    }
+    if (msg.type === 'voice-answer') {
+      this.voice.answer(player, msg.gen, msg.sdp)
+      return
+    }
     // Nor saying that a microphone closed (server/voice.ts setMic gathers what it sends on).
     if (msg.type === 'voice-mic') {
       this.voice.setMic(player, msg.open)
@@ -891,12 +901,6 @@ export class Room {
         break
       case 'tune':
         this.onTune(player, msg.e)
-        break
-      case 'voice-publish':
-        this.voice.publish(player, msg.gen, msg.sdp, msg.mid)
-        break
-      case 'voice-answer':
-        this.voice.answer(player, msg.gen, msg.sdp)
         break
       case 'voice-ice':
         this.voice.refreshIce(player, msg.gen)
