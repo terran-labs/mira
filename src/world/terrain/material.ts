@@ -3327,14 +3327,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), sheenWet)
     })()
     // A film of water on the Mire's mud (#919, mireSurface.ts) is smooth, the damp mud round it satin, and dead stems matt.
-    const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn(() => {
+    const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : !mireSurf ? wetSheen(r) : Fn(() => {
       const out = float(wetSheen(r)).toVar()
-      if (mireSurf) {
-        const surf = vec4(mireSurf).toVar()
-        const natural = float(1).sub(paved)
-        out.assign(max(out, mireZones.x.add(mireZones.y).mul(natural).mul(MIRE_SURFACE.dampRoughness)))
-        out.assign(mix(mix(out, float(0.9), surf.w.mul(natural)), float(MIRE_SURFACE.filmRoughness), surf.z.mul(natural)))
-      }
+      const surf = vec4(mireSurf).toVar()
+      const natural = float(1).sub(paved)
+      out.assign(max(out, mireZones.x.add(mireZones.y).mul(natural).mul(MIRE_SURFACE.dampRoughness)))
+      out.assign(mix(mix(out, float(0.9), surf.w.mul(natural)), float(MIRE_SURFACE.filmRoughness), surf.z.mul(natural)))
       return out
     })()
     if (!rich) {
