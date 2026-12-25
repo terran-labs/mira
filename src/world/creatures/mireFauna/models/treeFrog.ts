@@ -172,7 +172,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       const blink = unit(p.blink)
       lids.position.y = .002+.0069*blink
       lids.scale.set(1,1+4.22*blink,1+.168*blink)
-      throat.scale.setScalar(.42+.056*breath+.58*voice)
+      throat.scale.setScalar(.12+.056*breath+.88*voice)
       for (const {fore,s,goal,pad,foot,solve} of legs) {
         // The hands peel first and reach the new leaf ahead of the feet.
         const flight = smooth(phase,fore ? 0 : .07,fore ? .26 : .38)*(1-smooth(phase,fore ? .54 : .68,fore ? .87 : 1))
