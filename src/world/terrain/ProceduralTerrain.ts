@@ -380,6 +380,8 @@ export class ProceduralTerrain implements Terrain {
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: !reserved.length ? clear : (x, z, r) => clear(x, z, r) &&
         reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2),
+      bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
+      grassy: (x, z) => this.surfaceAt(x, z) === 'grass',
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       garden: this.grottos,
