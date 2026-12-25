@@ -2977,7 +2977,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             scree.assign(gritty(scree))
             // The large scale is the ground's own mid noise (about 11 m), so the stage adds no lookup for it.
             const nL = float(mid).toVar()
-            const tuftNoise = mx_noise_float(pN.mul(0.9).add(3.7)).toVar()
+            // Read a little aside, by the smaller noise: left alone its peaks are round, alike and evenly spaced, and the
+            // moss on a shelf looked like the dots on a cloth (25 December).
+            const tuftNoise = mx_noise_float(pN.mul(0.9).add(3.7).add(vec3(n2, 0, n1).mul(0.55))).toVar()
             const ground = vec3(0).toVar()
             If(bench.w.greaterThan(LEDGE_LIP / 255 / 2), () => {
               // A goat ledge: bare granite and gravel. Soil gathers against the wall, and tufts and moss grow
