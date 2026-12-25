@@ -47,6 +47,7 @@ it('leaves Glacial\'s residents at home when somebody draws a road past another 
 /** A Yeti family's world, how to pour onto it, and every step of the family's round. */
 function family(seed: number) {
   const plain = world(undefined, seed), { yeti } = planResidents(plain, new HeightSampler(plain)), { size } = plain
+  // On some worlds they stay round their fire instead (#1087), and there is no round to pour on.
   expect(yeti, 'a Yeti family to watch').toBeDefined()
   const apart = (a: { x: number; z: number }, x: number, z: number) => Math.hypot(wrapDelta(a.x, x, size), wrapDelta(a.z, z, size))
   const steps = (home: typeof yeti) => home!.group.members.flatMap(m => m.legs.flatMap(({ path }) => Array.from({ length: path.n }, (_, i) => ({ x: path.x[i], z: path.z[i] }))))
@@ -59,7 +60,7 @@ function family(seed: number) {
 }
 
 it('walks the Yeti family round a pond poured on their path', () => {
-  const { plain, apart, round, roundOn } = family(1), spots: { x: number; z: number }[] = []
+  const { plain, apart, round, roundOn } = family(5), spots: { x: number; z: number }[] = []
   // At the first places along their round, well apart, whose ground takes a pond.
   for (let i = 0; i < round.length && spots.length < 3; i += 80) {
     const { x, z } = round[i]
@@ -67,14 +68,14 @@ it('walks the Yeti family round a pond poured on their path', () => {
   }
   expect(spots.length, 'places on their round that take a pond').toBeGreaterThan(1)
   for (const { x, z } of spots) {
-    const wet = world({ sculpt: [{ t: SCULPT.pond, x, z, r: MIN_POND, a: 0 }] }, 1), [pond] = wet.lava.pools.filter(p => p.player)
+    const wet = world({ sculpt: [{ t: SCULPT.pond, x, z, r: MIN_POND, a: 0 }] }, 5), [pond] = wet.lava.pools.filter(p => p.player)
     expect(pond, 'the pond was poured').toBeDefined()
     expect(round.some(p => apart(pond, p.x, p.z) < pond.radius), 'it lies on their old round').toBe(true)
     for (const p of roundOn(wet)) expect(apart(pond, p.x, p.z), `a step at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`).toBeGreaterThan(pond.radius)
   }
 }, 60_000)
 
-it.each([1, 5])('walks the Yeti family round a river drawn across their path, on world %i', seed => {
+it.each([3, 5])('walks the Yeti family round a river drawn across their path, on world %i', seed => {
   const { plain, yeti, round, roundOn } = family(seed), { size } = plain
   let crossed = 0
   // Springs all round the camp. Each finds its own way down, and those that cross the family's round count.
