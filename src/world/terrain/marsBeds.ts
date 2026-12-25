@@ -426,7 +426,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       // Trade the six-sided slab's cap centres and clipped corners for
       // two partings in the wall's colour. Five rows of four vertices
       // still make 36 triangles. Only the far corner wears back.
-      const banded = !lod && thickness * site.sy > 0.8
+      const banded = !lod && slab && thickness * site.sy > 0.8
       const corners = lod === 2 || chip ? 3 : slab && !banded ? 6 : 4
       const cut = 0.18 + 0.54 * rand(10)
       const plan = corners === 6 ? [[-1, -1 + cut], [-1 + cut, -1], [1, -0.84], [1, 0.32], [0.54, 1], [-0.91, 1]] :
