@@ -75,6 +75,8 @@ export interface MeetCamp {
 /** Where one animal is, and the way it faces: a unit vector over the ground. */
 export interface Whereabouts extends Place {
   hx: number; hz: number
+  /** How long it is, or how wide the pair it stands for, metres, where that asks for a lens further off than its height does. */
+  long?: number
   /** The nearest a start may be, metres. */
   keep?: number
   /** The way it is seen best from, where that is not straight before its face: with what it tends beside it. A unit vector over the ground. */
@@ -83,8 +85,6 @@ export interface Whereabouts extends Place {
   within?: number
   /** How tall it stands, metres. */
   tall?: number
-  /** How long it is, or how wide the pair it stands for, metres, where that asks for a lens further off than its height does. */
-  long?: number
   /** Where the others of its family are, in the order they answer in (`memberOf`): no start is put within `MEET_HERD` of one. */
   herd?: readonly { x: number; z: number }[]
   /** Where it stands and the way it faces at each of `LOOKS`, while a visitor may be looking (`meetReply` asks). */
