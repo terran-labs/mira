@@ -388,6 +388,53 @@ describe('Glacial residents (#1012)', () => {
     }
   })
 
+  it('keeps every step and turn continuous when a car comes late or leaves just before dawn', () => {
+    const { gathering, yeti, syncCamp } = plans
+    if (!yeti || !gathering || !syncCamp || gathering.local) throw Error('Need the public walk home')
+    const { hearth: h, approach: a } = gathering
+    const car = [{ id: 3, x: h.x - 5*a.x, y: h.y + 1, z: h.z - 5*a.z }]
+    const day = sunDayLength.value
+    try {
+      sunDayLength.value = 1200
+      syncCamp()
+      const { group } = yeti
+      for (const i of [0, 1, 2, 3]) {
+        const legs = group.members[i].legs
+        const into = legs.find(l => !l.still && l.to === group.stops.length - 1)!
+        const arrive = into.start + into.pre + into.move
+        const leave = group.cycle + (legs[0].turn ?? legs[0]).start
+        for (const [when, parked] of [
+          [arrive, (s: number) => s >= -2],
+          [leave, (s: number) => s < -5],
+          [leave, (s: number) => s >= -5],
+          [leave, () => true],
+        ] as const) {
+          const family = new Residents(plans, sampler, data.size), one = family.yeti[i]
+          let step = 0, turn = 0
+          for (let k = -600; k <= 600; k++) {
+            const shown = group.cycle + when + k / 50 - group.phase
+            const cars = parked(k / 50) ? car : []
+            family.watch(cars, shown, .02)
+            const { x, z, hx, hz } = one.pose
+            family.advance(one, shown, shown, [], cars)
+            const p = one.pose
+            if (k > -600) {
+              step = Math.max(step, Math.hypot(p.x - x, p.z - z))
+              turn = Math.max(turn, Math.abs(Math.atan2(hx*p.hz - hz*p.hx, hx*p.hx + hz*p.hz)))
+            }
+          }
+          // At 50 Hz even a quick step and a turn on the spot stay below these.
+          expect(step, `seat ${i} at ${when}`).toBeLessThan(.06)
+          expect(turn * 180 / Math.PI, `seat ${i} at ${when}`).toBeLessThan(6)
+          family.dispose()
+        }
+      }
+    } finally {
+      sunDayLength.value = day
+      syncCamp()
+    }
+  })
+
   it('locates the elder for a daylight link before the first frame after a stopped night', () => {
     const { yeti, gathering } = plans
     if (!yeti || !gathering) throw Error('The Glacial family has no route to camp')

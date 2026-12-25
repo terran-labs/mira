@@ -2,7 +2,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { chassisGap } from '../../terrain/sceneryContact'
 import { legOn, type CreatureMember, type CreaturePath } from '../plan'
-import { pathSeat, settlePose, standPose, walkPose } from '../pose'
+import { pathSeat, settlePose, walkPose } from '../pose'
 import type { Resident } from './residents'
 import type { YetiGathering } from './yetiLife'
 
@@ -29,7 +29,7 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   const leg = legOn(path, species.walk, scale, species.walk.speed * scale, 0)
   const spare = pathSeat(path, true, { ...seat })
   return { leg, seat, spare, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
-    arrived: false, detour: false }
+    near: false, arrived: false, detour: 0 }
 }
 
 // Bend the last few metres towards the spare seat. Use each footprint's
@@ -42,7 +42,7 @@ function bend(p: Step, point: { x: number; z: number; hx: number; hz: number }) 
   const d = Math.hypot(x, z)
   if (d >= 4.5) return
   const t = Math.min(1, (4.5 - d) / 4)
-  const w = t * t * (3 - 2 * t)
+  const w = t * t * (3 - 2 * t) * p.detour
   const angle = w * Math.atan2(seat.hx * spare.hz - seat.hz * spare.hx, seat.hx * spare.hx + seat.hz * spare.hz)
   const c = Math.cos(angle), s = Math.sin(angle)
   point.x = seat.x + (spare.x - seat.x) * w + c * x - s * z
@@ -50,6 +50,16 @@ function bend(p: Step, point: { x: number; z: number; hx: number; hz: number }) 
   const hx = point.hx
   point.hx = c * hx - s * point.hz
   point.hz = s * hx + c * point.hz
+}
+
+function bendPose(p: Step, one: Resident) {
+  const { pose, ground } = one
+  bend(p, pose)
+  for (const foot of pose.feet) {
+    bend(p, foot)
+    foot.y = ground(foot.x, foot.z) + foot.lift
+  }
+  settlePose(one.member, ground, pose)
 }
 
 // Only the seats at the mouth have a second place to sit around a parked car.
@@ -110,24 +120,26 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
     approach(one: Resident, byFire: boolean, frozen: boolean) {
       const p = paths[one.index]
       if (!p?.rear) return
-      const { pose, ground } = one
+      const { pose } = one
       const distance = Math.hypot(pose.x - p.seat.x, pose.z - p.seat.z)
       if (distance > 5) {
-        if (!frozen) { p.arrived = p.detour = false; p.time = 0 }
+        if (!frozen) { p.near = p.arrived = false; p.detour = p.time = 0 }
         return
       }
       // Commit to the outside route until the walker reaches its place,
       // even if the car sets off during the last strides.
-      if (!frozen && !p.arrived && (occupied || open)) p.detour = true
+      if (!frozen) {
+        // A vehicle can follow the family in. Ease across if it appears
+        // mid-stride. A fresh arrival already takes the outside route.
+        if ((!p.arrived && (occupied || open)) || p.detour > 0) {
+          p.detour = p.near ? Math.min(1, p.detour + dt / 2) : 1
+        }
+        p.near = true
+      }
       if (!p.detour) return
       atCamp = true
       if (byFire && !pose.moving) return
-      bend(p, pose)
-      for (const foot of pose.feet) {
-        bend(p, foot)
-        foot.y = ground(foot.x, foot.z) + foot.lift
-      }
-      settlePose(one.member, ground, pose)
+      bendPose(p, one)
     },
     yieldSeat(one: Resident, frozen: boolean) {
       const p = paths[one.index]
@@ -135,16 +147,19 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
       atCamp = true
       const { pose, member, ground } = one
       const total = RISE + p.duration
-      const target = open ? total : occupied && p.rear ? total + RISE : 0
       if (!frozen) {
         // A stopped evening (including joining the room) starts at the
         // destination. Never start the sidestep inside a parked chassis.
         if (p.detour && !p.arrived) p.time = total + RISE
         p.arrived = true
-        // Leave enough time to get back before the scheduled walk at dawn.
-        const room = p.rear && (occupied || open || (p.detour && pose.since < .2)) ? Infinity : pose.until - .2
-        p.time = Math.max(0, Math.min(room, p.time + Math.max(-dt, Math.min(dt, target - p.time))))
-        p.detour = p.rear && p.time >= total
+        // Start a sidestep only if there is time to retrace it. If already
+        // outside when dawn comes, start the walk from that place instead.
+        const late = Math.max(0, pose.until - .2)
+        const stay = p.rear && p.time >= total && (occupied || open || p.time > late || p.detour < 1)
+        const target = open ? total : stay || (occupied && p.rear) ? total + RISE : 0
+        p.time = Math.min(stay ? Infinity : late, p.time + Math.max(-dt, Math.min(dt, target - p.time)))
+        if (p.time < total) p.detour = 0
+        else if (!p.detour) p.detour = 1
       }
       if (!p.time) return open
       if (p.time < RISE) {
@@ -154,8 +169,8 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
         const sit = Math.min(1, (p.time - total) / RISE)
         pose.look = pose.graze = pose.drink = 0
         pose.rest = Math.min(sit, pose.rest)
-        standPose(member, p.spare, ground, pose)
-        settlePose(member, ground, pose)
+        // Preserve the actual heading in the pause either side of a turn.
+        bendPose(p, one)
       } else {
         pose.look = pose.graze = pose.drink = pose.rest = 0
         walkPose(member, p.leg, p.time - RISE, p.seat, ground, pose)
