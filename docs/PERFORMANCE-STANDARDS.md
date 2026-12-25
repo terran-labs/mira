@@ -410,8 +410,8 @@ version and 1,300 far. Some animals in the game are over this today and come ins
 rebuilt. A creature the owner names as a hero may have up to 35,000 near, inside a scene budget
 (`#1012`).
 
-**Caustic shade (#1085, 25 December 2026).** Floes, decks and bridges over water take the caustics off the
-bed in their shade (`src/world/water/sunCover.ts`, `water.causticCover`, from Medium). It adds no texture to
+**Caustic shade (#1085, 25 December 2026).** The raised decks, roads and bridges of bases over water take the
+caustics off the bed in their shade (`src/world/water/sunCover.ts`, `water.causticCover`, from Medium). It adds no texture to
 any material: its 64 by 64 map is a corner of the cave sky access texture. A wet pixel with caustics on it
 near something registered reads that map once; elsewhere it is one uniform test. The map is sent as a block,
 never with the whole texture. Measured in headless Chrome on the Nexus Mac, main

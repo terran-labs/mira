@@ -23,8 +23,8 @@ import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { registerSunCover } from '../water/sunCover'
-import { seaLevel } from '../seaLevel'
-import { planCover, type CoverPiece } from './planCover'
+import { onSeaSettled, seaLevel } from '../seaLevel'
+import { planCover } from './planCover'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
 import { BEACON_KEY, BEACON_MIN_HEIGHT, basesNightLights, nightLevel } from './baseNight'
@@ -142,6 +142,8 @@ export class SpaceBaseSystem implements System {
   private humSites: BaseHumSite[] = []
   /** Takes back the shade the decks over water cast in the caustics (water/sunCover.ts). */
   private releaseCover: (() => void) | null = null
+  private readonly built: { at: SpaceBasePlacement; plan: SpaceBasePlan }[] = []
+  private readonly unsubscribeSea: () => void
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -177,6 +179,8 @@ export class SpaceBaseSystem implements System {
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
     this.scene.add(this.group)
     if (!deferBuild) this.rebuild()
+    // A sea moved in play floods or dries what stands under a deck.
+    this.unsubscribeSea = onSeaSettled(() => this.shadeWater())
   }
 
   setDrawDistance(distance: number): void {
@@ -256,6 +260,7 @@ export class SpaceBaseSystem implements System {
     this.humSites = []
     this.releaseCover?.()
     this.releaseCover = null
+    this.built.length = 0
     for (const entry of this.entries) {
       entry.buildCtx = null
       entry.colliderData = null
@@ -390,8 +395,6 @@ export class SpaceBaseSystem implements System {
     const look = this.sampler.data.settings.look
     this.glassTint.value.set(paletteForLook(look).glass)
 
-    const cover: CoverPiece[] = [], sea = seaLevel()
-    const wet = (x: number, z: number): boolean => this.sampler.heightAt(x, z) < sea
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i]
       const isArrival = p === arrival
@@ -401,7 +404,7 @@ export class SpaceBaseSystem implements System {
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
       const hum = baseHumSite(p, plan)
       if (hum) this.humSites.push(hum)
-      cover.push(...planCover(p, plan, wet))
+      this.built.push({ at: p, plan })
       // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
       // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
       const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
@@ -579,7 +582,7 @@ export class SpaceBaseSystem implements System {
       })
     }
 
-    if (cover.length > 0) this.releaseCover = registerSunCover({ pieces: add => { for (const p of cover) add(p.outline, p.grow, p.underside) } })
+    this.shadeWater()
     markStaticCurveTree(this.group)
     // What `place` is about to ask for, in pieces.
     for (const entry of [...this.entries]) {
@@ -596,6 +599,14 @@ export class SpaceBaseSystem implements System {
     const size = this.sampler.data.size
     const distance = Math.hypot(wrapDelta(p.x, cam.x, size), wrapDelta(p.z, cam.z, size))
     return selectSpaceBaseLod(Math.max(0, distance - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5), currentLod, this.minLod, this.lodScale)
+  }
+
+  /** Give every deck, ramp and bridge with water under it now its shade in the caustics, in place of what had it before. */
+  private shadeWater(): void {
+    this.releaseCover?.()
+    const sea = seaLevel()
+    const cover = this.built.flatMap(b => planCover(b.at, b.plan, (x, z) => this.sampler.heightAt(x, z) < sea))
+    this.releaseCover = cover.length > 0 ? registerSunCover({ pieces: add => { for (const p of cover) add(p.outline, p.grow, p.underside) } }) : null
   }
 
   private arrivalPlacement(): SpaceBasePlacement | null {
@@ -884,6 +895,7 @@ export class SpaceBaseSystem implements System {
   }
 
   dispose(): void {
+    this.unsubscribeSea()
     this.clear()
     this.solidMaterial.dispose()
     this.glassMaterial.dispose()

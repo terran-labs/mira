@@ -115,11 +115,18 @@ describe('underwater look arrives with the lens',()=>{
 })
 
 import { afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { registerSunCover, sunCoverAt, syncSunCover, waterCausticCover } from '../../src/world/water/sunCover'
 import { COVER_BLOCK, beginSkyAccess, fillSkyAccess, setSkyAccessGrids, skyAccessTextureState } from '../../src/world/terrain/caves/skyAccessNodes'
 import type { AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 // The owner saw the bright network on beds no sun could reach (#1085): what lies in the shade of a
 // floe or a deck must take none, and the open bed beside it must keep all of its own.
+// The owner saw the network on the ceilings of underwater caves and the underside of ice: the size of the
+// normal's height scored a ceiling like a floor. Nothing outside a shader can ask it, so this reads the source.
+it('the caustics read which way a face looks, never only how level it is',()=>{
+ const source=readFileSync(new URL('../../src/world/water/underwater.ts',import.meta.url),'utf8')
+ expect(source).not.toMatch(/flatN\.y\.abs\(\)|abs\(flatN\.y\)/)
+})
 describe('the shade of what floats and stands over water, in the caustics',()=>{
  const NOON={x:0,y:1,z:0},SEA=0,WORLD=2048
  const square=[-1,-1,1,-1,1,1,-1,1]
@@ -158,6 +165,11 @@ describe('the shade of what floats and stands over water, in the caustics',()=>{
   const floe=cover(0,0,8,-1,true);look();floe.x=30
   look(0,0,NOON,1);expect(sunCoverAt(30,-8,0)).toBeGreaterThan(.9);expect(sunCoverAt(0,-8,0)).toBe(0)
   floe.x=-WORLD/2+10;look(WORLD/2-10,0,NOON,1);expect(sunCoverAt(WORLD/2+10,-8,0)).toBeGreaterThan(.9)
+ })
+ it('leaves a river bed above the sea alone, under a deck higher still',()=>{
+  cover(0,0,12,30);look()
+  expect(sunCoverAt(0,-3,0)).toBeGreaterThan(.9)
+  for(const bed of [1,5,20])expect(sunCoverAt(0,bed,0)).toBe(0)
  })
  it('is off with its setting and where no water carries caustics',()=>{
   cover(0,0,12,-2)

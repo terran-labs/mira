@@ -94,7 +94,8 @@ export const sunCoverLight = (p: N): N => Fn(() => {
     const entry = p.xz.add(slopeU.mul(depth)).toVar()
     const away = entry.sub(eyeU).toVar()
     const far2 = away.dot(away).toVar()
-    If(far2.lessThan(FADE_TO * FADE_TO), () => {
+    // The map is drawn for one water level. A river bed above it is another water's: it takes no shade from here.
+    If(far2.lessThan(FADE_TO * FADE_TO).and(depth.greaterThan(0)), () => {
       // An explicit level: this branch differs between pixels.
       const cell = coverTexel(entry.sub(mapU.xy).div(COVER_CELL)).toConst()
       const gap = depth.sub(cell.y).toVar()
@@ -229,6 +230,7 @@ function send(renderer: WebGPURenderer | undefined): void {
 export function sunCoverAt(x: number, y: number, z: number): number {
   if (!(mapValue.w > 0)) return 0
   const depth = mapValue.z - y
+  if (!(depth > 0)) return 0
   const entryX = x + slopeValue.x * depth, entryZ = z + slopeValue.y * depth
   const fx = (entryX - mapValue.x) / COVER_CELL, fz = (entryZ - mapValue.y) / COVER_CELL
   const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
