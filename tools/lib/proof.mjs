@@ -42,10 +42,10 @@ export const GROUPS = ['empty', 'github', 'nexus', 'word', 'here']
 const rank = (p) => GROUPS.indexOf(p.group)
 export const isArchive = (path) => /\.(tar|tgz|tar\.gz)$/.test(path)
 
-/** By checksum, where a reading has each content: { path, sha256 } of the file that is it or holds it. `only` says which files count. A result of the queue comes last: one that is kept takes room that the queue would clear. */
+/** By checksum, where a reading has each content: { path, sha256 } of the file that is it or holds it. `only` says which files count. A result of the queue comes first: its name belongs to one job, while anybody can write another file over a bundle or a build. */
 export function shelf(read, only = () => true) {
   const by = new Map()
-  for (const [path, f] of [...read].sort(([a], [b]) => isResult(a) - isResult(b))) if (f.sha256 && only(path, f)) for (const c of [f, ...(f.members ?? [])]) if (c.size && !by.has(c.sha256)) by.set(c.sha256, { path, sha256: f.sha256 })
+  for (const [path, f] of [...read].sort(([a], [b]) => isResult(b) - isResult(a))) if (f.sha256 && only(path, f)) for (const c of [f, ...(f.members ?? [])]) if (c.size && !by.has(c.sha256)) by.set(c.sha256, { path, sha256: f.sha256 })
   return by
 }
 
@@ -115,7 +115,7 @@ export function openNow(root, lsof = '/usr/sbin/lsof') {
 /**
  * Writes down what is about to go, before it goes: with this line it can be had again. `git cat-file blob <blob>` gives
  * back what GitHub proves, `nexus` names each file there that is now the last one, with its checksum, and `members` says
- * the same for each file of an archive. One list for every tool: what it names on Nexus must not be cleared there.
+ * the same for each file of an archive. `keptFor` is the thread that alone can release those on Nexus. One list for every tool: what it names on Nexus must not be cleared there.
  */
 export const gone = (root) => join(root, 'disk-clean', 'gone.jsonl')
 export function writeDown(root, row) {
@@ -130,18 +130,20 @@ export function writeDown(root, row) {
 }
 
 /**
- * Asks the queue on Nexus to keep these files, for the thread `by`, and returns those it promised, each as `<path>=<sha256>`.
- * A promise is the command ending 0 for that very file. A queue that has no such command, a place that is not lasting, or a
- * file that is not there or another one gives none. Only that thread can release them.
+ * Asks the queue on Nexus to keep these files, for the thread `by`, and puts what it said of each into `said`, by
+ * `<path>=<sha256>`: '' is its promise, anything else why there is none. Asks once for each. A promise is the command ending
+ * 0 for that very file. It holds against clearing, not against somebody who writes over the file, so the file is read after
+ * it. Only that thread can release it, and nothing here does.
  */
-export async function keep(places, by) {
-  const asked = [...new Set(places.filter((a) => lasting(a.path) && /^[0-9a-f]{64}$/.test(a.sha256)).map((a) => `${a.path}=${a.sha256}`))] // nothing else reaches the shell there
-  if (!asked.length) return new Set()
-  if (!/^[\w-]{8,}$/.test(by ?? '')) throw new Error('--by <thread id> must say for whom Nexus keeps the other copies')
-  const r = await run('ssh', [...SSH, `for f in ${asked.join(' ')}; do python3 mira-runner/nexus-queue.py keep --by ${by} "\${f#mira-queue/results/}" -- "the copy of files deleted on the Mac, #1063" > /dev/null && echo "KEPT $f"; done; echo END`], { limitMs: 900_000 })
+export async function keep(places, by, said = new Map()) {
+  const asked = [...new Set(places.filter((a) => lasting(a.path) && /^[0-9a-f]{64}$/.test(a.sha256)).map((a) => `${a.path}=${a.sha256}`))].filter((a) => !said.has(a)) // nothing else reaches the shell there
+  if (!asked.length) return said
+  if (!/^[0-9a-z][\w-]{7,}$/i.test(by ?? '')) throw new Error('--by <thread id> must say for whom Nexus keeps the other copies')
+  const r = await run('ssh', [...SSH, `for f in ${asked.join(' ')}; do if no=$(python3 mira-runner/nexus-queue.py keep --by ${by} "\${f#mira-queue/results/}" -- "the copy of files deleted on the Mac, #1063" 2>&1 > /dev/null); then echo "KEPT $f"; else printf 'NOT %s %s\\n' "$f" "$(printf %s "$no" | tr '\\n' ' ' | cut -c1-300)"; fi; done; echo END`], { limitMs: 900_000 })
   if (r.code || !r.out.endsWith('END\n')) throw new Error(`Nexus could not be asked to keep the other copies: ${r.err.split('\n').at(-1) || `ended ${r.code}`}`)
-  const said = new Set(r.out.split('\n').filter((l) => l.startsWith('KEPT ')).map((l) => l.slice(5)))
-  return new Set(asked.filter((a) => said.has(a)))
+  const lines = r.out.split('\n')
+  for (const a of asked) said.set(a, lines.includes(`KEPT ${a}`) ? '' : lines.find((l) => l.startsWith(`NOT ${a} `))?.slice(a.length + 5) || 'it gave no reason')
+  return said
 }
 
 /**
@@ -151,7 +153,7 @@ export async function keep(places, by) {
  * what is closed at that moment. A file on Nexus counts only when the queue keeps it for the thread `by`, and it is read after that. Returns { gone, stays: [{ path, why }] }.
  */
 export async function letGo(rows, { guards, groups, github, by, say = () => {} }) {
-  const went = [], stays = []
+  const went = [], stays = [], said = new Map(), promise = (a) => (isAbsolute(a.path) ? '' : said.get(`${a.path}=${a.sha256}`) ?? 'it cannot keep a file of that name')
   for (let i = 0; i < rows.length;) {
     const some = [], now = await guards(), open = openNow(now.root)
     for (let bytes = 0; i < rows.length && some.length < 400 && (!some.length || bytes + rows[i].size < 500e6); i++) { some.push(rows[i]); bytes += rows[i].size }
@@ -159,14 +161,14 @@ export async function letGo(rows, { guards, groups, github, by, say = () => {} }
     if (!allowed.length) continue
     const places = [...new Set(allowed.flatMap((f) => f.at.map((a) => a.path)))], there = places.filter((p) => !isAbsolute(p)), beside = places.filter((p) => isAbsolute(p))
     const mine = await contents({ whole: allowed.map((f) => f.path), open: true })
-    const kept = await keep(allowed.flatMap((f) => f.at), by)
-    const here = shelf(beside.length ? await contents({ whole: beside, open: true }) : new Map()), nexus = shelf(there.length ? await contents({ whole: there, open: true }, { nexus: true }) : new Map(), (path, f) => kept.has(`${path}=${f.sha256}`))
+    await keep(allowed.flatMap((f) => f.at), by, said)
+    const here = shelf(beside.length ? await contents({ whole: beside, open: true }) : new Map()), nexus = shelf(there.length ? await contents({ whole: there, open: true }, { nexus: true }) : new Map(), (path, f) => promise({ path, sha256: f.sha256 }) === '')
     for (const f of allowed) {
       const is = mine.get(f.path), s = lstatSync(f.path, { throwIfNoEntry: false })
       const same = is && s?.isFile() && !refuse(f.path, now) && is.sha256 === f.sha256 && ['size', 'mtimeMs', 'ctimeMs', 'ino'].every((k) => s[k] === f[k])
       const proof = same && proofs(f.twin ? { ...is, members: null } : is, { nexus, github, here, word: f.word, name: f.name, path: f.path }).find((p) => groups.includes(p.group))
-      if (!proof) { stays.push({ path: f.path, why: !same ? 'it is not the file that was listed' : f.at.some((a) => !isAbsolute(a.path) && !kept.has(`${a.path}=${a.sha256}`)) ? 'the queue on Nexus does not promise to keep its other copy' : 'its other copy is not there now' }); continue }
-      writeDown(now.root, { path: f.path, size: f.size, mode: (s.mode & 0o7777).toString(8), changed: s.mtime.toISOString(), sha256: is.sha256, blob: is.blob, proof: proof.group, nexus: proof.at.filter((a) => !isAbsolute(a.path)), here: proof.at.filter((a) => isAbsolute(a.path)), said: proof.group === 'word' ? f.word.said : undefined, members: proof.members })
+      if (!proof) { stays.push({ path: f.path, why: !same ? 'it is not the file that was listed' : f.at.some(promise) ? `the queue on Nexus does not promise to keep its other copy: ${promise(f.at.find(promise))}` : 'its other copy is not there now' }); continue }
+      writeDown(now.root, { path: f.path, size: f.size, mode: (s.mode & 0o7777).toString(8), changed: s.mtime.toISOString(), sha256: is.sha256, blob: is.blob, proof: proof.group, nexus: proof.at.filter((a) => !isAbsolute(a.path)), here: proof.at.filter((a) => isAbsolute(a.path)), said: proof.group === 'word' ? f.word.said : undefined, members: proof.members, keptFor: f.at.some((a) => !isAbsolute(a.path)) ? by : undefined })
       unlinkSync(f.path)
       went.push(f)
     }

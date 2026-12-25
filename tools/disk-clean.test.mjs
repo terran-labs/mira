@@ -90,25 +90,25 @@ test('lists every file with its proof, and lets go only of the proven ones of th
 
 // Bug: a file goes because a result, a bundle or a packed build on Nexus has it, and later a cleaning there takes that one.
 test('a file on Nexus proves another only while the queue promises to keep it', () => {
-  const w = world(), [film, both] = [randomBytes(150_000), randomBytes(150_000)], at = 'mira-queue/results/1224-000001-capture-a~2.tgz', build = 'mira-builds/pixel-a-dist.tgz', kept = join(w.home, 'mira-queue/keep.jsonl')
-  w.file('film.mp4', film); w.file('both.mp4', both); w.nexus('bundles/both.mp4', both); w.nexus('mira-queue/results/1224-000002-capture-b.txt', both)
+  const w = world(), [film, both] = [randomBytes(150_000), randomBytes(150_000)], at = 'mira-queue/results/1224-000001-capture-a~2.tgz', build = 'mira-builds/pixel-a-dist.tgz', twice = 'mira-queue/results/1224-000002-capture-b.txt', kept = join(w.home, 'mira-queue/keep.jsonl')
+  w.file('film.mp4', film); w.file('both.mp4', both); w.nexus('bundles/both.mp4', both); w.nexus(twice, both)
   w.file('page.js', 'let page'); w.nexus(build, readFileSync(w.tar('../build.tgz', { 'dist/page.js': 'let page' })))
   const whole = readFileSync(w.tar('../out.tgz', { 'out/film.mp4': film })), other = readFileSync(w.tar('../other.tgz', { 'film.mp4': film, 'more.txt': 'more' })); w.nexus(at, whole)
   const { path, plan, sum } = w.list({ go: [{ path: w.lane, there: [at, build] }] }), go = (...a) => w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus', ...a), row = (name) => plan.go.find((f) => f.path.endsWith(name))
   const all = ['both.mp4', 'film.mp4', 'page.js'], promised = () => readFileSync(kept, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
-  assert.deepEqual(all.map((f) => row(f).at[0].path), ['bundles/both.mp4', at, build])
+  assert.deepEqual(all.map((f) => row(f).at[0].path), [twice, at, build]) // anybody can write over a bundle
 
-  for (const by of [[], ['--by', 'a b; rm']]) { const r = spawnSync(process.execPath, [TOOL, '--delete', path, '--sha256', sum, '--groups', 'nexus', ...by], { cwd: w.repo, env: w.env, encoding: 'utf8' }); assert.equal(r.status, 1); assert.match(r.stderr, /--by <thread id> must say/) }
+  for (const by of [[], ['--by', 'a b; rm'], ['--by', '--groups']]) { const r = spawnSync(process.execPath, [TOOL, '--delete', path, '--sha256', sum, '--groups', 'nexus', ...by], { cwd: w.repo, env: w.env, encoding: 'utf8' }); assert.equal(r.status, 1); assert.match(r.stderr, /--by <thread id> must say/) }
   assert.deepEqual([w.left(), existsSync(w.log), existsSync(kept)], [all, false, false])
 
   // An older queue ends 1, and nothing goes.
-  w.nexus('no-keep', ''); assert.equal(go().stdout.split('the queue on Nexus does not promise').length, 4); assert.deepEqual([w.left(), existsSync(kept)], [all, false]); rmSync(join(w.home, 'no-keep'))
+  w.nexus('no-keep', ''); assert.equal(go().stdout.split('the queue on Nexus does not promise to keep its other copy: unknown command').length, 4); assert.deepEqual([w.left(), existsSync(kept)], [all, false]); rmSync(join(w.home, 'no-keep'))
   // The archive is another one now, with the film in it. Only what it promised for goes.
-  w.nexus(at, other); assert.match(go().stdout, /film\.mp4: the queue on Nexus does not promise/); assert.deepEqual([w.left(), promised().map((k) => k.file).sort()], [['film.mp4'], ['bundles/both.mp4', build]])
+  w.nexus(at, other); assert.match(go().stdout, /film\.mp4: the queue on Nexus does not promise .*: 1224-000001-capture-a~2\.tgz is another file nothing was changed/); assert.deepEqual([w.left(), promised().map((k) => k.file).sort()], [['film.mp4'], ['1224-000002-capture-b.txt', build]])
   // It promised, and by the time it is read the archive is another one, with the film in it but not kept.
   w.nexus(at, whole); w.nexus('swap', other); assert.match(go().stdout, /film\.mp4: its other copy is not there now/); assert.deepEqual(w.left(), ['film.mp4'])
   w.nexus(at, whole); assert.match(go().stdout, /1 files of/); assert.equal(existsSync(w.lane), false) // with its last file
-  assert.deepEqual(promised().at(-1), { file: at.split('/').at(-1), sha256: createHash('sha256').update(whole).digest('hex'), by: 'thread-of-mine' })
+  assert.deepEqual(promised().at(-1), { file: at.split('/').at(-1), sha256: createHash('sha256').update(whole).digest('hex'), by: 'thread-of-mine' }); assert.equal(w.gone().at(-1).keptFor, 'thread-of-mine')
 })
 
 // Bug: a lane says "I can build that again", and with it goes a draft, a commit, or what it has built since.
@@ -227,7 +227,11 @@ test('a file listed for its twin on Nexus wants the very same file there', async
   process.env.PATH = w.env.PATH; t.after(() => { process.env.PATH = path0 })
   const row = { ...walk(path).files[0], sha256: (await contents({ whole: [path] })).get(path).sha256, at: [{ path: 'bundles/other.tgz', sha256: (await contents({ whole: [join(w.home, 'bundles/other.tgz')] })).get(join(w.home, 'bundles/other.tgz')).sha256 }] }, go = (more) => letGo([{ ...row, ...more }], { guards: () => guardsOf(w.repo), groups: ['nexus'], by: 'thread-of-mine' })
   // Bug: a name from a plan is run as a command on Nexus.
-  assert.match((await go({ at: [{ ...row.at[0], path: 'bundles/a$(touch owned).tgz' }] })).stays[0].why, /does not promise/); assert.equal(existsSync(join(w.home, 'owned')), false)
+  assert.match((await go({ at: [{ ...row.at[0], path: 'bundles/a$(touch owned).tgz' }] })).stays[0].why, /does not promise .*: it cannot keep a file of that name/); assert.equal(existsSync(join(w.home, 'owned')), false)
   assert.deepEqual((await go({ twin: true })).stays.map((x) => x.why), ['its other copy is not there now'])
+  // Bug: a long run has the queue read the same archive again for every few hundred files.
+  for (let i = 0; i < 401; i++) w.file(`many/${i}.txt`, 'one')
+  const many = walk(join(w.lane, 'many')).files.map((f) => ({ ...f, sha256: createHash('sha256').update('one').digest('hex'), at: row.at })), list = join(w.home, 'mira-queue/keep.jsonl'); rmSync(list)
+  assert.deepEqual([(await letGo(many, { guards: () => guardsOf(w.repo), groups: ['nexus'], by: 'thread-of-mine' })).gone.length, readFileSync(list, 'utf8').trim().split('\n').length], [401, 1])
   assert.deepEqual([existsSync(path), (await go({})).gone.length, existsSync(path)], [true, 1, false])
 })

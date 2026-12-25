@@ -5,7 +5,7 @@ a = sys.argv[1:]
 if os.path.exists('no-keep') or a[:2] != ['keep', '--by'] or a[4] != '--' or not a[5]: sys.exit('unknown command')
 name, sha = a[3].split('=')
 path = name if name.startswith(('bundles/', 'mira-builds/')) else 'mira-queue/results/' + name
-if not os.path.isfile(path) or hashlib.sha256(open(path, 'rb').read()).hexdigest() != sha: sys.exit('nothing was changed')
+if not os.path.isfile(path) or hashlib.sha256(open(path, 'rb').read()).hexdigest() != sha: sys.exit(name + ' is another file' + chr(10) + 'nothing was changed')
 open('mira-queue/keep.jsonl', 'a').write(json.dumps({'file': name, 'sha256': sha, 'by': a[2]}) + chr(10))
 if os.path.exists('swap'): os.replace('swap', path)
 print('1 files are kept')
