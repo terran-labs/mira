@@ -30,13 +30,9 @@ const ivory = color(0xffefc7), honey = color(0xe9a049), umber = color(0x966537)
 const crease = color(0x482b26)
 const pupil = color(0x0d1926), lid = color(0xa68156), gold = color(0xf7d57c), white = color(0xe9e9e7)
 
-const fan: Paint = (_p, top, side, t) => mix(honey, ivory,
-  .18 + .44*smooth(t,.35,.96) + .25*Math.cos(14*top)*Math.abs(side))
-
 // Shape each section before the loft binds the skin and computes its normals.
 // The upper half keeps its eye sockets. The keel lifts clear of the tail and lips.
 const shapeAndPaint: Paint = (p, top, side, t) => {
-  if (p.x < -.088) return fan(p,top,side,1-t*4)
   if (p.y < 0) p.y *= 1 - .4*smooth(p.x,-.089,-.056)*(1-smooth(p.x,.072,.09))
   const base = white.clone()
 
@@ -52,7 +48,7 @@ const shapeAndPaint: Paint = (p, top, side, t) => {
 
 // The two faces meet along the rim. Light rays cross the darker membrane
 // from a common root buried in the same bending skin as the tail stock.
-function medianFins(hold: Hold, steps: number) {
+function fins(hold: Hold, steps: number, side = 0) {
   const positions: number[] = [], colors: number[] = [], indices: number[] = []
   const slots: number[] = [], weights: number[] = [], shares: Shares = new Map()
   const vertex = (p: THREE.Vector3, shade: THREE.Color) => {
@@ -62,7 +58,34 @@ function medianFins(hold: Hold, steps: number) {
     hold.weigh(p, 1, shares)
     grip(shares, hold.bones, slots, weights)
   }
-  for (const s of sides) for (const face of sides) {
+  // One row of vertices two thirds of the way out lets the membrane
+  // thin to a shared edge. Only the colour varies from ray to ray.
+  const fan = (base: THREE.Vector3, reach: THREE.Vector3, arc: THREE.Vector3, height: number) => {
+    const normal = new THREE.Vector3().crossVectors(reach, new THREE.Vector3(0,1,0)).normalize()
+    for (const face of sides) {
+      const start = positions.length / 3
+      vertex(base, honey)
+      for (let i = 0; i <= steps; i++) {
+        const t = i/steps, angle = 3.8*(t-.5)
+        const rim = base.clone().add(reach).addScaledVector(arc, Math.cos(angle))
+        rim.y += height*Math.sin(angle)
+        const mid = base.clone().lerp(rim, 2/3).addScaledVector(normal, face*.0015*Math.sin(t*Math.PI))
+        vertex(mid, mix(honey, ivory, i%2 ? .12 : .78))
+        vertex(rim, mix(honey, ivory, i%2 ? .35 : .96))
+        if (!i) continue
+        const a = start+2*i-1
+        if (face > 0) indices.push(start,a,a+2, a,a+1,a+2, a+1,a+3,a+2)
+        else indices.push(start,a+2,a, a,a+2,a+1, a+1,a+2,a+3)
+      }
+    }
+  }
+  const V = THREE.Vector3
+  if (side) {
+    fan(new V(.005,-.003,side*.044), new V(-.011,0,side*.021), new V(-.015,0,side*.014), .017)
+  } else {
+    fan(new V(-.079,.007,0), new V(-.053,0,0), new V(-.022,0,0), .030)
+  }
+  if (!side) for (const s of sides) for (const face of sides) {
     const start = positions.length / 3
     vertex(new THREE.Vector3(-.059, .007+s*.009, face*.0015), honey)
     for (let i = 0; i <= steps; i++) {
@@ -88,7 +111,8 @@ function medianFins(hold: Hold, steps: number) {
 }
 
 export function pufferSkin(ctx: Coat, j: PufferJoints) {
-  if (!ctx.batch) throw new Error('The pufferfish needs a batch for its bending fins')
+  const batch = ctx.batch
+  if (!batch) throw new Error('The pufferfish needs a batch for its bending fins')
   // The eyes and beak follow the head. Keep the belly between the two spine bends.
   const root = j.body.parent!, V = THREE.Vector3
   const belly = strand(root, j.body, [
@@ -104,10 +128,9 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
   ])
   const body = new Sculpt(ctx, j.body, 'White spotted puffer', false, hold)
   // Keep the eye and mouth on the same patch of skin as the sides
-  // narrow. The outer arc of the tail survives alternate rings dropping.
+  // narrow. The fin grows from inside the narrow tail stock.
   body.loft([
-    [-.154,.007,0,.002,.0006],[-.151,.007,0,.016,.0015],[-.144,.007,0,.026,.002],
-    [-.134,.007,0,.030,.003],[-.121,.007,0,.026,.004],[-.098,.007,0,.013,.005],[-.085,.007,0,.011,.009],
+    [-.101,.007,0,.010,.002],[-.094,.007,0,.012,.005],[-.085,.007,0,.011,.009],
     [-.069,.008,0,.021,.018],[-.052,.006,0,.035,.031],[-.042,.0045,0,.0418,.038],
     [-.031,.003,0,.048,.044],[-.019,.0018,0,.0535,.0495],[-.008,.001,0,.057,.053],
     [.004,0,0,.0593,.055],[.017,0,0,.060,.056],[.028,0,0,.059,.055],
@@ -116,9 +139,12 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
     [.090,.005,0,.013,.018],[.095,.005,0,.006,.012],
     [.0974,.005,0,.003,.0105],[.098,.005,0,.0009,.009],
   ], shapeAndPaint, { rings: 22, nearRings: ctx.mobile ? 18 : 26, steps: 1, fixedUp: [0,1,0] })
-  if (!ctx.batch.worn) ctx.batch.add(j.body, false, [ctx.mobile ? 18 : 28, 16, 6].map(n => medianFins(hold, n)), {
-    root, bones: hold.bones, frame: restOf(j.body,root), rests: hold.bones.map(b => restOf(b,root)),
-  })
+  const addFins = (skin: Hold, counts: number[], side = 0) => {
+    if (!batch.worn) batch.add(j.body, false, counts.map(n => fins(skin, n, side)), {
+      root, bones: skin.bones, frame: restOf(j.body,root), rests: skin.bones.map(b => restOf(b,root)),
+    })
+  }
+  addFins(hold, [ctx.mobile ? 24 : 32, 16, 6])
   function pectoral({ base, upper, lower }: PufferJoints['finL'], s: number) {
     // The buried end follows the same skin as the flank. Out past the
     // gill the rays fan apart, with the middle shared between them.
@@ -128,11 +154,8 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
       { bone: upper, at: new V(0,0,s*.069), way: out, soft: .009 },
       { bone: lower, at: base.position, way: new V(0,-1,0), soft: .014 },
     ])
-    const fin = new Sculpt(ctx, base, 'Golden pectoral', false, blade)
-    fin.loft([[0,0,-s*.006,.005,.003],[0,0,s*.006,.009,.004],[-.006,0,s*.021,.017,.003],
-      [-.016,0,s*.032,.015,.002],[-.026,0,s*.035,.004,.001]],
-    fan, { axis: [-s,0,0], rings: 10, nearRings: ctx.mobile ? 7 : 10, steps: 3 })
-    return fin.finish()
+    addFins(blade, [ctx.mobile ? 18 : 26, 12, 8], s)
+    return base
   }
   function eye(pivot: THREE.Group, s: number) {
     const eye = new Sculpt(ctx, pivot, 'Puffer eyes', true)
@@ -142,7 +165,7 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
       [.0077,.0035,s*.0112,.014],[.009,.0041,s*.013,.0115],
       [.0101,.0046,s*.0147,.009],[.011,.005,s*.016,.002],
     ], (_p,top,_side,t) => [umber,lid,mix(gold,lid,smooth(top,.3,1)),gold,pupil,pupil][Math.round(t*5)].clone(),
-    { axis: [-s,0,.69], rings: 10, nearRings: ctx.mobile ? 13 : 17, steps: 1, near: 'only' })
+    { axis: [-s,0,.69], rings: 10, nearRings: ctx.mobile ? 24 : 17, steps: 1, near: 'only' })
     eye.oval([.013,.009,s*.012],[.0024,.0022,.0021],0xfcffff,0,5,'only')
     return eye.finish()
   }
