@@ -2,7 +2,7 @@
  * World arch (#993): the first drive. A buggy leaves the landing on Alpine, drives to the arch
  * and through it, and comes out on the world it shows.
  *
- *   node tools/dev/world-arch/first-drive.mjs <out-dir> [--clip] [--drive-on]
+ *   node tools/dev/world-arch/first-drive.mjs <out-dir> [--clip] [--drive-on [--look]]
  *
  * With $NEXUS_URL set it uses that server and starts none (the dev server starts the room server).
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -53,6 +53,10 @@
  * failure: in-lava.png or in-water.png shows whether the picture has them. A clip shows how it looks and not how smooth it is: under
  * the film's clock the rest of the world is built between two of its frames.
  *
+ * It is a failure too when the camera does not stand on the car as it did at the plane once the driver is let go; the
+ * ON camera lines give both, and the length of its arm on either side. With --look the driver turns the view 50 degrees
+ * aside and 14 down before the plane: seen straight from behind, a camera that starts again behind the car would pass.
+ *
  * $ARCH_SPEED is the speed to hold on the way in, m/s (default 16).
  *
  * $ARCH_FROM names the world it starts on (a recipe id, default alpine) and $ARCH_TO the world to
@@ -102,6 +106,8 @@ const room = `archdrive${Date.now().toString(36)}`
 const SITE_LIMIT_MS = 5000
 const clip = process.argv.includes('--clip')
 const driveOn = process.argv.includes('--drive-on')
+// A driver who looks aside and down a second before the plane, and has not let the view swing back by the far side.
+const lookAside = process.argv.includes('--look') ? { at: 16, round: 50, up: -14 } : null
 const holdFrames = !clip && !driveOn && process.env.ARCH_HOLD_FRAMES === '1'
 const profiled = !clip && process.env.ARCH_PROFILE === '1'
 const speedLimit = Number(process.env.ARCH_SPEED) || 16
@@ -517,7 +523,7 @@ try {
   if (driveOn) {
     await page.evaluate(`void (window.__archTick = ${tick})`)
     await page.evaluate(installShots)
-    await page.evaluate(recordCrossing, { approach: [60, 25, 8], on: [0, 0.3, 0.6, 1, 1.5, 2], dissolve: [0, 0.15, 0.3, 0.45, 0.6, 1] })
+    await page.evaluate(recordCrossing, { approach: [60, 25, 8], on: [0, 0.3, 0.6, 1, 1.5, 2], dissolve: [0, 0.15, 0.3, 0.45, 0.6, 1], look: lookAside })
   }
   if (clip) await film()
   else await drive()

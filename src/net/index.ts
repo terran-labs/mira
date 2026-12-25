@@ -2773,8 +2773,9 @@ export class NetClient implements System {
     // Same-world rebuilds (such as graphics quality steps) temporarily respawn local bots onto the
     // new ground; keep requested slots alive on the server so room trait/kind overrides survive.
     this.botRefillUntil = entered ? 0 : performance.now() + 4500
-    // A different world: our pad. The same world rebuilt: where we are (seatAfterRebuild).
-    if (this.everWelcomed) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
+    // A different world: our pad. The same world rebuilt: where we are (seatAfterRebuild). Held between
+    // worlds (#993): the arch has just put the vehicle in its ring, and the room may answer before the ground comes.
+    if (this.everWelcomed && !this.ctx.arrivalHeld?.()) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
     const h = (x: number, z: number) => this.ctx.terrain.heightAt(x, z)
     for (const r of this.remotes.values()) {
       const preserveNewest = !entered || r.lastPushedAt >= this.welcomedAt
