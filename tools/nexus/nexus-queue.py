@@ -485,21 +485,25 @@ def needs_of(job, said):
     """The results that must stay whole until this job has ended: those it was added with, and every id that it names somewhere. It ends
     the command when one of them is not there, or when the job may read any and says of none."""
     text = '\n'.join(reads(job))
-    named = {i for i in re.findall(nexus_keep.RESULT, text) if (RESULTS / f'{i}.tgz').exists() or (RESULTS / f'{i}{nexus_keep.THIN}').exists()}
+    there, comes = lambda i: (RESULTS / f'{i}.tgz').exists(), lambda i: any((d / f'{i}.json').exists() for d in (WAITING, RUNNING))
+    named = {i for i in re.findall(nexus_keep.RESULT, text) if there(i) or comes(i) or (RESULTS / f'{i}{nexus_keep.THIN}').exists()}
     how = 'Say which results it unpacks, or none: add --needs <id>[,<id>...] ... or add --needs none ...'
-    if said is None and not named and re.search(r'mira-queue|nexus-(?:queue|result)\.py', text):
-        sys.exit(f'this job or a script of it speaks of the queue\'s own folder, so it may read any old result, and those lose their pictures after a while. Nothing was added. {how}')
+    if said is None and nexus_keep.may_read_any(text):
+        sys.exit("this job or a script of it speaks of the queue's own folder and not only of results that it names in full, so it may read any old one, and those lose their pictures "
+                 f"after a while. Nothing was added. {how}{' It names these itself, and they count in any case: ' + ' '.join(sorted(named)) if named else ''}")
     for i in sorted(set(said or ()) | (named if said is None else set())):
-        if (RESULTS / f'{i}{nexus_keep.THIN}').exists():
+        if (RESULTS / f'{i}{nexus_keep.THIN}').exists() and not there(i):
             sys.exit(f'the pictures of {i} were removed, so nothing was added. The rest is in ~/mira-queue/results/{i}{nexus_keep.THIN}, and its first file says how to make them again. If the rest is enough, read that one and say --needs none')
-        if not ((RESULTS / f'{i}.tgz').exists() or any((d / f'{i}.json').exists() for d in (WAITING, RUNNING))):
+        if not (there(i) or comes(i)):
             sys.exit(f'there is no result {i} and no job that will make it, so nothing was added. {how}')
     gone = [n for n in dict.fromkeys(re.findall(r'mira-out/([\w~-][\w.~-]*)', text)) if n != (job['args'] + [''])[1] and not (HOME / 'mira-out' / n).exists()]
     tidied = (ROOT / 'tidied.tsv').read_text(errors='replace') if gone and (ROOT / 'tidied.tsv').exists() else ''
     for n, tgz in ((n, line.split('\t')[4]) for n in gone[:5] for line in tidied.splitlines()[::-1] if line.split('\t')[1:2] == [n]):
-        print(f'~/mira-out/{n} is gone and its archive is {tgz}. Unpack it in the command itself: mkdir -p ~/mira-out/{n} && tar -xzf ~/mira-queue/results/{tgz} -C ~/mira-out/{n} --strip-components 1 out', file=sys.stderr)
+        thin = re.sub(r'\.tgz$', nexus_keep.THIN, tgz)
+        print(f'~/mira-out/{n} is gone and its archive has lost its pictures. The rest is in ~/mira-queue/results/{thin}, and its first file says how to make them again' if (RESULTS / thin).exists() and not (RESULTS / tgz).exists() else
+              f'~/mira-out/{n} is gone and its archive is {tgz}. Unpack it in the command itself: mkdir -p ~/mira-out/{n} && tar -xzf ~/mira-queue/results/{tgz} -C ~/mira-out/{n} --strip-components 1 out', file=sys.stderr)
         break
-    return sorted({*(said or ()), *named} - {i for i in named if not (RESULTS / f'{i}.tgz').exists()})
+    return sorted({*(said or ()), *named} - {i for i in named if not there(i) and not comes(i)})
 
 
 def add(kind, args, by=None, base=False, here=False, away=False, night=False, lone=False, replaces=None, needs=None):
@@ -1419,7 +1423,6 @@ def work(hours, memory):
             elif (measure or over > cleaned and at - tidied > TIDY_AFTER_S) and (RUNNER / 'nexus-tidy.py').exists():
                 tidied, whole, cleaned = at, at if measure else whole, over
                 tidy = subprocess.Popen(['nice', '-n', '15', sys.executable, '-I', str(RUNNER / 'nexus-tidy.py'), *(['--all'] if measure else [])], stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-        nexus_space.stays_open()
         if not ending:
             box.look()
             now = [j for j in jobs(RUNNING) if 'type' in j and not j.get('host')]  # another worker's too, while it finishes
@@ -1461,6 +1464,7 @@ def work(hours, memory):
                 elif time.time() - held_at > HOLD_S or hold['empty'] and time.time() - hold['empty'] > HOLD_EMPTY_S:
                     print(f"[queue {time.strftime('%H:%M:%S')}] {hold['id']} held the line for {(time.time() - held_at) / 60:.0f} minutes: load {load_now():.0f}, {len(kinds)} of ours still running", flush=True)
                     hold = cost_next = None
+            nexus_space.stays_open(held=not short and bool(why or hold or emptying or 'cost' in kinds))
             if why or short:
                 by, says = '+'.join(filter(None, ('space' if short else '', by))), ' and '.join(filter(None, (short, why)))
                 if not gate or gate['by'] != by:  # once for each hold, and again when what holds it changes

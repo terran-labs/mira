@@ -65,6 +65,11 @@ def kept():
     return {f: who for f, who in held.items() if who}
 
 
+def may_read_any(text):
+    """Whether a text may reach a result that it does not name in full: `results/$i.tgz`, `results/*`, `cd ~/mira-queue`, `nexus-queue.py ended`."""
+    return bool(re.search(r'mira-queue|nexus-(?:queue|result)\.py', re.sub(r'mira-queue/+results/+' + RESULT + r'(?![0-9a-z~])', '', text)))
+
+
 def place(name):
     """Where a kept file lies: a result in its folder, everything else by its way from our home folder."""
     return HOME / name if '/' in name else RESULTS / name

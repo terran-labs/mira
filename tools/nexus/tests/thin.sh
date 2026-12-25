@@ -31,13 +31,14 @@ made() {
 # job <id> <command>: one that was added before the queue asked for the needs. With a third word it has them.
 job() { python3 -I -c 'import json, sys; print(json.dumps({"id": sys.argv[1], "added": 1, "args": ["abc", "x", "--", sys.argv[2]], **({"needs": sys.argv[3].split()} if sys.argv[3:] else {})}))' "$@" 2>/dev/null | grep '^{' > "$W/$1.json"; }
 got() { tar -xzOf "$(rest "$1")" "$2" 2>/dev/null; }
-P=1224-1000; plain=${P}00-capture-aaaaaaaa1; small=${P}01-capture-aaaaaaaa2; mine=${P}02-capture-aaaaaaaa3; both=${P}03-capture-aaaaaaaa4~2; named=${P}04-capture-aaaaaaaa5; needs=${P}05-capture-aaaaaaaa6
-cut=${P}06-capture-aaaaaaaa7; young=${P}07-capture-aaaaaaaa8; late=${P}08-capture-aaaaaaaa9; bare=${P}09-run-aaaaaaaa1; hard=${P}10-capture-aaaaaaaa1; byhand=pictures-of-mine; nojob=${P}11-capture-aaaaaaaa1; lost=${P}12-capture-aaaaaaaa1
+P=1224-1000; plain=${P}00-capture-aaaaaaaa1; small=${P}01-capture-aaaaaaaa2; mine=${P}02-capture-aaaaaaaa3; both=${P}03-capture-aaaaaaaa4~2; named=${P}04-capture-aaaaaaaa5; needs=${P}05-capture-aaaaaaaa6; next=${P}50-capture-aaaaaaaa1
+cut=${P}06-capture-aaaaaaaa7; young=${P}07-capture-aaaaaaaa8; late=${P}08-capture-aaaaaaaa9; bare=${P}09-run-aaaaaaaa1; hard=${P}10-capture-aaaaaaaa1; byhand=pictures-of-mine; nojob=${P}11-capture-aaaaaaaa1; lost=${P}12-capture-aaaaaaaa1; locked=${P}13-capture-aaaaaaaa1; stray=${P}14-capture-aaaaaaaa1
 made $plain plain; made $small small 1000; for i in mine both named needs nojob hard; do made "${!i}" "f-$i"; done; rm "$Q/done/$nojob.json"; cp "$(at $nojob)" "$(at $byhand)"; made $lost f-lost 300000 "$(printf '%040d' 7)"
+made $stray f-stray 300000 "$(G commit-tree 'HEAD^{tree}' -m 'on no branch' < /dev/null)"; made $locked f-locked; chflags uchg "$(at $locked)"
 made $cut f-cut; head -c 250000 "$(at $cut)" > "$H/half"; mv "$H/half" "$(at $cut)"
 made $bare f-bare; rm "$H/w/out/b.MP4" "$H/w/out/shots/a.png"; head -c 300000 /dev/urandom > "$H/w/out/dist.tgz"; tar -C "$H/w" -czf "$(at $bare)" log.txt out
 made $hard f-hard; ln "$H/w/out/shots/a.png" "$H/w/out/same.dat"; tar -C "$H/w" -czf "$(at $hard)" log.txt out
-for i in plain small mine both named needs cut bare hard byhand nojob lost; do noted $i; done; tar -tzf "$(at $plain)" | grep -v 'a.png\|b.MP4' | sort > "$H/should.txt"
+for i in plain small mine both named needs cut bare hard byhand nojob lost locked stray; do noted $i; done; tar -tzf "$(at $plain)" | grep -v 'a.png\|b.MP4' | sort > "$H/should.txt"
 sleep 4
 tidy > "$H/none.txt"; ok 'without a keep list nothing goes' 'grep -q "^nothing is removed, because the list of what threads keep is missing" "$H/none.txt" && same plain'
 queue list > "$H/list.txt"; ok 'and the list of the jobs says that nothing is cleaned' 'grep -q "^nothing is cleaned, because the list" "$H/list.txt"'
@@ -56,12 +57,13 @@ queue keep --by thread-one "$mine" -- again > /dev/null; ok 'and keeping it once
 job 9-named "tar -xzf ~/mira-queue/results/$named.tgz"; job 9-needs 'node shots.mjs' "$needs"
 rm "$Q/open.json"; CLOSED=1; tidy > "$H/o1.txt"; ok 'nothing goes when nobody can say how long the worker ran' 'same plain && grep -q "^archives: .*open.json" "$H/o1.txt"'
 opened 90000:80000 1:0; tidy > "$H/o2.txt"; ok 'nor when it did not run while the archive grew old' 'same plain && grep -q "^took the pictures out of 0 archives, 0.00 GiB; 0 were old enough" "$H/o2.txt"'; CLOSED=
-tidy --look > "$H/look.txt"; ok '--look changes nothing' 'grep -q "^would take the pictures out of 1 archives" "$H/look.txt" && same plain'
+tidy --look > "$H/look.txt"; ok '--look changes nothing and names each one' 'grep -q "^would take the pictures out of 1 archives" "$H/look.txt" && grep -q "^would take 2 pictures, 0.3 MB, out of $plain.tgz, 0.3 MB$" "$H/look.txt" && same plain'
 
 # A job of the time before `needs` that may unpack any of them keeps them all.
 all() { job 9-any "$1"; tidy > "$H/any.txt"; ok "an older job without needs keeps all of them whole: $1" 'same plain && grep -q "^took the pictures out of 0 archives.*9-any may need any" "$H/any.txt"'; rm "$W/9-any.json"; }
 echo 'tar -xzf ~/mira-queue/results/$1.tgz' > "$H/go.sh"
 all 'for i in a b; do tar -xzf ~/mira-queue/results/$i.tgz; done'; all 'bash ~/go.sh a'; all 'python3 ~/mira-runner/nexus-queue.py ended'
+all "tar -xzf ~/mira-queue/results/$named.tgz; for i in a; do tar -xzf ~/mira-queue/results/\$i.tgz; done"
 echo '{"id": "9"' > "$W/9-half.json"; tidy > "$H/any.txt"; ok 'and so does one whose record cannot be read' 'same plain && grep -q "9-half may need any" "$H/any.txt"'; rm "$W/9-half.json"
 
 # Now the pictures go.
@@ -71,8 +73,8 @@ ok 'and nothing else, whatever its name ends in' 'tar -tzf "$(rest $plain)" | ta
 ok 'its first file says what went and how to make it again' '[ "$(tar -tzf "$(rest $plain)" | head -1)" = PICTURES-REMOVED.txt ] && got $plain PICTURES-REMOVED.txt | grep -q "^300000	out/shots/a.png$" && got $plain PICTURES-REMOVED.txt | grep -q "$C.*node shots.mjs"'
 ok 'and the log has its size and its old sha256' 'grep -q "	$plain.tgz	[0-9]*	[0-9]*	2	$sha_plain$" "$Q/pictures-removed.tsv" && [ "$(grep -c . "$Q/pictures-removed.tsv")" = 1 ]'
 for i in "small: it is small" "mine: a thread keeps it" "both: another thread still keeps it" "named: a waiting job names it" "needs: a waiting job needs it" "cut: it cannot be read to its end" "young: it is young" "bare: there is no picture in it" \
-  "hard: a file in it is a link to a picture" "byhand: somebody put it there by hand" "nojob: no job is known that made it" "lost: its commit is no longer here"; do ok "stays whole, ${i#*: }" "same ${i%%:*}"; done
-ok 'and for these very reasons, with nothing left lying about' 'grep -q "kept by a thread.: 2" "$H/said.txt" && grep -q "needed by a job.: 2" "$H/said.txt" && grep -q "an error.: 2" "$H/said.txt" && grep -q "commit is no longer here.: 2" "$H/said.txt" && grep -q "no picture in it.: 1" "$H/said.txt" && [ -z "$(ls -A "$R" | grep "^\..*thin")" ]'
+  "hard: a file in it is a link to a picture" "byhand: somebody put it there by hand" "nojob: no job is known that made it" "lost: its commit is no longer here" "stray: its commit is on no branch" "locked: somebody locked it, although it is on no list"; do ok "stays whole, ${i#*: }" "same ${i%%:*}"; done
+ok 'and for these very reasons, with nothing left lying about' 'grep -q "kept by a thread.: 2" "$H/said.txt" && grep -q "needed by a job.: 2" "$H/said.txt" && grep -q "an error.: 2" "$H/said.txt" && grep -q "commit is on no branch here.: 3" "$H/said.txt" && grep -q "locked.: 1" "$H/said.txt" && grep -q "no picture in it.: 1" "$H/said.txt" && [ -z "$(ls -A "$R" | grep "^\..*thin")" ]'
 tidy > "$H/twice.txt"; ok 'the next run finds nothing more to do' 'grep -q "^took the pictures out of 0 archives" "$H/twice.txt" && [ "$(grep -c . "$Q/pictures-removed.tsv")" = 1 ]'
 queue keep --by thread-one "$plain" -- too late > "$H/k6.txt"; ok 'one that has lost its pictures cannot be kept, and that is said' 'grep -q "^$plain.tgz is not there, its pictures were removed and the rest is in $plain.no-pictures.tar.gz" "$H/k6.txt"'
 printf '%s\n' "{\"id\": \"$plain\", \"finished\": 1, \"result\": \"$(at $plain)\"}" "{\"id\": \"$mine\", \"finished\": 2, \"result\": \"$(at $mine)\"}" > "$Q/ended.jsonl"; queue ended --since 0 > "$H/ended.txt"
@@ -87,7 +89,10 @@ done
 add --needs none run $C 9-look -- 'cat ~/mira-queue/ended.jsonl' > "$H/a.txt"; ok 'and takes it with --needs none' '[ "$(in_line)" = nothing ]'; no_jobs
 add run $C 9-look -- 'node tools/shots.mjs' > "$H/a.txt"; ok 'one that says nothing of old results is not asked' '[ "$(in_line)" = nothing ]'; no_jobs
 add run $C 9-look -- "tar -xzf ~/mira-queue/results/$needs.tgz" > "$H/a.txt"; ok 'an id in the command counts by itself' '[ "$(in_line)" = $needs ]'; no_jobs
-echo "$needs $named" > "$H/lists/ids.txt"; add run $C 9-look -- 'for i in $(cat ~/lists/ids.txt); do tar -xzf ~/mira-queue/results/$i.tgz; done' > "$H/a.txt"; ok 'and so do those in a list that it names' '[ "$(in_line)" = "$named $needs" ]'
+echo '{}' > "$Q/running/$next.json"; add run $C 9-look -- "tar -xzf ~/mira-queue/results/$needs.tgz; tar -xzf ~/mira-queue/results/$next.tgz" > "$H/a.txt"; ok 'and so does a second one whose job has not ended yet' '[ "$(in_line)" = "$needs $next" ]'; no_jobs; rm "$Q/running/$next.json"
+add run $C 9-look -- "tar -xzf ~/mira-queue/results/$needs.tgz; for i in a; do tar -xzf ~/mira-queue/results/\$i.tgz; done" > "$H/a.txt"; ok 'but one id does not speak for what a variable may name beside it' 'none && grep -q "Nothing was added. .*It names these itself, and they count in any case: $needs$" "$H/a.txt"'; no_jobs
+echo "$needs $named" > "$H/lists/ids.txt"; L='for i in $(cat ~/lists/ids.txt); do tar -xzf ~/mira-queue/results/$i.tgz; done'; add run $C 9-look -- "$L" > "$H/a.txt"; ok 'one that reads its ids from a list is asked, and told what the list says' 'none && grep -q "they count in any case: $named $needs$" "$H/a.txt"'
+add --needs none run $C 9-look -- "$L" > "$H/a.txt"; ok 'and those in the list count, whatever it says' '[ "$(in_line)" = "$named $needs" ]'
 J=$(ls "$W" | head -1); queue next --by thread-lead "${J%.json}" the lead > /dev/null; ok 'they stay with it when it is marked' '[ "$(in_line)" = "$named $needs" ] && grep -q "\"next\": true" "$W/$J"'
 tidy > "$H/n1.txt"; ok 'and hold those results whole' 'same named && same needs && grep -q "needed by a job.: 2" "$H/n1.txt"'; no_jobs
 J=$(add --needs $needs capture $C 9-lent -- 'node a.mjs' | tail -1); queue beat m5 > /dev/null; queue lend m5 capture > "$H/lent.txt"; [ -e "$Q/running/$J.json" ] && queue returned "$J" again > /dev/null
@@ -135,5 +140,31 @@ made $young f-one; sleep 4; NEXUS_TIDY_THIN_MOST=1 tidy > "$H/most.txt"
 ok 'one run takes only so many, the oldest first, and the rest wait for the next' 'grep -q "^took the pictures out of 1 .*their turn comes with the next run" "$H/most.txt" && [ "$(ls "$R" | grep -c "no-pictures")" = 2 ]'
 cp "$Q/keep.jsonl" "$H/list"; printf '{"file": "12' >> "$Q/keep.jsonl"; tidy > "$H/torn.txt"
 ok 'nothing goes while a line of the keep list cannot be read' 'grep -q "^nothing is removed" "$H/torn.txt" && [ "$(ls "$R" | grep -c "no-pictures")" = 2 ]'; cp "$H/list" "$Q/keep.jsonl"
+
+# A run that is cut off keeps what it did, and our home folder was measured before: without that the queue stops after four hours (KNOWN_S).
+no_jobs; for i in 1 2 3 4 5 6 7; do made ${P}2$i-capture-aaaaaaaa1 f-2$i; done; sleep 4; opened 90000:0; thin_ones() { ls "$R" | grep -c 'no-pictures'; }; WAS=$(thin_ones); rm -f "$Q/tidy-bare.json" "$Q/space.json"
+python3 -I - "$HERE" > "$H/killed.txt" 2>&1 <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('tidy', f'{sys.argv[1]}/nexus-tidy.py')
+t = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(t)
+was, n = t.thinned, 0
+
+
+def thinned(*a):
+    global n
+    n += 1
+    if n == 7:
+        os._exit(9)
+    was(*a)
+
+
+t.thinned = thinned
+sys.argv = ['nexus-tidy.py', '--all']
+t.main()
+PY
+RC=$?; ok 'a run that is cut off at the seventh has put five in place, measured our home folder and remembers which have no picture' '[ "$RC" = 9 ] && [ "$(thin_ones)" = $((WAS + 5)) ] && [ -e "$Q/space.json" ] && grep -q "$bare.tgz" "$Q/tidy-bare.json"'
+NEXUS_TIDY_THIN_FOR_S=0.000001 tidy > "$H/budget.txt"; ok 'one whose time is up ends with what it has begun' '[ "$(thin_ones)" = $((WAS + 6)) ] && grep -q "their turn comes with the next run" "$H/budget.txt"'
+tidy > "$H/rest.txt"; ok 'and the next one does the rest, with nothing left lying about' '! ls "$R" | grep -q "^${P}2.*tgz" && ! grep -q "their turn" "$H/rest.txt" && [ -z "$(ls -A "$R" | grep "^\..*thin")" ]'
 export HOME="$REAL_HOME"; chflags -R nouchg "${H:?}"
 if [ "$F" = 0 ]; then rm -rf "${H:?}"; echo "THIN TEST PASS $T/$T"; else echo "scratch $H"; echo "THIN TEST FAIL $((T - F))/$T"; exit 1; fi

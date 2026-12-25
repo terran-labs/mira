@@ -78,12 +78,19 @@ in the command of a job that compares with an old picture. Held by `tests/tidy.s
 **A large archive loses its pictures and clips after twelve hours** (the owner, 24 December 2026). Only one over 10 MB does, and only these go: every
 log, measurement and small archive stays. The rest is then `<id>.no-pictures.tar.gz` and `<id>.tgz` is gone, so a job that still wants the pictures
 stops with "no such file" and never compares nothing with nothing. `PICTURES-REMOVED.txt`, the first file in it, says what went and how the job was
-asked for, so that the same pictures can be made again. Hours in which no worker ran do not count. Three things keep one whole:
+asked for, so that the same pictures can be made again. The twelve hours are hours in which jobs could start: the time in which no worker ran, a
+drain, and every hold of the line stop the clock (the coordinator, 24 December 2026), so by the clock on the wall it is longer. A disk stop does
+not stop it, because the cleaning is what ends one. Four things keep one whole:
 
 - `keep`, below, for one that must stay,
-- a waiting or running job that needs it. An id that stands in the command, or in a script or list that it names, counts by itself. Any other is
-  named: `add --needs <id>[,<id>...] ...`. A job that speaks of `~/mira-queue` and names none is refused until it says so or says `--needs none`,
-- a commit that is no longer here, because then nobody could make them again.
+- a lock that somebody put on it by hand (`chflags uchg`),
+- a waiting or running job that needs it. An id that stands in the command, or in a script or list that it names, counts by itself, also when the
+  job that makes it still waits. Any other is named: `add --needs <id>[,<id>...] ...`. A job that speaks of `~/mira-queue` in any other way than by
+  a whole id, such as `results/$i.tgz` or a script that lies there, is refused until it says so or says `--needs none`,
+- a commit that is on no branch here, because then nobody could make them again.
+
+Two ways to read an old result are not seen, so say `--needs` yourself: a script of the commit that another script of the commit imports or
+starts, and a path that is put together without the words `mira-queue`.
 
 Post or copy the pictures that somebody has to judge while they are there. Held by `tests/thin.sh`.
 
@@ -482,9 +489,9 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 9/9
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 16/16
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
-    bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 42/42
+    bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 48/48
     bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 87/87
-    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 58/58
+    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 67/67
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 18/18
     bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 9/9
@@ -500,7 +507,7 @@ Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` the
     bash ~/mira-runner/install-runner.sh <commit>
 
 On a machine that has no `~/mira-queue/keep.jsonl` yet, nothing is cleaned until a thread keeps its first file, and no archive loses its
-pictures before its worker has run for twelve hours (`~/mira-queue/open.json`). Its limits begin as they stand in
+pictures before jobs could start there for twelve hours (`~/mira-queue/open.json`). Its limits begin as they stand in
 `nexus_space.py`: name who is told, look at the sizes after the first measurement, and set `home_gib` for that machine.
 
 A running worker keeps the code it started with: `drain`, then start a new `work`.
