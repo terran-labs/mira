@@ -47,7 +47,8 @@ export function comerOf(v: WorldPerson, was: Comer | undefined, dt: number): Com
     const k = Math.min(1, since / EVENS), before = Math.hypot(was.vx, was.vz)
     const now = goes && before > .3 ? Math.atan2(was.vx * vz - was.vz * vx, was.vx * vx + was.vz * vz) / since : 0
     turn = was.turn + (Math.max(-1.5, Math.min(1.5, now)) - was.turn) * k
-    falls = was.falls + (Math.max(-12, Math.min(0, (vy - was.vy) / since)) - was.falls) * k
+    // A step seen in one short picture looks like more than it is, and evens out with the next.
+    falls = Math.max(-12, was.falls + (Math.max(-30, Math.min(0, (vy - was.vy) / since)) - was.falls) * k)
     since = 0
   }
   const hx = v.heading !== undefined ? -Math.sin(v.heading) : goes ? vx / speed : was?.hx ?? 1, hz = v.heading !== undefined ? -Math.cos(v.heading) : goes ? vz / speed : was?.hz ?? 0

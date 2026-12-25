@@ -753,14 +753,14 @@ it.each([60, 120])('are lifted and set down a little further in every picture at
   } finally { fauna.dispose() }
 }, 30_000)
 
-it.each([30, 60, 120, 144])('judge how a vehicle falls and turns the same at %i pictures a second', rate => {
+it.each([30, 45, 60, 75, 90, 120, 144])('judge how a vehicle falls and turns the same at %i pictures a second', rate => {
   // Its speed is a new one fifty times a second, whatever the pictures. Too little of a fall, and one that comes down on a goat is thought to pass over it.
   let comer: Comer | undefined
-  for (let i = 0; i <= rate; i++) {
+  for (let i = 0; i <= 3 * rate; i++) {
     const t = Math.floor(i / rate / FIXED_DT + 1e-6) * FIXED_DT
     comer = comerOf({ id: 7, x: 0, y: 0, z: 0, vx: 10 * Math.cos(t), vy: -9.81 * t, vz: 10 * Math.sin(t), ...BUGGY }, comer, i ? 1 / rate : 0)
   }
-  expect(Math.abs(comer!.falls + 9.81), 'metres a second squared it is off in the fall').toBeLessThan(.9)
+  expect(Math.abs(comer!.falls + 9.81), 'metres a second squared it is off in the fall').toBeLessThan(.5)
   expect(Math.abs(comer!.turn - 1), 'radians a second it is off in the turn').toBeLessThan(.1)
 })
 
