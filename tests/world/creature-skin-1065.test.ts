@@ -17,7 +17,8 @@ import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX, lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../src/world/sky/starlightNight'
-import { brightnessAt, groundBrightness, shadeBlue } from '../../src/world/terrain/snowShade'
+import { zoneSnowLine, zoneSnowOn } from '../../src/world/terrain/elevationZonesShader'
+import { brightnessAt, groundBrightness, setGroundShade, shadeBlue, snowFrom } from '../../src/world/terrain/snowShade'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { sumOf } from '../lib/shaderSum'
 
@@ -327,6 +328,20 @@ describe('an animal in the light', () => {
     const at = (over: number) => sumOf(brightnessAt(float(300 + over), float(.2), float(300)))[0]
     expect(at(-36)).toBeCloseTo(.2, 5)
     expect(at(14)).toBeCloseTo(1, 5)
+  })
+
+  it('takes the snow from where the ground draws it at this moment, not from where it lay as the world was entered', () => {
+    const line = zoneSnowLine.value, on = zoneSnowOn.value
+    try {
+      setGroundShade(GLACIAL, true, 1000, 1e6)
+      zoneSnowOn.value = 1
+      for (const share of [.5, .8]) { zoneSnowLine.value = share; expect(snowFrom()).toBeCloseTo(1000 * share, 6) }
+      zoneSnowOn.value = 0
+      expect(snowFrom(), 'the snow taken away').toBe(1e6)
+      setGroundShade(GLACIAL, false, 0, 320)
+      zoneSnowOn.value = 1
+      expect(snowFrom(), 'a world without zones').toBe(320)
+    } finally { zoneSnowLine.value = line; zoneSnowOn.value = on; setGroundShade(GLACIAL, false, 0, 1e6) }
   })
 })
 
@@ -765,6 +780,18 @@ describe('nothing twitches', () => {
       head.localToWorld(at.copy(lips))
       expect(at.y - ground(at.x)).toBeCloseTo(.012, 3)
     }
+  })
+
+  it('in a leg that is stretched too far and then sat down on, until its bones lie level and past it', () => {
+    const old = animal({ ...coat, batch: new FaunaBatch() }, new THREE.Group(), 'Sits down', false), at = newCreaturePose(4), v = new THREE.Vector3()
+    LEGS.forEach((spec, i) => { Object.assign(at.feet[i], { x: spec.footX, y: 0, z: spec.footZ, hx: 1, hz: 0 }) })
+    const shins = old.legs.map(leg => leg.lower), ends = new Set<boolean>()
+    expect(jump(old.legs.flatMap(leg => [leg.upper, leg.lower, leg.cannon]), 3000, f => {
+      at.y = .1 - .51 * f
+      applyCreaturePose(old.rig, member, at)
+      for (const bone of shins) ends.add(v.set(0, -1, 0).applyQuaternion(bone.quaternion).y > 0)
+    })).toBeLessThan(.06)
+    expect(ends.size, 'a shin passes through level').toBe(2)
   })
 
   it('in a limb that reaches past its length and folds right up, with every bone ending where the next begins', () => {
