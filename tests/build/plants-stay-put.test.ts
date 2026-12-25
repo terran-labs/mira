@@ -6,9 +6,10 @@
  * on the planet, the ones beside the player included, and their solid stems with them.
  */
 import { describe, expect, it } from 'vitest'
-import { PLANETS } from '../../src/world/planets'
-import { settingsForRecipe } from '../../src/world/planetMap'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { PLANETS, applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { KIND_VOLCANIC, currentTerrainSettings } from '../../src/world/terrain/settings'
+import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { holdAt, structureHold } from '../../src/world/terrain/heldGround'
@@ -31,7 +32,13 @@ import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
-import { wrapDelta } from '../../shared/wrap'
+import { buildLakeFloorLayout } from '../../src/world/terrain/LakeFloorScenery'
+import { plantBankStones } from '../../src/world/terrain/LavaBankRocks'
+import { waterRiverLines } from '../../src/world/water/falls'
+import { faunaFrameOf, hasWorldFaunaRecipe } from '../../src/world/creatures/worldFauna'
+import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/creatures/worldFauna/species'
+import { SIERRA_SMALL_GROUPS } from '../../src/world/creatures/worldFauna/speciesSmall'
+import { wrapCoord, wrapDelta } from '../../shared/wrap'
 
 type Spot = { x: number; z: number }
 type Named = Record<string, readonly Spot[]>
@@ -51,6 +58,15 @@ function planted(data: TerrainData): Named {
   const tropic = buildTropicFloraLayout(data, sea)
   const erratics = plantGlacialErratics(data, s), outcrops = plantAlpineOutcroppings(data, s)
   const cliffs = outcrops.length ? composeBands(s, outcrops) : []
+  const lake = buildLakeFloorLayout(data, s), herds = faunaFrameOf(data, s)
+  // The banks as volcanics.ts lists them: every river, then the pools.
+  const cell = (v: number) => Math.min(data.resolution - 1, Math.max(0, Math.round((wrapCoord(v, data.size) + data.size / 2) / data.cell)))
+  const road = (x: number, z: number) => data.roadDist[cell(z) * data.resolution + cell(x)]
+  const lines = data.settings.kind === KIND_VOLCANIC ? waterRiverLines(data, s, sea) ?? data.lava.rivers.map(r => r.points) : []
+  const stones = plantBankStones({
+    strips: lines.map((points, i) => ({ points, half: (data.lava.rivers[i].width + 1.5) / 2 })),
+    discs: lines.length ? data.lava.pools : [], worldSize: data.size,
+  }, { size: data.size, heightAt: (x, z) => s.heightAt(x, z), roadDistanceAt: road }, data.seed)
   return {
     'mushroom grottos': grottos.flatMap(g => g.plants),
     'mire giants': mireSites(s, level, laid),
@@ -67,6 +83,10 @@ function planted(data: TerrainData): Named {
     'glacial boulders': erratics,
     outcrops, cliffs, talus: cliffs.length ? plantTalus(data, s, cliffs) : [],
     'shore stones': plantShoreBoulders(data, s, erratics),
+    'lake logs': lake.logs.map(l => ({ x: l.start.x, y: l.start.y, z: l.start.z, yaw: l.roll, scale: l.length, kind: l.kind })),
+    'beaver lodges': lake.lodges.map(l => ({ ...l.anchor.lodgeCenter, yaw: l.outX })), 'lake bubbles': lake.bubbles,
+    'lava stones': stones.map(b => ({ x: b.x, y: b.y, z: b.z, yaw: b.yaw, scale: b.sx, kind: b.rank })),
+    'herd homes': hasWorldFaunaRecipe(data) ? [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(herds, g).home) : [],
   }
 }
 
@@ -108,15 +128,67 @@ const key = (o: Spot) => {
   return [p.x, p.y, p.z, p.yaw, p.scale].map(v => v?.toFixed(3)).join() + `,${String(p.kind)},${String(p.variant)}`
 }
 
+/** How a kind differs between two worlds, counting only what `counts`: '' where it does not. */
+function differs(before: readonly Spot[], after: readonly Spot[] = [], counts: (o: Spot) => boolean): string {
+  const was = new Set(before.filter(counts).map(key)), now = new Set(after.filter(counts).map(key))
+  const gone = [...was].filter(k => !now.has(k)).length, come = [...now].filter(k => !was.has(k)).length
+  return gone || come ? `${gone} of ${was.size} gone, ${come} new` : ''
+}
+
+/** What somebody did at a place, and how far round it anything may change, m. */
+interface Work extends Spot { reach: number; how: GenerateOptions }
+const stroke = (s: SculptStamp): Work => ({ x: s.x, z: s.z, reach: s.r, how: { sculpt: [s] } })
+
+/**
+ * Small work at the waterside, where one place depended on the last: the first shore logs buried, a road
+ * laid across each lava river, and a hollow dug on the walk from the pad to the lake.
+ */
+function waterside(d: TerrainData, all: Named): Work[] {
+  const out = all['lake logs'].filter(l => (l as Spot & { kind?: string }).kind === 'halfSubmerged').slice(0, 3).map(l => stroke({ t: SCULPT.raise, x: l.x, z: l.z, r: 8, a: 5 }))
+  if (all['lava stones'].length) for (const river of d.lava.rivers.slice(0, 3)) {
+    const i = Math.floor(river.points.length / 2), a = river.points[i], b = river.points[i + 1]
+    if (!b) continue
+    const by = 12 / Math.hypot(b.x - a.x, b.z - a.z), across = [-3, -2, -1, 0, 1, 2, 3].flatMap(k => [a.x - (b.z - a.z) * by * k, a.z + (b.x - a.x) * by * k])
+    out.push({ x: a.x, z: a.z, reach: 80, how: { paths: { v: 1, r: [across], s: [] } } })
+  }
+  const lake = d.inlandLakes?.find(l => l.primary), pad = d.layout.spawns[0]
+  if (lake) {
+    const dx = wrapDelta(pad.x, lake.x, d.size), dz = wrapDelta(pad.z, lake.z, d.size), way = 1 - (lake.radius + 20) / Math.hypot(dx, dz)
+    out.push(stroke({ t: SCULPT.carve, x: pad.x + dx * way, z: pad.z + dz * way, r: 14, a: 14 }))
+  }
+  return out
+}
+
 describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
+  // The world somebody starting one today gets: Alpine's lakes, cliffs and herds are in no older one.
+  const world = (how?: GenerateOptions) => {
+    applyPlanet(id, 11, { nameSeed: 1, resetWorld: true, fresh: true })
+    snapSeaLevel()
+    const d = generateTerrain(11, currentTerrainSettings(), how ? { ...how, made: true } : {})
+    sealSeam(d)
+    if (d.made) sealSeam(d.made)
+    return d
+  }
+
+  it('turns over nothing further along a bank or a shore', () => {
+    const plain = world(), before = planted(plain), moved: string[] = []
+    for (const work of waterside(plain, before)) {
+      const after = planted(world(work.how))
+      for (const name of ['lake logs', 'beaver lodges', 'lake bubbles', 'lava stones', 'herd homes']) {
+        // The longest log there is may reach out of it. Nothing dug moves the herds' homes.
+        const why = differs(before[name], after[name], o => name === 'herd homes' || Math.hypot(wrapDelta(o.x, work.x, plain.size), wrapDelta(o.z, work.z, plain.size)) > work.reach + 14)
+        if (why) moved.push(`${name} at ${work.x.toFixed(0)},${work.z.toFixed(0)}: ${why}`)
+      }
+    }
+    expect(moved).toEqual([])
+  }, 60_000)
+
   it('moves nothing planted beyond its reach, and leaves nothing hanging over the hole', () => {
-    const settings = settingsForRecipe(PLANETS.find(p => p.id === id)!)
-    const world = (sculpt?: SculptStamp[]) => { const d = generateTerrain(11, settings, sculpt ? { sculpt, made: true } : {}); sealSeam(d); if (d.made) sealSeam(d.made); return d }
     const plain = world(), before = planted(plain), at = spots(plain, before)
     expect(at.length, 'free ground to shape').toBeGreaterThan(0)
     const moved: string[] = [], hanging: string[] = [], sits = gaps(plain, before, () => true)
     for (const spot of at) {
-      const shaped = world([{ t: SCULPT.carve, ...spot, r: 40, a: 12 }, { t: SCULPT.raise, x: spot.x + 60, z: spot.z, r: 24, a: 9 }]), after = planted(shaped)
+      const shaped = world({ sculpt: [{ t: SCULPT.carve, ...spot, r: 40, a: 12 }, { t: SCULPT.raise, x: spot.x + 60, z: spot.z, r: 24, a: 9 }] }), after = planted(shaped)
       const far = (o: Spot) => Math.hypot(wrapDelta(o.x, spot.x, plain.size), wrapDelta(o.z, spot.z, plain.size)) > REACH
       let ground = 0
       for (let i = 0; i < plain.heights.length; i++) {
@@ -127,13 +199,12 @@ describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
         if (gap > sits[name] + 0.1) hanging.push(`${name} at ${spot.x.toFixed(0)},${spot.z.toFixed(0)}: ${(gap - sits[name]).toFixed(1)} m`)
       }
       for (const name of Object.keys(before)) {
-        const was = new Set(before[name].filter(far).map(key)), now = new Set((after[name] ?? []).filter(far).map(key))
-        const gone = [...was].filter(k => !now.has(k)).length, come = [...now].filter(k => !was.has(k)).length
-        if (gone || come) moved.push(`${name} at ${spot.x.toFixed(0)},${spot.z.toFixed(0)}: ${gone} of ${was.size} gone, ${come} new`)
+        const why = differs(before[name], after[name], far)
+        if (why) moved.push(`${name} at ${spot.x.toFixed(0)},${spot.z.toFixed(0)}: ${why}`)
       }
     }
     console.info(`${id}: ${Object.entries(before).filter(([, v]) => v.length).map(([k, v]) => `${k} ${v.length}`).join(', ')}`)
     expect(moved).toEqual([])
     expect(hanging).toEqual([])
-  }, 120_000)
+  }, 60_000)
 })

@@ -1122,11 +1122,12 @@ export class BuildMode {
   private arriveClear(): void {
     const at = this.host.vehicle?.(), solidAt = this.host.solidAt, rest = this.host.vehicleRest?.() ?? 0, saved = this.cameBackTo
     if (!this.shown || !at || !solidAt || !this.host.arriveAt) return
+    // Once: this is the arrival the reload was, and any later one finds them where they have driven since.
+    this.cameBackTo = null
     let y = at.y
     // Only while they are still where the reload set them down.
-    const by = saved && Math.hypot(wrapDelta(saved.x, at.x, this.size), wrapDelta(saved.z, at.z, this.size)) < 1 ? carriedBy(saved, this.lifted, this.size) : 0
+    const by = saved && Math.hypot(wrapDelta(saved.x, at.x, this.size), wrapDelta(saved.z, at.z, this.size)) < 1 ? carriedBy(saved, this.lifted, this.now.p, this.size) : 0
     if (saved && by) {
-      this.cameBackTo = null
       y = Math.max(saved.y + by, this.host.heightAt(at.x, at.z) + rest)
       this.host.carryTo?.(y)
     }

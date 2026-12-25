@@ -14,6 +14,7 @@ import { isBotId } from '../../../../shared/protocol'
 import type { Game, System } from '../../../core/Game'
 import { runSliced } from '../../../core/sliced'
 import type { TerrainData } from '../../terrain/generate'
+import { sameValue } from '../../terrain/groundTiles'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { waterTime } from '../seaWaves'
@@ -51,7 +52,8 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${JSON.stringify(o)}`
     if (!data || (data === lastData && k === key)) return plan
     // A stroke, or the last one taken back: the same world, with somebody's work on it before or after.
-    if (lastData && k === key && (data.shaped || lastData.shaped) && data.seed === lastData.seed && data.size === lastData.size) {
+    // Another planet under the same seed is another world, and the old one's routes are not swum on it.
+    if (lastData && k === key && (data.shaped || lastData.shaped) && data.seed === lastData.seed && data.size === lastData.size && sameValue(data.settings, lastData.settings)) {
       // One at a time: strokes made meanwhile are taken together when it is done.
       if (replanning) return plan
       const mine = replanning = {}, from = lastData

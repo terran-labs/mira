@@ -22,6 +22,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
+import { madeGround } from '../../terrain/madeGround'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -1289,6 +1290,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
 }
 
+/**
+ * Where a world's herds and small residents are at home. On the world as it was made (#542): the shore is
+ * found by walking the ground, and a hollow dug on the way moved every one of them.
+ */
+export function faunaFrameOf(data: TerrainData, sampler: HeightSampler): FaunaFrame {
+  return usesGlacialBasinPasses(data) ? sierraBasinFrame(data) : multiLakeFaunaFrame(data.made ?? data, madeGround(sampler))
+}
+
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
 export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
   id: 'alpine-valley-fauna',
@@ -1301,7 +1310,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       ctx.liquidHeightAt,
       hasGlacialBasin(ctx.data),
       ctx.clear,
-      basin ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler),
+      faunaFrameOf(ctx.data, ctx.sampler),
       basin ? worldFaunaCover(ctx.sampler) : undefined,
       ctx.lakeHabitat,
       ctx.data.size,
