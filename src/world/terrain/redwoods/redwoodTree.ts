@@ -58,7 +58,10 @@ function trunk(seed: number, young: boolean, broken: boolean) {
 }
 
 function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook, far: boolean) {
-  const bands = far ? [[-1, 0, 2.5, 8, 18, 30, 44, 53, tree.top]] : [
+  // Keep the light trunk behind the solid stem as it fades in. A long
+  // chord from the flare to the upper column bridged the hollows, exposing
+  // the handover dither as rows of dots. Follow the lower rings first.
+  const bands = far ? [[-1.3, 0, 1, 3, 8.5, 22, 30, 50, tree.top]] : [
     [-1.3, 0, 0.35, 0.7, 1, 1.6], [1.6, 2.5, 3, 3.3, 3.7, 4.5], [4.5, 5.8, 7, 8.5],
     [8.5, 11, 16, 22], [22, 30, 37], [37, 44, 50], [50, 56, tree.top],
   ]
@@ -69,11 +72,14 @@ function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook,
     const first = out.position.length / 3
     for (const [row, y] of heights.entries()) for (let j = 0; j <= steps; j++) {
       const a = (steps * sector + j) * tau / (sectors * steps)
-      const p = tree.surface(y, a)
+      const surface = tree.surface(y, a)
+      const p = far && y <= 8.5
+        ? add(tree.axis(y), radial(a + 0.009 * y), tree.radius(y) + (y <= 0 ? 0.31 : y <= 1 ? 0.05 : y <= 3 ? -0.09 : -0.03))
+        : surface
       const dy = sub(tree.surface(y + 0.01, a), tree.surface(y - 0.01, a))
       const da = sub(tree.surface(y, a + 0.045), tree.surface(y, a - 0.045))
       const normal = norm(cross(dy, da))
-      const fold = tree.radius(y) - len(sub(p, tree.axis(y)))
+      const fold = tree.radius(y) - len(sub(surface, tree.axis(y)))
       const fire = Math.cos(a - tree.phase - 1.8 + 0.05 * Math.sin(2 * y))
       const char = y < 4.5 ? smooth(0.925 + 0.014 * Math.max(0, y), 1, fire) * (1 - smooth(2.4, 4.5, y)) : 0
       const tint = barkTint(look, a, y, Math.sin(a + tree.phase))

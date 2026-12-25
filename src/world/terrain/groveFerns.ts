@@ -5,28 +5,27 @@
  * metres round the camera, a lighter one past it and a silhouette out to the far reach, each one
  * instanced draw. The reaches are shares of the level's tree mesh reach (trees.coniferMidReach), each
  * up to a most, so a level that draws trees as meshes further draws ferns further, with no row of
- * its own. A form fades
- * in fully before the one inside it fades out, so a fern changing form is never a screen of holes.
+ * its own. Adjacent forms share one fade so the fronds never double in density.
  * No shadows of their own (a grove's floor is in its giants' shade), no collider: a fern leans away
  * from a hull beside it and lies down under one, as a whole plant (landParting.ts, fernLean.ts).
  */
 import * as THREE from 'three/webgpu'
 import { cameraPosition, float, length, uniform } from 'three/tsl'
-import { resolvedQualityProfile } from '../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { applyCurve, batchCurvePivot } from '../curve'
 import { stationaryHistory } from './chainSlots'
 import { ditherThreshold } from './conifers/coniferImpostor'
 import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
 import { FERN_STRIDE, GROVE_FERN } from './groveFernSites'
-import { largeFern, type FernLevel } from './redwoods/largeFern'
+import { fernSurface, largeFern } from './redwoods/largeFern'
 import { LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { useRoughEnvironment } from './vegBlend'
 
 /** The fade between forms and at the far reach, metres. Set each frame by the one grove fern system. */
 const FERN_FADE = { band: uniform(3) }
 // A mesh draws its ferns from `fernFrom` to `fernTo` (userData, metres from the camera; per object,
-// no pipeline of its own): it rises over the band before `from` and falls over the band after `to`.
+// no pipeline of its own). Centre the fade on each boundary.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const fernFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => Number(object?.userData.fernFrom ?? -1e9))
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -45,45 +44,31 @@ export function groveFernMaterial(): THREE.MeshStandardNodeMaterial {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const root = batchCurvePivot('instance') as any
   const distance = length(root.sub(cameraPosition)).toVarying()
-  const rise = distance.sub(fernFrom.sub(FERN_FADE.band)).div(FERN_FADE.band).clamp()
-  const fall = distance.sub(fernTo).div(FERN_FADE.band).clamp()
+  const rise = distance.sub(fernFrom).div(FERN_FADE.band).add(0.5)
+  const fall = distance.sub(fernTo).div(FERN_FADE.band).add(0.5)
   const threshold = ditherThreshold()
-  material.opacityNode = fall.greaterThan(threshold).or(rise.lessThan(threshold)).select(float(0), float(1))
+  const { coverage, color } = fernSurface(distance)
+  material.colorNode = color
+  const hidden = fall.greaterThan(threshold).or(rise.lessThan(threshold)).or(coverage.lessThan(threshold))
+  material.opacityNode = hidden.select(float(0), float(1))
   material.alphaTest = 0.5
   applyCurve(material, 'instance')
   return material
 }
 
 /**
- * One form of the fern as a plain mesh: the ground cover's builder packs a track reading place in the
- * colour's fourth number and a shape attribute for its own shader (flora.ts); here just place and colour.
- */
-function fernGeometry(level: FernLevel): THREE.BufferGeometry {
-  const source = largeFern(7, level)
-  const geometry = new THREE.BufferGeometry()
-  geometry.name = `grove-fern-${level}`
-  geometry.setAttribute('position', source.getAttribute('position'))
-  const colors = source.getAttribute('color')
-  const rgb = new THREE.BufferAttribute(new Float32Array(colors.count * 3), 3)
-  for (let i = 0; i < colors.count; i++) rgb.setXYZ(i, colors.getX(i), colors.getY(i), colors.getZ(i))
-  geometry.setAttribute('color', rgb)
-  geometry.computeVertexNormals()
-  return geometry
-}
-
-/**
  * Shares of the tree mesh reach that the full, lighter and silhouette ferns are drawn to, and the
- * most metres of each. A grove's floor is ferns (groveFernSites.ts), so the silhouettes go as far as
- * the trees stand as meshes: a floor that ended at 29 m on a phone showed bare litter down an avenue.
+ * most metres of each. Medium on a phone hands trees to their pictures at 42 m.
+ * Keep the fern floor to 60 m there so it still runs down the avenue.
  */
 export const FERN_REACH = { near: 0.065, mid: 0.35, far: 1 } as const
 export const FERN_REACH_MOST = { near: 9, mid: 26, far: 90 } as const
 /** How far each form is drawn at a level whose trees stand as meshes out to `treeReach` metres. */
-export function fernReaches(treeReach: number): { near: number; mid: number; far: number } {
+export function fernReaches(treeReach: number, phoneMedium = false): { near: number; mid: number; far: number } {
   return {
     near: Math.min(FERN_REACH_MOST.near, treeReach * FERN_REACH.near),
     mid: Math.min(FERN_REACH_MOST.mid, treeReach * FERN_REACH.mid),
-    far: Math.min(FERN_REACH_MOST.far, treeReach * FERN_REACH.far),
+    far: Math.min(FERN_REACH_MOST.far, Math.max(phoneMedium ? 60 : 0, treeReach * FERN_REACH.far)),
   }
 }
 const LEVELS = ['near', 'mid', 'far'] as const
@@ -123,7 +108,7 @@ export class GroveFerns {
     this.triangles = []
     this.patches = []
     this.meshes = LEVELS.map((level, k) => {
-      const geometry = fernGeometry(level)
+      const geometry = largeFern(7, level)
       this.triangles.push(geometry.getAttribute('position').count / 3)
       const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, Math.min(this.count, CAPACITY[k])))
       mesh.name = `Grove fern ${level}`
@@ -168,9 +153,9 @@ export class GroveFerns {
     const cam = camera.position, size = this.worldSize, d = this.sites
     const band = Math.min(4, treeReach * 0.03)
     FERN_FADE.band.value = band
-    const { near, mid, far } = fernReaches(treeReach)
-    // Each form is whole between its two edges; the next one out has risen before this one falls.
-    const from = [-1e9, near, mid], to = [near, mid, far - band]
+    const { near, mid, far } = fernReaches(treeReach, qualityLevel.value === 2 && resolvedQualityProfile() === 'mobile')
+    const halfBand = band / 2
+    const from = [-1e9, near, mid], to = [near, mid, far - halfBand]
     this.meshes.forEach((mesh, k) => { mesh.userData.fernFrom = from[k]; mesh.userData.fernTo = to[k]; mesh.count = 0 })
     this.partList = []
     const cx0 = Math.floor((cam.x + size / 2 - far) / BUCKET), cx1 = Math.floor((cam.x + size / 2 + far) / BUCKET)
@@ -196,7 +181,7 @@ export class GroveFerns {
         const tint = 0.86 + 0.28 * (((i * 2654435761) >>> 0) % 256) / 255
         this.c.setRGB(tint, tint, tint * 0.96)
         for (let k = 0; k < 3; k++) {
-          if (dist < from[k] - band || dist >= to[k] + band) continue
+          if (dist < from[k] - halfBand || dist >= to[k] + halfBand) continue
           const mesh = this.meshes[k]
           if (mesh.count >= mesh.instanceMatrix.count) continue
           const slot = mesh.count++

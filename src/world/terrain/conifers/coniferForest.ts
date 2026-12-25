@@ -15,6 +15,7 @@ import { defineParam } from '../../../../shared/params'
 import { retire } from '../../../core/retire'
 import { CONIFER_FADE } from './coniferMaterial'
 import { redwoodTree } from '../redwoods/redwoodTree'
+import type { RawMesh } from './coniferTree'
 import { geometryFromRaw } from './rawGeometry'
 import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
 import { takePreparedVariants } from './coniferPrep'
@@ -85,6 +86,8 @@ export interface PlantedConifer { x: number; y: number; z: number; yaw: number; 
  * by distance, so a tree gains sprays as you approach and never rearranges them.
  */
 interface Built {
+  /** Untrimmed redwood cards transferred by the worker for the first bake only. */
+  picture?: RawMesh
   base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number
   /** A light mesh drawn from the level's mesh reach out to `farReach` (a giant redwood), or none. */
   far: THREE.BufferGeometry | null; farReach: number
@@ -108,7 +111,7 @@ export function coniferVariants(deep = true): Built[] {
     if (detail) { detail.computeBoundingBox(); box.union(detail.boundingBox!) }
     const centerY = (box.min.y + box.max.y) / 2
     const radius = Math.hypot(Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z), (box.max.y - box.min.y) / 2)
-    return { base, detail, radius, centerY, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0 }
+    return { picture: pair?.picture, base, detail, radius, centerY, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0 }
   })
   built.set(deep, made)
   return made
@@ -118,7 +121,12 @@ export function coniferVariants(deep = true): Built[] {
  * those meshes just for the bake and reuse every other live mesh. */
 export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Built[], sprays: THREE.Texture,
   frame: number, upright?: readonly boolean[]): ImpostorAtlas {
-  const meshes = pictured.map(({ base }, i) => {
+  const meshes = pictured.map((variant, i) => {
+    const { base, picture } = variant
+    if (picture) {
+      variant.picture = undefined
+      return geometryFromRaw(picture)
+    }
     const def = CONIFER_VARIANTS[i]
     return def.form === 'redwood' ? redwoodTree(def.age ?? 'giant', def.seed, 'bake') : base
   })
