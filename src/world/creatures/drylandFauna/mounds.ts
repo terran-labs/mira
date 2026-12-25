@@ -101,7 +101,7 @@ function earth(terrain: TerrainMaterial | undefined, sand: T.Color, look: number
   const fresh: N = vec3(.72,.6,.53).mul(grain)
   const bare: N = vec3(ground?.col ?? sand).toVar(), tint: N = mix(vec3(1),fresh,dug).toVar()
   // Mars's dust from under the sand. It is gone before the bank comes apart, so the crumbs are the sand's own.
-  const dust: N = mars ? mix(bare,vec3(color(sand)).mul(grain),dug.mul(.8)).toVar() : null
+  const dust: N = mars ? mix(bare,color(sand).mul(grain),dug.mul(.8)).toVar() : null
   material.colorNode = (dust ?? bare.mul(tint)).mul(float(1).sub(deep.mul(.8)))
   material.roughnessNode = mix(ground?.roughness ?? float(.9),float(.96),dug)
   if (ground) material.normalNode = ground.normal(normalView)
