@@ -23,7 +23,7 @@ function pair() {
   const remote = new RemotePlayer({ id: 2, name: 'Waver', slot: 1, score: 0, kind: 'rey', colors: ['#ffffff', '#000000'] }, replica as never)
   const clock = { time: 0 }
   const net = Object.assign(Object.create(NetClient.prototype), {
-    ctx: { player: vehicle }, clock: { now: () => clock.time }, canonical: (p: number[]) => p,
+    ctx: { player: vehicle, terrain: {} }, clock: { now: () => clock.time }, canonical: (p: number[]) => p,
     welcomed: true, botKinds: new Map(), stats: {}, send: () => {},
     conn: { state: 'open', send: (bytes: Uint8Array) => { remote.push(decodeState(bytes)!, clock.time, 20) } },
   })
