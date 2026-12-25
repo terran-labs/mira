@@ -5,8 +5,10 @@
  * exactly that, on a lead plan with no basins); a slab adrift over the narwhals' water, so a
  * narwhal surfaces through ice; the floes' own copy of the narwhals' home drifting from the one the
  * animals use, which would put slabs over the real pod; a slab adrift across the line penguins swim
- * over a pool, so the birds pass through ice; a slab drifting through the trunk of a tree on the shore.
+ * over a pool, so the birds pass through ice; a slab drifting through the trunk of a tree on the shore;
+ * the slabs of the world behind the lobby left afloat in another one, and so over its land.
  */
+import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
@@ -14,7 +16,10 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { LEAD_KIND, emptyLeadPlan, planLeads, type LeadPlan } from '../../src/world/terrain/seaLeads'
 import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { seaFloesPerLead } from '../../shared/seaFloeParams'
+import type { Game } from '../../src/core/Game'
+import { drain } from '../../src/core/sliced'
 import { iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { narwhalAt, planNarwhals, type NarwhalPod } from '../../src/world/creatures/iceFauna/narwhals'
 import { CROSS_MAX_OPEN, planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
@@ -22,11 +27,12 @@ import type { IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
-import { floeSites, narwhalWater, planWorldFloes } from '../../src/world/terrain/floes/mount'
+import { floeSites, floeStartSteps, mountFloes, narwhalWater, planWorldFloes } from '../../src/world/terrain/floes/mount'
 import type { FloePlan } from '../../src/world/terrain/floes/plan'
 import { sharedTerrain } from './sharedTerrain'
 
-const SEEDS = [373048, 1, 4242, 90210]
+/** The public Glacial, where most players meet the slabs, and three others. */
+const SEEDS = [canonicalSeed('ice'), 373048, 1, 4242]
 
 /** Metres from (px, pz) to the crossing's line: from (mx, mz), `r` each way along (nx, nz). */
 const toCrossing = (cr: { mx: number; mz: number; nx: number; nz: number; r: number }, px: number, pz: number, size: number): number => {
@@ -102,6 +108,26 @@ describe('floes on the Glacial worlds', () => {
       expect(other.edge && other.hand, 'and so does the other').toBe(-pod.hand)
       for (const one of [pod, other]) expect(nearestNarwhal(one, leads, world, data.cell, plan), `shore ${one.hand}`).toBeGreaterThan(2)
     } finally { wide.forEach(([p], i) => { p.value = was[i] }) }
+  })
+
+  it('takes the slabs planned behind the lobby into the game, and plans again for any other world', () => {
+    const { data, leads } = glacial(1), other = glacial(4242)
+    let now = { leads, seed: 1, data }
+    const world = { leads: () => now.leads, seed: () => now.seed, data: () => now.data }
+    applyPlanet('ice', 1)
+    const start = drain(floeStartSteps(world))
+    expect(start.plan.count).toBeGreaterThan(0)
+    const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), world: null, isPaused: false } as unknown as Game
+    const { floes, dispose } = mountFloes(game, { ...world, riders: () => [] }, start)
+    const homes = (plan: FloePlan): number[][] => [[...plan.homeX], [...plan.homeZ], [...plan.radius]]
+    try {
+      floes.view()
+      expect(floes.currentPlan(), 'planned once').toBe(start.plan)
+      expect(homes(start.plan)).toEqual(homes(planWorldFloes(leads, 1, narwhalWater(data, leads))))
+      now = { leads: other.leads, seed: 4242, data: other.data }
+      floes.view()
+      expect(homes(floes.currentPlan())).toEqual(homes(planWorldFloes(other.leads, 4242, narwhalWater(other.data, other.leads))))
+    } finally { dispose?.() }
   })
 
   it('floats no slab in a pool that penguins may swim across, whatever the shape of its edge', () => {

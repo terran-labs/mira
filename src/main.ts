@@ -59,7 +59,7 @@ import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { floeAuthority } from './net/floeSync'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
-import { mountFloes } from './world/terrain/floes/mount'
+import { floeStartSteps, mountFloes, type FloeWorld } from './world/terrain/floes/mount'
 import type { FloeRider } from './world/terrain/floes/Floes'
 import type { LeadPlan } from './world/terrain/seaLeads'
 import { mountSkyFloor } from './world/seabed/skyFloor/mount'
@@ -571,6 +571,13 @@ async function main(): Promise<void> {
   // The Chime's ash plates in the Fire world's glass country (issue 1095), on the same room clock.
   // Keep the ash and the singer together even before a room clock arrives.
   game.add(new ChimePlates(game, terrain, { roomTime: dayNow }), 'Chime ash plates')
+  // The ice floes' shapes and places (issue 1019), here because no frame passes between the next gap and their mount.
+  const floeWorld: FloeWorld = {
+    leads: () => (terrain as unknown as { seaLeads?: () => LeadPlan }).seaLeads?.() ?? null,
+    seed: () => (terrain as unknown as { data?: TerrainData }).data?.seed ?? 0,
+    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+  }
+  const floeStart = await firstWorld.pieces(floeStartSteps(floeWorld))
   await firstWorld.gap()
   const glassDiagnostics = () => {
     if (glassStyle.value === 0 && !liquidEligible()) return 'Glass: ' + liquidQualityHint
@@ -1056,9 +1063,7 @@ async function main(): Promise<void> {
   // Ice floes adrift in a frozen sea's open water (issue 1019): every vehicle stands on them and tips them.
   const floeRiders: FloeRider[] = []
   const iceFloes = mountFloes(game, {
-    leads: () => (terrain as unknown as { seaLeads?: () => LeadPlan }).seaLeads?.() ?? null,
-    seed: () => (terrain as unknown as { data?: TerrainData }).data?.seed ?? 0,
-    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    ...floeWorld,
     riders: () => {
       let n = 0
       const push = (vehicle: FloeRider['vehicle'], simulated: boolean): void => {
@@ -1075,7 +1080,7 @@ async function main(): Promise<void> {
     },
     // Brought along with a slab after a pause: the view goes with the player.
     carried: (vehicle, dx, dz) => { if (vehicle === slot.current) camera.shift(dx, dz) },
-  })
+  }, floeStart)
   // In a room one client simulates each loaded floe and the rest follow it (src/net/floeSync.ts); alone, this one does.
   iceFloes.floes.authority = floeAuthority(() => net?.floeSync)
   game.add(iceFloes, 'Ice floes')

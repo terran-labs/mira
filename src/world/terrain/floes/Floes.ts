@@ -41,7 +41,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import type { Vehicle } from '../../../vehicles/Vehicle'
 import { curveFactor, overHorizon } from '../../curve'
 import { SEA_ICE_FRICTION } from '../seaIce'
-import { CAP_RADII, FLOE_LODS, buildFloeGeometry, floeSolid, type FloeMeshData } from './geometry'
+import { CAP_RADII, FLOE_LODS, floeBuilds, floeSolid, type FloeMeshData } from './geometry'
 import { floeMaterial } from './material'
 import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type IceSeat, type IceSeen, type Quat, type Vec3 } from './place'
 import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
@@ -203,10 +203,11 @@ export class Floes {
   private readonly viewData: FloeView = { revision: 0, count: 0, x: new Float32Array(MAX_FLOES), z: new Float32Array(MAX_FLOES), radius: new Float32Array(MAX_FLOES), heading: new Float32Array(MAX_FLOES), shape: new Uint8Array(MAX_FLOES) }
   private readonly material: THREE.MeshStandardNodeMaterial
 
-  constructor(private readonly scene: THREE.Object3D, private readonly hooks: FloeHooks, private readonly world: RAPIER.World | null) {
+  /** `builds`: what `floeBuildSteps` gives, when it was made ahead of time. */
+  constructor(private readonly scene: THREE.Object3D, private readonly hooks: FloeHooks, private readonly world: RAPIER.World | null, builds: readonly FloeMeshData[] = floeBuilds()) {
     this.material = floeMaterial()
     for (let lod = 0; lod < FLOE_LODS; lod++) for (let shape = 0; shape < FLOE_SHAPES; shape++) {
-      const d = buildFloeGeometry(shape, lod, CAP_RADII)
+      const d = builds[lod * FLOE_SHAPES + shape]
       this.caps.push(d.ranges)
       const g = new THREE.BufferGeometry()
       g.setAttribute('position', new THREE.BufferAttribute(d.positions, 3))
