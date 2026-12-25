@@ -131,7 +131,9 @@ export function createForestWalker(ctx: WorldFaunaContext) {
       root.position.x = x
       root.position.z = z
     }
-    guards.update(pose, dt, seconds, vehicles)
+    // A driver who beat the search into the meadow must never get a
+    // marker for a walker still waiting to appear out of sight.
+    if (introduced) guards.update(pose, dt, seconds, vehicles)
     batch.sync()
   }
 

@@ -473,6 +473,11 @@ export class Minimap {
   private readonly elkAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
     'M1.6 -.5 Q3.8 -2.8 6.4 -4.8 Q8.2 -6.2 9.2 -8.4 M4.4 -3.2 L3.4 -6.8 M6.4 -4.8 L6.2 -8.8 ' +
     'M-1.6 -.5 Q-3.8 -2.8 -6.4 -4.8 Q-8.2 -6.2 -9.2 -8.4 M-4.4 -3.2 L-3.4 -6.8 M-6.4 -4.8 L-6.2 -8.8')
+  // Long arms and a full stride distinguish him from both bear and Yeti heads.
+  private readonly bigfoot = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M.2 -7 Q1.4 -10.4 4.1 -8.6 L5.8 -5.8 L4 -4.8 L5.5 -2.8 L8.9 -.8 Q10.5 2.1 7.9 2 L4 -.3 L2 -2 ' +
+    'L1.9 .3 L4.7 2.8 L5.9 6.2 Q9.3 6.9 8.4 8.2 L3.6 8.2 L2 4.5 L-.7 2.7 L-3.8 6.6 Q-2.1 8.8 -4.2 8.6 L-8.5 7 ' +
+    'L-5.6 4.2 L-3.7 .8 L-2.6 -3.3 L-4.6 -1.7 L-7 2.5 Q-10 4 -9 .9 L-6.3 -4.1 Q-3.6 -7 .2 -7Z')
   private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
@@ -1398,6 +1403,19 @@ export class Minimap {
     ctx.globalAlpha = fade
     ctx.lineJoin = 'round'
     ctx.lineCap = 'round'
+    if (kind === 'bigfoot') {
+      if (this.bigfoot) {
+        const scale = .89 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.bigfoot)
+        ctx.fillStyle = '#dd955d'
+        ctx.fill(this.bigfoot)
+      }
+      ctx.restore()
+      return
+    }
     if (kind === 'bear') {
       if (this.bearHead) {
         const scale = .95 * m

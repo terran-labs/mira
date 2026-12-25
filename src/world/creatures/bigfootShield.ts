@@ -3,6 +3,7 @@ import { faunaRange, faunaShield, faunaShieldBounce } from '../../../shared/faun
 import type { Game } from '../../core/Game'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../disturbance'
 import { deflectVehicle, type WorldPerson } from '../people'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../wildlifeMarks'
 import { registerWildlifeSource } from '../wildlifeRegistry'
 import { bigfootNotice } from './bigfootWalker'
 import type { CreaturePose } from './pose'
@@ -25,6 +26,14 @@ export function guardWalker(game: Game, top: THREE.Group, root: THREE.Group, rad
     // side of the world. Bots give him room without stopping at his tree.
     if (body && faunaRange.value)
       visit(body.x, body.y + 1.32, body.z, radius, 5.4, 'bigfoot', 'Bigfoot', false, bigfootNotice)
+  })
+  const mark: WildlifeMark = { kind: 'bigfoot', x: 0, z: 0 }
+  const unmark = registerWildlifeMarkSource(emit => {
+    if (!body || !faunaRange.value) return
+    mark.x = body.x
+    mark.z = body.z
+    mark.heading = body.yaw
+    emit(mark)
   })
   const unhear = onDisturbance((x, y, z, radius, _source, kind) => {
     if (root.visible && faunaShield.value && !game.isPaused && kind === DISTURBANCE_LASER)
@@ -78,6 +87,7 @@ export function guardWalker(game: Game, top: THREE.Group, root: THREE.Group, rad
     },
     dispose() {
       unregister()
+      unmark()
       unhear()
       visual.dispose()
     },

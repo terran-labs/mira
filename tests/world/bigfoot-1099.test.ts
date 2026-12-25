@@ -17,9 +17,9 @@ import { planetById } from '../../src/world/planetRecipes'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { CREATURE_SOURCES, trackCreature } from '../../src/world/guide/creatures'
-import { creatureFinds } from '../../src/world/guide/worldIndex'
+import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { meetAnimal } from '../../src/world/creatures/meet'
-import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { WildlifeMarks } from '../../src/ui/wildlifeMarks'
 import { forEachWildlifeNear, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -264,11 +264,28 @@ describe('Alpine tree line', () => {
     expect(events).toHaveLength(2)
   })
 
-  it('opens a direct visit without giving away the hiding place in Search or on the map', () => {
+  it('looks at the same visitor on both screens when two cars are equally near', () => {
+    const { trail, data } = edge()
+    const leg = trail.member.legs[0]
+    const rest = leg.start + leg.pre + leg.move + leg.post + 4 - trail.group.phase
+    const a = bigfootWalker(trail, data.size), b = bigfootWalker(trail, data.size)
+    for (const walker of [a, b]) walker.advance(rest, [], [])
+    const { x, y, z } = a.pose
+    const left = { id: 1, x: x - 30, y, z }, right = { id: 2, x: x + 30, y, z }
+    for (let i = 1; i <= 120; i++) {
+      a.advance(rest + i/20, [left, right], [])
+      b.advance(rest + i/20, [right, left], [])
+      expect(a.look.gaze).toEqual(b.look.gaze)
+      expect(a.look.glance).toBe(b.look.glance)
+      expect(a.look.alert).toBe(b.look.alert)
+    }
+  })
+
+  it('tracks Bigfoot by either name and on the map, crossing the meadow and resting', () => {
     const { ctx, data, trail } = edge()
     const camera = new THREE.PerspectiveCamera(), scene = new THREE.Scene()
     const game = { camera, scene, isPaused: false, worldInView: false, add() {}, remove() {} }
-    const t = trail.crossing - trail.group.phase + trail.half / trail.member.legs[0].speed
+    let t = trail.crossing - trail.group.phase + trail.half / trail.member.legs[0].speed
     setDayClock(() => t)
     const actor = createForestWalker({ ...ctx, game: game as unknown as Game, liquidHeightAt: () => -Infinity })
     try {
@@ -287,15 +304,41 @@ describe('Alpine tree line', () => {
         if (id) nearby.set(id, admire)
       }, data.size)
       expect(nearby.get('bigfoot')).toBe(false)
-      expect(creatureFinds(CREATURE_SOURCES, at, data.size).some(f => f.live === 'bigfoot')).toBe(false)
-      const marker = vi.fn()
-      trackCreature('bigfoot', marker)
-      forEachWildlifeMark(marker)
-      expect(marker).not.toHaveBeenCalled()
+      const marks = new WildlifeMarks()
+      for (const moving of [true, false]) {
+        if (!moving) {
+          const leg = trail.member.legs[0]
+          t = leg.start + leg.pre + leg.move + leg.post + 4 - trail.group.phase
+          actor.update(2)
+        }
+        const pose = actor.walker!.pose
+        expect(pose.moving).toBe(moving)
+        const found = creatureFinds(CREATURE_SOURCES, at, data.size)
+        for (const name of ['Bigfoot', 'Sasquatch']) {
+          const [hit] = searchFinds(found, name, at, data.size)
+          expect(hit).toMatchObject({ live: 'bigfoot', x: pose.x, z: pose.z })
+          const marker = vi.fn()
+          trackCreature(hit.live!, marker)
+          expect(marker).toHaveBeenCalledWith(pose.x, hit.y, pose.z)
+        }
+        marks.update(data.size, true)
+        const mark = marks.points.slice(0, marks.count).find(p => p.kind === 'bigfoot')!
+        expect(mark.x).toBeCloseTo(pose.x)
+        expect(mark.z).toBeCloseTo(pose.z)
+        expect(mark.heading).toBe(pose.yaw)
+        marks.update(data.size, false)
+        expect(marks.count).toBe(0)
+      }
     } finally {
       actor.dispose()
       setDayClock(roomSeconds)
     }
+    const marker = vi.fn()
+    trackCreature('bigfoot', marker)
+    expect(marker).not.toHaveBeenCalled()
+    const marks = new WildlifeMarks()
+    marks.update(data.size, true)
+    expect(marks.points.slice(0, marks.count).some(p => p.kind === 'bigfoot')).toBe(false)
   })
 
   it('prepares the body, eyes and shield at entry and on a quality change, then releases them', async () => {
@@ -332,9 +375,21 @@ describe('Alpine tree line', () => {
       camera.updateMatrixWorld()
       actor.update(3)
       expect(actor.root.visible).toBe(false)
-      camera.rotateY(Math.PI)
+      const marker = vi.fn()
+      trackCreature('bigfoot', marker)
+      expect(marker).not.toHaveBeenCalled()
+      // Once the walker is out of range the marker leads straight to
+      // him, even if the driver keeps looking at him all the way back.
+      const near = camera.position.clone()
+      const target = new THREE.Vector3(first.x, trail.world.ground(first.x, first.z) + 1.6, first.z)
+      camera.position.copy(near).sub(target).setLength(500).add(target)
       camera.updateMatrixWorld()
       actor.update(4)
+      trackCreature('bigfoot', marker)
+      expect(marker).toHaveBeenCalledOnce()
+      camera.position.copy(near)
+      camera.updateMatrixWorld()
+      actor.update(5)
       expect(actor.root.visible).toBe(true)
       expect(wildlifeCompanyAt(first.x + 45, first.z, ctx.data.size)).toBe(true)
       expect(actor.trail?.parking).toEqual(trail.parking)

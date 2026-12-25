@@ -59,6 +59,7 @@ const CREATURE_WORDS = 'creature animal wildlife fauna critter beast being livin
 
 /** What an animal answers to besides its name, by a word in the name. An entry may be here before its animal is. */
 const ALSO: readonly (readonly [RegExp, string])[] = [
+  [/\b(bigfoot|sasquatch)/, 'sasquatch big foot forest alpine'],
   [/\byeti/, 'abominable snowman sasquatch bigfoot tribe family camp'],
   [/\bbear/, 'cub ursine'], [/\bpolar bear/, 'ice white'],
   [/\bseal/, 'sealion pinniped pup'], [/\bwalrus/, 'seal tusk pinniped'], [/\bpenguin/, 'bird waddle colony'],

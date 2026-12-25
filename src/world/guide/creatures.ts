@@ -20,13 +20,7 @@ const whaleSharks: WildlifeSource = visit => {
 const deepSea: WildlifeSource = visit => activeAbyssalFauna?.visitHomes((kind, x, y, z, radius) =>
   visit(x, y, z, radius, 0, `abyssal-${kind}`, kind === 'manta' ? 'Manta ray' : 'Jellyfish', undefined, 0))
 
-// Bots need to steer clear of Bigfoot. Search and its live marker must
-// not give away the tree he rests behind.
-const listedWildlife: WildlifeSource = visit => forEachWildlife((x, y, z, radius, buffer, id, label, admirable, notices) => {
-  if (id !== 'bigfoot') visit(x, y, z, radius, buffer, id, label, admirable, notices)
-})
-
-export const CREATURE_SOURCES: readonly WildlifeSource[] = [listedWildlife, whaleSharks, deepSea]
+export const CREATURE_SOURCES: readonly WildlifeSource[] = [forEachWildlife, whaleSharks, deepSea]
 
 /** Lay out a little more of the deep sea for Search. True once all of it is known. */
 export function surveyDeepSea(cells: number): boolean { return activeAbyssalFauna?.survey(cells) ?? true }

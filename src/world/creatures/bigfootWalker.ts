@@ -167,13 +167,14 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       if (t >= awaiting && !state.pending && !(state.trip && t < state.trip.start)) makeRoom(t, vehicles)
       for (const [id, g] of guests) if (t - g.last > 600) guests.delete(id)
     }
-    let angle = 0, best = bigfootNotice, passed = 0
+    let angle = 0, best = bigfootNotice, nearest = Infinity, passed = 0
     for (const v of people) {
       const dx = wrapDelta(pose.x, v.x, size), dz = wrapDelta(pose.z, v.z, size)
       const distance = Math.hypot(dx, dz)
       const rise = Math.abs(v.y - pose.y)
       if (!(distance < bigfootNotice && rise < 5 + distance*.25)) continue
-      if (distance < best) {
+      if (distance < best || (distance === best && v.id < nearest)) {
+        nearest = v.id
         best = distance
         passed = -(pose.hx*dx + pose.hz*dz)
         angle = Math.atan2(pose.hz*dx - pose.hx*dz, -passed)
@@ -199,14 +200,18 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     // behind before the eyes lead the head and shoulders round.
     const past = smooth(passed, -1, 4) * (1 - smooth(passed, 7, 12))
     const glance = pose.moving ? past * (1 - smooth(Math.abs(angle), 2.2, 2.68)) : .72
-    const watch = Math.max(visiting, glance) * (1 - smooth(best, gazeFull, bigfootNotice))
+    const noticed = 1 - smooth(best, gazeFull, bigfootNotice)
+    const watch = Math.max(visiting, glance) * noticed
     look.gaze = followGaze(look.gaze, angle*watch, 1.85, dt > 0 ? dt : Infinity)
     // Watch the upper branches between crossings. The planted turn and
     // any visit take precedence over the idle glance.
     // The round may already be deep into a rest when a detour finishes.
     // Ease into its idle scan from the planted return, not the old arrival.
     const settled = state.tripEnd === undefined ? 1 : smooth(t - state.tripEnd, 0, 1.5)
-    const quiet = (pose.rest + pose.look) * smooth(best, 13, 25) * settled
+    // He still glances into the trees, but a visitor draws his attention
+    // back. Every screen uses the same room clock and nearest person.
+    const attention = noticed * (.8 - .4 * smooth(Math.cos(.93 * t), 0, 1))
+    const quiet = (pose.rest + pose.look) * smooth(best, 13, 25) * settled * (1 - attention)
     look.glance = quiet * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
     look.alert = 1 - .74 * quiet
     look.turn = look.gaze.head
