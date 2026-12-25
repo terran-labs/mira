@@ -15,7 +15,7 @@ import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { forestOccupancy } from '../forest'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
-import { structuralOccupancy } from '../sceneryOccupancy'
+import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { grow, species, type Kind } from './flora'
@@ -98,6 +98,13 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
   return sites
 }
 
+/**
+ * How far each plant's wood reaches where it meets the ground, in metres at a scale of 1: the
+ * widest root of its widest level. The ground cover grows outside it, so no cattail comes up
+ * through a flare. The lotus and the pad float.
+ */
+export const FOOT = { spire: 1.95, crown: 1.75, lantern: .4, ripple: 1.35, catcher: 3.55 } as const
+
 const levels = ['hero', 'mid', 'far'] as const
 /**
  * The Mire plants' levels (issue 1015): each plant's own distance for its own size, one with a
@@ -158,6 +165,10 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     })
   }
   const lobes = lobeSites(sampler, level, grottos, sites)
+  const feet = new SceneryOccupancy(size)
+  for (const { kind, x, z, scale } of [...sites, ...lobes]) {
+    if (kind in FOOT) feet.register({ x, z, radius: FOOT[kind as keyof typeof FOOT] * scale, clearance: 0, category: kind })
+  }
   physics.setSites(size, lobes.map(({ kind, x, y, z, scale }) => ({
     x, y, z, radius: (kind === 'ripple' ? .74 : 1.1) * scale,
     height: (kind === 'ripple' ? 1.6 : 5.7) * scale,
@@ -181,7 +192,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   let warmMesh: T.InstancedMesh | null = null
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
-    sites, skin, cups,
+    sites, skin, cups, feet,
     /** Each plant's level and hand-over, in the order of `sites`. */
     field,
     get floraSprings() { return physics.floraSprings },

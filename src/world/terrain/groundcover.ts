@@ -1244,6 +1244,8 @@ class Layer {
     /** The coverage map's offset against world cells, shared by every layer (#784). */
     private readonly coverOff: CoverOffset = { x: 0, z: 0 },
     private readonly rockAt?: RockField,
+    /** Where the large plants' trunks stand, read at each cell: they can arrive after the cover is planted. */
+    private readonly feet?: () => SceneryOccupancy | undefined,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const glacial = isFreshwaterWorld(sampler.data)
@@ -1502,6 +1504,19 @@ class Layer {
     this.fullLeft = this.cellX.length
     this.qHead = this.qTail = this.qCount = 0
     this.queued.fill(0)
+  }
+
+  /** Take away what already grows where these stand. Everything else stays as it is, so nothing is seen to grow back. */
+  clearUnder(feet: SceneryOccupancy): void {
+    if (this.spec.motes) return
+    // From the end: taking a slot out moves the last one into its place.
+    for (let i = this.activeCount - 1; i >= 0; i--) {
+      const s = this.activeSlots[i]
+      if (!feet.overlaps(this.slotOrigin[s * 3], this.slotOrigin[s * 3 + 2], SceneryCatalog.grass.radius)) continue
+      this.setActive(s, false)
+      this.writeCover(s, 0)
+      this.dirty = true
+    }
   }
 
   /** Plant whatever is still due at the next update, however long that takes, as a new layer does. */
@@ -2144,7 +2159,8 @@ class Layer {
       roadScale = 0.55 + 0.45 * t
     }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
-      || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return false
+      || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius)
+      || this.feet?.()?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return false
     const archs = this.nearArchs
     if (archs.length) {
       const archEdgeCut = unit(h, 19) * 3
@@ -2888,6 +2904,12 @@ export class GroundCover implements System {
    * Perlin, so the cover's snow mask reads the same field the ground draws (#807). Set by ProceduralTerrain.
    */
   snowF16: () => boolean = () => false
+  /**
+   * The ground the large plants' trunks cover, once they are there: nothing small grows out of a
+   * trunk (#568). They load after the cover is planted. Set by ProceduralTerrain.
+   */
+  feet: () => SceneryOccupancy | undefined = () => undefined
+  private clearedFeet?: SceneryOccupancy
   private readonly group = new THREE.Group()
   private layers: Layer[] = []
   private material: THREE.MeshStandardNodeMaterial[] = []
@@ -3526,6 +3548,7 @@ export class GroundCover implements System {
     })
     const tracks = roadsAreTracks(data.settings.look)
     this.plantedMushrooms = this.mushroomFootprints?.()
+    this.clearedFeet = this.feet()
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
     const valley = !sierra && (ascent || alpineValleyActive(data))
@@ -4045,7 +4068,7 @@ export class GroundCover implements System {
           spec.grow(ground, hash, plant)
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt)
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.feet())
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
@@ -4200,6 +4223,11 @@ export class GroundCover implements System {
     if (!(this.budget.density > 0)) { this.hidePuddles(); return }
     // These are looks only, so the terrain does not regenerate: replant here.
     if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
+    const feet = this.feet()
+    if (feet !== this.clearedFeet) {
+      this.clearedFeet = feet
+      if (feet) for (const l of this.layers) l.clearUnder(feet)
+    }
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0
     shadeStrength.value = this.amount > 0 ? groundCoverShade.value : 0

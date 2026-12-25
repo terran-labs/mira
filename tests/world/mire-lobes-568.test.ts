@@ -7,7 +7,9 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { lodFadeSeconds, LodField } from '../../src/world/lod/lodTransitions'
-import { createGrove, MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
+import { GroundCover } from '../../src/world/terrain/groundcover'
+import { grow as growPlant, species } from '../../src/world/terrain/mireFlora/flora'
+import { createGrove, FOOT, MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
 import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
 import { lobeSites } from '../../src/world/terrain/mireFlora/lobeSites'
 import { rainCatcher, ripplePad } from '../../src/world/terrain/mireFlora/lobes'
@@ -72,6 +74,75 @@ it('leaves existing crowns, clearings and roads free even across the world seam'
     snapSeaLevel()
   }
   expect(scene.children).toHaveLength(0)
+})
+
+// The bug this catches (#568): a pair of cattails came up through the Dew Catcher's flare.
+it('grows nothing small out of a trunk, whether the plants or the ground cover come first', () => {
+  applyPlanet('swamp', 1)
+  snapSeaLevel()
+  const sampler = new HeightSampler(sharedTerrain(1, currentTerrainSettings())), normal = new T.Vector3(), scene = new T.Scene()
+  const land = (x: number, z: number) => sampler.heightAt(x, z), water = () => 0
+  const grottos = buildGrottoLayout(sampler.data, land, (x, z) => 1 - sampler.normalAt(x, z, normal).y,
+    water, (x, z) => land(x, z) < 0, 1, 0, .5)
+  const grove = createGrove(scene, sampler, water, grottos)!, camera = new T.PerspectiveCamera()
+  const covers = [false, true].map(first => {
+    const cover = new GroundCover(new T.Scene(), sampler, camera, () => 1, null, undefined, false)
+    if (first) cover.feet = () => grove.feet
+    cover.setLevel(3)
+    cover.sliceMs = Infinity
+    return cover
+  })
+  const planted = (cover: GroundCover) => (cover as unknown as {
+    layers: { spec: { motes?: boolean }; activeCount: number; activeSlots: Int32Array; slotOrigin: Float32Array }[]
+  }).layers.filter(l => !l.spec.motes).flatMap(l => Array.from(l.activeSlots.subarray(0, l.activeCount), s => ({ x: l.slotOrigin[s * 3], z: l.slotOrigin[s * 3 + 2] })))
+  try {
+    const trunks = [...grove.sites, ...grove.cups!.items.map(item => item.p)].filter(p => p.kind in FOOT)
+      .map(p => ({ x: p.x, z: p.z, reach: FOOT[p.kind as keyof typeof FOOT] * p.scale }))
+    const inside = (cover: GroundCover) => planted(cover).filter(q => trunks.some(p => wrapDistance(p.x, p.z, q.x, q.z, sampler.data.size) < p.reach)).length
+    const { x, y, z } = grove.cups!.items.find(item => item.p.kind === 'catcher')!.p
+    camera.position.set(x, y + 2, z)
+    const [late, ready] = covers
+    for (const cover of covers) cover.update()
+    const before = planted(late).length, cut = inside(late)
+    expect(cut, 'there is something to clear').toBeGreaterThan(0)
+    expect(inside(ready)).toBe(0)
+    // The plants arrive: what stood in a trunk goes at once, and nothing else is planted again.
+    late.feet = () => grove.feet
+    late.sliceMs = 0
+    late.update()
+    expect(inside(late)).toBe(0)
+    expect(planted(late).length).toBe(planted(ready).length)
+    expect(planted(late).length).toBeLessThan(before)
+  } finally {
+    for (const cover of covers) cover.dispose()
+    grove.dispose()
+    applyPlanet('volcanic', 1)
+    snapSeaLevel()
+  }
+})
+
+it('keeps the ground clear as far out as each plant\'s wood reaches', () => {
+  for (const tier of [0, 1, 2] as const) {
+    const wood = [
+      ...species.filter(kind => kind in FOOT).map(kind => ({ kind, shape: growPlant(kind, tier, 802), bark: (t: number) => t <= -.5 })),
+      { kind: 'ripple', shape: ripplePad(tier).trunk, bark: (t: number) => t < .5 },
+      ...[0, 1, 2].map(variant => ({ kind: 'catcher', shape: rainCatcher(tier, variant).trunk, bark: (t: number) => t < .5 })),
+    ]
+    for (const { kind, shape, bark } of wood) {
+      const { position, tissue } = shape.attributes, index = shape.index!.array
+      let reach = 0
+      // Where the wood crosses the ground: the plants stand 4 cm deep.
+      for (let i = 0; i < index.length; i++) {
+        const p = index[i], q = index[i % 3 === 2 ? i - 2 : i + 1], low = position.getY(p) - .04, high = position.getY(q) - .04
+        if (!bark(tissue.getZ(p)) || !bark(tissue.getZ(q)) || low >= 0 || high < 0) continue
+        const f = low / (low - high)
+        reach = Math.max(reach, Math.hypot(T.MathUtils.lerp(position.getX(p), position.getX(q), f), T.MathUtils.lerp(position.getZ(p), position.getZ(q), f)))
+      }
+      expect(reach, `${kind} at level ${tier}`).toBeGreaterThan(0)
+      expect(reach, `${kind} at level ${tier}`).toBeLessThanOrEqual(FOOT[kind as keyof typeof FOOT])
+      shape.dispose()
+    }
+  }
 })
 
 it('closes every opening where an arm grows out of the trunk', () => {

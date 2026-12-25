@@ -30,6 +30,11 @@ export class MireFlora implements System {
     return this.grove?.floraSprings
   }
 
+  /** The ground the trunks cover, once the plants are there. */
+  get feet() {
+    return this.grove?.feet
+  }
+
   springPlantCount() {
     return this.grove?.springPlantCount ?? 0
   }
