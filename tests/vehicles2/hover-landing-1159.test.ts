@@ -32,7 +32,7 @@ function resting(gravity = 9.81, water = false) {
 
 it.each([['Earth', 9.81], ['the Moon', 1.62]] as const)('lands once after a real drop on %s, and an ordinary hop is not one', (_name, gravity) => {
   const c = resting(gravity)
-  c.v.input.special = !c.v.input.special
+  c.h.game.input.state.special = !c.h.game.input.state.special
   c.h.step(c.v, 60)
   expect(c.v.body.translation().y, 'it hopped').toBeGreaterThan(2)
   c.h.step(c.v, 900)
