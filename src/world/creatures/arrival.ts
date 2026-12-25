@@ -30,6 +30,7 @@ import { SceneryOccupancy, structuralOccupancy } from '../terrain/sceneryOccupan
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf } from '../terrain/spawn'
 import type { CreatureGroup } from './plan'
+import type { WorldPlant } from './plantClearance'
 
 export interface ArrivalAsk {
   /** The longer of the height and the length of the family's largest animal, metres. */
@@ -120,8 +121,11 @@ export class Arrival {
   private readonly built: SceneryOccupancy
   /** Everything built that stands in a line of sight. */
   private readonly walls: SceneryOccupancy
+  /** The plants near enough to stand in the first picture, by half their width: one can look past the tips of the leaves. */
+  private readonly screens: SceneryOccupancy
 
-  constructor(private readonly data: TerrainData, private readonly sampler: HeightSampler, private readonly clear: Clear = () => true) {
+  constructor(private readonly data: TerrainData, private readonly sampler: HeightSampler, private readonly clear: Clear = () => true,
+    plants: readonly WorldPlant[] = []) {
     const start = materializationPointOf(sampler)
     this.x = start.x
     this.z = start.z
@@ -141,6 +145,10 @@ export class Arrival {
       for (const { x, z, r } of spaceBaseDiscs(base)) this.built.register({ x, z, radius: r, clearance: 2, category: 'spaceBase' })
       for (const { x, z, r } of spaceBaseSolids(base)) this.walls.register({ x, z, radius: r, clearance: 0, category: 'spaceBase' })
       for (const { x, z } of base.featured?.spots ?? []) this.built.register({ x, z, radius: 5, clearance: 0, category: 'pad' })
+    }
+    this.screens = new SceneryOccupancy(data.size)
+    for (const { x, z, reach } of plants) {
+      if (wrapDelta(this.x, x, data.size) ** 2 + wrapDelta(this.z, z, data.size) ** 2 < PATH_LONG ** 2) this.screens.register({ x, z, radius: reach * .5, clearance: 0, category: 'plant' })
     }
     if (data.monument) this.walls.register({ x: data.monument.x, z: data.monument.z, radius: data.monument.radius, clearance: 0, category: 'monument' })
     for (const { x, z, radius, scale } of data.architectures ?? []) this.walls.register({ x, z, radius: radius * scale, clearance: 0, category: 'architecture' })
@@ -238,7 +246,7 @@ export class Arrival {
     for (let s = BEHIND; s < far - 1; s++) {
       const px = ex + dx * s / far, pz = ez + dz * s / far
       if (sampler.heightAt(px, pz) - s * s * fall - eye > top * s / far) return 0
-      if (this.walls.overlaps(px, pz, .2) || !this.clear(px, pz, .2)) return 0
+      if (this.walls.overlaps(px, pz, .2) || this.screens.overlaps(px, pz, .2) || !this.clear(px, pz, .2)) return 0
     }
     return POINTS * long / ahead
   }

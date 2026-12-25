@@ -99,9 +99,9 @@ describe.each([2, 3, 373048])('the herd on Fire, seed %i', seed => {
 it('Fire keeps its herd beside the vehicle in the first picture, off every plant, the lava and the way the vehicle drives off', () => {
   const shown: number[] = []
   for (const seed of [982014, 1, 2, 3, 41, 4242, 90210]) {
-    const { data, sampler, clear } = world('volcanic', seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value, { lava, size } = data
+    const { data, sampler, clear } = world('volcanic', seed), sea = worldLavaAltitude.value, { lava, size } = data
     const land = (x: number, z: number) => sampler.heightAt(x, z)
-    const plants = firePlants(sampler, sea)
+    const plants = firePlants(sampler, sea), arrival = new Arrival(data, sampler, clear!, plants)
     const plan = planVolcanic(data, land, sea, clear, arrival, plants)!, { members, cycle } = plan.groups[0], frame = newFamilyPose()
     if (!arrival.taken || arrival.taken.away > 38) continue
     let seen = 0, moments = 0
@@ -140,7 +140,7 @@ it('Glacial brings its last file of penguins beside the vehicle, and moves nobod
     const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads), homes = [plans.yeti, ...plans.bears]
     const { clear } = besideResidents({ data, clear: (x, z, r) => !forest.overlaps(x, z, r) } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
     const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), crossings = planLeadCrossings(ice, leads)
-    const meet = () => { const arrival = new Arrival(data, sampler, (x, z, r) => !forest.overlaps(x, z, r)); return { arrival, plan: planIce(ice, crossings, arrival, plants) } }
+    const meet = () => { const arrival = new Arrival(data, sampler, (x, z, r) => !forest.overlaps(x, z, r), plants); return { arrival, plan: planIce(ice, crossings, arrival, plants) } }
     const before = planIce(ice, crossings), { arrival, plan } = meet()
     expect(meet().plan, 'the same for everybody').toEqual(plan)
     // Again on the same arrival, as when a lead opens.
