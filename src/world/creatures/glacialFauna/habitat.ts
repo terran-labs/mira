@@ -19,8 +19,9 @@
  * generated ground. Nothing a player's graphics settings change is read.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
-import { planCreatures, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
+import { planCreatureSteps, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
 import { plantClearance, type WorldPlant } from '../plantClearance'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { nearCavern } from '../../terrain/caves/cavernLayout'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
@@ -147,9 +148,9 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
 
 /** A tree near a stop must not change a walk that already misses it.
  * Keep the segment test on the grid for the way to camp and later visits. */
-function roundAt(survey: ResidentSurvey, ice: boolean, spec: GroupSpec): CreatureGroup {
+function* roundAt(survey: ResidentSurvey, ice: boolean, spec: GroupSpec): Generator<SliceStep, CreatureGroup> {
   const world = survey.worldAt(ice), trees = survey.trunks
-  const [group] = planCreatures(world, [spec]).groups
+  const [group] = (yield* planCreatureSteps(world, [spec])).groups
   if (!trees || !group.grid) return group
   const widest = Math.max(...spec.members.map(m => m.species.radius * m.scale))
   const { x, z, radius } = spec.home
@@ -166,14 +167,14 @@ function roundAt(survey: ResidentSurvey, ice: boolean, spec: GroupSpec): Creatur
   }
   // Give the pathfinder the trunks, then check each proposed curve. The
   // ordinary planner tries tighter turns before giving up a blocked stop.
-  return planCreatures({ ...world, clearPath,
+  return (yield* planCreatureSteps({ ...world, clearPath,
     clear: (x, z, r) => survey.free(x, z, r) && trees.circle(x, z, r),
-  }, [spec]).groups[0]
+  }, [spec])).groups[0]
 }
 
 /** Best first, each planned in turn, until one holds a whole round for every member. */
-function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x: number, z: number) => GroupSpec,
-  ok: (site: Site) => boolean): ResidentHome | undefined {
+function* settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x: number, z: number) => GroupSpec,
+  ok: (site: Site) => boolean): Generator<SliceStep, ResidentHome | undefined> {
   sites.sort((a, b) => b.score - a.score || a.order - b.order)
   let tries = 0
   for (const site of sites) {
@@ -181,7 +182,7 @@ function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x:
     if (!ok(site)) continue
     tries++
     const spec = specAt(site.x, site.z)
-    const group = roundAt(survey, ice, spec)
+    const group = yield* roundAt(survey, ice, spec)
     // A group that found no round stands where it is for ever: that is not a home.
     if (group.stops.length < 3 || group.members.length !== spec.members.length || !group.members[0].legs.length) continue
     return { x: site.x, z: site.z, kind: site.kind, group, spec }
@@ -193,6 +194,11 @@ function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x:
  * ground; among equals, snow underfoot, room to stand, and a road near enough to be seen from.
  */
 export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, specAt: (x: number, z: number) => GroupSpec): ResidentHome | undefined {
+  return drain(yetiHomeSteps(data, sampler, survey, specAt))
+}
+
+/** `yetiHome`, one walk of one animal at a time (#866). */
+export function* yetiHomeSteps(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, specAt: (x: number, z: number) => GroupSpec): Generator<SliceStep, ResidentHome | undefined> {
   const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1012)
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const phases = glacialFieldPhases(data.seed)
@@ -234,7 +240,8 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
     if (!(h > SEA_LEVEL + 3) || room < .7) continue
     add(x, z, hollow > 2.5 ? 'bowl' : 'open', hollow > 2.5 ? 1.6 : 0, lay)
   }
-  return settle(survey, sites, false, specAt, site =>
+  yield
+  return yield* settle(survey, sites, false, specAt, site =>
     reachable(survey.reach, size, site.x, site.z) && survey.apart(site.x, site.z, pad.x, pad.z) > RESIDENT_PAD_CLEAR && survey.free(site.x, site.z, 6))
 }
 
@@ -242,8 +249,8 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
  * The bears' ranges, in the order of `specs`: gentle shore where the land meets the sea ice, away
  * from the Yeti and from one another. A world with no such shore has no bears.
  */
-export function bearHomes(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, yeti: { x: number; z: number } | undefined,
-  specs: readonly ((x: number, z: number) => GroupSpec)[]): (ResidentHome | undefined)[] {
+export function* bearHomeSteps(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, yeti: { x: number; z: number } | undefined,
+  specs: readonly ((x: number, z: number) => GroupSpec)[]): Generator<SliceStep, (ResidentHome | undefined)[]> {
   const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1013)
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
@@ -268,7 +275,8 @@ export function bearHomes(data: TerrainData, sampler: HeightSampler, survey: Res
   }
   const homes: (ResidentHome | undefined)[] = []
   for (const specAt of specs) {
-    homes.push(settle(survey, sites.slice(), true, specAt, site =>
+    yield
+    homes.push(yield* settle(survey, sites.slice(), true, specAt, site =>
       reachable(survey.reach, size, site.x, site.z)
       && survey.apart(site.x, site.z, pad.x, pad.z) > RESIDENT_PAD_CLEAR
       && (!yeti || survey.apart(site.x, site.z, yeti.x, yeti.z) > BEAR_FROM_YETI)

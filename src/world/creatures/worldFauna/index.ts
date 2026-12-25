@@ -36,7 +36,7 @@ import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
-import { muleDeer, type DeerLook } from './deer'
+import { muleDeerSteps, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
 import type { Whereabouts } from '../meet'
@@ -305,6 +305,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const group = joint(scene,'Sierra wildlife')
   freezeMatrix(group)
   const palette = materials(mobile)
+  partial.drop = () => { group.removeFromParent(); palette.dispose() }
+  yield
   // Every sculpted part of every animal goes into one shared draw per material.
   const batch = new FaunaBatch()
   const ctx = { mobile, palette, batch, random:randomStream(seed ^ 0x72beaf) }
@@ -341,7 +343,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const root = joint(group,name)
     root.position.set(member.x, land(member.x, member.z), member.z)
     root.scale.setScalar(member.spec.scale)
-    const {rig,animate} = muleDeer({...ctx,random:randomStream(seed ^ salt)},root,kind,
+    const {rig,animate} = yield* muleDeerSteps({...ctx,random:randomStream(seed ^ salt)},root,kind,
       member.spec.species.legs,trunkHeight(member),land)
     const patch = new THREE.Mesh(shade,shadeMaterial)
     patch.name = 'Deer shade'

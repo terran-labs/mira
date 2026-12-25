@@ -14,6 +14,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { drain, type SliceStep } from '../../core/sliced'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
 import { ribbonEdges, ribbonNormals } from './roadRibbon'
@@ -2025,6 +2026,17 @@ export function buildSpaceBaseGeometry(
   localGroundY?: (lx: number, lz: number) => number,
   detail?: BaseDetail,
 ): BuiltSpaceBase {
+  return drain(spaceBaseGeometrySteps(plan, lod, buildCollider, localGroundY, detail))
+}
+
+/** `buildSpaceBaseGeometry`, a pass at a time (#866). */
+export function* spaceBaseGeometrySteps(
+  plan: SpaceBasePlan,
+  lod: SpaceBaseLod = 1,
+  buildCollider = true,
+  localGroundY?: (lx: number, lz: number) => number,
+  detail?: BaseDetail,
+): Generator<SliceStep, BuiltSpaceBase> {
   const hasSupports = plan.primitives.some(p =>
     p.kind === 'overpass' || (p.kind === 'ramp' && (p.supportEvery ?? 4) > 0) ||
     (p.kind === 'deck' && (p.columns ?? 0) > 0) || (p.kind === 'skybridge' && (p.pylons ?? 0) > 0),
@@ -2037,15 +2049,19 @@ export function buildSpaceBaseGeometry(
     const clearance = new MeshCollector(false, true)
     emitBasePrimitives(clearance, plan, 1, true, localGroundY)
     choices = clearance.emitSupports()
+    yield
   }
   const m = new MeshCollector(buildCollider)
   emitBasePrimitives(m, plan, lod, hasSupports && !choices, localGroundY)
   m.routeSurface = false
+  yield
   const supportChoices = m.emitSupports(choices)
   if (hasSupports && (!cached || cached.ground !== localGroundY)) {
     baseSupports.set(plan, { ground: localGroundY, choices: supportChoices })
   }
+  yield
   m.emitGuards(lod)
+  yield
   detail?.(m, plan, lod)
   return m.finish(plan, lod)
 }

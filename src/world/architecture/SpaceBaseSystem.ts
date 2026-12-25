@@ -40,6 +40,7 @@ import {
   buildGlassBuffer,
   buildMergedSolidBuffer,
   buildSpaceBaseGeometry,
+  spaceBaseGeometrySteps,
   type BaseDetail,
   type BuiltSpaceBase,
   type ColliderMeshData,
@@ -406,7 +407,7 @@ export class SpaceBaseSystem implements System {
       if (deferDistant) {
         // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
         // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
+        const built3 = yield* spaceBaseGeometrySteps(plan, 3, false, localGroundY, detail)
         yield
         refBuilt = built3
         initLod = 3
@@ -438,11 +439,11 @@ export class SpaceBaseSystem implements System {
       } else {
         // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
         // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
-        const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY, detail)
+        const built1 = yield* spaceBaseGeometrySteps(plan, 1, true, localGroundY, detail)
         yield
-        const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY, detail)
+        const built2 = yield* spaceBaseGeometrySteps(plan, 2, false, localGroundY, detail)
         yield
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
+        const built3 = yield* spaceBaseGeometrySteps(plan, 3, false, localGroundY, detail)
         yield
         const builtByLod = [null, built1, built2, built3] as const
         refBuilt = built1

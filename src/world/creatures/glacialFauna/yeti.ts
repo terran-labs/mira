@@ -1,5 +1,6 @@
 /** Glacial family (#1012). Body-space lofts share their joints and one skin across all three distances. */
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { CreatureMember, LegSpec } from '../plan'
 import type { Gaze } from '../gaze'
 import type { CreaturePose } from '../pose'
@@ -132,7 +133,7 @@ const link = (bone: THREE.Object3D, at: THREE.Vector3, way: THREE.Vector3, soft:
 type YetiCoat = Coat & { detail?: number; lockWidth?: number; shorn?: boolean; carries?: boolean }
 
 /** Near gets more sections around the silhouette. Never remove a hinge ring to pay for hair. */
-function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: BipedBuild, g: number) {
+function* sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: BipedBuild, g: number) {
   const { root, height: y } = b
   const origin = (bone: THREE.Object3D) => at(bone, root)
   const { x: hx, y: hy } = origin(b.skull)
@@ -325,7 +326,8 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
     wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g, forest: !!forest, longReach: forest?.longReach,
   }
   const groom = ctx.shorn ? undefined : combYeti(ctx, fit)
-  skin.finish(true, (surface, level) => {
+  yield
+  yield* skin.finishSteps(true, (surface, level) => {
     if (level === 2 && !forest) {
       // The far loft skips the widest ring. Lower the next one at the
       // sides, keeping the wrists clear by following the pelvis weight.
@@ -343,11 +345,12 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
     pack?.fit(surface, level)
     groom?.(surface, level)
   })
-  face(ctx, b, back, look, build, frost, ctx.shorn ? undefined : combYeti(ctx, fit, true))
+  yield
+  yield* face(ctx, b, back, look, build, frost, ctx.shorn ? undefined : combYeti(ctx, fit, true))
   return pack
 }
 
-function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build: BipedBuild, frost: THREE.Color,
+function* face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build: BipedBuild, frost: THREE.Color,
   fringe?: ReturnType<typeof combYeti>) {
   const { root, skull, jaw, gaze, lids } = b
   const jawSkin = strand(root, skull, [link(jaw, at(jaw, root).add(new V(0, -.033*build.head, 0)), down, .082*build.head)])
@@ -380,7 +383,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
     return tint
   },
   { rings: 16, nearRings: ctx.mobile ? 29 : 44, steps: ctx.mobile ? 3 : 2 })
-  cheeks.finish(true, (g, level) => {
+  yield* cheeks.finishSteps(true, (g, level) => {
     if (level === 0) shapeLids(g, b, eyes, look.face, look.faceLight)
   })
   const ruff = new Sculpt(ctx, skull, 'Hood', false, back)
@@ -430,7 +433,9 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
     if (forest) wet.oval([.338, -.123, s*.047], [.009, .011, .019], 0x140d0e, 0, 6, 'only')
     else wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }
-  ruff.finish(true, fringe)
+  yield
+  yield* ruff.finishSteps(true, fringe)
+  yield
   skin.finish(true)
   wet.finish(true)
   glass.finish(true, (surface, level) => {
@@ -449,15 +454,21 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
 /** No world required. Use a batch to share one skeleton between the three skins. */
 export function yeti(ctx: YetiCoat, root: THREE.Group, age: YetiAge | 'baby', variant: number,
   legs: readonly LegSpec[], hipHeight: number): Yeti {
-  const look = LOOKS[Math.min(LOOKS.length - 1, Math.max(0, Math.round(variant)))]
-  return buildBiped(ctx, root, BUILDS[age], look, legs, hipHeight)
+  return drain(yetiSteps(ctx, root, age, variant, legs, hipHeight))
 }
 
-export function buildBiped(ctx: YetiCoat, root: THREE.Group, build: BipedBuild, look: BipedPalette,
-  legs: readonly LegSpec[], hipHeight: number): Yeti {
+/** `yeti`, a part and a level of detail at a time (#866). */
+export function* yetiSteps(ctx: YetiCoat, root: THREE.Group, age: YetiAge | 'baby', variant: number,
+  legs: readonly LegSpec[], hipHeight: number): Generator<SliceStep, Yeti> {
+  const look = LOOKS[Math.min(LOOKS.length - 1, Math.max(0, Math.round(variant)))]
+  return yield* buildBiped(ctx, root, BUILDS[age], look, legs, hipHeight)
+}
+
+function* buildBiped(ctx: YetiCoat, root: THREE.Group, build: BipedBuild, look: BipedPalette,
+  legs: readonly LegSpec[], hipHeight: number): Generator<SliceStep, Yeti> {
   const width = build.girth * look.round
   const bones = yetiSkeleton(root, legs, hipHeight, build, width)
-  const pack = sculptBody(ctx, bones, look, build, width)
+  const pack = yield* sculptBody(ctx, bones, look, build, width)
   const rig: CreatureRig = { root, trunk: bones.trunk, legs: bones.limbs, fold: [0, .48] }
   const motion = yetiMotion(rig, bones, build)
   return { rig, bones, pack, seat: bones.seat, posture: motion.posture, animate(t, v) {

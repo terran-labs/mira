@@ -16,6 +16,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { overHorizon } from '../../curve'
 import { skinPlacer } from './skin'
@@ -246,11 +247,16 @@ export class FaunaBatch {
    * and is built one by one).
    */
   alike<T>(shape: object, build: () => T): T {
+    return drain(this.alikeSteps(shape, function* () { return build() }))
+  }
+
+  /** `alike`, for an animal built in pieces (#866). */
+  *alikeSteps<T>(shape: object, build: () => Generator<SliceStep, T>): Generator<SliceStep, T> {
     let mould = this.moulds.get(shape)
     if (!mould) this.moulds.set(shape, mould = { parts: [], meshes: [], sculpted: false })
     this.mould = mould
     this.next = 0
-    const animal = build()
+    const animal = yield* build()
     mould.sculpted = true
     this.mould = undefined
     return animal

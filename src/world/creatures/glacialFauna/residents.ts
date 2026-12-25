@@ -26,7 +26,7 @@ import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
-import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome } from './habitat'
+import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidents, yetiHomeSteps, type ResidentHome } from './habitat'
 import { campRoundSteps, localRound } from './yetiRound'
 import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
@@ -62,9 +62,9 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
   plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint)): Generator<SliceStep, ResidentPlans> {
   const survey = surveyResidents(data, sampler, clear, plants)
   yield
-  const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
+  const yeti = yield* yetiHomeSteps(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   yield
-  const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
+  const bears = yield* bearHomeSteps(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
   yield
   const world = survey.worldAt(false)
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)

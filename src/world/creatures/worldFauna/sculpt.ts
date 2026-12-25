@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
@@ -527,15 +528,28 @@ export class Sculpt {
    * A part that bends has no node of its own. Its frame comes back, and only its bones move it.
    */
   finish(animated = false, groom?: (geometry: THREE.BufferGeometry, level: number) => void): THREE.Object3D {
+    return drain(this.finishSteps(animated, groom))
+  }
+
+  /** `finish`, one level of detail at a time (#866). */
+  *finishSteps(animated = false, groom?: (geometry: THREE.BufferGeometry, level: number) => void): Generator<SliceStep, THREE.Object3D> {
     const finishLevel = (build: Build, level: number) => {
       const surface = this.geometry(build)
       // A comb follows the finished normals, including the welded seam of each loft.
       groom?.(surface, level)
       return trim(surface)
     }
+    const everyLevel = function* (builds: readonly Build[]): Generator<SliceStep, (THREE.BufferGeometry | undefined)[]> {
+      const made: (THREE.BufferGeometry | undefined)[] = []
+      for (const [level, build] of builds.entries()) {
+        if (level) yield
+        made.push(build.indices.length ? finishLevel(build, level) : undefined)
+      }
+      return made
+    }
     if (this.batch && this.hold) {
       const { root } = this.hold
-      this.batch.add(this.parent, this.glossy, this.builds.map((build, level) => build.indices.length ? finishLevel(build, level) : undefined),
+      this.batch.add(this.parent, this.glossy, yield* everyLevel(this.builds),
         { root, frame: this.rest!, bones: this.bones, rests: this.bones.map(bone => restOf(bone, root)) })
       return this.parent
     }
@@ -543,7 +557,7 @@ export class Sculpt {
       const anchor = new THREE.Object3D()
       anchor.name = this.name
       this.parent.add(anchor)
-      this.batch.add(anchor, this.glossy, this.builds.map((build, level) => build.indices.length ? finishLevel(build, level) : undefined))
+      this.batch.add(anchor, this.glossy, yield* everyLevel(this.builds))
       return anchor
     }
     const mesh = new THREE.Mesh(finishLevel(this.builds[0], 0), this.material)

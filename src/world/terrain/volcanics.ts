@@ -1011,9 +1011,11 @@ export class Volcanics implements System {
     const defer = this.deferInland && !qualityOnly && !(Number.isFinite(iceLine) && !hot)
     // The frozen lakes and pools alone. They are all laid before the first stream.
     const lakeIce = new AlpineIceGround()
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0) => {
+    const bodies = this
+    // Splitting at the ice line, the drift along the shore and the solid ice are each a piece of their own (#866).
+    const add = function* (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0): Generator<SliceStep, void> {
       if (!Number.isFinite(iceLine) || hot) {
-        this.addMesh(geometry, material, worldUv, spacing, order, hot)
+        bodies.addMesh(geometry, material, worldUv, spacing, order, hot)
         return
       }
       // A still basin has one phase, including its tucked-down shore skirt. A river uses
@@ -1021,6 +1023,7 @@ export class Volcanics implements System {
       const { ice, water } = worldUv
         ? (geometry.getAttribute('position').getY(0) >= iceLine ? { ice: geometry, water: undefined } : { ice: undefined, water: geometry })
         : splitWaterAtIceLine(geometry, iceLine)
+      yield
       // Clipping creates new vertices on the snowline. The terrain below
       // an intersection is not necessarily on the interpolated bed plane.
       if (ice && water) {
@@ -1040,20 +1043,21 @@ export class Volcanics implements System {
       else if (ice) laid = tuckStreamIce(ice, lakeIce, ground, IN_STILL)
       if (ice && !laid) ice.dispose()
       if (ice && laid) {
-        bakeIceShore(ice, worldUv ? this.sampler : undefined)
+        bakeIceShore(ice, worldUv ? bodies.sampler : undefined)
+        yield
         ice.computeVertexNormals()
-        this.alpineIceGround.add(ice)
+        bodies.alpineIceGround.add(ice)
         const positions = ice.getAttribute('position')
         const index = ice.getIndex()
         const indices = index ? Uint32Array.from(index.array) : Uint32Array.from({ length: positions.count }, (_, i) => i)
-        const collider = this.world?.createCollider(
+        const collider = bodies.world?.createCollider(
           RAPIER.ColliderDesc.trimesh(Float32Array.from(positions.array), indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             .setFriction(SEA_ICE_FRICTION),
         )
-        this.addMesh(ice, worldUv ? this.seaIce : this.riverIce, false, spacing, 0, hot, collider)
+        bodies.addMesh(ice, worldUv ? bodies.seaIce : bodies.riverIce, false, spacing, 0, hot, collider)
       }
-      if (water) this.addMesh(water, material, worldUv, spacing, order, hot)
+      if (water) bodies.addMesh(water, material, worldUv, spacing, order, hot)
       if (geometry !== ice && geometry !== water) geometry.dispose()
     }
     if (!hot) {
@@ -1067,12 +1071,12 @@ export class Volcanics implements System {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
-      const queueStill = (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean) => {
+      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean): Generator<SliceStep, void> {
         if (defer) {
           pendingStills.push({ x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel })
         } else {
-          add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), still, true)
-          this.hasStillMesh = true
+          yield* add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), still, true)
+          bodies.hasStillMesh = true
         }
       }
       // A landlocked mountain-lake world's lakes and tarns wear the calm-lake look at their own height
@@ -1095,16 +1099,16 @@ export class Volcanics implements System {
       }
       if (lava.lake && aboveSea(lava.lake.surface)) {
         if (calmLakes) {
-          add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
+          yield* add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
           this.hasStillMesh = true
-        } else queueStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false)
+        } else yield* queueStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false)
       }
       yield
       const routeLake = alpineAscentActive(data) ? data.alpineAscent?.lake : null
       for (const p of lava.pools) {
         if (!aboveSea(p.surface)) continue
         if (calmLakes && !p.hotSpring) {
-          add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
+          yield* add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
           this.hasStillMesh = true
           yield
           continue
@@ -1122,11 +1126,11 @@ export class Volcanics implements System {
           lake.setWaveSource(() => liquidWaves(INLAND_BODY))
           lake.setEnvironment(this.scene.environment)
           this.sunDirtyMask |= 4
-          add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), lake.material, true)
+          yield* add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), lake.material, true)
           this.hasAscentLake = true
           this.hasStillMesh = true
         } else {
-          queueStill(p.x, p.surface, p.z, p.radius, true, false)
+          yield* queueStill(p.x, p.surface, p.z, p.radius, true, false)
         }
         yield
       }
@@ -1138,7 +1142,7 @@ export class Volcanics implements System {
           // Under waterwaysV2 (#569), tuck the disc 0.85 m into the rising interior stone ramp
           // and mark `calm = true` so sheltered cave pools stay glassy calm.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
-          queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
+          yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
           yield
         }
       }
@@ -1146,10 +1150,10 @@ export class Volcanics implements System {
         if (!p || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
         if (calmLakes) {
-          add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
+          yield* add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
           this.hasStillMesh = true
         } else {
-          queueStill(p.x, p.surface, p.z, p.radius, true, false)
+          yield* queueStill(p.x, p.surface, p.z, p.radius, true, false)
         }
         yield
       }
@@ -1204,7 +1208,7 @@ export class Volcanics implements System {
           // Seated, a river is drawn after the still water it runs onto, every frame from every
           // side (they were sorted by distance, and whichever came second covered the other where
           // the water composites what is behind it). Still below everything drawn over the water.
-          add(ribbon, riverMaterial, false, spacing, seated ? RIVER_OVER_STILL : 0)
+          yield* add(ribbon, riverMaterial, false, spacing, seated ? RIVER_OVER_STILL : 0)
           this.hasRiverMesh = true
           yield
         }
@@ -1252,39 +1256,39 @@ export class Volcanics implements System {
     const hotSeaLevel = data.settings.dry ? -Infinity : this.builtSea
     const aboveHotSea = (surface: number) => data.settings.dry > 0 || surface > hotSeaLevel + 0.02
     const pendingLavaStills: PendingStillBody[] = []
-    const queueLavaStill = (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, minY: number) => {
+    const queueLavaStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, minY: number): Generator<SliceStep, void> {
       const sp = stillSpacing * 1.5
       if (defer) {
         pendingLavaStills.push({ x, y, z, radius, spacing: sp, useLip, calm, minY })
       } else {
-        add(buildStillSurface(ground, x, y, z, radius, sp, useLip ? lip : undefined, calm, minY), still, true, sp)
-        this.hasStillMesh = true
+        yield* add(buildStillSurface(ground, x, y, z, radius, sp, useLip ? lip : undefined, calm, minY), still, true, sp)
+        bodies.hasStillMesh = true
       }
     }
     // Lava lakes and pools use the same rings as water, so they can carry a slow swell too.
-    if (lava.lake && aboveHotSea(lava.lake.surface)) queueLavaStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false, hotSeaLevel)
+    if (lava.lake && aboveHotSea(lava.lake.surface)) yield* queueLavaStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false, hotSeaLevel)
     for (const p of lava.pools) {
       if (!aboveHotSea(p.surface)) continue
-      queueLavaStill(p.x, p.surface, p.z, p.radius, true, false, hotSeaLevel)
+      yield* queueLavaStill(p.x, p.surface, p.z, p.radius, true, false, hotSeaLevel)
     }
     const hotCaves = data.caves ?? []
     for (const c of hotCaves) {
       if (c.poolRadius > 0 && aboveHotSea(c.surfaceY)) {
         const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
-        queueLavaStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2, -Infinity)
+        yield* queueLavaStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2, -Infinity)
       }
     }
     for (const c of data.caverns ?? []) {
       const mp = c.magmaPool
       if (mp && aboveHotSea(mp.surface)) {
         // Extend disc 1.6 m past nominal radius so molten edge tucks seamlessly under the rising basalt dish lip (#705 Phase 3).
-        queueLavaStill(mp.x, mp.surface, mp.z, mp.radius + 1.6, false, true, -Infinity)
+        yield* queueLavaStill(mp.x, mp.surface, mp.z, mp.radius + 1.6, false, true, -Infinity)
       }
     }
     for (const { source: p } of lava.rivers) {
       if (!p || !aboveHotSea(p.surface)) continue
       if (hotCaves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
-      queueLavaStill(p.x, p.surface, p.z, p.radius, true, false, -Infinity)
+      yield* queueLavaStill(p.x, p.surface, p.z, p.radius, true, false, -Infinity)
     }
     // Seated, a lava river lies on the bed physics floats things on (ProceduralTerrain
     // .waterRivers, one line for both): thick lava hugs the slope all the way down, where water
@@ -1330,7 +1334,7 @@ export class Volcanics implements System {
         clearCascadeBed(ribbon, v2, r.width * 0.5)
         // Unlit lava material does not use vertex normals; omitting them matches buildStillSurface
         // so lava rivers and lava pools share one GPUShaderModule and render pipeline.
-        add(ribbon, this.lavaRiver.material, false, riverStep)
+        yield* add(ribbon, this.lavaRiver.material, false, riverStep)
         this.hasRiverMesh = true
         continue
       }
@@ -1343,7 +1347,7 @@ export class Volcanics implements System {
         continue
       }
       const ribbon = buildRiverSurface(ground, unseatedLine, r.width + 1.5, () => 0, riverStep, { minY: hotSeaLevel })
-      add(ribbon, this.lavaRiver.material, false, riverStep)
+      yield* add(ribbon, this.lavaRiver.material, false, riverStep)
       this.hasRiverMesh = true
     }
     this.banks.setSources({ strips, discs, worldSize: data.size })

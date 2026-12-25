@@ -51,7 +51,7 @@ import { sierraBasinFrame } from './glacialBasinFrame'
 import { recordSierraErraticContacts } from './sceneryFootprints'
 import { sierraPad, sierraWorldPoint } from './forestLayout'
 import { ShoreBoulders } from './ShoreBoulders'
-import { arrivalLaneClears, plantShoreBoulders } from './shoreBoulderLayout'
+import { arrivalLaneClears, shoreBoulderSteps } from './shoreBoulderLayout'
 import { drain, type SliceStep } from '../../core/sliced'
 import { hasBasaltRegolith, hasGlacialBasin } from './worldTraits'
 
@@ -652,7 +652,7 @@ export class MarsRocks implements System {
     const rocks = recipe ? recipe.plant(data, this.sampler) : []
     this.planted = rocks.length
     yield
-    const stones = plantShoreBoulders(data, this.sampler, rocks)
+    const stones = yield* shoreBoulderSteps(data, this.sampler, rocks)
     this.lastActive = Boolean(recipe || stones.length)
     this.group.name = recipe?.groupName ?? (stones.length ? 'shore-boulders' : 'mars-basalt-rocks')
     const granite = recipe === GLACIAL_ERRATIC_ROCK_RECIPE
