@@ -674,7 +674,9 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
     yield
-    this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true), 'Space bases')
+    this.spaceBases = new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true, true)
+    yield* this.spaceBases.rebuildSteps()
+    game.add(this.spaceBases, 'Space bases')
     yield
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     yield

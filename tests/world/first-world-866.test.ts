@@ -199,6 +199,7 @@ describe('the world built in pieces', () => {
       // Animals stand where the room clock puts them.
       vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 24, 20))
       applyPlanet(id, canonicalSeed(id), { nameSeed: canonicalNameSeed(id), source: 'preset', fresh: id === 'alpine' })
+      params.set('world.spaceBases', 2)
       const whole = stage()
       createTerrain(whole.game, worldSeed.value)
       const expected = contents(whole)
