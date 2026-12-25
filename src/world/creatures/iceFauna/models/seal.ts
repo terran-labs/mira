@@ -16,27 +16,32 @@ const profile = [
   // A shelf of blubber tucked under the chin. The upper line runs on into a small round skull.
   [.754,.018,.241,.239],[.802,.027,.214,.222],[.845,.043,.2,.211],
   [.91,.052,.2,.214],[.98,.058,.187,.193],[1.035,.054,.155,.165],
-  [1.08,.047,.114,.135],[1.134,.04,.084,.107],[1.182,.04,.042,.063],
+  [1.08,.047,.114,.135],[1.134,.035,.089,.12],[1.171,.024,.068,.101],
+  [1.19,.022,.049,.074],[1.197,.022,.031,.038],
 ]
 
 const hideColour: Paint = p => {
   const {x,y,z} = p
-  // A wide, nearly level belly pressed out at the sides under its own weight.
+  // A broad contact patch that still curves across the ribs when she rolls over.
   const weight = smooth(x,-1,-.54)*(1-smooth(x,.36,.69))*smooth(-y,.06,.27)
   p.z *= 1 + .12*weight
-  const depth = -y + .031*weight - STAND + .028*z*z
-  p.y += weight*(.5*(depth + Math.sqrt(depth*depth + .000064)) - .031)
+  const depth = -y + .031*weight - STAND + .42*z*z + .12*x*x
+  p.y += weight*(.5*(depth + Math.sqrt(depth*depth + .0016)) - .031)
   const chin = smooth(-y,0,.12)
   const fold = chin*Math.exp(-(((x-.806-.42*y)/.038)**2))
   const brow = smooth(y,.01,.19)*Math.exp(-(((x-.805)/.078)**2))
   p.y += .033*fold + .017*brow
   p.z *= 1 + .052*brow
+  // Shape both whisker pads in the cheek itself, parting them below the nose.
+  const pad = smooth(x,1.04,1.16)*(1-smooth(y,.015,.084))
+  p.z *= 1+.09*pad
+  p.y -= .012*pad*smooth(Math.abs(z),0,.047)
   const belly = smooth(-y,-.02,.27)
   const coat = mix(grey,slate,smooth(y,-.04,.25))
   const cheek = smooth(x,.77,1.14)*(1-smooth(y,.004,.18))
   const orbit = Math.exp(-(((x-1.024)/.068)**2 + ((y-.085)/.055)**2))
   const base = mix(coat,silver,.92*belly + cheek*.71)
-  return base.multiplyScalar(1-.44*fold-.34*orbit)
+  return mix(base,silver,.14*pad).multiplyScalar(1-.44*fold-.34*orbit)
 }
 
 /** Each cross section bends as a whole. Keep its outline and the shares at its centre,
@@ -112,13 +117,19 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
   })
   for (const {s,fore,wrist,hind,elbow,ankle} of fins) {
     skin.over(strand(root,hide,[
-      {bone:fore,at:elbow.at,way:elbow.way,soft:.06},
+      {bone:fore,at:elbow.at,way:elbow.way,soft:.105},
       {bone:wrist,at:new V(.222,-.178,s*.482),way:new V(-1,0,s*.3),soft:.1},
     ])).limb(elbow,[
-      [.34,-.144,s*.409,.065,.102],[.264,-.171,s*.468,.054,.112],
+      [.351,-.144,s*.431,.07,.099],[.264,-.171,s*.487,.056,.099],
       [.18,-.203,s*.5,.04,.115],[.063,-.246,s*.518,.028,.098],
       [-.026,-.265,s*.521,.016,.072],[-.07,-.247,s*.513,.006,.026],
-    ],(_,top,side,t) => mix(grey,velvet,.49+.18*top+.24*t*Math.cos(11*side)),{
+    ],(p,top,side,t) => {
+      // Run the first section along the ribs before the blade turns back.
+      const blend = 1-smooth(t,0,.4)
+      p.z += .11*side*blend
+      p.x -= s*.036*side*blend
+      return mix(grey,velvet,.49+.18*top+.24*t*Math.cos(11*side))
+    },{
       rings:14,steps:2,grain:.08,fixedUp:[0,1,0],
     })
     skin.over(strand(root,hide,[{bone:hind,at:ankle.at,way:ankle.way,soft:.057}])).limb(ankle,[
@@ -134,7 +145,6 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
   skin.oval([1.177,.057,0],[.032,.035,.057],velvet,0,ctx.mobile ? 14 : 10)
   const glass = new Sculpt(ctx,eyes,'Wet eyes',true)
   for (const s of sides) {
-    skin.oval([1.124,.008,s*.045],[.073,.061,.077],0xb8bfb9,0,ctx.mobile ? 14 : 11)
     skin.oval([1.201,.069,s*.022],[.008,.016,.01],0x090e17,.32,6,'only')
     // A dark shallow dome sunk into the cheek. The catchlight follows the lid through a blink.
     glass.loft([[-.015,-.003,s*.151,.034],[0,0,s*.168,.042],[.009,.002,s*.179,.031],
@@ -149,9 +159,11 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     }
   }
   glass.finish()
-  skin.over(fixed(root,jaw)).loft([[.945,-.046,0,.069,.122],[1.021,-.07,0,.061,.136],
-    [1.103,-.073,0,.042,.112],[1.169,-.056,0,.014,.056]],
-  (_,top) => mix(mix(grey,silver,.56),lip,smooth(top,.48,.86)),{rings:14,steps:3,grain:.08})
+  // Let the hinge disappear into the cheek. Only the chin hangs below the smile.
+  skin.over(fixed(root,jaw)).loft([[.945,-.046,0,.049,.094],[1.012,-.055,0,.048,.106],
+    [1.063,-.064,0,.048,.116],[1.108,-.07,0,.042,.108],[1.169,-.056,0,.014,.056]],
+  (p,top) => mix(mix(grey,silver,.92-.36*smooth(p.x,.98,1.13)),lip,smooth(top,.48,.86)),
+  {rings:14,steps:3,grain:.08})
   skin.finish(false,({attributes:{position,uv}}) => {
     // Rest coordinates travel with the hide. Reserve negative V for seals.
     for (let i=0;i<uv.count;i++) uv.setXY(i,position.getX(i),position.getY(i)-2)

@@ -99,6 +99,22 @@ function winterCoat(ctx: Coat) {
   })
   return (surface: BufferGeometry, level: number) => {
     const base = surface.attributes.position.count
+    if (ctx.mobile && level === 0) {
+      // On the coarse shoulder the inside of the socket can tip a belly
+      // normal skyward. Follow the rib cage here, before combing the fur.
+      const { position, normal, uv } = surface.attributes
+      const n = new V(), rib = new V()
+      for (let i = 0; i < base; i++) {
+        const x = position.getX(i), y = position.getY(i)
+        if (x < .012 || x > .111 || y > -.04 || y < -.134 || uv.getX(i) === 0) continue
+        const weight = smooth(x,.012,.074)*(1-smooth(x,.074,.111))*smooth(-y,.04,.106)
+        n.fromBufferAttribute(normal,i)
+        rib.set(0,y-.008,position.getZ(i)).normalize()
+        if (n.y <= rib.y) continue
+        n.lerp(rib,weight).normalize()
+        normal.setXYZ(i,n.x,n.y,n.z)
+      }
+    }
     next = 0
     comb(surface,level)
     if (!locks(level)) return
@@ -119,7 +135,7 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
   const body = joint(root,'body'), haunch = joint(body,'haunch',-.078)
   const shoulders = joint(body,'shoulders',.055,.002)
   const neck = joint(shoulders,'neck',.06,.022), head = joint(neck,'head',.054,.035)
-  const eyes = joint(head,'eyes',.085,.036), nose = joint(head,'nose',.163,.007)
+  const eyes = joint(head,'eyes',.08,.036), nose = joint(head,'nose',.163,.007)
   const powder = joint(head,'snow',.153,.018)
   const glance = new Chain([shoulders,neck,head],nose,[.65,1.08,1.4],[.205,.334,.461])
   const dock = joint(haunch,'tail1',-.103,.014), brush = joint(dock,'tail2',-.1)
@@ -210,8 +226,11 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
     [.332,.065,0,.006,.011]],soot,{rings:8})
   const glass = new Sculpt(ctx,eyes,'Fox eyes',true)
   for (const s of sides) {
-    glass.oval([.001,0,s*.065],[.014,.011,.011],0x0b101a,.19,9)
-    glass.oval([.008,.004,s*.073],[.0028,.0027,.002],0xe6f5ff,0,5)
+    // A shallow dome lies across the slope of the cheek, with its rim under the fur.
+    glass.loft([[-.007,0,s*.055,.009,.011],[0,0,s*.059,.011,.014],
+      [.004,0,s*.061,.008,.01],[.006,0,s*.062,.002,.002]],
+    0x0b101a,{rings:12,nearRings:16,steps:1,fixedUp:[0,1,0]})
+    glass.oval([.004,.004,s*.064],[.0024,.0024,.002],0xe6f5ff,0,5)
     suit.loft([[.29,.05,s*.034,.0008],[.296,.044,s*.03,.0015],
       [.319,.045,s*.02,.0008]],soot,{rings:5,near:'only'})
   }
@@ -223,12 +242,12 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
     let i = 0
     for (const s of sides) {
       const centre = i++
-      position.setXYZ(centre,.001,0,s*.077)
-      normal.setXYZ(centre,.42,0,s*.91)
+      position.setXYZ(centre,.006,0,s*.062)
+      normal.setXYZ(centre,.8,0,s*.6)
       for (let k = 0; k < 8; k++) {
         const a = s*k*Math.PI/4, x = Math.cos(a), y = Math.sin(a)
-        position.setXYZ(i,.001+.014*x,.011*y+.002*x,s*(.068-.007*x))
-        normal.setXYZ(i,.6*x,.6*y,s*.8)
+        position.setXYZ(i,.0084*x,.011*y,s*(.058-.0112*x))
+        normal.setXYZ(i,.64+.36*x,.6*y,s*(.48-.48*x))
         faces.push(centre,i,centre+1+(k+1)%8)
         i++
       }
