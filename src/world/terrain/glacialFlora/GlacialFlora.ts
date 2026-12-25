@@ -4,6 +4,7 @@ import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
+import { retire } from '../../../core/retire'
 import { applyCurve } from '../../curve'
 import { shadowQuality } from '../../sky/skyParams'
 import {
@@ -209,12 +210,12 @@ export class GlacialFlora implements System {
     this.tilts = []
     for (const mesh of this.warmList) {
       mesh.removeFromParent()
-      mesh.dispose()
+      retire(mesh)
     }
     this.warmList.length = 0
     this.warmGeo?.dispose()
     this.warmGeo = null
-    for (const mesh of this.group.children) (mesh as THREE.InstancedMesh).dispose()
+    retire(...this.group.children)
     this.group.clear()
     this.batches.length = this.order.length = 0
     this.cells.clear()

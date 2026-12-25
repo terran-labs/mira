@@ -24,6 +24,7 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { stationaryHistory } from './chainSlots'
@@ -1065,8 +1066,7 @@ export class SucculentGroves implements System {
     for (let i = 0; i < this.groves.length; i++) {
       const g = this.groves[i]
       this.group.remove(g.root)
-      for (const m of g.lod0) m.dispose()
-      for (const m of g.lod1) m.dispose()
+      retire(...g.lod0, ...g.lod1)
     }
     this.groves = []
     this.items = []
