@@ -3,7 +3,8 @@
  *
  * The bugs this catches: the arch's place was looked for on the ground as a player had left it, so a
  * pit dug beside the arch could send it across the map, for the one who dug and for everybody in the
- * room; and nothing kept a brush off its footing, so a pit under it left the ring standing in the air.
+ * room; nothing kept a brush off its footing, so a pit under it left the ring standing in the air; and
+ * a pond, a river or a wood across the way shuts the door as surely as a wall does.
  *
  * Everything here goes through the page's own generation and the real terrain worker.
  */
@@ -19,11 +20,15 @@ import type { ArchSite } from '../../src/world/arch/contract'
 import { worldArch } from '../../src/world/arch/params'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { MAX_TREES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { forgetPlanet, generateTerrain, passesForWorld, playerPasses, type TerrainData } from '../../src/world/terrain/generate'
 import { HOLD_FADE } from '../../src/world/terrain/heldGround'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { setPathsSource } from '../../src/world/terrain/playerPaths'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { SCATTER, setScatterSource } from '../../src/world/terrain/scatter'
 import { SCULPT, setSculptSource, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
@@ -49,7 +54,8 @@ beforeAll(async () => {
   vi.stubGlobal('self', scope)
   try { await import('../../src/world/terrain/terrainWorker') } finally { vi.unstubAllGlobals() }
 })
-afterEach(() => { setSculptSource(null); scope.heard = [] })
+const layHandsOff = () => { setSculptSource(null); setPathsSource(null); setScatterSource(null) }
+afterEach(() => { layHandsOff(); scope.heard = [] })
 afterAll(() => { params.applySnapshot(previous, 'preset'); snapSeaLevel() })
 
 /** That world as a public one is played, with its arch or without. */
@@ -203,4 +209,63 @@ describe('the world arch on ground somebody shapes', () => {
     t.reseatWorldArch()
     expect(reshaped).toBe(1)
   }, 60_000)
+})
+
+describe('the way through the arch, with all a player can pour and plant aimed at it', () => {
+  let place: ArchSite, plain: TerrainData
+  /** The same work by hand on the same world, without the arch and with it. */
+  let off: TerrainData, on: TerrainData
+  beforeAll(() => {
+    const seed = enter('alpine', true)
+    place = farPlace('alpine', seed)
+    plain = untouched(seed)
+    const { p, n } = place.pose
+    /** A spot so many metres along the way, and so many to the side of it. */
+    const at = (along: number, side = 0) => ({ x: p[0] + n[0] * along - n[2] * side, z: p[2] + n[2] * along + n[0] * side })
+    setSculptSource(() => [at(-45), at(0), at(45), at(0, 35), at(0, -35)].map(a => ({ t: SCULPT.pond, ...a, r: 18, a: 0 })))
+    // Rivers that rise on the way, and all round it.
+    const ring = Array.from({ length: 8 }, (_, i) => at(Math.cos(i * Math.PI / 4) * 140, Math.sin(i * Math.PI / 4) * 140))
+    setPathsSource(() => ({ v: 1, r: [], s: [at(-22), at(22), ...ring].map(a => [a.x, a.z] as const) }))
+    setScatterSource(() => [at(-45), at(0), at(45)].map((a, s) => ({ k: SCATTER.trees, ...a, r: 60, d: 1, s })))
+    try {
+      on = loaded(seed).data
+      params.set(worldArch.def.id, false, 'preset')
+      off = loaded(seed).data
+    } finally { layHandsOff() }
+  }, 60_000)
+
+  /** True for a place on the ground the arch keeps. */
+  const inWay = (x: number, z: number) => archClearingDiscs(place).some(d => Math.hypot(wrapDelta(d.x, x, plain.size), wrapDelta(d.z, z, plain.size)) < d.radius)
+
+  it('no pond or river lies across it', () => {
+    /** The deepest water a player poured over that ground, metres. */
+    const deepest = (d: TerrainData) => {
+      let deep = 0
+      for (const { k, out } of besideArch(d, place)) {
+        if (out > 0) continue
+        const x = (k % d.resolution) * d.cell - d.size / 2, z = Math.floor(k / d.resolution) * d.cell - d.size / 2
+        deep = Math.max(deep, lavaSurfaceAt(d.lava, x, z, -Infinity) - d.heights[k])
+      }
+      return deep
+    }
+    const rivers = (d: TerrainData) => d.lava.rivers.filter(r => r.player && r.points.some(q => inWay(q.x, q.z))).length
+    const ponds = (d: TerrainData) => d.lava.pools.filter(q => q.player && inWay(q.x, q.z)).length
+    expect(rivers(off), 'rivers across it, were there no arch').toBeGreaterThan(0)
+    expect(ponds(off), 'ponds in it, were there no arch').toBeGreaterThan(0)
+    expect(rivers(on)).toBe(0)
+    expect(ponds(on)).toBe(0)
+    expect(deepest(on), 'metres of water in it').toBe(0)
+    let moved = 0
+    for (const { k, out } of besideArch(plain, place)) if (out <= 0) moved = Math.max(moved, Math.abs(on.heights[k] - plain.heights[k]))
+    expect(moved, 'metres its ground was dug').toBeLessThan(1e-3)
+  })
+
+  it('no painted tree stands in it', () => {
+    /** The world's own plants are numbered below MAX_TREES, and those under a brush above it. */
+    const painted = (d: TerrainData, inside: boolean) =>
+      Array.from(d.treeOriginalSlots!).filter((slot, i) => slot >= MAX_TREES && inWay(d.trees[i * TREE_STRIDE], d.trees[i * TREE_STRIDE + 2]) === inside).length
+    expect(painted(off, true), 'in it, were there no arch').toBeGreaterThan(0)
+    expect(painted(on, false), 'round it').toBeGreaterThan(0)
+    expect(painted(on, true)).toBe(0)
+  })
 })

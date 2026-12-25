@@ -55,6 +55,8 @@ import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehic
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import { bedHeight, brushwork, keepSeats, readSeats, reseated, reseatedToo, seatHeight, takeSeats, type Seats } from './seating'
 import './build-mode.css'
+import { ARCH_WAY_OPEN, pieceInArchWay } from '../world/arch/archPieces'
+import type { ArchSite } from '../world/arch/contract'
 import { setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
 import {
@@ -71,6 +73,8 @@ export interface BuildHost {
   liquidHeightAt(x: number, z: number): number
   /** True where a base, a landmark or an arrival pad stands: that ground keeps its shape (heldGround.ts). */
   groundHeld?(x: number, z: number): boolean
+  /** Where this world's arch stands, or null: nothing is built in the way through it (arch/archPieces.ts). Absent: there is none. */
+  arch?(): ArchSite | null
   /** The liquid at a point, and where it stands without its waves. Absent: no seabed dome is offered. */
   liquidKindAt?(x: number, z: number): 'water' | 'lava' | null
   liquidLevelAt?(x: number, z: number): number
@@ -316,6 +320,9 @@ export class BuildMode {
   private seats: Seats | null = null
   /** Pieces the ground has moved since the card last said so. */
   private reseatedCount = 0
+  /** Something this player built is left out for the arch, and the world they were last told so in. Only for the telling (clearOfArch). */
+  private outForArch = false
+  private toldOfArch = ''
   /** What others in the room have changed since `takeUp` last ran. */
   private readonly theirs = new Set<BuildHalf>()
   /** The pieces last given to the world, so one coming in where a vehicle stands can wait. Null: nothing waits. */
@@ -749,7 +756,8 @@ export class BuildMode {
   private apply(arrive?: BaseArrivalCue): void {
     this.changes++
     this.held = this.waiting()
-    const standing = this.standing()
+    const standing = this.standing(), clear = new Set(this.clearOfArch(this.now.p))
+    this.outForArch = this.now.p.some(p => !clear.has(p) && !this.makers.has(p))
     this.host.setPlayerBases(this.shown ? this.cache.placements({ v: 1, n: 0, pieces: standing }, this.world()) : [], arrive)
     // Air in every seabed dome that is drawn, in the same step as its glass (dryPocket.ts).
     setDryPockets(this.shown && seabedDome.value ? seabedPockets(standing) : [], this.size)
@@ -804,9 +812,21 @@ export class BuildMode {
    * with one the ground has moved still where it was, under whoever is on it.
    */
   private standing(): readonly BuildPiece[] {
-    if (!this.held.size) return this.now.p
+    const all = this.clearOfArch(this.now.p)
+    if (!this.held.size) return all
     const from = movedFrom(this.placed ?? [], this.now.p)
-    return this.now.p.flatMap(p => this.held.has(p.id) ? from.get(p) ?? [] : p)
+    return all.flatMap(p => this.held.has(p.id) ? from.get(p) ?? [] : p)
+  }
+
+  /**
+   * These pieces without any that would stand in the way through the arch: the same list where there is
+   * none. propose refuses the spot, so this is for a piece from before the arch was turned on or from
+   * an altered client. Asked afresh each time: when the arch goes such a piece is new to the world,
+   * and waits like any other for a vehicle where it goes (waiting).
+   */
+  private clearOfArch(pieces: readonly BuildPiece[]): readonly BuildPiece[] {
+    const arch = this.host.arch?.()
+    return arch ? pieces.filter(p => !pieceInArchWay(arch, p, this.world(), this.size)) : pieces
   }
 
   private refuse(text: string): void {
@@ -982,7 +1002,7 @@ export class BuildMode {
     let best: Hit | null = null
     let bestT = ground
     if (!groundOnly) {
-      for (const piece of this.now.p) {
+      for (const piece of this.placed ?? this.now.p) {
         for (const top of pieceTops(piece)) {
           const t = levelUnder(ray, bend, top.y, spot)
           if (t >= bestT) continue
@@ -1044,7 +1064,7 @@ export class BuildMode {
     this.awaitingGuest = !!piece && this.host.arriving?.() === true
     this.parkedUnder = !!piece && !this.awaitingGuest && this.blockedByVehicle(piece)
     if (this.parkedUnder || this.awaitingGuest) return null
-    this.rule = piece && (this.roomRule(piece) ?? this.guestRule('p', piece))
+    this.rule = piece && (this.roomRule(piece) ?? (this.clearOfArch([piece]).length ? this.guestRule('p', piece) : ARCH_WAY_OPEN))
     return this.rule ? null : piece
   }
 
@@ -1105,7 +1125,7 @@ export class BuildMode {
     const v = this.host.vehicle?.()
     const solidAt = this.host.solidAt
     if (!v || !solidAt || !this.host.arriveAt) return
-    const to = clearArrival(v, this.host.vehicleRest?.() ?? 0, this.now.p, this.size,
+    const to = clearArrival(v, this.host.vehicleRest?.() ?? 0, this.standing(), this.size,
       (x, z) => this.host.heightAt(x, z), (x, y, z) => solidAt(x, y, z))
     if (to) this.host.arriveAt(to.x, to.y, to.z)
   }
@@ -1134,7 +1154,7 @@ export class BuildMode {
   private waiting(bots = this.host.bots?.() ?? []): ReadonlySet<number> {
     if (!this.shown || !this.placed) return new Set()
     const own = this.host.vehicle?.()
-    return piecesToHold(this.placed, this.now.p, [...(own ? [own] : []), ...bots], this.size, (x, z) => this.host.heightAt(x, z))
+    return piecesToHold(this.placed, this.clearOfArch(this.now.p), [...(own ? [own] : []), ...bots], this.size, (x, z) => this.host.heightAt(x, z))
   }
 
   /** Lets waiting pieces in as their ground clears, and says in the card what they wait for. */
@@ -1238,6 +1258,7 @@ export class BuildMode {
       this.reseatedCount = 0
       this.renderState()
     }
+    if (this.opened && this.outForArch && this.toldOfArch !== this.key) { this.toldOfArch = this.key; this.refuse(ARCH_WAY_OPEN) }
     // The player went to another camera by its own key: that is the build camera off.
     if (this.flying && !this.host.buildCameraHolds()) this.fly(false)
     this.runCourse(playing)
