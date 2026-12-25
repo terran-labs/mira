@@ -58,8 +58,11 @@ export const MOUNTAIN_GOAT: SpeciesSpec = {
   tilt: { pitch: .8, roll: .4 },
 }
 
-const spring: GaitSpec = { ...bound, stride: 1.5, speed: 5, lift: .2, bob: .22, rock: .2, ramp: .3 }
-/** A kid keeps up on legs half as long, so it goes everywhere at a spring. */
+/**
+ * A kid keeps up on legs half as long, so it goes everywhere at a spring. Its hooves stay low: carried higher,
+ * so quick a foreleg folds up close under the shoulder and whips round there within a frame or two.
+ */
+const spring: GaitSpec = { ...bound, stride: 1.5, speed: 5, lift: .13, bob: .22, rock: .2, ramp: .3 }
 export const GOAT_KID: SpeciesSpec = { ...MOUNTAIN_GOAT, fast: spring, turnRadius: .7, hurryOver: 2 }
 
 /** The leader's own order of march: nanny, kid at her heel, yearling, then the billy in no hurry. */

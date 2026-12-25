@@ -741,7 +741,8 @@ const MAX_CREST = .2
  * With the legs at their limit on a slope the trunk comes down, and a bound rocks it besides: measured on
  * carved shelves, a bounding belly is 25 cm clear at .5 and in the rock at .85, a walking kid's not until .85.
  */
-const WALK_SLOPE = .8, BOUND_SLOPE = .72
+const WALK_SLOPE = .8
+export const BOUND_SLOPE = .72
 
 /**
  * Whether the ground along a path, and a foot's width to either side of it, rises and falls no
