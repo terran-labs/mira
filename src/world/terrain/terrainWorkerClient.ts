@@ -8,14 +8,16 @@ import type { TerrainData } from './generate'
 import type { TerrainSettings } from './settings'
 import type { RtinBuild } from './rtin/rtinMesh'
 import type { SerializedRealHoleState } from './caves/realHoles'
+import { WorkerCaves, nextCaveRequest } from './caves/caveWorkerClient'
 
-/** `rtin`: the far chunks, when asked for with `rtinLevels` and built (#762). */
+/** `rtin`: the far chunks, when asked for with `rtinLevels` and built (#762). `caves`: its caves, which follow (#904). */
 export interface TerrainResult {
   data: TerrainData
   seam: number
   ms: number
   rtin?: RtinBuild | null
   realHoles?: SerializedRealHoleState | null
+  caves?: WorkerCaves
 }
 /** What the worker is to this module: something to post to and hear from. */
 export interface TerrainWorkerLike {
@@ -60,10 +62,12 @@ export interface TerrainWorkerBroken { broken: string; dead?: 'error' | 'silent'
  * Ask for one world. Resolves with the result, or with `{ failed }` when the worker answered
  * with an error (it still works for later worlds), or `{ broken }` when this request got no
  * answer; `broken.dead` then says whether the worker itself is to be given up. Never rejects.
+ * `withCaves`: also mesh its caves, which come one by one after the ground (`TerrainResult.caves`).
  */
 export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: number, settings: TerrainSettings, timeoutMs = WORKER_TIMEOUT_MS,
-  rtinLevels?: readonly number[]): Promise<TerrainResult | { failed: string } | TerrainWorkerBroken> {
+  rtinLevels?: readonly number[], withCaves = false): Promise<TerrainResult | { failed: string } | TerrainWorkerBroken> {
   const waitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : WORKER_TIMEOUT_MS
+  const caves = withCaves ? nextCaveRequest() : undefined
   return new Promise(resolve => {
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -95,12 +99,13 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
         ms: reply.ms ?? 0,
         ...(reply.rtin ? { rtin: reply.rtin } : {}),
         ...(reply.realHoles ? { realHoles: reply.realHoles } : {}),
+        ...(caves !== undefined && reply.data.caverns?.length ? { caves: new WorkerCaves(worker, caves, reply.data) } : {}),
       })
       else finish({ failed: reply.error ?? 'no data' })
     }
     const onError = (event: Event) => finish({ broken: (event as ErrorEvent).message || event.type, dead: 'error' })
     worker.addEventListener('message', onMessage); worker.addEventListener('error', onError); worker.addEventListener('messageerror', onError)
     listen()
-    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
+    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(caves !== undefined ? { caves } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
   })
 }

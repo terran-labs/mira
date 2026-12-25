@@ -32,7 +32,8 @@ import type { HeightSampler } from '../sampler'
 import { smoothstep } from '../noise'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
-import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper } from './cavernVolume'
+import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern } from './cavernVolume'
+import type { WorkerCaves } from './caveWorkerClient'
 import { createCaveFindMaterial } from './caveFinds'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
@@ -76,6 +77,8 @@ export const URGENT_UPGRADE_SLICE_BUDGET_MS = 8.0
  * Under the 50 ms of a long task, and long enough that the timer between turns costs little.
  */
 export const FAR_WARM_BUDGET_MS = 24
+/** How often (ms) the warm-up looks for a cave from the worker when there is nothing else to build. */
+const WORKER_LOOK_MS = 8
 /** Ticks between mover checks while the player is stationary and an unbuilt cavern remains. */
 const MOVER_POLL_TICKS = 15
 const _colPos = { x: 0, y: 0, z: 0 }
@@ -924,15 +927,25 @@ export class Caverns implements System {
   }
 
   private buildFarEntry(c: CavernPlacement): CavernEntry {
-    return this.addFarEntry(c, buildCavernVolume(this.sampler.data, c, 2))
+    return this.addFarEntry(c, this.fromWorker?.take(this.sampler.data, c) ?? buildCavernVolume(this.sampler.data, c, 2))
   }
 
   private *farEntrySteps(c: CavernPlacement): Generator<SliceStep, void> {
-    const volume = yield* cavernVolumeSteps(this.sampler.data, c, 2)
+    const volume = yield* this.farVolumeSteps(c)
     yield
     this.addFarEntry(c, volume)
     yield
   }
+
+  /** The caves the terrain worker meshes for this ground (#904), or null: then all are built here. */
+  fromWorker: WorkerCaves | null = null
+
+  private *farVolumeSteps(c: CavernPlacement): Generator<SliceStep, CavernVolume> {
+    return this.fromWorker?.take(this.sampler.data, c) ?? (yield* cavernVolumeSteps(this.sampler.data, c, 2))
+  }
+
+  /** True while the worker is still at work on this cave. */
+  private isComing(c: CavernPlacement): boolean { return this.fromWorker?.expects(this.sampler.data, c) === true }
 
   private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
     this.stats.ms += farVol.ms
@@ -982,9 +995,10 @@ export class Caverns implements System {
 
   private *pendingFarSteps(): Generator<SliceStep, void> {
     while (this.pendingFar.length > 0) {
-      const next = this.farNow = this.pendingFar[0]
+      // What has come from the worker first, and what it will not send; what is still coming last.
+      const next = this.farNow = this.pendingFar.find(c => !this.isComing(c)) ?? this.pendingFar[0]
       try {
-        const volume = yield* cavernVolumeSteps(this.sampler.data, next, 2)
+        const volume = yield* this.farVolumeSteps(next)
         yield
         this.addFarEntry(next, volume)
       } finally {
@@ -997,15 +1011,23 @@ export class Caverns implements System {
     this.settlePendingFar()
   }
 
-  /** Go on with the caves still to build for about `budgetMs`. True once every cave stands. */
+  /**
+   * Go on with the caves still to build for about `budgetMs`. True once every cave stands. With a
+   * limit it leaves those the worker is still at work on; without one it builds them here.
+   */
   private buildPendingFar(budgetMs: number): boolean {
     if (!this.pendingFar.length && !this.farWork) return true
     this.farWork ??= this.pendingFarSteps()
     const until = performance.now() + budgetMs
     do {
+      if (budgetMs < Infinity && this.onlyWaiting()) return false
       if (this.stepPendingFar()) return true
     } while (performance.now() < until)
     return false
+  }
+
+  private onlyWaiting(): boolean {
+    return this.farNow === null && this.pendingFar.length > 0 && this.pendingFar.every(c => this.isComing(c))
   }
 
   private stepPendingFar(): boolean {
@@ -1081,6 +1103,7 @@ export class Caverns implements System {
     if (!this.pendingFar.length && !this.farWork) return
     const rev = this.warmRevision
     do {
+      if (this.onlyWaiting()) await new Promise<void>(resolve => setTimeout(resolve, WORKER_LOOK_MS))
       await yieldFrame('Building caverns')
       if (rev !== this.warmRevision) return
     } while (!this.buildPendingFar(FAR_WARM_BUDGET_MS))
@@ -1101,20 +1124,7 @@ export class Caverns implements System {
       // Build ONLY the spawn-nearest cavern's 2 m far volume synchronously so precompileMeshes()
       // immediately has real cavern-ground-2m + cavern-rock-2m; defer remaining caverns into
       // warmCpuDuringBatch() (#151).
-      const spawn = data.layout.spawns?.[0]
-      const refX = spawn ? spawn.x : 0
-      const refZ = spawn ? spawn.z : 0
-      const size = data.size, halfSize = size * 0.5, invSize = 1 / size
-      let nearestIdx = 0
-      let bestDistSq = Infinity
-      for (let i = 0; i < caverns.length; i++) {
-        const c = caverns[i]
-        const dx = c.centreX - refX, dz = c.centreZ - refZ
-        const wx = dx > halfSize || dx < -halfSize ? dx - size * Math.round(dx * invSize) : dx
-        const wz = dz > halfSize || dz < -halfSize ? dz - size * Math.round(dz * invSize) : dz
-        const d2 = wx * wx + wz * wz
-        if (d2 < bestDistSq) { bestDistSq = d2; nearestIdx = i }
-      }
+      const nearestIdx = nearestCavern(data)
       yield* this.farEntrySteps(caverns[nearestIdx])
       for (let i = 0; i < caverns.length; i++) {
         if (i !== nearestIdx) this.pendingFar.push(caverns[i])

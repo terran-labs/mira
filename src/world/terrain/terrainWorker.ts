@@ -2,7 +2,8 @@
  * Generates a world's terrain off the main thread: 100 ms on a fast desktop, several times
  * that on a phone, which would otherwise be one frozen frame while entering a world.
  * Generation is pure (a seed and settings in, arrays out), so the result is the same as the
- * main thread's. One request at a time, answered with the arrays transferred.
+ * main thread's. One request at a time, answered with the arrays transferred. A world's caves follow
+ * its ground (#904).
  */
 import '../../core/clientDefaults'
 import type { ParamValue } from '../../../shared/params'
@@ -13,6 +14,7 @@ import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
 import { insetHoleCells } from './terrainInsets'
+import { CaveJob, type CavesOver, keepForCaves } from './caves/caveWorkerJob'
 import { applyRealHoleOpenings, realHoleTransfers, serializeRealHoleState } from './caves/realHoles'
 
 interface PlanetMapRequest {
@@ -27,11 +29,16 @@ interface PlanetMapRequest {
   relief?: boolean
 }
 
-/** `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762). */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[] }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+/**
+ * `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762).
+ * `caves`: also mesh the caves, once the ground is sent, under this number (caves/caveWorkerJob.ts, #904).
+ */
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; caves?: number }
+const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest | CavesOver>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, transfer))
 scope.onmessage = event => {
   if (!event.data) return
+  if (event.data.kind === 'cavesOver') { caveJob.end(event.data.caves); return }
   // Planet maps painted off the main thread for the lobby galaxy (#476: shares the terrain worker bundle).
   if (event.data.kind === 'planetMap') {
     const { key, id, seed, width, height, overrides, relief } = event.data
@@ -56,7 +63,9 @@ scope.onmessage = event => {
     }
     return
   }
-  const { key, seed, settings, rtinLevels } = event.data
+  const { key, seed, settings, rtinLevels, caves } = event.data
+  // Another world is wanted: the caves of the last one are not.
+  caveJob.end()
   try {
     const start = performance.now()
     // A word after every stage, so a slow phone still at work is not taken for a silent worker (#840).
@@ -81,7 +90,9 @@ scope.onmessage = event => {
     if (data.treePlan) transfer.push(data.treePlan.buffer)
     if (realHoles) transfer.push(...realHoleTransfers(realHoles))
     if (rtin) transfer.push(...rtinTransfers(rtin))
+    const forCaves = caves !== undefined && data.caverns?.length ? keepForCaves(data) : null
     scope.postMessage({ key, data, seam, ms, rtin, realHoles }, transfer)
+    if (forCaves) caveJob.start(caves!, key, forCaves)
   } catch (error) {
     scope.postMessage({ key, error: String(error) })
   }

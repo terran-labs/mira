@@ -28,6 +28,7 @@ import {
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
+import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { realHoleOwnSurface, realHoleSkinFor } from './realHoles'
 
@@ -896,6 +897,17 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
     step,
     finish: () => step(Infinity)!,
   }
+}
+
+/** The cavern nearest the start, by its index in `data.caverns`: the one that is built first. -1 without any. */
+export function nearestCavern(data: TerrainData): number {
+  const start = data.layout.spawns?.[0], x = start ? start.x : 0, z = start ? start.z : 0
+  let nearest = -1, best = Infinity
+  data.caverns?.forEach((c, i) => {
+    const dx = wrapDelta(c.centreX, x, data.size), dz = wrapDelta(c.centreZ, z, data.size), d2 = dx * dx + dz * dz
+    if (d2 < best) { best = d2; nearest = i }
+  })
+  return nearest
 }
 
 /** The same volume in pieces of about `sliceMs`. */
