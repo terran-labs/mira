@@ -94,8 +94,8 @@ def texts_of(command):
             whole = re.sub('^' + AT_HOME + '/+', lambda _: f'{HOME}/', name)
             whole = re.sub(r'\$\{?\w*\}?|\{[^{}]*,[^{}]*\}|\[[^\[\]]*\]|[*?]+', '*', whole)
             fits = [whole] if whole.startswith('/') else [f'{folder}/{whole}' for folder in beside]
-            if '*' in whole:  # in mira-out the text itself says which folders, see beginnings()
-                fits = [w for w in fits if w.startswith(f'{HOME}/') and not w.startswith((f'{OUT}/', f'{RUNNER}/', f'{REPO}/'))]
+            if '*' in whole:  # in mira-out the text itself says which folders, see beginnings(); and a build holds what its commit holds
+                fits = [w for w in fits if w.startswith(f'{HOME}/') and not w.startswith((f'{OUT}/', f'{BUILDS}/*/', f'{RUNNER}/', f'{REPO}/'))]
                 fits = list(itertools.islice((f for w in fits for f in glob.iglob(w)), 201))
                 if len(fits) > 200:
                     texts.append(None)
