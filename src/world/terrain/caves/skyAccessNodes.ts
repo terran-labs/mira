@@ -15,11 +15,11 @@
  * fog (terminatorNodes.ts caches it per shader build).
  */
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, bool, exp, float, max, min, mix, renderGroup, texture, uniform, vec2, wgslFn } from 'three/tsl'
+import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, smoothstep, texture, uniform, vec2, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -346,12 +346,12 @@ export const caveMinimumRadiance: N = uniform(minRadianceValue).setGroup(renderG
   // The radiance that shows as light.caveMinimum on screen for rock seen edge-on, through the tone map and
   // this world's grade (Volcanic's strong S curve keeps a fifth of a dark value), and through the
   // edge-on share of the facing term the shaders apply.
-  const k = exposedForShown(minVal, liveGrade) / (CAVE_MIN_EDGE * exposure)
+  const k = exposedForShown(minVal, liveGrade, liveTone.map) / (CAVE_MIN_EDGE * exposure)
   return minRadianceValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 /**
  * The open ground's night minimum (#715, light.nightGroundMinimum) as radiance before exposure, the same
- * way: what shows as the setting on screen for ground seen edge-on, faded in with the night.
+ * way: what shows as the setting on screen for ground seen edge-on, faded in through dusk (dimLight.ts dimAmount, #1156).
  */
 const openMinValue = new Vector3()
 export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(renderGroup).onRenderUpdate((frame) => {
@@ -359,8 +359,27 @@ export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(rende
   const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
   const target = openGroundTarget(nightGroundMinimum.value, caveMinimum.value)
   const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
-  const k = night * exposedForShown(target, liveGrade) / (CAVE_MIN_EDGE * exposure)
+  const k = night * exposedForShown(target, liveGrade, liveTone.map) / (CAVE_MIN_EDGE * exposure)
   return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
+})
+
+/** (light.nightGroundOwnColour, light.nightGroundRelief) for the open ground's night minimum (#1035). */
+const openShapeValue = new Vector2()
+export const openGroundMinimumShape: N = uniform(openShapeValue).setGroup(renderGroup).onRenderUpdate(() => {
+  const own = nightGroundOwnColour.value, relief = nightGroundRelief.value
+  return openShapeValue.set(Number.isFinite(own) ? Math.min(1, Math.max(0, own)) : 0, Number.isFinite(relief) ? Math.max(0, relief) : 0)
+})
+/**
+ * The same minimum for what stands on the ground (sky/dimLightNodes.ts, #1156): the radiance that shows as the
+ * setting through the tone curve that is really on screen.
+ */
+const standingMinValue = new Vector3()
+export const standingMinimumRadiance: N = uniform(standingMinValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  const rawExp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
+  const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
+  const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
+  const k = night > 0 ? night * exposedForShown(openGroundTarget(nightGroundMinimum.value, caveMinimum.value), liveGrade, liveTone.map) / exposure : 0
+  return standingMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 
 /**
@@ -373,12 +392,51 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0 }
+export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0) }
 /**
  * The night sky's light on open level ground as a luminance (the sky light plus the starlight key times
  * its height, over pi), before exposure (#715): a surface's albedo times this is roughly what the night
  * already shows it, so the open ground's minimum can fill only the shortfall and leave lit ground alone.
  */
 export const nightGroundLightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.groundLight)
+const nightKeyValue = new Vector3(), nightSkyValue = new Vector4(), nightUpScratch = new Vector3()
+const nightKeyU: N = uniform(nightKeyValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  nightKeyValue.copy(skyAccessLight.keyDir)
+  if (frame.camera) nightKeyValue.transformDirection(frame.camera.matrixWorldInverse)
+  return nightKeyValue.multiplyScalar(skyAccessLight.key)
+})
+const nightSkyU: N = uniform(nightSkyValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  const { sky, bounce } = skyAccessLight, up = nightUpScratch.set(0, 1, 0)
+  if (frame.camera) up.transformDirection(frame.camera.matrixWorldInverse)
+  up.multiplyScalar((sky - bounce) / 2)
+  return nightSkyValue.set(up.x, up.y, up.z, (sky + bounce) / 2)
+})
+/**
+ * The same light on a face with view space normal `n`: the night sky and the ground's bounce as the sky light
+ * mixes them, and the starlight key only where the face looks at it. On level ground it is `nightGroundLightU`.
+ * A wall turned from the key was credited with level ground's light, so its minimum came out as nothing and
+ * the rock went black (#1156). `skyShare` is the part of the sky's light a hill's shadow leaves here.
+ */
+export const nightFaceLight = (n: N, skyShare: N | null = null): N => {
+  const sky = dot(n, nightSkyU.xyz).add(nightSkyU.w).max(0)
+  return (skyShare ? sky.mul(skyShare) : sky).add(dot(n, nightKeyU).max(0))
+}
+const nightUpValue = new Vector3()
+/** Straight up in view space. */
+const nightUpU: N = uniform(nightUpValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  nightUpValue.set(0, 1, 0)
+  return frame.camera ? nightUpValue.transformDirection(frame.camera.matrixWorldInverse) : nightUpValue
+})
+/**
+ * How many times the ground's night minimum a surface takes: 1 on the darkest, more on paler ground (#1035), and
+ * the more only as the night's light falls on the face (`light`, its nightFaceLight), so cliffs and the far sides of
+ * boulders and dunes keep their shade. The same arithmetic as nightReliefOnFace and nightMinimumShare
+ * (skyAccessParams.ts). The minimum the ground emits and the part a hill's shadow gives back (sky/dimLightNodes.ts)
+ * must both use this, or pale ground in shade comes out darker than turf.
+ */
+export const openGroundMinimumRise = (reflectance: N, n: N, light: N): N => {
+  const face = light.add(NIGHT_RELIEF_LEAST).div(nightGroundLightU.add(NIGHT_RELIEF_LEAST)).min(NIGHT_RELIEF_FACE_MAX).mul(smoothstep(NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, dot(n, nightUpU)))
+  return openGroundMinimumShape.y.mul(smoothstep(NIGHT_RELIEF_FROM, NIGHT_RELIEF_TO, reflectance)).mul(face).add(1)
+}
 /** 1 while the directional light is the starlight key, 0 while it is the sun. */
 export const keyIsSkyU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.keyIsSky)
