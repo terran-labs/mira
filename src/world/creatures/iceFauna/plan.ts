@@ -27,6 +27,7 @@
  * beside the water when a stretch of the bank is clear of the crossing files and resident homes.
  */
 import { wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { Arrival } from '../arrival'
 import { plantClearance, type WorldPlant } from '../plantClearance'
 import type { LeadCrossing } from './leadPenguins'
@@ -501,7 +502,7 @@ interface Round { x: number; z: number; wx: number; wz: number; up: number }
  * drives off along will not do. In practice they live on land: `Arrival.points` reads the ground, which on the frozen sea is the bed
  * under the ice.
  */
-function nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlant[], old: PenguinFile, plan: IcePlan, crossings: readonly LeadCrossing[]): PenguinFile | undefined {
+function* nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlant[], old: PenguinFile, plan: IcePlan, crossings: readonly LeadCrossing[]): Generator<SliceStep, PenguinFile | undefined> {
   const { leads, size } = world, point = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
   const others = plan.files.filter(f => f !== old), growing = plantClearance(size, plants, 'reach'), d = Math.sqrt(.5)
   const ways = [[1, 0], [d, d], [0, 1], [-d, d], [-1, 0], [-d, -d], [0, -1], [d, -d]]
@@ -534,7 +535,7 @@ function nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlant
   }
   // Every part of the round is in the picture, or all but one where no place shows them all: whenever a visitor comes, somebody is there.
   const second: { place?: Round } = {}, ask = { far: NEAR_FAR, room: NEAR_LONG, pace: 3 }
-  const round = arrival.beside(NEAR_PENGUINS, ask, (x, z) => {
+  const round = (yield* arrival.besideSteps(NEAR_PENGUINS, ask, (x, z) => {
     // First what is quickly known of a place, whichever way they would go there.
     if (!arrival.open(x, z, NEAR_WIDE) || !growing.circle(x, z, NEAR_WIDE) || !free(x, z) || arrival.points(x, z, BIRD, .5) === 0) return
     // The way that climbs most comes first, so that the slide goes down.
@@ -547,7 +548,7 @@ function nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlant
       if (!hidden) return place
       if (hidden <= most) second.place = place
     }
-  }) ?? arrival.beside(NEAR_PENGUINS, ask, (x, z) => x === second.place?.x && z === second.place.z ? second.place : undefined)
+  })) ?? arrival.beside(NEAR_PENGUINS, ask, (x, z) => x === second.place?.x && z === second.place.z ? second.place : undefined)
   if (!round) return
   const { wx, wz, up: rise } = round, { members } = old, lastGap = members[members.length - 1].gap
   const at = (along: number, side: number) => spot(round, along, side)
@@ -566,19 +567,27 @@ function nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlant
 
 /** Everything on the ice, planned. Lists are empty where the world offers no place for them. With an `arrival` the last file lives near it. */
 export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = [], arrival?: Arrival, plants: readonly WorldPlant[] = []): IcePlan {
+  return drain(planIceSteps(world, crossings, arrival, plants))
+}
+
+/** `planIce`, a home at a time (#866). */
+export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[] = [], arrival?: Arrival, plants: readonly WorldPlant[] = []): Generator<SliceStep, IcePlan> {
   const files: PenguinFile[] = []
   const taken: [number, number][] = []
   for (let i = 0; i < PENGUIN_FILES; i++) {
     const f = planFile(world, i, taken)
     if (f) files.push(f)
+    yield
   }
   const first = files[0]?.home
   const foxes: FoxRound[] = []
   for (let i = 0; i < FOXES; i++) {
     const r = planFoxes(world, files, i)
     if (r) foxes.push(r)
+    yield
   }
   const seals = planSeals(world, first)
+  yield
   const shore = byBreathingHole(world, files, crossings, seals)
   if (shore) {
     // Keep the other animals, their sizes and their clocks where they were.
@@ -587,7 +596,7 @@ export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = []
   }
   const plan: IcePlan = { files, seals, foxes }
   // Last of all, so that nobody else's home moves. The seals and the foxes live by the first file, which stays.
-  const near = arrival && files.length > 1 ? nearFile(world, arrival, plants, files[files.length - 1], plan, crossings) : undefined
+  const near = arrival && files.length > 1 ? yield* nearFile(world, arrival, plants, files[files.length - 1], plan, crossings) : undefined
   if (near) files[files.length - 1] = near
   return plan
 }

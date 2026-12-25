@@ -21,6 +21,7 @@
  * animals where the first of them did.
  */
 import { wrapDelta } from '../../../shared/wrap'
+import { drain, type SliceStep } from '../../core/sliced'
 import { spaceBaseDiscs, spaceBaseSolids } from '../architecture/baseFootprint'
 import { curveParam, planetRadius } from '../curve'
 import type { TerrainData } from '../terrain/generate'
@@ -278,7 +279,12 @@ export class Arrival {
    * offered to `plan` nearest first; it returns what it plans there, or nothing where the ground does not suit it or its animals would
    * not be seen (`points`). A family that finds none is left to its other rules. The one that has the place may ask again.
    */
-  beside<T>(family: string, { far, room, pace }: BesideAsk, plan: (x: number, z: number) => T | undefined): T | undefined {
+  beside<T>(family: string, ask: BesideAsk, plan: (x: number, z: number) => T | undefined): T | undefined {
+    return drain(this.besideSteps(family, ask, plan))
+  }
+
+  /** `beside`, a place at a time (#866). */
+  *besideSteps<T>(family: string, { far, room, pace }: BesideAsk, plan: (x: number, z: number) => T | undefined): Generator<SliceStep, T | undefined> {
     if (this.taken && this.taken.family !== family) return
     const seed = subSeed(this.data.seed, 0x0863), spots: { x: number; z: number; ahead: number; side: number; cost: number }[] = []
     for (let i = 0, ahead = pace * Math.ceil(PATH / pace); ahead <= far; ahead = pace * (++i + Math.ceil(PATH / pace))) {
@@ -292,6 +298,7 @@ export class Arrival {
     }
     spots.sort((a, b) => a.cost - b.cost || a.ahead - b.ahead || a.side - b.side)
     for (const { x, z, ahead, side } of spots) {
+      yield
       const made = plan(x, z)
       if (made === undefined) continue
       const away = Math.sqrt(ahead * ahead + side * side)
@@ -322,14 +329,19 @@ export class Arrival {
    * them anywhere will do. Returns the plan, or nothing when the place is gone or nowhere suits.
    */
   settle<T>(family: string, ask: ArrivalAsk, plan: (place: ArrivalPlace) => T | undefined, spots?: readonly { x: number; z: number }[]): T | undefined {
-    if (this.taken) return
-    const close = this.span(ask), home = this.search(family, ask, close, plan, spots)
-    if (home !== undefined || !((ask.onward ?? 0) > close.far)) return home
-    return this.search(family, ask, { near: close.far, far: ask.onward! }, plan, spots)
+    return drain(this.settleSteps(family, ask, plan, spots))
   }
 
-  private search<T>(family: string, ask: ArrivalAsk, stretch: Stretch, plan: (place: ArrivalPlace) => T | undefined,
-    spots: readonly { x: number; z: number }[] = this.spots(ask, stretch)): T | undefined {
+  /** `settle`, a place at a time (#866). */
+  *settleSteps<T>(family: string, ask: ArrivalAsk, plan: (place: ArrivalPlace) => T | undefined, spots?: readonly { x: number; z: number }[]): Generator<SliceStep, T | undefined> {
+    if (this.taken) return
+    const close = this.span(ask), home = yield* this.search(family, ask, close, plan, spots)
+    if (home !== undefined || !((ask.onward ?? 0) > close.far)) return home
+    return yield* this.search(family, ask, { near: close.far, far: ask.onward! }, plan, spots)
+  }
+
+  private *search<T>(family: string, ask: ArrivalAsk, stretch: Stretch, plan: (place: ArrivalPlace) => T | undefined,
+    spots: readonly { x: number; z: number }[] = this.spots(ask, stretch)): Generator<SliceStep, T | undefined> {
     let tries = ask.tries
     for (const strict of [true, false]) {
       const failed: { x: number; z: number }[] = []
@@ -340,6 +352,7 @@ export class Arrival {
         const place = this.place(spot.x, spot.z, ask, stretch, strict)
         if (!place) continue
         if (tries-- <= 0) return
+        yield
         const made = plan(place)
         if (made !== undefined) { this.taken = { ...place, family, room: ask.room }; return made }
         failed.push(spot)

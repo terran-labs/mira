@@ -1,4 +1,5 @@
 import { wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
@@ -43,8 +44,8 @@ export const HERD = [[1.95, 0, 1], [-1.1, -2.16, .91], [-.86, 2.22, .83]] as con
 
 // Two ends of a warm bank. Leave room for the ring, fully stretched necks, and
 // the whole flight envelope, including the turn at each end of the walk.
-function warmBank(data: TerrainData, land: CreatureGround, sea: number,
-  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival, plants: readonly WorldPlant[] = []): [Point, Point] | undefined {
+function* warmBank(data: TerrainData, land: CreatureGround, sea: number,
+  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival, plants: readonly WorldPlant[] = []): Generator<SliceStep, [Point, Point] | undefined> {
   const { resolution, cell, seed, size, vents } = data
   const half = size * .5, margin = BANK_ROOM, growing = plantClearance(size, plants, 'reach')
   /** `inView` is for a home in a base's own yard. Anywhere, `Arrival` keeps it off all that is built and the way a vehicle first drives. */
@@ -101,8 +102,8 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
       return arrival!.framed(x, z, TORTOISE_SIZE * scale) >= NEAR_POINTS && (!inSight || arrival!.points(x, z, TORTOISE_SIZE * scale, .6 * scale) > 0)
     })
   }
-  for (const half of NEAR_BANKS) {
-    const near = arrival?.beside('basalt tortoises', { far: NEAR_FAR, room: half + 3, pace: 1.5 }, (x, z) => {
+  if (arrival) for (const half of NEAR_BANKS) {
+    const near = yield* arrival.besideSteps('basalt tortoises', { far: NEAR_FAR, room: half + 3, pace: 1.5 }, (x, z) => {
       for (const [dx, dz] of compass.slice(0, 4)) {
         const a = { x: x - dx * half, z: z - dz * half }, b = { x: x + dx * half, z: z + dz * half }
         // The cheap question first: large enough in the picture at both ends, whatever may stand in front.
@@ -112,12 +113,13 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
     })
     if (near) return near
   }
-  const first = arrival?.settle('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, onward: 75, tries: 400 },
-    place => bankAt(place, hash2(1, 4, seed), true))
+  const first = arrival && (yield* arrival.settleSteps('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, onward: 75, tries: 400 },
+    place => bankAt(place, hash2(1, 4, seed), true)))
   if (first) return first
   // Fire's base fills the first view. Then the nearest level ground beyond all that was graded for it, a short drive off.
   // Now and then that is a whole district. Then a wide open part of it, with nothing built anywhere near.
   if (arrival) for (const inYard of [false, true]) for (let radius = 45; radius <= SHORT_DRIVE - 2 * HALF_BANK; radius += 15) for (let i = 0; i < 24; i++) {
+    if (i % 4 === 0) yield
     const a = hash2(radius, i, seed) / 2147483648 - 1, b = hash2(i, radius, seed) / 2147483648 - 1, long = Math.sqrt(a * a + b * b)
     if (long < .1) continue
     const place = { x: arrival.x + radius * a / long, z: arrival.z + radius * b / long }
@@ -131,6 +133,7 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
   // Prefer neighbouring vents. A solitary pool can warm both ends of its own bank.
   for (const paired of [true, false]) {
     for (let i = 0; i < sources.length; i++) {
+      yield
       const vent = sources[i]
       const neighbour = paired && sources.find(v => distance2(v, vent) >= 100 && distance2(v, vent) <= 900)
       if (paired && !neighbour) continue
@@ -163,7 +166,13 @@ function traverse(spec: MemberSpec, a: Point, b: Point, to: number) {
 
 export function planVolcanic(data: TerrainData, land: CreatureGround, sea: number,
   clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival, plants?: readonly WorldPlant[]): CreaturePlan | undefined {
-  const bank = warmBank(data, land, sea, clear, arrival, plants)
+  return drain(planVolcanicSteps(data, land, sea, clear, arrival, plants))
+}
+
+/** `planVolcanic`, a place at a time (#866). */
+export function* planVolcanicSteps(data: TerrainData, land: CreatureGround, sea: number,
+  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival, plants?: readonly WorldPlant[]): Generator<SliceStep, CreaturePlan | undefined> {
+  const bank = yield* warmBank(data, land, sea, clear, arrival, plants)
   if (!bank) return
   const [a, b] = bank, length = Math.sqrt(distance2(a, b))
   const hx = (b.x - a.x) / length, hz = (b.z - a.z) / length

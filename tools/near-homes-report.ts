@@ -16,8 +16,8 @@ import type { GlacialResidentsHandle } from '../src/world/creatures/glacialFauna
 import { planResidents } from '../src/world/creatures/glacialFauna/residents'
 import { iceWorldOf } from '../src/world/creatures/iceFauna'
 import { planLeadCrossings } from '../src/world/creatures/iceFauna/leadPenguins'
-import { planIce } from '../src/world/creatures/iceFauna/plan'
-import { NEAR_FAR, planVolcanic } from '../src/world/creatures/volcanicFauna/plan'
+import { planIceSteps } from '../src/world/creatures/iceFauna/plan'
+import { NEAR_FAR, planVolcanicSteps } from '../src/world/creatures/volcanicFauna/plan'
 import type { WorldFaunaContext } from '../src/world/creatures/worldFauna'
 import { applyPlanet } from '../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../src/world/seaLevel'
@@ -31,29 +31,39 @@ import { animalGround, firePlants } from '../tests/world/firePlants'
 
 const SEEDS = [41, 373048, 4242, 90210, 1, 2, 7, 13, 77, 1009, 349433, 894493, ...Array.from({ length: 28 }, (_, i) => 5000 + i * 7919)]
 
-/** Metres from the start to the home beside it, or nothing, and the milliseconds it took to plan. */
-function visit(planet: string, seed: number): { away?: number; ms: number } {
+/** Runs a plan to its end: what it made, the milliseconds it took, and those of its longest piece. */
+function timed<T>(job: Iterator<unknown, T>): { made: T; ms: number; piece: number } {
+  const began = performance.now()
+  for (let piece = 0, last = began; ;) {
+    const step = job.next(), now = performance.now()
+    piece = Math.max(piece, now - last)
+    if (step.done) return { made: step.value, ms: now - began, piece }
+    last = now
+  }
+}
+
+/** Metres from the start to the home beside it, or nothing, and what the plan took. */
+function visit(planet: string, seed: number): { away?: number; ms: number; piece: number } {
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
   snapSeaLevel()
   const data = generateTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), free = animalGround(data)
   if (planet === 'volcanic') {
-    const sea = worldLavaAltitude.value, plants = firePlants(sampler, sea), arrival = new Arrival(data, sampler, free, plants), began = performance.now()
-    planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, free, arrival, plants)
-    const ms = performance.now() - began, away = arrival.taken?.away
-    return { away: away !== undefined && away <= NEAR_FAR ? away : undefined, ms }
+    const sea = worldLavaAltitude.value, plants = firePlants(sampler, sea), arrival = new Arrival(data, sampler, free, plants)
+    const { ms, piece } = timed(planVolcanicSteps(data, (x, z) => sampler.heightAt(x, z), sea, free, arrival, plants)), away = arrival.taken?.away
+    return { away: away !== undefined && away <= NEAR_FAR ? away : undefined, ms, piece }
   }
   const keeper = new LeadKeeper()
   keeper.sync(data, 1, true)
   const leads = keeper.plan, plants = planGlacialFlora(sampler).map(glacialFootprint), plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads)
   const { clear } = besideResidents({ data, clear: free } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
-  const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), crossings = planLeadCrossings(ice, leads), arrival = new Arrival(data, sampler, free, plants), began = performance.now()
-  const near = planIce(ice, crossings, arrival, plants).files.at(-1)?.near
-  return { away: near ? arrival.taken?.away : undefined, ms: performance.now() - began }
+  const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), crossings = planLeadCrossings(ice, leads), arrival = new Arrival(data, sampler, free, plants)
+  const { made, ms, piece } = timed(planIceSteps(ice, crossings, arrival, plants))
+  return { away: made.files.at(-1)?.near ? arrival.taken?.away : undefined, ms, piece }
 }
 
 for (const [who, planet, open] of [["Fire's herd", 'volcanic', 982014], ["Glacial's last file of penguins", 'ice', 526290]] as const) {
   const rows = [open, ...SEEDS].map(seed => ({ seed, ...visit(planet, seed) })), others = rows.slice(1)
-  if (process.argv.includes('--rows')) for (const { seed, away, ms } of rows) console.log(`${planet} ${seed}: ${away === undefined ? 'none' : `${away.toFixed(0)} m`}, ${ms.toFixed(1)} ms`)
-  const slow = rows.reduce((a, b) => b.ms > a.ms ? b : a)
-  console.log(`${who}: beside the start on ${others.filter(r => r.away !== undefined).length} of ${others.length} worlds, public world ${rows[0].away === undefined ? 'NO' : 'yes'}. Slowest plan ${slow.ms.toFixed(1)} ms (${slow.seed}). Reported, never a gate.`)
+  if (process.argv.includes('--rows')) for (const { seed, away, ms, piece } of rows) console.log(`${planet} ${seed}: ${away === undefined ? 'none' : `${away.toFixed(0)} m`}, ${ms.toFixed(1)} ms, longest piece ${piece.toFixed(1)} ms`)
+  const slow = rows.reduce((a, b) => b.ms > a.ms ? b : a), long = rows.reduce((a, b) => b.piece > a.piece ? b : a)
+  console.log(`${who}: beside the start on ${others.filter(r => r.away !== undefined).length} of ${others.length} worlds, public world ${rows[0].away === undefined ? 'NO' : 'yes'}. Slowest plan ${slow.ms.toFixed(1)} ms (${slow.seed}), longest piece ${long.piece.toFixed(1)} ms (${long.seed}). Reported, never a gate.`)
 }

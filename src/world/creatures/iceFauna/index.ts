@@ -59,7 +59,7 @@ import type { Arrival } from '../arrival'
 import type { WorldPlant } from '../plantClearance'
 import { MEET_BIG, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
-import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
+import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIceSteps, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
 
 export interface IceFaunaContext {
@@ -177,23 +177,26 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   let crossings: LeadCrossing[] = []
   let pod: NarwhalPod | null = null
   let leadsNow: LeadPlan | null = null
+  const settled = () => currentSeaLeads()?.sea ?? worldLavaAltitude.value
+  function* replan(): Generator<SliceStep, void> {
+    // Should the leads move between two pieces, `current` finds it and plans once more.
+    const leads = currentSeaLeads()
+    key = settled(); leadKey = seaLeadRevision()
+    world = iceWorldOf(data, ctx.sampler, key, ctx.clear, leads)
+    // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
+    crossings = planLeadCrossings(world, leads)
+    yield
+    plan = yield* planIceSteps(world, crossings, ctx.arrival, ctx.plants)
+    yield
+    // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
+    pod = planNarwhals(world, leads, data.cell)
+    leadsNow = leads
+  }
   const current = (): IcePlan => {
-    const ice = currentSeaLeads()?.sea ?? worldLavaAltitude.value
-    const rev = seaLeadRevision()
-    if (ice !== key || rev !== leadKey) {
-      key = ice; leadKey = rev
-      const leads = currentSeaLeads()
-      world = iceWorldOf(data, ctx.sampler, ice, ctx.clear, leads)
-      // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
-      crossings = planLeadCrossings(world, leads)
-      plan = planIce(world, crossings, ctx.arrival, ctx.plants)
-      // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
-      pod = planNarwhals(world, leads, data.cell)
-      leadsNow = leads
-    }
+    if (settled() !== key || seaLeadRevision() !== leadKey) drain(replan())
     return plan
   }
-  current()
+  yield* replan()
   yield
 
   // Two batches: the smooth animals on the ice skin (skin.ts), the foxes on the fur coat. Both share
