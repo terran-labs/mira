@@ -64,6 +64,24 @@ describe('a chat line the room did not take (#989)', () => {
     expect(back).toEqual(['one'])
   })
 
+  it('loses neither line when one is refused after the room left an earlier one unanswered', () => {
+    // The refusal does not say which line it answers, so the oldest goes back and the other stays owed.
+    channel.send('one'); channel.send('two')
+    channel.receive({ type: 'chat-refused', reason: 'rate', wait: 2 })
+    channel.connectionLost()
+    expect(back).toEqual(['one', 'two'])
+  })
+
+  it('leaves a line behind with the room it was for, and never hands it over in the next one (#985)', () => {
+    channel.send('one')
+    channel.newRoom()
+    vi.advanceTimersByTime(10_000)
+    channel.send('two')
+    channel.receive({ type: 'chat-refused', reason: 'rate', wait: 2 })
+    expect(back).toEqual(['two'])
+    expect(notes.join()).not.toMatch(/not answered|not reached|dropped/)
+  })
+
   it('has nothing to say about a drop when every line arrived', () => {
     channel.send('one'); echo('one')
     channel.connectionLost()
