@@ -13,7 +13,7 @@
  *    and sealed biosphere dome exterior.
  */
 import * as THREE from 'three/webgpu'
-import { GROUP_ALL, GROUP_TERRAIN, GROUP_WHEEL, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
 import { ribbonEdges, ribbonNormals } from './roadRibbon'
@@ -2292,10 +2292,9 @@ export function splitCollider({ vertices, indices, solids = [] }: ColliderMeshDa
 
 /**
  * Attach a base's solids: the road surface, whose handle stands for the base, then its walls, columns and rails.
- * Three things used to hold a vehicle that slid along a rail into a tower (#1115), and each is gone here.
- * Towers were hollow shells, so a corner of the truck went through and was pushed from both sides: columns, tower
- * bases and arches are convex solids. A truck tipped against a wall had its wheels on it, and stood there: nothing
- * but the road and flat tops is ground to a wheel. Walls had the road's grip: they are as slippery as a rail.
+ * A column, a tower base or an arch is a convex solid with the road's grip. As a hollow shell it let the corner of a
+ * truck that slid along a rail through its side, pushed that corner from both faces at once, and held it (#1115).
+ * A thin wall is as slippery as a rail, so a vehicle pressed against one slides off along it.
  */
 export function attachSpaceBaseCollider(
   world: RAPIER.World,
@@ -2309,21 +2308,22 @@ export function attachSpaceBaseCollider(
     .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
   const mesh = (vertices: Float32Array, indices: Uint32Array) =>
     place(RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
+  const ground = (desc: RAPIER.ColliderDesc) => world.createCollider(desc
+    .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+    .setFriction(0.9))
   const slippery = (desc: RAPIER.ColliderDesc, group: number) => world.createCollider(desc
-    .setCollisionGroups(groups(group, GROUP_ALL & ~GROUP_WHEEL))
+    .setCollisionGroups(groups(group, GROUP_ALL))
     .setFriction(0.08)
     .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
     .setRestitution(0)
     .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min))
   const { vertices, guards } = built.collider, { road, walls, solids } = splitCollider(built.collider)
-  const surface = world.createCollider(mesh(vertices, road)
-    .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-    .setFriction(0.9))
+  const surface = ground(mesh(vertices, road))
   const others: RAPIER.Collider[] = []
   if (walls.length) others.push(slippery(mesh(vertices, walls), GROUP_TERRAIN))
   for (const points of solids) {
     const hull = RAPIER.ColliderDesc.convexHull(points)
-    if (hull) others.push(slippery(place(hull), GROUP_TERRAIN))
+    if (hull) others.push(ground(place(hull)))
   }
   if (guards) others.push(slippery(mesh(guards.vertices, guards.indices), GROUP_BASE_GUARD))
   companions.set(surface, others)

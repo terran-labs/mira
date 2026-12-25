@@ -22,7 +22,7 @@ import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
 import type { Game } from '../core/Game'
-import { GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WALL_CLIMB, WHEEL_GROUND, groups } from '../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
@@ -583,7 +583,7 @@ function moveToward(v: number, target: number, step: number): number {
 
 const UP = new THREE.Vector3(0, 1, 0)
 /** Wheel rays hit TerrainMask 257 only (Vhicl 21: layers Default and 8): never vehicles. */
-const RAY_GROUPS = WHEEL_GROUND
+const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 
 /**
  * One wheel of a wheeled vehicle's layout (issue 450). The suspension, tyres, steering, drive
@@ -1786,6 +1786,7 @@ export class MiraBuggy extends Vehicle {
     // Front track wall & vehicle climbing (Cyber Tracks): protruding leading front track pods bite
     // vertical walls, steep rocks, and other vehicles under forward throttle.
     if (this.chassis.wallClimb && !this.zorbed && !this.brakes && smoothed.y > THROTTLE_DEADZONE) {
+      const climbGroups = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
       const climbReach = 1.15
       const dir = this.v1.set(-ub.r02 * 0.98 + ub.r01 * 0.2, -ub.r12 * 0.98 + ub.r11 * 0.2, -ub.r22 * 0.98 + ub.r21 * 0.2)
       const g = -ub.world.gravity.y
@@ -1797,7 +1798,7 @@ export class MiraBuggy extends Vehicle {
         const oy = pos.y + ub.r10 * lx + ub.r11 * ly + ub.r12 * lz
         const oz = pos.z + ub.r20 * lx + ub.r21 * ly + ub.r22 * lz
         this.ray.origin.x = ox; this.ray.origin.y = oy; this.ray.origin.z = oz
-        const wall = this.rays.cast(ub.world, this.ray.origin, dir, climbReach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WALL_CLIMB, this.body, 3)
+        const wall = this.rays.cast(ub.world, this.ray.origin, dir, climbReach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, climbGroups, this.body, 3)
         if (!wall || wall.normal.y > 0.85) continue
         const bite = smoothed.y * (1 - (wall.timeOfImpact / climbReach) * 0.35)
         const liftF = mass * g * 0.95 * bite

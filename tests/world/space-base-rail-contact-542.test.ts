@@ -5,7 +5,7 @@ import { Input } from '../../src/core/Input'
 import { createVehicle } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
-import type { ArchPrimitive, DeckSpec, OverpassSpec, RampSpec, RoomSpec, SpaceBasePlan } from '../../src/world/architecture/grammar'
+import type { ArchPrimitive, DeckSpec, OverpassSpec, RampSpec, RoomSpec, SpaceBasePlan, SpireSpec } from '../../src/world/architecture/grammar'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
 import { guardChains } from '../../src/world/architecture/guardChains'
 import { RouteGuards } from '../../src/world/architecture/routeJoins'
@@ -190,6 +190,23 @@ describe('Space-base guardrails (#542)', () => {
     for (const x of [-lane - 1, lane + 1]) expect(railAcross(marked, x), `beside x=${x}`).toBe(true)
     // An unmarked road that close is only passing over: the plaza keeps its rail.
     expect(railAcross(plaza, 0), 'unmarked').toBe(true)
+  })
+
+  it('stands a tower at the rail that is solid right through', () => {
+    // #1115: it was a hollow shell. A truck sliding along the rail got a corner inside, was pushed from both faces at once and stayed.
+    const at = { x: HALF_WIDTH, z: 20 }
+    const tower: SpireSpec = { kind: 'spire', ...at, y: ROAD_Y, baseRadius: 1.9, height: 26, fins: 3, haloRings: 0 }
+    const { world } = harness(9.81, false)
+    try {
+      attachSpaceBaseCollider(world, buildSpaceBaseGeometry(fixture(RAMP, tower)))
+      world.step()
+      const corner = new RAPIER.Ball(0.2)
+      for (const up of [0.7, 1.5, 2.5]) {
+        expect(world.intersectionWithShape({ ...at, y: ROAD_Y + up }, { x: 0, y: 0, z: 0, w: 1 }, corner), `${up} m up`).not.toBeNull()
+      }
+    } finally {
+      world.free()
+    }
   })
 
   it('keeps the cut-back Pavilion roof approach open while retaining the guard beside it', () => {

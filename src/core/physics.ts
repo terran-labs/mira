@@ -24,19 +24,12 @@ export const GROUP_TERRAIN = 0x0001
 export const GROUP_VEHICLE = 0x0002
 export const GROUP_LIQUID = 0x0004
 export const GROUP_PROJECTILE = 0x0008
-/** A wheel or track looking for something to stand on or climb. A base's walls refuse it (#1115). */
-export const GROUP_WHEEL = 0x0020
 export const GROUP_ALL = 0xffff
 
 /** Pack Rapier interaction groups: what I am, and what I interact with. */
 export function groups(membership: number, filter: number): number {
   return ((membership & 0xffff) << 16) | (filter & 0xffff)
 }
-
-/** The filter every wheel looks for its ground with. */
-export const WHEEL_GROUND = groups(GROUP_WHEEL, GROUP_TERRAIN)
-/** The filter a front track looks for something to climb with: a cliff, a rock, another vehicle. */
-export const WALL_CLIMB = groups(GROUP_WHEEL, GROUP_TERRAIN | GROUP_VEHICLE)
 
 /** Unity local vector to our local frame. */
 export function unityVec(x: number, y: number, z: number): { x: number; y: number; z: number } {
