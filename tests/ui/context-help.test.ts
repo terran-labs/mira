@@ -57,6 +57,9 @@ describe('contextual help', () => {
     expect(helpEntries({ ...base, touch: true, kind: 'buggy', sunk: 'zorb', canFlip: true }).map(e => e.caps[0])).toEqual(['ZORB', 'FLIP'])
     expect(helpEntries({ ...base, touch: true, kind: 'buggy', canLift: true })).toMatchObject([{ caps: ['LIFT'], action: 'flip' }])
     expect(helpEntries({ ...base, locked: true, kind: 'buggy', canLift: true })[0]).toMatchObject({ caps: ['U'], text: 'Lift me out' })
+    // Walled in and pushing: one answer, the one that always works (#542, #1115).
+    expect(helpEntries({ ...base, locked: true, kind: 'buggy', canLift: true, wedged: true }).filter(e => e.kind === 'prompt').map(e => e.id)).toEqual(['lift'])
+    expect(helpEntries({ ...base, locked: true, kind: 'buggy', wedged: true }).filter(e => e.kind === 'prompt').map(e => e.id)).toEqual(['zorb'])
   })
 })
 
