@@ -4,7 +4,8 @@
  */
 import { afterAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { momentAt, offered, standBigfoot } from '../../src/dev/theLab/bigfoot'
+import { momentAt, standBigfoot } from '../../src/dev/theLab/bigfoot'
+import { moments } from '../../src/world/creatures/bigfoot'
 
 const camera = new THREE.PerspectiveCamera()
 camera.position.set(-5, 1, 2)
@@ -27,7 +28,7 @@ function measured() {
   return { box, ground: sole.max.y, triangles, middle: box.getCenter(new THREE.Vector3()) }
 }
 
-it.each(offered)('$label, on the ground and in the middle of the picture at every detail', ({ id }) => {
+it.each(moments)('$label, on the ground and in the middle of the picture at every detail', ({ id }) => {
   choice('pose').set(id)
   let before = Infinity
   for (const detail of ['near', 'middle', 'far']) {
@@ -48,23 +49,29 @@ it.each(offered)('$label, on the ground and in the middle of the picture at ever
   choice('detail').set('near')
 })
 
-it('starts a chosen moment over without a jump', () => {
+it.each(['walk', 'look'])('starts over without a jump: %s', id => {
   const joints = () => {
     const all: number[] = []
     model.object.updateMatrixWorld(true)
     model.object.getObjectByName('Bigfoot')!.traverse(node => { if (!(node as THREE.Mesh).isMesh) all.push(...new THREE.Vector3().setFromMatrixPosition(node.matrixWorld).toArray()) })
     return all
   }
-  // Standing goes there and back. The others go back to their beginning: the last moment before that, against the first.
-  for (const { id } of offered) {
-    if (id === 'stand') continue
-    let lasts = .001
-    while (momentAt(id, lasts + .001) > momentAt(id, lasts)) lasts += .001
-    expect(momentAt(id, lasts) - momentAt(id, 0), `${id}, seconds`).toBeGreaterThan(1)
-    choice('pose').set(id)
-    model.update!(lasts)
-    const last = joints()
-    choice('pose').set(id)
-    expect(Math.max(...joints().map((v, i) => Math.abs(v - last[i]))), id).toBeLessThan(.02)
+  // Standing goes there and back. These two go back to their beginning: the last moment before that, against the first.
+  let lasts = .001
+  while (momentAt(id, lasts + .001) > momentAt(id, lasts)) lasts += .001
+  expect(momentAt(id, lasts) - momentAt(id, 0), 'seconds').toBeGreaterThan(1)
+  const apart = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
+  choice('pose').set(id)
+  model.update!(lasts)
+  const last = joints()
+  choice('pose').set(id)
+  expect(apart(joints(), last), 'where it starts over').toBeLessThan(.02)
+  // Nor on the way there: a sixtieth of a second moves no joint further than a foot swings in it.
+  let before = joints()
+  for (let i = 0; i < lasts * 60; i++) {
+    model.update!(1 / 60)
+    const now = joints()
+    expect(apart(now, before), `frame ${i}`).toBeLessThan(.08)
+    before = now
   }
 })

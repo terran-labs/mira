@@ -11,24 +11,28 @@ import type { Exhibit, Model } from './types'
 
 const STUDY = 2
 const LEVELS = ['near', 'middle', 'far'] as const
-/** One step of each foot at full stride, seconds. A moment that starts over after whole ones does so in the same step. */
+/** One step of each foot at full stride, seconds. */
 const { stride, speed } = bigfootSpecies(STUDY).walk, CYCLE = stride / speed
 const LAST = moments[moments.length - 1].to
-/**
- * The moments to choose from. Walking alone is not one of them yet: he breathes on a clock of his own, so a walk that
- * starts over after whole steps jumps by 45 mm. He walks in the look back, and when each is shown in turn.
- */
-export const offered = moments.filter(({ id }) => id !== 'walk')
+/** The end of a loop passes into the moment before its start, over this long, seconds. */
+const JOIN = .4
 
-/**
- * Seconds of his walk shown after `t` on the stand. Standing goes there and back, the look back starts over in the same step.
- */
+/** The part of his walk shown over and over for a moment: whole steps at full stride, so his feet meet themselves where it starts again. */
+function loopOf(id: string): { from: number; long: number } | undefined {
+  // His first steps are short, so the walk is the one he goes on with after the look back.
+  if (id === 'walk') return { from: LAST + JOIN, long: CYCLE }
+  const one = id === 'look' && moments.find(each => each.id === id)
+  return one ? { from: one.from, long: Math.ceil((one.to - one.from) / CYCLE) * CYCLE } : undefined
+}
+
+/** Seconds of his walk shown after `t` on the stand. Standing goes there and back. */
 export function momentAt(id: string, t: number): number {
+  const loop = loopOf(id)
+  if (loop) return loop.from + t % loop.long
   const one = moments.find(each => each.id === id)
   if (!one) return t % LAST
   const { from, to } = one, long = to - from
-  if (id === 'stand') return from + long - Math.abs(t % (2 * long) - long)
-  return from + t % (Math.ceil(long / CYCLE) * CYCLE)
+  return from + long - Math.abs(t % (2 * long) - long)
 }
 
 export function standBigfoot(camera: THREE.Object3D): Model {
@@ -39,6 +43,8 @@ export function standBigfoot(camera: THREE.Object3D): Model {
   object.add(shift)
   shift.add(walker.object)
   let shown = 0, chosen = '', level: 0 | 1 | 2 = 0, night = false
+  const joints: { joint: THREE.Object3D; at: THREE.Vector3; turn: THREE.Quaternion }[] = []
+  walker.root.traverse(joint => { if (joint !== walker.root) joints.push({ joint, at: new THREE.Vector3(), turn: new THREE.Quaternion() }) })
 
   walker.update(0)
   object.updateMatrixWorld(true)
@@ -55,7 +61,16 @@ export function standBigfoot(camera: THREE.Object3D): Model {
   const show = () => {
     shift.updateWorldMatrix(true, false)
     shift.worldToLocal(eyes.copy(camera.position))
-    walker.update(momentAt(chosen, shown), eyes)
+    const t = momentAt(chosen, shown), loop = loopOf(chosen)
+    walker.update(t, eyes)
+    const join = loop ? 1 - (loop.from + loop.long - t) / JOIN : 0
+    if (loop && join > 0) {
+      // His feet meet themselves after whole steps. His breath and his head do not, so they pass over by degrees.
+      for (const { joint, at, turn } of joints) { at.copy(joint.position); turn.copy(joint.quaternion) }
+      walker.update(t - loop.long, eyes)
+      const old = 1 - THREE.MathUtils.smoothstep(join, 0, 1)
+      for (const { joint, at, turn } of joints) { joint.position.lerp(at, old); joint.quaternion.slerp(turn, old) }
+    }
     shift.position.z = -walker.root.position.z
     patch.lay(walker.root.position.x, 0, walker.root.position.z)
   }
@@ -65,7 +80,7 @@ export function standBigfoot(camera: THREE.Object3D): Model {
     object, radius: .84 * radius, dry: true,
     get daylight() { return night ? 0 : .9 },
     choices: () => [
-      { id: 'pose', label: 'Pose', value: chosen, options: [{ value: '', label: 'Each in turn' }, ...offered.map(({ id, label }) => ({ value: id, label }))],
+      { id: 'pose', label: 'Pose', value: chosen, options: [{ value: '', label: 'Each in turn' }, ...moments.map(({ id, label }) => ({ value: id, label }))],
         set(value) { chosen = value; shown = 0; show() } },
       { id: 'detail', label: 'Detail', value: LEVELS[level], options: [{ value: 'near', label: 'Near' }, { value: 'middle', label: 'Middle' }, { value: 'far', label: 'Far' }],
         set(value) { level = Math.max(0, LEVELS.indexOf(value as typeof LEVELS[number])) as 0 | 1 | 2; walker.setLevel(level); show() } },
