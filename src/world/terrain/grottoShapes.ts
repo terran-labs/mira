@@ -78,6 +78,11 @@ function proportions(style: number, variant: number, seed: number) {
   return { s, B, V, d, capR, stemR, capHigh, neckHeight: GROTTO_HEIGHT - capHigh * 0.9 }
 }
 
+/** A build's stalk, as its collider has it, metres at size 1. */
+export function grottoStemRadius(style: number, variant: number, seed: number): number {
+  return proportions(style, variant, seed).stemR
+}
+
 export function grottoNeckHeight(style: number, variant: number, seed: number): number {
   return proportions(style, variant, seed).neckHeight
 }
