@@ -80,6 +80,33 @@ describe('Tropic procedural vegetation (#802)', () => {
     })
   })
 
+  it('points every stem normal out of its stem, so bark is lit and hazed from the side it faces (#1013)', () => {
+    species.forEach((name, kind) => {
+      for (const lod of [0, 1, 2]) {
+        const g = grow(kind, lod)
+        const pos = g.getAttribute('position'), normal = g.getAttribute('normal'), botanics = g.getAttribute('botanics')
+        const at = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, i)
+        let out = 0, inward = 0, ring: number[] = []
+        // A stem is rings of bark vertices, each closed by a copy of its first vertex.
+        for (let i = 0; i < pos.count; i++) {
+          if (botanics.getX(i) !== 0) { ring = []; continue }
+          if (ring.length < 2 || at(i).distanceTo(at(ring[0])) > 1e-5) { ring.push(i); continue }
+          const centre = ring.reduce((sum, k) => sum.add(at(k)), new THREE.Vector3()).divideScalar(ring.length)
+          for (const k of ring) {
+            const spoke = at(k).sub(centre)
+            if (spoke.length() < 1e-4) continue
+            if (spoke.dot(new THREE.Vector3().fromBufferAttribute(normal, k)) > 0) out++
+            else inward++
+          }
+          ring = []
+        }
+        expect(inward, `${name} level ${lod}`).toBe(0)
+        if (kind < 2) expect(out, `${name} level ${lod}`).toBeGreaterThan(0)
+        g.dispose()
+      }
+    })
+  })
+
   it('paints a single 1024x1024 coverage-preserving procedural atlas and shares it across opaque alpha-tested materials', () => {
     const levels = paintTropicAtlasLevels(1)
     expect(levels[0].width).toBe(TROPIC_ATLAS_W)
