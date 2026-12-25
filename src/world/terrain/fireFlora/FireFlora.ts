@@ -125,7 +125,8 @@ export function createFireFlora(
   }
   rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
   prepare(surface.material, 'instance')
-  holdPlantAtNight(surface.material, attribute('leaf', 'float'))
+  // The share the pixels have already: sent a second time it takes the last input a browser allows (#1067).
+  holdPlantAtNight(surface.material, surface.leaf)
   const tiers = species.map((kind) => {
     const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
     return levels.map((lod) => {

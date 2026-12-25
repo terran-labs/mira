@@ -129,10 +129,10 @@ describe('trunks rooted in the ground (#1067)', () => {
     desert: { make: () => desertSurface(atlas(), false).mat, glows: true },
     tropic: { make: () => createTropicLandMaterial(atlas(), false), glows: true },
     fire: { make: () => {
-      const { material } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
+      const { material, leaf } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
       rootInGround(material, { layers: layerSets.fire, wood: attribute('leaf', 'float').oneMinus() })
       usePlantIrradiance(material)
-      holdPlantAtNight(material, attribute('leaf', 'float'))
+      holdPlantAtNight(material, leaf)
       return material
     }, glows: true },
     glass: { make: () => obsidianSurface(4096).material, glows: true },
