@@ -20,11 +20,23 @@ export function alpineAir(world: FlightWorld, home: FlightHome, data: TerrainDat
 
   function visible(x: number, z: number, ex: number, ey: number, ez: number) {
     const dx = (x - ex) / 30, dz = (z - ez) / 30
-    const y = world.ground(x, z) + .35, rise = (y - ey) / 30
-    for (let r = .5; r < 30; r += .5) {
-      const xx = x - dx * r, zz = z - dz * r
-      if (world.ground(xx, zz) > y - .08 - r * rise || trees.overlaps(xx, zz, 5)) return false
+    const feet = world.ground(x, z)
+    // The height between two edges of a terrain triangle is linear. Check
+    // the ray to the feet at every grid edge and diagonal, even on a thin crest.
+    function clearAcross(start: number, step: number) {
+      if (!step) return true
+      const cell = data.cell
+      const next = step > 0 ? Math.floor(start / cell) + 1 : Math.ceil(start / cell) - 1
+      for (let r = (next * cell - start) / step; r < 30; r += cell / Math.abs(step)) {
+        if (world.ground(x - dx * r, z - dz * r) > feet + (ey - feet) * r / 30 + 1e-7) return false
+      }
+      return true
     }
+    const gx = x + data.size / 2, gz = z + data.size / 2
+    if (!clearAcross(gx, -dx) || !clearAcross(gz, -dz) || !clearAcross(gx + gz, -dx - dz)) return false
+    for (let r = .5; r < 30; r += .5) if (trees.overlaps(x - dx * r, z - dz * r, 5)) return false
+    // Behind the bird the backdrop is judged at breast height.
+    const y = feet + .35, rise = (y - ey) / 30
     for (let r = .5; r <= 600; r += r < 40 ? .5 : 2) {
       const xx = x + dx * r, zz = z + dz * r
       const above = y + r * rise - world.ground(xx, zz)

@@ -19,12 +19,13 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { faunaRange } from '../../../../shared/faunaParams'
-import { worldSeed } from '../../../../shared/params'
+import { worldLavaAltitude, worldSeed } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
+import { faunaGround } from '../../terrain/faunaGround'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
@@ -76,10 +77,10 @@ export const ALPINE_SKY_CAST: readonly Kind[] = [
 ]
 
 /** The plan for a world, for the family, tools and tests alike. */
-export function planAlpineSky(world: FlightWorld, home: { x: number; z: number }, terrain?: TerrainData): FlightPlan {
+export function planAlpineSky(world: FlightWorld, home: { x: number; z: number }, terrain: TerrainData): FlightPlan {
   const area = { x: home.x, z: home.z, range: ALPINE_SKY_RANGE }
   const specs = ALPINE_SKY_CAST.map(kind => kind.spec)
-  const air = terrain && alpineAir(world, area, terrain, specs)
+  const air = alpineAir(world, area, terrain, specs)
   return planFlight(world, area, specs, air)
 }
 
@@ -158,13 +159,14 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
   const size = ctx.data.size
   const frame = usesGlacialBasinPasses(ctx.data) ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler)
   const home = frame.lake.centre
+  const survey = ctx.stillWater && ctx.grassy ? ctx : faunaGround(ctx.sampler, worldLavaAltitude.value)
   const plan = planAlpineSky({
     seed, canopy: ALPINE_CANOPY,
     ground: (x, z) => ctx.sampler.heightAt(x, z),
-    water: ctx.liquidHeightAt,
+    water: survey.stillWater,
     clear: ctx.clear,
     bare: ctx.bare,
-    grassy: ctx.grassy,
+    grassy: survey.grassy,
   }, home, ctx.data)
 
   const group = joint(scene, 'Alpine sky')
