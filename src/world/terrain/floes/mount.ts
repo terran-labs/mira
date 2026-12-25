@@ -19,7 +19,7 @@ import { LEAD_KIND, leadEdgeAt, leadOpenAt, type LeadPlan } from '../seaLeads'
 import { HeightSampler } from '../sampler'
 import type { TerrainData } from '../generate'
 import { penguinsCross } from '../../creatures/iceFauna/leadPenguins'
-import { planNarwhals } from '../../creatures/iceFauna/narwhals'
+import { planNarwhalsSteps } from '../../creatures/iceFauna/narwhals'
 import type { IceWorld } from '../../creatures/iceFauna/plan'
 import { Floes, type FloeRider, type FloeView } from './Floes'
 import { floeBuildSteps, type FloeMeshData } from './geometry'
@@ -81,12 +81,16 @@ const POD_STEP = 4
  * animals: a client that draws no animals still plans the same floes as one that does.
  */
 export function narwhalWater(data: TerrainData, leads: LeadPlan): Float64Array | null {
+  return drain(narwhalWaterSteps(data, leads))
+}
+
+function* narwhalWaterSteps(data: TerrainData, leads: LeadPlan): Generator<SliceStep, Float64Array | null> {
   if (!leads.count) return null
   const sampler = new HeightSampler(data)
   // The same ground the animals plan on (iceFauna/index.ts iceWorldOf): the bed under open water, else ice or land.
   const ground = (x: number, z: number): number => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), leads.sea)
   const world: IceWorld = { seed: data.seed, size: data.size, ice: leads.sea, clear: undefined, ground, leads, cell: data.cell }
-  const pod = planNarwhals(world, leads, data.cell)
+  const pod = yield* planNarwhalsSteps(world, leads, data.cell)
   if (!pod) return null
   const runs: number[] = [], { line, shores } = pod, last = line.length / 2 - 1
   const points: number[] = []
@@ -149,7 +153,7 @@ export function* floeStartSteps(world: FloeWorld): Generator<SliceStep, FloeStar
   const leads = world.leads(), seed = world.seed(), data = world.data()
   const planned = [leads ? seaLeadRevision() : -1, leads?.count ?? 0, seed, ...PLANNED_BY.map(p => p.value)]
   if (!leads) return { builds, planned, plan: emptyFloePlan() }
-  const avoid = data ? narwhalWater(data, leads) : null
+  const avoid = data ? yield* narwhalWaterSteps(data, leads) : null
   yield
   return { builds, planned, plan: yield* planWorldFloesSteps(leads, seed, avoid) }
 }
