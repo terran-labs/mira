@@ -105,8 +105,8 @@ function nearestThree(uv: GroundNode): Record<'near' | 'seam' | 'corner' | 'a' |
     const d: GroundNode = to.dot(to).toVar()
     // Its group: the coarser cell it lands in once pushed by its own number. Two groups next to
     // each other never share this number.
-    const group = floor(home.add(cell).add(own.yx.mul(MIRE_SURFACE.groupPush)).mul(1 / MIRE_SURFACE.group)).dot(vec2(0.37, 0.61))
-    const site: GroundNode = vec4(to, own.x, group).toVar()
+    const coarse: GroundNode = floor(home.add(cell).add(own.yx.mul(MIRE_SURFACE.groupPush)).mul(1 / MIRE_SURFACE.group))
+    const site: GroundNode = vec4(to, own.x, coarse.dot(vec2(0.37, 0.61))).toVar()
     If(d.lessThan(da), () => {
       c.assign(b); dc.assign(db); b.assign(a); db.assign(da); a.assign(site); da.assign(d)
     }).ElseIf(d.lessThan(db), () => {
@@ -168,7 +168,8 @@ function stemsLaid(at: GroundNode, share: GroundNode, foot: GroundNode): GroundN
     const filled = step(fract(r.x.mul(3.3).add(r.y)), share).mul(step(abs(along), 1))
     // Its edge is never sharper than a pixel.
     const body: GroundNode = float(1).sub(smoothstep(0.55, foot.mul(scale).div(wide).add(1), off)).mul(filled).toVar()
-    If(body.greaterThan(out.x), () => { out.assign(vec3(body, max(float(1).sub(off.mul(off)), 0).mul(body), r.y)) })
+    const back: GroundNode = max(float(1).sub(off.mul(off)), 0)
+    If(body.greaterThan(out.x), () => { out.assign(vec3(body, back.mul(body), r.y)) })
   })
   return out
 }
