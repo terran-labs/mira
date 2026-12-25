@@ -482,6 +482,8 @@ export class PerformancePanel {
   }
 
   private renderQuality(state: QualityState): void {
+    // One that waits for a crossing to end (#993) is shown at once.
+    if (state.picked != null) state = { ...state, level: state.picked, name: this.levelName(state.picked) }
     this.state = state
     if (!this.cardVisible) { this.qualityDirty = true; return }
     this.qualityDirty = false

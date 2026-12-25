@@ -40,6 +40,7 @@
  * supplies them (wired in src/main.ts), so the sequence runs in a unit test with stand-ins.
  */
 import * as THREE from 'three'
+import type { QualityLevel } from '../../core/quality'
 import type { QuatLike, Vec3Like } from '../../gear/portal/portalMath'
 import { applyCarry, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper } from './archCrossing'
 import { type ArchCarry, type ArchDestination, type ArchStepPlate, archExitPose, archFacePose, type PortalPose } from './contract'
@@ -247,6 +248,46 @@ export function withoutVeil(quality: { preparePostChange: (label: string, apply:
     if (!crossing()) { veil.call(quality, label, apply, rollback); return }
     try { apply() } catch (error) { console.warn(`World arch: '${label}' failed inside a crossing`, error) }
     made()
+  }
+}
+
+/**
+ * The other two ways that veil comes up are the player's own: a graphics level, the slow-frames offer's among them, and Liquid
+ * glass. The settings open in a hold as anywhere in play. Either can take longer to build than a hold may last, so what is
+ * picked before the far world is shown is kept until then and made as in play; the settings show it from the start (`showPick`).
+ * The last level picked counts, as under the veil. Of the glass every load is run: one does not do another's work.
+ * For `Game.add`, behind the crossing.
+ */
+export function keepPicks(
+  quality: { manualChange: (level: QualityLevel, apply: () => void) => void; showPick(level: QualityLevel | null): void },
+  shell: { applyGlassMaterial(load: () => Promise<void>): void },
+  crossing: () => boolean,
+): { update(): void } {
+  const change = quality.manualChange, glass = shell.applyGlassMaterial, loads = new Set<() => Promise<void>>()
+  type Choice = { level: QualityLevel; apply: () => void }
+  let picked: Choice | null = null
+  const take = (): Choice | null => {
+    const kept = picked
+    picked = null
+    if (kept) quality.showPick(null)
+    return kept
+  }
+  quality.manualChange = (level, apply) => {
+    // A newer choice than the one kept.
+    take()
+    if (!crossing()) { change.call(quality, level, apply); return }
+    picked = { level, apply }
+    quality.showPick(level)
+  }
+  shell.applyGlassMaterial = load => { if (crossing()) loads.add(load); else glass.call(shell, load) }
+  return {
+    update() {
+      if ((!picked && loads.size === 0) || crossing()) return
+      const kept = take(), waiting = [...loads]
+      loads.clear()
+      if (kept) change.call(quality, kept.level, kept.apply)
+      if (waiting.length > 0) glass.call(shell, async () => { for (const load of waiting) await load() })
+    },
   }
 }
 
