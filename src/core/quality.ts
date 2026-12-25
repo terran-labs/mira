@@ -2184,6 +2184,10 @@ export class QualityController implements QualitySource {
         if (!this.writing && source === 'local') this.coverShadingChange(previous, this.overrides[id])
         else this.shadingRevision++
       }
+      // sky.paintedDeck (issue 954) picks shader code in the sky dome and the post chain's sun mask when
+      // their graphs are built, so its change is prepared behind the veil, never compiled in view: from any
+      // source, since the dome rebuilds on every change of it, a snapshot's as much as the player's.
+      if (id === 'sky.paintedDeck' && !this.writing) this.preparePostChange('Updating clouds', () => {})
       if (this.writing) return
       if (legacyTerrainPreset(id)) {
         this.write(id, params.get(id)!.def.default)
@@ -2215,6 +2219,10 @@ export class QualityController implements QualitySource {
       }
       if (id === qualityLevel.def.id) this.setLevel(Number(value))
       else if (id === autoQuality.def.id) this.applyAutoChange(Boolean(value))
+      // No level writes this one, but it picks which fog volume is built (#954).
+      else if (source === 'local' && id === 'post.mistMatch') {
+        if (this.needsPostWarm()) this.preparePostChange('Updating post effects', () => {})
+      }
       else if (source === 'local' && PRESET_TABLE[id]) {
         this.transient = false; this.overrides[id] = value
         if (id === terrainLodRadius.def.id || id === autoTerrainDetail.def.id) {
