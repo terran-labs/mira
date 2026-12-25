@@ -79,6 +79,11 @@ const lining = sage.clone().lerp(wax, .62)
 export function waftShape(rig: WaftRig, detail: Detail) {
   const d = resolution[detail]
   const skin = new Skin(rig), shell = new Skin(rig)
+  // Carry the pad's full width nearly to the end, then round over
+  // the last two centimetres. The extra arc disappears at distance.
+  const fingerRows = [[.13, .021], [.26, .023], [.55, .018], [.86, .023]]
+  if (detail !== 'far') fingerRows.push([.935, .020])
+  fingerRows.push([.975, .013], [1, 0])
   // The underside rolls out from the luminous throat. The two sleeve sockets
   // share their edge vertices with this lining, under the lip of the bell.
   const n = d.inner, span = Math.max(1, Math.round(n / 14))
@@ -163,12 +168,12 @@ export function waftShape(rig: WaftRig, detail: Detail) {
       const finger = fingers[f + 1]
       // Arch the finger between the knuckle and the pad. The last point
       // on the middle finger is also the target the chain places on the cap.
-      for (const [j, [t, radius]] of [[.13, .021], [.26, .023], [.55, .017], [.82, .021], [.95, .016], [1, 0]].entries()) {
+      for (const [j, [t, radius]] of fingerRows.entries()) {
         const drop = FINGER_REACH * t
         const row = ring(radius ? d.finger : 1, a => {
           const p = new V(side * (.485 - .005 * t) + f * (.04 + drop * .038) + sin(a) * radius,
             (-1.19 - drop + .018 * Math.abs(f)) * SLEEVE_SCALE, .016 * sin(PI * t) + cos(a) * radius)
-          return skin.point(p, wax, .19 * smooth(t, .62, .97), .55, run[7], finger, smooth(drop, .039, .114))
+          return skin.point(p, wax, .14 * smooth(t, .33, .86), .55, run[7], finger, smooth(drop, .039, .114))
         })
         if (j) skin.join(row, last)
         last = row
