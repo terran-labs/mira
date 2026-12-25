@@ -23,7 +23,7 @@ function speech() {
     createPanner: () => node({ panningModel: 'equalpower', rolloffFactor: 1, positionX: param(), positionY: param(), positionZ: param() }),
     createAnalyser: () => node({ fftSize: 256, getFloatTimeDomainData(out: Float32Array) { out.fill(0.5) } }),
   }
-  const audio = Object.assign(Object.create(GameAudio.prototype), { context, master: node(), position: { x: 0, y: 0, z: 0 } }) as GameAudio
+  const audio = Object.assign(Object.create(GameAudio.prototype), { context, speechBus: node(), speechCount: 0, position: { x: 0, y: 0, z: 0 } }) as GameAudio
   const attached = audio.attachSpeech({} as MediaStream)!
   attached.position(undefined, 'global') // an Everyone speaker: audible wherever they are
   return { context, attached }
