@@ -86,6 +86,8 @@ export class StoneTurn {
  *
  * Colours are kept as they are on the screen, times the exposure. Day and night are exposed several times
  * apart, and a light and its exposure each going its own way would meet in a glare between them.
+ *
+ * A hill's shade at the near ring is kept in them too, for the far ground's lies elsewhere.
  */
 export class LightTurn {
   /** The vehicle has not been carried over yet, and nothing changes. */
@@ -95,8 +97,8 @@ export class LightTurn {
   private landed = false
   private share = 0
 
-  /** As last drawn: the exposure, the `colours` under it, how far the lamps are on, and the unit vector `toLight`. */
-  constructor(readonly exposure: number, private readonly colours: readonly (readonly number[])[], private readonly lamps: number, readonly toLight: Vector3) {}
+  /** As last drawn: the exposure, the `colours` under it and the share the land's shade left of each, how far the lamps are on, and the unit vector `toLight`. */
+  constructor(readonly exposure: number, private readonly colours: readonly (readonly number[])[], private readonly left: readonly number[], private readonly lamps: number, readonly toLight: Vector3) {}
 
   /** The vehicle has been moved by `turn`, or will not be: the change can begin. */
   land(turn?: Matrix4): void {
@@ -117,7 +119,7 @@ export class LightTurn {
 
   /** The `i`th colour, where the game's own is `own` under `exposure`. */
   colour(i: number, own: readonly number[], exposure: number): number[] {
-    const gain = (1 - this.shown) * this.exposure / exposure
+    const gain = (1 - this.shown) * this.left[i] * this.exposure / exposure
     return this.colours[i].map((v, k) => v * gain + own[k] * this.shown)
   }
 
