@@ -114,9 +114,14 @@ function appendSlab(soup: Soup, detail: PlateDetail, variant: number, place: (v:
       }
     }
   }
-  pos.push(0, rings[last][1] - 0.004, 0)
-  uvs.push(UNDER, UNDER)
+  // The underside's middle, once a segment with that segment's coordinate: one shared middle point
+  // would run the coordinate back across the ash face on its way there.
   const under = 1 + rings.length * segments
+  for (let j = 0; j < segments; j++) {
+    pos.push(0, rings[last][1] - 0.004, 0)
+    const o = (1 + last * segments + j) * 2
+    uvs.push(uvs[o], uvs[o + 1])
+  }
   const at = (i: number, j: number) => 1 + i * segments + (j % segments)
   for (let j = 0; j < segments; j++) {
     idx.push(0, at(0, j + 1), at(0, j))
@@ -124,7 +129,7 @@ function appendSlab(soup: Soup, detail: PlateDetail, variant: number, place: (v:
       idx.push(at(i, j), at(i, j + 1), at(i + 1, j))
       idx.push(at(i, j + 1), at(i + 1, j + 1), at(i + 1, j))
     }
-    idx.push(at(last, j), at(last, j + 1), under)
+    idx.push(at(last, j), at(last, j + 1), under + j)
   }
   const slab = new THREE.BufferGeometry()
   slab.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))

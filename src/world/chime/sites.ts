@@ -12,7 +12,6 @@
 import { nearestImage, wrapDistance } from '../../../shared/wrap'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from '../terrain/caves/cavernLayout'
-import { TREE_STRIDE } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { kalraithObsidianZone } from '../terrain/regionalGeology'
@@ -84,7 +83,10 @@ export function chimeSites(data: TerrainData | undefined): readonly ChimeSite[] 
   return sites
 }
 
-/** Everything the world was made with that a plate must not stand in or against. */
+/**
+ * Everything the world was made with that a plate must not stand in or against. Not `data.trees`:
+ * the terrain empties it on Fire, whose own plants give way to the plates instead (clearOfPlates).
+ */
 function taken(data: TerrainData, sampler: HeightSampler): (x: number, z: number) => boolean {
   const occupied = structuralOccupancy(data)
   const reserve = (p: { x: number; z: number }, radius: number): void =>
@@ -93,8 +95,6 @@ function taken(data: TerrainData, sampler: HeightSampler): (x: number, z: number
   for (const cave of data.caves ?? []) reserve(cave, cave.clearRadius + 4)
   for (const cone of [data.layout.volcano, ...data.layout.cones]) reserve(cone, cone.calderaRadius + 12)
   for (const vent of data.vents) reserve(vent, 8)
-  const trees = data.trees
-  for (let i = 0; i < trees.length; i += TREE_STRIDE) reserve({ x: trees[i], z: trees[i + 2] }, 2)
   return (x, z) => occupied.overlaps(x, z, PLATE_REACH, 2) || nearCavern(data, x, z, 8 + PLATE_REACH)
 }
 

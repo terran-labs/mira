@@ -15,6 +15,7 @@
  * Known limit: the glass is drawn at the image nearest the camera but is solid only where it
  * stands, as all fixed scenery is. Across the world's seam a player can watch a bot pass through
  * a plate. Nobody can drive through one: a vehicle that crosses the seam is carried to its side.
+ * Turning the plates on puts solid glass where a parked vehicle may be; physics pushes it out.
  */
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
@@ -94,7 +95,8 @@ export class ChimePlates implements System {
     if (!sites.length) return
     this.size = data.size
     const tilt = (Math.min(45, Math.max(0, Number(chimePlateTilt.value) || 0)) * Math.PI) / 180
-    this.look = createChimeLook(true)
+    // Kept across rebuilds: a host's change of setting must build no material in anybody's view.
+    this.look ??= createChimeLook(true)
     // One poured edge for each place in a row, its own in every world.
     this.geometries = Array.from({ length: SITE_PLATES }, (_, i) => {
       const variant = (Math.abs(Math.round(data.seed)) % 97) * SITE_PLATES + i
@@ -203,14 +205,14 @@ export class ChimePlates implements System {
     this.byDistance.length = 0
     for (const g of this.geometries) { g.near.dispose(); g.far.dispose() }
     this.geometries = []
-    this.look?.dispose()
-    this.look = null
   }
 
   dispose(): void {
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()
     this.clear()
+    this.look?.dispose()
+    this.look = null
     this.root.parent?.remove(this.root)
   }
 }
