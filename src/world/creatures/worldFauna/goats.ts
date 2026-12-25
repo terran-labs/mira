@@ -81,8 +81,9 @@ interface Goat extends CreatureTripState {
   /** How high its field holds it over a vehicle, and whether it has shown for that. */
   ride: FieldLift
   held?: boolean
-  /** How far down its head is, eased, since it may be asked to move in the middle of a mouthful. */
-  feed?: number
+  /** How far down its head is, and how taken up it is with whoever is there: eased, since either may change in the middle of a mouthful. */
+  feed?: Eased
+  alert?: Eased
   /** Where its eyes, head, neck and chest have got to on the way to what it looks at. */
   gaze?: Gaze
   quietSince?: number
@@ -96,6 +97,20 @@ interface Goat extends CreatureTripState {
 export interface MountainGoatsHandle extends CastMember {
   /** The bands, planned afresh when a goat setting changes. */
   bands(): GoatBands
+}
+
+/** What its head is asked to do, on its way there: `at` goes after `on`, which goes after what is asked. */
+interface Eased { on: number; at: number }
+/** How fast each of the two goes, a second: a head is up from the grass in about a second. */
+const ANSWER = 5
+
+/** Go some way towards what is asked, starting and stopping gently though it was asked all at once. */
+function answer(was: Eased | undefined, to: number, dt: number): Eased {
+  if (!was) return { on: to, at: to }
+  const k = 1 - Math.exp(-ANSWER * dt)
+  was.on += (to - was.on) * k
+  was.at += (was.on - was.at) * k
+  return was
 }
 
 /** How strongly it looks at whoever is there, from when it last took notice. */
@@ -271,7 +286,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   /** Forget what a goat was doing: its body is about to be another band's. */
   const release = (goat: Goat) => {
     forgetTrips(goat)
-    goat.quietSince = goat.visit = goat.feed = undefined
+    goat.quietSince = goat.visit = goat.feed = goat.alert = undefined
     goat.ride = newFieldLift()
     goat.held = false
     goat.lastPulse = 0
@@ -483,10 +498,11 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       }
       const direction = Math.atan2(-dx(pose.z, lookZ), dx(pose.x, lookX)) - pose.yaw, scan = .55 * Math.sin(shown * .37 + phase)
       const down = over ? .62 * below : Math.max(pose.graze, pose.drink)
-      goat.feed = goat.feed === undefined ? down : goat.feed + (down - goat.feed) * Math.min(1, dt * 2.5)
+      goat.feed = answer(goat.feed, down, dt)
+      goat.alert = answer(goat.alert, Math.max(.75 * pose.look, curiosity), dt)
       goat.gaze = followGaze(goat.gaze, curiosity > .02 || over ? direction : scan, .64, dt)
       goat.animate(shown % 3600 + phase, {
-        feed: goat.feed, alert: Math.max(.75 * pose.look, curiosity), turn: goat.gaze.head, gaze: goat.gaze, rest: pose.rest,
+        feed: goat.feed.at, alert: goat.alert.at, turn: goat.gaze.head, gaze: goat.gaze, rest: pose.rest,
         pace: (1 - hang) * Math.min(1, pose.speed / (species.walk.speed * scale)), stride: pose.stride, play,
         gait: hang < .5 ? pose.gait : undefined, since: pose.since, until: pose.until,
       })

@@ -730,6 +730,8 @@ it.each([60, 120])('are lifted and set down a little further in every picture at
     const { x, z } = seat, body = goat(names[2]).position
     for (let i = 0; i < 20; i++) drive(x - lead, z, 0, 0)
     const game = { time: goOn(), camera }, floor = body.y, high: number[] = []
+    // Where each one's head is as its body stands, and the furthest it went in a picture, metres a second.
+    const heads = names.map(name => ({ name, root: goat(name), head: goat(name).getObjectByName('Poll')!, was: new THREE.Vector3(NaN), at: new THREE.Vector3(), most: 0 }))
     const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
       game, share: 0, animalsAt: -Infinity, followCamera() {}, volcanics: { afterCamera() {} }, fauna, goatTrails: { update() {} },
     }) as ProceduralTerrain
@@ -739,11 +741,19 @@ it.each([60, 120])('are lifted and set down a little further in every picture at
         Object.assign(buggy, { x: x + gone, y: ground(x + gone, z) + .6, z, vx: speed, vy: 0, vz: 0 })
       }
       goOn(1 / rate); terrain.afterCamera(left / FIXED_DT); high.push(body.y - floor)
+      for (const it of heads) {
+        it.root.updateMatrixWorld(true); it.root.worldToLocal(it.head.getWorldPosition(it.at))
+        const went = it.was.distanceTo(it.at) * rate
+        if (went > it.most) it.most = went
+        it.was.copy(it.at)
+      }
     }
     const top = Math.max(...high), up = high.findIndex(y => y > .1), over = high.findIndex(y => y > .9 * top)
     const last = (least: number) => high.reduce((at, y, i) => y > least ? i : at, -1), down = last(.9 * top), set = last(.1)
     expect(top, 'metres up').toBeGreaterThan(1.5)
     expect(high.at(-1), 'metres up when it has long gone').toBeCloseTo(0, 2)
+    // Whatever they were doing, they look up at whoever comes: a head that is there in the next picture has snapped.
+    for (const { name, most } of heads) expect(most, `${name}, metres a second its head went at the most`).toBeLessThan(4)
     for (const [way, from, to] of [[1, up, over], [-1, down, set]]) for (let i = from + 1; i < to; i++) {
       const went = way * (high[i] - high[i - 1]), next = way * (high[i + 1] - high[i])
       expect(went, `metres in picture ${i - from} on its way ${way > 0 ? 'up' : 'down'}`).toBeGreaterThan(0)
