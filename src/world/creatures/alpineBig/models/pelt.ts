@@ -32,7 +32,8 @@ export function valleySkeleton(root: THREE.Group, specs: readonly LegSpec[], bea
   const upper = joint(middle, 'Upper neck', bear ? .105 : .154, bear ? .022 : .203)
   const head = joint(upper, 'Poll', bear ? .092 : .165, bear ? .009 : .169)
   head.scale.setScalar(size)
-  const neck = new Chain([base, middle, upper], head, bear ? [.85, .76, .66] : [1.13, .99, .9], [.41, .33, .26])
+  const shares = [.41, .33, .26]
+  const neck = new Chain([base, middle, upper], head, bear ? [.85, .76, .66] : [1.57, .99, .9], shares)
   const jaw = joint(head, 'Chewing jaw', .047, bear ? -.078 : -.092)
   const eyes = joint(head, 'Eyelids', bear ? .109 : .079, bear ? .019 : .006)
   const gaze = joint(head, 'Gaze', eyes.position.x, eyes.position.y)
@@ -98,7 +99,7 @@ export function valleySkeleton(root: THREE.Group, specs: readonly LegSpec[], bea
       blade!.rotation.z = .124 * swing + .19 * stretch
     }
   }
-  return { rig, high, pelvis, loin, chest, base, middle, upper, head, neck, jaw, eyes, gaze, ears, tail, tip, flag, limbs, step, shoulders, balance }
+  return { rig, high, pelvis, loin, chest, base, middle, upper, head, neck, shares, jaw, eyes, gaze, ears, tail, tip, flag, limbs, step, shoulders, balance }
 }
 
 export type ValleyBones = ReturnType<typeof valleySkeleton>
@@ -149,16 +150,16 @@ export function pelt(b: ValleyBones, specs: readonly LegSpec[], bear: boolean) {
 /** The lid hangs from the upper arch of a socket cut into the face.
  * Its bone compresses towards the lower rim. The eye beneath stays round. */
 export function sockets(b: ValleyBones, bear: boolean, young: boolean) {
-  const radius = (bear ? .0195 : .021) * (young ? 1.23 : 1)
+  const radius = (bear ? .0195 : .026) * (young ? 1.23 : 1)
   const size = b.head.scale.x, unit = radius * size
-  const width = bear ? .112 : .11
+  const width = bear ? .112 : .109
   const center = at(b.eyes, b.rig.root)
   return sides.map(side => {
     const way = V(bear ? .55 : .27, .16, side * .85).normalize()
     const axis = V(1, .11).projectOnPlane(way).normalize()
     const up = V().crossVectors(way, axis).multiplyScalar(side)
-    return { way, axis, up, radius, unit, side, width, at: center.clone().add(V(0, 0, side * size * width)),
-      along: 1.85 * unit, across: 1.53 * unit }
+    return { way, axis, up, radius, unit, side, width, bear, at: center.clone().add(V(0, 0, side * size * width)),
+      along: 1.85 * unit, across: (bear ? 1.53 : 1.28) * unit }
   })
 }
 
@@ -182,11 +183,17 @@ export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, openings: ReturnTy
     const rim = (d: number, x: number, y: number) => [
       ...socket.at.clone().addScaledVector(way, d * unit).toArray(), x * unit, y * unit,
     ]
-    body.limb(socket, [rim(.02, 1.68, 1.41), rim(.39, 1.18, .91), rim(.42, 1.08, .81)],
+    const arch = socket.bear ? [rim(.02, 1.68, 1.41), rim(.39, 1.18, .91), rim(.42, 1.08, .81)]
+      : [rim(-.105, 1.61, 1.13), rim(.125, 1.25, .87), rim(.17, 1.09, .74)]
+    body.limb(socket, arch,
       (p, h, f, t) => {
         // Recess only the lip. The loft centres must keep advancing or
         // the final section reverses its winding across the opening.
-        if (t === 1) p.addScaledVector(way, -.44 * unit)
+        if (!socket.bear) {
+          p.addScaledVector(up, -f * side * unit * .28 * h * h)
+          p.addScaledVector(way, -unit * (.19 * h * h + .095 * h))
+        }
+        if (t === 1) p.addScaledVector(way, (socket.bear ? -.44 : -.23) * unit)
         return mix(fur, dark, smooth(t, 0, .86))
       }, { fixedUp: [axis.x, axis.y, axis.z], rings: 8, nearRings: 12, steps: 1, near: true })
     for (const pupil of [false, true]) {
@@ -210,9 +217,9 @@ export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, openings: ReturnTy
     // The globe withdraws behind the closing lid. Both eyes are in
     // the same frame, so change their separation symmetrically.
     const close = smooth(blink,.55,1)
-    gaze.position.x = -.46*r*close
-    gaze.position.z = -.16*r*lead*(1-blink)
-    gaze.scale.z = 1 - .82*r*close/openings[0].width
+    gaze.position.x = rest.x - .46 * r * close
+    gaze.position.z = -.16 * r * lead * (1 - blink)
+    gaze.scale.z = 1 - .82 * r * close / openings[0].width
   }
 }
 

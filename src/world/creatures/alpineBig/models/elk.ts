@@ -37,6 +37,15 @@ function antlers(ctx: Coat, b: ValleyBones) {
   const tines = [[.213,.445,.172,.04,-.048,.025],[.101,.619,.287,.041,-.052,.025],
     [-.121,.918,.421,.052,-.018,.047],[-.427,1.02,.483,.049,-.014,.039],[-.649,1.067,.421,.023,0,.028]]
   for (const side of sides) {
+    // The pedicle rises from inside the skull. A knobbled burr surrounds
+    // the beam just above the hairline.
+    rack.loft([[-.039,.059,.057*side,.038],[-.058,.117,.095*side,.051],
+      [-.06,.136,.106*side,.064],[-.064,.15,.116*side,.058],[-.067,.164,.125*side,.042]],
+    (p,h,f,t) => {
+      const ring = Math.sin(6*Math.atan2(f,h))*smooth(t,.13,.42)
+      p.y += .005*ring
+      return mix(chocolate,velvet,smooth(t,.17,.55)+.085*ring)
+    },{rings:8,nearRings:14,steps:1,near:true})
     rack.loft(beam.map(([x,y,z,r]) => [x,y,z*side,r]),
       (p,h,f,t) => mix(velvet,cream,.16+.13*h+.62*t*t),{rings:8,nearRings:11,steps:2})
     tines.forEach(([x,y,z,dx,dy,dz],i) => {
@@ -101,14 +110,21 @@ function robe(ctx: Coat, b: ValleyBones, kind: ElkKind, end: number, fur: THREE.
     const { footX:x, footZ:z, fore } = elkLegs[i]
     const row = (dx: number, y: number, h: number, w: number) => [dx,y,z,h,w]
     body.over(skin).limb(socket,[
-      row(lerp(x,elbow.x,.63),elbow.y-.038,fore ? .098 : .119,fore ? .078 : .09),
-      row(lerp(wrist.x,elbow.x,.65),lerp(elbow.y,wrist.y,.29),fore ? .074 : .086,.068),
-      row(wrist.x,wrist.y+.033,.048,.042),row(wrist.x,wrist.y-.072,.035,.031),
+      row(lerp(x,elbow.x,.54),elbow.y+.019,fore ? .117 : .15,fore ? .086 : .107),
+      row(lerp(x,elbow.x,.62),elbow.y-.055,fore ? .091 : .119,fore ? .073 : .091),
+      row(lerp(wrist.x,elbow.x,.6),lerp(elbow.y,wrist.y,.37),fore ? .073 : .088,.062),
+      row(lerp(wrist.x,elbow.x,.23),lerp(elbow.y,wrist.y,.71),.052,.044),
+      row(wrist.x,wrist.y+.018,.047,.041),row(wrist.x,wrist.y-.06,.036,.032),
       row(x-.006,.112,.038,.038),row(x+.016,.065,.057,.048),row(x+.035,.003,.071,.057),
     ], (p,h,f,t) => {
-      const wool = mix(fur,chocolate,.36+.43*smooth(t,.09,.46)-.13*h)
+      // The inside of the elbow begins below the chest, the outside
+      // blends higher up the flank.
+      p.y -= .065 * smooth(-f*Math.sign(z),-.3,.85) * (1-smooth(t,0,.28))
+      const coat = mix(fur,bull ? chocolate : velvet,smooth(p.x,.29,.63))
+      const lower = mix(fur,chocolate,.71-.12*h)
+      const wool = mix(lower,coat,smooth(p.y,.494,.904))
       return mix(black,wool,smooth(p.y,.041,.09))
-    }, {rings:9,nearRings:12,steps:3,fixedUp:[1,0,0]})
+    }, {rings:9,nearRings:12,steps:2,fixedUp:[1,0,0]})
     body.over(fixed(root,pad))
     for (const s of sides) {
       body.loft([[x-.024,.034,z+s*.022,.027,.021],[x+.029,.038,z+s*.024,.037,.031],
@@ -117,7 +133,7 @@ function robe(ctx: Coat, b: ValleyBones, kind: ElkKind, end: number, fur: THREE.
     }
   })
   finishCoat(ctx, body, {
-    hairs:[bull ? 1740 : 1550,320,0,0],length:.039,root:1.09,tip:1.21,
+    hairs:[bull ? 1710 : 1460,320,0,0],length:.039,root:1.09,tip:1.21,
     thick(p,n) {
       if (p.x > poll.x+.024) return 0
       const mane = smooth(p.x,.296,.565)*smooth(-n.y,-.67,.54)
@@ -223,7 +239,7 @@ export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
       const yaw = p.yaw*(1-.49*dip)
       pelvis.position.set(elkLegs[2].hipX,0,0)
       loin.rotation.set(0,-.049*yaw,-.11*dip+.032*lift)
-      give.rest.y = .007*Math.sin(2*time)+.032*(lift-exhale)-.092*dip*dip
+      give.rest.y = .007*Math.sin(2*time)+.032*(lift-exhale)-.18*dip*dip
       chest.position.copy(give.rest)
       chest.rotation.set(0,-.068*yaw,-.143*dip+.049*lift)
       b.shoulders(1-p.lie,0,0)
@@ -231,9 +247,14 @@ export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
       // Stretch forward before lifting the nose. A call spends the held
       // breath. The rack and jaw follow the poll throughout the turn.
       const stretch = .34*Math.sin(Math.PI*call)
-      neck.spread(-.61*yaw,.23*listen+.12*lift-stretch-2.17*dip-.22*p.lie)
+      // A grazing elk hinges mainly at the shoulder. Keep the far end
+      // of the neck extended so the lips reach beyond the forefeet.
+      b.shares[0] = .41 + .38*dip
+      b.shares[1] = .33 - .17*dip
+      b.shares[2] = .26 - .21*dip
+      neck.spread(-.61*yaw,.23*listen+.12*lift-stretch-1.612*dip-.22*p.lie)
       aim.setFromEuler(turn.set(0,-yaw,.092*listen+.715*lift-.89*dip,'YZX'))
-      mouthToGround(neck,head,nose.position,aim,1.32,rig.tread ?? flat,smooth(dip,.58,1),.04,give)
+      mouthToGround(neck,head,nose.position,aim,1.32,rig.tread ?? flat,smooth(dip,.78,1),.04,give)
       jaw.rotation.z = -.32*lift-.064*p.chew
       jaw.position.z = .012*p.chew
       blink(Math.max(p.blink,.48*lift),yaw)
