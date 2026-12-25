@@ -115,7 +115,8 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
       if (Math.abs(ex * hx + ez * hz) > long || Math.abs(ez * hx - ex * hz) > wide) continue
       // On the ground it follows that, and as its middle goes over the goat it may stand higher there than the goat does, in a dip.
       if (!flies && off < Math.max(.4 * v.long, both * step / 2)) foot += Math.max(0, there - ground)
-      soon = Math.min(soon, t); roof = Math.max(roof, foot + v.under + v.top); meets ||= reaches
+      soon = Math.min(soon, t)
+      if (reaches) { roof = Math.max(roof, foot + v.under + v.top); meets = true }
       break
     }
   }
