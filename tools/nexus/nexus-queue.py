@@ -60,8 +60,8 @@ that order like any other job. When its turn comes the worker starts nothing els
 runs it alone and then goes on with the queue. It is cut off and put back when release work arrives. Its result
 ends with the load before and after, and says UNMEASURED when either was above the number of cores. It takes its
 turn only while the one-minute load is at or below the number of cores. Otherwise it stands aside, the line moves
-on, and it is tried again each time a later job ends. After an hour of standing aside it ends with the UNMEASURED
-line, so that whoever waits for it is woken and can decide.
+on, and it is tried again each time a later job ends. When the night ends and no quiet stretch came, it ends with the
+UNMEASURED line, so that whoever waits for it is woken and can decide. The release operator's has one hour, by day too.
 How many run at once is worked out before each start from what other people are using: see room().
 No new job starts while more than three quarters of the cores are busy, or while the one-minute load is above twice
 the number of cores, whoever is using them. What is running finishes, a release waits like the rest (a suite named
@@ -143,7 +143,7 @@ KEEP_FREE = 4  # idle cores we leave alone
 RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room, or they would keep it waiting
 KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and somebody waits for each
 ASIDE_RETRY_S = float(os.environ.get('NEXUS_ASIDE_RETRY_S', 60))  # a cost run that stood aside is tried again this often, as well as whenever a job ends
-ASIDE_LIMIT_S = float(os.environ.get('NEXUS_ASIDE_LIMIT_S', 3600))  # after standing aside this long it ends as UNMEASURED, so its owner is woken
+ASIDE_LIMIT_S = float(os.environ.get('NEXUS_ASIDE_LIMIT_S', 3600))  # after standing aside this long it ends as UNMEASURED, so its owner is woken. One held for the night has until the night ends
 HEAD_START_S = 1800  # how much later than another job an accepted one may come and still go first
 # A job that has waited so long counts as accepted, and then as marked `next`, whoever sent it: on 24 December 2026 the
 # jobs of five issues that nobody had listed fell back all morning, until their builders asked by hand (#1066).
@@ -205,7 +205,8 @@ def ended(seconds):
 
 
 def git(*args):
-    r = subprocess.run(['git', '-C', str(HOME / 'mira'), *args], capture_output=True, text=True)
+    """What git prints, or '' when it fails. A file it shows can be in any encoding."""
+    r = subprocess.run(['git', '-C', str(HOME / 'mira'), *args], capture_output=True, text=True, errors='replace')
     return r.stdout.strip() if r.returncode == 0 else ''
 
 
@@ -252,13 +253,17 @@ def for_night(job):
     return bool(job.get('night') or job['type'] == 'cost' or asks(job) > LONG_S and (job['type'] == 'film' or MEASURES.search(f"{job.get('name', '')} {job['args'][-1]}")))
 
 
+def night_hours():
+    """When the night of today begins and ends, in epoch seconds."""
+    first, last = map(float, NIGHT.split('-')) if NIGHT != 'off' else (0, 0)
+    midnight = datetime.now(NIGHT_ZONE).replace(hour=0, minute=0, second=0, microsecond=0)
+    return tuple((midnight + timedelta(hours=h)).timestamp() for h in (first, last))
+
+
 def night_left():
     """How many seconds of the night are left, 0 by day."""
-    first, last = map(float, NIGHT.split('-')) if NIGHT != 'off' else (0, 0)
-    now = datetime.now(NIGHT_ZONE)
-    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    start, end = ((midnight + timedelta(hours=h)).timestamp() for h in (first, last))
-    return max(0, end - now.timestamp()) if start <= now.timestamp() else 0
+    (start, end), now = night_hours(), time.time()
+    return max(0, end - now) if start <= now else 0
 
 
 def waits_for_night(job):
@@ -292,6 +297,23 @@ def change(jid, without=(), **more):
         return False
     job = json.loads((RUNNING / f'{jid}.json').read_text())
     wait_again({**{k: v for k, v in job.items() if k not in without}, **more})
+    return True
+
+
+def taken(job, on='here'):
+    """Take a waiting job out of the line to start it, here or `away`. Its record is read again: somebody may have changed
+    it since the worker read the line, and the older one must not be written over that. False when it is gone, or when it
+    says by now that it must not start in this place or at this hour. Then it stands in the line as before."""
+    try:
+        os.rename(WAITING / f"{job['id']}.json", RUNNING / f"{job['id']}.json")
+    except FileNotFoundError:
+        return False
+    now = json.loads((RUNNING / f"{job['id']}.json").read_text())
+    job.clear()
+    job.update(now)
+    if job.get('away' if on == 'here' else 'here') or waits_for_night(job):
+        wait_again(job)
+        return False
     return True
 
 
@@ -425,9 +447,10 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, re
         if not by or old.get('by') != by or old['type'] != kind or lane(old) != lane(job):
             sys.exit(f"{replaces} is a {old['type']} of {lane(old)}, added {'by ' + old['by'] if old.get('by') else 'without --by'}. A job replaces only one of its own thread, issue and kind, so nothing was added")
         take_place(job, old)
+    older = []  # withdrawn below, as the one it `replaces`: once nothing can refuse the new job any more
     for old in jobs(WAITING):
         if old['id'] == replaces and old['args'] != args:
-            continue  # withdrawn below, once nothing can refuse the new one any more
+            continue
         if old.get('type') != kind or not old.get('name', '') == job['name']:
             continue
         if old['args'] == args:
@@ -437,26 +460,10 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, re
             print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{', from now on with --' + next(iter(more)) if more and waits else ''}", file=sys.stderr)
             return print(old['id'])
         if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch']:
-            try:
-                os.rename(WAITING / f"{old['id']}.json", RUNNING / f"{old['id']}.json")
-            except FileNotFoundError:
-                continue  # it has just started
-            take_place(job, old)
-            finish(old, None, 'replaced', f"NEXUS REPLACED {old['id']} by the newer {jid}", by)
-            mark = next((m for m in ('first', 'next') if old.get(m)), None)
-            print(f"replaces the older waiting {old['id']} and counts as waiting since {time.strftime('%H:%M', time.localtime(job['added']))}{f'. Its mark `{mark}` does not go along: ask the coordinator' if mark else ''}", file=sys.stderr)
-    # A job skipped as stale gives its place to the same job on a newer commit, once. Otherwise a builder who pushes
-    # more often than the line is long would start at the back every time and never see a picture.
-    for old in ended(KEEPS_PLACE_S):
-        if old.get('rc') == 'stale' and not old.get('kept') and old['type'] == kind and lane(old) == lane(job) \
-                and VERSION.sub('', old.get('name') or '') == VERSION.sub('', job['name']):
-            take_place(job, old)
-            put(DONE / f"{old['id']}.json", {**old, 'kept': jid})
-            print(f"keeps the place of {old['id']}, which was skipped as stale", file=sys.stderr)
-            break
+            older.append(old)
     # The cap. A short run does not count and is not refused: the fast lane takes it past the captures anyway.
     if (job['issues'] or job['branch']) and not may_be_fast(job) and rank(job, set())[1] != 'release':
-        same = [j for j in jobs(WAITING) if 'type' in j and lane(j) == lane(job) and j['id'] != replaces and not may_be_fast(j) and waits_for_night(j) == waits_for_night(job)]
+        same = [j for j in jobs(WAITING) if 'type' in j and lane(j) == lane(job) and j['id'] not in (replaces, *(o['id'] for o in older)) and not may_be_fast(j) and waits_for_night(j) == waits_for_night(job)]
         busy = [j for j in jobs(RUNNING) if 'type' in j and lane(j) == lane(job) and not may_be_fast(j)]
         mine = [j for j in same if j.get('by') == by]
         full = None
@@ -491,6 +498,24 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, re
             sys.exit(f'{replaces} has just started, so nothing was added')
         finish(old, None, 'replaced', f'NEXUS REPLACED {replaces} by {jid}', by)
         print(f"replaces {replaces} and counts as waiting since {time.strftime('%H:%M', time.localtime(job['added']))}", file=sys.stderr)
+    for old in older:
+        try:
+            os.rename(WAITING / f"{old['id']}.json", RUNNING / f"{old['id']}.json")
+        except FileNotFoundError:
+            continue  # it has just started
+        take_place(job, old)
+        finish(old, None, 'replaced', f"NEXUS REPLACED {old['id']} by the newer {jid}", by)
+        mark = next((m for m in ('first', 'next') if old.get(m)), None)
+        print(f"replaces the older waiting {old['id']} and counts as waiting since {time.strftime('%H:%M', time.localtime(job['added']))}{f'. Its mark `{mark}` does not go along: ask the coordinator' if mark else ''}", file=sys.stderr)
+    # A job skipped as stale gives its place to the same job on a newer commit, once. Otherwise a builder who pushes
+    # more often than the line is long would start at the back every time and never see a picture.
+    for old in ended(KEEPS_PLACE_S):
+        if old.get('rc') == 'stale' and not old.get('kept') and old['type'] == kind and lane(old) == lane(job) \
+                and VERSION.sub('', old.get('name') or '') == VERSION.sub('', job['name']):
+            take_place(job, old)
+            put(DONE / f"{old['id']}.json", {**old, 'kept': jid})
+            print(f"keeps the place of {old['id']}, which was skipped as stale", file=sys.stderr)
+            break
     put(WAITING / f'{jid}.json', job)
     print(jid)
 
@@ -666,11 +691,9 @@ def lend(host, kind):
     free = [j for j in can if lane(j) not in here | issues_away()]
     for job in can if kind == 'run' else [j for j in can if lane(j) in wanted or j.get('away')] + [j for j in can if lane(j) == its] + free:
         jid, why = job['id'], outdated(job)
-        try:
-            os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
-        except FileNotFoundError:
-            continue  # it has just started here
-        if why:
+        if not taken(job, on='away'):
+            continue  # it has just started here, for one
+        if why and not (job.get('first') or job.get('next')):
             skip(job, why)
             continue
         job.update(host=host, started=time.time())
@@ -835,7 +858,17 @@ def load_note(job, text):
     before = float(began[-1])
     job.update(load_before=before, unmeasured=max(before, after) > cores)
     verdict = f'UNMEASURED, the load was above the {cores} cores' if job['unmeasured'] else 'measured'
-    return f'NEXUS COST LOAD before={before:.1f} after={after:.1f} cores={cores}: {verdict}'
+    return f"NEXUS COST LOAD before={before:.1f} after={after:.1f} cores={cores} aside={job.get('aside_s', 0) / 60:.0f}min: {verdict}"
+
+
+def never_calm(job):
+    """A cost run that found no quiet stretch ends UNMEASURED, so whoever waits for it is woken and can decide."""
+    try:
+        os.rename(WAITING / f"{job['id']}.json", RUNNING / f"{job['id']}.json")
+    except FileNotFoundError:
+        return  # dropped a moment ago
+    job['unmeasured'] = True
+    finish(job, None, 'unmeasured', f"NEXUS COST LOAD it stood aside for {(time.time() - job['aside_since']) / 60:.0f} minutes{', until the night ended,' if for_night(job) else ''} and the load stayed above the {os.cpu_count()} cores (now {load_now():.0f}): UNMEASURED")
 
 
 ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
@@ -921,7 +954,7 @@ def finish(job, log, rc, note='', ended_by=None):
     # end may be told twice, which the reader knows by its id, and is never lost.
     try:
         note_end(job, text, next((k for k in kept[-1:] if Path(k).is_dir()), None), ended_by)
-    except (OSError, ValueError) as e:  # a notice is no reason to stop the worker
+    except Exception as e:  # a notice is no reason to stop the worker
         print(f"[queue] {job['id']}: its end was not noted: {e}", file=sys.stderr)
     (RUNNING / f"{job['id']}.json").unlink(missing_ok=True)
     print(f"[queue {time.strftime('%H:%M:%S')}] {job['id']} ended rc={rc}", flush=True, file=sys.stderr if rc in ('replaced', 'dropped') else sys.stdout)
@@ -980,7 +1013,10 @@ def several(job):
     more than 3. It reads shell scripts only: one packed in an archive, or a Node script that starts several, passes."""
     args = job['args']
     at = args.index('--') if '--' in args else len(args) - 1
-    return starts_several(args[0], tuple(args[i + 1] for i in range(at - 1) if args[i] == '--with'), ' '.join(args[at + 1:]))
+    try:
+        return starts_several(args[0], tuple(args[i + 1] for i in range(at - 1) if args[i] == '--with'), ' '.join(args[at + 1:]))
+    except (OSError, ValueError):  # a path that cannot be one, or no permission. The worker must not end on it
+        return 'perhaps a script that cannot be read'
 
 
 @functools.lru_cache(maxsize=None)  # the worker asks for every waiting run every two seconds
@@ -1145,14 +1181,13 @@ def work(hours, memory):
         its commit has been overtaken: then it ends here, and whoever waits for it is told why."""
         jid = job['id']
         why = outdated(job)
-        try:
-            os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
-        except FileNotFoundError:
+        if not taken(job):
             return False
-        if why:
+        if why and not (job.get('first') or job.get('next')):
             skip(job, why)
             return False
-        job.pop('aside_since', None)
+        if job.get('aside_since'):
+            job['aside_s'] = job.get('aside_s', 0) + round(time.time() - job.pop('aside_since'))
         job.update(started=time.time(), worker=os.getpid(), **({'fast': True} if fast else {}))
         put(RUNNING / f'{jid}.json', job)
         log = RESULTS / f'{jid}.log'
@@ -1217,8 +1252,14 @@ def work(hours, memory):
             kinds, fresh = [slot_kind(j) for j in now], [slot_kind(j) for j in now if time.time() - j.get('started', 0) < 25]
             started, held = 0, False
             order, accept = in_order()
-            order = [j for j in order if not waits_for_night(j)]
-            order = [j for j in order if not j.get('away')]  # those wait for another Mac and are none of this worker's business
+            for j in order:
+                if j.get('aside_since') and waits_for_night(j):
+                    begins, ends = night_hours()
+                    if not begins <= j['aside_since'] < ends:
+                        change(j['id'], without=('aside_since',))  # that was by day, and it has a night before it
+                    elif not night_left():
+                        never_calm(j)
+            order = [j for j in order if not j.get('away') and not waits_for_night(j)]  # those for another Mac are none of this worker's business
             by, why = holds(box)
             # Those that could start now. One that the gate holds as well would only take the box from a measurement.
             release = [j for j in order if rank(j, accept)[0][0] == 0 and (not why or may_pass_gate(j))]
@@ -1280,15 +1321,10 @@ def work(hours, memory):
                     load = load_now()
                     if load > os.cpu_count():
                         since = job.setdefault('aside_since', time.time())
-                        try:
-                            if time.time() - since > ASIDE_LIMIT_S:
-                                os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
-                                job['unmeasured'] = True
-                                finish(job, None, 'unmeasured', f'NEXUS COST LOAD it stood aside for {ASIDE_LIMIT_S / 60:.0f} minutes and the load stayed above the {os.cpu_count()} cores (now {load:.0f}): UNMEASURED')
-                                continue
-                            if not change(jid, aside_since=since):
-                                continue
-                        except FileNotFoundError:
+                        if time.time() - since > ASIDE_LIMIT_S and not for_night(job):  # at night it has until the night ends
+                            never_calm(job)
+                            continue
+                        if not change(jid, aside_since=since):
                             continue  # dropped a moment ago
                         if jid not in aside:
                             print(f"[queue {time.strftime('%H:%M:%S')}] {jid} stands aside: load {load:.0f} on {os.cpu_count()} cores, so it would not be a measurement", flush=True)
@@ -1377,7 +1413,8 @@ elif what in ('first', 'next') and rest:
         sys.exit(f"`first` is for the release operator's jobs, and {rest[0]} was added {'by ' + job['by'] if job.get('by') else 'without --by'}. Nothing was changed.\n"
                  f'To go right behind the release: python3 ~/mira-runner/nexus-queue.py next {rest[0]}\nWhat cannot wait for that is a question for the coordinator.')
     if not change(rest[0], **{what: True}):
-        waiting_job(rest[0])  # it has just started, and this says so and ends
+        waiting_job(rest[0])  # it has started or ended, and this says so and ends
+        sys.exit(f'somebody else was changing {rest[0]} at that moment, so nothing was changed. Try again')
     print(f'{rest[0]} goes {what}')
 elif what == 'release' and rest:
     state = next((d for d in (WAITING, RUNNING, DONE) if (d / f'{rest[0]}.json').exists()), None)
@@ -1390,13 +1427,19 @@ elif what == 'release' and rest:
     if not release_suite(job):
         sys.exit(f"{rest[0]} is not the suite of a release branch ({job.get('type')}, {job.get('branch') or 'no branch'}), so it waits at the gate like every other job")
     if not change(rest[0], release=True):
-        waiting_job(rest[0])  # it has just started, and this says so and ends
+        waiting_job(rest[0])  # it has started or ended, and this says so and ends
+        sys.exit(f'somebody else was changing {rest[0]} at that moment, so nothing was changed. Try again')
     print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
 elif what in ('accept', 'urgent', 'away', 'operator', 'closed'):
     if rest:  # by name, so that nobody clears the coordinator's list while adding to it
         if rest[0] not in ('add', 'remove') or len(rest) < 2:
             sys.exit(f'the coordinator keeps this list: {what} add <...>, {what} remove <...>, or {what} alone to see it')
         given = {r.lstrip('#') for r in rest[1:]}
+        if what == 'closed':  # a wrong name would close nothing and say nothing
+            given = {g.lower() for g in given}
+            unknown = given - set(hosts()) - listed(what)
+            if unknown:
+                sys.exit(f"no machine here is called {' or '.join(sorted(unknown))}, so nothing was changed. Known: {' '.join(sorted(hosts())) or 'none'}")
         now = listed(what) | given if rest[0] == 'add' else listed(what) - given
         (ROOT / what).write_text(' '.join(sorted(now)) + '\n')
     print(f'{what}:', ' '.join(sorted(listed(what))) or 'none')
