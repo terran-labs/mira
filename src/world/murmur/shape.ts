@@ -44,8 +44,8 @@ const GRID = 112, PICTURE = 1.4
 const SKIN = 0.05
 /** A drop this deep between neighbouring cells is an edge worth drawing. */
 const STEP_BACK = 0.12
-/** Share of the birds on the outline and edges. The rest fill the faces. */
-const EDGE_SHARE = 0.65
+/** Share of the birds on the outline and edges, packed close enough to make one dark line. The rest fill the faces. */
+const EDGE_SHARE = 0.8
 
 /**
  * Something all wing, much wider than it is tall, is drawn climbing away, its belly turned `BANK`
@@ -227,7 +227,7 @@ export function arrowShape(seed: number): Float32Array {
   const around = lengths.reduce((sum, l) => sum + l, 0)
   for (let n = 0; n < SHAPE_POINTS; n++) {
     let x: number, y: number
-    if (random() < 0.6) {
+    if (random() < 0.85) {
       let d = random() * around, i = 0
       while (i < lengths.length - 1 && d > lengths[i]) d -= lengths[i++]
       const p = outline[i], q = outline[(i + 1) % outline.length], k = d / lengths[i]

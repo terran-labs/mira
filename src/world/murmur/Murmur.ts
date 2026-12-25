@@ -59,6 +59,12 @@ const NEAR_FROM = 5, NEAR_TO = 20
  * dark on a phone as on a desktop.
  */
 const FULL_FLOCK = 4000, WIDEST = 1.9
+/**
+ * A bird on station spreads its wings and tail: this much wider, and this long for its span against
+ * `SLIM` in flight. Outlines must be a few pixels deep. The temporal upscaler (src/fx/post/TAAUNode.ts)
+ * takes the flock for sky, and as the driver turns it mixes any thinner line away with the sky beside it.
+ */
+const SPREAD = 1.4, BROAD = 0.8, SLIM = 0.55
 /** Loose flight rides this far above its centre, metres, so its lowest birds stay clear of the ground. */
 const LIFT = 16
 /** The flock is drawn out to this distance, metres, shrinking over the last fifth. */
@@ -214,7 +220,7 @@ export class Murmur {
     const turning = clamp(toArrow, 0, 1)
     const swirl = ride.mul(this.size).mul(turning.mul(float(1).sub(turning)).mul(3.2))
     const station = (this.anchor as N).add(mix(asVehicle, asArrow, toArrow)).add(swirl).add(ripple)
-      .add(ride.mul(0.3).add(flutter0.mul(0.35)).mul(this.scale))
+      .add(ride.mul(0.2).add(flutter0.mul(0.25)).mul(this.scale))
 
     // Between loose flight and its station the bird's path bows out to one side.
     const bow = ride.mul(held.mul(float(1).sub(held)).mul(20))
@@ -237,9 +243,9 @@ export class Murmur {
 
     const beat = wave(mix((this.flap as N).x, (this.flap as N).y, step(0.5, b.z)).add(b.z.mul(7.3)))
     // A drawing close by is a small one of small birds: to its driver it looks the same.
-    const span: N = (this.span as N).mul(mix(1, this.scale, held)), own: N = positionGeometry
+    const span: N = (this.span as N).mul(mix(1, (this.scale as N).mul(SPREAD), held)), own: N = positionGeometry
     const wing = right.mul(own.x.mul(span).mul(0.5))
-      .add(nose.mul(own.z.mul(span).mul(0.55)))
+      .add(nose.mul(own.z.mul(span).mul(mix(SLIM, BROAD, held))))
       .add(top.mul(abs(own.x).mul(beat).mul(span).mul(0.3)))
 
     const away = length(at.sub(cameraPosition))

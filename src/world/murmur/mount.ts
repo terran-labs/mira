@@ -48,8 +48,10 @@ export interface MurmurGameHooks {
 const HOME_HEIGHT = 45
 /** Home is within this many metres of the arrival pads, well inside the flock's reach: a newcomer is greeted. */
 const HOME_RANGE = 250
-/** Sea cells are looked for on every this-many-th sample of the world's grid. */
+/** One place is kept for each square of the world's grid this many samples across that has sea in it. */
 const SEA_STRIDE = 16
+/** Water shallower than this is wet sand, not a sea worth a visit, metres. */
+const SEA_DEPTH = 0.3
 
 /** Home: the highest of a handful of places the seed picks round the arrival pads. */
 function homeOf(data: TerrainData, heightAt: (x: number, z: number) => number): MurmurHome {
@@ -65,14 +67,18 @@ function homeOf(data: TerrainData, heightAt: (x: number, z: number) => number): 
   return { seed: data.seed, x, y: (Number.isFinite(top) ? top : 0) + HOME_HEIGHT, z }
 }
 
-/** Places under the sea, coarsely, as x and z pairs. Empty on a world with no sea. */
+/** The deepest place of each square with sea in it, as x and z pairs, down to a pool. Empty on a world with no sea. */
 function seasOf(data: TerrainData, sea: number): Float32Array {
   if (!hasMarsOceans(data.settings)) return new Float32Array(0)
   const out: number[] = []
   const n = data.resolution, half = data.size / 2
   for (let iz = 0; iz < n; iz += SEA_STRIDE) {
     for (let ix = 0; ix < n; ix += SEA_STRIDE) {
-      if (data.heights[iz * n + ix] < sea - 1) out.push(-half + ix * data.cell, -half + iz * data.cell)
+      let low = sea - SEA_DEPTH, at = -1
+      for (let z = iz; z < Math.min(n, iz + SEA_STRIDE); z++) {
+        for (let x = ix; x < Math.min(n, ix + SEA_STRIDE); x++) if (data.heights[z * n + x] < low) low = data.heights[at = z * n + x]
+      }
+      if (at >= 0) out.push(-half + (at % n) * data.cell, -half + Math.floor(at / n) * data.cell)
     }
   }
   return new Float32Array(out)

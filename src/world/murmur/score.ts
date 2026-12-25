@@ -40,7 +40,7 @@ const ABOVE = 24, SIDE = 5
 /** Angle over the driver's line of sight that a drawing's lowest birds keep to, radians. */
 export const LOWEST = Math.atan2(ABOVE - 8 - EYE_UP, FULL + EYE_BACK)
 /** The drawn vehicle is turned this far toward its subject's path, so the driver sees its flank. */
-const TURNED = Math.PI / 4
+const TURNED = Math.PI / 3
 /**
  * The way a driver looks at their drawing, in the drawn vehicle's own frame (nose toward -Z), from
  * a chase camera a little behind and above. For the turns that keep to the right of the path; the
@@ -252,14 +252,15 @@ export function murmurFrame(
   out.centre[1] = home.y + (cy - home.y) * come
   out.centre[2] = home.z + (cz - home.z) * come
 
-  // Attitude: the subject's own rotation, so the drawing pitches and banks as it does, then
-  // turned about the vertical to show its flank.
+  // Attitude: the subject's own pitch and bank, so the drawing rides every bump with it. Its turn
+  // about the vertical is the driver's view and not the nose, which swings well ahead of the view in
+  // a hard turn: the stations were chosen to be seen from one side (`shape.ts`), and they always are.
   const { qx, qy, qz, qw } = p
   const m = out.attitude
   m[0] = 1 - 2 * (qy * qy + qz * qz); m[1] = 2 * (qx * qy - qz * qw); m[2] = 2 * (qx * qz + qy * qw)
   m[3] = 2 * (qx * qy + qz * qw); m[4] = 1 - 2 * (qx * qx + qz * qz); m[5] = 2 * (qy * qz - qx * qw)
   m[6] = 2 * (qx * qz - qy * qw); m[7] = 2 * (qy * qz + qx * qw); m[8] = 1 - 2 * (qx * qx + qy * qy)
-  const yaw = -TURNED * sideOf(home, turn), c = Math.cos(yaw), s = Math.sin(yaw)
+  const yaw = p.view.yaw - 2 * Math.atan2(qy, qw) - TURNED * sideOf(home, turn), c = Math.cos(yaw), s = Math.sin(yaw)
   for (let i = 0; i < 3; i++) {
     const x = m[i], z = m[i + 6]
     m[i] = c * x + s * z; m[i + 6] = c * z - s * x
