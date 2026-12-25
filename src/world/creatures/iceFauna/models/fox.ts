@@ -19,17 +19,21 @@ function bibFall(p: V) {
 // Leave the muzzle and toes clean. The undercoat follows the same rows across the
 // leg sockets, and the long ends follow the skin beneath them when the fox curls up.
 function winterCoat(ctx: Coat) {
-  const middle = 1260
-  const roots = new Float32Array(middle * 3)
+  const middle = 1260, phone = 1560
+  const locks = (level: number) => level === 1 || (level === 0 && ctx.mobile)
+  const roots = new Float32Array((ctx.mobile ? phone : middle) * 3)
   let next = 0
   const comb = groom(ctx, {
-    hairs: [2740, 840, middle, 0], length: .03, root: 1.05, tip: 1.22,
+    hairs: [2740, phone, middle, 0], length: .03, root: 1.05, tip: 1.22,
     under(p, uv, n, shade, level) {
       // The first ring bends with both the leg and the belly. Tuck its
       // corners inside the coarser socket when the knee folds up.
-      if (level && uv.x === 0 && Math.abs(p.y + .107) < 1e-6) {
+      if ((level || ctx.mobile) && uv.x === 0 && Math.abs(p.y + .107) < 1e-6) {
         const x = p.x > 0 ? .12 : -.131, z = Math.sign(p.z)*.066
         const width = level === 2 ? .45 : .68
+        // Pull the inside of the phone's elbow into the curve of the
+        // chest. Without the intermediate ring it hangs below the fold.
+        if (!level) p.y += .017*smooth(Math.sign(x)*(x-p.x),0,.054)
         p.x = x + (p.x-x)*width
         p.z = z + (p.z-z)*width
       }
@@ -63,7 +67,7 @@ function winterCoat(ctx: Coat) {
     thick(p,n,level) {
       if (p.x > .225 || p.y < -.2) return 0
       const fringe = Math.abs(n.y) + .63*Math.abs(n.x)
-      if (level === 1) {
+      if (locks(level)) {
         const breeches = smooth(-p.y,.045,.104)*(1-smooth(-p.y,.135,.18))
         return .12 + 1.7*fringe*fringe + 2*breeches + bibFall(p)
       }
@@ -83,10 +87,10 @@ function winterCoat(ctx: Coat) {
       hair.spread = 1.23
       const centre = 1-smooth(Math.abs(p.z),.008,.024)
       const length = .028+.009*ruff+.008*brush+fall*(.012*Math.cos(lock)-.02*centre)
-      if (hair.level === 1) {
+      if (locks(hair.level)) {
         hair.shade.toArray(roots,next)
         next += 3
-        hair.spread = 4.3
+        hair.spread = hair.level === 1 ? 4.3 : 3.1
         hair.flare = .12
         return length*(1-.72*short)*(.65+.31*random())
       }
@@ -97,7 +101,7 @@ function winterCoat(ctx: Coat) {
     const base = surface.attributes.position.count
     next = 0
     comb(surface,level)
-    if (level !== 1) return
+    if (!locks(level)) return
     // A broad lock represents many hairs. Keep the interpolated coat
     // colour at its root instead of giving the whole lock one dark streak.
     const { color } = surface.attributes
