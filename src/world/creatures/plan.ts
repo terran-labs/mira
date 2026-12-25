@@ -263,7 +263,8 @@ interface Grid {
    * after the Yeti family left the family's map, now and then, with a bear shore's corner in place of its
    * own, though nothing here ever writes one again. The family then stood off its own map, found no way to
    * its camp, and one player had a camp where another had none (#1065, 24 December 2026). It came and went
-   * with how warm the code was, and only the compiled code can have done it. Numbers in an array stay put.
+   * with how warm the code was: seen only in Node 24.18 with both of its optimising compilers on; not reproduced
+   * outside the game; not seen in a browser. Numbers in an array stay put.
    */
   corner: Float64Array
   /** Metres to the nearest blocked cell, 0 when blocked. */

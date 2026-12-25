@@ -82,6 +82,8 @@ export const SEED = 373048
 const EPOCH = 1_800_000_000
 /** How long one thing is shown before the next, seconds, and how long before it the family is woken to settle into it. */
 const SHOWN = 9, LEAD = 2
+/** Longer than any animal remembers where it looked or who came by, seconds. */
+const FORGET = 60
 /** How often a thing it does is looked at to find the picture that holds all of it. */
 const LOOKS = 5
 /** How far above the animal the game's camera may be, metres: somewhere among them is every level of every animal. */
@@ -309,15 +311,23 @@ export function standAnimal(animal: Animal): Model {
     shows(inside ? 1.06 * inside : heights.find(shows) ?? heights[0])
     pose()
   }
-  /** Bring it to a time of its round, from `lead` seconds before, so that it settles into what it does there. */
+  /**
+   * Bring it to a time of its round, from `lead` seconds before, so that it settles into what it does there. It comes
+   * from a minute earlier in one step, past anything a head or a visit is remembered for, and always under the same
+   * camera: so it stands the same however often it is brought there, and whatever the stand showed last.
+   */
   const arrive = (at: number, lead: number) => {
-    now = at - lead
-    // Asked where it is in its own world, not on the stand.
-    home()
-    const { x, y, z } = live.life.at(EPOCH + now)
-    live.camera.position.set(x, y + heights[0], z)
-    live.camera.updateMatrixWorld()
-    play(0); play(1); watch(.05)
+    height = heights[0]; bob = 0
+    for (const before of [FORGET, 0]) {
+      now = at - lead - before
+      // Asked where it is in its own world, not on the stand.
+      home()
+      const { x, y, z } = live.life.at(EPOCH + now)
+      live.camera.position.set(x, y + height, z)
+      live.camera.updateMatrixWorld()
+      play(FORGET)
+    }
+    watch(.05)
     while (now < at) { step(.05); watch(.05) }
   }
   /** Go to a thing it does. */
@@ -395,7 +405,7 @@ export function standAnimal(animal: Animal): Model {
   ]
   return {
     object, dry: animal.lives !== 'water', choices,
-    own: node => (node as THREE.SkinnedMesh).isSkinnedMesh && whose(node as THREE.SkinnedMesh) === live.root,
+    own: node => (node as THREE.SkinnedMesh).isSkinnedMesh === true && whose(node as THREE.SkinnedMesh) === live.root,
     through(look) {
       for (const { at, lasts } of live.moments) for (let k = 0; k <= 2 * LOOKS; k++) { arrive(at + lasts * k / (2 * LOOKS), 0); look() }
       go(showing)
