@@ -11,12 +11,18 @@ export function dawnBlade(lod: 1 | 2, region: number, sample: (u: number, t: num
   const sword = region === tile.sword
   function put(u: number, t: number) {
     const point = sample(u, t)
-    if (lod === 2 && u !== .5) {
-      // One edge colour now covers half the width. Give it the average
-      // amount of gold in that strip, keeping the vein coordinates intact.
+    if (u !== .5) {
       const inner = sample(.5, t)
-      point[1].lerp(inner[1], .77)
-      point[2].lerp(inner[2], .77)
+      // Straight chords fall inside the curve. Fill the shoulders without
+      // moving the heel, the centre line or the tip.
+      point[0].lerp(inner[0], -.06)
+      if (lod === 2) {
+        // A distant edge covers the whole outer strip. Carry a third
+        // of the sword's orange into it without moving the vein.
+        const body = sword ? .65 : .77
+        point[1].lerp(inner[1], body)
+        point[2].lerp(inner[2], body)
+      }
     }
     return vertex(region, u, t, point)
   }
@@ -61,13 +67,13 @@ export function dawnStamen(lod: 1 | 2, angle: number, style: (t: number) => Vect
     faces.push(a, b, d, a, d, c, c, d, tip)
   } else faces.push(a, b, tip)
   const grain = (u: number, t: number) => {
-    const r = t === 1 ? 0 : .038, theta = u * 2 * Math.PI
+    const r = t === 1 ? 0 : .044, theta = u * 2 * Math.PI
     return vertex(tile.silk, u, t, [
       style(1).add(new Vector3(r * Math.cos(theta), .105 * (t - .5), r * Math.sin(theta))),
       new Color(0x872337).lerp(new Color(0xffda42), t), new Color(0xffce56).multiplyScalar(.67 + .75 * t), 1,
     ])
   }
-  const i = grain(0, .23), j = grain(1 / 3, .23), k = grain(2 / 3, .23), end = grain(.5, 1)
+  const i = grain(0, .14), j = grain(1 / 3, .14), k = grain(2 / 3, .14), end = grain(.5, 1)
   faces.push(i, end, j, j, end, k, k, end, i)
   if (lod === 1) faces.push(i, j, k)
 }
