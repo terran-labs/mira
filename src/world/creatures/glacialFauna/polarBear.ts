@@ -573,6 +573,8 @@ function weigh(look: BearLook, out: Stance): void {
 
 type Hole = { x: number; z: number }
 const flat = () => 0
+/** How fast the dips into a fishing hole come round, radians a second. */
+const DIPS = .19
 
 /** The caller poses the root, then animates the back and solves the walk. Only then can
  * paws leave their walking contacts for a rest, a roll or the near lip of a fishing hole. */
@@ -619,7 +621,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
         const rim = .31 / (scale * length)
         reachX = a + (.58 - a) * rim
         reachZ = z + (.21 - z) * rim
-        dip = Math.max(0, Math.sin(finite(t) * .19 + quirk)) ** 14
+        dip = Math.max(0, Math.sin(finite(t) * DIPS + quirk)) ** 14
       } else { w.rest += w.fish; w.fish = 0 }
     }
     inspect = ease(look.inspect ?? 0) * w.stand * (1 - ease(look.pace))
@@ -772,5 +774,6 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
       solveLimb(limb, root, spec, { at, turn, pole, limit: 1.45 })
     }
   }
-  return { rig, posture, animate, paws }
+  /** `dipsAt`: a moment, in its own seconds, at which its paw is right down in the hole. The shield is fitted to it. */
+  return { rig, posture, animate, paws, dipsAt: (Math.PI / 2 - quirk) / DIPS }
 }

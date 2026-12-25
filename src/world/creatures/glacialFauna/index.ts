@@ -618,24 +618,32 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     group.clear()
   }
 
-  // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised, a bear at every
-  // part of its stride, and the young with their arms flung up at play.
+  // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised, at every part of its
+  // stride, a grown bear with its paw in the fishing hole, and the young with their arms flung up at play.
   for (const b of bodies) {
     const one = b.one
     if (!one) continue
     const stand = (t = 0) => { creaturePose(one.plan, one.group, one.index, t, flat, one.pose); b.pose = one.pose }
-    const samples: (() => void)[] = []
+    const samples: (() => void)[] = [], { walk } = one.member.spec.species, { cycle } = one.plan.groups[one.group]
+    /** The first second of its round at which that is so, if there is one. */
+    const first = (is: (t: number) => boolean) => { for (let t = 0; t < cycle; t += .5) if (is(t)) return t; return undefined }
+    const under = (t: number) => { stand(t); return one.pose.moving && one.pose.speed > .97 * walk.speed * one.member.spec.scale }
+    // Eight parts of a stride, from the first moment at which it is well under way.
+    const going = first(t => under(t) && under(t + walk.stride / walk.speed))
+    const strides = going === undefined ? [] : [0, 1, 2, 3, 4, 5, 6, 7].map(k => going + k / 8 * walk.stride / walk.speed)
     if (b.yeti) {
       const y = b.yeti, play = y.age === 'young' ? 1 : y.age === 'adolescent' ? .6 : 0
-      const sets: Partial<YetiLook>[] = [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: 1 }, { sit: 1 }]
+      // Half way down it leans furthest over its feet, and an arm on its way up to a wave points straight out.
+      const sets: Partial<YetiLook>[] = [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: .6 }, { wave: 1 }, { sit: .5 }, { sit: 1 }]
       if (y.pack) sets.push({ pace: 1, stride: .25 }, { pace: 1, stride: .75 }, { sit: 1, down: .65, lower: 1 })
-      const looks: [set: Partial<YetiLook>, t: number][] = sets.map(set => [set, 0])
+      const looks: [set: Partial<YetiLook>, t: number, round?: number][] = sets.map(set => [set, 0])
+      for (const t of strides) looks.push([{ pace: 1 }, 0, t])
       // Seconds at which one arm or the other is right up, with the body turned most to either side.
       if (play) for (const t of [.476, 1.428, 3.332, 4.284, 6.188]) looks.push([{ play, alert: .6 * play }, t])
-      for (const [set, t] of looks) {
+      for (const [set, t, round] of looks) {
         samples.push(() => {
-          stand()
-          const v = { ...yetiLookAtRest(), ...set }
+          stand(round)
+          const v = { ...yetiLookAtRest(), ...(round === undefined ? {} : { stride: one.pose.stride }), ...set }
           y.posture(one.pose, one.member, v, flat)
           applyCreaturePose(b.rig, one.member, one.pose)
           y.animate(t, v)
@@ -645,23 +653,23 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
         })
       }
     } else if (b.bear) {
-      const bear = b.bear, { walk } = one.member.spec.species, { cycle } = one.plan.groups[one.group]
-      const take = (set: Partial<BearLook>, t = 0) => samples.push(() => {
+      const bear = b.bear, hole = plans.holes[one.group]
+      const take = (set: Partial<BearLook>, t = 0, own = 0) => samples.push(() => {
         stand(t)
         const v = { ...bearLookAtRest(), ...set, stride: one.pose.stride }
-        bear.posture(one.pose, one.member, v, 0, flat)
+        bear.posture(one.pose, one.member, v, own, flat, hole)
         applyCreaturePose(b.rig, one.member, one.pose)
-        bear.animate(0, v)
+        bear.animate(own, v)
         applyCreatureLegs(b.rig, one.member, one.pose)
         bear.paws(one.pose, one.member)
       })
       for (const set of [{}, { alert: 1, turn: 2.1 }, { alert: 1, turn: -2.1 }, { sit: 1 }, { feed: 1 },
         { rest: 1 }, { roll: .5 }, { roll: 1 }, { slide: 1 }, { inspect: 1 }] as Partial<BearLook>[]) take(set)
-      // From the first moment of its round at which it is well under way.
-      let going = 0
-      const under = (t: number) => { stand(t); return one.pose.moving && one.pose.speed > .97 * walk.speed * one.member.spec.scale }
-      while (going < cycle && !(under(going) && under(going + walk.stride / walk.speed))) going += .5
-      if (going < cycle) for (let k = 0; k < 8; k++) take({ pace: 1 }, going + k / 8 * walk.stride / walk.speed)
+      for (const t of strides) take({ pace: 1 }, t)
+      // At the hole, from the place it fishes at: its paw right down in the water, and half way there.
+      const stop = hole && plans.bearPlan.groups[one.group].stops[hole.stop]
+      const fishes = stop && bear.kind !== 'cub' ? first(t => { stand(t); return !one.pose.moving && Math.hypot(one.pose.x - stop.x, one.pose.z - stop.z) < 9 }) : undefined
+      if (fishes !== undefined) for (const later of [0, 1.6]) take({ fish: 1 }, fishes, bear.dipsAt + later)
     }
     const fitted = batch.fitEllipsoid(b.root, samples)
     if (fitted) {
