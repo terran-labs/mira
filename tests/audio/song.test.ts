@@ -7,7 +7,7 @@ import { params } from '../../shared/params'
 import { PART_ANSWER, PART_CALL, PART_PULSE, PART_REFRAIN, callerOf, degreeHz, hashU, singerPose, sings, songNotes, sungNote, tribeOf, type SongNote } from '../../src/audio/song/compose'
 import { songMaxVoices, songRange, songVolume } from '../../src/audio/song/params'
 import { YETI, type SongPeople } from '../../src/audio/song/people'
-import { POOL, SongVoice, nearGain, songCutoff, songLevel } from '../../src/audio/song/SongVoice'
+import { POOL, SongVoice, nearGain, nearTrim, songCutoff, songLevel } from '../../src/audio/song/SongVoice'
 import { songStage, type SongCircle } from '../../src/audio/song/stage'
 import { yetiSongCircle } from '../../src/audio/song/yetiCircle'
 
@@ -222,11 +222,19 @@ describe('songs by rule: the live voice', () => {
       expect(Number.isFinite(songCutoff(d)) && songCutoff(d) > 0).toBe(true)
       const near = nearGain(d, r)
       expect(near >= 0.4 && near <= 2.5).toBe(true)
+      expect(nearTrim(d, r) >= 0.7 && nearTrim(d, r) <= 1).toBe(true)
     }
     const out = { hz: 0, late: 0, detune: 0 }
     for (const v of odd) {
       const s = sungNote(tribeOf(YETI, v), v, v, { time: 5, dur: 1, degree: 3, part: PART_ANSWER, syl: 0, last: false }, false, out)
       expect(Number.isFinite(s.hz) && s.hz > 0 && Number.isFinite(s.late) && Number.isFinite(s.detune)).toBe(true)
+    }
+  })
+
+  it('only ever gets quieter as you walk away from the fire', () => {
+    for (const range of [60, 320, 900]) for (let d = 0; d < range; d += range / 200) {
+      const loud = (m: number) => songLevel(m, range) * nearTrim(m, range)
+      expect(loud(d + range / 200), `${d} of ${range} m`).toBeLessThan(loud(d))
     }
   })
 
