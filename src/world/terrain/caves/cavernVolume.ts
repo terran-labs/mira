@@ -309,7 +309,11 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
         const lo = Math.min(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
         if (lo >= portalBandY) continue
         const hi = Math.max(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0]) + 2
-        if (hi > yTop) yTop = hi < maxYTop ? hi : maxYTop
+        if (hi <= yTop) continue
+        // One that reaches down into the opening itself has to go, however high the cliff: on a sheer face a single
+        // cell climbs sixty metres, and left as grid it hung across the doorway (#1236).
+        const hangs = Math.min(pv[a], pv[b], pv[c0], pv[d0]) < 0 && lo < floorAt(c, Math.min(ps[a], ps[b], ps[c0], ps[d0])) + c.tunnelHeight + 1
+        yTop = hangs || hi < maxYTop ? hi : Math.max(yTop, maxYTop)
       }
     }
   }
