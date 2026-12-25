@@ -209,7 +209,7 @@ export class Floes {
       mesh.count = 0
       mesh.frustumCulled = false
       mesh.receiveShadow = true
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
       this.meshes.push(mesh)
       scene.add(mesh)
     }

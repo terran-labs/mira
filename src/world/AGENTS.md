@@ -24,6 +24,13 @@ Water renders at `WATER_RENDER_ORDER` (-2) without writing depth. Register every
 
 Never substitute `renderOrder >= WATER_RENDER_ORDER`. Enforced by `waterSortOf`, `tests/water/transparent-water-sort-736.test.ts`, `tests/water/underwater-fx-refraction.test.ts`, and dev console warnings (fix every warning before handoff).
 
+## Vehicles resting on drifting ice slabs
+
+Ice slabs (#1019, `src/world/terrain/floes/`) drift on by the room's clock while a player's game stands still. A vehicle resting on one therefore comes back to the same spot on the same slab, with the same heading and speed over the ice: after a pause or hidden tab, on first joining a room's clock, and from the pose saved for a reload.
+
+- One step, once, never a rescue (`AGENTS.md`, section 3): nothing in the water, on the shore or in the air is moved, and if that slab is gone the vehicle stays put and physics takes over. Held by `tests/vehicles2/no-reset.test.ts`.
+- The Factory coordinator accepted this as within the rule that only physics moves a player; the owner may overrule it.
+
 ## Art style, creatures, and performance
 
 - **Biome KTX2 PBR terrain packs (`src/world/terrain/pbrTerrainPacks.ts`):** biomes that adopt KTX2 PBR terrain register a pack ID in `TERRAIN_PBR_PACKS` and pack four surface sets into strictly **1 sampled `texture_2d_array<f32>` binding** with **8 layers** (layers 0 to 3 sRGB albedo, layers 4 to 7 linear tangent-space normal XY + roughness B) so every ground variant stays inside `#772`'s 16/17-texture budget. Import compiled packs via Vite `?url` from `src/assets/terrain/*.ktx2` (never `public/`) so Vite emits content-hashed `assets/terrain/<name>.<hash>.ktx2` beside the lazy Basis transcoder (`assets/terrain/basis/basis_transcoder.{js,wasm}`). Never fetch a pack or the transcoder in the lobby or on biomes without a pack; select mobile `512` (`<= 600 KiB`) vs desktop `1024` (`<= 1.5 MiB`) by quality profile; pass `shadeAt(p)` (`seamShift.ts`, `#784`) for every world-space texture lookup so world-wrap crossings never shift rock or boulder patterns; preserve `?pbrRocks=0` and automatic load-error fallback to the procedural shader; and never cite third-party asset sites, artist names, texture names, or URLs in commits, docs, or code.

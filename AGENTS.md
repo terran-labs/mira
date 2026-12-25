@@ -51,8 +51,7 @@ Non-violent exploration game: never move, reset, or respawn a player's vehicle b
 
 - Lava and water act by physics only; every vehicle can leave a pool under its own power. King of the Hill counts lava as off-hill without teleporting.
 - `Vehicle.uprightRescue` never fires in or over liquid. Only explicit controls (Flip `U` / touch `FLIP`, Zorb) and in-fiction physics help (grapple, bot tow cords) may move a player; bot hops never apply to human-driven vehicles.
-- Reload resumes saved pose (including in liquid); rebuilding the same world reseats at ground or liquid surface (whichever is higher); only changing worlds spawns at a pad.
-- Ice slabs (#1019) drift on by the room's clock while a player's game stands still, so a vehicle resting on one comes back to the same spot on the same slab, same heading and speed over the ice: after a pause or hidden tab, on first joining a room's clock, and from the pose saved for a reload. One step, once, never a rescue: nothing in the water, on the shore or in the air is moved, and if that slab is gone the vehicle stays put and physics takes over (`tests/vehicles2/no-reset.test.ts`). Accepted by the Factory coordinator, 24 December 2026, as within this rule; the owner may overrule it.
+- Reload resumes saved pose (in liquid too; ice slabs: `src/world/AGENTS.md`); same-world rebuilds reseat at the higher of ground and liquid; only new worlds spawn at a pad.
 - Broken-state nets (below world, non-finite, underground tunnel) are bugs when triggered and log via `src/core/rescueLog.ts` (`tests/vehicles2/no-reset.test.ts`).
 
 ## 4. Field diagnostics: link switches ship and stay
