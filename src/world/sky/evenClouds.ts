@@ -9,7 +9,10 @@ import type { AlienSkyMesh } from './AlienSkyMesh'
  * is not there. The veil has the same average cover, so the light stays and the shapes go.
  */
 
-/** Spread of the painted field's noise round one half, its patchiness included (skyCloudField, measured over 20,000 points). */
+/**
+ * Spread of the painted field's noise round one half, its patchiness included. The field itself measures 0.23 to
+ * 0.24. Raised to 0.25, which brings averageCloudCover closer to the field's cover: at most 0.03 under it.
+ */
 const NOISE_SPREAD = 0.25
 /** skyCloudField: opacity = 1 - exp(-OPACITY_RATE * density * depth), depth = noise - (1 - coverage). */
 const OPACITY_RATE = 12

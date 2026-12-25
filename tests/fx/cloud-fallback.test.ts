@@ -64,6 +64,20 @@ describe('sky reflections', () => {
       expect(1 - Math.exp(-12 * density * (coverage - 0.5))).toBeCloseTo(averageCloudCover(0.45, 0.5), 6)
     }
     expect(settings()).toEqual(before)
+    // It is eased in over what was there: no round lays in more than a small part, and the last one leaves none of the old.
+    const eased = map as unknown as { share: { value: number } }
+    let old = 1
+    for (let frame = 0; frame < 120 && map.stats.captures < 2; frame++) {
+      map.update(1 / 60, 2)
+      if (frame % 4 === 0) {
+        const next = old * (1 - eased.share.value)
+        expect(old - next).toBeLessThan(0.15)
+        old = next
+      }
+    }
+    expect(old).toBe(0)
+    expect(map.stats.captures).toBe(2)
+    expect(renderer.autoClear).toBe(false)
     // And the sky on screen keeps its settings when a face of the picture fails.
     map.invalidate()
     renderer.render.mockImplementationOnce(() => { throw new Error('Injected face failure') })
