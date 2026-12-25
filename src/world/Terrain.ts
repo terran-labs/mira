@@ -277,9 +277,10 @@ export interface Terrain {
    */
   /**
    * `picture`: the listener only draws a picture of the ground (a fog or weather map). A stroke of a
-   * build brush tells it a few frames later than the rest, on a frame of its own (#542).
+   * build brush tells it a few frames later than the rest, on a frame of its own (#542). The work it
+   * returns is then done in slices; a listener that is told of another world does its own.
    */
-  onRegenerate?(listener: () => void, picture?: boolean): () => void
+  onRegenerate?(listener: () => void | Iterable<undefined>, picture?: boolean): () => void
   /** Build mode (#542): the architectural look, and the bases a player built in this world. */
   baseLook?(): number
   setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
