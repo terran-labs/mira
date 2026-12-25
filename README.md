@@ -164,7 +164,7 @@ Where to start and what to drive, used by invite links and automated checks:
 | `?world=CODE` | a world code, such as `mire.7` | Open that exact world. The lobby treats it as an invitation. |
 | `?planet=ID` and `?seed=N` | a planet recipe and a number | Build a world from that recipe and seed. |
 | `?room=NAME` | up to 64 characters | Join that multiplayer room instead of the public one. |
-| `?vehicle=KIND` | `buggy`, `jet`, `hovercraft` and the other kinds | Start in that vehicle. |
+| `?vehicle=KIND` | `buggy`, `jet`, `hovercraft` and the other kinds | Start in that vehicle. Change to another, and a reload keeps the one you are in. |
 | `?name=NAME` | up to 24 characters | Your name in the room. |
 | `?autoplay=1` | present | Skip the lobby and land at once. |
 | `?tap=0`, `?tap=1` | `0` or `1` | Skip, or require, the wait for a tap that lets sound start. |

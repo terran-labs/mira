@@ -17,6 +17,7 @@ import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
+import type { LeadPlan } from './terrain/seaLeads'
 import type { GeographyPlace } from './guide/geography'
 
 export type { LandmarkKind, LandmarkTier, LiquidBody }
@@ -182,9 +183,10 @@ export interface Terrain {
   spawnPoint(index: number): SpawnPoint
   /**
    * A start beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts). Undefined when none lives here, and
-   * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height.
+   * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height;
+   * `others` are the people who stand somewhere already.
    */
-  meetStart?(animal: string, aspect?: number): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
@@ -224,6 +226,10 @@ export interface Terrain {
    * ground stands above the liquid.
    */
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
+  /** Open leads in a frozen sea (#892): the current plan (seaLeads.ts LeadPlan), empty where there are none. */
+  seaLeads?(): LeadPlan
+  /** Bumped whenever the leads are planned anew; anything drawn from seaLeads() rebuilds when it changes. */
+  seaLeadRevision?(): number
   /**
    * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
    * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.

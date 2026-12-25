@@ -579,13 +579,10 @@ export class Shell implements System {
 
   private readonly shaderCovered: () => boolean
 
-  private readonly coveredClimb: NonNullable<Game['onCoveredClimb']> = (level, job) => this.showCoveredClimb(level, job)
-
   constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null) {
     // Match tools/gl-error-probe.mjs: covered only while quality work runs behind a mounted veil (#719).
     this.shaderCovered = () => this.game.isApplyingQuality && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil'))
     setShaderCoveredPredicate(this.shaderCovered)
-    game.onCoveredClimb = this.coveredClimb
     this.previousSuspended = game.input.suspended; game.input.suspended = true
     this.element.className = 'mira-shell exploration-ui'
     this.element.innerHTML = `<section class="shell-overlay" role="dialog" aria-modal="true" aria-label="Mira lobby">
@@ -1653,8 +1650,6 @@ export class Shell implements System {
   get playing(): boolean { return this.started && !this.menuVisible }
   /** True once the player has entered a world at least once this session (remains true while returning to menus). */
   get hasEnteredWorld(): boolean { return this.started }
-  /** True from the moment the player leaves a world until one is entered again: the flight out and the lobby after it. */
-  get hasLeftWorld(): boolean { return this.leftWorld }
   /** Keep world labels beside the inspector, but never over a modal or paused game. */
   get vehicleLabelsVisible(): boolean { return this.playing && !this.userPaused && !this.inviteOpen && !this.exitAsking }
   get menuOpen(): boolean { return this.menuVisible }
@@ -1856,7 +1851,7 @@ export class Shell implements System {
           this.choice.vehicleKind = kind
           this.choice.vehicleConfigs = savedConfigs
           this.activeVehicleConfig = next.config ?? config
-          if (!sameKind) this.resumedTint = null
+          if (!sameKind) { this.resumedTint = null; this.lobbyAddress?.dropVehicle() }
           // Paint the vehicle in its own resolved colours when switching into or out of a signature vehicle.
           const own = this.resumedTint ?? tintFor(this.choice, kind)
           const nextTrim = next.colors?.trim ?? own.trim
@@ -2214,7 +2209,6 @@ export class Shell implements System {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
       if (!entering) return
-      this.game.takeHeldClimb?.()
       await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
       prepared = true
@@ -2313,8 +2307,6 @@ export class Shell implements System {
       if (ground) ground.staged = true
       entering = underLight?.() !== false
       if (!entering) return
-      // In the same turn: the world asked for above is built after this one.
-      this.game.takeHeldClimb?.()
       lift()
       preconnected = false
       const prepareStart = performance.now()
@@ -2606,12 +2598,6 @@ export class Shell implements System {
     this.queuedPost = { label, apply: () => { prev?.(); apply() }, onShadingTimeout }
     if (!this.qualityVeil) void this.applyQualityBehindVeil()
   }
-  /** A level climb the game takes behind this veil (Game.takeCoveredClimb): shown until it is done. */
-  private queuedClimb?: { level: QualityLevel; job: Promise<void> }
-  private showCoveredClimb(level: QualityLevel, job: Promise<void>): void {
-    this.queuedClimb = { level, job }
-    if (!this.qualityVeil) void this.applyQualityBehindVeil()
-  }
   qualityCheckSignal?: AbortSignal
   private async applyQualityBehindVeil(): Promise<void> {
     const veil = document.createElement('div')
@@ -2629,16 +2615,7 @@ export class Shell implements System {
     this.syncThrottleBlock()
     this.element.append(veil)
     try {
-      while ((this.queuedQuality || this.queuedPost || this.queuedGlass || this.queuedClimb) && !this.abort.signal.aborted) {
-        if (this.queuedClimb) {
-          const { level, job } = this.queuedClimb
-          this.queuedClimb = undefined
-          title.textContent = 'Applying ' + LEVELS[level].name
-          status.textContent = 'Updating graphics settings'
-          this.game.climbStatus = phase => { status.textContent = phase }
-          try { await job } finally { this.game.climbStatus = undefined }
-          continue
-        }
+      while ((this.queuedQuality || this.queuedPost || this.queuedGlass) && !this.abort.signal.aborted) {
         if (!this.queuedQuality && !this.queuedPost && this.queuedGlass) {
           const load = this.queuedGlass
           this.queuedGlass = undefined
@@ -6291,7 +6268,6 @@ export class Shell implements System {
   }
   dispose(): void {
     clearShaderCoveredPredicate(this.shaderCovered)
-    if (this.game.onCoveredClimb === this.coveredClimb) this.game.onCoveredClimb = undefined
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.(); this.sessionChatUnsubscribe = undefined
     this.pauseFade?.cancel()

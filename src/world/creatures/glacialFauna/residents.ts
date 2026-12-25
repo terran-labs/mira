@@ -25,8 +25,9 @@ import { planGlacialFlora } from '../../terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
-import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidents, yetiHomeSteps, type ResidentHome } from './habitat'
+import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidents, yetiHomeSteps, type ResidentHome, type ResidentSurvey } from './habitat'
 import { campRoundSteps, localRound } from './yetiRound'
 import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
@@ -41,6 +42,8 @@ export interface ResidentPlans {
   campRest?: { arrive: number; leave: number }
   syncCamp?: () => void
   bears: (ResidentHome | undefined)[]
+  /** The shores the bears were tried at (`leadsMoveBears`). */
+  shores: ResidentSurvey['shores']
   /** One plan per room record key. A group with no home is present and empty, so indices hold. */
   yetiPlan: CreaturePlan
   bearPlan: CreaturePlan
@@ -52,15 +55,15 @@ const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], me
 
 /** Plan everyone. Pure: the same world and settings give the same residents on every client. */
 export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
-  clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear, plants?: readonly WorldPlant[]): ResidentPlans {
-  return drain(residentPlanSteps(data, sampler, linger, clear, bare, plants))
+  clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear, plants?: readonly WorldPlant[], leads?: LeadPlan | null): ResidentPlans {
+  return drain(residentPlanSteps(data, sampler, linger, clear, bare, plants, leads))
 }
 
 /** `planResidents`, a piece at a time (#866). */
 export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
-  plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint)): Generator<SliceStep, ResidentPlans> {
-  const survey = surveyResidents(data, sampler, clear, plants)
+  plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint), leads?: LeadPlan | null): Generator<SliceStep, ResidentPlans> {
+  const survey = surveyResidents(data, sampler, clear, plants, leads)
   yield
   const yeti = yield* yetiHomeSteps(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   yield
@@ -127,7 +130,7 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
     }
   }
   return {
-    yeti, bears, gathering, campRest: round?.rest, syncCamp: round?.sync,
+    yeti, bears, shores: survey.shores, gathering, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),

@@ -26,6 +26,7 @@ import type { TerrainData } from '../../terrain/generate'
 import type { Grottos } from '../../terrain/Grottos'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
@@ -272,6 +273,8 @@ export interface WorldFaunaContext {
   garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden'>>
   /** All planned plants before any client chooses what to draw. */
   plants?: readonly WorldPlant[]
+  /** The open leads in a frozen sea (#892), planned before the animals. */
+  leads?: LeadPlan | null
   /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */
   look?: TerrainMaterial
   /** Small ground effects can follow the visible triangles instead of the collider. */
