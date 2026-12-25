@@ -988,6 +988,24 @@ it('swing every leg through, and never snap one, when a step aside meets their o
   expect(met, 'frames with a hoof in the air for both').toBeGreaterThan(500)
 }, 60_000)
 
+it('hold their bodies as they are while they look where their way leads', () => {
+  const { data, sampler, ground, clear } = worlds.get(894493)!, { plan } = planGoats(data, sampler, TUNING, clear), epoch = 1_800_000_000
+  const plain = newCreaturePose(4), looked = newCreaturePose(4), soon = newCreaturePose(4), ride = newBubbleRide()
+  for (const at of [ride, ...ride.hooves]) at.z = 1
+  let most = 0, said = '', apart = 0
+  for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries()) for (let t = epoch; t < epoch + band.cycle; t += 1.7) {
+    for (const pose of [plain, looked]) {
+      creaturePose(plan, g, m, t, ground, pose)
+      if (pose === looked) for (const to of wayAhead(s => { creaturePose(plan, g, m, s, ground, soon); return soon }, t)) apart = Math.max(apart, Math.hypot(to.x - pose.x, to.z - pose.z))
+      applyBubbleRide(ride, member, ground, pose)
+    }
+    const off = Math.max(Math.abs(plain.y - looked.y), Math.abs(plain.pitch - looked.pitch), Math.abs(plain.roll - looked.roll))
+    if (off > most) { most = off; said = `band ${g} goat ${m} at ${(t - epoch).toFixed(1)} s` }
+  }
+  expect(apart, 'metres of the way they saw').toBeGreaterThan(5)
+  expect(most, `the body moved because it looked ahead, ${said}`).toBe(0)
+})
+
 it('do not crowd together as they step aside', () => {
   // Three abreast, the vehicle's line through the first: all to one side, and still abreast.
   const radius = MOUNTAIN_GOAT.radius, places = [.2, 1.5, 2.6], rides = places.map(newBubbleRide), poses = places.map(() => newCreaturePose(4))
