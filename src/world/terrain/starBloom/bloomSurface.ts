@@ -112,18 +112,18 @@ export function bloomSurface(atlas: T.Texture) {
   const pearl = mix(vec3(.15, .92, 1), vec3(1, .34, .75), shimmer)
   const back = smoothstep(-.1, .4, facing.negate())
   const pulse = sin(seconds.mul(2.8).add(phase).sub(coord.y.mul(5)).add(motion.w.mul(.24))).mul(.26).add(.8)
-  const pigment = attribute('pigment', 'vec3')
-  material.colorNode = pigment.mul(grain.mul(.24).add(1)).add(pearl.mul(vein.mul(.23)))
+  // By day all of it glows a little, as it shipped. At night the mesh says what small part keeps its light.
+  const own = attribute('pigment', 'vec3'), keep = attribute('night', 'vec2'), night = keep.y.max(0), dusk = daylight.oneMinus()
+  const intensity = plant.w.mul(.3).add(1)
+  // The petal's colour, and beside it a vein's light at night: one of the sixteen inputs a pixel shader has, not two.
+  const petal = varying(vec4(own, keep.y.negate().max(0).mul(dusk.mul(14)).mul(intensity)))
+  material.colorNode = petal.xyz.mul(grain.mul(.24).add(1)).add(pearl.mul(vein.mul(.23)))
   material.roughnessNode = float(.44).add(grain.mul(.23)).sub(vein.mul(.15))
   const scatter = pearl.mul(rim.mul(.29).add(back.mul(.12)).mul(leaf.mul(daylight.mul(.73))))
-  // By day all of it glows a little, as it shipped. At night the mesh says what small part keeps its light.
-  const keep = attribute('night', 'vec2'), night = keep.y.max(0)
-  const intensity = plant.w.mul(.3).add(1)
   const lamp = varying(vec4(attribute('bloomLight', 'vec3').mul(mix(night.mul(1.5), float(.55), daylight))
-    .add(pigment.mul(HEART).mul(keep.x.mul(daylight.oneMinus()))), daylight.mul(.3135)).mul(intensity))
-  // A vein's light at night, in its petal's own colour. The lit margin and the cells are the day's.
-  const lit = varying(vec4(pigment.mul(keep.y.negate().max(0).mul(daylight.oneMinus().mul(14))), daylight.mul(.7425)).mul(intensity))
-  const glow = lamp.xyz.add(vein.mul(pearl.mul(lamp.w).add(lit.xyz))).add(vec3(.62, 1, .81).mul(edge.mul(lit.w)))
+    .add(own.mul(HEART).mul(keep.x.mul(dusk))), daylight.mul(.3135)).mul(intensity))
+  // A vein shines in its petal's own colour. The lit margin and the cells are the day's.
+  const glow = lamp.xyz.add(vein.mul(pearl.mul(lamp.w).add(petal.xyz.mul(petal.w)))).add(vec3(.62, 1, .81).mul(edge.mul(lamp.w.mul(2.3684))))
   material.emissiveNode = glow.mul(pulse).add(scatter)
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
