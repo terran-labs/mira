@@ -20,7 +20,7 @@ export function pufferCoat(g: THREE.BufferGeometry) {
 function pufferSpots(data: Uint8Array) {
   // A fixed scatter, independent of the number of points on the fish.
   const random = rng(1065)
-  const brown = color(0x825537), tan = color(0xb39266), belly = color(0xe6e7dc)
+  const brown = color(0x795037), tan = color(0xb69464), belly = color(0xf4f3e9)
   const spot = color(0xfffbed), white = color(0xffffff), scale = color(0x674838)
   const put = (x: number,y: number,c: THREE.Color) => {
     const k = 4*(size*y+x)
@@ -31,17 +31,18 @@ function pufferSpots(data: Uint8Array) {
   for (let y = 0; y < 188; y++) for (let x = 61; x < 242; x++) {
     const edge = y + 2.7*Math.sin(.073*x) + 1.6*Math.cos(.17*x)
     const c = mix(brown,tan,.48 + .29*Math.sin(x*.21+y*.24)*Math.cos(y*.34-x*.05))
-    c.lerp(belly,smooth(edge,78,114))
+    c.lerp(belly,smooth(edge,94,126))
     c.lerp(white,1-smooth(x,68,79)*smooth(240-x,0,12))
     put(x,y,c)
   }
   // Soft, irregular white islands with a fine brown network between them.
-  for (let j = 0; j < 14; j++) for (let i = 0; i < 17; i++) {
+  const eyeX = 205, eyeY = 66
+  for (let j = 0; j < 12; j++) for (let i = 0; i < 17; i++) {
     const cx = 76 + 9*i + (j%2)*4.5 + 4*(random()-.5)
     const cy = 12 + j*9 + 4*(random()-.5)
     const r = (2.3 + 1.45*random())*(j < 9 ? 1 : .8)
     const oval = .8 + .4*random()
-    if (Math.hypot(cx-202,cy-67)<17 || (cy>98 && cx<119)) continue
+    if (Math.hypot(cx-eyeX,cy-eyeY)<17 || (cy>98 && cx<119)) continue
     for (let y = Math.floor(cy)-6; y <= cy+6; y++) for (let x = Math.floor(cx)-6; x <= cx+6; x++) {
       const d = Math.hypot(x-cx,(y-cy)*oval)/r
       if (d >= 1.4) continue
@@ -51,11 +52,19 @@ function pufferSpots(data: Uint8Array) {
       put(x,y,c.lerp(spot,.93*(1-smooth(d,.48,1.06))))
     }
   }
-  const pupil = color(0x141a28), gold = color(0xebba64)
-  for (let y = 192; y < size; y++) for (let x = 88; x < 152; x++) {
-    const r = Math.hypot(x-120,y-224)
-    const c = mix(pupil,gold,smooth(r,13,15)).lerp(brown,smooth(r,18,21))
-    put(x,y,c.lerp(white,1-smooth(Math.hypot(x-126,y-218),1.2,3.7)))
+  // At the eye the flank turns away from the viewer. Narrow the mark
+  // along the spine to keep it round on the fish. The moving eye covers
+  // the pupil close up, leaving a soft rim around the socket.
+  const pupil = color(0x101a24), gold = color(0xeec574), lid = color(0x593422)
+  for (let y = eyeY-21; y <= eyeY+21; y++) for (let x = eyeX-18; x <= eyeX+18; x++) {
+    const u = (x-eyeX)*1.22, v = y-eyeY
+    const r = Math.hypot(u,v)
+    if (r >= 18) continue
+    const k = 4*(size*y+x)
+    const base = new THREE.Color(data[k]/255,data[k+1]/255,data[k+2]/255)
+    const c = mix(pupil,gold,smooth(r,8,10)).lerp(lid,smooth(r,12,14))
+    c.lerp(white,1-smooth(Math.hypot(u-4,v+4),.9,2.4))
+    put(x,y,c.lerp(base,smooth(r,13,18)))
   }
 }
 

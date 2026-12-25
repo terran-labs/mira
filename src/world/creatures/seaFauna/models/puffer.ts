@@ -19,7 +19,7 @@ export function pufferJoints(root: THREE.Group, scale = 1) {
   return {
     body, head, rear, belly: joint(body, 'belly', .005, .009), tail: joint(rear, 'tail', -.044, .003),
     finL: pectoral('finL',-1), finR: pectoral('finR',1),
-    eyeL: joint(head, 'eyeL', .022, .025, -.037), eyeR: joint(head, 'eyeR', .022, .025, .037),
+    eyeL: joint(head, 'eyeL', .020, .0215, -.034), eyeR: joint(head, 'eyeR', .020, .0215, .034),
   }
 }
 
@@ -87,7 +87,8 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
   // between the two bends in the spine.
   const root = j.body.parent!, V = THREE.Vector3
   const belly = strand(root, j.body, [
-    { bone: j.belly, at: new V(0,-.025,0), way: new V(-.19,-1,0), soft: .032 },
+    // The flanks fill with the belly. A low cut leaves a point at the keel.
+    { bone: j.belly, at: new V(0,-.004,0), way: new V(-.1,-1,0), soft: .041 },
   ])
   const front = strand(root, belly, [
     { bone: j.head, at: j.head.position, way: new V(1,0,0), soft: .021 },
@@ -105,7 +106,7 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
     [.056,.001,0,.055,.051],[.071,.002,0,.04,.039],[.082,.003,0,.024,.028],
     [.090,.005,0,.013,.018],[.095,.005,0,.006,.012],
     [.0974,.005,0,.003,.0105],[.098,.005,0,.0009,.009],
-  ], spots, { rings: 23, steps: 2, fixedUp: [0,1,0] })
+  ], spots, { rings: 26, nearRings: 23, steps: 2, fixedUp: [0,1,0] })
   const ridges = new Sculpt(ctx, j.body, 'Dorsal and anal fins', false, hold)
   for (const s of sides) {
     ridges.loft([[-.056,.007+s*.025,0,.01,.004],[-.059,.007+s*.04,0,.009,.003],
@@ -133,24 +134,16 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
   }
   function eye(pivot: THREE.Group, s: number) {
     const eye = new Sculpt(ctx, pivot, 'Puffer eyes', true)
+    // Tilt the lid up to follow the cheek. At a distance the iris on
+    // the skin takes over, freeing the eye triangles for the belly.
     eye.loft([
-      [-.003,0,-s*.005,.015],[0,0,0,.019],
-      [.004,0,s*.007,.0185],[.007,0,s*.011,.015],[.009,0,s*.014,.011],
-      [.010,0,s*.016,.007],[.011,0,s*.017,.002],
-    ], (_p,top,_side,t) => [umber,lid,mix(lid,gold,smooth(top,-.1,.9)),gold,pupil,pupil,pupil][Math.round(t*6)].clone(),
-    { axis: [-s,0,.62], rings: 13, nearRings: 17, steps: 1 })
-    eye.oval([.011,.006,s*.014],[.0028,.0026,.0024],0xfcffff,0,5,'only')
-    return eye.finish(false,(g,level) => {
-      if (level !== 2) return
-      // One continuous dome. The painted iris follows the eye bone.
-      const dome = new THREE.SphereGeometry(.019,9,2,0,2*Math.PI,0,Math.PI/2)
-      const { position,uv } = dome.attributes
-      for (let i = 0; i < position.count; i++) {
-        uv.setXY(i,-1-(120+1200*position.getX(i))/256,(224+1200*s*position.getZ(i))/256)
-      }
-      dome.setAttribute('color',new THREE.Float32BufferAttribute(new Float32Array(position.count*3).fill(1),3))
-      g.copy(dome.rotateX(s*Math.PI/2).rotateY(s*.55))
-    })
+      [0,0,0,.018],[.0055,.0025,s*.008,.017],
+      [.0077,.0035,s*.0112,.014],[.009,.0041,s*.013,.0115],
+      [.0101,.0046,s*.0147,.009],[.011,.005,s*.016,.002],
+    ], (_p,top,_side,t) => [umber,lid,mix(gold,lid,smooth(top,.3,1)),gold,pupil,pupil][Math.round(t*5)].clone(),
+    { axis: [-s,0,.69], rings: 10, nearRings: 17, steps: 1, near: true })
+    eye.oval([.013,.009,s*.012],[.0024,.0022,.0021],0xfcffff,0,5,'only')
+    return eye.finish()
   }
   return { body: body.finish(false,pufferCoat), finL: pectoral(j.finL,-1), finR: pectoral(j.finR,1),
     eyeL: eye(j.eyeL,-1), eyeR: eye(j.eyeR,1) }
