@@ -7,6 +7,7 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { spaceBaseTop } from '../../architecture/baseFootprint'
 import type { HeightSampler } from '../../terrain/sampler'
+import { canonicalSeed } from '../../../../shared/publicWorldIdentity'
 import { curveParam } from '../../curveParam'
 
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
@@ -15,6 +16,12 @@ import { glacialFieldPhases, sampleGlacialField, type GlacialFieldPhases } from 
 
 /** Metres between the flood's nodes: wide enough to be quick, narrow enough to find a pass. */
 const FLOOD_STEP = 8
+
+// Nymlineth's public landmark and bearing from #1276. Its ground height
+// is read from the terrain. Plant density must never choose its address.
+export const publicYetiMeadow = (seed: number) => seed === canonicalSeed('ice')
+  ? { x: -580.5, z: -199.4774941164094, outX: 0, outZ: -1 } : undefined
+
 /** The steepest a vehicle is asked to climb to reach a home, rise over run. */
 export const DRIVE_SLOPE = .5
 /** What can be driven to from the pad: a node per FLOOD_STEP metres, 1 where a vehicle can get. */

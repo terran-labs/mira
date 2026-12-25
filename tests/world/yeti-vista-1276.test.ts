@@ -127,6 +127,13 @@ describe('Glacial Yeti colony open-meadow vista (#1276)', () => {
     expect(gathering.local, 'public Glacial family walks its daytime round and gathers at dusk').not.toBe(true)
 
     const { hearth, approach } = gathering
+    // A new grove must not shift the public hearth or turn its approach.
+    for (const site of [gathering, planResidents(data, sampler, 1, undefined, undefined, []).gathering!]) {
+      expect(site.hearth.x).toBeCloseTo(-580.5, 5)
+      expect(site.hearth.z).toBeCloseTo(-199.4774941164094, 5)
+      expect(site.hearth.y).toBeCloseTo(4.024149512164896, 5)
+      expect(site.approach).toEqual({ x: 0, z: -1 })
+    }
     const snow = sampleGlacialField(hearth.x, hearth.z, data.size, glacialFieldPhases(PUBLIC_GLACIAL_SEED))
     expect(snow, 'public Glacial camp sits on bright white glacial snow, not bare brown lunar rock').toBeGreaterThanOrEqual(0.85)
     const land = (x: number, z: number) => sampler.heightAt(x, z)

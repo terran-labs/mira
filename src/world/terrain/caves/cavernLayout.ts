@@ -28,7 +28,7 @@ import {
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
-import { drivableReach } from '../../creatures/glacialFauna/yetiVista'
+import { drivableReach, publicYetiMeadow } from '../../creatures/glacialFauna/yetiVista'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { bestWelcomeMeadow, planVillageHall, upgradeGlacialYetiHomeCave } from './yetiHomeCave'
 
@@ -74,7 +74,7 @@ export function nearCavern(data: TerrainData, x: number, z: number, margin: numb
     const a = c.yetiSanctuary
     if (!a || belowRoofAt !== undefined) continue
     const dx = wrapDelta(a.terraceX, x, data.size), dz = wrapDelta(a.terraceZ, z, data.size)
-    const along = Math.min(52, Math.max(0, dx * a.outX + dz * a.outZ))
+    const along = Math.min(58, Math.max(-40, dx * a.outX + dz * a.outZ))
     if (dx * dx + dz * dz < (margin + 10) ** 2 ||
         (dx - along * a.outX) ** 2 + (dz - along * a.outZ) ** 2 < (margin + 4) ** 2) return true
   }
@@ -158,7 +158,7 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
 
 /** The best hillside for a cavern on this world, or null where none qualifies. */
 export function findCavernSite(data: TerrainData, existing: readonly CavernPlacement[] = []): CavernPlacement | null {
-  const village = data.settings.look === LOOK_GLACIAL && data.settings.yetiCavern === 1
+  const village = data.settings.look === LOOK_GLACIAL && data.settings.yetiCavern === 1 && !publicYetiMeadow(data.seed)
   return surveyHillsides(data, existing, village ? 8 : 20)
 }
 

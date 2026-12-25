@@ -11,7 +11,7 @@
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { SEA_LEVEL, type TerrainData } from '../generate'
-import { drivableReach, reachable, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
+import { drivableReach, reachable, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { smoothstep } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
@@ -317,10 +317,20 @@ export function upgradeGlacialYetiHomeCave(
   const w = { x: 0, z: 0 }
 
   // Only commit to a site after its roof and hearth also pass the hall checks below.
+  const landmark = publicYetiMeadow(data.seed)
   const dry = placed.filter(isDryGlacialHomeCandidate).flatMap(c => {
+    if (landmark) {
+      const { x, z } = landmark
+      const distance = Math.hypot(c.x - x, c.z - z)
+      if (distance < 40 || distance > 60 || !clearOfWaterAndBuilt(data, x, z, 16, 17) ||
+          !reachable(reach, data.size, x, z)) return []
+      const terrace = { ...landmark, y: sampler.heightAt(x, z), score: -distance }
+      if (!Number.isFinite(scoreCampVista(data, sampler.heightAt.bind(sampler), terrace, landmark))) return []
+      return [{ c, terrace, score: -distance, preserve: true }]
+    }
     const terrace = bestWelcomeMeadow(data, sampler, c, reach)
     if (!terrace || Math.hypot(wrapDelta(terrace.x, pad.x, data.size), wrapDelta(terrace.z, pad.z, data.size)) < MIN_PAD_DIST) return []
-    return [{ c, terrace, score: terrace.score }]
+    return [{ c, terrace, score: terrace.score, preserve: false }]
   }).sort((a, b) => b.score - a.score)
 
   if (dry.length === 0) return null
@@ -424,7 +434,7 @@ export function upgradeGlacialYetiHomeCave(
 
     // 5. Grade the snowy welcome terrace outside the grand cave mouth BEFORE re-carving `c`,
     //    so `c.ground` records the graded terrace and real-hole restoration preserves it cleanly.
-    gradeWelcomeTerrace(data, terrace.x, terrace.z, terrace.outX, terrace.outZ, terrace.y, c)
+    if (!candidate.preserve) gradeWelcomeTerrace(data, terrace.x, terrace.z, terrace.outX, terrace.outZ, terrace.y, c)
     const gradedSampler = new HeightSampler(data)
     const finalTerraceY = gradedSampler.heightAt(terrace.x, terrace.z)
 
