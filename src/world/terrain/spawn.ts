@@ -286,6 +286,9 @@ export function sierraEntryHeading(data: HeightSampler['data'], x: number, z: nu
   return Math.atan2(-dx, -dz)
 }
 
+/** Where a world is entered in front of its base, when it has one there. */
+const baseApproach = ({ data }: HeightSampler) => alpineAscentActive(data) ? undefined : data.spaceBases?.[0]?.featured
+
 /** The arrival pad and the arriving vehicle must agree on both centre and orientation. */
 export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
   if (sampler.data.alpineAscent && alpineAscentActive(sampler.data)) {
@@ -295,7 +298,7 @@ export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
       return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
     }
   }
-  const approach = sampler.data.spaceBases?.[0]?.featured
+  const approach = baseApproach(sampler)
   if (approach) {
     const { x, z, heading } = approach
     return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
@@ -320,8 +323,37 @@ function primaryLakeHeading(data: HeightSampler['data'], x: number, z: number): 
   return Math.atan2(-wrapDelta(x, lake.x, size), -wrapDelta(z, lake.z, size))
 }
 
+const slotNormal = { x: 0, y: 1, z: 0 }
+/**
+ * The places round a base's approach where a vehicle can stand: the approach itself, then level ground beside
+ * and behind it. Never ahead, where the ramp starts.
+ */
+function approachSlots(sampler: HeightSampler, { x, z, heading }: { x: number; z: number; heading: number }): SpawnSpot[] {
+  const cos = Math.cos(heading), sin = Math.sin(heading), floor = sampler.heightAt(x, z)
+  const spots: SpawnSpot[] = []
+  for (const slot of arrivalSlots) {
+    if (slot.z < 0) continue
+    const sx = x + slot.x * cos + slot.z * sin, sz = z - slot.x * sin + slot.z * cos, y = sampler.heightAt(sx, sz)
+    const centre = slot.x === 0 && slot.z === 0
+    if (centre || (Math.abs(y - floor) < 1.5 && sampler.normalAt(sx, sz, slotNormal).y > 0.99)) {
+      spots.push({ x: sx, y: y + SPAWN_CLEARANCE, z: sz, heading })
+    }
+  }
+  return spots
+}
+
+/**
+ * Where vehicle `index` stands when the arrival itself is taken: a crowded arrival, a stuck bot's way back, the hill
+ * of a world without a volcano. A world entered at its base has these places there too. They used to stay at the old
+ * pad, a kilometre from everyone else (#1119).
+ */
 export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
   const i = Number.isFinite(index) ? Math.max(0, Math.floor(index)) : 0
+  const approach = baseApproach(sampler)
+  if (approach) {
+    const spots = approachSlots(sampler, approach)
+    return spots[i % spots.length]
+  }
   const L = sampler.data.layout
   const pad = L.spawns[0]
   const slot = arrivalSlots[i % arrivalSlots.length]
