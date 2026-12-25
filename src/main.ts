@@ -873,7 +873,7 @@ async function main(): Promise<void> {
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
       },
       onWelcome: () => {
-        archLink.welcome(connection.isHost)
+        archLink.welcome()
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
