@@ -7,16 +7,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Vector3, WebGPUCoordinateSystem, type WebGPURenderer } from 'three/webgpu'
 import { params, worldSeed } from '../../shared/params'
+import { PROTOCOL_VERSION } from '../../shared/protocol'
 import { Room } from '../../server/room'
 import { joinRoom } from '../../src/core/publicWorlds'
 import { roomFromQuery } from '../../src/core/roomAddress'
-import { NetClient } from '../../src/net'
+import { applyRoomWorld } from '../../src/net/params'
 import { ArchLink } from '../../src/world/arch/archLink'
 import { archFacePose, FAR_VIEW_LIVE, type PortalPose } from '../../src/world/arch/contract'
 import { FarView } from '../../src/world/arch/FarView'
 import { worldArch } from '../../src/world/arch/params'
 import { WorldArch } from '../../src/world/arch/WorldArch'
-import { joinRoom as enterRoom } from '../build/joinRoom'
+import { FakePeer } from '../build/joinRoom'
 
 const SEED = 373048
 const seedBefore = worldSeed.value
@@ -37,19 +38,18 @@ function open(address: string, resumed = false) {
   return { link, said, arch: () => worldArch.value }
 }
 
-/** The page is in `room`: the real room's answer to its hello, read by the real client, which then calls the link as main.ts has it. */
+/** The room's answer to a hello that says of its world and of what it can read what the real client's says (src/net/index.ts). */
+function enterRoom(room: Room, name: string, world: Record<string, unknown> = {}) {
+  const peer = new FakePeer()
+  room.connect(peer)
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, largeWelcome: true, sparseWorld: true, alpineRelief4: true, name, params: world }))
+  return peer.of('welcome')[0]
+}
+
+/** The page is in `room`: its world goes in and the room's comes back, is put in force, and the link is told, as at every welcome. */
 function welcomed(page: ReturnType<typeof open>, room: Room): void {
-  const values = Object.fromEntries(params.all().filter(p => p.def.scope === 'world' && p.value !== p.def.default).map(p => [p.def.id, p.value]))
-  const { welcome } = enterRoom(room, 'Visitor', true, '', undefined, '', values)
-  const lists = ['players', 'botTraits', 'botKindOverrides', 'botKinds', 'botChargeAim'], readers = ['floeSync', 'chargeAim', 'clock', 'raceBridge']
-  const nothing = ['saveAssignedSeat', 'syncBotPlayerCount', 'enterVoiceRoom', 'leaveVoiceRoom', 'updateBotRole', 'applyHostBotOverrides', 'resendUnsent', 'sendHeartbeat', 'sendState', 'event']
-  const net = Object.assign(Object.create(NetClient.prototype), {
-    ctx: { room: 'our-own', player: {}, terrain: {}, onWelcome: () => page.link.welcome() },
-    conn: { state: 'open' }, welcomed: false, hostTerm: 0, botRams: {}, heartbeat: { paused: false }, pauseReason: null, seat: { bounds: {} },
-    ...Object.fromEntries(lists.map(name => [name, new Map()])), ...Object.fromEntries(readers.map(name => [name, { reset: () => {}, seed: () => {}, receive: () => {}, update: () => {} }])),
-    ...Object.fromEntries(nothing.map(name => [name, () => {}])),
-  })
-  net.onMessage(welcome)
+  applyRoomWorld(enterRoom(room, 'Visitor', params.snapshot('world', true)).params)
+  page.link.welcome()
 }
 
 describe('a link that asks for the world arch', () => {
@@ -64,7 +64,7 @@ describe('a link that asks for the world arch', () => {
 
   it('has nothing to say to a guest who finds the arch standing', () => {
     const room = new Room('our-own')
-    enterRoom(room, 'Host', true, '', undefined, '', { [worldArch.def.id]: true })
+    enterRoom(room, 'Host', { [worldArch.def.id]: true })
     const page = open('planet=alpine&room=our-own&arch=1')
     page.link.join(true)
     welcomed(page, room)
