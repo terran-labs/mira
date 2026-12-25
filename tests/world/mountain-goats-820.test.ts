@@ -21,7 +21,7 @@ import { faunaShield, goatAhead, goatBands, goatHeed, goatLinger, goatPace, goat
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { creatureTrip, planHold, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/creatures/makeWay'
-import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
+import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, seatOnPath, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
 import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/world/creatures/plan'
 import { MEET_LATER, MEET_LEAST, MEET_LENS, meetReply, meetThrough, type MeetGround } from '../../src/world/creatures/meet'
 import { applyFieldLift, BODY, comerOf, newFieldLift, stayPut, stepFieldLift, type Comer } from '../../src/world/creatures/fieldLift'
@@ -308,7 +308,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
           y = car.at.y
           was = comerOf({ id: 7, x: car.at.x, y, z: car.at.z, vx: hx * moves, vy, vz: hz * moves, ...size }, was, FRAME)
           const gone = k > stopped + 3 / FRAME
-          if (stepFieldLift(ride, pose, scale, goatAhead.def.default, gone ? [] : [was], FRAME, across, ground)) applyFieldLift(ride, member, ground, pose, k * FRAME)
+          if (stepFieldLift(ride, pose, scale, goatAhead.def.default, gone ? [] : [was], FRAME, across, ground, s => dueAt(plan, g, m, began + Math.min(15, k * FRAME + s)))) applyFieldLift(ride, member, ground, pose, k * FRAME)
           slid = Math.max(slid, Math.hypot(pose.x - homeX, pose.z - homeZ))
           // No vehicle drives up a wall, nor is anybody's height over one that does to be believed until it is down again.
           if (gone) continue
@@ -380,6 +380,9 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
 
 /** One goat of a scale standing at the origin of level ground, whatever comes. */
 const level: CreatureGround = () => 0, straight = (a: number, b: number) => b - a
+const due = newCreaturePose(4)
+/** Where its day has a goat at a moment, for its field to ask. */
+const dueAt = (plan: CreaturePlan, g: number, m: number, t: number) => { creaturePose(plan, g, m, t, level, due); return due }
 const one = (scale: number): { member: CreatureMember; pose: CreaturePose } => {
   const { data, sampler, clear } = worlds.get(SEEDS[0])!, member = planGoats(data, sampler, TUNING, clear).plan.groups[0].members[0]
   return { member: { ...member, spec: { ...member.spec, scale }, legs: [], x: 0, z: 0, hx: .6, hz: .8 }, pose: newCreaturePose(4) }
@@ -393,7 +396,7 @@ function byThem(scale: number, size: Size, lasts: number, course: (t: number) =>
     const t = k * FRAME, car = stands(course(t)), then = stands(course(t + 1e-3)).at, { x, y, z } = car.at
     creaturePose({ groups: [group] }, 0, 0, t, land, pose)
     was = comerOf({ id: 7, x, y, z, vx: (then.x - x) * 1e3, vy: (then.y - y) * 1e3, vz: (then.z - z) * 1e3, ...size }, was, k ? FRAME : 0)
-    if (stepFieldLift(ride, pose, scale, goatAhead.def.default, [was], FRAME, straight, land)) applyFieldLift(ride, member, land, pose, t)
+    if (stepFieldLift(ride, pose, scale, goatAhead.def.default, [was], FRAME, straight, land, () => pose)) applyFieldLift(ride, member, land, pose, t)
     high = Math.max(high, ride.lift); deepest = Math.max(deepest, inside(pose, scale, car))
     for (const foot of pose.feet) {
       const on = ((foot.x - x) * car.f.x + (foot.z - z) * car.f.z) / (car.f.x ** 2 + car.f.z ** 2), out = ((foot.x - x) * car.r.x + (foot.z - z) * car.r.z) / (car.r.x ** 2 + car.r.z ** 2)
@@ -476,13 +479,51 @@ it('are not driven through while their field takes them to a place they heard of
       creaturePose(at(late ? 0 : 6), 0, 0, t, level, pose)
       if (late && t - FRAME < 6 - before) { creaturePose(at(6), 0, 0, t, level, then); stayPut(ride, then, pose, straight) }
       was = comerOf({ id: 7, x, y: BUGGY.under, z: 3, vx: 6, vy: 0, vz: 0, ...BUGGY }, was, k ? FRAME : 0)
-      if (stepFieldLift(ride, pose, 1, goatAhead.def.default, [was], FRAME, straight, level)) applyFieldLift(ride, member, level, pose, t)
+      if (stepFieldLift(ride, pose, 1, goatAhead.def.default, [was], FRAME, straight, level, () => pose)) applyFieldLift(ride, member, level, pose, t)
       if (Math.hypot(pose.x - x, pose.z - 3) < BUGGY.beam) across++
       deepest = Math.max(deepest, inside(pose, 1, parkedOn(level, x, 3, 1, 0, BUGGY)))
     }
     expect(across, `frames over the Buggy, word ${before} s before`).toBeGreaterThan(0)
     expect(deepest, `metres inside the Buggy, word ${before} s before`).toBeLessThan(BRUSH)
   }
+})
+
+// The bug: a goat about to stop 2.6 m short of a friend's parked car rose two metres into the air there, on one of two screens. It was taken to
+// go straight on, at its pace, for as long as its field looks ahead.
+it('stay on the ground when they stop short of a parked Buggy, and go over one that is parked across their way', () => {
+  const { data, sampler, clear } = worlds.get(894493)!, { plan } = planGoats(data, sampler, TUNING, clear), band = plan.groups[0], epoch = Math.ceil(1.8e9 / band.cycle) * band.cycle - band.phase
+  const pose = newCreaturePose(4), wraps = (from: number, to: number) => wrapDelta(from, to, data.size), end = { x: 0, z: 0, hx: 1, hz: 0 }, { beam, long } = BUGGY
+  let short = 0, across = 0
+  for (const [m, member] of band.members.entries()) for (const [l, leg] of member.legs.entries()) {
+    const { scale } = member.spec, arrives = epoch + leg.start + leg.pre + leg.move + leg.post
+    // Beyond where it stops, with half a metre or a whole one between them, and on its way, two metres and a half before that.
+    for (const [on, turned] of [[.5, 0], [.5, 1], [1, 0], [1, 1], [-2.5, 0], [-2.5, 1]]) {
+      if (on < 0 && leg.path.length < 4) continue
+      seatOnPath(leg.path, leg.path.length + Math.min(0, on), end)
+      const far = on < 0 ? 0 : on + BODY.ahead * scale + (turned ? beam : long), hx = turned ? -end.hz : end.hx, hz = turned ? end.hx : end.hz
+      const x = end.x + far * end.hx, z = end.z + far * end.hz, car = parkedOn(level, x, z, hx, hz, BUGGY)
+      /** What is between them at a moment, metres. */
+      const between = (at: typeof due) => Math.min(...[BODY.ahead, 0, -BODY.behind].map(e => {
+        const px = wraps(x, at.x) + e * scale * at.hx, pz = wraps(z, at.z) + e * scale * at.hz
+        return Math.max(Math.abs(px * hx + pz * hz) - long, Math.abs(pz * hx - px * hz) - beam) - BODY.side * scale
+      }))
+      let least = Infinity, first = Infinity, high = 0, deepest = -Infinity, was: Comer | undefined
+      for (let t = -6; t < 3; t += .05) { const gap = between(dueAt(plan, 0, m, arrives + t)); least = Math.min(least, gap); if (t < -4) first = Math.min(first, gap) }
+      if (first < .5) continue
+      const ride = newFieldLift()
+      for (let t = -6; t < 1; t += FRAME) {
+        creaturePose(plan, 0, m, arrives + t, level, pose)
+        was = comerOf({ id: 7, x, y: BUGGY.under, z, vx: 0, vy: 0, vz: 0, heading: Math.atan2(-hx, -hz), ...BUGGY }, was, FRAME)
+        if (stepFieldLift(ride, pose, scale, goatAhead.def.default, [was], FRAME, wraps, level, s => dueAt(plan, 0, m, arrives + t + s))) applyFieldLift(ride, member, level, pose, t)
+        high = Math.max(high, ride.lift); deepest = Math.max(deepest, inside({ ...pose, x: x + wraps(x, pose.x), z: z + wraps(z, pose.z), feet: pose.feet.map(foot => ({ ...foot, x: x + wraps(x, foot.x), z: z + wraps(z, foot.z) })) }, scale, car))
+      }
+      const label = `goat ${m}, walk ${l}, a Buggy ${on} m on, ${turned ? 'across' : 'along'}, ${least.toFixed(2)} m between them`
+      if (least > .4) { short++; expect.soft(high, `${label}, metres up`).toBe(0) }
+      if (least < 0) { across++; expect.soft(deepest, `${label}, metres inside it`).toBeLessThan(BRUSH) }
+    }
+  }
+  expect(short, 'walks that end short of it').toBeGreaterThan(20)
+  expect(across, 'walks that go through it').toBeGreaterThan(10)
 })
 
 it('put no hoof somewhere else at once as their field picks them up and sets them down, whatever they were doing', () => {
@@ -505,7 +546,7 @@ it('put no hoof somewhere else at once as their field picks them up and sets the
         for (const at of [own, pose]) creaturePose(plan, 0, m, from + t, level, at)
         const high = ride.lift, fast = ride.rises
         comer = comerOf({ id: 7, x: gx - side * hz * gone, y: BUGGY.under, z: gz + side * hx * gone, vx: -side * hz * speed, vy: 0, vz: side * hx * speed, ...BUGGY }, comer, k ? dt : 0)
-        if (stepFieldLift(ride, pose, scale, goatAhead.def.default, [comer], k ? dt : 0, wraps, level)) applyFieldLift(ride, member, level, pose, t)
+        if (stepFieldLift(ride, pose, scale, goatAhead.def.default, [comer], k ? dt : 0, wraps, level, s => dueAt(plan, 0, m, from + t + s))) applyFieldLift(ride, member, level, pose, t)
         const carried = Math.abs(ride.lift - high)
         lifted += Number(!up && ride.lift > 0); set += Number(up && ride.lift === 0); moving += Number(!up && ride.lift > 0 && own.moving); up = ride.lift > 0
         const note = (kind: keyof typeof worst, far: number, i?: number) => { if (far > worst[kind]) { worst[kind] = far; says[kind] = `drive ${d}, side ${side}, ${from - epoch} s into its round, at ${t.toFixed(3)} s${i === undefined ? '' : `, hoof ${i}`}, lift ${ride.lift.toFixed(3)}` } }

@@ -58,6 +58,8 @@ const SHOWS = 1
 const CURIOUS = 1
 /** How far bots keep from one, as from the deer, metres. */
 const BUFFER = 5.4
+/** Level ground, for whoever only asks where on the map one is to be. */
+const FLAT = () => 0
 /** Shield meshes kept for the next flash. The first is built behind the entry cover. */
 const SPARE_SHIELDS = 2
 
@@ -443,7 +445,11 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       }
       // One that a vehicle is about to drive over is lifted out of its way, and set down where it stood.
       const { species, scale } = member.spec
-      const up = stepFieldLift(ride, pose, scale, goatAhead.value, comers, dt, dx, land)
+      const later = (t: number) => {
+        if (!goat.trip || visitPose(group, goat.trip, shown + t, FLAT, soon) < 0) creaturePose(plan, band, index, shown + t, FLAT, soon)
+        return soon
+      }
+      const up = stepFieldLift(ride, pose, scale, goatAhead.value, comers, dt, dx, land, later)
       if (up) applyFieldLift(ride, member, land, pose, shown % 3600 + phase)
 
       const distance = apart(eye.x, eye.z, pose.x, pose.z) ** 2 + (eye.y - pose.y) ** 2

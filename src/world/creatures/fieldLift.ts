@@ -80,6 +80,10 @@ const SINKS = 1.7, SOFT = 2.2
 const HOMEWARD = 2.5, SKIP = .3
 /** What is no distance at all, metres. */
 const NIL = .002
+/** How often it asks its day's plan where it will be in the time it looks ahead. In between it goes straight from one place to the next. */
+const ASKS = 4
+/** What the plan said: how far from its place now, metres, and how far round, as a cosine and a sine. */
+const way = Array.from({ length: ASKS + 1 }, () => ({ x: 0, z: 0, c: 1, s: 0 }))
 
 /** The speed from which it can stop in `left`, slowing by `by` a second, in frames of `dt`. */
 const brakes = (left: number, by: number, dt: number) => Math.sqrt((by * dt / 2) ** 2 + 2 * by * left) - by * dt / 2
@@ -95,7 +99,6 @@ export const hangs = (lift: number) => ease((lift - .04) / .7)
  */
 function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: boolean, delta: (from: number, to: number) => number, land: CreatureGround): { soon: number; roof: number } | undefined {
   const x = delta(v.x, at.x), z = delta(v.z, at.z), speed = Math.hypot(v.vx, v.vz), both = speed + at.speed
-  if (Math.hypot(x, z) > both * ahead + v.long + v.beam + 2 * scale) return
   const low = v.y - v.under, gap = low - land(v.x, v.z), flies = gap > FLIES, ground = land(at.x, at.z), step = Math.min(GLANCE, v.long / Math.max(1, both))
   let soon = Infinity, roof = 0, last = land(v.x, v.z), meets = false
   for (let t = 0; t <= ahead; t += step) {
@@ -104,7 +107,10 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
     if (foot > BODY.high * scale + ROOM) continue
     // Its way turns as it does now.
     const a = v.turn * t, c = Math.cos(a / 2), s = Math.sin(a / 2), hx = v.hx * Math.cos(a) - v.hz * Math.sin(a), hz = v.hx * Math.sin(a) + v.hz * Math.cos(a)
-    const cx = (v.vx * c - v.vz * s) * t, cz = (v.vx * s + v.vz * c) * t, gx = x + at.hx * at.speed * t - cx, gz = z + at.hz * at.speed * t - cz
+    const cx = (v.vx * c - v.vz * s) * t, cz = (v.vx * s + v.vz * c) * t
+    // And so does the goat's: it may be about to stand, short of whatever is parked there.
+    const asked = t / ahead * ASKS, i = Math.min(ASKS - 1, Math.floor(asked)), k = asked - i, p = way[i], q = way[i + 1]
+    const gx = x + p.x + (q.x - p.x) * k - cx, gz = z + p.z + (q.z - p.z) * k - cz, gc = p.c + (q.c - p.c) * k, gs = p.s + (q.s - p.s) * k
     // A wall is as far as it goes, unless it is in the air and over that.
     const there = land(v.x + cx, v.z + cz), falls = flies ? low + v.vy * t + v.falls * t * t / 2 : -Infinity
     if (there - last > STEP + STEEP * speed * step && falls < there) break
@@ -117,7 +123,7 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
     const reaches = beside - Math.min(0, lean) + v.under + v.top + ROOM >= 0 && beside - Math.max(0, lean) <= BODY.high * scale + ROOM
     const room = BODY.side * scale + ROOM + (mine ? ROOM : 0) + Math.min(DOUBTS, DOUBT * speed * t), wide = v.beam + room, long = v.long + room
     for (const end of [BODY.ahead * scale, 0, -BODY.behind * scale]) {
-      const ex = gx + at.hx * end, ez = gz + at.hz * end
+      const ex = gx + (at.hx * gc - at.hz * gs) * end, ez = gz + (at.hx * gs + at.hz * gc) * end
       if (Math.abs(ex * hx + ez * hz) > long || Math.abs(ez * hx - ex * hz) > wide) continue
       // On the ground it follows that, and as its middle goes over the goat it may stand higher there than the goat does, in a dip.
       if (!flies && off < Math.max(.4 * v.long, both * step / 2)) foot += Math.max(0, there - ground)
@@ -141,20 +147,27 @@ export function stayPut(ride: FieldLift, was: CreaturePose, at: CreaturePose, de
 
 /**
  * Move a goat's field on by `dt` seconds. `ahead` is how many seconds before a vehicle is there it begins to lift it, `delta(from, to)` the
- * short way round the world. Returns whether the goat is anywhere but on the ground of its own place.
+ * short way round the world, and `later(t)` where the goat's own day has it `t` seconds from now, asked only with a vehicle near. Returns
+ * whether the goat is anywhere but on the ground of its own place.
  */
 export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, ahead: number, vehicles: readonly Comer[], dt: number,
-  delta: (from: number, to: number) => number, land: CreatureGround): boolean {
+  delta: (from: number, to: number) => number, land: CreatureGround, later: (t: number) => Pick<CreaturePose, 'x' | 'z' | 'hx' | 'hz'>): boolean {
   // The clock has jumped and it is somewhere else altogether: whatever held it up is not here.
   if (Math.abs(delta(ride.px, at.x)) + Math.abs(delta(ride.pz, at.z)) > 1.5 + 4 * dt) Object.assign(ride, newFieldLift(), { id: undefined })
   ride.px = at.x; ride.pz = at.z
   if (!(dt > 0) || !Number.isFinite(at.x + at.y + at.z)) return ride.lift > 0 || ride.x !== 0 || ride.z !== 0 || ride.turn !== 0
-  let soon = Infinity, to = 0
+  let soon = Infinity, to = 0, asked = false
   // On its way home it is seen somewhere else than its place, and a vehicle must go through neither.
   const c = Math.cos(ride.turn), s = Math.sin(ride.turn)
   const seen = ride.x !== 0 || ride.z !== 0 ? { ...at, x: at.x + ride.x, z: at.z + ride.z, hx: at.hx * c - at.hz * s, hz: at.hx * s + at.hz * c } : undefined
   for (const v of vehicles) {
     if (!Number.isFinite(v.x + v.y + v.z + v.vx + v.vy + v.vz + v.beam + v.long)) continue
+    if (Math.hypot(delta(v.x, at.x), delta(v.z, at.z)) > (Math.hypot(v.vx, v.vz) + at.speed) * ahead + v.long + v.beam + 2 * scale + Math.hypot(ride.x, ride.z)) continue
+    if (!asked) for (let i = 1; i <= ASKS; i++) {
+      const then = at.until > ahead ? at : later(i / ASKS * ahead)
+      way[i].x = delta(at.x, then.x); way[i].z = delta(at.z, then.z); way[i].c = at.hx * then.hx + at.hz * then.hz; way[i].s = at.hx * then.hz - at.hz * then.hx
+    }
+    asked = true
     const mine = ride.id === v.id && ride.lift > 0
     for (const it of [comes(v, at, scale, ahead, mine, delta, land), seen && comes(v, seen, scale, ahead, mine, delta, land)]) {
       if (!it) continue
