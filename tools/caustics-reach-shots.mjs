@@ -25,7 +25,7 @@ const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-1085/shots', scenesArg 
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.split('=')[1] ?? fallback
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
 const tag = flag('tag', 'now'), level = Number(flag('level', 3))
-const WORLDS = { cave: flag('cave-world', 'archipelago.8526,alpine.373048,archipelago.7,alpine.4,swamp.562949,archipelago.406384,alpine.7'), bed: flag('bed-world', 'archipelago.8526'), floes: flag('floe-world', 'ice.406384') }
+const WORLDS = { cave: flag('cave-world', 'archipelago.406384'), bed: flag('bed-world', 'archipelago.8526'), floes: flag('floe-world', 'ice.406384') }
 const AFTERNOON = 13.5, LOW_SUN = 17.2
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('caustics-reach-shots: deadline reached'); process.exit(2) }, 40 * 60 * 1000).unref()
@@ -112,18 +112,32 @@ try {
         const depth = c => (t.liquidLevelAt?.(c.x, c.z) ?? 0) - c.y
         const c = wet.sort((a, b) => depth(a) - depth(b))[0]
         // Past 30 m there is no caustic light at all, and from 12 m it thins: a cave that deep shows nothing either way.
-        if (depth(c) > 18) return { error: `submerged caverns are too deep for caustics: floors ${wet.map(w => depth(w).toFixed(1)).join(', ')} m down` }
+        // Sea caves are cut deep (seaCaveLayout.ts: floors 10 to 45 m down, and of seven worlds looked at on
+        // 24 December 2026 none had one above 28 m), so the shallowest is shot as it is, with its depth in the note.
+        if (depth(c) - c.tunnelHeight > 26) return { error: `submerged caverns are too deep for caustics: floors ${wet.map(w => depth(w).toFixed(1)).join(', ')} m down` }
+        // A tide grotto is half under water: its floor is a few metres down and its mouth opens on the sea,
+        // so the network on its floor shows how far in the light is let reach.
+        const g = (data.caverns ?? []).find(q => q.coastalGrotto)
+        const gAt = (along, lift) => {
+          const w = shape.toWorld(g, along, shape.centreline(g, along), { x: 0, z: 0 })
+          return { x: w.x, y: shape.floorAt(g, along) + lift, z: w.z }
+        }
+        const grotto = g ? [
+          { name: 'grotto-looking-in', eye: gAt(-g.apron - 4, 2.4), target: gAt(g.portal + 10, 0.4), fov: 72, at: gAt(-g.apron - 12, 3) },
+          { name: 'grotto-looking-out', eye: gAt(Math.min(g.length * 0.6, g.portal + 14), 2.6), target: gAt(-g.apron, 0.3), fov: 78, at: gAt(-g.apron - 12, 3) },
+        ] : []
         const at = (along, lift) => {
           const w = shape.toWorld(c, along, shape.centreline(c, along), { x: 0, z: 0 })
           return { x: w.x, y: shape.floorAt(c, along) + lift, z: w.z }
         }
         const inside = Math.min(c.length * 0.5, c.portal + 9)
         return {
-          note: { caverns: wet.length, mouthDepth: +depth(c).toFixed(1), tunnelHeight: c.tunnelHeight, portal: c.portal, length: c.length },
+          note: { caverns: wet.length, floorDepth: +depth(c).toFixed(1), ceilingDepth: +(depth(c) - c.tunnelHeight).toFixed(1), portal: c.portal, length: c.length, grotto: g ? { floorDepth: +depth(g).toFixed(1), portal: g.portal, length: g.length } : null },
           vehicle: at(-c.apron - 14, 3),
           shots: [
             { name: 'cave-looking-out', eye: at(inside, c.tunnelHeight * 0.42), target: at(-c.apron - 6, c.tunnelHeight * 0.5), fov: 78 },
             { name: 'cave-looking-in', eye: at(-c.apron - 5, c.tunnelHeight * 0.45), target: at(c.portal + 8, c.tunnelHeight * 0.5), fov: 70 },
+            ...grotto,
           ],
         }
       }
@@ -131,8 +145,11 @@ try {
         const p0 = s.player.body.translation()
         const bedAt = (x, z) => ({ h: t.heightAt(x, z), gx: (t.heightAt(x + 2, z) - t.heightAt(x - 2, z)) / 4, gz: (t.heightAt(x, z + 2) - t.heightAt(x, z - 2)) / 4 })
         let level = null, east = null, west = null
+        const half = data.size / 2, onTile = v => v - data.size * Math.floor((v + half) / data.size)
         for (let r = 20; r < 900 && !(level && east && west); r += 12) for (let a = 0; a < 6.28; a += 12 / r) {
-          const x = p0.x + Math.cos(a) * r, z = p0.z + Math.sin(a) * r, b = bedAt(x, z), d = sea({ x, z }) - b.h
+          // On the world's own tile: a point past its edge is the same ground, but the vehicle and the drawn terrain are on the tile.
+          const x = onTile(p0.x + Math.cos(a) * r), z = onTile(p0.z + Math.sin(a) * r), b = bedAt(x, z), d = sea({ x, z }) - b.h
+          if (Math.abs(x) > half - 40 || Math.abs(z) > half - 40) continue
           if (d < 3 || d > 6) continue
           const slope = Math.hypot(b.gx, b.gz)
           if (!level && slope < 0.05) level = { x, z, y: b.h }
@@ -187,6 +204,10 @@ try {
     if (!placed) console.log(`${scene} ${size}: the vehicle rests ${off} m from where it was put`)
 
     for (const shot of shots.shots) {
+      if (shot.at) {
+        await page.evaluate(v => { const s = window.mira, V = s.game.camera.position.constructor; s.player.teleport(new V(v.x, v.y, v.z), 0) }, shot.at)
+        await ticks(240)
+      }
       await hour(shot.low ? LOW_SUN : AFTERNOON)
       await page.evaluate(({ eye, target, fov }) => {
         const s = window.mira, V = s.game.camera.position.constructor
