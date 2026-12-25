@@ -30,6 +30,7 @@ import {
 import { noise3 } from './field'
 import { solvedRockAt } from './springSolve'
 import { daylightAt, daylightSteps, openAt } from './daylight'
+import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { HOLE_SKIN_LIFT, LATTICE, realHoleOwnSurface, realHoleSkinFor, realHoleZoneFor, terrainNormalAt, terrainSurfaceAt } from './realHoles'
 
@@ -1285,6 +1286,17 @@ function easeGround(normals: Float32Array, own: Float32Array, lists: readonly nu
       normals[v * 3] = x * inv; normals[v * 3 + 1] = y * inv; normals[v * 3 + 2] = z * inv
     }
   }
+}
+
+/** The cavern nearest the start, by its index in `data.caverns`: the one that is built first. -1 without any. */
+export function nearestCavern(data: TerrainData): number {
+  const start = data.layout.spawns?.[0], x = start ? start.x : 0, z = start ? start.z : 0
+  let nearest = -1, best = Infinity
+  data.caverns?.forEach((c, i) => {
+    const dx = wrapDelta(c.centreX, x, data.size), dz = wrapDelta(c.centreZ, z, data.size), d2 = dx * dx + dz * dz
+    if (d2 < best) { best = d2; nearest = i }
+  })
+  return nearest
 }
 
 /** The same volume in pieces of about `sliceMs`. */

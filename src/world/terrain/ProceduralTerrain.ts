@@ -72,6 +72,7 @@ import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacia
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
+import type { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
@@ -435,6 +436,7 @@ export class ProceduralTerrain implements Terrain {
       this.adoptWorkerGround(ready)
     } else {
       this.data = this.generate()
+      this.useWorkerCaves(null)
       applyRealHoleOpenings(this.data)
     }
     // Fire replaces the old snags and crystal props, including their tree colliders.
@@ -680,9 +682,10 @@ export class ProceduralTerrain implements Terrain {
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera, true, true), 'Benthic reef')
     yield
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look, true), 'Seabed life')
-    // A staged rebuild replants both in its trees stage; until then a replant for the new sea would
+    // A staged rebuild replants both, and the grottos, in its trees stage; until then a replant for the new sea would
     // be on the old ground and thrown away (#904).
-    this.benthic.holdRebuild = this.seabed.holdRebuild = () => this.building !== 0
+    const replantComing = () => this.building !== 0
+    this.benthic.holdRebuild = this.seabed.holdRebuild = replantComing
     yield
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
     this.caveRock = createCaveRock(this.look)
@@ -693,8 +696,9 @@ export class ProceduralTerrain implements Terrain {
     // the entry warm-up returns) the distant caverns wait for that warm-up, which builds them in
     // pieces while the pipelines compile. Left to the game's next update() they were all built in one
     // frame in front of it: 245 ms on a Pixel 11 Pro (#904). A first visit has them to build from the
-    // tap, through a dive or a direct entry that sets no `staged`: there the undrawn world says so (#819).
-    this.caverns.holdFarFlush = () => this.staged || this.building !== 0 || (game as { coveredIdle?: boolean }).coveredIdle === true
+    // tap, through a dive or a direct entry that sets no `staged`: there the undrawn world says so (#904).
+    this.caverns.holdFarFlush = () => this.warmUpComing()
+    this.caverns.fromWorker = this.workerCaves
     yield* this.caverns.rebuildSteps()
     game.add(this.caverns, 'Caverns')
     yield
@@ -710,6 +714,7 @@ export class ProceduralTerrain implements Terrain {
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     yield
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
+    this.grottos.holdRebuild = replantComing
     yield
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
@@ -1173,6 +1178,15 @@ export class ProceduralTerrain implements Terrain {
   private built: Promise<void> = Promise.resolve()
   /** True when the ground is the one in the parameters: no rebuild is queued or in progress. */
   get ready(): boolean { return this.building === 0 && !this.pending }
+
+  /**
+   * True while work with a place in the entry warm-up should wait for it: an entry holds the world,
+   * its ground is still being replaced, or no frame of it is being drawn (#904).
+   */
+  private warmUpComing(): boolean {
+    return this.staged || this.building !== 0 || (this.game as { coveredIdle?: boolean }).coveredIdle === true
+  }
+
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
   whenReady(): Promise<void> { return this.built }
 
@@ -1196,16 +1210,25 @@ export class ProceduralTerrain implements Terrain {
   }
   private static key(seed: number, settings: TerrainSettings): string { return terrainKey(seed, settings) }
 
+  /** The caves the worker is meshing for the ground in use (#904). Null when it was generated here. */
+  private workerCaves: WorkerCaves | null = null
+  private useWorkerCaves(next: WorkerCaves | null): void {
+    if (next !== this.workerCaves) this.workerCaves?.close()
+    this.workerCaves = next
+    if (this.caverns) this.caverns.fromWorker = next
+  }
+
   /**
    * Take a world the terrain worker generated as this terrain's ground. The one place this is done,
    * for the first world (the constructor, #866) and every later one (rebuildSteps), so the two
    * cannot come to disagree about a world's water, seam or openings.
    * Returns the far chunks built with these heights when they may be used, else null: the worker
    * opened the default real holes before it built them, so an explicit `realHoleTrial()` override,
-   * which changes the heights here, leaves them unusable.
+   * which changes the heights here, leaves them unusable, and the caves that follow too.
    */
   private adoptWorkerGround(ready: TerrainResult): RtinBuild | null {
     this.data = ready.data
+    this.useWorkerCaves(realHoleTrial() ? null : ready.caves ?? null)
     configureWorldWater(ready.data.size, this.seed)
     this.syncSurfBreaks(ready.data)
     this.lastSeamCorrection = ready.seam
@@ -1249,11 +1272,15 @@ export class ProceduralTerrain implements Terrain {
       //   downloading. This instance is ended and the next world makes a fresh one (undefined).
       //   A second silent worker in a row is not replaced, which bounds the waiting: no world
       //   waits more than one allowance, and a visit spends at most two on silent workers.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, true).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
-          if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)
+          if (this.prepared.size >= 2) {
+            const [oldest, unused] = this.prepared.entries().next().value!
+            unused.caves?.close()
+            this.prepared.delete(oldest)
+          }
           this.prepared.set(key, { ...result, rtinFinest })
           this.silentWorkers = 0
         } else if ('broken' in result) {
@@ -1395,6 +1422,7 @@ export class ProceduralTerrain implements Terrain {
       }
     } else {
       this.data = this.generate()
+      this.useWorkerCaves(null)
       applyRealHoleOpenings(this.data)
     }
     this.fireFlora?.dispose()
@@ -2585,6 +2613,7 @@ export class ProceduralTerrain implements Terrain {
     this.unsubscribeSeaLevel?.()
     releaseFireHistory(this)
     this.building = 0
+    this.useWorkerCaves(null)
     this.worker?.terminate(); this.worker = null
     remove(this.lodSystem)
     remove(this.volcanics)
