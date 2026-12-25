@@ -12,6 +12,7 @@ import { currentTerrainSettings } from '../../../world/terrain/settings'
 import { createTerrainMaterial } from '../../../world/terrain/material'
 import { paletteFor } from '../../../world/terrain/palettes'
 import type { AlienSkyMesh } from '../../../world/sky/AlienSkyMesh'
+import { sunDayLength, sunTimeOfDay } from '../../../world/sky/skyParams'
 import type { Vec3 } from '../../../world/sky/skyMath'
 import { cameraInWater, liquidDaylight } from '../../../world/water/daylight'
 import { waterSsr } from '../../../world/water/ssr'
@@ -46,6 +47,8 @@ export interface VignetteSet {
   planet: string
   /** Where the sun stands, degrees: 0 is behind the subject (-Z), 90 is to the right. */
   sun: { bearing: number; height: number }
+  /** The hour that anything keeping the planet's time stands at. The clock is stopped there, so a picture is the same on every visit. */
+  hour?: number
   eye: Point
   look: Point
   fov?: number
@@ -138,6 +141,8 @@ export type BuiltSet = Awaited<ReturnType<ReturnType<typeof createStudio>['build
 async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer, mobile: boolean, lights: ReturnType<typeof createLight>,
   earth: () => ReturnType<typeof createTerrainMaterial>, still: () => ReturnType<typeof createWaterSurface>) {
   applyPlanet(set.planet, 7, { source: 'preset', fresh: true, nameSeed: 1, resetWorld: true })
+  sunDayLength.value = 0
+  sunTimeOfDay.value = set.hour ?? 12
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(set.fov ?? 34, 16 / 9, .2, 22000)
   camera.position.set(...set.eye)

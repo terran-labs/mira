@@ -32,7 +32,7 @@ export default {
   planet: 'volcanic',
   sun: { bearing: 292, height: 9 },
   eye: [-1.1, 1.05, 5.4], look: [.1, .72, -.3], fov: 35,
-  ground, fine: 9, shadow: 7, at: 3.1,
+  ground, exposure: 1.4, fine: 9, shadow: 7, at: 3.1,
   furnish({ mobile, add }) {
     const palette = volcanicMaterials(mobile), batch = new FaunaBatch(), group = new THREE.Group()
     const coat = { mobile, batch, palette, random: randomStream(863) }

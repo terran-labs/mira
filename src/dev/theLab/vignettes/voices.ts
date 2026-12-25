@@ -25,7 +25,7 @@ function voice(colour: number, from: THREE.Vector3, to: THREE.Vector3) {
 
 export default {
   planet: 'archipelago',
-  sun: { bearing: 52, height: 13 },
+  sun: { bearing: 130, height: 26 },
   eye: [-.35, 1.9, 10.6], look: [.05, 1.15, 0], fov: 39,
   ground, exposure: .92, fine: 16, sea: -1.1, shadow: 12, at: .1,
   async furnish(stage) {

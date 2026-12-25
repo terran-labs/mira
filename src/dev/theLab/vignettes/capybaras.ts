@@ -25,8 +25,8 @@ const grove: readonly Shroom[] = [
 
 export default {
   planet: 'swamp',
-  sun: { bearing: 74, height: 21 },
-  eye: [-.5, .95, 7.3], look: [.12, .78, -.2], fov: 34,
+  sun: { bearing: 230, height: 24 },
+  eye: [-3.4, .95, 4.3], look: [-.25, 1.13, -.49], fov: 26,
   // Two minutes of their day: grazing, a rest facing the water with the heron up, and the swim.
   ground, fine: 9, sea: 0, shadow: 9, at: 67.4,
   furnish(stage) {

@@ -16,12 +16,13 @@ import { starRadiance } from '../../../world/sky/airlessLighting'
 import { dimAmount, dimLight, lightDimContrast } from '../../../world/sky/dimLight'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from '../../../world/sky/SkyEnvironmentMap'
 import {
-  TWILIGHT_LEVEL, autoExposure, betaM, betaR, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, nightTint,
+  TWILIGHT_LEVEL, autoExposure, betaM, betaR, glowTint, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, nightTint,
   sanitizeRGB, sunE, sunlightColor, twilightAmount, twilightTint, type Vec3,
 } from '../../../world/sky/skyMath'
 import {
   cloudCoverage, currentSkyParams, skyAurora, skyAutoExposure, skyExposure, skyStars, sunAmbient, sunIntensity, sunStarlight,
 } from '../../../world/sky/skyParams'
+import { duskTint } from '../../../world/sky/planetaryAtmo'
 import { STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor } from '../../../world/sky/starlightNight'
 import { skyAccessLight } from '../../../world/terrain/caves/skyAccessNodes'
 
@@ -55,6 +56,8 @@ function lightSet(sky: AlienSkyMesh, reflections: SkyEnvironmentMap, held: THREE
   sky.betaM.value.fromArray(betaM(params))
   sky.betaR.value.fromArray(betaR(params))
   sky.mieDirectionalG.value = params.mieDirectionalG
+  sky.glowTint.value.fromArray(glowTint(params))
+  sky.duskTint.value.fromArray(duskTint(params))
   sky.twilightColor.value.fromArray(twilightTint(params)).multiplyScalar(air * twilightAmount(sun[1]) * TWILIGHT_LEVEL)
   sky.nightColor.value.fromArray(nightTint(params)).multiplyScalar(air * night * .08 * params.nightBrightness)
   sky.starExposure.value = exposure

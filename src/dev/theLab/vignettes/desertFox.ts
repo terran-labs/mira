@@ -18,12 +18,12 @@ const place = (x: number, z: number): DrylandPlan => ({ seed: 863, town: false, 
 
 export default {
   planet: 'desert',
-  sun: { bearing: 306, height: -4.5 },
-  eye: [-1.35, .46, .5], look: [-.02, .24, -1.35], fov: 32,
-  ground, fine: 4, shadow: 3, at: 15,
+  sun: { bearing: 330, height: -3 },
+  eye: [-1.35, .3, .5], look: [-.157, .27, -1.695], fov: 24,
+  ground, fine: 4, exposure: 3.8, shadow: 3, at: 15,
   furnish({ mobile, add }) {
     const palette = materials(mobile, true), batch = new FaunaBatch(), group = new THREE.Group()
-    const animals = ([['fox', fennecFox, place(1.9, 0)], ['jerboa', jerboa, place(2.22, -2.5)]] as const).map(([role, build, site], i) => {
+    const animals = ([['fox', fennecFox, place(1.9, 0)], ['jerboa', jerboa, place(2.087, -3.437)]] as const).map(([role, build, site], i) => {
       const root = new THREE.Group(), frame = newFrame()
       root.name = role
       group.add(root)

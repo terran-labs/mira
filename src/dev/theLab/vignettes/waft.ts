@@ -15,9 +15,9 @@ const grove: readonly Shroom[] = [
 
 export default {
   planet: 'swamp',
-  sun: { bearing: 64, height: 6 },
+  sun: { bearing: 140, height: 22 },
   eye: [1.5, 1.75, 6.1], look: [.05, 1.85, .05], fov: 40,
-  ground, fine: 9, exposure: 1.3, shadow: 8, at: 12.6,
+  ground, fine: 9, exposure: 1.15, shadow: 8, at: 12.6,
   furnish(stage) {
     const { mobile, night, add } = stage
     const waft = createWaftStudy(1098, mobile ? 'phone' : 'near')

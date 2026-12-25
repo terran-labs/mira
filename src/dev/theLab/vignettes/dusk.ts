@@ -24,7 +24,7 @@ export default {
   planet: 'alpine',
   sun: { bearing: 312, height: 4.5 },
   eye: [-4.9, 1.75, 9.6], look: [.5, 2.75, -4], fov: 46,
-  ground, fine: 24, exposure: 1.35, shadow: 30, at: .1,
+  ground, fine: 24, exposure: 2.6, shadow: 30, at: .1,
   async furnish(stage) {
     const atlas = coniferAtlas(), needles = coniferMaterial(atlas)
     for (const [form, seed, x, z, size] of trees) {
@@ -38,7 +38,7 @@ export default {
       stage.add(mesh, () => geometry.dispose())
     }
     stage.free(() => { needles.dispose(); atlas.dispose() })
-    const buggy = await parkVehicle(stage, 'buggy', .5, .4, -2.45, true)
+    const buggy = await parkVehicle(stage, 'buggy', .5, .4, -2.45, false)
     return (_seconds, dt) => buggy(dt)
   },
 } satisfies VignetteSet

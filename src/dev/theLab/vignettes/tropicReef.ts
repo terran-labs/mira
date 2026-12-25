@@ -30,7 +30,7 @@ const coral: readonly (readonly [number, number, number, number, number])[] = [
 export default {
   planet: 'archipelago',
   sun: { bearing: 140, height: 58 },
-  eye: [.12, .92, 2.75], look: [.02, .27, -.35], fov: 40,
+  eye: [.06, .75, 2.3], look: [-.02, .24, -.3], fov: 40,
   ground, fine: 5, sea: SEA, shadow: 5, at: 6.4,
   underwater: { daylight: .85, haze: .052, tint: 0x4fc6cf, deep: 0x0c5a78 },
   furnish({ camera, mobile, add }) {
