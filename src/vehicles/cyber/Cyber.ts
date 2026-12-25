@@ -583,6 +583,7 @@ export class Cyber extends Vehicle {
   }
 
   protected override bodyMass(): number { return this.massUnits }
+  protected override hasTireSolidContact(): boolean { return this.omniTireContacts > 0 }
 
   protected override applyColors(): void {
     this.fbBase[0]?.set(this.colors.body)
@@ -1178,7 +1179,7 @@ export class Cyber extends Vehicle {
     this.omniTireContacts = 0
     this.omniTireDepth = 0
     let shoulderBit = false
-    if (!build.isTracks) {
+    if (!build.isTracks && driven && (this.isLocal || this.botDriven) && !this.isFlipping) {
       for (let i = 0; i < n; i++) {
         const wheel = this.wheels[i], ow = this.omniWheels[i]
         ow.lx = wheel.side * hubX

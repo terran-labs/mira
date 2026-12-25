@@ -284,10 +284,11 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     const ax = w.side * wsx, ay = w.side * wsy, az = w.side * wsz
     const sax = -wsx, say = -wsy, saz = -wsz
 
-    // Fast path during normal upright driving: when suspension already grounded this wheel,
-    // cast only a single short outward sidewall ray from hub H to catch cliff/boulder scrapes
-    // (`normal . up < groundMin`). Hits nothing on open ground -> zero cost and zero handling change.
-    if (uprightMode && w.groundedBySuspension) {
+    // Fast path during normal upright driving (whether grounded or mid-jump/drop landing):
+    // floor contacts (`normal . up >= groundMin`) belong strictly to downward suspension so
+    // high-speed landings, slides, and bumps stay bit-for-bit untouched. Cast only a single short
+    // outward sidewall ray from hub H to catch vertical cliff/boulder scrapes (`normal . up < groundMin`).
+    if (uprightMode) {
       RAY_ORIGIN.x = hx; RAY_ORIGIN.y = hy; RAY_ORIGIN.z = hz
       RAY_DIR.x = ax; RAY_DIR.y = ay; RAY_DIR.z = az
       const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, hw, true, flags, TERRAIN_GROUPS, body, slot)

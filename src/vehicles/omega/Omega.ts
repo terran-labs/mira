@@ -612,6 +612,7 @@ export class Omega extends Vehicle {
   override waitForCoveredBody(): Promise<boolean> { return this.sculpting.then(ok => ok && !this.gone) }
 
   protected override bodyMass(): number { return this.massUnits }
+  protected override hasTireSolidContact(): boolean { return this.omniTireContacts > 0 }
   protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent, this.colors.trim) }
 
   /** A wheel's radius now; for a track pod, from its hub down to the bottom of its belt. */
@@ -1112,7 +1113,7 @@ export class Omega extends Vehicle {
     this.shoulderEase = tilted && asking && !inLiquid ? Math.min(1, this.shoulderEase + dt / SHOULDER_EASE) : 0
     this.omniTireContacts = 0
     this.omniTireDepth = 0
-    if (!pods) {
+    if (!pods && driven && (this.isLocal || this.botDriven) && !this.isFlipping) {
       const hw = OMEGA.wheelWidth * build.width * (1 + (omegaTireScale.value - 1) * 0.5) * 0.5
       for (let i = 0; i < n; i++) {
         const wheel = this.wheels[i], ow = this.omniWheels[i]

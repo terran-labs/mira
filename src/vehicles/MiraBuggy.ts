@@ -1121,6 +1121,7 @@ export class MiraBuggy extends Vehicle {
   private readonly vFly = new THREE.Vector3()
 
   protected override bodyMass(): number { return this.ub.mass || this.body.mass() }
+  protected override hasTireSolidContact(): boolean { return this.omniTireContacts > 0 }
 
   protected applyForces(dt: number): void {
     for (let i = 0; i < this.wheelCount; i++) this.lastSteer[i] = this.steer[i]
@@ -1733,7 +1734,7 @@ export class MiraBuggy extends Vehicle {
     this.omniTireContacts = 0
     this.omniTireDepth = 0
     const rawThrottle = Math.abs(this.input.y) > THROTTLE_DEADZONE ? this.input.y : 0
-    if (podReach === 0 && !this.areWingsOpen) {
+    if (podReach === 0 && !this.areWingsOpen && (this.isLocal || this.botDriven) && !this.isFlipping) {
       for (let i = 0; i < this.wheelCount; i++) {
         const wheel = this.wheels[i], ow = this.omniWheels[i]
         const hitD = this.hitDistance[i]
