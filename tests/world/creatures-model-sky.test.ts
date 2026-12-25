@@ -127,6 +127,14 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
           }
         }
         expect(bound.size).toBe(bones.length)
+        // A caller without a direction cue keeps the same pose as a held wing.
+        const held = { ...soar, flap: .7, flex: .15 }
+        bird.pose(held, 2)
+        top.updateMatrixWorld(true)
+        const still = bones.map(b => b.matrixWorld.clone())
+        bird.pose({ ...held, strokeSpeed: 0 }, 2)
+        top.updateMatrixWorld(true)
+        expect(bones.every((b,i) => b.matrixWorld.equals(still[i]))).toBe(true)
         const folds = [meshes[0], meshes[2], meshes[3]].map(mesh => checkFold(mesh, bird.span))
         // The shoulder rolls through most of its turn just as the feet
         // settle. Sample that last turn with both flat and raised wings.

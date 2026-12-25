@@ -65,6 +65,8 @@ describe('creatures-sky', () => {
           expect(pose.spread * (1 - pose.tuck), `${name} wings at ${t.toFixed(1)} s`).toBeGreaterThan(.6)
         }
         const b = birdPoseFrom(pose, t, 3, .1, .5, bird)
+        if (!Object.is(b.flap, Math.sin((t + .5) * 3 * Math.PI * 2) * pose.flapping)) throw Error('Changed the original wingbeat')
+        if (b.strokeSpeed !== Math.cos((t + .5) * 3 * Math.PI * 2) * pose.flapping) throw Error('Stale wingbeat direction')
         for (const v of Object.values(b)) expect(Number.isFinite(v)).toBe(true)
         Object.assign(before, pose)
       }
