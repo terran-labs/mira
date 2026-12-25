@@ -25,6 +25,7 @@
 import { sealSeam } from './sampler'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
+import { standingForestPasses } from './standingForest'
 import { playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } from './playerPaths'
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
@@ -400,9 +401,9 @@ export interface GenerateOptions {
   resolution?: number
   /** Replace the pass list (tests, future features). Defaults to defaultPasses(). */
   passes?: TerrainPass[]
-  /** Ground the player shaped by hand, applied once the planet has placed everything but its plants (sculpt.ts). */
+  /** Ground the player shaped by hand, applied once the planet has placed everything (sculpt.ts). */
   sculpt?: readonly SculptStamp[]
-  /** Plants the player painted by hand, applied straight after the forest (scatter.ts). */
+  /** Plants the player painted by hand, applied last (scatter.ts). */
   scatter?: readonly ScatterStamp[]
   /** Ground painted trees keep off that the terrain does not hold: the player's built pieces (scatter.ts). */
   scatterKeepOut?: readonly KeepOut[]
@@ -1581,8 +1582,8 @@ function now(): number {
 
 /**
  * The planet as it stood before a player's work went onto it, kept from the last shaped world (#542).
- * Every edit of one world starts from the same planet, so the next one starts from a copy of this and
- * runs only the player's passes and the forest. One world's worth, and only once something is shaped.
+ * Every edit of one world starts from the same planet, so each one starts from a copy of this and
+ * runs only the player's passes. One world's worth, and only once something is shaped.
  */
 let lastPlanet: { key: string; data: TerrainData } | null = null
 /** Forget it, so the next world is generated whole (tests compare the two). */
@@ -1617,7 +1618,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   }
   const finish = (data: TerrainData): TerrainData => {
     if (!after.length) return complete(data, after)
-    const made = options.made ? complete(structuredClone(data), base.slice(planet.length)) : undefined
+    const made = options.made ? complete(structuredClone(data), []) : undefined
     // Closed at the edge the way the finished world is, before a brush copies one side onto the other:
     // or one stroke anywhere shifts the ground all along the edge.
     sealSeam(data)
@@ -1649,8 +1650,13 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     layout, timings,
   }
   run(data, planet)
-  if (key) lastPlanet = { key, data: structuredClone(data) }
-  return finish(data)
+  if (!key) return finish(data)
+  // The first edit starts from a copy too: what is worked out once for a world object (its lakes, its
+  // occupied ground) was worked out here before the player's water and pieces existed.
+  lastPlanet = { key, data }
+  const edited = structuredClone(data)
+  edited.timings = timings
+  return finish(edited)
 }
 
 /**
@@ -1658,11 +1664,11 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
  * (sculpt.ts), roads and rivers (playerPaths.ts), painted plants (scatter.ts). With none of these the
  * list is returned unchanged.
  *
- * The planet comes first and whole: its ground, roads, water, landmarks, caves and bases. Only then
- * does the player's work go on, and the forest last, on the ground as it now is. So an edit changes
- * the ground it touches: nothing the planet placed can move because of it (heldGround.ts). It also
- * means everything before the first player pass is the same at every edit of one world, so it is worked
- * out once (lastPlanet).
+ * The planet comes first and whole: its ground, roads, water, landmarks, caves, bases and forest. Only
+ * then does the player's work go on, and each tree it touched is asked whether it still stands. So an
+ * edit changes the ground it touches: nothing the planet placed can move because of it (heldGround.ts,
+ * standingForest.ts). It also means everything before the first player pass is the same at every edit
+ * of one world, so it is worked out once (lastPlanet).
  */
 export function playerPasses(base: TerrainPass[], options: PlayerWork): TerrainPass[] {
   const { planet, after } = splitPasses(base, options)
@@ -1680,14 +1686,18 @@ function splitPasses(base: TerrainPass[], options: PlayerWork): { planet: Terrai
   if (options.sculpt?.length && hasPonds(options.sculpt)) ground.push(pondPass(options.sculpt))
   // Rivers last: one ends in the lakes, ponds and rivers already there.
   if (options.paths?.s.length) ground.push(playerRiversPass(options.paths, options.pathTuning))
-  // The world's own trees keep off the player's built pieces: straight after the forest.
+  // The world's own trees keep off the player's built pieces: once they stand on the ground as it now is.
   const plants: TerrainPass[] = options.scatterKeepOut?.length ? [keepOffPass(options.scatterKeepOut)] : []
   // Painted plants after every generated one stands.
   if (options.scatter?.length) plants.push(scatterPass(options.scatter, options.scatterKeepOut ?? []))
   if (!ground.length && !plants.length) return { planet: base, after: [] }
-  const forest = base.indexOf(forestPass)
-  const at = forest >= 0 ? forest : base.length
-  return { planet: base.slice(0, at), after: [...ground, ...base.slice(at), ...plants] }
+  // The forest is planted on the world as it was made. After a stroke it is only asked to stand (standingForest.ts).
+  if (ground.length && base.includes(forestPass)) {
+    const { remember, settle } = standingForestPasses()
+    ground.unshift(remember)
+    ground.push(settle)
+  }
+  return { planet: base, after: [...ground, ...plants] }
 }
 
 /** Order-sensitive checksum of the heights, handy for comparing worlds across machines. */
