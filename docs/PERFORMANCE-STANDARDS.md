@@ -569,9 +569,19 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
   resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).
+- **Auto raises the graphics level only behind an entry into another world (the coordinator, 25 December
+  2026, `#932`; `Game.takeEntryClimb`).** A level needs the whole world prepared, which that entry does
+  already. It still costs the player about 5 s more from Medium to High (14.6 s against 9.2 s) and 4 s more
+  from High to Cinematic (14.5 s against 10.7 s), once for each level: Nexus, headless Chrome, WebGPU,
+  shaders new to the machine, two runs each at load 31 to 43 on 32 cores, 25 December 2026. Nothing climbs
+  in the lobby, on a flight or on a return to the world just left, which is given back at the level it was
+  left at. WebGL 2 does not climb there: Low to Medium took 35.3 and 36.4 s against 27.4 s (same machine and
+  day, load 28 to 36). Phones and tablets do not until one has been measured. In
+  play Auto only goes back up to a level it has just dropped from (`canClimbVisible`). Held by
+  `tests/core/galaxy-draw-hold.test.ts`.
 - **An entry in the dark prepares shadows too (24 December 2026, `#1046`).** The game draws no sun
   shadow maps while the sun is down (`#808`). Every draw made only to prepare shaders (the covered
-  entry, a quality change behind its veil, a climb) draws them anyway at zero strength, so no
+  entry, a quality change behind its veil) draws them anyway at zero strength, so no
   caster's shadow shader is left to build in play when the light returns (`Game.preparingDraws`,
   `src/world/Environment.ts`, held by `tests/sky/night-lighting-pacing-808.test.ts`).
 - **Planet selection (owner, 6 December 2026, issue #406).** The galaxy camera has the
