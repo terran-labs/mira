@@ -99,6 +99,8 @@ export const GEOMORPH = {
   /** Erosion filter: couloir spacings (metres, each dividing the tile) and depth per metre of spacing. */
   gullySpacings: [64, 32, 16] as readonly number[],
   gullyDepth: 0.3,
+  /** Maximum extra incision of the broad channels on smooth lower rock, metres. Zero leaves the face alone. */
+  lowerGully: 0,
   /** Rock strata: how far (in bands) the beds are folded, and the fold's wavelength as cells per tile. */
   strataWarp: 0.9,
   strataCells: 6,
@@ -412,6 +414,7 @@ export const GLACIATED = {
   detail: 0.1,
   sharpen: 0.5,
   gullyDepth: 0.06,
+  lowerGully: 7,
 } as const
 
 /**
@@ -1073,6 +1076,7 @@ function erosionPass(
   active: Uint8Array, rowHas: Uint8Array,
   pAbs: Float64Array, padStride: number,
   n: number, cell: number, spacing: number, gullyDepth: number,
+  channels?: Uint8Array,
 ) {
   const reach = 1.5 * spacing, reach2 = reach * reach, inv = 1 / spacing
   const depthScale = gullyDepth * spacing
@@ -1125,6 +1129,8 @@ function erosionPass(
       }
       if (!(weights > 0)) continue
       const g = sum / weights
+      // Keep only the hollows of the coarse field, before the low apron fades them.
+      if (channels && g < 0) channels[k] = Math.round(-255 * g)
       const shaped = g >= 0 ? 0.55 * g : g
       let a = (slope - 0.15) * invSlopeSpan; a = a >= 1 ? 1 : a * a * (3 - 2 * a)
       let b = (r - 4) * inv56; b = b >= 1 ? 1 : b * b * (3 - 2 * b)
@@ -1145,6 +1151,7 @@ function erosionPass(
 function erosionFilter(
   relief: Float64Array, n: number, cell: number, size: number, seed: number,
   T: Tuning, spacings: readonly number[], finalNeedMask?: Uint8Array | null,
+  channels?: Uint8Array,
 ) {
   const validSpacings: number[] = []
   for (const spacing of spacings) {
@@ -1199,7 +1206,8 @@ function erosionFilter(
       rowHas[j] = any
     }
 
-    erosionPass(relief, gx, gz, active, rowHas, pAbs, padStride, n, cell, spacing, T.gullyDepth)
+    erosionPass(relief, gx, gz, active, rowHas, pAbs, padStride, n, cell, spacing, T.gullyDepth,
+      spacing === 64 ? channels : undefined)
   }
 }
 
@@ -2234,7 +2242,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   }
 
   // The erosion filter's broadest octave on the 8 m lattice; the finer ones on the 4 m grid.
-  erosionFilter(newRelief, fineN, fineCell, size, seed + 101, T, T.gullySpacings.slice(0, 1))
+  const channels = T.glaciate && T.lowerGully > 0 ? new Uint8Array(fineCount) : undefined
+  erosionFilter(newRelief, fineN, fineCell, size, seed + 101, T, T.gullySpacings.slice(0, 1), null, channels)
   const reliefUp = upsample(newRelief, fineN, upsampleRows)
   erosionFilter(reliefUp, span, cell, size, seed + 101, T, T.gullySpacings.slice(1), composeNeed)
   lap('erosionFilter')
@@ -2324,9 +2333,13 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       }
     }
   }
+  if (channels) {
+    lap('compose')
+    cutLowerGullies(grid, channels, reliefUp, options, sideValleys, cirques, T)
+  }
   for (let j = 0; j < resolution; j++) heights[j * resolution + span] = heights[j * resolution]
   for (let i = 0; i < resolution; i++) heights[span * resolution + i] = heights[i]
-  lap('compose')
+  lap(channels ? 'lowerGully' : 'compose')
   ledges?.audit?.print()
   return {
     fineN, floor, relief: newRelief,
@@ -2334,4 +2347,105 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     cirques: cirques.map(c => ({ x: c.i * fineCell - size / 2, z: c.j * fineCell - size / 2, radius: c.radius })),
     sideValleys, wallHigh, shoreRoom,
   }
+}
+
+// Follow a hollow on the 8 m lattice down the actual flank. Its strongest
+// sample may land on a lip, so try the next sample along the channel if
+// the slope there is already broken. Only successful cuts reserve room.
+function cutLowerGullies(grid: GeomorphGrid, channels: Uint8Array, relief: Float64Array, options: GeomorphOptions,
+  valleys: { x: number; z: number; ux: number; uz: number; length: number; halfWidth: number }[],
+  cirques: { i: number; j: number; radius: number }[], T: Tuning) {
+  const { cell, size, resolution, heights } = grid
+  const m = resolution - 1, n = m >> 1
+  const delta = (x: number) => x - size * Math.round(x / size)
+  const h = (i: number, j: number) => heights[wrapIndex(j, m) * resolution + wrapIndex(i, m)]
+  const grade2 = (i: number, j: number) => {
+    const x = h(i + 1, j) - h(i - 1, j), z = h(i, j + 1) - h(i, j - 1)
+    return x * x + z * z
+  }
+  const face = (1.25 * cell) ** 2 // central difference over two cells, about 32 degrees
+  const gentle = (0.5 * cell) ** 2 // spare every neighbour of a 14 degree crossing
+  const reach = Math.max(1, Math.round(12 / cell))
+  const cuts: number[] = [], targets: number[] = []
+  const sites: { x: number; z: number; ax: number; az: number; crossing: number }[] = []
+  const candidates: number[] = []
+  for (let k = 0; k < channels.length; k++) {
+    if (channels[k] < 80) continue
+    const rise = relief[2 * (k % n) + 2 * m * Math.floor(k / n)]
+    if (rise >= 26 && rise <= 0.36 * T.summit) candidates.push(k)
+  }
+  candidates.sort((a, b) => channels[b] - channels[a])
+  stations: for (const k of candidates) {
+    const strength = channels[k]
+    const ci = k % n, cj = (k - ci) / n
+    const i = ci * 2, j = cj * 2, y = h(i, j), rise = relief[j * m + i]
+    const l = h(i - reach, j), r = h(i + reach, j), a = h(i, j - reach), b = h(i, j + reach)
+    // Already broken at 24 m, or a shoulder with no continuous slope.
+    if (Math.max(Math.abs(l + r - 2 * y), Math.abs(a + b - 2 * y)) > 6) continue
+    const length = Math.sqrt((r - l) ** 2 + (b - a) ** 2)
+    const grade = length / (2 * cell * reach)
+    if (grade < 0.8 || grade > 1.8) continue
+    const ax = (r - l) / length, az = (b - a) / length
+    const x = i * cell - size / 2, z = j * cell - size / 2
+    const halfWidth = 8 + 6 * hash01(ci, cj, options.seed)
+    const down = Math.min(40, (rise - 10) / grade), up = Math.min(44, (T.summit * 0.56 - rise) / grade)
+    if (down + up < 44) continue
+    // The mouth flares downhill. Include that flare in every exclusion.
+    const radius = Math.sqrt(Math.max(up, down) ** 2 + 14 ** 2)
+    for (const pad of options.pads) if (delta(x - pad.x) ** 2 + delta(z - pad.z) ** 2 < (90 + radius) ** 2) continue stations
+    for (const o of options.keep ?? []) if (delta(x - o.x) ** 2 + delta(z - o.z) ** 2 < (o.radius + radius) ** 2) continue stations
+    for (const c of cirques) {
+      if (delta((i - 2 * c.i) * cell) ** 2 + delta((j - 2 * c.j) * cell) ** 2 < (c.radius + radius) ** 2) continue stations
+    }
+    for (const v of valleys) {
+      const dx = delta(x - v.x), dz = delta(z - v.z)
+      const t = clamp(dx * v.ux + dz * v.uz, 0, v.length)
+      if ((dx - t * v.ux) ** 2 + (dz - t * v.uz) ** 2 < (v.halfWidth + radius) ** 2) continue stations
+    }
+    // Keep a shallow 24 m crossing. Follow the nearest crossing on this
+    // face at one in seven along the strike. Leave the turn intact if
+    // that traverse would have to leave the available length of rock.
+    let crossing = y - rise + 32, nearest = 128 ** 2
+    for (const s of sites) {
+      const dx = delta(x - s.x), dz = delta(z - s.z), d2 = dx * dx + dz * dz
+      if (d2 < 40 ** 2) continue stations
+      if (d2 >= nearest || ax * s.ax + az * s.az < 0.8) continue
+      const along = dz * s.ax - dx * s.az
+      if (Math.abs(along) < 32) continue stations
+      crossing = s.crossing + along / 7
+      nearest = d2
+    }
+    const pass = (crossing - y) / grade
+    if (pass < 12 - down || pass > up - 12) continue
+    const depth = Math.min(8, T.lowerGully) * (0.7 + 0.3 * smoothstep(80, 155, strength))
+    const cells = Math.ceil(radius / cell), start = cuts.length
+    let deepest = 0
+    for (let dj = -cells; dj <= cells; dj++) for (let di = -cells; di <= cells; di++) {
+      const s = (di * ax + dj * az) * cell
+      if (s <= -down || s >= up) continue
+      const t = (dj * ax - di * az) * cell
+      const width = clamp(halfWidth * (1 - 0.2 * s / up), 8, 14)
+      if (Math.abs(t) >= width) continue
+      const p = wrapIndex(i + di, m), q = wrapIndex(j + dj, m)
+      const g = grade2(p, q)
+      if (g <= face || Math.min(grade2(p - 1, q), grade2(p + 1, q), grade2(p, q - 1), grade2(p, q + 1)) <= gentle) continue
+      const here = relief[q * m + p]
+      if (here > 0.56 * T.summit || here < 10) continue
+      const ground = h(p, q)
+      if (Math.abs(h(p - reach, q) + h(p + reach, q) - 2 * ground) > 6 ||
+        Math.abs(h(p, q - reach) + h(p, q + reach) - 2 * ground) > 6) continue
+      const across = 1 - smoothstep(0, width, Math.abs(t))
+      const ends = smoothstep(0, 12, Math.min(down + s, up - s, here - 10, T.summit * 0.56 - here))
+      const bridge = smoothstep(12, 24, Math.abs(s - pass - t / (7 * grade)))
+      const cut = across * ends * (Math.min(1, depth) + Math.max(0, depth - 1) * bridge) * smoothstep(face, 2 * face, g)
+      if (cut <= 0) continue
+      deepest = Math.max(deepest, cut)
+      cuts.push(q * resolution + p)
+      targets.push(ground - cut)
+    }
+    if (deepest < Math.min(4, depth)) { cuts.length = targets.length = start; continue }
+    sites.push({ x, z, ax, az, crossing })
+  }
+  // All grade checks above see the same untouched stencil.
+  for (let k = 0; k < cuts.length; k++) heights[cuts[k]] = Math.min(heights[cuts[k]], targets[k])
 }
