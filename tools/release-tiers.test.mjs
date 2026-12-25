@@ -145,17 +145,21 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
 })
 
 test('describeUltraProbe names what Ultra built, and never reads an unfinished run as clean', () => {
-  const run = (built) => `webgpu: GL errors by phase {}\nwebgpu: built in play ${built}\nwebgpu: page errors 0 []`
-  assert.equal(describeUltraProbe(run('0 {}'), 0), 'Ultra, report only: 0 built in play')
+  const bare = (built) => `webgpu: GL errors by phase {}\nwebgpu: built in play ${built}\nwebgpu: page errors 0 []`
+  const entered = 'second world entered: archipelago, throttle held 30 s, ended 412 m from the start'
+  const run = (built) => `webgpu: ${entered}\n${bare(built)}`
+  assert.equal(describeUltraProbe(run('0 {}'), 0), `Ultra, report only: 0 built in play; ${entered}`)
+  // Silence about the second world is not success.
+  assert.equal(describeUltraProbe(bare('0 {}'), 0), 'Ultra, report only: LOOK AT THIS: no word of the second world')
   assert.equal(
     describeUltraProbe(run('3 {"effects dropped":["graph a","pipeline a"],"effects back":["graph b"]}'), 1),
-    'Ultra, report only: LOOK AT THIS: 3 built in play (effects dropped 2, effects back 1)',
+    `Ultra, report only: LOOK AT THIS: 3 built in play (effects dropped 2, effects back 1); ${entered}`,
   )
   assert.match(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), /did not finish \(exit 1\)/)
   assert.match(describeUltraProbe(run('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
   assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${run('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
-  assert.equal(describeUltraProbe(run('2 {"second world":["graph canopy","pipeline canopy"]}'), 1), 'Ultra, report only: LOOK AT THIS: 2 built in play (second world 2)')
-  assert.match(describeUltraProbe(`webgpu: second world did not happen (archipelago was not entered in 120 s)\n${run('0 {}')}`, 1), /LOOK AT THIS: second world did not happen/)
+  assert.equal(describeUltraProbe(run('2 {"second world":["graph canopy","pipeline canopy"]}'), 1), `Ultra, report only: LOOK AT THIS: 2 built in play (second world 2); ${entered}`)
+  assert.match(describeUltraProbe(`webgpu: second world did not happen (archipelago was not entered in 120 s)\n${bare('0 {}')}`, 1), /LOOK AT THIS: second world did not happen [^;]*$/)
 })
 
 test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {

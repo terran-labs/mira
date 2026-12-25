@@ -221,8 +221,10 @@ export function describeUltraProbe(output, exitCode) {
     const phases = Object.entries(JSON.parse(built[2])).map(([phase, what]) => `${phase} ${what.length}`)
     notes.unshift(`${built[1]} built in play (${phases.join(', ')})`)
   }
+  const second = /^webgpu: (second world entered: .*)$/m.exec(clean)?.[1]
+  if (!second && !notes.some((note) => note.startsWith('second world'))) notes.push('no word of the second world')
   if (!notes.length && exitCode !== 0) notes.push(`0 built in play, but the probe failed (exit ${exitCode}); see its output`)
-  return `Ultra, report only: ${notes.length ? `LOOK AT THIS: ${notes.join('; ')}` : '0 built in play'}`
+  return `Ultra, report only: ${notes.length ? `LOOK AT THIS: ${notes.join('; ')}` : '0 built in play'}${second ? `; ${second}` : ''}`
 }
 
 /**

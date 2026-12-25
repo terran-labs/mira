@@ -171,9 +171,14 @@ if (second) {
   const arrived = await page.waitForFunction((was) => window.mira.params.get('terrain.look').value !== was && window.mira.shell.playing && !window.mira.shell.transitioning, look, { timeout: 120000 }).then(() => true, () => false)
   // A world that was never entered proves nothing, so it fails instead of passing quietly.
   if (!arrived) { failed = true; console.log(`${label}: second world did not happen (${second} was not entered in 120 s)`) }
+  const place = () => page.evaluate(() => { const { x, y, z } = window.mira.player.body.translation(); return { x, y, z, look: window.mira.params.get('terrain.look').value } })
+  const from = await place()
   await page.keyboard.down('KeyW')
   await page.waitForTimeout(30000)
   await page.keyboard.up('KeyW')
+  const to = await place()
+  // Said out loud, so a release reads that it happened and not only that nobody complained.
+  if (arrived) console.log(`${label}: second world entered: ${to.look}, throttle held 30 s, ended ${Math.round(Math.hypot(to.x - from.x, to.z - from.z))} m from the start`)
 }
 const log = await page.evaluate(() => window.__glErrors)
 const byPhase = {}
