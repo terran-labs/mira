@@ -1,7 +1,8 @@
 /**
  * Goat trails (#820). The bugs a player would see: a trail that wanders off where no goat ever
- * walks, a world with goats and no trails, grass left standing on the worn tread, or trails that
- * change the ground a vehicle drives on.
+ * walks, a world with goats and no trails, grass left standing on the worn tread, trails that
+ * change the ground a vehicle drives on, a trail that jumps metres in one step and draws a dark
+ * wedge across the snow, or a strip of brown soil lying on snow.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaParams'
@@ -11,7 +12,8 @@ import { applyPlanet } from '../../src/world/planets'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { PINCH_REACH, TrailMap, goatTrailLines, treadsTrail } from '../../src/world/terrain/goatTrails/lines'
-import { goatTrailWidth } from '../../src/world/terrain/goatTrails/GoatTrails'
+import { GoatTrails, goatTrailWidth, ribbon } from '../../src/world/terrain/goatTrails/GoatTrails'
+import * as THREE from 'three/webgpu'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
@@ -73,9 +75,29 @@ describe('goat trails', () => {
         }
       }
       expect(through, 'trail points over a trunk').toBe(0)
+      // No trail jumps or doubles back: the ribbon stretched or folded there and showed as a dark wedge.
+      const steps1 = lines.flatMap(({ pts: p }) => Array.from({ length: p.length / 2 - 1 }, (_, i) => Math.hypot(p[2 * i + 2] - p[2 * i], p[2 * i + 3] - p[2 * i + 1])))
+      const turns = lines.flatMap(({ pts: p }) => Array.from({ length: p.length / 2 - 2 }, (_, i) => {
+        const [a, b, c, d] = [p[2 * i + 2] - p[2 * i], p[2 * i + 3] - p[2 * i + 1], p[2 * i + 4] - p[2 * i + 2], p[2 * i + 5] - p[2 * i + 3]]
+        return Math.abs(Math.atan2(a * d - b * c, a * c + b * d)) * 180 / Math.PI
+      }))
+      expect(Math.max(...steps1), 'longest step, metres').toBeLessThanOrEqual(1.5)
+      expect(Math.max(...turns), 'sharpest turn, degrees').toBeLessThanOrEqual(60)
       // A look only: building the trails leaves the ground the colliders use untouched.
       expect(data.heights).toEqual(heights)
       console.log(`seed ${seed}: ${bands.plan.groups.length} bands, ${lines.length} lines, ${lines.reduce((n, l) => n + l.pts.length / 2, 0)} points`)
     })
   }
+
+  it('knows the snow it crosses, and is built before it is seen', () => {
+    // Half the hillside under snow: every point of the ribbon carries the share drawn where it lies.
+    const at = (x: number) => x > 0 ? 1 : 0
+    const g = ribbon([{ pts: new Float32Array([-2, 0, -1, 0, 1, 0, 2, 0]), wear: 1, half: .2 }], () => 0, undefined, undefined, true, at)
+    expect(Array.from(g.getAttribute('snow').array)).toEqual([0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
+    // The mesh that builds the pipeline at entry has the ribbon's own layout, or the first trail in view builds one there.
+    const scene = new THREE.Scene(), trails = new GoatTrails(scene, worlds.get(SEEDS[0])!.sampler, { at, sun: new THREE.Vector3(0, 1, 0) })
+    const layout = (geometry: THREE.BufferGeometry) => Object.entries(geometry.attributes).map(([name, a]) => `${name} ${a.itemSize}`).sort()
+    expect(layout((trails.group.children[0] as THREE.Mesh).geometry)).toEqual(layout(g))
+    trails.dispose()
+  })
 })

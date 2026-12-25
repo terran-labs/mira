@@ -83,16 +83,44 @@ const SPUR_APART = 36
 
 type Ground = (x: number, z: number) => number
 
-/** Resample a planner path to points about STEP apart, as x, z pairs. */
-function resample(xs: ArrayLike<number>, zs: ArrayLike<number>, n: number, length: number): Float32Array {
-  const count = Math.max(2, Math.round(length / STEP) + 1)
-  const out = new Float32Array(count * 2)
+/** The x, z pairs of a line again, at even steps of about STEP along it, with its two ends kept. */
+function respace(p: ArrayLike<number>): Float32Array {
+  const n = p.length / 2, step = (k: number) => Math.hypot(p[2 * k + 2] - p[2 * k], p[2 * k + 3] - p[2 * k + 1])
+  let length = 0
+  for (let k = 0; k < n - 1; k++) length += step(k)
+  const count = Math.max(2, Math.round(length / STEP) + 1), out = new Float32Array(count * 2)
+  let k = 0, before = 0, here = step(0)
   for (let i = 0; i < count; i++) {
-    const t = (i / (count - 1)) * (n - 1), k = Math.min(n - 2, Math.floor(t)), f = t - k
-    out[2 * i] = xs[k] + (xs[k + 1] - xs[k]) * f
-    out[2 * i + 1] = zs[k] + (zs[k + 1] - zs[k]) * f
+    const at = (length * i) / (count - 1)
+    while (k < n - 2 && before + here < at) { before += here; here = step(++k) }
+    const f = here > 1e-9 ? Math.min(1, (at - before) / here) : 0
+    out[2 * i] = p[2 * k] + (p[2 * k + 2] - p[2 * k]) * f
+    out[2 * i + 1] = p[2 * k + 1] + (p[2 * k + 3] - p[2 * k + 1]) * f
   }
   return out
+}
+
+/** The sharpest turn a trail takes from one step to the next, as its cosine: 50 degrees, about a metre's radius. */
+const SHARPEST = Math.cos((50 * Math.PI) / 180)
+
+/**
+ * A line with even steps and no sharp corner: wherever it turns harder than a goat would, the points round the
+ * corner are drawn together until it does not. A ribbon folds over itself at a sharp corner and shows as a dark wedge.
+ */
+function easeCorners(p: Float32Array): Float32Array {
+  for (let round = 0; round < 60; round++) {
+    p = respace(p)
+    const last = p.length / 2 - 1, ease = new Set<number>()
+    for (let i = 1; i < last; i++) {
+      const ax = p[2 * i] - p[2 * i - 2], az = p[2 * i + 1] - p[2 * i - 1], bx = p[2 * i + 2] - p[2 * i], bz = p[2 * i + 3] - p[2 * i + 1]
+      if (ax * bx + az * bz >= SHARPEST * Math.hypot(ax, az) * Math.hypot(bx, bz)) continue
+      for (let k = Math.max(1, i - 2); k <= Math.min(last - 1, i + 2); k++) ease.add(k)
+    }
+    if (!ease.size) break
+    const from = p.slice()
+    for (const k of ease) for (let c = 2 * k; c <= 2 * k + 1; c++) p[c] = from[c] / 2 + (from[c - 2] + from[c + 2]) / 4
+  }
+  return p
 }
 
 /** Every worn line for a world's goat bands and shelves. Same plan and shelves give the same lines. */
@@ -100,24 +128,27 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
   options: TrailOptions): TrailLine[] {
   const lines: TrailLine[] = []
   if (!bands) return lines
-  const leaders: Float32Array[] = []
+  const leaders: Float32Array[] = [], threads: Thread[] = [], trees = options.trees ?? new Float32Array(0)
   for (const group of bands.plan.groups) {
     group.members.forEach((member, m) => {
       let first = true
       for (const leg of member.legs) {
         const p = leg.path
         if (!treadsTrail(leg)) continue
-        const pts = resample(p.x, p.z, p.n, p.length)
         // One main thread a goat wide: the nanny's first leg. Her later legs and the others' braids are
         // fainter and narrower (coordinator, 23 Dec: three beds of one width and colour read as ruts).
         const lead = m === 0 && first
         const wear = m === 0 ? (lead ? MEMBER_WEAR[0] : REPEAT_WEAR) : MEMBER_WEAR[m] ?? 0.2
-        lines.push({ pts, wear, half: options.half * (lead ? 1 : m === 0 ? 0.8 : BRAID_WIDTH), along: alongWear(pts, lines.length) })
+        const half = options.half * (lead ? 1 : m === 0 ? 0.8 : BRAID_WIDTH)
+        const walked = respace(Array.from({ length: 2 * p.n }, (_, i) => (i % 2 ? p.z : p.x)[i >> 1]))
+        // Each thread is finished before the next is drawn onto it, so threads that meet go round a tree together.
+        const pts = settle(pinch(walked, threads, size), half, trees, size)
+        lines.push({ pts, wear, half, along: alongWear(pts, lines.length) })
+        threads.push(threadOf(pts))
         if (m === 0) { leaders.push(pts); first = false }
       }
     })
   }
-  pinchThreads(lines.map(l => l.pts as Float32Array), size)
   // Spurs: from the edge of a shelf's approach across to the nearest stretch of a band's line.
   for (const ledge of ledges) {
     const path = ledge.path, start = ledge.approachStart
@@ -149,12 +180,12 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
         if (i && Math.abs(ground(pts[2 * i], pts[2 * i + 1]) - ground(pts[2 * i - 2], pts[2 * i - 1])) > GOAT_MAX_SLOPE * STEP * 1.2) walkable = false
       }
       if (!walkable) continue
-      lines.push({ pts, wear: 0.6, half: options.half * BRAID_WIDTH })
+      const half = options.half * BRAID_WIDTH
+      lines.push({ pts: settle(pts, half, trees, size), wear: 0.6, half })
       made++
       lastAt = along
     }
   }
-  if (options.trees?.length) for (const line of lines) roundTrunks(line, options.trees, size)
   return lines
 }
 
@@ -162,35 +193,64 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
 const PINCH_WAVE = 30
 /** Threads further apart than this keep their own lines. */
 export const PINCH_REACH = 5
+/** Up to this far apart they meet fully; between here and PINCH_REACH the pull fades to nothing. */
+const PINCH_HOLD = 2.5
+/** The pull is evened out over this many points either way, so a thread bends across to its neighbour and never steps. */
+const PINCH_EASE = 3
+
+/** A finished thread and the middle and half size of the box round it. */
+interface Thread { pts: Float32Array; x: number; z: number; rx: number; rz: number }
+
+function threadOf(pts: Float32Array): Thread {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+  for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); z0 = Math.min(z0, pts[i + 1]); z1 = Math.max(z1, pts[i + 1]) }
+  return { pts, x: (x0 + x1) / 2, z: (z0 + z1) / 2, rx: (x1 - x0) / 2, rz: (z1 - z0) / 2 }
+}
 
 /**
  * Threads that run side by side converge at pinches and braid apart on open ground, so the gap
  * between two threads changes along the way and never holds a wheel track's steady spacing
  * (coordinator review of the second frames, 23 December 2026: two threads 2.5 m apart read as an
- * axle; the third frames showed the nanny's own way out and back doing the same). Each thread's
- * points are pulled toward the nearest point of any thread before it (leaders come first), by a
- * share that rises and falls along the thread.
+ * axle; the third frames showed the nanny's own way out and back doing the same). A thread is drawn
+ * toward the nearest place on any thread before it (leaders come first), by a share that rises and
+ * falls along the way and fades out toward PINCH_REACH. Cut off sharply there it stepped up to 6.7 m
+ * from one point to the next, and drew a dark wedge across the snow (24 December 2026).
  */
-function pinchThreads(threads: readonly Float32Array[], size: number): void {
-  threads.forEach((p, f) => {
-    if (f === 0) return
-    const leaders = threads.slice(0, f)
-    let along = 0
-    const phase = f * 2.39
-    for (let i = 0; i < p.length / 2; i++) {
-      if (i) along += Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1])
-      let best = PINCH_REACH * PINCH_REACH, dx = 0, dz = 0
-      for (const l of leaders) for (let k = 0; k < l.length; k += 2) {
-        const ex = wrapDelta(p[2 * i], l[k], size), ez = wrapDelta(p[2 * i + 1], l[k + 1], size), d = ex * ex + ez * ez
+function pinch(p: Float32Array, threads: readonly Thread[], size: number): Float32Array {
+  if (!threads.length) return p
+  const n = p.length / 2, phase = threads.length * 2.39
+  let pull: Float32Array<ArrayBufferLike> = new Float32Array(2 * n), along = 0
+  for (let i = 0; i < n; i++) {
+    const px = p[2 * i], pz = p[2 * i + 1]
+    if (i) along += Math.hypot(px - p[2 * i - 2], pz - p[2 * i - 1])
+    const wave = 0.5 + 0.5 * Math.sin((along / PINCH_WAVE) * Math.PI * 2 + phase)
+    // Fully rejoined over the top of the wave, split apart in its trough: braids part and meet again.
+    const share = 1 - fall(wave, 0.25, 0.7)
+    if (!(share > 0)) continue
+    let best = PINCH_REACH * PINCH_REACH, dx = 0, dz = 0
+    for (const { pts: q, x, z, rx, rz } of threads) {
+      // This point in the other thread's own copy of the world.
+      const ox = wrapDelta(x, px, size), oz = wrapDelta(z, pz, size)
+      if (Math.abs(ox) > rx + PINCH_REACH || Math.abs(oz) > rz + PINCH_REACH) continue
+      for (let k = 2; k < q.length; k += 2) {
+        const ax = q[k - 2] - x - ox, az = q[k - 1] - z - oz, sx = q[k] - q[k - 2], sz = q[k + 1] - q[k - 1]
+        const t = Math.max(0, Math.min(1, -(ax * sx + az * sz) / (sx * sx + sz * sz || 1)))
+        const ex = ax + sx * t, ez = az + sz * t, d = ex * ex + ez * ez
         if (d < best) { best = d; dx = ex; dz = ez }
       }
-      if (best >= PINCH_REACH * PINCH_REACH) continue
-      const wave = 0.5 + 0.5 * Math.sin((along / PINCH_WAVE) * Math.PI * 2 + phase)
-      // Fully rejoined over the top of the wave, split apart in its trough: braids part and meet again.
-      const pull = wave >= 0.7 ? 1 : wave <= 0.25 ? 0 : (t => t * t * (3 - 2 * t))((wave - 0.25) / 0.45)
-      p[2 * i] += dx * pull; p[2 * i + 1] += dz * pull
     }
-  })
+    const held = share * fall(Math.sqrt(best), PINCH_HOLD, PINCH_REACH)
+    pull[2 * i] = dx * held; pull[2 * i + 1] = dz * held
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    const from = pull
+    pull = from.map((_, c) => {
+      let sum = 0, count = 0
+      for (let k = c - 2 * PINCH_EASE; k <= c + 2 * PINCH_EASE; k += 2) if (k >= 0 && k < 2 * n) { sum += from[k]; count++ }
+      return sum / count
+    })
+  }
+  return p.map((v, c) => v + pull[c])
 }
 
 /** Lengths of the stretches along a thread, metres: grass come back, then trodden bare. */
@@ -216,33 +276,48 @@ function alongWear(pts: Float32Array, seed: number): Float32Array {
 /** Numbers per tree in TerrainData.trees (forest.ts TREE_STRIDE), and a trunk's radius per unit scale. */
 const TREE_STRIDE = 5
 const TRUNK_RADIUS = 0.4
-/** Room a trail leaves round a trunk beyond its own half width, metres. */
+/** Room a trail leaves round a trunk beyond its own half width when it goes round one, metres. */
 const TRUNK_ROOM = 0.35
+/** A trail nearer to a trunk than this goes round it. */
+const TRUNK_NEAR = 0.15
+
+/** Even steps, no sharp corner and no tread over a trunk, all at once: each cure can undo the other, so they take turns. */
+function settle(p: Float32Array, half: number, trees: Float32Array, size: number): Float32Array {
+  for (let round = 0; round < 16; round++) {
+    p = easeCorners(p)
+    if (!roundTrunks(p, half, trees, size, 3.5 + round)) break
+  }
+  return p
+}
 
 /**
- * A trail goes round a trunk, never through it: points within a trunk's room are pushed out to its
- * edge, and their neighbours part of the way, so the thread bows round the tree. The goats' planner
- * keeps them clear of trees on a coarse grid; this keeps the drawn thread clear at its own scale.
+ * A trail goes round a trunk, never through it: the whole stretch beside the trunk bows out on the side it already
+ * passes, over `reach` metres either way. The goats' planner keeps them clear of trees on a coarse grid; this keeps the
+ * drawn thread clear at its own scale. Returns whether anything moved.
  */
-function roundTrunks(line: TrailLine, trees: Float32Array, size: number): void {
-  const p = line.pts as Float32Array, n = p.length / 2
-  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
-  for (let i = 0; i < n; i++) { x0 = Math.min(x0, p[2 * i]); x1 = Math.max(x1, p[2 * i]); z0 = Math.min(z0, p[2 * i + 1]); z1 = Math.max(z1, p[2 * i + 1]) }
-  const pad = 4
+function roundTrunks(p: Float32Array, half: number, trees: Float32Array, size: number, reach: number): boolean {
+  const { x, z, rx, rz } = threadOf(p), n = p.length / 2, step = Math.hypot(p[2] - p[0], p[3] - p[1])
+  let moved = false
   for (let t = 0; t < trees.length; t += TREE_STRIDE) {
-    const tx = trees[t], tz = trees[t + 2]
-    const cx = (x0 + x1) / 2 + wrapDelta((x0 + x1) / 2, tx, size), cz = (z0 + z1) / 2 + wrapDelta((z0 + z1) / 2, tz, size)
-    if (cx < x0 - pad || cx > x1 + pad || cz < z0 - pad || cz > z1 + pad) continue
-    const room = trees[t + 3] * TRUNK_RADIUS + TRUNK_ROOM + line.half
+    const cx = x + wrapDelta(x, trees[t], size), cz = z + wrapDelta(z, trees[t + 2], size), trunk = trees[t + 3] * TRUNK_RADIUS + half
+    if (Math.abs(cx - x) > rx + trunk + 1 || Math.abs(cz - z) > rz + trunk + 1) continue
+    let best = Infinity, at = 0, side = 0, nx = 0, nz = 0
+    for (let k = 1; k < n; k++) {
+      const ax = p[2 * k - 2] - cx, az = p[2 * k - 1] - cz, sx = p[2 * k] - p[2 * k - 2], sz = p[2 * k + 1] - p[2 * k - 1], len = Math.hypot(sx, sz) || 1
+      const f = Math.max(0, Math.min(1, -(ax * sx + az * sz) / (len * len))), ex = ax + sx * f, ez = az + sz * f, d = Math.hypot(ex, ez)
+      if (d < best) { best = d; at = k - 1 + f; nx = -sz / len; nz = sx / len; side = ex * nx + ez * nz }
+    }
+    if (best >= trunk + TRUNK_NEAR) continue
+    moved = true
+    const push = (trunk + TRUNK_ROOM - Math.abs(side)) * (side < 0 ? -1 : 1), bow = Math.max(reach, 2.5 * (trunk + TRUNK_ROOM))
     for (let i = 0; i < n; i++) {
-      const dx = wrapDelta(cx, p[2 * i], size), dz = wrapDelta(cz, p[2 * i + 1], size), d = Math.hypot(dx, dz)
-      if (d >= room + 1.5) continue
-      // Out to the room's edge and a little more, easing to no push 1.5 m beyond it, so the bend is smooth.
-      const want = d < room ? room + 0.35 : d + 0.35 * (room + 1.5 - d) / 1.5
-      const ux = d > 1e-4 ? dx / d : 1, uz = d > 1e-4 ? dz / d : 0
-      p[2 * i] += ux * (want - d); p[2 * i + 1] += uz * (want - d)
+      const away = Math.abs(i - at) * step
+      if (away >= bow) continue
+      const share = push * (0.5 + 0.5 * Math.cos((Math.PI * away) / bow))
+      p[2 * i] += nx * share; p[2 * i + 1] += nz * share
     }
   }
+  return moved
 }
 
 /** Hermite falloff from 1 inside `a` to 0 beyond `b`. */
