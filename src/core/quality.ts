@@ -536,6 +536,8 @@ export const LOAD_KEY = 'mira.loading.level'
 export const LEVEL_KEY = 'mira.graphics.level'
 export const MANUAL_KEY = 'mira.graphics.manual'
 export const STATE_KEY = 'mira.quality.v2'
+/** Tests and scripts build the controller without a page, which then counts as in view. */
+const pageHidden = () => typeof document !== 'undefined' && document.hidden
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 function storageRead(storage: StorageLike | null, key: string): string | null { try { return storage?.getItem(key) ?? null } catch { return null } }
 function storageWrite(storage: StorageLike | null, key: string, value: string | null) { try { if (value === null) storage?.removeItem(key); else storage?.setItem(key, value) } catch { /* Private mode may reject storage writes. */ } }
@@ -1888,7 +1890,7 @@ export class QualityController implements QualitySource {
     if (this.transient) return
     const g = this.governor, { dropped, from, crashed } = this.recovery, automatic = g.auto && !g.levelPinned
     const trying = from !== null && automatic && g.level > from
-    const atRisk = trying && (this.loading || this.entering) && (this.deviceLost ? !this.hiddenInLoad : !(leaving || document.hidden))
+    const atRisk = trying && (this.loading || this.entering) && (this.deviceLost ? !this.hiddenInLoad : !(leaving || pageHidden()))
     const worst = atRisk ? Math.min(g.level, crashed ?? g.level) as QualityLevel : crashed
     const level = trying ? from : g.level
     saveQuality(this.store, { level, auto: g.auto, pinned: g.levelPinned, overrides: this.overrides,
@@ -1903,7 +1905,7 @@ export class QualityController implements QualitySource {
   private markLoad(leaving = false) {
     const underWay = this.loading || this.entering
     if (this.transient && underWay && !leaving) return
-    if (underWay && !leaving && !document.hidden) storageWrite(this.session, LOAD_KEY, String(this.governor.level))
+    if (underWay && !leaving && !pageHidden()) storageWrite(this.session, LOAD_KEY, String(this.governor.level))
     else finishLoad(this.session)
   }
   /** Isolate a scripted quality sweep from saved settings and the live governor’s recovery evidence. */
