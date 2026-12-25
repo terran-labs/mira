@@ -230,7 +230,7 @@ it.each([false, true])('keeps the puffer fins and eyes attached during inflation
       const hit = new THREE.Vector3()
       let inside = false
       for (let i = 0; i < index.length; i += 3) {
-        const bone = bones[skinIndex.getX(index[i])]
+        const bone: THREE.Object3D = bones[skinIndex.getX(index[i])]
         if (bone !== joints.body && bone !== joints.belly) continue
         if (ray.intersectTriangle(points[index[i]],points[index[i+1]],points[index[i+2]],false,hit)) {
           inside = true
