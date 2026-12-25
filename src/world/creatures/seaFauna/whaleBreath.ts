@@ -47,8 +47,8 @@ export class WhaleBreath {
       corners.push(0, 0, 1, 0, 1, 1, 0, 1)
       faces.push(k, k + 1, k + 2, k, k + 2, k + 3)
     }
-    this.positions = new THREE.BufferAttribute(new Float32Array(n * 12 * 3), 3).setUsage(THREE.DynamicDrawUsage)
-    this.colors = new THREE.BufferAttribute(new Float32Array(n * 12 * 4), 4).setUsage(THREE.DynamicDrawUsage)
+    this.positions = new THREE.BufferAttribute(new Float32Array(n * 12 * 3), 3).setUsage(THREE.StreamDrawUsage)
+    this.colors = new THREE.BufferAttribute(new Float32Array(n * 12 * 4), 4).setUsage(THREE.StreamDrawUsage)
     g.setAttribute('position', this.positions)
     g.setAttribute('color', this.colors)
     g.setAttribute('uv', new THREE.Float32BufferAttribute(corners, 2))
@@ -132,7 +132,12 @@ export class WhaleBreath {
     if (!this.count) return
     this.mesh.visible = true
     this.mesh.geometry.setDrawRange(0, this.count * 6)
-    this.positions.needsUpdate = this.colors.needsUpdate = true
+    // Only the clouds drawn this frame are sent to the graphics card.
+    for (const a of [this.positions, this.colors]) {
+      a.clearUpdateRanges()
+      a.addUpdateRange(0, this.count * 4 * a.itemSize)
+      a.needsUpdate = true
+    }
   }
 
   dispose() {
