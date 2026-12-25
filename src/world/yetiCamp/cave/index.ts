@@ -1,0 +1,122 @@
+/**
+ * Interior Glacial Yeti cavern civilization orchestrator (#1272).
+ *
+ * Places the illuminated interior central campfire directly beneath the natural rock convection
+ * chimney, mounts the merged interior village huts & cultural decorations, launches the rising
+ * chimney smoke & ember updraft visible from both inside and outside on the ridge, and warms the
+ * village geometry and indoor Yeti coats via zero-light TSL shader warmth.
+ */
+import * as THREE from 'three/webgpu'
+import { faunaRange, residentMid, residentNear, residentsOn } from '../../../../shared/faunaParams'
+import { nearestImage } from '../../../../shared/wrap'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { retire } from '../../../core/retire'
+import { markStaticCurveTree } from '../../curve'
+import { FLOOR_LIFT, floorAt, type CavernPlacement } from '../../terrain/caves/cavernShape'
+import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
+import type { WorldFaunaContext } from '../../creatures/worldFauna'
+import type { GlacialResidentsHandle } from '../../creatures/glacialFauna'
+import { createCampFire } from '../fire'
+import { createChimneyPlume } from './chimneyPlume'
+import { createInteriorVillageObjects } from './village'
+
+export interface YetiCaveVillageHandle {
+  readonly root: THREE.Group
+  readonly meshes: readonly THREE.Mesh[]
+  update(roomSeconds: number, night: number, look: 1 | 2 | 3): void
+  dispose(): void
+}
+
+export function createYetiCaveVillage(
+  { data, sampler, game }: Pick<WorldFaunaContext, 'data' | 'sampler' | 'game'>,
+  family?: GlacialResidentsHandle,
+): YetiCaveVillageHandle | null {
+  const cavern: CavernPlacement | undefined = findYetiHomeCavern(data)
+  const s = cavern?.yetiSanctuary
+  if (!cavern || !s) return null
+
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const size = data.size
+  const hearthBaseY = s.hearthY + FLOOR_LIFT
+  // Exact cavern floor height relative to interior hearth origin (local +Z = +dir, +X = -t).
+  const ground = (_lx: number, lz: number) => floorAt(cavern, s.hearthS + lz) + FLOOR_LIFT - hearthBaseY
+
+  const root = new THREE.Group()
+  root.name = 'Yeti cave civilization'
+  root.rotation.y = Math.atan2(cavern.dirX, cavern.dirZ)
+
+  const village = createInteriorVillageObjects(cavern, data.seed, mobile, ground, (x, z) => sampler.heightAt(x, z))
+  if (!village) return null
+
+  const fire = createCampFire({
+    seed: data.seed ^ 0x1272f,
+    mobile,
+    ground,
+    worldSize: size,
+  })
+  // Slightly fuller interior village hearth glow scale.
+  fire.root.scale.setScalar(1.18)
+
+  const shaftHeight = Math.max(12, s.chimneyRimY - hearthBaseY)
+  const chimney = createChimneyPlume(data.seed, shaftHeight, s.chimneyRadius, mobile)
+
+  root.add(village.root, fire.root, chimney.mesh)
+  // Warm all interior village huts, rugs, tapestries, and indoor Yeti coats with zero extra scene lights!
+  fire.warm(village.root, 28)
+  if (family?.group) fire.warm(family.group, 22)
+  markStaticCurveTree(root)
+  game.scene.add(root)
+
+  const meshes: THREE.Mesh[] = []
+  root.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
+
+  let placed = false, disposed = false
+
+  const update = (roomSeconds: number, night: number, look: 1 | 2 | 3) => {
+    if (disposed) return
+    const eye = game.camera.position
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const x = nearestImage(s.hearthX, eye.x, size)
+    const z = nearestImage(s.hearthZ, eye.z, size)
+    if (!placed || root.position.x !== x || root.position.z !== z) {
+      root.position.set(x, hearthBaseY, z)
+      root.updateMatrixWorld(true)
+      placed = true
+    }
+    const distance = Math.hypot(x - eye.x, hearthBaseY - eye.y, z - eye.z)
+    const reach = faunaRange.value
+    const maxDist = (mobile ? 480 : 850) * reach
+    const visible = residentsOn.value > 0 && (distance < 150 || distance < maxDist)
+    if (!visible) {
+      if (root.visible) {
+        root.visible = false
+        fire.update(0, 0, 0, 1)
+      }
+      return
+    }
+    root.visible = true
+    const detail: 0 | 1 | 2 = distance < residentNear.value * 1.25 ? 2 : distance < residentMid.value * 1.25 ? 1 : 0
+    // Keep the interior cavern hearth brightly burning even at noon (cave interior is sheltered!).
+    const interiorNight = Math.max(0.72, night)
+    village.update(roomSeconds, detail)
+    fire.update(roomSeconds, interiorNight, detail, look)
+    chimney.update(roomSeconds, night)
+  }
+
+  return {
+    root,
+    meshes,
+    update,
+    dispose() {
+      if (disposed) return
+      disposed = true
+      root.removeFromParent()
+      retire(root)
+      chimney.dispose()
+      fire.dispose()
+      village.dispose()
+      root.clear()
+      meshes.length = 0
+    },
+  }
+}

@@ -1,0 +1,239 @@
+/**
+ * Issue #1272: Cave-dwelling Yeti civilization invariants.
+ *
+ * Verifies across public Glacial (`ice.526290`) and multiple procedural Glacial seeds:
+ *  1. Yeti civilization reliably anchors to the largest dry Glacial cave opening on the planet.
+ *  2. The home cave is enlarged into a spacious vaulted hall with a solid drivable floor and
+ *     an unobstructed Cyber Leviathan clear lane straight through the hall.
+ *  3. A natural rock convection chimney opens cleanly through the rock ceiling and exterior snow
+ *     ridge directly above the interior central hearth, admitting real sky light (`skyAccessAt`).
+ *  4. The interior Yeti village places 4-5 grounded huts + carved lantern posts clear of the drive
+ *     lane and central hearth, within a strict 3-draw-call / 0-extra-light / 0-texture GPU budget.
+ *  5. Active indoor Yeti residents inhabit the cavern hall with grounded, finite poses alongside
+ *     the outdoor welcome camp.
+ */
+import * as THREE from 'three/webgpu'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { initPhysics, RAPIER } from '../../src/core/physics'
+import { LEVIATHAN_ENVELOPE } from '../../src/world/architecture/grammar'
+import { planCaveVillagers } from '../../src/world/creatures/glacialFauna/caveVillagers'
+import { newCreaturePose } from '../../src/world/creatures/pose'
+import { surveyResidents, yetiHome } from '../../src/world/creatures/glacialFauna/habitat'
+import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
+import { yetiGroup } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
+import {
+  CLEAR_LANE_HALF, CLEAR_LANE_TOP, FLOOR_LIFT,
+  centreline, floorAt, rockField, toWorld,
+} from '../../src/world/terrain/caves/cavernShape'
+import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { applyRealHoleOpenings, realHoleSkinFor, surfaceField } from '../../src/world/terrain/caves/realHoles'
+import { buildAccessGrid, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
+import {
+  YETI_HALL_MIN_HEIGHT, YETI_HALL_MIN_RADIUS,
+  cavernOpeningArea, findYetiHomeCavern, isDryGlacialHomeCandidate,
+} from '../../src/world/terrain/caves/yetiHomeCave'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { createChimneyPlume } from '../../src/world/yetiCamp/cave/chimneyPlume'
+import { interiorVillageSolids } from '../../src/world/yetiCamp/cave/solids'
+import { createInteriorVillageObjects, planInteriorVillage } from '../../src/world/yetiCamp/cave/village'
+import { harness } from '../vehicles2/harness'
+
+beforeAll(initPhysics)
+
+function buildGlacial(seed: number) {
+  const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+  sealSeam(data)
+  applyRealHoleOpenings(data)
+  const sampler = new HeightSampler(data)
+  return { data, sampler }
+}
+
+describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
+  it.each([526290, 1, 7, 44, 58, 200])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
+    const { data, sampler } = buildGlacial(seed)
+    const yc = findYetiHomeCavern(data)
+    expect(yc, `seed ${seed} upgraded Yeti home cavern`).toBeDefined()
+    const sanctuary = yc!.yetiSanctuary!
+    expect(sanctuary).toBeDefined()
+
+    // Strictly the largest dry cave opening on Glacial.
+    const homeArea = cavernOpeningArea(yc!)
+    for (const other of data.caverns ?? []) {
+      if (other === yc || !isDryGlacialHomeCandidate(other)) continue
+      expect(homeArea, `seed ${seed} opening area > ${other.kind}`).toBeGreaterThan(cavernOpeningArea(other))
+    }
+
+    // Enlarged vaulted interior village hall.
+    expect(sanctuary.hallLong).toBeGreaterThanOrEqual(YETI_HALL_MIN_RADIUS)
+    expect(sanctuary.hallWide).toBeGreaterThanOrEqual(YETI_HALL_MIN_RADIUS)
+    expect(sanctuary.hallHeight).toBeGreaterThanOrEqual(YETI_HALL_MIN_HEIGHT)
+    expect(yc!.realHole).toBe(true)
+
+    // Natural rock convection chimney opens cleanly through ceiling & exterior snow ridge.
+    const chimney = yc!.skylights?.[0]
+    expect(chimney).toBeDefined()
+    expect(chimney!.s).toBeCloseTo(sanctuary.hearthS, 3)
+    expect(chimney!.t).toBeCloseTo(sanctuary.hearthT, 3)
+    expect(surfaceField(data, yc!, sanctuary.hearthX, sanctuary.hearthZ)).toBeLessThan(-0.5)
+    const sample = { value: 0, skin: 0 }
+    for (let y = sanctuary.hearthY + 2; y <= sanctuary.chimneyRimY - 1; y += 3) {
+      expect(rockField(yc!, sanctuary.hearthS, sanctuary.hearthT, y, sanctuary.chimneyRimY, sample).value,
+        `seed ${seed} chimney open at y=${y}`).toBeLessThan(0)
+    }
+
+    // Outdoor Yeti home & welcome camp anchor directly outside the grand cave mouth.
+    const survey = surveyResidents(data, sampler)
+    const home = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, 1))
+    expect(home).toBeDefined()
+    expect(home!.kind).toBe('cave')
+    expect(Math.hypot(home!.x - yc!.x, home!.z - yc!.z)).toBeLessThan(80)
+
+    const plans = planResidents(data, sampler, 1)
+    expect(plans.gathering).toBeDefined()
+    expect(Math.hypot(plans.gathering!.hearth.x - yc!.x, plans.gathering!.hearth.z - yc!.z)).toBeLessThan(100)
+  }, 60_000)
+
+  it('meshes the natural rock chimney cleanly through HoleSkin, admits sky light, and keeps the interior floor drivable on public Glacial (526290)', () => {
+    const { data } = buildGlacial(526290)
+    const yc = findYetiHomeCavern(data)!
+    const s = yc.yetiSanctuary!
+
+    // HoleSkin cuts the exterior ridge around the chimney vent with real triangles.
+    const skin = realHoleSkinFor(data, yc)
+    expect(skin).not.toBeNull()
+    expect(skin!.changedCells).toBeGreaterThan(10)
+
+    // Sky access grid floods real daylight/aurora down through the natural rock chimney onto the interior hearth!
+    const grid = buildAccessGrid(data, yc)
+    const hearthSky = skyAccessAt([grid], s.hearthX, s.hearthY + 2, s.hearthZ, 30, 0.05, data.size)
+    expect(hearthSky).toBeGreaterThan(0.85)
+
+    // Built cavern volume has finite geometry, warm hearth glow baked on hall/chimney rock, and clear drive lane.
+    const vol = buildCavernVolume(data, yc, 1)
+    expect(vol.rock.indices.length).toBeGreaterThan(0)
+    expect(vol.collider.indices.length).toBeGreaterThan(0)
+    let maxGlow = 0
+    for (let i = 0; i < vol.rock.glow.length; i++) if (vol.rock.glow[i] > maxGlow) maxGlow = vol.rock.glow[i]
+    expect(maxGlow).toBeGreaterThan(0.1)
+    expect(maxGlow).toBeLessThanOrEqual(0.5)
+
+    // No collider triangle blocks the driving clearance envelope along the hall's main centreline.
+    const V = vol.collider.vertices
+    const I = vol.collider.indices
+    const w = { x: 0, z: 0 }
+    for (let ps = s.hallS - 12; ps <= s.hallS + 12; ps += 4) {
+      const pt = centreline(yc, ps)
+      const fy = floorAt(yc, ps) + FLOOR_LIFT
+      toWorld(yc, ps, pt, w)
+      const lx = w.x - yc.centreX, lz = w.z - yc.centreZ
+      for (let i = 0; i < I.length; i += 3) {
+        const a = I[i] * 3, b = I[i + 1] * 3, d = I[i + 2] * 3
+        const ax = V[a], az = V[a + 2], bx = V[b], bz = V[b + 2], cx = V[d], cz = V[d + 2]
+        const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+        if (Math.abs(det) < 1e-8) continue
+        const u = ((bz - cz) * (lx - cx) + (cx - bx) * (lz - cz)) / det
+        const v = ((cz - az) * (lx - cx) + (ax - cx) * (lz - cz)) / det
+        if (u < -1e-4 || v < -1e-4 || u + v > 1 + 1e-4) continue
+        const y = u * V[a + 1] + v * V[b + 1] + (1 - u - v) * V[d + 1]
+        expect(y > fy + 0.45 && y < fy + CLEAR_LANE_TOP, `blocked at s=${ps} y=${y.toFixed(2)} fy=${fy.toFixed(2)}`).toBe(false)
+      }
+    }
+  }, 45_000)
+
+  it('builds grounded interior huts, ultra-lean merged meshes, chimney plume, clean colliders, and 6 active indoor Yetis', () => {
+    const { data } = buildGlacial(526290)
+    const yc = findYetiHomeCavern(data)!
+    const s = yc.yetiSanctuary!
+    const hearthBaseY = s.hearthY + FLOOR_LIFT
+
+    const plan = planInteriorVillage(yc)!
+    expect(plan).not.toBeNull()
+    expect(plan.huts.length).toBeGreaterThanOrEqual(4)
+    expect(plan.huts.some(h => h.kind === 'dome')).toBe(true)
+    expect(plan.huts.some(h => h.kind === 'aframe')).toBe(true)
+    expect(plan.posts.length).toBeGreaterThanOrEqual(4)
+
+    for (const hut of plan.huts) {
+      expect(Number.isFinite(hut.worldX + hut.worldY + hut.worldZ)).toBe(true)
+      const laneDist = Math.abs(hut.t - centreline(yc, hut.s))
+      expect(laneDist, `hut ${hut.index} clear of centreline`).toBeGreaterThanOrEqual(CLEAR_LANE_HALF + hut.radius + 1.5)
+      expect(Math.hypot(hut.s - s.hearthS, hut.t - s.hearthT), `hut ${hut.index} clear of hearth`).toBeGreaterThan(hut.radius + 5)
+    }
+
+    // GPU budget: 3 merged draw calls per LOD, zero textures, zero scene lights, all finite attributes.
+    const ground = (_lx: number, lz: number) => floorAt(yc, s.hearthS + lz) + FLOOR_LIFT - hearthBaseY
+    const village = createInteriorVillageObjects(yc, data.seed, false, ground)!
+    expect(village).not.toBeNull()
+    for (const detail of [0, 1, 2] as const) {
+      village.update(10, detail)
+      let visibleDraws = 0
+      village.root.traverseVisible(node => {
+        if (!(node instanceof THREE.Mesh)) return
+        visibleDraws++
+        expect(node.castShadow).toBe(false)
+        const mat = node.material as THREE.MeshStandardNodeMaterial
+        expect(mat.map).toBeNull()
+        for (const attr of Object.values(node.geometry.attributes) as THREE.BufferAttribute[]) {
+          expect(attr.array.every(Number.isFinite)).toBe(true)
+        }
+      })
+      expect(visibleDraws).toBe(3)
+    }
+    village.dispose()
+
+    // Chimney plume: 1 procedural draw call, zero textures, finite attributes.
+    const plume = createChimneyPlume(data.seed, s.chimneyRimY - hearthBaseY, s.chimneyRadius, false)
+    plume.update(5, 0.5)
+    expect((plume.mesh.material as THREE.MeshBasicNodeMaterial).map).toBeNull()
+    for (const attr of Object.values(plume.mesh.geometry.attributes) as THREE.BufferAttribute[]) {
+      expect(attr.array.every(Number.isFinite)).toBe(true)
+    }
+    plume.dispose()
+
+    // 6 active indoor Yeti villagers grounded on the cavern floor with finite poses across time.
+    const villagers = planCaveVillagers(yc)!
+    expect(villagers).not.toBeNull()
+    expect(villagers.villagers.length).toBe(6)
+    const pose = newCreaturePose(2)
+    for (const v of villagers.villagers) {
+      for (const t of [0, 7, 19, 41]) {
+        v.poseAt(t, pose)
+        expect(Number.isFinite(pose.x + pose.y + pose.z + pose.yaw)).toBe(true)
+        expect(Math.hypot(pose.x - s.hearthX, pose.z - s.hearthZ)).toBeGreaterThan(2.0)
+        // Every anatomical foot target must stay grounded near its Yeti's body (never left at world origin).
+        for (const foot of pose.feet) {
+          expect(Number.isFinite(foot.x + foot.y + foot.z)).toBe(true)
+          expect(Math.hypot(foot.x - pose.x, foot.z - pose.z)).toBeLessThan(2.0)
+          expect(Math.abs(foot.y - pose.y)).toBeLessThan(1.2)
+        }
+      }
+    }
+
+    // Colliders keep the Cyber Leviathan main drive-through lane 100% clear and dispose cleanly.
+    const { world } = harness(0, false)
+    const solids = interiorVillageSolids(world, yc, data.size)!
+    expect(solids).not.toBeNull()
+    try {
+      const dummy = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(s.hearthX, hearthBaseY + 10, s.hearthZ))
+      solids.syncColliders(dummy, [])
+      const hull = new RAPIER.Cuboid(LEVIATHAN_ENVELOPE.width / 2, LEVIATHAN_ENVELOPE.height / 2, LEVIATHAN_ENVELOPE.length / 2)
+      const q = { x: 0, y: 0, z: 0, w: 1 }
+      const w = { x: 0, z: 0 }
+      for (let ps = s.hallS - 14; ps <= s.hallS + 14; ps += 2) {
+        toWorld(yc, ps, centreline(yc, ps), w)
+        const at = { x: w.x, y: floorAt(yc, ps) + FLOOR_LIFT + LEVIATHAN_ENVELOPE.height / 2 + 0.1, z: w.z }
+        world.forEachCollider(col => {
+          if (col.isEnabled() && col.intersectsShape(hull, at, q)) {
+            throw new Error(`Interior village collider blocks clear lane at s=${ps}`)
+          }
+        })
+      }
+    } finally {
+      solids.dispose()
+      world.free()
+    }
+  }, 45_000)
+})

@@ -17,7 +17,7 @@ const RING = 3.8
 // fore and aft and 1.37 m sideways. Keep space beyond its corners while it turns.
 const PARK = 12, BUGGY = 3.3
 
-type Waters = Pick<TerrainData, 'size' | 'lava'>
+type Waters = Pick<TerrainData, 'size' | 'lava'> & Partial<Pick<TerrainData, 'caverns'>>
 
 /** The circle includes the shelter and 1.5 m beyond. The driver's lane
  * includes both stopping distances and room for the parked buggy. */
@@ -179,6 +179,56 @@ export function* gatheringSites(seed: number, home: ResidentHome | undefined, su
   const phase = 60 * hash2(1087, 1, seed) / 4294967296
   const { snowy, covered } = snowSurvey(seed, data.size, world)
   let original: YetiGathering | undefined
+  // When anchored to the grand Glacial Yeti home cave (#1272), try the curated outdoor welcome
+  // terrace right outside the cave mouth first so visitors see outdoor hearth + huts + glowing
+  // cave entrance + ridge convection chimney smoke in one frame.
+  const sanctuary = data.caverns?.find(c => c.yetiSanctuary)?.yetiSanctuary
+  if (sanctuary) {
+    const tx = nearestImage(sanctuary.terraceX, home.x, data.size)
+    const tz = nearestImage(sanctuary.terraceZ, home.z, data.size)
+    if (Math.hypot(tx - home.x, tz - home.z) <= limit + 24) {
+      const ox = sanctuary.outX, oz = sanctuary.outZ
+      const offsets: readonly [number, number][] = [
+        [0, 0], [3, 0], [-3, 0], [0, 3], [0, -3], [5, 3], [-5, 3], [5, -3], [-5, -3],
+        [8, 0], [-8, 0], [0, 8], [0, -8], [10, 6], [-10, 6], [10, -6], [-10, -6],
+      ]
+      for (const maxParkHome of [26, Infinity]) {
+        for (const [u, v] of offsets) {
+          const x = tx + u * oz + v * ox, z = tz - u * ox + v * oz
+          if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
+          if (!apron(world, x, z)) continue
+          for (const side of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 0.92, -0.92]) {
+            const front = Math.sqrt(1 - side * side)
+            const fx = front * ox + side * oz, fz = front * oz - side * ox
+            const parking = { x: x + PARK * fx, z: z + PARK * fz }
+            if (Math.hypot(parking.x - home.x, parking.z - home.z) > maxParkHome) continue
+            if (!openApproach(world, x, z, fx, fz) || !offRound(home, x, z, fx, fz)) continue
+            const seats = circle(home, world, x, z, fx, fz)
+            if (!seats) continue
+            const stopOrder = stops.map((st, si) => {
+              const dx = st.x - x, dz = st.z - z
+              const d = Math.hypot(dx, dz)
+              // Prefer stops >= 16 m away on the open approach side (matching the regular loop's clean entry geometry).
+              const frontBias = (dx * fx + dz * fz) >= 0 ? 0 : 20
+              const tooClose = d < 16 ? (16 - d) * 4 : 0
+              return { si, sc: d + frontBias + tooClose }
+            }).sort((a, b) => a.sc - b.sc)
+            let yielded = false
+            for (const { si: stop } of stopOrder) {
+              const site: YetiGathering = {
+                seed, phase, stop, hearth: { x, y: world.ground(x, z), z },
+                approach: { x: fx, z: fz }, parking, seats,
+              }
+              if (accept && !accept(site)) continue
+              yield site
+              yielded = true
+            }
+            if (yielded && u === 0 && v === 0 && side === 0) break
+          }
+        }
+      }
+    }
+  }
   // A square perimeter gives 32 different bearings with identical results on all clients.
   const first = hash2(1087, 2, seed) % 32
   for (let d = 16; d <= 48; d += 2) for (let stop = 0; stop < stops.length; stop++) {

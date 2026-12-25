@@ -53,6 +53,7 @@ export const ALPINE_RIVER_BANKS_VERSION = 1
 /** Every versioned world setting, oldest first. */
 export const LINK_VERSIONS: readonly LinkVersionRow[] = [
   { version: ALPINE_RIVER_BANKS_VERSION, id: 'terrain.alpineRiverBanks', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
+  { version: 2, id: 'terrain.yetiCavern', value: 1, legacy: 0, recipes: ['ice'] },
 ]
 
 /** The newest link version (0 while no row exists). */

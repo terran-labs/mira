@@ -562,6 +562,12 @@ export const terrainCaves = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
+/** Older worlds omit this key. Keep their ground and their outdoor hearth in place. */
+export const yetiCavern = defineParam<number>({
+  id: 'terrain.yetiCavern', label: 'Glacial Yeti village and cave',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
 /** A shared world setting because the monolith approach changes the driven terrain. */
 export const planetRouteStyles = defineParam<number>({
   id: 'terrain.planetRouteStyles', label: 'Planet route network: 0 classic, 1 planet routes',

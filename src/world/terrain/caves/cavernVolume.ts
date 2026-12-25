@@ -232,6 +232,13 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
     if (ch.t + padT > t1) t1 = ch.t + padT
     if (ch.height > maxCavityH) maxCavityH = ch.height
   }
+  for (const sk of c.skylights ?? []) {
+    const pad = sk.radius * 1.5 + VOLUME_MARGIN
+    if (sk.s - pad < s0) s0 = sk.s - pad
+    if (sk.s + pad > s1) s1 = sk.s + pad
+    if (sk.t - pad < t0) t0 = sk.t - pad
+    if (sk.t + pad > t1) t1 = sk.t + pad
+  }
   const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
   const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
   const y0 = minFloorY - 2.5
@@ -314,9 +321,9 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
   }
   const nonSkyYTopLim = yTop - 1
   if (skylights && skylights.length > 0) {
-    const skyMaxY = Math.max(yTop, baseYTop + 34)
+    const skyMaxY = Math.max(yTop, baseYTop + (c.yetiSanctuary ? 74 : 34))
     for (let si = 0; si < skylights.length; si++) {
-      const needY = skylights[si].rimY + 4
+      const needY = skylights[si].rimY + (c.yetiSanctuary ? 6 : 4)
       if (needY > yTop) yTop = needY < skyMaxY ? needY : skyMaxY
     }
   }
@@ -679,6 +686,34 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           }
           vOcc[v] = occ
           vMouth[v] = mouthVal
+          // Warm golden-amber hearth firelight bounce across the Glacial Yeti cavern hall, entrance
+          // arch, vaulted rear recess, and natural rock convection chimney shaft (#1272, 0 extra lights/samplers/draws).
+          // Keep additive emissive restrained (<= 0.30) so normal-mapped Glacial rock strata, frost
+          // veins, and vaulted ceiling relief stay richly textured rather than washing out flat!
+          const yeti = c.yetiSanctuary
+          if (yeti && skin < 0.72) {
+            const dsH = s - yeti.hearthS
+            const dtH = t - yeti.hearthT
+            const dyH = y - (yeti.hearthY + 1.8)
+            const distH = Math.hypot(dsH, dtH, dyH * 0.85)
+            const rockMask = 1 - smoothstep(0.15, 0.72, skin)
+            // Modulate hearth bounce with rock facing + gentle surface variation so walls keep depth.
+            const facingHearth = Math.max(0.28, Math.min(1, (-dsH * (nX * c.dirX + nZ * c.dirZ) - dtH * (-nX * c.dirZ + nZ * c.dirX) - dyH * nY) / Math.max(1.5, distH) * 0.55 + 0.55))
+            const hallGlow = 0.23 * facingHearth * (1 - smoothstep(1.5, 24, distH)) * rockMask
+            // Subtle warm ambient bounce on the rear vault wall so the passage behind the village reads as stone, not a black void.
+            const rearBounce = 0.065 * (1 - smoothstep(10, 50, distH)) * rockMask
+            // Warm updraft amber glow lining the natural rock convection chimney shaft up to the ridge rim.
+            const rChim = Math.hypot(dsH, dtH)
+            const chimHeight = smoothstep(yeti.hearthY + 2, yeti.hearthY + 8, y) * (1 - smoothstep(yeti.chimneyRimY - 2, yeti.chimneyRimY + 6, y))
+            const chimGlow = 0.25 * (1 - smoothstep(yeti.chimneyRadius * 0.7, yeti.chimneyRadius * 2.1 + 3.0, rChim)) * chimHeight
+            // Subtle warm lantern & hearth beckoning glow on the grand entrance throat.
+            const mouthDist = Math.hypot(s - (c.portal + 4), t - centreline(c, Math.max(0, c.portal + 4)), (y - (c.y + 3.5)) * 0.75)
+            const mouthWarm = 0.14 * (1 - smoothstep(2, 16, mouthDist)) * (1 - smoothstep(0.08, 0.62, skin))
+            const totalYetiGlow = Math.min(0.32, Math.max(hallGlow, rearBounce, chimGlow) + mouthWarm * 0.55)
+            if (totalYetiGlow > vGlow[v]) vGlow[v] = totalYetiGlow
+            const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask
+            if (hallOccLift > 0) vOcc[v] = Math.min(1, vOcc[v] + (1 - vOcc[v]) * hallOccLift)
+          }
           if (volcanicGlow > 0 && skin < 0.5) {
             const depthFactor = smoothstep(c.portal + 4, c.portal + 24, s) * (1 - skin)
             if (depthFactor > 0.001) {
