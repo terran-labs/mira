@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { LobbyOrbitMotion, orbitalPaths, planetSolarHour } from '../../src/ui/galaxy/Galaxy'
 import {
-  getMotionStudy, LANDING_LATEST, LandingTurn, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, motionArc, MotionStudyAngles,
+  getMotionStudy, LANDING_LATEST, landingGoal, LandingTurn, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, motionArc, MotionStudyAngles,
   resetMotionStudy, setMotionStudyAxis, subscribeMotionStudy,
   type MotionStudySetting,
 } from '../../src/ui/galaxy/motionStudy'
 import { spinForSolarHour } from '../../src/world/sky/ephemeris'
+import { localHourAt } from '../../src/world/sky/arrival'
+import { solarCoordinates, wrapHour } from '../../src/world/sky/skyMath'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 
 const whimsy: MotionStudySetting = { mode: 'whimsy', rate: 2 }
@@ -103,8 +105,23 @@ describe('development lobby motion comparison', () => {
     }
   })
 
-  // Bugs: a resumed world's dive ends over an hour the player does not land in, because its pad is only
-  // known once its map is painted; or every dive does on a first visit, because the spot it aims at is only
+  // Bug: a resumed world's dive ended five hours from the hour the player landed in, because the turn was
+  // measured from the pad on the painted map while the player arrives beside the world's base.
+  it('shows over the landing, wherever that is, the hour a player standing there has', () => {
+    const size = 2048, over = { longitude: 0, latitude: 0 }
+    for (const x of [-1000, -449, 0, 43, 779]) for (const scale of [1, 2]) {
+      solarCoordinates(x, 120, size, scale, 23, over)
+      const shown = (goal: number) => wrapHour((goal + over.longitude) * 12 / Math.PI)
+      for (const hour of [0.5, 6.4, 13, 22.5]) {
+        const apart = Math.abs(shown(landingGoal({ planet: hour }, over.longitude)) - localHourAt(hour, x, size, scale))
+        expect(Math.min(apart, 24 - apart)).toBeLessThan(1e-6)
+        expect(shown(landingGoal({ local: hour }, over.longitude))).toBeCloseTo(hour, 6)
+      }
+    }
+  })
+
+  // Bugs: a dive ends over an hour the player does not land in, because a link's hour is only known once
+  // its world is the one loaded; or every dive does on a first visit, because the spot it aims at is only
   // known once the game takes its first tick; or the globe jumps on screen when either happens.
   it('ends a dive over the landing hour with no step, whenever that hour and the spot it aims at become known', () => {
     const steps = 240, spin = 0.0007, baseline = 4
