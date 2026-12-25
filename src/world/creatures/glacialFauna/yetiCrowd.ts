@@ -11,7 +11,9 @@ function walkSpeed({ member }: Resident) {
 function walker(one: Resident) {
   const { species, scale } = one.member.spec
   return {
-    one, radius: species.radius * scale,
+    // bodiesOverlap uses a rectangle of half-width .32 radius. Its corners
+    // can touch during a turn even when both centre discs are clear.
+    one, radius: Math.hypot(1, .32) * species.radius * scale,
     time: NaN, legs: one.member.legs, pace: walkSpeed(one),
     x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
     steerX: 0, steerZ: 0,

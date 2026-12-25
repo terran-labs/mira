@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
+import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { sunDayLength } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -27,7 +28,7 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
     const car = { id: 1, x: 0, y: h.y + 1, z: 0, driving: false }
     let walked = false, stepped = false, outside = false
     const dt = .05
-    let left = false
+    let left = false, turned = false
     const feet = family.yeti.map(one => one.pose.feet.map(() => ({ x: 0, z: 0, planted: false })))
     // Replay dusk, then join the same camp with a parked car before dawn.
     // The driver leaves five seconds before the first Yeti turns to leave.
@@ -58,6 +59,18 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
         }
         stepped ||= !!trip
         outside ||= !!spareSeat
+        if (i === 1 && spareSeat && !turned) {
+          // On the rotated meadow the second walker turned on the spare
+          // while the carrier turned on seat 4. Replay those two headings
+          // in the camp's frame so moving the whole site cannot hide it.
+          const other = seats[4]
+          const along = (x: number, z: number) => x * a.x + z * a.z
+          const across = (x: number, z: number) => x * a.z - z * a.x
+          const dx = other.x - spareSeat.x, dz = other.z - spareSeat.z
+          expect(bodiesOverlap(0, 0, -.82107415, .57082155, radii[i],
+            across(dx, dz), along(dx, dz), -.69939879, .71473165, radii[4])).toBe(false)
+          turned = true
+        }
         for (let j = 0; j < i; j++) {
           const q = family.yeti[j].pose
           const gap = Math.hypot(p.x - q.x, p.z - q.z) - radii[i] - radii[j]
@@ -75,7 +88,7 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
       }
       if (tick === 2600) expect(occupied.size).toBe(seats.length)
     }
-    expect({ walked, stepped, outside, left }).toEqual({ walked: true, stepped: true, outside: true, left: true })
+    expect({ walked, stepped, outside, left, turned }).toEqual({ walked: true, stepped: true, outside: true, left: true, turned: true })
     family.dispose()
   } finally { sunDayLength.value = saved }
 })

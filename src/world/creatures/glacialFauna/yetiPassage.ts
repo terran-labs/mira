@@ -19,7 +19,9 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   const side = Math.sign(across)
   // The elder's spare must also clear the neighbour's normal seat while
   // the neighbour is still turning or returning from a trip.
-  const [u, v] = along > 0 ? [3.55, 2.72] : Math.abs(across) < 2 ? [3.41, -3.60] : [4.34, -1.99]
+  // Move the outside neighbour back far enough for both sets of shoulders
+  // to turn past each other when the carrier starts its dawn walk.
+  const [u, v] = along > 0 ? [3.55, 2.72] : Math.abs(across) < 2 ? [3.41, -3.60] : [4.34, -2.10]
   const x = side * u * a.z + v * a.x - dx, z = v * a.z - side * u * a.x - dz
   const length = Math.hypot(x, z), n = 1 + Math.ceil(length / .05)
   const path: CreaturePath = { n, length, ds: length / (n - 1), x: new Float64Array(n), z: new Float64Array(n),
