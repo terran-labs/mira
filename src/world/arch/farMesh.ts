@@ -6,8 +6,8 @@
  * driver standing there sees it: the same island again in the distance.
  */
 import {
-  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE, ARCH_RING_CENTRE_Y,
-  ARCH_RING_RADIUS, type ArchSite,
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RING_CENTRE_Y,
+  ARCH_RING_RADIUS, archRampRun, archShore, type ArchSite,
 } from './contract'
 import { mixc, monumentColours, rgb, type RGB } from '../terrain/monumentShapes'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_WORLD_CELLS, farHeightAt, type FarWorld } from './farWorld'
@@ -197,8 +197,6 @@ export interface FarDeck {
 
 /** Half the width of a ramp, and of a wet site's causeway, metres (archShapes.ts `footing`). */
 const WAY_HALF = 7, CAUSEWAY_HALF = 4.5
-/** How far a causeway may run to reach its shore, metres (archShapes.ts). */
-const CAUSEWAY_REACH = 140
 const LEVEL_ROWS = 6, RAMP_ROWS = 6
 
 /** The colour of the arch's stone on a world, linear, before its weather: archShapes.ts' `body` (`buildArchShape`), which paves the deck too. */
@@ -218,9 +216,8 @@ export function farDeckStone(look: number): RGB {
  */
 export function buildFarDeck(w: FarWorld | null, site: ArchSite): FarDeck {
   const { rx, rz, nx, nz } = groundAxes(site), sill = site.pose.p[1] - ARCH_OPENING_HEIGHT / 2
-  const ground = (x: number, z: number): number => (w
-    ? heldUnderDeck(farDrawnHeight(w, site.pose.p[0] + rx * x + nx * z, site.pose.p[2] + rz * x + nz * z), x, z, sill) - sill
-    : -1)
+  const height = (x: number, z: number): number => (w ? farDrawnHeight(w, site.pose.p[0] + rx * x + nx * z, site.pose.p[2] + rz * x + nz * z) : sill - 1)
+  const ground = (x: number, z: number): number => heldUnderDeck(height(x, z), x, z, sill) - sill
   const positions: number[] = [], normals: number[] = [], local: number[] = [], bed: number[] = [], indices: number[] = []
   const grid = (columns: number, rows: number, at: (i: number, j: number) => [number, number, number], normal: (i: number, j: number) => [number, number, number]): void => {
     const first = bed.length
@@ -253,17 +250,10 @@ export function buildFarDeck(w: FarWorld | null, site: ArchSite): FarDeck {
   // The way off each end: level to the shore where there is a causeway, then the ramp to the ground.
   for (const dir of [1, -1] as const) {
     const from = dir > 0 ? front : back, causeway = site.wet && dir > 0, half = causeway ? CAUSEWAY_HALF : WAY_HALF
-    let shore = from
-    if (causeway) {
-      shore = from + CAUSEWAY_REACH
-      for (let z = from + 2; z <= from + CAUSEWAY_REACH; z += 2) if (ground(0, z) > -1) { shore = z; break }
-    }
-    let length = 5, end = 0
-    for (let i = 0; i < 4; i++) {
-      end = ground(0, dir * (shore + length)) - UNDER_DECK
-      length = Math.min(ARCH_RAMP_MAX_LENGTH, Math.max(5, Math.abs(end) / ARCH_RAMP_SLOPE))
-    }
-    end = ground(0, dir * (shore + length)) - UNDER_DECK
+    // Walked as the stone's own are. A causeway may come ashore on ground that is held down beside the
+    // deck here and not there: its ramp goes by the ground as it is, or it would end short of the real one.
+    const shore = causeway ? archShore(out => ground(0, out)) : from
+    const { length, end } = archRampRun(out => (causeway ? height(0, shore + out) - sill : ground(0, dir * (shore + out))))
     const rows = LEVEL_ROWS + RAMP_ROWS
     const line = (j: number): [number, number] => (j <= LEVEL_ROWS ? [from + ((shore - from) * j) / LEVEL_ROWS, 0] : [shore + (length * (j - LEVEL_ROWS)) / RAMP_ROWS, (end * (j - LEVEL_ROWS)) / RAMP_ROWS])
     grid(4, rows, (i, j) => { const [z, y] = line(j); return [-half + (half * i) / 2, y, dir * z] }, (_, j) => (j < LEVEL_ROWS ? [0, 1, 0] : [0, length, -end * dir]))
