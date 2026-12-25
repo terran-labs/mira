@@ -2,8 +2,8 @@
  * A walking animal's leg never turns right round from one frame to the next (#1148). The bug this catches: as a crouching
  * animal's bone passed through level, or its knee through straight, the bone spun half a turn in one frame, and a player
  * saw the skin of the leg wring and flash. Each animal is watched over the moments at which it once did that worst, on a
- * walk that 200 seconds of play had searched. No joint of these animals turns more than some 30 degrees in a sixtieth of
- * a second, however it is tuned, so 60 is no matter of taste.
+ * walk that 200 seconds of play had searched. The faults were half turns. The most any of these joints turns today is 58
+ * degrees, a goat kid's forearm, so a quarter turn a frame leaves every gait room to be tuned.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -16,7 +16,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
-const SEED = 894493, MOST = 60, FPS = 60, BEFORE = 1.5, AFTER = .5
+const SEED = 894493, MOST = 90, FPS = 60, BEFORE = 1.5, AFTER = .5
 const ONCE: Record<string, readonly (readonly [name: string, clock: number])[]> = {
   volcanic: [['Basalt tortoise 1', 1800136240.904], ['Basalt tortoise 3', 1800136688.82]],
   obsidian: [['Emberling leader', 1800139024.87], ['Late Emberling', 1800138080.52]],
