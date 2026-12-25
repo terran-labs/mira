@@ -151,11 +151,11 @@ const stateU = uniform(state).setGroup(renderGroup).onRenderUpdate(() => state.s
 
 /**
  * What a vertex tells its pixels about its bark: x, how much of its ground is sand; y, how much of the ground's
- * colour it takes; z, how far up the foot's climb it is, which only `rootInGround` sets. One of the sixteen inputs
- * a desktop's pixel shader has, not two: with the ground's colour in it and the foot beside it, the Desert's and
- * the Archipelago's plants had none left (#1067).
+ * colour it takes; z, how far up the foot's climb it is, and w, what the slope there adds to the night's light: only
+ * `rootInGround` sets those two. One of the sixteen inputs a desktop's pixel shader has, not two: with the ground's
+ * colour in it and the foot beside it, the Desert's and the Archipelago's plants had none left (#1067).
  */
-const barkPlace: N = varyingProperty('vec3', 'vBarkPlace')
+const barkPlace: N = varyingProperty('vec4', 'vBarkPlace')
 
 /**
  * A plant's material whose bark matches its ground. Call `bark` before the first build.
@@ -172,6 +172,8 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   private barkVertex: N = null
   /** Where `rootInGround` puts how far up the foot's climb a point is, in place of an input of its own. */
   readonly footUp: N = barkPlace.z
+  /** And where it puts what its ground's slope adds to the night's light (`footLean`). */
+  readonly footSlope: N = barkPlace.w
   /** How much of its far side a point has lit: 0 by day, all of it on bark, and a part on petals and leaves. */
   private barkNight: N = null
 
@@ -196,7 +198,7 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   // Once three has placed and swayed the vertex. The foot, which wraps this, sets its own number after it.
   override setupPosition(builder: T.NodeBuilder): ReturnType<T.MeshStandardNodeMaterial['setupPosition']> {
     const local = super.setupPosition(builder)
-    if (this.barkVertex) barkPlace.assign(vec3(this.barkVertex, 0))
+    if (this.barkVertex) barkPlace.assign(vec4(this.barkVertex, 0, 0))
     return local
   }
 
