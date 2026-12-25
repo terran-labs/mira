@@ -27,6 +27,7 @@
  * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
 import { RUT_HALF_TRACK } from './ruts'
+import { singerClearings } from '../chime/singer'
 import { plateClearings } from '../chime/sites'
 import { captureGroundCoverReach, effectiveGroundCoverGridN } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
@@ -1304,8 +1305,10 @@ class Layer {
         for (const pier of archPierPositions(a)) this.archPiers.push({ x: pier.x, z: pier.z, pr2, r: pr })
       }
     }
-    // Nothing grows on or just in front of a Chime plate, where it would stand across the sign (#1095).
-    for (const c of plateClearings(data)) this.archPiers.push({ x: c.x, z: c.z, pr2: c.radius * c.radius, r: c.radius })
+    // Leave the ash legible and the singer's two walking paths clear (#1095).
+    for (const c of [...plateClearings(data), ...singerClearings(data)]) {
+      this.archPiers.push({ x: c.x, z: c.z, pr2: c.radius * c.radius, r: c.radius })
+    }
   }
 
   private setActive(s: number, on: boolean): void {
