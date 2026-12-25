@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { attribute, diffuseColor, float, materialEmissive, normalWorld, positionWorld, uniform, vec3 } from 'three/tsl'
+import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyFireBlend } from '../../../vehicles/effects/sprites'
 import { applyCurve } from '../../curve'
 import { perlin, smoothstep } from '../../terrain/noise'
@@ -63,6 +64,8 @@ export function fireLight(root: THREE.Group, worldSize: number) {
       // NodeMaterial.copy omits per-instance methods such as the coat's matte environment.
       copy.setupEnvironment = m.setupEnvironment
       copy.setupLightingModel = m.setupLightingModel
+      // Cloning drops the headlight flag. Only the animals carry it, never the stones.
+      if ('lampsAsPainted' in m && m.lampsAsPainted === true) lampsAsPainted(copy)
       applyCurve(copy)
       // Three hashes emissiveNode as part of the program key. Keep the existing
       // graph and avoid changing the cache key of the unlit original.
