@@ -4,58 +4,71 @@
  * With no link and no session a tab draws a random seed (startWorld.ts), but Play and a tap on the
  * planet in front both enter that planet's public room, which is always its canonical world
  * (publicWorlds.ts). So the public world is the one to build: the draw would be built and never
- * entered. The draw is kept for a room of the player's own, named in the lobby before entering.
+ * entered. The draw is kept for every other entry: a room of the player's own, or another planet.
+ *
+ * There is one rule and no list of settings. The two worlds are kept whole, and a move from one to
+ * the other changes only the settings in which they differ and which still have the value of the
+ * side being left. What the player changed stays as they left it.
  */
 import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import { worldSpaceBases } from '../../shared/previewParams'
+import { createdPublicRoom } from '../../shared/publicRooms'
 import { applyPlanet, currentPlanet } from '../world/planets'
 import { canonicalNameSeed, canonicalSeed, joinRoom } from './publicWorlds'
 
-const basesIn = (ownRoom: boolean) => ownRoom ? worldSpaceBases.def.default : 2
+type World = ReturnType<typeof params.snapshot>
+
+/** Every world setting now. `sun.dayEpoch` is a moment on the clock, not part of the world. */
+function worldNow(): World {
+  const { 'sun.dayEpoch': _, ...world } = params.snapshot('world')
+  return world
+}
 
 export class FirstVisit {
   private readonly planet = currentPlanet().id
-  private readonly draw = { seed: worldSeed.value, nameSeed: worldNameSeed.value }
-  /** Every world setting of the public world, as entering its room sets them. */
-  private readonly publicWorld: ReturnType<typeof params.snapshot>
-  private readonly bases: boolean
-  private own = false
+  private readonly own = worldNow()
+  private readonly shared: World
+  /** What another planet's public room starts from: the draw's settings, with the bases of every public world. */
+  private readonly elsewhere: World
+  /** The draw was another world, so entering the public one resets every setting. */
+  private readonly drawn: boolean
+  /** The side the room field stands for. */
+  private side: World
 
   constructor(query: URLSearchParams) {
-    applyPlanet(this.planet, canonicalSeed(this.planet), { nameSeed: canonicalNameSeed(this.planet), source: 'preset', resetWorld: true })
-    this.bases = !query.has('world.spaceBases')
-    if (this.bases) params.set(worldSpaceBases.def.id, 2, 'preset')
-    this.publicWorld = params.snapshot('world')
-    // A moment on the clock, not part of the world.
-    delete this.publicWorld['sun.dayEpoch']
+    const seed = canonicalSeed(this.planet), nameSeed = canonicalNameSeed(this.planet)
+    this.drawn = worldSeed.value !== seed || worldNameSeed.value !== nameSeed
+    if (this.drawn) applyPlanet(this.planet, seed, { nameSeed, source: 'preset', resetWorld: true })
+    if (!query.has('world.spaceBases')) params.set(worldSpaceBases.def.id, 2, 'preset')
+    this.side = this.shared = worldNow()
+    this.elsewhere = { ...this.own, [worldSpaceBases.def.id]: this.shared[worldSpaceBases.def.id] }
   }
 
-  /**
-   * The room field changed: a planet's public room has its public world, any other room the draw,
-   * or the world the player picked. Space bases come with the public worlds only.
-   */
+  /** The room field changed: the public room has the public world, any other room the draw. */
   nameRoom(asked: string): void {
-    const own = !joinRoom(asked, this.planet).recipe
-    if (own === this.own) return
-    const unchosen = this.unchosen(), bases = this.bases && worldSpaceBases.value === basesIn(this.own)
-    this.own = own
-    params.applySnapshot({
-      ...(unchosen ? {
-        [worldSeed.def.id]: own ? this.draw.seed : canonicalSeed(this.planet),
-        [worldNameSeed.def.id]: own ? this.draw.nameSeed : canonicalNameSeed(this.planet),
-      } : {}),
-      ...(bases ? { [worldSpaceBases.def.id]: basesIn(own) } : {}),
-    }, 'preset')
+    // A tap on another planet is waiting: its entry reads the room itself.
+    if (currentPlanet().id !== this.planet) return
+    const to = this.sideOf(asked)
+    this.move(this.side, to)
+    this.side = to
   }
 
-  /** Entering: a public room starts from its canonical world, whatever was tried in the lobby. */
+  /** Entering that room. A public room starts from its canonical world, whatever was tried in the lobby. */
   enter(asked: string): void {
-    this.nameRoom(asked)
-    if (!this.own && this.unchosen()) params.applySnapshot(this.publicWorld, 'preset')
+    const to = this.sideOf(asked)
+    this.move(this.side, to)
+    if (to === this.shared && this.drawn) params.applySnapshot(to, 'preset')
   }
 
-  /** The player has not picked another world since the page opened. */
-  private unchosen(): boolean {
-    return currentPlanet().id === this.planet && worldSeed.value === (this.own ? this.draw.seed : canonicalSeed(this.planet))
+  private sideOf(asked: string): World {
+    const { room, recipe } = joinRoom(asked, currentPlanet().id)
+    if (!recipe || createdPublicRoom(room)) return this.own
+    return recipe === this.planet && currentPlanet().id === this.planet ? this.shared : this.elsewhere
+  }
+
+  private move(from: World, to: World): void {
+    const next: World = {}
+    for (const id in to) if (from[id] !== to[id] && params.get(id)?.value === from[id]) next[id] = to[id]
+    params.applySnapshot(next, 'preset')
   }
 }
