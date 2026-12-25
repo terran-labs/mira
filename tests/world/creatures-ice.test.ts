@@ -20,8 +20,9 @@ import { ICE_FAMILY, createIceFauna, iceWorldOf, isGlacial } from '../../src/wor
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
-import { buildPenguin } from '../../src/world/creatures/iceFauna/models'
-import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
+import { buildPenguin, buildSeal, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
+import { crossingPenguinAt, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
+import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, PENGUIN_WALK, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from '../../src/world/creatures/iceFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -66,6 +67,115 @@ function everyone(plan: IcePlan, world: IceWorld, t: number): [IceBody, object][
   for (const r of plan.foxes) for (const w of [0, 1] as const) { const b = newBody(), p = newFoxPose(); foxAt(r, plan.files[r.file], w, world, t, b, p); out.push([b, p]) }
   return out
 }
+
+// Replay the biggest change at 60 Hz. A real movement divides into small
+// steps, while a cut still travels the whole distance inside one of them.
+function continuous<T>(name: string, start: number, end: number, at: (t: number) => T, distance: (a: T, b: T) => number) {
+  function peak(from: number, steps: number, hz: number) {
+    let last = at(from), step = 0, time = from
+    for (let i = 1; i <= steps; i++) {
+      const now = at(from + i / hz), d = distance(last, now)
+      if (d > step) { step = d; time = from + (i - 1) / hz }
+      last = now
+    }
+    return { step, time }
+  }
+  const frame = peak(start, Math.ceil((end - start) * 60), 60)
+  const part = peak(frame.time, 16, 960)
+  expect.soft(part.step / frame.step, name + ' at ' + frame.time).toBeLessThan(.5)
+}
+
+function animal<P>(build: IceBuilder<P>, pose: P) {
+  const top = new THREE.Group(), batch = new FaunaBatch(), palette = materials(false)
+  const { root, model } = build({ random: () => .5, mobile: false, batch, palette })
+  const body = newBody(), head = model.nose.parent!
+  top.add(root)
+  batch.build(top, palette.fur, palette.polished, false)
+  batch.sync()
+  function show(t: number) {
+    root.position.set(body.x, body.y + model.stand, body.z)
+    root.rotation.set(body.roll, body.yaw, body.pitch, 'YZX')
+    model.pose(pose, t)
+    root.updateMatrixWorld(true)
+    return head.getWorldQuaternion(new THREE.Quaternion())
+  }
+  return { top, root, body, pose, show, dispose() { batch.dispose(); palette.dispose() } }
+}
+
+const angle = (a: THREE.Quaternion, b: THREE.Quaternion) => a.angleTo(b)
+const flat: IceWorld = { seed: 1, size: 2048, ground: () => 0, ice: 0 }
+
+it('a penguin keeps looking over the edge as it leans into a slide or a dive', () => {
+  const bird = animal(buildPenguin, newPenguinPose()), { body, pose, show } = bird
+  const file = iceOf(373048).plan.files[0]
+  const lead: LeadCrossing = {
+    members: file.members, mx: 0, mz: 0, nx: 1, nz: 0, ux: 0, uz: 1, r: 12, sea: 0,
+    walk: 48, dither: 10, cascade: 32, walkOff: 48, mill: 22, half: 160, offset: 0,
+  }
+  for (const m of [0, 1]) {
+    const delay = file.members[m].follow
+    const slide = file.walkUp + file.dither - file.offset
+    continuous('slide', slide - .5, slide + delay + 1, t => {
+      penguinAt(file, m, flat, t, body, pose)
+      return show(t)
+    }, angle)
+    const dive = lead.walk + lead.dither
+    continuous('dive', dive - .5, dive + delay + 1, t => {
+      crossingPenguinAt(lead, m, flat, t, body, pose)
+      return show(t)
+    }, angle)
+  }
+  bird.dispose()
+})
+
+it('the bank does not tip the penguin’s face or leave a foot hanging', () => {
+  const bird = animal(buildPenguin, newPenguinPose())
+  const file = iceOf(373048).plan.files[0], first = file.members[0]
+  const skin = bird.top.children.find((o): o is THREE.SkinnedMesh => o instanceof THREE.SkinnedMesh && o.visible && o.name.endsWith(' coat'))!
+  const { skinIndex } = skin.geometry.attributes, p = new THREE.Vector3()
+  const plant = (t: number, world: IceWorld) => {
+    penguinAt(file, 0, world, t, bird.body, bird.pose)
+    return bird.show(t)
+  }
+  // At the change of feet both soles are down. Also check the deliberate tilt while peering.
+  const step = (first.gap + 10 * .16 * first.scale) / PENGUIN_WALK - file.offset
+  for (const t of [step, file.walkUp + 3 - file.offset]) {
+    const level = plant(t, flat)
+    for (const [sx, sz] of [[.17,0],[-.17,0],[0,.17],[0,-.17]]) {
+      const ground = (x: number, z: number) => sx * x + sz * z
+      expect.soft(plant(t, { ...flat, ground }).angleTo(level)).toBeLessThan(Math.PI / 180)
+      if (t !== step) continue
+      const at = skinPlacer(skin, new THREE.Matrix4())
+      for (const foot of ['footL', 'footR']) {
+        let low = Infinity
+        for (let i = 0; i < skinIndex.count; i++) {
+          if (skin.skeleton.bones[skinIndex.getX(i)].name !== foot) continue
+          at(i, p)
+          low = Math.min(low, p.y - ground(p.x, p.z))
+        }
+        expect.soft(Math.abs(low), foot).toBeLessThan(.01)
+      }
+    }
+  }
+  bird.dispose()
+})
+
+it('a seal settles its chin between hitches and opens its eyes without a cut', () => {
+  const seal = animal(buildSeal, newSealPose()), eyes = seal.root.getObjectByName('eyes')!
+  const member = iceOf(373048).plan.seals[0]
+  const face = (t: number) => {
+    sealAt(member, 0, flat, t, seal.body, seal.pose)
+    return seal.show(t)
+  }
+  const start = -member.offset
+  continuous('gather and rest', start, start + 7, face, angle)
+  continuous('restart and settle', start + 7, start + 14.5, face, angle)
+  continuous('doze', start + 13, start + 14 + .15 * (member.period - 14), t => {
+    face(t)
+    return eyes.scale.y
+  }, (a,b) => Math.abs(a-b))
+  seal.dispose()
+})
 
 describe('the Glacial cast belongs on Glacial', () => {
   it.each(['volcanic', 'archipelago', 'alpine', 'moon'] as const)('%s does not mount it', planet => {
