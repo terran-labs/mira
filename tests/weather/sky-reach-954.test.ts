@@ -12,6 +12,7 @@ import { applyPlanet } from '../../src/world/planets'
 import type { TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
 import { CONTACT_STRIDE, buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
 import { bakeContactShade, bakeContacts } from '../../src/world/terrain/alpineCliffs/contact'
+import { buildKnob } from '../../src/world/terrain/alpineCliffs/meadow'
 import { AO_LEAST, CAVITY_RADII, cachedCavity, cachedShade, shadeWithSky, unpackCavity } from '../../src/world/terrain/cavity'
 import { ClipmapField, packClipmap } from '../../src/world/terrain/clipmapField'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -179,9 +180,11 @@ describe('in the shade the ground reads', () => {
     const drawn = () => field.atlas.image.data as Float32Array
     expect(same(drawn(), shipped)).toBe(true)
 
-    const sampler = new HeightSampler(data), shell = buildButtress(0), table = new Float32Array(CONTACT_STRIDE * 4)
-    const cliff = [{ x: 92, y: 310, z: -345, yaw: 0.63, pitch: 0, roll: 0, sx: 41, sy: 72, sz: 17, radius: 45, archetype: 0, solid: true, footMinY: 270, footMaxY: 350, topY: 382, skirtBottomY: 256 }] as TerrainOutcropping[]
-    bakeContacts(sampler, cliff, shell, table)
+    const sampler = new HeightSampler(data), shell = buildButtress(0), knob = buildKnob(0), table = new Float32Array(CONTACT_STRIDE * 4 * 2)
+    const wall = [{ x: 92, y: 310, z: -345, yaw: 0.63, pitch: 0, roll: 0, sx: 41, sy: 72, sz: 17, radius: 45, archetype: 0, solid: true, footMinY: 270, footMaxY: 350, topY: 382, skirtBottomY: 256 }] as TerrainOutcropping[]
+    // A meadow knob on the same land (#1033): a shell of its own, so its foot stands on other ground than a wall's would.
+    const cliff: TerrainOutcropping[] = [...wall, { ...wall[0], variant: 1 }]
+    bakeContacts(sampler, cliff, shell, table, knob)
 
     on()
     const commit = ready(field.relight(data))
@@ -198,10 +201,10 @@ describe('in the shade the ground reads', () => {
     }
     expect(darker).toBeGreaterThan(0)
 
-    // The cliff's foot takes the very shade it would have been built with.
-    ready(bakeContactShade(sampler, cliff, shell, table))!()
+    // The feet of the cliff and the knob take the very shade they would have been built with.
+    ready(bakeContactShade(sampler, cliff, shell, table, knob))!()
     const built = new Float32Array(table.length)
-    bakeContacts(sampler, cliff, shell, built)
+    bakeContacts(sampler, cliff, shell, built, knob)
     expect(table).toEqual(built)
 
     put(lightMap.def.id, 0)
@@ -209,6 +212,6 @@ describe('in the shade the ground reads', () => {
     field.relight(data).next()
     ready(field.relight(data))!()
     expect(same(drawn(), shipped)).toBe(true)
-    field.atlas.dispose(); shell.dispose()
+    field.atlas.dispose(); shell.dispose(); knob.dispose()
   }, 60_000)
 })

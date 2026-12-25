@@ -11,17 +11,20 @@ import { CONTACT_STRIDE } from './buttress'
  * fine sample. Store height, not blend weight, so a tall triangle crossing
  * the ground still reaches full terrain shading exactly at the cut. */
 export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry,
-  target: Float32Array): void {
+  target: Float32Array, variantShell?: THREE.BufferGeometry): void {
   const { data } = sampler
   const field = cachedShade(data)
   const ao = { ...field, cavity: field.ao }
   const d = data.cell
-  const pos = shell.getAttribute('position')
+  const wallPos = shell.getAttribute('position')
+  // A knob (#1033) has the wall's vertex order and its own positions.
+  const knobPos = variantShell?.getAttribute('position') ?? wallPos
   const h = (x: number, z: number) => sampler.heightAt(x, z)
   for (let i = 0; i < sites.length; i++) {
     const it = sites[i]
     const c = Math.cos(it.yaw), s = Math.sin(it.yaw)
     const start = i * CONTACT_STRIDE
+    const pos = it.variant ? knobPos : wallPos
     // WebGL has no storage buffers. Keep a local tangent plane as a fallback.
     const gx = (h(it.x + d, it.z) - h(it.x - d, it.z)) / (2 * d)
     const gz = (h(it.x, it.z + d) - h(it.x, it.z - d)) / (2 * d)
@@ -42,11 +45,12 @@ export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[]
  * Only the baked shade of `bakeContacts`, when that alone has changed (weather/skyReach.ts): no height is worked out
  * again. Baked to one side, a piece a step; the returned commit puts it into `target`.
  */
-export function* bakeContactShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, target: Float32Array): Generator<void, () => void> {
-  const { data } = sampler, field = cachedShade(data), ao = { ...field, cavity: field.ao }, pos = shell.getAttribute('position')
+export function* bakeContactShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, target: Float32Array, variantShell?: THREE.BufferGeometry): Generator<void, () => void> {
+  const { data } = sampler, field = cachedShade(data), ao = { ...field, cavity: field.ao }
+  const wallPos = shell.getAttribute('position'), knobPos = variantShell?.getAttribute('position') ?? wallPos
   const shade = new Float32Array(sites.length * CONTACT_STRIDE)
   for (let i = 0; i < sites.length; i++) {
-    const it = sites[i], c = Math.cos(it.yaw), s = Math.sin(it.yaw), start = i * CONTACT_STRIDE
+    const it = sites[i], c = Math.cos(it.yaw), s = Math.sin(it.yaw), start = i * CONTACT_STRIDE, pos = it.variant ? knobPos : wallPos
     for (let j = 0; j < pos.count; j++) {
       const u = pos.getX(j) * it.sx, v = pos.getZ(j) * it.sz
       shade[start + j] = sampleCavity(ao, data.size, data.cell, it.x + c * u + s * v, it.z - s * u + c * v)
@@ -69,12 +73,12 @@ export function contactTable(p: GroundNode) {
   })().toVarying('vCliffGround')
   return {
     sample,
-    bake(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry) {
-      bakeContacts(sampler, sites, shell, buffer.array as Float32Array)
+    bake(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry) {
+      bakeContacts(sampler, sites, shell, buffer.array as Float32Array, variantShell)
       buffer.needsUpdate = true
     },
-    *bakeShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry): Generator<void, () => void> {
-      const put = yield* bakeContactShade(sampler, sites, shell, buffer.array as Float32Array)
+    *bakeShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): Generator<void, () => void> {
+      const put = yield* bakeContactShade(sampler, sites, shell, buffer.array as Float32Array, variantShell)
       return () => { put(); buffer.needsUpdate = true }
     },
   }

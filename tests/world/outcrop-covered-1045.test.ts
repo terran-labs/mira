@@ -100,7 +100,11 @@ describe.each([['desktop', 2], ['phone', 1]] as const)('Alpine rock under the co
 
       const talus = scene.getObjectByName('granite-talus')
       expect(talus, 'the cliffs drew talus').toBeTruthy()
-      expectAllDrawnUnderCover(cliffs, [...drawable(cliffs.group), ...drawable(talus!)])
+      // The meadow knobs' own four batches are in the cliffs' group; their scree has a drawer of its own (#1033).
+      const scree = scene.getObjectByName('granite-knob-scree')
+      expect(scree, 'the knobs drew scree').toBeTruthy()
+      expect(drawable(cliffs.group).some(mesh => mesh.name.includes('-variant-')), 'the knob shell has batches').toBe(true)
+      expectAllDrawnUnderCover(cliffs, [...drawable(cliffs.group), ...drawable(talus!), ...drawable(scree!)])
       expect(rocks.shoreBoulders, 'the world has shore boulders or erratics').toBeTruthy()
       expectAllDrawnUnderCover(rocks, drawable(rocks.shoreBoulders!.group))
     } finally {

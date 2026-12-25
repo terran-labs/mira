@@ -1,18 +1,18 @@
 # Agent instructions for Mira
 
-Active engineering rules and hard gates for every agent working on Mira. Chronological owner decisions, quotes, and experiment records live in `ops/DECISIONS.md`. Structural hygiene is enforced on every PR by `tests/core/agents-docs-hygiene.test.ts`.
+Structural hygiene is enforced on every PR by `tests/core/agents-docs-hygiene.test.ts`.
 
 ## Coordinator / Factory Foreman mode
 
 - **Mode 1, Queued messages (Fast Triage):** finish in seconds. Answer from memory or one read, log feedback on GitHub, delegate edits, investigations, builds, tests, captures, and release watches (`notifyOnFinish: true`), and return to `idle` with zero timers or polling.
-- **Mode 2, Queue caught up (Factory Manager):** sweep unshipped branches (`node tools/unshipped-report.mjs`), review diffs/frames, accept tips, run releases, and pull backlog (delegate heavy runs, captures, multi-file edits). Never leave a blocker or follow-up in prose only; dispatch a worker or file a `factory:ready` issue the same turn.
+- **Mode 2, Queue caught up (Factory Manager):** sweep unshipped branches (`node tools/unshipped-report.mjs`), review diffs/frames, accept tips, run releases, and pull backlog. Never leave a blocker or follow-up in prose only; dispatch a worker or file a `factory:ready` issue the same turn.
 - **Continuous 2 to 3 parallel backlog builders (`ops/PROTOCOL.md`):** never count a Release Operator or peer lane (Alpine, NPCs, Fleet, Video) as filling Factory builder slots. Refill immediately on builder completion without waiting for releases or hourly ticks.
 - **Full open-backlog pull order (never filter only by `factory:ready`):** (1) unreviewed `built-unshipped` branches ahead of live beta, (2) open player-facing `bug` issues, (3) open `performance`/`interface`/`graphics`/`physics`/`feature` backlog, (4) `factory:ready` and tooling debt.
 - **Hard ban:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers in the coordinator thread. Surface decisions via global Question Cards (`update_questions`), overriding plain-text confirmation rules.
 
 ## Scoped instructions and reference map
 
-Read the matching domain guide or skill before editing files in that area:
+Read the matching guide or skill before editing an area:
 
 - **UI and UX (`src/ui/`):** `src/ui/AGENTS.md`
 - **Vehicles (`src/vehicles/`):** `src/vehicles/AGENTS.md`, `src/vehicles/PATTERN.md`
@@ -72,11 +72,12 @@ Every world surface and effect at the same point on a sight line evaluates share
 
 ## 6. Workflow, releases, safety, and reporting
 
-Playbooks: `ops/PROTOCOL.md`, `ops/RELEASE.md`. Non-negotiables:
+Non-negotiables:
 
-- **Backlog, branches, and close on beta (`ops/RELEASE.md`):** GitHub issues are the only backlog (`ready-to-merge`, `built-unshipped`, `needs-owner`, `later`; add `--label factory:ready` for Factory-ready filings). Put the issue number in branch names (`fix/586-...`), push daily, and repeat `Closes #<n>` on `main` merges. Close finished issues once live on `https://beta.mira.cc/` with a concise `(AI Generated)` comment citing the beta version and commit, stripping stale workflow labels (`ready-to-merge`, `built-unshipped`, `factory:ready`, `factory:running`). Never close partial, `needs-owner`, or `built-unshipped` issues.
-- **GitHub storytelling and unshipped tracking (`ops/PROTOCOL.md`, `mira-github-story`):** record owner feedback first verbatim with original media; one named editor per change posts evidence via `gh issue comment --attach` (never local paths or committed evidence images); standalone PRs; verify rendered output before acceptance; sweep unmerged branches via `node tools/unshipped-report.mjs`.
+- **Backlog, branches, and close on beta (`ops/RELEASE.md`):** GitHub issues are the only backlog (`ready-to-merge`, `built-unshipped`, `needs-owner`, `later`; add `--label factory:ready` for Factory-ready filings). Put the issue number in branch names (`fix/586-...`), push daily, and repeat `Closes #<n>` on `main` merges. Close finished issues once live on `https://beta.mira.cc/` with a concise `(AI Generated)` comment citing the beta version and commit, stripping those workflow labels and `factory:running`. Never close partial, `needs-owner`, or `built-unshipped` issues.
+- **GitHub storytelling (`ops/PROTOCOL.md`, `mira-github-story`):** record owner feedback first verbatim with original media; one named editor per change posts evidence via `gh issue comment --attach` (never local paths or committed evidence images); standalone PRs; verify rendered output before acceptance.
 - **Releases and channel parity (`ops/RELEASE.md`):** beta first; production promotes the exact frozen beta only on explicit owner approval of that version (no standing approval). Beta and production share identical defaults (`tests/core/channel-parity-680.test.ts`; never use `betaDefault`).
+- **Unified staging preview (`#761`):** the shared local preview and the hourly betas are one flow. Each accepted feature lands in it on top of the latest beta, and each beta ships that exact verified tree. Never put unreviewed or untested work in it or keep rolling `preview/*-everything-*` branches. Unfinished work stays on its branch, or gets a labelled WIP preview when the owner or section 5 asks.
 - **Player release notes (`release-notes/README.md`, `mira-release-notes`):** digests (`< 70` char summary + 2 to 5 bullets; `node tools/release-notes.mjs check <version>`) and release-day summaries (`release-notes/days/YYYY-MM-DD.md`, 1 to 3 plain paragraphs, Terran Labs/Freed voice, player impact, delta only, no banned words in `tools/lib/public-words.mjs`).
 - **Owner-only gates (explicit approval each time):** production releases, staging Worker crowd tests, committing images to the repo/README, editing/publishing the studio website, rewriting pushed history.
 - **Machine load and safety (`ops/PROTOCOL.md` section 4):** the owner's Mac stays responsive (`#1050`): suites, builds and captures go to Nexus `nexus-queue.py add` (our home folder only, no sudo, never another user's files or processes); `/Users/vtn/dev/Syn3h/tools/heavy.sh` refuses them and runs the rest one at a time. No quiet windows. Stop only PIDs you started (never `pkill`/`killall`). Never print credentials or crash dumps.
