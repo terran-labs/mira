@@ -369,7 +369,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'arch.farView': [0, 0, 1, 1, 2, 2],
   // The widest the redrawn picture is made, pixels (half of it at the low rate). No more of it is drawn than the opening covers on screen.
   'arch.farPixels': [512, 512, 512, 512, 512, 512],
-  // How the painted far view is painted: through four samples a pixel (28 MB held while painting, then freed).
+  // How the painted far view is painted: through four samples a pixel (6 MB held while painting, then freed).
   'arch.farPaint': [1, 1, 1, 1, 1, 1],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
@@ -487,7 +487,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
   // World arch far view: painted once on every phone level; a phone never redraws a second world each frame.
   'arch.farView': [0, 0, 0, 0, 0, 0],
-  // And paints it the light way: one sample in a larger picture, 12 MB while painting, under a phone's 16 MB.
+  // And paints it the light way: one sample in a larger picture, 2.6 MB while painting, under a phone's 16 MB.
   'arch.farPaint': [0, 0, 0, 0, 0, 0],
 }
 function legacyTerrainPreset(id: string): boolean {

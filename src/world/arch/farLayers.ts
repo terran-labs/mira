@@ -50,10 +50,13 @@ export const FAR_LAYERS_BYTES = 4 + 2
 /** And of the second light, which the next hour's is painted into while the first is on show. */
 export const FAR_SPARE_BYTES = 4
 
-/** Each layer's lowest and highest rise, metres up for a metre along: [low, high] by layer. */
-export type FarRows = readonly (readonly [number, number])[]
+/**
+ * Each layer's lowest and highest rise, metres up for a metre along, and the rise over which it holds no
+ * land at all: [low, high, clear] by layer. A sight line that passes over `clear` finds nothing there.
+ */
+export type FarRows = readonly (readonly [number, number, number])[]
 /** Before a world's ground is known: level sea and sky. */
-export const FAR_ROWS_LEVEL: FarRows = [[-0.7, 0.3], [-0.3, 0.3], [-0.3, 0.3]]
+export const FAR_ROWS_LEVEL: FarRows = [[-0.7, 0.3, 0.3], [-0.3, 0.3, 0.3], [-0.3, 0.3, 0.3]]
 
 /** The steepest down the first layer goes: ground nearer than this shows is under the painter's own feet. */
 const STEEPEST = -0.7
@@ -91,10 +94,12 @@ export function farRows(shapes: readonly Float32Array[], site: ArchSite, front: 
       if (d < from + EDGE && rise < low[k]) low[k] = rise
     }
   }
-  return FAR_LAYERS.map(({ rows }, k): readonly [number, number] => {
+  return FAR_LAYERS.map(({ rows }, k): readonly [number, number, number] => {
     if (!(high[k] > -Infinity)) return FAR_ROWS_LEVEL[k]
     const from = k === 0 ? STEEPEST : Math.max(STEEPEST, (low[k] < Infinity ? low[k] : high[k]) - ROOM)
-    return [from, Math.min(HIGHEST, Math.max(high[k] + ROOM, from + rows / FINEST))]
+    // Land that may stand higher than any layer goes fills it to the top: nowhere is clear.
+    const clear = high[k] + ROOM
+    return [from, Math.min(HIGHEST, Math.max(clear, from + rows / FINEST)), clear < HIGHEST ? clear : 1e9]
   })
 }
 
