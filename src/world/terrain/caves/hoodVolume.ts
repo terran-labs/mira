@@ -11,6 +11,7 @@
  * Pure: no three.js, no Rapier. The same triangles feed the drawn mesh and the collider.
  */
 import type { TerrainData } from '../generate'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { smoothstep } from '../noise'
 import type { HeightSampler } from '../sampler'
 import type { SpringCavePlacement } from '../springCaveLayout'
@@ -288,6 +289,11 @@ function hoodField(c: SpringCavePlacement, lx: number, lz: number, y: number, hi
 }
 
 export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: SpringCavePlacement): HoodMesh {
+  return drain(buildSpringHoodSteps(data, sampler, c))
+}
+
+/** `buildSpringHood`, a piece at a time. */
+export function* buildSpringHoodSteps(data: TerrainData, sampler: HeightSampler, c: SpringCavePlacement): Generator<SliceStep, HoodMesh> {
   const start = performance.now()
   const lean = springCaveArchLean(c)
   const style = springCaveMouthStyle(c)
@@ -320,6 +326,7 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
   const isStratified = style === 'karst-ledge' || style === 'terrace'
 
   for (let k = 0; k < nz; k++) {
+    if (k > 0 && k % 3 === 0) yield
     const lz = z0 + k * voxel
     const behind = lz < rear ? rear - lz : 0
     const half = c.halfWidth * (0.94 + 0.1 * smoothstep(0, c.depthFront, lz))
@@ -387,7 +394,9 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
       }
     }
   }
+  yield
   const net = surfaceNets(field, nx, ny, nz)
+  yield
 
   const count = net.positions.length / 3
   const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3)
@@ -398,6 +407,7 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
   const inv2Cell = 0.5 / cellSize
   let joinGap = -Infinity
   for (let v = 0; v < count; v++) {
+    if (v > 0 && v % 1024 === 0) yield
     const v3 = v * 3
     const gx = net.positions[v3], gy = net.positions[v3 + 1], gz = net.positions[v3 + 2]
     const lx = x0 + gx * voxel, lz = z0 + gz * voxel

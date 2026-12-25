@@ -997,6 +997,11 @@ export class Caverns implements System {
     this.settlePendingFar()
   }
 
+  /** The caves still to build, a piece at a time, before an entry needs them (ProceduralTerrain.aheadSteps). */
+  *aheadSteps(): Generator<SliceStep, void> {
+    while (!this.buildPendingFar(0)) yield
+  }
+
   /** Go on with the caves still to build for about `budgetMs`. True once every cave stands. */
   private buildPendingFar(budgetMs: number): boolean {
     if (!this.pendingFar.length && !this.farWork) return true

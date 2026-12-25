@@ -606,6 +606,18 @@ export class SpaceBaseSystem implements System {
     )
   }
 
+  /** The bases a vehicle at (x, z) is in reach of, a piece at a time, before an entry needs them (ProceduralTerrain.aheadSteps). */
+  *aheadSteps(x: number, z: number): Generator<SliceStep, void> {
+    if (!this.streamColliders) return
+    const size = this.sampler.data.size
+    for (const entry of [...this.entries]) {
+      const p = entry.placement, reach = BASE_ACTIVATE_R + (p.plan?.footprintRadius ?? p.footprintRadius)
+      if (entry.isArrival || Math.hypot(wrapDelta(p.x, x, size), wrapDelta(p.z, z, size)) > reach) continue
+      yield* this.ensureLodSteps(entry, 1)
+      yield
+    }
+  }
+
   /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     if (this.entries.length === 0 || !Number.isFinite(px + pz)) return

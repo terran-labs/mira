@@ -12,6 +12,7 @@ import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
+import type { SliceStep } from '../../core/sliced'
 import { resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainMaterial } from './material'
@@ -25,7 +26,7 @@ import {
   worldSpringCaves,
   type SpringCavePlacement,
 } from './springCaveLayout'
-import { buildSpringHood } from './caves/hoodVolume'
+import { type HoodMesh, buildSpringHood, buildSpringHoodSteps } from './caves/hoodVolume'
 import { horizonSky, horizonToward } from '../sky/horizonSky'
 import { type CaveRock, caveRockGeometry } from './caves/rockMaterial'
 import { freezeMatrix } from '../staticMatrix'
@@ -727,14 +728,14 @@ export class SpringCaves implements System {
     }
   }
 
-  private ensureCaveBuilt(entry: CaveEntry, wx: number, wz: number, markCurve = true): void {
+  private ensureCaveBuilt(entry: CaveEntry, wx: number, wz: number, markCurve = true, ready?: HoodMesh): void {
     if (entry.mesh !== null || !this.caveRock) return
     this.clearWarmMesh()
     if (this.pendingNearestIdx >= 0 && this.entries[this.pendingNearestIdx] === entry) {
       this.pendingNearestIdx = -1
     }
     const c = entry.placement
-    const hood = buildSpringHood(this.sampler.data, this.sampler, c)
+    const hood = ready ?? buildSpringHood(this.sampler.data, this.sampler, c)
     this.joinGap = this.weldedBuiltCount > 0 ? Math.max(this.joinGap, hood.joinGap) : hood.joinGap
     this.weldedBuiltCount++
     const mesh = new THREE.Mesh(caveRockGeometry('spring-cave-welded', hood), this.caveRock.material)
@@ -808,7 +809,7 @@ export class SpringCaves implements System {
   holdNearest: (() => boolean) | null = null
 
   /** Build the deferred hood now, if there is one. */
-  flushPendingNearest(markCurve = true): void {
+  flushPendingNearest(markCurve = true, ready?: HoodMesh): void {
     const idx = this.pendingNearestIdx
     if (idx < 0 || idx >= this.entries.length) {
       this.pendingNearestIdx = -1
@@ -817,10 +818,18 @@ export class SpringCaves implements System {
     this.pendingNearestIdx = -1
     const entry = this.entries[idx]
     if (entry.mesh === null) {
-      this.ensureCaveBuilt(entry, entry.placement.x, entry.placement.z, markCurve)
+      this.ensureCaveBuilt(entry, entry.placement.x, entry.placement.z, markCurve, ready)
       // It stands on its own tile; the next sync seats it by the vehicle.
       this.syncX = this.syncZ = Infinity
     }
+  }
+
+  /** The deferred hood, a piece at a time, before an entry needs it (ProceduralTerrain.aheadSteps). */
+  *aheadSteps(): Generator<SliceStep, void> {
+    const rev = this.warmRevision, entry = this.entries[this.pendingNearestIdx]
+    if (!entry || entry.mesh || !this.caveRock) return
+    const hood = yield* buildSpringHoodSteps(this.sampler.data, this.sampler, entry.placement)
+    if (rev === this.warmRevision) this.flushPendingNearest(true, hood)
   }
 
   /** Build the deferred spawn-nearest welded spring cave while entry shaders compile (#151). */

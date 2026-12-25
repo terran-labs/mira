@@ -4,6 +4,7 @@
  */
 import { wrapDelta } from '../../../shared/wrap'
 import { waterChimneyContact, waterPlantWake } from '../../../shared/previewParams'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
@@ -55,10 +56,22 @@ const worldReefs = new WeakMap<TerrainData, { sea: number; chimneyContact: boole
 
 /** Both visual passes use the same placements for this terrain generation and water level. */
 export function worldReefLayout(data: TerrainData, sea: number): BenthicLayout {
-  const prior = worldReefs.get(data)
+  return drain(worldReefLayoutSteps(data, sea))
+}
+
+/** `worldReefLayout`, a few rows of the sea at a time. */
+export function* worldReefLayoutSteps(data: TerrainData, sea: number): Generator<SliceStep, BenthicLayout> {
   const chimneyContact = waterChimneyContact.value > 0
-  if (prior?.sea === sea && prior.chimneyContact === chimneyContact) return prior.layout
-  const layout = buildBenthicLayout(data, sea)
+  const known = () => {
+    const prior = worldReefs.get(data)
+    return prior?.sea === sea && prior.chimneyContact === chimneyContact ? prior.layout : undefined
+  }
+  const prior = known()
+  if (prior) return prior
+  const layout = yield* buildBenthicLayoutSteps(data, sea)
+  // Somebody who could not wait may have made it meanwhile: there is one layout a world.
+  const meanwhile = known()
+  if (meanwhile) return meanwhile
   worldReefs.set(data, { sea, chimneyContact, layout })
   return layout
 }
@@ -179,6 +192,10 @@ export function buildBenthicLayout(
   sea: number,
   densityScale = 1,
 ): BenthicLayout {
+  return drain(buildBenthicLayoutSteps(data, sea, densityScale))
+}
+
+function* buildBenthicLayoutSteps(data: TerrainData, sea: number, densityScale = 1): Generator<SliceStep, BenthicLayout> {
   const shapeSeed = subSeed(data.seed, 88)
   const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
   if (data.settings.dry > 0 || hasMarsOceans(data.settings) || !(densityScale > 0) || !Number.isFinite(sea)) {
@@ -207,7 +224,9 @@ export function buildBenthicLayout(
   const monumentR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
   const seed19 = seed + 19, seed31 = seed + 31, seed43 = seed + 43, seed57 = seed + 57, seed71 = seed + 71, seed7 = seed + 7
 
+  yield
   outer: for (let cz = 0; cz < cells; cz++) {
+    if (cz > 0 && cz % 8 === 0) yield
     for (let cx = 0; cx < cells; cx++) {
       if (out.length >= maxLen) break outer
       // One whole hash per roll. (Shifted bits of one hash, read as a 32-bit fraction, are all

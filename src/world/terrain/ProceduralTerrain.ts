@@ -92,7 +92,7 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 /** A landlocked world's sea, metres: under any ground or carve. */
 const LANDLOCKED_SEA = -10_000
 import { paletteFor } from './palettes'
-import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
+import { bakeMapColoursSteps, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
@@ -1055,7 +1055,10 @@ export class ProceduralTerrain implements Terrain {
   private syncLeads(frozen: boolean): void {
     if (this.leads.sync(this.data, this.version, frozen)) drain(this.handOverLeads())
   }
-  /** The leads just planned, handed on. In pieces for the first world (#866). */
+  /**
+   * The leads just planned, handed on. In pieces for the first world (#866), where nothing plans anew
+   * meanwhile. Whoever runs these steps later must check between them that the plan is still the current one.
+   */
   private *handOverLeads(): Generator<SliceStep, void> {
     const { plan, tops } = this.leads
     const shelf = tops ? yield* shelfGeometrySteps(this.data, plan, tops) : null
@@ -1316,6 +1319,38 @@ export class ProceduralTerrain implements Terrain {
    */
   private warmUpComing(): boolean {
     return this.staged || this.building !== 0 || (this.game as { coveredIdle?: boolean }).coveredIdle === true
+  }
+
+  /**
+   * What the first step of a world nobody has entered would build in one frame, a piece at a time,
+   * for a lobby with nothing to do (#866). `eye` is where the camera will first look from and
+   * `vehicle` where the player stands. Whatever is not finished when it is closed is built by the
+   * entry as before, and it ends by itself once another world is asked for: that one's rebuild
+   * clears what was made here like anything else of the old world.
+   */
+  *aheadSteps(eye: { x: number; z: number }, vehicle: { x: number; z: number }): Generator<SliceStep, void> {
+    const version = this.version
+    const parts = [
+      () => this.cover.aheadSteps(eye.x, eye.z),
+      () => this.caves.aheadSteps(),
+      () => this.benthic.aheadSteps(),
+      () => this.seabed.aheadSteps(),
+      () => this.spaceBases.aheadSteps(vehicle.x, vehicle.z),
+      () => this.monument.aheadSteps(),
+      () => this.mapAheadSteps(),
+      // Last: an entry builds these in pieces already.
+      () => this.caverns.aheadSteps(),
+    ]
+    for (const part of parts) {
+      const job = part()
+      try {
+        for (;;) {
+          if (this.disposed || this.version !== version || !this.ready) return
+          if (job.next().done) break
+          yield
+        }
+      } finally { job.return() }
+    }
   }
 
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
@@ -2173,8 +2208,7 @@ export class ProceduralTerrain implements Terrain {
   mapColourAt(x: number, z: number, layers?: MapSurface): number {
     const key = this.mapColourKey()
     if (key !== this.mapKey || layers !== this.mapLayers) {
-      const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
-      this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight(), open: (x, z) => this.iceTopHere(x, z) < this.iceTop - LEAD_WATER_EPS }, this.waterRivers(sea), layers)
+      this.mapGrid = drain(this.mapSteps(layers))
       this.mapKey = key
       this.mapLayers = layers
     }
@@ -2183,6 +2217,19 @@ export class ProceduralTerrain implements Terrain {
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const ix = Math.min(n - 1, Math.floor((wx * invSize + 0.5) * n)), iz = Math.min(n - 1, Math.floor((wz * invSize + 0.5) * n))
     return this.mapGrid![iz * n + ix]
+  }
+  private mapSteps(layers?: MapSurface): Generator<SliceStep, Uint32Array> {
+    const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
+    return bakeMapColoursSteps(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight(), open: (x, z) => this.iceTopHere(x, z) < this.iceTop - LEAD_WATER_EPS }, this.waterRivers(sea), layers)
+  }
+  private *mapAheadSteps(): Generator<SliceStep, void> {
+    const key = this.mapColourKey()
+    if (key === this.mapKey) return
+    const grid = yield* this.mapSteps()
+    if (key !== this.mapColourKey()) return
+    this.mapGrid = grid
+    this.mapKey = key
+    this.mapLayers = undefined
   }
   private mapColourKeyVer = -1
   private mapColourKeySea = Number.NaN

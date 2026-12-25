@@ -88,6 +88,7 @@ import { storminess } from '../weather/params'
 import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, trackFootNode, type Footprint } from './swish'
 import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { retire } from '../../core/retire'
+import type { SliceStep } from '../../core/sliced'
 import { deviceClassSync } from '../../core/device'
 import { terrainCavityAO, fireflyGlades, hoverJumpGrassRadius, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
@@ -1152,6 +1153,8 @@ class Layer {
     x: 0, z: 0, y: 0, patch: 0, region: 0, rock: 0, flow: 0, clumpD: 0, clump: 0, outX: 0, outZ: 0, treeLine: 0, pocket: 0,
   }
   private filled = false
+  /** Filled ahead and never drawn: its first drawing comes at once, like that of a layer filled in one go. */
+  private unseen = false
   /** The block-snapped corner of the cells the slots stand for now. */
   private lowX = 0
   private lowZ = 0
@@ -1350,6 +1353,29 @@ class Layer {
   get allBatches(): Batch[] { return this.batches.flatMap((b) => (b.far ? [b.near, b.far] : [b.near])) }
 
   /**
+   * The first fill, round (camX, camZ), a few cells at a time, before anybody looks. Once it is
+   * whole, follow() goes on from it like from any other; stopped halfway, follow() begins again.
+   */
+  *fillSteps(camX: number, camZ: number, amount: number, treeLine: number, sea: number,
+    rivers: ReturnType<typeof waterRiverLines> | undefined): Generator<SliceStep, void> {
+    if (this.filled) return
+    const { n } = this.spec, count = n * n
+    const lowX = this.lowX = Math.floor(camX * this.invBlockSpacing) * BLOCK - this.halfN
+    const lowZ = this.lowZ = Math.floor(camZ * this.invBlockSpacing) * BLOCK - this.halfN
+    this.refreshNearClearances(lowX, lowZ)
+    for (let s = 0; s < count; s++) {
+      if (s % 256 === 0) yield
+      const j = (s / n) | 0
+      const cx = this.cellX[s] = lowX + wrapIndex(s - j * n - lowX - this.slotOffX, n)
+      const cz = this.cellZ[s] = lowZ + wrapIndex(j - lowZ - this.slotOffZ, n)
+      this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
+    }
+    this.fullLeft = this.qHead = this.qTail = this.qCount = 0
+    this.queued.fill(0)
+    this.filled = this.dirty = this.unseen = true
+  }
+
+  /**
    * Bring the slots toward the cells nearest the camera that they stand for, replanting
    * until `deadline` (a performance.now() time; the first fill ignores it, so a new world
    * starts fully planted). Block crossings enqueue only the newly entered rows and columns
@@ -1480,9 +1506,9 @@ class Layer {
     // Once a layer has completed its initial fill, stagger extra layers' compact() passes
     // across frames when the shared frame deadline has already elapsed (#408). Always let
     // the first pending layer compact so a fast camera never starves updates.
-    if (wasFilled && compactBudget?.used && performance.now() >= deadline) return false
+    if (wasFilled && !this.unseen && compactBudget?.used && performance.now() >= deadline) return false
     const changed = this.dirty
-    this.dirty = false
+    this.dirty = this.unseen = false
     const compactStart = longFrames.start()
     this.compact(camX, camZ)
     if (compactBudget) compactBudget.used = true
@@ -4182,6 +4208,46 @@ export class GroundCover implements System {
   private lastFootBlend = 0
   private readonly compactBudget = { used: false, replantUsed: false }
 
+  /** How much of a layer grows, from the device's budget and the player's settings. */
+  private amountOf(l: Layer): number {
+    if (l.kind === 'grass') return this.amount * this.budget.density
+    if (l.kind === 'motes') return this.budget.nightlife * terrainNightLife.value
+    const flowers = this.amount * this.budget.flowers * terrainFlowers.value
+    return l.undergrowth ? flowers * this.plantedUndergrowth : flowers
+  }
+
+  /** The sea's height the plants keep to. Draped river lines are recomputed when it or the ground changes. */
+  private seaForRivers(): number {
+    const sea = this.plantedSierraSea ?? worldLavaAltitude.value
+    if (this.riversSea !== sea || this.riversData !== this.sampler.data) {
+      this.riversLoaded = false
+      this.riversSea = sea
+      this.riversData = null
+      this.riversCache = undefined
+    }
+    return sea
+  }
+
+  /**
+   * The first planting, round (x, z), a piece at a time, before an entry needs it
+   * (ProceduralTerrain.aheadSteps). It ends early when a setting or the level changes what grows.
+   */
+  *aheadSteps(x: number, z: number): Generator<SliceStep, void> {
+    if (this.disposed) return
+    this.applyBudget()
+    if (!(this.budget.density > 0)) return
+    if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
+    yield
+    if (this.amount <= 0) return
+    const { budget, layers } = this
+    const sea = this.seaForRivers()
+    const rivers = this.getRiversBound()
+    for (const l of layers) {
+      const fill = l.fillSteps(x, z, this.amountOf(l), this.treeLine, sea, rivers)
+      while (!this.disposed && this.budget === budget && this.layers === layers && !fill.next().done) yield
+    }
+  }
+
   update(dt = 1 / 60): void {
     if (this.disposed) return
     const start = this.lakeWorld ? Math.min(0.9, Math.max(0.5, coverLakeThin.value)) : 0.5
@@ -4246,16 +4312,7 @@ export class GroundCover implements System {
     // One deadline for all layers, so the frame's replanting is bounded however many
     // layers scrolled at once.
     const deadline = performance.now() + (this.plantedCaptureReach > 0 ? Math.max(this.sliceMs, 16) : this.sliceMs)
-    const flowers = this.amount * this.budget.flowers * terrainFlowers.value
-    const nightLife = this.budget.nightlife * terrainNightLife.value
-    const sea = this.plantedSierraSea ?? worldLavaAltitude.value
-    // Draped river polylines are a pure function of (terrain data, sea level); only recompute when either changes.
-    if (this.riversSea !== sea || this.riversData !== this.sampler.data) {
-      this.riversLoaded = false
-      this.riversSea = sea
-      this.riversData = null
-      this.riversCache = undefined
-    }
+    const sea = this.seaForRivers()
     this.compactBudget.used = false
     this.compactBudget.replantUsed = false
     for (let li = 0; li < this.layers.length; li++) {
@@ -4264,9 +4321,7 @@ export class GroundCover implements System {
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
       // frame and dusk has nothing to plant, show or compile.
-      const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife
-        : l.undergrowth ? flowers * this.plantedUndergrowth : flowers
-      const lChanged = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound, this.compactBudget)
+      const lChanged = l.follow(p.x, p.z, this.amountOf(l), this.treeLine, deadline, sea, this.getRiversBound, this.compactBudget)
       // Only the shading grass layer writes to this.cover; skip coverTex upload + mipmap regen when only flowers/motes scrolled.
       if (kind === 'grass' && lChanged) shadeChanged = true
       if (kind !== 'motes' && lChanged) plantsChanged = true
