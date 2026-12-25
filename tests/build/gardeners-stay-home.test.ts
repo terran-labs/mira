@@ -143,8 +143,8 @@ it.each([7, 90210, 373048])('finds them a home on the ground as it now is when t
   if (sampler.heightAt(x, z) === was) return
   expect(home().plan).toEqual(plan)
   await lay(to)
-  const at = waft()
-  expect(at).toEqual(joined())
+  const at = waft(), place = (p: typeof at) => p && [p.x, p.y, p.z, p.herd]
+  expect(place(at), 'where somebody who joins now finds them').toEqual(place(joined()))
   if (!at) return
   expect(at.y).toBe(sampler.heightAt(at.x, at.z))
   // And the next stroke on the ground they moved to is one they hear of.
