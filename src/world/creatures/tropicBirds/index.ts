@@ -1,4 +1,5 @@
 import { Frustum, Group, Matrix4, Sphere, Vector3, type Mesh } from 'three/webgpu'
+import { materialColor, materialNormal, min, mix, normalViewGeometry, smoothstep, vec3, vertexColor } from 'three/tsl'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
@@ -76,6 +77,13 @@ function create(ctx: WorldFaunaContext) {
   }
 
   const group = new Group(), batch = new FaunaBatch(), palette = materials(mobile, true)
+  // The hair map mottles the white feathers and puts a blue cast on them.
+  // Keep its colour and relief on the brown wings and the crown markings.
+  // The material still multiplies this light by the feather's own paint.
+  const paint = vertexColor()
+  const white = smoothstep(.4, .66, min(paint.r, min(paint.g, paint.b)))
+  palette.fur.colorNode = mix(materialColor.rgb, vec3(1.18, 1.02, .94), white)
+  if (palette.fur.bumpMap) palette.fur.normalNode = mix(materialNormal, normalViewGeometry, white).normalize()
   group.name = 'Tropic shore birds'
   const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 1171) }
   const birds = [dancer(coat, false), dancer(coat, true), tern(coat, false), tern(coat, true)]
