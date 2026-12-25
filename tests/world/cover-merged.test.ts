@@ -8,7 +8,7 @@ import { COVER_LEVELS, GroundCover, MergedCover } from '../../src/world/terrain/
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
-import { openPad } from './openPad'
+import { meadow } from './meadow'
 
 interface BatchView { shown: boolean; drawn: number; room: number; originArr: Float32Array; paramArr: Float32Array; tintArr: Float32Array; groundArr: Float32Array; mesh: THREE.Mesh }
 interface LayerView { kind: string; allBatches: BatchView[]; visible: boolean }
@@ -18,11 +18,11 @@ const settings = defaultTerrainSettings()
 settings.look = 1
 const data = generateTerrain(7, settings)
 const sampler = new HeightSampler(data)
-const pad = openPad(data)
+const start = meadow(sampler)
 
 function coverAt(merge: boolean) {
   const camera = new THREE.PerspectiveCamera()
-  camera.position.set(pad.x - pad.dirZ * 45, 0, pad.z + pad.dirX * 45)
+  camera.position.set(start.x, 0, start.z)
   const scene = new THREE.Scene()
   const cover = new GroundCover(scene, sampler, camera, () => 1, null, undefined, merge)
   cover.setLevel(2)
@@ -128,10 +128,10 @@ describe('merged ground cover draw', () => {
       const all = (cover as unknown as { layers: LayerView[] }).layers.flatMap((l) => l.allBatches)
       const absent = () => all.filter((b) => b.drawn === 0)
       const seen = () => all.map((b) => b.mesh.visible)
-      // The nearest place to the spawn where some kinds grow and others do not.
+      // The nearest place to there where some kinds grow and others do not.
       for (let step = 0; step < 80; step++) {
         const turn = step * 2.4, away = 30 * Math.sqrt(step)
-        camera.position.set(pad.x + Math.cos(turn) * away, 0, pad.z + Math.sin(turn) * away)
+        camera.position.set(start.x + Math.cos(turn) * away, 0, start.z + Math.sin(turn) * away)
         cover.update()
         if (absent().length > 0 && absent().length < all.length) break
       }
@@ -183,7 +183,7 @@ describe('merged ground cover draw', () => {
       })
       // Every drawn vertex lands on a plant of its row's batch and a vertex of that batch's shape.
       const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2000)
-      camera.position.set(pad.x - pad.dirZ * 45, 20, pad.z + pad.dirX * 45)
+      camera.position.set(start.x, 20, start.z)
       camera.lookAt(camera.position.x + 1, 18, camera.position.z)
       m.layOutFor(camera)
       expect(m.drawnVertices).toBeGreaterThan(0)
@@ -207,7 +207,7 @@ describe('merged ground cover draw', () => {
       let kept = 0, held = 0
       for (let pose = 0; pose < 60; pose++) {
         // Round where the cover was planted, at any height, heading, pitch and a little roll.
-        camera.position.set(pad.x - pad.dirZ * 45 + (rand() - 0.5) * 40, (rand() - 0.2) * 60, pad.z + pad.dirX * 45 + (rand() - 0.5) * 40)
+        camera.position.set(start.x + (rand() - 0.5) * 40, (rand() - 0.2) * 60, start.z + (rand() - 0.5) * 40)
         camera.rotation.set((rand() - 0.6) * 2.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.4, 'YXZ')
         m.layOutFor(camera)
         const view = camera.matrixWorldInverse.elements
@@ -275,7 +275,7 @@ describe('merged ground cover draw', () => {
       const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
       let hidden = 0, shown = 0
       for (let pose = 0; pose < 200; pose++) {
-        camera.position.set(pad.x - pad.dirZ * 45 + (rand() - 0.5) * 120, (rand() - 0.2) * 80, pad.z + pad.dirX * 45 + (rand() - 0.5) * 120)
+        camera.position.set(start.x + (rand() - 0.5) * 120, (rand() - 0.2) * 80, start.z + (rand() - 0.5) * 120)
         camera.rotation.set((rand() - 0.6) * 2.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.4, 'YXZ')
         camera.updateMatrixWorld()
         const view = camera.matrixWorldInverse.elements
@@ -298,7 +298,7 @@ describe('merged ground cover draw', () => {
     try {
       const m = cover.mergedDraw!
       const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2000)
-      camera.position.set(pad.x - pad.dirZ * 45, 10, pad.z + pad.dirX * 45)
+      camera.position.set(start.x, 10, start.z)
       camera.lookAt(camera.position.x, 0, camera.position.z + 1)
       m.layOutFor(camera)
       const before = m.drawnVertices

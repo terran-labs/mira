@@ -20,7 +20,7 @@ import { resolve } from 'node:path'
 import * as THREE_CORE from 'three'
 import { renderGroup } from 'three/tsl'
 import { SEAM_SHIFT_LIMIT, carrySeamShift, resetSeamShift, seamShift } from '../../src/world/terrain/seamShift'
-import { openPad } from './openPad'
+import { meadow } from './meadow'
 
 /** Every plant drawn: (x + dx, z, scale). */
 function plants(scene: THREE.Scene, dx = 0): number[][] {
@@ -63,8 +63,7 @@ describe('the world seam (#784)', () => {
     const data = generateTerrain(7, settings)
     const sampler = new HeightSampler(data)
     const size = data.size
-    const pad = openPad(data)
-    const start = { x: pad.x - pad.dirZ * 45, z: pad.z + pad.dirX * 45 }
+    const start = meadow(sampler)
     const camera = new THREE.PerspectiveCamera()
     camera.position.set(start.x, 0, start.z)
     const scene = new THREE.Scene()
