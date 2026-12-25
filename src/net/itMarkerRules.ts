@@ -67,6 +67,11 @@ export const CLEAR_MARGIN = 0.5
 /** How far below and above the marker's centre its lowest and highest points are, metres (the gem's points, the bob, the halo). */
 export const MARKER_BOTTOM = 1.7
 export const MARKER_TOP = 1.0
+/** How far a marker over your own vehicle reaches below and above its middle, metres. The gem's, unless told. */
+export interface MarkerSpan { bottom: number; top: number }
+const GEM_SPAN: MarkerSpan = { bottom: MARKER_BOTTOM, top: MARKER_TOP }
+/** Your own gem's lift this frame, or NaN while it is not over you: the guide arrow (#1155) floats above it. */
+export const ownGem = { lift: NaN }
 
 /**
  * How far the whole marker at `lift` is clear of the circle: the lesser of its lowest and
@@ -74,14 +79,14 @@ export const MARKER_TOP = 1.0
  * highest). `screenOf(height)` is where a point that high over the vehicle's origin lands on
  * screen ([x, y] from the centre, as shares of the screen's height), or null behind the camera.
  */
-export function markerGap(lift: number, radius: number, screenOf: (height: number) => readonly [number, number] | null): number {
+export function markerGap(lift: number, radius: number, screenOf: (height: number) => readonly [number, number] | null, span: MarkerSpan = GEM_SPAN): number {
   let gap = Infinity
-  const p0 = screenOf(lift - MARKER_BOTTOM)
+  const p0 = screenOf(lift - span.bottom)
   if (p0) {
     const c = Math.sqrt(p0[0] * p0[0] + p0[1] * p0[1]) - radius
     if (c < gap) gap = c
   }
-  const p1 = screenOf(lift + MARKER_TOP)
+  const p1 = screenOf(lift + span.top)
   if (p1) {
     const c = Math.sqrt(p1[0] * p1[0] + p1[1] * p1[1]) - radius
     if (c < gap) gap = c
@@ -117,18 +122,18 @@ export function clearance(x: number, y: number, radius: number): number {
  * screen. Where even CLEAR_LIFT_MAX is not enough, it stays there and fades by its clearance,
  * to nothing at the circle's edge: it may sit dimly at the circle's rim, never over the centre.
  */
-export function clearOfCentre(base: number, radius: number, screenOf: (lift: number) => readonly [number, number] | null): { lift: number; opacity: number } {
+export function clearOfCentre(base: number, radius: number, screenOf: (lift: number) => readonly [number, number] | null, span: MarkerSpan = GEM_SPAN): { lift: number; opacity: number } {
   if (!(radius > 0)) return { lift: base, opacity: 1 }
   const want = radius * CLEAR_MARGIN
-  if (markerGap(base, radius, screenOf) >= want) return { lift: base, opacity: 1 }
-  const top = Math.max(base, CLEAR_LIFT_MAX), highest = markerGap(top, radius, screenOf)
+  if (markerGap(base, radius, screenOf, span) >= want) return { lift: base, opacity: 1 }
+  const top = Math.max(base, CLEAR_LIFT_MAX), highest = markerGap(top, radius, screenOf, span)
   if (highest < want) {
     const x = Math.min(1, Math.max(0, highest / want))
     return { lift: top, opacity: x * x * (3 - 2 * x) }
   }
   // The lowest lift that clears it: the gap grows as the marker rises.
   let lo = base, hi = top
-  for (let i = 0; i < 18; i++) { const mid = (lo + hi) * 0.5; if (markerGap(mid, radius, screenOf) >= want) hi = mid; else lo = mid }
+  for (let i = 0; i < 18; i++) { const mid = (lo + hi) * 0.5; if (markerGap(mid, radius, screenOf, span) >= want) hi = mid; else lo = mid }
   return { lift: hi, opacity: 1 }
 }
 
@@ -149,8 +154,8 @@ export interface OwnMarker { lift: number; opacity: number; fade: number; beam: 
  * unseen, and fades back in at its new place. How much shows is also measured where it is
  * drawn, so it is never seen inside the circle. `last` is last frame's result, or null.
  */
-export function stepOwnMarker(last: OwnMarker | null, base: number, radius: number, screenOf: (lift: number) => readonly [number, number] | null, dt: number): OwnMarker {
-  const clear = clearOfCentre(base, radius, screenOf)
+export function stepOwnMarker(last: OwnMarker | null, base: number, radius: number, screenOf: (lift: number) => readonly [number, number] | null, dt: number, span: MarkerSpan = GEM_SPAN): OwnMarker {
+  const clear = clearOfCentre(base, radius, screenOf, span)
   const target = clear.lift
   if (!last) return { lift: target, fade: 1, opacity: clear.opacity, beam: beamShows(target, radius, screenOf) }
   const step = Number.isFinite(dt) && dt > 0 ? dt / JUMP_FADE : 0
@@ -164,13 +169,13 @@ export function stepOwnMarker(last: OwnMarker | null, base: number, radius: numb
       jump = dx * dx + dy * dy > JUMP_SCREEN_SQ
     }
     const delta = target - last.lift
-    for (let k = 1; k < 8 && !jump; k++) jump = markerGap(last.lift + delta * k * 0.125, radius, screenOf) < 0
+    for (let k = 1; k < 8 && !jump; k++) jump = markerGap(last.lift + delta * k * 0.125, radius, screenOf, span) < 0
   }
   let lift = target, fade = Math.min(1, last.fade + step)
   let baseOpacity = clear.opacity
   if (jump) {
     // Fade out in place while that place is still clear of the circle; then move, unseen.
-    const lastGap = markerGap(last.lift, radius, screenOf)
+    const lastGap = markerGap(last.lift, radius, screenOf, span)
     fade = lastGap > 0 ? Math.max(0, last.fade - step) : 0
     if (fade > 0) {
       lift = last.lift
