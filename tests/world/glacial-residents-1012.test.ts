@@ -15,6 +15,7 @@ import { reachable, surveyResidents, type ResidentSurvey } from '../../src/world
 import { planResidents, Residents, type Resident, type ResidentPlans } from '../../src/world/creatures/glacialFauna/residents'
 import { gatheringAt } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { campRound } from '../../src/world/creatures/glacialFauna/yetiRound'
+import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { planStepAside } from '../../src/world/creatures/visit'
@@ -315,8 +316,14 @@ describe('Glacial residents (#1012)', () => {
         data, sampler, liquidHeightAt: () => 0 })
       const old = family.residents.yeti.at(-1)!
       const hand = family.group.getObjectByName('Old Yeti')!.getObjectByName('Left fingers')!
-      const young = family.group.children.filter(body => /Young Yeti|Yeti child/.test(body.name)).map(body => {
-        const head = body.getObjectByName('Skull')!
+      // Detached coat and eye meshes share the root's name prefix. Match
+      // the roots themselves, including both adolescents named Young Yeti.
+      const children = YETI_FAMILY.filter(m => m.age === 'young' || m.age === 'adolescent')
+      const roots = family.group.children.filter(body => body instanceof THREE.Group && children.some(m => m.name === body.name))
+      expect(roots).toHaveLength(children.length)
+      const young = roots.map(body => {
+        const head = body.getObjectByName('Skull')
+        if (!head) throw Error(`Missing skull on ${body.name}`)
         return { head, facing: head.getWorldQuaternion(new THREE.Quaternion()) }
       })
       expect(young.length).toBeGreaterThan(0)
