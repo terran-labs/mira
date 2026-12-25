@@ -26,7 +26,7 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
 import type { HeightSampler } from './sampler'
 import { type CavityField, cachedShade } from './cavity'
-import { composeBands } from './alpineCliffs/bands'
+import { planBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
@@ -297,7 +297,7 @@ export class TerrainOutcroppings implements System {
     const anchors = yield* recipe.plant(data, this.sampler)
     yield
     const procedural = usesButtresses(recipe)
-    const items = procedural ? composeBands(this.sampler, anchors) : anchors
+    const { standing: items, planned } = procedural ? planBands(this.sampler, anchors) : { standing: anchors, planned: anchors }
     yield
     this.lastActive = items.length > 0
     if (!items.length) return
@@ -341,10 +341,12 @@ export class TerrainOutcroppings implements System {
     }
 
     if (procedural) {
-      // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
+      // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses. Planted
+      // from the whole plan: only so many cliffs get stones, and one left out would pass its turn to
+      // another, whose new boulders could land on a vehicle parked in a saved world (#1169).
       const knobs = variants ? items.filter(it => it.variant) : []
       const walls = variants ? items.filter(it => !it.variant) : items
-      const fans = plantTalus(data, this.sampler, walls)
+      const fans = plantTalus(data, this.sampler, planned)
       yield
       let debris = outsideCliffs(fans, walls, geometries[0], data.size)
       yield
