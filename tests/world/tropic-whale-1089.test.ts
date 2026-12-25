@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { tropicWhaleLength } from '../../shared/faunaParams'
+import { tropicWhaleGlow, tropicWhaleLength } from '../../shared/faunaParams'
+import { validateShaderMesh } from '../lib/shaderScope'
+import { whaleIntensity, whaleMask } from '../../src/world/creatures/seaFauna/models/tropicWhaleLight'
 import { buildTropicWhale } from '../../src/world/creatures/seaFauna/models/tropicWhale'
 import { eye as socket } from '../../src/world/creatures/seaFauna/models/tropicWhaleSkin'
 import { seaSkin } from '../../src/world/creatures/seaFauna/skin'
@@ -8,6 +10,49 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
+
+it('keeps the whale recognisable when a visitor returns at night', () => {
+  for (const choice of ['arcs', 'stars'] as const) {
+    const masks = [1089, 1089, 1090].map(seed => whaleMask(seed, choice))
+    const [first, again, other] = masks.map(mask => mask.image.data)
+    expect(first.some(v => v > 0)).toBe(true)
+    expect(first.every((v, i) => v === again[i])).toBe(true)
+    expect(first.some((v, i) => v !== other[i])).toBe(true)
+    masks.forEach(mask => mask.dispose())
+  }
+  const now = 1_800_000_000
+  const brightness = tropicWhaleGlow.value
+  try {
+    tropicWhaleGlow.value = 1
+    const at = (t: number) => whaleIntensity(t, 0, .37)
+    const paused = at(now)
+    for (let i = 0; i < 120; i++) {
+      const t = now + i / 2
+      expect(at(t)).toBeGreaterThan(0)
+      expect(whaleIntensity(t, 1, .37)).toBe(0)
+    }
+    expect(at(now)).toBe(paused)
+    tropicWhaleGlow.value = 0
+    expect(at(now)).toBe(0)
+  } finally {
+    tropicWhaleGlow.value = brightness
+  }
+})
+
+it('builds the light on the same coat at all distances on both renderers', () => {
+  const top = new THREE.Group(), batch = new FaunaBatch(), palette = seaSkin(true)
+  const { root, pose } = buildTropicWhale({ mobile: true, batch, palette, random: randomStream(1) }, 1089, 'stars')
+  top.add(root)
+  batch.build(top, palette.fur, palette.polished, false)
+  pose(1_800_000_000, undefined, 1, 0)
+  expect(palette.fur.emissiveNode).toBeTruthy()
+  const coats = top.children.filter((o): o is THREE.SkinnedMesh =>
+    o instanceof THREE.SkinnedMesh && o.name !== 'Wildlife warm-up' && o.material === palette.fur)
+  expect(coats).toHaveLength(3)
+  expect(validateShaderMesh(coats[0])).toEqual([])
+  batch.dispose()
+  palette.dispose()
+})
 
 // A pleat or fin built as a separate patch would split from the chest when
 // the neck bends. Every edge must belong to two oppositely wound faces.
