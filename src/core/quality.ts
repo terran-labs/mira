@@ -322,6 +322,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
   // level builds nothing.
   'terrain.sierraShoreStones': [0.3, 0.5, 0.75, D, D, D],
+  // Bench ground on granite shelves and goat ledges (#820, src/world/terrain/alpineGeo/benchGround.ts):
+  // one texture read and a few noise lookups on Alpine ground near a bench. Off at Minimal and Low;
+  // a uniform, so a change of level builds nothing.
+  'terrain.benchGround': [0, 0, D, D, D, D],
   'terrain.sierraShoreNear': [15, 25, 40, D, D, D],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.

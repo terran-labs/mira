@@ -627,6 +627,8 @@ export const forestPass: TerrainPass = {
         if (s.normalAt(x, z, n).y < minNormal) continue
         const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
         if (data.roadDist[i] < ROAD_CLEARANCE) continue
+        // Granite shelves and their approaches stay drivable (#820).
+        if (data.graniteShelfClear?.[i]) continue
         if (respectVolcanic && data.volcanic[i] > 0.75) continue
         if (lake && y < lakeSurfacePad) {
           let ldx = x - lake.x; if (ldx > half) ldx -= worldSize; else if (ldx < -half) ldx += worldSize
