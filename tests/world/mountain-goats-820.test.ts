@@ -31,13 +31,13 @@ import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../s
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { createMountainGoats } from '../../src/world/creatures/worldFauna/goats'
 import { goatSkeleton, limits } from '../../src/world/creatures/worldFauna/goatSkeleton'
-import { GOAT_LOWEST, GOAT_SPACING, MOUNTAIN_GOAT, planGoats, type GoatLedge } from '../../src/world/creatures/worldFauna/goatHabitat'
+import { GOAT_LOWEST, GOAT_SPACING, MOUNTAIN_GOAT, crownOf, planGoats, type GoatLedge } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { applyPlanet } from '../../src/world/planets'
 import { onZorbPulse } from '../../src/vehicles/zorb'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { ZONE_BANDS } from '../../src/world/terrain/elevationZones'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
-import { forestOccupancy } from '../../src/world/terrain/forest'
+import { TREE_STRIDE, forestOccupancy, plannedTrees } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -212,6 +212,18 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
       expect(apart).toBeGreaterThanOrEqual(GOAT_SPACING)
       // One set of bodies serves both: from where one is nearer, the other is too far off to be drawn.
       for (const band of [a, b]) expect(sight[band] + homes[band].radius).toBeLessThanOrEqual(apart / 2)
+    }
+  })
+
+  it('have open sky over their whole round, so nobody is lifted into a tree', () => {
+    const { data, sampler, clear } = worlds.get(seed)!, trees = plannedTrees(data)
+    for (const [g, band] of planGoats(data, sampler, TUNING, clear).plan.groups.entries()) {
+      const home = band.stops[0], near: number[] = []
+      for (let i = 0; i < trees.length; i += TREE_STRIDE) if (crownOf(trees[i + 4]) && wrapDistance(home.x, home.z, trees[i], trees[i + 2], data.size) < 200) near.push(i)
+      for (const [m, member] of band.members.entries()) for (const { path: { x, z, n } } of member.legs) for (let k = 0; k < n; k++) for (const i of near) {
+        const off = wrapDistance(x[k], z[k], trees[i], trees[i + 2], data.size) - crownOf(trees[i + 4]) * trees[i + 3]
+        if (off < 0) throw Error(`Band ${g} member ${m} is ${-off.toFixed(1)} m inside a tree's crown`)
+      }
     }
   })
 

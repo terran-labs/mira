@@ -24,6 +24,9 @@
 import { GOATS_PER_BAND, GOAT_BANDS_MAX } from '../../../../shared/creatureEvents'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { planCreatures, type CreatureActivity, type CreatureGroup, type CreaturePlan, type CreatureWorld, type GaitSpec, type GroupSpec, type SpeciesSpec } from '../plan'
+import { ALPINE_CROWN_RADIUS } from '../../terrain/alpineCanopy'
+import { SPECIES, TREE_STRIDE, plannedTrees } from '../../terrain/forest'
+import { REDWOOD_CROWN_RADIUS } from '../../terrain/forestKinds'
 import { freshwaterLakesOf } from '../../terrain/forestLayout'
 import { ZONE_BANDS } from '../../terrain/elevationZones'
 import type { BenchLink } from '../../terrain/alpineGeo/benchPatches'
@@ -170,6 +173,12 @@ const roams = (band: CreatureGroup) => band.stops.length >= 3 && band.members.le
 
 const clamp01 = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x
 
+/** How far round its stem a tree has boughs, metres at unit scale: none for a bush, a fallen log or a stump. */
+export function crownOf(species: number): number {
+  if (species === SPECIES.bush || species === SPECIES.redwoodLog || species === SPECIES.redwoodStump) return 0
+  return species === SPECIES.redwood ? REDWOOD_CROWN_RADIUS : ALPINE_CROWN_RADIUS
+}
+
 /** Plan every band this world holds. Pure: the same world and tuning give the same bands. */
 export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: GoatTuning, clear?: Clear): GoatBands {
   const groups: CreatureGroup[] = [], homes: GroupSpec['home'][] = []
@@ -196,7 +205,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     ...(data.spaceBases ?? []).map(b => ({ x: b.x, z: b.z, r: b.footprintRadius })),
     ...(data.monument ? [{ x: data.monument.x, z: data.monument.z, r: data.monument.radius }] : []),
   ]
-  const lakes = freshwaterLakesOf(data)
+  const lakes = freshwaterLakesOf(data), trees = plannedTrees(data)
 
   const hops = goatHopsOf(data)
   /** The ways between benches with both ends by here. */
@@ -205,6 +214,13 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
   /** The ground round one home, asked only of what stands near it. */
   const worldAt = (home: GroupSpec['home'], ledges: readonly GoatLedge[]): CreatureWorld => {
     const near = built.filter(b => within(home.x, home.z, b, b.r + home.radius + 4))
+    // A goat's field lifts it straight up over whatever drives at it, wherever it is on its round. So there
+    // is open sky over all of that: no bough reaches over it.
+    const crowns: { x: number; z: number; r: number }[] = []
+    for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+      const r = crownOf(trees[i + 4]) * trees[i + 3]
+      if (r > 0 && within(home.x, home.z, { x: trees[i], z: trees[i + 2] }, r + home.radius + 4)) crowns.push({ x: trees[i], z: trees[i + 2], r })
+    }
     const wet = lakes.filter(l => within(home.x, home.z, l, l.radius + home.radius + 8))
     const shelves = ledges.filter(l => within(home.x, home.z, l, home.radius + l.length))
     const feet = hopsBy(home.x, home.z).flatMap(l => [{ x: l.ax, z: l.az }, { x: l.bx, z: l.bz }])
@@ -216,6 +232,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
         const h = ground(x, z)
         if (!(h > lowest) || roadAt(x, z) < ROAD_FLAT_HALF + r) return false
         for (const b of near) if (within(x, z, b, b.r + r)) return false
+        for (const t of crowns) if (within(x, z, t, t.r + r)) return false
         for (const l of wet) if (h < l.elevation + 1 && within(x, z, l, l.radius + 4 + r)) return false
         return clear?.(x, z, r) ?? true
       },
