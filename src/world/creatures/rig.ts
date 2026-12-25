@@ -91,13 +91,25 @@ function underfoot(leg: LegJoints, ground: CreatureGround, x: number, z: number,
 }
 
 /**
+ * How a leg is bent. `rest` is the pose a skin is sculpted over, and `alive` a leg of a body that bends. `stiff` is the
+ * rule the meadow's animals have walked by from the start (#762), kept to the last bit: their legs are rigid pieces that
+ * were sculpted and looked at with it. The rule for `alive` turns a rabbit's elbows round as it sits up and lifts its paws.
+ */
+type Bend = 'rest' | 'alive' | 'stiff'
+
+/**
  * Aim a segment's -Y from `a` to `b`, with its +X forward and square to the animal's side. Forward alone would not do:
  * a crouching animal's bones pass through level, and there they would turn right round in one frame.
  */
-function aim(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
+function aim(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, bend: Bend): void {
   by.subVectors(a, b).normalize()
-  bx.set(by.y, -by.x, 0)
-  if (bx.lengthSq() < 1e-6) bx.set(1, 0, 0).addScaledVector(by, -by.x)
+  const ahead = bend === 'stiff'
+  if (ahead) bx.set(1, 0, 0).addScaledVector(by, -by.x)
+  else bx.set(by.y, -by.x, 0)
+  if (bx.lengthSq() < 1e-6) {
+    if (ahead) bx.set(0, 0, 1).addScaledVector(by, -by.z)
+    else bx.set(1, 0, 0).addScaledVector(by, -by.x)
+  }
   bx.normalize()
   bz.crossVectors(bx, by)
   node.position.copy(a)
@@ -279,7 +291,8 @@ function lay(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
  * forward positive, and `up` is the way the foot's own bone stands on the sole. A leg that is `alive` leans as far as it
  * has to and no further, so it never jumps. The pose skins are sculpted over keeps the steps they were sculpted with.
  */
-function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3, alive: boolean): void {
+function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3, bend: Bend): void {
+  const alive = bend === 'alive'
   ankle.copy(sole).addScaledVector(up, spec.ankle)
   line.subVectors(hip, ankle)
   const span = line.length()
@@ -291,9 +304,9 @@ function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3
   pole.set(spec.fore ? -1 : 1, 0, 0)
   if (alive) follow(pole, 1)
   bendTo(spec, pole)
-  aim(leg.upper, hip, knee)
-  aim(leg.lower, knee, joint)
-  aim(leg.cannon, joint, ankle)
+  aim(leg.upper, hip, knee, bend)
+  aim(leg.lower, knee, joint, bend)
+  aim(leg.cannon, joint, ankle, bend)
   leg.foot.position.copy(sole)
 }
 
@@ -318,7 +331,7 @@ function hang(node: THREE.Object3D, root: THREE.Object3D): void {
 export function standLeg(leg: LegJoints, spec: LegSpec): void {
   hip.set(spec.hipX, spec.hipY, spec.hipZ)
   sole.set(spec.footX, 0, spec.footZ)
-  placeLeg(leg, spec, 0, UP, false)
+  placeLeg(leg, spec, 0, UP, 'rest')
   leg.foot.quaternion.identity()
 }
 
@@ -348,6 +361,8 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose,
   const inv = 1 / scale
   // On its slope however far off it is: a pose that asks for the distance changes in the frame the camera crosses it.
   const { tread } = rig
+  // Legs that are the root's own children, on a body that is told nothing of the ground: the meadow's animals.
+  const bend: Bend = chain || tread ? 'alive' : 'stiff'
   for (let i = 0; i < rig.legs.length; i++) {
     const spec = species.legs[i], foot = pose.feet[i], leg = rig.legs[i]
     if (waits(leg, rig) !== chain) continue
@@ -373,7 +388,7 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose,
       if (lies < 1) tilt.slerp(IDENTITY, 1 - lies)
       heel.copy(UP).applyQuaternion(tilt)
     }
-    placeLeg(leg, spec, (spec.fore ? rig.fold[0] : -rig.fold[1]) * lifted, heel, true)
+    placeLeg(leg, spec, (spec.fore ? rig.fold[0] : -rig.fold[1]) * lifted, heel, bend)
     const fx = foot.hx * pose.hx + foot.hz * pose.hz, fz = foot.hz * pose.hx - foot.hx * pose.hz
     // Toe down while the foot is carried, level as it lands.
     leg.foot.rotation.set(0, Math.atan2(-fz, fx), -(spec.fore ? .9 : .55) * lifted, 'YZX')
