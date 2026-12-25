@@ -53,6 +53,18 @@ it('leaves existing crowns, clearings and roads free even across the world seam'
     expect(validateShaderMesh(cup!)).toEqual([])
     grove.update(.016, sites[0], -.5)
     expect(scene.children.some(o => o.visible && o.name.endsWith('lobes'))).toBe(true)
+    // Slots change hands as plants come and go. A foot painted and lit as another plant's ground is a hard-edged patch.
+    const pose = new T.Matrix4(), at = new T.Vector3()
+    let feet = 0
+    for (const { mesh, seat } of new Set(grove.cups!.items.flatMap(item => item.base))) for (let i = 0; i < mesh.count; i++, feet++) {
+      mesh.getMatrixAt(i, pose)
+      at.setFromMatrixPosition(pose)
+      for (let j = 0; j < 8; j++) {
+        const x = at.x + Math.cos(j * Math.PI / 4), z = at.z + Math.sin(j * Math.PI / 4)
+        expect(Math.abs(seat.getX(i) * x + seat.getY(i) * z + seat.getZ(i) - land(x, z))).toBeLessThan(.1)
+      }
+    }
+    expect(feet).toBeGreaterThan(1)
   } finally {
     grove.dispose()
     look.dispose()

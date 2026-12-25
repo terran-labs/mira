@@ -15,6 +15,8 @@ export interface LobeSite {
   variant?: number
   x: number; y: number; z: number
   scale: number; yaw: number; radius: number
+  /** The ground where the foot runs into it, as a plane: its height at the plant, and its climb a metre along x and z. */
+  bed?: { y: number; dx: number; dz: number }
 }
 
 const tau = 2 * Math.PI
@@ -56,6 +58,10 @@ export function lobeSites(sampler: HeightSampler, level: Water, grottos: readonl
         || Math.abs(sampler.heightAt(x + dx * reach, z + dz * reach) - y) > .28 * scale) return false
     }
     const site: LobeSite = { kind: tree ? 'catcher' : 'ripple', x, z, y: y - .04, scale, radius, yaw: random() * tau }
+    // Read round the line where the skirt meets the earth, so the plane is right there and not only at the middle.
+    const r = (tree ? 2.4 : 1.1) * scale
+    const e = sampler.heightAt(x + r, z), w = sampler.heightAt(x - r, z), s = sampler.heightAt(x, z + r), n = sampler.heightAt(x, z - r)
+    site.bed = { y: (e + w + s + n) / 4, dx: (e - w) / (2 * r), dz: (s - n) / (2 * r) }
     if (tree) site.variant = spreading++ % 3
     sites.push(site)
     reserve(site, radius)

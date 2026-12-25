@@ -36,6 +36,9 @@ function outline(trunk: T.BufferGeometry, blade: T.BufferGeometry, forks: readon
 export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, material: T.Material,
   { field, masked }: { field: LodField; masked: boolean }, springs?: SpringFlora) {
   const meshes: LodLevelMesh[] = []
+  // `seat` is one instance's own three numbers. On a trunk they are the ground under it, y = x X + y Z + z.
+  // On a cup the first is where along its midrib a stretch of vein is lit at night.
+  const trunks: (LodLevelMesh & { seat: T.InstancedBufferAttribute })[] = []
   function batch(name: string, geometry: T.BufferGeometry, capacity: number) {
     const level = lodLevelMesh(geometry, material, capacity, name, { tinted: false, masked })
     scene.add(level.mesh)
@@ -71,15 +74,20 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
         // A plant's cups are always placed together, so a slot keeps its fork.
         const n = members.length * forks.length
         if (!cups[level]) {
-          const lamp = Float32Array.from({ length: n }, (_, j) => {
+          const lamp = new Float32Array(3 * n)
+          for (let j = 0; j < n; j++) {
             const i = j % forks.length
-            return i % 3 === 0 ? .32 + (i * .71 % .4) : -1
-          })
-          blade.setAttribute('veinCentre', new T.InstancedBufferAttribute(lamp, 1))
+            lamp[3 * j] = i % 3 === 0 ? .32 + (i * .71 % .4) : -1
+          }
+          blade.setAttribute('seat', new T.InstancedBufferAttribute(lamp, 3))
           cups[level] = batch(name + ' lobes', blade, n)
         } else blade.dispose()
-        trunk.setAttribute('veinCentre', new T.InstancedBufferAttribute(new Float32Array(plants.length), 1))
-        return batch(name + ' base', trunk, plants.length)
+        const seat = new T.InstancedBufferAttribute(new Float32Array(3 * plants.length), 3)
+        seat.setUsage(T.StreamDrawUsage)
+        trunk.setAttribute('seat', seat)
+        const wood = { ...batch(name + ' base', trunk, plants.length), seat }
+        trunks.push(wood)
+        return wood
       })
       return plants.map(p => ({
         p, base, cups, bounds, size: p.scale, x: p.x, z: p.z, d: 0,
@@ -131,10 +139,14 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
         // The last stretch before the end of the reach draws the whole plant into its foot.
         const left = lodEdge(distance, far)
         foot.makeScale(left, left, left).setPosition(x * (1 - left), p.y * (1 - left), z * (1 - left))
+        // Whichever level the trunk goes to, it takes that mesh's next slot. Leave its ground there.
+        const { y, dx, dz } = p.bed ?? { y: p.y, dx: 0, dz: 0 }
+        for (const { mesh, seat } of item.base) seat.setXYZ(mesh.count, dx, dz, y - dx * x - dz * z)
         placeLod(item.base, field, index, m.premultiply(foot), null)
         for (const leaf of item.leaves) placeLod(item.cups, field, index, bladeMatrix(m, leaf, x, p.y, z).premultiply(foot), null)
       }
       for (const level of meshes) uploadLod(level)
+      for (const { mesh, seat } of trunks) seat.needsUpdate = mesh.visible
     },
     dispose() {
       warm.removeFromParent()
