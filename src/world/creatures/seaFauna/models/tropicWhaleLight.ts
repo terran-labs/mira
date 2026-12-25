@@ -152,9 +152,23 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const mouth = smoothstep(.012, .058, jaw.abs()).oneMinus().mul(smoothstep(9.25, 9.54, p.x))
   const marks = vec3(.008, .013, .015).mul(scar.mul(.31).add(grain.mul(.024).add(.068))).mul(close)
   const film = contact.mul(.53).add(mouth.mul(.76)).mul(close).oneMinus().max(.15)
-  const fill = bounce.mul(detail).add(wet).add(marks).mul(film).mul(night)
+  let fill = bounce.mul(detail).add(wet).add(marks).mul(film).mul(night)
     .mul(smoothstep(.31, .48, p.length())).mul(smoothstep(-.14, .02, air))
   if (water) {
+    // At water level the horizontal foam is nearly edge on. A broken
+    // meniscus catches light on the skin just above that same wave.
+    const lace = sin(p.y.mul(11).add(z.mul(8)).add(warp).add(sin(drain)))
+    const edge = air.sub(.055).sub(lace.mul(.025))
+    const bead = smoothstep(.008, .069, edge.abs()).oneMinus()
+      .mul(smoothstep(-.71, .35, lace.add(thread.mul(.57)))).mul(close)
+    const reflection = vec3(.052, .097, .124).mul(bead)
+    // A raised back shows a pale shoulder stripe in the daylight.
+    const sunlit = night.oneMinus().mul(smoothstep(0, .12, air)).mul(smoothstep(.9, 1.6, p.y))
+    const stripe = z.sub(1.02).add(p.x.mul(.041)).add(warp.mul(.075))
+    const silver = smoothstep(.045, .25, stripe.abs()).oneMinus()
+    const glint = smoothstep(.64, .93, normalView.y.add(warp.mul(.033)))
+    const back = vec3(.115, .185, .222).mul(silver.mul(.56).add(glint).add(rim.mul(.31))).mul(sunlit)
+    fill = fill.add(reflection).add(back)
     const tracks = sin(p.y.mul(36).add(sin(p.y.mul(9).add(p.x.mul(1.6)))).add(p.z.mul(7)))
     const front = water.runoff.mul(1.5).sub(p.x.sub(8).mul(.085)).add(tracks.mul(.12))
     const sheet = smoothstep(.04, .92, front).mul(water.runoff)

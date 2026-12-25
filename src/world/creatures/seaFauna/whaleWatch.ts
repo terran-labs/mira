@@ -26,7 +26,7 @@ export const WHALE_NOTICE = 42
  * In the gap between visible worlds, trace the hour circle. */
 export class WhaleSky {
   private readonly observer = { latitude: 0, longitude: 0 }
-  private readonly sun: [number, number, number] = [0, 0, 0]
+  readonly sun: [number, number, number] = [0, 0, 0]
   private readonly sky = { dark: 0, target: new THREE.Vector3() }
   private next = -Infinity
   private last = -Infinity
@@ -77,6 +77,7 @@ export class WhaleWatch {
   lift = 0
   runoff = 0
   breath = 0
+  breathSeconds = 0
   clear = true
 
   constructor(readonly index: number) {}
@@ -137,7 +138,8 @@ export class WhaleWatch {
     const pace = eye + turn(eye, atan2(-vz, vx)) * smooth(speed, .3, 1.8)
     want += turn(want, pace) * attention
     const yaw = this.facing.toward(want, .15, dt)
-    const air = smooth(cos(strokePhase(time, 1 / 54, .46)), .83, .997)
+    const phase = strokePhase(time, 1 / 54, .46)
+    const air = smooth(cos(phase), .83, .997)
     const high = max(rise, attention * .84)
     const pitch = lerp(.07 * air, 1.24, high)
     this.pitch = lerp(this.pitch, pitch, slow)
@@ -160,7 +162,8 @@ export class WhaleWatch {
     aim.x = lerp(aim.x, point ? nearestImage(guest.x, p.x, size) : p.x + 200 * star.x, follow)
     aim.y = lerp(aim.y, point ? guest.y : p.y + 200 * star.y, follow)
     aim.z = lerp(aim.z, point ? nearestImage(guest.z, p.z, size) : p.z + 200 * star.z, follow)
-    this.breath = smooth(cos(strokePhase(time, 1 / 54, .46)), .991, .999)
+    this.breath = smooth(cos(phase), .991, .999)
+    this.breathSeconds = (phase > PI ? phase - 2 * PI : phase) * (54 / (2 * PI))
   }
 
   // Only the whale yields. Use the next few seconds of a hull's course

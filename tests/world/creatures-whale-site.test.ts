@@ -14,7 +14,10 @@ const base = {
 } as const
 
 it('starts at the landing and prefers water in front when both sides are clear', () => {
-  const featured = { biome: 'archipelago', design: base.archetype, x: 0, z: 0, heading: Math.PI / 2, joined: true } as const
+  const featured = {
+    biome: 'archipelago', design: base.archetype, x: 0, z: 0, heading: Math.PI / 2,
+    spots: [{ x: 0, z: 0 }], joined: true,
+  } as const
   const home = findWhaleSite({ ...data, spaceBases: [{ ...base, featured }] }, sea, 28)!
   expect(home.x).toBeLessThan(0)
   expect(home.z).toBeCloseTo(0)

@@ -136,6 +136,40 @@ it('keeps foam during a hold without replaying an entry or frothing on pause', (
   }
 })
 
+it('shows the exhale at the open vents and clears it when the animal goes under', () => {
+  const top = new THREE.Group(), family = new GreatWhales(data, top, false, sea)
+  const plume = top.getObjectByName('Great whale breath') as THREE.Mesh
+  const site = family.site!, eye = new THREE.Vector3(site.x, 1, site.z)
+  const hour = sunTimeOfDay.value, length = sunDayLength.value
+  const builder = THREE.NodeBuilder.prototype as THREE.NodeBuilder & { getUniformBufferLimit(): number }
+  const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
+  try {
+    sunDayLength.value = 0
+    sunTimeOfDay.value = (36 + hour - hourWhere(site.x, data.size, 0)) % 24
+    const start = 1080 - site.bearing * 13
+    expect(validateShaderMesh(plume)).toEqual([])
+    let seen = false, gone = false
+    for (let i = 0; i < 540; i++) {
+      family.update(sea, start + i / 10, .1, eye, 1, [])
+      let open = false
+      family.voices(cue => { if (cue.breath > 0) open = true })
+      if (plume.visible) {
+        expect(open).toBe(true)
+        expect(plume.geometry.drawRange.count).toBeGreaterThan(0)
+        seen = true
+      } else if (seen && !open) gone = true
+    }
+    expect(seen && gone).toBe(true)
+    family.hide()
+    expect(plume.visible).toBe(false)
+  } finally {
+    limit.mockRestore()
+    sunTimeOfDay.value = hour
+    sunDayLength.value = length
+    family.dispose()
+  }
+})
+
 it('keeps opaque skin under a crossing hull and opens the breath only in air', () => {
   const group = new THREE.Group(), family = new GreatWhales(data, group, true, sea)
   const site = family.site!, eye = new THREE.Vector3(site.x, 1, site.z)

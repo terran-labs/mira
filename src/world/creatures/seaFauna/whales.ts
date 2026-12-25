@@ -18,6 +18,7 @@ import { buildTropicWhale } from './models/tropicWhale'
 import { seaSkin } from './skin'
 import { findWhaleSite, WHALE_REACH, type WhaleSite } from './whaleSite'
 import { WHALE_NOTICE, WhaleSky, WhaleWatch } from './whaleWatch'
+import { WhaleBreath } from './whaleBreath'
 import type { TropicSeaPart } from './index'
 
 /** Borrowed until the next update. Coordinates are in the camera's world
@@ -54,6 +55,7 @@ export class GreatWhales {
   private readonly family: ReturnType<typeof animal>[]
   readonly triangles: readonly number[]
   private readonly sky = new WhaleSky()
+  private readonly mist: WhaleBreath
   private readonly head = new THREE.Vector3()
   private readonly at = new THREE.Vector3()
   private readonly velocity = new THREE.Vector3()
@@ -64,6 +66,7 @@ export class GreatWhales {
 
   constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea, private readonly game?: object) {
     this.settle(water)
+    this.mist = new WhaleBreath(top, mobile, subSeed(data.seed, 10894))
     this.family = [0, 1, 2].map(i => animal(top, mobile, subSeed(data.seed, 10891 + i), i))
     this.triangles = [0, 1, 2].map(level => this.family.reduce((sum, a) => sum + a.batch.triangles[level], 0))
   }
@@ -77,10 +80,12 @@ export class GreatWhales {
 
   *warmMeshes(camera: THREE.Camera) {
     for (const a of this.family) yield* a.batch.warmMeshes(camera)
+    yield this.mist.mesh
   }
 
   hide() {
     this.planned = false
+    this.mist.clear()
     for (const a of this.family) { a.root.visible = false; a.batch.sync() }
   }
 
@@ -89,6 +94,7 @@ export class GreatWhales {
     const site = this.site, size = this.data.size
     if (!site || !seaSettled()) { this.hide(); return }
     this.planned = true
+    this.mist.clear()
     const sea = water.sea, sky = this.sky.at(site, size, t)
     let guide = this.family[0].watch
     let guest: WorldPerson | undefined, best = Infinity
@@ -156,9 +162,11 @@ export class GreatWhales {
         if (breath > 0) model.pose(t, aim, bend, 1 - sky.dark, breath, sky.target)
         Object.assign(voice, model.landmarks())
         voice.seconds = t
+        this.mist.add(voice.vent, eye, watch.turn, this.sky.sun, watch.breathSeconds, breath, scale)
       }
       batch.sync()
     }
+    this.mist.draw()
   }
 
   wildlife(visit: WildlifeVisitor) {
@@ -180,6 +188,7 @@ export class GreatWhales {
   }
 
   dispose() {
+    this.mist.dispose()
     for (const a of this.family) { a.batch.dispose(); a.palette.dispose() }
   }
 }
