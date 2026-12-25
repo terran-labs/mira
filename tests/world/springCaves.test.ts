@@ -61,12 +61,16 @@ describe('mountain spring caves (#132)', () => {
       for (const seed of [1, 3]) {
         applyPlanet(biome, seed)
         const settings = currentTerrainSettings()
-        const d = sharedTerrain(seed, settings)
-        const withoutCaves = generateTerrain(seed, settings, {
-          passes: defaultPasses().filter((p) => p.name !== 'springCaves'),
+        // The ground just before and just after the caves are cut, in one build. Two whole worlds, one without
+        // caves, also differ by what later passes make of that: a cavern may choose other ground (#1009).
+        let uncut = new Float32Array(), cut = uncut
+        const d = generateTerrain(seed, settings, {
+          passes: defaultPasses().map((p) => p.name !== 'springCaves' ? p : {
+            ...p,
+            run(data, working) { uncut = data.heights.slice(); p.run(data, working); cut = data.heights.slice() },
+          }),
         })
         const s = new HeightSampler(d)
-        const sBefore = new HeightSampler(withoutCaves)
         const caves = d.caves ?? []
         for (let i = 0; i < caves.length; i++) {
           const c = caves[i]
@@ -88,13 +92,13 @@ describe('mountain spring caves (#132)', () => {
               // Pillar 2 two-tier vaulted caverns (#569) raise dry granite shore walkways up to surfaceY + 0.95 m
               // and carve the central interior spring pool basin down to surfaceY - 2.6 m.
               const maxAllowed = c.outletHalfWidth !== undefined
-                ? Math.max(withoutCaves.heights[idx], c.surfaceY + 1.1)
-                : withoutCaves.heights[idx]
+                ? Math.max(uncut[idx], c.surfaceY + 1.1)
+                : uncut[idx]
               const minAllowed = c.outletHalfWidth !== undefined
-                ? Math.min(withoutCaves.heights[idx], minNearbyFloor, c.surfaceY - 2.7)
-                : Math.min(withoutCaves.heights[idx], minNearbyFloor)
-              expect(d.heights[idx]).toBeLessThanOrEqual(maxAllowed + 1e-5)
-              expect(d.heights[idx]).toBeGreaterThanOrEqual(minAllowed - 1e-4)
+                ? Math.min(uncut[idx], minNearbyFloor, c.surfaceY - 2.7)
+                : Math.min(uncut[idx], minNearbyFloor)
+              expect(cut[idx]).toBeLessThanOrEqual(maxAllowed + 1e-5)
+              expect(cut[idx]).toBeGreaterThanOrEqual(minAllowed - 1e-4)
             }
           }
 
