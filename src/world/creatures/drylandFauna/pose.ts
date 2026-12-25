@@ -109,8 +109,7 @@ function town(site: DrylandPlan, role: Role, t: number, now: Moment, out: Frame)
     out.yaw += PI*.5 + (t<16 ? -1 : 1)*PI*.5*interval(leg,5,10,.95)
     p.flight = ease((fly-.15)/.85)
     p.flap = Math.sin(TAU*6*t)
-    // One long look across the mound. Pause low before rising again.
-    p.bob = interval(leg,.9,3.2,.84)
+    p.bob = interval(leg,1,3,.6)*(.5-.5*Math.cos(2*TAU*leg))
     p.stretchLeft = interval(t,11,14,.9)
     p.stretchRight = interval(t,27,30,.9)
     return

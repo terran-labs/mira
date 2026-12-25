@@ -99,7 +99,9 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
     nose, length:.68,
     pose(p) {
       const c = smooth(p.curl,.28,1), rest = smooth(p.curl,0,.68), up = 1-c
-      const sit = p.sit*up, dig = p.dig*up, jump = p.spring ?? 0
+      // As the coat comes to rest on the sand it takes over from the
+      // haunches. Do not add the sitting drop to the sleeping one.
+      const sit = p.sit*(1-rest), dig = p.dig*up, jump = p.spring ?? 0
       const pace = p.trot*up*(1-jump), beat = Math.sin(p.stride)
       const gather = p.gather ?? 0, push = p.push ?? 0, land = p.land ?? 0
       const tuck = jump*(1-push)*(1-land)
@@ -130,7 +132,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
       // settling the shoulders cannot leave daylight under the chin.
       tail.trail(p.stride,.63,(t,a) => {
         a.y = .24+.29*pace*Math.sin(t)
-        a.z = .46-.37*jump+.062*pace*Math.cos(t)
+        a.z = .46-.37*jump-.085*rest+.062*pace*Math.cos(t)
       })
       rootBrush.rotation.z -= pelvis.rotation.z
       if (sit || c) {
