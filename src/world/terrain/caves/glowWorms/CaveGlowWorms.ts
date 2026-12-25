@@ -29,18 +29,14 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acros
 import type { HeightSampler } from '../../sampler'
 import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, toWorld, tunnelEndS } from '../cavernShape'
 import {
-  GLOW_WORM_LOOKS, GLOW_WORM_REACH, KIND_LIGHT, KIND_MIRROR, KIND_SILK,
+  GLOW_WORM_LOOK, GLOW_WORM_REACH, KIND_LIGHT, KIND_MIRROR, KIND_SILK,
   applyGlowWormLook, createGlowWormMaterial, createGlowWormWashMaterial, glowWormQuad, glowWormUniforms,
 } from './material'
-import type { GlowWormLook } from './material'
 import { type GlowWormColony, NO_WATER, cavernHostsGlowWorms, planGlowWormSteps } from './plan'
 
 const P = { group: 'Caves', scope: 'client' } as const
-/** The one setting: which glow worms a cave holds. The same default on beta and production. */
-export const caveGlowWorms = defineParam({
-  ...P, id: 'caves.glowWorms', label: 'Cave glow worms (0 none, 1 Night Sky, 2 Long Exposure, 3 Silk Curtains)',
-  default: 1, min: 0, max: 3, step: 1,
-})
+/** Whether caves hold glow worms. The same default on beta and production. */
+export const caveGlowWorms = defineParam({ ...P, id: 'caves.glowWorms', label: 'Cave glow worms', default: true })
 export const caveGlowWormBrightness = defineParam({
   ...P, id: 'caves.glowWormBrightness', label: 'Cave glow worms: brightness', default: 1, min: 0, max: 3, step: 0.05,
 })
@@ -138,8 +134,7 @@ export class CaveGlowWorms implements System {
   private hosts: CavernPlacement[] = []
   private readonly colonies = new Map<CavernPlacement, Colony>()
   private readonly empty = new Set<CavernPlacement>()
-  private planning: { cavern: CavernPlacement; look: number; steps: Generator<undefined, GlowWormColony | null, unknown> } | null = null
-  private builtLook = -1
+  private planning: { cavern: CavernPlacement; steps: Generator<undefined, GlowWormColony | null, unknown> } | null = null
   private frame = 0
   private level = 0
   private readonly spot = new THREE.Vector3(NaN, NaN, NaN)
@@ -249,7 +244,6 @@ export class CaveGlowWorms implements System {
     this.colonies.clear()
     this.empty.clear()
     this.hosts = []
-    this.builtLook = -1
   }
 
   private drop(colony: Colony): void {
@@ -285,20 +279,10 @@ export class CaveGlowWorms implements System {
 
   update(dt = 0): void {
     const cam = this.camera?.position
-    const lookId = Math.round(Number(caveGlowWorms.value))
-    const look = GLOW_WORM_LOOKS[lookId as 1 | 2 | 3]
-    this.group.visible = Boolean(look && this.material && this.hosts.length)
-    if (!look || !this.material || !this.hosts.length || !cam || !Number.isFinite(cam.x + cam.y + cam.z)) return
+    this.group.visible = Boolean(caveGlowWorms.value && this.material && this.hosts.length)
+    if (!caveGlowWorms.value || !this.material || !this.hosts.length || !cam || !Number.isFinite(cam.x + cam.y + cam.z)) return
     this.frame++
-    if (lookId !== this.builtLook) {
-      // Another look places its colonies differently: plan them again.
-      this.planning = null
-      for (const colony of this.colonies.values()) this.drop(colony)
-      this.colonies.clear()
-      this.empty.clear()
-      this.builtLook = lookId
-    }
-    applyGlowWormLook(look, caveGlowWormBrightness.value)
+    applyGlowWormLook(caveGlowWormBrightness.value)
     glowWormUniforms.exposure.value = 1 / Math.max(0.02, this.exposureNow())
 
     const size = this.sampler.data.size
@@ -326,7 +310,7 @@ export class CaveGlowWorms implements System {
         nearestD = d
       }
     }
-    this.plan(nearest, lookId)
+    this.plan(nearest)
     this.disturb(dt, cam)
   }
 
@@ -358,10 +342,9 @@ export class CaveGlowWorms implements System {
     }
   }
 
-  private plan(nearest: CavernPlacement | null, lookId: number): void {
-    if (this.planning && (this.planning.look !== lookId || !this.hosts.includes(this.planning.cavern))) this.planning = null
+  private plan(nearest: CavernPlacement | null): void {
     if (!this.planning && nearest) {
-      this.planning = { cavern: nearest, look: lookId, steps: planGlowWormSteps(this.sampler.data, nearest, GLOW_WORM_LOOKS[lookId as 1 | 2 | 3], this.waterAt) }
+      this.planning = { cavern: nearest, steps: planGlowWormSteps(this.sampler.data, nearest, GLOW_WORM_LOOK, this.waterAt) }
     }
     const job = this.planning
     if (!job) return
@@ -370,7 +353,7 @@ export class CaveGlowWorms implements System {
       const step = job.steps.next()
       if (step.done) {
         this.planning = null
-        if (step.value) this.attach(job.cavern, step.value, GLOW_WORM_LOOKS[job.look as 1 | 2 | 3])
+        if (step.value) this.attach(job.cavern, step.value)
         else this.empty.add(job.cavern)
         return
       }
@@ -378,7 +361,7 @@ export class CaveGlowWorms implements System {
     }
   }
 
-  private attach(cavern: CavernPlacement, plan: GlowWormColony, look: GlowWormLook): void {
+  private attach(cavern: CavernPlacement, plan: GlowWormColony): void {
     const material = this.material!
     const group = new THREE.Group()
     group.name = 'cave-glow-worm-colony'
@@ -394,7 +377,7 @@ export class CaveGlowWorms implements System {
     const lights = instanced(material, 'cave-glow-worm-lights', plan.count, copy(KIND_LIGHT, () => 0))
     const washes = plan.lit.indices.length > 0 ? litRock(this.washMaterial!, 'cave-glow-worm-wash', plan.lit) : null
     // Silk for a share of the lights: the shuffle already made any prefix an even sample.
-    const silkCount = Math.round(plan.count * look.silkShare)
+    const silkCount = Math.round(plan.count * GLOW_WORM_LOOK.silkShare)
     const silkCopy = copy(KIND_SILK, i => plan.data[i * 4 + 2])
     const silk = silkCount > 0 ? instanced(material, 'cave-glow-worm-silk', silkCount, silkCopy) : null
     const mirrorCopy = copy(KIND_MIRROR, i => plan.data[i * 4 + 3])

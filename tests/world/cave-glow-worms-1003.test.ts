@@ -12,7 +12,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { floorAt, toLocal, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { caveGlowWorms, glowWormShare } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
-import { DISTURB_FLOOR, GLOW_WORM_LOOKS, createGlowWormMaterial, createGlowWormWashMaterial, glowWormCalm } from '../../src/world/terrain/caves/glowWorms/material'
+import { DISTURB_FLOOR, GLOW_WORM_LOOK, createGlowWormMaterial, createGlowWormWashMaterial, glowWormCalm } from '../../src/world/terrain/caves/glowWorms/material'
 import { GLOW_WORM_MAX, cavernHostsGlowWorms, planGlowWorms } from '../../src/world/terrain/caves/glowWorms/plan'
 
 afterEach(() => { params.set(terrainCaves.def.id, terrainCaves.def.default) })
@@ -34,7 +34,7 @@ describe('cave glow worms (#1003)', () => {
     const local = { s: 0, t: 0 }
     let lights = 0
     for (const c of hosts) {
-      const colony = planGlowWorms(data, c, GLOW_WORM_LOOKS[1])
+      const colony = planGlowWorms(data, c, GLOW_WORM_LOOK)
       if (!colony) continue
       expect(colony.count).toBeLessThanOrEqual(GLOW_WORM_MAX)
       for (const a of [colony.positions, colony.normals, colony.data, colony.lit.positions, colony.lit.glow]) {
@@ -61,7 +61,7 @@ describe('cave glow worms (#1003)', () => {
     const hosts = (data.caverns ?? []).filter(c => cavernHostsGlowWorms(data, c)).sort((a, b) => a.clearRadius - b.clearRadius).slice(0, 2)
     let lights = 0, lit = 0
     for (const c of hosts) {
-      const colony = planGlowWorms(data, c, GLOW_WORM_LOOKS[2])
+      const colony = planGlowWorms(data, c, GLOW_WORM_LOOK)
       if (!colony) continue
       // Both are measured from the middle of the cavern.
       const { positions: p, indices } = buildCavernVolume(data, c, 1).rock
@@ -119,7 +119,7 @@ describe('cave glow worms (#1003)', () => {
     for (const c of (data.caverns ?? []).filter(h => cavernHostsGlowWorms(data, h))) {
       // Flooded deep enough to cover the lower overhangs of its walls.
       const level = floorAt(c, tunnelEndS(c)) + 3.5
-      const colony = planGlowWorms(data, c, GLOW_WORM_LOOKS[3], () => level)
+      const colony = planGlowWorms(data, c, GLOW_WORM_LOOK, () => level)
       if (!colony) continue
       lights += colony.count
       mirrored += colony.overWater.length
@@ -148,7 +148,7 @@ describe('cave glow worms (#1003)', () => {
   it('is the same sky for every player', () => {
     const data = world('alpine', 4)
     const c = (data.caverns ?? []).find(h => cavernHostsGlowWorms(data, h))!
-    const a = planGlowWorms(data, c, GLOW_WORM_LOOKS[1])!, b = planGlowWorms(data, c, GLOW_WORM_LOOKS[1])!
+    const a = planGlowWorms(data, c, GLOW_WORM_LOOK)!, b = planGlowWorms(data, c, GLOW_WORM_LOOK)!
     expect(Array.from(a.positions.subarray(0, 300))).toEqual(Array.from(b.positions.subarray(0, 300)))
   }, 120000)
 
@@ -173,6 +173,7 @@ describe('cave glow worms (#1003)', () => {
         expect(Number(share), `${profile} level ${level}`).toBeGreaterThan(0)
       }
     }
+    expect(caveGlowWorms.def.default, 'caves hold glow worms').toBe(true)
     expect((caveGlowWorms.def as { betaDefault?: unknown }).betaDefault).toBeUndefined()
   })
 })

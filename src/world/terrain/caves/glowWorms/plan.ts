@@ -15,7 +15,7 @@
  *    (drawnRock.ts), and the glow round a cluster is worked out on that same surface: it follows
  *    every ledge and stops at it.
  *
- * The plan is a pure function of the terrain data, the cavern and the look, so every player in a
+ * The plan is a pure function of the terrain data and the cavern, so every player in a
  * room sees the same sky. It is built in slices (a generator) because a large chamber's rock takes
  * a tenth of a second or more to mesh, and no frame may wait for it.
  */
@@ -39,7 +39,7 @@ import { DrawnRock, type RockTile, type Roof } from './drawnRock'
 /** Looks whose caves are damp enough: alpine (2), archipelago (3) and swamp (8). */
 export const GLOW_WORM_BIOMES: readonly number[] = [2, 3, 8]
 
-/** What a look asks of the plan. The shading half of a look lives in material.ts. */
+/** What the look asks of the plan. Its shading half, and its numbers, live in material.ts. */
 export interface GlowWormPlanLook {
   /** Lights per square metre at the heart of a drift. */
   density: number

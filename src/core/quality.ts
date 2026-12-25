@@ -368,7 +368,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
   // Cave glow worms (issue 1003, src/world/terrain/caves/glowWorms/): the share of a colony's lights
-  // drawn, the share of their silk drawn up close, and whether still water reflects them.
+  // drawn, the share of their silk drawn, and whether still water reflects them.
   // Counts and visibility only: a change of level builds nothing.
   'gfx.glowWormShare': [0.25, 0.35, 0.6, 0.8, D, D],
   'gfx.glowWormSilk': [0, 0, 0.6, D, D, D],

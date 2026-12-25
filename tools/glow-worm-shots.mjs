@@ -2,14 +2,14 @@
  * Cave glow worm captures (#1003). A capture for review, not a check.
  *
  *   on Nexus: add capture <commit> <name> -- 'node tools/glow-worm-shots.mjs - "$NEXUS_OUT"'  (its server is $NEXUS_URL)
- *   elsewhere: node tools/glow-worm-shots.mjs <built checkout> <out dir> [--world=archipelago.8526] [--looks=1,2,3] [--sizes=desktop,phone] [--mirror=0]
- *                                              [--also=1/gain=12,3/silk=0.9/silkFar=16]
+ *   elsewhere: node tools/glow-worm-shots.mjs <built checkout> <out dir> [--world=archipelago.8526] [--sizes=desktop,phone] [--gfx=4] [--mirror=0] [--none=0]
+ *                                              [--also=gain=12,silk=0.9/silkFar=16]
  *
- * --also films a look again with some of its numbers changed, as look1b, look3c and so on (wide, close and
- * mouth), so one run in a long queue can answer several questions. Development server only.
+ * --also films them again with some of the look's numbers changed (material.ts GLOW_WORM_LOOK), as worms-b,
+ * worms-c and so on (wide, close and mouth), so one run in a long queue can answer several questions.
+ * Development server only.
  *
- * One cave, one set of poses, every look: so the frames differ only in the look. The cave is the
- * one whose colony has the most lights, and every place the camera stands comes from the game's
+ * One cave, one set of poses, so frames differ only in the glow worms. The cave is the one whose colony has the most lights, and every place the camera stands comes from the game's
  * own cave shape (CaveGlowWorms.sites), never from a copy of it here.
  *
  *   wide    from the floor back toward the mouth, looking up into the cave: the roof as a sky,
@@ -21,7 +21,7 @@
  *   lamps   at them: with the lamps off, then with the buggy under the camera and its headlamps on
  *           and time for the roof to answer. The same place twice, so the dimming can be measured.
  *
- * Look 0 is the same cave with no glow worms, to tell what is theirs from what is the cave's.
+ * `none` is the same cave without them (wide and mouth), to tell what is theirs from what is the cave's.
  * For the lamps-off frames the buggy waits outside, behind the mouth camera, so its arrival light
  * is not in a dark cave. The interface is hidden.
  *
@@ -44,18 +44,17 @@ import { existsSync } from 'node:fs'
 const [dir = '.', out = '/tmp/mira-1003/frames', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const world = flag('world', 'archipelago.8526')
-const looks = flag('looks', '1,2,3').split(',').map(Number)
 const sizes = flag('sizes', 'desktop,phone').split(',')
 const mirror = flag('mirror', '')
 const HOUR = 23.7
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 /** gfx.glowWormShare at Medium on a phone: the mobile row (src/core/quality.ts). The desktop row holds 0.6. */
 const MOBILE_SHARE_AT_MEDIUM = 0.45
-/** The looks filmed: the plain ones, then each of --also as its look number, a letter, and what it changes. */
-const films = looks.map((look) => ({ look, tag: String(look), change: null }))
+/** What is filmed: the glow worms as they are, the cave without them, then each of --also with what it changes. */
+const films = [{ tag: 'worms', worms: true, change: null }]
+if (flag('none', '1') !== '0') films.push({ tag: 'none', worms: false, change: null })
 flag('also', '').split(',').filter(Boolean).forEach((entry, i) => {
-  const [look, ...sets] = entry.split('/')
-  films.push({ look: Number(look), tag: `${look}${'bcdefghijk'[i]}`, change: Object.fromEntries(sets.map((s) => { const [k, v] = s.split('='); return [k, Number(v)] })) })
+  films.push({ tag: `worms-${'bcdefghijk'[i]}`, worms: true, change: Object.fromEntries(entry.split('/').map((s) => { const [k, v] = s.split('='); return [k, Number(v)] })) })
 })
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('glow-worm-shots: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
@@ -149,14 +148,13 @@ try {
       const sites = await page.evaluate(() => window.mira.terrain.glowWorms.sites())
       row.hosts = sites.length
       if (!sites.length) throw new Error(`no cave on ${world} holds glow worms`)
-      const firstLook = looks.find((l) => l > 0) ?? 1
       // No glow worms yet: what is built in these ticks is the game's own.
-      await page.evaluate(() => window.mira.params.set('caves.glowWorms', 0))
+      await page.evaluate(() => window.mira.params.set('caves.glowWorms', false))
       await stage(page, 'before glow worms')
       await ticks(page, 300)
       for (const site of sites) await pose(page, errors, stand(site, site.back, 1.7), stand(site, site.mid, site.height * 0.6), site.park, Math.atan2(-site.dir[0], -site.dir[1]), true)
       await stage(page, 'glow worms')
-      await page.evaluate((look) => window.mira.params.set('caves.glowWorms', look), firstLook)
+      await page.evaluate(() => window.mira.params.set('caves.glowWorms', true))
       // Visit each host so its colony is planned and built, and film the one with the most lights.
       let best = null
       for (const site of sites) {
@@ -175,7 +173,7 @@ try {
       // Back to the chosen cave, the buggy outside, and time for its arrival to finish.
       await pose(page, errors, eye, stand(site, site.mid, site.height * 0.6), site.park, heading)
       await ticks(page, 600)
-      // The first colony filmed sets the aim, and every look is filmed at it.
+      // The first colony filmed sets the aim, and everything is filmed at it.
       let aim = null
 
       row.state = {}
@@ -184,25 +182,25 @@ try {
         await page.screenshot({ path }); row.shots.push(path)
         row.state[path.slice(out.length + 1)] = await state(page)
       }
-      for (const { look, tag, change } of films) {
-        const names = ['wide', 'close', 'lamps', 'mouth', 'unlit'].map((k) => `${out}/look${tag}-${size}-${k}.png`)
-        const wanted = look === 0 ? [names[0], names[3]] : change ? [names[0], names[1], names[3]] : names
+      for (const { tag, worms, change } of films) {
+        const names = ['wide', 'close', 'lamps', 'mouth', 'unlit'].map((k) => `${out}/${tag}-${size}-${k}.png`)
+        const wanted = !worms ? [names[0], names[3]] : change ? [names[0], names[1], names[3]] : names
         if (wanted.every((p) => existsSync(p))) continue
-        await stage(page, `look ${tag}`)
-        if (change) await page.evaluate(async ({ look, change }) => {
-          const { GLOW_WORM_LOOKS } = await import('/src/world/terrain/caves/glowWorms/material.ts')
-          window.__plain = { ...GLOW_WORM_LOOKS[look] }
-          for (const k of Object.keys(change)) if (!(k in window.__plain)) throw new Error(`a look has no ${k}`)
-          Object.assign(GLOW_WORM_LOOKS[look], change)
-          // Planned again, as a change of look is: some of the numbers are the plan's.
-          window.mira.terrain.glowWorms.builtLook = -1
-        }, { look, change })
-        await page.evaluate((look) => { const p = window.mira.params; p.set('caves.glowWorms', look); p.set('light.headlightBrightness', 0) }, look)
+        await stage(page, tag)
+        if (change) await page.evaluate(async (change) => {
+          const { GLOW_WORM_LOOK } = await import('/src/world/terrain/caves/glowWorms/material.ts')
+          window.__plain = { ...GLOW_WORM_LOOK }
+          for (const k of Object.keys(change)) if (!(k in window.__plain)) throw new Error(`the look has no ${k}`)
+          Object.assign(GLOW_WORM_LOOK, change)
+          // Planned again: some of the numbers are the plan's.
+          window.mira.terrain.glowWorms.rebuild()
+        }, change)
+        await page.evaluate((worms) => { const p = window.mira.params; p.set('caves.glowWorms', worms); p.set('light.headlightBrightness', 0) }, worms)
         await pose(page, errors, eye, aim ?? stand(site, site.mid, site.height * 0.62), null, heading)
         let colony = null
-        if (look > 0) {
+        if (worms) {
           await page.waitForFunction((i) => window.mira.terrain.glowWorms.survey().some((c) => c.site === i), site.index, { timeout: 90000 })
-            .catch(() => errors.push(`look ${tag}: no colony was built`))
+            .catch(() => errors.push(`${tag}: no colony was built`))
           colony = await page.evaluate((i) => { const c = window.mira.terrain.glowWorms.survey().find((c) => c.site === i); return c && { lights: c.lights, middle: c.middle, knot: c.knot, water: c.water } }, site.index)
           row.colonies[tag] = await page.evaluate(() => window.mira.terrain.glowWorms.built.map(({ lights, drawn, silk, mirrors, rock }) => ({ lights, drawn, silk, mirrors, rock })))
           if (!colony) continue
@@ -234,7 +232,7 @@ try {
             }
             return best?.at ?? null
           }, { k, i: site.index })
-          if (!near) errors.push(`look ${tag}: no open air beside the densest knot`)
+          if (!near) errors.push(`${tag}: no open air beside the densest knot`)
           await pose(page, errors, near ?? [k[0] - site.dir[0] * 0.55, k[1] - 1.25, k[2] - site.dir[1] * 0.55], [k[0], k[1] - 0.16, k[2]], null, heading)
           await quiet(page)
           await ticks(page, 120)
@@ -244,9 +242,9 @@ try {
         await quiet(page)
         await ticks(page, 120)
         await shoot(names[3])
-        if (look > 0 && !change && !existsSync(names[2])) {
+        if (worms && !change && !existsSync(names[2])) {
           // Lamps: off and on from one place, chosen by the beam's own reach (material.ts).
-          await stage(page, `look ${tag} lamps`)
+          await stage(page, `${tag} lamps`)
           const shine = await page.evaluate(async ({ i, back, mid, up }) => {
             const { BEAM_NEAR, BEAM_FAR } = await import('/src/world/terrain/caves/glowWorms/material.ts')
             const worms = window.mira.terrain.glowWorms, cavern = worms.survey().find((c) => c.site === i).cavern
@@ -267,7 +265,7 @@ try {
             }
             return best
           }, { i: site.index, back: site.back, mid: site.mid, up: eye[1] })
-          if (!(shine.sum > 0)) errors.push(`look ${tag}: no light stands where a lamp's beam falls`)
+          if (!(shine.sum > 0)) errors.push(`${tag}: no light stands where a lamp's beam falls`)
           await pose(page, errors, shine.at, shine.target, null, shine.heading)
           await ticks(page, 720)
           await quiet(page)
@@ -284,11 +282,11 @@ try {
           await pose(page, errors, eye, aim, site.park, heading)
           await ticks(page, 600)
         }
-        if (change) await page.evaluate(async (look) => {
-          const { GLOW_WORM_LOOKS } = await import('/src/world/terrain/caves/glowWorms/material.ts')
-          Object.assign(GLOW_WORM_LOOKS[look], window.__plain)
-          window.mira.terrain.glowWorms.builtLook = -1
-        }, look)
+        if (change) await page.evaluate(async () => {
+          const { GLOW_WORM_LOOK } = await import('/src/world/terrain/caves/glowWorms/material.ts')
+          Object.assign(GLOW_WORM_LOOK, window.__plain)
+          window.mira.terrain.glowWorms.rebuild()
+        })
       }
       row.builtInPlay = await page.evaluate(() => window.__built)
     } catch (e) { errors.push(`capture: ${e.message}`) }

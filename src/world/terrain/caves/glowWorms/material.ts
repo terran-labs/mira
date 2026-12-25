@@ -48,9 +48,8 @@ export const KIND_LIGHT = 0
 export const KIND_SILK = 1
 export const KIND_MIRROR = 2
 
-/** A look: what the plan is asked for, and what the shader is given. */
+/** How the glow worms look: what the plan is asked for, and what the shader is given. */
 export interface GlowWormLook extends GlowWormPlanLook {
-  name: string
   /** The one light colour of the animal, linear RGB. */
   color: [number, number, number]
   /**
@@ -74,28 +73,13 @@ export interface GlowWormLook extends GlowWormPlanLook {
 }
 
 /**
- * The three looks put to the owner on #1003. Each is one animal with one colour; they differ in
- * what kind of picture of a glow worm cave they are.
+ * Silk Curtains, the look the owner picked on 25 December 2026 from three on #1003: gatherings of
+ * blue-green larvae under long beaded silk, lit most of its length, that still shows from across a
+ * chamber as a fine string of light under each one.
  */
-export const GLOW_WORM_LOOKS: Readonly<Record<1 | 2 | 3, GlowWormLook>> = {
-  // What the dark-adapted eye sees standing in the cave: a great many tight blue-green points, most
-  // of them faint and a few brilliant, in drifts, the rock barely touched.
-  1: {
-    name: 'Night Sky', color: [0.07, 0.84, 0.8], gain: 9, haloSize: 9, halo: 0.08, wash: 0.25,
-    silk: 0.15, silkFar: 5.5, silkShare: 0.5, silkFall: 90, mirror: 0.7, density: 9, drift: 7, cover: 0.55, thread: 0.24,
-  },
-  // What a long exposure photograph shows: bluer and brighter, more of them, each with its glare,
-  // the rock's relief lit by them and a second sky in the water.
-  2: {
-    name: 'Long Exposure', color: [0.03, 0.55, 1.0], gain: 14, haloSize: 12, halo: 0.12, wash: 0.55,
-    silk: 0.12, silkFar: 7, silkShare: 0.5, silkFall: 60, mirror: 0.7, density: 9, drift: 9, cover: 0.62, thread: 0.32,
-  },
-  // The colony as curtains: tighter gatherings under long beaded silk, lit most of its length,
-  // that still shows from across a chamber as a fine string of light under each larva.
-  3: {
-    name: 'Silk Curtains', color: [0.06, 0.92, 0.64], gain: 10, haloSize: 9, halo: 0.09, wash: 0.6,
-    silk: 0.45, silkFar: 26, silkShare: 0.85, silkFall: 9, mirror: 0.7, density: 10, drift: 5, cover: 0.46, thread: 0.8,
-  },
+export const GLOW_WORM_LOOK: GlowWormLook = {
+  color: [0.06, 0.92, 0.64], gain: 10, haloSize: 9, halo: 0.09, wash: 0.6,
+  silk: 0.45, silkFar: 26, silkShare: 0.85, silkFall: 9, mirror: 0.7, density: 10, drift: 5, cover: 0.46, thread: 0.8,
 }
 
 /** What the materials read each frame. Set by CaveGlowWorms. */
@@ -115,9 +99,9 @@ export const glowWormUniforms = {
   exposure: uniform(1).setGroup(renderGroup),
 }
 
-/** Copy a look to the uniforms: no shader is rebuilt. */
-export function applyGlowWormLook(look: GlowWormLook, brightness: number): void {
-  const u = glowWormUniforms, [r, g, b] = look.color
+/** Copy the look to the uniforms at a brightness: no shader is rebuilt. */
+export function applyGlowWormLook(brightness: number): void {
+  const look = GLOW_WORM_LOOK, u = glowWormUniforms, [r, g, b] = look.color
   u.color.value.set(r, g, b)
   u.light.value.set(look.gain * brightness, look.haloSize, look.halo, look.silkFall)
   u.extra.value.x = look.silk
@@ -266,7 +250,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const deep = inward.length().max(0.1).toVar()
           const before = lip.xz.sub(cameraPosition.xz).dot(inward.div(deep)).max(0).toVar()
           const passes = mix(aux.mul(2).sub(cameraPosition.y), centre.y, before.div(before.add(deep)))
-          const open = float(1).sub(smoothstep(lip.y.sub(0.1), lip.y.add(0.5), passes))
+          const open = float(1).sub(smoothstep(lip.y.sub(0.4), lip.y.add(0.1), passes))
           // Ripples: the image wanders a little and is drawn out toward the eye.
           const wander = sin(time.mul(1.1).add(seed.mul(60))).mul(hitDist.mul(0.0035))
           const core = max(float(GLOW_WORM_CORE), path.mul(least)).min(path.mul(0.02)).toVar()
