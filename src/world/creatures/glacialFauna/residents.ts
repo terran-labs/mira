@@ -145,6 +145,8 @@ export interface Resident extends CreatureTripState {
   aside?: number
   /** Set by whoever draws it: false while it may not leave its seat (a carrier whose child is down). */
   free: boolean
+  /** A late driver must wait for this walk through the shelter entrance. */
+  crossingMouth?: boolean
 }
 
 /** How fast each vehicle is going and how long it has been unhurried, by id. */

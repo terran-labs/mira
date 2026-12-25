@@ -30,7 +30,7 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   const leg = legOn(path, species.walk, scale, species.walk.speed * scale, 0)
   const spare = pathSeat(path, true, { ...seat })
   return { leg, seat, spare, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
-    near: false, arrived: false, detour: 0 }
+    side, near: false, arrived: false, waiting: false, detour: 0 }
 }
 
 // Bend the last few metres towards the spare seat. Use each footprint's
@@ -106,12 +106,14 @@ function inMouth(across: number, along: number, height: number) {
 // Probe the hull in the vehicle's tile at the height where it meets the walker.
 const probe = { x: 0, y: 0, z: 0 }
 export function campContact(car: WorldPerson, pose: { x: number; y: number; z: number }, radius: number,
-  height: number, site: YetiGathering, size: number) {
+  height: number, site: YetiGathering, size: number, crossingMouth = false) {
   if (!car.chassis) return true
   const dx = size > 0 ? wrapDelta(car.x, pose.x, size) : pose.x - car.x
   const dz = size > 0 ? wrapDelta(car.z, pose.z, size) : pose.z - car.z
   if (dx * dx + dz * dz > (radius + 8) ** 2) return false
-  if ((car.vx ?? 0) ** 2 + (car.vz ?? 0) ** 2 < .01) {
+  // A driver who stops after the pair committed to the inside route
+  // still meets their fields until they have walked clear.
+  if (!crossingMouth && (car.vx ?? 0) ** 2 + (car.vz ?? 0) ** 2 < .01) {
     const { hearth: h, approach: a } = site
     const x = wrapDelta(h.x, car.x, size), z = wrapDelta(h.z, car.z, size)
     if (inMouth(x * a.z - z * a.x, x * a.x + z * a.z, car.y - h.y)) return false
@@ -128,12 +130,23 @@ const RISE = 1.6
 
 export function campPassage(site: YetiGathering, family: readonly Resident[], size: number) {
   const paths = family.map(one => step(site, one.member, one.index))
+  // Each side of the mouth has two seats. A walker on the outside route
+  // crosses the other seat, so the pair must use the same route all the
+  // way through the turn. The other side has its own arrival time.
+  const partners = paths.map(p => p?.rear
+    ? paths.find(q => q?.rear && q !== p && q.side === p.side)
+    : undefined)
   const { approach: a, hearth: h } = site
   const delta = (from: number, to: number) => size > 0 ? wrapDelta(from, to, size) : to - from
   let open = false, occupied = false, atCamp = false, dt = 0
   return {
     watch(vehicles: readonly WorldPerson[], elapsed: number) {
       dt = Math.min(.1, Math.max(0, elapsed))
+      // Read both arrivals before advancing either walker this frame.
+      for (let i = 0; i < paths.length; i++) {
+        const p = paths[i], partner = partners[i]
+        if (p && partner) p.waiting = !p.arrived || !partner.arrived
+      }
       // Once asked, stay clear even if the driver stops midway. A second
       // car still waiting inside must be able to follow the first.
       const held = open && atCamp
@@ -156,20 +169,19 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
       if (!p?.rear) return
       const { pose } = one
       const distance = Math.hypot(pose.x - p.seat.x, pose.z - p.seat.z)
+      one.crossingMouth = false
       if (distance > 5) {
         if (!frozen) { p.near = p.arrived = false; p.detour = p.time = 0 }
         return
       }
-      // Commit to the outside route until the walker reaches its place,
-      // even if the car sets off during the last strides.
-      if (!frozen) {
-        // A vehicle can follow the family in. Ease across if it appears
-        // mid-stride. A fresh arrival already takes the outside route.
-        if ((!p.arrived && (occupied || open)) || p.detour > 0) {
-          p.detour = p.near ? Math.min(1, p.detour + dt / 2) : 1
-        }
+      // Decide before the first footprint bends. A late driver gets the
+      // ordinary sidestep from both walkers once both have come to rest.
+      if (!frozen && !p.near) {
+        const partner = partners[one.index]
+        p.detour = partner?.near ? partner.detour : occupied || open ? 1 : 0
         p.near = true
       }
+      one.crossingMouth = !p.detour
       if (!p.detour) return
       atCamp = true
       if (byFire && !pose.moving) return
@@ -185,12 +197,14 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
         // A stopped evening (including joining the room) starts at the
         // destination. Never start the sidestep inside a parked chassis.
         if (p.detour && !p.arrived) p.time = total + RISE
-        p.arrived = true
+        // The tenth of a second between the walk and the turn is not a
+        // stop. Hold the first arrival on its chosen side until both turn.
+        if (pose.until > .2) p.arrived = true
         // Start a sidestep only if there is time to retrace it. If already
         // outside when dawn comes, start the walk from that place instead.
         const late = Math.max(0, pose.until - .2)
-        const stay = p.rear && p.time >= total && (occupied || open || p.time > late || p.detour < 1)
-        const target = open ? total : stay || (occupied && p.rear) ? total + RISE : 0
+        const stay = p.rear && p.time >= total && (occupied || open || p.time > late || p.waiting)
+        const target = p.waiting ? p.time : open ? total : stay || (occupied && p.rear) ? total + RISE : 0
         p.time = Math.min(stay ? Infinity : late, p.time + Math.max(-dt, Math.min(dt, target - p.time)))
         if (p.time < total) p.detour = 0
         else if (!p.detour) p.detour = 1

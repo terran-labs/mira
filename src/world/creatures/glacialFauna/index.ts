@@ -615,7 +615,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       const { species, scale } = b.member.spec
       touching.length = 0
       const height = b.shield.offsetY + b.shield.ry
-      for (const car of vehicles) if (campContact(car, b.pose, species.radius * scale, height, gathering, wrapSize)) touching.push(car)
+      for (const car of vehicles) {
+        if (campContact(car, b.pose, species.radius * scale, height, gathering, wrapSize, b.one?.crossingMouth)) touching.push(car)
+      }
       vehicles = touching
     }
     if (stepCreatureShield(b.shieldState, shieldActor, vehicles, now, faunaShieldBounce.value, bounce, fallbackSpeed, cooldowns, wrapSize)) {

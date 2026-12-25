@@ -32,6 +32,9 @@ describe('A solid Yeti camp', () => {
       expect(campContact(car, ahead, .6, 2, acrossSeam, 1000)).toBe(true)
       car.vz = 0
       expect(campContact(car, ahead, .6, 2, acrossSeam, 1000)).toBe(false)
+      // Braking in the middle of an already committed crossing cannot
+      // disable the field of the walker occupying that space.
+      expect(campContact(car, ahead, .6, 2, acrossSeam, 1000, true)).toBe(true)
       expect(campContact({ ...car, chassis: undefined }, ahead, .6, 2, acrossSeam, 1000)).toBe(true)
     } finally { world.free() }
   })
