@@ -247,6 +247,8 @@ describe('a link to an animal', () => {
         const away = wrapDistance(start!.position!.x, start!.position!.z, at.x, at.z, size)
         expect(away, `${say}: too near for it to sing`).toBeGreaterThan(VISIT_NEAR)
         expect(away, `${say}: out of its hearing`).toBeLessThan(VISIT_FAR)
+        const pose = start?.position && start.pose, dx = wrapDelta(at.x, pose!.x, size), dz = wrapDelta(at.z, pose!.z, size)
+        expect((dx * at.hx + dz * at.hz) / Math.hypot(dx, dz), `${say}: its back is to the lens`).toBeGreaterThan(Math.cos(100 * Math.PI / 180))
       }
     } finally { fauna?.dispose() }
   }, 60_000)

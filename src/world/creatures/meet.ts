@@ -451,7 +451,10 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
   // From behind the vehicle a small one is a speck, so its own lens is tried first from every distance the
   // hold keeps a lens at (`LINK_POSE_FAR`): the vehicle is not in that picture.
   const heard = animal.within === undefined ? [] : beside.filter(distance => distance <= animal.within!)
-  return look(heard, BENCH, true) ?? look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide.filter(d => d < LINK_POSE_FAR), EASY, true) : undefined) ?? look(wide, EASY, false) ?? look(wide, EASY, false, false)
+  // So few places are near enough that the only flat ones may be behind it: then a gentle slope before its face goes first.
+  const faced = (spot?: MeetSpot) => !!spot?.pose && worstOff(Math.atan2(near(spot.pose.x - at.x), near(spot.pose.z - at.z)), at) <= BACK
+  const flat = look(heard, BENCH, true), slope = faced(flat) ? undefined : look(heard, EASY, true)
+  return (faced(slope) ? slope : flat ?? slope) ?? look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide.filter(d => d < LINK_POSE_FAR), EASY, true) : undefined) ?? look(wide, EASY, false) ?? look(wide, EASY, false, false)
 }
 
 /** Vehicles that arrive together stand this far apart, metres (terrain/spawn.ts). */
