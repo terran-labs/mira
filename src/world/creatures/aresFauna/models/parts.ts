@@ -39,15 +39,23 @@ export class Skin {
   private readonly uv: number[] = []
   private readonly index: number[] = []
 
+  vertex(x: number, y: number, z: number, c: T.Color, u = 0, v = 0) {
+    this.position.push(x, y, z)
+    this.tint.push(c.r * 1.34, c.g * 1.34, c.b * 1.34)
+    this.uv.push(u, v)
+    return this.position.length / 3 - 1
+  }
+
+  triangle(a: number, b: number, c: number) {
+    this.index.push(a, b, c)
+  }
+
   patch(rows: number, columns: number, reverse: boolean, sample: Surface,
     opening?: (i: number, j: number) => boolean) {
     const start = this.position.length / 3
     for (let i = 0; i <= rows; i++) for (let j = 0; j <= columns; j++) {
       const u = i / rows, v = j / columns
-      const [x, y, z, c] = sample(u, v, i, j)
-      this.position.push(x, y, z)
-      this.tint.push(c.r * 1.34, c.g * 1.34, c.b * 1.34)
-      this.uv.push(u, v)
+      this.vertex(...sample(u, v, i, j), u, v)
       if (!i || !j || opening?.(i - 1, j - 1)) continue
       const d = start + i * (columns + 1) + j, b = d - 1, c0 = d - columns - 1, a = c0 - 1
       if (reverse) this.index.push(a, c0, b, b, c0, d)

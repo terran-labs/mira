@@ -19,7 +19,7 @@ const station = (i: number) => step * (i - 3.5)
 function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
   const plates = (tier: Tier) => {
     const skin = new Skin(), slots: number[] = [], weights: number[] = []
-    const columns = tier === 2 ? 4 : tier ? 8 : ctx.mobile ? 12 : 16
+    const columns = tier === 2 ? 3 : tier ? 8 : ctx.mobile ? 12 : 16
     // Station relative to this bone, outside radius, amount of honey at the lip.
     const profile = tier === 2 ? [[-.5, .244, .7], [0, .25, 0], [.5, .244, .14]]
       : tier ? [[-.5, .243, .5], [-.39, .25, .68], [-.06, .249, .06], [.32, .247, 0], [.5, .243, 0]]
@@ -29,7 +29,7 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
     for (let i = 0; i < back.length; i++) {
       skin.patch(profile.length - 1, columns, true, (_u, v, row) => {
         const [along, r, honey] = profile[row]
-        const latitude = (v - .5) * PI
+        const latitude = tier === 2 && v > 0 && v < 1 ? Math.sign(v - .5) * .32 : (v - .5) * PI
         const tile = .5 + .5 * cos(6 * latitude)
         const end = i === 0 && along < 0 || i === 7 && along > 0
         const t = end || tier === 2 ? along : along + .023 * tile * (1 - 4 * along * along)
@@ -54,9 +54,31 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
         return [x, y, z, mix(crown, rim, honey * (.68 + .32 * tile))]
       })
     }
+    // Fan each skirt inward to its vertebra. Adjacent fans meet on
+    // the same weighted edge, even with the plates fully spread.
+    const stride = columns + 1, plate = stride * profile.length
+    const rim = plate * back.length
+    for (let i = 0; i < back.length; i++) {
+      const centre = skin.vertex(station(i), 0, 0, cream)
+      slots.push(i, 0, 0, 0)
+      weights.push(1, 0, 0, 0)
+      const start = i * plate, end = start + plate - stride
+      for (let j = start; j < end; j += stride) {
+        skin.triangle(j + stride, j, centre)
+        skin.triangle(j + columns, j + columns + stride, centre)
+      }
+      if (i) {
+        skin.triangle(start, centre - 1, centre)
+        skin.triangle(start + columns, centre, centre - 1)
+      }
+      if (i === 0 || i === back.length - 1) for (let j = 0; j < columns; j++) {
+        if (i === 0) skin.triangle(j, j + 1, centre)
+        else skin.triangle(end + j + 1, end + j, centre)
+      }
+    }
     const geometry = skin.finish()
     const normal = geometry.attributes.normal
-    for (let j = 0; j < normal.count; j += columns + 1) {
+    for (let j = 0; j < rim; j += stride) {
       normal.setXYZ(j, 0, 0, -1)
       normal.setXYZ(j + columns, 0, 0, 1)
     }
