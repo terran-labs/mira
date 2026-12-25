@@ -58,6 +58,8 @@ const ROOM = .25, DOUBT = .03, DOUBTS = .5
 const OVER = .45
 /** Further than this over the ground a vehicle is in the air, metres. Nearer, it may only be on its way over a dip or an edge. */
 const FLIES = .9
+/** What no vehicle drives up: a step of so much, metres, and more than this far up for every metre on. */
+const STEP = .5, STEEP = 1.2
 /** How closely it looks ahead, seconds. */
 const GLANCE = .1
 /** Seconds it is held once nothing is under it, and that it looks after a vehicle once that is gone. */
@@ -80,12 +82,15 @@ const ease = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t 
 /** How far a goat at that height has let its legs go, 0 to 1. */
 export const hangs = (lift: number) => ease((lift - .04) / .7)
 
-/** When a vehicle will be where the goat is, seconds from now, and how high over the ground there its roof will then be. Nothing if it goes by. */
+/**
+ * When a vehicle will be where the goat is, seconds from now, and how high over the ground there its roof will then be. Nothing if it goes by,
+ * and nothing if it goes by below, along the foot of the goat's ledge, or above.
+ */
 function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: boolean, delta: (from: number, to: number) => number, land: CreatureGround): { soon: number; roof: number } | undefined {
   const x = delta(v.x, at.x), z = delta(v.z, at.z), speed = Math.hypot(v.vx, v.vz), both = speed + at.speed
   if (Math.hypot(x, z) > both * ahead + v.long + v.beam + 2 * scale) return
   const low = v.y - v.under, gap = low - land(v.x, v.z), flies = gap > FLIES, ground = land(at.x, at.z), step = Math.min(GLANCE, v.long / Math.max(1, both))
-  let soon = Infinity, roof = 0
+  let soon = Infinity, roof = 0, last = land(v.x, v.z)
   for (let t = 0; t <= ahead; t += step) {
     // In the air it goes on as it does, falling if it is: one that hovers stays up there.
     let foot = flies ? Math.max(0, low + v.vy * t + v.falls * t * t / 2 - ground) : Math.max(0, gap)
@@ -93,12 +98,20 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
     // Its way turns as it does now.
     const a = v.turn * t, c = Math.cos(a / 2), s = Math.sin(a / 2), hx = v.hx * Math.cos(a) - v.hz * Math.sin(a), hz = v.hx * Math.sin(a) + v.hz * Math.cos(a)
     const cx = (v.vx * c - v.vz * s) * t, cz = (v.vx * s + v.vz * c) * t, gx = x + at.hx * at.speed * t - cx, gz = z + at.hz * at.speed * t - cz
+    // A wall is as far as it goes, unless it is in the air and over that.
+    const there = land(v.x + cx, v.z + cz), falls = flies ? low + v.vy * t + v.falls * t * t / 2 : -Infinity
+    if (there - last > STEP + STEEP * speed * step && falls < there) break
+    last = there
+    // How high it stands beside her, over her own ground: it leans as the land does that it has under it on the far side.
+    const off = Math.hypot(gx, gz), lean = flies ? 0 : Math.max(-off, Math.min(off, there - land(v.x + cx - gx, v.z + cz - gz)))
+    const beside = Math.max(there + (flies ? 0 : gap), falls) + lean - ground
+    if (beside + v.under + v.top + ROOM < 0 || beside > BODY.high * scale + ROOM) continue
     const room = BODY.side * scale + ROOM + (mine ? ROOM : 0) + Math.min(DOUBTS, DOUBT * speed * t), wide = v.beam + room, long = v.long + room
     for (const end of [BODY.ahead * scale, 0, -BODY.behind * scale]) {
       const ex = gx + at.hx * end, ez = gz + at.hz * end
       if (Math.abs(ex * hx + ez * hz) > long || Math.abs(ez * hx - ex * hz) > wide) continue
       // On the ground it follows that, and as its middle goes over the goat it may stand higher there than the goat does, in a dip.
-      if (!flies && Math.hypot(gx, gz) < Math.max(.4 * v.long, both * step / 2)) foot += Math.max(0, land(v.x + cx, v.z + cz) - ground)
+      if (!flies && off < Math.max(.4 * v.long, both * step / 2)) foot += Math.max(0, there - ground)
       soon = Math.min(soon, t); roof = Math.max(roof, foot + v.under + v.top)
       break
     }
@@ -125,14 +138,19 @@ export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, 
   // The clock has jumped and it is somewhere else altogether: whatever held it up is not here.
   if (Math.abs(delta(ride.px, at.x)) + Math.abs(delta(ride.pz, at.z)) > 1.5 + 4 * dt) Object.assign(ride, newFieldLift(), { id: undefined })
   ride.px = at.x; ride.pz = at.z
-  if (!(dt > 0) || !Number.isFinite(at.x + at.y + at.z)) return ride.lift > 0 || ride.x !== 0 || ride.z !== 0
+  if (!(dt > 0) || !Number.isFinite(at.x + at.y + at.z)) return ride.lift > 0 || ride.x !== 0 || ride.z !== 0 || ride.turn !== 0
   let soon = Infinity, to = 0
+  // On its way home it is seen somewhere else than its place, and a vehicle must go through neither.
+  const c = Math.cos(ride.turn), s = Math.sin(ride.turn)
+  const seen = ride.x !== 0 || ride.z !== 0 ? { ...at, x: at.x + ride.x, z: at.z + ride.z, hx: at.hx * c - at.hz * s, hz: at.hx * s + at.hz * c } : undefined
   for (const v of vehicles) {
     if (!Number.isFinite(v.x + v.y + v.z + v.vx + v.vy + v.vz + v.beam + v.long)) continue
-    const it = comes(v, at, scale, ahead, ride.id === v.id && ride.lift > 0, delta, land)
-    if (!it) continue
-    if (it.soon < soon) { soon = it.soon; ride.id = v.id }
-    to = Math.max(to, it.roof + OVER)
+    const mine = ride.id === v.id && ride.lift > 0
+    for (const it of [comes(v, at, scale, ahead, mine, delta, land), seen && comes(v, seen, scale, ahead, mine, delta, land)]) {
+      if (!it) continue
+      if (it.soon < soon) { soon = it.soon; ride.id = v.id }
+      to = Math.max(to, it.roof + OVER)
+    }
   }
   if (to > 0) { ride.rest = 0; ride.to = to } else { ride.rest += dt; if (ride.rest > HOLD) ride.to = 0 }
   // Off its place it goes there just over the ground: never dragging its hooves.

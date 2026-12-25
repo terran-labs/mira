@@ -16,7 +16,7 @@
  * follows, and the room keeps the whole chain, since where a goat is now depends on all of it.
  * One stands for a vehicle only when the room has agreed, on the driver's screen as on every other:
  * a minute's stand that only the driver saw had the band metres apart for two friends side by side.
- * What must not wait for an answer, a goat stepping out of a vehicle's way, is not a trip (`bubbleRide.ts`).
+ * What must not wait for an answer, a goat's field lifting it over a vehicle, is not a trip (`fieldLift.ts`).
  */
 import {
   CREATURE_ASIDE, CREATURE_CHAIN_SECONDS, CREATURE_EVENT_LEAD, CREATURE_LIVE_PER_PERSON, CREATURE_VISIT, creatureCooldown, creatureFollows, creatureKey,

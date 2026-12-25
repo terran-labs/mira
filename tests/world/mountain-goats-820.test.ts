@@ -24,7 +24,7 @@ import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/c
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
 import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/world/creatures/plan'
 import { MEET_LATER, MEET_LEAST, MEET_LENS, meetReply, meetThrough, type MeetGround } from '../../src/world/creatures/meet'
-import { applyFieldLift, BODY, comerOf, newFieldLift, stepFieldLift, type Comer } from '../../src/world/creatures/fieldLift'
+import { applyFieldLift, BODY, comerOf, newFieldLift, stayPut, stepFieldLift, type Comer } from '../../src/world/creatures/fieldLift'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
 import { visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
 import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../src/world/people'
@@ -371,16 +371,16 @@ const one = (scale: number): { member: CreatureMember; pose: CreaturePose } => {
   const { data, sampler, clear } = worlds.get(SEEDS[0])!, member = planGoats(data, sampler, TUNING, clear).plan.groups[0].members[0]
   return { member: { ...member, spec: { ...member.spec, scale }, legs: [], x: 0, z: 0, hx: .6, hz: .8 }, pose: newCreaturePose(4) }
 }
-/** Drive a vehicle by them on a course, and say how high they were lifted and how deep they were inside it. */
-function byThem(scale: number, size: Size, lasts: number, course: (t: number) => { x: number; y?: number; z: number; hx: number; hz: number }) {
+/** Drive a vehicle by them on a course, over the ground unless it says how high, and say how high they were lifted and how deep they were inside it. */
+function byThem(scale: number, size: Size, lasts: number, course: (t: number) => { x: number; y?: number; z: number; hx: number; hz: number }, land = level) {
   const { member, pose } = one(scale), group = { id: 0, stops: [], cycle: 60, phase: 0, members: [member] }, ride = newFieldLift()
   let was: Comer | undefined, high = 0, deepest = -Infinity
   for (let k = 0; k < lasts / FRAME; k++) {
-    const t = k * FRAME, { x, y = 0, z, hx, hz } = course(t), then = course(t + 1e-3)
-    creaturePose({ groups: [group] }, 0, 0, t, level, pose)
-    was = comerOf({ id: 7, x, y: y + size.under, z, vx: (then.x - x) * 1e3, vy: ((then.y ?? 0) - y) * 1e3, vz: (then.z - z) * 1e3, ...size }, was, k ? FRAME : 0)
-    if (stepFieldLift(ride, pose, scale, goatAhead.def.default, [was], FRAME, straight, level)) applyFieldLift(ride, member, level, pose, t)
-    high = Math.max(high, ride.lift); deepest = Math.max(deepest, inside(pose, scale, parkedOn(() => y, x, z, hx, hz, size)))
+    const t = k * FRAME, { x, z, y = land(x, z), hx, hz } = course(t), then = course(t + 1e-3)
+    creaturePose({ groups: [group] }, 0, 0, t, land, pose)
+    was = comerOf({ id: 7, x, y: y + size.under, z, vx: (then.x - x) * 1e3, vy: ((then.y ?? land(then.x, then.z)) - y) * 1e3, vz: (then.z - z) * 1e3, ...size }, was, k ? FRAME : 0)
+    if (stepFieldLift(ride, pose, scale, goatAhead.def.default, [was], FRAME, straight, land)) applyFieldLift(ride, member, land, pose, t)
+    high = Math.max(high, ride.lift); deepest = Math.max(deepest, inside(pose, scale, parkedOn(land === level ? () => y : land, x, z, hx, hz, size)))
   }
   return { high, deepest, left: ride.lift }
 }
@@ -413,6 +413,48 @@ it('stay on the ground for a jet that passes overhead, and for whoever drives by
   const jump = byThem(1, BUGGY, 12, t => ({ x: 12 * (t - 6), y: t < 4.8 || t > 6.03 ? 0 : 6 * (t - 4.8) - 4.9 * (t - 4.8) ** 2, z: 0, hx: 1, hz: 0 }))
   expect(jump.high, 'metres up for a Buggy that lands on it').toBeGreaterThan(1.8)
   expect(jump.deepest, 'metres inside a Buggy that lands on it').toBeLessThan(BRUSH)
+})
+
+// The bug: the goats on a ledge floated up for a car on the road below it, which could never reach them.
+it('stay on the ground for whoever drives below their ledge or above it, and are lifted all the same on a steep slope', () => {
+  for (const speed of [5, 12]) for (const wall of [3, 6, 15]) {
+    for (const back of [.8, 3]) {
+      // The lip is `back` metres off. It drives at the foot of the wall and stops there, or goes along that.
+      const land: CreatureGround = x => x > -back ? 0 : -wall, say = `${speed} m/s, ${back} m from the lip of a wall of ${wall} m`
+      expect(byThem(1, BUGGY, 14, t => ({ x: Math.min(-back - BUGGY.long, speed * (t - 6)), z: 0, hx: 1, hz: 0 }), land).high, `metres up for a Buggy that drives at the foot at ${say}`).toBe(0)
+      expect(byThem(1, BUGGY, 14, t => ({ x: -back - BUGGY.beam - .1, z: speed * (t - 6), hx: 0, hz: 1 }), land).high, `metres up for a Buggy along the foot at ${say}`).toBe(0)
+    }
+    const under: CreatureGround = x => x > .8 ? wall : 0
+    expect(byThem(1, BUGGY, 14, t => ({ x: .9 + BUGGY.beam, z: speed * (t - 6), hx: 0, hz: 1 }), under).high, `metres up at the foot of a wall of ${wall} m for a Buggy along the top at ${speed} m/s`).toBe(0)
+  }
+  const jet: Size = { beam: 3.32, long: 2.96, under: 1.283, top: 1.2 }
+  expect(byThem(1, jet, 12, t => ({ x: 20 * (t - 6), y: -9, z: 0, hx: 1, hz: 0 }), x => x > -.8 ? 0 : -15).high, 'metres up for a jet that flies at the wall nine metres below').toBe(0)
+  for (const speed of [5, 12]) for (const steep of [.36, .7]) for (const way of [1, -1]) {
+    const { high, deepest } = byThem(1, BUGGY, 14, t => ({ x: way * speed * (t - 6), z: 0, hx: way, hz: 0 }), x => steep * x), say = `${way > 0 ? 'up' : 'down'} a slope of ${steep} at ${speed} m/s`
+    expect(high, `metres up for a Buggy ${say}`).toBeGreaterThan(BUGGY.under + BUGGY.top)
+    expect(deepest, `metres inside a Buggy ${say}`).toBeLessThan(BRUSH)
+  }
+})
+
+// The bug: a goat floating home was lifted only for cars that came through its home, not for one that drove through it where it was seen.
+it('are not driven through while their field takes them to a place they heard of late', () => {
+  const { member, pose } = one(1), then = newCreaturePose(4)
+  for (const before of [2, 1.6, 1.2]) {
+    const ride = newFieldLift(), at = (z: number) => ({ groups: [{ id: 0, stops: [], cycle: 60, phase: 0, members: [{ ...member, z }] }] })
+    let was: Comer | undefined, deepest = -Infinity, across = 0
+    for (let k = 0; k < 10 / FRAME; k++) {
+      // Six metres from where it has been all along to its place, and a Buggy across the middle of that.
+      const t = k * FRAME, x = 6 * (t - 6), late = t >= 6 - before
+      creaturePose(at(late ? 0 : 6), 0, 0, t, level, pose)
+      if (late && t - FRAME < 6 - before) { creaturePose(at(6), 0, 0, t, level, then); stayPut(ride, then, pose, straight) }
+      was = comerOf({ id: 7, x, y: BUGGY.under, z: 3, vx: 6, vy: 0, vz: 0, ...BUGGY }, was, k ? FRAME : 0)
+      if (stepFieldLift(ride, pose, 1, goatAhead.def.default, [was], FRAME, straight, level)) applyFieldLift(ride, member, level, pose, t)
+      if (Math.hypot(pose.x - x, pose.z - 3) < BUGGY.beam) across++
+      deepest = Math.max(deepest, inside(pose, 1, parkedOn(level, x, 3, 1, 0, BUGGY)))
+    }
+    expect(across, `frames over the Buggy, word ${before} s before`).toBeGreaterThan(0)
+    expect(deepest, `metres inside the Buggy, word ${before} s before`).toBeLessThan(BRUSH)
+  }
 })
 
 it('put no hoof somewhere else at once as their field picks them up and sets them down, whatever they were doing', () => {
@@ -653,22 +695,43 @@ it('are lifted over a Buggy driven right at them, never move it, and are set dow
 
 it('float over a Buggy that has parked where they stand for as long as they would have stood there, and go on with their day', () => {
   const { fauna, buggy, seat, names, goat, drive, settle } = buggyAmongGoats(), { ground } = worlds.get(SEEDS[0])!
+  let flashes = 0
+  const off = onZorbPulse(() => { flashes++ })
   try {
     for (const [m, name] of names.entries()) {
       settle(m, 200, 14)
       const { x, z } = seat, body = goat(name).position
       let over = Infinity, gone = -10
+      flashes = 0
       for (; gone < 0; gone += .15) drive(x + gone, z, 3, 0)
       for (let i = 0; i < 60; i++) { drive(x, z, 0, 0); over = Math.min(over, body.y - buggy.y - BUGGY.top) }
       expect(over, `${name}, metres over the roof`).toBeGreaterThan(0)
+      // Its field shows once as it takes it up, and not again while the Buggy stays.
+      expect(flashes, `${name}, flashes`).toBeGreaterThan(0)
+      expect(flashes, `${name}, flashes`).toBeLessThanOrEqual(names.length)
       expect(Math.hypot(body.x - x, body.z - z), `${name}, metres from where it stood`).toBeLessThan(.3)
       // A Buggy holds nobody up: the whole band has gone on to its next ledge before long, and stands there on the ground.
       let down = false
       for (let i = 0; i < 20 * 240 && !down; i++) { drive(x, z, 0, 0); down = Math.hypot(body.x - x, body.z - z) > 5 && Math.abs(body.y - ground(body.x, body.z)) < .3 }
       expect(down, `${name} is on its way`).toBe(true)
     }
-  } finally { fauna.dispose() }
+  } finally { off(); fauna.dispose() }
 }, 60_000)
+
+it('are lifted as well for a player who has turned the shields off, only without the glow', () => {
+  faunaShield.value = 0
+  const { fauna, buggy, seat, names, goat, drive, settle } = buggyAmongGoats()
+  let flashes = 0
+  const off = onZorbPulse(() => { flashes++ })
+  try {
+    settle(3, 200, 14)
+    const { x, z } = seat, body = goat(names[3]).position
+    let over = Infinity
+    for (let gone = -26; gone < 4; gone += .45) { drive(x + gone, z, 9, 0); if (Math.abs(gone) < 1.8) over = Math.min(over, body.y - buggy.y - BUGGY.top) }
+    expect(over, 'metres over the roof').toBeGreaterThan(0)
+    expect(flashes).toBe(0)
+  } finally { off(); fauna.dispose() }
+})
 
 it('all four stand still for a player whose graphics draw only one of them', () => {
   goatsDrawn.value = 1

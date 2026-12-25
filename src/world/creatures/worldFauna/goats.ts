@@ -407,7 +407,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
       }
       // One that a vehicle is about to drive over is lifted out of its way, and set down where it stood.
       const { species, scale } = member.spec
-      const up = stepFieldLift(ride, pose, scale, goatAhead.value, faunaShield.value > 0 ? comers : [], dt, dx, land)
+      const up = stepFieldLift(ride, pose, scale, goatAhead.value, comers, dt, dx, land)
       if (up) applyFieldLift(ride, member, land, pose, shown % 3600 + phase)
 
       const distance = apart(eye.x, eye.z, pose.x, pose.z) ** 2 + (eye.y - pose.y) ** 2
