@@ -11,7 +11,7 @@
  */
 import type { ArchPrimitive, SpaceBasePlan } from './grammar'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
-import { skybridgeCenterline } from './roadRibbon'
+import { columnEvery, skybridgeCenterline } from './roadRibbon'
 
 /** `top` is the world height (m) of what stands on it. `road`: the height of the road it is a piece of. */
 export interface BaseDisc { readonly x: number; readonly z: number; readonly r: number; readonly top: number; readonly road?: number }
@@ -24,6 +24,8 @@ const RUN_OUT = 26
 const PAD_YARD = 4
 /** Ground round each other arrival place that stays open to bots, m. Nothing stands nearer: siteFootprint.ts keeps 5.5. */
 const SPOT_YARD = 5
+/** A road lower than this over its base's own ground closes the ground under it by itself, columns and all, m. */
+const HIGH_ROAD = 4
 /** How far past an unfitted base's footprint bots keep, m. */
 const STATION_CLEAR = 6
 
@@ -62,6 +64,21 @@ function solid(p: ArchPrimitive): number | undefined {
 }
 
 /**
+ * How wide a foot or a column is to a driver, at least (m). A bot reads the ground every 4 m, and a smaller
+ * circle can lie between four of its samples unseen.
+ */
+const FOOT = 3
+
+/** The two feet of a part that is driven through, as [x, z, r], or nothing for one that is not. */
+function feet(p: ArchPrimitive): readonly (readonly [number, number, number])[] | undefined {
+  if (p.kind !== 'arch' && p.kind !== 'ogee-arch') return undefined
+  const [out, r] = p.kind === 'arch'
+    ? [p.halfSpan + p.thickness * 0.5, p.thickness + 1]
+    : [p.halfSpan + p.frameWidth * 0.5, Math.hypot(p.frameWidth, p.depth) * 0.5 + 1]
+  return [-out, out].map(at => [p.x + at * Math.cos(p.yaw), p.z - at * Math.sin(p.yaw), Math.max(FOOT, r)])
+}
+
+/**
  * What a part holds out over ground it does not stand on, in slices by height: [x, z, r, how high the slice ends].
  * Wheels pass under it, and a jet does not (#1208): the tip of a tall blade is 16 m from its foot.
  */
@@ -82,6 +99,8 @@ function overhang(p: ArchPrimitive): readonly (readonly [number, number, number,
       return [p.x + dx * middle, p.z + dz * middle, Math.hypot((to - from) * 0.5, p.belly), p.y + high((i + 1) / n) + (i ? 0 : p.reach * 0.14)]
     })
   }
+  // An arch is open to wheels between its feet, and all of a piece to a jet.
+  if (p.kind === 'arch' || p.kind === 'ogee-arch') return [[p.x, p.z, solid(p)!, top(p)]]
   // An onion dome swells past its drum, ribs and all, and is back inside it by half its height (meshBuilder.ts).
   if (p.kind === 'onion-dome') return [[p.x, p.z, p.radius * ((p.swell ?? 1.18) + 0.05), p.y + p.drumHeight + p.domeHeight * 0.5]]
   return []
@@ -148,6 +167,8 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
     discs.push(disc)
     if (!open) hard.push(disc)
   }
+  // Something that stands inside ground already listed above, for what drives under or through the rest of it.
+  const stands = (lx: number, lz: number, r: number, high: number) => { hard.push({ x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r, top: base.y + high }) }
   const ribbon = (points: readonly Point[], halfWidth: number, closed: boolean, open = false) => {
     const r = halfWidth + 2
     const step = halfWidth * 1.4
@@ -166,11 +187,21 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   }
   for (const p of plan.primitives) {
     const r = solid(p)
-    if (r !== undefined && 'x' in p && 'z' in p) { add(p.x, p.z, r, top(p)); continue }
-    if (p.kind === 'skybridge') { ribbon(skybridgeCenterline(p.from, p.to, p.halfWidth), p.halfWidth, false); continue }
-    if (p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'avenue') continue
-    if (p.points.length < 2) continue
-    ribbon(p.points, p.halfWidth, p.kind === 'overpass' && !!p.closed, p.kind === 'avenue')
+    if (r !== undefined && 'x' in p && 'z' in p) {
+      const on = feet(p)
+      add(p.x, p.z, r, top(p), on !== undefined)
+      on?.forEach(([x, z, wide]) => stands(x, z, wide, top(p)))
+      continue
+    }
+    if (p.kind !== 'skybridge' && p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'avenue') continue
+    const points = p.kind === 'skybridge' ? skybridgeCenterline(p.from, p.to, p.halfWidth) : p.points
+    if (points.length < 2) continue
+    const closed = p.kind === 'overpass' && !!p.closed
+    ribbon(points, p.halfWidth, closed, p.kind === 'avenue')
+    // The columns under a road held high, where meshBuilder.ts first tries to stand them.
+    if (p.kind !== 'avenue') for (let every = columnEvery(p, points.length), i = every; every > 0 && i < points.length - (closed ? 0 : 1); i += every) {
+      if (points[i][1] > HIGH_ROAD) stands(points[i][0], points[i][2], FOOT, points[i][1])
+    }
     if (p.kind !== 'ramp' || p.openTip) continue
     const [toe, uphill] = p.points
     if (!p.groundEntry && !p.terrainSeated && toe[1] > 1.5) continue

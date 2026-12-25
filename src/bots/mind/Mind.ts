@@ -1337,7 +1337,7 @@ export class Mind {
   /** Ground-vehicle single-segment crossability returning `surface(bx, bz)` on pass or `NaN` on reject. */
   private groundStepCrossable(aSurf: number, bx: number, bz: number, run: number): number {
     const profile = this.pilot.profile
-    if (this.options.navigator) { if (!this.options.navigator.passable(bx, bz, profile)) return NaN }
+    if (this.options.navigator) { if (!this.options.navigator.passable(bx, bz, profile, this.pilotPose.pos)) return NaN }
     else if (profile.liquid === 'blocked' ? !isSafeGround(this.terrain, bx, bz) : Math.abs(bx) > this.terrain.size * 0.5 - 3 || Math.abs(bz) > this.terrain.size * 0.5 - 3) return NaN
     const bSurf = this.surface(bx, bz)
     const grade = (bSurf - aSurf) / (run || 1)
@@ -1427,7 +1427,7 @@ export class Mind {
       for (let a = 0; a < 8; a++) if (top - this.surface(x + OCT_X50[a], z + OCT_Z50[a]) > 40) return false
       return true
     }
-    if (this.options.navigator) return this.options.navigator.passable(x, z, profile)
+    if (this.options.navigator) return this.options.navigator.passable(x, z, profile, this.pilotPose.pos)
     if (profile.liquid !== 'blocked') return Math.abs(x) < this.terrain.size * 0.5 - 3 && Math.abs(z) < this.terrain.size * 0.5 - 3
     return isSafeGround(this.terrain, x, z) && this.terrain.normalAt(x, z, this.normal).y > 0.85
   }

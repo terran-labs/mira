@@ -403,7 +403,13 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     }
   }
 
-  function blockedByObstacle(x: number, z: number): boolean {
+  const holds = (o: { x: number; z: number; r2: number }, x: number, z: number): boolean => {
+    const dx = wrapDelta(x, o.x, terrain.size), dz = wrapDelta(z, o.z, terrain.size)
+    return dx * dx + dz * dz < o.r2
+  }
+
+  /** Whether something solid stands at (x, z), but for what `from` is itself on or in. */
+  function blockedByObstacle(x: number, z: number, from?: { x: number; z: number }): boolean {
     if (groundObs === null) ensureObstacles()
     const hash = groundHash
     if (hash === null) return false
@@ -426,7 +432,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       if (dz > halfSize) { dz -= size; if (dz > halfSize) dz = wrapDelta(z, o.z, size) }
       else if (dz < -halfSize) { dz += size; if (dz < -halfSize) dz = wrapDelta(z, o.z, size) }
       if (dz >= o.r || dz <= -o.r) continue
-      if (dx * dx + dz * dz < o.r2) return true
+      if (dx * dx + dz * dz < o.r2 && !(from && holds(o, from.x, from.z))) return true
     }
     return false
   }
@@ -627,6 +633,23 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
         const dx = -half + (i + 0.5) * CELL - x
         const d = dx * dx + dz2
         if (d < bestD && stand(2 * i + 1, fz, L)) { bestD = d; best = row + i }
+      }
+    }
+    return best
+  }
+
+  /**
+   * The open cell to leave by, for a start on a deck or among walls: the one that makes the whole way shortest.
+   * The nearest open cell can lie on the side away from the goal, and the way then led all round the deck.
+   */
+  function wayOff(from: NavPoint, to: NavPoint, L: Limits): number {
+    const ci = cellOf(from.x), cj = cellOf(from.z)
+    let best = -1, least = Infinity
+    for (let j = Math.max(0, cj - GOAL_SNAP_CELLS); j <= Math.min(nc - 1, cj + GOAL_SNAP_CELLS); j++) {
+      for (let i = Math.max(0, ci - GOAL_SNAP_CELLS); i <= Math.min(nc - 1, ci + GOAL_SNAP_CELLS); i++) {
+        const x = -half + (i + 0.5) * CELL, z = -half + (j + 0.5) * CELL
+        const way = Math.hypot(x - from.x, z - from.z) + Math.hypot(x - to.x, z - to.z)
+        if (way < least && stand(2 * i + 1, 2 * j + 1, L)) { least = way; best = j * nc + i }
       }
     }
     return best
@@ -851,7 +874,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     if (!roadsReady) buildRoads()
     if (groundObs === null) ensureObstacles()
     const L = limitsFor(profile)
-    const start = snap(from.x, from.z, L)
+    const start = L.mode !== LIQUID_IGNORED && blockedByObstacle(from.x, from.z) ? wayOff(from, to, L) : snap(from.x, from.z, L)
     if (start < 0) return null
     let goal = snap(to.x, to.z, L)
     const goalUsable = goal >= 0
@@ -882,10 +905,10 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     return { points, cost, reached }
   }
 
-  function passable(x: number, z: number, profile: NavProfile): boolean {
+  function passable(x: number, z: number, profile: NavProfile, from?: { x: number; z: number }): boolean {
     if (!inside(x, z)) return false
     if (profile.flies) return true
-    if (blockedByObstacle(x, z)) return false
+    if (blockedByObstacle(x, z, from)) return false
     const L = limitsFor(profile)
     if (L.mode === LIQUID_BLOCKED && terrain.heightAt(x, z) < liquidAt(x, z) + WET_CLEARANCE && !isRoadFord(terrain, x, z)) return false
     const e = FINE

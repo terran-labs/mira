@@ -17,7 +17,7 @@ import { emitSail } from './sail'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
-import { ribbonEdges, ribbonNormals } from './roadRibbon'
+import { columnEvery, ribbonEdges, ribbonNormals } from './roadRibbon'
 import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
 import { fuseDecks, type FusedDeck } from './deckFuse'
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
@@ -999,7 +999,7 @@ function emitRamp(
 ): void {
   emitRibbon(
     m, road, r.thickness, false,
-    r.curbHeight ?? 0.35, r.supportEvery ?? 4, Boolean(r.glowRails),
+    r.curbHeight ?? 0.35, columnEvery(r, r.points.length), Boolean(r.glowRails),
     Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY,
   )
 }
@@ -1011,7 +1011,7 @@ function emitOverpass(
   road: ResolvedRoad,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const step = o.pylons && o.pylons > 0 ? Math.max(2, Math.floor(o.points.length / o.pylons)) : 4
+  const step = columnEvery(o, o.points.length)
   emitRibbon(
     m, road, o.thickness, Boolean(o.closed),
     0.42, step, Boolean(o.glowRails),
@@ -1026,8 +1026,7 @@ function emitSkybridge(
   road: ResolvedRoad,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const steps = road.points.length - 1
-  const supportStep = s.pylons && s.pylons > 0 ? Math.max(2, Math.floor(steps / (s.pylons + 1))) : 0
+  const supportStep = columnEvery(s, road.points.length)
   emitRibbon(
     m, road, s.thickness, false,
     0.42, supportStep, s.glowRails ?? true,
