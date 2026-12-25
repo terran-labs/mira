@@ -696,8 +696,11 @@ export class Mind {
         goal.stopWithin = 2.0
         // A wheeled bot standing nose to the parked one swings through it if it drives off forwards:
         // it backs out first (#542: one rolled a player's empty buggy 11 m while they were building).
+        // Standing tail to it, it drives straight off, and never backs up into it (#1200).
         const boxedIn = !isHover && this.turnSweeps(here, fwdX, fwdZ, destX, destZ, nearestX, nearestZ, nearestClear * 0.6)
-        if (boxedIn && goal.noReverse && !this.standable(here.x - fwdX * 5, here.z - fwdZ * 5)) goal.speed = 0
+        const behind = boxedIn && dx * fwdX + dz * fwdZ > d * 0.5, way = behind ? 5 : -5
+        if (boxedIn && (behind || goal.noReverse) && !this.standable(here.x + fwdX * way, here.z + fwdZ * way)) goal.speed = 0
+        else if (behind) { goal.x = here.x + fwdX * 6; goal.z = here.z + fwdZ * 6; goal.noReverse = true; goal.reverse = false }
         else { goal.noReverse = false; goal.reverse = boxedIn }
         if (act.kind === 'pause') act.until = 0
       }
