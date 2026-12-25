@@ -65,7 +65,8 @@ export function synthYetiVoice(
     function syllable(offset: number, from: number, to: number, stress: number, finish: number) {
       const onset = tract[word[offset]], vowel = tract[word[offset + 1]]
       const span = to - from
-      const attack = word[offset] === 'w' ? Math.min(span * attackShape.wAttack, attackShape.wSeconds)
+      const attack = word[offset] === 'w'
+        ? Math.min(span * attackShape.wAttack, attackShape.wSeconds + attackShape.wSmallSeconds * small)
         : Math.min(span * attackShape.attack, word[offset] === 'k' ? attackShape.kSeconds : attackShape.maxSeconds)
       const lift = offset === 0 ? first.lift + first.liftRange * emphasis : second.lift + second.liftRange * (1 - emphasis)
       shape(from, onset, 0, attackShape.startPitch)
@@ -76,9 +77,10 @@ export function synthYetiVoice(
         shape(from + attack, onset, 0, attackShape.endPitch)
         shape(from + attack + Math.min(attackShape.closureSeconds, attackShape.closure * span), vowel, 0, attackShape.endPitch)
       } else shape(from + attack, onset, stress * attackShape.endForce, attackShape.endPitch)
-      shape(from + attack + Math.min(release.transitionSeconds, release.transition * span),
-        vowel, release.force * stress, release.pitch)
-      shape(from + span * VOWEL_PEAK, vowel, stress, lift)
+      const open = attack + Math.min(release.transitionSeconds, release.transition * span)
+      shape(from + open, vowel, release.force * stress, release.pitch)
+      // A long w in a short word takes its time from the vowel, whose peak then waits for it.
+      shape(from + Math.max(span * VOWEL_PEAK, open + release.swellSeconds), vowel, stress, lift)
       shape(from + span * release.shoulder, vowel, release.shoulderForce * stress, (lift + finish) * release.shoulderPitchWeight)
       shape(from + span * release.tail, vowel, release.tailForce * stress, finish)
       shape(to, vowel, 0, finish * release.releasePitch)
