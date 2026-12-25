@@ -14,8 +14,6 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 const SEED = 894493, WORLDS = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'swamp', 'ares']
-/** Families whose own change is on its way with their builder; take the name away with it. */
-const WAITING = ['alpine-big']
 let clock = 1_800_000_000
 setDayClock(() => clock)
 afterAll(() => { setDayClock(() => Date.now() / 1000) })
@@ -24,7 +22,7 @@ describe('a paused game', () => {
   it.each(WORLDS)('shows every kind of animal of the %s world as finely as in play, and moves none', world => {
     applyPlanet(world, SEED, { nameSeed: 1, fresh: true })
     const data = generateTerrain(SEED, currentTerrainSettings()), sampler = new HeightSampler(data)
-    for (const family of CAST.filter(each => each.matches(data) && !WAITING.includes(each.id))) {
+    for (const family of CAST.filter(each => each.matches(data))) {
       const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), game = { scene, camera, isPaused: false, add() {}, remove() {} }
       const cast = createCast({ data, sampler, game: game as unknown as Game, liquidHeightAt: () => 0,
         grove: { waterAt: (x: number, z: number) => sampler.heightAt(x, z) < 0 ? 0 : NaN, grottos: [] } }, [family])
