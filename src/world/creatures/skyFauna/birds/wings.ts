@@ -79,6 +79,12 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
       s.loft(sections, (p, top, edge, along) => {
         const chord = .5 + .5 * edge * side
         p.x += centers[Math.round(along * rows)]
+        if (tier === 2 && !hand && along === 1 - segment) {
+          // Without the overlapping flight feathers at this distance the
+          // trailing edges pull apart as the elbow bends. Carry each under
+          // the next sheet, leaving the leading edge on its original line.
+          p.z += (segment ? -side : side) * .26 * (leading - plum.outline[1][1]) * chord
+        }
         p.y += .014 * Math.sin(Math.PI * chord) * (1 - along * .55)
         if (farHand && along === 1) {
           // One shallow notch replaces separate fingers below a pixel.
@@ -233,8 +239,8 @@ export function tail(ctx: Coat, body: Group, plum: Plumage) {
       [edge, .005, 0, .009, width],
       [edge * .84, .006, 0, .014, width * .94],
       [edge * .43, .006, 0, .021, width * .68],
-      [0, 0, 0, .043, .074],
-      [.076, -.008, 0, .03, .048],
+      [0, .005, 0, .037, .07],
+      [.051, .009, 0, .015, .034],
     ]
     s.loft(tier === 2 ? [profile[0], profile[2], profile[4], profile[5]] : profile,
       plum.tail, { rings: [10, 6, 4][tier], steps: 1 })
