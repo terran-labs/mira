@@ -20,6 +20,7 @@ import {
 import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
+import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
@@ -245,6 +246,8 @@ export interface WorldFaunaContext {
   grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
   /** All planned plants before any client chooses what to draw. */
   plants?: readonly WorldPlant[]
+  /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */
+  look?: TerrainMaterial
   /** Small ground effects can follow the visible triangles instead of the collider. */
   drawnGround?: {
     heightAt: Ground

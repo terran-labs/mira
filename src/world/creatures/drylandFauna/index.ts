@@ -4,7 +4,7 @@ import { defineParam, worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
-import { markStaticCurveTree } from '../../curve'
+import { markStaticCurveTree, overHorizon } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
@@ -16,7 +16,7 @@ import {
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import type { WorldFaunaContext } from '../worldFauna'
-import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
+import { FaunaBatch, HORIZON_ROOM, shieldBetween } from '../worldFauna/batch'
 import { joint, materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { burrowingOwl } from './models/burrowingOwl'
 import { fennecFox } from './models/fennecFox'
@@ -86,7 +86,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     const head = role === 'owl' ? root.getObjectByName('crown') : undefined
     return { role, root, model, frame, head, nose: model.nose }
   })
-  const banks = site.town ? buildMounds(top,batch,site,ctx.data,moment.ground) : undefined
+  const banks = site.town ? buildMounds(top,site,ctx.data,moment.ground,ctx.look) : undefined
   batch.build(top,palette.fur,palette.polished,!mobile,site.town ? moundGround(site,moment.ground) : moment.ground)
   markStaticCurveTree(top)
 
@@ -116,6 +116,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
   function* warmMeshes() {
     if (disposed) return
     yield* batch.warmMeshes(camera)
+    if (banks) yield banks.meshes[0]
     const visual = animals[0].visual
     visual.prepareForWarm(camera)
     warming = true
@@ -196,7 +197,12 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
       else a.visual.update(dt,last,a.shield,actor.x+tx,actor.y,actor.z+tz,
         bounds.rx,bounds.ry,bounds.rz,a.frame.yaw,mobile)
     }
-    if (banks) detail(banks)
+    if (banks) {
+      const { root, meshes } = banks
+      detail(root)
+      if (overHorizon(site.x+tx,site.z+tz,HORIZON_ROOM,site.floor+HORIZON_ROOM)) root.visible = false
+      for (let i=0;i<meshes.length;i++) meshes[i].visible = root.visible && i === root.userData.level
+    }
     batch.sync()
   }
   const unregister = registerWildlifeSource(visit => {
@@ -213,6 +219,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     for (const a of animals) a.visual.dispose()
     cooldowns.clear()
     batch.dispose()
+    banks?.dispose()
     palette.dispose()
     top.removeFromParent()
     top.userData.fauna = undefined

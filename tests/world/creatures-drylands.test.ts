@@ -60,6 +60,19 @@ it('lets a quiet visitor wake the fennec in stages without advancing her route',
   expect(quiet.look.blink).toBe(1)
 })
 
+/** Metres between the lowest point of an animal's skin and the drawn bank under it. */
+function overMound(scene: T.Scene, name: string): number {
+  scene.updateMatrixWorld(true)
+  const skin = scene.getObjectByName(name+', near coat') as T.SkinnedMesh, bank = scene.getObjectByName('Burrow town, near') as T.Mesh
+  const low = new T.Vector3(0,Infinity,0), p = new T.Vector3()
+  for (let i=0;i<skin.geometry.attributes.position.count;i++) {
+    skin.getVertexPosition(i,p).applyMatrix4(skin.matrixWorld)
+    if (p.y<low.y) low.copy(p)
+  }
+  const [hit] = new T.Raycaster(p.copy(low).setY(low.y+1),new T.Vector3(0,-1,0)).intersectObject(bank)
+  return low.y-hit.point.y
+}
+
 for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
   biome+' on seed %i', seed => {
     const recipe = PLANETS.find(r => r.id === biome)!
@@ -153,6 +166,11 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
           const pair = handle.animals.filter(a => a.role==='west' || a.role==='east')
           const noses = pair.map(a => a.nose.getWorldPosition(new T.Vector3()))
           expect(noses[0].distanceTo(noses[1])).toBeLessThan(.003)
+        }
+        // Those on a mound stand on the earth that is drawn, neither over it nor in it.
+        if (site.town) for (const name of ['Prairie dog sentinel','Burrowing owl']) {
+          const gap = overMound(desktop.scene,name)
+          expect(Math.abs(gap),name+' stands '+(100*gap).toFixed(1)+' cm over its mound').toBeLessThan(.015)
         }
         const held = phone.bones()
         clock += 8

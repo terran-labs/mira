@@ -356,7 +356,7 @@ export class FaunaBatch {
     }
     for (const part of this.parts) for (const geometry of part.levels) geometry?.dispose()
     if (ground && this.animals.length) {
-      this.shade = new GroundShade(this.animals.map(a => a.root.userData.scenery || a.root.userData.afloat ? undefined : plan(a)), ground, !shadows)
+      this.shade = new GroundShade(this.animals.map(a => a.root.userData.afloat ? undefined : plan(a)), ground, !shadows)
       top.add(this.shade.mesh)
     }
   }
