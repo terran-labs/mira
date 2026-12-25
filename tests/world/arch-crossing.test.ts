@@ -6,9 +6,11 @@
  * arrival with a non-finite pose, a changed speed or a place under the far ground or in the ring, a vehicle
  * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go
  * into a page still frozen on the new world's shaders or on ground a friend's room is about to change,
- * a picture left over the screen of a world that is gone, daylight in the opening and night behind it,
- * a vehicle left inside the stone when the ground under it is rebuilt, one drawn in the wrong order
- * ever after, and a group of friends sent to different rooms. Nothing here pins a tuned number.
+ * a picture left over the screen of a world that is gone, a rock that stops a driver before it is seen
+ * or turns solid round them, one nobody can see where a room switched its arches off, a footing seen
+ * through the ground it is sunk in, daylight in the opening and night behind it, a vehicle left inside the
+ * stone when the ground under it is rebuilt, one drawn in the wrong order ever after, and a group of
+ * friends sent to different rooms. Nothing here pins a tuned number.
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
@@ -24,15 +26,26 @@ import { ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH
 import { DrawnOver } from '../../src/world/arch/drawnOver'
 import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER } from '../../src/world/arch/FarView'
 import { HeldScene } from '../../src/world/arch/heldScene'
+import { overDeck } from '../../src/world/arch/ringOver'
 import { type HoldBackend, HoldPipelines } from '../../src/world/arch/holdPipelines'
 import { archDestinations } from '../../src/world/arch/params'
-import { initPhysics, RAPIER } from '../../src/core/physics'
+import { type PassingVehicle, UnseenCars } from '../../src/world/arch/unseenCars'
+import { UnseenSolids } from '../../src/world/arch/unseenSolids'
+import { WorldArch } from '../../src/world/arch/WorldArch'
+import { type ParkableVehicle, RemoteArrivals } from '../../src/net/arrivals'
+import { createWorld, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 import { worldSpaceBases } from '../../shared/previewParams'
 import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { applyPlanet } from '../../src/world/planets'
 import { sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { worldArches } from '../../src/world/terrain/archLayout'
+import { adoptRealHoleState } from '../../src/world/terrain/caves/realHoles'
+import { createTerrainColliders } from '../../src/world/terrain/collider'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { NaturalArches } from '../../src/world/terrain/NaturalArches'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { AcrossSurface } from '../../src/world/water/acrossSurface'
 import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
@@ -651,6 +664,215 @@ describe('the sequence', () => {
   })
 })
 
+describe('what the picture over the screen does not show', () => {
+  /** Solid stone, and a rock made of its surface alone, in which a ball at the middle touches nothing. */
+  it.each(['solid', 'hollow'])('stops nobody until it is shown, and never turns solid round a driver (%s)', async kind => {
+    await initPhysics()
+    const world = createWorld(0), unseen = new UnseenSolids(world)
+    const box = () => RAPIER.ColliderDesc.cuboid(2, 2, 2)
+    const corners = Float32Array.from([0, 1, 2, 3, 4, 5, 6, 7].flatMap(i => [i & 1, i >> 1 & 1, i >> 2].map(v => v * 4 - 2)))
+    const faces = Uint32Array.from([0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5])
+    const rock = (x: number, shape = box()) => world.createCollider(shape.setTranslation(x, 0, 0.3))
+    const car = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setLinvel(20, 0, 0).setCanSleep(false))
+    world.createCollider(RAPIER.ColliderDesc.ball(0.8).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)), car)
+    const drive = (to: number) => { for (let i = 0; i < 1000 && car.translation().x < to; i++) world.step() }
+
+    // The old world: a rock, and a plant on its hinge. Then the ground changes.
+    const old = rock(8), hinge = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(13, 0, 0))
+    world.createCollider(RAPIER.ColliderDesc.capsule(1, 0.5).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
+    unseen.sleepAll()
+    const tree = world.createCollider(RAPIER.ColliderDesc.ball(1).setTranslation(10, 0, 9))
+    let round: RAPIER.Collider | undefined
+    unseen.during(() => { round = rock(20, kind === 'solid' ? box() : RAPIER.ColliderDesc.trimesh(corners, faces)); rock(40) })
+    expect(tree.isEnabled()).toBe(true)
+    drive(20)
+    expect(car.linvel().x).toBeCloseTo(20, 3)
+
+    // The world is shown with the driver in the middle of a rock.
+    world.removeCollider(old, true)
+    unseen.hiding = false
+    expect(unseen.wake(car.translation(), 0.8)).toBe(false)
+    drive(26)
+    expect(car.linvel().x).toBeCloseTo(20, 3)
+    // Out of it, that rock is as solid as any other, and the next one ahead has been since it was shown.
+    expect(unseen.wake(car.translation(), 0.8)).toBe(true)
+    expect(round!.isEnabled()).toBe(true)
+    drive(45)
+    expect(car.translation().x).toBeLessThan(38)
+  })
+
+  /** A cave's floor is its own and the ground is cut open over it. With the floor asleep a car at the mouth fell out of the world. */
+  it('never drops a driver through a cave mouth, nor opens one under them', async () => {
+    await initPhysics()
+    const world = createWorld(9.81), unseen = new UnseenSolids(world), RADIUS = 0.8, FLOOR = -6
+    // Level ground of 32 cells a side, 4 m each, with four cells in the middle cut out of it.
+    const cells = 32, data = { resolution: cells + 1, cell: 4, size: cells * 4, heights: new Float32Array((cells + 1) ** 2) } as TerrainData
+    const owned = new Uint8Array(cells * cells)
+    for (const iz of [15, 16]) for (const ix of [15, 16]) owned[iz * cells + ix] = 1
+    adoptRealHoleState(data, { owned, caverns: [0], skins: [[0, {
+      positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0), boundaryVertices: new Uint8Array(0),
+      changedCells: 4, ringCells: 0, loopEdges: new Uint32Array(0), insetCells: { ix0: 15, iz0: 15, cellsX: 2, cellsZ: 2, cells: new Uint8Array(4).fill(1) },
+    }]] })
+    unseen.sleepAll()
+    createTerrainColliders(world, data)
+    unseen.stopMouths(data)
+    let floor: RAPIER.Collider | undefined
+    unseen.during(() => { floor = world.createCollider(RAPIER.ColliderDesc.cuboid(12, 1, 12).setTranslation(0, FLOOR - 1, 0)) })
+    const car = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(1, 2, 1).setCanSleep(false))
+    world.createCollider(RAPIER.ColliderDesc.ball(RADIUS).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)), car)
+    /** Two seconds with the car left where it is put, and how high it then stands. */
+    const settle = (x?: number, y = 2) => {
+      if (x !== undefined) car.setTranslation({ x, y, z: 1 }, true)
+      car.setLinvel({ x: 0, y: 0, z: 0 }, true); car.setAngvel({ x: 0, y: 0, z: 0 }, true)
+      for (let i = 0; i < 120; i++) world.step()
+      return car.translation().y
+    }
+    /** The lowest the car gets on a drive from one side of the mouth to the other. */
+    const across = () => {
+      settle(-10)
+      car.setLinvel({ x: 12, y: 0, z: 0 }, true)
+      let low = Infinity
+      for (let i = 0; i < 600 && car.translation().x < 10; i++) { world.step(); low = Math.min(low, car.translation().y) }
+      expect(car.translation().x).toBeGreaterThan(10)
+      return low
+    }
+    unseen.follow(1, 1)
+    expect(across()).toBeGreaterThan(RADIUS - 0.1)
+    expect(settle(1)).toBeCloseTo(RADIUS, 1)
+    // Shown with the driver on the mouth: the cave wakes, and its mouth stays shut under them.
+    unseen.hiding = false
+    expect(floor!.isEnabled()).toBe(false)
+    expect(unseen.wake(car.translation(), RADIUS)).toBe(false)
+    expect(floor!.isEnabled()).toBe(true)
+    expect(settle()).toBeCloseTo(RADIUS, 1)
+    // Nor does it open while the world is not all built.
+    expect(settle(20)).toBeCloseTo(RADIUS, 1)
+    expect(unseen.wake(car.translation(), RADIUS, false)).toBe(false)
+    expect(settle(1)).toBeCloseTo(RADIUS, 1)
+    // Clear of it, the cave is a cave, with its floor under it.
+    settle(20)
+    expect(unseen.wake(car.translation(), RADIUS)).toBe(true)
+    expect(settle(1)).toBeCloseTo(FLOOR + RADIUS, 1)
+  })
+
+  it('stops a driver at a tree that is in the picture and at no other', async () => {
+    await initPhysics()
+    const world = createWorld(0), unseen = new UnseenSolids(world), trees = Float32Array.from([10.1, 20.2, 30.3, 40.4])
+    const trunk = () => world.createCollider(RAPIER.ColliderDesc.ball(1)), drawn = trunk(), left = trunk()
+    expect(unseen.known).toBe(false)
+    unseen.pictured = trees.slice(0, 2)
+    unseen.trunk(drawn, trees[0], trees[1])
+    unseen.trunk(left, trees[2], trees[3])
+    expect(unseen.known && drawn.isEnabled()).toBe(true)
+    expect(left.isEnabled()).toBe(false)
+    unseen.hiding = false
+    expect(unseen.wake(null, 0) && left.isEnabled()).toBe(true)
+  })
+
+  /** A private room's answer may come late, and a friend in it may change a setting at any time: neither rebuilds the ground. */
+  it('leaves no solid arch where the room has switched the arches off, nor one before it is seen where it switched them on', async () => {
+    await initPhysics()
+    const world = createWorld(0), unseen = new UnseenSolids(world), before = worldArches.value
+    const data = {
+      resolution: 9, cell: 32, size: 256, heights: new Float32Array(81), volcanic: new Float32Array(81),
+      arches: [{ x: 0, y: 0, z: 0, yaw: 0, halfSpan: 10, archHeight: 14, pierRadius: 3, crownThick: 3, footLeftY: 0, footRightY: 0, roadSpanning: false, ice: false, seed: 42 }],
+    } as TerrainData
+    const solid = () => { let n = 0; world.colliders.forEach(c => { if (c.isEnabled()) n++ }); return n }
+    params.set(worldArches.def.id, true)
+    const arches = new NaturalArches(new THREE.Scene(), world, new HeightSampler(data)), all = solid()
+    const change = (on: boolean) => { params.set(worldArches.def.id, on); arches.update() }
+    try {
+      expect(all).toBeGreaterThan(0)
+      unseen.sleepAll()
+      unseen.during(() => arches.rebuild())
+      change(false)
+      unseen.hiding = false
+      expect(unseen.wake(null, 0)).toBe(true)
+      expect(solid()).toBe(0)
+      // Awake, they follow the setting as ever.
+      change(true)
+      expect(solid()).toBe(all)
+      change(false)
+
+      unseen.hiding = true
+      unseen.sleepAll()
+      change(true)
+      expect(solid()).toBe(0)
+      unseen.hiding = false
+      expect(unseen.wake(null, 0)).toBe(true)
+      expect(solid()).toBe(all)
+    } finally {
+      params.set(worldArches.def.id, before)
+      arches.dispose()
+    }
+  })
+
+  it('lets nobody go before the far deck can carry them', async () => {
+    await initPhysics()
+    const world = createWorld(0), stone = [0, 1].map(() => world.createCollider(RAPIER.ColliderDesc.ball(1))), colliders: RAPIER.Collider[] = []
+    const arch = Object.assign(Object.create(WorldArch.prototype), {
+      letDriveOn: true, filling: true, awaitingGround: false, face: {}, colliders,
+      terrain: { unseen: { known: true } }, view: { canDriveOn: true, apertureMesh: { visible: true } },
+    }) as WorldArch
+    expect(arch.canDriveOn).toBe(false)
+    colliders.push(...stone)
+    expect(arch.canDriveOn).toBe(true)
+    stone[1].setEnabled(false)
+    expect(arch.canDriveOn).toBe(false)
+  })
+})
+
+describe('another player where the driver is as the world is shown', () => {
+  it('is not solid until the driver is clear of them, and as solid as any other from then on', async () => {
+    await initPhysics()
+    const world = createWorld(0), RADIUS = 1
+    let now = 0
+    const make = (x: number) => {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, 0, 0.3).setCanSleep(false))
+      world.createCollider(RAPIER.ColliderDesc.ball(RADIUS).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)), body)
+      return { body, zorb: { active: false, radius: 0 }, hullPlanRadius: () => RADIUS, setParked: (parked: boolean) => body.setEnabled(!parked) }
+    }
+    const driver = make(0), cars = new UnseenCars(() => driver, () => now), clouds: unknown[] = []
+    const arrivals = new RemoteArrivals(v => { if (!cars.shown(v as unknown as PassingVehicle)) clouds.push(v) }, () => 1, () => cars.wait())
+    const park = (v: ReturnType<typeof make>) => v as unknown as ParkableVehicle
+    const drive = (seconds: number, speed: number) => {
+      driver.body.setLinvel({ x: speed, y: 0, z: 0 }, true)
+      for (let i = 0; i < seconds * 60; i++) { cars.fixedUpdate(); world.step() }
+    }
+
+    cars.cover(true)
+    const first = make(20), there = make(20)
+    arrivals.admit(7, park(first), true)
+    // They change their vehicle while they wait.
+    first.setParked(true)
+    expect(arrivals.replace(7, park(there))).toBe(true)
+    drive(1, 20)
+    arrivals.update(0)
+    expect(there.body.isEnabled()).toBe(false)
+
+    // Shown with the driver inside them, and a ball that opens round them after.
+    cars.cover(false)
+    await Promise.resolve(); await Promise.resolve()
+    arrivals.update(0)
+    expect(there.body.isEnabled()).toBe(true)
+    expect(clouds).toEqual([])
+    world.createCollider(RAPIER.ColliderDesc.ball(RADIUS).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)), there.body)
+    drive(1, 20)
+    expect(driver.body.linvel().x).toBeCloseTo(20, 3)
+    expect(there.body.translation().x).toBeCloseTo(20, 3)
+    // Clear of them, and back again: this time they meet.
+    drive(2, -20)
+    expect(there.body.translation().x).toBeLessThan(19)
+
+    // One who comes later comes as anybody does.
+    now = 60
+    const late = make(-60)
+    arrivals.admit(8, park(late), true)
+    expect(late.body.isEnabled()).toBe(true)
+    expect(cars.shown(late)).toBe(false)
+  })
+})
+
 describe('the far world\'s pipelines', () => {
   /** A renderer's backend that notes how each pipeline was asked for, and lets the test finish them. */
   function rig() {
@@ -773,6 +995,33 @@ describe('a vehicle on the arch when its ground is rebuilt', () => {
     const colliders = shape.colliders.map(c => world.createCollider(monumentColliderDesc(c, origin, turn).desc))
     return { shape, world, colliders }
   }
+
+  it('sees the ring over the picture whole and its footing not at all, for the picture cannot hide that in the ground', () => {
+    for (const look of [0, 1, 2] as const) {
+      const shape = buildArchShape(look, { look: 2, designation: 'VELMORA-0417', wet: false, groundDrop: 3.5, ground: () => -3.5 })
+      for (const [level, { position, index }] of shape.lods.entries()) {
+        const stone = new THREE.BufferGeometry()
+        stone.setAttribute('position', new THREE.BufferAttribute(position, 3)).setIndex(new THREE.BufferAttribute(index, 1))
+        /** How low and high it goes over the deck, and how much of it lies between two heights there: its walls, and none of the deck's own face. */
+        const measure = (geometry: THREE.BufferGeometry) => {
+          const at = geometry.attributes.position.array, corners = geometry.index!.array
+          const [a, b, c] = [0, 1, 2].map(() => new THREE.Vector3())
+          let low = Infinity, high = -Infinity, wall = 0
+          for (let i = 0; i < corners.length; i += 3) {
+            const triangle = [a, b, c].map((v, k) => v.fromArray(at, corners[i + k] * 3)), ys = triangle.map(v => v.y + ARCH_OPENING_HEIGHT / 2)
+            low = Math.min(low, ...ys); high = Math.max(high, ...ys)
+            if (Math.min(...ys) > 0.1) wall += b.sub(a).cross(c.sub(a)).length() / 2
+          }
+          return { low, high, wall }
+        }
+        const label = `look ${look}, level ${level}`, all = measure(stone), over = measure(overDeck(stone))
+        expect(over.high, label).toBe(all.high)
+        expect(over.wall, label).toBeCloseTo(all.wall, 3)
+        expect(all.low, label).toBeLessThan(-1)
+        expect(over.low, label).toBeGreaterThan(-0.001)
+      }
+    }
+  })
 
   it('is put back on top of the stone, not left inside it', async () => {
     for (const look of [0, 1, 2] as const) for (const wet of [false, true]) {

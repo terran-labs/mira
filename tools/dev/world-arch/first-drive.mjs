@@ -2,7 +2,7 @@
  * World arch (#993): the first drive. A buggy leaves the landing on Alpine, drives to the arch
  * and through it, and comes out on the world it shows.
  *
- *   node tools/dev/world-arch/first-drive.mjs <out-dir> [--clip]
+ *   node tools/dev/world-arch/first-drive.mjs <out-dir> [--clip] [--drive-on]
  *
  * With $NEXUS_URL set it uses that server and starts none (the dev server starts the room server).
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -38,6 +38,21 @@
  * filming itself makes it longer than the HOLD line of an ordinary run. Before the run-up the film's
  * clock is moved on to an hour with the sun up in both worlds. Stills are saved beside the clip.
  *
+ * With --drive-on the vehicle is let go behind the picture as soon as the far ground is under it
+ * (`worldArch.letDriveOn`, off in the game itself), and the script keeps its foot down from the plane on. It
+ * works for a still run and with --clip. The switch is thrown in play, so what a driver then sees over
+ * the picture is prepared behind the settings veil before the vehicle is seated. Pictures are copied from the
+ * game's canvas straight after a draw, so none of them stops the page: plane-before and plane-after,
+ * on-0.0s to on-2.0s after the vehicle was let go (then every two seconds), and dissolve-0.00s to
+ * dissolve-1.00s after the world was shown. ON lines say when it was let go and what it waited for, how far
+ * it drove behind the picture, the longest frames and its height over what it stood on; FRAME lines the
+ * same for each picture, with how light it is (darkest/mean/lightest, 0 to 255). It is a failure, with a
+ * FAIL line and a non-zero exit, when the vehicle is never let go, falls, loses its speed at the plane, stops dead
+ * against nothing, touches anything solid the picture does not show, or is put somewhere, held again or
+ * moved by anything but physics (drive-on.mjs). Lava and water that slow it or hold it are named and are no
+ * failure: in-lava.png or in-water.png shows whether the picture has them. A clip shows how it looks and not how smooth it is: under
+ * the film's clock the rest of the world is built between two of its frames.
+ *
  * $ARCH_SPEED is the speed to hold on the way in, m/s (default 16).
  *
  * $ARCH_FROM names the world it starts on (a recipe id, default alpine) and $ARCH_TO the world to
@@ -46,6 +61,13 @@
  * second player joins the same room and watches: after the crossing the script prints PASS or
  * FAIL for the witness no longer holding the crosser's vehicle and for the room the crosser is
  * in. A witness page shares the machine, so do not read a hold time from a witnessed run.
+ *
+ * With --drive-on as well there are two of them, both at rest 25 m from an arch and a few metres to the side
+ * of the way through it. The first stands on the near side: near-before.png is the last it had of the
+ * vehicle, and near-0.0s, 0.2s, 0.4s and 0.9s.png follow its going. The second is in the far room before
+ * the driver, on the side they come out: far-01.png to far-10.png are the first ten frames in which it has
+ * the vehicle. It gets there by the very switch a crossing makes, so its room holds the world a driver
+ * would have made. WITNESS lines say where each last or first had the vehicle, and how fast.
  *
  * The address does not set registry values, so `world.arch` is turned on in the page once the
  * world is entered, by the room's host (the only player in a room this script names). The script
@@ -60,6 +82,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { describeArrival, describeFrame, describeLeave, driveOnVerdict, frameLengths, installShots, readPicture, recordCrossing, watchArrive, watchLeave } from './drive-on.mjs'
 import { between, describeParts, heightsVerdict, installProbe, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
@@ -72,11 +95,14 @@ await mkdir(out, { recursive: true })
 const ENTER_LIMIT_MS = (Number(process.env.ARCH_ENTER_LIMIT_S) || 120) * 1000
 const DRIVE_LIMIT_MS = 180000
 const HOLD_LIMIT_MS = 30000
+// The hold's own limit, the dissolve and what is watched after it, with room for a slow machine.
+const DRIVE_ON_LIMIT_MS = 40000
 const PICTURE_WAIT_MS = 25000
 const room = `archdrive${Date.now().toString(36)}`
 const SITE_LIMIT_MS = 5000
 const clip = process.argv.includes('--clip')
-const holdFrames = !clip && process.env.ARCH_HOLD_FRAMES === '1'
+const driveOn = process.argv.includes('--drive-on')
+const holdFrames = !clip && !driveOn && process.env.ARCH_HOLD_FRAMES === '1'
 const profiled = !clip && process.env.ARCH_PROFILE === '1'
 const speedLimit = Number(process.env.ARCH_SPEED) || 16
 // A clip, or a fast crossing, needs a run-up. The furthest place the vehicle rests on the line is used.
@@ -101,9 +127,9 @@ let serverLog = ''
 server?.stdout.on('data', d => { serverLog += d })
 server?.stderr.on('data', d => { serverLog += d })
 
-const result = { room, query, from, to, witnessed, clip, speedLimit, serverPid, crossed: false, lastHold: null, frames: [], trace: [], errors: [], failures: [], notes: [] }
+const result = { room, query, from, to, witnessed, clip, driveOn, speedLimit, serverPid, crossed: false, lastHold: null, frames: [], trace: [], errors: [], failures: [], notes: [] }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
-let browser, page, witness
+let browser, page, witness, greeter
 
 /**
  * One tick of the drive, run in the page: hold the input toward the target and say where things
@@ -122,7 +148,7 @@ function tick(command) {
     pos: [t.x, t.y, t.z], speed, vy: v.y, arriving: mira.archTransit?.arriving === true, lastHold: mira.archTransit?.lastHold ?? null,
     picture: mira.worldArch?.pictureSite?.() !== null, destination: mira.worldArch?.destination?.() ?? null,
     connected: window.miraChat?.net?.connected === true, recipe: mira.planets?.currentPlanet?.()?.id ?? null, site: !!site,
-    throttle: 0,
+    throttle: 0, on: window.__archOn ? { phase: window.__archOn.phase, done: window.__archOn.done } : null,
   }
   if (command === 'look') { report.throttle = input.y; if (!site) return report }
   if (!site || command === 'release') { input.x = 0; input.y = 0; return report }
@@ -136,7 +162,7 @@ function tick(command) {
   const lineX = p[0] + n[0] * 45, lineZ = p[2] + n[2] * 45
   if (!state.lined && Math.hypot(t.x - lineX, t.z - lineZ) < 10) state.lined = true
   // Out of a far arch the way on leads away from it, on the side the vehicle came out.
-  const beyond = command === 'away' ? Math.sign(front || -1) * 160 : -25
+  const beyond = command === 'away' ? front + Math.sign(front || -1) * 60 : -25
   const targetX = state.lined ? p[0] + n[0] * beyond : lineX, targetZ = state.lined ? p[2] + n[2] * beyond : lineZ
   // The vehicle's heading (0 faces -z) against the heading to the target.
   const fx = -2 * (q.w * q.y + q.x * q.z), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
@@ -179,6 +205,30 @@ async function filmStep({ command, grab, ms }) {
   return { ...window.__archTick('look'), ms: length, jpg }
 }
 
+/** Save the pictures a page took of itself, and say what is in them. */
+async function savePictures(of, leftAt) {
+  const count = await of.evaluate(() => window.__archShots?.pictures.length ?? 0)
+  for (let i = 0; i < count; i++) {
+    const picture = await of.evaluate(readPicture, i)
+    if (picture.png) {
+      const file = path.join(out, `${picture.name}.png`)
+      await writeFile(file, Buffer.from(picture.png, 'base64'))
+      result.frames.push(file)
+      delete picture.png
+      if (picture.light[2] - picture.light[0] < 4) fail(`the picture ${picture.name} is one flat colour`)
+    }
+    ;(result.pictures ??= []).push(picture)
+    console.log(describeFrame(picture, leftAt))
+  }
+  const broken = await of.evaluate(() => window.__archShots?.error ?? null)
+  if (broken) fail(`the recorder broke, so its lines are not to be trusted: ${broken}`)
+}
+
+function fail(why) {
+  console.log(`FAIL ${why}`)
+  result.failures.push(why)
+}
+
 async function frame(name, of = page) {
   const file = path.join(out, `${name}.png`)
   try {
@@ -214,8 +264,7 @@ try {
   // The interface is not part of these frames: only the game's canvas is drawn. The rule goes
   // into every open shadow root too, and what is still showing is counted before any frame.
   const HIDE = '*:not(html):not(body):not(canvas) { visibility: hidden !important } canvas { visibility: visible !important }'
-  await page.addStyleTag({ content: HIDE })
-  const hideInterface = () => page.evaluate(css => {
+  const hideInterface = async (of = page) => (await of.addStyleTag({ content: HIDE }), of.evaluate(css => {
     let showing = 0
     const visit = root => {
       for (const el of root.querySelectorAll('*')) {
@@ -235,7 +284,7 @@ try {
     }
     visit(document.body)
     return showing
-  }, HIDE)
+  }, HIDE))
   result.interfaceShowing = await hideInterface()
   if (result.interfaceShowing > 0) result.notes.push(`${result.interfaceShowing} interface elements still report visible after hiding: look at the frames before sending them on`)
 
@@ -279,6 +328,19 @@ try {
     await sleep(1500)
   }
 
+  if (driveOn) {
+    // Thrown after the entry, so what it needs has not been drawn yet: once behind the veil, as a change of settings is.
+    const unveiled = () => page.waitForFunction(() => !window.mira.shell.qualityVeil && !window.mira.shell.queuedPost, null, { timeout: ENTER_LIMIT_MS })
+    await unveiled()
+    await page.evaluate(() => {
+      window.mira.worldArch.letDriveOn = true
+      window.mira.game.quality.preparePostChange('Letting a driver on', () => {})
+    })
+    await unveiled()
+    result.prepared = await page.evaluate(() => ({ ring: window.mira.worldArch.ring?.meshes.length ?? 0, shade: !!window.mira.worldArch.shadow }))
+    console.log(`DRIVE ON switched on: ${result.prepared.ring} levels of the ring cut, the shade ${result.prepared.shade ? 'made' : 'NOT MADE'}`)
+  }
+
   // The heights the approach pays for and the ones the rebuild takes, by their whole settings.
   result.heightsWatched = await page.evaluate(watchHeights)
   result.workWatched = await page.evaluate(watchWork)
@@ -300,11 +362,11 @@ try {
     window.__archDrive = { lined: true, sign: -1, worst: 0, since: performance.now(), limit }
     return { from: [at.x, at.y, at.z], to: [x, ground + 1.5, z], ground, heading, front }
   }, { front, turn, limit: speedLimit })
-  const settle = async () => {
+  const settle = async (of = page) => {
     const by = Date.now() + SETTLE_LIMIT_MS
     let still = 0, at = null
     while (Date.now() < by) {
-      at = await page.evaluate(tick, 'wait')
+      at = await of.evaluate(tick, 'wait')
       still = at.speed < 0.3 ? still + 1 : 0
       if (still >= 5) return at
       await sleep(250)
@@ -360,15 +422,46 @@ try {
   result.destination = last.destination
   console.log(`FROM ${last.recipe} TO ${last.destination?.recipe ?? 'nothing'} (seed ${last.destination?.seed ?? '-'}), far world in the opening ${last.picture}`)
 
+  /** Another player's page, in the driver's room. */
+  const join = async () => {
+    const other = await browser.newContext({ viewport: { width: 960, height: 600 } }), of = await other.newPage()
+    of.on('pageerror', e => result.errors.push(`witness pageerror: ${e.message}`))
+    await of.goto(`${base}/?room=${room}&vehicle=buggy&autoplay=1`, { timeout: 60000 })
+    await of.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning, null, { timeout: ENTER_LIMIT_MS })
+    return of
+  }
+  /** Until that player is in `room`, on the ground of `recipe` with its arch up, and their own arrival is over. */
+  const landed = (of, recipe, room) => of.waitForFunction(({ recipe, room }) => {
+    const mira = window.mira, net = window.miraNet ?? window.miraChat?.net
+    return net?.connected === true && net.room === room && mira.terrain.ready !== false && mira.worldArch.here === recipe && !!mira.worldArch.standing
+      && !mira.materialize.isMaterializing(mira.player) && mira.player.object.visible === true
+  }, { recipe, room }, { timeout: ENTER_LIMIT_MS })
+  /** Put that player's vehicle at rest near the arch, facing its opening: `front` metres in front of it, or behind it when negative. */
+  const stand = async (of, front) => {
+    for (const [out, side] of [[1, 8], [1, -8], [1.15, 9], [0.9, -8]]) {
+      const placed = await of.evaluate(({ front, side }) => {
+        const mira = window.mira, { p, n } = mira.terrain.worldArchSite().pose
+        const x = p[0] + n[0] * front + n[2] * side, z = p[2] + n[2] * front - n[0] * side, over = mira.terrain.heightAt(x, z) + 40
+        // On whatever carries a vehicle there: a ramp of the arch as well as the ground.
+        const hit = mira.game.world.castRay({ origin: { x, y: over, z }, dir: { x: 0, y: -1, z: 0 } }, 80, true, 8, (0xffff << 16) | 1)
+        const y = hit ? over - hit.timeOfImpact : over - 40
+        if ((mira.terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y + 0.3) return false
+        mira.player.teleport({ x, y: y + 1.5, z, clone() { return { ...this } } }, Math.atan2(x - p[0], z - p[2]))
+        return true
+      }, { front: front * out, side })
+      const rest = placed ? await settle(of).catch(() => null) : null
+      if (!rest || Math.hypot(rest.front - front * out, rest.side - side) > 4) continue
+      try { await of.evaluate(() => window.mira.camera?.snapBehind?.(window.mira.player.body.rotation())) } catch { /* the chase camera catches up by itself */ }
+      return rest
+    }
+    throw new Error(`no dry place for a witness to rest ${Math.abs(front)} m ${front < 0 ? 'behind' : 'in front of'} the arch`)
+  }
+
   // A second player in the same room, who stays and watches.
   let crosserId = null
   if (witnessed) {
     crosserId = await page.evaluate(() => (window.miraNet ?? window.miraChat?.net)?.id ?? null)
-    const other = await browser.newContext({ viewport: { width: 960, height: 600 } })
-    witness = await other.newPage()
-    witness.on('pageerror', e => result.errors.push(`witness pageerror: ${e.message}`))
-    await witness.goto(`${base}/?room=${room}&vehicle=buggy&autoplay=1`, { timeout: 60000 })
-    await witness.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning, null, { timeout: ENTER_LIMIT_MS })
+    witness = await join()
     let saw = false
     try {
       await witness.waitForFunction(id => (window.miraNet ?? window.miraChat?.net)?.remotes?.has(id) === true, crosserId, { timeout: 30000 })
@@ -376,6 +469,37 @@ try {
     } catch { /* reported below */ }
     console.log(`${saw ? 'PASS' : 'FAIL'} the witness holds the crosser's vehicle before the crossing (player ${crosserId})`)
     if (!saw) result.failures.push('the witness never saw the crosser before the crossing')
+    await hideInterface(witness)
+    if (driveOn) {
+      const { recipe } = last.destination, far = `${room}__${RECIPES.indexOf(from).toString(36)}${RECIPES.indexOf(recipe).toString(36)}`
+      await landed(witness, from, room)
+      const near = await stand(witness, 25)
+      await witness.evaluate(installShots)
+      await witness.evaluate(watchLeave, { id: crosserId, marks: [0, 0.2, 0.4, 0.9] })
+      // And a third, who goes ahead through the room switch alone, with no drive.
+      greeter = await join()
+      await landed(greeter, from, room)
+      const gone = await greeter.evaluate(recipe => {
+        const mira = window.mira, { terrain, worldArch, archTransit } = mira
+        for (let i = 0; i < 12 && worldArch.destination()?.recipe !== recipe; i++) worldArch.step(1)
+        const to = worldArch.destination(), staged = terrain.staged
+        if (to?.recipe !== recipe || !archTransit.hooks.begin(to)) return false
+        // The crossing would give the rebuild its share of each frame, and set it back at the end.
+        terrain.stagedBudgetMs = () => 32
+        window.__archUnstage = () => { terrain.staged = staged; terrain.stagedBudgetMs = undefined }
+        return true
+      }, recipe)
+      if (!gone) throw new Error(`the second witness could not go ahead to ${recipe}`)
+      await landed(greeter, recipe, far)
+      await greeter.evaluate(() => window.__archUnstage())
+      const beyond = await stand(greeter, -25)
+      await hideInterface(greeter)
+      await greeter.evaluate(installShots)
+      await greeter.evaluate(watchArrive, { frames: 10 })
+      console.log(`WITNESSES at rest: ${near.front.toFixed(1)} m in front of the near arch and ${Math.abs(near.side).toFixed(1)} m off the line, ${Math.abs(beyond.front).toFixed(1)} m behind the far one and ${Math.abs(beyond.side).toFixed(1)} m off it, in ${far}`)
+      last = await page.evaluate(tick, 'wait')
+      if (!last.picture) throw new Error('the far world went out of the opening while the witnesses came')
+    }
   }
   await sleep(1000)
 
@@ -390,9 +514,15 @@ try {
   })
   result.qualityBefore = await quality()
   let speedIn = null
+  if (driveOn) {
+    await page.evaluate(`void (window.__archTick = ${tick})`)
+    await page.evaluate(installShots)
+    await page.evaluate(recordCrossing, { approach: [60, 25, 8], on: [0, 0.3, 0.6, 1, 1.5, 2], dissolve: [0, 0.15, 0.3, 0.45, 0.6, 1] })
+  }
   if (clip) await film()
   else await drive()
   result.crossed = true
+  if (driveOn) await tellDriveOn()
   result.speedIn = speedIn
   result.lastHold = last.lastHold
   result.qualityAfter = await quality()
@@ -419,11 +549,24 @@ try {
       if (marks.length && last.front <= marks[0][0]) {
         const [, name] = marks.shift()
         result.framesAt[name] = { front: last.front, side: last.side, speed: last.speed }
-        await frame(name)
+        if (!driveOn) await frame(name)
         if (!marks.length) { result.sunBefore = await sunUp(); await cdp?.send('Profiler.start') }
       } else await sleep(last.front < 12 ? 30 : 100)
     }
     if (!last?.arriving && !last?.lastHold) throw new Error(`the vehicle never crossed in ${DRIVE_LIMIT_MS / 1000} s: ${JSON.stringify(last)}`)
+
+    if (driveOn) {
+      // The page drives and records by itself from here. Nothing is asked of it but whether it is over.
+      const by = Date.now() + DRIVE_ON_LIMIT_MS
+      while (Date.now() < by && !last.on.done) { await sleep(100); last = await page.evaluate(tick, 'look') }
+      if (!last.on.done) throw new Error(`the crossing was not over after ${DRIVE_ON_LIMIT_MS / 1000} s: ${JSON.stringify(last)}`)
+      if (cdp) await saveProfile(cdp)
+      const { startedAt, released, drove } = last.lastHold
+      const stretch = async (name, from, to) => describeParts(name, await page.evaluate(between, { from: startedAt + from, to: startedAt + to }), to - from)
+      result.partLines = await stretch('HOLD-PART', 0, released)
+      if (drove) result.partLines.push(...await stretch('ON-PART', released, drove.shown), ...(await stretch('AFTER-PART', drove.shown, drove.shown + 2500)).filter(line => line.includes(' pipelines') || line.includes(' frames')))
+      return
+    }
 
     // Held. Nothing is asked of the page but whether it is over, unless frames were wanted.
     let taken = 0
@@ -449,6 +592,23 @@ try {
     // Pipelines the game still builds once the driver has control again are built in view.
     const later = await page.evaluate(between, { from: last.lastHold.startedAt + last.lastHold.released, to: last.lastHold.startedAt + last.lastHold.released + 2500 })
     result.partLines.push(...describeParts('AFTER-PART', later, 2500).filter(line => line.includes(' pipelines') || line.includes(' frames')))
+  }
+
+  /** What the drive behind the picture came to, from what the page recorded of it. */
+  async function tellDriveOn() {
+    await page.evaluate(() => { window.__archOn.driving = false })
+    const record = await page.evaluate(() => window.__archOn), hold = await page.evaluate(() => window.mira.archTransit.lastHold)
+    result.onward = record
+    result.speedOut = record.speedOut ?? record.samples.at(-1)?.speed
+    speedIn = record.speedIn
+    const lengths = async (from, to) => (clip || !hold.drove ? null : page.evaluate(frameLengths, { from: hold.startedAt + from, to: hold.startedAt + to }))
+    const { lines, failures } = driveOnVerdict({ record, hold, during: await lengths(hold.released, hold.drove?.shown), after: await lengths(hold.drove?.shown, hold.drove?.shown + 2500) })
+    // Each of these moved the vehicle for a broken state, which is never right (src/core/rescueLog.ts).
+    for (const error of result.errors) if (error.includes('a safety net moved the vehicle')) failures.push(error)
+    for (const line of lines) console.log(line)
+    failures.forEach(fail)
+    await savePictures(page, record.leftAt)
+    if (!failures.length) console.log('PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
   }
 
   /** The page's own work, and the functions that took most of it. */
@@ -492,10 +652,10 @@ try {
     do { last = await step('drive', false, drawn); moving(last); if (last.arriving) throw new Error('crossed before the clip began') } while (last.front > CLIP_FROM_M)
     result.sunBefore = await sunUp()
     result.clipTrace = []
-    let part = 'in'
+    let part = 'in', late = 0
     for (let i = 0; i < 3000; i++) {
       // The hold is filmed as it passes: each frame is as far on as the clock on the wall.
-      const at = await step(part === 'hold' ? 'release' : part === 'out' ? 'away' : 'drive', true, part === 'hold' ? null : drawn)
+      const at = await step(part === 'in' ? 'drive' : part === 'out' || driveOn ? 'away' : 'release', true, part === 'hold' ? null : drawn)
       if (shots.length) shots.at(-1).seconds += at.ms / 1000
       if (at.jpg) {
         const file = `${String(shots.length).padStart(5, '0')}.jpg`
@@ -509,7 +669,10 @@ try {
         if (at.arriving) part = 'hold'
         else if (at.lastHold) part = 'out'
         else { speedIn = at.speed; moving(at); if (at.front < -5) throw new Error(`went past the opening without crossing: front ${at.front.toFixed(1)}, side ${at.side.toFixed(2)}`) }
-      } else if (part === 'hold') { if (!at.arriving) { part = 'out'; still = 0; result.speedOut = at.speed } } else {
+      } else if (part === 'hold') { if (!at.arriving) { part = 'out'; still = 0; result.speedOut = at.speed } } else if (driveOn) {
+        // What stopped it, if anything did, is for the verdict to say. Lava may keep it short of the last mark: then four seconds more.
+        if (at.on.done && (Math.abs(at.front) >= CLIP_TO_M || ++late > 4 * CLIP_FPS)) break
+      } else {
         moving(at)
         if (Math.abs(at.front) >= CLIP_TO_M) break
       }
@@ -566,6 +729,17 @@ try {
     const right = expected !== null && joined.connected && joined.room === expected
     console.log(`${right ? 'PASS' : 'FAIL'} the crosser is in ${joined.room} (expected ${expected}, connected ${joined.connected})`)
     if (!right) result.failures.push(`the crosser is in ${joined.room}, expected ${expected}`)
+    if (driveOn) {
+      const told = async (of, name, describe) => {
+        await of.waitForFunction(name => window[name].done, name, { timeout: 15000 }).catch(() => {})
+        const seen = (result[name] = await of.evaluate(name => window[name], name)), { line, seen: whole } = describe(seen, result.onward, last.lastHold)
+        console.log(line)
+        if (!whole) fail(line)
+        await savePictures(of, null)
+      }
+      await told(witness, '__archLeave', describeLeave)
+      await told(greeter, '__archArrive', describeArrival)
+    }
     await frame('witness-after', witness)
   }
   const hold = last.lastHold
@@ -575,7 +749,7 @@ try {
   const { keys, crossedAt } = await page.evaluate(() => ({ keys: window.__archProbe.keys, crossedAt: window.mira.archTransit.lastHold.startedAt }))
   // Under the film capture the crossing's clock is the film's, so there the first key noted in the hold marks it.
   result.heights = result.heightsWatched ? heightsVerdict(keys, clip ? keys.find(k => k.held)?.at ?? Infinity : crossedAt, hold.destination.seed) : null
-  console.log(`HOLD ${from} to ${result.end.recipe}, machine load ${load.toFixed(1)}${witnessed ? ', WITNESSED RUN: not a timing' : ''}${clip ? ', FILMED: not a timing' : ''}${holdFrames ? ', SCREENSHOTS TAKEN IN IT: not a timing' : ''}${profiled ? ', PROFILED: slower than it is' : ''}`)
+  console.log(`HOLD ${from} to ${result.end.recipe}, machine load ${load.toFixed(1)}${result.onward?.leftAt ? ', then let go behind the picture' : ''}${witnessed ? ', WITNESSED RUN: not a timing' : ''}${clip ? ', FILMED: not a timing' : ''}${holdFrames ? ', SCREENSHOTS TAKEN IN IT: not a timing' : ''}${profiled ? ', PROFILED: slower than it is' : ''}`)
   console.log(`HOLD total ${ms(hold.released)} (${hold.how}): ground swapped at ${ms(hold.groundSwapped)}, room answered at ${ms(hold.roomReady)}, ground fully built at ${ms(hold.groundReady)}, everything drawable at ${ms(hold.drawn)}, longest stall ${ms(hold.stall?.ms)} from ${ms(hold.stall?.at)}, ground swapped ${hold.swaps} time${hold.swaps === 1 ? '' : 's'}`)
   for (const line of result.partLines ?? []) console.log(line)
   for (const [name, took] of result.profile ?? []) console.log(`PROFILE ${took.toFixed(0)} ms ${name}`)
@@ -594,6 +768,11 @@ try {
   console.log('FAILED first drive: ' + e)
   if (page) {
     await frame('FAILED')
+    // What was recorded up to there says how far it came.
+    try {
+      const record = driveOn && !result.onward ? await page.evaluate(() => window.__archOn ?? null) : null
+      if (record) { result.onward = record; await savePictures(page, record.leftAt) }
+    } catch { /* page gone */ }
     try { result.end = await page.evaluate(tick, 'release') } catch { /* page gone */ }
     try { result.lastHold ??= await page.evaluate(() => window.mira?.archTransit?.lastHold ?? null) } catch { /* page gone */ }
   }

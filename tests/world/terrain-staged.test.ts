@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createWorld, initPhysics } from '../../src/core/physics'
+import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { UnseenSolids } from '../../src/world/arch/unseenSolids'
 import type { TerrainStaticObstacle } from '../../src/world/Terrain'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -33,23 +34,13 @@ describe('a staged terrain rebuild', () => {
     } finally { warn.mockRestore() }
   })
 
-  /**
-   * The ground changes first and the rocks many frames later. A bot that asked in between once had
-   * the old world's rocks kept for it, and steered round nothing and into the new ones for good.
-   */
-  it('gives bots the new world\'s rocks once they stand, though a bot asked on the way', async () => {
-    await initPhysics()
+  /** A ProceduralTerrain that rebuilds its ground and nothing else, but for what `over` gives it. */
+  function page(over: object) {
     const settings = currentTerrainSettings(), fresh = () => structuredClone(sharedTerrain(7, settings, { sealed: true }))
-    // A radius no tree has marks the rocks: at x = -100 in the old world and at 100 in the new.
-    const RADIUS = 3.25, old = -100, now = 100
-    const rocks = (z: number) => {
-      let list: TerrainStaticObstacle[] = [{ x: old, z, radius: RADIUS, topY: 9 }]
-      return { active: true, rebuild() { list = [{ x: now, z, radius: RADIUS, topY: 9 }] }, obstacles: () => list }
-    }
     const quiet = new Proxy({}, { get: () => () => {} }), data = fresh()
     const names = ['look', 'volcanics', 'monument', 'spaceBases', 'spawnPad', 'benthic', 'seabed', 'sunken', 'caves', 'arches', 'caverns', 'rtin',
-      'cascadeFerns', 'tropicFlora', 'grottos', 'mireFlora', 'biomeFlora', 'glacialFlora', 'marsPebbles', 'cover']
-    const t = Object.assign(Object.create(ProceduralTerrain.prototype), {
+      'cascadeFerns', 'tropicFlora', 'grottos', 'mireFlora', 'biomeFlora', 'marsRocks', 'outcroppings', 'lakeFloor', 'glacialFlora', 'marsPebbles', 'cover']
+    return Object.assign(Object.create(ProceduralTerrain.prototype), {
       ...Object.fromEntries(names.map(name => [name, quiet])),
       seed: 7, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), game: { world: createWorld(9.81) },
       listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
@@ -57,8 +48,23 @@ describe('a staged terrain rebuild', () => {
       bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
       meshes: { updateSteps: () => [] }, trees: { *rebuildSteps() {} },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
-      marsRocks: rocks(0), outcroppings: rocks(40), lakeFloor: rocks(80),
-    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles'> & { rebuildSteps(token: number): Generator<unknown> }
+      ...over,
+    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen'> & { rebuildSteps(token: number): Generator<unknown> }
+  }
+
+  /**
+   * The ground changes first and the rocks many frames later. A bot that asked in between once had
+   * the old world's rocks kept for it, and steered round nothing and into the new ones for good.
+   */
+  it('gives bots the new world\'s rocks once they stand, though a bot asked on the way', async () => {
+    await initPhysics()
+    // A radius no tree has marks the rocks: at x = -100 in the old world and at 100 in the new.
+    const RADIUS = 3.25, old = -100, now = 100
+    const rocks = (z: number) => {
+      let list: TerrainStaticObstacle[] = [{ x: old, z, radius: RADIUS, topY: 9 }]
+      return { active: true, rebuild() { list = [{ x: now, z, radius: RADIUS, topY: 9 }] }, obstacles: () => list }
+    }
+    const t = page({ marsRocks: rocks(0), outcroppings: rocks(40), lakeFloor: rocks(80) })
     /** Where the marked rocks are, as the steering and as the route planner are told. */
     const asked = () => {
       const steer: number[] = []
@@ -70,5 +76,39 @@ describe('a staged terrain rebuild', () => {
     expect(asked()).toEqual({ steer: [old, old], plan: [old, old, old] })
     for (const _ of steps) asked()
     expect(asked()).toEqual({ steer: [now, now], plan: [now, now, now] })
+  }, 60_000)
+
+  /**
+   * A driver let go behind a crossing's picture (#993) sees the new ground and its bases, and not its
+   * rocks. A rock of either world in the way would stop them dead against nothing they can see.
+   */
+  it('has a crossing\'s bases solid from the first, and its rocks only once they are shown', async () => {
+    await initPhysics()
+    const HIGH = 5000, world = createWorld(9.81)
+    /** A system with one solid thing, at `old` until it is rebuilt and at `now` after. */
+    const thing = (old: number, now: number) => {
+      const make = (x: number) => world.createCollider(RAPIER.ColliderDesc.cuboid(1, 1, 1).setTranslation(x, HIGH, 0))
+      let is: RAPIER.Collider
+      return { stand() { is = make(old) }, rebuild() { world.removeCollider(is, true); is = make(now) }, syncColliders() {} }
+    }
+    const spaceBases = thing(-10, 10), outcroppings = thing(-20, 20), volcanics = thing(-30, 30)
+    const t = page({ game: { world }, spaceBases, outcroppings, volcanics })
+    for (const system of [spaceBases, outcroppings, volcanics]) system.stand()
+    const solid = () => {
+      const at: number[] = []
+      world.forEachCollider(c => { const p = c.translation(); if (c.isEnabled() && p.y === HIGH) at.push(p.x) })
+      return at.sort((a, b) => a - b)
+    }
+    expect(solid()).toEqual([-30, -20, -10])
+    const unseen = t.unseen = new UnseenSolids(world), steps = t.rebuildSteps(0)
+    steps.next()
+    expect(solid()).toEqual([])
+    steps.next()
+    expect(solid()).toEqual([10])
+    for (const _ of steps) expect(solid()).toEqual([10])
+    expect(unseen.wake(null, 0)).toBe(false)
+    unseen.hiding = false
+    expect(unseen.wake(null, 0)).toBe(true)
+    expect(solid()).toEqual([10, 20, 30])
   }, 60_000)
 })

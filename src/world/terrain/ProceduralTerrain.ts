@@ -30,6 +30,7 @@ import { withoutArchPlants } from '../arch/archClearing'
 import { type ArchSea, archGroundOf, archHeading, archSite } from '../arch/archLayout'
 import type { ArchSite } from '../arch/contract'
 import { worldArch } from '../arch/params'
+import type { UnseenSolids } from '../arch/unseenSolids'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt, type SerializedRealHoleState } from './caves/realHoles'
@@ -827,29 +828,18 @@ export class ProceduralTerrain implements Terrain {
       otherBodies.push(v.body)
     }
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
-    this.seabed.syncColliders(px, pz)
-    this.trees.syncColliders(px, pz)
-    this.monument.syncColliders(px, pz, otherBodies)
+    // Behind a crossing's picture what it does not show is met only once it is seen (#993).
+    const unseen = this.unseen, hidden = unseen?.hiding === true
+    unseen?.follow(px, pz)
+    this.trees.syncColliders(px, pz, unseen?.trunk)
     this.spaceBases.syncColliders(px, pz, otherBodies)
-    this.benthic.syncColliders(px, pz)
-    this.sunken.syncColliders(px, pz)
-    this.caves.syncColliders(px, pz, otherBodies)
-    this.arches.syncColliders(px, pz)
-    this.caverns.syncColliders(px, pz, otherBodies)
-    this.grottos.syncColliders(px, pz, otherBodies)
-    this.tropicFlora.syncColliders(px, pz)
-    this.mireFlora.syncColliders(px, pz)
-    this.biomeFlora.syncColliders(px, pz)
-    this.fireFlora?.syncColliders(px, pz)
-    this.glacialFlora.syncColliders(px, pz)
-    this.marsRocks.syncColliders(px, pz, otherBodies)
-    this.outcroppings.syncColliders(px, pz, otherBodies)
-    this.lakeFloor.syncColliders(px, pz)
+    if (!unseen) this.syncScenery(px, pz, otherBodies)
+    else if (!hidden) unseen.during(() => this.syncScenery(px, pz, otherBodies))
     // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
     this.partBodies.length = 0
     this.partBodies.push(f.player.body, ...otherBodies)
     publishLandHulls(this.partBodies, this.sampler.data.size)
-    if (scenerySpringPhysics.value > 0) {
+    if (scenerySpringPhysics.value > 0 && !hidden) {
       this.trees.interact(f.player.body, dt, otherBodies)
       // Giant ferns and Astra living biome flora on jointed springs (issue 710, #802).
       this.cascadeFerns.stepSprings(f.player.body, dt, otherBodies)
@@ -872,6 +862,32 @@ export class ProceduralTerrain implements Terrain {
       this.grottos.checkColliderContacts(f.player.body, otherBodies)
     }
     otherBodies.length = 0
+  }
+
+  private syncScenery(px: number, pz: number, otherBodies: RAPIER.RigidBody[]): void {
+    this.seabed.syncColliders(px, pz)
+    this.monument.syncColliders(px, pz, otherBodies)
+    this.benthic.syncColliders(px, pz)
+    this.sunken.syncColliders(px, pz)
+    this.caves.syncColliders(px, pz, otherBodies)
+    this.arches.syncColliders(px, pz)
+    this.caverns.syncColliders(px, pz, otherBodies)
+    this.grottos.syncColliders(px, pz, otherBodies)
+    this.tropicFlora.syncColliders(px, pz)
+    this.mireFlora.syncColliders(px, pz)
+    this.biomeFlora.syncColliders(px, pz)
+    this.fireFlora?.syncColliders(px, pz)
+    this.glacialFlora.syncColliders(px, pz)
+    this.marsRocks.syncColliders(px, pz, otherBodies)
+    this.outcroppings.syncColliders(px, pz, otherBodies)
+    this.lakeFloor.syncColliders(px, pz)
+  }
+
+  /** From a crossing until its world is shown (#993): what its picture does not show is not solid. Null at any other time. */
+  unseen: UnseenSolids | null = null
+  private unpictured(make: () => void): void {
+    if (this.unseen) this.unseen.during(make)
+    else make()
   }
 
   /** The frozen sea's slab, when the sea is frozen; see seaIce.ts. */
@@ -1303,10 +1319,12 @@ export class ProceduralTerrain implements Terrain {
     const forest = this.trees.rebuildSteps()
     const colliderStart = longFrames.start()
     try {
+      this.unseen?.sleepAll()
       if (this.colliders) for (const c of this.colliders) this.game.world.removeCollider(c, true)
       this.colliderX = 0
       this.colliderZ = 0
       this.colliders = createTerrainColliders(this.game.world, this.data)
+      this.unseen?.stopMouths(this.data)
       this.iceDirty = true; this.syncIce()
       // The trunks change with the ground they stand on; the forest is planted further down.
       forest.next()
@@ -1323,6 +1341,14 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.rebuild.listeners', listenersStart)
     }
     stage('listeners')
+    yield
+    if (superseded()) return
+    mark = performance.now()
+    // Before all else that stands on the ground: they are in a crossing's picture, so a driver let go must meet them.
+    const basesStart = longFrames.start()
+    try { this.spaceBases.rebuild() } finally { longFrames.end('terrain.rebuild.spaceBases', basesStart) }
+    this.basesVersion = this.version
+    stage('spaceBases')
     yield
     if (superseded()) return
     mark = performance.now()
@@ -1346,7 +1372,7 @@ export class ProceduralTerrain implements Terrain {
     mark = performance.now()
     const volcanicsStart = longFrames.start()
     try {
-      this.volcanics.rebuild()
+      this.unpictured(() => this.volcanics.rebuild())
     } finally {
       longFrames.end('terrain.rebuild.volcanics', volcanicsStart)
     }
@@ -1391,7 +1417,6 @@ export class ProceduralTerrain implements Terrain {
     const scenery: [name: string, build: () => void][] = [
       ['trees', () => { forest.next() }],
       ['monument', () => this.monument.rebuild()],
-      ['spaceBases', () => this.spaceBases.rebuild()],
       ['spawnPad', () => this.spawnPad.rebuild()],
       ['benthic', () => this.benthic.rebuild()],
       ['seabed', () => this.seabed.rebuild()],
@@ -1416,7 +1441,7 @@ export class ProceduralTerrain implements Terrain {
     ]
     for (const [name, build] of scenery) {
       const start = longFrames.start()
-      try { build() } finally { longFrames.end(`terrain.rebuild.${name}`, start) }
+      try { this.unpictured(build) } finally { longFrames.end(`terrain.rebuild.${name}`, start) }
       stage(name)
       yield
       if (superseded()) return
@@ -2085,12 +2110,17 @@ export class ProceduralTerrain implements Terrain {
   offerWorldArch(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea, site: ArchSite): void {
     this.worldArchFound = { key: ProceduralTerrain.worldArchKey(recipe, seed, settings, sea), site }
   }
-  /** True while the ground that stands, and all that has been set since it was made, is the world last offered: the one in the far view. */
+  /** The ground the space bases were last built on. */
+  private basesVersion = -1
+  /**
+   * True while the ground that stands, with its bases, and all that has been set since it was made, is the
+   * world last offered: the one in the far view.
+   */
   get worldArchAsOffered(): boolean {
     const found = this.worldArchFound, sea = this.worldArchSeaNow()
     const is = (seed: number, settings: TerrainSettings): boolean =>
       found?.key === ProceduralTerrain.worldArchKey(recipeIdForLook(Math.round(settings.look)) ?? 'volcanic', seed, settings, sea)
-    return !this.pending && !realHoleTrial() && is(this.data.seed, this.data.settings) && is(this.seed, currentTerrainSettings())
+    return !this.pending && this.basesVersion === this.version && !realHoleTrial() && is(this.data.seed, this.data.settings) && is(this.seed, currentTerrainSettings())
   }
 
   /**

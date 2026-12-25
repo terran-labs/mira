@@ -28,6 +28,9 @@ function runningGame(vehicle: ParkableVehicle): boolean {
   return typeof (vehicle as { game?: { precompile?: unknown } }).game?.precompile === 'function'
 }
 
+/** When a new remote may be shown, as `RemoteArrivals` asks it unless told otherwise. */
+export const arrivalTurn = (vehicle: ParkableVehicle, person: boolean): Promise<void> | null => !person && runningGame(vehicle) ? Promise.resolve() : null
+
 export class RemoteArrivals {
   private readonly waiting: Waiting[] = []
   private last = -Infinity
@@ -42,7 +45,7 @@ export class RemoteArrivals {
      * so bots' first-sight shader compiles fall in separate frames instead of all in one.
      * Without a running game (tests, headless simulations) everything is shown at once.
      */
-    private readonly compile: (vehicle: ParkableVehicle, person: boolean) => Promise<void> | null = (vehicle, person) => !person && runningGame(vehicle) ? Promise.resolve() : null,
+    private readonly compile: (vehicle: ParkableVehicle, person: boolean) => Promise<void> | null = arrivalTurn,
   ) {}
 
   /** Remotes still waiting to be shown. */

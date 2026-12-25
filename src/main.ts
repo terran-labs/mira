@@ -88,6 +88,7 @@ import { archWorldSea, archWorldSettings } from './world/arch/archGround'
 import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { worldArch } from './world/arch/params'
+import { UnseenCars } from './world/arch/unseenCars'
 import { WorldArch } from './world/arch/WorldArch'
 import { nearestImage } from '../shared/wrap'
 import * as planets from './world/planets'
@@ -320,6 +321,8 @@ async function main(): Promise<void> {
   let enteredWorld!: ReturnType<typeof createWorldEntry>
   /** World arch (#993): the crossing between worlds, made once the room is joinable (below). */
   let archTransit: ArchTransit | undefined
+  /** The far world's players while a crossing's picture hides them. */
+  const unseenCars = new UnseenCars(() => slot.current)
   let bots!: BotManager
   let camera!: ChaseCamera
   try {
@@ -464,7 +467,8 @@ async function main(): Promise<void> {
   // Bots arrive one at a time once the player has entered a world (never before first entry,
   // while transitioning, or behind the initial lobby where nobody sees or shares that world).
   game.isPreEntry = () => !shell.hasEnteredWorld
-  bots.setArrivalGate(() => shell.playing ? 'playing' : (shell.transitioning || !shell.hasEnteredWorld) ? 'closed' : 'idle')
+  // Nor while a crossing's picture covers the screen (#993): a bot met there would be solid and not seen.
+  bots.setArrivalGate(() => archTransit?.arriving || archTransit?.drivingOn ? 'closed' : shell.playing ? 'playing' : (shell.transitioning || !shell.hasEnteredWorld) ? 'closed' : 'idle')
   bots.setArrivalEffect(materialize)
   game.add(warmZorbShields(game), 'Zorb shields')
   const offZorbPulse = onZorbPulse((_ball, centre) => audio.zorbPulse(centre))
@@ -800,7 +804,15 @@ async function main(): Promise<void> {
       // World arch (#993): an entry by the arch is placed by the arch, never on the pad.
       restoreArrivalPose: offline => archTransit?.claimArrival() === true || (!preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
       arrivalHeld: () => archTransit?.arriving === true,
-      leftByArch: vehicle => { const arch = archNear(vehicle.body.translation()); return arch !== null && inArchDoorway(arch, vehicle.body.translation()) },
+      arrivalDrivesOn: () => archTransit?.drivingOn === true,
+      remoteUnseen: () => unseenCars.wait(),
+      remoteSeen: vehicle => unseenCars.shown(vehicle),
+      leftByArch: vehicle => {
+        const at = vehicle.body.translation(), arch = archNear(at)
+        if (!arch || !inArchDoorway(arch, at)) return false
+        worldArchSystem.shimmer(at)
+        return true
+      },
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
       // off until the player turns it on. The switches are field diagnostics, read once.
@@ -1090,6 +1102,8 @@ async function main(): Promise<void> {
     // The far view fills the screen at the crossing and hands back to the real world on release.
     fillView: (on, destination, front, atOnce) => {
       worldArchSystem.fill(on, destination, front, atOnce)
+      // A driver held to the end meets the others as they come, as ever.
+      unseenCars.cover(on && worldArchSystem.letDriveOn)
       if (on) return
       archUnstage()
       terrain.stagedBudgetMs = undefined
@@ -1111,6 +1125,7 @@ async function main(): Promise<void> {
     },
     heldBodyType: RAPIER.RigidBodyType.KinematicPositionBased,
   })
+  game.add(unseenCars, 'World arch unseen players')
   game.add(archTransit, 'World arch crossing')
   game.add(worldArchSystem, 'World arch')
   // ---- End of the world arch crossing (#993). ----
