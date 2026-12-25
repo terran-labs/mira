@@ -150,6 +150,8 @@ const DZ = [0, 0, 1, -1, 1, -1, 1, -1]
 const OBS_TARGET_CELL = 32
 const OBS_MAX_GRID = 64
 const OBS_CELL_PAD = 1e-4
+/** How far a listed top may stand above a vehicle's middle and still be the deck it is on, m: a deck is listed 3 m above its floor. */
+const STANDS_OVER = 3.5
 
 interface ObstacleSpatialHash {
   readonly gridN: number
@@ -258,7 +260,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   let stamp = 0
   /** Per profile: the cost of each of the 8 steps out of every cell. NaN until computed. */
   let edgeCaches: { key: string; cost: Float32Array }[] = []
-  let groundObs: { x: number; z: number; r: number; r2: number }[] | null = null
+  let groundObs: { x: number; z: number; r: number; r2: number; top: number }[] | null = null
   let flyObs: { x: number; z: number; r: number; r2: number; topY: number }[] | null = null
   let groundHash: ObstacleSpatialHash | null = null
   let flyHash: ObstacleSpatialHash | null = null
@@ -340,11 +342,11 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   function ensureObstacles(): void {
     if (groundObs !== null) return
     const raw: readonly TerrainStaticObstacle[] = terrain.staticObstacles?.() ?? []
-    const gOut: { x: number; z: number; r: number; r2: number }[] = []
+    const gOut: { x: number; z: number; r: number; r2: number; top: number }[] = []
     const fOut: { x: number; z: number; r: number; r2: number; topY: number }[] = []
     for (let i = 0; i < raw.length; i++) {
       const o = raw[i]
-      if (!o.airOnly) gOut.push({ x: o.x, z: o.z, r: o.radius, r2: o.radius * o.radius })
+      if (!o.airOnly) gOut.push({ x: o.x, z: o.z, r: o.radius, r2: o.radius * o.radius, top: o.topY })
       if (o.groundOnly) continue
       const fr = o.radius + 14
       fOut.push({ x: o.x, z: o.z, r: fr, r2: fr * fr, topY: o.topY })
@@ -403,24 +405,41 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     }
   }
 
-  /** How far inside what is solid (x, z) lies, m, or 0 on open ground. */
-  function depthAt(x: number, z: number): number {
+  /** How far inside a ground obstacle's circle (x, z) lies, m; negative outside it. */
+  const depthIn = (o: { x: number; z: number; r: number }, x: number, z: number): number =>
+    o.r - Math.hypot(wrapDelta(x, o.x, terrain.size), wrapDelta(z, o.z, terrain.size))
+
+  /** The ground obstacles whose circles hold (x, z), by index, into `out`. */
+  function holding(x: number, z: number, out: number[]): number[] {
+    out.length = 0
     if (groundObs === null) ensureObstacles()
-    let deep = 0
-    for (const o of groundObs!) {
-      const dx = wrapDelta(x, o.x, terrain.size), dz = wrapDelta(z, o.z, terrain.size), d2 = dx * dx + dz * dz
-      if (d2 < o.r2) deep = Math.max(deep, o.r - Math.sqrt(d2))
-    }
-    return deep
+    const hash = groundHash
+    if (hash === null) return out
+    const at = (v: number) => { const c = Math.floor((v + half) * hash.invCell) % hash.gridN; return c < 0 ? c + hash.gridN : c }
+    const cell = at(z) * hash.gridN + at(x)
+    for (let p = hash.starts[cell]; p < hash.starts[cell + 1]; p++) if (depthIn(groundObs![hash.items[p]], x, z) > 0) out.push(hash.items[p])
+    return out
   }
+  const heldHere: number[] = [], heldThere: number[] = []
 
   /**
    * Whether `from` stands on or in something solid itself, a deck or a plaza, and (x, z) lies outwards from there. Without
-   * this it had nowhere to go. Straight on and along the side stay closed: a wall may stand there.
+   * this it had nowhere to go. Straight on and along the side stay closed: a wall may stand there. So does whatever stands
+   * on the deck, well above the one who asks; and who is inside that has to get out of it first, whatever the deck does.
    */
-  function onTheWayOut(from: { x: number; z: number }, x: number, z: number): boolean {
-    const here = depthAt(from.x, from.z)
-    return here > 0 && depthAt(x, z) <= here - 0.5 * Math.hypot(wrapDelta(x, from.x, terrain.size), wrapDelta(z, from.z, terrain.size))
+  function onTheWayOut(from: NavPoint, x: number, z: number): boolean {
+    const held = holding(from.x, from.z, heldHere), obs = groundObs!
+    if (!held.length) return false
+    const over = (from.y ?? Infinity) + STANDS_OVER, walled = held.some(i => obs[i].top > over)
+    let here = 0
+    for (const i of held) if (!walled || obs[i].top > over) here = Math.max(here, depthIn(obs[i], from.x, from.z))
+    const most = here - 0.5 * Math.hypot(wrapDelta(x, from.x, terrain.size), wrapDelta(z, from.z, terrain.size))
+    for (const i of holding(x, z, heldThere)) {
+      const wall = obs[i].top > over
+      if (wall && !held.includes(i)) return false
+      if (wall === walled && depthIn(obs[i], x, z) > most) return false
+    }
+    return true
   }
 
   function blockedByObstacle(x: number, z: number): boolean {
@@ -655,7 +674,8 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   /**
    * The open cell to leave by, for a start on a deck or among walls: the one that makes the whole way shortest, among
    * those it gets to by going outwards. The nearest open cell can lie on the side away from the goal, and the
-   * way then led all round the deck.
+   * way then led all round the deck. Only a metre or two inside an edge there may be none, with cells 8 m apart: then the
+   * nearest, which is on its own side.
    */
   function wayOff(from: NavPoint, to: NavPoint, L: Limits): number {
     const ci = cellOf(from.x), cj = cellOf(from.z)
@@ -670,6 +690,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
         if (way < least && outward(x, z)) { least = way; best = j * nc + i }
       }
     }
+    if (best < 0) best = snap(from.x, from.z, L)
     return best < 0 ? any : best
   }
 
@@ -923,7 +944,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     return { points, cost, reached }
   }
 
-  function passable(x: number, z: number, profile: NavProfile, from?: { x: number; z: number }): boolean {
+  function passable(x: number, z: number, profile: NavProfile, from?: NavPoint): boolean {
     if (!inside(x, z)) return false
     if (profile.flies) return true
     if (blockedByObstacle(x, z) && !(from && onTheWayOut(from, x, z))) return false
