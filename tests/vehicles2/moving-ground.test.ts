@@ -30,9 +30,9 @@ type Scene = ReturnType<typeof scene>
 /** Flat slabs that neither tip nor rock, so that only the drift is left. */
 function flat(): void { for (const p of [seaFloeTipAtRim, seaFloeTipSmall, seaFloeSwell]) params.set(p.def.id, 0) }
 
-/** Full throttle, then a turn on it, then the brakes. */
-function drive(s: Scene, second: number): void {
-  Object.assign(s.input.state, { y: second < 5 ? 1 : 0, x: second >= 3 && second < 5 ? 0.5 : 0, brakes: second >= 5 })
+/** Full throttle, or as much as given, then a turn on it, then the brakes. */
+function drive(s: Scene, second: number, gas = 1): void {
+  Object.assign(s.input.state, { y: second < 5 ? gas : 0, x: second >= 3 && second < 5 ? 0.5 : 0, brakes: second >= 5 })
   // A jet rolls on its gear under its flight engine, and not so fast here that it leaves the ground.
   if (s.v.kind === 'jet') Object.assign(s.input.state, { special: true, y: 0, z: second < 3 ? 0.15 : 0 })
 }
@@ -59,6 +59,9 @@ describe('a slab in the world', () => {
 describe('on a drifting slab', () => {
   it.each(KINDS)('%s drives, turns and brakes over the ice as it does on still ice', kind => {
     flat()
+    // On the sheet's grip (#1277) the buggy spins out of this turn at full throttle, and where a spin ends is chance: on
+    // still ice alone, starts a millimetre apart ended 9 degrees apart. At half it holds the turn, and they end alike.
+    const gas = kind === 'buggy' ? 0.5 : 1
     const run = (plan: FloePlan): { top: number; far: number; side: number; heading: number; end: number } => {
       const s = scene(kind, new THREE.Vector3(0, TOP + 5, 0), plan.radius[0], plan), f = s.floes.view()
       s.v.teleport(new THREE.Vector3(f.x[0], TOP + s.v.restHeight(), f.z[0]), 0)
@@ -66,7 +69,7 @@ describe('on a drifting slab', () => {
       const from = s.place()
       let was = from, top = 0, speed = 0
       for (let n = 0; n < steps(10); n++) {
-        drive(s, n * FIXED_DT); s.step()
+        drive(s, n * FIXED_DT, gas); s.step()
         const at = s.place()
         speed = Math.hypot(at.x - was.x, at.z - was.z) / FIXED_DT; top = Math.max(top, speed); was = at
       }
