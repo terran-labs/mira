@@ -82,7 +82,7 @@ import type { HeightSampler } from './sampler'
 
 // Registered in settings.ts, which has no renderer imports, so planet recipes, tests and
 // the server can set it without loading this file.
-import { paletteFor } from './palettes'
+import { LOOK_MIRE, paletteFor } from './palettes'
 import { terrainFloraHue, terrainFloraSeed, terrainFlowers, terrainGroundCover, terrainNightLife, terrainRoadStyle } from './settings'
 import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
@@ -90,7 +90,7 @@ import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, trackF
 import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { retire } from '../../core/retire'
 import { deviceClassSync } from '../../core/device'
-import { terrainCavityAO, fireflyGlades, hoverJumpGrassRadius, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
+import { terrainCavityAO, fireflyGlades, hoverJumpGrassRadius, mireReedHeight, mireWetland, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
   CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
   puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
@@ -107,7 +107,9 @@ export const groundCoverShade = defineParam({
 /**
  * No plant on any world stands taller than this, in metres, whatever its shape or scale:
  * the owner's rule is grass and small flowers only, nothing that reads as a tree, palm,
- * shrub or cactus. Enforced where plants are placed, so a new shape cannot break it.
+ * shrub or cactus. Enforced where plants are placed, so a new shape cannot break it. The one
+ * exception is a layer with its own `heightCap`: the Mire's reed beds, up to 1 m, only while
+ * terrain.mireWetland is on (#919).
  */
 export const MAX_PLANT_HEIGHT = 0.6
 
@@ -1267,7 +1269,7 @@ class Layer {
     // five kinds of flower take about the instance memory one kind did.
     const room = spec.shapes ? Math.ceil(count * Math.min(1, spec.share ?? 1)) : count
     this.batches = layerShapes(spec).map((shape) => {
-      const maxScale = MAX_PLANT_HEIGHT / Math.max(1e-3, plantTop(shape.geometry))
+      const maxScale = Math.min(1, spec.heightCap ?? MAX_PLANT_HEIGHT) / Math.max(1e-3, plantTop(shape.geometry))
       return {
         near: new Batch(shape.geometry, room, material),
         far: shape.far ? new Batch(shape.far, room, material) : null,
@@ -2096,7 +2098,7 @@ class Layer {
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
     // Combined height + normal lookup rejects underwater, shore, above-treeline, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
-    const dryMargin = this.glacialRevised
+    const dryMargin = this.spec.shoreMargin !== undefined ? this.spec.shoreMargin : this.glacialRevised
       ? (this.glacialEdge ? 0.05
         : this.glacialStone || this.spec.forestFloor === 'sward' || this.spec.forestFloor === 'bankSward' || this.spec.forestFloor === 'under' || this.glacialGrass ? 0.16
         : !this.spec.motes ? 0.20 : SHORE_MARGIN)
@@ -2630,7 +2632,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   }
   const applyCoverGraph = () => {
     const blendOn = Boolean(vegBlend.value)
-    const biomeOpts = look?.activeGroundBiomes ?? { alpine: true, snow: true, lava: true }
+    const biomeOpts = look?.activeGroundBiomes ?? { alpine: true, snow: true, lava: true, mire: false }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     material.positionNode = buildWorldPos(blendOn) as any
     if (blendOn) {
@@ -2751,12 +2753,14 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     }
   }
   let currentBlendOn = Boolean(vegBlend.value)
-  let currentBiomeKey = look?.groundBiomeKey ?? ''
+  // The Mire's wetland shore (#919) is in the cover's shader only where the ground has it.
+  const biomeKey = () => `${look?.groundBiomeKey ?? ''}${look?.mireShore ? '-mire' : ''}`
+  let currentBiomeKey = biomeKey()
   applyCoverGraph()
-  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}`
+  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${biomeKey()}`
   const rebuildCoverGraph = () => {
     const nextBlendOn = Boolean(vegBlend.value)
-    const nextBiomeKey = look?.groundBiomeKey ?? ''
+    const nextBiomeKey = biomeKey()
     if (nextBlendOn === currentBlendOn && nextBiomeKey === currentBiomeKey) return
     currentBlendOn = nextBlendOn
     currentBiomeKey = nextBiomeKey
@@ -2767,9 +2771,11 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     if (id === vegBlend.def.id) rebuildCoverGraph()
   })
   const stopBiome = look?.onGroundBiomeChange?.(rebuildCoverGraph)
+  const stopMireShore = look?.onMireShore?.(rebuildCoverGraph)
   material.addEventListener('dispose', () => {
     stopVegParam()
     stopBiome?.()
+    stopMireShore?.()
   })
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
@@ -2912,6 +2918,8 @@ export class GroundCover implements System {
   private plantedSeed = Number.NaN
   private plantedGlades = Number.NaN
   private plantedWildflowers = Number.NaN
+  private plantedMireWetland = Number.NaN
+  private plantedMireReedHeight = Number.NaN
   private lastHue = Number.NaN
   /** The budget in force: a copy of the cover.* settings, refreshed every frame. */
   private budget: CoverBudget = { ...COVER_LEVELS[4] }
@@ -4078,9 +4086,14 @@ export class GroundCover implements System {
     this.plantedSeed = terrainFloraSeed.value
     this.plantedGlades = fireflyGlades.value
     this.plantedWildflowers = wildflowers.value
+    this.plantedMireWetland = mireWetland.value
+    this.plantedMireReedHeight = mireReedHeight.value
     this.plantedBankMargin = bankMarginNow()
     this.plantedCaptureReach = captureGroundCoverReach.value
-    this.plantedSierraSea = glacial ? seaLevel() : undefined
+    // The Mire's reeds and tussocks (#919) are planted by their height over the water, as Sierra's shore
+    // plants are: when the sea settles at a new level the cover is planted again, so they follow the water.
+    const wetShore = data.settings.look === LOOK_MIRE && mireWetland.value > 0
+    this.plantedSierraSea = glacial || wetShore ? seaLevel() : undefined
     this.plantedUndergrowth = coverUndergrowth.value
     this.plantedTundra = coverTundra.value
     this.lakeWorld = glacial
@@ -4150,6 +4163,7 @@ export class GroundCover implements System {
   private plantedCavity = false
   private plantedF16 = false
   private plantedCaptureReach = 0
+  /** The sea level the shore's plants were planted at, on worlds whose plants keep to the water (Sierra, and the Mire's wetland). */
   private plantedSierraSea?: number
   private plantedUndergrowth = 1
   private plantedTundra = 1
@@ -4173,6 +4187,8 @@ export class GroundCover implements System {
       || terrainFloraSeed.value !== this.plantedSeed
       || fireflyGlades.value !== this.plantedGlades
       || wildflowers.value !== this.plantedWildflowers
+      || mireWetland.value !== this.plantedMireWetland
+      || mireReedHeight.value !== this.plantedMireReedHeight
       || bankMarginNow() !== this.plantedBankMargin
       || captureGroundCoverReach.value !== this.plantedCaptureReach
       || sierraMeadowGrass.value !== this.plantedMeadowGrass
