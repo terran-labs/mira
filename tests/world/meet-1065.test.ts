@@ -116,6 +116,8 @@ describe('the link', () => {
     expect(asked.mock.calls.map(call => call[2])).toEqual([heard])
     expect(hours.length).toBe(before)
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).again(world(() => start))).toBeUndefined()
+    // No room for one more beside it: the start everybody has, and not the first one's place.
+    expect(link.again(world(() => ({ animal: start.animal, home: start.home }) as typeof start, hours))).toBeNull()
     // As the cover lifts the plants stand that were not there before. With nowhere clear beside it they keep the start they have, and are told.
     const said: string[] = [], late = readLinkStart(new URLSearchParams('meet=yeti'), line => { said.push(line) }), blocked = () => ({ animal: start.animal, home: start.home }) as typeof start
     late.take(world(() => start, hours))

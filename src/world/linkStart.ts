@@ -76,11 +76,11 @@ export interface LinkStart {
   take(world: LinkWorld): MeetStart | undefined
   /**
    * The same start once more, before the player has seen it: somebody was heard from only after it was taken, and stands there, or the
-   * cover is about to lift, and plants that were set out only after it was taken stand there. The hour is left alone. Undefined
-   * unless the link's start was the one used, and when it is to stay as it is. As the cover lifts it is asked for once, and with
-   * nowhere better the first answer stays.
+   * cover is about to lift, and plants that were set out only after it was taken stand there. The hour is left alone. Undefined unless the link's start was the one used, and when it is to stay as it is. Null when there is no room for
+   * one more beside the animal: then theirs is the start everybody has. As the cover lifts it is asked for once, and with nowhere
+   * better the first answer stays.
    */
-  again(world: LinkWorld): MeetStart | undefined
+  again(world: LinkWorld): MeetStart | null | undefined
 }
 
 /** Read the link once. `reloaded`: this page is a reload, and not a visit that has just opened the link. `log` is the console. */
@@ -130,10 +130,9 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     },
     again({ terrain, aspect, others, lifting }) {
       const start = used && animal !== undefined ? terrain.meetStart?.(animal, aspect, others) : undefined
-      if (!start?.position) {
-        if (start && lifting) log('[meet] the cover lifts, and nowhere beside it is clear of everything; staying at the start chosen before')
-        return undefined
-      }
+      if (!start) return undefined
+      if (!start.position && lifting) { log('[meet] the cover lifts, and nowhere beside it is clear of everything; staying at the start chosen before'); return undefined }
+      if (!start.position) { log('[meet] somebody is there already, and there is no room for one more; starting at the pad'); return null }
       log(`[meet] ${lifting ? 'the cover lifts' : 'somebody is there already'}; starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}`)
       return start as MeetStart
     },
