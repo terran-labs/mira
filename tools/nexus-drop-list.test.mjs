@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -13,7 +13,7 @@ after(() => rmSync(root, { recursive: true, force: true }))
 
 // Bug: a list to delete by names a file that exists nowhere else: one that only has the size or the name of
 // a file on Nexus, a bundle with a commit GitHub lacks, one still in use, or somebody's unpacked folder.
-test('only an old file that Nexus really has is listed as held twice, and nothing is touched', () => {
+test('only an old archive or bundle that Nexus really has is held twice, and only --delete lets it go', () => {
   const repo = join(root, 'repo'), nexus = join(root, 'home'), bin = join(root, 'bin'), drop = join(repo, '.runtime/nexus')
   for (const d of [join(drop, 'results/unpacked'), join(nexus, 'bundles'), join(nexus, 'mira-queue/results'), bin]) mkdirSync(d, { recursive: true })
   writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\nshift\n[ -e "${root}/asleep" ] && { echo "no route" >&2; exit 255; }\ncd "${nexus}" && exec sh -c "$*"\n`)
@@ -30,6 +30,7 @@ test('only an old file that Nexus really has is listed as held twice, and nothin
   here('results/renamed.tgz', 3, 99, 'mira-queue/results/1224-1-capture-a b.tgz')
   here('results/same-size.tgz', 7, 99, 'mira-queue/results/same-size.tgz', 9)
   here('only.tar', 11, 99, null)
+  here('picture.png', 17, 99, 'mira-queue/results/picture.png')
   writeFileSync(join(drop, 'note.sh'), 'x\n'); hours(join(drop, 'note.sh'), 99)
   writeFileSync(join(drop, 'results/unpacked/frame.png'), noise(13))
   const bundle = (name, age) => {
@@ -40,7 +41,7 @@ test('only an old file that Nexus really has is listed as held twice, and nothin
 
   const all = () => readdirSync(root, { recursive: true }).filter((f) => !f.startsWith(join('repo', '.git'))).sort(), before = all()
   const tool = (...a) => spawnSync(process.execPath, [TOOL, ...a], { cwd: repo, env, encoding: 'utf8' }), twice = (r) => [...r.stdout.matchAll(/^twice .* GB {2}(.+?) {2}= /gm)].map((m) => m[1]).sort()
-  const later = (h) => tool('--at', new Date(Date.now() + h * 3_600_000).toISOString())
+  const later = (h, ...a) => tool('--at', new Date(Date.now() + h * 3_600_000).toISOString(), ...a)
   // Bug: a file pulled five minutes ago counted as days old, because the copy kept its date.
   assert.deepEqual([tool(), later(23)].map(twice), [[], []])
   assert.deepEqual([later(25), later(47)].map(twice), [['out.bundle'], ['out.bundle']])
@@ -48,13 +49,23 @@ test('only an old file that Nexus really has is listed as held twice, and nothin
   assert.deepEqual([r.status, r.stderr], [0, ''])
   assert.deepEqual(twice(r), ['out.bundle', 'results/renamed.tgz'])
   assert.match(r.stdout, /renamed\.tgz {2}= {2}mira-queue\/results\/1224-1-capture-a b\.tgz/)
-  for (const line of [/ 2 files .*would let go/, / 0 files .*too new/, / 2 files .*nowhere on Nexus/, / 2 files .*GitHub lacks/, / 1 files .*only counted/, / 1 folders .*unpacked/, /unpacked {2}.* results\/unpacked/]) assert.match(r.stdout, line)
+  for (const line of [/ 2 files .*would let go/, / 0 files .*too new/, / 2 files .*nowhere on Nexus/, / 2 files .*GitHub lacks/, / 1 files .*neither a bundle/, / 1 files .*only counted/, / 1 folders .*unpacked/, /unpacked {2}.* results\/unpacked/]) assert.match(r.stdout, line)
 
   // Without Nexus nothing is known to be held twice.
   writeFileSync(join(root, 'asleep'), '')
   const alone = later(49)
   assert.deepEqual([alone.status, alone.stdout], [1, ''])
-  assert.match(alone.stderr, /PROBLEM {2}Nexus could not be asked: no route/)
+  assert.match(alone.stderr, /PROBLEM {2}Nexus could not read the files: no route/)
   rmSync(join(root, 'asleep'))
   assert.deepEqual(all(), before)
+
+  // Bug: the rule deletes by a pretended time, in another folder, or more than the list names.
+  mkdirSync(join(repo, '.runtime/ledger')); writeFileSync(join(repo, '.runtime/ledger/local-rescue-skip.txt'), '#\n')
+  assert.deepEqual([later(49, '--delete').status, tool('--delete', '--folder', drop).status, tool('--delete').status], [1, 1, 0])
+  const clock = `data:text/javascript,const now=Date.now;Date.now=()=>now()+${49 * 3_600_000}`
+  const d = spawnSync(process.execPath, ['--import', clock, TOOL, '--delete'], { cwd: repo, env, encoding: 'utf8' })
+  assert.deepEqual([d.status, d.stderr], [0, ''])
+  const went = ['out.bundle', 'results/renamed.tgz'].map((f) => join('repo/.runtime/nexus', f))
+  assert.deepEqual(all().filter((f) => !/ledger|gone\.jsonl/.test(f)), before.filter((f) => !went.includes(f)))
+  assert.match(readFileSync(join(drop, 'gone.jsonl'), 'utf8'), /renamed\.tgz.*1224-1-capture-a b\.tgz/)
 })

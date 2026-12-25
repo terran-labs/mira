@@ -1,0 +1,119 @@
+// The one way a disk tool deletes a file here (#1063): only when its content is somewhere else, seen by
+// checksum right before it goes. A name, a size or a date is never proof. A file without proof stays.
+import { spawnSync } from 'node:child_process'
+import { appendFileSync, lstatSync, readdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { placesToSkip, run, SSH } from './lost-work.mjs'
+
+const READER = readFileSync(new URL('./contents.py', import.meta.url))
+const READ = 'import sys;exec(sys.stdin.buffer.read(int(sys.stdin.buffer.readline())))' // the reader's length, the reader, the question
+const PYTHON = '/usr/bin/python3' // the system's own: another one in the PATH may be a wrapper that prints
+
+/** What the reader found, by path: { size, sha256, blob, members, trouble }. `question` is described in contents.py. */
+export async function contents(question, { nexus = false } = {}) {
+  const input = Buffer.concat([Buffer.from(`${READER.length}\n`), READER, Buffer.from(JSON.stringify(question))])
+  const r = await (nexus ? run('ssh', [...SSH, `nice -n 10 ${PYTHON} -I -c '${READ}'`], { input, limitMs: 900_000 }) : run(PYTHON, ['-I', '-c', READ], { input, limitMs: 900_000 }))
+  if (r.code) throw new Error(`${nexus ? 'Nexus' : 'this Mac'} could not read the files: ${r.err.split('\n').at(-1) || `ended ${r.code}`}`)
+  return new Map(r.out.split('\n').filter(Boolean).map((l) => JSON.parse(l)).map(([path, size, sha256, blob, members, trouble]) => [path, { size, sha256, blob, trouble, members: members?.map(([name, bytes, sum, id]) => ({ name, size: bytes, sha256: sum, blob: id })) }]))
+}
+
+/** The names of every commit and every file content that a branch or tag on GitHub leads to now. */
+export async function onGitHub(main) {
+  const git = async (what, args, input) => { const r = await run('git', ['-C', main, ...args], { input, limitMs: 300_000 }); if (r.code) throw new Error(`${what}: ${r.err.split('\n')[0]}`); return r.out.split('\n').filter(Boolean) }
+  const tips = (await git('GitHub could not be asked', ['ls-remote', 'origin', 'refs/heads/*', 'refs/tags/*'])).map((l) => l.split('\t')[0])
+  const here = (await git('git could not look', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], tips.join('\n') + '\n')).filter((l) => / (commit|tag)$/.test(l)).map((l) => l.split(' ')[0])
+  return new Set(here.length ? await git('git could not list', ['rev-list', '--objects', '--no-object-names', '--stdin'], here.join('\n') + '\n') : [])
+}
+
+/** The groups, best proof first. `word` is no copy at all: a lane says that it can make the file again. */
+export const GROUPS = ['empty', 'nexus', 'github', 'word', 'here']
+
+/** By checksum, where a reading of Nexus or of kept folders here has each content: { at, sha256 } of the file that holds it. */
+export function shelf(read) {
+  const by = new Map()
+  for (const [at, f] of read) for (const c of [f, ...(f.members ?? [])]) if (c.size && c.sha256 && !by.has(c.sha256)) by.set(c.sha256, at)
+  return by
+}
+
+/**
+ * Where the content of one file is besides here: { group, at: [places] }, or null. An archive also counts when each
+ * file in it is somewhere: its group is then that of its weakest member.
+ */
+export function prove(f, { nexus = new Map(), github = new Set(), here = new Map(), word = false }) {
+  if (f.trouble && !f.sha256) return null
+  const one = (c) => (!c.size ? { group: 'empty' } : nexus.has(c.sha256) ? { group: 'nexus', at: nexus.get(c.sha256) } : github.has(c.blob) ? { group: 'github' } : here.has(c.sha256) ? { group: 'here', at: here.get(c.sha256) } : null)
+  const found = [one(f)].map((p) => p && { group: p.group, at: p.at ? [p.at] : [] })
+  if (f.members?.length) {
+    const all = f.members.map(one)
+    if (all.every(Boolean)) found.push({ group: GROUPS[Math.max(...all.map((p) => GROUPS.indexOf(p.group)))], at: [...new Set(all.map((p) => p.at).filter(Boolean))] })
+  }
+  if (word) found.push({ group: 'word', at: [] })
+  return found.filter(Boolean).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group))[0] ?? null
+}
+
+/** Why no tool may touch this path, or null. `root` is .runtime, `closed` places nobody opens, `worktrees` other than the main checkout. */
+export function refuse(path, { root, closed = new Set(), worktrees = new Set() }) {
+  const touches = (places) => { for (let p = path; p !== root; p = dirname(p)) if (places.has(p)) return true; return lstatSync(path).isDirectory() && [...places].some((p) => p.startsWith(`${path}/`)) }
+  if (!isAbsolute(path) || resolve(path) !== path) return 'it is not a whole, plain path'
+  if (!path.startsWith(`${root}/`)) return `it is not inside ${root}`
+  if (path.split('/').some((part) => part.startsWith('mira-rescue'))) return 'it is part of the rescue copies'
+  try { if (realpathSync.native(path) !== path) return 'a link or another spelling is part of the path' } catch { return 'it is not there' }
+  if (touches(closed)) return 'it touches a closed place'
+  if (touches(worktrees)) return 'it touches a git worktree'
+  return null
+}
+
+/** What no tool may touch, as it is now: the closed places, `keep`, and every git worktree but the main checkout. */
+export async function guardsOf(main, keep = []) {
+  const root = realpathSync.native(join(main, '.runtime')), r = await run('git', ['-C', main, 'worktree', 'list', '--porcelain'])
+  if (r.code) throw new Error('git could not list the worktrees')
+  const spelled = (path) => { try { return realpathSync.native(path) } catch { return path } } // as the disk has it: git keeps what was typed
+  const trees = r.out.split('\n\n').filter(Boolean).map((b) => ({ path: spelled(/^worktree (.+)$/m.exec(b)[1]), head: /^HEAD (.+)$/m.exec(b)?.[1], locked: /^locked/m.test(b) }))
+  return { root, closed: new Set([...placesToSkip(join(root, 'ledger', 'local-rescue.json')), ...keep]), worktrees: new Set(trees.slice(1).map((t) => t.path)), trees }
+}
+
+/** Every path under .runtime that some program has open now. Without an answer nothing may go. */
+export function openNow(root) {
+  const r = spawnSync('/usr/sbin/lsof', ['-n', '-P', '-w', '-Fn'], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 120_000 })
+  const names = (r.stdout ?? '').split('\n').filter((l) => l.startsWith('n/')).map((l) => l.slice(1))
+  if (!names.length) throw new Error('it is not known which files are open')
+  return new Set(names.filter((n) => n.startsWith(`${root}/`)))
+}
+
+/**
+ * Deletes files of a list, a few at a time: reads them and the places that prove them once more, and lets go only of
+ * one that is still the listed file with a proof in `groups`. Each row is { path, size, mtimeMs, ino, sha256, at, word }.
+ * What has gone is written to `log` at once, with the place of the other copy. Returns { gone, stays: [{ path, why }] }.
+ */
+export async function letGo(rows, { guards, groups, github, log, say = () => {} }) {
+  const gone = [], stays = []
+  for (let i = 0; i < rows.length;) {
+    const some = [], open = openNow(guards.root)
+    for (let bytes = 0; i < rows.length && some.length < 400 && (!some.length || bytes + rows[i].size < 500e6); i++) { some.push(rows[i]); bytes += rows[i].size }
+    const allowed = some.filter((f) => { const why = refuse(f.path, guards) ?? (open.has(f.path) ? 'a program has it open' : null); if (why) stays.push({ path: f.path, why }); return !why })
+    if (!allowed.length) continue
+    const places = [...new Set(allowed.flatMap((f) => f.at))], there = places.filter((p) => !isAbsolute(p)), beside = places.filter((p) => isAbsolute(p))
+    const mine = await contents({ whole: allowed.map((f) => f.path), open: true })
+    const here = shelf(beside.length ? await contents({ whole: beside, open: true }) : new Map()), nexus = shelf(there.length ? await contents({ whole: there, open: true }, { nexus: true }) : new Map())
+    for (const f of allowed) {
+      const now = mine.get(f.path), s = lstatSync(f.path, { throwIfNoEntry: false })
+      const same = now && s?.isFile() && !refuse(f.path, guards) && now.sha256 === f.sha256 && s.size === f.size && s.mtimeMs === f.mtimeMs && s.ino === f.ino
+      const proof = same && prove(now, { nexus, github, here, word: f.word })
+      if (!proof || !groups.includes(proof.group)) { stays.push({ path: f.path, why: !same ? 'it is not the file that was listed' : !proof ? 'its other copy is not there now' : `its proof is now only ${proof.group}` }); continue }
+      unlinkSync(f.path)
+      appendFileSync(log, `${JSON.stringify({ at: new Date().toISOString(), path: f.path, size: f.size, sha256: f.sha256, proof: proof.group, copy: proof.at.slice(0, 3), copies: proof.at.length })}\n`, { mode: 0o600 })
+      gone.push(f)
+    }
+    say(`${gone.length} files, ${(gone.reduce((n, f) => n + f.size, 0) / 1e9).toFixed(2)} GB gone, ${rows.length - i} still to look at`)
+  }
+  return { gone, stays }
+}
+
+/** Every plain file under a path, and what else lies there. Follows no link. */
+export function walk(path) {
+  const s = lstatSync(path)
+  if (s.isFile()) return { files: [{ path, size: s.size, mtimeMs: s.mtimeMs, ino: s.ino }], others: [] }
+  if (!s.isDirectory()) return { files: [], others: [path] }
+  const all = readdirSync(path).map((name) => walk(join(path, name)))
+  return { files: all.flatMap((a) => a.files), others: all.flatMap((a) => a.others) }
+}
