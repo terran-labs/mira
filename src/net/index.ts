@@ -150,6 +150,7 @@ export interface NetAudio {
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
   onLoadingAudioChange?: GameAudio['onLoadingAudioChange']
+  setSpeechPresence?: GameAudio['setSpeechPresence']
   play(sound: 'laserShot' | 'laserHit' | 'materialize', position?: { x: number; y: number; z: number }, options?: { level?: number }): void
   impact(strength: number, position?: { x: number; y: number; z: number }): void
   /**
@@ -246,9 +247,10 @@ export interface NetContext {
    * A start that takes the pad's place for this arrival, when the visit asked for one (`?meet=`).
    * The same safe start search runs round it, over the places it names `beside` it where somebody is there already.
    * Undefined, as it nearly always is, means the pad. `others` are the people already there. `again`: more of them have been heard
-   * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer.
+   * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer, and null takes
+   * it back for the pad.
    */
-  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | undefined
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -467,6 +469,7 @@ export class NetClient implements System {
           get voiceContext() { return audio.voiceContext },
           unlock: audio.unlock.bind(audio), attachSpeech: audio.attachSpeech.bind(audio),
           onLoadingAudioChange: audio.onLoadingAudioChange?.bind(audio),
+          setSpeechPresence: audio.setSpeechPresence?.bind(audio),
         },
         send: msg => this.send(msg), isHost: () => this.isHost,
         muted: peer => this.chat.muted.has(peer),
@@ -1891,7 +1894,8 @@ export class NetClient implements System {
     const on = this.bungee.hookedBy().length > 0
     if (on && !this.cordOnUs && this.cordHints < 2 && this.mode === MODE_EXPLORE) {
       this.cordHints++
-      const touch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0
+      // What the player's hands are on now: a laptop with a touchscreen has no BRAKE button under its keys (#972, ui/TouchControls.ts).
+      const touch = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-touch-in-use')
       this.event(touch ? 'A cord is on you: double tap BRAKE to break free' : 'A cord is on you: double tap Shift (brake) to break free')
     }
     this.cordOnUs = on
@@ -2336,7 +2340,6 @@ export class NetClient implements System {
   private readonly botKinds = new Map<number, string>()
   private lastPlayerTeleportSeq = 0
   private lastBotTeleportSeq?: WeakMap<Vehicle, number>
-  private forcedBotTeleport?: WeakSet<Vehicle>
 
   private vehicleState(vehicle: Vehicle) {
     // One spare state bit, read by kind: the hovercraft's submarine mode, a rider's wave (#889).
@@ -2386,7 +2389,7 @@ export class NetClient implements System {
     const seq = bot.teleportSeq ?? 0
     const seqMap = this.lastBotTeleportSeq ??= new WeakMap()
     const prevSeq = seqMap.get(bot)
-    const teleported = Boolean(this.forcedBotTeleport?.delete(bot)) || (prevSeq !== undefined && seq !== prevSeq)
+    const teleported = prevSeq !== undefined && seq !== prevSeq
     seqMap.set(bot, seq)
     if (bot.state) {
       const m = this.botWireOf(id, t, bot)
@@ -2438,7 +2441,8 @@ export class NetClient implements System {
         // The pads the bot manager itself uses (BotBrain): one past the bot's index.
         const s = this.ctx.terrain.spawnPoint(id - BOT_ID_BASE + 1)
         bot.teleport(s.position, s.heading)
-        ;(this.forcedBotTeleport ??= new WeakSet()).add(bot)
+        // Marked for guests, and any cord or tow on it lets go (#1201).
+        bot.teleportSeq++
       }
     }
   }
@@ -2921,8 +2925,8 @@ export class NetClient implements System {
   private besideStart?: readonly { x: number; z: number }[]
   private askedStart(occupants: readonly MaterializationOccupant[], again = false) {
     const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
-    if (start || !again) this.besideStart = start && (start.beside ?? [])
-    return start
+    if (start !== undefined || !again) this.besideStart = start ? start.beside ?? [] : undefined
+    return start === null ? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0) : start
   }
 
   private placePlayerAtMaterialization(
