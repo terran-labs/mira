@@ -21,7 +21,7 @@ import { clearRetired, freeRetired, retire, type RetireRenderer } from '../../co
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { params as gameParams, type ParamDef } from '../../../shared/params'
-import { cloneStressCopy, countStats, FLOOR_NAMES, motorKind, parseLabParams, pickAutoLod, resolveLod, RollingAverage, stageFraming, STRESS_COUNTS, stressGrid, VIEW_NAMES, visibleBounds, type FloorName, type ViewName } from './logic'
+import { cloneStressCopy, countStats, FLOOR_NAMES, frontGridDistance, motorKind, parseLabParams, pickAutoLod, resolveLod, RollingAverage, stageFraming, STRESS_COUNTS, stressGrid, VIEW_NAMES, visibleBounds, type FloorName, type ViewName } from './logic'
 import { stageForView, studyStages } from './presentation'
 import { exhibits, failures } from './registry'
 import { Studio } from './studio'
@@ -248,6 +248,7 @@ async function main(): Promise<void> {
   let floorChosen = params.floor !== undefined
   const study = () => session && stageForView(session.exhibit.id, session.group, side)
   let turntable = false
+  let portraitDecks = false
   let stress = 1
   let paint: [number, number] | null = params.color ? [params.color.body, params.color.accent ?? 0x15171a] : null
   let currentView: ViewName = params.view ?? 'Front'
@@ -365,6 +366,7 @@ async function main(): Promise<void> {
       }
       if (!detailChosen) lodChoice = nextStage ? 0 : -1
       teardown()
+      studio.setSlate(next.vehicle === 'opal')
       const exhibit = exhibits.find(e => e.id === next.vehicle)!
       const vehicle = tree.flatMap(s => s.vehicles).find(v => v.id === next.vehicle)!
       const designs = vehicle.groups.find(g => g.name === next.group)?.designs ?? vehicle.designs
@@ -540,7 +542,7 @@ async function main(): Promise<void> {
     const view = ui.section('opt:view', 'View')
     const presets = ui.el('div', 'row buttons')
     handles.views = VIEW_NAMES.map(name => { const b = ui.button(name, () => api.view(name), 'btn small'); presets.append(b); return b })
-    handles.turntable = ui.toggle('Turntable', turntable, on => { turntable = on; refresh() })
+    handles.turntable = ui.toggle('Turntable', turntable, on => api.setTurntable(on))
     handles.cockpit = ui.toggle('Cockpit', cockpit.on, on => void setCockpit(on))
     handles.cockpit.root.hidden = side || stress > 1 || !model?.cockpit
     handles.floor = ui.segmented('Floor', FLOOR_NAMES, FLOOR_NAMES.indexOf(studio.floor), i => api.setFloor(FLOOR_NAMES[i]))
@@ -759,11 +761,15 @@ async function main(): Promise<void> {
 
   const scratch = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), dir: new THREE.Vector3(), q: new THREE.Quaternion(), box: new THREE.Box3() }
   /** Distance at which a sphere of this radius fills the narrower side of the free area. */
-  const framing = (radius: number, requested?: number) => {
+  const framing = (radius: number, requested?: number, gridDirection?: THREE.Vector3) => {
     const [vw, vh] = viewSize()
     const perPixel = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, vh + coverBottom + coverTop)
-    const half = Math.max(1, Math.min(vh - coverBottom - coverTop, vw - coverLeft)) / 2 * perPixel
-    return stageFraming(radius, half, !!study() && side, requested)
+    const halfWidth = Math.max(1, vw - coverLeft) / 2 * perPixel
+    const halfHeight = Math.max(1, vh - coverBottom - coverTop) / 2 * perPixel
+    if (gridDirection && requested === undefined) {
+      requested = frontGridDistance(scratch.box.getSize(scratch.a), gridDirection, halfWidth, halfHeight)
+    }
+    return stageFraming(radius, Math.min(halfWidth, halfHeight), !!study() && side, requested)
   }
   const fitDistance = (radius: number) => framing(radius).distance
   /** Centre and radius of what is on stage, in world space. */
@@ -802,7 +808,7 @@ async function main(): Promise<void> {
     dir.normalize()
     const centre = new THREE.Vector3()
     const radius = stageBounds(centre)
-    const { distance: d, maxDistance, far } = framing(radius, distance)
+    const { distance: d, maxDistance, far } = framing(radius, distance, front && portraitDecks && !turntable ? dir : undefined)
     controls.maxDistance = maxDistance
     if (camera.far !== far) { camera.far = far; camera.updateProjectionMatrix() }
     controls.target.copy(centre)
@@ -918,6 +924,7 @@ async function main(): Promise<void> {
     const width = Math.max(...shown.map(x => x.size.x))
     const spacing = width + (study() ? Math.min(1.4, width * .5) : 1.4)
     const grid = twoRows()
+    portraitDecks = grid && session?.exhibit.id === 'board'
     const depth = grid ? Math.max(...shown.map(x => x.size.z)) * 1.3 : 0
     entries.forEach(x => {
       const index = shown.indexOf(x)
@@ -937,7 +944,11 @@ async function main(): Promise<void> {
         copies.add(copy)
       }
     }
-    studio.fitShadow(stress > 1 ? Math.sqrt(stress) * (e.size.z + 1.2) : side ? entries.length * spacing / 2 + 2 : Math.max(e.size.x, e.size.z) + 2)
+    const halfWidth = stress > 1 ? Math.sqrt(stress) * (e.size.z + 1.2) : side ? entries.length * spacing / 2 + 2 : Math.max(e.size.x, e.size.z) + 2
+    // Include the height above the floor as well as the full spread of the Opal hulls.
+    const centre = new THREE.Vector3()
+    const raisedRadius = session?.exhibit.id === 'opal' ? stageBounds(centre) + centre.length() : 0
+    studio.fitShadow(halfWidth, raisedRadius)
     frameTime.reset(); cpuTime.reset()
   }
 
@@ -1026,7 +1037,12 @@ async function main(): Promise<void> {
       }
       refresh()
     },
-    setTurntable(on: boolean) { turntable = on; refresh() },
+    setTurntable(on: boolean) {
+      if (turntable === on) return
+      turntable = on
+      if (portraitDecks && on) refit()
+      refresh()
+    },
     /** Shows or hides the sidebar (on a phone, opens or closes the sheet). */
     sidebar(open: boolean) { setCollapsed(!open) },
     /** Sets a game parameter by id, or resets it with no value. */
@@ -1154,7 +1170,8 @@ async function main(): Promise<void> {
     } else { state.throttle = 0; state.steer = 0; state.pitch = 0; state.yaw = 0 }
     // The idle show: a slow turn, and now and then the camera rises or dips. Any input ends it
     // at once and leaves the camera where it is.
-    const showing = idleNow && !cockpit.on && controls.enabled
+    // Keep the narrow decks in their comparison slots until the user starts the turntable.
+    const showing = idleNow && !cockpit.on && controls.enabled && !portraitDecks
     if (!showing) idleAmount = 0
     else {
       if (idleAmount === 0) { idleTime = 0; idlePhi = spherical.setFromVector3(scratch.a.subVectors(camera.position, controls.target)).phi }

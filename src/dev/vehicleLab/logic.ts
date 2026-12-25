@@ -107,6 +107,27 @@ export function stageFraming(radius: number, halfSpan: number, comparison: boole
   return { distance, maxDistance, far: Math.max(300, maxDistance + radius * 2) }
 }
 
+/** A stationary front view can fit a long, narrow grid to each screen axis separately. */
+export function frontGridDistance(size: THREE.Vector3, direction: THREE.Vector3, halfWidth: number, halfHeight: number) {
+  const sin = Math.abs(direction.y), cos = Math.abs(direction.z)
+  const depth = (size.y * sin + size.z * cos) / 2
+  const height = size.y * cos + size.z * sin
+  return depth + 1.08 * Math.max(size.x / halfWidth, height / halfHeight) / 2
+}
+
+export const STUDIO_FLOOR_RADIUS = 90
+
+/** Moving the key back along its ray keeps the lighting angle while clearing high hulls. */
+export function stageShadow(halfWidth: number, raisedRadius = 0) {
+  const key = new THREE.Vector3(-7, 14, -6)
+  const radius = Math.max(4, halfWidth, raisedRadius)
+  if (raisedRadius) key.setLength(key.length() + raisedRadius)
+  // The receiving surface must extend beyond the outermost projected shadow.
+  const far = Math.max(40 + radius, key.length() + raisedRadius * 2)
+  const floorScale = Math.max(1, 3 * raisedRadius / STUDIO_FLOOR_RADIUS)
+  return { key, radius, far, floorScale }
+}
+
 /** Camera heights (m above the floor) between which the floor fades in; see floorOpacity(). */
 export const FLOOR_FADE = { clear: .2, solid: 1.4 }
 /**
