@@ -122,6 +122,10 @@ interface SwimOptions {
   /** Tilt cross sections to follow a curved centreline, e.g. the grazer's lower lip. */
   pitch?: (x: number, y: number) => number
   flank?: (x: number) => number
+  /** Redistribute samples around a section, e.g. to follow a jaw at every distance. */
+  latitude?: (angle: number, around: number, x: number, y: number, height: number) => number
+  /** Sculpt the shared vertices themselves so relief stays attached during a bend. */
+  contour?: (p: THREE.Vector3, top: number, side: number, level: number) => void
   detail?: [Detail, Detail, Detail]
   /** Local movement within the continuous surface, such as a beluga's melon. */
   flex?: { bone: THREE.Group, weight: (x: number, y: number, z: number) => number }
@@ -176,6 +180,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
         angle = side * (theta < centre ? theta*target/centre :
           target + (theta-centre)*(Math.PI-target)/(Math.PI-centre))
       }
+      if (options.latitude) angle = options.latitude(angle, around, x, y, h)
       // Round the boundary of the opening into an ellipse on the surface,
       // retaining the same indices as its neighbours on the trunk.
       for (const h0 of holes) {
@@ -192,6 +197,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
       const top = Math.cos(angle), side = Math.sin(angle)
       const pitch = options.pitch?.(x,y) ?? 0
       p.set(x - Math.sin(pitch)*h*top,y + Math.cos(pitch)*h*top,w*side)
+      options.contour?.(p, top, side, level)
       return ids[k] = point(p.x,p.y,p.z,paint(p,top,side,i/count))
     }
     const holes = fins.map(fin => {
