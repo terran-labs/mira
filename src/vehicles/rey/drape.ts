@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { faceDirection, vec3 } from 'three/tsl'
-import { reyClothValue } from './params'
+import { reyCapeDrape, reyClothValue } from './params'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
 import type { ReyStopMotion } from './footGait'
@@ -85,7 +85,7 @@ export class ReyDrape {
   private clearance = 0
   private tow = 0
 
-  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso' | 'chest' | 'back' | 'tail'>, level: 0 | 1) {
+  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso' | 'chest' | 'back' | 'tail' | 'leftArm' | 'rightArm'>, level: 0 | 1) {
     this.detail = DETAIL[level]
     this.restTail = TAILS[level]
     this.capeFolds = CAPE_FOLDS[level]
@@ -237,6 +237,10 @@ export class ReyDrape {
     const airflow = Math.min(1, speed / 22)
     const flutter = 0.008 + airflow * 0.049
     const phaseSin = Math.sin(this.phase), phaseCos = Math.cos(this.phase)
+    // Let each upper arm lift its own binding for a wave or a board balance.
+    const amount = reyCapeDrape.value
+    const left = amount * (1 - smoothstep(Math.abs(this.rig.leftArm.shoulder.rotation.z), .27, 1.24))
+    const right = amount * (1 - smoothstep(Math.abs(this.rig.rightArm.shoulder.rotation.z), .27, 1.24))
     for (let col = 0; col <= width; col++) {
       const u = 2 * col / width - 1
       const edge = u * u
@@ -248,9 +252,10 @@ export class ReyDrape {
       const rootX = COLLAR.radiusX * Math.sin(angle)
       const rootZ = COLLAR.z + COLLAR.radiusZ * Math.cos(angle)
       const wrap = smoothstep(Math.abs(u), .56, 1)
+      const fallOverArm = (u < 0 ? left : right) * smoothstep(Math.abs(u), .76, 1)
       const shoulderX = 0.30 * u
-      const shoulderY = 0.37 - 0.026 * edge
-      const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow
+      const shoulderY = 0.37 - 0.026 * edge - .026 * fallOverArm
+      const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow - .048 * fallOverArm
       for (let row = 0; row <= shoulder; row++) {
         const index = row * columns + col
         const t = row / shoulder
@@ -260,12 +265,16 @@ export class ReyDrape {
         const crest = .057 * wrap * roll * roll * smoothstep(t, .22, .64)
         const lip = smoothstep(Math.abs(u), .81, 1) * roll * roll
         const ridge = wrap * (1 - smoothstep(Math.abs(u), .79, .97)) * roll
+        // Roll over the outer sleeve before returning to the hanging panel.
+        // Moving the cloth out first leaves room for the round of the deltoid.
+        const over = fallOverArm * smoothstep(t, .32, .69) * (1 - smoothstep(t, .73, 1))
         const pleat = foldDepth[index] * t * t
         // The open edges turn forward onto the yoke, over the shoulder and then rearward.
         // The back of the collar hangs rearward from its first row.
         this.write(index, this.torsoMatrix,
-          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t) + .019 * u * lip,
-          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat + .022 * ridge - .014 * lip,
+          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t) + .019 * u * lip + .016 * u * over,
+          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat
+            + (.022 - .012 * amount) * ridge - .014 * lip - .047 * over,
           cubic(rootZ, lerp(rootZ + .045, -.159, wrap), lerp(shoulderZ - .055, -.080, wrap), shoulderZ, t)
             + pleat * (1 - 1.45 * wrap * roll))
       }
