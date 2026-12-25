@@ -491,7 +491,8 @@ def needs_of(job, said):
     if said is None and nexus_keep.may_read_any(text):
         sys.exit("this job or a script of it speaks of the queue's own folder and not only of results that it names in full, so it may read any old one, and those lose their pictures "
                  f"after a while. Nothing was added. {how}{' It names these itself, and they count in any case: ' + ' '.join(sorted(named)) if named else ''}")
-    for i in sorted(set(said or ()) | (named if said is None else set())):
+    missing = set(re.findall(r'mira-queue/+results/+(' + nexus_keep.RESULT + ')', text)) - named if said is None else ()
+    for i in sorted({*(said if said is not None else named), *missing}):
         if (RESULTS / f'{i}{nexus_keep.THIN}').exists() and not there(i):
             sys.exit(f'the pictures of {i} were removed, so nothing was added. The rest is in ~/mira-queue/results/{i}{nexus_keep.THIN}, and its first file says how to make them again. If the rest is enough, read that one and say --needs none')
         if not (there(i) or comes(i)):
@@ -1464,7 +1465,7 @@ def work(hours, memory):
                 elif time.time() - held_at > HOLD_S or hold['empty'] and time.time() - hold['empty'] > HOLD_EMPTY_S:
                     print(f"[queue {time.strftime('%H:%M:%S')}] {hold['id']} held the line for {(time.time() - held_at) / 60:.0f} minutes: load {load_now():.0f}, {len(kinds)} of ours still running", flush=True)
                     hold = cost_next = None
-            nexus_space.stays_open(held=not short and bool(why or hold or emptying or 'cost' in kinds))
+            nexus_space.stays_open(held=not short and bool(hold or emptying or 'cost' in kinds))
             if why or short:
                 by, says = '+'.join(filter(None, ('space' if short else '', by))), ' and '.join(filter(None, (short, why)))
                 if not gate or gate['by'] != by:  # once for each hold, and again when what holds it changes

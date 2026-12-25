@@ -95,10 +95,14 @@ sed -i '' 's/^TIDY_AFTER_S, TIDY_SHORT_S = 60, 300/TIDY_AFTER_S, TIDY_SHORT_S = 
 ( seen '[ -e "$Q/done/waits.json" ]'; sleep 2.5; queue drain ) & queue work --hours 0.03 --memory 40 > "$H/lifts.log"; wait; unset NEXUS_TIDY_THIN_S
 ok 'a disk stop lifts by itself when an archive reaches its age meanwhile' '[ "$(rc waits)" = 0 ] && [ -e "$Q/results/$ID.no-pictures.tar.gz" ] && grep -q "held: our home folder holds 1[4-9] GiB, and 1[02] is the most" "$H/lifts.log" && [ "$(grep -n "^took the pictures out of 1 archives" "$H/lifts.log" | cut -d: -f1)" -lt "$(grep -n "waits .*started" "$H/lifts.log" | cut -d: -f1)" ]'
 rm "$H/bin/du" "$Q/space.json"
-# holds <what is free>: the line is held by busy cores for some seconds. How long could jobs start?
+# A measurement has the machine alone for six seconds: of those the clock may count the two until the worker looks again.
+rm -f "$Q/open.json"; echo '200 298' > "$H/free"; J lonely 6 capture '' ',"alone":true'; ( seen '[ -e "$Q/done/lonely.json" ]'; queue drain ) & queue work --hours 0.02 --memory 40 > "$H/lonely.log"; wait
+python3 -I -c 'import json, sys; q = sys.argv[1]; j = json.load(open(f"{q}/done/lonely.json")); print("counted", *(round(x, 1) for x in (sum(max(0, min(e, j["finished"]) - max(b, j["started"])) for b, e in json.load(open(f"{q}/open.json"))), j["finished"] - j["started"])))' "$Q" > "$H/counted.txt" 2>/dev/null
+ok 'while a measurement has the machine alone, the clock of the pictures stands still' 'awk "/^counted/ && \$2 < 3 && \$3 > 5.5 {f = 1} END {exit !f}" "$H/counted.txt"'
+# holds <what is free>: the line is held by busy cores for some seconds.
 holds() { rm -f "$Q/open.json"; echo "$1" > "$H/free"; J held 0; ( sleep 6; queue drain ) & NEXUS_BUSY_LIMIT=0 NEXUS_FAST_SLOTS=0 queue work --hours 0.01 --memory 40 > "$H/held.log"; wait; rm -f "$Q/waiting/held.json" "$Q"/done/held.json; }
-holds '200 298'; ok 'while busy cores hold the line, the clock of the pictures stands still' 'grep -q "held: .* cores are busy" "$H/held.log" && [ ! -e "$Q/open.json" ]'
-holds '20 298'; ok 'and it goes on when the disk is short as well' 'grep -q "held: 20.0 of 298 GiB are free, .* and .* cores are busy" "$H/held.log" && [ -e "$Q/open.json" ]'
+holds '200 298'; ok 'while busy cores hold the line it goes on' 'grep -q "held: .* cores are busy" "$H/held.log" && [ -e "$Q/open.json" ]'
+holds '20 298'; ok 'and when the disk is short as well' 'grep -q "held: 20.0 of 298 GiB are free, .* and .* cores are busy" "$H/held.log" && [ -e "$Q/open.json" ]'
 rm "$Q/keep.jsonl"; cp "$H/whole.py" "$H/mira-runner/nexus-queue.py"; queue space set home_gib=100 -- a test > /dev/null; rm -f "$Q/space.json"
 
 # Side by side: 32 GiB are free, each run counts for one until it ends, so two or three go together and never four.

@@ -26,8 +26,8 @@ node_modules is not noticed, and goes with it. A job that puts the folder togeth
 `~/mira-builds/$1` or join(home, 'mira-builds', sha), keeps only the builds whose commit stands somewhere in what it says.
 
 An archive over 10 MB loses its pictures and clips 12 hours after its job ended (`pictures_hours`; the owner, 24 December 2026), and nothing else:
-PICTURES below are the endings that go. Only hours count in which jobs could start, and not those in which no worker ran or the line was held; a
-disk stop is no such hold. The rest is then <id>.no-pictures.tar.gz, and <id>.tgz is gone, so a job that did not say what it needs stops with "no
+PICTURES below are the endings that go. The hours do not count in which no worker ran or a measurement had the machine alone; those count in which
+the disk or busy cores held the line. The rest is then <id>.no-pictures.tar.gz, and <id>.tgz is gone, so a job that did not say what it needs stops with "no
 such file" and does not compare nothing with nothing. PICTURES-REMOVED.txt, the first file in it, lists what went and how the job was asked for,
 and ~/mira-queue/pictures-removed.tsv has the old sha256. One stays whole when a thread keeps it, when it is locked, when a waiting or running job
 needs it (`add --needs`, and every id that its command or scripts name), when it is no result of the queue's, when its commit is on no branch here
@@ -550,7 +550,7 @@ def tidy_archives(look):
                     thinned(f, new, gone, asked)
                     ready.append((f, new, was, len(gone), nexus_keep.sha256(f)))
                     taken += 1
-                    if len(ready) == THIN_AT_ONCE:
+                    if len(ready) >= THIN_AT_ONCE:
                         put_in_place()
                 if gone:
                     continue
