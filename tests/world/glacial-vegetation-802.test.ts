@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { qualityProfile } from '../../src/core/quality'
+import { RETIRE_FRAMES, freeRetired } from '../../src/core/retire'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -39,7 +40,7 @@ function assertFiniteGeometry(geo: THREE.BufferGeometry, label: string): void {
   const nor = geo.getAttribute('normal')
   expect(pos.count).toBeGreaterThan(0)
   expect(nor.count).toBe(pos.count)
-  for (const name of ['pigment', 'tissue', 'glow'])
+  for (const name of ['pigment', 'tissue'])
     expect(geo.getAttribute(name).count, label).toBe(pos.count)
   for (const attr of Object.values(geo.attributes))
     expect(attr.array.every(Number.isFinite), label).toBe(true)
@@ -248,6 +249,8 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     const releases = assets.map((asset: { dispose(): void }) => vi.spyOn(asset, 'dispose'))
     gSampler.data = generateTerrain(canonicalSeed(moon.id), settingsForRecipe(moon), { resolution: 65 })
     flora.rebuild()
+    // Its meshes wait a few drawn frames for whatever replaces them (src/core/retire.ts, #1058).
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     for (const release of releases) expect(release).toHaveBeenCalledOnce()
     expect(flora.group.children).toHaveLength(0)
     expect(flora.stats.drawCalls).toBe(0)

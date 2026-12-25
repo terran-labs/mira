@@ -413,6 +413,14 @@ const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false
 
 const GUIDE_EDGE = 'rgba(14, 9, 2, .8)'
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
+/** The sky floor's orbit, map units from the mark's centre: x, y pairs round an oval leaning up to the right. */
+const orbitAt = (a: number): [number, number] => {
+  const x = 9.2 * Math.cos(a), y = 4 * Math.sin(a), c = Math.cos(.49), s = Math.sin(.49)
+  return [x * c + y * s, y * c - x * s]
+}
+const ORBIT = Array.from({ length: 28 }, (_, i) => orbitAt(i / 28 * Math.PI * 2)).flat()
+/** x, y and radius of its stones: the centre, the larger world at the upper right and the smaller across from it. */
+const ORBIT_STONES = [0, 0, 2.7, ...orbitAt(-.35), 2.5, ...orbitAt(2.55), 1.6]
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
 const MARK_SHADOW = .3, RIM_EDGE = .8
 /** Mix steps from the paint toward black (negative) or white (positive): the facet shades. */
@@ -483,12 +491,24 @@ export class Minimap {
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
   private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  // Chime in profile. The crest sweeps back to the flared mouth of the horn.
+  private readonly chime = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-8 8 C0 6 -5 -2 1 -4.8 Q-4 -5 -7 -3.8 Q-8.8 -5 -7.5 -9.4 Q-3.5 -7 2.3 -7 Q5 -7 6 -4.6 ' +
+    'Q12 -1.2 5.4 -2 C-.1 -3 3 11 -8 9Z M5 -4.6 A1.1 1.1 0 1 0 2.8 -4.6 A1.1 1.1 0 1 0 5 -4.6Z')
+  // Waft bellflower with a ruff above the eyes and a flared hem.
+  private readonly waft = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-1.95 -6 Q-3.9 -6.9 -4.3 -9 Q-2.3 -8.2 -1.4 -8.8 Q0 -10.3 1.4 -8.8 Q2.3 -8.2 4.3 -9 Q3.9 -6.9 1.95 -6 ' +
+    'C6 -4.4 4.6 1 7.2 3.6 Q8.7 5.7 5 5 Q1.8 4.3 1 5.4 Q-.6 6.7 -2.5 5.4 Q-3.4 4.5 -5 5 Q-8.7 5.7 -7.2 3.6 ' +
+    'C-4.6 1 -6 -4.4 -1.95 -6Z M-.5 -1.7 A1.67 1.4 0 1 0 -3.84 -1.7 A1.67 1.4 0 1 0 -.5 -1.7Z ' +
+    'M1.4 -1.6 A1.43 1.3 0 1 0 4.26 -1.6 A1.43 1.3 0 1 0 1.4 -1.6Z')
   // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
   private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
     'Q-2.4 7.4 -4.2 5.4 Q-6.6 4.2 -6.2 1.6 Q-7.6 -.4 -5.9 -2.2 Q-5.6 -5.6 -2.6 -6.6 Q-1.2 -6.9 0 -8.2Z')
   private readonly yetiFace = typeof Path2D === 'undefined' ? null : new Path2D(
-    'M0 -3.4 Q3.6 -3.6 3.8 -.2 Q3.6 3.6 0 4.0 Q-3.6 3.6 -3.8 -.2 Q-3.6 -3.6 0 -3.4Z')
+    'M0 -4.3 Q4.2 -4.3 4.3 -.6 Q4 3.8 0 4.1 Q-4 3.8 -4.3 -.6 Q-4.2 -4.3 0 -4.3Z')
+  private readonly yetiEyes = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-3.55 -.8 A1.45 1.65 0 1 0 -.65 -.8 A1.45 1.65 0 1 0 -3.55 -.8Z M.65 -.8 A1.45 1.65 0 1 0 3.55 -.8 A1.45 1.65 0 1 0 .65 -.8Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -921,7 +941,7 @@ export class Minimap {
       const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.sharkPlace)
       if (at.distance <= rimDistance) this.drawShark(ctx, at, m)
     }
-    // World-agnostic large wildlife marks (Alpine deer today; future bears, elk, etc.).
+    // Animals and peoples share the Wildlife switch.
     // Never emits rim edge arrows; fades out smoothly before the rim ring.
     this.wildlifeMarks.update(size, mapWildlife.value)
     const rimFadeBand = HANDOVER * (size * (1 / UNITS))
@@ -1216,7 +1236,7 @@ export class Minimap {
   /**
    * 3-tier procedural landmark icons inside the minimap (#557), strictly zero allocations:
    *   Tier 1 (`base`, `sanctuary`): ~1.35x architectural 8-point citadel / girih star beacon.
-   *   Tier 2 (`shipwreck`, `monument`, `grove`): medium subtype-specific exploration glyphs.
+   *   Tier 2 (`shipwreck`, `skyfloor`, `monument`, `grove`): medium subtype-specific exploration glyphs.
    *   Tier 3 (`spring`, `ramp`, `minor`): ~0.7x compact local pips (ripple ring, directional chevron, diamond).
    */
   private drawLandmarkIcon(ctx: CanvasRenderingContext2D, s: Slot, x: number, y: number, alpha: number, m: number): void {
@@ -1290,6 +1310,23 @@ export class Minimap {
       ctx.beginPath(); ctx.arc(x, y + 1.8 * m, 3.2 * m, Math.PI * .18, Math.PI * .82); ctx.stroke()
       ctx.fillStyle = '#ffffff'
       ctx.beginPath(); ctx.arc(x, y - 3.0 * m, 1.1 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'skyfloor') {
+      // Tier 2: the whales' sky floor (#1089), worlds going round: a centre stone, a tilted orbit and
+      // two worlds on it. No ring with a dot: that is the guide marker, and a hot spring.
+      ctx.globalAlpha = alpha * .42; ctx.drawImage(this.glow(color), x - 10 * m, y - 10 * m, 20 * m, 20 * m)
+      ctx.beginPath()
+      for (let i = 0; i < ORBIT.length; i += 2) ctx.lineTo(x + ORBIT[i] * m, y + ORBIT[i + 1] * m)
+      ctx.closePath()
+      ctx.globalAlpha = alpha; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 3.2 * m; ctx.stroke()
+      ctx.strokeStyle = color; ctx.lineWidth = 1.5 * m; ctx.stroke()
+      for (let i = 0; i < ORBIT_STONES.length; i += 3) {
+        const px = x + ORBIT_STONES[i] * m, py = y + ORBIT_STONES[i + 1] * m, r = ORBIT_STONES[i + 2] * m
+        ctx.fillStyle = HAIRLINE; ctx.beginPath(); ctx.arc(px, py, r + .8 * m, 0, Math.PI * 2); ctx.fill()
+        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill()
+      }
       ctx.globalAlpha = 1
       return
     }
@@ -1432,17 +1469,32 @@ export class Minimap {
       return
     }
     if (kind === 'yeti') {
-      if (this.yetiHead && this.yetiFace) {
-        const scale = .95 * m
+      if (this.yetiHead && this.yetiFace && this.yetiEyes) {
+        // Keep the two eyes distinct even on a desktop with one device pixel per CSS pixel.
+        const scale = 1.2 * m
         ctx.scale(scale, scale)
-        // Pale fur with a dark outline that holds against snow, and the bare slate face inside it.
         ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
         ctx.lineWidth = 2.4
         ctx.stroke(this.yetiHead)
         ctx.fillStyle = '#f4f1e8'
         ctx.fill(this.yetiHead)
-        ctx.fillStyle = '#56657a'
+        ctx.fillStyle = '#82a5ca'
         ctx.fill(this.yetiFace)
+        ctx.fillStyle = '#0b1726'
+        ctx.fill(this.yetiEyes)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'chime' || kind === 'waft') {
+      const icon = kind === 'chime' ? this.chime : this.waft
+      if (icon) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
+        ctx.lineWidth = 2.4
+        ctx.stroke(icon)
+        ctx.fillStyle = kind === 'chime' ? '#ffce68' : '#dff0c0'
+        ctx.fill(icon)
       }
       ctx.restore()
       return
@@ -1512,7 +1564,10 @@ export class Minimap {
       return
     }
     if (s.kind === 'landmark') {
-      this.drawLandmarkIcon(ctx, s, x, y, 1, m)
+      // Under the guide marker only scraps of the orbit would show, so it steps aside while that is on it.
+      const g = s.landmark === 'skyfloor' && mapGuide.value ? this.guide : null
+      const aside = g && Math.abs(g.x - s.x) < 1 && Math.abs(g.z - s.z) < 1 ? Math.min(1, this.guideShown) : 0
+      if (aside < 1) this.drawLandmarkIcon(ctx, s, x, y, 1 - aside, m)
       return
     }
     if (s.kind === 'zone') {
