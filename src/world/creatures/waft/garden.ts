@@ -73,7 +73,10 @@ export function createGardener(ctx: WorldFaunaContext) {
     const range = faunaRange.value
     const near = route && range > 0 && Math.hypot(nearestImage(route.site.x, eye.x, data.size) - eye.x,
       nearestImage(route.site.z, eye.z, data.size) - eye.z) < 130 * range
-    const poses = near && pending && route ? route.pairAt(held, worldVehicles(), data.size) : undefined
+    const visitors = near && pending && route ? worldVehicles() : undefined
+    const poses = visitors && route
+      ? route.pairAt(held, visitors, data.size, route.welcome(held, visitors, data.size))
+      : undefined
     if (poses) pending = false
     for (const [i, resident] of residents.entries()) {
       const { body, point, pool, strength, patch } = resident
@@ -99,6 +102,7 @@ export function createGardener(ctx: WorldFaunaContext) {
         task.approach = now.approach
         task.turnLag = now.turnLag
         task.greeting = now.greeting
+        task.wave = now.wave
         task.waiting = now.waiting
         root.rotation.y = now.yaw
         const y = ground(point.x, point.z)

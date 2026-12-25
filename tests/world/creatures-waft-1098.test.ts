@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { BOT_ID_BASE } from '../../shared/protocol'
+import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { GLSLNodeBuilder, NodeBuilder, PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3, WGSLNodeBuilder } from 'three/webgpu'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX } from '../../src/vehicles/effects/lampDarkGround'
@@ -141,6 +144,64 @@ it('follows the same two caps for a late joiner and gives room without missing a
     }
   }
   expect(seen.size).toBe(2)
+})
+
+it('greets a driver who stops once, never a bot or a passing car', () => {
+  const plan = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
+  const start = 2 - plan.group.phase + plan.group.cycle
+  const driver = { id: 7, x: plan.eye.x, z: plan.eye.z, y: .8, vx: 0 }
+  const bot = { ...driver, id: BOT_ID_BASE }
+  const passing = { ...driver, id: 8, vx: 5 }
+  for (let t = start; t <= start + 3; t += .25) {
+    expect(plan.welcome(t, [bot, passing], 1024)).toBeUndefined()
+  }
+  const visitors = [bot, passing, driver]
+  expect(plan.welcome(start + 3, visitors, 1024)).toBeUndefined()
+  const visit = plan.welcome(start + 5, visitors, 1024)!
+  expect(visit.who).toBe(driver.id)
+  const t = (visit.start + visit.end) / 2
+  const distance = (p: Vector3) => Math.hypot(p.x - driver.x, p.z - driver.z)
+  const home = plan.at(t, visitors, 1024).position.clone()
+  const [host, other] = plan.pairAt(t, visitors, 1024, visit)
+  expect(distance(host.position)).toBeLessThan(distance(home))
+  expect(host.wave).toBeGreaterThan(0)
+  expect(other.wave).toBe(0)
+  expect(other.tending).toBe(1)
+  const rig = createBody(42, ['phone'])
+  try {
+    rig.rig.pose(t, host)
+    const palm = rig.rig.arms[1].chain.end.y
+    const back = plan.pairAt(visit.end, visitors, 1024, visit)[0]
+    rig.rig.pose(visit.end, back)
+    expect(palm).toBeGreaterThan(rig.rig.arms[1].chain.end.y)
+    expect(back.tending).toBeGreaterThan(0)
+    expect(back.position.clone()).toEqual(plan.at(visit.end, visitors, 1024).position)
+  } finally { rig.dispose() }
+  expect(plan.welcome(t + plan.group.cycle * 2, visitors, 1024)).toBeUndefined()
+})
+
+it('waits for the room, then a late joiner sees the same welcome with the drivers in reverse order', () => {
+  const make = () => planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
+  const plan = make(), start = 2 - plan.group.phase + plan.group.cycle
+  const car = { id: 8, x: plan.eye.x, z: plan.eye.z, y: .8 }
+  const cars = [car, { ...car, id: 7, x: car.x + 2 }]
+  const sent: CreatureEvent[] = []
+  setCreatureRoom({ active: () => true, speaksFor: id => id === car.id, send: e => sent.push(e) })
+  try {
+    plan.welcome(start, cars, 1024)
+    expect(plan.welcome(start + 3, cars, 1024)).toBeUndefined()
+    expect(sent).toHaveLength(1)
+    const record = decodeCreatureEvent(encodeCreatureEvent(sent[0]))!
+    expect(record.who).toBe(car.id)
+    const t = (record.start + record.end) / 2
+    resetCreatureEvents([record])
+    const visit = plan.welcome(record.start, cars, 1024)
+    expect(visit).toEqual(record)
+    const onTime = plan.pairAt(t, cars, 1024, visit)
+    const guest = make(), others = [...cars].reverse()
+    resetCreatureEvents([record])
+    expect(guest.pairAt(t, others, 1024, guest.welcome(t, others, 1024))).toEqual(onTime)
+  } finally { resetCreatureEvents(); setCreatureRoom(undefined) }
 })
 
 it('meets at the hems, then exchanges caps without the bells passing through one another', () => {

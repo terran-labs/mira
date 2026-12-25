@@ -46,6 +46,8 @@ export interface Task {
   approach?: number
   turnLag?: number
   greeting?: number
+  /** One open palm for a visitor. Independent of meeting hem to hem. */
+  wave?: number
   /** Fold the arms clear of a vehicle without changing the round or the glow. */
   waiting?: number
 }
@@ -143,12 +145,13 @@ export function createRig(seed: number) {
       eye.scale.y = 1 - .94 * blink
     })
     for (const { chain, side, run, fingers, pad, tip } of arms) {
+      const wave = side > 0 ? (task.wave ?? 0) * (1 - (task.waiting ?? 0)) : 0
       // The last joint slides out of the sleeve only as the fingers unfold.
       run[7].position.y = (-.165 + .10 * (1 - tending)) * SLEEVE_SCALE
       const stroke = time * STROKE_RATE
       const lift = side > 0 ? MathUtils.smoothstep(-cos(stroke), RELEASE, .86) : 0
       const open = MathUtils.smoothstep(tending, .24, .89)
-      const spread = -.045 + (.245 - .16 * lift) * open
+      const spread = -.045 + (.245 - .16 * lift) * open + .34 * wave
       // The tips arrive curled and unroll onto the pads. Curl in again
       // on the return, leading with the outer finger. Give the solver
       // the actual middle fingertip so it stays on the dome as it bends.
@@ -173,6 +176,10 @@ export function createRig(seed: number) {
       // approaching. Let the hands open again after the rims part.
       rest.set(restX, restY, restZ)
       if (approach) rest.lerp(reach.set(side * .048, -.205 + side * .036, .399 + side * .056), approach)
+      // Sweep out below the lip before turning the palm up beside it.
+      rest.x += .77 * wave
+      rest.y += .61 * wave * wave
+      rest.z += .12 * wave
       // Brush outwards against the dome. Lift for the return only, then
       // set the pad down before starting the next stroke. The other palm
       // keeps its place as the bell moves above it.

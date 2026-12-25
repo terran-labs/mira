@@ -1,4 +1,5 @@
 import { MathUtils, Vector3 } from 'three/webgpu'
+import type { CreatureEvent } from '../../../../shared/creatureEvents'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import type { GrottoPlant, GrottoSite } from '../../terrain/Grottos'
@@ -10,6 +11,7 @@ import { seatOnPath } from '../pose'
 import { asideTarget } from '../visit'
 import { domeHeight, workingCap } from './cap'
 import { chooseGarden, type Approach, type Clear } from './site'
+import { createWelcome } from './welcome'
 import { breathRate, gardenerPhase, HEM_RADIUS, RELEASE, REST_HEIGHT, STROKE_RATE, WORK_HEIGHT } from './rig'
 
 const { sin, cos, hypot, atan2 } = Math
@@ -71,12 +73,13 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     cycle: interval * 2, phase: ((Math.imul(seed, 1103515245) >>> 0) / 4294967296) * interval * 2,
   }
   const seat = { x: a.x, z: a.z, hx, hz }
+  const welcome = createWelcome(caps, group.phase, interval, linger)
   // Limit the usual step to an arc around the work so the hands can stay on it.
   const far = asideTarget(group, 0, seat, a.x - hz, a.z + hx)!
   const arc = Math.min(1.72, .56 * hypot(far[0] - a.x, far[1] - a.z))
   const pairPose = domes.map(dome => ({
     position: new Vector3(), cap: new Vector3(), dome: dome.grid, yaw: 0, tending: 0,
-    patch: new Vector3(), warmth: 0, waiting: 0,
+    patch: new Vector3(), warmth: 0, waiting: 0, wave: 0,
     look: 0, turn: 0, descent: 0, dripAge: 0, dripSide: 0, approach: 0, turnLag: 0, greeting: 0,
   }))
 
@@ -91,9 +94,9 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   // Reconstruct the last brush on this cap, including on first arrival
   // in a room. Before the first stroke the previous gardener left it.
   // Neither the frame rate nor a local vehicle writes history into it.
-  function trace(index: number, seconds: number, elapsed: number, stop: number) {
+  function trace(index: number, seconds: number, elapsed: number, stop: number, away: number) {
     const pose = pairPose[index]
-    let age = Math.max(0, elapsed - (linger - 4)), angle = 0
+    let age = Math.max(away, elapsed - (linger - 4)), angle = 0
     for (let pass = 0; pass < 2; pass++) {
       const phase = phases[index ^ pass], rate = breathRate(phase)
       angle = euclideanModulo(((seconds - age) * rate + phase) * STROKE_RATE + Math.PI, 2 * Math.PI) - Math.PI
@@ -113,7 +116,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     pose.warmth = .16 * (1 - smoothstep(age, 0, 180)) + .38 * Math.exp(-age / 2.4)
   }
 
-  function sample(index: number, seconds: number, visitors: readonly WorldPerson[], size: number) {
+  function sample(index: number, seconds: number, visitors: readonly WorldPerson[], size: number, visit?: CreatureEvent) {
     const result = pairPose[index], { position, cap } = result
     const t = seconds + index * interval
     const clock = euclideanModulo(t + group.phase, group.cycle)
@@ -125,7 +128,15 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       prior = progress(legDistance(step.leg, step.into - .5))
       seatOnPath(step.leg.path, length * u, seat)
     }
-    const tending = smoothstep(elapsed, 0, 4) * (1 - smoothstep(elapsed, linger - 4, linger))
+    // Raise the hem before drifting across the cap. The hand opens
+    // last and folds back in before the return to the same mushroom.
+    const age = visit ? seconds - visit.start : -1
+    const left = visit ? visit.end - seconds : -1
+    const rise = smoothstep(age, 0, 1.6) * smoothstep(left, 0, 1.6)
+    const driftOut = smoothstep(age, 1.6, 3.5) * smoothstep(left, 1.6, 3.5)
+    const watch = smoothstep(age, 0, 1) * smoothstep(left, .5, 2.1)
+    result.wave = smoothstep(age, 2.7, 4) * smoothstep(left, 2.7, 3.6)
+    const tending = smoothstep(elapsed, 0, 4) * (1 - smoothstep(elapsed, linger - 4, linger)) * (1 - rise)
     const summit = lerp(caps[stop].y, caps[1 - stop].y, u)
     const sign = stop ? -1 : 1
     const cross = approach(u)
@@ -156,14 +167,28 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     const shift = freedom * (workTurn[stop] + aside / Math.max(1, total))
     // Turn side by side first. Their eyes meet before the petals do
     // and stay turned as the two bells drift apart.
-    const yaw = heading + shift * (1 - cross) + cross * Math.PI / 2
+    let yaw = heading + shift * (1 - cross) + cross * Math.PI / 2
     withdraw *= freedom / Math.max(1, total)
     back += .14 * withdraw
     // While passing, let the pair give way together. The separation
     // follows the rolled edge at the widest point of the petal.
     const lane = sign * HEM_RADIUS * cross
-    const px = seat.x - back * sin(heading + shift) - lane * hx
-    const pz = seat.z - back * cos(heading + shift) - lane * hz
+    let px = seat.x - back * sin(heading + shift) - lane * hx
+    let pz = seat.z - back * cos(heading + shift) - lane * hz
+    let glance = 0
+    if (visit && watch) {
+      const dx = wrapDelta(px, visit.x / 4, size), dz = wrapDelta(pz, visit.z / 4, size)
+      const d = hypot(dx, dz)
+      const forward = dx * sin(yaw) + dz * cos(yaw)
+      const side = dx * cos(yaw) - dz * sin(yaw)
+      const turn = atan2(side, Math.max(.8, forward))
+      // Keep the working shoulder over the dome until the hand clears.
+      yaw += turn * .8 * driftOut
+      glance = turn * (watch - .8 * driftOut)
+      const travel = driftOut * smoothstep(d, 3.2, 5.5) / Math.max(1, d)
+      px += dx * travel
+      pz += dz * travel
+    }
     const wet = water(px, pz)
     const floor = Math.max(ground(px, pz), Number.isFinite(wet) ? wet : -Infinity) + REST_HEIGHT
     const height = lerp(REST_HEIGHT, WORK_HEIGHT - .1 * withdraw, tending)
@@ -199,12 +224,12 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     result.turnLag = cross - approach(prior)
     result.greeting = greeting
     result.turn = 1.3
-    result.look = -sign * .54 * cross + .36 * attention / Math.max(total, 1)
-    trace(index, seconds, elapsed, stop)
+    result.look = -sign * .54 * cross + .36 * attention / Math.max(total, 1) + glance
+    trace(index, seconds, elapsed, stop, rise ? age : 0)
   }
 
-  function pairAt(t: number, visitors: readonly WorldPerson[], size: number) {
-    sample(0, t, visitors, size)
+  function pairAt(t: number, visitors: readonly WorldPerson[], size: number, visit?: CreatureEvent) {
+    sample(0, t, visitors, size, visit)
     sample(1, t, visitors, size)
     const [first, second] = pairPose
     // A sloping floor may lift one gardener. Match the higher rim.
@@ -220,5 +245,5 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   function at(t: number, visitors: readonly WorldPerson[], size: number) {
     return pairAt(t, visitors, size)[0]
   }
-  return { site, plants, caps, eye, entry, group, at, pairAt, meeting: linger + legs[0].move / 2 }
+  return { site, plants, caps, eye, entry, group, at, pairAt, welcome, meeting: linger + legs[0].move / 2 }
 }
