@@ -2,7 +2,7 @@
  * World arch (#993) review frames: each look of the monolith standing on a world, with a buggy
  * parked on its forecourt for scale. A capture for review, not a blocking check.
  *
- *   node tools/dev/world-arch/monolith-shots.mjs <out dir|-> [planet:seed,...] [desktop,phone] [0,1,2] [label:hour,...] [real|own]
+ *   node tools/dev/world-arch/monolith-shots.mjs <out dir|-> [planet:seed,...] [desktop,phone] [0,1,2] [label:hour,...] [real|own] [destination,...]
  *
  * Uses the runner's NEXUS_URL when present. At real sites change the look on
  * the game's arch so the sign, colliders and view belong to the same gateway.
@@ -18,6 +18,9 @@
  *   sign      the glyph row and plate, from the forecourt
  *   foot      where a pier meets the deck and the ground
  *   ledge     under the highest run-off edge, for streaks
+ *   close     three quarters on from about 20 m: how deep the bands are and how they sit on the deck
+ * The label `card` takes wide and close only, one pair a ring, for choosing between the looks. With
+ * destinations named, each light is taken once looking into each of them, and the name says which.
  * The far and approach eyes are found by testing sight lines over the ground (a far take with
  * none is skipped, not saved); a near camera with ground in the way is raised until it sees. The
  * hour `auto` is the one at which the sun stands about ten degrees up, `sunny` the one at which it
@@ -34,7 +37,7 @@ import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 
-const [outArg = '/tmp/world-arch-monolith', worldsArg = 'alpine:373048,desert:558900,ice:526290', sizesArg = 'desktop,phone', looksArg = '0,1,2', hoursArg, siteArg = 'real'] = process.argv.slice(2)
+const [outArg = '/tmp/world-arch-monolith', worldsArg = 'alpine:373048,desert:558900,ice:526290', sizesArg = 'desktop,phone', looksArg = '0,1,2', hoursArg, siteArg = 'real', intoArg = ''] = process.argv.slice(2)
 // NEXUS_OUT, when set, is where the frames go; pass `-` for the first argument then.
 const out = process.env.NEXUS_OUT || outArg
 const SIZES = { desktop: { width: 1440, height: 900, scale: 1 }, phone: { width: 412, height: 915, scale: 2 } }
@@ -45,7 +48,10 @@ const comparison = ['outer', 'approach', 'inner', 'middle', 'near', 'inside']
 const SHOTS = {
   day: ['wide', ...comparison, 'foot'], golden: ['wide', 'approach', 'sign'],
   night: ['wide', ...comparison], study: ['wide', 'approach', 'near', 'inside', 'sign', 'foot'],
+  card: ['wide', 'close'],
 }
+/** The worlds to look into, by recipe; an empty name is the one the arch shows of itself. */
+const INTO = intoArg.split(',')
 const FRAMED = new Set(['wide', 'outer', 'approach', 'inner', 'far'])
 const LOOK_NAMES = ['oculus', 'eclipse', 'helix']
 const looks = looksArg.split(',').map(Number)
@@ -219,13 +225,17 @@ const aim = ({ shot }) => {
   const fit = fov => { const t = Math.tan(fov * Math.PI / 360); return Math.max((0.72 * Ht) / t, 21 / (t * aspect)) }
   const dWide = fit(50)
   const ledgeY = Ht - 1
+  // A tall screen: the ring in the upper two thirds, seen from over any dune that hides its foot.
+  const tall = aspect < 1
   const spec = {
-    wide: { cam: [-0.28 * dWide, 'eye', 0.96 * dWide], at: [0, Ht * 0.48, 0], fov: 50 },
+    wide: { cam: [-0.28 * dWide, 'eye', 0.96 * dWide], at: [0, Ht * 0.48 - (tall ? dWide * 0.105 : 0), 0], fov: 50 },
     outer: { cam: [0, 'eye', 197], at: [0, Ht * 0.46, 0], fov: 50 },
     approach: { cam: [0, 'eye', 150], at: [0, Ht * 0.46, 0], fov: 50 },
     inner: { cam: [0, 'eye', 124], at: [0, Ht * 0.46, 0], fov: 50 },
     far: { cam: [-70, 'eye', 650], at: [0, Ht * 0.5, 0], fov: 18 },
     middle: { cam: [-5, 1.65, 29.6], at: [0, 11, 0], fov: aspect < 1 ? 109 : 67 },
+    // From the right: the buggy stands at the left foot, clear of the lens. A tall screen holds the near half.
+    close: tall ? { cam: [15, 2.2, 19], at: [9.5, 12, 0], fov: 84 } : { cam: [14, 2.2, 17], at: [3, 12.5, 0], fov: 70 },
     near: { cam: [-6.8, 1.6, 8], at: [-8, 3.8, 0], fov: 78 },
     inside: { cam: [8.2, 1.6, 1.4], at: [10.2, 1.9, -0.3], fov: 76 },
     sign: { cam: [-10, 1.65, 9], at: [-13, 1.1, 2], fov: 50 },
@@ -279,7 +289,8 @@ const aim = ({ shot }) => {
     // Driver's eye height, and for the wide frame never below the deck, so the buggy on it is not hidden by its edge.
     y = spec.cam[1] === 'eye' ? Math.max(surface(c.x, c.z) + 1.6, shot === 'wide' ? site.y + 1.6 : -Infinity) : Math.max(surface(c.x, c.z) + 1.2, site.y + spec.cam[1])
     // A near camera is raised until no ground stands between it and what it looks at.
-    for (; raised < 60; raised += 2) if (sight(c.x, y + raised, c.z, t.x, targetY, t.z)) break
+    const foot = tall && shot === 'wide' ? [[-16, 8], [0, 14], [16, 8]].map(([across, ahead]) => window.archWorld(across, ahead)) : []
+    for (; raised < 60; raised += 2) if ((foot.length > 0 || sight(c.x, y + raised, c.z, t.x, targetY, t.z)) && foot.every(f => sight(c.x, y + raised, c.z, f.x, site.y + 1, f.z))) break
     y += raised
   }
   s.camera.setCinematicPose(new V(c.x, y, c.z), new V(t.x, targetY, t.z), spec.fov)
@@ -418,7 +429,7 @@ try {
         }
         await page.evaluate(h => window.mira.params.set('sun.timeOfDay', h), hour)
         await ticks(page, 60)
-        for (const look of looks) {
+        for (const into of INTO) for (const look of looks) {
           const before = await page.evaluate(() => ({ ...window.gpuBuilt }))
           const standing = { look, worldLook: WORLD_LOOK[planet], name: WORLD_NAME[planet] ?? planet }
           if (site.real) {
@@ -433,6 +444,15 @@ try {
           await page.evaluate(aim, { shot: 'wide', look })
           // Four seconds for the buggy to come to rest before any frame of this look.
           await ticks(page, 240)
+          // The world asked for, from the forecourt: its picture is only made with a vehicle near.
+          if (into && look === looks[0]) {
+            for (let i = 0; i < 12 && await page.evaluate(() => window.mira.worldArch.destination?.()?.recipe) !== into; i++) {
+              await page.evaluate(() => window.mira.worldArch.step(1))
+              await ticks(page, 30)
+            }
+            await page.waitForFunction(into => window.mira.worldArch.destination?.()?.recipe === into && window.mira.worldArch.pictureSite?.() !== null, into, { timeout: 60000 })
+            await ticks(page, 180)
+          }
           // Once a light, with the opening in view: only then is its sun followed.
           if (wantedHour === 'sunny' && site.real && look === looks[0]) {
             const far = await hourWith(page, true, SUN_UP.day)
@@ -451,10 +471,10 @@ try {
             const buggyOk = shot !== 'wide' || (seen.buggyInFrame === true && seen.buggyUp > 0.97 && seen.buggyAboveFoot > 0.2 && seen.buggyAboveFoot < 1.3)
             const matched = siteArg === 'own' || (seen.seedInGame === Number(seed) && seen.bases === 2)
             const ok = matched && seen.draws > 0 && (!FRAMED.has(shot) || seen.inside) && buggyOk
-            const file = `${out}/${planet}-${sizeName}-${label}-${LOOK_NAMES[look]}-${shot}${ok ? '' : '-FAILED'}.png`
+            const file = `${out}/${planet}-${sizeName}-${label}${into && `-into-${into}`}-${LOOK_NAMES[look]}-${shot}${ok ? '' : '-FAILED'}.png`
             await page.screenshot({ path: file })
             if (!ok) failed++
-            report.push({ file, planet, seed, size: sizeName, label, hour, look, shot, ok, ...aimed, ...seen })
+            report.push({ file, planet, seed, size: sizeName, label, into, hour, look, shot, ok, ...aimed, ...seen })
             console.log(`SHOT ${file} ok=${ok} inside=${seen.inside} draws=${seen.draws} level=${seen.level} distance=${aimed.distance} raised=${aimed.raised} bearing=${aimed.bearing} wanted=${aimed.wanted.join(',')} camera=${seen.camera.join(',')} image=${seen.image.x},${seen.image.z} reach=${seen.reach.join(',')} buggyInFrame=${seen.buggyInFrame} buggyUp=${seen.buggyUp} buggyAboveFoot=${seen.buggyAboveFoot}`)
           }
           // What the cheap switches build, from the forecourt.
