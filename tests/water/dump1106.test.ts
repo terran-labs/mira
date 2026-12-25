@@ -73,6 +73,15 @@ it('writes the lit fragment shaders with each underwater piece left out (#1106 m
   mkdirSync(out, { recursive: true })
   const before = qualityProfile.value
   params.set(qualityProfile.def.id, 1) // the phone's profile
+  // The registry's own defaults describe a lava world. Here: a water sea with no lava anywhere,
+  // against a world with no liquid at all, as Tropic or Alpine against a dry planet.
+  const worldIds = ['terrain.dry', 'world.seaKind', 'terrain.kind'] as const
+  const worldBefore = worldIds.map(id => params.get(id)!.value)
+  const setWorld = (dry: boolean): void => {
+    params.set('terrain.dry', dry ? 1 : 0)
+    params.set('world.seaKind', 1)
+    params.set('terrain.kind', 1)
+  }
   const geo = new THREE.BoxGeometry(1, 1, 1)
   const standard = new THREE.MeshStandardNodeMaterial({ color: 0x336699, roughness: 0.7 })
   const vehicle = new THREE.MeshPhysicalNodeMaterial({ color: 0x336699, roughness: 0.4, clearcoat: 1 })
@@ -99,6 +108,7 @@ it('writes the lit fragment shaders with each underwater piece left out (#1106 m
         for (const piece of pieces) {
           setStripForMeasure(piece === 'none' || piece === 'dry' ? [] : [piece])
           let text: string
+          setWorld(piece === 'dry')
           try {
             text = fragmentOf(new THREE.Mesh(geo, material), f16, piece === 'dry' ? null : 'water')
           } catch (error) {
@@ -128,6 +138,7 @@ it('writes the lit fragment shaders with each underwater piece left out (#1106 m
   } finally {
     setStripForMeasure([])
     params.set(qualityProfile.def.id, before)
+    worldIds.forEach((id, i) => params.set(id, worldBefore[i]))
     geo.dispose()
     for (const [, material] of materials) material.dispose()
   }
