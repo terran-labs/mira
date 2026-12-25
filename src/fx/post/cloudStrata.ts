@@ -1252,6 +1252,7 @@ export function cloudVolumeStrata(
       })
 
       const deckHits = end.greaterThan(start).toVar()
+      const sharedJitter: N = look3 ? select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset()).toVar() : null
 
       If(deckHits, () => {
         // The horizon's haze, which the volumetric deck fades into as the sky does.
@@ -1272,7 +1273,7 @@ export function cloudVolumeStrata(
         const marchLen = end.sub(start).sub(gap).toVar()
         const stride = options.adaptive ? cloudMarchStride(marchLen, thickness, invMarchStepsU).toVar() : invMarchStepsU
         const step = marchLen.mul(stride).toVar()
-          const jitter = select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
+          const jitter = sharedJitter ?? select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
           // The light of the place the ray enters the deck (sky.orbitalTerminator); off, the camera's as it was.
           const sunDeck = float(0).toVar()
           // At the middle of the sight line's stretch through the deck, not where it enters: from the night
@@ -1545,8 +1546,7 @@ export function cloudVolumeStrata(
         out.assign(vec4(radiance, float(1).sub(transmission)))
       })
       if (cirrus) {
-        const cirrusJitter = select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
-        cirrus.composite(out, origin, direction, viewLen, relSq, b, orbitBlend, seenFrom, limbRing, cirrusJitter, useF16)
+        cirrus.composite(out, origin, direction, viewLen, relSq, b, orbitBlend, seenFrom, limbRing, sharedJitter, useF16)
       }
     })
     return out
