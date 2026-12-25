@@ -12,7 +12,7 @@ import { lightTwilightReadability, skyFillSaturation } from '../../shared/previe
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import { horizonSky } from './sky/horizonSky'
-import { localSolarHour } from './sky/localHour'
+import { localSolarHour, skyClock } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
@@ -1133,7 +1133,7 @@ export function createEnvironment(
     const wasCatchingUp = visualClock.catchingUp
     visualClock.update(roomNow, currentHour(roomNow), dt, P.skyResumeSeconds.value)
     if (visualClock.catchingUp !== wasCatchingUp) onVisualResuming?.(visualClock.catchingUp)
-    const now = visualClock.now
+    const now = skyClock.now = visualClock.now
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
     hour = wrapHour(visualClock.hour + surfaceObserver.longitude * RAD_TO_HOURS)
@@ -1172,11 +1172,12 @@ export function createEnvironment(
           atmoLive.planetshineDir[0] = bd[0]; atmoLive.planetshineDir[1] = bd[1]; atmoLive.planetshineDir[2] = bd[2]
         }
       }
-      sky.skyPlanetAtlas.paintAhead()
     } else {
       celestialBodies.length = 0
       sunDirectionAt(hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun, currentDeclination(now))
     }
+    // With no planets here too: the maps lent to the arch's picture grow old by it.
+    sky.skyPlanetAtlas.paintAhead()
     sunDirection.set(sun[0], sun[1], sun[2])
     if (moonDirection) sky.moonDirection.value.set(moonDirection[0], moonDirection[1], moonDirection[2])
     else sky.moonDirection.value.set(0, 1, 0)
