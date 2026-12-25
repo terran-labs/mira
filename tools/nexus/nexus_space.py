@@ -24,7 +24,8 @@ ROOT = HOME / 'mira-queue'
 SETTINGS = HOME / 'mira-runner/limits.json'  # each machine its own; install-runner.sh leaves it alone
 SIZES = ROOT / 'space.json'  # what our home folder held when nexus-tidy.py last measured it
 TOLD = ROOT / 'space-told'  # what `news` said last
-LIMITS = {'free_gib': 30, 'free_percent': 15, 'home_gib': 140, 'builds_gib': 8, 'builds_most': 10, 'builds_hours': 2, 'folder_minutes': 10}
+OPEN = ROOT / 'open.json'  # when a worker ran: [[from, to], ...]
+LIMITS = {'free_gib': 30, 'free_percent': 15, 'home_gib': 140, 'builds_gib': 8, 'builds_most': 10, 'builds_hours': 2, 'folder_minutes': 10, 'pictures_hours': 48}
 # GiB that a job may write before it ends: its checkout, its folder, the archive of that, a browser's own files. Set high and not measured.
 WRITES = {'suite': 1, 'capture': 1, 'film': 4, 'run': 1, 'fast': 1, 'rest': 1, 'cost': 1}
 AGAIN_GIB = 2  # so much better than the limit it has to be before jobs start again, or they would stop and start by turns
@@ -112,6 +113,30 @@ def news(why, running, waiting, send):
         send({'id': time.strftime('space-%m%d-%H%M%S'), 'type': 'space', 'name': f'disk-{now}', 'rc': now, 'by': tell, 'host': None,
               'started': time.time(), 'finished': time.time(), 'commit': None, 'ended_by': None, 'line': f'{said}. Ours in GiB: {by_size()}'[:300], 'doubt': None, 'log': str(SIZES), 'result': None})
     TOLD.write_text(now)
+
+
+def stays_open():
+    """Said by the worker in every round: it writes down that it runs, once a minute. A gap of more than five minutes is one in which nobody could
+    fetch or look at anything, and it does not count against a picture (the coordinator, 24 December 2026)."""
+    now = time.time()
+    try:
+        times = json.loads(OPEN.read_text())
+    except FileNotFoundError:
+        times = []
+    if times and now - times[-1][1] < 60:
+        return
+    if times and now - times[-1][1] < 300:
+        times[-1][1] = now
+    else:
+        times.append([now, now])
+    draft = OPEN.with_name(f'.open.json.{os.getpid()}')
+    draft.write_text(json.dumps(times))
+    os.replace(draft, OPEN)
+
+
+def open_since(then):
+    """For how many seconds since then a worker ran. An error when nobody can say."""
+    return sum(max(0, end - max(begin, then)) for begin, end in json.loads(OPEN.read_text()))
 
 
 def measure():

@@ -4,6 +4,9 @@
   keep --by <thread id> <file>[=<sha256>]... -- <why>        keep these. With its sha256 a file must be exactly that one
   keep --by <thread id> --release <file>... -- <why>         this thread needs them no longer. Another thread's word stays
 
+An archive over 10 MB loses its pictures and clips after `pictures_hours` (nexus-tidy.py, the owner, 24 December 2026). One that is kept here, or that a
+waiting job needs (`add --needs`), loses nothing. One that has lost them is called `<job id>.no-pictures.tar.gz` and can no longer be kept.
+
 A file is a result, `<job id>.tgz` or `<job id>.txt`, where a job id alone is its archive, or a file that lies right in one of FOLDERS, such as
 `bundles/x-dist.tgz`. All of them are taken or none: when one is missing, is another one or is reached through a link, that is said, nothing is
 written, and the command ends 1. Take ended 0 as the promise, not the text. ~/mira-queue/keep.jsonl is only ever added to, so a new version of
@@ -21,6 +24,7 @@ from pathlib import Path
 HOME = Path.home()
 ROOT = HOME / 'mira-queue'
 RESULTS, LIST, LOCK = ROOT / 'results', ROOT / 'keep.jsonl', ROOT / 'keep.lock'
+THIN = '.no-pictures.tar.gz'  # what an archive without its pictures is called, so that no old command unpacks it and finds none to compare
 FOLDERS = ('bundles', 'mira-builds')
 RESULT = r'\d{4}-\d{6}-[a-z]+-[0-9a-z~]+'  # the id of a job, and so the name of its result
 
@@ -106,7 +110,7 @@ def main(args):
                 new.append({'file': name, 'released': True, 'by': by, 'at': time.time(), 'why': why})
                 continue
             if not path.is_file():
-                wrong.append(f'{name} is not there')
+                wrong.append(f"{name} is not there{', its pictures were removed and the rest is in ' + m[1] + THIN if m[1] and (RESULTS / (m[1] + THIN)).exists() else ''}")
                 continue
             if os.path.realpath(path) != os.path.join(os.path.realpath(HOME), path.relative_to(HOME)):
                 wrong.append(f'{name} is reached through a link')

@@ -26,6 +26,9 @@
         over the time it has waited, for a new tip under another name. What that job had itself taken over it cannot
         pass on, and a mark does not go along. Under the same name on the same branch none of this is needed: `add`
         alone replaces the older one. Do not `drop` it first, or its place is gone
+        `add --needs <id>[,<id>...] ...` names the older results that the job unpacks, or `none`. They stay whole until it has ended; every
+        other one over 10 MB loses its pictures after two days and is then called <id>.no-pictures.tar.gz. An id that stands in the command
+        or in a script it names counts by itself. Without either, a job that speaks of ~/mira-queue is refused, because it may need any
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
                         or the same command twice on one commit. It only lists; the worker skips a stale one when
@@ -456,7 +459,50 @@ def take_place(job, old):
     job['added'] = min(job['added'], old.get('own', old['added']))
 
 
-def add(kind, args, by=None, base=False, here=False, away=False, night=False, lone=False, replaces=None):
+def reads(job):
+    """The command, the scripts and lists that it names, at home, sent along or in its commit, and what those of our home folder name in turn."""
+    commit, seen, texts = job['args'][0], set(), []
+    todo = [(' '.join(map(str, job['args'][1:])), 0)]
+    while todo and len(seen) < 60:
+        text, deep = todo.pop(0)
+        texts.append(text)
+        for name in dict.fromkeys(re.findall(r'(?:~|\$HOME|\$\{HOME\})?[\w./-]+\.(?:sh|[mc]?js|m?ts|py|jsonl?|txt|list|[ct]sv)\b', text) if deep < 2 else []):
+            path = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', str(HOME), name)
+            if path in seen or path.startswith((f'{RUNNER}/', f'{ROOT}/')):
+                continue
+            seen.add(path)
+            try:
+                if not path.startswith('/'):
+                    todo.append((git('show', f'{commit}:{os.path.normpath(path)}'), 2))
+                elif os.path.isfile(path) and os.path.getsize(path) < 4 << 20:
+                    todo.append((Path(path).read_text(errors='replace'), deep + 1))
+            except (OSError, ValueError):
+                pass
+    return texts
+
+
+def needs_of(job, said):
+    """The results that must stay whole until this job has ended: those it was added with, and every id that it names somewhere. It ends
+    the command when one of them is not there, or when the job may read any and says of none."""
+    text = '\n'.join(reads(job))
+    named = {i for i in re.findall(nexus_keep.RESULT, text) if (RESULTS / f'{i}.tgz').exists() or (RESULTS / f'{i}{nexus_keep.THIN}').exists()}
+    how = 'Say which results it unpacks, or none: add --needs <id>[,<id>...] ... or add --needs none ...'
+    if said is None and not named and re.search(r'mira-queue|nexus-(?:queue|result)\.py', text):
+        sys.exit(f'this job or a script of it speaks of the queue\'s own folder, so it may read any old result, and those lose their pictures after a while. Nothing was added. {how}')
+    for i in sorted(set(said or ()) | (named if said is None else set())):
+        if (RESULTS / f'{i}{nexus_keep.THIN}').exists():
+            sys.exit(f'the pictures of {i} were removed, so nothing was added. The rest is in ~/mira-queue/results/{i}{nexus_keep.THIN}, and its first file says how to make them again. If the rest is enough, read that one and say --needs none')
+        if not ((RESULTS / f'{i}.tgz').exists() or any((d / f'{i}.json').exists() for d in (WAITING, RUNNING))):
+            sys.exit(f'there is no result {i} and no job that will make it, so nothing was added. {how}')
+    gone = [n for n in dict.fromkeys(re.findall(r'mira-out/([\w~-][\w.~-]*)', text)) if n != (job['args'] + [''])[1] and not (HOME / 'mira-out' / n).exists()]
+    tidied = (ROOT / 'tidied.tsv').read_text(errors='replace') if gone and (ROOT / 'tidied.tsv').exists() else ''
+    for n, tgz in ((n, line.split('\t')[4]) for n in gone[:5] for line in tidied.splitlines()[::-1] if line.split('\t')[1:2] == [n]):
+        print(f'~/mira-out/{n} is gone and its archive is {tgz}. Unpack it in the command itself: mkdir -p ~/mira-out/{n} && tar -xzf ~/mira-queue/results/{tgz} -C ~/mira-out/{n} --strip-components 1 out', file=sys.stderr)
+        break
+    return sorted({*(said or ()), *named} - {i for i in named if not (RESULTS / f'{i}.tgz').exists()})
+
+
+def add(kind, args, by=None, base=False, here=False, away=False, night=False, lone=False, replaces=None, needs=None):
     commits = 2 if kind == 'cost' else 1
     if kind not in SCRIPT or len(args) < commits:
         sys.exit(__doc__)
@@ -488,6 +534,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
         n += 1
         jid = re.sub(r'(~\d+)?$', f'~{n}', jid, count=1)
     job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {}), **({'here': True} if here else {}), **({'away': True} if away else {}), **({'night': True} if night else {}), **({'alone': True} if lone else {})})
+    job['needs'] = needs_of(job, needs)
     if away and (here or not may_be_lent(job)):
         sys.exit('--away is for one capture that another Mac can make, so nothing was added. It cannot go with --here, with something that measures time, or with a path that only this machine has')
     if replaces:
@@ -1023,7 +1070,9 @@ def tell_ended(since=None, most_lines=200):
                     break
                 since, most_lines = since + len(line), most_lines - 1
                 try:
-                    print(json.dumps(json.loads(line)))
+                    row = json.loads(line)
+                    thin = row.get('result') and re.sub(r'\.tgz$', nexus_keep.THIN, row['result'])
+                    print(json.dumps({**row, 'result': thin} if thin and not os.path.exists(row['result']) and os.path.exists(thin) else row))
                 except ValueError:
                     pass  # the rest of a line, from a cursor that was not one of ours
     print(json.dumps({'cursor': since}))
@@ -1366,6 +1415,7 @@ def work(hours, memory):
             elif (measure or over > cleaned and at - tidied > TIDY_AFTER_S) and (RUNNER / 'nexus-tidy.py').exists():
                 tidied, whole, cleaned = at, at if measure else whole, over
                 tidy = subprocess.Popen(['nice', '-n', '15', sys.executable, '-I', str(RUNNER / 'nexus-tidy.py'), *(['--all'] if measure else [])], stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        nexus_space.stays_open()
         if not ending:
             box.look()
             now = [j for j in jobs(RUNNING) if 'type' in j and not j.get('host')]  # another worker's too, while it finishes
@@ -1531,20 +1581,25 @@ if who:
 if what in ('wait', 'drop', 'first', 'next', 'release', 'returned', 'lend', 'lent', 'beat') and rest and not PLAIN.fullmatch(rest[0]):
     sys.exit(f'{rest[0]!r} is not the id of a job or the name of a machine')
 if what == 'add' and rest:
-    by, said, replaces = None, set(), None
-    while len(rest) > 2 and rest[0] in ('--by', '--base', '--here', '--away', '--night', '--alone', '--replaces'):  # before the kind of job, so a job's own arguments are never read
+    by, said, replaces, needs = None, set(), None, None
+    while len(rest) > 2 and rest[0] in ('--by', '--base', '--here', '--away', '--night', '--alone', '--replaces', '--needs'):  # before the kind of job, so a job's own arguments are never read
         if rest[0] == '--by':
             by, rest = rest[1], rest[2:]
         elif rest[0] == '--replaces':
             replaces, rest = rest[1], rest[2:]
             if not PLAIN.fullmatch(replaces):
                 sys.exit(f'{replaces!r} is not the id of a job')
+        elif rest[0] == '--needs':
+            needs, rest = (needs or []) + ([] if rest[1] == 'none' else [i.removesuffix('.tgz') for i in rest[1].split(',')]), rest[2:]
+            if not all(re.fullmatch(nexus_keep.RESULT, i) for i in needs):
+                sys.exit(f"--needs takes the ids of jobs with commas between them, or none, and not {' '.join(needs)}")
         else:
             said.add(rest[0])
             rest = rest[1:]
     if not by:
         print('no --by <thread id>: nobody can be told when this job ends', file=sys.stderr)
-    add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said, away='--away' in said, night='--night' in said, lone='--alone' in said, replaces=replaces)
+    with nexus_keep.locked():  # no archive loses its pictures between the look at what this job needs and the moment it stands in the line
+        add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said, away='--away' in said, night='--night' in said, lone='--alone' in said, replaces=replaces, needs=needs)
 elif what == 'list':
     show()
 elif what == 'ended' and (not rest or rest[0] == '--since' and len(rest) == 2 and rest[1].isdigit()):

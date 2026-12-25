@@ -3,7 +3,7 @@
 A capture is kept twice: its folder ~/mira-out/<name>, and the archive ~/mira-queue/results/<id>.tgz that the queue makes of that
 folder when the job ends. On 24 December 2026 the second copies were 17 of the 218 GiB in use, and the disk had hours left (#1066).
 This removes a folder ten minutes after its job ended (`folder_minutes`), when its archive holds all of it. The worker starts it after each job,
-when the disk is short, and every half hour. An archive is never removed. A folder stays when any of these holds:
+when the disk is short, and every half hour. A folder stays when any of these holds:
 
   - something in it, the folder itself or its archive is younger than that,
   - a waiting or running job may read it: its command says so, or a file of our home folder that the command names. What is not
@@ -12,7 +12,7 @@ when the disk is short, and every half hour. An archive is never removed. A fold
   - no job that wrote it left an archive, or one file, link or byte of it is not in the archive.
 
 The archive is read to its end first: one that is cut off or damaged fails its own checksum, and then the folder stays. Which archive
-has a removed folder is written in ~/mira-queue/tidied.tsv. To get one back:
+has a removed folder is written in ~/mira-queue/tidied.tsv. To get one back, as long as its archive has its pictures:
 
     grep '<name>' ~/mira-queue/tidied.tsv      # when, name, files, bytes, archive
     mkdir -p ~/mira-out/<name> && tar -xzf ~/mira-queue/results/<id>.tgz -C ~/mira-out/<name> --strip-components 1 out
@@ -25,6 +25,13 @@ it, and when something of ours uses it or links to it. What was packed there by 
 node_modules is not noticed, and goes with it. A job that puts the folder together from a variable, as in
 `~/mira-builds/$1` or join(home, 'mira-builds', sha), keeps only the builds whose commit stands somewhere in what it says.
 
+An archive over 10 MB loses its pictures and clips 48 hours after its job ended (`pictures_hours`; the owner, 24 December 2026), and nothing else:
+PICTURES below are the endings that go. Hours in which no worker ran do not count. The rest is then <id>.no-pictures.tar.gz, and <id>.tgz is gone,
+so a job that did not say what it needs stops with "no such file" and does not compare nothing with nothing. PICTURES-REMOVED.txt, the first file in
+it, lists what went and how the job was asked for, and ~/mira-queue/pictures-removed.tsv has the old sha256. One stays whole when a thread keeps it,
+when a waiting or running job needs it (`add --needs`, and every id that its command or scripts name), when it is no result of the queue's, when its
+commit is no longer here to make it again, and when it cannot be read to its end.
+
 Nothing at all goes while the list of what threads keep (nexus_keep.py) is missing or not whole.
 
 --all also removes what two caches of ours in ~/.tmp have not written for a day, and then measures our home folder for nexus_space.py.
@@ -32,6 +39,7 @@ Nothing at all goes while the list of what threads keep (nexus_keep.py) is missi
 import fcntl
 import functools
 import glob
+import io
 import itertools
 import json
 import os
@@ -54,6 +62,10 @@ RESULTS = ROOT / 'results'
 BUILDS = HOME / 'mira-builds'
 OLD_S = float(os.environ.get('NEXUS_TIDY_S') or nexus_space.limits()['folder_minutes'] * 60)
 CACHES, CACHE_OLD_S = ('node-compile-cache', 'tsx-*'), 24 * 3600  # in ~/.tmp. Whoever misses something there makes it again
+BIG = int(os.environ.get('NEXUS_TIDY_BIG') or 10 << 20)
+THIN_S = float(os.environ.get('NEXUS_TIDY_THIN_S') or nexus_space.limits()['pictures_hours'] * 3600)
+THIN_MOST = int(os.environ.get('NEXUS_TIDY_THIN_MOST') or 50)  # in one run: until the old ones are replaced both lie on the disk
+PICTURES = {'.avi', '.avif', '.bmp', '.gif', '.heic', '.jpeg', '.jpg', '.m4v', '.mkv', '.mov', '.mp4', '.png', '.tif', '.tiff', '.webm', '.webp'}
 OWN_S = float(os.environ.get('NEXUS_TIDY_OWN_S') or 60)  # a file that came this long after build.json is not the build's
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
 AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + ')'
@@ -374,6 +386,153 @@ def tidy_builds(going, look):
     print(f"{'would remove' if look else 'removed'} {gone} builds, {freed / 2**30:.2f} GiB, of {len(made)}, and stay: {kept or 'none'}")
 
 
+def records():
+    """What every waiting and running job says of itself; None for one that cannot be read."""
+    for folder in ('waiting', 'running'):
+        for f in (ROOT / folder).glob('*.json'):
+            try:
+                yield f.stem, json.loads(f.read_text())
+            except FileNotFoundError:
+                continue  # it went on to the next folder, and is read there
+            except ValueError:
+                yield f.stem, None
+
+
+def who_unpacks(jid):
+    """The job that needs this result, or None. One that was added before the queue asked for the needs is read for the id."""
+    older = {name: text for name, _, _, text, _ in jobs()}
+    return next((name for name, job in records() if job is None or jid in (job['needs'] if 'needs' in job else older.get(name, jid))), None)
+
+
+def pictures_in(archive):
+    """[(bytes, name)] of its pictures and clips. It is read to its end, because the checksum of the whole comes last."""
+    with tarfile.open(archive) as tar:
+        found = []
+        for m in tar:
+            if m.islnk():  # it may point to a picture that goes
+                raise ValueError(f'{m.name} is a hard link')
+            if m.isfile() and os.path.splitext(m.name)[1].lower() in PICTURES:
+                found.append((m.size, m.name))
+        while tar.fileobj.read(1 << 20):
+            pass
+    return found
+
+
+def thinned(archive, new, gone, asked):
+    """Write the archive without what is gone into `new`, and a list of that as its first file. It is on the disk when this returns."""
+    say = '\n'.join([f"The pictures and clips of this archive were removed on {time.strftime('%Y-%m-%d')}, {THIN_S / 3600:.0f} hours after its job had ended, to keep the disk of Nexus free (#1066).",
+                     f'Everything else is as it was. To make them again, add the job once more. It was asked for as: {json.dumps(asked)}', '', 'bytes\tfile',
+                     *(f'{size}\t{name}' for size, name in gone), '']).encode()
+    names, left = {name for _, name in gone}, []
+    with open(new, 'wb') as raw:
+        with tarfile.open(archive) as old, tarfile.open(fileobj=raw, mode='w:gz', compresslevel=6) as out:
+            note = tarfile.TarInfo('PICTURES-REMOVED.txt')
+            note.size, note.mtime = len(say), int(time.time())
+            out.addfile(note, io.BytesIO(say))
+            for m in old:
+                if m.name not in names:
+                    left.append((m.name, m.size, m.type))
+                    out.addfile(m, old.extractfile(m) if m.isfile() else None)
+        raw.flush()
+        os.fsync(raw.fileno())
+    with tarfile.open(new) as tar:  # read once more: the old one is gone after this
+        if [(m.name, m.size, m.type) for m in tar][1:] != left:
+            raise ValueError('the new one does not hold what it should')
+        while tar.fileobj.read(1 << 20):  # its checksum
+            pass
+    shutil.copystat(archive, new)
+
+
+def tidy_archives(look):
+    """Take the pictures out of the large old archives. One without a picture is read once, and tidy-bare.json says so from then on."""
+    for f in RESULTS.glob('.*.thin'):  # of a run that was cut off
+        f.unlink()
+    note = ROOT / 'tidy-bare.json'
+    try:
+        bare = json.loads(note.read_text())
+    except (OSError, ValueError):
+        bare = {}
+
+    def as_it_is(f):  # not the whole of lstat: that has the time of the last reading in it
+        s = os.lstat(f)
+        return [s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+
+    def is_old(f):
+        s = os.lstat(f)
+        return s.st_size > BIG and not f.is_symlink() and re.fullmatch(nexus_keep.RESULT, f.stem) and nexus_space.open_since(max(s.st_mtime, s.st_ctime)) > THIN_S
+    old = [f for f in sorted(RESULTS.glob('*.tgz'), key=lambda f: f.lstat().st_mtime) if is_old(f)]
+    held, count, freed, stay, ready = nexus_keep.kept(), 0, 0, {}, []
+
+    def stays_whole(why):
+        stay[why] = stay.get(why, 0) + 1
+
+    def in_need(f, held):
+        return 'kept by a thread' if f.name in held else 'needed by a job' if who_unpacks(f.stem) else ''
+
+    def asked_for(f):
+        """What its job was asked for, or None when it can not be made again."""
+        try:
+            job = json.loads((ROOT / 'done' / f'{f.stem}.json').read_text())
+            commits = job['args'][:2 if job.get('type') == 'cost' else 1]
+        except (OSError, ValueError, KeyError):
+            return None
+        return job['args'] if commits and all(re.fullmatch('[0-9a-f]{40}', c) and git('cat-file', '-t', c).strip() == 'commit' for c in commits) else None
+    for n, f in enumerate(old):
+        if len(ready) == THIN_MOST:
+            stay['their turn comes with the next run'] = len(old) - n
+            break
+        new = RESULTS / f'.{f.name}.thin'  # a dot first: no `*.tgz` finds it
+        try:
+            was, why = as_it_is(f), in_need(f, held)
+            asked = None if why else asked_for(f)
+            if not why and asked is None:
+                why = 'its commit is no longer here'
+            if not why and bare.get(f.name) != was:
+                gone = pictures_in(f)
+                if gone and look:
+                    count, freed = count + 1, freed + sum(size for size, _ in gone)
+                elif gone:
+                    thinned(f, new, gone, asked)
+                    ready.append((f, new, was, len(gone), nexus_keep.sha256(f)))
+                if gone:
+                    continue
+                bare[f.name] = was
+            stays_whole(why or 'no picture in it')
+        except (OSError, EOFError, zlib.error, tarfile.TarError, ValueError) as e:
+            print(f'{f.name} stays whole: {type(e).__name__} {e}')
+            stays_whole('an error')
+            new.unlink(missing_ok=True)
+    # Everything is asked once more, and all of it anew, when only the putting in place is left. Nobody can keep one meanwhile, and no job is added.
+    with nexus_keep.locked():
+        read.clear()
+        try:
+            held = nexus_keep.kept()
+        except (OSError, ValueError, KeyError):
+            held = {f.name for f, *_ in ready}
+        for f, new, was, pictures, sha in ready:
+            try:
+                why = in_need(f, held) or ('changed meanwhile' if as_it_is(f) != was else '')
+                if why:
+                    stays_whole(why)
+                    continue
+                after = os.lstat(new).st_size
+                with open(ROOT / 'pictures-removed.tsv', 'a') as log:  # written first: a line too many does no harm
+                    log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{f.name}\t{was[1]}\t{after}\t{pictures}\t{sha}\n")
+                    log.flush()
+                    os.fsync(log.fileno())
+                os.replace(new, RESULTS / f'{f.stem}{nexus_keep.THIN}')
+                f.unlink()
+                count, freed = count + 1, freed + was[1] - after
+            except OSError as e:
+                print(f'{f.name} stays whole: {type(e).__name__} {e}')
+                stays_whole('an error')
+            finally:
+                new.unlink(missing_ok=True)
+    if not look:
+        note.write_text(json.dumps({name: was for name, was in bare.items() if (RESULTS / name).exists()}))
+    print(f"{'would take' if look else 'took'} the pictures out of {count} archives, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay whole: {stay or 'none'}")
+
+
 def tidy_caches(look):
     """What two caches of ours have not written for a day: 3.8 GiB on 24 December 2026, and nothing else ever cleared them."""
     count, freed = 0, 0
@@ -435,7 +594,7 @@ def main():
         print(f'{jid} may read any folder, so none goes before it has ended')
     if not look:
         note.write_text(json.dumps(now))
-    for step, name in [(lambda: tidy_builds(going, look), 'builds'), *([(lambda: tidy_caches(look), 'caches')] if whole else [])]:
+    for step, name in [(lambda: tidy_builds(going, look), 'builds'), *([(lambda: tidy_archives(look), 'archives'), (lambda: tidy_caches(look), 'caches')] if whole else [])]:
         try:
             step()
         except (OSError, subprocess.SubprocessError, ValueError) as e:
