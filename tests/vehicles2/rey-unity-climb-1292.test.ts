@@ -114,6 +114,8 @@ describe('Rey in the cabin and on foot', () => {
       const driver = omega.craft.driver
       if (!(driver instanceof ReyDriver)) throw Error('Missing playable driver')
       expect(driver.rig).toBeInstanceOf(ReyRig)
+      // Match the hand pose before comparing the actual vertex buffers.
+      rey.rig.syncPose(0, 0, 0, 0, 1)
       for (const name of ['rey-sculpt-body', 'rey-sculpt-head']) {
         const a = mesh(rey.rig, name), b = mesh(driver.rig, name)
         expect(b.geometry.attributes.position.array).toEqual(a.geometry.attributes.position.array)

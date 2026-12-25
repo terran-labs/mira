@@ -27,7 +27,7 @@ export interface ReySculpt {
   /** Mount at identity under the same rig root as pelvis. The near head mounts under joints.head. */
   readonly object: T.Group
   /** Copies joint matrices after animation. Call for the active LOD and when switching to a new one. */
-  update(boardBlend?: number, blink?: number, gaze?: number): void
+  update(boardBlend?: number, blink?: number, gaze?: number, grip?: number): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
   setColors(body: string, accent: string, trim?: string): void
@@ -123,20 +123,23 @@ interface FormSpan {
 }
 
 /** Update only affected vertices in the existing draw, using the neutral form on every edit. */
-function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false): void {
+function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false, grip = 0): void {
   const { position, normal } = geometry.attributes
   const stretch = new T.Matrix4().makeScale(scale.x, scale.y, scale.z)
   const transform = new T.Matrix4()
   const normalTransform = new T.Matrix3()
   const vector = new T.Vector3()
   const rest = new T.Vector3()
+  const local = new T.Vector3()
+  const curl = new T.Matrix4()
+  const axis = new T.Vector3(1, 0, 0)
   for (const span of spans) {
     // Most of a crowd never needs a second copy of the neutral geometry.
     // The spans are disjoint, so each can capture its original on first use.
     const start = span.offset * 3, end = start + span.count * 3
     span.position ??= new Float32Array(position.array.subarray(start, end))
     span.normal ??= new Float32Array(normal.array.subarray(start, end))
-    if (scale.x === 1 && scale.y === 1 && scale.z === 1) {
+    if (!grip && scale.x === 1 && scale.y === 1 && scale.z === 1) {
       position.array.set(span.position, span.offset * 3)
       normal.array.set(span.normal, span.offset * 3)
       continue
@@ -148,9 +151,25 @@ function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T
       // Boot sizing fades out with the ankle influence. The opening belongs to the shin.
       const fixed = followFoot ? geometry.attributes.skinWeight.getY(vertex) : 0
       vector.fromArray(span.position, i).applyMatrix4(transform)
+      let bend = 0
+      if (grip > 0) {
+        // Unroll the finger along its knuckle axis. As the hand closes,
+        // wrap that length around the rim, carrying the skin normals with it.
+        local.copy(vector).applyMatrix4(span.inverse)
+        const radius = .027 / grip
+        bend = Math.max(0, -local.y) / radius
+        if (bend > 0) {
+          local.y = -(radius + local.z) * Math.sin(bend)
+          local.z = (radius + local.z) * Math.cos(bend) - radius
+          vector.copy(local).applyMatrix4(span.frame)
+          axis.set(1, 0, 0).transformDirection(span.frame)
+          curl.makeRotationAxis(axis, bend)
+        }
+      }
       if (fixed) vector.lerp(rest.fromArray(span.position, i), fixed)
       position.setXYZ(vertex, vector.x, vector.y, vector.z)
       vector.fromArray(span.normal, i).applyNormalMatrix(normalTransform)
+      if (bend > 0) vector.transformDirection(curl)
       if (fixed) vector.lerp(rest.fromArray(span.normal, i), fixed).normalize()
       normal.setXYZ(vertex, vector.x, vector.y, vector.z)
     }
@@ -332,17 +351,18 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)
   }
   const scale = new T.Vector3()
-  let faceDepth = 1, fingerLength = 1, bootSize = 1
-  const update = (boardBlend = 0, blink = 0, gaze = 0) => {
+  let faceDepth = 1, fingerLength = 1, bootSize = 1, handGrip = 0
+  const update = (boardBlend = 0, blink = 0, gaze = 0, grip = 0) => {
     updateBones()
     if (faceDepth !== reyFaceDepth.value) {
       faceDepth = reyFaceDepth.value
       applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth))
     }
     if (headMesh) eyes?.update(headMesh.geometry, blink, gaze, faceDepth)
-    if (fingerLength !== reyFingerLength.value && tunable.fingers.length) {
+    if ((fingerLength !== reyFingerLength.value || grip !== handGrip) && tunable.fingers.length) {
+      handGrip = grip
       fingerLength = reyFingerLength.value
-      applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1))
+      applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1), false, handGrip)
     }
     if (bootSize !== reyBootSize.value) {
       bootSize = reyBootSize.value

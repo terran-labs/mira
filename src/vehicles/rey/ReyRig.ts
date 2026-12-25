@@ -70,6 +70,7 @@ export class ReyRig {
   private readonly views: { sculpt: ReturnType<typeof buildSculpt>; drape?: ReyDrape }[]
   private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
+  private grip = 0
   private blinkTime = 2.8
   private lookTime = 0
   private gaze = 0
@@ -117,7 +118,7 @@ export class ReyRig {
     this.show(next, true)
     // A distance change can arrive after the pose update on the same frame.
     const { sculpt, drape } = this.views[next]
-    sculpt.update(this.lastPose?.boardBlend, this.blink, this.gaze)
+    sculpt.update(this.lastPose?.boardBlend, this.blink, this.gaze, this.grip)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
       drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail)
@@ -163,7 +164,7 @@ export class ReyRig {
     this.lookTime = source.lookTime
     this.gaze = source.gaze
     this.blink = source.blink
-    this.views[this.level].sculpt.update(0, this.blink, this.gaze)
+    this.views[this.level].sculpt.update(0, this.blink, this.gaze, this.grip)
   }
 
   private expression(dt: number, steer: number): void {
@@ -186,6 +187,7 @@ export class ReyRig {
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
+    this.grip = 0
     this.expression(p.dt, p.steer)
     sculpt.update(boardBlend, this.blink, this.gaze)
     if (this.transferGather > 0 || this.transferTail !== 0) {
@@ -201,13 +203,14 @@ export class ReyRig {
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
-  syncPose(dt: number, gather = 0, tailDeflection = 0, gaze = 0): void {
+  syncPose(dt: number, gather = 0, tailDeflection = 0, gaze = 0, grip = 0): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeGather = Number.isFinite(gather) ? Math.max(0, Math.min(1, gather)) : 0
     const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
     const { sculpt, drape } = this.views[this.level]
     this.expression(safeDt, gaze)
-    sculpt.update(0, this.blink, this.gaze)
+    this.grip = Number.isFinite(grip) ? T.MathUtils.clamp(grip, 0, 1) : 0
+    sculpt.update(0, this.blink, this.gaze, this.grip)
     this.transferGather = safeGather
     this.transferTail = safeTail
     this.transferPose.dt = safeDt

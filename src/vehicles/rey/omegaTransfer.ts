@@ -6,7 +6,7 @@ import { RAPIER } from '../../core/physics'
 import type { Materialize } from '../effects/Materialize'
 import type { Terrain } from '../../world/Terrain'
 import type { Omega } from '../omega/Omega'
-import { ReyDriver } from '../drivers/ReyDriver'
+import { ReyDriver, elbowPole } from '../drivers/ReyDriver'
 import { OMEGA_SEAT } from '../omega/omegaBody'
 import type { PlayerSwapPose } from '../swap'
 import type { Vehicle } from '../Vehicle'
@@ -36,7 +36,6 @@ const ELBOW_TO_PALM = .263
 const SOLE_TO_ANKLE = new T.Vector3(0, .109, .039)
 const UP = new T.Vector3(0, 1, 0)
 const FORWARD = new T.Vector3(0, 0, -1)
-const BACK = new T.Vector3(0, 0, 1)
 const RIGHT = new T.Vector3(1, 0, 0)
 
 // The driver's front window has a lowered pane, a fixed roof rail and a black belt moulding.
@@ -146,6 +145,7 @@ export function canTransfer(pose: PlayerSwapPose, vehicle: Vehicle, terrain: Ter
 export class OmegaTransfer {
   private readonly ik = new ContactIK()
   private readonly point = new T.Vector3()
+  private readonly pole = new T.Vector3()
   private readonly groundPoint = new T.Vector3()
   private readonly heading = new T.Quaternion()
   private readonly inverse = new T.Quaternion()
@@ -433,10 +433,11 @@ export class OmegaTransfer {
 
     if (!this.sillFoot(rig.leftLeg, LEFT_SILL, time)) this.foot(rig.leftLeg, from.leftBoot, to.leftBoot, t)
     if (!this.sillFoot(rig.rightLeg, RIGHT_SILL, time)) this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t)
+    const seated = T.MathUtils.smoothstep(time, 1.5, DURATION)
     this.target(from.leftHand, to.leftHand, t)
-    this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, BACK, ELBOW_TO_PALM)
+    this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, elbowPole(this.pole, -1, seated), ELBOW_TO_PALM)
     this.target(from.rightHand, to.rightHand, t)
-    this.ik.solve(rig.rightArm.shoulder, rig.rightArm.elbow, this.point, BACK, ELBOW_TO_PALM)
+    this.ik.solve(rig.rightArm.shoulder, rig.rightArm.elbow, this.point, elbowPole(this.pole, 1, seated), ELBOW_TO_PALM)
     // Gather before the sill swing and leave room while the legs turn into the seat.
     // The free drop settles again at either end of the reversible clip.
     this.capeGather = T.MathUtils.smoothstep(time, .28, .69) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
@@ -447,7 +448,6 @@ export class OmegaTransfer {
     this.tailDeflection = (.38 + .3 * big) * T.MathUtils.smoothstep(time, 1.14 - .1 * big, 1.23)
       * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44 + .1 * big))
       - .3 * big * T.MathUtils.smoothstep(time, .55, .68) * (1 - T.MathUtils.smoothstep(time, .80, .95))
-    const seated = T.MathUtils.smoothstep(time, 1.5, DURATION)
     this.capeGather = Math.max(this.capeGather, seated)
     this.tailDeflection = T.MathUtils.lerp(this.tailDeflection, 1.32, seated)
     if (this.entering && this.effect && time < .25) {
@@ -458,7 +458,8 @@ export class OmegaTransfer {
       rig.object.quaternion.slerp(this.liveFacing, rest)
       for (const { joint, rotation } of this.joints) joint.quaternion.slerp(rotation, rest)
     }
-    rig.syncPose(dt, this.capeGather, this.tailDeflection)
+    const holdSill = T.MathUtils.smoothstep(time, .14, .25) * (1 - T.MathUtils.smoothstep(time, .72, .98))
+    rig.syncPose(dt, this.capeGather, this.tailDeflection, 0, Math.max(seated, holdSill * .65))
   }
 
   private target(from: Point, to: Point, blend: number, lift = 0): void {
