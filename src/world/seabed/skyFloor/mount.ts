@@ -12,10 +12,11 @@
  */
 import type { Mesh } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
+import { lobbyResonantOrbits } from '../../../../shared/previewParams'
 import { skyFloorRadius } from '../../../../shared/skyFloorParams'
 import type { Game, System } from '../../../core/Game'
 import { currentPlanet } from '../../planets'
-import { sunSpatialScale } from '../../sky/skyParams'
+import { sunSpatialScale, sunTilt } from '../../sky/skyParams'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { seaFrozen } from '../../terrain/seaIce'
@@ -62,14 +63,14 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     // The settled sea (the target of its glide), so a rising sea lays the floor once, not every frame.
     const sea = worldLavaAltitude.value, seaKind = worldSeaKind.value, frozen = seaFrozen()
     const radius = skyFloorRadius.value
-    const k = `${sea}|${seaKind}|${frozen}|${radius}|${sunSpatialScale.value}`
+    const k = `${sea}|${seaKind}|${frozen}|${radius}|${sunSpatialScale.value}|${sunTilt.value}|${lobbyResonantOrbits.value}|${currentPlanet().id}`
     if (data === lastData && k === key) return
     const made = madeWorld(data)
     if (k !== key || !sameWorld(lastMade, made)) {
       site = null
       if (wanted(data)) {
         const start = performance.now()
-        site = findSkyFloorSite(made, sea, SkyFloor.reach(radius), whaleSharkWorldOf(made, { sea, seaKind, frozen }))
+        site = findSkyFloorSite(made, sea, SkyFloor.reach(radius), currentPlanet().id, whaleSharkWorldOf(made, { sea, seaKind, frozen }))
         searchMs = performance.now() - start
       }
     }
