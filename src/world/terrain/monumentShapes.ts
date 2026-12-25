@@ -1361,9 +1361,10 @@ const keystoneSpan: Design = (b, C, ground, seed, R) => {
     b.sweep(socket, socketProf, () => ({ c: mixc(C.body, C.paving, 0.4), gloss: 0.1, course: 1 }), { capEnd: true })
     // The socket is wider than the pier's colliders: solid where it is drawn (#484).
     b.hulls(socket, socketProf, -Infinity)
-    const finH = d.f(2.6, 4.4), finX = side * (x0 - (x0 - xk) * share * 0.55)
+    // It grows out of the pier's leaning stretch, 0.55 of the way up it: begun level with the pier's head it hung in the air.
+    const finH = d.f(2.6, 4.4), finX = side * (x0 - (x0 - xk) * share * 0.55), finFoot = knee + (top * 0.8 - knee) * 0.55
     const finial = [
-      level(finX, top - 0.6, 0, ha * 0.62, hb * 0.58),
+      level(finX, finFoot, 0, ha * 0.62, hb * 0.58),
       level(finX, top + finH, 0, 0.16, 0.22),
     ]
     const finialProf = bar(1, 1, 0.24, 0.07)
@@ -1626,6 +1627,24 @@ export function clampMonumentVariant(raw: number): number {
 export function resolveMonumentVariant(variant: number, kind: number): number {
   const v = clampMonumentVariant(variant)
   return v < 0 ? Math.max(0, Math.min(MONUMENT_VARIANT_COUNT - 1, Math.round(kind))) : v
+}
+
+/**
+ * The design that stands on a world in place of its own while the ring between worlds stands there
+ * too (`world.arch`, #993). Alpine's own is a ring, so the two would look alike and only one would
+ * lead anywhere. The owner, 25 December 2026: Alpine "should have a unique landmark", and of the
+ * three that no open world has, the Keystone Span.
+ */
+const BESIDE_THE_ARCH: Readonly<Record<number, number>> = { 2: 6 }
+
+/**
+ * `world.monumentVariant` for a world of `kind`, with its answer for a world that has the arch: a
+ * design asked for by number is drawn as asked, arch or not. Only the design changes. The place, the
+ * stone's colours and the chord stay the world's own (`MonumentPlacement.kind`).
+ */
+export function monumentVariantBeside(arch: boolean, variant: number, kind: number): number {
+  const v = clampMonumentVariant(variant)
+  return v < 0 && arch ? BESIDE_THE_ARCH[kind] ?? v : v
 }
 
 /** Shared biome-keyed stone/obsidian/inlay palette for monoliths and procedural architecture. */

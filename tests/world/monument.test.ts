@@ -3,8 +3,9 @@ import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, shapePass, terrainC
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { ARCHETYPE_MAX_HEIGHT, ARCHETYPE_RADIUS, monumentForceAt, monumentHorizonDistance, monumentPass } from '../../src/world/terrain/monumentLayout'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { MONUMENT_PAVING_RADIUS, MONUMENT_VARIANT_COUNT, buildMonumentShape, resolveMonumentVariant } from '../../src/world/terrain/monumentShapes'
+import { MONUMENT_PAVING_RADIUS, MONUMENT_VARIANT_COUNT, buildMonumentShape, monumentVariantBeside, resolveMonumentVariant } from '../../src/world/terrain/monumentShapes'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
+import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { canonicalSeed } from '../../src/core/publicWorlds'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { wrapDelta } from '../../shared/wrap'
@@ -245,6 +246,23 @@ describe('seed-driven procedural biome monuments', () => {
       expect(own.position).toEqual(buildMonumentShape(placed(kind, 9), kind).position)
     }
     expect(resolveMonumentVariant(99, 2)).toBe(MONUMENT_VARIANT_COUNT - 1)
+  })
+
+  it('gives every open world a landmark no other has, beside the ring between worlds too (#993)', () => {
+    // Bugs this catches: two worlds sharing a landmark, Alpine keeping a second ring that leads
+    // nowhere beside the one that does, and a world with no arch losing the landmark it has today.
+    const looks = lobbyOrbitPlanets().map(planet => Number(planet.values['terrain.look']))
+    for (const arch of [false, true]) {
+      const designs = looks.map(kind => resolveMonumentVariant(monumentVariantBeside(arch, -1, kind), kind))
+      expect(new Set(designs).size, arch ? 'with the arch' : 'without').toBe(looks.length)
+      for (const [i, kind] of looks.entries()) expect(designs[i]).toBe(arch && kind === 2 ? 6 : kind)
+    }
+    // A design asked for by number is drawn as asked, and a world with no landmark has nothing to swap.
+    expect(monumentVariantBeside(true, 2, 2)).toBe(2)
+    expect(monumentVariantBeside(true, -1, -1)).toBe(-1)
+    // What takes the ring's place fits the clearing and the height Alpine's landmark was placed by.
+    expect(ARCHETYPE_RADIUS[2]).toBeGreaterThanOrEqual(MONUMENT_PAVING_RADIUS[6] + 0.7)
+    expect(ARCHETYPE_MAX_HEIGHT[2]).toBeGreaterThanOrEqual(ARCHETYPE_MAX_HEIGHT[6])
   })
 
   it('places every monolith remotely beyond the visible horizon of spawn and varies locations by seed', () => {
