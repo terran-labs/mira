@@ -234,7 +234,7 @@ describe('voice earshot', () => {
     for (let i = 0; i < VOICE_TRIES * VOICE_SLOW_TURNS; i++) await retry()
     const asked = () => f.sfu.subscribed.filter(s => s.session === 'session2').length
     const gaveUp = asked()
-    await retry()
+    for (let i = 0; i < VOICE_SLOW_TURNS; i++) await retry() // long enough for one more ask, if any were to come
     expect(asked()).toBe(gaveUp)
     f.sfu.empty = false
     f.place(b, BEYOND); await f.settle([a, b])
