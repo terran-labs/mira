@@ -31,7 +31,7 @@ drive() {
   echo "LOAD before $name: ${load:-unknown}"
   NEXUS_URL="$ARCH_URL" ARCH_FROM="$from" ARCH_TO="$to" ARCH_WITNESS="$witnessed" ARCH_ENTER_LIMIT_S=420 limit "$seconds" node tools/dev/world-arch/first-drive.mjs "$out/$name" --drive-on "$@" >"$out/$name.log" 2>&1
   run=$?
-  grep -E "^(PASS|FAIL|FAILED|ROOM|WORLD|DRIVE ON|SEATED|FROM|WITNESS|ON|FRAME|HOLD|ON-PART|AFTER-PART|SPEED|KEY|SUN|QUALITY|PICTURE|DROVE|CLIP|STUCK|NO ARCH|NOT IN PLAY)" "$out/$name.log"
+  grep -E "^(PASS|FAIL|FAILED|ROOM|WORLD|DRIVE ON|SEATED|FROM|WITNESS|ON|FRAME|APPROACH|HOLD|ON-PART|AFTER-PART|SPEED|KEY|SUN|QUALITY|PICTURE|DROVE|CLIP|STUCK|NO ARCH|NOT IN PLAY)" "$out/$name.log"
   if [ "$run" -eq 0 ]; then echo "PASS $name"; else tail -8 "$out/$name.log"; echo "FAIL $name (exit $run)"; status=1; fi
   if [ -n "$load" ] && [ "$(echo "$load > $cores" | bc 2>/dev/null)" = 1 ]; then echo "NOT A MEASUREMENT $name: load $load is above $cores cores"; fi
 }

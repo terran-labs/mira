@@ -34,6 +34,7 @@ import { RECIPE_IDS } from '../../../shared/recipes'
 import {
   ARCH_OPENING_HEIGHT,
   ARCH_RING_CENTRE_Y,
+  ARCH_RING_OUTER_RADIUS,
   ARCH_RING_RADIUS,
   archRingGap,
   type ArchCarry,
@@ -157,6 +158,21 @@ export function checkArchCrossing(arch: PortalPose, prev: Vec3Like, curr: Vec3Li
   const y = a[1] + (b[1] - a[1]) * t
   const grow = Number.isFinite(reach) && reach > 0 ? reach : 0
   return y >= SILL - ARCH_SILL_SLACK && archRingGap(x, y) >= ARCH_RING_MARGIN + grow
+}
+
+/**
+ * Seconds until a body that goes on as it goes now is at the arch's plane, from either side, or null
+ * when it is not on its way there. A guess ahead, so it is generous: one that would meet the ring
+ * itself may still steer in, and the height is not asked, since the ground rises and falls on the way.
+ */
+export function secondsToArch(site: PortalPose, at: Vec3Like, vel: Vec3Like): number | null {
+  if (!finite3(at) || !finite3(vel)) return null
+  const f = orthonormalPortalFrame(site.n, site.up)
+  const p = toFrame(f, [at.x - site.p[0], at.y - site.p[1], at.z - site.p[2]]), v = toFrame(f, [vel.x, vel.y, vel.z])
+  const toward = p[2] > 0 ? -v[2] : v[2]
+  if (!(toward > PORTAL_TRANSIT_SPEED_MIN)) return null
+  const seconds = Math.abs(p[2]) / toward
+  return Math.abs(p[0] + v[0] * seconds) <= ARCH_RING_OUTER_RADIUS ? seconds : null
 }
 
 /**

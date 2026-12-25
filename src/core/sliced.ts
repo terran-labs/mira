@@ -37,15 +37,16 @@ const nextFrame = (): Promise<void> => new Promise(resolve => {
 
 /**
  * Run `job` a few milliseconds per frame. Resolves when it is done. A budget given as a function is
- * asked again for every frame, for a job that may take more of some frames than of others.
+ * asked again for every frame, for a job that may take more of some frames than of others. `atOnce`
+ * begins with what is left of the frame that asked, behind everything that frame has queued itself.
  */
-export async function runSliced(job: Iterator<SliceStep>, budgetMs: number | (() => number) = 6): Promise<void> {
+export async function runSliced(job: Iterator<SliceStep>, budgetMs: number | (() => number) = 6, atOnce = false): Promise<void> {
   const allowed = (): number => {
     const ms = typeof budgetMs === 'function' ? budgetMs() : budgetMs
     return Number.isFinite(ms) && ms > 0 ? ms : 6
   }
   let budget = allowed()
-  await nextFrame()
+  await (atOnce ? undefined : nextFrame())
   let start = performance.now()
   for (;;) {
     const step = job.next()

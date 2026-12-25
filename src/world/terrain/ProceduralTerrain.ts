@@ -1105,6 +1105,11 @@ export class ProceduralTerrain implements Terrain {
   staged = false
   /** Milliseconds of a staged rebuild's work a frame; unset, 5. A crossing holding a vehicle gives it more. */
   stagedBudgetMs: number | (() => number) | undefined
+  /**
+   * For the next staged rebuild alone (#993): a vehicle is held for this ground, so it begins behind the
+   * draw of the frame that asked for it, and the bases the vehicle must meet come down in the same piece.
+   */
+  stagedAtOnce = false
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
   private built: Promise<void> = Promise.resolve()
@@ -1240,11 +1245,12 @@ export class ProceduralTerrain implements Terrain {
    */
   regenerateStaged(): Promise<void> {
     longFrames.event('terrain.rebuild.staged')
-    const token = ++this.serial
+    const token = ++this.serial, atOnce = this.stagedAtOnce
+    this.stagedAtOnce = false
     this.building = token
     // A rebuild that throws must still end: otherwise the ground never reports ready and every
     // later descent's whenReady() would wait on, and reject from, the failed one.
-    this.built = runSliced(this.rebuildSteps(token), this.stagedBudgetMs ?? 5)
+    this.built = runSliced(this.rebuildSteps(token, atOnce), this.stagedBudgetMs ?? 5, atOnce)
       .catch(error => { console.warn('Terrain rebuild failed', error) })
       .finally(() => {
         if (this.building !== token) return
@@ -1256,7 +1262,7 @@ export class ProceduralTerrain implements Terrain {
   }
   private serial = 0
 
-  private *rebuildSteps(token: number): Generator<SliceStep> {
+  private *rebuildSteps(token: number, atOnce = false): Generator<SliceStep> {
     const superseded = () => token !== 0 && this.building !== token
     // Each stage is a `mira:terrain ...` user-timing measure, so a frame profile can name it.
     let mark = performance.now()
@@ -1341,7 +1347,7 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.rebuild.listeners', listenersStart)
     }
     stage('listeners')
-    yield
+    if (!atOnce) yield
     if (superseded()) return
     mark = performance.now()
     // Before all else that stands on the ground: they are in a crossing's picture, so a driver let go must meet them.
