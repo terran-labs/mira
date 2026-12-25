@@ -28,7 +28,6 @@ import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesN
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, lookupPublicWorld, publicWorldClaim, PublicWorldError } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
-import { parallelRoomName } from './net/parallel'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
 import { PageLifecycle } from './core/lifecycle'
 import { PauseState, type PauseControl } from './core/pause'
@@ -83,6 +82,7 @@ import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
 import { type createTerrain, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
+import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
 import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
@@ -156,7 +156,7 @@ async function main(): Promise<void> {
   const { saved, source, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
   // A plain first visit enters a planet's public world: build that one, not the random draw (#866).
-  let firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit(query) : undefined
+  const firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit(query) : undefined
   // The world to open is known: have the terrain worker generate its ground while the renderer and
   // physics start, and build the rest behind the lobby a piece at a time (#866).
   const firstWorld = new FirstWorld()
@@ -235,58 +235,12 @@ async function main(): Promise<void> {
   // What exists in the lobby, for checks; replaced by the full set once the world is built.
   Object.assign(window, { mira: { planets, game, params, shell, audio, physics } })
 
-  /** The room an entry made now asks for. */
-  const entryRoom = (joined = false): { asked: string; newParallelAlpine: boolean } => {
-    let asked = shell.room || roomFromQuery(query)
-    // A saved world is the player's own: it opens in a parallel universe of itself (net/parallel.ts),
-    // never a planet's public room, whose canonical world would replace it.
-    if (!joined && isDefaultRoom(asked) && shell.enteringSavedWorld) asked = parallelRoomName()
-    // So does a link that names its world by seed with no room (a link shared before planets had
-    // public worlds): it still shows the world it names.
-    const seeded = !joined && isDefaultRoom(asked) && namesItsOwnWorld(query, worldSeed.value)
-    // Adding a parallel room turns a planet selection into a return link. Give it the
-    // actual version before a vehicle reload can reopen it, even on the canonical seed.
-    const newParallelAlpine = !joined && !saved && isDefaultRoom(asked) && !query.has('room') && !query.has('world')
-      && currentPlanet().id === 'alpine'
-      && ((seeded && freshAlpineSelection)
-        || (!query.has('planet') && !query.has('seed') && worldSeed.value !== canonicalSeed('alpine')))
-      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
-    if (seeded || newParallelAlpine) asked = parallelRoomName()
-    return { asked, newParallelAlpine }
-  }
-  /**
-   * The world an entry into that room starts from: a planet's public room is its canonical world
-   * (core/publicWorlds.ts); any other keeps the settings in hand. Done again, it changes nothing.
-   */
-  const settleEntryWorld = (asked: string, timeOfDay?: number) => {
-    if (!shell.enteringSavedWorld) firstVisit?.enter(asked)
-    const target = joinRoom(asked, currentPlanet().id)
-    const created = createdPublicRoom(target.room)
-    let appliedPreset = false
-    if (target.recipe && !created) {
-      const seed = canonicalSeed(target.recipe), nameSeed = canonicalNameSeed(target.recipe)
-      if (currentPlanet().id !== target.recipe || worldSeed.value !== seed || worldNameSeed.value !== nameSeed) {
-        applyPlanet(target.recipe, seed, {
-          nameSeed, source: 'preset',
-          resetWorld: !query.has('world'),
-          ...(timeOfDay !== undefined ? { timeOfDay } : {}),
-        })
-        appliedPreset = true
-      }
-    }
-    // Only a fresh galaxy drop opts in. Old saves omit the original off value,
-    // and a room that is already occupied supplies its own terrain on welcome.
-    if (target.recipe && !created && !saved && !shell.enteringSavedWorld && !query.has('world')
-        && !query.has('world.spaceBases') && !worldArrivalCourt.value && !worldSpaceBases.value) {
-      params.set(worldSpaceBases.def.id, 2, 'preset')
-    }
-    return { target, appliedPreset }
-  }
-  shell.onRoomNamed = room => firstVisit?.nameRoom(room)
+  const entry = new EntryWorld({ query, saved: Boolean(saved), freshAlpineSelection, shell, firstVisit })
+  shell.onRoomNamed = room => entry.firstVisit?.nameRoom(room)
   // An entry asked for before the first world is ready makes the world it is for the first one.
   shell.chooseFirstWorld = (apply, own) => firstWorld.choose(() => {
     apply()
-    if (!own) settleEntryWorld(entryRoom().asked)
+    if (!own) entry.settle(entry.room().asked)
   })
 
   let glass: import('./fx/post/GlassPost').GlassPost | undefined
@@ -717,11 +671,11 @@ async function main(): Promise<void> {
   /** Where the location switch's changes go: the room joined now (set in join). */
   let shareTo: ((on: boolean) => void) | null = null
   let sessionResume: ResumeSession | undefined
-  const join = (entry?: { timeOfDay?: number; automatic?: boolean }) => {
+  const join = (request?: { timeOfDay?: number; automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
     // Also restore after returning from an already joined galaxy menu.
-    const { asked, newParallelAlpine } = entryRoom(joined)
+    const { asked, newParallelAlpine } = entry.room(joined)
     const proposeAlpineCreation = !joined && !saved && !shell.enteringSavedWorld
       && proposesNamedAlpine(asked, currentPlanet().id, freshAlpineSelection || shell.selectedFreshAlpine)
     const playRoom = joinedRoom ?? asked
@@ -731,7 +685,7 @@ async function main(): Promise<void> {
     lobbyAddress.showPlay(playRoom, newParallelAlpine ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
     if (joined) return
     const player = slot.current
-    const pendingResume = entry?.automatic ? saved : null
+    const pendingResume = request?.automatic ? saved : null
     // The lobby may have changed the vehicle after this one spawned. Rebuilding every system
     // that holds the player is riskier than a reload this close to the demo, so reload.
     // A pending automatic resume may still match once the room resolves its world.
@@ -759,10 +713,10 @@ async function main(): Promise<void> {
     // world (core/publicWorlds.ts); an occupied room's own world still replaces it on welcome.
     const sierraHour = currentPlanet().id === 'alpine' && ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] !== undefined
       && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
-    const freshTime = !(entry?.automatic && saved) && !claiming && !sierraHour
-      && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
-    const { target, appliedPreset } = settleEntryWorld(asked, freshTime)
-    firstVisit = undefined
+    const freshTime = !(request?.automatic && saved) && !claiming && !sierraHour
+      && !query.has('world') && !query.has('time') && !query.has('autoplay') ? request?.timeOfDay : undefined
+    const { target, appliedPreset } = entry.settle(asked, freshTime)
+    entry.firstVisit = undefined
     joinedRoom = target.room
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
