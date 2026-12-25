@@ -294,7 +294,7 @@ describe('Glacial residents (#1012)', () => {
         const car: WorldPerson = { id: 7, x: alone.x + Math.cos(bearing) * RUN_UP, y: 0, z: alone.z + Math.sin(bearing) * RUN_UP }
         const vehicles = [car]
         let hx = -Math.cos(bearing), hz = -Math.sin(bearing), through = false
-        let px = NaN, pz = NaN, py = NaN
+        let px = NaN, pz = NaN, py = NaN, lastSit = NaN
         charges++
         for (let t = 0; t < 24; t += STEP) {
           const shown = from + t
@@ -302,6 +302,13 @@ describe('Glacial residents (#1012)', () => {
           for (const each of group) residents.advance(each, shown, shown, [], vehicles)
           const { pose } = one
           expect(Number.isFinite(pose.x + pose.y + pose.z + pose.hx + pose.hz), 'a finite pose').toBe(true)
+          // An elder sits to graze or rest. Dropping either weight in one
+          // frame used to throw the whole body up when a vehicle passed.
+          if (one.kind === 'yeti') {
+            const sit = Math.max(pose.graze, pose.rest)
+            if (Math.abs(sit - lastSit) > .5) throw Error(`Yeti ${one.index} snapped out of or into a sit at ${shown}`)
+            lastSit = sit
+          }
           if (one.trip) asides++
           const y = one.ground(pose.x, pose.z)
           if (Number.isFinite(px)) {
