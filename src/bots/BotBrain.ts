@@ -523,6 +523,7 @@ export class BotBrain implements System {
       const spawn = this.terrain.spawnPoint(this.index + i + 1)
       if (!isSafeGround(this.terrain, spawn.position.x, spawn.position.z)) continue
       this.vehicle.teleport(spawn.position, spawn.heading)
+      this.vehicle.teleportSeq++
       this.lastPosition.copy(spawn.position); this.immobileTime = this.liquidTime = this.flippedTime = this.strategyTime = this.trunkBackTime = 0
       this.reversing = false; this.routeTime = 0; this.waypoint = null; this.reverseBrake = p.reverseBrakeTime.value; this.rescues++; return
     }

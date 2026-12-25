@@ -1474,7 +1474,7 @@ export abstract class Vehicle implements System {
 
   /**
    * Counts the jumps every screen must show as one: each portal transit (`teleportPose`), and each time a safety net
-   * puts a car back at its pad (#1201). The network marks the next state with it; otherwise the car would slide there
+   * puts a car back at its pad or a stuck bot hops to one (#1201). The network marks the next state with it; otherwise the car would slide there
    * on other screens, through whoever stands between. Cords, tows, tracks and the camera let go on it too. Not raised
    * by `teleport` itself, which also reseats a car where it stands.
    */

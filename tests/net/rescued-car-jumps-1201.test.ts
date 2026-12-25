@@ -3,14 +3,19 @@
  *
  * The bug it catches: the nets for a car that fell out of the world, or whose position broke, did not
  * say they had moved it. Other screens slid their copy the whole way to the pad in a tenth of a
- * second, through any car on the line; in Tag that touch passes "it".
+ * second, through any car on the line; in Tag that touch passes "it". A bot that gives up and hops back
+ * to a pad did the same, and does it far more often.
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import type { WireState } from '../../shared/protocol'
+import { BOT_ID_BASE, decodeState, type WireState } from '../../shared/protocol'
+import { BotManager } from '../../src/bots/BotManager'
+import { botCount, botsKeepCount } from '../../src/bots/params'
+import { emptyInput } from '../../src/core/Input'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { BoundsGuard } from '../../src/modes/Tag'
+import { NetClient } from '../../src/net'
 import { RemotePlayer } from '../../src/net/RemotePlayer'
 import { createVehicle } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -22,14 +27,20 @@ afterEach(() => { vi.restoreAllMocks(); for (const p of params.all()) params.set
 const LOST = new THREE.Vector3(40, -400, 0)
 const info = { id: 2, name: 'Remote', slot: 1, score: 0, kind: 'buggy' as const, colors: ['#ffffff', '#000000'] as [string, string] }
 
-/** The state its owner sends, marked as the network client marks it (src/net/index.ts, sendState). */
+/** The real network client with nothing behind it: `last` is the state it sent, as another screen reads it. */
+function client(parts: object) {
+  const sent: Uint8Array[] = [], clock = { t: 0, now: () => clock.t }
+  const net = Object.assign(Object.create(NetClient.prototype), {
+    clock, stats: {}, botKinds: new Map(), botTimers: new WeakMap(), send: () => {},
+    conn: { state: 'open', send: (bytes: Uint8Array) => sent.push(bytes) }, ...parts,
+  }) as { sendState(): void; sendBot(id: number, bot: Vehicle): void; checkBotsStuck(): void }
+  return { net, clock, last: (): WireState => decodeState(sent.at(-1)!)! }
+}
+
+/** The states a car's owner sends. */
 function sender(v: Vehicle) {
-  let seen = v.teleportSeq
-  return (t: number): WireState => {
-    const jumped = v.teleportSeq !== seen
-    seen = v.teleportSeq
-    return { id: 2, t, ...v.getState(), ...(jumped ? { teleported: true } : {}) }
-  }
+  const { net, clock, last } = client({ ctx: { player: v, terrain: {} } })
+  return (t: number): WireState => { clock.t = t; net.sendState(); return { ...last(), id: 2 } }
 }
 
 describe('a car put back by a safety net', () => {
@@ -84,5 +95,37 @@ describe('a car put back by a safety net', () => {
       expect(nearest, 'and was never beside the parked car').toBeGreaterThan(10)
       expect(Math.hypot(after.x - stood.x, after.y - stood.y, after.z - stood.z), 'which has not moved').toBeLessThan(0.1)
     } finally { car.dispose(); own.world.free(); copy.dispose(); parked.dispose(); other.world.free() }
+  })
+
+  it.each(['its own hop', 'the hop of a bot nobody manages', 'the lift out of lava'] as const)('and so does a stuck bot: %s', how => {
+    const h = harness()
+    const game = Object.assign(h.game, {
+      camera: new THREE.PerspectiveCamera(), tick: 0, time: 0, frames: 1, input: { state: emptyInput(), external: emptyInput(), suspended: false },
+      add: <T>(system: T): T => system, remove: (system: { dispose?(): void }, dispose = true) => { if (dispose) system.dispose?.() },
+    })
+    h.terrain.spawnPoint = i => ({ position: new THREE.Vector3(20 + i * 25, 1, 0), heading: 0 })
+    h.terrain.onRegenerate = () => () => {}
+    const player = createVehicle(game, h.terrain, 'buggy', new THREE.Vector3(0, 1, 0))
+    params.set(botsKeepCount.def.id, true); params.set(botCount.def.id, 1)
+    const bots = new BotManager(game, h.terrain, player)
+    try {
+      bots.update(1 / 60)
+      const bot = bots.vehicles[0], brain = bots.brainList[0], { net, last } = client({ bots, ctx: { game, terrain: h.terrain, player } })
+      const state = () => { net.sendBot(BOT_ID_BASE, bot); return last() }
+      bot.body.setTranslation({ x: -100, y: 1, z: 50 }, true)
+      state()
+      expect(state().teleported, 'standing still').toBeFalsy()
+      if (how === 'the lift out of lava') {
+        h.terrain.liquidKindAt = () => 'lava'; h.terrain.liquidHeightAt = () => 2
+        net.checkBotsStuck(); game.time = 60; net.checkBotsStuck()
+      } else {
+        if (how !== 'its own hop') brain.requestRecovery = undefined
+        brain.recover()
+      }
+      const hopped = state()
+      expect(hopped.p[0], 'back at a pad').toBeGreaterThan(20)
+      expect(hopped.teleported, 'told as a jump').toBe(true)
+      expect(state().teleported, 'and only once').toBeFalsy()
+    } finally { bots.dispose(); player.dispose(); h.world.free() }
   })
 })
