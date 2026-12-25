@@ -980,7 +980,9 @@ export class ZorbBall {
   /** A press inside the ball: hop if on (or near) the ground, rock or a liquid and off cooldown. Returns whether it hopped. */
   private tryHop(): boolean {
     if (this.hopCooldown > 0 || this.radius < this.target * 0.5) return false
-    if (!zorbAirHops.value && this.airborne()) return false
+    // Asked with air hops on too: it also settles which way the lift goes (`standDir`).
+    const airborne = this.airborne()
+    if (airborne && !zorbAirHops.value) return false
     this.hopCooldown = zorbHopCooldown.value
     this.hopPending = true
     this.hops++
