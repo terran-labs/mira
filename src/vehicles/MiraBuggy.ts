@@ -1,5 +1,5 @@
 import type { VehicleSurfaceResponse } from './wetBounce'
-import { BUGGY_HULL as HULL } from './buggyHull'
+import { BUGGY_HULL as HULL, SKID_LIP, SKID_ROCKER } from './buggyHull'
 import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 /**
@@ -277,8 +277,8 @@ export function buildTobogganSkidPoints(
     }
   }
 
-  const zBowTip = Math.min(skidFront, lowerMinZ - 0.025)
-  const zTailTip = Math.max(skidRear, lowerMaxZ + 0.025)
+  const zBowTip = Math.min(skidFront, lowerMinZ - SKID_ROCKER)
+  const zTailTip = Math.max(skidRear, lowerMaxZ + SKID_ROCKER)
   const chineX = Math.max(half.x, lowerMaxX + 0.016)
   // Keep full original skid width across the wheelbase so uneven-camber cornering retains its
   // lateral anti-roll outrigger lever arm (#4, #688), curving smoothly upward fore and aft (#697).
@@ -306,7 +306,7 @@ export function buildTobogganSkidPoints(
     [soleX, yBow1, zBow1],
     [half.x * 0.672, yBow2, zBow2],
     [half.x * 0.272, yChine, zBowTip],
-    [half.x * 0.208, yTop, zBowTip - 0.008],
+    [half.x * 0.208, yTop, zBowTip - SKID_LIP],
     // Beveled outer front chine and top shoulder
     [chineX, yChine, zChineF],
     [topX, yTop, zChineF + 0.07],
@@ -316,7 +316,7 @@ export function buildTobogganSkidPoints(
     // Progressive upturned rear departure rocker and rear chine (17 -> 35 deg)
     [soleX, yTail1, zTail1],
     [chineX, yChine, zTailTip],
-    [topX, yTop, zTailTip + 0.008],
+    [topX, yTop, zTailTip + SKID_LIP],
   ]
 
   const pts = new Float32Array(rows.length * 2 * 3)
