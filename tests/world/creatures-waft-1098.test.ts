@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { BOT_ID_BASE } from '../../shared/protocol'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { faunaRange } from '../../shared/faunaParams'
-import { params } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { decodeCreatureEvent, encodeCreatureEvent, VISIT_FAR, type CreatureEvent } from '../../shared/creatureEvents'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -24,6 +24,7 @@ import { planGarden } from '../../src/world/creatures/waft/route'
 import { HEM_RADIUS } from '../../src/world/creatures/waft/rig'
 import { createGardener } from '../../src/world/creatures/waft/garden'
 import * as sky from '../../src/world/sky/dayCycle'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { LOOK_MIRE } from '../../src/world/terrain/SucculentGroves'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -339,6 +340,61 @@ it.each([canonicalSeed('swamp'), 90210, 4242, 373048, 1, 7, 17, 31])('keeps ever
     resident.dispose()
     garden.dispose()
     world.free()
+  }
+})
+
+it('plants the same seven caps after a slider settles as for a player joining then', () => {
+  const seed = canonicalSeed('swamp'), level = worldLavaAltitude.value
+  const { ctx } = mireWorld(seed)
+  const wild = ctx.garden!.layout()
+  const water = (x: number, z: number) => lavaSurfaceAt(ctx.data.lava, x, z, seaLevel())
+  const mount = (initial: typeof wild) => {
+    let layout = initial
+    const placed = vi.fn(() => true)
+    const here = { ...ctx, arrival: new Arrival(ctx.data, ctx.sampler, ctx.clear),
+      grove: { waterAt: water, grottos: initial }, liquidHeightAt: water,
+      garden: { ...ctx.garden!, layout: () => layout, plantGarden: placed } }
+    const bank = planMire(here)
+    const resident = createGardener(here)
+    return { resident, here, bank, placed, replace(next: typeof wild) { layout = next } }
+  }
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  let host: ReturnType<typeof mount> | undefined, guest: ReturnType<typeof mount> | undefined
+  try {
+    snapSeaLevel()
+    guest = mount(wild)
+    const bed = guest.resident.route!.site
+    expect(guest.placed).toHaveBeenCalledOnce()
+    // A wild stand occupied this clearing in the old layout. Its old
+    // reservation would send the host to a different place.
+    params.set(worldLavaAltitude.def.id, level + 1)
+    snapSeaLevel()
+    host = mount([...wild, bed])
+    host.placed.mockClear()
+    params.set(worldLavaAltitude.def.id, level)
+    host.replace(wild.slice())
+    expect(host.resident.whereabouts?.('waft', 42)).toBeUndefined()
+    now += 500
+    expect(host.resident.route).toBeUndefined()
+    snapSeaLevel()
+    host.replace(wild)
+    expect(host.resident.route).toBeUndefined()
+    expect(host.placed).not.toHaveBeenCalled()
+    now += 500
+    const joined = guest.resident.whereabouts?.('waft', 42)!
+    const here = host.resident.whereabouts?.('waft', 42)!
+    expect(host.placed).toHaveBeenCalledOnce()
+    expect(host.resident.route!.site).toEqual(bed)
+    expect(here.about!()).toEqual(joined.about!())
+    expect(here).toMatchObject({ x: joined.x, y: joined.y, z: joined.z, herd: joined.herd })
+    expect(planMire(host.here)).toBe(host.bank)
+  } finally {
+    host?.resident.dispose()
+    guest?.resident.dispose()
+    params.set(worldLavaAltitude.def.id, level)
+    snapSeaLevel()
+    clock.mockRestore()
   }
 })
 

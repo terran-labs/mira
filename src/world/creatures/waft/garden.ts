@@ -7,10 +7,12 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { applyCurve, markStaticCurveTree } from '../../curve'
 import { worldVehicles } from '../../people'
+import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import { materializationPointOf } from '../../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { Arrival } from '../arrival'
 import type { Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
 import { createBody } from './body'
@@ -76,6 +78,7 @@ export function createGardener(ctx: WorldFaunaContext) {
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const water = ctx.grove?.waterAt ?? ctx.liquidHeightAt
   let sites: ReturnType<typeof garden.layout> | undefined
+  let settling: { layout: ReturnType<typeof garden.layout>; until: number } | undefined
   let active: ReturnType<typeof planGarden>
   let last = NaN, held = dayNow(), pending = true, located = false, disposed = false
   let visit: CreatureEvent | undefined
@@ -85,8 +88,24 @@ export function createGardener(ctx: WorldFaunaContext) {
     if (disposed) return
     const layout = garden.layout()
     if (sites !== layout) {
+      let survey = ctx
+      if (sites && garden.plantGarden && ctx.grove && layout.length) {
+        // Grottos have already removed the old caps. Don't send Search
+        // there or survey every intermediate position of a dragged slider.
+        if (settling?.layout !== layout) {
+          settling = { layout, until: performance.now() + 250 }
+          garden.tend([])
+          active = undefined
+          visit = undefined
+        }
+        if (!seaSettled() || performance.now() < settling.until) return
+        // A late joiner starts with these grottos, today's water and an
+        // unclaimed arrival. Keep the mounted capybaras on their own plan.
+        survey = { ...ctx, grove: { ...ctx.grove, grottos: layout }, arrival: new Arrival(data, sampler, ctx.clear) }
+      }
+      settling = undefined
       sites = layout
-      active = plantBed(ctx, sites) ?? planGarden(data.seed, data.settings.look, sites, ground, water, ctx.clear, {
+      active = plantBed(survey, sites) ?? planGarden(data.seed, data.settings.look, sites, ground, water, ctx.clear, {
         size: data.size, arrival: materializationPointOf(sampler), roads: data.roads,
       })
       garden.tend(active?.plants ?? [])

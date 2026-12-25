@@ -53,7 +53,7 @@ export function plantBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]) {
     if (Math.max(Math.abs(x), Math.abs(z)) + 20 >= size / 2) continue
     const floor = ground(x, z)
     if (!(floor > water(x, z) + 3) || !clear(x, z, 9) || arrival.sees(x, z, 6)) continue
-    // A host can change the wild grottos after the bank was settled.
+    // Keep the outer caps and vehicle clear of even the widest wild stand.
     if (wild.some(s => wrapDistance(x, z, s.x, s.z, size) < 40)) continue
     const plants = bed.map(([across, back, tall], j) => {
       const spread = j < 2 ? .12 : .58
