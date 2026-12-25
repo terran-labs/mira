@@ -135,24 +135,11 @@ function mantle(ctx: Coat, root: T.Group, body: T.Group, fins: ReturnType<typeof
     }
     for (let i = 0; i < 2 * rows; i++) {
       const fromCentre = abs(i + .5 - rows)
-      const slot = !tier && fromCentre > .31 * rows && fromCentre < .7 * rows && Math.floor(fromCentre) % 2 === 0
       for (let j = 0; j < ring; j++) {
         if (patch(fromCentre, j + .5)) continue
         const a = at(i, j), b = at(i, j + 1), c = at(i + 1, j), d = at(i + 1, j + 1)
-        // The amber rim lets daylight between its ribs. Join the two
-        // surfaces around each opening, leaving the outer edge intact.
-        if (slot && j === chords + 1) continue
-        if (slot && j === chords - 2) {
-          const top = [a, b, d, c]
-          const bottom = [at(i, j + 4), at(i, j + 3), at(i + 1, j + 3), at(i + 1, j + 4)]
-          for (let k = 0; k < 4; k++) {
-            const next = (k + 1) % 4
-            faces.push(top[k], top[next], bottom[k], bottom[k], top[next], bottom[next])
-          }
-        } else {
-          if (a !== b) faces.push(a, b, c)
-          if (c !== d) faces.push(c, b, d)
-        }
+        if (a !== b) faces.push(a, b, c)
+        if (c !== d) faces.push(c, b, d)
       }
     }
     const mesh = new T.BufferGeometry()
