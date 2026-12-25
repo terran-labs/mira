@@ -74,13 +74,7 @@ function ring(n: number, point: (a: number, i: number) => number) {
 const reed = new Color(0x3b6352), sage = new Color(0x85a776), wax = new Color(0xe9c882)
 const shade = new Color(0x213d38), lichen = new Color(0x91a18f)
 
-// Angle with the fold relaxed, angle at the overlap, height above the
-// surface and tint. Keep the return shallow enough to follow the rolled
-// underside of the lip without folding back through it.
-const overlap = [
-  [0, 0, 0, 1], [.086, .092, .004, 1.025], [.142, .153, .011, 1.08],
-  [.185, .17, .003, 1.03], [.234, .143, -.009, .82], [.335, .302, -.005, .96],
-]
+const lining = sage.clone().lerp(wax, .62)
 
 export function waftShape(rig: WaftRig, detail: Detail) {
   const d = resolution[detail]
@@ -91,7 +85,8 @@ export function waftShape(rig: WaftRig, detail: Detail) {
   const centres = [3 * n / 4, n / 4]
   const lines: number[][] = []
   for (const [r, y] of [[.145, .104], [.20, .093], [.318, .074], [.439, .061]]) {
-    const line = ring(n, a => bodyPoint(shell, new V(r * sin(a), y, .913 * r * cos(a)), wax, r < .2 ? -.76 : 0, .94))
+    const paint = wax.clone().lerp(lining, smooth(r, .08, .44))
+    const line = ring(n, a => bodyPoint(shell, new V(r * sin(a), y, .913 * r * cos(a)), paint, r < .2 ? -.76 : 0, .94))
     const j = lines.length
     if (j) shell.join(lines[j - 1], line, i => j >= 2 && centres.some(c => i >= c - span && i < c + span))
     lines.push(line)
@@ -128,7 +123,7 @@ export function waftShape(rig: WaftRig, detail: Detail) {
         const p = centre.clone().addScaledVector(width, sin(a) * radius)
         const depth = radius * .285 + .011 * rib + .007 * flute + .035 * root + .012 * shoulder
         p.z += .006 * wrist - side * cos(a) * MathUtils.lerp(depth, .032, wrist)
-        const paint = reed.clone().lerp(lichen, .48 + .26 * flute).lerp(wax, .98 * root + wrist * .69)
+        const paint = reed.clone().lerp(lichen, .48 + .26 * flute).lerp(lining, root).lerp(wax, wrist * .69)
         const film = MathUtils.lerp(.72 + .1 * rib + .04 * flute, .95, root + wrist)
         return shell.point(p, paint, 0, film, aBone, bBone, smooth(joint, index, index + 1))
       })
@@ -201,60 +196,46 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     [.505, .82], [.445, 1.06], [.31, 1.3], [.145, 1.4], [.216, 1.5], [.172, 1.52],
   ].map(([r, y]) => new V(r, y, 0)), false, 'catmullrom', .42)
   // Keep a row on the widest part of the roll even in the far mesh.
-  // It is the part that meets the other gardener.
   const rim = .25, hemRow = Math.round(d.rows * rim)
+  const sideScale = HEM_RADIUS / profile.getPoint(rim).x
   for (let j = 1; j <= d.rows; j++) {
     const t = j <= hemRow ? rim * j / hemRow : MathUtils.lerp(rim, 1, (j - hemRow) / (d.rows - hemRow))
     const section = profile.getPoint(t)
     const lip = 1 - smooth(t, .22, .44), top = smooth(t, .78, 1)
-    const tangent = profile.getTangent(t)
-    // Unroll before spreading the columns back out across the cheek.
-    // Doing both at once drags a thin crease up to the eye.
-    const gather = smooth(t, 0, .115) * (1 - smooth(t, .34, .55))
-    const roll = smooth(t, .055, .156) * (1 - smooth(t, .24, .336))
-    const quarter = d.shell / 4
-    const row = ring(d.shell, (angle, column) => {
-      const i = column % quarter
-      const u = (i - 5) / (quarter - 5)
-      const [flat, folded, depth, tint] = overlap[i] ?? [
-        MathUtils.lerp(.335, PI / 2, u), MathUtils.lerp(.302, PI / 2, u), 0, 1,
-      ]
-      const turn = Math.floor(column / quarter) * PI / 2 + MathUtils.lerp(flat, folded, roll)
-      // The front is a single shorter petal. Keep the overlap and
-      // moving folds at the sides and back, clear of both eyes.
-      const a = column < quarter ? angle : MathUtils.lerp(angle, turn, gather)
+    // Each column runs straight around the roll. Reversing the order
+    // at a petal overlap left back-facing slivers inside the bell.
+    const roll = smooth(t, 0, .16) * lip
+    const row = ring(d.shell, a => {
       const front = smooth(cos(a), .25, .69)
       const pleat = 1 - front
-      const seam = column < quarter ? 0 : roll
       const rib = .5 + .5 * cos(7 * a + .36 * sin(3 * a + t * 4) - .52 * t)
       const fold = rib ** 2
       // Four long waves carry the folds round the skirt together. Holding
       // their phase through the roll keeps the inside away from the outside.
       const wave = cos(4 * a + .26) + .35 * sin(2 * a - .1)
-      const lobe = lip * smooth(t, 0, .18) * wave * pleat
+      const lobe = roll * wave * pleat
       const ribDepth = (.026 + top * .031) * (1 - .85 * lip) * (rib * 2 - 1)
-      const r = depth * seam * tangent.y + section.x * (1 + .046 * lobe
-        + (ribDepth + .021 * sin(3 * a - 4 * t)) * (1 - front * (1 - top)))
+      const r = section.x * (1 + .046 * lobe
+        + (ribDepth + .021 * sin(3 * a - 4 * t)) * (1 - front * (1 - top)) * smooth(t, 0, .18))
       const trim = front * smooth(t, 0, .23) * (1 - smooth(t, .27, .47))
-      const y = section.y - depth * seam * tangent.x + .087 * lobe + .035 * top * (rib - .4) + .062 * trim
+      const y = section.y + .081 * lobe + .035 * top * (rib - .4) + .062 * trim
       // The eye sockets follow the upper bell. The surface runs in
       // one curve from beneath them to the rolled edge.
       const cheek = smooth(cos(a), -.09, .76) * smooth(y, .27, .765) * (1 - smooth(y, .935, 1.2))
       const p = new V(sin(a) * MathUtils.lerp(r, .493, cheek) - .058 * t * t * (1 - cheek),
         y, cos(a) * MathUtils.lerp(r * .913 - .135 * trim, .369, cheek))
-      // The rest of the bell can lean, but the two touching arcs need
-      // the same radius and height at every mesh resolution.
-      const side = smooth(Math.abs(sin(a)), .9, 1) * (1 - smooth(Math.abs(t - rim), .037, .095))
-      const arc = HEM_RADIUS - 9 * (t - rim) ** 2
-      p.x = MathUtils.lerp(p.x, sin(a) * arc, side)
+      // Let the sides follow the same curve as the rest of the lip.
+      const side = sin(a) ** 4 * smooth(t, 0, .16) * (1 - smooth(t, .27, .46))
+      p.x = MathUtils.lerp(p.x, sin(a) * section.x * sideScale, side)
       const warmth = 1 - smooth(y, .36, 1.07)
       const tissue = sage.clone().lerp(reed, .27 + .65 * fold).lerp(wax, .48 * lip)
         .lerp(shade, .72 * (1 - warmth))
       tissue.multiplyScalar(.85 + .08 * cos(a * 11 - t * 9) + .07 * sin(a * 4 + t * 8))
+      const outer = smooth(t, .08, .29)
+      tissue.lerp(lining, 1 - outer)
       // Interpolate distance along the petal, so the shader can keep
       // a narrow luminous rim even on the coarsest mesh.
-      const v = bodyPoint(shell, p, tissue.multiplyScalar(MathUtils.lerp(1, tint, seam)),
-        t, .76 + .16 * fold + .055 * top + .075 * lip)
+      const v = bodyPoint(shell, p, tissue, t, MathUtils.lerp(.94, .76 + .16 * fold + .055 * top + .075 * lip, outer))
       const swing = smooth(t, 0, .17) * (1 - smooth(t, .28, .4)) * pleat
       if (swing > 0) {
         const sector = MathUtils.euclideanModulo((4 * a + .26 - PI) / tau, 4)
