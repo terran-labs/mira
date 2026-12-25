@@ -25,7 +25,8 @@ export function outdoorMinimum(viewNormal: GroundNode) {
       const own = vec3(diffuseColor.rgb).toVar()
       const reflectance = dot(own, weights).toVar()
       const lit = reflectance.mul(nightGroundLightU).div(minLum.mul(form))
-      const share = float(1).add(openGroundMinimumShape.y.mul(smoothstep(NIGHT_RELIEF_FROM, NIGHT_RELIEF_TO, reflectance))).sub(lit).max(0)
+      const unlit = float(1).sub(lit).max(0).toVar()
+      const share = unlit.mul(float(1).add(openGroundMinimumShape.y.mul(smoothstep(NIGHT_RELIEF_FROM, NIGHT_RELIEF_TO, reflectance)).mul(unlit)))
       // Both hues at unit luminance, so the mix changes colour and not brightness. A near-black
       // surface has no hue worth scaling up: it keeps the cool tint.
       const cool = openGroundMinimumRadiance.div(minLum)
