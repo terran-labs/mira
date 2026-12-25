@@ -118,10 +118,10 @@ describe('trunks rooted in the ground (#1067)', () => {
   const layerSets: Record<string, FootLayers> = {
     trees: { alpine: true, badlands: true, shore: true }, glacial: { glacial: true }, fire: { fire: true }, shore: { shore: true },
   }
-  const tallFoot = (climbs: number) => {
+  const tallFoot = () => {
     const m = new BarkMaterial({ vertexColors: true })
     m.bark(float(1), MIRE_LOOK, float(0))
-    rootInGround(m, { layers: { shore: true }, skirt: true, climbs: float(climbs) })
+    rootInGround(m, { layers: { shore: true }, skirt: true, climbs: attribute('climbs', 'float') })
     return m
   }
   const plants: Record<string, { make: () => THREE.MeshStandardNodeMaterial; instanced?: Record<string, number>; glows?: boolean }> = {
@@ -156,7 +156,7 @@ describe('trunks rooted in the ground (#1067)', () => {
       rootInGround(m, { layers: { shore: true }, skirt: true })
       return m
     } },
-    'tall foot': { make: () => tallFoot(5) },
+    'tall foot': { make: tallFoot, instanced: { climbs: 1 } },
     'star bloom': { make: () => bloomSurface(atlas()).material, instanced: { bloomPose: 4 }, glows: true },
   }
   for (const [name, plant] of Object.entries(plants)) for (const target of TARGETS) {
@@ -238,7 +238,7 @@ describe('trunks rooted in the ground (#1067)', () => {
     const faced = vi.spyOn(base, 'setupNormal').mockImplementation(() => vec3(0, 0, 1))
     try {
       const lean = runShader(() => vec3(footLean(vec3(lies[0], lies[1], lies[2]))), new Map() as Known)[0]
-      const pixel = (up = 0, normal = lies): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [up, lean, HIDDEN]], ['vBarkPlace', [0, 1, up, lean]], [(material as unknown as { footSky?: unknown }).footSky, [HIDDEN]],
+      const pixel = (up = 0, normal = lies): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [up, lean, HIDDEN]], ['vBarkPlace', [0, 1, up, lean]], ['climbs', [5]], [(material as unknown as { footSky?: unknown }).footSky, [HIDDEN]],
         [cameraViewMatrix, new THREE.Matrix4().toArray()], [normalView, normal], [positionViewDirection, [0, 0.25, Math.sqrt(1 - 0.25 ** 2)]]])
       const bright = (rgb: number[]) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
       const ground = bright(runShader(() => outdoorMinimum(normalView).floor.add(
@@ -270,12 +270,12 @@ describe('trunks rooted in the ground (#1067)', () => {
     const painted = vi.spyOn(base, 'setupDiffuseColor').mockImplementation(() => { diffuseColor.assign(green) })
     const faced = vi.spyOn(base, 'setupNormal').mockImplementation(() => vec3(0, 0, 1))
     const foot = (climbs: number) => {
-      const material = tallFoot(climbs)
+      const material = tallFoot()
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const m = material as any, N = { material, context: {} }
       // No mean soil in its bark here, so that all there is of brown is the foot's.
       m.barkGround = null
-      const pixel = (up: number): Known => new Map<unknown, number[]>([['vFootGround', soil], ['vBarkPlace', [0, 0, up, 0]], [m.footSky, [1]], [cameraViewMatrix, new THREE.Matrix4().toArray()]])
+      const pixel = (up: number): Known => new Map<unknown, number[]>([['vFootGround', soil], ['vBarkPlace', [0, 0, up, 0]], ['climbs', [climbs]], [m.footSky, [1]], [cameraViewMatrix, new THREE.Matrix4().toArray()]])
       return {
         // Of red to green, 2 in the soil and a sixth in the bark: the shade in the crease darkens both alike.
         brown: (up: number) => { const [r, g] = runShader(() => { m.setupDiffuseColor(N); return vec3(diffuseColor.rgb) }, pixel(up)); return r / g },
