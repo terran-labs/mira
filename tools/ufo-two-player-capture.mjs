@@ -75,7 +75,9 @@ try {
     }
     for (const range of [650, 750, 550, 850]) for (let k = 0; k < 32; k++) {
       const a = k * Math.PI / 16, bx = x + range * Math.cos(a), bz = z + range * Math.sin(a), h = s.terrain.heightAt(bx, bz)
-      if (!(h > sea + 6) || !clear(bx, bz, h)) continue
+      // Level ground too: parked on a slope the chase camera looks down at the hill, not at the sky.
+      const level = [[8, 0], [-8, 0], [0, 8], [0, -8]].every(([ox, oz]) => Math.abs(s.terrain.heightAt(bx + ox, bz + oz) - h) < 1.5)
+      if (!(h > sea + 6) || !level || !clear(bx, bz, h)) continue
       s.player.teleport({ x: bx, y: h + 2, z: bz }, Math.atan2(x - bx, z - bz))
       return [bx, bz, h, range]
     }
