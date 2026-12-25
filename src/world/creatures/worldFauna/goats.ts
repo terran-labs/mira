@@ -293,7 +293,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
   function agree() {
     for (const { id, t, p: [x, y, z], v: [vx, , vz] } of heard.splice(0)) {
       const vehicle = rammers.find(v => v.id === id), said = told.get(id), dt = said ? t - said.t : 0
-      if (!vehicle || shown - t > 2 * STALE || (said && dt <= 0 && dt > -STALE)) continue
+      if (!vehicle || (said && dt <= 0 && dt > -STALE)) continue
       if (!said || dt <= 0 || dt > STALE) { told.set(id, { t, heading: turnRate(undefined, vx, vz, 0), rides: flock.map(newBubbleRide) }); continue }
       const { rides, heading } = said
       said.t = t; said.heading = turnRate(heading, vx, vz, dt)
