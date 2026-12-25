@@ -49,7 +49,7 @@ import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
 import { ConiferForest, coniferHandoverBand, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
-import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
+import { BARK_RELIEF, coniferMaterial, trunkFoot } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
 import { LOOK_DESERT } from './biomeFlora/desertLayout'
 
@@ -317,8 +317,6 @@ export const TREE_MINERALS: readonly number[] = [SPECIES.crystal]
 
 /** What a tree can be planted in, on every world this system plants (#1067). */
 const TREE_GROUND: FootLayers = { alpine: true, badlands: true, shore: true }
-/** The widest conifer's root flare at unit scale (coniferTree.ts ringPoints): 0.58 m of stem, swollen 2.2 times. */
-const CONIFER_FOOT = 1.3
 
 /** Continuous fluted root flare. Analytic slope keeps lighting continuous across rings. */
 function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
@@ -1024,7 +1022,7 @@ export class Trees implements System {
     // their pixel size it is invisible and it adds three texture reads.
     if (!this.coniferMaterial) {
       const material = coniferMaterial(this.coniferAtlasTexture, { fade: true, relief: resolvedQualityProfile() === 'mobile' ? 0 : BARK_RELIEF })
-      rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus(), trunk: CONIFER_FOOT })
+      rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
       prepare(material)
       this.coniferMaterial = material
     }

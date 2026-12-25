@@ -9,8 +9,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
 import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
-import { coniferMaterial } from '../../src/world/terrain/conifers/coniferMaterial'
+import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
 import { SPECIES } from '../../src/world/terrain/forest'
+import { ConiferForest, CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferForest'
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
 import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import { BarkMaterial } from '../../src/world/terrain/barkGround'
@@ -95,6 +96,28 @@ describe('trunks rooted in the ground (#1067)', () => {
     }
   })
 
+  // Bug: one width for every tree, a fir's, took the giant redwoods, the stump and the fallen logs for boughs, and
+  // the widest trunks in the game kept a hard line at the ground.
+  it('roots every Alpine trunk by its own width, and spares low boughs', () => {
+    const atWidth = (g: THREE.BufferGeometry) => {
+      const at = g.getAttribute('position'), leaf = g.getAttribute('leaf')
+      let widest = 0
+      for (let i = 0; i < at.count; i++) if (at.getY(i) < 0.4 && leaf.getX(i) < 0.5) widest = Math.max(widest, Math.hypot(at.getX(i), at.getZ(i)))
+      return widest
+    }
+    const planted = CONIFER_VARIANTS.map((_, variant) => ({ x: variant * 40, y: 0, z: 0, yaw: 0, girth: 1, height: 1, tint: 1, variant }))
+    const forest = new ConiferForest(planted, 4096, new THREE.MeshStandardNodeMaterial())
+    const seen = new Set<number>()
+    for (const mesh of forest.group.children as THREE.InstancedMesh[]) {
+      const [, i, level] = /^Conifer (\d+) (.+)$/.exec(mesh.name)!, { form } = CONIFER_VARIANTS[Number(i)]
+      if (level !== 'detail') expect(atWidth(mesh.geometry), `${form} ${level}`).toBeLessThanOrEqual(mesh.userData.coniferTrunk)
+      // A fir's or a hemlock's boughs reach nearly four metres out at this height.
+      if (/^(fir|old|young|hemlock)$/.test(form)) expect(mesh.userData.coniferTrunk).toBeLessThan(1.5)
+      seen.add(Number(i))
+    }
+    expect(seen.size).toBe(CONIFER_VARIANTS.length)
+  })
+
   // Bug: the light broke where an ice trunk's bark closes on itself, a hard line up the foot at night.
   it('lights an ice trunk without a line where its bark closes', () => {
     const tree = buildGlacialVariants().find((v) => v.kind === 'bristlecone')!
@@ -133,7 +156,7 @@ describe('trunks rooted in the ground (#1067)', () => {
     }])),
     conifer: { make: () => {
       const m = coniferMaterial(atlas(), { fade: true })
-      rootInGround(m, { layers: layerSets.trees, wood: attribute('leaf', 'float').oneMinus(), trunk: 1.3 })
+      rootInGround(m, { layers: layerSets.trees, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
       return m
     } },
     desert: { make: () => desertSurface(atlas(), false).mat, glows: true },

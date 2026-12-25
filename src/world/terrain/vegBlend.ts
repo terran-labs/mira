@@ -913,7 +913,7 @@ export interface FootOptions {
    * For a tree with boughs: how far its trunk stands from its axis at the foot, root flare and all (metres,
    * in the shape's own frame). Wood further out is a bough passing over the ground and keeps its bark.
    */
-  trunk?: number
+  trunk?: N
   /**
    * For a foot that spreads out flat over the ground, wider than a trunk's flare. A trunk meets the ground at an angle
    * and shows where it ends; a rim lying nearly level reads as a patch laid on the ground unless it leans just as the
@@ -957,7 +957,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const { layers, reach = 1, wood, trunk, skirt = false } = options
   const full = skirt ? SKIRT.full : FOOT_FULL, ribbed = skirt ? 0 : FOOT_RIBS
   // An own property, so two materials that differ only here never share a compiled shader.
-  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ?? ''}:${skirt ? 'skirt' : ''}`
+  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}:${skirt ? 'skirt' : ''}`
   /** The ground's colour, and 1 where a vertex found it (0 elsewhere), the colour weighted by it. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
@@ -1024,6 +1024,8 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       // top of the climb and stops there: a sock.
       const blend = mix(seen.xyz.div(seen.w).mul(shade).sqrt(), diffuseColor.rgb.max(0).sqrt(), own).toVar('footBlend')
       diffuseColor.assign(vec4(blend.mul(blend), diffuseColor.a))
+      // The night's least light on bark keeps its ribs (barkGround.ts). The ground at its foot has none.
+      if (m.footForm) m.footForm.assign(mix(float(1), m.footForm, own))
     })
     if (skirt) {
       const crease = smoothstep(SKIRT.full, SKIRT.crease, up).mul(smoothstep(SKIRT.crease, SKIRT.clear, up).oneMinus())
