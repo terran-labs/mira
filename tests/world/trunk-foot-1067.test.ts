@@ -22,6 +22,7 @@ import { ConiferForest, CONIFER_VARIANTS } from '../../src/world/terrain/conifer
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
 import { createGlacialFloraMaterial, glacialFoot } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import { MIRE_LOOK } from '../../src/world/water/mireGlow'
+import { lobeSurface } from '../../src/world/terrain/mireFlora/lobeSurface'
 import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
 import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -150,6 +151,7 @@ describe('trunks rooted in the ground (#1067)', () => {
       rootInGround(material, glacialFoot())
       return material
     }, glows: true },
+    'rain cup': { make: () => lobeSurface(atlas(), mireSurface(atlas(), true), true), instanced: { lodFade, veinCentre: 1 }, glows: true },
     'broad foot': { make: () => {
       const m = new BarkMaterial({ vertexColors: true })
       m.bark(float(1), MIRE_LOOK, float(0))
@@ -194,7 +196,7 @@ describe('trunks rooted in the ground (#1067)', () => {
   // Bug: at night a redwood stood on a black hem. The ground never goes black, and the foot, painted and turned like
   // the ground, did. Worked out from the shaders' own nodes, for a foot right at the soil under starlight alone.
   // The ground looks of palettes.ts.
-  const LOOKS: Record<string, number> = { conifer: 2, desert: 1, tropic: 3, fire: 0, mire: 8, glacial: 4, 'broad foot': 8, 'star bloom': 8, 'plain bark on trees': 2, 'plain bark on glacial': 4, 'plain bark on fire': 0, 'plain bark on shore': 3 }
+  const LOOKS: Record<string, number> = { conifer: 2, desert: 1, tropic: 3, fire: 0, mire: 8, glacial: 4, 'broad foot': 8, 'rain cup': 8, 'star bloom': 8, 'plain bark on trees': 2, 'plain bark on glacial': 4, 'plain bark on fire': 0, 'plain bark on shore': 3 }
   // The night's light on each world as the game had it on screen (25 December 2026): sky, bounce and key, over pi.
   const NIGHTS: Record<number, [number, number, number]> = { 0: [0.00416, 0.00101, 0.0419], 1: [0.0038, 0.00148, 0.0388], 2: [0.00555, 0.00119, 0.0582], 3: [0.0038, 0.00131, 0.0389], 4: [0.00422, 0.00241, 0.0424], 8: [0.0052, 0.00142, 0.0491] }
   // Bug: that light stands low, so a slope towards it is lit far more, and a foot lit as level ground was a dark ring on the Desert's sand.
