@@ -4,8 +4,8 @@
  *   node tools/dev/world-arch/farview-cost.mjs <out-dir> [--level 3] [--near alpine] [--far desert] [--at 60,25,8] [--samples 24] [--part ring|drive]
  *
  * Opens farview-cost.html, which does the measuring and says how, at 1920 x 1080, and prints its lines:
- * one a case (off, painted, low rate, low rate at 512 across, live, and live with a flat ground, with the ring in
- * view at each distance), what the ground's shader alone takes there, one a way to draw the drive on past the ring,
+ * one a case (off, painted, low rate, low rate at 512 across, live, live without the shade of its hills, and
+ * live with a flat ground, with the ring in view at each distance), what the ground's shader and that shade take there, one a way to draw the drive on past the ring,
  * one for a repaint and one for what all forms hold. Also a still of each view that was measured (25m.png,
  * drive-0.png and so on, in the lines' order), and cost.json.
  *
