@@ -24,7 +24,7 @@
 import './lib/legacy-env.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { availableParallelism, hostname, loadavg } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -474,8 +474,9 @@ export function browsersOfScript(source) {
 
 /**
  * One sha256 over every file of a frozen copy that the checks read: everything outside
- * node_modules (a link to another checkout) and outside dot folders (.wrangler is written by the
- * checks themselves). `parts` holds one hash per top-level name, so a difference can say where.
+ * node_modules (a link to another checkout, whose path differs from machine to machine) and
+ * outside top-level dot folders (.wrangler is written by the checks themselves). Any other link
+ * is hashed by where it points, and a top-level dot file is hashed like any file. `parts` holds one hash per top-level name, so a difference can say where.
  * This, not the fingerprint on the command line, ties a receipt to bytes (#1103, review): the
  * fingerprint needs wrangler and the release checkout's node_modules, so a copy on another
  * machine cannot recompute it, and without this a cut short or edited copy got a valid receipt.
@@ -486,13 +487,14 @@ export function hashFrozenCopy(dir) {
   let files = 0
   const walk = (folder, part) => {
     for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      if (entry.name.startsWith('.') && folder === dir) continue
-      if (entry.name === 'node_modules' || entry.isSymbolicLink()) continue
+      if (entry.name === 'node_modules') continue
+      if (entry.name.startsWith('.') && folder === dir && entry.isDirectory()) continue
       const path = join(folder, entry.name)
       const top = part ?? entry.name
       if (entry.isDirectory()) { walk(path, top); continue }
-      if (!entry.isFile()) continue
-      const line = `${relative(dir, path)}\0${createHash('sha256').update(readFileSync(path)).digest('hex')}\n`
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue
+      const bytes = entry.isSymbolicLink() ? `link to ${readlinkSync(path)}` : readFileSync(path)
+      const line = `${relative(dir, path)}\0${createHash('sha256').update(bytes).digest('hex')}\n`
       all.update(line)
       parts[top] = (parts[top] ?? createHash('sha256')).update(line)
       files += 1
@@ -530,7 +532,8 @@ export const TIER_FILES = Object.freeze([
  *   Refused: a receipt from a commit this repository has never seen, and one made when what the
  *   checks ARE was different: ops/browser-core.json, a tests/ui file that list names, or one of
  *   TIER_FILES. A receipt for a different set of checks is not a receipt for these.
- *   LOOK: any other change under tools/ or tests/ui since then, naming the commit and the files.
+ *   LOOK: any other change under tools/ or tests/ui, to server/latency-proxy.ts or to
+ *   package-lock.json since then, naming the commit and the files.
  */
 export function receiptTools(receipt, dir = REPO_ROOT) {
   const commit = String(receipt?.ranBy?.toolsCommit ?? '')
@@ -538,7 +541,8 @@ export function receiptTools(receipt, dir = REPO_ROOT) {
   if (!/^[0-9a-f]{7,40}$/.test(commit) || git('cat-file', '-e', `${commit}^{commit}`).status !== 0) {
     return { ok: false, reason: `the tools that made it are at ${commit.slice(0, 9) || 'an unrecorded commit'}, which this repository does not have` }
   }
-  const diff = git('diff', '--name-only', commit, 'HEAD', '--', 'tools', 'tests/ui', 'ops/browser-core.json')
+  // server/latency-proxy.ts carries the latency check, and package-lock.json decides the modules the Worker is served with.
+  const diff = git('diff', '--name-only', commit, 'HEAD', '--', 'tools', 'tests/ui', 'ops/browser-core.json', 'server/latency-proxy.ts', 'package-lock.json')
   const changed = diff.status === 0 ? diff.stdout.split('\n').filter(Boolean) : ['(could not be compared)']
   if (!changed.length) return { ok: true, look: '' }
   let named = []
@@ -694,7 +698,7 @@ export function withinDeadline(timeoutS, env = process.env, nowS = Date.now() / 
 export function nonDefaultSettings(opts, env = process.env) {
   return [
     ...(String(opts.switchLevels || '3') !== '3' ? ['--switch-levels'] : []),
-    ...['MIRA_PROBE_GFX', 'MIRA_PROBE_PLANET', 'MIRA_PROBE_BACKENDS', 'MIRA_PROBE_DROP', 'MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'].filter((name) => String(env[name] ?? '') !== ''),
+    ...['MIRA_PROBE_GFX', 'MIRA_PROBE_PLANET', 'MIRA_PROBE_BACKENDS', 'MIRA_PROBE_DROP', 'MIRA_PROBE_SECOND', 'MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'].filter((name) => String(env[name] ?? '') !== ''),
   ]
 }
 
@@ -719,9 +723,11 @@ export function progressSaver({ path, head, tools, state = () => checkoutState(R
 
 /** One line when something under a summary says LOOK, so it is read before a promotion and not after it. */
 export function lookLine(report) {
+  // Inside a promotion, which goes on in the same second, "before promoting" would be untrue.
+  const lead = report.promoting ? 'READ THIS' : 'READ BEFORE PROMOTING'
   const looks = (report.reports ?? []).filter((r) => !r.ok).map((r) => r.name)
   for (const c of report.checks ?? []) if (/LOOK AT THIS/.test(c.report ?? '')) looks.push(`${c.name} (Ultra)`)
-  return looks.length ? `READ BEFORE PROMOTING: ${looks.length} report line${looks.length > 1 ? 's say' : ' says'} LOOK (${looks.join(', ')}).` : ''
+  return looks.length ? `${lead}: ${looks.length} report line${looks.length > 1 ? 's say' : ' says'} LOOK (${looks.join(', ')}).` : ''
 }
 
 /**
@@ -1290,8 +1296,8 @@ async function runProductionTier(opts) {
     const madeBy = check.valid ? receiptTools(saved) : null
     if (madeBy && !madeBy.ok) check = { valid: false, reason: madeBy.reason }
     if (check.valid) {
-      console.log(formatSummary({ ...saved, fromReceipt: true }))
-      if (madeBy.look) console.log(`${madeBy.look}\nREAD BEFORE PROMOTING: the line above.`)
+      console.log(formatSummary({ ...saved, fromReceipt: true, promoting: opts.requireReceipt }))
+      if (madeBy.look) console.log(`${madeBy.look}\n${opts.requireReceipt ? 'READ THIS' : 'READ BEFORE PROMOTING'}: the line above.`)
       return 0
     }
     console.log(`Receipt ${receiptPath} is not reused: ${saved ? check.reason : 'it cannot be read'}.${opts.requireReceipt ? '' : ' Running the production tier...'}`)

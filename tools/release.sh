@@ -93,6 +93,7 @@ fi
 PROMOTE=""; PROMOTE_ID=""; APPROVED=""; APPROVAL=""
 if [ "$MODE" = "--promote" ]; then
   PROMOTE=1; PROMOTE_ID="${4:-}"
+  [ -z "${MIRA_SKIP_TIER:-}" ] || { echo "release.sh: MIRA_SKIP_TIER=1 is refused on a promotion: it would ship with no production check at all. The only way past the M5's receipt is MIRA_PRODUCTION_TIER_ON_MAC=<reason>, on the coordinator's word." >&2; exit 2; }
   shift 4 2>/dev/null || { echo "release.sh: --promote needs <frozen-id> --approved <version> --approval \"<words>\"" >&2; exit 2; }
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -303,7 +304,6 @@ fi
 # unit suite, smoke tests and public checks, and first waits (at most ten minutes, before the deploy, never
 # after it) for one already running; typechecks and named unit tests go on. Never fails a release.
 machine() { [ -z "${MIRA_RELEASE_SLOT:-}" ] || python3 tools/heavy.py phase "$1" || true; }
-_tier_m5=""
 
 if [ -n "$BETA" ] && [ -z "$RESUME" ]; then
   # On 24 December 2026 a test that needs 5 s ran past its 60 s limit beside other jobs, load 72.
@@ -339,11 +339,16 @@ elif [ -n "$PROMOTE" ]; then
   # receipt carried from there, which names the bytes of the copy it was made on, and runs none of
   # the checks on this machine unless MIRA_PRODUCTION_TIER_ON_MAC names a reason.
   if [ -z "${MIRA_PRODUCTION_TIER_ON_MAC:-}" ]; then
-    _tier_m5=1
     [ -z "${MIRA_TIER_FORCE:-}" ] || fail "MIRA_TIER_FORCE=1 discards a receipt, and a promotion only reads the one made on the M5: make a new receipt there, or name MIRA_PRODUCTION_TIER_ON_MAC=<reason> to run the checks here"
     run_tier production --frozen "$DEST" --fingerprint "$FINGERPRINT" --receipt "../Syn3h-stable/tiers/$ID.json" --require-receipt
   else
-    echo "The production checks will run on this machine (MIRA_PRODUCTION_TIER_ON_MAC=$MIRA_PRODUCTION_TIER_ON_MAC)."
+    # Here too before anything moves: a failed check must not leave `current` on this build.
+    echo "The production checks run on this machine (MIRA_PRODUCTION_TIER_ON_MAC=$MIRA_PRODUCTION_TIER_ON_MAC)."
+    if [ -n "${MIRA_TIER_FORCE:-}" ]; then
+      run_tier production --frozen "$DEST" --fingerprint "$FINGERPRINT" --receipt "../Syn3h-stable/tiers/$ID.json" --force
+    else
+      run_tier production --frozen "$DEST" --fingerprint "$FINGERPRINT" --receipt "../Syn3h-stable/tiers/$ID.json"
+    fi
   fi
   ln -sfn "$ID" ../Syn3h-stable/current
   echo "Promoting the frozen copy $ID ($CALVER, $MILESTONE $COMMIT) unchanged; approved as \"$APPROVAL\""
@@ -656,14 +661,14 @@ else
   if [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then
     machine running
     _tier_receipt="../Syn3h-stable/tiers/$ID.json"
-    if [ -z "$PROMOTE" ] && [ -z "$STUB" ] && [ -z "${MIRA_SKIP_TIER:-}" ]; then
+    if [ -z "$PROMOTE" ] && [ -z "$STUB" ]; then
       # A direct release was never a beta, so nothing saved its core browser checks: run them now.
       node tools/release-tiers.mjs browser-core --commit "$COMMIT_FULL" --result "../Syn3h-stable/tiers/browser-core-$COMMIT_FULL.json" \
         || fail "the core browser checks failed (production untouched)"
     fi
-    # A promotion without MIRA_PRODUCTION_TIER_ON_MAC has read the M5's receipt already, before
-    # anything was changed (the Freeze step above).
-    if [ -n "$_tier_m5" ]; then
+    # A promotion has read the M5's receipt, or run the checks here for a named reason, already,
+    # before anything was changed (the Freeze step above).
+    if [ -n "$PROMOTE" ]; then
       :
     elif [ -n "${MIRA_TIER_FORCE:-}" ]; then
       run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt" --force

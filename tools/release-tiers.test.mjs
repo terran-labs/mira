@@ -458,6 +458,8 @@ test('a page or GL error at any level fails the frame cost check; its timings on
     // The fault (F4): a LOOK was only seen after the deploy. It is counted in one line under the summary.
     assert.ok(lines.includes('READ BEFORE PROMOTING: 1 report line says LOOK (frame-cost-timings).'), lines.join('\n'))
     assert.equal(lookLine(passing()), '')
+    // Inside a promotion the same count reads READ THIS: "before promoting" would be untrue there.
+    assert.match(lookLine({ ...read(receipt), promoting: true }), /^READ THIS: 1 report line says LOOK/)
     assert.match(formatSummary({ ...read(receipt), fromReceipt: true }), /READ BEFORE PROMOTING: 1 report line says LOOK/)
     assert.equal(await finishProductionTier({ report: { ...passing(), passed: false }, log: () => {} }), 1)
   } finally {
@@ -493,6 +495,7 @@ test('a pass is saved for a later run only from an unchanged checkout and the ti
     assert.deepEqual(nonDefaultSettings({ switchLevels: '3' }, {}), [])
     assert.deepEqual(nonDefaultSettings({ switchLevels: '1' }, { MIRA_PROBE_GFX: '6', MIRA_PROBE_PLANET: '' }), ['--switch-levels', 'MIRA_PROBE_GFX'])
     assert.deepEqual(nonDefaultSettings({}, { MIRA_PROBE_PLANET: 'lava' }), ['MIRA_PROBE_PLANET'])
+    assert.deepEqual(nonDefaultSettings({}, { MIRA_PROBE_SECOND: 'archipelago' }), ['MIRA_PROBE_SECOND'])
     // The frame cost check draws other parameters or another camera with these two.
     assert.deepEqual(nonDefaultSettings({}, { MIRA_FRAME_COST_PARAMS: '{}', MIRA_FRAME_COST_SKY: '1' }), ['MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'])
 
@@ -688,6 +691,17 @@ test('a frozen copy is hashed from its own files, and a receipt from unknown too
     writeFileSync(join(copy, '.wrangler/state'), 'written by a check')
     symlinkSync(join(dir, 'elsewhere'), join(copy, 'node_modules'))
     assert.equal(hashFrozenCopy(copy).hash, first.hash)
+    // Any other link is part of it, by where it points, and so is a dot file at the top.
+    symlinkSync('a.js', join(copy, 'dist/assets/b.js'))
+    const linked = hashFrozenCopy(copy)
+    assert.equal(linked.files, 4)
+    rmSync(join(copy, 'dist/assets/b.js'))
+    symlinkSync('../../src/main.ts', join(copy, 'dist/assets/b.js'))
+    assert.notEqual(hashFrozenCopy(copy).hash, linked.hash, 'a link pointed elsewhere is another copy')
+    rmSync(join(copy, 'dist/assets/b.js'))
+    writeFileSync(join(copy, '.assetsignore'), '*.map')
+    assert.equal(hashFrozenCopy(copy).files, 4)
+    rmSync(join(copy, '.assetsignore'))
     writeFileSync(join(copy, 'dist/assets/a.js'), 'b')
     const second = hashFrozenCopy(copy)
     assert.notEqual(second.hash, first.hash)
@@ -722,6 +736,10 @@ test('a frozen copy is hashed from its own files, and a receipt from unknown too
     git('commit', '-q', '-m', 'checks')
     const withChecks = git('rev-parse', 'HEAD').stdout.trim()
     const after = (file, text) => { writeFileSync(join(repo, file), text); git('commit', '-q', '-am', file); return receiptTools({ ranBy: { toolsCommit: withChecks } }, repo) }
+    writeFileSync(join(repo, 'package-lock.json'), '{}\n')
+    git('add', 'package-lock.json')
+    git('commit', '-q', '-m', 'lock')
+    assert.match(receiptTools({ ranBy: { toolsCommit: withChecks } }, repo).look, /package-lock\.json/, 'other modules under the Worker are something to read')
     const helper = after('tests/ui/other.mjs', 'two\n')
     assert.equal(helper.ok, true, 'a tests/ui file the list does not name is a LOOK')
     assert.match(helper.look, /tests\/ui\/other\.mjs/)
@@ -784,8 +802,7 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   // The fault (F3): the optional run on this machine sat before BETA OK, so a live beta said nothing for ten minutes.
   assert.ok(at('if $CORE_LINE "$CORE_RESULT"') > at('echo "BETA OK:'))
   // A promotion reads the M5's receipt and runs the production checks here only for a named reason.
-  assert.match(release, /if \[ -z "\$\{MIRA_PRODUCTION_TIER_ON_MAC:-\}" \]; then\n {4}_tier_m5=1/)
-  assert.match(release, /The production checks will run on this machine \(MIRA_PRODUCTION_TIER_ON_MAC=\$MIRA_PRODUCTION_TIER_ON_MAC\)/)
+  assert.match(release, /The production checks run on this machine \(MIRA_PRODUCTION_TIER_ON_MAC=\$MIRA_PRODUCTION_TIER_ON_MAC\)/)
   assert.match(release, /if \[ -z "\$STUB" \] && \[ -n "\$\{MIRA_BROWSER_CORE_ON_MAC:-\}" \]; then/)
   assert.ok(!/CORE_LINE "\$CORE_RESULT".*\|\| fail/.test(release), 'a failed core browser run must not fail the beta')
   // The long sweeps: release.sh only prints the line to queue, after BETA OK, and says so when the
@@ -846,7 +863,7 @@ test('a promotion that is refused moves nothing, and MIRA_SKIP_TIER cannot skip 
   const start = release.indexOf('elif [ -n "$PROMOTE" ]; then\n  # No build:')
   const end = release.indexOf('\nelse\necho "Freezing', start)
   assert.ok(start > 0 && end > start)
-  const body = `fail() { echo "$*" >&2; exit 1; }\nrun_tier() { echo "run_tier $*"; [ -f "../Syn3h-stable/tiers/$ID.json" ] || fail "production test tier failed"; }\n_tier_m5=""\nif false; then :\n${release.slice(start, end)}\nfi\n` // rename-keep
+  const body = `fail() { echo "$*" >&2; exit 1; }\nrun_tier() { echo "run_tier $*"; [ -f "../Syn3h-stable/tiers/$ID.json" ] || fail "production test tier failed"; }\nif false; then :\n${release.slice(start, end)}\nfi\n` // rename-keep
   const dir = mkdtempSync(join(tmpdir(), 'mira-promote-'))
   try {
     const repo = join(dir, 'repo'), stable = join(dir, 'Syn3h-stable') // rename-keep
@@ -878,6 +895,14 @@ test('a promotion that is refused moves nothing, and MIRA_SKIP_TIER cannot skip 
     assert.equal(current(), 'old', 'a promotion without a receipt leaves current where it was')
     const forced = promote({ MIRA_TIER_FORCE: '1' })
     assert.match(forced.stderr, /MIRA_TIER_FORCE=1 discards a receipt/)
+    assert.equal(current(), 'old')
+
+    // Run here for a named reason, the checks still come before the link moves: a failed one
+    // leaves current where it was.
+    const onMac = promote({ MIRA_PRODUCTION_TIER_ON_MAC: 'the M5 is away' })
+    assert.notEqual(onMac.status, 0)
+    assert.match(onMac.stdout, /run_tier production --frozen \S+ --fingerprint fp-new --receipt \S+\n/)
+    assert.doesNotMatch(onMac.stdout, /--require-receipt/)
     assert.equal(current(), 'old')
 
     writeFileSync(join(stable, 'tiers/new.json'), '{}')

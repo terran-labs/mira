@@ -93,7 +93,8 @@ and carried to the release machine:
 first, straight after the fingerprint is compared with the beta's and before
 `../Syn3h-stable/current` is moved, so a promotion that stops for a missing receipt leaves
 nothing changed, and prints these lines. `MIRA_PRODUCTION_TIER_ON_MAC=<reason>` runs the tier on
-the release machine instead, prints the reason, and needs the coordinator's word each time. A
+the release machine instead, at the same early place, prints the reason, and needs the
+coordinator's word each time. A
 direct release (`MIRA_DIRECT_RELEASE`) is always an override: it freezes a new build in the same
 run, so no receipt from the M5 can exist for it, and it is refused at the start without the same
 named reason, which needs the coordinator's word each time.
@@ -107,7 +108,7 @@ ran on Nexus on the exact commit, on the coordinator's word. The only way past t
 line. The M5 cannot recompute it: the fingerprint bundles the Worker with the release
 checkout's `node_modules`, which a frozen copy only links to, so on another machine it fails or
 differs for no fault. Do not replace the content hash with it. So the tier hashes what it tests, one sha256 over every file of the frozen copy
-outside `node_modules` and dot folders, before the first check and again before the receipt,
+outside `node_modules` and top-level dot folders (a link is hashed by where it points), before the first check and again before the receipt,
 and writes it into the receipt and the progress file. The promotion hashes the copy it is about
 to ship the same way and refuses a receipt made on other bytes, saying which top-level part
 differs or is missing. A copy with one changed byte gets no promotion.
@@ -117,7 +118,8 @@ a commit the release checkout does not have is refused. So is one made when what
 was different from the release checkout: `ops/browser-core.json`, a `tests/ui` file that list
 names, or one of the tier's own files (`TIER_FILES` in `tools/release-tiers.mjs`: the tier and
 the scripts it runs as checks). A receipt for a different set of checks is not a receipt for
-these. Any other change under `tools/` or `tests/ui` since that commit prints a `LOOK` line
+these. Any other change under `tools/` or `tests/ui`, to `server/latency-proxy.ts` or to
+`package-lock.json` since that commit prints a `LOOK` line
 naming the commit and the changed files, and the promotion goes on.
 
 `tools/release-tiers.mjs` runs these tiers directly and fails on any short result-line count.
@@ -133,7 +135,7 @@ check the browser and its build as the browser reports itself. The tier refuses 
 receipt run from a checkout with changed tracked files, and writes no receipt if the checkout
 changed while the checks ran. It also refuses a receipt run whose settings change what the
 checks do (`--switch-levels`, `MIRA_PROBE_GFX`, `MIRA_PROBE_PLANET`, `MIRA_PROBE_BACKENDS`,
-`MIRA_PROBE_DROP`, `MIRA_FRAME_COST_PARAMS`, `MIRA_FRAME_COST_SKY`). A browser that is a headless shell, or anything other than
+`MIRA_PROBE_DROP`, `MIRA_PROBE_SECOND`, `MIRA_FRAME_COST_PARAMS`, `MIRA_FRAME_COST_SKY`). A browser that is a headless shell, or anything other than
 installed Chrome where a check asked for channel `chrome`, is recorded and printed as
 `SUBSTITUTED BROWSER`; it is never refused on its name. A receipt written before 24 December
 2026 does not say what ran it and is not reused: the tier says so and runs the checks again.
