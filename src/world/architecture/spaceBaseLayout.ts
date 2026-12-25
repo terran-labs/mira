@@ -20,7 +20,7 @@ import { HeightSampler } from '../terrain/sampler'
 import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from './archetypes'
 import type { SpaceBaseArchetypeId, SpaceBasePlan } from './grammar'
-import { applySiteGrade, maxGradeReach, planSiteGrade, type SiteGrade } from './siteGrading'
+import { applySiteGrade, gradeFitsFeatures, maxGradeReach, planSiteGrade, type SiteGrade } from './siteGrading'
 
 import { districtFootprintClear, planDistrictSite, type ExpandSpaceBase } from './siteFootprint'
 
@@ -206,6 +206,59 @@ function footprintMetrics(
   }
 }
 
+/** Ground a base may grade: 8 m from a road's middle, and clear of liquids and everything built. */
+function baseGroundFree(data: TerrainData): (x: number, z: number) => boolean {
+  const size = data.size
+  return (x, z) => {
+    if (sampleRoadDist(data, x, z) < 8) return false
+    if (!liquidClear(data, x, z, 4)) return false
+    const mon = data.monument
+    if (mon && Math.hypot(wrapDelta(x, mon.x, size), wrapDelta(z, mon.z, size)) < mon.radius + 8) return false
+    for (const a of data.architectures ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.radius + 6) return false
+    for (const a of data.arches ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.halfSpan + 6) return false
+    for (const c of data.caves ?? []) if (Math.hypot(wrapDelta(x, c.x, size), wrapDelta(z, c.z, size)) < c.halfWidth + 8) return false
+    return true
+  }
+}
+
+/** The one search for the base a planet's arrivals stand at. It grades `data`'s ground for the base it returns. */
+function fitPlanetBase(data: TerrainData, options: Parameters<typeof fitFeaturedSite>[5]) {
+  const look = Math.max(0, Math.min(9, Math.round(data.settings.look))), biome = recipeIdForLook(look)
+  if (!biome) return null
+  const design = featured[biome], size = data.size, groundFree = baseGroundFree(data)
+  // The lobby planets use the seven designs from the tour. Rerolled
+  // worlds keep the same family but give the architecture a new seed.
+  const seed = data.seed === canonicalSeed(biome) ? 42 : data.seed
+  const available = (x: number, z: number) => groundFree(x, z) && data.layout.spawns.every(p =>
+    Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
+  const site = fitFeaturedSite(data, design, data.settings.dry > 0 ? -Infinity : 0, seed, available, options)
+  return site && { site, biome, design, seed, look }
+}
+
+/**
+ * Find the planet's base a place before the outer roads are laid, so that they go round it (#1009): on Alpine they took
+ * the last place a base could stand in one new world in five. `trial` is a copy of the world with only its trunk roads
+ * laid, which this grades. Returns the place and every point of ground the base needs, or null where the world has no
+ * planet base or no place for one that wheels can leave. The base pass then asks for this same place first
+ * (fitPlanetBase), so a world is searched once.
+ */
+export function keepBaseSite(trial: TerrainData): { x: number; z: number; ground: { x: number; z: number }[] } | null {
+  if (trial.settings.spaceBases !== 2) return null
+  const before = trial.heights.slice(), fitted = fitPlanetBase(trial, { joinedOnly: true })
+  if (!fitted) return null
+  const { x, z, yaw, plan, grade, spots } = fitted.site
+  const c = Math.cos(yaw), s = Math.sin(yaw), n = trial.resolution, half = trial.size / 2
+  const ground: { x: number; z: number }[] = [...(spots ?? [])]
+  const need = (px: number, pz: number) => { ground.push({ x: px, z: pz }); return true }
+  // What it stands on and is driven on, the shoulders of its grading, and every sample the grading moves.
+  districtFootprintClear(plan, 0, (u, v) => need(x + u * c + v * s, z - u * s + v * c))
+  gradeFitsFeatures(grade, need)
+  for (let i = 0; i < before.length; i++) {
+    if (Math.abs(trial.heights[i] - before[i]) > 0.05) need((i % n) * trial.cell - half, Math.floor(i / n) * trial.cell - half)
+  }
+  return { x, z, ground }
+}
+
 export const spaceBasesPass = createSpaceBasesPass()
 
 /** The optional expansion runs against each candidate terrain and leaves ordinary worlds unchanged. */
@@ -222,29 +275,14 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
     const half = size * 0.5
     const dry = data.settings.dry > 0
     const look = Math.max(0, Math.min(9, Math.round(data.settings.look)))
-    const groundFree = (x: number, z: number): boolean => {
-      if (sampleRoadDist(data, x, z) < 8) return false
-      if (!liquidClear(data, x, z, 4)) return false
-      const mon = data.monument
-      if (mon && Math.hypot(wrapDelta(x, mon.x, size), wrapDelta(z, mon.z, size)) < mon.radius + 8) return false
-      for (const a of data.architectures ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.radius + 6) return false
-      for (const a of data.arches ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.halfSpan + 6) return false
-      for (const c of data.caves ?? []) if (Math.hypot(wrapDelta(x, c.x, size), wrapDelta(z, c.z, size)) < c.halfWidth + 8) return false
-      return true
-    }
+    const groundFree = baseGroundFree(data)
 
     if (data.settings.spaceBases === 2) {
-      const biome = recipeIdForLook(look)
       data.spaceBases = []
-      if (!biome) return
-      const design = featured[biome]
-      // The lobby planets use the seven designs from the tour. Rerolled
-      // worlds keep the same family but give the architecture a new seed.
-      const seed = data.seed === canonicalSeed(biome) ? 42 : data.seed
-      const available = (x: number, z: number) => groundFree(x, z) && L.spawns.every(p =>
-        Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
-      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available)
-      if (!site) return
+      const fitted = fitPlanetBase(data, { kept: data.keptBase })
+      delete data.keptGround
+      if (!fitted) return
+      const { site, biome, design, seed } = fitted
       const { x, y, z, yaw, plan, grade, spots, joined } = site
       const landing = grade.landing
       if (!landing || !spots) return

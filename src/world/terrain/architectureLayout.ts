@@ -12,6 +12,7 @@ import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } fro
 import type { MonumentPlacement } from "./monumentLayout"
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolylineCapped, sq, withinPolyline } from './raster'
+import { onKeptGround } from './keptGround'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import { ROAD_CLEARANCE as RIVER_ROAD_CLEARANCE } from './lava'
 import { archPierPositions } from './archLayout'
@@ -818,6 +819,7 @@ function planRampRoad(data: TerrainData, sampler: HeightSampler, site: Architect
     // The switchbacks cut deep benches. A runway parallel to their shoulder
     // cannot grade that same ground to a second, conflicting height.
     if (data.layout.massif && sampleRoadDist(data, x, z) <= reach) return false
+    if (onKeptGround(data, x, z)) return false
     return (data.settings.dry || sampler.heightAt(x, z) > 1.5) &&
       liquidClear(data, x, z, ROAD_FLAT_HALF, poolGrid) &&
       !data.lava.rivers.some(r => {
@@ -1074,7 +1076,7 @@ export const architecturePass: TerrainPass = {
       const cz = rawZ[i]
       const ix = Math.max(0, Math.min(resMax, Math.round((cx + half) / cell)))
       const iz = Math.max(0, Math.min(resMax, Math.round((cz + half) / cell)))
-      if (roadDistGrid[iz * res + ix] < 22) continue
+      if (roadDistGrid[iz * res + ix] < 22 || onKeptGround(data, cx, cz)) continue
       const y = s.heightAt(cx, cz)
       if (!dry && y < 2.2) continue
       const ny = s.normalAt(cx, cz, n).y

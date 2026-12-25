@@ -32,6 +32,9 @@ import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from
 import { HeightSampler } from './sampler'
 import { ALPINE_VALLEY_START } from './alpineValley'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
+import { KIND_ALPINE } from './settings'
+import { keepBaseSite } from '../architecture/spaceBaseLayout'
+import { keepGround, onKeptGround } from './keptGround'
 import { TURNOUT_RADIUS, arrivingApproaches, gradeTurnouts, levelRoadEndsInTurnouts, levelThroughDisc, planLap, readDisc, summitTurnout } from './roadArrivals'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
@@ -483,6 +486,23 @@ function keptSurvey(data: TerrainData, s: HeightSampler, foot: Road): { index: n
   return road ? { index, road } : undefined
 }
 
+/**
+ * Keep the ground of the planet's base before the outer roads are laid (keptGround.ts). `trunk` is what is laid already.
+ * Alpine alone, on purpose: of 104 worlds of the other planets none had lost its base to the roads, and keeping a place
+ * there would have moved the bases of 64 for nothing.
+ */
+function keptForBase(data: TerrainData, trunk: readonly Road[]): (x: number, z: number) => boolean {
+  if (data.settings.spaceBases !== 2 || data.settings.kind !== KIND_ALPINE) return () => false
+  const trial: TerrainData = { ...data, heights: data.heights.slice(), roadDist: data.roadDist.slice(), roads: [...trunk] }
+  flattenRoads(trial, trial.roads)
+  const site = keepBaseSite(trial)
+  planLap(data, 'base site')
+  if (!site) return () => false
+  data.keptBase = { x: site.x, z: site.z }
+  keepGround(data, site.ground)
+  return (x, z) => onKeptGround(data, x, z)
+}
+
 const ROAD_BOX_CHUNK = 16
 
 interface RoadBox {
@@ -635,7 +655,7 @@ declare module './generate' {
  * between adjacent spawn corridors while keeping the central foot/caldera, spawn pads,
  * tile seams, and river spillway clear. Uses integer/IEEE arithmetic only.
  */
-function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: readonly Road[], main: Road, laid: readonly (Road | null)[]): Road[] {
+function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: readonly Road[], main: Road, laid: readonly (Road | null)[], kept: (x: number, z: number) => boolean): Road[] {
   const sset = data.settings
   if (sset.hillRoads <= 0) return []
   const notes: HillRoadNote[] = data.hillRoadNotes = []
@@ -751,6 +771,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
       const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56 || leaving
       if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) return 'a pad'
+      if (kept(nx, nz)) return 'the base\'s place'
       if (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48)) return 'the outflow'
       for (let j = 0; j < points.length - 16; j++) {
         if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) return 'its own earlier line'
@@ -912,7 +933,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         const dASq = sq(nx - start.x) + sq(nz - start.z)
         const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
         const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56 || leaving
-        if ((stepNearSpawn && !clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
+        if ((stepNearSpawn && !clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) || kept(nx, nz) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
           if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
           continue
         }
@@ -1036,7 +1057,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
           const dASq = sq(nx - start.x) + sq(nz - start.z)
           const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
           const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56 || leaving
-          if ((stepNearSpawn && !clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
+          if ((stepNearSpawn && !clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) || kept(nx, nz) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
             if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
             continue
           }
@@ -1135,6 +1156,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       const p = points[i]
       if (Math.abs(p.x) > half - 44 || Math.abs(p.z) > half - 44) return quit('too near the world\'s seam')
       if (!clearOfSpawns(p.x, p.z, 10)) return quit('too near a pad')
+      if (kept(p.x, p.z)) return quit('on the base\'s place')
       if (!dry && p.y < 2.2) return quit('below the waterline')
       if (!dry && L.spillway && rayDist2D(p.x - v.x, p.z - v.z, L.spillway.dirX, L.spillway.dirZ) < 44) return quit('in the outflow')
       if (i > 0) {
@@ -1210,7 +1232,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       if (Math.abs(wx) > half - 54 || Math.abs(wz) > half - 54) return
       const r = Math.sqrt(sq(wx - v.x) + sq(wz - v.z))
       if (r < footRadius(data, (wx - v.x) / (r || 1), (wz - v.z) / (r || 1)) + 30) return
-      if (!clearOfSpawns(wx, wz, 20)) return
+      if (!clearOfSpawns(wx, wz, 20) || kept(wx, wz)) return
       if (!dry && L.spillway && rayDist2D(wx - v.x, wz - v.z, L.spillway.dirX, L.spillway.dirZ) < 52) return
       if (pointNearBoxes(allBoxes, wx, wz, 42)) return
       const h = s.heightAt(wx, wz)
@@ -1390,6 +1412,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         const nearEnd = t <= 52
         if (Math.abs(x) > half - 46 || Math.abs(z) > half - 46) return 'the line crosses the seam'
         if (!clearOfSpawns(x, z, nearEnd ? 8 : 18)) return 'the line passes a pad'
+        if (kept(x, z)) return 'the line crosses the base\'s place'
         if (!dry && L.spillway && rayWithin2D(x - v.x, z - v.z, L.spillway.dirX, L.spillway.dirZ, 48)) return 'the line crosses the outflow'
         if (!dry && s.heightAt(x, z) < 2.6) return 'the line crosses water'
         const nr = Math.sqrt(sq(x - v.x) + sq(z - v.z))
@@ -1760,7 +1783,9 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   }
   const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
   planLap(data, 'trunk roads')
-  const laid = arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance, keptSurvey(data, s, foot))
+  const survey = keptSurvey(data, s, foot)
+  const kept = keptForBase(data, [main, ...(rim ? [rim] : []), foot, ...(survey ? [survey.road] : [])])
+  const laid = arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance || kept(x, z), survey)
   const approaches = laid.filter((road): road is Road => !!road)
   if (arc) {
     // The foot ring stops either side of the outflow canyon. Each end is an overlook of it, with
@@ -1769,7 +1794,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
       ;(data.roadTurnouts ??= []).push({ x: end.x, y: end.y, z: end.z, radius: TURNOUT_RADIUS })
     }
   }
-  const hills = hillRoads(data, s, foot, approaches, main, laid).filter(outsideOutlet)
+  const hills = hillRoads(data, s, foot, approaches, main, laid, kept).filter(outsideOutlet)
   planLap(data, 'hill roads')
   return [main, ...(rim ? [rim] : []), foot, ...approaches, ...hills]
 }
@@ -1892,9 +1917,11 @@ export const roadsPass: TerrainPass = {
     const spill = data.layout.spillway
     const v = data.layout.volcano
     planLap(data, 'trunk roads')
-    const laid = arrivingApproaches(data, s, foot, main, (x, z) => !!spill && rayWithin2D(x - v.x, z - v.z, spill.dirX, spill.dirZ, 48), keptSurvey(data, s, foot))
+    const survey = keptSurvey(data, s, foot)
+    const kept = keptForBase(data, [main, rim, foot, ...(survey ? [survey.road] : [])])
+    const laid = arrivingApproaches(data, s, foot, main, (x, z) => (!!spill && rayWithin2D(x - v.x, z - v.z, spill.dirX, spill.dirZ, 48)) || kept(x, z), survey)
     const approaches = laid.filter((road): road is Road => !!road)
-    const hills = hillRoads(data, s, foot, approaches, main, laid)
+    const hills = hillRoads(data, s, foot, approaches, main, laid, kept)
     planLap(data, 'hill roads')
     data.summitRim = rim
     data.roads = [main, rim, foot, ...approaches, ...hills]

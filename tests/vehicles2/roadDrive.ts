@@ -25,6 +25,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { Input } from '../../src/core/Input'
+import type { RAPIER } from '../../src/core/physics'
 import { createVehicle } from '../../src/vehicles'
 import { buggySpeed } from '../../src/vehicles/buggyParams'
 import { BUGGY_TOP_PER_SPEED } from '../../src/vehicles/lava'
@@ -80,9 +81,10 @@ export function lengths(line: readonly Point[]): number[] {
 }
 
 /** The Buggy settled at the first point of a line on a world's own collider, facing along the line. */
-function onLine(data: TerrainData, ground: HeightSampler, line: readonly Point[], gravity: number) {
+function onLine(data: TerrainData, ground: HeightSampler, line: readonly Point[], gravity: number, build?: (world: RAPIER.World) => void) {
   const h = harness(gravity, false)
   createTerrainCollider(h.world, data, line[0].x, line[0].z)
+  build?.(h.world)
   const terrain = h.terrain as unknown as Record<string, unknown>
   terrain.size = data.size
   terrain.heightAt = (x: number, z: number) => ground.heightAt(x, z)
@@ -109,11 +111,11 @@ function onLine(data: TerrainData, ground: HeightSampler, line: readonly Point[]
  * Drive the line from its first point to its last, holding the speed below `pace` (m/s).
  * `ground` reads the same world's height field. The drive is given up where the vehicle makes no
  * two metres of the line in eight seconds, or flips, or has had three times the line's time at
- * that pace.
+ * that pace. `build` adds what else stands in the world, such as a base.
  */
-export function driveLine(data: TerrainData, ground: HeightSampler, line: readonly Point[], pace: number, gravity: number): Drive {
+export function driveLine(data: TerrainData, ground: HeightSampler, line: readonly Point[], pace: number, gravity: number, build?: (world: RAPIER.World) => void): Drive {
   const at = lengths(line), length = at[at.length - 1]
-  const { h, v, input, game, fwd } = onLine(data, ground, line, gravity)
+  const { h, v, input, game, fwd } = onLine(data, ground, line, gravity, build)
   const first = line[0]
 
   /** The point `s` metres along the line, from the segment `from` on. */

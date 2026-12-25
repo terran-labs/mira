@@ -102,6 +102,8 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
 export function fitFeaturedSite(
   data: TerrainData, design: FeaturedDesign, sea: number, seed = data.seed,
   available?: (x: number, z: number) => boolean,
+  /** `kept`: a place to ask first, and take if the base still fits there. `joinedOnly`: no place cut off from the pad. */
+  { kept, joinedOnly = false }: { kept?: { x: number; z: number }; joinedOnly?: boolean } = {},
 ) {
   const sampler = new HeightSampler(data)
   const pad = data.layout.spawns[0]
@@ -124,9 +126,14 @@ export function fitFeaturedSite(
   const positions = function* (): Generator<{ x: number; z: number; grade: boolean; reachable?: (x: number, z: number) => boolean; joined?: boolean }> {
     if (available) {
       // Land beyond wheels' reach only when no joined shelf takes the base. Nobody arrives at a base there.
-      const shelves = worldShelves(sampler, clear), reach = groundFromPad(data, sea)
+      const reach = groundFromPad(data, sea)
+      if (kept && reach(kept.x, kept.z)) {
+        yield { ...kept, grade: arrival, reachable: reach, joined: true }
+        if (compact) return
+      }
+      const shelves = worldShelves(sampler, clear)
       for (const p of shelves.filter(p => reach(p.x, p.z)).slice(0, 480)) yield { ...p, grade: arrival, reachable: reach, joined: true }
-      if (compact) return
+      if (compact || joinedOnly) return
       for (const p of shelves.filter(p => !reach(p.x, p.z)).slice(0, 160)) yield { ...p, grade: arrival, reachable: () => true }
       return
     }

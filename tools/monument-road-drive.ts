@@ -23,11 +23,18 @@
  *   npx tsx tools/monument-road-drive.ts --set=terrain.alpineGeomorph:2
  *   npx tsx tools/monument-road-drive.ts --road                the monument road alone, from its junction
  *   npx tsx tools/monument-road-drive.ts --summit-turn volcanic.17,obsidian.17
+ *   npx tsx tools/monument-road-drive.ts --from-base monument   from where players arrive, at a normal speed
+ *   npx tsx tools/monument-road-drive.ts --from-base summit --worlds ares.7 --recipe --grade 0.9
  *
  * --summit-turn drives another thing: the last 120 m of each named world's summit road to its end,
  * round, and 100 m back down, by the tight creep turn and by backing up, turning each way. On a
  * summit with no built turnaround the road's own level strip (9.5 m each side of its centreline)
  * is all there is to turn on, and the furthest wheel from the centreline says if it was enough.
+ *
+ * --from-base drives from the place a new player stands, beside the planet's base, to the monument
+ * or to the summit road's end. The way is the bots' route map's, kept off the base's walls, and the
+ * base stands in the world as the game builds it. --recipe takes the planet as an older link opens
+ * it. --grade is the steepest ground the way may take; the bots' own limit is 0.45.
  */
 import { params, worldGravity } from '../shared/params'
 import { initPhysics } from '../src/core/physics'
@@ -36,6 +43,13 @@ import { generateTerrain } from '../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 import { ROAD_FLAT_HALF } from '../src/world/terrain/roadConstants'
+import { generateWorldSpaceBase } from '../src/world/architecture/archetypes'
+import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../src/world/architecture/meshBuilder'
+import { createNavigator } from '../src/bots/nav/grid'
+import { settingsForRecipe } from '../src/world/planetMap'
+import { planetById } from '../src/world/planetRecipes'
+import { materializationPointOf } from '../src/world/terrain/spawn'
+import { GROUND, summitRoadEnd, terrainOf } from '../tests/bots/nav/fixtures'
 import { driveLine, lengths, normalPace, turnAtRoadEnd, walkingPace, wayByRoad } from '../tests/vehicles2/roadDrive'
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
@@ -72,6 +86,51 @@ if (summits) {
       console.log(`  ${how}, first to the ${side === 1 ? 'right' : 'left'}: ${good ? 'TURNED and drove 100 m back' : `FAILED (${d.flipped ? 'flipped' : !d.reached ? 'did not reach the end' : !d.turned ? 'did not turn' : !d.returned ? 'did not get back down' : 'left the level strip'}${d.why ? ': ' + d.why : ''})`}; turn ${d.turnSeconds.toFixed(1)} s in ${d.legs} leg${d.legs > 1 ? 's' : ''};`
         + ` furthest wheel from the centreline ${d.turnOff.toFixed(1)} m turning, ${d.backOff.toFixed(1)} m driving back, of ${ROAD_FLAT_HALF} m level; longest air ${d.air.toFixed(2)} s; most lean ${d.lean.toFixed(0)} deg`)
     }
+  }
+  process.exit(bad ? 1 : 0)
+}
+const goal = arg('--from-base')
+if (goal) {
+  let bad = false
+  for (const world of arg('--worlds')?.split(',') ?? seeds.map(seed => `alpine.${seed}`)) {
+    const [kind, digits] = world.split('.'), seed = Number(digits), recipe = planetById(kind)!
+    applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
+    const data = generateTerrain(seed, flag('--recipe') ? settingsForRecipe(recipe) : currentTerrainSettings())
+    sealSeam(data)
+    const sampler = new HeightSampler(data), base = data.spaceBases?.[0], from = materializationPointOf(sampler)
+    const own = goal === 'monument' && data.monumentRoad && data.monumentRoad.road >= 0 ? data.roads[data.monumentRoad.road].points : []
+    const to = goal === 'monument' ? own[0] : summitRoadEnd(data)
+    if (!base?.featured?.joined || !to) { console.log(`${world}: ${to ? 'players arrive at the old pad here' : 'the monument stands without a road'}; nothing to drive`); continue }
+    const c = Math.cos(base.yaw), s = Math.sin(base.yaw), at = (x: number, z: number) => ({ x: base.x + x * c + z * s, z: base.z - x * s + z * c })
+    const local = (x: number, z: number) => { const p = at(x, z); return sampler.heightAt(p.x, p.z) - base.y }
+    const built = buildSpaceBaseGeometry(base.plan ?? generateWorldSpaceBase(base.archetype, base.look, base.seed), 1, true, local)
+    // Ground cells with some face of the base at a vehicle's height over them, and their neighbours.
+    const CELL = 2, walls = new Set<string>(), cellKey = (x: number, z: number) => `${Math.round(x / CELL)},${Math.round(z / CELL)}`
+    for (const { vertices, indices } of [built.collider, ...(built.collider.guards ? [built.collider.guards] : [])]) {
+      for (let i = 0; i < indices.length; i += 3) {
+        const [a, b, d] = [0, 1, 2].map(k => [0, 1, 2].map(axis => vertices[indices[i + k] * 3 + axis]))
+        const steps = Math.max(1, Math.ceil(Math.max(Math.hypot(b[0] - a[0], b[2] - a[2]), Math.hypot(d[0] - a[0], d[2] - a[2]), Math.abs(b[1] - a[1]), Math.abs(d[1] - a[1]))))
+        for (let u = 0; u <= steps; u++) for (let v = 0; v <= steps - u; v++) {
+          const [x, y, z] = [0, 1, 2].map(axis => a[axis] + (b[axis] - a[axis]) * u / steps + (d[axis] - a[axis]) * v / steps), over = y - local(x, z)
+          if (over < 0.3 || over > 2.5) continue
+          const p = at(x, z)
+          for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) walls.add(cellKey(p.x + j * CELL, p.z + k * CELL))
+        }
+      }
+    }
+    const sea = data.settings.dry > 0 ? -Infinity : Number(recipe.values['world.lavaAltitude'] ?? 0), terrain = terrainOf(data, sea)
+    const map = createNavigator({ ...terrain, heightAt: (x, z) => sampler.heightAt(x, z) + (walls.has(cellKey(x, z)) ? 40 : 0) })
+    const maxGrade = Number(arg('--grade') ?? GROUND.maxGrade), route = map.route(from, to, { ...GROUND, maxGrade })
+    if (!route?.reached) { console.log(`${world}: NO WAY from the base to the ${goal} on ground under a grade of ${maxGrade}; the route map ends ${route ? Math.round(Math.hypot(route.points.at(-1)!.x - to.x, route.points.at(-1)!.z - to.z)) + ' m short' : 'at its start'}`); bad = true; continue }
+    // The driver looks a few points ahead, so the way is given to it every 4 m like a road.
+    const corners = [from, ...route.points.slice(1), ...own.slice(1)], line = [{ x: from.x, z: from.z }]
+    for (let i = 1; i < corners.length; i++) {
+      const a = corners[i - 1], b = corners[i], n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.z - a.z) / 4))
+      for (let k = 1; k <= n; k++) line.push({ x: a.x + (b.x - a.x) * k / n, z: a.z + (b.z - a.z) * k / n })
+    }
+    const d = driveLine(data, sampler, line, normalPace(), worldGravity.value, w => attachSpaceBaseCollider(w, built, { x: base.x, y: base.y, z: base.z }, base.yaw))
+    if (!d.reached) bad = true
+    console.log(`${world} from the base to the ${goal}: ${d.reached ? 'ARRIVED' : `${d.flipped ? 'FLIPPED' : 'STOPPED'} ${d.along.toFixed(0)} m along at x ${d.x.toFixed(0)} z ${d.z.toFixed(0)} (${d.why})`}; route ${d.length.toFixed(0)} m, ${d.seconds.toFixed(0)} s, mean ${(d.along / Math.max(1, d.seconds)).toFixed(1)} m/s; longest air ${d.air.toFixed(2)} s; strayed ${d.off.toFixed(1)} m at most`)
   }
   process.exit(bad ? 1 : 0)
 }

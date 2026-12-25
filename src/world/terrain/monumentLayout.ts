@@ -12,6 +12,7 @@ import { applyRouteSurfaces, monumentRoadGround } from './architectureLayout'
 import { monumentRoadPlanner, type MonumentRoadNote, type MonumentRoadPlanner } from './monumentRoad'
 import type { Road } from './roads'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
+import { onKeptGround } from './keptGround'
 import { HeightSampler } from './sampler'
 
 export const worldMonumentEffect = defineParam({
@@ -298,7 +299,7 @@ export const monumentPass: TerrainPass = {
         const y = s.heightAt(cx, cz)
         if (!dry && y < tier.minY) continue
         if (s.normalAt(cx, cz, n).y < tier.minNy) continue
-        if (sampleRoadDist(data, cx, cz) < tier.roadMin) continue
+        if (sampleRoadDist(data, cx, cz) < tier.roadMin || onKeptGround(data, cx, cz)) continue
         if (!liquidClear(data, cx, cz, tier.liqPad)) continue
 
         let padMin = Infinity
