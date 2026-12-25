@@ -539,6 +539,8 @@ export interface CuriousUnderwaterGuest {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** How far the otter has made up its mind to go along with them, 0 to 1. All the way when left out. */
+  readonly share?: number
 }
 
 /**
@@ -611,7 +613,7 @@ export function evaluateRiverOtterPose(
     const gx = guest.x - x, gz = guest.z - z
     const gd = Math.hypot(gx, gz)
     if (gd > 2.2 && gd < 14) {
-      curiousBlend = smooth01((14 - gd) / 5) * smooth01((gd - 2.2) / 1.8) * (1 - backFloat * 4)
+      curiousBlend = (guest.share ?? 1) * smooth01((14 - gd) / 5) * smooth01((gd - 2.2) / 1.8) * (1 - backFloat * 4)
       // Orbit calmly at 2.9 m beside the diving vehicle's canopy.
       const orbitA = safeT * 0.48 + safePhase
       const targetX = guest.x + Math.cos(orbitA) * 2.9
@@ -634,9 +636,9 @@ export function evaluateRiverOtterPose(
   const rollWindowA = smooth01((localT - 5.5) / 0.8) * (1 - smooth01((localT - 10.5) / 0.8))
   const rollWindowB = smooth01((localT - 16.0) / 0.8) * (1 - smooth01((localT - 21.0) / 0.8))
   const corkscrew = Math.max(rollWindowA, rollWindowB) * (1 - backFloat)
-  const rollAngle = corkscrew > 0.01
-    ? TAU * smooth01((localT < 13 ? localT - 5.5 : localT - 16.0) / 5.0)
-    : Math.sin(theta * 2) * 0.35 * (1 - backFloat)
+  // The lean of its round fades as a barrel roll begins and comes back as it ends. A whole turn more or less is the same.
+  const rollAngle = Math.sin(theta * 2) * 0.35 * (1 - backFloat) * (1 - corkscrew)
+    + (corkscrew ? TAU * smooth01((localT < 13 ? localT - 5.5 : localT - 16.0) / 5.0) : 0)
 
   out.x = x
   out.y = y

@@ -65,6 +65,10 @@ function madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: boole
 export const homeOf = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Home<T> =>
   madeHome(ctx, recipe, true) ?? { plan: recipe.plan(ctx), asMade: false }
 
+/** Where a family lives, for another that keeps clear of it: nothing is mounted, and nobody's place in the first view is taken. */
+export const livesAt = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): T | undefined =>
+  (madeHome(ctx, recipe, false) ?? { plan: recipe.plan(ctx) }).plan
+
 /** True when a reshape leaves a family living as it does; undefined when only the ground its plan read can tell. */
 export function staysHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, living: Home<T>): true | undefined {
   const now = living.asMade ? madeHome(ctx, recipe, false) : undefined

@@ -7,6 +7,7 @@ import { mireSites, type Site } from '../../terrain/mireFlora/grove'
 import { hash2 } from '../../terrain/noise'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../../terrain/spawn'
+import type { Arrival } from '../arrival'
 import type { HomeRecipe } from '../home'
 import type { WorldFaunaContext } from '../worldFauna'
 
@@ -129,7 +130,7 @@ function firstRise({ data, sampler, clear, arrival }: WorldFaunaContext, water: 
 // own levels and grottos. Without them (tests, tools) the sea stands in for both,
 // never an animated wave, which must not decide what a late joiner finds here.
 function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
-  if (grove) return { grottos: grove.grottos, plants: 'plants' in grove ? grove.plants : mireSites(sampler, grove.waterAt, grove.grottos) }
+  if (grove) return { grottos: grove.grottos, plants: grove.plants ?? mireSites(sampler, grove.waterAt, grove.grottos) }
   const normal = new Vector3()
   const height = (x: number, z: number) => sampler.heightAt(x,z)
   const level = () => water
@@ -138,7 +139,21 @@ function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
   return { grottos, plants: mireSites(sampler, level, grottos) }
 }
 
+// Share the original bank and wild plant reservations for the lifetime of this cast.
+// An arrival is one cast's view of one ground, so it stands for both.
+const homes = new WeakMap<Arrival, ReturnType<typeof surveyMire>>()
+export function mireHome(ctx: WorldFaunaContext) {
+  const known = ctx.arrival && homes.get(ctx.arrival)
+  if (known) return known
+  const home = surveyMire(ctx)
+  if (ctx.arrival && ctx.garden) homes.set(ctx.arrival, home)
+  return home
+}
 export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
+  return mireHome(ctx).plan
+}
+
+function surveyMire(ctx: WorldFaunaContext) {
   const { data, sampler, clear } = ctx
   const { seed, size } = data
   const water = worldLavaAltitude.value
@@ -232,7 +247,7 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
   }
   // Any new shore nearer than the bank might be the better one: whoever notes what this plan read hears of all that ground (#542).
   sampler.note(start.x,start.z,best ? Math.sqrt(score) : size)
-  if (!best) return
+  if (!best) return { free, plan: undefined }
   const bank = best
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
   // The lowest leaf a frog hops to is a little over a plant's own scale up, and no more than 2.5 of it out from the stem (motion.ts).
@@ -259,7 +274,11 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
   const rise = lawn ? undefined : firstRise(ctx,water)
   // On the bank's side of the seam, like the frogs.
   for (const p of [lawn,rise]) if (p) { p.x = bank.x+wrapDelta(bank.x,p.x,size); p.z = bank.z+wrapDelta(bank.z,p.z,size) }
-  return { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
+  if (ctx.garden) for (const p of [bank,lawn,rise]) {
+    if (p) reserved.register({ x:p.x, z:p.z, category:'wildlife', radius:9, clearance:0 })
+  }
+  const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
+  return { free, plan }
 }
 
 /** Where they live, in a world somebody may have shaped (home.ts). */
@@ -268,7 +287,7 @@ export const MIRE_HOME: HomeRecipe<MirePlan> = {
   plan: planMire,
   stands({ bank, lawn, rise, frogs }, untouched, { data, grove }) {
     if (!untouched(bank.x,bank.z,9) || (lawn && !untouched(lawn.x,lawn.z,5.5)) || (rise && !untouched(rise.x,rise.z,7.5))) return false
-    const grown = grove && 'plants' in grove ? grove.plants : undefined, off = (a: number, b: number) => Math.abs(wrapDelta(a,b,data.size)) < .01
+    const grown = grove?.plants, off = (a: number, b: number) => Math.abs(wrapDelta(a,b,data.size)) < .01
     return frogs.every(f => untouched(f.x,f.z,3*f.scale) && (!grown || grown.some(p => p.kind===f.kind && p.y===f.y && off(p.x,f.x) && off(p.z,f.z))))
   },
 }

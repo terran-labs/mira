@@ -338,7 +338,7 @@ export class ProceduralTerrain implements Terrain {
   private faunaFlora(): Pick<WorldFaunaContext, 'plants' | 'grove' | 'asMade'> {
     const now = this.sampler, look = Math.round(this.data.settings.look)
     if (look === LOOK_MIRE) {
-      const grottos = this.grottos.laid(), marsh = (plants: ReturnType<typeof mireSites>) => ({ grove: { grottos, plants } })
+      const grottos = this.grottos.laid(), marsh = (plants: ReturnType<typeof mireSites>) => ({ grove: { grottos, plants, waterAt: this.openWaterIn } })
       const here = marsh(mireSites(now, this.openWaterIn, grottos))
       return { ...here, asMade: this.data.made ? marsh(mireLaid(now, this.openWaterIn, grottos)) : here }
     }
@@ -358,7 +358,7 @@ export class ProceduralTerrain implements Terrain {
     }
     const started = performance.now(), trees = plannedTrees(data), habitat = this.lakeFloor?.habitat(), flora = this.faunaFlora()
     const rocks = [this.marsRocks, this.outcroppings, this.lakeFloor].flatMap(s => s ? [...s.obstacles()].flatMap(o => [o.x, o.radius, o.z]) : [])
-    const plants = flora.grove && 'plants' in flora.grove ? flora.grove.plants.flatMap(p => [p.x, p.y, p.z, p.scale])
+    const plants = flora.grove?.plants ? flora.grove.plants.flatMap(p => [p.x, p.y, p.z, p.scale])
       : (flora.plants ?? []).flatMap(p => [p.x, p.reach, p.z, p.trunkRadius])
     const forest = forestOccupancy(data), solid = new SceneryOccupancy(data.size)
     for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
@@ -371,6 +371,7 @@ export class ProceduralTerrain implements Terrain {
       clear,
       lakeHabitat: habitat,
       ...flora,
+      garden: this.grottos,
       look: this.look,
       drawnGround: {
         heightAt: (x, z) => this.renderHeightAt(x, z),
@@ -2057,13 +2058,16 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private groundIn(world: TerrainData): HeightSampler {
-    return world === this.data ? this.sampler : madeGround(this.sampler)
+    return world === this.data.made ? madeGround(this.sampler) : this.sampler
   }
   private madeRivers: { world: TerrainData; sea: number; lines: ReturnType<typeof waterRiverLines> } | null = null
 
-  /** The liquid at rest in the standing world or in the one it was made as: what plantings are laid by (madeGround.ts). No waves, so every player gets the same. */
+  /**
+   * The liquid at rest in the standing world or in the one it was made as: what plantings are laid by (madeGround.ts). No waves, so
+   * every player gets the same. Whoever has lived on since before the last stroke asks about the ground of that time: that is the standing one.
+   */
   private readonly waterIn: WaterIn = (x, z, world) => {
-    if (world === this.data) return this.restLevelAt(x, z)
+    if (world !== this.data.made) return this.restLevelAt(x, z)
     const sea = this.seaHere(), ground = this.groundIn(world), wx = wrapCoord(x, world.size), wz = wrapCoord(z, world.size)
     let rivers = this.madeRivers
     if (rivers?.world !== world || rivers.sea !== sea) rivers = this.madeRivers = { world, sea, lines: waterRiverLines(world, ground, sea) }
@@ -2254,7 +2258,7 @@ export class ProceduralTerrain implements Terrain {
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
   meetStart(animal: string, aspect?: number): MeetReply | undefined {
-    return meetReply(animal, t => this.fauna?.whereabouts?.(animal, t), dayNow(), this.meetGround(), aspect)
+    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect)
   }
 
   /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */

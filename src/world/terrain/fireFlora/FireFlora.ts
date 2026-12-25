@@ -20,7 +20,7 @@ import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
-import { atlas, fireSurface } from './surface'
+import { atlas, emberLights, fireSurface } from './surface'
 
 export interface FireFloraRecord {
   p: ReturnType<typeof fireSites>[number]
@@ -163,11 +163,11 @@ function claimKit(renderer: T.WebGPURenderer, mobile: boolean, sun: T.Vector3, s
       const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
       return levels.map((lod) => grow(kind, lod, 802))
     })
-    const baked = bakeImpostors(renderer, geometries.slice(0, 3).map((levels) => levels[0]), map, mobile ? 48 : 80)
+    const baked = bakeImpostors(renderer, geometries.slice(0, 3).map((levels) => levels[0]), map, mobile ? 48 : 80, undefined, emberLights())
     // Classify each root once on the CPU. Near and far never overlap,
     // even when the nearest mesh budget is exhausted inside a dense grove.
     const uniforms = { near: { value: 0 }, band: { value: 1 }, worldSize: { value: size }, far: { value: 0 } }
-    const farMaterial = impostorMaterial(baked, uniforms, mobile ? 2 : 3)
+    const farMaterial = impostorMaterial(baked, uniforms, mobile ? 2 : 3, surface.flatEmbers)
     prepare(farMaterial)
     currentKit = kit = { renderer, mobile, sun, map, surface, geometries, baked, uniforms, farMaterial, users: 0, release: null }
   }

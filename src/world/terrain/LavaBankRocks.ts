@@ -393,7 +393,9 @@ export class LavaBankRocks {
     for (const b of this.blocks) {
       this.group.remove(b.group)
       b.fine.geometry.dispose(); b.coarse.geometry.dispose()
-      retire(b.fine); retire(b.coarse)
+      // retire() disposes each mesh once another holds their shader. Disposed here, the stand-ins the
+      // covered preparation plants took it with them, and the first real stones built it in play (#1058).
+      retire(b.fine, b.coarse)
     }
     this.blocks = []
     this.anyVisible = false

@@ -47,7 +47,7 @@ function world(planet: string, seed: number, how?: GenerateOptions): WorldFaunaC
   const banks = { worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] }
   const asMade = { plants: fireLaid(sampler, water, FIRE_BANK_MARGIN).map(fireFootprint) }
   const flora = planet === 'volcanic' ? { plants: data.made ? fireSites(sampler, water, banks, FIRE_BANK_MARGIN).map(fireFootprint) : asMade.plants, asMade }
-    : planet === 'swamp' ? { grove: { grottos: [], plants: mireSites(sampler, water, []) }, asMade: { grove: { grottos: [], plants: mireLaid(sampler, water, []) } } } : {}
+    : planet === 'swamp' ? { grove: { waterAt: water, grottos: [], plants: mireSites(sampler, water, []) }, asMade: { grove: { waterAt: water, grottos: [], plants: mireLaid(sampler, water, []) } } } : {}
   const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game
   return { data, sampler, clear, game, liquidHeightAt: (x, z) => water(x, z, data), arrival: new Arrival(data, sampler, clear), ...flora }
 }

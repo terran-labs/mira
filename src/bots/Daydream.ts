@@ -9,7 +9,8 @@
  *
  * It does nothing in the lobby or a menu (input is suspended there), in a hidden tab, or for
  * a vehicle no pilot can drive yet. Nor does it begin by itself beside an animal that notices
- * visitors: whoever stopped there is watching it (#1194).
+ * visitors: whoever stopped there is watching it (#1194), nor before the first touch of the controls
+ * of a visit that began beside an animal from a link: whoever opened it came to look (#1065).
  */
 import { readGamepads } from '../../shared/gamepad'
 import { params, worldSeed } from '../../shared/params'
@@ -65,6 +66,8 @@ export class Daydream implements System {
   /** Seconds since the last human input while playing. */
   idleFor = 0
   mind: Mind | null = null
+  /** Set where a link put the visitor beside an animal: no drive begins by itself until the controls are first touched. */
+  waitsForDriver = false
   private pilot: Pilot | null
   private readonly auto = emptyInput()
   private wroteAuto = false
@@ -128,7 +131,7 @@ export class Daydream implements System {
 
   /** Call when a human did something this class cannot see for itself. */
   noteActivity(): void {
-    this.touched = true; this.idleFor = 0
+    this.touched = true; this.waitsForDriver = false; this.idleFor = 0
     // Release during the input event, before the next physics step can write auto controls.
     if (this.active) this.release()
   }
@@ -185,6 +188,8 @@ export class Daydream implements System {
       human = s.x !== 0 || s.y !== 0 || s.z !== 0 || s.w !== 0 || s.brakes || s.fire
     }
     if (!human) human = this.gamepadBusy()
+    // An arrival is noted as activity too (`noteActivity`), before the link's start is taken: that is nobody's touch.
+    if (human && !this.touched) this.waitsForDriver = false
     this.touched = false
     if (human) {
       this.idleFor = 0
@@ -195,7 +200,7 @@ export class Daydream implements System {
     if (!this.active && limit > 0 && this.idleFor >= limit) {
       // Asked only here, once per limit: a drive under way or begun from Pause passes animals freely.
       const { x, z } = this.player.body.translation()
-      if (wildlifeCompanyAt(x, z, this.terrain.wrapSize)) this.idleFor = 0
+      if (this.waitsForDriver || wildlifeCompanyAt(x, z, this.terrain.wrapSize)) this.idleFor = 0
       else this.engage()
     }
     // Every frame while daydreaming, so the text node is edited in place and only when the caption

@@ -46,7 +46,7 @@ import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
-  time, uniform, vec2, vec3, vec4, wgslFn,
+  time, uniform, vec2, vec3, vec4, wgslFn, positionWorld,
 } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -64,6 +64,7 @@ import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
 import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
+import { sameValue } from './groundTiles'
 import { madeGround, standing, type WaterIn } from './madeGround'
 import { hash2 } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
@@ -358,6 +359,56 @@ fn grottoGillTermF16(outIn: f32, wavyIn: f32) -> f32 {
 export class Grottos implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.02 })
+  private readonly lanterns = [uniform(new THREE.Vector4(0, 0, 0, 0)), uniform(new THREE.Vector4(0, 0, 0, 0))]
+  private tended: readonly GrottoPlant[] = []
+  /** The gardeners' own bed: as it was planted, and as shaped ground now carries it. */
+  private bed?: GrottoSite
+  private planted?: GrottoSite
+
+  /** Add one tended bed after the wild grottos have seeded the marsh.
+   * Keep it out of layout() and the landmarks so it moves no wild plants.
+   * There is one: another takes its place, and none takes it away. */
+  plantGarden(site?: GrottoSite): boolean {
+    if (this.bed && site && sameValue(this.bed, site)) return true
+    if (this.bed) {
+      this.bed = undefined
+      this.rebuild()
+    }
+    if (!site || !this.footprints) return false
+    this.bed = site
+    this.standBed()
+    return true
+  }
+
+  private standBed(): void {
+    // What the ground no longer takes is gone from it, as from the wild ones.
+    this.planted = this.bed && standingGrottos(this.sampler, this.liquidTop, [this.bed])[0]
+    if (this.planted) this.addStand(this.planted)
+  }
+
+  /** Keep the two working caps even when a screen thins the young. */
+  tend(plants: readonly GrottoPlant[]): void {
+    // By their place: whoever tends them may remember them from before the groves were last laid.
+    this.tended = plants.flatMap(({ x, z }) => this.stands.flatMap(s => s.site.plants.filter(p => p.x === x && p.z === z)))
+    this.lastUpdX = NaN
+    this.prepareGarden()
+  }
+
+  // Build just the occupied stand with its residents, up to this device's
+  // detail ceiling. The other grottos still wait for a driver to approach.
+  private prepareGarden(): void {
+    const cap = this.tended[0]
+    if (!cap) return
+    const stand = this.stands.find(s => s.site.plants.includes(cap))
+    if (!stand) return
+    const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
+    this.ensureStandVisual(stand, stand.site === this.planted ? Math.min(2, LOD_CAP[graphics]) : LOD_CAP[graphics])
+    this.ensureStandPhysics(stand)
+  }
+
+  lantern(x: number, y: number, z: number, strength: number, index = 0): void {
+    this.lanterns[index].value.set(x, y, z, strength)
+  }
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly profiles = new Map<number, GrottoContactProfile>()
   private stands: Stand[] = []
@@ -577,6 +628,20 @@ export class Grottos implements System {
       })
       return res
     })().toVarying('vGrottoEmber')
+    // Borrowed light, evaluated on the actual bent vertices.
+    // No light list or new material per mushroom.
+    const lanterns = this.lanterns
+    const borrowed = Fn(() => {
+      const glow = float(0).toVar()
+      If(lanterns[0].w.greaterThan(0), () => {
+        for (const source of lanterns) {
+          const delta = positionWorld.sub(source.xyz)
+          glow.addAssign(smoothstep(.035, .9, delta.dot(delta)).oneMinus().mul(source.w))
+        }
+        glow.mulAssign(smoothstep(-.15, .85, normalWorld.y).mul(nightVisNode))
+      })
+      return glow
+    })().toVarying('vWaftLight')
     this.material.emissiveNode = skipInNormalsPrePass(Fn((_: unknown[], builder: THREE.NodeBuilder) => {
       const useF16 = useShaderF16(builder)
       if (useF16) enableF16(builder)
@@ -637,7 +702,8 @@ export class Grottos implements System {
         })
         res.assign(vGrottoEmber.xyz.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)))
       })
-      return res
+      // The dark ribs in the dome paint absorb lamplight too.
+      return res.add(vec3(.72, .335, .101).mul(borrowed).mul(marked.mul(.7).oneMinus()))
     })(), vec3(0))
 
     this.material.positionNode = mushroomBendNode(bio, pattern.w)
@@ -693,6 +759,8 @@ export class Grottos implements System {
     for (const s of this.stands) for (const mesh of s.allMeshes) { this.group.remove(mesh); retire(mesh) }
     this.stands = []
     this.sites = this.laidSites = []
+    this.bed = this.planted = undefined
+    this.tended = []
     this.footprints = undefined
     this.count = 0
     this.inView = 0
@@ -840,23 +908,66 @@ export class Grottos implements System {
     }
   }
 
+  private addStand(site: GrottoSite): void {
+    const data = this.sampler.data, look = data.settings.look
+    const style = site.style, kind = grottoSpeciesFor(site.species, look), m = kind.marking
+    const tone = (c: readonly [number, number, number]): THREE.Color => new THREE.Color(c[0], c[1], c[2])
+    const standLook: StandLook = {
+      stem: tone(kind.stem), cap: tone(kind.cap), rim: tone(kind.rim), gill: tone(kind.gill), glow: tone(kind.glow), mark: tone(kind.mark),
+      marking: new THREE.Vector4(m.spots, m.bands, m.ribs, m.speckle),
+      // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
+      pattern: new THREE.Vector4(unit(hash2(site.index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
+    }
+    const variantRooms = new Array<number>(GROTTO_VARIANTS).fill(0)
+    let youngTotal = 0
+    const groundY = this.sampler.heightAt(site.x, site.z)
+    let minY = groundY, maxY = groundY + 4, boundRadius = 4
+    for (const plant of site.plants) {
+      const footprint = { x: plant.x, z: plant.z, radius: plant.scale * kind.girth * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
+      this.footprints!.register(footprint)
+      variantRooms[plant.variant]++
+      if (plant.scale < SOLID_SCALE) youngTotal++
+      const h = GROTTO_HEIGHT * plant.scale * kind.tall
+      const capR = GROTTO_BUILD[style].cap * plant.scale * kind.girth
+      const dx = plant.x - site.x, dz = plant.z - site.z
+      const r = Math.hypot(dx, dz) + capR + 2
+      if (r > boundRadius) boundRadius = r
+      if (plant.y < minY) minY = plant.y
+      if (plant.y + h + capR > maxY) maxY = plant.y + h + capR
+    }
+    const meshes: THREE.InstancedMesh[][] = Array.from({ length: GROTTO_VARIANTS }, () => [])
+    this.stands.push({
+      site, standLook, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
+      builtMaxLod: -1, physicsBuilt: false,
+      level: new Int8Array(site.plants.length).fill(-1),
+      x: site.x, z: site.z, groundY, minY, maxY, boundRadius, youngTotal,
+      shown: false, inFrustum: true, graphics: -1, topAngle: 0, topAngleInvR: -1, horizBase: 0,
+    })
+    this.unbuiltPhysicsCount++
+  }
+
   private plant(): void {
+    const { bed, tended, laidSites: before } = this
     this.clear()
     this.recordBuiltSettings()
     this.syncX = this.syncZ = NaN
     const treatment = Math.round(worldGrottos.value)
     if (treatment < 1) { this.group.visible = false; return }
-    const data = this.sampler.data, look = data.settings.look
+    const data = this.sampler.data
     // The shapes are the seed's; their paint is not in them, so a change of planet alone keeps them.
     if (data.seed !== this.builtSeed) { for (const g of this.geometries.values()) g.dispose(); this.geometries.clear(); this.profiles.clear(); this.builtSeed = data.seed }
     const n = new THREE.Vector3()
     const made = madeGround(this.sampler)
-    this.laidSites = buildGrottoLayout(
+    const laid = buildGrottoLayout(
       made.data, (x, z) => made.heightAt(x, z), (x, z) => 1 - made.normalAt(x, z, n).y,
       (x, z) => this.liquidTop(x, z, made.data), (x, z) => this.wet(x, z, made.data), treatment, worldGrottoSeed.value, worldGrottoDensity.value,
     )
+    // The same groves on ground somebody shaped (#542): whoever tends one goes on doing it, in the bed planted for them.
+    const again = sameValue(before, laid)
+    this.laidSites = again ? before : laid
+    if (again) this.bed = bed
     this.sites = standingGrottos(this.sampler, this.liquidTop, this.laidSites)
-    if (!this.sites.length) { this.group.visible = false; return }
+    if (!this.sites.length && !this.bed) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)
     const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0
     this.builtFlex = flex
@@ -864,42 +975,8 @@ export class Grottos implements System {
       this.springs = new SpringFlora(this.world, data.size)
       if (!flex) this.contacts = new SceneryOccupancy(data.size)
     }
-    this.sites.forEach(site => {
-      const style = site.style, kind = grottoSpeciesFor(site.species, look), m = kind.marking
-      const tone = (c: readonly [number, number, number]): THREE.Color => new THREE.Color(c[0], c[1], c[2])
-      const standLook: StandLook = {
-        stem: tone(kind.stem), cap: tone(kind.cap), rim: tone(kind.rim), gill: tone(kind.gill), glow: tone(kind.glow), mark: tone(kind.mark),
-        marking: new THREE.Vector4(m.spots, m.bands, m.ribs, m.speckle),
-        // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
-        pattern: new THREE.Vector4(unit(hash2(site.index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
-      }
-      const variantRooms = new Array<number>(GROTTO_VARIANTS).fill(0)
-      let youngTotal = 0
-      const groundY = this.sampler.heightAt(site.x, site.z)
-      let minY = groundY, maxY = groundY + 4, boundRadius = 4
-      for (const plant of site.plants) {
-        const footprint = { x: plant.x, z: plant.z, radius: plant.scale * kind.girth * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
-        this.footprints!.register(footprint)
-        variantRooms[plant.variant]++
-        if (plant.scale < SOLID_SCALE) youngTotal++
-        const h = GROTTO_HEIGHT * plant.scale * kind.tall
-        const capR = GROTTO_BUILD[style].cap * plant.scale * kind.girth
-        const dx = plant.x - site.x, dz = plant.z - site.z
-        const r = Math.hypot(dx, dz) + capR + 2
-        if (r > boundRadius) boundRadius = r
-        if (plant.y < minY) minY = plant.y
-        if (plant.y + h + capR > maxY) maxY = plant.y + h + capR
-      }
-      const meshes: THREE.InstancedMesh[][] = Array.from({ length: GROTTO_VARIANTS }, () => [])
-      this.stands.push({
-        site, standLook, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
-        builtMaxLod: -1, physicsBuilt: false,
-        level: new Int8Array(site.plants.length).fill(-1),
-        x: site.x, z: site.z, groundY, minY, maxY, boundRadius, youngTotal,
-        shown: false, inFrustum: true, graphics: -1, topAngle: 0, topAngleInvR: -1, horizBase: 0,
-      })
-    })
-    this.unbuiltPhysicsCount = this.stands.length
+    this.sites.forEach(site => this.addStand(site))
+    this.standBed()
 
     if (!this.lazyStands) {
       for (let i = 0; i < this.stands.length; i++) {
@@ -927,6 +1004,7 @@ export class Grottos implements System {
       this.ensureStandVisual(this.stands[nearestIdx], 0)
     }
 
+    if (again) this.tend(tended)
     this.group.visible = this.stands.length > 0
     markStaticCurveTree(this.group)
     this.update()
@@ -937,7 +1015,10 @@ export class Grottos implements System {
     const first = this.stands.find(s => s.allMeshes.length > 0)?.allMeshes[0]
     if (first) yield first
   }
-  precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    this.prepareGarden()
+    return this.precompileMeshes()
+  }
 
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
@@ -1287,12 +1368,13 @@ export class Grottos implements System {
         let maxWant = -1
         const youngShown = Math.round(s.youngTotal * qualityShare)
         const plants = s.site.plants
+        const bed = s.site === this.planted
         const offX = x - s.x - camX, offZ = z - s.z - camZ
         const standTall6 = GROTTO_HEIGHT * s.tall * 0.6
         for (let i = 0; i < plants.length; i++) {
           const pl = plants[i]
           let want = -1
-          if (pl.scale >= SOLID_SCALE || young++ < youngShown) {
+          if (bed || pl.scale >= SOLID_SCALE || young++ < youngShown || this.tended.includes(pl)) {
             // Distance for its size: a mushroom twice as tall holds each level twice as far.
             const now = s.level[i] < 0 ? -1 : s.level[i]
             if (c) {
@@ -1314,6 +1396,13 @@ export class Grottos implements System {
               want = 3
             }
             if (want > lodCap) want = lodCap
+          }
+          // Keep the whole crescent in one instance batch at the level
+          // of its first working cap, even on a screen that thins the wild.
+          if (bed) {
+            maxWant = Math.min(want, 2)
+            if (s.level[0] !== maxWant) { s.level.fill(maxWant); changed = true }
+            break
           }
           if (want > maxWant) maxWant = want
           if (want !== s.level[i]) { s.level[i] = want; changed = true }
