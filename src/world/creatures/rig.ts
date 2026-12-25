@@ -178,12 +178,17 @@ function bendTo(spec: LimbSpec, pole: THREE.Vector3): number {
  * Turn the way a knee points with its leg, from `hip` to `joint`. The knee of a leg that hangs points straight ahead. One that is
  * held out level, or stands higher than its hip, would find it on the other side as it passes, as a cub's legs do on the way over
  * its mother: there it keeps square to the leg in the plane of the flank. `walk` is how much of this is a walk, 0 to 1.
+ * That plane rolls with a body that rolls over by `roll`, and there the knee keeps to it however the leg hangs.
  */
-function follow(pole: THREE.Vector3, walk: number): void {
-  const long = joint.distanceTo(hip) || 1, down = (hip.y - joint.y) / long, ahead = (joint.x - hip.x) / long
-  const level = walk * THREE.MathUtils.smoothstep(Math.hypot(ahead, Math.min(0, down)), .5, .8), { x, y } = pole
+function follow(pole: THREE.Vector3, walk: number, roll = 0): void {
+  way.subVectors(hip, joint)
+  if (roll) { way.applyAxisAngle(AHEAD, -roll); pole.applyAxisAngle(AHEAD, -roll) }
+  const long = joint.distanceTo(hip) || 1, down = way.y / long, ahead = -way.x / long
+  const { smoothstep } = THREE.MathUtils, { x, y } = pole
+  const level = walk * Math.max(smoothstep(Math.hypot(ahead, Math.min(0, down)), .5, .8), smoothstep(Math.abs(roll), 0, .4))
   pole.x += (x * down - y * ahead - x) * level
   pole.y += (x * ahead + y * down - y) * level
+  if (roll) pole.applyAxisAngle(AHEAD, roll)
 }
 
 /** The bones of an arm or a leg, from the joint it hangs from: the lengths of its two long bones and what is below them. */
@@ -212,6 +217,8 @@ export interface LimbGoal {
    * bones spin round their own length as it does.
    */
   walk?: number
+  /** How far the body has rolled over, radians about its length: the plane its legs swing in as they walk rolls with it. */
+  roll?: number
   /** How far the last bone may turn from the one above it, radians. */
   limit?: number
 }
@@ -225,7 +232,7 @@ export function padTurn(normal: THREE.Vector3, ahead: THREE.Vector3, out: THREE.
   return out.setFromRotationMatrix(basis.makeBasis(bx, by, bz.crossVectors(bx, by)))
 }
 
-const front = new THREE.Vector3()
+const front = new THREE.Vector3(), way = new THREE.Vector3(), AHEAD = new THREE.Vector3(1, 0, 0)
 const wrist = new THREE.Quaternion(), short = new THREE.Vector3(), held = new THREE.Quaternion(), out = new THREE.Vector3()
 
 /**
@@ -257,7 +264,7 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
       raise(long, shy(spec), shin.copy(UP).lerp(heel, over).normalize(), 0)
     }
     pole.copy(goal.pole)
-    if (goal.walk) follow(pole, goal.walk)
+    if (goal.walk) follow(pole, goal.walk, goal.roll)
     const d = bendTo(spec, pole)
     // What the two bones cannot close is taken off the hand's end, along the same line.
     short.copy(hip).addScaledVector(line, d).sub(joint)
@@ -265,9 +272,9 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
     // The bones keep one side out, square to the plane they bend in, however far the limb folds.
     if (spec.fore) out.crossVectors(pole, line).normalize()
     else out.crossVectors(line, pole).normalize()
-    lay(limb.upper, hip, knee, goal.walk)
-    lay(limb.lower, knee, joint, goal.walk)
-    if (limb.cannon) lay(limb.cannon, joint, ankle, goal.walk)
+    lay(limb.upper, hip, knee, goal.walk, goal.roll)
+    lay(limb.lower, knee, joint, goal.walk, goal.roll)
+    if (limb.cannon) lay(limb.cannon, joint, ankle, goal.walk, goal.roll)
     if (goal.limit === undefined) break
     held.copy(above.quaternion).invert().multiply(goal.turn)
     wrist.copy(above.quaternion).multiply(limitTurn(held, goal.limit))
@@ -286,12 +293,16 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
 }
 
 /** Aim a bone's -Y from `a` to `b` with its +Z as near `out` as that allows, or facing as in a walk for a share `walk` of the way. */
-function lay(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, walk = 0): void {
+function lay(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, walk = 0, roll = 0): void {
   by.subVectors(a, b).normalize()
   bx.crossVectors(by, out)
   if (bx.lengthSq() < 1e-12) square(by, bx)
   bx.normalize()
-  if (walk) bx.lerp(flank(by, front), walk).normalize() // both are square to the bone, and so is any mix
+  if (walk) {
+    if (roll) flank(way.copy(by).applyAxisAngle(AHEAD, -roll), front).applyAxisAngle(AHEAD, roll)
+    else flank(by, front)
+    bx.lerp(front, walk).normalize() // both are square to the bone, and so is any mix
+  }
   bz.crossVectors(bx, by)
   node.position.copy(a)
   node.quaternion.setFromRotationMatrix(basis.makeBasis(bx, by, bz))
@@ -389,13 +400,15 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose,
     // a foreleg tucks its hoof back under the knee, a hind leg lets the hock trail.
     const lifted = Math.sin(Math.PI * foot.swing)
     // A planted foot lies on its slope. It leaves it as it lifts and turns to the next one before it lands.
-    const lies = tread ? 1 - THREE.MathUtils.smoothstep(foot.swing, 0, .3) + THREE.MathUtils.smoothstep(foot.swing, .7, 1) : 0
+    const lies = tread || foot.face ? 1 - THREE.MathUtils.smoothstep(foot.swing, 0, .3) + THREE.MathUtils.smoothstep(foot.swing, .7, 1) : 0
     heel.copy(UP)
-    if (tread && lies > 0) {
-      const { up: face, lift } = underfoot(leg, tread, foot.x, foot.z, TREAD * scale)
-      sole.y += lift * inv * lies
+    if (lies > 0) {
+      const ground = foot.face ? undefined : underfoot(leg, tread!, foot.x, foot.z, TREAD * scale), face = foot.face ?? ground!.up
+      if (ground) sole.y += ground.lift * inv * lies
       heel.set(face.x * pose.hx + face.z * pose.hz, face.y, face.z * pose.hx - face.x * pose.hz)
-      limitTurn(tilt.setFromUnitVectors(UP, heel), TREAD_LIMIT)
+      tilt.setFromUnitVectors(UP, heel)
+      // What it is told to lie on it lies on. The ground's own steps and stones it feels only so far.
+      if (ground) limitTurn(tilt, TREAD_LIMIT)
       if (lies < 1) tilt.slerp(IDENTITY, 1 - lies)
       heel.copy(UP).applyQuaternion(tilt)
     }
@@ -403,7 +416,7 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose,
     const fx = foot.hx * pose.hx + foot.hz * pose.hz, fz = foot.hz * pose.hx - foot.hx * pose.hz
     // Toe down while the foot is carried, level as it lands.
     leg.foot.rotation.set(0, Math.atan2(-fz, fx), -(spec.fore ? .9 : .55) * lifted, 'YZX')
-    if (tread && lies > 0) leg.foot.quaternion.premultiply(tilt)
+    if (lies > 0) leg.foot.quaternion.premultiply(tilt)
     if (chain) {
       hang(leg.upper, rig.root); hang(leg.lower, rig.root); hang(leg.cannon, rig.root); hang(leg.foot, rig.root)
       leg.upper.position.copy(seat) // where it hangs is the body's to say, to the last bit
