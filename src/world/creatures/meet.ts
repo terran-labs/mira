@@ -1,5 +1,5 @@
 /**
- * Meet the Yetis: `?meet=yeti` and `?meet=polar-bear` start a visit beside them (#1012, #1065).
+ * Meet the animals: `?meet=yeti`, `?meet=goat` and the others in `MEET` start a visit beside them (#1012, #1065, #820).
  *
  * The link changes one thing: where the first start of the visit is, and what its first picture shows. After that it does
  * nothing: the game never moves a player for where they are, and a rebuild, another world or a reload without the link behaves
@@ -39,6 +39,7 @@ export const MEET = {
   'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
   tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
+  goat: { planet: 'alpine', lives: 'Mountain goats live' },
 } as const satisfies Record<string, MeetEntry>
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
