@@ -170,12 +170,14 @@ function ashCloth(h: number, w: number, start: number) {
 // and throat can fill independently without moving the nape or stretching
 // the bones that carry the hands and the instrument.
 function spine(b: ChimeBones): Hold {
-  const { root, f, hip, tail, ribs, neck, nape, head, jaw, breast, throat } = b
+  const { root, f, hip, tail, tailTip, ribs, neck, bend, nape, head, jaw, breast, throat } = b
   const y = f.hip + f.ribs, top = y + f.throat, x = f.chest + f.reach
-  const curve = strand(root, tail, [
+  const curve = strand(root, tailTip, [
+    { bone:tail, at:new V(-.5, f.hip-.127, 0), way:new V(1,.38,0), soft:.21 },
     { bone:hip, at:new V(-.17, f.hip, 0), way:new V(1,0,0), soft:.125 },
     link(ribs, f.hip + f.ribs * .48, .29, true),
-    link(neck, y, .16, true), link(nape, y + .49*f.throat, .228, true),
+    link(neck, y, .16, true), link(bend, y + .31*f.throat, .161, true),
+    link(nape, y + .66*f.throat, .181, true),
     { bone:head, at:new V(x-.176,top-.107,0), way:new V(1,.52,0), soft:.13 },
   ])
   return {
@@ -255,10 +257,10 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
     body.over(strand(root, ribs, [link(upper,u+.04,.078),link(lower,u-a,.095),link(foot,wrist,.066)]))
     // A bowed outer ridge carries the weight of the gather. It tapers
     // into a narrow, flexible wrist above the broad thumb pad.
-    body.limb(shoulders[i], [[x,u-.028,z,.092,.078],
-      [x-.023,u-.113,z,.088,.062],[x-.038,u-.271,z,.064,.044],
-      [x-.023,u-a+.122,z,.053,.04],[x-.003,u-a,z,.057,.052],
-      [x+.022,u-a-.113,z,.091,.068],[x+.049,u-a-.226,z,.098,.06],
+    body.limb(shoulders[i], [[x,u-.029,z,.081,.071],
+      [x-.023,u-.113,z,.073,.064],[x-.038,u-.271,z,.061,.053],
+      [x-.034,u-a+.118,z,.044,.038],[x-.026,u-a,z,.073,.062],
+      [x+.022,u-a-.113,z,.078,.063],[x+.049,u-a-.226,z,.098,.06],
       [x+.036,wrist+.218,z,.061,.044],[x,wrist+.073,z,.032,.028],
       [x,wrist,z,.039,.033],[x,wrist-.054,z,.056,.031]],
       (_, top, _side, t) => mix(basalt, plum, .4 + .38*top + .19*Math.sin(t*12)), {rings:10})

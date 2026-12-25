@@ -1,5 +1,6 @@
-import { SkinnedMesh, Vector3 } from 'three/webgpu'
+import { Matrix4, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { createChime } from '../../src/world/creatures/obsidianFauna/chime'
 
 describe('Chime', () => {
@@ -10,17 +11,35 @@ describe('Chime', () => {
       expect(c.boneCount).toBeLessThanOrEqual(32)
       expect(Math.max(...c.triangles)).toBeLessThanOrEqual(12_000)
       const p = new Vector3()
-      // A joint present only in the hierarchy cannot move the skin.
-      const active = new Set()
-      c.object.traverseVisible(node => {
-        if (!(node instanceof SkinnedMesh)) return
-        const { skinWeight, skinIndex } = node.geometry.attributes
-        for (let i = 0; i < skinWeight.count; i++) for (let k = 0; k < 4; k++) {
-          if (skinWeight.getComponent(i,k) > 0) active.add(node.skeleton.bones[skinIndex.getComponent(i,k)])
-        }
-      })
-      expect(active.size).toBe(c.boneCount)
+      // Compare the actual skin at the tips. A complete skeleton can still
+      // leave a foot, a hand or the end of the crest behind in a coarser mesh.
+      const { tailTip, crest, head } = c.bones
+      const tips = [
+        tailTip.localToWorld(new Vector3(-.38,-.117,0)),
+        crest.localToWorld(new Vector3(-.939,.224,0)),
+        head.localToWorld(new Vector3(.439,-.06,0)),
+        ...legs.map(l => l.toes.localToWorld(new Vector3(.289,.021,0))),
+        ...hands.map(a => a.fingers.localToWorld(new Vector3(0,-.13,-a.s*.043))),
+      ]
       for (const level of [0,1,2]) {
+        c.pose('listen',level)
+        const active = new Set(), gap = tips.map(() => Infinity)
+        c.object.traverseVisible(node => {
+          if (!(node instanceof SkinnedMesh)) return
+          const at = skinPlacer(node, new Matrix4())
+          const { skinWeight, skinIndex } = node.geometry.attributes
+          for (let i = 0; i < skinWeight.count; i++) {
+            for (let k = 0; k < 4; k++) {
+              if (skinWeight.getComponent(i,k) > 0) active.add(node.skeleton.bones[skinIndex.getComponent(i,k)])
+            }
+            at(i,p)
+            tips.forEach((tip,j) => { gap[j] = Math.min(gap[j], p.distanceTo(tip)) })
+          }
+        })
+        expect(active.size).toBe(c.boneCount)
+        // The bell has a hollow bore. Its wall sits further from the axis.
+        expect(gap[1]).toBeLessThan(.083)
+        expect(Math.max(...gap.filter((_,j) => j !== 1))).toBeLessThan(.04)
         for (const pose of ['listen','sing','blow'] as const) {
           expect(c.pose(pose, level), pose).toBeLessThan(.001)
           for (const { toes, foot } of legs) {
@@ -36,6 +55,11 @@ describe('Chime', () => {
             expect(p.x).toBeLessThan(.92)
           }
         }
+      }
+      const feet = legs.map(l => l.toes.localToWorld(new Vector3(.21,0,0)))
+      for (let i = 0; i <= 48; i++) {
+        expect(c.pose('listen', i%3, i/10)).toBeLessThan(.001)
+        legs.forEach((l,j) => expect(l.toes.localToWorld(p.set(.21,0,0)).distanceTo(feet[j])).toBeLessThan(.001))
       }
       c.pose('walk', 0, .05)
       const planted = legs[1].toes.localToWorld(p.set(.2, 0, 0))
