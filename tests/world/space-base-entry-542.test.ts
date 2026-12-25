@@ -102,12 +102,12 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
   })
   const mouth = entrances.find(p => p.ahead > 0 && p.lateral < p.halfWidth && p.aligned > 0.99)
   if (!mouth) throw Error('Arrival does not face a ramp')
-  // A clear centreline alone misses a guard or support that clips one side.
-  const lane = new Box3(new Vector3(-1, 0.35, -2), new Vector3(1, 2.5, mouth.ahead))
+  const land = (side: number, d: number) =>
+    sampler.heightAt(pad.x - d * dx + side * dz, pad.z - d * dz - side * dx) - floor
   const face = new Triangle()
   const xyz = (v: Vector3): [number, number, number] => [v.x, v.y, v.z]
-  const approach = new Box3(new Vector3(-1, -1, -2), new Vector3(1, 1, mouth.ahead + 1))
-  const physical: Triangle[] = [], rendered: Triangle[] = []
+  const approach = new Box3(new Vector3(-2, -15, -3), new Vector3(2, 15, mouth.ahead + 1))
+  const physical: Triangle[] = [], rendered: Triangle[] = [], near: [number, number, number][][] = []
   const disc = new Box3(new Vector3(-PAD_DECK_RADIUS, 0.35, -PAD_DECK_RADIUS),
     new Vector3(PAD_DECK_RADIUS, 2.5, PAD_DECK_RADIUS))
   const sky = new Box3(new Vector3(-10, 2.5, -10), new Vector3(10, 60, 10))
@@ -124,10 +124,10 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
       vertex(face.b, i + 1)
       vertex(face.c, i + 2)
       if (approach.intersectsTriangle(face)) {
+        near.push([xyz(face.a), xyz(face.b), xyz(face.c)])
         if (mesh === collider) physical.push(face.clone())
         else if (mesh !== collider.guards) rendered.push(face.clone())
       }
-      if (lane.intersectsTriangle(face)) throw Error('Base crosses the arrival lane')
       // #1104: the Glacial arrival stood under its spiral's own ring road, and the Desert one under a raised road.
       if (sky.intersectsTriangle(face) && overlapsCylinder(
         [xyz(face.a), xyz(face.b), xyz(face.c)], 0, 0, sky.max.x, sky.min.y, sky.max.y,
@@ -139,6 +139,11 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
         throw Error(`Arrival disc hits ${layer} face ${i / 3} at ${JSON.stringify(face)}`)
       }
     }
+  }
+  // A clear centreline alone misses a guard or support that clips one side. The lane follows its ground up to the toe.
+  for (let d = -1; d <= mouth.ahead - 1; d += 0.5) {
+    const y = land(0, d)
+    expect(near.some(t => overlapsCylinder(t, 0, d, 1, y + 0.35, y + 2.5)), `base crosses the arrival lane ${d} m out`).toBe(false)
   }
   const ray = new Ray(new Vector3(), new Vector3(0, -1, 0))
   const hit = new Vector3()
@@ -152,11 +157,11 @@ it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $la
   for (const side of [-1, 0, 1]) {
     let previous = 0
     for (let d = -2; d <= mouth.ahead + 1; d += 0.25) {
-      const height = sampler.heightAt(pad.x - d * dx + side * dz, pad.z - d * dz - side * dx)
-      if (height <= Number(recipe.values['world.lavaAltitude'] ?? 0)) throw Error('Wet arrival')
-      ray.origin.set(side, 1, d)
-      const contact = surface(physical, height - floor)
-      separation = Math.max(separation, Math.abs(surface(rendered, height - floor) - contact))
+      const height = land(side, d)
+      if (height + floor <= Number(recipe.values['world.lavaAltitude'] ?? 0)) throw Error('Wet arrival')
+      ray.origin.set(side, height + 1, d)
+      const contact = surface(physical, height)
+      separation = Math.max(separation, Math.abs(surface(rendered, height) - contact))
       step = Math.max(step, Math.abs(contact - previous))
       previous = contact
     }

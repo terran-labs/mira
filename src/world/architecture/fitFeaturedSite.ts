@@ -26,22 +26,31 @@ function gradedCourt(core: SpaceBasePlan): SpaceBasePlan {
  * (src/bots/nav/grid.ts). That pad always has a way to the mountain. A base picked for its shelf alone stood on
  * another isle or a high ledge in a third of worlds, and nobody could drive away from it (#1119).
  */
-function groundFromPad({ size, cell, resolution: n, heights, lava, layout }: TerrainData, sea: number) {
+function groundFromPad({ size, cell, resolution: n, heights, lava, layout, roads }: TerrainData, sea: number) {
   const node = (x: number, z: number) => {
     const i = Math.round((x + size / 2) / cell), j = Math.round((z + size / 2) / cell)
     return i < 1 || j < 1 || i > n - 2 || j > n - 2 ? 0 : j * n + i
   }
+  // Ground too steep to stand on carries nobody along it either.
+  const steepest = (0.45 * 1.5 * 2 * cell) ** 2
+  const stands = (k: number) => (heights[k + 1] - heights[k - 1]) ** 2 + (heights[k + n] - heights[k - n]) ** 2 <= steepest
   const dry = (k: number) =>
     heights[k] > lavaSurfaceAt(lava, (k % n) * cell - size / 2, Math.floor(k / n) * cell - size / 2, sea) + 0.5
   // The outermost nodes are closed, so the search never leaves the array.
   const met = new Uint8Array(n * n)
   for (let i = 0; i < n; i++) met[i] = met[n * (n - 1) + i] = met[i * n] = met[i * n + n - 1] = 2
+  const crossing = new Set<number>()
+  for (const road of roads) for (const ford of road.fords) for (let i = Math.max(0, ford.start - 1); i <= ford.end; i++) {
+    const p = road.points[i], w = road.width / 2
+    if (p) for (const u of [-w, 0, w]) for (const v of [-w, 0, w]) crossing.add(node(p.x + u, p.z + v))
+  }
   const start = node(layout.spawns[0].x, layout.spawns[0].z), next = [start], climb = 0.45 * cell
   met[start] = 1
   for (let k = next.pop(); k !== undefined; k = next.pop()) {
-    for (const to of [k - 1, k + 1, k - n, k + n]) {
-      if (met[to] || Math.abs(heights[to] - heights[k]) > climb) continue
-      met[to] = dry(to) ? 1 : 2
+    for (const step of [-1, 1, -n, n, -n - 1, -n + 1, n - 1, n + 1]) {
+      const to = k + step, run = Math.abs(step) === 1 || Math.abs(step) === n ? climb : climb * Math.SQRT2
+      if (met[to] || Math.abs(heights[to] - heights[k]) > run) continue
+      met[to] = stands(to) && (dry(to) || crossing.has(to)) ? 1 : 2
       if (met[to] === 1) next.push(to)
     }
   }
@@ -98,11 +107,11 @@ export function fitFeaturedSite(
   // by one cell around each Arrival Court candidate while retaining the same clearance checks.
   const positions = function* (): Generator<{ x: number; z: number; grade: boolean; reachable?: (x: number, z: number) => boolean }> {
     if (available) {
-      // Land beyond wheels' reach only when no joined shelf takes the base.
-      const shelves = worldShelves(sampler, clear), joined = groundFromPad(data, sea)
-      for (const p of shelves.filter(p => joined(p.x, p.z)).slice(0, 160)) yield { ...p, grade: arrival, reachable: joined }
+      // Land beyond wheels' reach only when no joined shelf takes the base. Nobody arrives at a base there.
+      const shelves = worldShelves(sampler, clear), reach = joined = groundFromPad(data, sea)
+      for (const p of shelves.filter(p => reach(p.x, p.z)).slice(0, 480)) yield { ...p, grade: arrival, reachable: reach }
       if (compact) return
-      for (const p of shelves.filter(p => !joined(p.x, p.z)).slice(0, 160)) yield { ...p, grade: arrival, reachable: () => true }
+      for (const p of shelves.filter(p => !reach(p.x, p.z)).slice(0, 160)) yield { ...p, grade: arrival, reachable: () => true }
       return
     }
     for (const p of candidates) yield { ...p, grade: false }
@@ -115,6 +124,7 @@ export function fitFeaturedSite(
   }
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
     fitSpaceBaseDistrict(base, design, groundY)
+  let joined: ReturnType<typeof groundFromPad> | undefined
   const seat = (core: SpaceBasePlan, placed: NonNullable<ReturnType<typeof planDistrictSite>>, yaw: number) => {
     const { cx: x, cz: z, y } = placed.grade
     applySiteGrade(data, placed.grade)
@@ -122,7 +132,7 @@ export function fitFeaturedSite(
       ...placed.plan,
       avenueTerrainGrid: { baseX: x + data.size / 2, baseZ: z + data.size / 2, yaw, cell: data.cell },
     }
-    return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots }
+    return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined: !!joined?.(x, z) }
   }
   let compact: Parameters<typeof seat> | undefined
   let shelves = 0

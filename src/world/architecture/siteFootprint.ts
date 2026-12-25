@@ -1,7 +1,7 @@
 import { arrivalSlots } from '../terrain/arrivalSlots'
 import type { HeightSampler } from '../terrain/sampler'
 import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type AvenueSpec, type SpaceBasePlan } from './grammar'
-import { gradeFitsFeatures, planSiteGrade, sampleSiteGrade, withLanding, type SiteGrade } from './siteGrading'
+import { gradeFitsFeatures, gradeSpares, planSiteGrade, sampleSiteGrade, withLanding, type SiteGrade } from './siteGrading'
 
 import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
 import { resolveRoads, type ResolvedRoad } from './roadLanding'
@@ -165,8 +165,12 @@ function planLanding(
 
 /** Whether a vehicle set down here rests as it was placed, on ground about as high as the landing. */
 function standsLevel(height: (x: number, z: number) => number, { x, z }: { x: number; z: number }, landing: number): boolean {
-  const ground = [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]].map(([u, v]) => height(x + u, z + v))
-  return Math.abs(ground[0] - landing) < 1.5 && Math.max(...ground) - Math.min(...ground) < 0.6
+  const floor = height(x, z)
+  if (Math.abs(floor - landing) > 1.5) return false
+  // Level where it stands, and no bump or hollow under any wheel.
+  if (Math.hypot(height(x + 1, z) - floor, height(x, z + 1) - floor) > 0.1) return false
+  const under = [[3, 0], [-3, 0], [0, 3], [0, -3], [2, 2], [2, -2], [-2, 2], [-2, -2]].map(([u, v]) => height(x + u, z + v))
+  return Math.max(floor, ...under) - Math.min(floor, ...under) < 0.4
 }
 
 /** Fit one candidate on its actual terrain. The caller may try another pose without mutating the heightfield. */
@@ -184,6 +188,7 @@ export function planDistrictSite(
   if (!districtFootprintClear(plan, core.primitives.length, (x, z) => groundFree(...toWorld(x, z)))) return null
   const site = planSiteGrade(sampler, plan, cx, cz, targetY, yaw, plinthRadius, groundFree)
   if (!site || !gradeFitsFeatures(site, groundFree)) return null
+  if (reachable && !gradeSpares(sampler.data, site, groundFree)) return null
   const landed: Landed | { grade: SiteGrade; spots?: undefined } | null = reachable
     ? planLanding(sampler, plan, site, toWorld, groundFree, reachable) : { grade: site }
   if (!landed) return null
