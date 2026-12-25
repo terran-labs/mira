@@ -7,6 +7,7 @@ const group = 'Audio'
 
 /** The songs against their designed level (1). 0 silences them and stops their scheduling. */
 export const songVolume = defineParam<number>({ id: 'audio.song', label: 'Fire songs volume', group, scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/** How far the score recedes for someone stopped at the fire. Zero leaves the music alone. */
 export const songMusicDip = defineParam<number>({ id: 'audio.songMusicDip', label: 'Music reduction by a singing fire (dB)', group, scope: 'client', default: 6, min: 0, max: 12, step: 1 })
 /** Metres from a fire where its song is first heard, as a drone and a pulse on the wind. */
 export const songRange = defineParam<number>({ id: 'audio.songRange', label: 'Fire songs heard from (m)', group, scope: 'client', default: 320, min: 60, max: 900, step: 10 })

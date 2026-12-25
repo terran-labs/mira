@@ -960,6 +960,7 @@ export class GameAudio implements System {
     node.gain.linearRampToValueAtTime(ducked ? 0 : 1, now + (ducked ? 0.32 : 0.45))
   }
   private fireMixAt?: number
+  private entryFadeUntil = 0
   private fireMix = 0
   private listeningAtFire = false
 
@@ -974,9 +975,19 @@ export class GameAudio implements System {
     return musicVolume.value * (this.enabled ? 10 ** (-this.fireMix * songMusicDip.value / 20) : LOBBY_LIFT)
   }
 
+  private syncMusicLevel(now: number): void {
+    if (!this.enabled || this.musicSilenced) this.resetFireMix()
+    // The link can start beside a singer. Let the louder lobby score settle first.
+    if (this.enabled && !this.mixedFor) this.entryFadeUntil = now + 3
+    holdGain(this.music!.gain, now)
+    this.music!.gain.setTargetAtTime(this.musicLevel(), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
+    this.mixedFor = this.enabled
+  }
+
   /** Fade over two seconds of play. A pause may leave the audio clock running for chat. */
   private followFireSong(now: number, nearby: boolean): void {
     if (!this.enabled || this.musicSilenced || !this.music) return this.resetFireMix()
+    if (now < this.entryFadeUntil) return
     // Separate arrival and departure speeds keep a crawling buggy from rocking the mix.
     this.listeningAtFire = nearby && this.motion.speed < (this.listeningAtFire ? 3 : 1)
     const dt = Math.max(0, now - (this.fireMixAt ?? now))
@@ -997,10 +1008,7 @@ export class GameAudio implements System {
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
     this.levelSpeech(0.03)
-    if (!this.enabled || this.musicSilenced) this.resetFireMix()
-    holdGain(this.music!.gain, now)
-    this.music!.gain.setTargetAtTime(this.musicLevel(), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
-    this.mixedFor = this.enabled
+    this.syncMusicLevel(now)
     this.syncHush(); this.syncScore()
     this.effects!.gain.setTargetAtTime(effectsVolume.value, now, 0.03)
     this.cueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)

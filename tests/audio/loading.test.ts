@@ -69,6 +69,27 @@ describe('loading audio', () => {
     } finally { audio.dispose() }
   })
 
+  it('lets the lobby score fade before lowering the music for a link straight to the fire', () => {
+    const { audio } = mix()
+    const gain = { ...param(), setTargetAtTime: vi.fn() }
+    audio['music'] = { ...node(), gain } as unknown as GainNode
+    try {
+      audio.enabled = true
+      audio['syncMusicLevel'](10)
+      expect(gain.setTargetAtTime).toHaveBeenCalledOnce()
+      const entry = gain.setTargetAtTime.mock.calls[0]
+      expect(entry[0]).toBe(musicVolume.value)
+      for (let i = 0; i < 30; i++) audio['followFireSong'](10 + i / 10, true)
+      expect(gain.setTargetAtTime).toHaveBeenCalledOnce()
+      audio['followFireSong'](13, true)
+      audio['followFireSong'](15, true)
+      expect(gain.setTargetAtTime.mock.lastCall?.[0]).toBeLessThan(musicVolume.value)
+      audio.enabled = false
+      audio['syncMusicLevel'](16)
+      expect(audio['fireMix']).toBe(0)
+    } finally { audio.dispose() }
+  })
+
   it('restores the score after driving on or losing the singing circle, without changing the lab or a mute', () => {
     const { audio, output } = mix()
     const gain = { ...param(), setTargetAtTime: vi.fn() }
