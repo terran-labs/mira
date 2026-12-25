@@ -335,7 +335,7 @@ Measured on one desktop on 25 December 2026: an Apple M3 Ultra, headless Chrome 
 | Ten times a second (Medium and High) | 10.69 ms | +0.15 ms | 2.1 MB |
 | Every frame (Cinematic and Ultra; measured at High) | 11.73 ms | +1.18 ms | 8.5 MB |
 
-The view of the next world also holds 6.0 MB of ground, shapes and tables, made in a worker in 477 ms. Painting it anew when its sun has moved cost at most 0.49 ms of GPU in any one frame. Not measured: any phone, the ring's cost on a world's first load, and the crossing's length on a quiet machine. The setting stays off until a phone's first load has been measured with and without a ring.
+The view of the next world also holds 6.0 MB of ground, shapes and tables, made in a worker in 477 ms. Desert has few trees. A wooded far world draws at most 2,600 plants in the same one draw: Alpine's public world has 580 in its picture, 38,737 triangles, and that has not been timed. Painting it anew when its sun has moved cost at most 0.49 ms of GPU in any one frame. Not measured: any phone, the ring's cost on a world's first load, and the crossing's length on a quiet machine. The setting stays off until a phone's first load has been measured with and without a ring.
 
 The frame-rate cap, the render-scale axis and the thermal guard:
 
