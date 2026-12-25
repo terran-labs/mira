@@ -332,18 +332,19 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.lakeFloor?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
-    // The ash and both ways the singer can step are reserved even when
-    // the host hides the plates. Switching them on must not trap a herd.
-    for (const p of [...chimeObstacles(this.data, 'steer'), ...singerClearings(this.data)]) {
-      rocks.register({ x: p.x, z: p.z, radius: p.radius, clearance: 0, category: 'Chime' })
-    }
-    this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    this.faunaClear = clear
+    // Reserve both paths and the glass for herd planning even if the
+    // host hides the plates. The visitor camera sees through empty paths
+    // and checks the actual plates through the solid obstacle list.
+    const reserved = [...chimeObstacles(this.data, 'steer'), ...singerClearings(this.data)]
     this.fauna = createCast({
       data: this.data,
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: this.faunaClear,
+      clear: !reserved.length ? clear : (x, z, r) => clear(x, z, r) &&
+        reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       plants: this.data.settings.look === 0 ? this.firePlants() : this.glacialFlora.plan.map(glacialFootprint),
