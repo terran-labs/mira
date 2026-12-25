@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { float, texture, uv, vec3, vec4 } from 'three/tsl'
 import { params, type ParamValue } from '../../shared/params'
 import { presetFor, qualityProfile, vehicleShading } from '../../src/core/quality'
 import { PostChain } from '../../src/fx/post/PostChain'
@@ -60,6 +61,15 @@ function wgslTextureUse(fragment: string) {
   const unresolvedTextureQueries = dimensionQueries.filter(texture => !allTextures.has(texture))
   const sampledTextures = fragment.match(/\bvar\s+\w+\s*:\s*texture_(?:depth_)?(?:1d|2d|2d_array|3d|cube|cube_array|multisampled_2d|external)\b/g) ?? []
   return { sampledTextures: sampledTextures.length, unresolvedTextureQueries }
+}
+
+/**
+ * The overlay samples inside branches that differ from pixel to pixel. WebGPU refuses a shader whose
+ * texture reads there leave the mip level to the GPU (`textureSample`), and the Ride view would not draw.
+ */
+function expectExplicitSampling(fragment: string, label: string): void {
+  expect(fragment, `${label}: implicit texture sample`).not.toMatch(/\btextureSample\s*\(/)
+  expect(fragment, `${label}: samples its textures`).toContain('textureSampleLevel')
 }
 
 describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => {
@@ -140,6 +150,7 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
               expect(unresolvedTextureQueries, `${label}: unresolved textureDimensions bindings`).toEqual([])
               // The WebGPU baseline allows 16 sampled texture bindings per shader stage.
               expect(sampledTextures, `${label}: sampled texture bindings`).toBeLessThanOrEqual(16)
+              if (stage === 'ride') expectExplicitSampling(shader.fragment, label)
             }
           }
         }
@@ -151,11 +162,38 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
       const revMat = new THREE.NodeMaterial()
       try {
         fbMat.fragmentNode = buildRideFallbackFragmentNode(pass.uniforms, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace)
-        const fbW = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.WGSLNodeBuilder, true)
         const fbG = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.GLSLNodeBuilder, false)
-        expect(shaderScopeErrors(fbW.vertex, fbW.fragment, 'wgsl')).toEqual([])
         expect(shaderScopeErrors(fbG.vertex, fbG.fragment, 'glsl')).toEqual([])
-        expect(wgslTextureUse(fbW.fragment).sampledTextures, 'fallback: sampled texture bindings').toBeLessThanOrEqual(16)
+        for (const hasF16 of [true, false]) {
+          const label = `fallback, ${hasF16 ? 'half' : 'full'} precision`
+          const fbW = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.WGSLNodeBuilder, hasF16)
+          expect(shaderScopeErrors(fbW.vertex, fbW.fragment, 'wgsl'), label).toEqual([])
+          expect(wgslTextureUse(fbW.fragment).sampledTextures, `${label}: sampled texture bindings`).toBeLessThanOrEqual(16)
+          expectExplicitSampling(fbW.fragment, label)
+        }
+
+        // The composite over the scene's own depth, with the depth buffer reversed and not.
+        const sceneDepthTex = new THREE.DepthTexture(1, 1)
+        const sceneDepth = texture(sceneDepthTex)
+        try {
+          for (const reversedDepth of [true, false]) {
+            const label = `composite, reversed depth ${reversedDepth}`
+            const { wgslF16, wgslF32, glsl } = compileNode(vec4(
+              buildRideOverlayCompositeNode(vec3(0.2, 0.4, 0.6), uv(), pass.uniforms, {
+                sampleSceneDepth: at => sceneDepth.sample(at).level(float(0)).r,
+                reversedDepth,
+              }),
+              float(1),
+            ))
+            for (const wgsl of [wgslF16, wgslF32]) {
+              expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), label).toEqual([])
+              expectExplicitSampling(wgsl.fragment, label)
+            }
+            expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), label).toEqual([])
+          }
+        } finally {
+          sceneDepthTex.dispose()
+        }
 
         revMat.fragmentNode = buildRideOverlayCompositeNode(
           new THREE.Color(0.2, 0.3, 0.4),

@@ -246,8 +246,10 @@
          between rooms): from the navigation until the game is on screen the veil stays up, whatever
          data-boot says and in every motion setting, so the lobby never shows between, and its status
          line says what is happening. Removing the attribute lets the veil fade as usual. */
-      html[data-room-move] .boot-veil { opacity: 1 !important; visibility: visible !important; pointer-events: auto !important; animation: none !important; }
-      html[data-room-move] .boot-status, html[data-room-move] .boot-still { opacity: 1 !important; }
+      html:is([data-room-move], [data-start-lost]) .boot-veil { opacity: 1 !important; visibility: visible !important; pointer-events: auto !important; animation: none !important; }
+      html:is([data-room-move], [data-start-lost]) .boot-status, html[data-room-move] .boot-still { opacity: 1 !important; }
+      /* A start file did not arrive (#1212, the script in the head): the line says so, and the numbers mean nothing. */
+      html[data-start-lost] .boot-still { visibility: hidden; }
       /* Until the move's line is in it (index.html's own markup carries a general loading line). */
       html[data-move-unsaid] .boot-status { visibility: hidden !important; }
       html[data-boot="done"] .boot-status, html[data-boot="done"] .boot-still { transition: opacity 0.4s ease; opacity: 0; animation: none; }
@@ -387,6 +389,87 @@
         view.addEventListener('resize', later);
         document.addEventListener('focusout', later);
         window.addEventListener('orientationchange', later);
+      })();
+    </script>
+    <script>
+      // A file of the game that does not arrive (#1212). While a release goes out, the servers hold
+      // some old files and some new ones, and a page of one version can ask for a file only the other
+      // has. This is here, and not in the game's code, because that may be what is missing.
+      // The page loads itself again, once. If a start file is missing again, the veil says so and
+      // offers Reload. The address is never touched.
+      (function() {
+        var KEY = "mira.startRetry", TRIES = 5, WAIT_MS = 2000, ANSWER_MS = 5000, busy = false;
+        // Only the game's own files count. Cloudflare adds its analytics script to the live pages, and
+        // an ad blocker that refuses it says nothing about the game.
+        var ours = function(address) { return String(address).indexOf(location.origin + "/") === 0; };
+        var startFiles = function() {
+          return [].map.call(document.querySelectorAll('script[type="module"][src], link[rel="modulepreload"], link[rel="stylesheet"]'), function(e) { return e.src || e.href; }).filter(ours);
+        };
+        // The page names its main script first, and that name changes with every version.
+        var version = function() { return startFiles()[0] || ""; };
+        // One try for each version of the game in this tab, and never two within five minutes, so it
+        // cannot loop, not even between two versions. A tab that cannot remember gets no try.
+        var mayReload = function() {
+          try { var last = JSON.parse(sessionStorage.getItem(KEY) || "null"); return !last || (last.version !== version() && Date.now() - last.at > 300000); }
+          catch (error) { return false; }
+        };
+        var reload = function() {
+          try { sessionStorage.setItem(KEY, JSON.stringify({ at: Date.now(), version: version() })); } catch (error) { return false; }
+          location.reload();
+          return true;
+        };
+        // 0: the server has them all. 1: it says one is not there. 2: no answer, or none in time.
+        var ask = function(files) {
+          return Promise.all(files.map(function(file) {
+            return new Promise(function(done) {
+              setTimeout(function() { done(2); }, ANSWER_MS);
+              fetch(file, { method: "HEAD", cache: "no-store" }).then(function(answer) { done(answer.ok ? 0 : 1); }, function() { done(2); });
+            });
+          })).then(function(answers) { return Math.max.apply(null, answers); });
+        };
+        var say = function(text, gaveUp) {
+          if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", function() { say(text, gaveUp); }); return; }
+          var line = document.querySelector(".boot-status");
+          document.documentElement.dataset.startLost = "";
+          line.textContent = text; line.setAttribute("role", gaveUp ? "alert" : "status"); line.removeAttribute("aria-hidden");
+          if (!gaveUp) return;
+          var button = document.createElement("button");
+          button.type = "button"; button.className = "boot-retry"; button.textContent = "Reload";
+          button.addEventListener("click", function() { location.reload(); });
+          document.querySelector(".boot-veil").appendChild(button);
+          button.focus({ preventScroll: true });
+        };
+        var giveUp = function() { say("Part of Mira did not arrive. Wait a moment, then reload the page.", true); };
+        // The one try is spent when it can work: once the files are there, or after a few looks when
+        // they are not, because a new page may name other files. With no answer at all it is not
+        // spent: the reload would only lose this page to the browser's own offline one.
+        var again = function(look) {
+          ask(startFiles()).then(function(worst) {
+            if (worst === 0 || (worst === 1 && look >= TRIES)) { if (!reload()) giveUp(); }
+            else if (look >= TRIES) giveUp();
+            else { say("Part of Mira did not arrive. Trying again."); setTimeout(function() { again(look + 1); }, WAIT_MS); }
+          });
+        };
+        // The files the page itself names. Once the game's code runs (.mira-loading, LoadingScreen.ts) they are all in.
+        window.addEventListener("error", function(event) {
+          var file = event.target;
+          if (busy || !file || !(file.tagName === "SCRIPT" || (file.tagName === "LINK" && /^(modulepreload|stylesheet)$/.test(file.rel))) || !ours(file.src || file.href)) return;
+          if (document.querySelector(".mira-loading")) return;
+          busy = true;
+          if (mayReload()) again(1); else giveUp();
+        }, true);
+        // A file the game asks for later (Vite's event for a failed import). Only if the server no longer has it,
+        // and never in play: there, and after the one try, the game carries on without it, as it always has.
+        var playing = function() {
+          var shell = document.querySelector(".mira-shell");
+          return !!shell && shell.classList.contains("is-playing") && !shell.classList.contains("is-descending") && document.documentElement.dataset.boot !== "loading";
+        };
+        window.addEventListener("vite:preloadError", function(event) {
+          if (busy || playing() || !mayReload()) return;
+          busy = true;
+          var named = /https?:\/\/\S+/.exec(String(event.payload && event.payload.message));
+          ask(startFiles().concat(named || [])).then(function(worst) { busy = worst === 1 && !playing() && reload(); });
+        });
       })();
     </script>
     <script>
@@ -542,7 +625,7 @@
                 var watch = setInterval(function () {
                   var shell = document.querySelector(".mira-shell"), fatal = document.getElementById("fatal");
                   var playing = shell && shell.classList.contains("is-playing") && !shell.classList.contains("is-descending") && root.dataset.boot !== "ready";
-                  if (playing || (fatal && fatal.style.display && fatal.style.display !== "none")) { delete root.dataset.roomMove; clearInterval(watch); return; }
+                  if (playing || root.hasAttribute("data-start-lost") || (fatal && fatal.style.display && fatal.style.display !== "none")) { delete root.dataset.roomMove; clearInterval(watch); return; }
                   if (Date.now() - since > 45000 && !document.getElementById("move-reload")) {
                     s.textContent = "This is taking a while.";
                     var reload = document.createElement("button");

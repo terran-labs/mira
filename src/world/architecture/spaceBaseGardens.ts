@@ -1,6 +1,7 @@
 import type { RecipeId } from '../../../shared/recipes'
 import { archRng, type ArchPalette, type DomeSpec, type SpaceBasePlan } from './grammar'
 import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
+import { railheadDetail } from './aresRailhead'
 
 type Point = [number, number, number]
 type Builder = Parameters<BaseDetail>[0]
@@ -66,6 +67,91 @@ const gardens: Partial<Record<RecipeId, Garden>> = {
     profile: (t, s, i) => [1 - 0.77 * t ** 2 + 0.15 * t ** 5,
       0.04 + t * (1.92 + 0.35 * Math.sin(i * tau / 7) - 0.12 * s * s), 0.10 + 0.58 * arch(t) ** 2],
   },
+  obsidian: {
+    name: 'Black Mirror Cloister',
+    palette: { shell: '#1d1b25', deck: '#8f8b99', trim: '#0f0e15', accent: '#40395a', glow: '#c77dff', glass: '#7f6ddb' },
+    bays: 9, twist: 0.38,
+    // Tall volcanic glass blades in three heights. They stay thin so the dome reads between them.
+    profile: (t, s, i) => [1 - 0.30 * t ** 3 + 0.03 * s * t,
+      0.04 + t * (2.46 - 0.36 * (i % 3)), 0.03 + 0.33 * (1 - t) ** 1.4],
+  },
+  ares: {
+    name: 'Long Sol Greenhouse',
+    palette: { shell: '#c9825a', deck: '#cdbba6', trim: '#3a2a26', accent: '#f1e6d2', glow: '#ffc27a', glass: '#7fd0c4' },
+    bays: 8, twist: 0,
+    // Low regolith shields lean over the glass and stop short of the crown,
+    // leaving a round skylight for the mast.
+    profile: (t, s, i) => [1 - 0.60 * t ** 1.6, 0.04 + (1.10 + 0.07 * (i % 2)) * t - 0.10 * s * s * t,
+      0.88 - 0.34 * t],
+  },
+}
+
+function orb(m: Builder, [x, cy, z]: Point, size: number, lod: SpaceBaseLod) {
+  const slices = lod >= 2 ? 6 : 12
+  const rings = slices / 2
+  const pole: Point = [x, cy - size, z], top: Point = [x, cy + size, z]
+  let last: Point[] = Array(slices).fill(pole)
+  for (let k = 1; k <= rings; k++) {
+    const a = Math.PI * k / rings
+    const row = Array.from({ length: slices }, (_, i): Point => k === rings ? top : [
+      x + size * Math.sin(a) * Math.cos(tau * i / slices), cy - size * Math.cos(a),
+      z + size * Math.sin(a) * Math.sin(tau * i / slices),
+    ])
+    for (let i = 0; i < slices; i++) {
+      const j = (i + 1) % slices
+      m.addQuad('glow', last[i], row[i], row[j], last[j])
+    }
+    last = row
+  }
+}
+
+/** Mars: a comms mast through the skylight, a dish turned to the sky and a beacon to steer by. */
+function mast(m: Builder, d: DomeSpec, lod: SpaceBaseLod, phase: number) {
+  const r = d.radius
+  const foot = d.y + r * 0.98, top = d.y + r * 2.15
+  m.addCylinder('trim', d.x, foot, d.z, r * 0.035, r * 0.014, top - foot, lod >= 2 ? 5 : 8)
+  m.addTorusRing('accent', d.x, foot + r * 0.05, d.z, r * 0.30, r * 0.022, lod === 0 ? 28 : 14, 4)
+  // Three stays from the collar ring to the mast keep it a structure, not a pole.
+  for (let i = 0; i < 3; i++) {
+    const a = phase + i * tau / 3
+    m.addBeam('trim', [d.x + r * 0.30 * Math.cos(a), foot + r * 0.05, d.z + r * 0.30 * Math.sin(a)],
+      [d.x, d.y + r * 1.72, d.z], r * 0.007)
+  }
+  // The dish is a shallow bowl on a short yoke, tilted off the mast.
+  const yaw = phase * 1.7, tilt = 0.62
+  const cx = d.x + r * 0.16 * Math.cos(yaw), cz = d.z + r * 0.16 * Math.sin(yaw), cy = d.y + r * 1.62
+  m.addBeam('trim', [d.x, cy - r * 0.05, d.z], [cx, cy, cz], r * 0.014)
+  const ux = Math.cos(yaw) * Math.sin(tilt), uy = Math.cos(tilt), uz = Math.sin(yaw) * Math.sin(tilt)
+  const sx = -Math.sin(yaw), sz = Math.cos(yaw)
+  const tx = uy * sz, ty = uz * sx - ux * sz, tz = -uy * sx
+  const ringCount = lod === 0 ? 4 : 2, sides = lod === 0 ? 20 : lod === 1 ? 12 : 8
+  const rim = (k: number, i: number): Point => {
+    const q = k / ringCount, a = i * tau / sides, w = r * 0.30 * q, h = r * 0.10 * q * q
+    return [cx + ux * h + (sx * Math.cos(a) + tx * Math.sin(a)) * w, cy + uy * h + ty * Math.sin(a) * w,
+      cz + uz * h + (sz * Math.cos(a) + tz * Math.sin(a)) * w]
+  }
+  for (let k = 0; k < ringCount; k++) for (let i = 0; i < sides; i++) {
+    m.addQuad('accent', rim(k, i), rim(k + 1, i), rim(k + 1, i + 1), rim(k, i + 1))
+    m.addQuad('accent', rim(k, i + 1), rim(k + 1, i + 1), rim(k + 1, i), rim(k, i))
+  }
+  const feed: Point = [cx + ux * r * 0.20, cy + uy * r * 0.20, cz + uz * r * 0.20]
+  for (let i = 0; i < 3; i++) m.addBeam('trim', rim(ringCount, Math.round(i * sides / 3)), feed, r * 0.006)
+  orb(m, feed, r * 0.022, lod)
+  orb(m, [d.x, top + r * 0.035, d.z], r * 0.04, lod)
+}
+
+/** Obsidian: two thin rings hang over the blades, the upper one smaller, like a held breath. */
+function halo(m: Builder, d: DomeSpec, lod: SpaceBaseLod) {
+  const r = d.radius, seg = lod === 0 ? 48 : lod === 1 ? 28 : 14
+  m.addTorusRing('glow', d.x, d.y + r * 1.86, d.z, r * 0.56, r * 0.014, seg, 4)
+  m.addTorusRing('glow', d.x, d.y + r * 2.22, d.z, r * 0.33, r * 0.011, seg, 4)
+  if (lod >= 2) return
+  // Hair-thin ties to the three tallest blades, so the rings read as held, not floating.
+  for (let i = 0; i < 3; i++) {
+    const a = i * tau / 3
+    m.addBeam('trim', [d.x + r * 0.56 * Math.cos(a), d.y + r * 1.86, d.z + r * 0.56 * Math.sin(a)],
+      [d.x + r * 0.33 * Math.cos(a + 0.5), d.y + r * 2.22, d.z + r * 0.33 * Math.sin(a + 0.5)], r * 0.004)
+  }
 }
 
 function orrery(m: Builder, d: DomeSpec, lod: SpaceBaseLod, phase: number) {
@@ -73,24 +159,7 @@ function orrery(m: Builder, d: DomeSpec, lod: SpaceBaseLod, phase: number) {
   const y = d.y + r * 1.46
   m.addTorusRing('accent', d.x, y, d.z, r * 0.11, r * 0.028, 16, 4)
   m.addCylinder('trim', d.x, y, d.z, r * 0.08, r * 0.025, r * 0.58, 8)
-  const planet = ([x, cy, z]: Point, size: number) => {
-    const slices = lod >= 2 ? 6 : 12
-    const rings = slices / 2
-    const pole: Point = [x, cy - size, z], top: Point = [x, cy + size, z]
-    let last: Point[] = Array(slices).fill(pole)
-    for (let k = 1; k <= rings; k++) {
-      const a = Math.PI * k / rings
-      const row = Array.from({ length: slices }, (_, i): Point => k === rings ? top : [
-        x + size * Math.sin(a) * Math.cos(tau * i / slices), cy - size * Math.cos(a),
-        z + size * Math.sin(a) * Math.sin(tau * i / slices),
-      ])
-      for (let i = 0; i < slices; i++) {
-        const j = (i + 1) % slices
-        m.addQuad('glow', last[i], row[i], row[j], last[j])
-      }
-      last = row
-    }
-  }
+  const planet = (at: Point, size: number) => orb(m, at, size, lod)
   const sun: Point = [d.x, y + 0.58 * r, d.z]
   m.addBeam('trim', [d.x - 0.72 * r, sun[1], d.z], [d.x + 0.72 * r, sun[1], d.z], r * 0.016)
   planet(sun, 0.13 * r)
@@ -131,12 +200,13 @@ function shell(m: Builder, d: DomeSpec, garden: Garden, biome: RecipeId, lod: Sp
     for (let i = 0; i < rows; i++) {
       const a = grid[i], b = grid[i + 1], na = normals[i], nb = normals[i + 1]
       for (let j = 0; j < cols; j++) {
-        const role = biome === 'ice' && j < cols / 2 || biome === 'volcanic' && bay % 2 ? 'accent' : 'shell'
+        const role = biome === 'ice' && j < cols / 2 || (biome === 'volcanic' || biome === 'ares') && bay % 2
+          || biome === 'obsidian' && bay % 3 === 1 ? 'accent' : 'shell'
         m.addTri(role, a[j], b[j], b[j + 1], true, [na[j], nb[j], nb[j + 1]])
         m.addTri(role, a[j], b[j + 1], a[j + 1], true, [na[j], nb[j + 1], na[j + 1]])
       }
       if (lod >= 2) continue
-      const edge = biome === 'swamp' || biome === 'volcanic' ? 'glow' : 'accent'
+      const edge = biome === 'swamp' || biome === 'volcanic' || biome === 'obsidian' ? 'glow' : 'accent'
       m.addBeam(edge, a[0], b[0], r * 0.013)
       if (lod === 0) m.addBeam('trim', a[cols], b[cols], r * 0.009)
       if (biome === 'alpine' || biome === 'desert') m.addBeam('accent', a[cols / 2], b[cols / 2], r * 0.016)
@@ -147,6 +217,8 @@ function shell(m: Builder, d: DomeSpec, garden: Garden, biome: RecipeId, lod: Sp
     }
   }
   if (biome === 'moon') orrery(m, d, lod, phase)
+  if (biome === 'ares') mast(m, d, lod, phase)
+  if (biome === 'obsidian') halo(m, d, lod)
 }
 
 function canShade(plan: SpaceBasePlan, d: DomeSpec) {
@@ -171,8 +243,12 @@ export function gardenView(plan: SpaceBasePlan, biome: RecipeId, aspect: number)
 export function gardenDesign(biome: RecipeId, source: SpaceBasePlan) {
   const garden = gardens[biome]
   if (!garden) return { plan: source }
-  const plan = { ...source, palette: { ...source.palette, ...garden.palette } }
+  // The Shard Crown keeps its own black glass, seam light and basalt deck under Fire's kiln (#542).
+  const own = source.archetype === 'shard-crown'
+    ? { trim: source.palette.trim, glow: source.palette.glow, deck: source.palette.deck } : {}
+  const plan = { ...source, palette: { ...source.palette, ...garden.palette, ...own } }
   const detail: BaseDetail = (m, base, lod) => {
+    if (biome === 'ares') railheadDetail(m, base, lod)
     for (const d of base.primitives) {
       // Mire's beacons stand outside the rail. Fork their footings back
       // into the ring fascia without putting a column in the ramp below.
