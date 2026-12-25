@@ -240,7 +240,10 @@ export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
       const listen = p.listen*(1-dip)*(1-call), time = p.time ?? 0
       const exhale = p.breath ?? call, lift = smooth(call,.17,1)
       const yaw = p.yaw*(1-.49*dip)
-      pelvis.position.set(elkLegs[2].hipX,0,0)
+      // Downhill, let the weight move over the leading hoof so the
+      // muzzle lands beyond its toes without shifting a planted foot.
+      const downhill = smooth(-rig.trunk.rotation.z,0,.18)*dip*dip
+      pelvis.position.set(elkLegs[2].hipX+.086*downhill,0,0)
       loin.rotation.set(0,-.049*yaw,-.06*dip+.032*lift)
       give.rest.y = .007*Math.sin(2*time)+.032*(lift-exhale)-.051*dip*dip
       chest.position.copy(give.rest)
@@ -257,7 +260,7 @@ export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
       b.shares[1] = .33 - .17*dip
       b.shares[2] = .26 - .21*dip
       neck.spread(-.61*yaw,.23*listen+.12*lift-stretch-1.84*dip-.22*p.lie)
-      aim.setFromEuler(turn.set(0,-yaw,.092*listen+.715*lift-.89*dip,'YZX'))
+      aim.setFromEuler(turn.set(0,-yaw,.092*listen+.715*lift-.89*dip+.068*downhill,'YZX'))
       mouthToGround(neck,head,nose.position,aim,1.32,rig.tread ?? flat,smooth(dip,.78,1),.04,give)
       jaw.rotation.z = -.32*lift-.064*p.chew
       jaw.position.z = .012*p.chew

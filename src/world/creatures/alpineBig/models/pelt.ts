@@ -128,9 +128,9 @@ export function pelt(b: ValleyBones, specs: readonly LegSpec[], bear: boolean) {
       { bone: cannon, at: wrist, way: down, soft: bear && fore ? .112 : .089 },
       { bone: pad, at: V(footX, ankle + .019), way: down, soft: bear ? .052 : .048 },
     ])
-    const x = hipX + (fore ? -.054 : .059), s = Math.sign(hipZ)
+    const x = hipX + (fore ? -.054 : bear ? .005 : .059), s = Math.sign(hipZ)
     const socket = { at: V(x, hipY - (bear ? .161 : .178), s * (bear ? .176 : .167)),
-      way: V(0, -.78, s * .63), along: bear ? .162 : fore ? .153 : .181, across: bear ? .148 : .145 }
+      way: V(0, -.78, s * .63), along: bear ? (fore ? .162 : .202) : (fore ? .153 : .181), across: bear ? .148 : .145 }
     return { hold, socket, elbow, wrist, pad, x }
   })
   const bones = [...new Set(legs.flatMap(l => l.hold.bones))]

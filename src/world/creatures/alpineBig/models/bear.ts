@@ -57,8 +57,8 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
   const blink = lids(ctx, body, b, eyes, fur)
   hide.legs.forEach(({ socket, skin, elbow, wrist, pad: sole }, i) => {
     const { footX:x, footZ:z, fore } = bearLegs[i]
-    const row = (shift: number, y: number, h: number, w: number) =>
-      [lerp(x, elbow.x, shift), y, z, h, w]
+    const row = (shift: number, y: number, h: number, w: number, outside = 1) =>
+      [lerp(x, elbow.x, shift), y, z * outside, h, w]
     const broad = cub ? 1.09 : 1
     const heel = fore ? .014 : .067
     // The hock runs behind the ankle and the hind pad carries weight
@@ -76,14 +76,16 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
       foot(.061,.034,.124,.099),foot(.031,.039,.128,.098),
       foot(.01,.039,.083,.065),
     ] : [
-      row(.44,elbow.y-.032,.149,.116),
-      row(.41,lerp(elbow.y,wrist.y,.37),.129,.103),
-      row(.29,lerp(elbow.y,wrist.y,.56),.115,.096),
-      [x-.26*heel,wrist.y+.054,z,.108,.09],
-      [x-.61*heel,wrist.y+.024,z,.101,.086],
-      [x-.83*heel,wrist.y,z,.094,.083],
-      [x-.92*heel,wrist.y-.024,z,.084,.082],
-      [x-.91*heel,.183,z,.082,.081],[x-.84*heel,.145,z,.085,.082],
+      // Leave the rump almost vertically. Keep the back edge full as
+      // the knee travels forward, then narrow into the long heel.
+      row(.12,elbow.y-.018,.205,.135,.89),
+      row(.14,lerp(elbow.y,wrist.y,.29),.184,.128,.94),
+      row(.11,lerp(elbow.y,wrist.y,.48),.159,.118,.98),
+      row(.018,wrist.y+.061,.14,.106),
+      [x-.31*heel,wrist.y+.03,z,.121,.098],
+      [x-.57*heel,wrist.y,z,.107,.09],
+      [x-.74*heel,wrist.y-.027,z,.096,.086],
+      [x-.82*heel,.183,z,.09,.083],[x-.82*heel,.145,z,.088,.083],
       foot(.106,.011,.099,.09),foot(.083,.026,.114,.096),
       foot(.062,.034,.123,.099),foot(.048,.037,.127,.099),
       foot(.033,.038,.128,.098),foot(.021,.04,.119,.092),
