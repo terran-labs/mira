@@ -100,7 +100,7 @@ export const buildManifest: readonly BuildFeature[] = [
   {
     id: 'glacial-sea', title: 'Glacial’s living sea', issues: [1026, 1019, 863], status: 'Needs Sign-Off', category: 'Creatures', print: 'wake', vignette: 'glacial-sea',
     working: 'The frozen sea has cracked open, with real water in the gaps. Narwhals come to the edge to breathe, penguins queue to go second, and seals and Arctic foxes keep to the ice.',
-    lookFor: ['Drive along a lead and look for a tusk beside the edge.', 'Fall in, then drive out again under your own power.'],
+    lookFor: ['Drive along a lead and look for a tusk beside the edge. The narwhals gather about 800 m from the arrival pad.', 'Fall in, then drive out again under your own power.'],
     actions: [scene('glacial-sea'), visit('ice', 'buggy', DAY)],
   },
   {
@@ -113,7 +113,7 @@ export const buildManifest: readonly BuildFeature[] = [
   {
     id: 'sky-floor', title: 'The whales’ sky floor', issues: [1089], status: 'Needs Sign-Off', category: 'Water', print: 'orb', vignette: 'sky-floor',
     working: 'Out on Tropic’s sea bed, below the whales, somebody has laid out the sky in stones. The stones move to keep up with it, and glow softly after dark.',
-    lookFor: ['Dive to the floor and match a stone to the planet overhead.', 'Stay down past sunset: the light is small points on the stone, never the whole stone.'],
+    lookFor: ['Dive to the floor, about a kilometre from the arrival pad, and match a stone to the planet overhead.', 'Stay down past sunset: the light is small points on the stone, never the whole stone.'],
     actions: [scene('sky-floor'), visit('archipelago', 'hovercraft', from(15))],
   },
   {
@@ -143,13 +143,14 @@ export const buildManifest: readonly BuildFeature[] = [
   {
     id: 'redwoods', title: 'Alpine redwoods and weathered granite', issues: [1044, 1033], status: 'Needs Sign-Off', category: 'Vegetation', print: 'grove', vignette: 'redwoods',
     working: 'Alpine has redwood groves with trunks wider than your buggy, fallen giants and ferns to the knee. The rock around them has weathered from cut gems into granite.',
-    lookFor: ['Stop at the foot of a giant and look up.', 'Check that outcrops read as rock with a clear foot where they meet the grass.'],
-    actions: [scene('redwoods'), visit('alpine', 'buggy', DAY)],
+    lookFor: ['Stop at the foot of a giant and look up. A grove stands within 100 m of the arrival pad.', 'Check that outcrops read as rock with a clear foot where they meet the grass.'],
+    // On the public Alpine the nearest giant is about 600 m off. On this seed a grove stands within 100 m of the pad.
+    actions: [scene('redwoods'), fresh('alpine', 12, 'buggy', DAY)],
   },
   {
     id: 'moon-marker', title: 'The Moon’s one marker', issues: [1100], status: 'Needs Sign-Off', category: 'Structures', print: 'orb', vignette: 'moon-marker',
     working: 'The Moon gained a single plain stone with a sign cut into one side. Alpine holds still in the sky above it, and nobody here is going to explain it.',
-    lookFor: ['Find the carved side and see how the low Sun fills the cut.', 'Check that nothing else on the Moon looks made.'],
+    lookFor: ['Find it, about a kilometre from the arrival pad, and see how the low Sun fills the cut on its carved side.', 'Check that nothing else on the Moon looks made.'],
     actions: [scene('moon-marker'), visit('moon', 'buggy', DAY)],
   },
   {
