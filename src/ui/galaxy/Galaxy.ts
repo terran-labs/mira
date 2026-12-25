@@ -5832,8 +5832,14 @@ export class Galaxy {
     const heading = this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock
     return { from: heading, via: heading + (this.seatGlide?.remaining ?? 0), to: heading + this.seatTurnNow(index) }
   }
-  /** The seat the heading choice in flight is centred on, as the view's heading beyond the formation's turn. */
+  /**
+   * The seat this card's heading choice is centred on, and the heading the choice in flight starts
+   * from, both as the view's heading beyond the formation's turn (yaw + LOBBY_FOLLOW_RATE x clock).
+   * The first choice starts from the seat; a choice made again after a rotation starts from the
+   * heading the view is turning to, and its turn still counts from the seat.
+   */
   private followSeat = 0
+  private followFrom = 0
   /**
    * A rotation with a settled automatic choice (#747): the chosen pose was judged in the other layout. Check it
    * once in the new one and choose again, from the tap's own budget, only if it fails there. Never after manual
@@ -5891,12 +5897,15 @@ export class Galaxy {
         markAbove: landscape ? undefined : this.selectedMarkAbove(fit.banner.frame[2]) } : undefined
       // With the seat on, the headings tried are those round the seat, lobby.select.yawMax either
       // side of it, whatever the view has turned since the tap: the seat is the budget's centre.
-      const seated = selectSeatSpeed.value > 0, toSeat = this.seatTurnNow(index)
-      this.followSeat = this.yaw + toSeat + LOBBY_FOLLOW_RATE * this.orbitClock
+      // After a rotation the heading checked first is the one the view is turning to.
+      const seated = selectSeatSpeed.value > 0
+      const ahead = !seated ? 0 : this.followRecheck ? this.seatGlide?.remaining ?? 0 : this.seatTurnNow(index)
+      this.followFrom = this.yaw + ahead + LOBBY_FOLLOW_RATE * this.orbitClock
+      if (!this.followRecheck) this.followSeat = this.followFrom
       this.followSearch = (this.followRecheck ? followRecheckSearch : followHeadingSearch)({
         bodies: this.options.worlds.map(bodyOf), index, clock: this.orbitClock,
-        pose: { yaw: this.yaw + toSeat, pitch: this.pitch, distance: this.distance }, yawMax: selectYawMax.value,
-        turned: seated ? 0 : this.followTurned,
+        pose: { yaw: this.yaw + ahead, pitch: this.pitch, distance: this.distance }, yawMax: selectYawMax.value,
+        turned: seated ? this.followFrom - this.followSeat : this.followTurned,
         pitchMax: atDefault ? LOBBY_FOLLOW_MAX_PITCH : this.pitch, width: this.hostWidth, height: this.hostHeight,
         framing: fit.framing, compression: fit.compression, squeezeWidth: this.drawnSqueezeWidth, landscape, cardTop, bannerFit,
       })
@@ -5917,10 +5926,10 @@ export class Galaxy {
       this.followSelected = choice.selectedShown
       if (seated) {
         if (!choice.selectedShown) return
-        // The heading chosen stands `choice.turn` from the seat the search was centred on. The view
+        // The heading chosen stands `choice.turn` from the one the search started from. The view
         // has turned with the formation meanwhile, so the way there is read from where it is now,
         // and the turn is the slow one: it keeps whatever speed a turn before it still had.
-        const remaining = this.followSeat + choice.turn - (this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock)
+        const remaining = this.followFrom + choice.turn - (this.yaw + LOBBY_FOLLOW_RATE * this.orbitClock)
         this.seatGlide = Math.abs(remaining) > 1e-6 || this.seatGlide?.speed ? { remaining, speed: this.seatGlide?.speed ?? 0 } : null
         if (Math.abs(choice.pitch - this.pitch) >= 1e-6) {
           this.selectionPose = { ...this.selectionPose, pitch: choice.pitch }

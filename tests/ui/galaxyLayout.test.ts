@@ -1422,7 +1422,7 @@ describe('galaxy layout', () => {
       for (let t = 0; t < 40_000 && (rig.g['followPending'] || rig.g['returnTo']); t += ms) rig.frame(ms)
       for (let i = 0; i < 30; i++) rig.frame(ms)
       const choice = rig.g['followChoice'] as { hard: number } | null
-      if (choice && choice.hard >= 0) return rig
+      if (choice && choice.hard >= 0) return { ...rig, id: tap.id }
     }
     throw new Error('no world of the live list settles clear at any of the moments tried')
   }
@@ -1431,38 +1431,42 @@ describe('galaxy layout', () => {
     rig.g['recheckOnRotation']()
   }
   const runOut = (rig: ReturnType<typeof settleRig>) => {
-    let most = 0
-    for (let t = 0; t < 40_000 && (rig.g['followPending'] || rig.g['returnTo']); t += 1000 / 60) { rig.frame(1000 / 60); most = Math.max(most, Math.abs(rig.beyond())) }
-    for (let i = 0; i < 120; i++) { rig.frame(1000 / 60); most = Math.max(most, Math.abs(rig.beyond())) }
-    return most
+    for (let t = 0; t < 40_000 && (rig.g['followPending'] || rig.g['returnTo']); t += 1000 / 60) rig.frame(1000 / 60)
+    for (let i = 0; i < 120; i++) rig.frame(1000 / 60)
   }
+  // Where the view is heading beyond the formation's turn: where it is, and what is left of its slow turn to the seat.
+  const headingFor = (rig: ReturnType<typeof settleRig>) => rig.beyond() + ((rig.g['seatGlide'] as { remaining: number } | null | undefined)?.remaining ?? 0)
 
   it('keeps a settled automatic pose across a rotation while it is still clear there', () => {
     const rig = settleRig()
     const first = rig.g['followChoice'] as { turn: number; hard: number }
     expect(first.hard).toBeGreaterThanOrEqual(0)
-    const before = rig.beyond()
+    // The slow turn to the seat may still be under way: what must not change is where it ends.
+    const before = headingFor(rig)
     rotate(rig, tropicTap.cardTop)
     expect(rig.g['followPending']).toBe(true)
     runOut(rig)
     expect(rig.g['followPending']).toBe(false)
     expect((rig.g['followChoice'] as { turn: number }).turn).toBe(0)
-    expect(Math.abs(rig.beyond() - before)).toBeLessThan(1e-5)
+    expect(Math.abs(headingFor(rig) - before)).toBeLessThan(1e-5)
   })
 
-  it('chooses again after a rotation that breaks the pose, once, from the turn budget of the tap', () => {
+  it('chooses again after a rotation that breaks the pose, once, from the headings round the same seat', () => {
     const rig = settleRig()
     // A layout where the kept pose fails: the card's top now sits above the scene.
     rotate(rig, 150)
-    const most = runOut(rig)
+    runOut(rig)
     expect(rig.g['followPending']).toBe(false)
     expect(rig.g['followRecheck']).toBe(false)
-    // The re-check searched with what the tap's budget had already spent, not a fresh one.
     const second = rig.g['followChoice'] as { turn: number; hard: number }
     // The kept pose failed here (else it would be kept clear, unturned), so the full search ran.
     expect(second.turn !== 0 || second.hard < 0).toBe(true)
-    expect(Math.abs(rig.spent() + second.turn)).toBeLessThanOrEqual(0.35 + 1e-6)
-    expect(most).toBeLessThanOrEqual(0.35 + 1e-6)
+    // The choice made again spends the same budget, counted from the seat and not from wherever the
+    // first choice stood: the slow turn runs out with the world no farther from its seat than that.
+    for (let t = 0; t < 300_000 && rig.g['seatGlide']; t += 50) rig.frame(50)
+    expect(rig.g['seatGlide'] ?? null).toBeNull()
+    // (A world the view cannot keep in sight in that layout is not followed, and not turned to.)
+    if (rig.g['followSelected']) expect(offSeat(rig.g, rig.id)).toBeLessThanOrEqual(selectYawMax.value + paceSwing() + 1e-6)
     // Once: nothing pending afterwards, however long the card stays open.
     for (let i = 0; i < 300; i++) rig.frame(1000 / 60)
     expect(rig.g['followPending']).toBe(false)
