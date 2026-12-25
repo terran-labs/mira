@@ -50,6 +50,17 @@ export interface CreaturePose {
   /** Seconds since it last arrived, and until it next steps off. */
   since: number; until: number
   feet: CreatureFoot[]
+  sway: CreatureSway
+}
+
+/**
+ * What the gait adds to the trunk, from `walkPose` or `standPose` for `settlePose`. Each pose has its own: an animal is
+ * also posed at moments to come, to see where its way leads, while it is being posed now.
+ */
+export interface CreatureSway {
+  bob: number; rock: number
+  /** The foot in the air to or from the print it has ahead of the others, both its prints and how far it is between them, 0 to 1. */
+  led?: { foot: number; part: number; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number } }
 }
 
 export function newCreaturePose(legs: number): CreaturePose {
@@ -57,6 +68,7 @@ export function newCreaturePose(legs: number): CreaturePose {
     x: 0, y: 0, z: 0, hx: 1, hz: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, stride: 0, moving: false,
     graze: 0, look: 0, rest: 0, drink: 0, since: 0, until: 0,
     feet: Array.from({ length: legs }, () => ({ x: 0, y: 0, z: 0, hx: 1, hz: 0, stance: 1 as const, swing: 0, lift: 0 })),
+    sway: { bob: 0, rock: 0 },
   }
 }
 
@@ -157,12 +169,6 @@ export function pathSeat(path: CreaturePath, end: boolean, out: CreatureSeat): C
 }
 
 /**
- * What the gait adds to the trunk this frame, for `settlePose`; and the foot in the air to or from the print it has
- * ahead of the others, if any, with both its prints and how far it is between them, 0 to 1.
- */
-const ride = { bob: 0, rock: 0, led: -1, part: 0, from: { x: 0, y: 0, z: 0 }, to: { x: 0, y: 0, z: 0 } }
-
-/**
  * Body and feet `into` seconds into walking one leg, having stood at `start` before it. Fills
  * everything but the trunk's height and tilt; `settlePose` finishes it.
  */
@@ -212,7 +218,8 @@ export function walkPose(member: CreatureMember, leg: CreatureLeg, into: number,
     rock = gait.rock * pace * Math.sin(2 * Math.PI * u)
   }
   const reach = .5 * gait.stride * scale
-  ride.led = -1
+  const { sway } = out
+  sway.led = undefined
   for (let i = 0; i < count; i++) {
     const foot = out.feet[i]
     const cycle = u - gait.phases[i], k = Math.floor(cycle), part = cycle - k
@@ -244,13 +251,9 @@ export function walkPose(member: CreatureMember, leg: CreatureLeg, into: number,
     const line = from.y + (to.y - from.y) * e
     foot.y = Math.max(line, ground(foot.x, foot.z)) + lift
     foot.stance = 0; foot.swing = w; foot.lift = foot.y - line
-    if (leaves || comes) {
-      ride.led = i; ride.part = e
-      ride.from.x = from.x; ride.from.y = from.y; ride.from.z = from.z
-      ride.to.x = to.x; ride.to.y = to.y; ride.to.z = to.z
-    }
+    if (leaves || comes) sway.led = { foot: i, part: e, from: { x: from.x, y: from.y, z: from.z }, to: { x: to.x, y: to.y, z: to.z } }
   }
-  ride.bob = bob; ride.rock = rock
+  sway.bob = bob; sway.rock = rock
 }
 
 /** Standing on `at`: square, but for a foot it has ahead there. `settlePose` finishes it. */
@@ -263,13 +266,13 @@ export function standPose(member: CreatureMember, at: CreatureSeat, ground: Crea
   }
   out.x = at.x; out.z = at.z; out.hx = at.hx; out.hz = at.hz
   out.speed = 0; out.stride = 0; out.moving = false; out.gait = undefined
-  ride.bob = 0; ride.rock = 0; ride.led = -1
+  out.sway.bob = 0; out.sway.rock = 0; out.sway.led = undefined
 }
 
 /** Fit the trunk to the ground and the feet after `walkPose` or `standPose`. */
 export function settlePose(member: CreatureMember, ground: CreatureGround, out: CreaturePose): void {
   const species = member.spec.species, scale = member.spec.scale, count = species.legs.length
-  const bob = ride.bob, rock = ride.rock
+  const { bob, rock, led } = out.sway
   out.yaw = Math.atan2(-out.hz, out.hx)
   if (!count) {
     // A swimmer has no feet: it rides the surface it was given as the ground.
@@ -310,8 +313,8 @@ export function settlePose(member: CreatureMember, ground: CreatureGround, out: 
     creatureHip(out, member, i, hip)
     // A foot that reaches ahead down a bank holds the body low. It gives that up over the whole of the step, not with
     // the lift of the hoof. Between two prints a leg never needs more than its way along makes of what they need.
-    drop = Math.max(drop, i !== ride.led ? tooHigh(leg, scale, foot)
-      : Math.max(0, tooHigh(leg, scale, ride.from)) * (1 - ride.part) + Math.max(0, tooHigh(leg, scale, ride.to)) * ride.part)
+    drop = Math.max(drop, led?.foot !== i ? tooHigh(leg, scale, foot)
+      : Math.max(0, tooHigh(leg, scale, led.from)) * (1 - led.part) + Math.max(0, tooHigh(leg, scale, led.to)) * led.part)
   }
   out.y -= drop
 }
