@@ -78,7 +78,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.shaftCloudShade': 'How much of the sunlight a cloud takes from the air in its shadow. Lower keeps the sky behind cloud brighter; higher makes deeper shadow shafts under cloud.',
   'sky.nocturnalEvents': 'Gives each night a shape: an aurora brightens toward the middle of the night, a few nights put on a great aurora of their own, and others bring a meteor shower. Worlds without air stay calm.',
   'sky.nightMeteorChance': 'How often a night brings a meteor shower. 0 never, 1 every night. Desert sees a few more and Mire fewer.',
-  'sky.nightAuroraChance': 'Adds nights with an aurora beyond the ones this world\'s weather already brings. 0 adds none, 1 is every night. Desert and Badlands get theirs only at 1.',
+  'sky.nightAuroraChance': 'Adds nights with an aurora beyond the ones this world\'s weather already brings. 0 adds none, 1 is every night. Desert and Mars get theirs only at 1.',
   'sky.nightAuroraSurge': 'How much brighter an aurora grows in the middle of the night.',
   'sky.nightMeteorBurst': 'How busy a meteor shower gets at its height. 1 is an ordinary night.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',

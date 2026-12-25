@@ -62,7 +62,7 @@ shared heavy slots, not the unit suite, were what made releases slow.
   rule (24 December 2026), and a promotion on the day of its beta then shows `LOOK` for it.
 - **Production:** seven checks, once, on the exact beta build: the saved core browser result for
   the build's commit, the nothing-built-in-play probe with the GL error probe on WebGL 2 (and a
-  report of the same probe at Ultra with a second world, about three minutes), the frame cost tool's error verdict,
+  report of the same probe at Ultra and one of a trip into a second world), the frame cost tool's error verdict,
   the vehicle switch cost, the latency smoke, the runtime assets check and the reconnect check.
   The tier reads the core browser result and refuses when it is missing, failed or for another
   commit, printing the command that produces it.
@@ -163,6 +163,16 @@ coordinator, 24 December 2026): it would ship with no receipt. It stays for a be
 ran on Nexus on the exact commit, on the coordinator's word. The only way past the receipt is
 `MIRA_PRODUCTION_TIER_ON_MAC=<reason>`.
 
+**There is no dry promotion.** `tools/release.sh` and `tools/ship.sh` refuse `--promote` when
+`MIRA_SHIP_DRY` asks for a dry run; until 24 December 2026 they ignored it and would have shipped.
+To check a promotion without making one, on the release machine, in the checkout it would run from:
+`node tools/frozen-fingerprint.mjs hash <frozen copy>`, which must print the fingerprint in
+`release-notes/betas.tsv`, then `node tools/release-tiers.mjs production --frozen <frozen copy>
+--fingerprint <fingerprint> --receipt ../Syn3h-stable/tiers/<id>.json --require-receipt`, which only
+reads the receipt and must end 0. Neither deploys anything or moves `../Syn3h-stable/current`.
+Ending 0 does not mean the promotion will pass: a promotion also checks the secrets, the approval,
+the version and the notes.
+
 **A receipt describes bytes, not a claim.** The fingerprint is given to the tier on the command
 line. The M5 cannot recompute it: the fingerprint bundles the Worker with the release
 checkout's `node_modules`, which a frozen copy only links to, so on another machine it fails or
@@ -229,7 +239,8 @@ removed the first variable and stopped a tier at 2,700 s that believed it had 7,
   M5 ahead of the promotion and carry the receipt over ("Production checks always run on the
   M5", above); the refusal prints the lines.
 
-1. **Beta.** The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
+1. **Beta.** The train is the exact tree the shared preview has shown (`ops/DECISIONS.md`, 24 December 2026, `#761`).
+   The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
    then `tools/ship.sh <n> "note" --beta` (Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at

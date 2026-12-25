@@ -18,14 +18,13 @@ import { sunWhere } from '../sky/sunWhere'
 import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
-import { recordInitialTerrainGeneration } from '../../core/diagnostics'
+import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
-import { MORPH_START } from './clipmapGrid'
-import { MICRO_FADE_START } from './clipmapMicro'
+import { updateGroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
@@ -41,6 +40,7 @@ import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
+import { spaceBaseSolids } from '../architecture/baseFootprint'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
@@ -100,11 +100,13 @@ import { createStarBlooms } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
 import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
+import { MoonMarker } from './MoonMarker'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
+import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { MarsPebbles } from './MarsPebbles'
-import { Trees } from './trees'
+import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
 import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
@@ -300,6 +302,7 @@ export class ProceduralTerrain implements Terrain {
       this.fauna = undefined
       return
     }
+    const started = performance.now()
     const forest = forestOccupancy(this.data)
     const rocks = new SceneryOccupancy(this.data.size)
     for (const o of this.marsRocks.obstacles()) {
@@ -319,35 +322,14 @@ export class ProceduralTerrain implements Terrain {
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: this.faunaClear,
       lakeHabitat: this.lakeFloor?.habitat(),
+      plants: this.glacialFlora.plan.map(glacialFootprint),
       drawnGround: {
         heightAt: (x, z) => this.renderHeightAt(x, z),
-        patchAt: (x, z, radius, out) => {
-          const field = this.clip?.field
-          out.morph = 0
-          out.relief = field?.microGain.value ?? 0
-          out.spacing = this.data.cell
-          if (!field) return
-          const eye = field.eye.value
-          const d = Math.max(Math.abs(x - eye.x), Math.abs(z - eye.y))
-          let step = field.finest.value
-          // The relief fades before vertices start moving. A zero spacing
-          // means the patch straddles that transition and must track the eye.
-          const band = field.morphBand.value
-          while (step > 0 && step <= field.maxMorphStep.value) {
-            const fade = step === field.finest.value && field.microGain.value > 0 ? MORPH_START - MICRO_FADE_START : 0
-            const near = (d - radius) / step, far = (d + radius) / step
-            if (far < band.x - fade - 2) break
-            if (near <= band.y + 3) {
-              out.spacing = 0
-              out.morph = smoothstep(band.x - 2, band.x - 1, far) * smoothstep(band.y + 3, band.y + 2, near)
-              return
-            }
-            step *= 2
-          }
-          out.spacing = step
-        },
+        patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
       },
     })
+    // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
+    recordStartupPhase('world animals', started, `look ${Math.round(this.data.settings.look)}`)
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -383,6 +365,8 @@ export class ProceduralTerrain implements Terrain {
   readonly biomeFlora: BiomeFloraSystem
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
   private readonly marsRocks: MarsRocks
+  /** The one stone that stands on the Moon (#1100). On no map or label. */
+  private readonly moonMarker: MoonMarker
   /** Monumental 3D instanced biome terrain outcroppings (#762). */
   readonly outcroppings: TerrainOutcroppings
   /** Freshwater lake-floor fallen logs, woven beaver lodges/dams, and spring bubbles (#762). */
@@ -397,11 +381,13 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleCaves = false
   private staticObstacleArchs = false
   private staticObstacleMarsRocks = false
+  private staticObstacleMarker?: readonly TerrainStaticObstacle[]
   private staticObstacleOutcroppings = false
   private solidObstacleGrid: SolidObstacleGrid | null = null
   private solidObstacleGridVer = -1
   private solidObstacleGridSprings = false
   private solidObstacleGridRocks = false
+  private solidObstacleGridMarker?: readonly TerrainStaticObstacle[]
   private solidObstacleGridOutcroppings = false
   private landmarksCache: TerrainLandmark[] = []
   private landmarksVer = -1
@@ -670,6 +656,7 @@ export class ProceduralTerrain implements Terrain {
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
+    this.moonMarker = game.add(new MoonMarker(game.scene, game.world, this.sampler, game.camera), 'Moon stone')
     this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true), 'Terrain outcroppings')
     this.lakeFloor = game.add(new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera), 'Lake floor scenery')
     this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world), 'Glacial flora')
@@ -851,6 +838,7 @@ export class ProceduralTerrain implements Terrain {
     this.fireFlora?.syncColliders(px, pz)
     this.glacialFlora.syncColliders(px, pz)
     this.marsRocks.syncColliders(px, pz, otherBodies)
+    this.moonMarker.syncColliders(px, pz)
     this.outcroppings.syncColliders(px, pz, otherBodies)
     this.lakeFloor.syncColliders(px, pz)
     // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
@@ -1417,6 +1405,7 @@ export class ProceduralTerrain implements Terrain {
       this.starBlooms = undefined
       this.biomeFlora.rebuild()
       this.marsRocks.rebuild()
+      this.moonMarker.rebuild()
       this.outcroppings.rebuild()
       this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
@@ -2200,6 +2189,7 @@ export class ProceduralTerrain implements Terrain {
     const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
     const marsRocksOn = this.marsRocks.active
+    const marker = this.moonMarker.obstacles()
     const outcroppingsOn = this.outcroppings.active
     if (
       this.version === this.staticObstacleVer
@@ -2207,9 +2197,10 @@ export class ProceduralTerrain implements Terrain {
       && cavesOn === this.staticObstacleCaves
       && archsOn === this.staticObstacleArchs
       && marsRocksOn === this.staticObstacleMarsRocks
+      && marker === this.staticObstacleMarker
       && outcroppingsOn === this.staticObstacleOutcroppings
     ) return this.staticObstacleCache
-    const obs: TerrainStaticObstacle[] = []
+    const obs: TerrainStaticObstacle[] = [...marker]
     const m = this.data.monument
     if (m) obs.push({ x: m.x, z: m.z, radius: m.radius + 2.5, topY: m.y + 45 })
     if (cavesOn && this.data.caves) {
@@ -2256,7 +2247,9 @@ export class ProceduralTerrain implements Terrain {
     }
     if (this.data.spaceBases && this.data.spaceBases.length) {
       for (const sb of this.data.spaceBases) {
-        obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY: sb.y + 42 })
+        const topY = sb.y + 42
+        obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY, airOnly: true })
+        for (const d of spaceBaseSolids(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY, groundOnly: true })
       }
     }
     if (marsRocksOn) {
@@ -2277,8 +2270,13 @@ export class ProceduralTerrain implements Terrain {
     this.staticObstacleCaves = cavesOn
     this.staticObstacleArchs = archsOn
     this.staticObstacleMarsRocks = marsRocksOn
+    this.staticObstacleMarker = marker
     this.staticObstacleOutcroppings = outcroppingsOn
     return obs
+  }
+
+  forEachTreeSolidNear(x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void): void {
+    forEachTreeSolidNear(this.data, Boolean(scenerySpringPhysics.value), x, z, reach, visit)
   }
 
   forEachSolidObstacleNear(
@@ -2289,23 +2287,27 @@ export class ProceduralTerrain implements Terrain {
   ): void {
     const springs = Boolean(scenerySpringPhysics.value)
     const rocksOn = this.marsRocks.active
+    const marker = this.moonMarker.obstacles()
     const outcroppingsOn = this.outcroppings.active
     if (
       !this.solidObstacleGrid
       || this.solidObstacleGridVer !== this.version
       || this.solidObstacleGridSprings !== springs
       || this.solidObstacleGridRocks !== rocksOn
+      || this.solidObstacleGridMarker !== marker
       || this.solidObstacleGridOutcroppings !== outcroppingsOn
     ) {
       this.solidObstacleGrid = buildSolidObstacleGrid(
         this.data,
         springs,
         rocksOn ? this.marsRocks.obstacles() : undefined,
+        marker,
         outcroppingsOn ? this.outcroppings.obstacles() : undefined,
       )
       this.solidObstacleGridVer = this.version
       this.solidObstacleGridSprings = springs
       this.solidObstacleGridRocks = rocksOn
+      this.solidObstacleGridMarker = marker
       this.solidObstacleGridOutcroppings = outcroppingsOn
     }
     this.solidObstacleGrid.forEachNear(x, z, queryRadius, visit)
@@ -2341,6 +2343,7 @@ export class ProceduralTerrain implements Terrain {
     this.arches.setDrawDistance(objFar)
     this.caverns.setDrawDistance(objFar)
     this.marsRocks.setDrawDistance(wideDraw)
+    this.moonMarker.setDrawDistance(objFar)
     this.outcroppings.setDrawDistance(wideDraw)
     this.lakeFloor.setDrawDistance(wideDraw)
     this.glacialFlora.setDrawDistance(objFar)
@@ -2559,6 +2562,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.mireFlora)
     this.game.remove(this.biomeFlora)
     this.game.remove(this.marsRocks)
+    this.game.remove(this.moonMarker)
     this.game.remove(this.lakeFloor)
     this.game.remove(this.outcroppings)
     this.game.remove(this.glacialFlora)
