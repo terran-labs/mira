@@ -322,7 +322,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
   },
   { rings: 16, nearRings: ctx.mobile ? 29 : 44, steps: ctx.mobile ? 3 : 2 })
   cheeks.finish(true, (g, level) => {
-    if (level === 0) shapeLids(g, b, eyes.bones, look.face, look.faceLight)
+    if (level === 0) shapeLids(g, b, eyes, look.face, look.faceLight)
   })
   const ruff = new Sculpt(ctx, skull, 'Hood', false, back)
   const hood = mix(frost, look.fur, .22)
