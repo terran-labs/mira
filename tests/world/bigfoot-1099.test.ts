@@ -4,6 +4,8 @@ import { bigfootSpecies, createBigfoot } from '../../src/world/creatures/bigfoot
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { BIGFOOT_ASIDE_SECONDS, CREATURE_CHAIN_SECONDS, CREATURE_PLAN_SHAPES, CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { creatureTrip, planHold, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { FIXED_DT } from '../../src/core/physics'
+import { createCreatureShieldState, createShieldBounce, stepCreatureShield } from '../../src/world/creatures/shield'
 import { roomSeconds } from '../../src/core/clock'
 import type { Game } from '../../src/core/Game'
 import { BIGFOOT_CAST, createForestWalker } from '../../src/world/creatures/bigfootAlpine'
@@ -165,6 +167,20 @@ describe('Alpine tree line', () => {
       setCreatureRoom(undefined)
       resetCreatureEvents()
     }
+  })
+
+  it('deflects a fast buggy before the next step reaches the coat and leaves a passing car alone', () => {
+    const walker = { x: 0, y: 1, z: 0, radius: 1.7, naturalEscape: false }
+    const speed = 15, radius = 1.5
+    const gap = speed * FIXED_DT / 2
+    const car = { id: 1, x: walker.radius + radius + gap, y: 1, z: 0, vx: -speed, vz: 0, radius }
+    const state = createCreatureShieldState(), bounce = createShieldBounce()
+    const swept = { ...walker, sweepSeconds: FIXED_DT }
+    expect(stepCreatureShield(state, walker, [car], 1, 1, bounce)).toBe(false)
+    const passing = { ...car, vx: -1, vz: speed }
+    expect(stepCreatureShield(state, swept, [passing], 1, 1, bounce)).toBe(false)
+    expect(stepCreatureShield(state, swept, [car], 1, 1, bounce)).toBe(true)
+    expect(bounce.vx).toBeGreaterThan(0)
   })
 
   it('makes room for a crossing vehicle at walking speed and shortens the distance on later visits', () => {

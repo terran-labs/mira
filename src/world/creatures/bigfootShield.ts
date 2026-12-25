@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../shared/faunaParams'
 import type { Game } from '../../core/Game'
+import { FIXED_DT } from '../../core/physics'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../disturbance'
 import { deflectVehicle, type WorldPerson } from '../people'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../wildlifeMarks'
@@ -54,6 +55,8 @@ export function guardWalker(game: Game, top: THREE.Group, root: THREE.Group, rad
       actor.radius = bounds.radius
       if (dt <= 0) return
       forEachActiveShot(shot)
+      // The buggy can travel 30 cm in one physics step. A busy frame may cover two.
+      actor.sweepSeconds = Math.min(2 * FIXED_DT, Math.max(FIXED_DT, dt))
       if (stepCreatureShield(state, actor, vehicles, now, faunaShieldBounce.value, bounce, undefined, cooldown, size)) {
         deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
       }
@@ -156,9 +159,7 @@ function movingShield(top: THREE.Group, root: THREE.Group) {
     bounds.rx = k * rx + .085
     bounds.ry = k * ry + .085
     bounds.rz = k * side + .085
-    // The hands swing along the long axis. Trimming that radius lets a
-    // fast buggy reach his coat between shield checks on the return walk.
-    bounds.radius = Math.max(bounds.rx, bounds.rz + .12)
+    bounds.radius = Math.max(bounds.rx * .85, bounds.rz + .12)
   }
   return { bounds, fit }
 }

@@ -42,6 +42,8 @@ export interface ShieldActor {
   z: number
   /** Tight horizontal contact radius (m), just beyond the animal's physical silhouette. */
   radius: number
+  /** Also test the incoming vehicle's path to the next contact check, in seconds. */
+  sweepSeconds?: number
   /**
    * True when the animal is currently protected by its own natural defensive state
    * (for example, a burrowed crab or a swimming beaver already safely underwater).
@@ -154,7 +156,17 @@ export function stepCreatureShield(
     const contactReach = actor.radius + vRad
 
     const onHull = hullCooldown !== undefined && !!v.chassis
-    const beyondCircle = distSq > contactReach * contactReach
+    let beyondCircle = distSq > contactReach * contactReach
+    if (beyondCircle && actor.sweepSeconds && v.vx !== undefined && v.vz !== undefined) {
+      // Closest point on the next step. A fast car passing alongside
+      // must not bounce just because it travels a long way in one tick.
+      const toward = -(dx * v.vx + dz * v.vz)
+      if (toward > 0) {
+        const t = Math.min(actor.sweepSeconds, toward / (v.vx * v.vx + v.vz * v.vz))
+        const x = dx + t * v.vx, z = dz + t * v.vz
+        if (x * x + z * z <= contactReach * contactReach) beyondCircle = false
+      }
+    }
     if (beyondCircle && !onHull) continue
 
     const hasVel = Number.isFinite(v.vx) && Number.isFinite(v.vz)
