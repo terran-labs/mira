@@ -81,13 +81,15 @@ type Scalar = THREE.Node<'float'>
 // scutes, four costals per side and eleven little marginal plates per side.
 // x is distance from the tail, v follows the arc from the ridge to the rim.
 function scutes(x: Scalar, v: Scalar, seed: Scalar, pixel: Scalar) {
-  const row = x.mul(5).toVar()
-  const edge = v.sub(.145).sub(cos(row.mul(Math.PI*2)).mul(.028)).toVar()
+  // The vertebrals widen in the middle of each plate. The three joins
+  // between costals meet the middle of a vertebral and fan out to the rim.
+  const row = x.mul(5).add(v.mul(v).mul(1.4).mul(sin(x.mul(Math.PI)))).toVar()
+  const edge = v.sub(.137).add(cos(row.mul(Math.PI*2)).mul(.011)).toVar()
   const rim = v.sub(.408).add(abs(x.sub(.5)).pow(4).mul(1.35)).toVar()
   const central = edge.lessThan(0), margin = rim.greaterThan(0)
   const columns = margin.select(11,central.select(5,4)).toVar()
-  const sweep = margin.select(float(0),central.select(v.mul(v).mul(5),v.sub(.245).mul(.98)))
-  const u = x.mul(columns).add(sweep.mul(sin(x.mul(Math.PI)))).toVar()
+  const fan = smoothstep(.14,.41,v).oneMinus().mul(.21).mul(sin(x.mul(Math.PI*2)))
+  const u = margin.select(x.mul(11),central.select(row,x.mul(4).sub(fan))).toVar()
   const across = fract(u).sub(.5).div(columns).toVar()
   const along = v.sub(margin.select(.466,central.select(0,.277))).toVar()
   const border = min(abs(edge),abs(rim))
@@ -104,11 +106,11 @@ function scutes(x: Scalar, v: Scalar, seed: Scalar, pixel: Scalar) {
   const angle = atan(along,across.add(.00001))
   const rays = angle.mul(11).add(phase).add(radius.mul(31)).toVar()
   const rayFade = smoothstep(pixel.mul(4),pixel.mul(11).add(.0001),radius)
-  const gold = sin(rays).mul(.15).add(cos(rays.mul(2).add(phase)).mul(.06)).mul(rayFade)
+  const gold = sin(rays).mul(.045).add(cos(rays.mul(2).add(phase)).mul(.015)).mul(rayFade)
   const sun = gold.add(.44).add(sin(phase).mul(.17))
   const plate = blend(vec3(.46,.44,.58),vec3(1.72,1.33,.8),sun)
   const edgeLight = smoothstep(.422,.492,v)
-  const tint = blend(blend(plate,vec3(.19,.16,.14),seam),vec3(1.15,.93,.65),edgeLight)
+  const tint = blend(blend(plate,vec3(.28,.24,.20),seam),vec3(1.15,.93,.65),edgeLight)
   const mean = blend(vec3(...shellMean),vec3(...rimMean),smoothstep(.34,.44,v))
   return vec4(blend(vec3(1),tint.div(mean),fade),ridge.mul(fade).mul(.00057))
 }
