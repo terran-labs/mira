@@ -430,8 +430,10 @@ describe('a link to an animal', () => {
               // Eleven seconds on every cover lifts in one instant, with word of where everybody is.
               const again = slots.map(slot => start(slot, there(slot), cars[slot], 11))
               apart(again, 'all heard from, all at once')
-              const moved = again.filter((car, slot) => car && cars[slot] && wrapDistance(car.x, car.z, cars[slot]!.x, cars[slot]!.z, size) > .5).length
-              if (moved) wrong.push(`${say}: ${moved} left a place that was still clear`)
+              for (const [slot, car] of again.entries()) {
+                const from = cars[slot], far = car && from ? wrapDistance(car.x, car.z, from.x, from.z, size) : 0
+                if (far > .5) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal`)
+              }
               if (!cars[0]) continue
               // Two who know of the first one, and not of each other.
               for (const [a, b] of [[1, 2], [3, 7], [4, 11]]) apart([cars[0], start(a, [cars[0]]), start(b, [cars[0]])], `slots ${a} and ${b} know of the first only`)

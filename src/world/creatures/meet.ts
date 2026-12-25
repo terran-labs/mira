@@ -865,6 +865,8 @@ const mod = (n: number, by: number): number => (n % by + by) % by, numberOf = (s
 const PLACE = 7.05
 /** How far from the lens a vehicle may be put, metres, short of where the hold lets the lens go, and how far with no lens. */
 const SEAT_REACH = LINK_POSE_FAR - 3, SEAT_FAR = 130
+/** How far an animal may walk on, metres, between the first look and the one as the cover lifts. */
+const WALKS_ON = 8
 /** The room kept from the places a first visitor may have been given meanwhile, on whichever screen, metres. */
 const FIRST_ROOM = APART + 1
 /**
@@ -956,6 +958,7 @@ function ownSeat({ slot, mine, spot, met, away, its, cars, crowd, aspect, ground
     if (!cameraRoom(ground, car.x, car.y, car.z, put(car, undefined).look)) price += 50
     if (pose && !hidden(car)) price += 400
     if (pose && lens > SEAT_REACH) price += 2000
+    else if (lens > SEAT_REACH - WALKS_ON) price += 30
     return price + lens
   }
   /** The places near, with what each costs before anybody is heard from: the same for all who ask, whatever their screen. */
@@ -986,7 +989,7 @@ function ownSeat({ slot, mine, spot, met, away, its, cars, crowd, aspect, ground
   const beside = (but: { x: number; z: number }) => own().filter(p => off(p, but) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z }))
   if (mine) {
     // Off everybody as they stand and walk while it is looked at. Where they go a minute from now is no reason to move anybody.
-    const y = footing(ground, mine.x, mine.z, EASY, MEET_BERTH), stays = Number.isFinite(y) && !taken(mine, APART - .5) && off(mine, met) <= SEAT_REACH && [...family, ...met.looks ?? []].every(one => off(one, mine) >= WAY_ROOM)
+    const y = footing(ground, mine.x, mine.z, EASY, MEET_BERTH), stays = Number.isFinite(y) && !taken(mine, APART - .5) && off(mine, met) <= SEAT_REACH + WALKS_ON && [...family, ...met.looks ?? []].every(one => off(one, mine) >= WAY_ROOM)
     if (stays) return { spot: pictured({ x: near(mine.x), y, z: near(mine.z) }), how: ', where they stood', beside: beside(mine) }
   }
   if (numberOf(slot) === 0 && !heard) return { spot, how: '', beside: beside(spot) }
