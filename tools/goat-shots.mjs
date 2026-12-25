@@ -397,8 +397,10 @@ try {
       const { data, fauna } = window.mira.terrain, made = [...data.graniteShelves ?? [], ...data.goatLedges ?? []]
       return fauna.goats.bands().homes.findIndex(home => made.some(at => at.x === home.x && at.z === home.z))
     })
+    /** Whether a take is to be filmed at this hour. */
+    const wanted = (at, hour) => !at || at.split('+').map(Number).includes(hour)
     for (const hour of HOURS) for (const [name, own = BAND, at] of TAKES.map(take => take.split('@'))) {
-      if (name === 'start' || (at && !at.split('+').map(Number).includes(hour))) continue
+      if (name === 'start' || !wanted(at, hour)) continue
       const asked = own === 'shelf' ? shelf : Number(own)
       if (asked < 0) { failed++; console.log(JSON.stringify({ size, name, error: 'no band lives on a shelf here' })); continue }
       if (band !== asked) {
@@ -458,7 +460,7 @@ try {
     }
     await page.close()
     // What the link shows: the animal's own world and the first view of it, with nothing chosen here but the hour. A room named in it would choose the world.
-    if (TAKES.some(take => take.startsWith('start'))) for (const hour of HOURS) {
+    for (const hour of HOURS) if (TAKES.map(take => take.split('@')).some(([name, , at]) => name === 'start' && wanted(at, hour))) {
       const { page, errors } = await open(size, 'meet=goat', hour)
       await ticks(page, 90)
       await page.evaluate(() => { const canvas = window.mira.game.renderer.domElement; for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden' })

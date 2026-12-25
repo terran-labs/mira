@@ -12,6 +12,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
 import { CliffRock } from '../../src/world/terrain/alpineCliffs/cliffRock'
+import { buildKnob } from '../../src/world/terrain/alpineCliffs/meadow'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { goatTrailWidth } from '../../src/world/terrain/goatTrails/GoatTrails'
 import { goatTrailLines, trailLedges } from '../../src/world/terrain/goatTrails/lines'
@@ -32,11 +33,13 @@ describe.each([[7, 2], [23, 2], [29, 1]])('on Alpine seed %i, revision %i', (see
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   // The cliffs as the game builds them. With streamed colliders nothing asks for the physics world.
   const cliffs = new TerrainOutcroppings(new THREE.Scene(), {} as never, sampler, new THREE.PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, true)
-  const walls = composeBands(sampler, plantAlpineOutcroppings(data, sampler)), shell = buildButtress(0)
+  const walls = composeBands(sampler, plantAlpineOutcroppings(data, sampler))
+  /** The walls, and the knobs of the meadows (#1033), each with the shell they are drawn with. */
+  const shells = ([[buildButtress(0), wall => !wall.variant], [buildKnob(0), wall => !!wall.variant]] as [shell: THREE.BufferGeometry, own: (wall: (typeof walls)[number]) => boolean][])
   /** The points this far over the ground that are inside a cliff, by counting crossings of its shell: not the way the animals ask. */
   const inside = (spots: readonly (readonly [x: number, z: number])[], over: number) => {
     const points = spots.map(([x, z]) => ({ x, y: ground(x, z) + over, z, sy: 0 })) as unknown as GraniteInstance[]
-    const free = new Set(outsideCliffs(points, walls, shell, data.size))
+    const free = new Set(shells.reduce((left, [shell, own]) => outsideCliffs(left, walls.filter(own), shell, data.size), points))
     return points.filter(point => !free.has(point)).map(({ x, z }) => `${x.toFixed(0)}, ${z.toFixed(0)}`)
   }
   const bands = planGoats(data, sampler, TUNING, openGround(data, [cliffs]))
@@ -63,10 +66,11 @@ describe.each([[7, 2], [23, 2], [29, 1]])('on Alpine seed %i, revision %i', (see
   it('goats keep out of the cliffs that stand now, not those that stood when the world was made', () => {
     const spots = walls.flatMap(({ x, z }) => [-12, -6, 0, 6, 12].map(d => [x + d, z] as const))
     const rock = (of: (x: number, z: number, r: number) => boolean) => spots.map(([x, z]) => of(x, z, 1))
-    const before = rock((x, z, r) => cliffs.rockOver(x, z, r)), left = walls.filter((_, k) => k % 2 > 0), fresh = new CliffRock(left, shell, sampler)
+    const before = rock((x, z, r) => cliffs.rockOver(x, z, r)), left = walls.filter((_, k) => k % 2 > 0)
+    const fresh = shells.map(([shell, own]) => new CliffRock(left.filter(own), shell, sampler))
     Object.assign(cliffs, { items: left })
     const now = rock((x, z, r) => cliffs.rockOver(x, z, r))
-    expect(now).toEqual(rock((x, z, r) => fresh.over(x, z, r)))
+    expect(now).toEqual(rock((x, z, r) => fresh.some(rock => rock.over(x, z, r))))
     expect(now, 'half the cliffs gone').not.toEqual(before)
   })
 })
