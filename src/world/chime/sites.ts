@@ -95,6 +95,8 @@ export function chimeSites(terrain: ChimeTerrain): ChimeSite[] {
           const sx = px + Math.cos(a) * PLATE_HALF * 1.3, sz = pz + Math.sin(a) * PLATE_HALF * 1.3, sy = terrain.heightAt(sx, sz)
           if (!Number.isFinite(sy) || Math.abs(sy - py) > 0.3 || liquid(sx, sz) > sy - 1) ok = false
         }
+        // The plate leans low toward the driver: the ground there must not rise to meet its lip.
+        if (terrain.heightAt(px + fx * PLATE_HALF, pz + fz * PLATE_HALF) - py > 0.08) ok = false
         low = Math.min(low, py); high = Math.max(high, py)
         plates.push({ x: px, y: py, z: pz })
       }

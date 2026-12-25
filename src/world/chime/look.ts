@@ -22,15 +22,15 @@ type N = any // TSL node
 
 export { PLATE_HALF }
 /** Height of the ball joint the plate leans on, above the ground. */
-export const PIVOT_HEIGHT = 0.7
+export const PIVOT_HEIGHT = 0.45
 /** Height of the plate's top face above the joint, along the plate's own up. */
 export const PLATE_RISE = 0.22
 /** Thickness of the glass at the plate's middle, for its collider. */
 export const PLATE_THICK = 0.12
 /** The stem's widest part above the foot, for its collider. */
 export const STEM_RADIUS = 0.12
-/** A texture coordinate that means "not the ash face": the stand, the rim's outside, the underside. */
-const OFF_FACE = 4
+/** Texture coordinates that mean "not the ash face": the rim's outside and underside, and the stand. */
+const OFF_FACE = 2, STAND = 4
 /** Ash on a silent plate, as a share of a full line's cover. */
 const LOOSE_COVER = 0.3
 /** The drift clock wraps every CLOCK_WRAP seconds; every drift rate is a whole number of turns in that time, so the wrap is seamless. */
@@ -67,25 +67,26 @@ function outline(theta: number): number {
   return PLATE_HALF / Math.pow(Math.pow(c, PLATE_ROUNDING) + Math.pow(s, PLATE_ROUNDING), 1 / PLATE_ROUNDING)
 }
 
-/** The slab's section from its middle out over the rim and back underneath: share of the outline, metres below the top face. */
+/** The slab's section from its middle out over the rim and back underneath: share of the outline, metres above the top face. */
 const SLAB_NEAR: readonly (readonly [number, number])[] = [
-  [0.25, 0], [0.5, 0], [0.75, 0], [0.93, 0],
-  [0.95, 0.014], [0.975, 0.024], [1, 0.004], [0.992, -0.028], [0.95, -0.046],
+  [0.25, 0], [0.5, 0], [0.75, 0], [0.9, 0],
+  [0.92, 0.003], [0.94, 0.01], [0.96, 0.018], [0.98, 0.022], [0.995, 0.014], [1, -0.004], [0.99, -0.028], [0.95, -0.046],
   [0.8, -0.072], [0.5, -0.1], [0.2, -0.114],
 ]
 const SLAB_FAR: readonly (readonly [number, number])[] = [[0.93, 0], [1, 0.006], [0.95, -0.046], [0.5, -0.1]]
 /** Rings of the section that are the ash face. */
-const FACE_RINGS = { near: 5, far: 1 } as const
+const FACE_RINGS = { near: 7, far: 1 } as const
 
 interface Soup { position: number[]; normal: number[]; uv: number[]; index: number[] }
 
 function appendSlab(soup: Soup, detail: PlateDetail, place: (v: THREE.Vector3, normal: boolean) => void): void {
-  const rings = detail === 'near' ? SLAB_NEAR : SLAB_FAR, segments = detail === 'near' ? 72 : 20
+  const rings = detail === 'near' ? SLAB_NEAR : SLAB_FAR, segments = detail === 'near' ? 84 : 20
   const face = FACE_RINGS[detail]
   const pos: number[] = [0, 0, 0], uvs: number[] = [0, 0], idx: number[] = []
   for (let i = 0; i < rings.length; i++) {
     for (let j = 0; j < segments; j++) {
-      const theta = (j / segments) * Math.PI * 2, r = outline(theta) * rings[i][0]
+      // Closer together round the corners, where the outline turns, so none shows a straight edge.
+      const t = (j / segments) * Math.PI * 2, theta = t + 0.15 * Math.sin(4 * t), r = outline(theta) * rings[i][0]
       const x = Math.cos(theta) * r, z = Math.sin(theta) * r
       pos.push(x, rings[i][1], z)
       if (i < face) uvs.push(x / PLATE_HALF, z / PLATE_HALF)
@@ -134,7 +135,7 @@ function appendLathe(soup: Soup, profile: readonly (readonly [number, number])[]
     soup.position.push(v.x, v.y, v.z)
     place(v.set(nor.getX(i), nor.getY(i), nor.getZ(i)), true)
     soup.normal.push(v.x, v.y, v.z)
-    soup.uv.push(OFF_FACE, OFF_FACE)
+    soup.uv.push(STAND, STAND)
   }
   for (let i = 0; i < idx.count; i++) soup.index.push(base + idx.getX(i))
   lathe.dispose()
@@ -164,7 +165,7 @@ export function buildPlateGeometry(detail: PlateDetail, tilt: number): THREE.Buf
     stem.push([ball * Math.cos(phi), h + ball * Math.sin(phi)])
   }
   if (detail === 'near') {
-    appendLathe(soup, stem, 34, 28, upright)
+    appendLathe(soup, stem, 26, 28, upright)
     // The boss under the plate: it flares from the ball into the glass, leaning with the plate.
     appendLathe(soup, [[0.085, 0.02], [0.09, 0.06], [0.15, 0.1], [0.27, PLATE_RISE - 0.09]], 8, 28, leaning)
   } else {
@@ -202,16 +203,22 @@ export function buildGrainGeometry(): THREE.InstancedBufferGeometry {
   return geometry
 }
 
-interface GlassLook { glass: [number, number, number]; rough: number; glow: [number, number, number]; ash: [number, number, number]; clear: boolean }
+interface GlassLook {
+  glass: [number, number, number]; rough: number; ash: [number, number, number]; clear: boolean
+  /** The light in the rim, the veins of the stand and, at `face` of its strength, under the ash. */
+  glow: [number, number, number]; face: number
+  /** The ember light the ash itself holds, so a sign reads pale on dark glass by night as by day. */
+  ember: [number, number, number]
+}
 
 /** The three looks offered to the owner (chime.plateLook). */
 export const GLASS_LOOKS: readonly GlassLook[] = [
   // 1 Black obsidian over ember light.
-  { glass: [0.012, 0.012, 0.018], rough: 0.07, glow: [1, 0.3, 0.05], ash: [0.46, 0.45, 0.43], clear: false },
+  { glass: [0.012, 0.012, 0.018], rough: 0.07, glow: [1, 0.3, 0.05], face: 0.012, ash: [0.46, 0.45, 0.43], ember: [0.1, 0.062, 0.036], clear: false },
   // 2 Smoked see-through glass with magenta veins.
-  { glass: [0.02, 0.012, 0.028], rough: 0.05, glow: [1, 0.1, 0.5], ash: [0.46, 0.45, 0.43], clear: true },
+  { glass: [0.02, 0.012, 0.028], rough: 0.05, glow: [1, 0.1, 0.5], face: 0.012, ash: [0.46, 0.45, 0.43], ember: [0.1, 0.066, 0.07], clear: true },
   // 3 Milky opal: pale glass, so its ash is dark.
-  { glass: [0.62, 0.6, 0.56], rough: 0.3, glow: [0.6, 0.3, 0.15], ash: [0.07, 0.065, 0.06], clear: false },
+  { glass: [0.62, 0.6, 0.56], rough: 0.3, glow: [0.7, 0.5, 0.34], face: 0.07, ash: [0.07, 0.065, 0.06], ember: [0, 0, 0], clear: false },
 ]
 
 export function glassLook(look: number): GlassLook {
@@ -244,15 +251,14 @@ export function createChimeLook(look: number, curved: boolean): ChimeLook {
 
   // How much ash the figure starting at `base` leaves at q (the plate's unit square times pi).
   const cover = (q: N, base: number, has: N): N => {
-    let energy: N = float(0)
+    let moved: N = float(0)
     for (let i = 0; i < 4; i++) {
       const nm = figures[base + i], cw = figures[base + 4 + i]
       const first = cos(nm.x.mul(q.x)).mul(cos(nm.y.mul(q.y))).add(cw.z.mul(cos(nm.y.mul(q.x))).mul(cos(nm.x.mul(q.y))))
       const second = cos(nm.z.mul(q.x)).mul(cos(nm.w.mul(q.y))).add(cw.w.mul(cos(nm.w.mul(q.x))).mul(cos(nm.z.mul(q.y))))
-      const moved = cw.x.mul(first).add(cw.y.mul(second))
-      energy = energy.add(moved.mul(moved))
+      moved = moved.add(cw.x.mul(first)).add(cw.y.mul(second))
     }
-    return mix(float(LOOSE_COVER), exp(energy.mul(-LINE_SHARPNESS)), has)
+    return mix(float(LOOSE_COVER), exp(moved.mul(moved).mul(-LINE_SHARPNESS)), has)
   }
 
   const plate = new THREE.MeshStandardNodeMaterial({ roughness: spec.rough, metalness: 0 })
@@ -272,19 +278,20 @@ export function createChimeLook(look: number, curved: boolean): ChimeLook {
     })
     return amount
   })().toVar()
-  // The light inside the glass. Under the ash face it is one low even glow, so nothing but the
-  // ash draws a line there; fine veins wind through the rim, the underside and the stand.
+  // The light inside the glass. Under the ash it is a bare ember, so nothing but the ash draws a
+  // line there; the rolled rim holds an even glow, and fine veins wind through the stand alone.
   const faceRadius = pow(pow(abs(p.x), PLATE_ROUNDING).add(pow(abs(p.y), PLATE_ROUNDING)), 1 / PLATE_ROUNDING)
-  const offFace = smoothstep(0.88, 0.97, faceRadius)
+  const offFace = smoothstep(0.88, 0.98, faceRadius), stand = smoothstep(2.6, 4.4, faceRadius)
   const g = positionGeometry as N
   const veinNoise = fastNoise3(vec3(g.x.mul(1.7), g.y.mul(1.7).add(5.3), g.z.mul(1.7)))
-  const vein = float(1).sub(smoothstep(0, 0.07, abs(veinNoise))).mul(offFace)
+  const vein = float(1).sub(smoothstep(0, 0.07, abs(veinNoise))).mul(stand)
   const facing = clamp((normalView as N).dot(positionViewDirection), 0, 1)
   const rim = pow(float(1).sub(facing), 3)
-  const glassColour = vec3(...spec.glass), ashColour = vec3(...spec.ash), glowColour = vec3(...spec.glow)
+  const glassColour = vec3(...spec.glass), ashColour = vec3(...spec.ash), glowColour = vec3(...spec.glow), ember = vec3(...spec.ember)
   plate.colorNode = mix(glassColour, ashColour, ash)
   plate.roughnessNode = mix(float(spec.rough), float(0.95), ash)
-  plate.emissiveNode = glowColour.mul(glow).mul(vein.mul(0.9).add(mix(float(0.11), float(0.04), offFace)).add(rim.mul(0.25))).mul(float(1).sub(ash.mul(0.94)))
+  const light = vein.mul(0.3).add(mix(float(spec.face), float(0.05), offFace)).add(rim.mul(0.2))
+  plate.emissiveNode = mix(glowColour.mul(light), ember, ash).mul(glow)
   if (spec.clear) {
     plate.transparent = true
     plate.depthWrite = false
@@ -316,6 +323,7 @@ export function createChimeLook(look: number, curved: boolean): ChimeLook {
   const c = (uv() as N).sub(0.5).mul(2)
   const soft = clamp(float(1).sub(c.dot(c)), 0, 1)
   grains.colorNode = ashColour.mul(seed.w.mul(0.35).add(0.95))
+  grains.emissiveNode = ember.mul(seed.w.mul(0.5).add(0.75)).mul(glow)
   grains.opacityNode = soft.mul(soft).mul(0.9).mul(meta.w)
   if (curved) applyCurve(grains)
 

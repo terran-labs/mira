@@ -5,8 +5,8 @@
  * with a pattern of still lines (the figures Chladni found with sand and a violin bow). A note
  * drives every resonance by how close it is in pitch, and the plate's motion is their sum. Ash
  * leaves the glass that moves and stays on the glass that is still, so the figure is where that
- * sum is zero. A chord is several notes at once: the ash stays only where every note is still,
- * which is a figure that belongs to none of them.
+ * sum is zero. A chord is several notes at once, sung in step: their motions add, and the still
+ * lines of that sum are a figure that belongs to none of them.
  *
  * The figure is a pure function of the plate's tuning and the frequencies, in plain arithmetic,
  * so the same note writes the same sign on every device and for every player in a room.
@@ -104,10 +104,10 @@ export function figureFor(tuning: PlateTuning, notes: readonly PlateNote[] | nul
   if (kept.length > MAX_NOTES) kept.length = MAX_NOTES
   kept.sort((a, b) => a.hz - b.hz || a.gain - b.gain)
 
-  // The loudest note moves the glass fully. Notes add: a chord leaves less glass still than any of its notes.
-  let loudest = 0
-  for (const k of kept) loudest = Math.max(loudest, k.gain)
-  const level = 1 / loudest
+  // One note moves the glass fully. A chord is levelled by its notes' combined power, so its lines are as fine as one note's.
+  let power = 0
+  for (const k of kept) power += k.gain * k.gain
+  const level = 1 / Math.sqrt(power)
   const data = new Float64Array(MAX_NOTES * NOTE_STRIDE)
   const modes = tuning.modes
   let key = `${tuning.seed}`
@@ -143,20 +143,20 @@ export function figureFor(tuning: PlateTuning, notes: readonly PlateNote[] | nul
 }
 
 /**
- * How hard the glass moves at (x, y) on the plate's unit square, averaged over time: 0 still,
- * up to 1 for each note sounding. The shaders compute the same sum from the same numbers.
+ * How hard the glass moves at (x, y) on the plate's unit square: 0 still, up to 1 for each note
+ * sounding. The notes' motions add before they are squared; adding their energies instead leaves
+ * a chord still only at points, and its ash in dots. The shaders compute the same sum.
  */
 export function energyAt(figure: Figure, x: number, y: number): number {
   const d = figure.data, px = Math.PI * x, py = Math.PI * y
-  let e = 0
+  let moved = 0
   for (let i = 0; i < figure.count; i++) {
     const o = i * NOTE_STRIDE
     const n1 = d[o], m1 = d[o + 1], n2 = d[o + 2], m2 = d[o + 3]
-    const w = d[o + 4] * (Math.cos(n1 * px) * Math.cos(m1 * py) + d[o + 6] * Math.cos(m1 * px) * Math.cos(n1 * py))
+    moved += d[o + 4] * (Math.cos(n1 * px) * Math.cos(m1 * py) + d[o + 6] * Math.cos(m1 * px) * Math.cos(n1 * py))
       + d[o + 5] * (Math.cos(n2 * px) * Math.cos(m2 * py) + d[o + 7] * Math.cos(m2 * px) * Math.cos(n2 * py))
-    e += w * w
   }
-  return e
+  return moved * moved
 }
 
 /** The plate's outline in its own coordinates (-1..1): a square with blown, rounded corners. */
@@ -242,12 +242,12 @@ export function settleGrains(figure: Figure, homes: Float32Array, out?: Float32A
     const c1 = d[o + 4], c2 = d[o + 5], s1 = d[o + 6], s2 = d[o + 7]
     for (let iy = 0; iy <= GRID; iy++) {
       for (let ix = 0; ix <= GRID; ix++) {
-        const w = c1 * (cosTable[n1 + ix] * cosTable[m1 + iy] + s1 * cosTable[m1 + ix] * cosTable[n1 + iy])
+        energyGrid[iy * W + ix] += c1 * (cosTable[n1 + ix] * cosTable[m1 + iy] + s1 * cosTable[m1 + ix] * cosTable[n1 + iy])
           + c2 * (cosTable[n2 + ix] * cosTable[m2 + iy] + s2 * cosTable[m2 + ix] * cosTable[n2 + iy])
-        energyGrid[iy * W + ix] += w * w
       }
     }
   }
+  for (let i = 0; i < energyGrid.length; i++) energyGrid[i] *= energyGrid[i]
   const h = 1 / GRID
   for (let i = 0; i < count; i++) {
     const ho = i * HOME_STRIDE
@@ -258,7 +258,7 @@ export function settleGrains(figure: Figure, homes: Float32Array, out?: Float32A
       const gx = (sampleGrid(x + h, y) - sampleGrid(x - h, y)) / (2 * h)
       const gy = (sampleGrid(x, y + h) - sampleGrid(x, y - h)) / (2 * h)
       // A Newton step toward the still line, held short so a grain creeps and never leaps a line.
-      // The floor under the slope stops a grain in a chord's shallow hollows, where no glass is quite still.
+      // The floor under the slope keeps the step finite where the glass is level.
       const scale = e / (gx * gx + gy * gy + 0.05)
       let dx = -gx * scale, dy = -gy * scale
       const len = Math.sqrt(dx * dx + dy * dy)
@@ -269,7 +269,8 @@ export function settleGrains(figure: Figure, homes: Float32Array, out?: Float32A
     // A little of its own scatter, so a line of ash has a soft width and is not a wire.
     let u = x * 2 - 1 + (homes[ho + 2] - 0.5) * 0.034, v = y * 2 - 1 + (homes[ho + 3] - 0.5) * 0.034
     const r = plateRadius(u, v)
-    if (r > ASH_REACH) { u *= ASH_REACH / r; v *= ASH_REACH / r }
+    // Ash driven to the rim banks against it in a soft drift, not a drawn edge.
+    if (r > ASH_REACH) { const bank = ASH_REACH * (1 - 0.07 * homes[ho + 2]) / r; u *= bank; v *= bank }
     const ro = i * REST_STRIDE
     rest[ro] = Number.isFinite(u) ? u : homes[ho]
     rest[ro + 1] = Number.isFinite(v) ? v : homes[ho + 1]

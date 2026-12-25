@@ -15,7 +15,7 @@ export const chimePlates = defineParam<boolean>({ id: 'chime.plates', label: 'As
  */
 export const chimePlateLook = defineParam<number>({ id: 'chime.plateLook', label: 'Plate glass (1 obsidian, 2 smoked, 3 opal)', group: GROUP, scope: 'client', default: 1, min: 1, max: 3, step: 1, choices: [1, 2, 3], deferred: true })
 /** Degrees the plate leans toward whoever approaches, so a driver reads it and not its edge. */
-export const chimePlateTilt = defineParam<number>({ id: 'chime.plateTilt', label: 'Plate lean (degrees)', group: GROUP, scope: 'client', default: 15, min: 0, max: 45, step: 1, deferred: true })
+export const chimePlateTilt = defineParam<number>({ id: 'chime.plateTilt', label: 'Plate lean (degrees)', group: GROUP, scope: 'client', default: 24, min: 0, max: 45, step: 1, deferred: true })
 /** The light inside the glass. */
 export const chimeGlow = defineParam<number>({ id: 'chime.glow', label: 'Light in the glass', group: GROUP, scope: 'client', default: 1, min: 0, max: 4, step: 0.05 })
 /** Grains of ash drawn on a plate near the camera. The level's row in PRESET_TABLE sets it. 0: the plate's own ash only. */
