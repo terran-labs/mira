@@ -35,7 +35,7 @@ describe('a paused game', () => {
     applyPlanet(world, SEED, { nameSeed: 1, fresh: true })
     const data = generateTerrain(SEED, currentTerrainSettings()), sampler = new HeightSampler(data)
     for (const family of CAST.filter(each => each.matches(data))) {
-      const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), game = { scene, camera, isPaused: false, add() {}, remove() {} }
+      const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), game = { scene, camera, worldInView: true, isPaused: false, add() {}, remove() {} }
       const cast = createCast({ data, sampler, game: game as unknown as Game, liquidHeightAt: () => 0,
         grove: { waterAt: (x: number, z: number) => sampler.heightAt(x, z) < 0 ? 0 : NaN, grottos: [] } }, [family])
       if (!cast) continue
@@ -45,6 +45,13 @@ describe('a paused game', () => {
         const wrong: string[] = []
         let seconds = 0, finer = 0, gone = 0, away = 0
         const frame = (dt: number) => { seconds += dt; clock += dt; cast.update(seconds) }
+        // The walker joins play only after the meadow search. Let the
+        // search finish before asking the camera to find a particular pose.
+        const forest = scene.getObjectByName('Alpine tree line')?.userData.fauna
+        if (forest) {
+          for (let i = 0; i < 2000 && !forest.trail; i++) cast.update(seconds)
+          expect(forest.trail, 'a forest crossing to visit while paused').toBeDefined()
+        }
         for (const name of names) {
           const root = scene.getObjectByName(name)!
           // Its joints. The soft shadow under it is a mesh of its own, laid on the ground only for a camera that is near.

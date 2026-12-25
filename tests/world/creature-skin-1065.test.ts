@@ -799,6 +799,9 @@ describe('nothing twitches', () => {
   it('in a leg that is stretched too far and then sat down on, until its bones lie level and past it', () => {
     const old = animal({ ...coat, batch: new FaunaBatch() }, new THREE.Group(), 'Sits down', false), at = newCreaturePose(4), v = new THREE.Vector3()
     LEGS.forEach((spec, i) => { Object.assign(at.feet[i], { x: spec.footX, y: 0, z: spec.footZ, hx: 1, hz: 0 }) })
+    // Supply flat ground so this tests a bending leg. Without tread, these
+    // unchained joints use the rigid meadow animals' original axes.
+    old.rig.tread = () => 0
     const shins = old.legs.map(leg => leg.lower), ends = new Set<boolean>()
     expect(jump(old.legs.flatMap(leg => [leg.upper, leg.lower, leg.cannon]), 3000, f => {
       at.y = .1 - .51 * f
