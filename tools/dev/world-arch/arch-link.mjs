@@ -72,7 +72,7 @@ const browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.en
 async function enter(name, query) {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage(), said = []
   page.on('pageerror', e => result.errors.push(`${name}: ${e.message}`))
-  page.on('console', m => { if (m.text().includes('?arch=1')) said.push(m.text()); if (m.type() === 'error') result.errors.push(`${name}: ${m.text()}`) })
+  page.on('console', m => { if (m.text().includes('?arch=1')) said.push(m.text()); if (m.text().startsWith('world arch: the entry waited')) console.log(`WAIT ${name}: ${m.text()}`); if (m.type() === 'error') result.errors.push(`${name}: ${m.text()}`) })
   await page.addInitScript({ content: `(${watchEntry})(${installShots})` })
   await page.goto(`${base}/?${query}&vehicle=buggy&autoplay=1`, { timeout: 60000 })
   try {
