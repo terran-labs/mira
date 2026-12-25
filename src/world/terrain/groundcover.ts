@@ -48,6 +48,7 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
+import { plateClearings } from '../chime/sites'
 import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
 import { lavaSurfaceAt, riverStripAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
@@ -1296,6 +1297,8 @@ class Layer {
         for (const pier of archPierPositions(a)) this.archPiers.push({ x: pier.x, z: pier.z, pr2, r: pr })
       }
     }
+    // Nothing grows on or just in front of a Chime plate, where it would stand across the sign (#1095).
+    for (const c of plateClearings(data)) this.archPiers.push({ x: c.x, z: c.z, pr2: c.radius * c.radius, r: c.radius })
   }
 
   private setActive(s: number, on: boolean): void {

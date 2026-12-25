@@ -61,7 +61,12 @@ export function clearOfPlates<P extends { x: number; z: number }>(data: TerrainD
   return plants.filter(p => !plates.some(at => wrapDistance(p.x, p.z, at.x, at.z, data.size) < PLATE_REACH + reach(p)))
 }
 
-/** One search a world: the drawing, the obstacle lists and the plants all ask. */
+/** The ground a plate keeps bare of small plants: itself and a strip in front, where a driver reads it from. */
+export function plateClearings(data: TerrainData): { x: number; z: number; radius: number }[] {
+  return chimeSites(data).flatMap(site => site.plates.map(p => ({ x: p.x + Math.sin(site.yaw) * 0.9, z: p.z + Math.cos(site.yaw) * 0.9, radius: 2.5 })))
+}
+
+/** One search a world: the drawing, the obstacle lists and every kind of plant ask. */
 const found = new WeakMap<TerrainData, readonly ChimeSite[]>()
 
 function seeded(seed: number): () => number {
