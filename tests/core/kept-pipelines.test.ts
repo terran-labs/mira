@@ -179,6 +179,27 @@ describe('a second visit', () => {
     expect((await enter(visit(async () => backend(table)), 'alpine', world)).report).toMatchObject({ from: 'own', handed: 60, wasted: [] })
   })
 
+  it('never holds the entry up, nor the save after it, when the page gets no more frames halfway (a tab in the background)', async () => {
+    const table: Table = new Map(), world = Array.from({ length: 30 }, (_, i): [string, string] => [`thing${i}`, `let x = ${i}.0;`])
+    await enter(visit(async () => backend(table)), 'alpine', world)
+    const v = visit(async () => backend(table)), report = v.kept.tap('2-0', 'alpine', '7')
+    for (let i = 0; i < 25; i++) { await real(2); await vi.advanceTimersByTimeAsync(16) }
+    const before = v.native.pipelines.length
+    expect(before).toBeGreaterThan(0)
+    expect(before).toBeLessThan(30)
+    vi.stubGlobal('requestAnimationFrame', () => {})
+    await real(5)
+    await vi.advanceTimersByTimeAsync(60000)
+    // The entry asks for everything itself, and is answered without the rest of the list.
+    await Promise.all(world.map(([name, body]) => v.ask(name, body)))
+    expect(new Set(v.native.pipelines).size).toBe(30)
+    expect(v.native.pipelines).toHaveLength(30)
+    v.kept.entered('2-0', 'alpine', '7')
+    await v.settle()
+    expect(report.used).toBe(report.handed)
+    expect(report.storeBytes).toBeGreaterThan(0)
+  })
+
   it('hands over nothing once the way in is over', async () => {
     const table: Table = new Map()
     await enter(visit(async () => backend(table)))
