@@ -110,6 +110,12 @@ describe('the link', () => {
     expect(link.take(world(() => start, hours))).toBe(start)
     expect(hours.length).toBeGreaterThan(0)
     expect(link.take(world(() => start, hours))).toBeUndefined()
+    // Asked once more when somebody else was heard from after it was taken: they are told to the search, and the hour is left alone.
+    const heard = [{ x: 1, y: 0, z: 1 }], asked = vi.fn((_animal: string, _aspect?: number, _others?: unknown) => start), before = hours.length
+    expect(link.again({ ...world(() => start, hours), terrain: { size: 2048, wrapSize: 2048, meetStart: asked }, others: heard })).toBe(start)
+    expect(asked.mock.calls.map(call => call[2])).toEqual([heard])
+    expect(hours.length).toBe(before)
+    expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).again(world(() => start))).toBeUndefined()
     const guest: number[] = []
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => start, guest, false))).toBe(start)
     expect(guest).toEqual([])
@@ -149,7 +155,7 @@ describe('on Glacial', () => {
   const visit = (at: typeof worlds[number], animal: MeetAnimal, aspect: number, time?: number) => {
     const lines: string[] = [], link = readLinkStart(new URLSearchParams(`meet=${animal}${time === undefined ? '' : `&time=${time}`}`), line => lines.push(line))
     const start = link.take({
-      terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, t => at.family.whereabouts!(name, t), T, at.ground, shape) },
+      terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, (t, who = name) => at.family.whereabouts!(who, t), T, at.ground, shape) },
       // An hour that is set is anchored at now, as the game's own clock does it (`bindDayClock`).
       opens: true, aspect, setHour: planet => { sunTimeOfDay.value = planet; sunDayEpoch.value = T },
     })

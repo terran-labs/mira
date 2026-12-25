@@ -33,7 +33,7 @@ try {
   await page.evaluate(() => {
     const { params, game } = window.mira
     // The shell's own manual change (Shell.ts), as a player's: in play it applies the level behind
-    // its veil, with the climb's preparation (Game.prepareClimbedLevel). Replacing it with a bare
+    // its veil, with its preparation (Game.warmVisibleQuality). Replacing it with a bare
     // apply climbs in play unprepared, which no player does, and builds what that preparation would.
     game.quality.setAuto(false)
     params.set('bots.keepCount', true); params.set('bots.fleet', 1); params.set('sun.timeOfDay', 23); params.set('sun.dayLength', 0)

@@ -19,6 +19,7 @@ import { ICE_FAMILY } from './iceFauna'
 import type { Whereabouts } from './meet'
 import { MIRE_CAST } from './mireFauna'
 import { VOLCANIC_CAST } from './volcanicFauna'
+import { createGardener } from './waft/garden'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 
 export interface CastMember {
@@ -40,6 +41,7 @@ export interface CastFamily {
  * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
   ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
+  { id: 'waft', matches: MIRE_CAST.matches, create: createGardener },
 ]
 
 export interface CastHandle extends CastMember {
