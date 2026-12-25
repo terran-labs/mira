@@ -33,7 +33,7 @@ export const newWhalePose = (): WhalePose => ({
 })
 export const newFoxPose = (): FoxPose => ({
   headYaw: 0, headPitch: 0, headRoll: 0, blink: 0, stride: 0, gait: 0, crouch: 0, pounce: 0, curl: 0,
-  tailLift: 0, tailSway: 0, ears: 0, playBow: 0,
+  tailLift: 0, tailSway: 0, ears: 0, playBow: 0, snow: 0,
 })
 
 const at = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
@@ -378,7 +378,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   const v = wrap(t + file.offset - trailStart - lagT, file.period)
   const lastGap = file.members[file.members.length - 1].gap
   pose.blink = blinkAt(t, which * 2.1)
-  pose.gait = 0; pose.crouch = 0; pose.pounce = 0; pose.curl = 0; pose.playBow = 0; pose.ears = 0.3; pose.stride = 0
+  pose.gait = 0; pose.crouch = 0; pose.pounce = 0; pose.curl = 0; pose.snow = 0; pose.playBow = 0; pose.ears = 0.3; pose.stride = 0
   pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
   pose.tailLift = 0; pose.tailSway = 0.2 * Math.sin(t * 1.1 + which)
   body.roll = 0; body.pitch = 0
@@ -470,6 +470,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     } else {
       pose.crouch = 0.5 * ease((s - 7.5) / 1)
       pose.ears = 0.5
+      pose.curl = ease((s-8)/1.4) * ease((round.stay-s)/1.4)
       body.act = 'rest'
     }
     body.y = world.ground(body.x, body.z)
@@ -502,6 +503,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.y = world.ground(body.x, body.z) + 0.05 // the head is in the snow, the body is not
     body.pitch = -1.2
     pose.pounce = 1
+    pose.snow = 1
     pose.tailLift = 0.9
     pose.tailSway = 0.8 * Math.sin(t * 10) // tail waving above the snow
     body.act = 'leap'
@@ -511,6 +513,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.x = lx + hx * back; body.z = lz + hz * back
     const k = s - listen - leap - buried
     // The shake: a full-body shiver, then a look round, pleased with itself.
+    pose.snow = 1-ease((k-.23)/.72)
     pose.headRoll = k < 1 ? 0.5 * Math.sin(k * 30) * (1 - k) : 0
     pose.headYaw = k >= 1 ? 0.6 * Math.sin(k * 0.8) : 0
     pose.tailSway = k < 1 ? 0.9 * Math.sin(k * 26) : 0.3 * Math.sin(t)
