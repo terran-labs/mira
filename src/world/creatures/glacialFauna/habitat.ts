@@ -26,6 +26,7 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { planCreatures, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
 import { nearCavern } from '../../terrain/caves/cavernLayout'
+import { riverEdgeDistance } from '../../terrain/forest'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { laidOnce, madeGround } from '../../terrain/madeGround'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
@@ -94,13 +95,15 @@ const ROUND = [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1]
 
 interface Site { x: number; z: number; score: number; order: number; kind: ResidentHome['kind'] }
 
-/** Everything built or hollow, as discs nobody lives on or walks through. */
+/** Everything built, hollow or poured, as discs nobody lives on or walks through. */
 function builtDiscs(data: TerrainData): { x: number; z: number; r: number }[] {
   return [
     ...(data.caves ?? []).map(c => ({ x: c.x, z: c.z, r: c.clearRadius + 4 })),
     ...(data.arches ?? []).map(a => ({ x: a.x, z: a.z, r: a.halfSpan + 2 * a.pierRadius })),
     ...(data.spaceBases ?? []).map(b => ({ x: b.x, z: b.z, r: Math.max(b.footprintRadius, b.gradeRadius ?? 0) + 8 })),
     ...(data.inlandLakes ?? []).map(l => ({ x: l.x, z: l.z, r: l.radius + 4 })),
+    // A pond somebody poured (#542).
+    ...data.lava.pools.filter(p => p.player).map(p => ({ x: p.x, z: p.z, r: p.radius + 4 })),
     ...(data.monument ? [{ x: data.monument.x, z: data.monument.z, r: data.monument.radius + 6 }] : []),
   ]
 }
@@ -122,6 +125,7 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
   const reach = laidOnce(sampler, 'glacial-reach', () => drivableReach(made, madeGround(sampler)))
   const built = builtDiscs(data)
   const pads = data.layout.spawns
+  const drawn = data.lava.rivers.filter(r => r.player), rivers = { ...data, lava: { ...data.lava, rivers: drawn } }
   const roadIn = (world: TerrainData, x: number, z: number) => {
     const i = Math.min(data.resolution - 1, Math.max(0, Math.round((wrapCoord(x, size) + half) / data.cell)))
     const j = Math.min(data.resolution - 1, Math.max(0, Math.round((wrapCoord(z, size) + half) / data.cell)))
@@ -136,6 +140,7 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
     if (roadIn(data, x, z) < ROAD_FLAT_HALF + 2 + r) return false
     for (const p of pads) if (apart(x, z, p.x, p.z) < 40 + r) return false
     for (const b of built) if (apart(x, z, b.x, b.z) < b.r + r) return false
+    if (drawn.length && riverEdgeDistance(rivers, x, z, 2 + r) < 2 + r) return false
     // A cavern's floor is walkable ground with a roof over it: the family lives at its mouth, not in it.
     if (nearCavern(data, x, z, 2 + r)) return false
     return clear?.(x, z, r) ?? true

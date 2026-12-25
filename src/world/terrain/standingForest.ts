@@ -72,6 +72,20 @@ function uprightOf(species: number): number {
 const REACH = 9
 const RING = Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)] as const)
 
+/** A foot wider than this, m, stands on more ground than the one spot under its middle: a giant's, a stump's. */
+const BROAD_FOOT = 1.2
+export const isBroad = (species: number, foot: number): boolean => foot > BROAD_FOOT && species !== SPECIES.redwoodLog
+/** The lowest and the highest ground under a foot `foot` metres wide each way from (x, z). */
+export function groundUnderFoot(at: (x: number, z: number) => number, x: number, z: number, foot: number): { low: number; high: number } {
+  let low = at(x, z), high = low
+  for (const [c, s] of RING) {
+    const h = at(x + c * foot, z + s * foot)
+    if (h < low) low = h
+    if (h > high) high = h
+  }
+  return { low, high }
+}
+
 /** What the forest was planted on: the ground, the roads and the water before the player's work. */
 type Before = Pick<TerrainData, 'heights' | 'lava'> & { data: TerrainData; roads: number }
 
@@ -132,7 +146,15 @@ export function settleForest(data: TerrainData, before: Before): void {
       const steep = now.normalAt(px, pz, up).y
       return steep < uprightOf(species) && steep < was.normalAt(px, pz, up).y - 0.02
     })) continue
-    let rise = nowAt(x, z) - wasAt(x, z)
+    const lift = nowAt(x, z) - wasAt(x, z), foot = treeFoot(species, scale)
+    let rise = lift
+    if (isBroad(species, foot)) {
+      // Its downhill roots stay as deep as they were planted, or the ground now falls away too steeply across them.
+      const stood = groundUnderFoot(wasAt, x, z, foot), stands = groundUnderFoot(nowAt, x, z, foot)
+      const least = uprightOf(species), fall = 2 * foot * Math.sqrt(1 - least * least) / least
+      if (stands.high - stands.low > fall && stands.high - stands.low > stood.high - stood.low + 0.1) continue
+      rise = stands.low - stood.low
+    }
     if (log) {
       // It is drawn level, so its ends and its middle still stand at one height, or it goes.
       const dir = LOG_HEADINGS[logHeading(x, z, seed)], dx = dir[0] * REDWOOD_LOG.half * scale, dz = dir[1] * REDWOOD_LOG.half * scale
@@ -140,7 +162,7 @@ export function settleForest(data: TerrainData, before: Before): void {
       if (Math.abs(a - b) > 0.7 || Math.abs((a + b) * 0.5 - mid) > 0.45) continue
       rise = (a + b + mid - wasAt(x + dx, z + dz) - wasAt(x - dx, z - dz) - wasAt(x, z)) / 3
     }
-    if (onCliffFace(nowAt, x, y + rise, z) && !onCliffFace(wasAt, x, y, z)) continue
+    if (onCliffFace(nowAt, x, y + (log ? rise : lift), z) && !onCliffFace(wasAt, x, y, z)) continue
     kept.push(j)
     if (rise !== 0) { out ??= trees.slice(); out[i + 1] = y + rise }
   }
