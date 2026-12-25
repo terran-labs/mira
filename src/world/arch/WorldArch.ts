@@ -24,6 +24,7 @@
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
 import type { RecipeId } from '../../../shared/recipes'
+import { shaderWorkCount } from '../../core/diagnosticShaders'
 import type { Game, System } from '../../core/Game'
 import { RAPIER } from '../../core/physics'
 import { headingOf } from '../../core/worldEntry'
@@ -35,6 +36,7 @@ import { monumentColliderDesc } from '../terrain/MonumentSystem'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { nightAmount } from '../sky/skyMath'
 import type { Terrain } from '../Terrain'
+import { liquidsAhead } from '../water/liquidsAhead'
 import { ARCH_SHEET_ORDER, FarView } from './FarView'
 import { archFarRange } from './farViewParams'
 import { archSun } from './archClock'
@@ -93,6 +95,8 @@ export interface WorldArchOptions {
   prepare?(destination: ArchDestination): void
   /** The player's vehicle now. */
   vehicle?(): Vehicle | undefined
+  /** The world is on show and the player has control of it. */
+  playing?(): boolean
 }
 
 type SitedTerrain = Terrain & { worldArchSite?: () => ArchSite | null; unseen?: UnseenSolids | null }
@@ -155,6 +159,9 @@ export class WorldArch implements System {
   private sunLook = 0
   private readonly unsubscribe: (() => void)[] = []
   private disposed = false
+  /** What there was to draw with when a player first had control beside an arch (`sayEntry`). Read by the tools too. */
+  entryBuilt: { pipelines: number; fragmentShaders: number; characters: number; builds: number } | null = null
+  private entered = false
 
   private readonly m4 = new THREE.Matrix4()
   private readonly v = new THREE.Vector3()
@@ -385,6 +392,10 @@ export class WorldArch implements System {
   update(dt: number): void {
     if (this.disposed) return
     if (this.dirty && !this.awaitingGround) this.rebuild()
+    if (!this.entered && this.options.playing?.()) {
+      this.entered = true
+      if (this.arch) this.sayEntry()
+    }
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     if (!this.filling && this.hold && (this.late -= step) <= 0) {
       this.hold.stop()
@@ -509,6 +520,20 @@ export class WorldArch implements System {
     this.farSun = sun
     this.farSunSite = site
     view.setSun(sun)
+  }
+
+  /**
+   * Once, as the first world comes on show with an arch in it: what its entry built. An arch adds its own
+   * shaders and may lengthen the others, and a phone pays for every character at its first entry.
+   * `builds` also counts what was built and then replaced: with nothing built twice it stays the same.
+   */
+  private sayEntry(): void {
+    const made = (this.game.renderer as unknown as { _pipelines?: { caches?: Map<unknown, unknown>; programs?: { fragment: Map<string, unknown> } } })._pipelines
+    if (!made?.caches || !made.programs) return
+    let characters = 0
+    for (const code of made.programs.fragment.keys()) characters += code.length
+    const { pipelines, fragmentShaders, builds } = this.entryBuilt = { pipelines: made.caches.size, fragmentShaders: made.programs.fragment.size, characters, builds: shaderWorkCount() }
+    console.info(`world arch: the entry built ${pipelines} pipelines and ${characters} characters of fragment code in ${fragmentShaders} shaders, by ${builds} shader and pipeline builds in all`)
   }
 
   /** For the game's covered precompile: the stone at each detail level, the opening and the held view's two passes. */
@@ -659,6 +684,8 @@ export class WorldArch implements System {
     if (back >= 0) this.shown = back
     this.cameFrom = null
     if (this.shown >= this.destinations.length) this.shown = 0
+    liquidsAhead.water = liquidsAhead.lava = true
+    liquidsAhead.mire = this.destinations.some(d => d.recipe === 'swamp')
 
     const frame = orthonormalPortalFrame(site.pose.n, site.pose.up)
     const p = site.pose.p
@@ -743,6 +770,7 @@ export class WorldArch implements System {
 
   /** What is kept between builds: gone when the world has no arch. */
   private removeShared(): void {
+    liquidsAhead.water = liquidsAhead.lava = liquidsAhead.mire = false
     this.view?.dispose()
     this.view = null
     this.farSun = this.farSunSite = null
