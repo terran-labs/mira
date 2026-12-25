@@ -329,10 +329,13 @@ const octDecode = (Fn as any)(([e]: [any]) => {
 /**
  * `views` is how many baked views blend per pixel: 3 (barycentric, smooth turning) or 2 (the two
  * heaviest of those three, renormalised: four texture reads instead of six, for phones;
- * trees.coniferImpostorViews in the quality table). `glow` turns the baked lights into the light they
- * give, for an atlas baked with them: no read beyond the normal's own.
+ * trees.coniferImpostorViews in the quality table).
+ * `keep` is true where the impostor may draw a pixel and false where its mesh has it, for a forest
+ * that hands over on a clock (`lod/lodFadeNode.ts`) and not over the `near` band.
+ * `glow` turns the baked lights into the light they give, for an atlas baked with them: no read
+ * beyond the normal's own.
  */
-export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3,
+export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3, keep?: THREE.Node<'bool'>,
   glow?: (lights: THREE.Node<'float'>) => THREE.Node<'vec3'>): THREE.MeshStandardNodeMaterial {
   const n = IMPOSTOR_GRID
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide })
@@ -465,6 +468,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   material.colorNode = colorTex.rgb.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
   // Mips average coverage away; give it back so a far crown stays solid.
   // Zero coverage where the mid mesh keeps the pixel; the alpha test drops it.
+  if (keep) material.maskNode = keep
   material.opacityNode = fade.lessThan(ditherThreshold()).select(float(0), colorTex.a.mul(coverageGain))
   material.alphaTest = CONIFER_ALPHA_CUTOFF
   material.alphaToCoverage = true

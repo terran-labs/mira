@@ -15,6 +15,7 @@ import {
   uv,
   vec3,
 } from 'three/tsl'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 
 export function random(seed: number) {
   return () => ((seed = (Math.imul(1664525, seed) + 1013904223) | 0) >>> 0) / 4294967296
@@ -248,6 +249,7 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .mul(dusk)
     .mul(EMBER)
   material.emissiveNode = scatter.add(FIRE_LIGHT.mul(heat.add(points)))
+  material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   if (!mobile) material.normalNode = bumpMap(tex.g, float(0.42), normalViewGeometry)
   // The flat picture's embers: the same branch ends, baked (emberLights). As much light in all as the
   // points above give where the shape gives way to the picture; a phone's picture has fewer texels.

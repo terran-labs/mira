@@ -6,7 +6,13 @@ import { applyCurve } from '../../curve'
 import { LOOK_DESERT } from './desertLayout'
 import { BarkMaterial } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { PlantShadowReach, plantShadowMask } from '../plantShadows'
 import { usePlantIrradiance } from '../vegBlend'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
+
+/** Whole to 142 m, 17 m on phones, as the drawn plants' shadows were. */
+export const DESERT_SHADOWS = new PlantShadowReach(() => resolvedQualityProfile() === 'mobile' ? 17 : 142)
 
 export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const daylight = uniform(1)
@@ -20,6 +26,7 @@ export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const rim = normalView.dot(positionViewDirection).abs().min(1).oneMinus().pow(2.7)
   // Standard applies vertex colour and instanceColor once after colorNode.
   mat.colorNode = vec3(.83, .47, .11).mul(detail.b).add(detail.r.mul(1.18).add(.082).add(detail.g.mul(.24)))
+  mat.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   mat.opacityNode = detail.a
   mat.roughnessNode = float(.66).sub(detail.g.mul(.28)).sub(detail.b.mul(.2))
   // Light through a thin margin is the sun's: none of it is left at night.
@@ -36,6 +43,7 @@ export function desertSurface(atlas: T.Texture, mobile: boolean) {
   if (mobile) mat.userData.leanFog = 'fx'
   usePlantIrradiance(mat)
   Object.assign(mat, { stationaryPositionHistory: stationaryHistory() })
+  mat.maskShadowNode = plantShadowMask(DESERT_SHADOWS)
   applyCurve(mat, 'instance')
   return { mat, daylight }
 }
