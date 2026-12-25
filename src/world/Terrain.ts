@@ -261,6 +261,12 @@ export interface Terrain {
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
+  /**
+   * True when (x, z) (at contact height `y` when known) rests on a floating sea-ice sheet / glacier
+   * floe rather than land ice (#1277). Lets tyres read `surface.grip.seaIce` independently of
+   * Glacial land snow/ice (`surface.grip.ice`).
+   */
+  isSeaIceAt?(x: number, z: number, y?: number): boolean
   /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
