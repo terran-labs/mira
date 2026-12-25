@@ -73,6 +73,7 @@ import { BUTTON_STYLE, showStartFailure, startupTiming } from './core/diagnostic
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { mountSkyFloor } from './world/seabed/skyFloor/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
@@ -135,15 +136,18 @@ async function main(): Promise<void> {
   // room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
   const linkStart = readLinkStart(query, undefined, reloaded)
   let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
-  const arrivalStart = () => {
+  const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again = false) => {
+    // Nobody is moved once they can see the world.
+    if (again && game.worldInView) return undefined
     const room = hostControls()
-    const start = linkStart.take({
+    const start = linkStart[again ? 'again' : 'take']({
       terrain,
       // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
       opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
       aspect: game.camera.aspect,
       planet: currentPlanet().id,
+      others,
     })
     if (!start) return undefined
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
@@ -1087,6 +1091,9 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
+  const skyFloor = mountSkyFloor(game, { data: () => (terrain as unknown as { data?: TerrainData }).data ?? null })
+  game.add(skyFloor, 'Sky floor')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
   setWorldPeople(() => {
@@ -1342,7 +1349,7 @@ async function main(): Promise<void> {
       && !otherVehicles().some(o => Math.hypot(o.x - x, o.z - z) < 8) && !solidNear(x, z),
   })
   game.add({ update: (dt: number) => { wayOut.update(dt); slot.current.liftTo = wayOut.pocket }, dispose: () => offGround?.() }, 'Way out')
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, skyFloor, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.
