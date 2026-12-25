@@ -1,0 +1,266 @@
+import { describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { bigfootSpecies, createBigfoot } from '../../src/world/creatures/bigfoot'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { roomSeconds } from '../../src/core/clock'
+import type { Game } from '../../src/core/Game'
+import { BIGFOOT_CAST, createForestWalker } from '../../src/world/creatures/bigfootAlpine'
+import { CAST } from '../../src/world/creatures/cast'
+import { at, planBigfoot } from '../../src/world/creatures/bigfootTrail'
+import { approach, bigfootWalker } from '../../src/world/creatures/bigfootWalker'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
+import { hourWhere } from '../../src/world/sky/hourWhere'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
+import { sharedTerrain } from './sharedTerrain'
+
+function edge(seed = 373048) {
+  const alpine = planetById('alpine')!
+  const settings = settingsForRecipe({ ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS } })
+  const data = sharedTerrain(seed, { ...settings, spaceBases: 2 })
+  const ctx = { data, sampler: new HeightSampler(data) }
+  const trail = planBigfoot(ctx)
+  if (!trail) throw Error('No walkable forest edge in the Alpine study')
+  return { ctx, trail, data }
+}
+
+describe('Alpine tree line', () => {
+  it.each([373048, 894493, 4242])('crosses at dusk and rests behind a trunk at each end on Alpine %i', seed => {
+    const { ctx, trail, data } = edge(seed)
+    const { plan, world, group, member, tree, parking, crossing, dusk, line } = trail
+    const start = crossing - group.phase
+    const speed = member.spec.species.walk.speed
+    const pose = newCreaturePose(2)
+    expect(hourWhere(line.x, data.size, start)).toBeCloseTo(dusk)
+    expect(planBigfoot(ctx)?.member.legs).toEqual(member.legs)
+    const walker = bigfootWalker(trail, data.size)
+    const car = { ...parking, id: 1, y: world.ground(parking.x, parking.z) }
+    let turn = 0
+    let behind = false
+    const dx = tree.x - parking.x, dz = tree.z - parking.z
+    const out = member.legs[0], cruiseEnd = out.start + out.pre + out.move - out.ramp
+    for (let i = 0; i < (cruiseEnd - crossing) * 20; i++) {
+      creaturePose(plan, 0, 0, start + i/20, world.ground, pose)
+      walker.advance(start + i/20, [car], [car])
+      expect(walker.pose.x).toBeCloseTo(pose.x)
+      expect(walker.pose.z).toBeCloseTo(pose.z)
+      if (!i) expect(Math.abs(walker.look.turn)).toBeLessThan(.4)
+      turn = Math.max(turn, Math.abs(walker.look.turn))
+      expect(pose.speed).toBeCloseTo(speed)
+      expect(world.clear?.(pose.x, pose.z, member.spec.species.radius)).toBe(true)
+      const x = pose.x - parking.x, z = pose.z - parking.z
+      const side = (dx*z - dz*x) / Math.hypot(dx, dz)
+      behind ||= Math.abs(side) < .5 && dx*x + dz*z > dx*dx + dz*dz
+    }
+    expect(behind).toBe(true)
+    expect(turn).toBeGreaterThan(Math.PI/2)
+    // Look down the driver's sightline at each stop, after the walker
+    // has settled. A tree beside or behind the resting body won't do.
+    for (const leg of member.legs) {
+      const rest = leg.start + leg.pre + leg.move + leg.post + 4 - group.phase
+      walker.advance(rest, [], [])
+      const { x, z, moving } = walker.pose
+      expect(moving).toBe(false)
+      const cover = trail.cover[leg.to]
+      const u = cover.x - parking.x, v = cover.z - parking.z
+      const depth = Math.hypot(u, v)
+      const across = (u*(z - parking.z) - v*(x - parking.x))/depth
+      expect(Math.abs(across)).toBeLessThan(member.spec.species.radius / 2)
+      expect((u*(x - parking.x) + v*(z - parking.z))/depth).toBeGreaterThan(depth)
+      expect(walker.look.glance).toBeGreaterThan(0)
+    }
+    // The same viewer can follow a whole open stretch. A glimpse through
+    // a hole in the trees, or only a clear view of the head, is not enough.
+    const eye = world.ground(car.x, car.z) + 1.63
+    for (let m = 0; m <= 60; m++) {
+      creaturePose(plan, 0, 0, start + m/speed, world.ground, pose)
+      const p = at(line, m - 30)
+      expect(Math.hypot(pose.x - p.x, pose.z - p.z)).toBeLessThan(.02)
+      const ankle = world.ground(p.x, p.z) + .16
+      const steps = Math.ceil(Math.hypot(p.x - car.x, p.z - car.z))
+      for (let j = 1; j <= steps; j++) {
+        const f = j/steps
+        if (world.ground(car.x + (p.x - car.x)*f, car.z + (p.z - car.z)*f) > eye + (ankle - eye)*f)
+          throw Error('The rise hides the walker from the driver')
+      }
+    }
+  })
+
+  it.each([25, 45])('looks over a shoulder without breaking stride for a driver %i metres away', range => {
+    const { trail, data } = edge()
+    const { world, line, member, crossing, group } = trail
+    const p = at(line, 0, range)
+    const driver = { ...p, id: 3, y: world.ground(p.x, p.z) }
+    const actor = bigfootWalker(trail, data.size)
+    const speed = member.spec.species.walk.speed
+    const middle = crossing - group.phase + trail.half/speed
+    let head = 0, chest = 0
+    for (let i = -40; i <= 300; i++) {
+      actor.advance(middle + i/20, [driver], [driver])
+      head = Math.max(head, Math.abs(actor.look.turn))
+      chest = Math.max(chest, Math.abs(actor.look.gaze!.chest))
+      expect(actor.pose.speed).toBeCloseTo(speed)
+      expect(actor.state.trip).toBeUndefined()
+    }
+    expect(head).toBeGreaterThan(Math.PI/2)
+    expect(chest).toBeGreaterThan(1)
+    expect(Math.abs(actor.look.turn)).toBeLessThan(.1)
+  })
+
+  it('walks on when a driver follows the glimpse and takes the same path in the room', () => {
+    const { trail, data } = edge()
+    const { group, member, world, parking, to, cover } = trail
+    const leg = member.legs[0], trunk = cover[1]
+    const start = leg.start + leg.pre + leg.move + leg.post + 3 - group.phase + group.cycle
+    const dx = trunk.x - parking.x, dz = trunk.z - parking.z, d = Math.hypot(dx, dz)
+    const car = { ...parking, id: 2, vx: 2*dx/d, vz: 2*dz/d, y: world.ground(parking.x, parking.z) }
+    const walk = bigfootWalker(trail, data.size)
+    const echo = bigfootWalker(trail, data.size)
+    const events: CreatureEvent[] = []
+    setCreatureRoom({ active: () => true, speaksFor: id => id === car.id, send: e => events.push(e) })
+    try {
+      const dt = .05
+      let x = to.x, z = to.z
+      for (let i = 0; i*dt < (d - trunk.radius - 2)/2; ++i) {
+        car.x = parking.x + car.vx*i*dt
+        car.z = parking.z + car.vz*i*dt
+        car.y = world.ground(car.x, car.z)
+        walk.advance(start + i*dt, [car], [car])
+        const p = walk.pose
+        if (Math.hypot(p.x-x, p.z-z) > member.spec.species.walk.speed*dt + .001) throw Error('Broke stride')
+        if (!world.clear?.(p.x,p.z,member.spec.species.radius)) throw Error('Walked through a tree')
+        x = p.x
+        z = p.z
+        // The driver follows the local fallback. Only the observer sees the room echo.
+        const sent = events.shift()
+        if (sent) receiveCreatureEvent(decodeCreatureEvent(encodeCreatureEvent(sent))!)
+        echo.advance(start + i*dt, [], [])
+        expect(Math.hypot(echo.pose.x-x, echo.pose.z-z)).toBeLessThan(.001)
+      }
+      expect(walk.state.trip?.gaze).toBe(false)
+      expect(Math.hypot(x-to.x, z-to.z)).toBeGreaterThan(2 * member.spec.species.radius)
+    } finally {
+      setCreatureRoom(undefined)
+      resetCreatureEvents()
+    }
+  })
+
+  it('makes room for a crossing vehicle at walking speed and shortens the distance on later visits', () => {
+    const { trail, data } = edge()
+    const { member, crossing, group, world, line } = trail
+    const start = crossing - group.phase
+    const walker = bigfootWalker(trail, data.size)
+    const speed = member.spec.species.walk.speed
+    walker.advance(start, [], [])
+    const { x, z } = walker.pose, { dx, dz } = line
+    const car = { id: 2, x, z, y: world.ground(x, z), vx: -6*dz, vz: 6*dx }
+    let previousX = x, previousZ = z, aside = false
+    for (let i = 1; i <= 20*12; i++) {
+      const t = i/20
+      car.x = x + 5*speed*dx + (t - 5)*car.vx
+      car.z = z + 5*speed*dz + (t - 5)*car.vz
+      walker.advance(start + t, [car], [car])
+      const { pose, state } = walker
+      aside ||= !!state.trip && !state.trip.gaze
+      expect(Math.hypot(pose.x - previousX, pose.z - previousZ)*20).toBeLessThanOrEqual(speed*1.05)
+      previousX = pose.x
+      previousZ = pose.z
+    }
+    expect(aside).toBe(true)
+    expect(approach(12, 1)).toBeGreaterThan(approach(12, 0))
+    expect(approach(12, 2)).toBeGreaterThan(approach(12, 1))
+  })
+
+  it('prepares the body, eyes and shield at entry and on a quality change, then releases them', async () => {
+    const { ctx, trail } = edge()
+    expect(CAST.filter(family => family.matches(ctx.data))).toContain(BIGFOOT_CAST)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    camera.position.set(trail.parking.x, trail.world.ground(trail.parking.x, trail.parking.z) + 2, trail.parking.z)
+    type Warm = { precompileMeshes(): Iterable<THREE.Mesh>; precompileQualityMeshes(): Iterable<THREE.Mesh> }
+    const systems = new Set<Warm>()
+    const game = { scene, camera, isPaused: false, worldInView: false, add: systems.add.bind(systems), remove: systems.delete.bind(systems) }
+    setDayClock(() => trail.crossing - trail.group.phase)
+    let actor: ReturnType<typeof createForestWalker> | undefined
+    try {
+      actor = createForestWalker({ ...ctx, game: game as unknown as Game, liquidHeightAt: () => -Infinity })
+      if (!('root' in actor) || !actor.root) throw Error('The forest walker did not mount')
+      const warm = [...systems][0]
+      for (const pass of [warm.precompileMeshes(), warm.precompileQualityMeshes()]) {
+        const warmed = Array.from(pass)
+        expect(warmed.some(m => m instanceof THREE.SkinnedMesh)).toBe(true)
+        expect(warmed.some(m => !(m instanceof THREE.SkinnedMesh))).toBe(true)
+        const materials = new Set(warmed.map(m => m.material))
+        actor.root.parent!.traverse(o => {
+          if (o instanceof THREE.Mesh) expect(materials.has(o.material), o.name).toBe(true)
+        })
+        actor.update(1)
+        expect(actor.trail).toBeUndefined()
+        expect(actor.root.visible).toBe(false)
+      }
+      game.worldInView = true
+      actor.update(2)
+      await vi.waitFor(() => expect(actor?.trail).toBeDefined(), { timeout: 6000 })
+      const first = at(trail.line, -trail.half)
+      camera.lookAt(first.x, trail.world.ground(first.x, first.z) + 1.6, first.z)
+      camera.updateMatrixWorld()
+      actor.update(3)
+      expect(actor.root.visible).toBe(false)
+      camera.rotateY(Math.PI)
+      camera.updateMatrixWorld()
+      actor.update(4)
+      expect(actor.root.visible).toBe(true)
+      expect(wildlifeCompanyAt(first.x + 45, first.z, ctx.data.size)).toBe(true)
+      expect(actor.trail?.parking).toEqual(trail.parking)
+      expect(actor.walker?.pose.moving).toBe(true)
+    } finally {
+      actor?.dispose()
+      setDayClock(roomSeconds)
+    }
+    const first = at(trail.line, -trail.half)
+    expect(wildlifeCompanyAt(first.x, first.z, ctx.data.size)).toBe(false)
+    expect(systems.size).toBe(0)
+    expect(scene.getObjectByName('Alpine tree line')).toBeUndefined()
+  })
+
+  it('keeps walking through the glance and lands on the same pose when scrubbed', () => {
+    for (const study of [0, 1, 2] as const) {
+      const model = createBigfoot({ study })
+      try {
+        const species = bigfootSpecies(study)
+        const head = model.root.getObjectByName('Skull')!
+        const facing = () => new THREE.Vector3(1, 0, 0).transformDirection(head.matrixWorld)
+        const pose = (t: number) => {
+          model.update(t)
+          model.object.updateMatrixWorld(true)
+          return facing()
+        }
+        const before = pose(6.5), z = model.root.position.z
+        const turned = pose(8.5)
+        expect(model.root.position.z - z).toBeCloseTo(2 * species.walk.speed)
+        expect(before.dot(turned)).toBeLessThan(.7)
+        pose(.3)
+        expect(pose(8.5).distanceTo(turned)).toBeLessThan(1e-5)
+        expect(species.fast.speed).toBe(species.walk.speed)
+      } finally { model.dispose() }
+    }
+  })
+
+  it('shows the same walker at all distances within the family budget', () => {
+    for (const mobile of [false, true]) {
+      const model = createBigfoot({ mobile })
+      try {
+        for (const level of [0, 1, 2] as const) {
+          model.setLevel(level)
+          const shown = model.object.children.filter(m => m instanceof THREE.SkinnedMesh && m.visible)
+          expect(shown.length).toBeGreaterThan(0)
+          expect(model.triangles[level]).toBeLessThanOrEqual([mobile ? 9000 : 24000, mobile ? 4000 : 6000, 1300][level])
+        }
+      } finally { model.dispose() }
+    }
+  })
+})

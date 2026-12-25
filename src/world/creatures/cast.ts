@@ -12,6 +12,7 @@
  */
 import type { TerrainData } from '../terrain/generate'
 import { Arrival } from './arrival'
+import { BIGFOOT_CAST } from './bigfootAlpine'
 import { DRYLANDS_CAST } from './drylandFauna'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
 import type { Whereabouts } from './meet'
@@ -36,7 +37,7 @@ export interface CastFamily {
 
 /** Every family, in mount order. A new family adds its import above and one entry here. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
+  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST, BIGFOOT_CAST,
 ]
 
 export interface CastHandle extends CastMember {

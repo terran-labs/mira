@@ -142,6 +142,9 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   // sides part by direction alone, without a dark line on the skin.
   const downy = size >= 1.34
   if (!downy && !brow) hairs[2] += ctx.mobile ? 68 : 300
+  // Every forest root, right out to the wrist, needs both blades. The
+  // phone keeps its original roots and spends one extra triangle on each.
+  if (fit.forest && ctx.mobile) hairs[2] = 2 * original
   function parting(x: number, y: number, z: number) {
     return (1 - smooth(x / girth, -.25, .04)) * smooth(y, 1.04, shoulder - .33)
       * (1 - smooth(Math.abs(z / girth), .31, .58))

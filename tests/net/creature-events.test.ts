@@ -95,6 +95,31 @@ const heard = (peer: FakePeer) => peer.all('creature').map(m => decodeCreatureEv
 describe('creature records in the room', () => {
   beforeEach(() => { clock = 1_800_000_000_000; room = new Room('test', { now: () => clock }) })
 
+  it('keeps the existing room numbers and skips the forest walker on both sides of an older connection', () => {
+    const { sierraDeer, alpineGoats, glacialYeti, glacialBears, alpineBigfoot } = CREATURE_PLANS
+    expect([sierraDeer, alpineGoats, glacialYeti, glacialBears, alpineBigfoot]).toEqual([1, 2, 3, 4, 5])
+    const a = join('A'), b = join('B')
+    const walker = goatSteps(a.id, { plan: alpineBigfoot, member: 0 })
+    const visit = trip(a.id, { plan: alpineBigfoot, member: 0 })
+    const deer = trip(a.id)
+    expect(decodeCreatureEvent(encodeCreatureEvent(visit))).toEqual(visit)
+    expect(decodeCreatureEvent(encodeCreatureEvent({ ...walker, member: 1 }))).toBeNull()
+    // Older rooms and clients run the same shape check before reading
+    // any plan-specific fields. Recreate that table for this exchange.
+    const shape = CREATURE_PLAN_SHAPES[alpineBigfoot]
+    Reflect.deleteProperty(CREATURE_PLAN_SHAPES, alpineBigfoot)
+    try {
+      propose(a.peer, walker)
+      propose(a.peer, visit)
+      propose(a.peer, deer)
+      expect(heard(b.peer)).toEqual([deer])
+      const welcome = [walker, deer, visit].map(encodeCreatureEvent)
+      expect(welcome.flatMap(raw => decodeCreatureEvent(raw) ?? [])).toEqual([deer])
+    } finally { Reflect.set(CREATURE_PLAN_SHAPES, alpineBigfoot, shape) }
+    propose(a.peer, walker)
+    expect(heard(b.peer)).toEqual([deer, walker])
+  })
+
   it('says in its welcome that it agrees trips, and relays an accepted one to everyone, its sender included', () => {
     const a = join('A'), b = join('B')
     expect(a.peer.all('welcome')[0]!.creatures).toEqual([])
