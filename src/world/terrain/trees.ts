@@ -1030,7 +1030,8 @@ export class Trees implements System {
     return this.springs?.pickInCone(origin, dir, range, coneCos) ?? null
   }
 
-  syncColliders(px: number, pz: number): void {
+  /** `made` is told of each new trunk, with its tree's own place in the world's list (#993). */
+  syncColliders(px: number, pz: number, made?: (trunk: RAPIER.Collider, x: number, z: number) => void): void {
     if (this.disposed || !Number.isFinite(px + pz)) return
     if (!!this.springs !== !!scenerySpringPhysics.value) this.rebuild()
     const dpx = px - this.lastX, dpz = pz - this.lastZ
@@ -1105,7 +1106,9 @@ export class Trees implements System {
             const shape = RAPIER.ColliderDesc.capsule(axisLen / 2 - radius, radius)
               .setRotation(quat.setFromUnitVectors(up, axis))
               .setTranslation(pos.x, pos.y, pos.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-            this.capsules.set(i, { collider: this.world.createCollider(shape), wx: x, wz: z })
+            const collider = this.world.createCollider(shape)
+            this.capsules.set(i, { collider, wx: x, wz: z })
+            made?.(collider, trees[k], trees[k + 2])
           }
         }
       }

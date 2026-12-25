@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -22,6 +22,9 @@
  *  - back-<near>-into-<far>-live-25m: the same view from the arch's other face.
  *  - ingame-<near>-into-<far>-<tier>-<distance>m, only with --eye: a level eye 1.6 m over the sill
  *    at 60, 25 and 8 m, each tier.
+ *  - with --phone: a phone's own page, 412 x 915, which must resolve the mobile profile, and the painted
+ *    picture a phone shows, at 60, 40, 25 and 12 m; and the game's own frame against those at 60 and 25 m.
+ *    Run on two commits, it shows the same places in the same light painted two ways.
  *
  * For each take it prints where this world draws its sill, and where the picture puts the far sill,
  * the far deck's far edge and level far ground's horizon, as rows of the frame down its middle. The
@@ -54,13 +57,18 @@ const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 
 const NIGHT = { up: [-90, -25], hours: [0, 23, 1, 22, 2, 21, 3, 20, 4, 19, 5, 18, 6, 17, 7, 16, 8, 15, 9, 14, 10, 13, 11, 12] }
 const TIERS = [[0, 'painted'], [1, 'lowrate'], [2, 'live']]
 const LIVE = TIERS[2]
-const DRIVE = has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
+const PHONE = has('--phone')
+const DRIVE = PHONE ? [60, 40, 25, 12].map(d => [d, TIERS[0]]) : has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
 const EYE = has('--eye') ? TIERS.flatMap(t => [60, 25, 8].map(d => [d, t])) : []
 const EYE_ABOVE_SILL = 1.6
 /** The opening's height, metres: the game's own number, read in the page once a world is up. */
 let openingHeight = 0
 const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 30000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000
-const SIZE = { width: 1280, height: 800 }
+// A phone frame is a phone page: src/core/device.ts tells a phone by its user agent, not its size.
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+const PAGE = PHONE ? { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : { viewport: { width: 1280, height: 800 } }
+/** The takes the game's own frame of the far world is laid beside: which form, from how far. */
+const BESIDE = PHONE ? { label: 'painted', at: [60, 25] } : { label: 'live', at: [25] }
 const seed = process.env.ARCH_SEED ?? '1'
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const started = Date.now(), clock = () => `${((Date.now() - started) / 1000).toFixed(0)} s`
@@ -129,6 +137,11 @@ async function enter(ctx, planet, row, worldSeed, bases) {
   if (resolved.arch !== true) throw new Error(`world.arch did not turn on: ${JSON.stringify(resolved)}`)
   openingHeight = await page.evaluate(async () => (await import('/src/world/arch/contract.ts')).ARCH_OPENING_HEIGHT)
   if (!(openingHeight > 0)) throw new Error(`the arch's contract gives no opening height: ${openingHeight}`)
+  if (PHONE) {
+    const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+    if (profile !== 'mobile') throw new Error(`not a phone page: it resolved the ${profile} quality profile`)
+    console.log(`PHONE ${planet}: quality profile ${profile}`)
+  }
   await sleep(300)
   await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.(), null, { timeout: SITE_LIMIT_MS })
   row.interfaceShowing = await hideInterface(page)
@@ -226,7 +239,7 @@ try {
   }
   const chromePath = process.env.NEXUS_CHROME ?? process.env.CHROME_PATH
   browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.env.NEXUS_CDP) : await chromium.launch({ ...(chromePath ? { executablePath: chromePath } : { channel: 'chrome' }), headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
-  const ctx = await browser.newContext({ viewport: SIZE })
+  const ctx = await browser.newContext(PAGE)
 
   let near = null, farWorld = null
   for (const [index, pair] of PAIRS.entries()) {
@@ -266,7 +279,7 @@ try {
 
       // The picture's ground first, with nothing else loading beside it: a wait that runs out here is the picture's own fault.
       const asked = Date.now()
-      await setTier(page, 2)
+      await setTier(page, PHONE ? 0 : 2)
       await seat(page, 25, 1)
       await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
       console.log(`PICTURE ${name}: its ground is there after ${((Date.now() - asked) / 1000).toFixed(1)} s`)
@@ -290,10 +303,10 @@ try {
         if (seen.shown === false) console.log(`NOTE ${label}: the opening is not drawn from this side`)
         return { placed, ...seen }
       })
-      let live25 = null
+      const beside = []
       for (const [distance, [tier, label]] of pair.night ? DRIVE.filter(([d]) => d === 25) : DRIVE) {
         const got = await drive(`drive-${name}-${label}-${distance}m`, distance, tier, 1)
-        if (distance === 25 && label === 'live' && got.ok) live25 = got
+        if (label === BESIDE.label && BESIDE.at.includes(distance) && got.ok) beside.push([distance, got])
       }
       if (pair.back) await drive(`back-${name}-live-25m`, 25, 2, -1)
       for (const [distance, [tier, label]] of EYE) await take(`ingame-${name}-${label}-${distance}m`, async () => {
@@ -320,34 +333,36 @@ try {
       })
 
       // The far world itself, from the same eye.
-      const gameName = `game-${pair.far}-from-${pair.near}${pair.night ? '-night' : ''}-25m`
-      if (live25 && farEntry) await take(gameName, async () => {
-        const far = await farEntry
-        try {
-          const placed = await far.page.evaluate(({ eye, look, fov, picture }) => {
-            const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor, site = t.worldArchSite().pose, size = t.wrapSize ?? 0
-            const wrap = v => (size > 0 ? v - Math.round(v / size) * size : v)
-            // This world's own arch shows another world still: left out, its opening is clear onto the ground behind it.
-            s.worldArch.view.apertureMesh.layers.mask = 0
-            const bx = eye[0] - look[0] * 60, bz = eye[2] - look[2] * 60
-            s.player.teleport({ x: bx, y: t.heightAt(bx, bz) + 3, z: bz, clone() { return { ...this } } }, 0)
-            s.camera.setCinematicPose(new V(...eye), new V(eye[0] + look[0] * 2, eye[1] + look[1] * 2, eye[2] + look[2] * 2), fov)
-            return { ground: t.heightAt(eye[0], eye[2]), site: site.p, off: Math.hypot(wrap(site.p[0] - picture.p[0]), wrap(site.p[2] - picture.p[2])), up: site.p[1] - picture.p[1], turned: Math.acos(Math.max(-1, Math.min(1, site.n[0] * picture.n[0] + site.n[2] * picture.n[2]))) * 180 / Math.PI }
-          }, { eye: live25.farEye, look: live25.farLook, fov: live25.fov, picture: live25.pictureSite })
-          console.log(`PLACE ${pair.far}: the picture's arch is ${placed.off.toFixed(1)} m from the one standing in that world, ${placed.up.toFixed(1)} m up, turned ${placed.turned.toFixed(0)} deg`)
-          // The ground's detail arrives round the new place, and the eye's adaptation settles.
-          await sleep(1000)
-          await setHour(far.page, false, { up: [-90, 90], hours: [hours.far.hour] })
-          await sleep(8000)
-          await hideInterface(far.page)
-          const seen = await measure(far.page)
-          await far.page.screenshot({ path: path.join(out, `${gameName}.png`) })
-          const a = seen.sun, b = live25.farSun, apart = a && b ? Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * 180 / Math.PI : null
-          console.log(`SUN ${gameName}: the game's sun and the picture's are ${apart === null ? 'UNKNOWN' : apart.toFixed(2)} deg apart${apart === null || apart > 1 ? ': NOT A FAIR PAIR' : ''}`)
-          console.log(`FRAME ${gameName}: eye ${(live25.farEye[1] - placed.ground).toFixed(2)} m over the ground there, exposure ${Number(seen.exposure).toFixed(3)} (${clock()})`)
-          return { placed, ...seen }
-        } finally { if (PAIRS[index + 1]?.far !== pair.far) { await far.page.close(); farWorld = null } }
-      })
+      for (const [i, [distance, seenThere]] of farEntry ? beside.entries() : []) {
+        const gameName = `game-${pair.far}-from-${pair.near}${pair.night ? '-night' : ''}-${distance}m`
+        await take(gameName, async () => {
+          const far = await farEntry
+          try {
+            const placed = await far.page.evaluate(({ eye, look, fov, picture }) => {
+              const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor, site = t.worldArchSite().pose, size = t.wrapSize ?? 0
+              const wrap = v => (size > 0 ? v - Math.round(v / size) * size : v)
+              // This world's own arch shows another world still: left out, its opening is clear onto the ground behind it.
+              s.worldArch.view.apertureMesh.layers.mask = 0
+              const bx = eye[0] - look[0] * 60, bz = eye[2] - look[2] * 60
+              s.player.teleport({ x: bx, y: t.heightAt(bx, bz) + 3, z: bz, clone() { return { ...this } } }, 0)
+              s.camera.setCinematicPose(new V(...eye), new V(eye[0] + look[0] * 2, eye[1] + look[1] * 2, eye[2] + look[2] * 2), fov)
+              return { ground: t.heightAt(eye[0], eye[2]), site: site.p, off: Math.hypot(wrap(site.p[0] - picture.p[0]), wrap(site.p[2] - picture.p[2])), up: site.p[1] - picture.p[1], turned: Math.acos(Math.max(-1, Math.min(1, site.n[0] * picture.n[0] + site.n[2] * picture.n[2]))) * 180 / Math.PI }
+            }, { eye: seenThere.farEye, look: seenThere.farLook, fov: seenThere.fov, picture: seenThere.pictureSite })
+            console.log(`PLACE ${pair.far}: the picture's arch is ${placed.off.toFixed(1)} m from the one standing in that world, ${placed.up.toFixed(1)} m up, turned ${placed.turned.toFixed(0)} deg`)
+            // The ground's detail arrives round the new place, and the eye's adaptation settles.
+            await sleep(1000)
+            await setHour(far.page, false, { up: [-90, 90], hours: [hours.far.hour] })
+            await sleep(8000)
+            await hideInterface(far.page)
+            const seen = await measure(far.page)
+            await far.page.screenshot({ path: path.join(out, `${gameName}.png`) })
+            const a = seen.sun, b = seenThere.farSun, apart = a && b ? Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * 180 / Math.PI : null
+            console.log(`SUN ${gameName}: the game's sun and the picture's are ${apart === null ? 'UNKNOWN' : apart.toFixed(2)} deg apart${apart === null || apart > 1 ? ': NOT A FAIR PAIR' : ''}`)
+            console.log(`FRAME ${gameName}: eye ${(seenThere.farEye[1] - placed.ground).toFixed(2)} m over the ground there, exposure ${Number(seen.exposure).toFixed(3)} (${clock()})`)
+            return { placed, ...seen }
+          } finally { if (i === beside.length - 1 && PAIRS[index + 1]?.far !== pair.far) { await far.page.close(); farWorld = null } }
+        })
+      }
     } catch (e) {
       if (e instanceof Stop) throw e
       row.error = String(e)

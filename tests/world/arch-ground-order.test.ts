@@ -47,7 +47,7 @@ function ground(seed: number, fresh: () => TerrainData): Ground {
   return Object.assign(Object.create(ProceduralTerrain.prototype), {
     seed, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), look: quiet, game: { world: createWorld(9.81) },
     listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
-    trees: { *rebuildSteps() {} }, colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
+    trees: { *rebuildSteps() {} }, spaceBases: { rebuild() {} }, colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
     bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
   }) as Ground
 }
@@ -104,7 +104,14 @@ describe('world arch ground (#993)', () => {
     let made = seed
     const fresh = () => structuredClone(sharedTerrain(made, currentTerrainSettings(), { sealed: true }))
     const page = ground(seed, fresh), wrong = { pose: { p: [1, 2, 3], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false } as ArchSite
-    const taken = () => { page.rebuildSteps(0).next(); return page.worldArchSite() === wrong }
+    const taken = () => {
+      const steps = page.rebuildSteps(0)
+      steps.next()
+      // Nobody is let go on ground whose bases do not stand yet: they are in the picture.
+      expect(page.worldArchAsOffered).toBe(false)
+      steps.next()
+      return page.worldArchSite() === wrong
+    }
     expect(page.worldArchAsOffered).toBe(false)
     page.offerWorldArch('ice', seed, archWorldSettings(there), archWorldSea(there), wrong)
     expect(taken()).toBe(true)

@@ -1,0 +1,347 @@
+/**
+ * World arch (#993): what first-drive.mjs records when the driver is let go behind the picture
+ * (`--drive-on`), in the driver's page and in those of the witnesses.
+ *
+ * Nothing here stops a page. A picture is a copy of the game's canvas made straight after a draw, and
+ * it is only turned into a file once the drive is over. The vehicle is looked at after every physics step
+ * and every draw, from inside the page.
+ *
+ * Times are the page's `performance.now`, the clock the crossing itself runs on. While the game's film
+ * capture runs that is the film's clock.
+ */
+
+/** Runs in the page: `window.__archShots`, which takes pictures, says where a vehicle is and calls `after` behind every draw. */
+export function installShots() {
+  if (window.__archShots) return
+  const { mira } = window, { game, terrain, worldArch } = mira, draw = game.drawPresentedWorld
+  const NO_SENSORS = 8, STANDS_ON = (0xffff << 16) | 0x0001, DOWN = { x: 0, y: -1, z: 0 }
+  const shots = (window.__archShots = { pictures: [], wanted: [], after: [], error: null })
+  const copy = picture => {
+    picture.ready = createImageBitmap(game.renderer.domElement).then(bitmap => { picture.bitmap = bitmap }, error => { picture.error = String(error) })
+    return picture
+  }
+  /** Only behind a draw: the canvas holds nothing outside it. */
+  shots.take = (name, about = {}) => {
+    const same = shots.pictures.filter(p => p.name === name || p.name.startsWith(`${name}+`)).length
+    shots.pictures.push(copy({ name: same ? `${name}+${same}` : name, about }))
+  }
+  /** The same, in place of the last one of that name. */
+  shots.keep = (name, about = {}) => {
+    const at = shots.pictures.findIndex(p => p.name === name), old = shots.pictures[at]
+    old?.ready.then(() => old.bitmap?.close())
+    if (at >= 0) shots.pictures.splice(at, 1)
+    shots.pictures.push(copy({ name, about }))
+  }
+  /** Of the marks in `list`, seconds, the last one passed: a slow frame may pass several. */
+  shots.due = (list, ms) => {
+    let last = null
+    while (list.length && ms >= list[0] * 1000) last = list.shift()
+    return last
+  }
+  shots.nameOf = collider => {
+    const is = other => other?.handle === collider.handle
+    if (worldArch.colliders.some(is)) return 'the arch'
+    if (terrain.colliders?.some(is)) return 'the ground'
+    if (terrain.unseen?.stops.some(stop => is(stop.hill))) return 'a stopped cave mouth'
+    for (const trunk of terrain.trees?.capsules.values() ?? []) if (is(trunk.collider)) return 'a tree'
+    if (terrain.spaceBases?.entries.some(base => is(base.collider))) return 'a space base'
+    if (is(terrain.ice)) return 'the ice'
+    return collider.parent() ? 'something that moves' : 'other scenery'
+  }
+  /** The liquid a vehicle at `at` has its wheels in, 'lava' or 'water', and how far over them it stands. Null out of it, and on ice. */
+  shots.liquid = (at, vehicle) => {
+    const kind = terrain.liquidKindAt?.(at.x, at.z) ?? null, deep = kind ? terrain.liquidHeightAt(at.x, at.z) - (at.y - vehicle.restHeight()) : 0
+    return deep > 0.05 ? { kind, deep } : null
+  }
+  /** Where a vehicle is drawn: by the arch's own axes, and how high over what it stands on. */
+  shots.look = vehicle => {
+    const at = vehicle.object.position, v = vehicle.body.linvel(), size = terrain.wrapSize ?? 0
+    const seen = { x: at.x, y: at.y, z: at.z, speed: Math.hypot(v.x, v.y, v.z), vy: v.y, front: null, side: null, over: null, on: null, buried: terrain.heightAt(at.x, at.z) - at.y, liquid: shots.liquid(at, vehicle) }
+    const site = worldArch.standing
+    if (site) {
+      const { p, n } = site.pose, near = d => (size > 0 ? d - Math.round(d / size) * size : d), x = near(at.x - p[0]), z = near(at.z - p[2])
+      seen.front = x * n[0] + z * n[2]
+      seen.side = x * n[2] - z * n[0]
+    }
+    const hit = game.world.castRay({ origin: { x: at.x, y: at.y, z: at.z }, dir: DOWN }, 60, true, NO_SENSORS, STANDS_ON, undefined, vehicle.body)
+    if (hit) { seen.over = hit.timeOfImpact - vehicle.restHeight(); seen.on = shots.nameOf(hit.collider) }
+    return seen
+  }
+  game.drawPresentedWorld = function (...args) {
+    const drawn = draw.apply(this, args)
+    for (const name of shots.wanted.splice(0)) shots.take(name, { at: performance.now(), ...shots.look(mira.player) })
+    for (const run of shots.after) try { run() } catch (error) { shots.error ??= String(error?.stack ?? error) }
+    return drawn
+  }
+}
+
+/**
+ * Runs in the driver's page: `window.__archOn`, the whole crossing as the driver has it. From the
+ * plane on it also drives (`window.__archTick`): a driver keeps their foot down while they are held.
+ */
+export function recordCrossing({ approach, on, dissolve }) {
+  const { mira } = window, { game, terrain, worldArch, archTransit: transit } = mira, shots = window.__archShots
+  const car = mira.player, body = car.body
+  /** What the picture shows, or stands in for something it shows: all that may be solid while it is up. */
+  const PICTURED = ['the arch', 'the ground', 'a stopped cave mouth', 'a tree', 'a space base', 'the ice']
+  const TOUCH = 0.01, DYNAMIC = 0
+  const r = (window.__archOn = {
+    phase: 'in', crossedAt: null, leftAt: null, shownAt: null, endedAt: null, done: false, driving: true, wallFrom: performance.timeOrigin,
+    speedIn: null, speedOut: null, path: 0, steps: 0, waits: {}, events: [], samples: [],
+  })
+  const note = (kind, what, detail = '') => {
+    const known = r.events.find(e => e.kind === kind && e.what === what)
+    if (known) known.times++
+    else if (r.events.length < 60) r.events.push({ kind, what, detail, times: 1, at: performance.now(), phase: r.phase })
+  }
+
+  // Everything that puts the vehicle somewhere, once it has been let go. Going over the world's seam is no move on screen.
+  let last = null
+  const put = body.setTranslation
+  body.setTranslation = function (...args) {
+    if (!transit.arriving && (transit.drivingOn || r.leftAt !== null)) {
+      const from = body.translation(), to = args[0]
+      const by = String(new Error().stack).split('\n').slice(2, 6).map(line => line.trim().replace(/^at /, '').replace(/\s*\(.*$/, '')).join(' < ')
+      const seam = by.includes('shiftBy')
+      note(seam ? 'seam' : 'moved', by, `${Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z).toFixed(2)} m`)
+      last = null
+    }
+    return put.apply(this, args)
+  }
+
+  /** What the vehicle's own colliders touch now. A triangle mesh reports no solver contacts, so the points themselves are counted. */
+  const touching = () => {
+    const found = []
+    for (let i = 0; i < body.numColliders(); i++) {
+      const own = body.collider(i)
+      game.world.contactPairsWith(own, other => {
+        let real = false
+        game.world.contactPair(own, other, points => { for (let k = 0; k < points.numContacts(); k++) if (points.contactDist(k) < TOUCH) real = true })
+        if (real) { const at = other.translation(); found.push({ name: shots.nameOf(other), where: `shape ${other.shapeType()} at ${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)}` }) }
+      })
+    }
+    return found
+  }
+
+  const recent = []
+  let slow = 0, quietUntil = 0
+  const step = dt => {
+    const t = body.translation(), v = body.linvel(), speed = Math.hypot(v.x, v.y, v.z), flat = Math.hypot(v.x, v.z), was = last
+    last = { x: t.x, y: t.y, z: t.z }
+    if (transit.arriving || r.phase === 'over') { recent.length = 0; return }
+    if (!transit.drivingOn && r.speedOut === null) { r.speedIn = speed; return }
+    r.speedOut ??= speed
+    r.steps++
+    if (body.bodyType() !== DYNAMIC) note('held again', 'its body does not move by physics', `body type ${body.bodyType()}`)
+    if (was) {
+      const off = Math.hypot(t.x - was.x - v.x * dt, t.y - was.y - v.y * dt, t.z - was.z - v.z * dt)
+      if (off > 0.75) note('jumped', 'farther in one physics step than its speed takes it', `${off.toFixed(2)} m`)
+      if (transit.drivingOn) r.path += Math.hypot(t.x - was.x, t.z - was.z)
+    }
+    const touched = touching(), liquid = shots.liquid(t, car), into = liquid && `the ${liquid.kind}`
+    for (const { name, where } of touched) if (transit.drivingOn && !PICTURED.includes(name)) note('unseen', name, where)
+    if (liquid && !r.events.some(e => e.kind === 'liquid' && e.what === into)) shots.wanted.push(`in-${liquid.kind}`)
+    if (liquid) note('liquid', into)
+    recent.push({ flat, touched: liquid ? [...touched, { name: into }] : touched })
+    if (recent.length > 6) recent.shift()
+    const before = recent[0].flat, now = performance.now()
+    if (before - flat > 5 && flat < before * 0.6 && now > quietUntil) {
+      quietUntil = now + 1000
+      note('stopped', [...new Set(recent.flatMap(s => s.touched.map(w => w.name)))].join(' and ') || 'nothing', `from ${before.toFixed(1)} to ${flat.toFixed(1)} m/s in a tenth of a second`)
+      shots.wanted.push('stopped')
+    }
+    slow = flat < 0.5 && game.input.external.y > 0.2 ? slow + 1 : 0
+    if (slow === 75) { note(liquid ? 'held by liquid' : 'stuck', 'it did not move under throttle for a second and a half', [...touched.map(w => w.name), ...(liquid ? [`${liquid.deep.toFixed(1)} m deep in ${into}`] : [])].join(' and ') || 'touching nothing'); shots.wanted.push('stuck') }
+  }
+  const post = transit.postPhysics
+  transit.postPhysics = function (...args) {
+    const out = post.apply(this, args)
+    try { step(typeof args[0] === 'number' ? args[0] : 0.02) } catch (error) { shots.error ??= String(error?.stack ?? error) }
+    return out
+  }
+
+  /** What `archTransit` waits for before it lets a driver go, as it asks for it. */
+  const swapped = () => worldArch.awaitingGround === false
+  const waits = {
+    'the new ground': swapped,
+    'the far deck': () => swapped() && worldArch.colliders.length > 0 && worldArch.colliders.every(c => c.isValid() && c.isEnabled()),
+    "the picture's plants": () => swapped() && terrain.unseen?.known === true,
+    'the picture': () => swapped() && worldArch.view?.canDriveOn === true,
+    'that the ground is the one in the picture': () => swapped() && transit.hooks.asPictured?.() === true,
+    'the room': () => transit.hooks.roomReady() === true,
+  }
+
+  shots.after.push(() => {
+    if (r.done) return
+    const at = performance.now(), held = transit.arriving, onward = transit.drivingOn
+    if (mira.player !== car) note('moved', 'it is another vehicle now')
+    if (r.phase === 'held') for (const [name, come] of Object.entries(waits)) r.waits[name] = come() ? r.waits[name] ?? at : null
+    if (r.phase === 'in' && held) { r.phase = 'held'; r.crossedAt = at }
+    else if (r.phase === 'held' && onward) { r.phase = 'on'; r.leftAt = at }
+    else if (r.phase === 'held' && !held) { r.phase = 'over'; r.endedAt = at }
+    else if (r.phase === 'on' && !onward) { r.phase = 'shown'; r.shownAt = at }
+    if ((r.phase === 'on' || r.phase === 'shown') && held) note('held again', 'another crossing began')
+    const sample = { at, phase: r.phase, ...shots.look(mira.player) }
+    if (r.samples.length < 6000) r.samples.push(sample)
+
+    if (r.phase === 'in') {
+      while (approach.length > 1 && sample.front <= approach[1]) approach.shift()
+      if (approach.length && sample.front <= approach[0]) shots.take(`approach-${String(approach.shift()).padStart(2, '0')}`, sample)
+      if (Math.abs(sample.front) < 4) shots.keep('plane-before', sample)
+    } else if (r.crossedAt === at) shots.take('plane-after', sample)
+    if (r.phase === 'on') {
+      if (sample.over === null) note('fell', 'there is no ground within 60 m under it')
+      else if (sample.over > 8 && !sample.liquid) note('fell', 'it is high over the ground', `${sample.over.toFixed(1)} m, over ${sample.on}`)
+      if (sample.buried > 0.5) note('fell', 'it is under the ground the picture shows', `${sample.buried.toFixed(1)} m`)
+      const mark = shots.due(on, at - r.leftAt)
+      if (mark !== null) {
+        shots.take(`on-${mark.toFixed(1)}s`, sample)
+        // Longer behind the picture than that: one every two seconds.
+        if (!on.length) on.push(mark + 2)
+      }
+    } else if (r.phase === 'shown') {
+      if (sample.over === null) note('fell', 'there is no ground within 60 m under it')
+      const mark = shots.due(dissolve, at - r.shownAt)
+      if (mark !== null) shots.take(`dissolve-${mark.toFixed(2)}s`, sample)
+    }
+    if (r.driving && r.phase !== 'in') window.__archTick('away')
+    r.done = (r.phase === 'shown' && at - r.shownAt > 2500) || (r.phase === 'over' && at - r.endedAt > 1000)
+  })
+}
+
+/** Runs in the page of a witness on the near side: pictures at `marks`, seconds after player `id`'s vehicle is gone. */
+export function watchLeave({ id, marks }) {
+  const shots = window.__archShots, net = window.miraNet ?? window.miraChat?.net
+  const r = (window.__archLeave = { last: null, goneAt: null, done: false })
+  shots.after.push(() => {
+    if (r.done) return
+    const at = performance.now(), wall = performance.timeOrigin + at, remote = net.remotes.get(id)
+    if (remote) {
+      r.last = { wall, ...shots.look(remote.vehicle) }
+      if (Math.abs(r.last.front) < 6) shots.keep('near-before', r.last)
+      return
+    }
+    if (!r.last) return
+    r.goneAt ??= wall
+    const mark = shots.due(marks, wall - r.goneAt)
+    if (mark !== null) shots.take(`near-${mark.toFixed(1)}s`, { after: wall - r.goneAt })
+    r.done = marks.length === 0
+  })
+}
+
+/** Runs in the page of a witness by the far arch: the first `frames` draws that have another player's vehicle in them. */
+export function watchArrive({ frames }) {
+  // shared/protocol.ts BOT_ID_BASE: from here up a player is a bot.
+  const BOTS = 0xff00
+  const shots = window.__archShots, net = window.miraNet ?? window.miraChat?.net
+  const r = (window.__archArrive = { listedAt: null, sights: [], done: false })
+  shots.after.push(() => {
+    if (r.done) return
+    for (const [id, { vehicle }] of net.remotes) {
+      if (id >= BOTS) continue
+      const wall = performance.timeOrigin + performance.now()
+      r.listedAt ??= wall
+      if (net.arrivals?.isWaiting(id) || !vehicle.object.parent || !vehicle.object.visible) return
+      const sight = { wall, ...shots.look(vehicle) }
+      r.sights.push(sight)
+      shots.take(`far-${String(r.sights.length).padStart(2, '0')}`, sight)
+      r.done = r.sights.length >= frames
+      return
+    }
+  })
+}
+
+/** Runs in the page: one of its pictures as a PNG, and how light it is: the darkest, the mean and the lightest of 640 places, 0 to 255. */
+export async function readPicture(index) {
+  const { name, about, ready } = window.__archShots.pictures[index]
+  await ready
+  const { bitmap, error } = window.__archShots.pictures[index]
+  if (!bitmap) return { name, about, error: error ?? 'no picture' }
+  const small = new OffscreenCanvas(32, 20).getContext('2d', { willReadFrequently: true })
+  small.drawImage(bitmap, 0, 0, 32, 20)
+  const { data } = small.getImageData(0, 0, 32, 20), light = Array.from({ length: 640 }, (_, i) => data[i * 4] * 0.2126 + data[i * 4 + 1] * 0.7152 + data[i * 4 + 2] * 0.0722)
+  const whole = new OffscreenCanvas(bitmap.width, bitmap.height)
+  whole.getContext('2d').drawImage(bitmap, 0, 0)
+  bitmap.close()
+  const bytes = new Uint8Array(await (await whole.convertToBlob({ type: 'image/png' })).arrayBuffer())
+  let text = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return { name, about, png: btoa(text), light: [Math.min(...light), light.reduce((a, b) => a + b, 0) / 640, Math.max(...light)] }
+}
+
+/** Runs in the page: how long each animation frame between two moments took, on the page's real clock. */
+export function frameLengths({ from, to }) {
+  const { frames } = window.__archProbe
+  return frames.flatMap((t, i) => (i > 0 && frames[i - 1] >= from && t <= to ? [{ at: frames[i - 1] - from, ms: t - frames[i - 1] }] : []))
+}
+
+const ms = v => `${Math.round(v)} ms`
+const metres = v => (typeof v === 'number' ? `${v.toFixed(1)} m` : 'unknown')
+const speed = v => (typeof v === 'number' ? `${v.toFixed(1)} m/s` : 'unknown')
+const places = { moved: 'PUT SOMEWHERE ELSE', jumped: 'JUMPED', 'held again': 'HELD AGAIN', fell: 'FELL', unseen: 'MET WHAT THE PICTURE DOES NOT SHOW', stuck: 'STUCK', stopped: 'STOPPED DEAD', liquid: 'WENT INTO', 'held by liquid': 'HELD BY THE LIQUID', seam: 'went over the seam of the world' }
+
+/** One frame's line: when it is, where the vehicle was in it and how high over what it stood on. */
+export function describeFrame({ name, about, light, error }, leftAt) {
+  if (error) return `FRAME ${name}: NOT SAVED, ${error}`
+  const lit = `light ${light.map(v => v.toFixed(0)).join('/')}`
+  if (about.after !== undefined) return `FRAME ${name}: ${ms(about.after)} after it was gone, ${lit}`
+  const when = typeof about.at === 'number' && leftAt !== null ? `${about.at < leftAt ? `${ms(leftAt - about.at)} before` : `${ms(about.at - leftAt)} after`} it was let go, ` : ''
+  const stood = `${about.over === null ? 'NO GROUND UNDER IT' : `${about.over.toFixed(2)} m over ${about.on}`}${about.liquid ? `, ${about.liquid.deep.toFixed(1)} m deep in the ${about.liquid.kind}` : ''}`
+  return `FRAME ${name}: ${when}${metres(Math.abs(about.front))} ${about.front < 0 ? 'past' : 'in front of'} the plane, ${stood}, ${speed(about.speed)}, up and down ${speed(about.vy)}, ${lit}`
+}
+
+/** What the drive came to: the lines to print, and what makes it a failure. `during` and `after` are frame lengths, null in a film. */
+export function driveOnVerdict({ record: r, hold, during, after }) {
+  const lines = [], failures = [], since = at => ms(at - hold.startedAt)
+  const waits = Object.entries(r.waits).sort((a, b) => (b[1] ?? Infinity) - (a[1] ?? Infinity)).map(([name, at]) => `${name} ${at === null ? 'NEVER' : `at ${since(at)}`}`).join(', ')
+  if (r.leftAt === null) {
+    failures.push(`the driver was not let go behind the picture: held ${ms(hold.released)} (${hold.how}); waited for: ${waits}`)
+    return { lines, failures }
+  }
+  lines.push(`ON let go ${ms(hold.released)} after the crossing; the last it waited for first: ${waits}`)
+  if (hold.drove) lines.push(`ON drove ${metres(r.path)} behind the picture in ${((hold.drove.shown - hold.released) / 1000).toFixed(1)} s; the world was shown ${ms(hold.drove.shown)} after the crossing${hold.drove.replaced ? ', ANOTHER GROUND HAVING COME' : ''}`)
+  else failures.push('the world was never shown to the driver')
+  const jump = Math.abs(r.speedOut - r.speedIn)
+  lines.push(`ON speed at the plane ${speed(r.speedIn)}, let go with ${speed(r.speedOut)}`)
+  if (!(jump < 0.5)) failures.push(`the speed is not carried: ${speed(r.speedIn)} at the plane, ${speed(r.speedOut)} when let go`)
+  const longest = (list, from) => {
+    const worst = [...list].sort((a, b) => b.ms - a.ms).slice(0, 3)
+    return `${worst.map(f => `${ms(f.ms)} at ${((f.at + from) / 1000).toFixed(1)} s`).join(', ')}; over 50 ms ${list.filter(f => f.ms > 50).length} of ${list.length}, over 34 ms ${list.filter(f => f.ms > 34).length}`
+  }
+  if (during?.length) lines.push(`ON longest frames behind the picture, from when it was let go: ${longest(during, 0)}; longest without a physics step or a frame ${ms(hold.drove?.stall.ms ?? NaN)}`)
+  if (after?.length) lines.push(`ON longest frames in the dissolve and just after, on the same clock: ${longest(after, hold.drove.shown - hold.released)}`)
+  if (!during) lines.push('ON longest frame: not measured, the film draws each frame in its own time')
+  const drove = r.samples.filter(s => s.phase === 'on'), stood = drove.filter(s => s.over !== null), high = stood.reduce((a, b) => (b.over > a.over ? b : a), stood[0])
+  if (high) lines.push(`ON height over what it stands on: ${Math.min(...stood.map(s => s.over)).toFixed(2)} to ${high.over.toFixed(2)} m, the highest ${ms(high.at - r.leftAt)} after it was let go; fastest fall ${speed(Math.min(0, ...drove.map(s => s.vy)))}; stood on ${[...new Set(stood.map(s => s.on))].join(', ')}`)
+  const wet = r.samples.filter(s => s.liquid && s.at >= r.leftAt), deepest = Math.max(0, ...wet.map(s => s.liquid.deep))
+  const told = e => `${places[e.kind]}: ${e.kind === 'stopped' ? `against ${e.what}` : e.what}${e.detail ? ` (${e.detail})` : ''}, ${ms(e.at - r.leftAt)} after it was let go${e.phase === 'shown' ? ', the world on show' : ''}${e.kind === 'liquid' ? `, at most ${deepest.toFixed(1)} m deep` : e.times > 1 ? `, ${e.times} times` : ''}`
+  const again = r.events.filter(e => ['moved', 'jumped', 'held again'].includes(e.kind))
+  lines.push(`ON put back or held again: ${again.length || hold.drove?.replaced ? 'YES, below' : 'never'}`)
+  if (hold.drove?.replaced) failures.push('the picture was dropped: the room or a setting changed the ground under the driver')
+  for (const event of r.events) {
+    // Against something that can be seen a stop is only a stop, and lava and water slow and hold a vehicle by physics: look at the frame.
+    if (['seam', 'liquid', 'held by liquid'].includes(event.kind) || (event.kind === 'stopped' && event.what !== 'nothing')) lines.push(`ON ${told(event)}`)
+    else failures.push(told(event))
+  }
+  return { lines, failures }
+}
+
+/** What the witness on the near side saw last. */
+export function describeLeave({ last, goneAt }, record, hold) {
+  if (goneAt === null) return { line: `WITNESS on the near side ${last ? 'still has the vehicle' : 'never had the vehicle'}`, seen: false }
+  const front = `${metres(Math.abs(last.front))} ${last.front < 0 ? 'past' : 'in front of'} the plane`
+  return { line: `WITNESS on the near side last had the vehicle ${front}, at ${speed(last.speed)}; it was gone ${ms(goneAt - record.wallFrom - hold.startedAt)} after the driver crossed`, seen: true }
+}
+
+/** What the witness by the far arch saw first, beside where the driver truly was at that moment. */
+export function describeArrival({ listedAt, sights }, record, hold) {
+  const [first] = sights, last = sights.at(-1), wall = at => record.wallFrom + at
+  if (!first) return { line: `WITNESS by the far arch never had the vehicle in a frame${listedAt === null ? ', nor on its list' : ''}`, seen: false }
+  const truth = record.samples.reduce((a, b) => (Math.abs(wall(b.at) - first.wall) < Math.abs(wall(a.at) - first.wall) ? b : a))
+  const at = s => `${metres(Math.abs(s.front))} ${s.front < 0 ? 'past' : 'in front of'} the plane, ${metres(Math.abs(s.side))} off the line`
+  const covered = sights.length > 1 ? Math.hypot(last.front - first.front, last.side - first.side) / ((last.wall - first.wall) / 1000) : null
+  return {
+    line: `WITNESS by the far arch first had the vehicle ${ms(first.wall - wall(hold.startedAt))} after the crossing (${ms(first.wall - wall(record.leftAt ?? record.crossedAt))} after it was let go, on its list ${ms(first.wall - listedAt)} before): ${at(first)}, ${first.over === null ? 'NO GROUND UNDER IT' : `${first.over.toFixed(2)} m over ${first.on}`}, at ${speed(first.speed)}${covered === null ? '' : `, ${speed(covered)} by its places in ${sights.length} frames`}; the driver was then ${at(truth)}, at ${speed(truth.speed)}`,
+    seen: true,
+  }
+}
