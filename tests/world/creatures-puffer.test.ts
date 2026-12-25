@@ -36,7 +36,7 @@ it.each([false, true])('greets without inflating or detaching the puffer fins an
   const coats = group.children.filter(c => c.name.endsWith(' coat')) as THREE.SkinnedMesh[]
   expect(coats).toHaveLength(3)
   for (const turn of [0, -1, .45]) {
-    const spot = { x: 0, y: turn ? .125 : .425, z: 0, working: 0, turn }
+    const spot = { x: 0, y: turn ? .125 : .425, z: 0, yaw: 0, working: 0, turn }
     posePuffer(joints, 9, 1, spot, 0)
     const body = joints.body.scale.clone(), belly = joints.belly.scale.clone()
     posePuffer(joints, 9, 1, spot, 1)
@@ -74,18 +74,25 @@ it.each([false, true])('greets without inflating or detaching the puffer fins an
 })
 
 it('works over the sand without jumping at the hub or the rim', () => {
-  const spot = { x: 0, y: 0, z: 0, working: 0 }
+  const spot = { x: 0, y: 0, z: 0, yaw: 0, working: 0 }
   for (const seed of [373048, 4242]) {
-    let px = NaN, py = NaN, pz = NaN
-    for (let t = 0; t < 120; t += 0.1) {
-      pufferSpot(seed, 86400 + t, spot)
-      expect(Number.isFinite(spot.x + spot.y + spot.z)).toBe(true)
-      // Always over its own circle, always off the sand, never far above it.
-      expect(Math.hypot(spot.x, spot.z)).toBeLessThan(1.2)
-      expect(spot.y).toBeGreaterThan(0.05)
-      expect(spot.y).toBeLessThan(0.6)
-      if (Number.isFinite(px)) expect(Math.hypot(spot.x - px, spot.y - py, spot.z - pz)).toBeLessThan(0.12)
-      px = spot.x; py = spot.y; pz = spot.z
+    let step = 0, turn = 0, radius = 0, low = Infinity, high = -Infinity
+    pufferSpot(seed, 86400, spot)
+    // More than one circuit, including the last spoke back to the first.
+    for (let frame = 1; frame <= 210 * 60; frame++) {
+      const { x, y, z, yaw } = spot
+      pufferSpot(seed, 86400 + frame / 60, spot)
+      const delta = spot.yaw - yaw
+      turn = Math.max(turn, Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))))
+      step = Math.max(step, Math.hypot(spot.x - x, spot.y - y, spot.z - z))
+      radius = Math.max(radius, Math.hypot(spot.x, spot.z))
+      low = Math.min(low, spot.y)
+      high = Math.max(high, spot.y)
     }
+    expect(radius).toBeLessThan(1.2)
+    expect(low).toBeGreaterThan(.05)
+    expect(high).toBeLessThan(.6)
+    expect(step).toBeLessThan(.02)
+    expect(THREE.MathUtils.radToDeg(turn)).toBeLessThan(10)
   }
 })

@@ -20,17 +20,24 @@ const SPOKES = 22
 const NEST_RIM = 0.95, NEST_HUB = 0.2, SPOKE_SECONDS = 9
 /** Each spoke is this many on from the last, so the fish works its way round unevenly. */
 const SPOKE_STRIDE = 7
+const STEP = TAU * SPOKE_STRIDE / SPOKES
+// The glide from hub to next rim is a chord. Its bearing relative to the
+// incoming spoke is the left turn here. The right turn also takes in the step.
+const HUB_TURN = Math.atan2(NEST_RIM * Math.sin(STEP), NEST_HUB - NEST_RIM * Math.cos(STEP))
+const RIM_TURN = HUB_TURN + STEP
+const AT_HUB = .7
 const PUFFER_SCALE = 1.25
 const SAND = color(0xd8c79c), SAND_CREST = color(0xeee2c0), SAND_SHADE = color(0xb9a67c)
 
-export interface PufferSpot { x: number; y: number; z: number; working: number; turn?: number }
+export interface PufferSpot { x: number; y: number; z: number; yaw: number; working: number; turn?: number }
 
 /** Unit vector of spoke `k` of a nest, by its seed. Pose code: trigonometry is allowed here. */
-function spoke(seed: number, k: number, out: { x: number; z: number }): void {
+function spoke(seed: number, k: number, out: { x: number; z: number }): number {
   const turn = draw(seed, 0, 81)
   const index = ((k * SPOKE_STRIDE) % SPOKES + SPOKES) % SPOKES
   const a = TAU * (turn + index / SPOKES)
   out.x = Math.cos(a); out.z = Math.sin(a)
+  return a
 }
 
 const sp0 = { x: 0, z: 0 }, sp1 = { x: 0, z: 0 }
@@ -44,12 +51,18 @@ export function pufferSpot(seed: number, t: number, out: PufferSpot): PufferSpot
   const lag = draw(seed, 0, 82) * SPOKE_SECONDS
   const k = Math.floor((t + lag) / SPOKE_SECONDS)
   const u = (t + lag) / SPOKE_SECONDS - k
-  spoke(seed, k, sp0)
-  // The next spoke takes a small left at the hub and an almost complete
-  // right turn at the rim. Start bending before each change of heading.
-  out.turn = .45 * (1 - smooth(Math.abs(u - .7) / .065)) - (1 - smooth(Math.min(u, 1 - u) / .08))
-  if (u < 0.7) {
-    const w = u / 0.7
+  const bearing = spoke(seed, k, sp0)
+  // Speed falls to zero at the rim, so two nearby positions give an
+  // unstable heading. Start turning .7 s before it and finish .3 s into
+  // the next spoke. Both sides of the clock boundary use the same turn.
+  const elapsed = u * SPOKE_SECONDS
+  const hub = smooth(((u - AT_HUB) * SPOKE_SECONDS + .25) / .5)
+  const before = smooth(elapsed + .7), after = smooth(elapsed - SPOKE_SECONDS + .7)
+  out.yaw = -bearing - Math.PI + HUB_TURN * hub + RIM_TURN * (1 - before - after)
+  const rim = u < .5 ? before : after
+  out.turn = .45 * 4 * hub * (1 - hub) - 4 * rim * (1 - rim)
+  if (u < AT_HUB) {
+    const w = u / AT_HUB
     const r = NEST_RIM + (NEST_HUB - NEST_RIM) * w
     out.x = sp0.x * r; out.z = sp0.z * r
     // It settles onto the sand, works, and eases off it at the hub.
@@ -57,12 +70,13 @@ export function pufferSpot(seed: number, t: number, out: PufferSpot): PufferSpot
     out.y = 0.125 - 0.073 * out.working
   } else {
     spoke(seed, k + 1, sp1)
-    const w = smooth((u - 0.7) / 0.3)
+    const w = smooth((u - AT_HUB) / (1 - AT_HUB))
     out.x = sp0.x * NEST_HUB + (sp1.x * NEST_RIM - sp0.x * NEST_HUB) * w
     out.z = sp0.z * NEST_HUB + (sp1.z * NEST_RIM - sp0.z * NEST_HUB) * w
     out.y = 0.125 + 0.3 * Math.sin(Math.PI * w)
     out.working = 0
   }
+  out.yaw += .22 * out.working * Math.sin(t * 11 + seed)
   return out
 }
 
@@ -104,7 +118,7 @@ interface Puffer {
   flutter: number
 }
 
-const ps0: PufferSpot = { x: 0, y: 0, z: 0, working: 0 }, ps1 = { ...ps0 }
+const ps0: PufferSpot = { x: 0, y: 0, z: 0, yaw: 0, working: 0 }
 const slope = { x: 0, z: 0 }
 
 function bedHeight(sea: SwimSea, d: Dweller, x: number, z: number) {
@@ -119,11 +133,6 @@ function place(d: Dweller, sea: SwimSea, t: number, out: THREE.Vector3) {
   slope.z = (bedHeight(sea, d, d.x, d.z + 1) - bedHeight(sea, d, d.x, d.z - 1)) / 2
   out.set(d.x + spot.x, d.y + slope.x * spot.x + slope.z * spot.z + spot.y * PUFFER_SCALE, d.z + spot.z)
   return spot
-}
-
-function heading(d: Dweller, t: number) {
-  const a = pufferSpot(d.seed, t - .1, ps0), b = pufferSpot(d.seed, t + .1, ps1)
-  return Math.atan2(a.z - b.z, b.x - a.x)
 }
 
 function makeFish({ group, coat }: SeaStage, i: number): Puffer {
@@ -172,7 +181,6 @@ export function sandCircles(stage: SeaStage) {
       if (!d) { hide(f); continue }
       const nx = nearX(frame, d.x), nz = nearZ(frame, d.z)
       if (fromEye2(frame, nx, d.y, nz) > (PUFFER_FAR * reach + 1) ** 2) { hide(f); continue }
-      const yaw = heading(d, t)
       const p = f.root.position, here = place(d, plan.bed, t, p)
       p.x = nearX(frame, p.x)
       p.z = nearZ(frame, p.z)
@@ -185,7 +193,7 @@ export function sandCircles(stage: SeaStage) {
       f.nest.rotation.set(-Math.atan(slope.z), -TAU * draw(d.seed, 0, 81), Math.atan(slope.x), 'XZY')
       // Working, it wriggles its whole body against the sand; gliding, it is steady.
       const wriggle = here.working * Math.sin(t * 11 + d.seed)
-      f.root.rotation.set(0.12 * wriggle, yaw + 0.22 * wriggle, -0.2 * here.working, 'YZX')
+      f.root.rotation.set(0.12 * wriggle, here.yaw, -0.2 * here.working, 'YZX')
       const glide = glideHeight(here)
       if (dt > 0) {
         let near = NOTICE, x = 0, y = 0, z = 0
@@ -219,8 +227,7 @@ export function sandCircles(stage: SeaStage) {
   function whereabouts(animal: string, t: number, plan: TropicSeaPlan) {
     const d = plan.puffers.dwellers[0]
     if (animal !== 'pufferfish' || !d) return undefined
-    const yaw = heading(d, t)
-    place(d, plan.bed, t, asked)
+    const { yaw } = place(d, plan.bed, t, asked)
     return { x: asked.x, y: asked.y, z: asked.z, hx: Math.cos(yaw), hz: -Math.sin(yaw) }
   }
 
