@@ -58,7 +58,8 @@ function winterCoat(ctx: Coat) {
       along.addScaledVector(n,-along.dot(n)*(1-.8*fall)).normalize()
       hair.flare = .25*Math.abs(n.y) + .08*random()
       hair.spread = 1.23
-      const length = .028+.009*ruff+.008*brush+.012*fall*Math.cos(lock)
+      const centre = 1-smooth(Math.abs(p.z),.008,.024)
+      const length = .028+.009*ruff+.008*brush+fall*(.012*Math.cos(lock)-.02*centre)
       return length*(1-.78*short)*(.62+.56*random())
     },
   })
@@ -116,6 +117,8 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
     const bib = smooth(p.x,.036,.11)*(1-smooth(p.x,.13,.2))
     const ruff = smooth(p.x,.17,.2)*(1-smooth(p.x,.22,.26))
     p.z *= 1-ruff*(1-smooth(p.y,.028,.094))*.25+.38*ruff*Math.min(0,top)
+    // On the coarser phone ring the widest point sits just above the eye.
+    if (ctx.mobile) p.z *= 1-.12*ruff*smooth(top,.04,.29)*(1-smooth(top,.34,.71))
     const throat = bib*smooth(-top,.66,1)
     p.z *= 1-.32*throat
     p.y -= .009*throat*throat
@@ -132,6 +135,12 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
       [.2,.16,s*.054,.025,.036],[.202,.18,s*.055,.024,.029],
       [.201,.197,s*.057,.017,.018],[.2,.208,s*.058,.01,.009],[.199,.212,s*.058,.004,.004],
     ],(p,top,side,t)=>{
+      if (ctx.mobile) {
+        // Tuck the outer base of the ear into the sloping skull.
+        const base = smooth(s*side,0,.93)*(1-smooth(t,0,.43))
+        p.y -= .029*base
+        p.z -= s*.004*base
+      }
       const hollow = smooth(-top,.18,.88)*(1-smooth(t,.41,.76))
       p.x -= .009*hollow
       return mix(snow,deep,hollow*(1-.25*Math.abs(side)))
