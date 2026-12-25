@@ -247,13 +247,14 @@ describe('trunks rooted in the ground (#1067)', () => {
   const counts: string[] = []
   afterAll(() => console.info(`pixel inputs, foot and all: ${counts.join(', ')}`))
   for (const [name, plant] of Object.entries(plants)) for (const backend of ['webgpu', 'webgl2'] as const) {
-    it(`${name}: takes no more pixel inputs than ${backend} allows, under the game's own shadows, fog and motion`, () => {
+    it(`${name}: leaves one of the pixel inputs ${backend} allows, under the game's own shadows, fog and motion`, () => {
       const mesh = planted(plant.make(), plant.instanced)
       try {
         const { used, limit, names } = pixelInputs(mesh, backend)
         counts.push(`${name} ${backend} ${used} of ${limit}`)
         expect(names.some((n) => /vFootGround/.test(n))).toBe(true)
-        expect(used, names.join(' ')).toBeLessThanOrEqual(limit)
+        // The last one stays free: a light or a weather that needs one more would otherwise take every plant off the screen.
+        expect(used, names.join(' ')).toBeLessThan(limit)
       } finally { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose() }
     })
   }
