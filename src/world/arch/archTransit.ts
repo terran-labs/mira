@@ -40,6 +40,7 @@
  * supplies them (wired in src/main.ts), so the sequence runs in a unit test with stand-ins.
  */
 import * as THREE from 'three'
+import type { QualityLevel } from '../../core/quality'
 import type { QuatLike, Vec3Like } from '../../gear/portal/portalMath'
 import { applyCarry, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper } from './archCrossing'
 import { type ArchCarry, type ArchDestination, type ArchStepPlate, archExitPose, archFacePose, type PortalPose } from './contract'
@@ -48,6 +49,12 @@ import { type ArchCarry, type ArchDestination, type ArchStepPlate, archExitPose,
 export const ARCH_ROOM_WAIT_MS = 2500
 /** The longest a vehicle is ever held, ms. Past it the vehicle is released wherever it can be. */
 export const ARCH_HOLD_LIMIT_MS = 12000
+/**
+ * The most that one gap between two looks at a crossing counts toward its limits, ms. No frame runs in a paused game or a
+ * hidden page, so nothing of the far world is built there either: a driver who comes back is still held, or still behind
+ * the picture, for as long as was left.
+ */
+export const ARCH_GAP_MS = 1000
 /** How long a slice of the ground's rebuild may take in each frame of a hold, ms (`ProceduralTerrain.stagedBudgetMs`). */
 export const ARCH_HOLD_SLICE_MS = 32
 /** The same once the driver drives on behind the picture: the frames are the driver's again. */
@@ -202,6 +209,11 @@ interface Crossing {
   roomAt: number
   lookedAt: number
   stall: { ms: number; at: number }
+  /** How long it has run, ms, a gap without frames counted as `ARCH_GAP_MS` at most. The limits go by this; the times above are the page's. */
+  ran: number
+  /** What `ran` was when the far ground was built, and when the vehicle was let go. */
+  groundRan: number
+  letGoRan: number
   /** When the vehicle was let go behind the picture, 0 while it is held. */
   letGoAt: number
   /** Set when the net client has asked whether this entry came by the arch. */
@@ -236,6 +248,46 @@ export function withoutVeil(quality: { preparePostChange: (label: string, apply:
     if (!crossing()) { veil.call(quality, label, apply, rollback); return }
     try { apply() } catch (error) { console.warn(`World arch: '${label}' failed inside a crossing`, error) }
     made()
+  }
+}
+
+/**
+ * The other two ways that veil comes up are the player's own: a graphics level, the slow-frames offer's among them, and Liquid
+ * glass. The settings open in a hold as anywhere in play. Either can take longer to build than a hold may last, so what is
+ * picked before the far world is shown is kept until then and made as in play; the settings show it from the start (`showPick`).
+ * The last level picked counts, as under the veil. Of the glass every load is run: one does not do another's work.
+ * For `Game.add`, behind the crossing.
+ */
+export function keepPicks(
+  quality: { manualChange: (level: QualityLevel, apply: () => void) => void; showPick(level: QualityLevel | null): void },
+  shell: { applyGlassMaterial(load: () => Promise<void>): void },
+  crossing: () => boolean,
+): { update(): void } {
+  const change = quality.manualChange, glass = shell.applyGlassMaterial, loads = new Set<() => Promise<void>>()
+  type Choice = { level: QualityLevel; apply: () => void }
+  let picked: Choice | null = null
+  const take = (): Choice | null => {
+    const kept = picked
+    picked = null
+    if (kept) quality.showPick(null)
+    return kept
+  }
+  quality.manualChange = (level, apply) => {
+    // A newer choice than the one kept.
+    take()
+    if (!crossing()) { change.call(quality, level, apply); return }
+    picked = { level, apply }
+    quality.showPick(level)
+  }
+  shell.applyGlassMaterial = load => { if (crossing()) loads.add(load); else glass.call(shell, load) }
+  return {
+    update() {
+      if ((!picked && loads.size === 0) || crossing()) return
+      const kept = take(), waiting = [...loads]
+      loads.clear()
+      if (kept) change.call(quality, kept.level, kept.apply)
+      if (waiting.length > 0) glass.call(shell, async () => { for (const load of waiting) await load() })
+    },
   }
 }
 
@@ -315,7 +367,7 @@ export class ArchTransit {
     if (crossed) this.cross(vehicle, face, front)
   }
 
-  /** Each frame: the limits run on the wall clock, so a stalled physics step cannot outlast them. */
+  /** Each frame: the limits count the page's own time and not physics steps, so a stalled step cannot outlast them. */
   update(): void {
     if (this.crossing) this.advance()
     else if (this.onward) this.follow(this.onward)
@@ -405,7 +457,7 @@ export class ArchTransit {
     this.holdCamera(true)
     let picture: PortalPose | null = null
     try { picture = this.hooks.pictureSite?.() ?? null } catch { /* report only */ }
-    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, front, swappedAt: 0, swaps: 0, groundAt: 0, drawnAt: 0, roomAt: 0, lookedAt: now, stall: { ms: 0, at: 0 }, letGoAt: 0, claimed: false, picture }
+    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, front, swappedAt: 0, swaps: 0, groundAt: 0, drawnAt: 0, roomAt: 0, lookedAt: now, stall: { ms: 0, at: 0 }, ran: 0, groundRan: 0, letGoRan: 0, letGoAt: 0, claimed: false, picture }
     this.preparedFor = null
     this.hasPrev = false
     this.stepper?.reset()
@@ -422,17 +474,16 @@ export class ArchTransit {
     const now = this.hooks.now()
     // The vehicle is gone, swapped for another: that one is nobody's to place, and the view is given back.
     if (!alive(c.vehicle)) { this.cancel(); return }
-    const elapsed = now - c.startedAt
     this.look(c, now)
     if (c.swappedAt) {
       const drawn = this.built(c, now)
       // The room may answer with a world of its own, which rebuilds the ground again: wait for
       // both, but for the room only so long.
-      const roomDone = c.roomAt > 0 || (c.groundAt > 0 && now - c.groundAt >= ARCH_ROOM_WAIT_MS)
+      const roomDone = c.roomAt > 0 || (c.groundAt > 0 && c.ran - c.groundRan >= ARCH_ROOM_WAIT_MS)
       if (drawn && roomDone) { this.finish(c, this.place(c, true) ? 'arch' : 'pad'); return }
-      if (this.mayDriveOn(c, elapsed)) { this.letGo(c); return }
+      if (this.mayDriveOn(c)) { this.letGo(c); return }
     }
-    if (elapsed >= ARCH_HOLD_LIMIT_MS) {
+    if (c.ran >= ARCH_HOLD_LIMIT_MS) {
       // Out of time. With ground under it the arch arrival still holds; otherwise the pad.
       // `place` seats at the pad itself when the far world has no arch.
       if (c.swappedAt) this.place(c, true)
@@ -444,9 +495,11 @@ export class ArchTransit {
     }
   }
 
-  /** Each look at a crossing: the longest the page has gone without one. */
+  /** Each look at a crossing: how long it has run, and the longest the page has gone without one. */
   private look(c: Crossing, now: number): void {
-    if (now - c.lookedAt > c.stall.ms) c.stall = { ms: now - c.lookedAt, at: c.lookedAt - c.startedAt }
+    const gap = now - c.lookedAt
+    if (gap > c.stall.ms) c.stall = { ms: gap, at: c.lookedAt - c.startedAt }
+    c.ran += Math.min(gap, ARCH_GAP_MS)
     c.lookedAt = now
   }
 
@@ -454,7 +507,7 @@ export class ArchTransit {
   private built(c: Crossing, now: number): boolean {
     const ground = this.hooks.groundReady()
     const drawn = ground && (this.hooks.drawn?.() ?? true)
-    if (!c.groundAt && ground) c.groundAt = now
+    if (!c.groundAt && ground) { c.groundAt = now; c.groundRan = c.ran }
     // A second rebuild has its own to build: the time kept is the last.
     if (!drawn) c.drawnAt = 0
     else if (!c.drawnAt) c.drawnAt = now
@@ -467,9 +520,9 @@ export class ArchTransit {
    * picture can follow it, the ground is the picture's, and a private room has said so, or has not
    * answered in time.
    */
-  private mayDriveOn(c: Crossing, elapsed: number): boolean {
+  private mayDriveOn(c: Crossing): boolean {
     if (!this.hooks.canDriveOn?.() || !this.hooks.asPictured?.()) return false
-    return c.roomAt > 0 || elapsed >= ARCH_ROOM_WAIT_MS || !(this.hooks.asksRoom?.(c.destination) ?? true)
+    return c.roomAt > 0 || c.ran >= ARCH_ROOM_WAIT_MS || !(this.hooks.asksRoom?.(c.destination) ?? true)
   }
 
   /** The hold is over and the picture stays: the vehicle drives on. */
@@ -478,6 +531,7 @@ export class ArchTransit {
     this.crossing = null
     this.onward = c
     c.letGoAt = this.hooks.now()
+    c.letGoRan = c.ran
     this.unclaimedArrival = !c.claimed
     this.report(c, 'arch')
     // From here the stall is the driver's own.
@@ -490,7 +544,7 @@ export class ArchTransit {
     const now = this.hooks.now()
     this.look(c, now)
     const drawn = this.built(c, now)
-    if ((drawn && now - c.letGoAt >= ARCH_FOLLOW_MS) || now - c.startedAt >= ARCH_HOLD_LIMIT_MS) this.show(c, false)
+    if ((drawn && c.ran - c.letGoRan >= ARCH_FOLLOW_MS) || c.ran >= ARCH_HOLD_LIMIT_MS) this.show(c, false)
   }
 
   /** The real world takes the picture's place. */

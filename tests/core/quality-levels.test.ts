@@ -7,6 +7,7 @@ import '../../src/fx/params'
 import '../../src/fx/post/params'
 import { FRAME_CAP_KEY, GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, PROFILE_KEY, QualityController, RESOLUTION_KEY, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, qualityProfile, type QualityLevel, type QualityState } from '../../src/core/quality'
 import { postBloom, postClouds, postFlare, postHeat, postMotionBlur } from '../../src/fx/post/params'
+import { keepPicks } from '../../src/world/arch/archTransit'
 
 const VSYNC = 1000 / 60
 type Store = { entries: Map<string, string>; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
@@ -178,6 +179,35 @@ describe('choosing the starting level', () => {
       expect(c.getQualityState()).toEqual(before)
       expect(params.get('post.heat')!.value).toBe(0.17)
       expect(local.entries).toEqual(saved)
+    } finally { c.dispose() }
+  })
+
+  it('keeps what a player picks while a crossing changes the worlds, shows it at once, and makes it when the far world is on show', async () => {
+    const { c } = await boot()
+    try {
+      c.setLevel(3)
+      let crossing = true
+      const veils: string[] = []
+      // As the shell: each of the two brings its veil up.
+      c.manualChange = (level, apply) => { veils.push(`level ${level}`); apply() }
+      const shell = { applyGlassMaterial(load: () => Promise<void>) { veils.push('glass'); void load() } }
+      const kept = keepPicks(c, shell, () => crossing)
+      const loaded: string[] = []
+      c.setLevel(5); c.stepDown(); c.stepDown(); c.stepDown()
+      shell.applyGlassMaterial(async () => { loaded.push('liquid') })
+      shell.applyGlassMaterial(async () => { loaded.push('its shaders') })
+      kept.update()
+      // No veil, the world as it was, and the last pick in the settings.
+      expect([veils, loaded, c.governor.level, c.getQualityState().level, c.getQualityState().picked]).toEqual([[], [], 3, 3, 2])
+      crossing = false
+      kept.update()
+      await Promise.resolve()
+      expect([veils, loaded]).toEqual([['level 2', 'glass'], ['liquid', 'its shaders']])
+      expect([c.governor.level, c.governor.levelPinned, c.getQualityState().picked]).toEqual([2, true, null])
+      // Once, and with no crossing everything is as it was.
+      kept.update()
+      c.setLevel(4)
+      expect([veils, c.governor.level]).toEqual([['level 2', 'glass', 'level 4'], 4])
     } finally { c.dispose() }
   })
 
