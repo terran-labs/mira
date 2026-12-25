@@ -12,7 +12,7 @@ import { wrapCoord } from '../../shared/wrap'
 import {
   ARCH_APPROACH, ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
   ARCH_RUNOUT, ARCH_WALL_GRADE, ARCH_WALL_STEP, type ArchTally,
-  archGroundOf, archHeading, archSillY, archSiteSearch,
+  archGroundOf, archHeading, archOpeningSky, archSillY, archSiteSearch,
 } from '../../src/world/arch/archLayout'
 import { archDestinations, worldArch } from '../../src/world/arch/params'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
@@ -99,9 +99,13 @@ describe('world arch site (#993)', () => {
     // The last-resort pass promises only the least bad place: its walls are reported, not required.
     if (found.pass < 3) expect(worst).toBeLessThanOrEqual(1e-6)
 
+    // What every other world sees of this one: sky over whatever stands there, never rock from edge to edge.
+    const sky = archOpeningSky(ground, site)
+    if (found.pass < 3) expect(sky).toBeGreaterThan(0.25)
+
     const bearing = (Math.atan2(found.dirX, -found.dirZ) * 180 / Math.PI + 360) % 360
     const facing = (Math.atan2(-Math.sin(ground.landing.heading), Math.cos(ground.landing.heading)) * 180 / Math.PI + 360) % 360
-    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} bases=${data.spaceBases?.length ?? 0} searchMs=${ms.toFixed(0)} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} shows=${found.shows.toFixed(1)} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)} footprintRadius=${found.footprintRadius} plantsOnLine=${found.standingOnLine} crest=${found.crest.toFixed(2)} outlook=${found.outlook.toFixed(2)} outlookBack=${found.outlookBack.toFixed(2)} turned=${(Math.acos(Math.min(1, facesLanding)) * 180 / Math.PI).toFixed(0)} arrival=${ground.landing.x.toFixed(1)},${ground.landing.z.toFixed(1)} pad0=${data.layout.spawns[0].x.toFixed(1)},${data.layout.spawns[0].z.toFixed(1)} arrivalIsPad0=${Math.abs(ground.landing.x - data.layout.spawns[0].x) < 0.5 && Math.abs(ground.landing.z - data.layout.spawns[0].z) < 0.5}`)
+    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} bases=${data.spaceBases?.length ?? 0} searchMs=${ms.toFixed(0)} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} shows=${found.shows.toFixed(1)} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)} footprintRadius=${found.footprintRadius} plantsOnLine=${found.standingOnLine} crest=${found.crest.toFixed(2)} outlook=${found.outlook.toFixed(2)} outlookBack=${found.outlookBack.toFixed(2)} sky=${sky.toFixed(2)} skyBack=${archOpeningSky(ground, site, false).toFixed(2)} turned=${(Math.acos(Math.min(1, facesLanding)) * 180 / Math.PI).toFixed(0)} arrival=${ground.landing.x.toFixed(1)},${ground.landing.z.toFixed(1)} pad0=${data.layout.spawns[0].x.toFixed(1)},${data.layout.spawns[0].z.toFixed(1)} arrivalIsPad0=${Math.abs(ground.landing.x - data.layout.spawns[0].x) < 0.5 && Math.abs(ground.landing.z - data.layout.spawns[0].z) < 0.5}`)
     // Why places within the nearer ring were ruled out, counted by reason.
     const b = data.spaceBases?.[0]
     const from = b ? Math.hypot(wrapCoord(b.x - ground.landing.x, data.size), wrapCoord(b.z - ground.landing.z, data.size)) : 0
