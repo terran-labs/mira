@@ -587,10 +587,13 @@ export interface CuriousUnderwaterGuest {
   readonly z: number
 }
 
+const angleNear = (axis: number, yaw: number) => yaw + TAU * Math.round((axis - yaw) / TAU)
+
 /** On every third circuit, follow a single curved track out of the lake,
  * stop across the slope, then follow its tangent down into the water again.
  * Only the room clock drives this. A visitor can turn the head, never start a slide. */
-function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, scale: number, pose: AquaticPose) {
+function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, scale: number,
+  swimAxis: number, pose: AquaticPose) {
   const approach = local < 20
   const distance = approach ? (20 - local) / 19 : (local - 25) / 18
   const u = clamp(distance, 0, 1)
@@ -611,8 +614,12 @@ function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, s
   if (!blend) return
   pose.x = lerp(pose.x, x, blend)
   pose.z = lerp(pose.z, z, blend)
-  const turn = yaw - pose.yaw
-  pose.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend
+  // A shortest turn chosen afresh each frame reverses when the two paths
+  // point opposite ways. Unwrap each tangent about its own fixed axis.
+  // The figure eight never heads directly away from its cross-log axis,
+  // and each half of the bank arc stays on one side of the contour.
+  const shoreAxis = angleNear(swimAxis, bank.yaw + (approach ? -.5 : .5) * Math.PI)
+  pose.yaw = lerp(angleNear(swimAxis, pose.yaw), angleNear(shoreAxis, yaw), blend)
 
   const bed = land(pose.x, pose.z)
   const lift = (.096 * scale + .002) / Math.cos(bank.roll)
@@ -753,7 +760,7 @@ export function evaluateRiverOtterPose(
   out.rest = backFloat
   out.play = Math.max(corkscrew, backFloat * 0.85, curiousBlend)
   out.visible = true
-  if (bank) visitBank(bank, home, land, localT, safeScale, out)
+  if (bank) visitBank(bank, home, land, localT, safeScale, Math.atan2(ax, az), out)
   return out
 }
 

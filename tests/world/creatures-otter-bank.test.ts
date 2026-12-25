@@ -108,7 +108,23 @@ it('supports the belly and each paw without burying any of the skin at every pla
     const original = resolveFreshwaterHabitat(ground, frame, lane, habitat)
     expect({ ...lake, otterHome: original.otterHome }).toEqual(original)
     expect(lake.otterHome).toMatchObject(original.otterHome!)
-    if (lake.otterHome?.bank) checkFooting(lake, ground, seed)
+    if (lake.otterHome?.bank) {
+      checkFooting(lake, ground, seed)
+      // Crossing opposite headings while joining the swimming loop used
+      // to reverse the turn in a single frame on both of these lakes.
+      for (const [scale, phase] of pair) {
+        const pose = newAquaticPose()
+        let previous = 0, turn = 0
+        for (let step = 0; step <= 44 * 60; ++step) {
+          evaluateRiverOtterPose(lake.otterHome, lake.sunkenLogs[0], ground, water,
+            44 + step / 60 - phase, phase, scale, undefined, pose)
+          const change = pose.yaw - previous
+          if (step) turn = Math.max(turn, Math.abs(Math.atan2(Math.sin(change), Math.cos(change))))
+          previous = pose.yaw
+        }
+        expect(turn).toBeLessThan(THREE.MathUtils.degToRad(5))
+      }
+    }
   }
 })
 
