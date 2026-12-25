@@ -12,6 +12,7 @@ import { Fn, attribute, cross, dFdx, dFdy, float, mix, modelWorldMatrix, normalV
 import { resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve } from '../../curve'
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
+import { holdPlantAtNight } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 import { usePlantIrradiance } from '../vegBlend'
@@ -27,6 +28,7 @@ export function createSurface(atlas: THREE.Texture) {
   const strength = uniform(.35).setGroup(renderGroup), gust = uniform(0).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
   const material = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: .92, metalness: 0, alphaTest: LEAF_CUTOFF })
   material.name = 'Badlands flora'
+  material.userData.foliage = true
   material.alphaToCoverage = true
   const mobile = resolvedQualityProfile() === 'mobile'
   if (mobile) material.userData.leanFog = 'fx'
@@ -66,6 +68,8 @@ export function createSurface(atlas: THREE.Texture) {
   material.normalNode = normalViewGeometry
   useSubsurfaceLighting(material, flora.x, LEAF_TINT, false)
   usePlantIrradiance(material)
+  holdPlantAtNight(material, flora.x)
+  // When #1067's shared foot lands it goes here: `rootInGround(material, { layers: { badlands: true, shore: true }, wood: flora.x.oneMinus() })`.
   applyCurve(material, 'instance')
 
   return {

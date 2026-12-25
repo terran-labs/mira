@@ -194,7 +194,7 @@ function globe(s: Shape, tier: Tier, R: number, high: number, random: () => numb
     return { p: v3(cos(a) * wide, y, sin(a) * wide),
       tint: ink([0x35302f, 0x443e3b, 0x59524c][tier]).lerp(s.ground, Math.min(1, t * t * 1.05)).multiplyScalar(0.8),
       // The ember: two small coals deep behind the leaves, dying out before they reach the ground.
-      ember: -0.5 * exp(-(((b / (PI / 2) - 0.6) / 0.15) ** 2)) * Math.max(0, cos(2 * a - 1.8)) ** 2 * (t < 1 ? 1 : 0),
+      ember: -0.5 * COAL_LIGHT[tier] * exp(-(((b / (PI / 2) - 0.6) / 0.15) ** 2)) * Math.max(0, cos(2 * a - 1.8)) ** 2 * (t < 1 ? 1 : 0),
     }
   }, p => v3(p.x, 0.7 * Math.max(0, p.y) + 0.02, p.z), 0.4, true)
 }
@@ -250,6 +250,11 @@ function spire(s: Shape, tier: Tier, random: () => number) {
   }
 }
 
+/** How strong a ring's light is in each shape, before surface.ts cubes it: fewer rings on thicker stems, as much light in all. */
+const REED_LIGHT = [1, 1.118, 0.676]
+/** The same for the coals in a globe's heart, which the wider leaves of the far shapes hide more or less of. */
+const COAL_LIGHT = [1, 1.095, 0.86]
+
 /** Five jointed stems from one root, out of a dark ragged sheath of the stems before them. */
 function reed(s: Shape, tier: Tier, random: () => number) {
   for (let i = 0; i < 5; i++) {
@@ -268,14 +273,16 @@ function reed(s: Shape, tier: Tier, random: () => number) {
     // Near and middle canes begin just under the ground: the rest of the root is never seen.
     const rows = tier === 0 ? [...joints.flatMap(j => [j - 0.026, j, j + 0.026]), 0.93, 0.965, 1]
       : tier === 1 ? [...joints.filter((_, k) => k % 2 === 0).flatMap(j => [j - 0.03, j, j + 0.03]), 0.95, 1]
-        : [0, joints[2], joints[5], 1]
+        : [0, joints[2], (joints[2] + joints[5]) / 2, joints[5], 1]
     stem(s, [8, 5, 3][tier], rows, path, radius, t => {
       const joint = tier === 2 ? 0 : exp(-((near(t) / 0.016) ** 2))
       const tint = mixInk(0x3a2c50, 0x8a78ab, 0.1 + 0.8 * t)
       if (joint > 0.05) tint.lerp(ink(0xb79bb8), 0.5 * joint)
       if (t > 0.92) tint.lerp(ink(0x9a5f7c), 0.7)
       tint.lerp(s.ground, Math.max(0, 1 - t / 0.16))
-      return { tint, sway: 0.24 * t * t * high * 0.5, ember: tier === 2 ? 0.12 * (t > 0 && t < 1 ? 1 : 0) : joint, soft: 1 }
+      // Seven rings near by, four from the middle shape on and two far off, in the same places and as much light in all.
+      const lit = tier === 2 ? (t === joints[2] || t === joints[5] ? 1 : 0) : exp(-((near(t) / 0.0205) ** 2))
+      return { tint, sway: 0.24 * t * t * high * 0.5, ember: REED_LIGHT[tier] * lit, soft: 1 }
     })
   }
   // Old growth, broken off at the height of a hand.
@@ -314,7 +321,7 @@ function reed(s: Shape, tier: Tier, random: () => number) {
 function fern(s: Shape, tier: Tier, random: () => number) {
   // The warm note on dark ground, not the brightest thing on it: a step down, and a little toward the ground's wine.
   const settle = (c: T.Color) => c.multiplyScalar(0.62).lerp(s.ground, 0.22)
-  const fronds = [8, 7, 8][tier]
+  const fronds = 8
   for (let i = 0; i < fronds; i++) {
     const a = i * TAU / fronds + 0.35 * (random() - 0.5), long = 0.55 * (0.82 + 0.18 * random()), high = 0.47 * (0.75 + 0.45 * random())
     const dir = v3(cos(a), 0, sin(a)), side = v3(-sin(a), 0, cos(a)), young = random()

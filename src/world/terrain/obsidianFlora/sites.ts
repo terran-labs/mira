@@ -18,7 +18,8 @@ import { fbm, hash2, rng, subSeed } from '../noise'
 import type { HeightSampler } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
-import { LOOK_OLD_GLASS, WELL_INSIDE, glassCountry, glassRichness, hasGlassCountry } from './country'
+import { LOOK_OBSIDIAN, obsidianCountry } from '../regionalGeology'
+import { WELL_INSIDE, glassRichness, hasGlassCountry } from './country'
 
 export const OBSIDIAN_KINDS = ['spire', 'globe', 'reed', 'fern', 'moss'] as const
 export type ObsidianKind = typeof OBSIDIAN_KINDS[number]
@@ -144,7 +145,7 @@ export function obsidianPlantSites(
     const shape = OBSIDIAN_SHAPE[kind]
     const lean = Math.sqrt(leanX * leanX + leanZ * leanZ)
     const radius = scale * (shape.radius + lean * shape.height * tall)
-    if (glassCountry(look, x, z, size) <= WELL_INSIDE) return null
+    if (obsidianCountry(look, x, z, size) <= WELL_INSIDE) return null
     if (planted.overlaps(x, z, radius, 0.04)) return null
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) return null
@@ -315,7 +316,7 @@ export function obsidianPlantSites(
     const x = -half + (cx + 0.2 + 0.6 * random()) * CELL, z = -half + (cz + 0.2 + 0.6 * random()) * CELL
     const roll = random(), pick = random(), big = random()
     const patch = fbm(x * 0.0061 + 3.7, z * 0.0061 - 9.2, data.seed ^ 0x86, 3)
-    if (roll > 0.12 + 1.9 * patch || glassCountry(look, x, z, size) <= WELL_INSIDE) continue
+    if (roll > 0.12 + 1.9 * patch || obsidianCountry(look, x, z, size) <= WELL_INSIDE) continue
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) continue
     const dx = wrapDelta(start.x, x, size), dz = wrapDelta(start.z, z, size)
@@ -327,7 +328,7 @@ export function obsidianPlantSites(
     // About one silver globe in twenty has flowered.
     clump(x, z, kind, big, kind === 'globes' && random() < 0.27)
   }
-  if (look === LOOK_OLD_GLASS) return sites
+  if (look === LOOK_OBSIDIAN) return sites
   // Fire's ember sprouts keep their ground: a cushion that would lie over one stays small, or is left out.
   // Done last, so that no other plant moves for it.
   return sites.filter(site => {

@@ -12,7 +12,7 @@ import { shadowQuality } from '../../src/world/sky/skyParams'
 import { fireRadius, fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { bankAt } from '../../src/world/terrain/lavaBanks'
-import { WELL_INSIDE, glassCountry } from '../../src/world/terrain/obsidianFlora/country'
+import { WELL_INSIDE } from '../../src/world/terrain/obsidianFlora/country'
 import { createObsidianGrove } from '../../src/world/terrain/obsidianFlora/grove'
 import { ObsidianFlora } from '../../src/world/terrain/obsidianFlora/ObsidianFlora'
 import { emberSprouts } from '../../src/world/terrain/obsidianFlora/sprouts'
@@ -21,6 +21,7 @@ import {
   ARRIVAL_CLEAR, LANE_HALF, LANE_LENGTH, LAVA_CLEAR, MOSS_COVERS, OBSIDIAN_KINDS, OBSIDIAN_SHAPE, PAD_CLEAR_LOW, PAD_CLEAR_TALL,
   arrivalForward, obsidianPlantSites,
 } from '../../src/world/terrain/obsidianFlora/sites'
+import { obsidianCountry } from '../../src/world/terrain/regionalGeology'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -72,6 +73,33 @@ describe('the shapes', () => {
       for (const name of ['position', 'normal', 'pigment', 'flesh'])
         expect((geo.getAttribute(name).array as Float32Array).every(Number.isFinite), `${kind} ${tier} ${name}`).toBe(true)
       geo.dispose()
+    }
+  })
+})
+
+describe('the lights after dark', () => {
+  /** Light over all of a shape, and its area. surface.ts cubes a reed's rings and takes a globe's coals (below 0) as they are. */
+  const light = (geo: T.BufferGeometry) => {
+    const at = geo.getAttribute('position'), flesh = geo.getAttribute('flesh'), index = geo.index!.array
+    const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3()
+    let given = 0, area = 0
+    for (let i = 0; i < index.length; i += 3) {
+      a.fromBufferAttribute(at, index[i]); b.fromBufferAttribute(at, index[i + 1]).sub(a); c.fromBufferAttribute(at, index[i + 2]).sub(a)
+      const [u, v, w] = [0, 1, 2].map(k => flesh.getY(index[i + k])), own = b.cross(c).length() / 2
+      area += own
+      // The mean of a line's cube over a triangle, from its three corners.
+      given += own * (u < 0 || v < 0 || w < 0 ? -(u + v + w) / 3
+        : (u ** 3 + v ** 3 + w ** 3 + u * u * (v + w) + v * v * (u + w) + w * w * (u + v) + u * v * w) / 10)
+    }
+    return { given, area }
+  }
+  it('are small parts of a plant and as bright in all three shapes, so no stand glows whole or goes out as a player nears it', () => {
+    for (const kind of OBSIDIAN_KINDS) {
+      const shapes = ([0, 1, 2] as const).map(tier => light(growPlant(kind, tier)))
+      for (const [tier, { given, area }] of shapes.entries()) {
+        expect(given / area, `${kind} ${tier} lit`).toBeLessThan(0.15)
+        expect(Math.abs(given - shapes[0].given), `${kind} ${tier} against near`).toBeLessThanOrEqual(shapes[0].given * 0.1)
+      }
     }
   })
 })
@@ -136,7 +164,7 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
   it('stands plants on black glass only, never on red soil or through a tree or fern that Fire already grows', () => {
     const { size, settings } = sampler.data, wrong: string[] = []
     for (const s of sites) {
-      if (!(glassCountry(settings.look, s.x, s.z, size) > WELL_INSIDE)) wrong.push(`${s.kind} off the glass`)
+      if (!(obsidianCountry(settings.look, s.x, s.z, size) > WELL_INSIDE)) wrong.push(`${s.kind} off the glass`)
       if (forest.some(o => wrapDistance(o.x, o.z, s.x, s.z, size) < o.radius + s.radius)) wrong.push(`${s.kind} through a Fire plant`)
     }
     expect(wrong).toEqual([])

@@ -12,7 +12,9 @@
  * Normals on foliage face out of the mass a leaf belongs to, so a crown shades as one soft volume.
  */
 import * as THREE from 'three/webgpu'
+import { groundTones } from '../barkGround'
 import { rng } from '../noise'
+import { LOOK_BADLANDS } from '../regionalGeology'
 import { CELL, type Cell } from './atlas'
 import { SHAPE, type Kind } from './sites'
 
@@ -27,8 +29,8 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math
 /** Metres each species' top sways in a wind of strength 1. */
 const GIVE: Readonly<Record<Kind, number>> = { cottonwood: .17, juniper: .02, sage: .045, soapweed: .06, pear: 0 }
 
-/** The Badlands' clay, which every foot takes so nothing looks set down on the ground. */
-const CLAY = 0xb05c39
+/** The Badlands' clay, from the ground's own palette. Every foot takes it, so nothing looks set down on the ground. */
+const CLAY = groundTones(LOOK_BADLANDS).soil.getHex()
 
 /**
  * One plant's mesh as it grows. `flora` carries, per vertex: how much light comes through it (0

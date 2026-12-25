@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { attribute } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
@@ -11,6 +12,7 @@ import {
   type SolidTrunkSite,
   type SpringPlantSite,
 } from '../astraFloraPhysics'
+import { holdPlantAtNight } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { bakeImpostors, impostorGeometry, impostorMaterial } from '../conifers/coniferImpostor'
 import type { BankSources } from '../lavaBanks'
@@ -122,6 +124,7 @@ export function createFireFlora(
     applyCurve(material, batch)
   }
   prepare(surface.material, 'instance')
+  holdPlantAtNight(surface.material, attribute('leaf', 'float'))
   const tiers = species.map((kind) => {
     const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
     return levels.map((lod) => {

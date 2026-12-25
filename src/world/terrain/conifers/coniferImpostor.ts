@@ -19,6 +19,7 @@ import {
   length, log2, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
 } from 'three/tsl'
 import { CONIFER_ALPHA_CUTOFF, sprayUV } from './coniferAtlas'
+import { holdPlantAtNight } from '../barkGround'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 
 export const IMPOSTOR_GRID = 8
@@ -330,7 +331,8 @@ const octDecode = (Fn as any)(([e]: [any]) => {
  * `views` is how many baked views blend per pixel: 3 (barycentric, smooth turning) or 2 (the two
  * heaviest of those three, renormalised: four texture reads instead of six, for phones;
  * trees.coniferImpostorViews in the quality table). `glow` turns the baked lights into the light they
- * give, for an atlas baked with them: no read beyond the normal's own.
+ * give, for an atlas baked with them: no read beyond the normal's own. Such a plant is also held up at night as its
+ * near shape is (`holdPlantAtNight`).
  */
 export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3,
   glow?: (lights: THREE.Node<'float'>) => THREE.Node<'vec3'>): THREE.MeshStandardNodeMaterial {
@@ -478,5 +480,6 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   })()
   if (glow) material.emissiveNode = glow(normalTex.a)
   useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false, 'needles')
+  if (glow) holdPlantAtNight(material, normalTex.z)
   return material
 }

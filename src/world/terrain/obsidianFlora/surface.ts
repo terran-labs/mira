@@ -6,6 +6,7 @@ import {
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve } from '../../curve'
+import { holdPlantAtNight } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 
 /**
@@ -61,9 +62,15 @@ export function obsidianSurface(worldSize: number) {
   material.roughnessNode = float(0.82).sub(sheen.mul(0.34))
   const own = varyingProperty('vec3', 'vInstanceColor')
   const hearth = smoothstep(WARM_FROM, WARM_TO, own.x.div(own.z.max(0.001)))
-  const ember = flesh.y.max(0).add(flesh.y.negate().max(0).mul(hearth)).mul(night).mul(float(1).sub(smoothstep(EMBER_FROM, EMBER_TO, away)))
+  // Cubed, so that a reed's light is a ring at each joint and the stem between two joints has none, in the far shape too.
+  const ring = flesh.y.max(0)
+  const ember = ring.mul(ring).mul(ring).add(flesh.y.negate().max(0).mul(hearth)).mul(night).mul(float(1).sub(smoothstep(EMBER_FROM, EMBER_TO, away)))
   material.emissiveNode = vec3(1, 0.23, 0.075).mul(ember.mul(0.5))
 
+  // Painted in the glass's own colours from the foot up, so the night holds them just as it holds the glass.
+  holdPlantAtNight(material, float(0), float(1))
+  // The feet carry the glass's mean colour (`Shape.build` in plants.ts). When #1067's shared foot lands, it goes here,
+  // `rootInGround(material, { layers: { fire: true } })`, and the painted foot goes.
   Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
   applyCurve(material, 'instance')
   return { material, windDir, windBend, windPhase, night }

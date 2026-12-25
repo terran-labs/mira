@@ -2,23 +2,13 @@
  * Where obsidian country is (issue #1093). Obsidian is a region of the Fire world: its veins and
  * plateaus of black glass. A world saved or linked with the old Obsidian look is glass from edge to edge.
  *
- * The one seam between these plants and the terrain's regions. When `obsidianCountry` lands in
- * ../regionalGeology (fix/1093-merged-worlds), `glassCountry` becomes that function and nothing
- * else here changes.
+ * The one seam between these plants and the terrain's regions: `obsidianCountry` (../regionalGeology) says
+ * where the glass is, here as for the animals and the sounds.
  */
 import * as T from 'three/webgpu'
 import type { TerrainData } from '../generate'
 import { paletteFor } from '../palettes'
-import { KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, LOOK_KALRAITH, kalraithObsidianZone } from '../regionalGeology'
-
-/** The look the old Obsidian world was saved with. */
-export const LOOK_OLD_GLASS = 5
-
-/** How far this place is inside obsidian country, 0 to 1. */
-export function glassCountry(look: number, x: number, z: number, size: number): number {
-  if (look === LOOK_OLD_GLASS) return 1
-  return look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, size) : 0
-}
+import { KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, LOOK_KALRAITH, LOOK_OBSIDIAN, obsidianCountry } from '../regionalGeology'
 
 /**
  * Plants stand only where the ground is more glass than this. Below it Fire's red soil shows through the
@@ -48,9 +38,9 @@ const ROUND = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [-0.7071, 0.7
  * within a few metres, so this looks at the ground all round.
  */
 export function glassRichness(look: number, x: number, z: number, size: number): number {
-  if (look === LOOK_OLD_GLASS) return 1
+  if (look === LOOK_OBSIDIAN) return 1
   let sum = 0
-  for (const [dx, dz] of ROUND) sum += glassCountry(look, x + dx * EDGE, z + dz * EDGE, size)
+  for (const [dx, dz] of ROUND) sum += obsidianCountry(look, x + dx * EDGE, z + dz * EDGE, size)
   return Math.max(0, (sum / ROUND.length - 0.33) / 0.67)
 }
 
@@ -58,6 +48,6 @@ export function glassRichness(look: number, x: number, z: number, size: number):
 export function hasGlassCountry(data: TerrainData): boolean {
   const { size } = data, look = Math.round(data.settings.look), n = 24
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++)
-    if (glassCountry(look, ((i + 0.5) / n - 0.5) * size, ((j + 0.5) / n - 0.5) * size, size) > WELL_INSIDE) return true
+    if (obsidianCountry(look, ((i + 0.5) / n - 0.5) * size, ((j + 0.5) / n - 0.5) * size, size) > WELL_INSIDE) return true
   return false
 }
