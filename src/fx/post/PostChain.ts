@@ -3043,27 +3043,30 @@ export class PostChain {
       // Geometry only: open sky (depth at the far plane) never feeds the glow. Facing a low
       // sun, the sky round it is past any useful threshold and bloomed into a white-out over
       // the whole frame; the sun's own light is the shafts' and the flare's job.
-      // Pass a UV-parameterized depth-masked sampler so FastBloomNode's Pass 1 runs the full
-      // Jimenez (2014) 13-tap Karis prefilter at quarter resolution without subpixel flicker (#537).
+      // Roll highlights into the existing hot limit without clipping each channel separately.
+      // The knee starts above threshold so ordinary lamps retain their colour and brightness.
       const sampleExposed = (p: N) => {
-        const clampedUv = p.clamp(vec2(0, 0), vec2(1, 1))
-        const mask = step(depth.sample(clampedUv).level(float(0)).r, float(0.99995))
-        return min(color.sample(clampedUv).level(float(0)).rgb.mul(u.exposure), vec3(hot)).mul(mask)
+        const mask = step(depth.sample(p).level(float(0)).r, float(0.99995))
+        const rgb = color.sample(p).level(float(0)).rgb.mul(u.exposure).toVar()
+        const peak = max(rgb.r, max(rgb.g, rgb.b)).toVar()
+        const shoulder = hot.mul(0.25)
+        const excess = peak.sub(hot.sub(shoulder)).max(0).toVar()
+        const compressed = peak.sub(excess).add(excess.mul(shoulder).div(excess.add(shoulder).max(1e-5)))
+        return rgb.mul(compressed.div(peak.max(1e-5))).mul(mask)
       }
+      // High and Medium share a graph. Use the existing device profile for its budget,
+      // so changing level cannot leave a phone pyramid cached on desktop High.
+      const mobileBloom = resolvedQualityProfile() === 'mobile' && tier !== 'full'
       const glow: N = fastBloom(vec4(0, 0, 0, 1), u.bloom, u.bloomRadius, u.bloomThreshold, {
         sampleAt: sampleExposed,
         chromaWeight: u.bloomChroma,
         knee: u.bloomKnee,
         anamorphic: u.bloomAnamorphic,
         leanPrefilter: tier !== 'full',
-        maxMips: tier === 'full' ? BLOOM_MIPS : 3,
+        maxMips: mobileBloom ? 3 : BLOOM_MIPS,
       })
-      // Quarter-res Dual-Kawase bloom on lite/base tiers and 0.35x on full Cinematic/Ultra
-      // cuts 5 full render passes per frame (12 -> 7) without depending on live taauScale.
-      // Cap the base long edge so high-DPR Retina phones and 4K displays do not scale soft bloom
-      // bandwidth quadratically with physical pixel density.
-      glow.setResolutionScale(tier === 'full' ? 0.35 : 0.25)
-      glow.setMaxBaseSize(tier === 'full' ? 512 : 440)
+      glow.setResolutionScale(mobileBloom ? 0.25 : 0.5)
+      glow.setMaxBaseSize(mobileBloom ? 440 : 1024)
       disposables.push(glow)
       const glowTex: N = glow.getTextureNode()
       const addBloom = Fn(([inHdr]: [N]) => {
