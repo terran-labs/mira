@@ -21,6 +21,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const MAX_PX = 3
 const argv = process.argv.slice(2)
@@ -53,6 +54,7 @@ for (const viewport of sizes) {
   await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=buggy&planet=alpine&seed=4&room=wla${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing, null, { timeout: 240000 })
   await checkProfile(page, phone, 'waterline-agreement')
+  await endArrival(page)
   await page.evaluate(() => {
     const s = window.mira
     s.params.set('bots.count', 0); s.params.set('sun.timeOfDay', 11); s.params.set('sun.dayLength', 0)

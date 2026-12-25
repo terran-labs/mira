@@ -19,6 +19,7 @@
 import { chromium } from 'playwright-core'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [base = 'http://127.0.0.1:5442/', out = '/tmp/pico/hover-flame', backendsArg = 'webgpu,webgl', sizesArg = 'desktop,phone', glowArg = ''] = process.argv.slice(2)
 const SIZES = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
@@ -162,6 +163,7 @@ try {
     await page.goto(`${base}?autoplay=1&vehicle=hovercraft&planet=archipelago&seed=1&gfx=4&freeze=1${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
     await checkProfile(page, size === 'phone', 'hover-flame-shots')
+    await endArrival(page)
     const start = await page.evaluate(() => {
       const s = window.mira
       s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)

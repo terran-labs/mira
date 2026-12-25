@@ -71,6 +71,7 @@ try {
     if(variant.startsWith('koth')){
       s.params.set('game.mode',1)
       const summit=s.terrain.summit(),x=summit.x+summit.rimRadius,z=summit.z
+      s.materialize.cancel(s.player) // An arrival still running would put it back at its pad (#927).
       s.player.teleport({x,y:s.terrain.heightAt(x,z)+2,z},Math.PI/2)
       if(variant==='koth4'||variant==='koth8')s.params.set('bots.count',Number(variant.slice(4)))
       if(variant==='kothMarkerOff'){const hill=window.miraNet.hill;hill.setZone=()=>{};hill.group.visible=false}

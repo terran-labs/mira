@@ -29,6 +29,7 @@ import { existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [dir = '.', out = '/tmp/mira715/frames', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
@@ -139,6 +140,7 @@ async function openWorld(world, size, { vehicle = 'buggy', gfx } = {}) {
   await page.goto(`${base}?autoplay=1&vehicle=${vehicle}&world=${world}&gfx=${gfx ?? (phone ? 2 : 4)}&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
   await checkProfile(page, phone, 'night-cave-shots')
+  await endArrival(page)
   const setting = await page.evaluate(() => {
     const s = window.mira, b = s.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
     const id = (o, m) => `${o?.name || o?.type}/${m?.name || m?.type}`

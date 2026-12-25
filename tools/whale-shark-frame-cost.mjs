@@ -19,6 +19,7 @@ import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { cpus, loadavg } from 'node:os'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-717/cost', ...flags] = process.argv.slice(2)
 // --phone: a phone's viewport (390x844 at 2x) on this desktop GPU, with the mobile presets. Not a
@@ -41,6 +42,7 @@ try {
   await page.goto(`${base}?autoplay=1&vehicle=hovercraft&world=archipelago.7&daydream=0`)
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.whaleSharks, null, { timeout: 300000 })
   await checkProfile(page, phone, 'whale-shark-frame-cost')
+  await endArrival(page)
   await page.evaluate(() => {
     const { params, game } = window.mira
     game.quality.setAuto(false)

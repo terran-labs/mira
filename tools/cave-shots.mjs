@@ -20,6 +20,7 @@ import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [dir = '.', out = '/tmp/pico/caves-288', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
@@ -149,6 +150,7 @@ try {
     try {
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
       await checkProfile(page, phone, 'cave-shots')
+      await endArrival(page)
       row.setting = await page.evaluate(() => {
         const s = window.mira, c = s.terrain.data.caverns?.[0]
         return {

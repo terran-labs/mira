@@ -14,6 +14,7 @@ import { chromium } from 'playwright-core'
 import { resolveCaptureTeleport } from './capture-landmarks.mjs'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [out, profile = 'desktop', backend = 'webgpu', tier = 'lite', root = process.cwd(), only] = process.argv.slice(2)
 if (!out || !['desktop', 'phone'].includes(profile) || !['webgpu', 'webgl'].includes(backend) || !['lite', 'full'].includes(tier)) {
@@ -159,6 +160,7 @@ try {
       await page.goto('http://beta.localhost:' + app.server.address().port + '/?' + query)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180_000 })
       await checkProfile(page, phone, 'distance-fog')
+      await endArrival(page)
       if (timing) {
         await page.waitForFunction(() => Number.isFinite(window.miraStartup?.firstPlayableFrameMs), null, { timeout: 60_000 })
         const entry = await page.evaluate(() => {

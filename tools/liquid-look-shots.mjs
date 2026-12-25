@@ -13,6 +13,7 @@
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [base = 'http://127.0.0.1:5292/', out = '/tmp/liquid-look', list = '', ...flags] = process.argv.slice(2)
 const phone = flags.includes('--phone')
@@ -132,6 +133,7 @@ try {
     await page.goto(`${base}?autoplay=1&vehicle=${sc.vehicle}&planet=${sc.planet}&seed=1`)
     await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 120000 })
     await checkProfile(page, phone, 'liquid-look-shots')
+    await endArrival(page)
     await page.evaluate(helpers)
     const spot = await page.evaluate(({ sc, quality }) => {
       const s = window.mira

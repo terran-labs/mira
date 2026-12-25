@@ -16,6 +16,7 @@
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 import { serveStable } from './serve-stable.mjs'
 
 const [dir = '.', out = '/tmp/mira331-frames', label = 'after', backendArg = 'webgpu,webgl', worldArg = '', paramArg = '{}'] = process.argv.slice(2)
@@ -119,6 +120,7 @@ try {
     await page.goto(`http://127.0.0.1:${app.server.address().port}/?autoplay=1&vehicle=buggy&planet=${world.planet}&seed=${world.seed}&gfx=4&daydream=0&room=t331-${label}-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.game.tick > 10 && window.mira.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
     await checkProfile(page, size === 'phone', 'underwater-treads-shots')
+    await endArrival(page)
     const start = await page.evaluate((extra) => {
       const s = window.mira, b = s.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
       window.__built = []

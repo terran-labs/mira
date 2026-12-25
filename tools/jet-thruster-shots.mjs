@@ -25,6 +25,7 @@ import { chromium } from 'playwright-core'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [mode, ...rest] = process.argv.slice(2)
 const SIZES = { desktop: { width: 1440, height: 900, dpr: 1, gfx: 4 }, phone: { width: 390, height: 844, dpr: 2, gfx: 2 } }
@@ -191,6 +192,7 @@ try {
       await page.goto(`${base}?autoplay=1&vehicle=jet&planet=archipelago&seed=1&gfx=${gfx}&freeze=1&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.tick > 10, null, { timeout: 180000 })
       await checkProfile(page, size === 'phone', 'jet-thruster-shots')
+      await endArrival(page)
       await page.evaluate(watchBuilds)
       const start = await page.evaluate(() => {
         const s = window.mira

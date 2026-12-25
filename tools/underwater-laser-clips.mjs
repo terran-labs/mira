@@ -23,6 +23,7 @@ import { chromium } from 'playwright-core'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-733/clips', scenesArg = 'fire,impact,down,up', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -46,6 +47,7 @@ try {
     await page.goto(`${base}?autoplay=1&vehicle=hovercraft&world=archipelago.8526&daydream=0`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet, null, { timeout: 300000 })
     await checkProfile(page, phone, 'underwater-laser-clips')
+    await endArrival(page)
     await page.evaluate(({ hour }) => {
       const s = window.mira
       s.game.quality.setAuto(false)

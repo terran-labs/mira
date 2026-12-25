@@ -2,7 +2,7 @@
 // away at its spawn, because the arrival put it back after the script placed it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { placeVehicle } from './place-vehicle.mjs'
+import { endArrival, placeVehicle } from './place-vehicle.mjs'
 
 /** A page whose vehicle is still arriving at `pad`, and drifts by `drift` metres a tick once placed. */
 function arriving({ cancelWorks = true, drift = 0, pad = [-98, -924] } = {}) {
@@ -13,7 +13,7 @@ function arriving({ cancelWorks = true, drift = 0, pad = [-98, -924] } = {}) {
     body: { translation: () => ({ x: at[0], y: 1, z: at[1] }), linvel: () => ({ x: hold ? 0 : drift * 50, y: 0, z: 0 }), angvel: () => ({ x: 0, y: 0, z: 0 }) },
   }
   const mira = {
-    player, terrain: { heightAt: () => 0, wrapSize: 2000 },
+    player, shell: { playing: true, transitioning: false }, terrain: { heightAt: () => 0, wrapSize: 2000 },
     materialize: { cancel() { if (cancelWorks) { hold = null; player.object.userData.materializing = false } } },
     game: { camera: { position: new V(0, 0, 0) }, input: { external: {} }, get tick() { return tick } },
   }
@@ -44,4 +44,20 @@ test('a vehicle that never comes to rest stops the capture', async () => {
 test('the far edge of a round world is next door', async () => {
   const p = arriving({ pad: [-999, 0] }); p.mira.player.teleport = () => {}; p.mira.materialize.cancel = () => {}
   try { assert.equal((await placeVehicle(p.page, { x: 999, z: 0 })).position[0], -999) } finally { p.stop() }
+})
+
+test('a script that places the vehicle itself keeps it there, once the arrival is let go', async () => {
+  const p = arriving(), s = p.mira, place = () => { s.player.teleport({ x: 34, z: 424 }); return new Promise(done => setTimeout(done, 30)) }
+  try {
+    await place()
+    assert.equal(s.player.body.translation().x, -98, 'without it the arrival wins')
+    s.shell.transitioning = true; setTimeout(() => { s.shell.transitioning = false }, 80)
+    await endArrival(p.page); await place()
+    assert.equal(s.player.body.translation().x, 34)
+  } finally { p.stop() }
+})
+
+test('a game that never starts stops the capture', async () => {
+  const p = arriving(); p.mira.shell.playing = false
+  try { await assert.rejects(endArrival(p.page, { timeoutS: .2 }), /not playing after 0\.2 s/) } finally { p.stop() }
 })

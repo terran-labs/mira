@@ -22,6 +22,7 @@ import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [dir = '.', out = '/tmp/mira-crystals-314', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
@@ -139,6 +140,7 @@ try {
     await page.goto(`http://beta.localhost:${port}/?autoplay=1&vehicle=buggy&world=${world}~water.crystalTranslucency=${on ? 1 : 0}&gfx=${phone ? 2 : 4}&daydream=0${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.game.tick > 10 && window.mira.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
     await checkProfile(page, phone, 'crystal-shots')
+    await endArrival(page)
     await page.evaluate(helpers)
     const setting = await page.evaluate(() => {
       const s = window.mira

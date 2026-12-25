@@ -15,6 +15,26 @@
  */
 import { placeAtStart } from './cinema-look.mjs'
 
+/**
+ * Let go of the arriving vehicle, once, as soon as the game is playing. Every later placement then holds.
+ * For a script that sets the vehicle down itself: in the air, under water or already driving, where
+ * placeVehicle, which parks it, does not fit.
+ */
+export async function endArrival(page, { timeoutS = 60 } = {}) {
+  if (!await page.evaluate(`(${letGo})(window.mira, ${timeoutS})`)) throw new Error(`endArrival: the game was not playing after ${timeoutS} s`)
+}
+
+/** In the page, by its source. */
+async function letGo(s, timeoutS) {
+  const end = performance.now() + timeoutS * 1000
+  while (!s.shell.playing || s.shell.transitioning) {
+    if (performance.now() > end) return false
+    await new Promise(done => setTimeout(done, 50))
+  }
+  if (s.player.object.userData.materializing) s.materialize.cancel(s.player)
+  return true
+}
+
 const STILL_TICKS = 50 // one second (FIXED_HZ, src/core/physics.ts)
 
 export async function placeVehicle(page, at, { within = 5, timeoutS = 60 } = {}) {

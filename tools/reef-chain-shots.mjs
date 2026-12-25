@@ -25,6 +25,7 @@ import { chromium } from 'playwright-core'
 import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [base = 'http://127.0.0.1:5613/', out = '/tmp/mira-710/shots', mode = 'after', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -62,6 +63,7 @@ try {
     // Entry done (the veil lifted and the arrival over): a pose set before it is put back at the pad.
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
     await checkProfile(page, phone, 'reef-chain-shots')
+    await endArrival(page)
     await page.evaluate((sets) => {
       const s = window.mira
       s.game.quality.setAuto(false)

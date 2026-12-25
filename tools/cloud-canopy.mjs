@@ -11,6 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'vite'
 import { chromium } from 'playwright-core'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [out, subject = 'hovercraft', size = 'desktop', backend = 'webgpu', mode] = process.argv.slice(2)
 if (!out) throw Error('Choose an output directory outside the worktree')
@@ -46,6 +47,7 @@ try {
   await page.goto(url.href)
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.postChain, null, { timeout: 180000 })
   await checkProfile(page, phone, 'cloud-canopy')
+  await endArrival(page)
   const settle = async n => {
     const tick = await page.evaluate(() => window.mira.game.tick)
     await page.waitForFunction(goal => window.mira.game.tick >= goal && !document.querySelector('.quality-change-veil'), tick + n)

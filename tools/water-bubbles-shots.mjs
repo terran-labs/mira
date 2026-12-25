@@ -19,6 +19,7 @@
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [base = 'http://127.0.0.1:5736/', out = '/tmp/mira-736', label = 'after', ...flags] = process.argv.slice(2)
 const webgl = flags.includes('--webgl')
@@ -41,6 +42,7 @@ try {
     await page.goto(`${base}?autoplay=1&vehicle=hovercraft&world=archipelago.8526&gfx=4&daydream=0${graph === 'base' ? '&post=base' : ''}${webgl ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
     await checkProfile(page, phone, 'water-bubbles-shots')
+    await endArrival(page)
     const ticks = async n => {
       const from = await page.evaluate(() => window.mira.game.tick)
       await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 120000 })

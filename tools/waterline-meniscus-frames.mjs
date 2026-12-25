@@ -33,6 +33,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const argv = process.argv.slice(2)
 const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d }
@@ -130,6 +131,7 @@ for (const build of builds) {
       await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=buggy&planet=archipelago&seed=4&room=wmf${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
       await checkProfile(page, phone, 'waterline-meniscus-frames')
+      await endArrival(page)
       const drawn = await page.evaluate(() => window.mira.game.backend)
       await page.evaluate((level) => {
         const s = window.mira

@@ -41,6 +41,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [out = '/tmp/mira709-flicker', ...flags] = process.argv.slice(2)
 const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -416,6 +417,7 @@ try {
     await page.goto(`${base}?${world}&autoplay=1&daydream=0&room=flicker-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.postChain, null, { timeout: 180000 })
     await checkProfile(page, size === 'phone', 'cloud-flicker')
+    await endArrival(page)
     const actual = await page.evaluate(() => window.mira.game.backend)
     await page.evaluate(install)
     if (canyon) await page.evaluate(async size => {

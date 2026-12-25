@@ -20,6 +20,7 @@
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [base = 'http://127.0.0.1:5621/', out = '/tmp/pico/cockpit', list = 'charge,survey', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
@@ -93,6 +94,7 @@ try {
       await page.goto(`${base}?autoplay=1&vehicle=${first}&planet=archipelago&seed=1&gfx=4${webgl ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
       await checkProfile(page, phone, 'cockpit-shots')
+      await endArrival(page)
       await page.evaluate(helpers)
       await page.evaluate((preset) => {
         const s = window.mira
@@ -162,6 +164,7 @@ try {
           await page.goto(`${base}?autoplay=1&vehicle=${vehicle}&planet=archipelago&seed=1&gfx=4${webgl ? '&webgl=1' : ''}`)
           await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
           await checkProfile(page, phone, 'cockpit-shots')
+          await endArrival(page)
           await page.evaluate(helpers)
           await page.evaluate(() => { const s = window.mira; s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0); s.params.set('sun.dayLength', 0); s.params.set('sun.spatialScale', 0); s.params.set('sun.timeOfDay', 13); window.hideUi(); window.park(); s.game.input.external.brakes = true })
           await ticks(page, 900)

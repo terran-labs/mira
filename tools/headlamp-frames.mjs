@@ -31,6 +31,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const argv = process.argv.slice(2)
 const flag = (n) => argv.includes(n)
@@ -59,6 +60,7 @@ async function open(viewport, vehicle) {
   await page.goto(`http://${beta ? 'beta.localhost' : '127.0.0.1'}:${port}/?autoplay=1&vehicle=${vehicle}&planet=archipelago&seed=4&room=hl${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
   await checkProfile(page, phone, 'headlamp-frames')
+  await endArrival(page)
   await countBuilds(page)
   await page.waitForFunction(() => window.mira.game.tick > 30, null, { timeout: 60000 })
   report.previewAtEntry = await page.evaluate(() => window.mira.params.get('light.headlampOptics').value)

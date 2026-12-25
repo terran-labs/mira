@@ -23,6 +23,7 @@ import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [base = 'http://127.0.0.1:5631/', out = '/tmp/pico/grottos', treatmentArg = '1', list = 'frames', ...flags] = process.argv.slice(2)
 const treatment = Number(treatmentArg)
@@ -112,6 +113,7 @@ try {
       await page.goto(grottos ? `${base}?autoplay=1&vehicle=buggy&world=${world}.1~world.grottos=${grottos}&gfx=4${webgl}` : `${base}?autoplay=1&vehicle=buggy&planet=${world}&seed=1&gfx=4${webgl}`)
       await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
       await checkProfile(page, phone, 'grotto-shots')
+      await endArrival(page)
       await page.evaluate(helpers)
       await page.evaluate(() => {
         const s = window.mira

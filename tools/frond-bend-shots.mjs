@@ -18,6 +18,7 @@
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
+import { endArrival } from './lib/place-vehicle.mjs'
 
 const [base = 'http://127.0.0.1:5613/', out = '/tmp/pico/frond-bend', list = 'grass,sea', ...flags] = process.argv.slice(2)
 const uncapped = flags.includes('--uncapped')
@@ -154,6 +155,7 @@ try {
       await page.goto(`${base}?autoplay=1&vehicle=buggy&planet=${planet}&seed=1&gfx=4`)
       await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 180000 })
       await checkProfile(page, phone, 'frond-bend-shots')
+      await endArrival(page)
       await page.evaluate(helpers)
       await page.evaluate(() => {
         const s = window.mira
