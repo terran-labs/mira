@@ -12,6 +12,9 @@ import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, 
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { Sculpt, joint, materials, randomStream, type Coat, type Socket } from '../../src/world/creatures/worldFauna/sculpt'
 import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/worldFauna/skin'
+import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
+import { LAMP_DARK_GAIN_MAX, lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
 const leg = (x: number, z: number, fore: boolean): LegSpec =>
@@ -190,6 +193,38 @@ describe('one skin over several bones', () => {
       }
     }
     rest()
+  })
+})
+
+describe('an animal in the light', () => {
+  const block = (material: THREE.Material) => {
+    const geometry = new THREE.BoxGeometry()
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(3 * geometry.attributes.position.count).fill(.8), 3))
+    return new THREE.Mesh(geometry, material)
+  }
+  const lit = (material: THREE.Material, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder) =>
+    buildStages(block(material), Builder, [new THREE.DirectionalLight(), new HeadlightSpot(0xffffff, 1, 50)])
+
+  it('has a coat and a gloss that every browser can draw, by sun and by headlight, on desktop and phone', () => {
+    for (const mobile of [false, true]) {
+      const { fur, polished, dispose } = materials(mobile)
+      for (const [name, Builder] of [['wgsl', THREE.WGSLNodeBuilder], ['glsl', THREE.GLSLNodeBuilder]] as const) for (const material of [fur, polished]) {
+        const { vertex, fragment } = lit(material, Builder)
+        expect(shaderScopeErrors(vertex, fragment, name), `${material.name}, ${name}`).toEqual([])
+      }
+      dispose()
+    }
+  })
+
+  it('keeps a black pupil black in the headlights that raise dark ground, and never shares its shader with a road', () => {
+    const { fur, polished, dispose } = materials(false), ground = new THREE.MeshStandardNodeMaterial({ vertexColors: true })
+    expect(lampsAsPainted(new THREE.MeshStandardNodeMaterial({ vertexColors: true })).customProgramCacheKey()).not.toBe(ground.customProgramCacheKey())
+    // The lamps raise what is dark by up to so much, and that shows in the shader of the ground.
+    const raised = (material: THREE.Material) => new RegExp(`1\\.0, ${LAMP_DARK_GAIN_MAX}\\.0 \\)`).test(lit(material, THREE.WGSLNodeBuilder).fragment)
+    expect(raised(ground)).toBe(true)
+    expect(raised(fur)).toBe(false)
+    expect(raised(polished)).toBe(false)
+    ground.dispose(); dispose()
   })
 })
 
