@@ -54,7 +54,7 @@ import { promisify } from 'node:util'
 import { carries, parseLeftBehind, readAccepted } from './accepted.mjs'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
 import { answerOf, readHidden, rememberHidden } from './lib/hidden-failures.mjs'
-import { age, backlogText, DEFAULTS, diskKey, firstLine, issuesIn, judge, labelsFor, nudgesFor, olderText, localLine, parkedLines, shutText, triage, when } from './lib/ledger-judge.mjs'
+import { age, backlogText, DEFAULTS, diskKey, droppedLines, firstLine, issuesIn, judge, labelsFor, NEVER_PUSHED, nudgesFor, olderText, localLine, parkedLines, shutText, triage, when } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { placeOf, placesToSkip, run as reach, SSH } from './lib/lost-work.mjs'
 import { issueOf, parseLatestBetaRow, resolveLiveBeta } from './unshipped-report.mjs'
@@ -199,7 +199,7 @@ async function issueText(root, numbers) {
 
 /**
  * What each of these bundles in the rescue folder on Nexus says it holds: path => [commit], and nothing when the file is not
- * the one that was sent, by the sum in the manifest beside it. It only reads there. A bundle is never written twice, so when
+ * the one that was sent, by the sum in the manifest beside it. A name without a folder is looked for in all of them. It only reads there. A bundle is never written twice, so when
  * Nexus does not answer, what it said within the last day still counts; after that nothing does.
  */
 async function bundleHeads(out, paths) {
@@ -207,7 +207,7 @@ async function bundleHeads(out, paths) {
   let before = {}
   try { before = JSON.parse(readFileSync(file, 'utf8')) } catch { /* the first time */ }
   const kept = Object.entries(before).filter(([path, k]) => paths.includes(path) && Date.now() - time(k.at) < 24 * 3_600_000)
-  const r = await reach('ssh', [...SSH, 'git --version >/dev/null || exit 3; while IFS= read -r f; do echo "= $f"; s="$(shasum -a 256 "$f" 2>/dev/null | cut -c1-64)"; [ ${#s} = 64 ] && grep -q "\\"sha256\\": \\"$s\\"" "$f.json" && git bundle list-heads "$f"; done 2>/dev/null; echo end'], { input: paths.map((p) => `${p}\n`).join(''), limitMs: 30_000 })
+  const r = await reach('ssh', [...SSH, 'git --version >/dev/null || exit 3; while IFS= read -r p; do echo "= $p"; case "$p" in */*) echo "$p";; *) find mira-rescue -mindepth 3 -maxdepth 3 -type f -name "$p";; esac | while IFS= read -r f; do s="$(shasum -a 256 "$f" 2>/dev/null | cut -c1-64)"; [ ${#s} = 64 ] && grep -q "\\"sha256\\": \\"$s\\"" "$f.json" && git bundle list-heads "$f"; done; done 2>/dev/null; echo end'], { input: paths.map((p) => `${p}\n`).join(''), limitMs: 30_000 })
   if (r.code || !r.out.endsWith('end\n')) return new Map(kept.map(([path, k]) => [path, k.heads]))
   const said = new Map(r.out.split('= ').slice(1).map((t) => t.split('\n')).map(([path, ...lines]) => [path, lines.map((l) => /^([0-9a-f]{40}) /.exec(l)?.[1]).filter(Boolean)]))
   writeWhole(file, JSON.stringify(Object.fromEntries([...said].map(([path, heads]) => [path, { heads, at: new Date().toISOString() }])), null, 1))
@@ -265,11 +265,13 @@ async function readRecord({ root, out, state, memory, start }) {
     return { version: found.version, commit: found.commit, train: found.ref.replace(/^origin\//, ''), ref: found.ref, at: time(row.date) }
   })
   const accepted = part('the accepted list', true, async () => readAccepted(root))
+  let onGitHubNow = null // the names of the branches there, and of those this checkout still remembers
   const behind = part('GitHub', false, async () => {
     const [theirs, ours] = await Promise.all([run('git', ['ls-remote', '--heads', 'origin'], { cwd: root }), run('git', ['for-each-ref', '--format=%(objectname)\t%(refname:lstrip=3)', 'refs/remotes/origin'], { cwd: root })])
     // A branch that is gone there and still remembered here hides the commits only it had: they look pushed.
     const there = theirs.replaceAll('refs/heads/', '').split('\n').filter(Boolean), here = ours.split('\n').filter((l) => l && !l.endsWith('\tHEAD'))
     const have = new Set(here), names = new Set(there.map((l) => l.split('\t')[1]))
+    onGitHubNow = new Set([...names, ...here.map((l) => l.split('\t')[1])])
     return [[there.filter((l) => !have.has(l)).length, 'on GitHub are newer than this checkout'], [here.filter((l) => !names.has(l.split('\t')[1])).length, 'are gone from GitHub and still count here']].filter(([n]) => n).map(([n, what]) => `${n} branches ${what}`).join(', and ')
   })
   const rescue = json(join(out, 'local-rescue.json')), collector = json(join(out, 'nexus-collector.json'))
@@ -367,15 +369,27 @@ async function readRecord({ root, out, state, memory, start }) {
   // While the list of closed places is newer than the reading, a branch that stands on a commit of a closed place does not say
   // so yet. Then no line is offered or looked up and Nexus is not asked: what is once on a public issue cannot be taken back.
   if (!marked) for (const w of all) w.bundle = null
+  // Work that a line may say was dropped: on its issue, or on the ledger's own for a preview join, which has none.
+  const loosed = marked ? all.filter((w) => w.unpushed && w.head && !w.old && !w.closed && !w.bundleHeld && !NEVER_PUSHED.test(w.branch ?? '')) : []
+  for (const w of loosed) w.deleted = Boolean(w.branch && / was deleted on origin on /.test(w.heldBecause ?? '') && !onGitHubNow?.has(w.branch))
   // A branch kept on this Mac on purpose, by a line on its issue. No branch on GitHub may have led to that issue. Asked one by one, as above.
   const own = all.filter((w) => w.branch && w.bundle && w.unpushed && !w.old && !w.closed), here = []
-  await pool([...new Set(own.map((w) => w.issue))].filter((n) => n && text && !text.has(n)), async (n) => {
-    try { for (const [number, found] of await issueText(root, [n])) here.push([number, found]) } catch (error) { if (!/Could not resolve/.test(error.message)) problems.push({ source: 'the issue text', text: `Nobody could read whether a line on #${n} parks a branch: ${why(error)}.` }) }
+  await pool([...new Set([...own.map((w) => w.issue), ...loosed.map((w) => w.issue), loosed.length && 1063])].filter((n) => n && text && !text.has(n)), async (n) => {
+    try { for (const [number, found] of await issueText(root, [n])) here.push([number, found]) } catch (error) { if (!/Could not resolve/.test(error.message)) problems.push({ source: 'the issue text', text: `Nobody could read whether a line on #${n} parks or drops work: ${why(error)}.` }) }
   }, 3)
-  const local = [...text ?? [], ...here].flatMap(([issue, found]) => parkedLines(found.comments).map((l) => ({ ...l, issue }))).map(localLine).filter(Boolean).sort((x, y) => y.at - x.at)
+  const saying = (read) => [...text ?? [], ...here].flatMap(([issue, found]) => read(found.comments).map((l) => ({ ...l, issue }))).sort((x, y) => y.at - x.at)
+  const local = saying(parkedLines).map(localLine).filter(Boolean), drops = saying(droppedLines)
   for (const w of own) w.parked = local.find((l) => l.branch === w.branch && w.head.startsWith(l.tip)) ?? null
-  const asking = [...new Set(own.filter((w) => w.parked).map((w) => w.bundle))], heads = asking.length ? await bundleHeads(out, asking) : new Map()
+  // The branch in the line may have had another name here, so neither of the two may still be on GitHub.
+  for (const w of loosed) {
+    w.dropped = drops.find((l) => w.head.startsWith(l.tip)) ?? null
+    const there = w.dropped && [w.dropped.branch, w.branch].find((name) => onGitHubNow?.has(name))
+    if (w.dropped) w.still = !onGitHubNow ? 'nobody could read which branches are on GitHub' : there ? `${there} is still on GitHub` : null
+  }
+  const asking = [...new Set([...own.filter((w) => w.parked).map((w) => w.bundle), ...loosed.filter((w) => w.dropped && !w.still).map((w) => w.dropped.file)])]
+  const heads = asking.length ? await bundleHeads(out, asking) : new Map()
   for (const w of own) if (w.parked) w.heads = heads.get(w.bundle) ?? null
+  for (const w of loosed) if (w.dropped) w.droppedHeads = heads.get(w.dropped.file) ?? null
   // New files alone hold no row, but in a worktree nobody has touched for a week nobody else will count them.
   const scrap = (w) => w.old && !w.closed && !w.unpushed && !w.files && w.untracked > 0, scraps = all.filter((w) => scrap(w) && !w.copied)
   record.scraps = scraps.length ? { trees: scraps.length, files: scraps.reduce((n, w) => n + w.untracked, 0) } : null

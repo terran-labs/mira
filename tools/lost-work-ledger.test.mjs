@@ -8,7 +8,7 @@ import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
 import { hiddenFailures, readHidden } from './lib/hidden-failures.mjs'
-import { issuesIn, judge, labelsFor, localLine, nudgesFor, parkedLines, triage } from './lib/ledger-judge.mjs'
+import { droppedLines, issuesIn, judge, labelsFor, localLine, nudgesFor, parkedLines, triage } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { threadsFrom, worktreesFrom } from './lost-work-ledger.mjs'
 
@@ -156,6 +156,25 @@ test('parked: work on this Mac only, by a line that says why and names the bundl
   // Any other Parked line is about a branch on GitHub, and a closed place is never spoken of.
   assert.equal(line('kept for reference'), null)
   assert.deepEqual([row({ closed: true }).level, row({ closed: true }).next], ['watch', 'Nothing: it is held on purpose.'])
+})
+
+// Bug: 17 branches deleted on purpose, each in a bundle first, stopped all new work, and nothing could say they were dropped.
+test('done: work somebody dropped, by a line that names the bundle, once its branch is gone from GitHub', () => {
+  const head = 'c'.repeat(40), read = (body, association = 'OWNER') => droppedLines([{ body, by: 'someone', at: NOW - 30 * 24 * H, association }])
+  const line = { ...read('Dropped: `ccccccccc` on `rescue/11-thing` (the merged version replaced it; bundle `closed-1224.bundle`)')[0], issue: 11 }
+  assert.deepEqual([line.why, line.file], ['the merged version replaced it', 'closed-1224.bundle'])
+  const row = (over) => only({ worktrees: [{ path: '/wt/11', branch: null, head, unpushed: 1, newestCommit: NOW - 30 * H, files: 0, untracked: 0, newestEdit: null, issue: 11, backedUp: null, bundled: null, bundle: null, dropped: line, still: null, droppedHeads: ['d'.repeat(40), head], ...over }] })
+  // A decision to drop has no end: this line is a month old.
+  assert.deepEqual([row().level, row().reasons[0].text, row().next], ['done', 'Dropped on purpose. the merged version replaced it', ''])
+  const stays = { 'still on GitHub': { still: 'rescue/11-thing is still on GitHub' }, 'another tip in it': { droppedHeads: ['d'.repeat(40)] }, 'nobody could ask': { droppedHeads: null }, files: { files: 1, newestEdit: NOW - 30 * H }, 'new files': { untracked: 1, newestEdit: NOW - 30 * H }, 'an unread worktree': { unread: true } }
+  for (const [name, over] of Object.entries(stays)) { assert.equal(row(over).level, 'red', name); assert.match(row(over).notes.join(), /does not settle it: /, name) }
+  assert.deepEqual([row({ closed: true }).level, row({ closed: true }).next], ['watch', 'Nothing: it is held on purpose.'])
+  // The row of a deleted branch hands out the line, which settles nothing until somebody has written the reason into it.
+  const handed = /settles it: (Dropped: .*)$/.exec(row({ dropped: null, deleted: true, branch: 'fix/11-thing', bundle: 'mira-rescue/2026-12-24/x/155444-ccccccccc.bundle' }).notes.find((n) => /settles it/.test(n)))[1]
+  assert.deepEqual([read(handed).length, read(handed.replace('<why>', 'the merged version replaced it'))[0].file], [0, '155444-ccccccccc.bundle'])
+  // This repository is public: a stranger's line, a release branch, and a file that is more than a name settle nothing.
+  const said = (branch, file) => `Dropped: \`ccccccccc\` on \`${branch}\` (the merged version replaced it; bundle \`${file}\`)`
+  assert.deepEqual([read(said('fix/11-thing', 'a.bundle'), 'NONE'), read(said('release/beta-3547', 'a.bundle')), read(said('main', 'a.bundle')), read(said('fix/11-thing', '../a.bundle')), read(said('fix/11-thing', '*.bundle')), read(said('fix/11-thing', '$(id).bundle'))].flat(), [])
 })
 
 test('the local rescue file counts once it has worked, and an edit after the copy is not backed up', () => {
@@ -486,6 +505,22 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     await ledger(); assert.deepEqual([row().level, offers(), asks()], ['red', false, 1])
     rmSync(join(out, 'local-rescue-skip.txt'))
     await ledger(); assert.deepEqual([row().level, offers(), asks()], ['red', false, 1])
+  }))
+
+  // Bugs these guard: a line that settles work whose branch is still on GitHub, and the date in a preview's name taken for an issue.
+  test('a preview join is settled by a line on #1063, once its branch is gone from GitHub', inFolder(async ({ git, ledger, data, rescued, old, bin }) => {
+    const name = 'preview/1224-everything', head = git('rev-parse', 'fix/14-this-disk'), row = () => data().rows.find((r) => r.branch === name && r.key.startsWith('disk:'))
+    rescued([{ path: null, branch: name, head, unpushed: 1, lastCommitAt: old, files: 0, untracked: 0, newestEdit: null, push: 'held', heldBecause: `${name} was deleted on origin on 2026-12-24: ask before bringing it back` }])
+    const line = { body: `Dropped: \`${head.slice(0, 9)}\` on \`${name}\` (a preview join, its parts are on their own branches; bundle \`joins.bundle\`)`, createdAt: old, authorAssociation: 'OWNER', author: { login: 'someone' } }
+    writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nwhile read -r f; do echo "= $f"; [ "$f" = joins.bundle ] && echo "${head} refs/remotes/origin/${name}"; done; echo end\n`, { mode: 0o755 })
+    const first = await ledger()
+    assert.deepEqual([row().level, row().issue, /this line on issue #1063 settles it/.test(row().notes.join())], ['red', null, true], first.stdout + first.stderr)
+    renameSync(join(bin, 'gh'), join(bin, 'gh-others'))
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *i1063:issue*) echo '${JSON.stringify({ data: { repository: { i1063: { body: '', comments: { nodes: [line] } } } } })}' ;; *) exec gh-others "$@" ;; esac\n`, { mode: 0o755 })
+    git('push', '-q', 'origin', `main:refs/heads/${name}`)
+    await ledger(); assert.deepEqual([row().level, /does not settle it: preview\/1224-everything is still on GitHub/.test(row().notes.join())], ['red', true])
+    git('push', '-q', 'origin', `:refs/heads/${name}`)
+    await ledger(); assert.deepEqual([row().level, row().reasons[0].text], ['done', 'Dropped on purpose. a preview join, its parts are on their own branches'])
   }))
 
   // Bugs these guard: a second install that gives everything another 48 hours, and a row that leaves the page by growing old.

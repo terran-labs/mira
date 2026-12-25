@@ -196,6 +196,8 @@ export function issueOf(branch) {
   if (name in NAME_ISSUES) return NAME_ISSUES[name]
   // perf/wave-819 and perf/gpu-wave-52 carry performance wave numbers, not issue numbers.
   if (/^perf\/(gpu-)?wave-/.test(name)) return null
+  // preview/1224-everything-3 is the third build of 24 December with everything in it, not issue 1224.
+  if (/^preview\/\d{4}-everything/.test(name)) return null
   const leading = name.match(/^[^/]+\/([1-9]\d{0,3})(?=$|[/\-_])/)
   if (leading) return Number(leading[1])
   const match = name.match(/(?:^|[/\-_])(\d{2,4})(?=$|[/\-_])/)

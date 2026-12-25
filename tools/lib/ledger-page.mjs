@@ -10,7 +10,7 @@ const SECTIONS = [
   ['owner', 'Waiting on the owner', ''],
   ['ok', 'In hand', 'Somebody is working, or something is due to wake them.'],
   ['parked', 'Parked on purpose', 'Labelled later, or somebody wrote down what is left or why it is kept.'],
-  ['done', 'Shipped, copied or on the next train', 'Only tidying is left.'],
+  ['done', 'Shipped, copied, dropped or on the next train', 'Only tidying is left.'],
 ]
 
 const command = (text) => (/^(git|gh|node) /.test(text) ? `<code>${esc(text)}</code>` : esc(text))

@@ -33,6 +33,8 @@ test('a branch named without a number finds its issue in the map; numbered names
   assert.equal(issueOf('origin/fix/642-omega-steep-drive'), 642)
   assert.equal(issueOf('origin/pico/brake-steer-550'), 550)
   assert.equal(issueOf('origin/perf/wave-819'), null)
+  assert.equal(issueOf('origin/preview/1224-everything-3'), null)
+  assert.equal(issueOf('origin/preview/1065-light-on-44'), 1065)
   assert.equal(issueOf('origin/fix/water-unified-air'), 631)
   assert.equal(issueOf('origin/some/unnamed-branch'), null)
 })
