@@ -3,7 +3,7 @@
 # minutes, a sweep that does and a job added with --night stay in the line, whatever their mark, while the rest and the
 # release operator's own cost run start; another Mac does not get them either. At night they go right behind a release,
 # as long as their limit ends before the night does. In a throwaway home folder with stand-in scripts, with the hours
-# given by hand: 0-0 is never night, 0-24 always.
+# given by hand: 0-0 is never night, and 0-30 always is, with six hours left even just before midnight.
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000 HOME="$H" PATH="$H/bin:$PATH"; unset NEXUS_NIGHT NEXUS_LOAD_LIMIT
 mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"; ln -s "$REAL_HOME/mira" "$H/mira"
@@ -43,7 +43,7 @@ Q work --hours 0.03 --memory 40 > "$H/late.log"; wait
 ls "$W" > "$H/late-waits.txt"; J a-tired capture 5 900 'node a.mjs' "\"alone\":true,\"aside_since\":$(date +%s)"; Q list > "$H/late.txt"; rm "$W/a-tired.json"
 # A cost run on a box above its core count stands aside for as long as the night lasts, whatever the limit by day, and says
 # so when it ran. When the night ends it is UNMEASURED; the one that stood aside by day has a night before it.
-export NEXUS_NIGHT=0-24; echo 9999 > "$H/load"; rm -f "$W"/*.json; J n-calm cost 9 900 x; J n-hour cost 8 900 x '"by":"operator-thread"'
+export NEXUS_NIGHT=0-30; echo 9999 > "$H/load"; rm -f "$W"/*.json; J n-calm cost 9 900 x; J n-hour cost 8 900 x '"by":"operator-thread"'
 ( gone n-hour; sleep 2; cp "$W/n-calm.json" "$H/n-aside.txt"; echo 5 > "$H/load"; gone n-calm; Q drain ) > /dev/null &
 NEXUS_HOLD_S=0 NEXUS_LOAD_FOR_TEST="$H/load" NEXUS_LOAD_LIMIT=100000 NEXUS_ASIDE_RETRY_S=1 NEXUS_ASIDE_LIMIT_S=4 Q work --hours 0.03 --memory 40 > "$H/calm.log"; wait
 E=$(python3 -I -c 'from datetime import datetime; from zoneinfo import ZoneInfo; import time; n = datetime.now(ZoneInfo("America/Los_Angeles")); print(int(time.time()) - 60, n.hour + n.minute / 60 + n.second / 3600 - 1 / 60)'); export NEXUS_NIGHT="0-${E#* }"
@@ -53,10 +53,10 @@ Q work --hours 0.03 --memory 40 > "$H/dawn.log"; wait; cp "$W/n-noon.json" "$H/n
 cp "$D/n-calm.json" "$H/n-calm.txt"; for i in n-calm n-hour n-dawn; do tail -2 "$H/mira-queue/results/$i.txt"; done > "$H/n-said.txt"; rm -f "$D"/n-*.json
 # A capture that measures in a scene of its own has the box to itself, though two captures would start together.
 export NEXUS_NIGHT=0-0; J s-alone capture 9 600 'node tools/grove.mjs' '"alone":true'; J s-one capture 8 600 'node a.mjs'; J s-two capture 7 600 'node b.mjs'; Q list > "$H/alone.txt"
-export NEXUS_NIGHT=0-24; ( gone s-two; gone s-one; Q drain ) > /dev/null &
+export NEXUS_NIGHT=0-30; ( gone s-two; gone s-one; Q drain ) > /dev/null &
 Q work --hours 0.03 --memory 40 > "$H/alone.log"; wait; tail -2 "$H/mira-queue/results/s-alone.txt" > "$H/s-said.txt"; rm -f "$D"/s-*.json
 # At night: the long ones first, though an older job of the day waits as well, and a release before them.
-export NEXUS_NIGHT=0-24
+export NEXUS_NIGHT=0-30
 rm -f "$D"/a-*.json; fill; J z-old capture 80 600 'node tools/look.mjs'; J y-aged capture 300 600 'node tools/look.mjs'; J z-release capture 1 600 'node tools/look.mjs' '"first":true'
 ( for i in a-cost a-film a-sweep a-flag a-marked y-aged z-old z-release; do gone $i; done; Q drain ) > /dev/null &
 Q work --hours 0.05 --memory 6 > "$H/night.log"; wait
