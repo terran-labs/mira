@@ -505,7 +505,11 @@ export function applyBubbleRide(ride: BubbleRide, member: CreatureMember, land: 
     const fx = foot.hx, fz = foot.hz
     foot.hx = fx * c - fz * s; foot.hz = fx * s + fz * c
     foot.y = ground(foot.x, foot.z) + Math.max(above, up)
-    if (hoof.step < 1) { foot.stance = 0; foot.swing = Math.max(foot.swing, hoof.step) }
+    if (hoof.step >= 1) continue
+    foot.stance = 0
+    // Its own stride can have the hoof in the air as well, and be half way when this step lands, or the reverse. The rig
+    // folds the leg most in mid swing, so it follows whichever is nearer that: neither one's start or end then shows.
+    if (Math.abs(hoof.step - .5) < Math.abs(foot.swing - .5)) foot.swing = hoof.step
   }
   settlePose(member, ground, pose)
   keepOffRock(member, ground, pose, Math.min(1, Math.hypot(ride.x, ride.z) / .1 + ride.lift / LIFT))
