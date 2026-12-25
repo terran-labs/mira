@@ -588,9 +588,9 @@ export function evaluateRiverOtterPose(
   const rollWindowA = smooth01((localT - 5.5) / 0.8) * (1 - smooth01((localT - 10.5) / 0.8))
   const rollWindowB = smooth01((localT - 16.0) / 0.8) * (1 - smooth01((localT - 21.0) / 0.8))
   const corkscrew = Math.max(rollWindowA, rollWindowB) * (1 - backFloat)
-  const rollAngle = corkscrew > 0.01
-    ? TAU * smooth01((localT < 13 ? localT - 5.5 : localT - 16.0) / 5.0)
-    : Math.sin(theta * 2) * 0.35 * (1 - backFloat)
+  // The lean of its round fades as a barrel roll begins and comes back as it ends. A whole turn more or less is the same.
+  const rollAngle = Math.sin(theta * 2) * 0.35 * (1 - backFloat) * (1 - corkscrew)
+    + (corkscrew ? TAU * smooth01((localT < 13 ? localT - 5.5 : localT - 16.0) / 5.0) : 0)
 
   out.x = x
   out.y = y
