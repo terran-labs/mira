@@ -92,7 +92,7 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
   const local = V(0,0)
   part(ctx,body,'Flight plumage',hide,(s,tier) => {
     const rows = [
-      [-.246,.018,0,.008,.021],[-.198,.006,0,.053,.063],[-.119,0,0,.088,.087],
+      [-.251,.03,0,.013,.025],[-.198,.006,0,.053,.063],[-.119,0,0,.088,.087],
       [-.058,-.004,0,.097,.096],[.005,-.004,0,.103,.1],[.071,0,0,.105,.099],
       [.125,.006,0,.099,.092],[.157,.016,0,.078,.077],[x-.056,.027,0,.067,.061],
       [x-.034,.041,0,.061,.061],[x-.008,.047,0,.059,.059],[x+.022,.049,0,.057,.056],
@@ -110,6 +110,11 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       v.y -= plum.throat*down
       // Round the keel without moving the sockets or their seams.
       v.y -= .017*(1-smooth(h,-.82,-.16))*smooth(v.x,-.09,.08)*(1-smooth(v.x,.084,.168))
+      // The scapular feathers overlap the folded secondaries. Give the
+      // back a round continuation over their sockets, tapering to the tail.
+      const mantle = smooth(-v.x,.06,.17) * (1-smooth(-v.x,.21,.26)) * smooth(h,-.04,.6)
+      v.y += (.034 + .015*(1-h)) * mantle
+      v.z += .023 * f * mantle
       const breast = plum.breast(v,h,f,t)
       const nape = plum.nape(local.set(v.x-.135,v.y-.017,v.z),h,f,smooth(v.x,.124,x))
       const cheek = plum.face(local.set(v.x-x,v.y-.043,v.z),h,f,t)

@@ -55,7 +55,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     elbow.position.set(0, -.016 * pack, span * elbowAt * length * (1 - .09 * pack))
     elbow.rotation.set(side * (.14 * stroke - .17 * settle), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .286 * settle), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .305 * settle), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.38 * pack
@@ -66,7 +66,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     hand.rotation.z = twist + .18 * stroke + .19 * brake
     coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
     inner.scale.set(1 - .575 * pack, 1 - .37 * pack, length)
-    hand.scale.set(1 - .932 * pack - .2 * bend, 1 - .85 * pack, length)
+    hand.scale.set(1 - .948 * pack - .2 * bend, 1 - .85 * pack, length)
   }
 
   function draw(s: Sculpt, tier: Tier) {
