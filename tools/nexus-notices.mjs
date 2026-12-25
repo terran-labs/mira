@@ -22,7 +22,7 @@
 // way is named in the log (the coordinator: "A missing message named in the log beats a doubled one").
 //
 // "Handed to Vorteo" in the log is no proof that it arrived. Vorteo keeps the message in memory until the thread's next
-// pause, and loses it when it restarts before that. Such a result is still a red row on the lost work ledger, because its
+// pause, and can lose it in a restart. Such a result is still a red row on the lost work ledger, because its
 // thread has not worked since.
 //
 // While a release holds this Mac no turn does anything. The jobs of that time are told afterwards, and the log says how
@@ -167,7 +167,7 @@ async function turn(dir, sender) {
     if (state.cursor === null) say(`Starts at ${cursor}. What ended before is not told.`)
     const good = jobs.filter((j) => /^[\w.~-]{1,80}$/.test(j?.id)), seen = new Set([...state.told, ...state.waiting.map((j) => j.id)])
     const fresh = good.filter((j) => !seen.has(j.id) && seen.add(j.id)), skipped = fresh.filter(untold)
-    if (cursor !== state.cursor || state.silent || fresh.length) keep({ cursor, silent: null, told: knowing(skipped), waiting: [...state.waiting, ...(state.cursor === null ? [] : fresh.filter((j) => !untold(j)).map((j) => ({ ...j, since: started })))] })
+    if (cursor !== state.cursor || state.silent || fresh.length) keep({ cursor, silent: null, told: knowing(skipped), waiting: [...state.waiting, ...(state.cursor === null ? [] : fresh.filter((j) => !untold(j)))] })
     if (good.length < jobs.length) say(`Skipped ${jobs.length - good.length} jobs whose id could not be read.`)
     if (fresh.length < good.length) say(`Skipped ${ids(good.filter((j) => !fresh.includes(j)))}: the queue has given it before.`)
     for (const job of skipped) say(`Skipped ${job.id}: ${untold(job)}.`)
@@ -184,10 +184,10 @@ async function turn(dir, sender) {
   for (const thread of new Set(state.waiting.map((j) => j.by))) {
     const jobs = state.waiting.filter((j) => j.by === thread).slice(0, PER_MESSAGE), rest = state.waiting.filter((j) => !jobs.includes(j)), sentAt = state.sentAt.filter((at) => at > minute())
     if (sentAt.length >= PER_MINUTE || Date.now() - started > TURN_MS || releaseHolds()) return say(`${state.waiting.length} jobs wait for the next turn.`)
-    const { wait, skip = wait && started - jobs[0].since > WAIT_MS ? `${wait}, for an hour now` : null } = against(threadRecord(thread), providers, accounts)
+    const { wait, skip = wait && started - jobs[0].said > WAIT_MS ? `${wait}, for an hour now` : null } = against(threadRecord(thread), providers, accounts)
     if (skip) { keep({ waiting: rest, told: knowing(jobs) }); say(`Skipped ${ids(jobs)}: ${skip}.`); continue }
-    if (wait) { // said once for each job
-      if (jobs.some((j) => !j.said)) { say(`${ids(jobs)} waits: ${wait}.`); keep({ waiting: state.waiting.map((j) => (jobs.includes(j) ? { ...j, said: true } : j)) }) }
+    if (wait) { // said once for each job, and the hour counts from then: when Vorteo comes back after a long silence, every account is loading
+      if (jobs.some((j) => !j.said)) { say(`${ids(jobs)} waits: ${wait}.`); keep({ waiting: state.waiting.map((j) => (jobs.includes(j) ? { ...j, said: started } : j)) }) }
       continue
     }
     keep({ waiting: rest, told: knowing(jobs), sending: { thread, ids: ids(jobs) }, sentAt: [...sentAt, Date.now()] })

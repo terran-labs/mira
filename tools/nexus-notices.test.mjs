@@ -116,7 +116,7 @@ test('when Nexus or Vorteo does not answer, nothing is sent and nothing is lost'
   queue([], 11); vorteo(); turn(); assert.equal(messages().length, 1)
 }))
 
-test('a job without a thread, an archived thread and an account that is out are logged and skipped, a closed thread is told', () => world(({ out, state, record, queue, thread, providers, turn, messages, start }) => {
+test('a job without a thread, an archived thread and an account that is out are logged and skipped, a closed thread is told', () => world(({ out, state, record, fake, vorteo, queue, thread, providers, turn, messages, start }) => {
   thread(1, { archivedAt: '2026-12-24T00:00:00Z' }); thread(2, { provider: 'off' }); thread(3, { provider: 'spent' }); thread(4, {}, 'two'); thread(5, { provider: 'spent', config: { model: 'm-small' } }); thread(6, { provider: 'new' })
   const list = [{ provider: 'open', status: 'available', enabled: 'Enabled' }, { provider: 'spent', status: 'available', enabled: 'Enabled' }, { provider: 'off', status: 'unavailable', enabled: 'Disabled' }]
   const late = (status) => providers([...list, { provider: 'new', status, enabled: 'Enabled' }])
@@ -133,8 +133,12 @@ test('a job without a thread, an archived thread and an account that is out are 
   queue([], 21); late('error'); assert.equal(turn(), '', 'said once'); late('available'); turn()
   assert.equal(messages().at(-1).to, id(6)); assert.equal(messages().length, 3)
   queue([job(12, id(6))], 22); late('error'); turn()
-  writeFileSync(join(out, 'state.json'), JSON.stringify({ ...record(), waiting: record().waiting.map((j) => ({ ...j, since: j.since - 3_700_000 })) }))
+  writeFileSync(join(out, 'state.json'), JSON.stringify({ ...record(), waiting: record().waiting.map((j) => ({ ...j, said: j.said - 3_700_000 })) }))
   queue([], 22); assert.match(turn(), /Skipped 1224-12-run-aaaaaaaaa: Vorteo reads its account as "error", for an hour now/); assert.deepEqual([record().waiting, messages().length], [[], 3])
+  // Bug: after an hour without Vorteo every job was older than an hour, and was given up in the minute in which all accounts were loading.
+  queue([job(13, id(6))], 23); fake('paseo', 'exit 1'); assert.match(turn(), /Vorteo did not answer, so 1 jobs wait/)
+  writeFileSync(join(out, 'state.json'), JSON.stringify({ ...record(), waiting: record().waiting.map((j) => ({ ...j, since: Date.now() - 3_700_000, finished: j.finished - 3700 })) }))
+  queue([], 23); vorteo(); late('loading'); assert.match(turn(), /waits/); late('available'); turn(); assert.deepEqual([messages().length, messages().at(-1).to], [4, id(6)])
 }))
 
 test('at most 10 messages leave in a minute and 12 jobs in a message, and the rest follow', () => world(({ out, queue, thread, turn, messages, record, start }) => {
