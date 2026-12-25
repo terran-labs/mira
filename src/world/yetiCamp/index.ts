@@ -5,6 +5,7 @@ import { defineParam, sunSpatialScale } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { GlacialResidentsHandle } from '../creatures/glacialFauna'
 import type { WorldFaunaContext, WorldFaunaHandle } from '../creatures/worldFauna'
 import { atFire, gatheringWeight } from '../creatures/glacialFauna/yetiLife'
@@ -13,7 +14,7 @@ import { dayNow } from '../sky/dayCycle'
 import { hourWhere } from '../sky/hourWhere'
 import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../sky/skyParams'
-import { createCampFire } from './fire'
+import { createCampFire, hearthSteps } from './fire'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
@@ -23,10 +24,15 @@ const fireLook = defineParam({
   id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 gold, 3 spiral)', group: 'World: Animals',
   scope: 'client', default: 2, min: 1, max: 3, step: 1,
 })
-type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
+export type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
-export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
+export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
+  return drain(yetiCampSteps(ctx, family))
+}
+
+/** `createYetiCamp` in pieces. Until its last one there is nothing to take down (#866). */
+export function* yetiCampSteps({ data, sampler, game, drawnGround }: WorldFaunaContext, family?: GlacialResidentsHandle): Generator<SliceStep, Camp> {
   const home = family?.plans.yeti
   const plan = family?.plans.gathering
   if (!family || !home || !plan) return empty
@@ -40,11 +46,12 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     hearth.x + x * approach.z + z * approach.x,
     hearth.z - x * approach.x + z * approach.z,
   ) - hearth.y
+  const stones = yield* hearthSteps({ seed, mobile, ground })
   const camp = new THREE.Group()
   camp.name = 'Yeti camp'
   camp.rotation.y = Math.atan2(approach.x, approach.z)
   const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
-  const fire = createCampFire({ seed, mobile, ground, worldSize: size,
+  const fire = createCampFire({ seed, mobile, ground, worldSize: size, stones,
     surface: drawnGround && { ...drawnGround, hearth, approach, cell: data.cell } })
   camp.add(objects.root, fire.root)
   // The back wall sits nearly nine metres away, beyond the ring of seats.

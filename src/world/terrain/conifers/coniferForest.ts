@@ -13,6 +13,7 @@
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { retire } from '../../../core/retire'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { CONIFER_FADE } from './coniferMaterial'
 import { redwoodTree } from '../redwoods/redwoodTree'
 import type { RawMesh } from './coniferTree'
@@ -97,11 +98,17 @@ interface Built {
 const built = new Map<boolean, Built[]>()
 /** Grow every variant once per session (about 0.1 s). */
 export function coniferVariants(deep = true): Built[] {
+  return drain(coniferVariantSteps(deep))
+}
+
+/** `coniferVariants`, one variant at a time (#866). */
+export function* coniferVariantSteps(deep = true): Generator<SliceStep, Built[]> {
   const cached = built.get(deep)
   if (cached) return cached
   // Grown off the main thread when the tree prep worker got there first (coniferPrep.ts).
   const prepared = takePreparedVariants(deep)
-  const made = CONIFER_VARIANTS.map((def, v) => {
+  const made: Built[] = []
+  for (const [v, def] of CONIFER_VARIANTS.entries()) {
     const pair = prepared?.[v]
     const { base, detail, far } = pair
       ? { base: geometryFromRaw(pair.base), detail: pair.detail ? geometryFromRaw(pair.detail) : null, far: pair.far ? geometryFromRaw(pair.far) : undefined }
@@ -111,8 +118,10 @@ export function coniferVariants(deep = true): Built[] {
     if (detail) { detail.computeBoundingBox(); box.union(detail.boundingBox!) }
     const centerY = (box.min.y + box.max.y) / 2
     const radius = Math.hypot(Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z), (box.max.y - box.min.y) / 2)
-    return { picture: pair?.picture, base, detail, radius, centerY, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0 }
-  })
+    made.push({ picture: pair?.picture, base, detail, radius, centerY, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0 })
+    // Wrapping the worker's is quick, and it hands them over only once: no pause a dropped world could end at.
+    if (!pair) yield
+  }
   built.set(deep, made)
   return made
 }

@@ -18,6 +18,7 @@
  *
  * Plain numbers: no renderer.
  */
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 
 /** The darkest the baked occlusion goes. */
@@ -79,6 +80,11 @@ function boxMean(src: Float32Array, n: number, r: number, tmp: Float32Array, out
 
 /** Bake the occlusion and the signed cavity of a terrain's heights. 9 ms for the default 512 by 512 island on an M2 Max at a load of 12 (best of five, 8 December 2026). */
 export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
+  return drain(cavitySteps(data))
+}
+
+/** `bakeCavity`, one radius at a time (#866). */
+function* cavitySteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): Generator<SliceStep, CavityField> {
   const row = data.resolution, n = row - 1, count = n * n
   const h = new Float32Array(count), tmp = new Float32Array(count), mean = new Float32Array(count), colSum = new Float64Array(n)
   const ao = new Float32Array(count), cavity = new Float32Array(count)
@@ -88,7 +94,9 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
   for (const [r, share] of CAVITY_RADII) {
     const radius = Math.min(r, (n - 1) >> 1)
     if (radius < 1) continue
+    yield
     boxMean(h, n, radius, tmp, mean, colSum)
+    yield
     const perSlope = 1 / (radius * data.cell), sign = r <= 5 ? share / fine : 0
     for (let i = 0; i < count; i++) {
       // How steeply the ground round this cell rises above it, on average: above 0 in a hollow.
@@ -98,6 +106,7 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
       if (sign > 0) { const c = slope * (1 / CREVICE_FULL_SLOPE); cavity[i] += sign * (c <= -1 ? -1 : c >= 1 ? 1 : c) }
     }
   }
+  yield
   for (let i = 0; i < count; i++) {
     const o = ao[i] > 1 ? 1 : ao[i]
     // Eased, so shallow ground keeps its light and only real hollows go dark.
@@ -110,9 +119,14 @@ const CAVITY_CACHE = new WeakMap<object, CavityField>()
 
 /** Bake once per height array and reuse across the clipmap atlas and CPU surface queries (#727). */
 export function cachedCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
+  return drain(cachedCavitySteps(data))
+}
+
+/** `cachedCavity` for a build that can pause. */
+export function* cachedCavitySteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): Generator<SliceStep, CavityField> {
   let field = CAVITY_CACHE.get(data.heights)
   if (!field) {
-    field = bakeCavity(data)
+    field = yield* cavitySteps(data)
     CAVITY_CACHE.set(data.heights, field)
   }
   return field

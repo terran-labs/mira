@@ -1,17 +1,21 @@
+import type { SliceStep } from '../../../core/sliced'
 import type { WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
-import { ReefDwellers } from './dwellers'
+import { ReefDwellers, octopusSteps } from './dwellers'
 import { sandCircles } from './puffers'
 import type { SeaCast, SeaStage } from './family'
 import type { TropicSeaPlan } from './world'
 
-export function reef(stage: SeaStage, initial: TropicSeaPlan): SeaCast<TropicSeaPlan> {
-  const dwellers = new ReefDwellers(stage.group, stage.coat, stage.mobile)
-  const puffers = sandCircles(stage)
+/** Sculpted an animal at a time (#866). */
+export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceStep, SeaCast<TropicSeaPlan>> {
+  const octopuses = yield* octopusSteps(stage.group, stage.coat)
+  const dwellers = new ReefDwellers(stage.group, stage.coat, stage.mobile, octopuses)
+  yield
+  const puffers = yield* sandCircles(stage)
   const company: WorldPerson[] = []
   let plan = initial, shown = NaN
   return {
-    built() { dwellers.built() },
+    built: () => dwellers.builtSteps(),
     meshes: () => dwellers.meshes,
     update(frame, current) {
       plan = current

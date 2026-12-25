@@ -10,6 +10,7 @@
  * and cobbles thin first when the quality preset's shore-boulder share lowers.
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { drain, type SliceStep } from '../../core/sliced'
 import { nearCavern } from './caves/cavernLayout'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
@@ -64,6 +65,8 @@ export interface ShoreBoulderRecipe {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
   plant(data: TerrainData, sampler: HeightSampler, existingRocks?: readonly MarsRock[]): ShoreBoulder[]
+  /** The same planting in pieces, for a recipe long enough to need it. */
+  steps?(data: TerrainData, sampler: HeightSampler, existingRocks?: readonly MarsRock[]): Generator<SliceStep, ShoreBoulder[]>
 }
 
 export const SHORE_BOULDER_CAP = 340
@@ -532,6 +535,15 @@ export function plantMultiLakeShoreBoulders(
   sampler: HeightSampler,
   erratics: readonly MarsRock[] = [],
 ): ShoreBoulder[] {
+  return drain(multiLakeShoreBoulderSteps(data, sampler, erratics))
+}
+
+/** `plantMultiLakeShoreBoulders`, a stretch of shore at a time (#866). */
+function* multiLakeShoreBoulderSteps(
+  data: TerrainData,
+  sampler: HeightSampler,
+  erratics: readonly MarsRock[] = [],
+): Generator<SliceStep, ShoreBoulder[]> {
   if (!hasMultiLakeShoreBoulders(data)) return []
   const lakes = collectMultiLakeTargets(data)
   if (!lakes.length) return []
@@ -750,7 +762,9 @@ export function plantMultiLakeShoreBoulders(
     const scanR = lake.radius + 8
     const step = 2.5
     const steps = Math.ceil(scanR / step)
+    yield
     for (let dz = -steps; dz <= steps; dz++) {
+      if ((dz & 31) === 31) yield
       for (let dx = -steps; dx <= steps; dx++) {
         const ox = dx * step, oz = dz * step
         if (ox * ox + oz * oz > scanR * scanR) continue
@@ -786,6 +800,7 @@ export function plantMultiLakeShoreBoulders(
       if (placeCluster(site.x, site.z, site.key, Math.max(0.85, site.strength), 'hero')) {
         centres.register({ x: site.x, z: site.z, radius: 13, clearance: 0, category: 'shore-cluster' })
         heroMade++
+        yield
       }
     }
     let bigMade = 0
@@ -798,6 +813,7 @@ export function plantMultiLakeShoreBoulders(
       if (placeCluster(site.x, site.z, site.key, site.strength, isBig ? 'big' : 'standard')) {
         if (isBig) bigMade++
         centres.register({ x: site.x, z: site.z, radius: open * 0.5, clearance: 0, category: 'shore-cluster' })
+        yield
       }
     }
   }
@@ -819,6 +835,7 @@ export const MULTILAKE_SHORE_BOULDER_RECIPE: ShoreBoulderRecipe = {
   id: 'alpine-multilake-granite',
   matches: (data) => hasMultiLakeShoreBoulders(data),
   plant: plantMultiLakeShoreBoulders,
+  steps: multiLakeShoreBoulderSteps,
 }
 
 /** Registered wet-shoreline boulder recipes; future wet biomes append here. */
@@ -834,8 +851,19 @@ export function plantShoreBoulders(
   existingRocks: readonly MarsRock[] = [],
   recipes: readonly ShoreBoulderRecipe[] = DEFAULT_SHORE_BOULDER_RECIPES,
 ): ShoreBoulder[] {
-  for (let i = 0; i < recipes.length; i++) {
-    if (recipes[i].matches(data)) return recipes[i].plant(data, sampler, existingRocks)
+  return drain(shoreBoulderSteps(data, sampler, existingRocks, recipes))
+}
+
+/** `plantShoreBoulders`, in pieces where the recipe has them (#866). */
+export function* shoreBoulderSteps(
+  data: TerrainData,
+  sampler: HeightSampler,
+  existingRocks: readonly MarsRock[] = [],
+  recipes: readonly ShoreBoulderRecipe[] = DEFAULT_SHORE_BOULDER_RECIPES,
+): Generator<SliceStep, ShoreBoulder[]> {
+  for (const recipe of recipes) {
+    if (!recipe.matches(data)) continue
+    return recipe.steps ? yield* recipe.steps(data, sampler, existingRocks) : recipe.plant(data, sampler, existingRocks)
   }
   return []
 }

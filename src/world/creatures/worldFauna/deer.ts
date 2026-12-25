@@ -139,8 +139,8 @@ export interface DeerLook {
   play?: number
 }
 
-/** A deer built to be driven by `creatures/rig.ts`. `root` is posed by the rig, never frozen. */
-export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, legs: readonly LegSpec[], hipHeight: number, land: (x: number, z: number) => number) {
+/** A deer built to be driven by `creatures/rig.ts`, a part at a time (#866). `root` is posed by the rig, never frozen. */
+export function* muleDeerSteps(ctx: Coat, root: THREE.Group, kind: string, legs: readonly LegSpec[], hipHeight: number, land: (x: number, z: number) => number) {
   const buck = kind === 'buck', fawn = kind === 'fawn'
   const coat = color(buck ? 0x836950 : fawn ? 0xb37143 : 0x997555)
   const trunk = joint(root,'Deer trunk',0,hipHeight)
@@ -177,8 +177,10 @@ export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, legs: reado
       }
       return base
     }, {rings:fawn?40:24,steps:fawn?6:3,coat:fawn ? .013 : .02})
-  body.finish(true)
+  yield* body.finishSteps(true)
+  yield
   const joints = legs.map(spec => leg(ctx,root,coat,spec,fawn))
+  yield
   const neck = joint(torso,'Withers',.31,.92)
   const mane = new Sculpt(ctx,neck,'Neck and throat')
   mane.loft([[-.115,-.096,0,.068,.081],[.033,.04,0,.138,.12],[.132,.152,0,.141,.109],
@@ -188,6 +190,7 @@ export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, legs: reado
       return mix(nape,cream, smooth(t,.47,.78)*(1-smooth(h,-.78,-.22)))
     },{rings:20,steps:4,coat:buck ? .031 : .015})
   mane.finish(true)
+  yield
   const {head,earPivots,eyes} = deerHead(ctx, neck, coat, buck, fawn)
   // Reach through the shoulder when grazing. At full extension the skull
   // counter-rotates and the muzzle comes down to the ground it actually stands over.

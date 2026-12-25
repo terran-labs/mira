@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { Fn, attribute, cameraViewMatrix, cos, float, normalize, sin, vec3, vec4 } from 'three/tsl'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { perlin } from '../../terrain/noise'
 import { nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -178,6 +179,29 @@ interface Octopus {
   coats: { attribute: THREE.BufferAttribute; rust: Float32Array; written: number }[]
 }
 
+/** The octopuses and their dens, a piece at a time (#866). */
+export function* octopusSteps(group: THREE.Group, coat: Coat): Generator<SliceStep, Octopus[]> {
+  const octopuses: Octopus[] = []
+  for (let i = 0; i < OCTOPUSES; i++) {
+    const den = new THREE.Group()
+    den.name = `Octopus den ${i}`
+    den.visible = false
+    group.add(den)
+    octopusDen(coat, den)
+    yield
+
+    const root = new THREE.Group()
+    root.name = `Day octopus ${i}`
+    root.visible = false
+    group.add(root)
+    const joints = octopusJoints(root, 1)
+    octopusSkin(coat, joints, 0)
+    octopuses.push({ root, den, joints, pose: newSwimPose(), shy: 0, rust: 0, slot: -1, visitor: NaN, x: 0, z: 0, coats: [] })
+    yield
+  }
+  return octopuses
+}
+
 export interface DwellerView { x: number; y: number; z: number; size: number; reach: number }
 
 export type DwellerPlans = Pick<TropicSeaPlan, 'bed' | 'octopuses' | 'corals' | 'eels'>
@@ -189,7 +213,7 @@ export class ReefDwellers {
   readonly eelGeometries: THREE.BufferGeometry[]
   /** Eels drawn in the last update, for the record. */
   drawn = 0
-  private readonly octopuses: Octopus[] = []
+  private readonly octopuses: Octopus[]
   private readonly eelLevels: EelLevel[]
   private readonly eelMaterial: THREE.MeshStandardNodeMaterial
   private colonies: (Eel & { y: number })[][] = []
@@ -202,23 +226,9 @@ export class ReefDwellers {
   private bedX = 0
   private bedZ = 0
 
-  constructor(private readonly group: THREE.Group, private readonly coat: Coat, mobile: boolean) {
+  constructor(private readonly group: THREE.Group, private readonly coat: Coat, mobile: boolean, octopuses?: Octopus[]) {
+    this.octopuses = octopuses ?? drain(octopusSteps(group, coat))
     this.markings = reefPaint(coat.palette.fur)
-    for (let i = 0; i < OCTOPUSES; i++) {
-      const den = new THREE.Group()
-      den.name = `Octopus den ${i}`
-      den.visible = false
-      group.add(den)
-      octopusDen(coat, den)
-
-      const root = new THREE.Group()
-      root.name = `Day octopus ${i}`
-      root.visible = false
-      group.add(root)
-      const joints = octopusJoints(root, 1)
-      octopusSkin(coat, joints, 0)
-      this.octopuses.push({ root, den, joints, pose: newSwimPose(), shy: 0, rust: 0, slot: -1, visitor: NaN, x: 0, z: 0, coats: [] })
-    }
     this.eelMaterial = createGardenEelMaterial(mobile)
     this.eelGeometries = ([0, 1, 2] as const).map(level => gardenEelGeometry(level))
     this.eelLevels = this.eelGeometries.map((g, l) => eelLevel(g, EEL_COLONIES * EELS_IN_COLONY, this.eelMaterial, `Garden eels level ${l}`))
@@ -243,13 +253,17 @@ export class ReefDwellers {
    * Call once the batch is built. Finds each octopus's coat meshes and the colours of its
    * other coat, which is sculpted once on the side with the same vertices and thrown away.
    */
-  built(): void {
+  built(): void { drain(this.builtSteps()) }
+
+  /** `built`, a piece at a time (#866). */
+  *builtSteps(): Generator<SliceStep, void> {
     const side = new THREE.Group()
     const batch = new FaunaBatch()
     const root = new THREE.Group()
     root.name = 'Sand octopus'
     side.add(root)
     octopusSkin({ ...this.coat, batch }, octopusJoints(root, 1), 1)
+    yield
     batch.build(side, this.coat.palette.fur, this.coat.palette.polished, false)
     const names = ['near coat', 'middle coat', 'far coat']
     const coatOf = (parent: THREE.Object3D, name: string): THREE.BufferAttribute | undefined => {
@@ -261,6 +275,7 @@ export class ReefDwellers {
       return a ? Float32Array.from(a.array as Float32Array) : new Float32Array(0)
     })
     batch.dispose()
+    yield
     for (const o of this.octopuses) {
       o.coats = []
       names.forEach((n, level) => {

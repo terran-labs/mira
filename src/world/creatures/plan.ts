@@ -25,6 +25,7 @@
  * 5. Stride follows speed, so steps shorten as an animal pulls up. `pose.ts` keys footfalls to
  *    distance along the path: a planted foot is one fixed world point until it lifts.
  */
+import { drain, type SliceStep } from '../../core/sliced'
 import { hash2, subSeed } from '../terrain/noise'
 import { drinkingPlaces, type DrinkingPlace } from './shore'
 
@@ -880,9 +881,10 @@ function seatAtWater(world: CreatureWorld, spec: GroupSpec, g: Grid, built: Crea
   for (const member of built) delete member.legs[before].path.ahead
 }
 
-function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
+function* planGroupSteps(world: CreatureWorld, spec: GroupSpec): Generator<SliceStep, CreatureGroup> {
   const seed = subSeed(world.seed, 0x6c1d + spec.id * 31)
   const g = buildGrid(world, spec)
+  yield
   const members = spec.members
   const radii = members.map(m => m.species.radius * m.scale)
   const widest = Math.max(...radii)
@@ -1030,6 +1032,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       for (let pass = 0; pass < 2 && failed < 0; pass++) {
         for (let s = 0; s < stops.length; s++) {
           if (pass && s > 0) break
+          yield
           const to = (s + 1) % stops.length
           const goal = places[to][m]
           const from = cellAt(g, x, z)
@@ -1221,5 +1224,15 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
 }
 
 export function planCreatures(world: CreatureWorld, groups: readonly GroupSpec[]): CreaturePlan {
-  return { groups: groups.map(spec => planGroup(world, spec)) }
+  return drain(planCreatureSteps(world, groups))
+}
+
+/** `planCreatures`, one walk of one animal at a time. */
+export function* planCreatureSteps(world: CreatureWorld, groups: readonly GroupSpec[]): Generator<SliceStep, CreaturePlan> {
+  const planned: CreaturePlan['groups'][number][] = []
+  for (const spec of groups) {
+    planned.push(yield* planGroupSteps(world, spec))
+    yield
+  }
+  return { groups: planned }
 }

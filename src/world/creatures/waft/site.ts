@@ -1,5 +1,6 @@
 import { MathUtils, Vector3 } from 'three/webgpu'
 import { wrapDistance } from '../../../../shared/wrap'
+import type { SliceStep } from '../../../core/sliced'
 import type { GrottoSite } from '../../terrain/Grottos'
 import { GROTTO_BUILD, GROTTO_HEIGHT } from '../../terrain/grottoShapes'
 import { grottoSpeciesFor } from '../../terrain/grottoSpecies'
@@ -38,7 +39,7 @@ function distance(p: Point, a: Point, b: Point) {
  * room beyond its tyres. This is a place to stop, never a spawn point. */
 const halfBeam = 1.6, halfLength = 2.35
 
-export function chooseGarden(seed: number, look: number, sites: readonly GrottoSite[],
+export function* chooseGardenSteps(seed: number, look: number, sites: readonly GrottoSite[],
   ground: Height, water: Height, clear: Clear = () => true, world?: Approach) {
   const dry = (x: number, z: number) => {
     const h = ground(x, z), wet = water(x, z)
@@ -74,6 +75,7 @@ export function chooseGarden(seed: number, look: number, sites: readonly GrottoS
   // immediately behind two neighbours instead. The driver needs the
   // same room in both cases. No mushroom moves or changes species.
   for (const { site } of order) for (const glade of [false, true]) {
+    yield undefined as SliceStep
     const kind = grottoSpeciesFor(site.species, look)
     const stems = site.plants.map(p => ({
       p, top: p.y + GROTTO_HEIGHT * p.scale * kind.tall,

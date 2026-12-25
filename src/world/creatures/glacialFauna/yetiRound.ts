@@ -2,6 +2,7 @@
  * family's seats. Walk the same tracks in reverse to leave in the morning.
  * Both walks are ordinary plan legs so a room can rebuild a visitor's trip. */
 import { sunSpatialScale } from '../../../../shared/params'
+import { drain } from '../../../core/sliced'
 import { sunDayEpoch, sunNightShare } from '../../sky/dayParams'
 import { sunTimeOfDay } from '../../sky/skyParams'
 import { cyclePhaseFromSolarHour, effectiveDayLength } from '../../sky/dayCycle'
@@ -71,7 +72,7 @@ function clearOf(a: Pick<Walk, 'into' | 'radius'>, b: Walk, delay: number) {
   return true
 }
 
-function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: string) => void) {
+function* walks(group: CreatureGroup, site: YetiGathering, report?: (reason: string) => void) {
   const grid = campGrid(group, site)
   if (!grid || group.members.some(m => !m.legs.length)) return
   const camp = group.stops.length, routes = new Array<Walk>(group.members.length)
@@ -170,6 +171,7 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     walk.home = turnOnSpot(spec, from.x, from.z, leave.hx, leave.hz, from.hx, from.hz, site.stop)
     duration = Math.max(duration, into.start + into.move)
     routes[i] = walk
+    yield
   }
   // Mirror the instant of the first and last moving footfall. Turning and
   // planting both feet can take different amounts of time at the two ends.
@@ -250,8 +252,14 @@ export function localRound(home: ResidentHome, site: YetiGathering, size: number
  * A frozen evening holds them at the hearth. A frozen day keeps the old round. */
 export function campRound(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void,
   ground?: (x: number, z: number) => number) {
+  return drain(campRoundSteps(home, site, size, report, ground))
+}
+
+/** `campRound`, a walker at a time (#866). */
+export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void,
+  ground?: (x: number, z: number) => number) {
   const { group } = home
-  const planned = walks(group, site, report)
+  const planned = yield* walks(group, site, report)
   if (!planned) return
   const { routes, duration, grid } = planned
   // Extra sites can be farther from a stop. Check the actual footpath

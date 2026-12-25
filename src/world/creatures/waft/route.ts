@@ -1,6 +1,7 @@
 import { MathUtils, Vector3 } from 'three/webgpu'
 import type { CreatureEvent } from '../../../../shared/creatureEvents'
 import { wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { WorldPerson } from '../../people'
 import type { GrottoPlant, GrottoSite } from '../../terrain/Grottos'
 import { buildGrottoShroom } from '../../terrain/grottoShapes'
@@ -10,7 +11,7 @@ import { legDistance, legOn, type CreatureGroup, type GaitSpec } from '../plan'
 import { seatOnPath } from '../pose'
 import { asideTarget } from '../visit'
 import { domeHeight, workingCap } from './cap'
-import { chooseGarden, type Approach, type Clear } from './site'
+import { chooseGardenSteps, type Approach, type Clear } from './site'
 import { createWelcome } from './welcome'
 import { breathRate, gardenerPhase, HEM_RADIUS, RELEASE, REST_HEIGHT, STROKE_RATE, WORK_HEIGHT } from './rig'
 
@@ -33,12 +34,18 @@ function capAt(seed: number, look: number, site: GrottoSite, p: GrottoPlant) {
   return cap
 }
 
-export function planGarden(seed: number, look: number, sites: readonly GrottoSite[], ground: Height, water: Height,
+export function planGarden(...args: Parameters<typeof planGardenSteps>) {
+  return drain(planGardenSteps(...args))
+}
+
+/** `planGarden`, one stand and then one cap at a time (#866). It writes nothing outside itself. */
+export function* planGardenSteps(seed: number, look: number, sites: readonly GrottoSite[], ground: Height, water: Height,
   clear?: Clear, world?: Approach) {
-  const pair = chooseGarden(seed, look, sites, ground, water, clear, world)
+  const pair = yield* chooseGardenSteps(seed, look, sites, ground, water, clear, world)
   if (!pair) return
   const { site, plants, eye, entry, neighbours } = pair
-  const domes = plants.map(p => capAt(seed, look, site, p))
+  const domes: ReturnType<typeof capAt>[] = []
+  for (const p of plants) { domes.push(capAt(seed, look, site, p)); yield undefined as SliceStep }
   const caps = domes.map(d => d.summit)
   const [a, b] = caps
   const length = hypot(b.x - a.x, b.z - a.z)

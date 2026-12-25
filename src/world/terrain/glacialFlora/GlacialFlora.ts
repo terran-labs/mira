@@ -4,6 +4,7 @@ import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
+import type { SliceStep } from '../../../core/sliced'
 import { applyCurve } from '../../curve'
 import { shadowQuality } from '../../sky/skyParams'
 import {
@@ -18,7 +19,7 @@ import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
 import { createGlacialFloraMaterial } from './glacialMaterial'
-import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
+import { glacialFloraPlanSteps, isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { BRISTLECONE_TRUNK } from './plantFootprints'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
@@ -182,6 +183,11 @@ export class GlacialFlora implements System {
   /** Residents need the whole planting even when the lobby defers drawing it. */
   get plan(): readonly PlacedGlacialPlant[] {
     return this.planned ??= planGlacialFlora(this.sampler)
+  }
+
+  /** `plan`, made a few rows at a time (#866). */
+  *planSteps(): Generator<SliceStep, readonly PlacedGlacialPlant[]> {
+    return this.planned ??= yield* glacialFloraPlanSteps(this.sampler)
   }
 
   get sharedMaterial(): THREE.MeshStandardNodeMaterial | null {

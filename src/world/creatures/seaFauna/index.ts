@@ -10,12 +10,14 @@
  * To add animals: a file of their own beside this one, and one entry in `TROPIC_SEA`.
  * A part must do with fewer homes than it was sculpted for, or none (`SeaCast.update`).
  */
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../../terrain/generate'
 import { mountSeaFamily, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaStage } from './family'
 import { isTropicSea, planTropicSea, type TropicSeaPlan } from './world'
 import { reef } from './reef'
 
-export type TropicSeaPart = (stage: SeaStage, plan: TropicSeaPlan) => SeaCast<TropicSeaPlan>
+/** One that takes long to sculpt does it in pieces (#866). */
+export type TropicSeaPart = (stage: SeaStage, plan: TropicSeaPlan) => SeaCast<TropicSeaPlan> | Generator<SliceStep, SeaCast<TropicSeaPlan>>
 
 /** Every group of animals in the Tropic sea, in the order they are sculpted. */
 export const TROPIC_SEA: readonly TropicSeaPart[] = [reef]
@@ -23,7 +25,12 @@ export const TROPIC_SEA: readonly TropicSeaPart[] = [reef]
 /** Several parts as one cast. */
 function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPlan> {
   return {
-    built() { for (const part of parts) part.built?.() },
+    *built() {
+      for (const part of parts) {
+        const finishing = part.built?.()
+        if (finishing) yield* finishing
+      }
+    },
     update(frame, plan) { for (const part of parts) part.update(frame, plan) },
     hide() { for (const part of parts) part.hide() },
     visit(visit) { for (const part of parts) part.visit?.(visit) },
@@ -41,23 +48,33 @@ function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPl
 
 /** A part that cannot be built must not cost the sea its other animals: it is said in the console, and the sea is mounted anew without it. */
 export function createTropicSea(ctx: SeaFamilyContext, parts: readonly TropicSeaPart[] = TROPIC_SEA): SeaFamilyHandle<TropicSeaPlan> {
+  return drain(tropicSeaSteps(ctx, parts))
+}
+
+/** `createTropicSea`, a piece at a time (#866). */
+function* tropicSeaSteps(ctx: SeaFamilyContext, parts: readonly TropicSeaPart[] = TROPIC_SEA): Generator<SliceStep, SeaFamilyHandle<TropicSeaPlan>> {
   let failed: TropicSeaPart | undefined
   try {
-    return mountSeaFamily(ctx, 'Tropic sea fauna', planTropicSea, (stage, plan) => {
+    return yield* mountSeaFamily(ctx, 'Tropic sea fauna', planTropicSea, function* (stage, plan) {
       const built: SeaCast<TropicSeaPlan>[] = []
-      for (const part of parts) {
-        try { built.push(part(stage, plan)) } catch (error) {
-          failed = part
-          for (const other of built) other.dispose()
-          throw error
+      let whole = false
+      try {
+        for (const part of parts) {
+          try {
+            const made = part(stage, plan)
+            built.push(Symbol.iterator in made ? yield* made : made)
+          } catch (error) { failed = part; throw error }
         }
+        whole = true
+        return together(built)
+      } finally {
+        if (!whole) for (const other of built) other.dispose()
       }
-      return together(built)
     })
   } catch (error) {
     if (!failed || parts.length < 2) throw error
     console.error(`[cast] tropic-sea: ${failed.name || 'one part'} failed to mount`, error)
-    return createTropicSea(ctx, parts.filter(part => part !== failed))
+    return yield* tropicSeaSteps(ctx, parts.filter(part => part !== failed))
   }
 }
 
@@ -65,5 +82,5 @@ export function createTropicSea(ctx: SeaFamilyContext, parts: readonly TropicSea
 export const TROPIC_SEA_FAMILY = {
   id: 'tropic-sea',
   matches: (data: Pick<TerrainData, 'settings'>): boolean => TROPIC_SEA.length > 0 && isTropicSea(data),
-  create: (ctx: SeaFamilyContext): SeaFamilyHandle<TropicSeaPlan> => createTropicSea(ctx),
+  create: (ctx: SeaFamilyContext) => tropicSeaSteps(ctx),
 } as const

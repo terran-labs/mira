@@ -16,6 +16,7 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
+import { orTakenBack, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
@@ -148,8 +149,8 @@ export interface SeaFrame {
 
 /** A family's animals. `P` is its plan. */
 export interface SeaCast<P> {
-  /** Called once the batch is built. */
-  built?(): void
+  /** Called once the batch is built. In pieces, if it takes long (#866). */
+  built?(): void | Generator<SliceStep, void>
   /**
    * The plan can change in play: a host who moves the sea level gets a new one, with fewer homes or none. An animal
    * without a home is not drawn and not reported.
@@ -196,12 +197,20 @@ let active: { name: string; plan(): unknown; triangles(): readonly number[] } | 
 /** The sea family mounted now, if any, for diagnostics and capture scripts. */
 export function activeSeaFamily(): { name: string; plan(): unknown; triangles(): readonly number[] } | null { return active }
 
-/** Mount a family: `planOf` plans it for a sea, `build` sculpts its animals before the batch is built. */
-export function mountSeaFamily<P>(
-  ctx: SeaFamilyContext, name: string,
+type SeaBuilder<P> = (stage: SeaStage, plan: P) => Generator<SliceStep, SeaCast<P>>
+
+/**
+ * Mount a family: `planOf` plans it for a sea, `build` sculpts its animals before the batch is built.
+ * A piece at a time (#866). Closed early or failing, it takes back what it had made.
+ */
+export const mountSeaFamily = <P>(ctx: SeaFamilyContext, name: string, planOf: (data: TerrainData, sea: WhaleSharkSea) => P,
+  build: SeaBuilder<P>): Generator<SliceStep, SeaFamilyHandle<P>> => orTakenBack(taken => mount(taken, ctx, name, planOf, build))
+
+function* mount<P>(
+  taken: { drop: () => void }, ctx: SeaFamilyContext, name: string,
   planOf: (data: TerrainData, sea: WhaleSharkSea) => P,
-  build: (stage: SeaStage, plan: P) => SeaCast<P>,
-): SeaFamilyHandle<P> {
+  build: SeaBuilder<P>,
+): Generator<SliceStep, SeaFamilyHandle<P>> {
   const { game, data } = ctx
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -216,6 +225,7 @@ export function mountSeaFamily<P>(
     return plan
   }
   current()
+  yield
 
   const group = new THREE.Group()
   group.name = name
@@ -231,21 +241,16 @@ export function mountSeaFamily<P>(
     retire(group)
     palette.dispose()
   }
-  let made: SeaCast<P> | undefined
-  try {
-    made = build({ game, group, coat, mobile, data, fields }, plan)
-    batch.build(group, palette.fur, palette.polished, !mobile)
-    // Only a near coat casts a shadow: nothing here is culled by the view, so every mesh that
-    // casts is drawn again in each shadow cascade (a close pod came to 45 draws, two thirds of
-    // them shadows of things too small or too far to shade anything). Local, until #886.
-    for (const child of group.children) if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
-    made.built?.()
-  } catch (error) {
-    made?.dispose()
-    putAway()
-    throw error
-  }
-  const cast: SeaCast<P> = made
+  taken.drop = putAway
+  const cast = yield* build({ game, group, coat, mobile, data, fields }, plan)
+  taken.drop = () => { cast.dispose(); putAway() }
+  yield* batch.buildSteps(group, palette.fur, palette.polished, !mobile)
+  // Only a near coat casts a shadow: nothing here is culled by the view, so every mesh that
+  // casts is drawn again in each shadow cascade (a close pod came to 45 draws, two thirds of
+  // them shadows of things too small or too far to shade anything). Local, until #886.
+  for (const child of group.children) if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
+  const finishing = cast.built?.()
+  if (finishing) yield* finishing
   markStaticCurveTree(group)
 
   let disposed = false
