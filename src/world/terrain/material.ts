@@ -4310,7 +4310,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const atN = shadeAt(at).toVar()
       const cliff = float(g.cliff).toVar(), big = float(g.big).toVar(), mid = float(g.mid).toVar(), fine = float(g.grit).toVar()
       const above = aboveWaterAt(at).toVar()
-      const out = vec3(g.col).toVar()
+      // The drawn ground's fine grit takes this much of its colour on average.
+      const out = vec3(g.col).mul(0.96).toVar()
       const place = { y: at.y, big, mid, fine, cliff, rockAmount: g.rockAmount }
       if (layers.fire) {
         If(uKalraithObs.greaterThan(0.5), () => {
@@ -4343,6 +4344,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           paintForestFloor(out, can, smoothstep(0.08, 0.72, can).mul(float(1).sub(cliff.clamp(0, 1))).toVar(), mid, fine)
         })
       }
+      // Grass and flowers shade the soil round a foot as they shade the ground beside it.
+      if (coverShade && !layers.glacial) out.assign(coverShade(at, out))
       if (layers.shore) {
         // The granitic valley's natural bank darkens toward its water by itself, as buildColour has it.
         const wet = shoreWetAt(above, atN, big, mid).mul(select(uGranitic.greaterThan(0.5), float(0), float(1))).toVar()

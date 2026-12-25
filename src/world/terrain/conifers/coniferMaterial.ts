@@ -8,7 +8,7 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, atan, materialColor, normalWorldGeometry, positionGeometry, vec2, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, atan, cameraViewMatrix, materialColor, positionGeometry, vec2, vec4, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
@@ -66,7 +66,8 @@ export interface ConiferMaterialOptions {
 
 // Desktop relief only. The inset is the repeating part of the bark tile,
 // excluding soil. Explicit mips are safe in the per-pixel distance branch.
-function closeRedwoodBark(atlas: THREE.Texture) {
+// `place` is the point in the tree's own frame, as the pixel stage has it.
+function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>) {
   const [x, y] = barkUV('redwood', 0, 0)
   const [u, v] = barkUV('redwood', 1, 1)
   return Fn(() => {
@@ -76,7 +77,7 @@ function closeRedwoodBark(atlas: THREE.Texture) {
     If(st.x.greaterThanEqual(x).and(st.y.lessThanEqual(v)).and(d2.lessThan(25)), () => {
       const origin = vec2(x, y), size = vec2(u - x, v - y)
       const tile = st.sub(origin).div(size)
-      const p = positionGeometry
+      const p = place
       // Undo the trunk twist. Thirteen wraps with eleven splits apiece
       // give roughly 9 cm ropes at the stem and 12 cm round the flare.
       const turn = atan(p.z, p.x).sub(p.y.mul(0.009)).mul(13 / (2 * Math.PI))
@@ -88,7 +89,8 @@ function closeRedwoodBark(atlas: THREE.Texture) {
       const groove = smoothstep(0.025, 0.19, rope.g)
       const light = fibre.g.sub(0.12).mul(3.8).add(0.53).add(groove.mul(0.8))
       // Leave islands of pale lichen on the shaded crests.
-      const shade = smoothstep(0, 0.7, normalWorldGeometry.z.negate())
+      // North in the camera's frame: the world normal itself would be one more input from the vertex stage.
+      const shade = smoothstep(0, 0.7, normalViewGeometry.dot(cameraViewMatrix.mul(vec4(0, 0, 1, 0)).xyz).negate())
       const patch = shade.mul(groove).mul(smoothstep(0.11, 0.21, fibre.b))
       const bark = mix(colour.rgb, rope.rgb, float(0.38)).mul(light).add(vec3(0.12, 0.14, 0.1).mul(patch))
       colour.rgb.assign(mix(bark, colour.rgb, smoothstep(4, 25, d2)))
@@ -96,7 +98,7 @@ function closeRedwoodBark(atlas: THREE.Texture) {
       // Project the soil on the torn face. The log axis is local X.
       const [a, b] = rootSoilUV(0, 0)
       const [c, d] = rootSoilUV(1, 1)
-      const plane = positionGeometry.zy.add(positionGeometry.x.mul(vec2(0.31, -0.46)))
+      const plane = place.zy.add(place.x.mul(vec2(0.31, -0.46)))
       const coarse = plane.mul(3.7).fract().mul(vec2(c - a, d - b)).add(vec2(a, b))
       const fine = plane.mul(16).fract().mul(vec2(c - a, d - b)).add(vec2(a, b))
       const grit = texture(atlas, coarse).level(float(0)).r.add(texture(atlas, fine).level(float(0)).r)
@@ -123,22 +125,26 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   // individual fragments left the near branches opaque at mesh removal.
   const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
     builder.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)()
-  // The leaf share and the tree's distance from the eye go to the pixel stage as one input. A browser allows 16
-  // and refuses to draw a plant that asks for more; with the foot's two, apart they were the 15th and 16th.
-  const carried = fade ? vec2(attribute('leaf', 'float'), length(root.sub(cameraPosition))).toVarying('vLeafAndRange') : null
-  const leaf = (carried ? carried.x : attribute('leaf', 'float')) as Node<'float'>
+  // A browser allows a pixel shader 16 inputs and refuses to draw a plant that asks for more (#1067), so what this
+  // one needs goes in a single input. The distance is the same all over a tree: it takes the whole number, in
+  // eighths of a metre, and the leaf share the middle half of the fraction, clear of the next number. Beside them
+  // is the point in the tree's own frame, for the close bark.
+  const both = fade ? length(root.sub(cameraPosition)).mul(8).floor().add(attribute('leaf', 'float').mul(0.5).add(0.25)) : null
+  const carried = both && relief > 0 ? vec4(positionGeometry, both).toVarying('vPlaceLeafRange') : null
+  const packed = (carried ? carried.w : both?.toVarying('vLeafRange') ?? null) as Node<'float'> | null
+  const leaf = (packed ? packed.fract().sub(0.25).mul(2).clamp() : attribute('leaf', 'float')) as Node<'float'>
   // Foliage keeps the baked crown normal. Bark takes relief from its own painted plates:
   // dark fissures read as recessed, so a trunk catches light on its ridges up close.
   if (relief > 0) {
-    material.colorNode = closeRedwoodBark(atlas)
+    material.colorNode = closeRedwoodBark(atlas, (carried?.xyz ?? positionGeometry) as Node<'vec3'>)
     const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
     material.normalNode = leaf.greaterThan(0.5).select(normalViewGeometry, barkRelief)
   } else {
     material.normalNode = normalViewGeometry
   }
   const coverage = sprayOpacity(atlas, leaf)
-  if (carried) {
-    const distance = carried.y
+  if (packed) {
+    const distance = packed.floor().div(8)
     const toImpostor = distance.sub(CONIFER_FADE.near.max(farNear)).sub(CONIFER_FADE.band.mul(leavesLate).mul(0.5))
       .div(CONIFER_FADE.band.mul(leavesLate.mul(-0.5).add(1))).clamp()
     // 1 for every mesh but a far one, which rises over the first half of the band past the mesh reach.
