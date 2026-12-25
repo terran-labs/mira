@@ -18,6 +18,8 @@ export const TRACK_POD_TARGET_LENGTH = 1.65
 export const TRACK_POD_HALF_WIDTH = 0.195
 export const TRACK_POD_MAX_STEER_DEG = 15
 export const TRACK_POD_LIFT = 0.15
+/** Carrier plate in the unscaled pod. The drive enters the centre of the inboard bearing. */
+export const POD_PLATE_INNER = 0.148, POD_PLATE_OUTER = 0.164
 
 export interface TrackPodHandle {
   readonly root: T.Group

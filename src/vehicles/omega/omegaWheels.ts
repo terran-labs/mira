@@ -30,6 +30,7 @@ import { OMEGA, OMEGA_COLOURS } from './omegaBody'
 import type { OmegaRunningGear } from './omegaChassis'
 import { bakeGlbNode, outerRadius } from './omegaGlb'
 import { OmegaTrackBatches } from './omegaTrackBatches'
+import { take } from '../skins/study1065'
 import {
   TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodAnim, type TrackPodHandle,
@@ -415,7 +416,9 @@ export class OmegaWheels {
     }
     const template = this.glbPods[0]
     if (podScene.userData.compactTrackHardware === true && template?.belts.length === 1 && template.sprocket?.children.length) {
-      this.trackBatches = new OmegaTrackBatches(template, this.count)
+      // The narrowest well returns at x = .46. Seat the drive just behind that wall.
+      const socket = take ? { x: .39, y: -.30, material: map('CyberRotor') } : undefined
+      this.trackBatches = new OmegaTrackBatches(template, this.count, 'omega', socket)
       this.object.add(...this.trackBatches.meshes)
     } else {
       for (const pod of this.glbPods) this.object.add(pod.root)

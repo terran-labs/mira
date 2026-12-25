@@ -4,19 +4,23 @@ import { retire } from '../../core/retire'
 import { mergedMaterial } from '../skins/mergeStatic'
 import { wrapTrackScroll } from '../skins/showroom'
 import type { TrackPodHandle } from '../trackPod'
+import { podDrives, type DriveSocket } from '../tracks/podDrive'
 
-/** Stock meshes stay in the pod's transform hierarchy for contact queries and animation. The
- * actual draws share one template for the belt, one for the carrier, and one for the sprocket.
+/** Stock meshes stay in the pod's transform hierarchy for contact queries and animation.
+ * Each assembly shares a template across the vehicle, including the optional drives.
  */
 export class OmegaTrackBatches {
   readonly belt: T.InstancedMesh
   readonly hardware: T.InstancedMesh
   readonly sprocket: T.InstancedMesh
+  readonly drives?: ReturnType<typeof podDrives>
   readonly meshes: readonly T.InstancedMesh[]
   private readonly scroll: T.InstancedBufferAttribute
   private readonly packedMaterials: T.Material[] = []
+  private readonly local = new T.Matrix4()
+  private readonly relative = new T.Matrix4()
 
-  constructor(template: TrackPodHandle, count: number) {
+  constructor(template: TrackPodHandle, count: number, kind = 'omega', socket?: DriveSocket) {
     const belt = template.belts[0]
     const side = belt.parent!
     const hardware = side.children.filter((child): child is T.Mesh => child instanceof T.Mesh && child !== belt)
@@ -26,10 +30,11 @@ export class OmegaTrackBatches {
     this.belt.geometry.setAttribute('trackScroll', this.scroll)
     this.hardware = this.pack(hardware, count)
     this.sprocket = this.pack(sprockets, count)
-    this.belt.name = 'omega-track-pod:Track_Belt'
-    this.hardware.name = 'omega-track-pod:Track_Hardware'
-    this.sprocket.name = 'omega-track-pod:Track_Sprocket'
-    this.meshes = [this.belt, this.hardware, this.sprocket]
+    this.belt.name = kind + '-track-pod:Track_Belt'
+    this.hardware.name = kind + '-track-pod:Track_Hardware'
+    this.sprocket.name = kind + '-track-pod:Track_Sprocket'
+    if (socket) this.drives = podDrives(count, socket)
+    this.meshes = [this.belt, this.hardware, this.sprocket, ...(this.drives ? [this.drives.mesh] : [])]
     for (const mesh of this.meshes) {
       mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
       mesh.castShadow = mesh.receiveShadow = true
@@ -57,12 +62,16 @@ export class OmegaTrackBatches {
   }
 
   set(index: number, pod: TrackPodHandle): void {
-    // This hierarchy is kept outside the vehicle scene, so matrixWorld is in vehicle coordinates.
+    // Omega keeps its contact rig detached. Cyber keeps it under the same group as
+    // the batches. Remove that group's transform so the vehicle pose is applied once.
     pod.root.updateMatrixWorld(true)
+    if (pod.root.parent) this.local.copy(pod.root.parent.matrixWorld).invert()
+    else this.local.identity()
     const belt = pod.belts[0]
-    this.belt.setMatrixAt(index, belt.matrixWorld)
-    this.hardware.setMatrixAt(index, belt.parent!.matrixWorld)
-    this.sprocket.setMatrixAt(index, pod.sprocket!.matrixWorld)
+    this.belt.setMatrixAt(index, this.relative.multiplyMatrices(this.local, belt.matrixWorld))
+    this.hardware.setMatrixAt(index, this.relative.multiplyMatrices(this.local, belt.parent!.matrixWorld))
+    this.drives?.set(index, pod, this.relative)
+    this.sprocket.setMatrixAt(index, this.relative.multiplyMatrices(this.local, pod.sprocket!.matrixWorld))
     this.scroll.setX(index, wrapTrackScroll(belt.userData.trackScroll))
   }
 
