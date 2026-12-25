@@ -1,7 +1,9 @@
 import * as THREE from 'three/webgpu'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { defaultForChannel } from '../../shared/params'
 import { faunaCelebration } from '../../shared/faunaParams'
+import { initPhysics, RAPIER } from '../../src/core/physics'
+import { LEVIATHAN_ENVELOPE } from '../../src/world/architecture/grammar'
 import {
   applyCelebrationQuery,
   CELEBRATION_CYCLES,
@@ -12,13 +14,18 @@ import {
   setCelebrationOverride,
   type CelebrationId,
 } from '../../src/world/creatures/celebrations'
+import type { YetiGathering } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { yeti } from '../../src/world/creatures/glacialFauna/yeti'
 import { YETI_FAMILY, YETI_RIDER } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { createYetiCelebrationWardrobe, type YetiWardrobeTarget } from '../../src/world/creatures/glacialFauna/yetiCelebration'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { trunkHeight } from '../../src/world/creatures/rig'
-import { createCampCelebration } from '../../src/world/yetiCamp/celebration'
+import { createCampCelebration, FESTIVE_CAMP_LAYOUT } from '../../src/world/yetiCamp/celebration'
+import { campSolids } from '../../src/world/yetiCamp/solids'
+import { harness } from '../vehicles2/harness'
+
+beforeAll(initPhysics)
 
 const localDate = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12, 0, 0)
 
@@ -317,5 +324,86 @@ describe('Live festive Glacial Yeti village camp & wardrobe invariants (#1264)',
     wardrobe.dispose()
     batch.dispose()
     palette.dispose()
+  })
+
+  it('adds solid Rapier colliders and bot obstacles for active festive camp structures, clears them when off, and keeps approach/ring clear', () => {
+    const flat = () => 0
+    const site: YetiGathering = {
+      seed: 1, phase: 0, stop: 0, hearth: { x: 0, y: 0, z: 0 }, seats: [],
+      approach: { x: 0, z: 1 }, parking: { x: 0, z: 12 },
+    }
+    const upright = { x: 0, y: 0, z: 0, w: 1 }
+    const { world } = harness(0, false)
+    try {
+      // Measure exact baseline collider & obstacle count when celebration is OFF.
+      setCelebrationOverride('off')
+      const camp = campSolids(world, site, 1000, flat)
+      const car = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1, 12))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(.55, .55, .9), car)
+      camp.syncColliders(car, [])
+      const baseColliders = world.colliders.len()
+      const baseObstacles = camp.obstacles!.length
+
+      const probe = (x: number, y: number, z: number) => {
+        let hit = false
+        world.forEachCollider(c => {
+          if (!c.parent() && c.isEnabled() && c.intersectsShape(new RAPIER.Ball(.15), { x, y, z }, upright)) hit = true
+        })
+        return hit
+      }
+      const { presentHut, leftTent, rightTent, starTree, snowYeti } = FESTIVE_CAMP_LAYOUT
+      // Off-state: zero solid colliders at any festive structure location.
+      for (const spot of [presentHut, leftTent, rightTent, starTree, snowYeti]) {
+        expect(probe(spot.x, .7, spot.z), `off-state clear at (${spot.x}, ${spot.z})`).toBe(false)
+      }
+
+      // Live toggle ON (Christmas / Winter Solstice): all 5 festive structures become solid & reported to bots!
+      setCelebrationOverride('winter-solstice')
+      camp.syncColliders(car, [])
+      expect(world.colliders.len()).toBe(baseColliders + 5)
+      expect(camp.obstacles!.length).toBe(baseObstacles + 5)
+      for (const spot of [presentHut, leftTent, rightTent, starTree, snowYeti]) {
+        expect(probe(spot.x, .7, spot.z), `solid active at (${spot.x}, ${spot.z})`).toBe(true)
+        expect(camp.obstacles!.some(o => Math.hypot(o.x - spot.x, o.z - spot.z) < .001 && o.radius > .3)).toBe(true)
+      }
+
+      // Campfire seating ring (r = 3.8 m), visitor stops, and Leviathan perimeter road (r = 12 m) remain 100% clear!
+      const { length, width, height } = LEVIATHAN_ENVELOPE
+      const hull = new RAPIER.Cuboid(width / 2, height / 2, length / 2)
+      for (const z of [8, 10, 12]) {
+        world.forEachCollider(c => {
+          if (!c.parent() && c.isEnabled()) {
+            expect(c.intersectsShape(hull, { x: 0, y: height / 2, z }, upright), `approach clear at z=${z}`).toBe(false)
+          }
+        })
+      }
+      for (let i = 0; i < 48; i++) {
+        const a = i * Math.PI / 24
+        const q = { x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) }
+        world.forEachCollider(c => {
+          if (!c.parent() && c.isEnabled()) {
+            expect(c.intersectsShape(hull, { x: 12 * Math.cos(a), y: height / 2, z: -12 * Math.sin(a) }, q)).toBe(false)
+          }
+        })
+      }
+      for (let i = 0; i < 16; i++) {
+        const a = i * Math.PI / 8
+        expect(probe(3.8 * Math.cos(a), .8, 3.8 * Math.sin(a)), `seat ring clear at angle ${i}`).toBe(false)
+      }
+
+      // Live toggle back OFF removes all 5 festive Rapier colliders and bot obstacles cleanly!
+      setCelebrationOverride('off')
+      camp.syncColliders(car, [])
+      expect(world.colliders.len()).toBe(baseColliders)
+      expect(camp.obstacles!.length).toBe(baseObstacles)
+      for (const spot of [presentHut, leftTent, rightTent, starTree, snowYeti]) {
+        expect(probe(spot.x, .7, spot.z), `cleared after off at (${spot.x}, ${spot.z})`).toBe(false)
+      }
+
+      camp.dispose()
+      expect(world.colliders.len()).toBe(1) // only the test car remains
+    } finally {
+      world.free()
+    }
   })
 })

@@ -33,6 +33,15 @@ import { randomStream, scenery, type Ground } from '../creatures/worldFauna/scul
 import { railX, railZ, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
 import { ash, bark, cord, cos, PI, sin, V } from './objects/surface'
 
+/** Single source of truth shared by festive visuals (`celebration.ts`) and solid colliders (`solids.ts`). */
+export const FESTIVE_CAMP_LAYOUT = {
+  presentHut: { x: -5.55, z: 3.45, angle: .86, halfW: 1.15, halfD: .88, height: 1.72 },
+  leftTent: { x: -4.85, z: -7.25, doorYaw: .62, radius: 1.30, height: 2.35 },
+  rightTent: { x: 6.95, z: -5.25, doorYaw: -.95, radius: 1.30, height: 2.35 },
+  starTree: { x: -4.75, z: 1.35, radius: .52, height: 1.66 },
+  snowYeti: { x: 5.35, z: 1.85, facing: -2.15, radius: .42, height: 1.50 },
+} as const
+
 export interface CampCelebrationOptions {
   seed: number
   mobile: boolean
@@ -728,13 +737,14 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
     const fine = detail === 2 && !mobile
 
     // 1. Compact Packed Present Hut (front-left wing, prominent in ?planet=ice&meet=yeti, clear of approach & seats).
+    const { presentHut, leftTent, rightTent, starTree, snowYeti } = FESTIVE_CAMP_LAYOUT
     if (cycle.campProps.presents || detail > 0) {
-      addCompactPresentHut(knit, frame, glow, ground, -5.55, 3.45, .86, cycle, phase, fine)
+      addCompactPresentHut(knit, frame, glow, ground, presentHut.x, presentHut.z, presentHut.angle, cycle, phase, fine)
     }
 
     // 2. Two cozy glowing Round Wool-Tuft Hearth Tents in the background semicircle.
-    addHearthTent(knit, frame, ground, -4.85, -7.25, .62, 1.30, 2.35, cycle, phase + .7, fine)
-    addHearthTent(knit, frame, ground, 6.95, -5.25, -.95, 1.30, 2.35, cycle, phase + 1.9, fine)
+    addHearthTent(knit, frame, ground, leftTent.x, leftTent.z, leftTent.doorYaw, leftTent.radius, leftTent.height, cycle, phase + .7, fine)
+    addHearthTent(knit, frame, ground, rightTent.x, rightTent.z, rightTent.doorYaw, rightTent.radius, rightTent.height, cycle, phase + 1.9, fine)
 
     // 3. Main bow shelter festive arch banner + cozy interior corner present stacks.
     if (detail > 0) {
@@ -784,10 +794,10 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
       }
 
       // 5. Easter Egg 1: Carved Snow-Yeti friend waving near the visitor sign & sleds!
-      addSnowYetiEasterEgg(knit, frame, ground, 5.35, 1.85, -2.15, cycle, phase)
+      addSnowYetiEasterEgg(knit, frame, ground, snowYeti.x, snowYeti.z, snowYeti.facing, cycle, phase)
 
       // 6. Easter Egg 2: Miniature glowing celebration star-tree / shrine beside the present hut!
-      addCelebrationTreeEasterEgg(knit, frame, glow, ground, -4.75, 1.35, cycle, phase)
+      addCelebrationTreeEasterEgg(knit, frame, glow, ground, starTree.x, starTree.z, cycle, phase)
     }
 
     // 7. Silhouette-adapting glowing cultural lamps flanking the entrance, hut, and shelter!
