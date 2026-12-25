@@ -683,7 +683,7 @@ try {
       console.log(wrong ? `ON real deck: NO STILL, ${wrong}` : 'ON real deck: put back by the test where it was let go, and driven off it again for deck-0.6s')
     }
     await savePictures(page, record.leftAt)
-    if (!failures.length) console.log(record.leftAt === null ? 'PASS nobody is let go early into this world, and the vehicle was held until it was on show and came out as it went in' : 'PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
+    if (!failures.length) console.log(record.leftAt === null ? 'PASS nobody is let go early into this world: the vehicle was held until it was on show, came out as it went in, and nothing but physics moved it for 2.5 s after' : 'PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
   }
 
   /** The page's own work, and the functions that took most of it. */

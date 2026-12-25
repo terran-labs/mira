@@ -113,7 +113,8 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
   const car = mira.player, body = car.body
   /** What the picture shows, or stands in for something it shows: all that may be solid while it is up. */
   const PICTURED = ['the arch', 'the ground', 'a stopped cave mouth', 'a tree', 'a space base', 'the ice']
-  const TOUCH = 0.01, DYNAMIC = 0
+  /** `WATCH`: how long a driver is still watched with the world on show, ms, however they came to it. */
+  const TOUCH = 0.01, DYNAMIC = 0, WATCH = 2500
   const r = (window.__archOn = {
     phase: 'in', crossedAt: null, leftAt: null, shownAt: null, endedAt: null, done: false, driving: true, wallFrom: performance.timeOrigin,
     clockIn: null, clockOut: null, speedIn: null, speedOut: null, path: 0, steps: 0, waits: {}, openIce: false, events: [], samples: [], look,
@@ -124,12 +125,12 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     else if (r.events.length < 60) r.events.push({ kind, what, detail, times: 1, at: performance.now(), phase: r.phase })
   }
 
-  // Everything that puts the vehicle somewhere, once it has been let go, and all but the crossing itself while it
-  // is held. Going over the world's seam is no move on screen.
+  // Everything that puts the vehicle somewhere from the plane on, let go or held to the end, and all but the crossing
+  // itself while it is held. Going over the world's seam is no move on screen.
   let last = null
   const put = body.setTranslation
   body.setTranslation = function (...args) {
-    if (transit.arriving || transit.drivingOn || r.leftAt !== null) {
+    if (transit.arriving || r.crossedAt !== null) {
       const from = body.translation(), to = args[0]
       const by = String(new Error().stack).split('\n').slice(2, 6).map(line => line.trim().replace(/^at /, '').replace(/\s*\(.*$/, '')).join(' < ')
       const seam = by.includes('shiftBy'), crossing = transit.arriving && by.includes('carryPose')
@@ -155,18 +156,18 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
 
   const recent = []
   let slow = 0, quietUntil = 0
-  const step = dt => {
+  /** `released`: the vehicle was let go in this very step, so physics has not moved it yet. */
+  const step = (dt, released) => {
     const t = body.translation(), v = body.linvel(), speed = Math.hypot(v.x, v.y, v.z), flat = Math.hypot(v.x, v.z), was = last
     last = { x: t.x, y: t.y, z: t.z, ground: terrain.version }
-    if (transit.arriving || r.phase === 'over') { recent.length = 0; return }
-    // Held until the world was shown, and off again.
-    if (r.phase === 'held' && !transit.drivingOn) { r.speedOut ??= speed; return }
-    if (!transit.drivingOn && r.speedOut === null) { r.speedIn = speed; return }
+    if (transit.arriving) { recent.length = 0; return }
+    if (r.crossedAt === null) { r.speedIn = speed; return }
+    // Off again, behind the picture or with the world on show. The first draw may have come before this first step.
     r.speedOut ??= speed
     r.steps++
     if (body.bodyType() !== DYNAMIC) note('held again', 'its body does not move by physics', `body type ${body.bodyType()}`)
     // From one world's ground to the next is the crossing itself.
-    if (was && was.ground === last.ground) {
+    if (was && was.ground === last.ground && !released) {
       const off = Math.hypot(t.x - was.x - v.x * dt, t.y - was.y - v.y * dt, t.z - was.z - v.z * dt)
       if (off > 0.75) note('jumped', 'farther in one physics step than its speed takes it', `${off.toFixed(2)} m`)
       if (transit.drivingOn) r.path += Math.hypot(t.x - was.x, t.z - was.z)
@@ -188,8 +189,8 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
   }
   const post = transit.postPhysics
   transit.postPhysics = function (...args) {
-    const out = post.apply(this, args)
-    try { step(typeof args[0] === 'number' ? args[0] : 0.02) } catch (error) { shots.error ??= String(error?.stack ?? error) }
+    const held = transit.arriving, out = post.apply(this, args)
+    try { step(typeof args[0] === 'number' ? args[0] : 0.02, held && !transit.arriving) } catch (error) { shots.error ??= String(error?.stack ?? error) }
     return out
   }
 
@@ -217,7 +218,7 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     else if (r.phase === 'held' && onward) { r.phase = 'on'; r.leftAt = at; r.clockOut = shots.clockOff(); r.stood = shots.stand(car) }
     else if (r.phase === 'held' && !held) { r.phase = 'over'; r.endedAt = at }
     else if (r.phase === 'on' && !onward) { r.phase = 'shown'; r.shownAt = at }
-    if ((r.phase === 'on' || r.phase === 'shown') && held) note('held again', 'another crossing began')
+    if (['on', 'shown', 'over'].includes(r.phase) && held) note('held again', 'another crossing began')
     const sample = { at, phase: r.phase, ...shots.look(mira.player), ...shots.lens(mira.player), lit: shots.lit(mira.player) }
     if (r.samples.length < 6000) r.samples.push(sample)
 
@@ -231,10 +232,13 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
       if (approach.length && sample.front <= approach[0]) shots.take(`approach-${String(approach.shift()).padStart(2, '0')}`, sample)
       if (Math.abs(sample.front) < 4) shots.keep('plane-before', sample)
     } else if (r.crossedAt === at) shots.take('plane-after', sample)
+    if (['on', 'shown', 'over'].includes(r.phase) && sample.over === null) note('fell', 'there is no ground within 60 m under it')
+    if (r.phase === 'on' || r.phase === 'over') {
+      if (sample.over > 8 && !sample.liquid) note('fell', 'it is high over the ground', `${sample.over.toFixed(1)} m, over ${sample.on}`)
+      // On a frozen sea the ground is the ice (`heightAt`), so this is a vehicle that went through it too.
+      if (sample.buried > 0.5) note('fell', r.phase === 'on' ? 'it is under the ground the picture shows' : 'it is under the ground or the ice', `${sample.buried.toFixed(1)} m`)
+    }
     if (r.phase === 'on') {
-      if (sample.over === null) note('fell', 'there is no ground within 60 m under it')
-      else if (sample.over > 8 && !sample.liquid) note('fell', 'it is high over the ground', `${sample.over.toFixed(1)} m, over ${sample.on}`)
-      if (sample.buried > 0.5) note('fell', 'it is under the ground the picture shows', `${sample.buried.toFixed(1)} m`)
       const mark = shots.due(on, at - r.leftAt)
       if (mark !== null) {
         shots.take(`on-${mark.toFixed(Number.isInteger(Math.round(mark * 100) / 10) ? 1 : 2)}s`, sample)
@@ -242,12 +246,11 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
         if (!on.length) on.push(mark + 2)
       }
     } else if (r.phase === 'shown') {
-      if (sample.over === null) note('fell', 'there is no ground within 60 m under it')
       const mark = shots.due(dissolve, at - r.shownAt)
       if (mark !== null) shots.take(`dissolve-${mark.toFixed(2)}s`, sample)
     }
     if (r.driving && r.phase !== 'in') window.__archTick('away')
-    r.done = (r.phase === 'shown' && at - r.shownAt > 2500) || (r.phase === 'over' && at - r.endedAt > 1000)
+    r.done = (r.phase === 'shown' && at - r.shownAt > WATCH) || (r.phase === 'over' && at - r.endedAt > WATCH)
   })
 }
 
@@ -530,10 +533,10 @@ export function driveOnVerdict({ record: r, hold, during, after }) {
   if (during?.length) lines.push(`ON longest frames behind the picture, from when it was let go: ${longest(during, 0)}; longest without a physics step or a frame ${ms(hold.drove?.stall.ms ?? NaN)}`)
   if (after?.length) lines.push(`ON longest frames in the dissolve and just after, on the same clock: ${longest(after, hold.drove.shown - hold.released)}`)
   if (!during && !held) lines.push('ON longest frame: not measured, the film draws each frame in its own time')
-  const drove = r.samples.filter(s => s.phase === 'on'), stood = drove.filter(s => s.over !== null), high = stood.reduce((a, b) => (b.over > a.over ? b : a), stood[0])
-  if (high) lines.push(`ON height over what it stands on: ${Math.min(...stood.map(s => s.over)).toFixed(2)} to ${high.over.toFixed(2)} m, the highest ${ms(high.at - r.leftAt)} after it was let go; fastest fall ${speed(Math.min(0, ...drove.map(s => s.vy)))}; stood on ${[...new Set(stood.map(s => s.on))].join(', ')}`)
+  const drove = r.samples.filter(s => s.phase === (held ? 'over' : 'on')), stood = drove.filter(s => s.over !== null), high = stood.reduce((a, b) => (b.over > a.over ? b : a), stood[0])
+  if (high) lines.push(`ON height over what it stands on: ${Math.min(...stood.map(s => s.over)).toFixed(2)} to ${high.over.toFixed(2)} m, the highest ${ms(high.at - freed)} after it was let go; fastest fall ${speed(Math.min(0, ...drove.map(s => s.vy)))}; stood on ${[...new Set(stood.map(s => s.on))].join(', ')}`)
   const wet = r.samples.filter(s => s.liquid && s.at >= freed), deepest = Math.max(0, ...wet.map(s => s.liquid.deep))
-  const told = e => `${places[e.kind]}: ${e.kind === 'stopped' ? `against ${e.what}` : e.what}${e.detail ? ` (${e.detail})` : ''}, ${e.at < freed ? `${ms(freed - e.at)} before` : `${ms(e.at - freed)} after`} it was let go${e.phase === 'shown' ? ', the world on show' : ''}${e.kind === 'liquid' ? `, at most ${deepest.toFixed(1)} m deep` : e.times > 1 ? `, ${e.times} times` : ''}`
+  const told = e => `${places[e.kind]}: ${e.kind === 'stopped' ? `against ${e.what}` : e.what}${e.detail ? ` (${e.detail})` : ''}, ${e.at < freed ? `${ms(freed - e.at)} before` : `${ms(e.at - freed)} after`} it was let go${['shown', 'over'].includes(e.phase) ? ', the world on show' : ''}${e.kind === 'liquid' ? `, at most ${deepest.toFixed(1)} m deep` : e.times > 1 ? `, ${e.times} times` : ''}`
   const camera = cameraVerdict(r)
   lines.push(...camera.lines, ...lightLines(r))
   failures.push(...camera.failures)
