@@ -2,9 +2,10 @@
 import * as THREE from 'three/webgpu'
 import { solveLimb } from '../rig'
 import { FaunaBatch } from '../worldFauna/batch'
-import { joint, materials, randomStream, sides } from '../worldFauna/sculpt'
+import { joint, randomStream, sides } from '../worldFauna/sculpt'
 import { restOf } from '../worldFauna/skin'
 import { chimeBody } from './chimeBody'
+import { chimeSurface } from './chimeSurface'
 
 const V = THREE.Vector3
 export const chimeForms = ['crane', 'middle', 'broad'] as const
@@ -50,12 +51,14 @@ export type ChimeBones = ReturnType<typeof skeleton>
 /** The stem follows the closed muzzle. Both hands turn the cooler length of the pipe. */
 function gather(mouth: THREE.Group) {
   const stem = new THREE.Mesh(new THREE.CylinderGeometry(.019, .023, .92, 10, 1, true),
-    new THREE.MeshStandardNodeMaterial({ color: 0x777777, roughness: .36 }))
+    new THREE.MeshStandardNodeMaterial({ color: 0x8d748c, roughness: .29 }))
   stem.position.x = .46
   stem.rotation.z = -Math.PI / 2
   const section = [[.015,.85],[.048,.917],[.096,.95],[.135,1.04],[.113,1.125],[.065,1.17],[0,1.18]]
-  const bulb = new THREE.Mesh(new THREE.LatheGeometry(section.map(([r,x]) => new THREE.Vector2(r,x)), 16),
-    new THREE.MeshStandardNodeMaterial({ color: 0x999999, roughness: .18 }))
+  const glass = new THREE.LatheGeometry(section.map(([r,x]) => new THREE.Vector2(r,x)), 16)
+  const bulb = new THREE.Mesh(glass, new THREE.MeshStandardNodeMaterial({
+    color: 0xff8647, emissive: 0xff7824, emissiveIntensity: 1.46, roughness: .18,
+  }))
   bulb.rotation.z = stem.rotation.z
   mouth.add(stem, bulb)
   return {
@@ -119,19 +122,21 @@ function poseStudy(b: ChimeBones, pose: ChimePose, seconds: number) {
 /** A stand-alone study for the lab. No terrain, browser, sound or encounter required. */
 export function createChime(form: ChimeForm, mobile = false) {
   const object = new THREE.Group(), root = joint(object, form)
-  const bones = skeleton(root, form), batch = new FaunaBatch(), palette = materials(mobile)
-  palette.fur.map = palette.fur.bumpMap = null
+  const bones = skeleton(root, form), batch = new FaunaBatch(), surface = chimeSurface(mobile)
+  const { palette } = surface
   chimeBody({ palette, batch, mobile, random: randomStream(1095) }, bones)
   const glass = gather(bones.mouth)
   batch.build(object, palette.fur, palette.polished, !mobile)
   function pose(name: ChimePose, level = 0, seconds = 0) {
     root.userData.level = level
     const miss = poseStudy(bones, name, seconds)
+    // Let each note fade along the ribs while the muzzle stays shut.
+    surface.breath(name === 'sing' ? (.5 + .5 * Math.sin(seconds * 4)) ** 2 : 0)
     object.updateMatrixWorld(true)
     batch.sync()
     return miss
   }
   pose('listen')
   return { object, pose, bones, boneCount: batch.bones, triangles: batch.triangles.map(n => n + glass.triangles),
-    dispose() { glass.dispose(); batch.dispose(); palette.dispose() } }
+    dispose() { glass.dispose(); batch.dispose(); surface.dispose() } }
 }

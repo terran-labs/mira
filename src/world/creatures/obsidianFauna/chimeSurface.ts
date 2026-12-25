@@ -1,0 +1,121 @@
+/** One procedurally woven and scaled skin. The only light beneath it follows
+ * the paired channels from the ribs to the hollow of the sounding crest. */
+import * as THREE from 'three/webgpu'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { materials, smooth } from '../worldFauna/sculpt'
+
+const size = 512
+const tau = 2 * Math.PI
+
+// Preserve the loft's seam and arc length. The trunk and crest each make
+// one turn in the atlas, even when their ring counts change.
+function band(low: number, span: number, wrap = false) {
+  return (geometry: THREE.BufferGeometry) => {
+    const { uv } = geometry.attributes
+    let width = 0, height = 0
+    for (let i = 0; i < uv.count; ++i) {
+      width = Math.max(width, uv.getX(i))
+      height = Math.max(height, uv.getY(i))
+    }
+    for (let i = 0; i < uv.count; ++i) {
+      uv.setXY(i, wrap ? uv.getX(i) * .46 : .01 + .98 * uv.getX(i) / width, low + span * uv.getY(i) / height)
+    }
+  }
+}
+
+export const throat = band(.008, .484)
+export const instrument = band(.51, .23)
+export const scales = band(.763, .1, true)
+export const weave = band(.886, .062, true)
+export const plain = band(.975, 0)
+
+function atlas() {
+  const skin = new Uint8Array(size * size * 4), light = new Uint8Array(skin.length)
+  for (let y = 0; y < size; ++y) {
+    const v = (y + .5) / size
+    const bell = v >= .5 && v < .75
+    const turn = bell ? (v - .51) / .23 : (v - .008) / .484
+    const side = Math.abs(turn - .5)
+    for (let x = 0; x < size; ++x) {
+      const i = 4 * (y * size + x), u = (x + .5) / size
+      let plum = 0, gold = 0, value = 1, opacity = 1
+      if (bell) {
+        // Light leaks through the thin end, with the bore folded inside it.
+        const lip = smooth(u, .54, .94), inside = smooth(u, .876, .92)
+        const path = side + .018 * Math.sin(8*u)
+        gold = .75 * inside + .55 * smooth(u, .84, .89) * (1 - inside)
+          + .68 * (1 - smooth(Math.abs(path - .245), .004, .032))
+        plum = .28 * lip + .67 * (1 - smooth(Math.abs(path - .35), .004, .024))
+        opacity -= .27 * lip * (1 - inside)
+        value = .86 + .13 * Math.sin(turn * tau * 5 + 2*u)
+      } else if (v < .875) {
+        // Small rounded, overlapping scales in offset rows.
+        const row = v * 184 + .17 * Math.sin(5 * tau * u)
+        const arc = Math.sin(Math.PI * (u * (v < .5 ? 89 : 32) + .5 * Math.floor(row)))
+        const d = row - Math.floor(row) + .27 * arc * arc
+        value = .84 + .095 * Math.cos(tau*d) - .08 * arc * arc
+        if (v < .5) {
+          const edge = .243 + .065*Math.sin(6*u) + .014*Math.cos(21*u)
+          const fade = smooth(u,.12,.38) * (1 - smooth(u,.92,.995))
+          const split = .04 + .017 * Math.sin(13*u)
+          const width = .008 + .012*smooth(u,.5,.72)
+          plum = fade * (1 - smooth(Math.abs(side - edge), .002, width))
+          gold = .78 * fade * (1 - smooth(Math.abs(side - edge + split), .001, .72*width))
+          // Three shorter branches follow the arch of the ribs.
+          const rib = u - .31 * (side - edge) + 1.35 * (side - edge)**2
+          const dist = Math.abs((rib - .32)*26 - Math.round((rib - .32)*26))
+          plum += .72 * (1 - smooth(dist,.01,.106)) * smooth(rib,.26,.29) * (1 - smooth(rib,.36,.39))
+            * smooth(side,edge-.15,edge-.05) * (1 - smooth(side,edge,edge+.01))
+        }
+      } else if (v < .96) {
+        value = .86 + .08 * Math.sin(tau*84*u) * Math.cos(tau*180*v) + .06 * Math.cos(tau*70*v)
+      }
+      skin[i] = skin[i+1] = skin[i+2] = Math.round(255 * value)
+      skin[i+3] = Math.round(255 * opacity)
+      light[i] = 255 * Math.min(1, plum + gold)
+      light[i+1] = 255 * (.038*plum + .415*gold)
+      light[i+2] = 255 * (.38*plum + .06*gold)
+      light[i+3] = 255
+    }
+  }
+  return { skin, light }
+}
+
+let pixels: ReturnType<typeof atlas> | undefined
+function texture(buffer: Uint8Array) {
+  const map = new THREE.DataTexture(buffer, size, size)
+  map.wrapS = THREE.RepeatWrapping
+  map.magFilter = THREE.LinearFilter
+  map.minFilter = THREE.LinearMipmapLinearFilter
+  map.generateMipmaps = map.needsUpdate = true
+  return map
+}
+
+export function chimeSurface(mobile: boolean) {
+  pixels ??= atlas()
+  const map = texture(pixels.skin), glow = texture(pixels.light)
+  const palette = materials(mobile)
+  const { fur, polished } = palette
+  fur.name = 'Ash and scales'
+  fur.roughness = .61
+  fur.bumpMap = mobile ? null : map
+  polished.name = 'Blown glass and crest'
+  polished.transparent = true
+  for (const m of [fur, polished]) {
+    m.map = map
+    m.emissive.setRGB(1, 1, 1)
+    m.emissiveMap = glow
+  }
+  return {
+    palette,
+    breath(strength: number) {
+      fur.emissiveIntensity = .048 + .79 * strength
+      polished.emissiveIntensity = .048 + 1.38 * strength
+    },
+    dispose() {
+      deferTextureDispose(map)
+      deferTextureDispose(glow)
+      palette.dispose()
+    },
+  }
+}
