@@ -482,7 +482,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 9/9
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 16/16
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
-    bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 40/40
+    bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 42/42
     bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 87/87
     bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 58/58
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10

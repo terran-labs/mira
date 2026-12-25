@@ -117,21 +117,22 @@ def news(why, running, waiting, send):
 
 def stays_open():
     """Said by the worker in every round: it writes down that it runs, once a minute. A gap of more than five minutes is one in which nobody could
-    fetch or look at anything, and it does not count against a picture (the coordinator, 24 December 2026)."""
+    fetch or look at anything, and it does not count against a picture (the coordinator, 24 December 2026). A full disk or a damaged file does not
+    end the worker: the time that is not written down does not count, and no picture goes while the file cannot be read."""
     now = time.time()
     try:
-        times = json.loads(OPEN.read_text())
-    except FileNotFoundError:
-        times = []
-    if times and now - times[-1][1] < 60:
-        return
-    if times and now - times[-1][1] < 300:
-        times[-1][1] = now
-    else:
-        times.append([now, now])
-    draft = OPEN.with_name(f'.open.json.{os.getpid()}')
-    draft.write_text(json.dumps(times))
-    os.replace(draft, OPEN)
+        times = json.loads(OPEN.read_text()) if OPEN.exists() else []
+        if times and now - times[-1][1] < 60:
+            return
+        if times and now - times[-1][1] < 300:
+            times[-1][1] = now
+        else:
+            times.append([now, now])
+        draft = OPEN.with_name(f'.open.json.{os.getpid()}')
+        draft.write_text(json.dumps(times))
+        os.replace(draft, OPEN)
+    except (OSError, ValueError, TypeError, LookupError):
+        pass
 
 
 def open_since(then):

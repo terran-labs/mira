@@ -37,6 +37,11 @@ s.SIZES.write_text('{"at": '); ok('and so does half of one', 'has never been mea
 ok('a folder that nobody may open is named and counts as nothing, and the rest is measured', known['shut'] == ['shut'] and 0.004 < known['home'] < 0.02 and 'nobody may open it: shut' in s.by_size() and s.stops(up=601) == '')
 (h / 'shut').rmdir(); s.freed('big', 0.004); ok('what the cleaning removed is taken off until the next measurement', abs(known['home'] - 0.004 - s.sizes()['home']) < 1e-6 and s.sizes()['kinds']['big'] < 0.002)
 (h / 'big').unlink(); home(100)
+s.stays_open(); one = json.loads(s.OPEN.read_text()); s.OPEN.write_text(json.dumps([[one[0][0] - 900, one[0][0] - 400]])); s.stays_open(); two = json.loads(s.OPEN.read_text())
+s.OPEN.write_text(json.dumps([[one[0][0] - 900, one[0][0] - 200]])); s.stays_open(); joined = json.loads(s.OPEN.read_text())
+ok('it is written down when the worker ran, and a gap of more than five minutes stays a gap', len(two) == 2 and len(joined) == 1 and 899 < s.open_since(0) < 960)
+s.OPEN.write_text('[[1, '); s.stays_open(); torn = s.OPEN.read_text(); s.ROOT.chmod(0o500); s.OPEN.write_text('[]'); s.stays_open(); s.ROOT.chmod(0o700); s.OPEN.unlink()
+ok('and neither a damaged record nor one that cannot be written ends the worker', torn == '[[1, ')
 s.SETTINGS.write_text('{"free_gib": 40}'); free(35); ok('each machine has limits of its own', '40 have to be' in s.stops())
 for text in ('{"free_gib": ', '[]', '{"free_gib": "many"}'):
     s.SETTINGS.write_text(text); ok(f'nothing starts while they cannot be read: {text}', 'cannot be read' in s.stops())
