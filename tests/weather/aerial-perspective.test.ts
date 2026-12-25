@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { aerialMie, aerialRayleigh, aerialScattering } from '../../shared/previewParams'
 import { params } from '../../shared/params'
-import { wrapDelta } from '../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { aerialColumnMarched, aerialLive, aerialPerspective, createAerialResult, updateAerialLive, type AerialAir } from '../../src/world/sky/aerialPerspective'
 import { createAtmoState, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
@@ -145,17 +145,23 @@ describe('aerial perspective', () => {
     const report: string[] = []
     const out = createAerialResult()
     for (const id of AIRY) {
-      for (const seed of [1, 4821]) {
+      // Two worlds of each planet whose pads stand no further from the volcano than the ridge the far rule was set for.
+      // A base takes the pads with it, and Badlands 1 has one further out than that since #1009.
+      let seen = 0
+      for (const seed of [1, 4821, 2, 3, 4, 5, 6, 7]) {
+        if (seen === 2) break
         applyPlanet(id, seed, { source: 'preset' })
         const h = hazeNow()
         const data = sharedTerrain(seed, currentTerrainSettings())
         const sampler = new HeightSampler(data)
         const v = data.layout.volcano
+        if ([0, 1, 2, 3].some(i => { const s = spawnPointAt(sampler, i); return wrapDistance(s.x, s.z, v.x, v.z, data.size) > RIDGE.chord })) continue
+        seen++
         const p = currentSkyParams()
         const atmo = updateAtmoState(createAtmoState(), p, RADIUS, skyAtmoHeight.value, skyAtmoDensity.value, 8)
         for (let i = 0; i < 4; i++) {
           const s = spawnPointAt(sampler, i)
-          // The near way round the planet: straight across the map, Badlands 1's pads read 1361 m for 1180 (#1009).
+          // The near way round the planet, not straight across the map.
           const dx = wrapDelta(v.x, s.x, data.size), dz = wrapDelta(v.z, s.z, data.size), d = Math.hypot(dx, dz) || 1
           const eye = new Vector3(v.x + dx, s.y + 3, v.z + dz)
           let rimH = 0, rimR = 0
@@ -172,9 +178,9 @@ describe('aerial perspective', () => {
           const far = d > 650
           expect(least, `${id} seed ${seed} pad ${i} rim through the air`).toBeGreaterThan(far ? 0.35 : 0.6)
           expect(withHaze, `${id} seed ${seed} pad ${i} rim with the haze`).toBeGreaterThan(far ? 0.35 : 0.5)
-
         }
       }
+      expect(seen, `${id} worlds with the volcano in reach`).toBe(2)
     }
     console.log(report.join('\n'))
   }, 120_000)

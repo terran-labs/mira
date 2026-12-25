@@ -64,7 +64,8 @@ async function ground(seed: number): Promise<Ground> {
  * On the island for `seed`, at `v` m/s along its flattest strip: `kick` false steers `lock` for
  * one second then lets go; `kick` true yaws the nose 40 degrees off the travel and holds full
  * counter-steer. The largest slide angle, the seconds until the slide is over for good after
- * letting go (or after the kick; Infinity if not within the run), and the least upright.
+ * letting go (or after the kick; Infinity if not within the run), the least upright, and the
+ * steepest ground the drive passed over, in degrees.
  */
 export async function onGround(seed: number, v: number, kick: boolean, lock = 1) {
   const g = await ground(seed)
@@ -85,7 +86,8 @@ export async function onGround(seed: number, v: number, kick: boolean, lock = 1)
       b.body.setRotation(q, true)
       b.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
     }
-    let t = 0, worstSlip = 0, settled = Infinity, upright = 1
+    let t = 0, worstSlip = 0, settled = Infinity, upright = 1, level = 1
+    const normal = new THREE.Vector3()
     const seconds = kick ? 5 : 6
     for (let i = 0; i < seconds / FIXED_DT; i++) step(() => {
       t += FIXED_DT
@@ -94,7 +96,8 @@ export async function onGround(seed: number, v: number, kick: boolean, lock = 1)
       else b.input.x = t <= 1 ? lock : 0
       const r = b.body.rotation()
       upright = Math.min(upright, 1 - 2 * (r.x * r.x + r.z * r.z))
-      const l = b.body.linvel()
+      const l = b.body.linvel(), p = b.body.translation()
+      level = Math.min(level, g.terrain.normalAt!(p.x, p.z, normal).y)
       if (Math.hypot(l.x, l.z) > 2) worstSlip = Math.max(worstSlip, Math.abs(s))
       const after = kick ? t : t - 1
       if (after <= 0) return
@@ -102,6 +105,6 @@ export async function onGround(seed: number, v: number, kick: boolean, lock = 1)
       if (still && settled === Infinity) settled = after
       else if (Math.abs(s) > 6) settled = Infinity
     })
-    return { worstSlip, settled, upright, roughness: g.roughness }
+    return { worstSlip, settled, upright, roughness: g.roughness, steepest: Math.acos(Math.min(1, level)) * 180 / Math.PI }
   } finally { b.dispose() }
 }

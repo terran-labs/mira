@@ -122,16 +122,16 @@ describe('Buggy real-ground stability (#4)', () => {
   })
 
   it('30 m/s half-lock-for-1s on real uneven terrain stays upright with substantially lower slip under unified defaults', async () => {
-    // Compare canonical #4 scenarios on real generated islands (Islands 1, 7, 3 with unified waterwaysV2 terrain).
+    // Compare canonical #4 scenarios on real generated islands (Islands 1, 23, 13 with unified waterwaysV2 terrain).
     applyAssisted({ roughGroundAssist: 0, airRoll: buggyAirRoll.def.default })
     const beforeI1Win = runIslandTurn(1, 30, 0.5, 2.5)
-    const beforeI7 = await onGround(7, 30, false, 0.5)
-    const beforeI3 = await onGround(3, 30, false, 0.5)
+    const beforeI23 = await onGround(23, 30, false, 0.5)
+    const beforeI13 = await onGround(13, 30, false, 0.5)
 
     applyAssisted({ roughGroundAssist: 1, airRoll: buggyAirRoll.def.default })
     const betaI1Win = runIslandTurn(1, 30, 0.5, 2.5)
-    const betaI7 = await onGround(7, 30, false, 0.5)
-    const betaI3 = await onGround(3, 30, false, 0.5)
+    const betaI23 = await onGround(23, 30, false, 0.5)
+    const betaI13 = await onGround(13, 30, false, 0.5)
 
     // Island 1 (0..2.5 s turn+recovery window): stays upright over the 30 m/s crest jump, prevents
     // spin-out (and strictly beats unassisted whenever unassisted spins past 45 deg), and settles
@@ -141,20 +141,24 @@ describe('Buggy real-ground stability (#4)', () => {
     expect(betaI1Win.worstSlip).toBeLessThan(85)
     expect(betaI1Win.endSlip).toBeLessThan(15)
 
-    // Island 7 (full 6 s canonical #4 run): stays upright and the slide ends. Its slip angle is
-    // not pinned: it is one chaotic crest flight, and it swung from 31 to 96 deg when held throttle
-    // stopped pitching the car in the air (#712) while Island 3's fell from 93 to 40 deg. Slip
-    // is tuning; report it with the handling report, not here.
-    void beforeI7
-    expect(betaI7.upright).toBeGreaterThan(0.7)
-    expect(Number.isFinite(betaI7.settled)).toBe(true)
+    // The strip is flat, but the turn leaves it, and a drive into a cliff says nothing about the Buggy. This used Islands 7
+    // and 3 until the outer roads got their valleys (#1009): 7's turn now meets a rock 19 m high, 3's a slope of 27 degrees.
+    for (const drive of [betaI23, betaI13]) expect(drive.steepest, 'the turn meets a cliff: take another island').toBeLessThan(20)
 
-    // Island 3 (full 6 s canonical #4 run): avoids rollover, cuts slip > 10% below the
-    // waxed-toboggan unassisted baseline (~108 deg -> ~93 deg), and settles cleanly.
-    expect(betaI3.upright).toBeGreaterThan(0.4)
-    expect(betaI3.worstSlip).toBeLessThan(beforeI3.worstSlip * 0.9)
-    expect(betaI3.worstSlip).toBeLessThan(110)
-    expect(Number.isFinite(betaI3.settled)).toBe(true)
+    // Island 23 (full 6 s canonical #4 run): stays upright and the slide ends. Its slip angle is not
+    // pinned: it is one chaotic crest flight, and on the island used before it swung from 31 to 96 deg
+    // when held throttle stopped pitching the car in the air (#712). Slip is tuning; report it with
+    // the handling report, not here.
+    void beforeI23
+    expect(betaI23.upright).toBeGreaterThan(0.7)
+    expect(Number.isFinite(betaI23.settled)).toBe(true)
+
+    // Island 13 (full 6 s canonical #4 run): avoids the rollover the unassisted car has there, cuts
+    // slip by more than 10%, and settles cleanly.
+    expect(betaI13.upright).toBeGreaterThan(0.4)
+    expect(betaI13.worstSlip).toBeLessThan(beforeI13.worstSlip * 0.9)
+    expect(betaI13.worstSlip).toBeLessThan(110)
+    expect(Number.isFinite(betaI13.settled)).toBe(true)
   })
 
   it('damps mid-turn airborne yaw rate without pitch/roll auto-leveling, without acting at yawRate = 0, and stays off on Classic/Direct', () => {

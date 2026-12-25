@@ -8,7 +8,7 @@
  *    magma-pool chambers, spring outlets) on their carved heightfield path.
  *  - Explicit opt-out (`setRealHoleTrial({ caverns: [], crossing: false })`) leaves heights and
  *    single-heightfield colliders untouched; explicit stacked-crossing fixture remains supported.
- *  - On Mire 944053 (cavern 2 + orthogonal stacked crossing), the hill stays uncarved while owned
+ *  - On Mire 1 (cavern 1 + orthogonal stacked crossing), the hill stays uncarved while owned
  *    cells form a disjoint 2-cell ring around every cut opening so every changed-cell corner reaches
  *    clipmap sink level >= 2 and every outer perimeter loop vertex stays locked at sink level 0.
  *  - Both near (1 m) and far (2 m) cavern ground meshes share exact perimeter loop vertices on
@@ -32,7 +32,7 @@ import { safeResumePosition, type ResumeSnapshot } from '../../src/core/resume'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { COLLIDER_MARGIN, createTerrainColliders, recenterTerrainColliders } from '../../src/world/terrain/collider'
 import { buildCavernVolume, createCavernVolumeStepper } from '../../src/world/terrain/caves/cavernVolume'
-import { FLOOR_LIFT, floorAt, isSpringOutlet, planDistance, rockField, rockFieldColumn, toWorld, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
+import { FLOOR_LIFT, floorAt, isSpringOutlet, planDistance, rockField, rockFieldColumn, toLocal, toWorld, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
 import { isSeaCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import {
   adoptRealHoleState,
@@ -58,10 +58,26 @@ afterEach(() => {
   params.set(terrainCaves.def.id, terrainCaves.def.default)
 })
 
-function mireWorld(): TerrainData {
-  applyPlanet('swamp', MIRE_SEED, { nameSeed: 1 })
+function mireWorld(seed = MIRE_SEED): TerrainData {
+  applyPlanet('swamp', seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, 1)
-  return generateTerrain(MIRE_SEED, currentTerrainSettings())
+  return generateTerrain(seed, currentTerrainSettings())
+}
+
+/**
+ * The world and cave the stacked crossing is tried on. The crossing is a fixture laid square across the
+ * cave's own centre point, so the cave has to be a through tunnel that runs under that point, with hill
+ * enough over it for a second floor. Mire 944053's third cave was one until #1009 gave the world other
+ * roads: the tunnel there now passes 15 m from its centre.
+ */
+const CROSSED = { seed: 1, cave: 1 }
+
+function crossedWorld() {
+  const data = mireWorld(CROSSED.seed), cave = data.caverns![CROSSED.cave]
+  const at = toLocal(cave, cave.centreX, cave.centreZ, { s: 0, t: 0 })
+  expect(isRealHoleEligible(cave) && cave.through && planDistance(cave, at.s, at.t) < -1, 'no tunnel under the centre: take another cave').toBe(true)
+  setRealHoleTrial({ caverns: [CROSSED.cave], crossing: true })
+  return data
 }
 
 describe('real terrain openings and stacked crossing rollout (#705)', () => {
@@ -151,11 +167,9 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
   })
 
   it('cuts real openings with disjoint cell ownership, 2-cell LOD-locked ring, and exact perimeter loop', () => {
-    const data = mireWorld()
-    expect(data.caverns && data.caverns.length > 2).toBe(true)
+    const data = crossedWorld()
     const baseCount = data.caverns!.length
 
-    setRealHoleTrial({ caverns: [2], crossing: true })
     const state = applyRealHoleTrial(data)
     expect(state).not.toBeNull()
     expect(state!.caverns.length).toBe(2)
@@ -257,8 +271,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
 
   it('supports driving across top deck, upper crossing, and lower tunnel without underground rescues', async () => {
     await initPhysics()
-    const data = mireWorld()
-    setRealHoleTrial({ caverns: [2], crossing: true })
+    const data = crossedWorld()
     const state = applyRealHoleTrial(data)!
     const lower = data.caverns![state.caverns[0]]
     const upper = data.caverns![state.caverns[1]]
@@ -310,7 +323,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
 
     for (const yLayer of [hillY, upperFloorY, lowerFloorY]) {
       const snap: ResumeSnapshot = {
-        version: 1, savedAt: 1, room: 'r', seed: MIRE_SEED, wasHost: true, world: {},
+        version: 1, savedAt: 1, room: 'r', seed: CROSSED.seed, wasHost: true, world: {},
         kind: 'buggy-syn3h', colors: { body: '#ffffff', accent: '#000000' },
         p: [cx, yLayer + 1.1, cz], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
         wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 12,
