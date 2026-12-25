@@ -1534,6 +1534,8 @@ export class ProceduralTerrain implements Terrain {
     if (asked && ready && !realHoleTrial() && this.clip && old.seed === ready.data.seed && old.size === ready.data.size && old.resolution === ready.data.resolution) {
       // The drawn ground is packed before it is stood on, so both change in the same frame (#542).
       if (ready.realHoles) adoptRealHoleState(ready.data, ready.realHoles)
+      // With the light as it now is, or the shade is worked out twice, the second time between the new colliders and the drawn ground.
+      takeSkySettings()
       for (const _ of this.clip.field.prepareSteps(ready.data)) { yield; if (superseded()) return }
       yield
       if (superseded()) return
