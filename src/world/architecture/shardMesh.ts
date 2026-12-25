@@ -64,9 +64,11 @@ export function emitShard(
     }
   } else section.push(...kite)
 
-  // Bury the foot below the lowest ground under it so a cross-slope never shows daylight.
-  let bottom = s.y - 5
-  if (localGroundY) {
+  // Bury the foot below the lowest ground under it so a cross-slope never shows daylight. A blade on a
+  // raised deck ends inside the deck, as a spire does, and never comes out underneath.
+  const raised = s.y > 1.5
+  let bottom = s.y - (raised ? 1.2 : 5)
+  if (localGroundY && !raised) {
     for (const [a, t] of [[0, 0], ...kite]) {
       const p = at(0, a, t)
       bottom = Math.min(bottom, localGroundY(p[0], p[2]) - 4)
