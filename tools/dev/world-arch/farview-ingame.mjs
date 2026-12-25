@@ -66,11 +66,13 @@ const PHONE = has('--phone')
 const DRIVE = PHONE ? [60, 40, 25, 12].map(d => [d, TIERS[0]]) : has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
 const EYE = has('--eye') ? TIERS.flatMap(t => [60, 25, 8].map(d => [d, t])) : []
 const EYE_ABOVE_SILL = 1.6
+/** How far the buggy may roll from where it was put before a take is of the wrong place, metres. */
+const SEAT_STRAY_M = 10
 /** How long after a car has left the light is shown, seconds, and where it went through: metres over the sill and to one side. */
 const SHIMMER = { at: [0.2, 0.4, 0.9], up: 1.2, side: 3 }
 /** The opening's height, metres: the game's own number, read in the page once a world is up. */
 let openingHeight = 0
-const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 30000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000, FAR_SUN_LIMIT_MS = 30000
+const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 60000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000, FAR_SUN_LIMIT_MS = 30000
 // A phone frame is a phone page: src/core/device.ts tells a phone by its user agent, not its size.
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const PAGE = PHONE ? { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : { viewport: { width: 1280, height: 800 } }
@@ -151,6 +153,13 @@ async function enter(ctx, planet, row, worldSeed, bases) {
   }
   await sleep(300)
   await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.(), null, { timeout: SITE_LIMIT_MS })
+  // Turning the arch and the bases on builds the ground again, more than once, and each time puts the car
+  // back where it was (as landing-view.mjs found). Wait for the last of it: the same ground for three seconds.
+  await page.waitForFunction(() => {
+    const w = window, data = w.mira.terrain.data, now = performance.now()
+    if (w.archGroundData !== data || w.mira.terrain.ready === false) { w.archGroundData = data; w.archGroundSince = now }
+    return now - w.archGroundSince > 3000
+  }, null, { timeout: SITE_LIMIT_MS, polling: 200 })
   row.interfaceShowing = await hideInterface(page)
   if (row.interfaceShowing > 0) console.log(`NOTE ${planet}: ${row.interfaceShowing} interface elements still report visible: look at the frames before sending them on`)
   return { page, resolved }
@@ -241,8 +250,27 @@ async function seat(page, distance, face) {
     still = speed < 0.3 ? still + 1 : 0
     await sleep(250)
   }
-  return { ...placed, settled: still >= 6 }
+  // A frame of a car somewhere else shows an opening with nothing in it, or another place altogether.
+  const strayed = await page.evaluate(({ x, z }) => {
+    const s = window.mira, t = s.player.body.translation(), size = s.terrain.wrapSize ?? 0, wrap = v => (size > 0 ? v - Math.round(v / size) * size : v)
+    return Math.hypot(wrap(t.x - x), wrap(t.z - z))
+  }, placed)
+  if (strayed > SEAT_STRAY_M) throw new Error(`the buggy is ${strayed.toFixed(0)} m from where it was seated, ${distance} m off the arch`)
+  return { ...placed, strayed, settled: still >= 6 }
 }
+
+/**
+ * Put the sun over a far world's own frame where the picture has it. The game's sun follows the camera round
+ * the globe, one turn to a tile, so 34 m back from the arch is some 6 degrees of sun away from the arch, where
+ * the picture is lit. The clock makes up the longitude and the tilt the latitude, as far as it goes.
+ */
+const sunAsAtArch = (page, eye, site) => page.evaluate(async ({ eye, site }) => {
+  const s = window.mira, { solarCoordinates } = await import('/src/world/sky/skyMath.ts')
+  const read = id => Number(s.params.get(id).value), tilt = window.archTilt ??= read('sun.tilt'), at = (p, t) => { const o = { longitude: 0, latitude: 0 }; solarCoordinates(p[0], p[2], s.terrain.size, read('sun.spatialScale'), t, o); return o }
+  const there = at(site, tilt), here = at(eye, 1)
+  if (Math.abs(here.latitude) > 1e-4) s.params.set('sun.tilt', there.latitude / here.latitude)
+  return (there.longitude - here.longitude) * 12 / Math.PI
+}, { eye, site })
 
 async function setTier(page, tier) {
   const set = await page.evaluate(tier => { window.mira.params.set('arch.farView', tier); return window.mira.params.get('arch.farView')?.value ?? null }, tier)
@@ -389,7 +417,8 @@ try {
             console.log(`PLACE ${pair.far}: the picture's arch is ${placed.off.toFixed(1)} m from the one standing in that world, ${placed.up.toFixed(1)} m up, turned ${placed.turned.toFixed(0)} deg`)
             // The ground's detail arrives round the new place, and the eye's adaptation settles.
             await sleep(1000)
-            await setHour(far.page, false, { up: [-90, 90], hours: [hours.far.hour] })
+            const later = await sunAsAtArch(far.page, seenThere.farEye, seenThere.pictureSite.p)
+            await setHour(far.page, false, { up: [-90, 90], hours: [(hours.far.hour + later + 24) % 24] })
             await sleep(8000)
             await hideInterface(far.page)
             const seen = await measure(far.page)
