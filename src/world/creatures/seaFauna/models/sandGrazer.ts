@@ -53,7 +53,7 @@ const saddle: Paint = (p,top,side) => {
 const grazerColour = Fn(() => {
   const st = uv(), width = fwidth(st).toVar()
   const pixel = max(width.x,width.y).toVar()
-  const result = vec4(materialColor).toVar()
+  const result = vec4(materialColor.rgb,1).toVar()
   If(st.x.lessThan(-2).and(pixel.lessThan(.055)),()=>{
     const x = st.x.add(5).toVar(), y = st.y
     const u = x.add(.074).toVar()
