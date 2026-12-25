@@ -97,8 +97,8 @@ export class LightTurn {
   private landed = false
   private share = 0
 
-  /** As last drawn: the exposure, the `colours` under it and the share the land's shade left of each, how far the lamps are on, and the unit vector `toLight`. */
-  constructor(readonly exposure: number, private readonly colours: readonly (readonly number[])[], private readonly left: readonly number[], private readonly lamps: number, readonly toLight: Vector3) {}
+  /** As last drawn: the exposure, the `colours` under it and the share the land's shade left of each, the `levels` that no exposure changes (how far the lamps are on), and the unit vector `toLight`. */
+  constructor(readonly exposure: number, private readonly colours: readonly (readonly number[])[], private readonly left: readonly number[], private readonly levels: readonly number[], readonly toLight: Vector3) {}
 
   /** The vehicle has been moved by `turn`, or will not be: the change can begin. */
   land(turn?: Matrix4): void {
@@ -123,7 +123,8 @@ export class LightTurn {
     return this.colours[i].map((v, k) => v * gain + own[k] * this.shown)
   }
 
-  lampsOn(own: number): number { return this.lamps + (own - this.lamps) * this.shown }
+  /** The `i`th level, where the game's own is `own`. */
+  level(i: number, own: number): number { return this.levels[i] * (1 - this.shown) + own * this.shown }
 
   /** The way to the light, where the game's own is `own`: round the compass and up or down, since straight across between two low suns that face each other there is a point with no way at all. */
   toward(own: Vector3, out: Vector3): Vector3 {

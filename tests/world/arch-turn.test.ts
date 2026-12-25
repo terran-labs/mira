@@ -3,7 +3,7 @@
  *
  * A player would see each of these as a bug: a ring over them that changes colour in one frame, as
  * its far arch is built or because a frame was long, and one left in the wrong world's colours. And
- * a vehicle whose light changes in one frame, or that is left lit as no world lights it.
+ * a vehicle or a ring whose light changes in one frame, or that is left lit as no world lights it.
  */
 import { DirectionalLight, HemisphereLight, Matrix4, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
@@ -15,7 +15,9 @@ import { type ArchMaterial, createArchMaterial } from '../../src/world/arch/arch
 import { StoneTurn, TURN_FRAME, TURN_SECONDS, turnOn, turnShown } from '../../src/world/arch/crossingTurn'
 import { type Environment, createEnvironment } from '../../src/world/Environment'
 import { applyPlanet } from '../../src/world/planets'
+import { dimLight } from '../../src/world/sky/dimLight'
 import { terminatorLive } from '../../src/world/sky/terminator'
+import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 import type { Terrain } from '../../src/world/Terrain'
 
 /** Everything the stone is drawn with that is not baked into its mesh. */
@@ -59,7 +61,7 @@ describe('the ring over the picture at a crossing', () => {
   })
 })
 
-describe('the light on a vehicle over the picture at a crossing', () => {
+describe('the light on a vehicle and the ring over the picture at a crossing', () => {
   const TILE = 2048
   /** All that lights it, as it comes to the screen: it stands where the camera does. */
   const lit = ({ scene, camera, renderer }: { scene: Scene; camera: PerspectiveCamera; renderer: { toneMappingExposure: number } }, env: Environment) => {
@@ -69,11 +71,14 @@ describe('the light on a vehicle over the picture at a crossing', () => {
     const hull = showroomLights, vector = (v: unknown) => (v as Vector3).toArray()
     const under = (share: number, ...colours: (readonly number[])[]) => colours.flat().map(v => v * share)
     return {
-      exposure, lamps: scene.userData.headlightLevel as number,
+      exposure,
+      // The lamps, and how far the light is gone, by which the ring's stone is drawn (dimLight.ts).
+      levels: [scene.userData.headlightLevel as number, skyAccessLight.night, dimLight.exponent, dimLight.reference],
       shaded: left.sun < 1,
       colours: [
         ...under(left.sun, terminatorLive.camLight, sun.color.toArray()), ...under(left.sky, sky.color.toArray(), sky.groundColor.toArray()),
         ...vector(hull.sunColor.value), ...vector(hull.skyRimColor.value),
+        ...under(left.sky, [skyAccessLight.sky, skyAccessLight.bounce]), ...under(left.sun, [skyAccessLight.key]),
       ].map(v => v * exposure),
       toLight: [sun.position.clone().normalize(), (hull.sunDir.value as Vector3).clone()],
     }
@@ -132,11 +137,13 @@ describe('the light on a vehicle over the picture at a crossing', () => {
     // The far world's own light over the near ring is another one, and is never shown.
     expect(own.held.colours).not.toEqual(near.colours)
     alike(held.colours, near.colours, 'held')
+    alike(held.levels, near.levels, 'held level')
     expect(held.exposure).toBe(near.exposure)
     held.toLight.forEach((d, i) => alike(d.toArray(), near.toLight[i].toArray(), 'held from'))
     // It is on the same side of the hull after the turn, from that very step.
     for (const { toLight } of [carried, frames[0]]) toLight.forEach((d, i) => alike(d.toArray(), near.toLight[i].clone().transformDirection(turn).toArray(), 'carried from'))
     alike(frames[0].colours, near.colours, 'carried')
+    alike(frames[0].levels, near.levels, 'carried level')
 
     const last = frames[frames.length - 1], most = 1.5 * TURN_FRAME / TURN_SECONDS
     for (let f = 1; f < frames.length; f++) {
@@ -144,11 +151,12 @@ describe('the light on a vehicle over the picture at a crossing', () => {
         const a = frames[0].colours[i], b = last.colours[i]
         expect(Math.abs(v - frames[f - 1].colours[i]), `frame ${f}, colour ${i}`).toBeLessThan(most * Math.abs(b - a) + 0.01 * (Math.abs(a) + Math.abs(b)) + 1e-6)
       })
+      frames[f].levels.forEach((v, i) => expect(Math.abs(v - frames[f - 1].levels[i]), `frame ${f}, level ${i}`).toBeLessThan(most * Math.abs(last.levels[i] - near.levels[i]) + 0.01))
       frames[f].toLight.forEach((d, i) => expect(d.angleTo(frames[f - 1].toLight[i]), `frame ${f}`).toBeLessThan(most * (Math.PI + 1)))
     }
     const there = own.frames[own.frames.length - 1]
     alike(last.colours, there.colours, 'in the end')
-    alike([last.exposure, last.lamps], [there.exposure, there.lamps], 'in the end')
+    alike([last.exposure, ...last.levels], [there.exposure, ...there.levels], 'in the end')
     last.toLight.forEach((d, i) => alike(d.toArray(), there.toLight[i].toArray(), 'in the end from'))
   })
 })

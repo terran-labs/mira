@@ -46,7 +46,7 @@ export function installShots() {
     if (worldArch.colliders.some(is)) return 'the arch'
     if (terrain.colliders?.some(is)) return 'the ground'
     if (terrain.unseen?.stops.some(stop => is(stop.hill))) return 'a stopped cave mouth'
-    for (const trunk of terrain.trees?.capsules.values() ?? []) if (is(trunk.collider)) return 'a tree'
+    for (const trunk of terrain.trees?.capsules.values() ?? []) if (is(trunk.collider) || is(trunk.foot)) return 'a tree'
     if (terrain.spaceBases?.entries.some(base => is(base.collider))) return 'a space base'
     if (is(terrain.ice)) return 'the ice'
     return collider.parent() ? 'something that moves' : 'other scenery'

@@ -913,10 +913,17 @@ export function createEnvironment(
   // World arch (#993): the light of a crossing under way, from `holdLight` until it is this world's own.
   let crossing: LightTurn | null = null
   const toLight = new THREE.Vector3()
-  const litBy = (): Numbers[] => [light.color, hemi.color, hemi.groundColor, showroomLights.sunColor.value as THREE.Vector3, showroomLights.skyRimColor.value as THREE.Vector3]
+  // The ring's stone takes the night's least light and the dim-light rule (#1156); a vehicle has a night look of its own, which goes
+  // by the lamps. What the night gives already is read from the colours of the sky and the key, so it is on its way with them.
+  const nightSky: Numbers = { toArray: () => [skyAccessLight.sky, skyAccessLight.bounce], fromArray: ([sky, bounce]) => { skyAccessLight.sky = sky; skyAccessLight.bounce = bounce } }
+  const nightKey: Numbers = { toArray: () => [skyAccessLight.key], fromArray: ([key]) => { skyAccessLight.key = key } }
+  const litBy = (): Numbers[] => [light.color, hemi.color, hemi.groundColor, showroomLights.sunColor.value as THREE.Vector3, showroomLights.skyRimColor.value as THREE.Vector3, nightSky, nightKey]
+  /** The lamps, and that rule. Its reference is set only as the look changes, so the world's own is asked for, not read back. */
+  const litTo = (): number[] => [scene.userData.headlightLevel ?? 0, skyAccessLight.night, dimLight.exponent, groundReference(dimLook)]
   const aimLight = (direction: THREE.Vector3) => {
     light.position.copy(direction).multiplyScalar(500)
     ;(showroomLights.sunDir.value as THREE.Vector3).copy(direction)
+    skyAccessLight.keyDir.copy(direction)
   }
   /** Over the game's own light, when all else in the frame has read that: the clouds and the fog follow the true sun. */
   const showCrossing = (turn: LightTurn) => {
@@ -926,7 +933,10 @@ export function createEnvironment(
     // Round the camera the sun's colour is this one, not the light's own (terminatorNodes.ts).
     light.color.toArray(terminatorLive.camLight)
     aimLight(turn.toward(lightDirection, toLight))
-    scene.userData.headlightLevel = turn.lampsOn(scene.userData.headlightLevel ?? 0)
+    skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
+    const [lamps, night, exponent, reference] = litTo().map((own, i) => turn.level(i, own))
+    scene.userData.headlightLevel = lamps
+    skyAccessLight.night = night; dimLight.exponent = exponent; dimLight.reference = reference
   }
   const prepareReflections = () => {
     sky.updateViewLut(game.renderer)
@@ -2166,7 +2176,7 @@ export function createEnvironment(
       if (at) {
         const colours = litBy().map(colour => colour.toArray()), left = terrainShade.lightLeft(at)
         // The shine on a hull (showroom.ts) is drawn without the land's shade.
-        crossing = new LightTurn(game.renderer.toneMappingExposure, colours, [left.sun, left.sky, left.sky, 1, 1], scene.userData.headlightLevel ?? 0, light.position.clone().normalize())
+        crossing = new LightTurn(game.renderer.toneMappingExposure, colours, [left.sun, left.sky, left.sky, 1, 1, left.sky, left.sun], litTo(), light.position.clone().normalize())
         return
       }
       crossing?.land(turn)
