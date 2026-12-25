@@ -2251,17 +2251,23 @@ export class ProceduralTerrain implements Terrain {
     const { data } = this, search = ++this.worldArchSearch, over = (): boolean => search !== this.worldArchSearch || data !== this.data || !settled()
     let site = this.worldArchKnown(sea)
     if (!site) {
-      const steps = archSiteSteps(this.worldArchGround(sea), this.worldArchRecipe(), data.seed)
-      const job = function* (): Generator<void> {
-        for (;;) {
-          // The sea has moved again, or this ground is on its way out.
-          if (over()) return
-          const step = steps.next()
-          if (step.done) { site = step.value.site; return }
-          yield
+      try {
+        const steps = archSiteSteps(this.worldArchGround(sea), this.worldArchRecipe(), data.seed)
+        const job = function* (): Generator<void> {
+          for (;;) {
+            // The sea has moved again, or this ground is on its way out.
+            if (over()) return
+            const step = steps.next()
+            if (step.done) { site = step.value.site; return }
+            yield
+          }
         }
+        await runSliced(job(), 3)
+      } catch (error) {
+        console.warn('World arch: the look for its place in this sea failed', error)
+        // The next time the sea comes to rest it is looked for again.
+        if (search === this.worldArchSearch) this.worldArchSea = was
       }
-      await runSliced(job(), 3)
       if (over() || !site) return
       // For the rebuild, which would look for it again in one piece.
       if (!realHoleTrial()) this.worldArchMoved = { key: ProceduralTerrain.worldArchKey(this.worldArchRecipe(), data.seed, data.settings, sea), site }
