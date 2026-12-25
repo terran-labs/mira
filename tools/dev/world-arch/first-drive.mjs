@@ -95,7 +95,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, installShots, readPicture, recordCrossing, standSun, watchArrive, watchLeave } from './drive-on.mjs'
+import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, inTheWay, installShots, readPicture, recordCrossing, standSun, watchArrive, watchLeave } from './drive-on.mjs'
 import { between, describeParts, heightsVerdict, installProbe, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
@@ -127,8 +127,10 @@ const holdFrames = !clip && !driveOn && process.env.ARCH_HOLD_FRAMES === '1'
 const traced = process.env.ARCH_TRACE !== '0'
 const profiled = !clip && process.env.ARCH_PROFILE === '1'
 const speedLimit = Number(process.env.ARCH_SPEED) || 16
-// A clip, or a fast crossing, needs a run-up. The furthest place the vehicle rests on the line is used.
+// A clip, or a fast crossing, needs a run-up. The furthest place is used where the vehicle rests on the line and has a clear way to the arch.
 const SEATS_M = clip || speedLimit > 18 ? [100, 90, 80, 70] : [70]
+/** Kept clear on either side of the line it drives, metres: half a buggy and what its steering strays. */
+const WAY_HALF_M = 2.3
 const CLIP_FPS = 30, CLIP_FROM_M = 60, CLIP_TO_M = 40
 const SETTLE_LIMIT_MS = 10000
 const STUCK_MS = 5000
@@ -409,9 +411,18 @@ try {
     throw new Error('ARRIVAL HELD the vehicle on its pad for 60 s after entry: the test cannot seat it')
   }
   let rest = null, seatFront = SEATS_M[0]
+  const refused = []
   for (const front of SEATS_M) {
     seatFront = front
     try {
+      const met = await page.evaluate(inTheWay, { front, half: WAY_HALF_M })
+      if (met) {
+        const what = `something solid stands in the way to the arch ${met.front.toFixed(1)} m in front and ${met.side.toFixed(1)} m off the line, ${met.radius.toFixed(1)} m round`
+        // The nearest seat is tried all the same: a vehicle that does get stuck says so.
+        if (front !== SEATS_M.at(-1)) throw new Error(what)
+        result.notes.push(`seated ${front} m out although ${what}`)
+        refused.push(`${what}, tried all the same`)
+      }
       result.seated = await seat(front, 0)
       rest = await settle()
       if (Math.abs(rest.front - front) < 8 && Math.abs(rest.side) < 3) break
@@ -419,6 +430,7 @@ try {
     } catch (e) {
       if (front === SEATS_M.at(-1)) throw e
       result.notes.push(`no seat ${front} m out: ${e.message}`)
+      refused.push(`not from ${front} m, ${e.message}`)
     }
   }
   let nose = await facing()
@@ -430,7 +442,7 @@ try {
   }
   result.seated.nose = nose
   result.seated.rest = { pos: rest.pos, front: rest.front, side: rest.side, speed: rest.speed }
-  console.log(`SEATED by the test ${rest.front?.toFixed(1)} m in front, ${rest.side?.toFixed(2)} m off the line, facing ${nose.toFixed(2)}, speed ${rest.speed.toFixed(2)}`)
+  console.log(`SEATED by the test ${rest.front?.toFixed(1)} m in front, ${rest.side?.toFixed(2)} m off the line, facing ${nose.toFixed(2)}, speed ${rest.speed.toFixed(2)}${refused.map(why => `; ${why}`).join('')}`)
   if (!(nose > 0.9)) throw new Error(`the seated vehicle does not face the opening: ${nose}`)
   try { await page.evaluate(() => window.mira.camera?.snapBehind?.(window.mira.player.body.rotation())) } catch { /* the chase camera catches up by itself */ }
 

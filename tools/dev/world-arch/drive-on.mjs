@@ -279,6 +279,26 @@ export async function driveOffAgain({ like, name, limit }) {
   })
 }
 
+/**
+ * Runs in the page: the first solid thing in the way of a vehicle that drives from `front` metres in front of the arch
+ * to its ramp, on the centre line and `half` metres to either side of it, or null. Trees and rocks are solid only near
+ * a vehicle, so the ground is asked for what it knows to stand there (as the bots ask it), not the physics.
+ */
+export function inTheWay({ front, half }) {
+  const { terrain } = window.mira, { p, n } = terrain.worldArchSite().pose, size = terrain.wrapSize ?? 0, RAMP = 12
+  const near = d => (size > 0 ? d - Math.round(d / size) * size : d)
+  const built = (terrain.staticObstacles?.() ?? []).filter(o => !o.airOnly)
+  for (let at = front; at > RAMP; at--) {
+    const x = p[0] + n[0] * at, z = p[2] + n[2] * at
+    let found = null
+    const meet = (ox, oz, radius) => { found ??= { front: near(ox - p[0]) * n[0] + near(oz - p[2]) * n[2], side: near(ox - p[0]) * n[2] - near(oz - p[2]) * n[0], radius } }
+    terrain.forEachSolidObstacleNear?.(x, z, half, meet)
+    for (const o of built) if (Math.hypot(near(o.x - x), near(o.z - z)) < half + o.radius) meet(o.x, o.z, o.radius)
+    if (found) return found
+  }
+  return null
+}
+
 /** Runs in the page of a witness on the near side: pictures at `marks`, seconds after player `id`'s vehicle is gone. */
 export function watchLeave({ id, marks }) {
   const shots = window.__archShots, net = window.miraNet ?? window.miraChat?.net

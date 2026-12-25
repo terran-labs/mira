@@ -64,7 +64,9 @@ export function watchHeights() {
   store.delete = key => { note('taken', key); return remove(key) }
   // What is in the store already was paid for before anyone watched.
   for (const key of store.keys()) note('stored', key)
-  terrain.prepare = (seed, settings) => { if (settings) note('asked', `${seed | 0}:${JSON.stringify(settings)}`); return prepare(seed, settings) }
+  // The terrain's own key: it may hold more than the settings, as what was made in that world by hand.
+  const keyOf = terrain.constructor.key ?? ((seed, settings) => `${seed | 0}:${JSON.stringify(settings)}`)
+  terrain.prepare = (seed, settings, ...rest) => { if (settings) note('asked', keyOf(seed, settings, ...rest)); return prepare(seed, settings, ...rest) }
   return true
 }
 
@@ -130,9 +132,12 @@ export function hashOf(text) {
   return (h >>> 0).toString(16).padStart(8, '0')
 }
 
-/** The settings two keys do not share, as `name a -> b`. */
+/** The settings two keys do not share, as `name a -> b`. A key is the seed, the settings and whatever else that ground was made with. */
 export function keyDifference(a, b) {
-  const split = key => { const i = key.indexOf(':'); return { seed: key.slice(0, i), ...JSON.parse(key.slice(i + 1)) } }
+  const split = key => {
+    const from = key.indexOf(':') + 1, to = key.lastIndexOf('}') + 1
+    return { seed: key.slice(0, from - 1), ...JSON.parse(key.slice(from, to)), 'made by hand': key.slice(to + 1) || 'nothing' }
+  }
   const x = split(a), y = split(b)
   const differ = [...new Set([...Object.keys(x), ...Object.keys(y)])].filter(k => x[k] !== y[k]).map(k => `${k} ${x[k]} -> ${y[k]}`)
   return differ.length ? differ : ['only the order of the settings']
