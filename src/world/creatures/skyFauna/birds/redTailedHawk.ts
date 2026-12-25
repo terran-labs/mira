@@ -1,37 +1,43 @@
 import { color, mix, smooth } from '../../worldFauna/sculpt'
 import { bird } from './bird'
+import { covertRows } from './plumage'
 
 const dark = color(0x402725), cinnamon = color(0x996044), buff = color(0xf4dfb9)
-const rust = color(0xc04e2a), quill = color(0x33262a)
+const rust = color(0xc55731), quill = color(0x33262a), peach = color(0xf4bd8b)
 
 export const redTailedHawk = bird({
   name: 'Red-tailed hawk', length: .52, span: 1.25,
-  bill: .1, hook: .027, iris: 0x8e4c2a, cere: 0xf6ba38, leg: 0xeaa637, throat: .021,
+  bill: .046, tip: .103, billDepth: .78, eye: [.034,.014,.049], hook: .008, iris: 0x946335,
+  cere: 0xd89e33, gape: 0xb38741, leg: 0xeaaa3b, throat: .021,
+  cant: .065, sweep: .78, wristLag: .23,
   breast: (p, top, side) => {
-    const band = 1 - smooth(Math.abs(p.x + .008), .038, .09)
-    const streak = .86 + .14 * Math.cos(side * 17 + 28 * p.x)
-    return mix(mix(buff, dark, band * streak), cinnamon, smooth(top, -.19, .17))
+    // A broken band of short brown streaks below the cream chest.
+    const band = 1 - smooth(Math.abs(p.x + .026),.022,.086)
+    const streak = .52 + .46 * Math.cos(Math.abs(side)*28 + p.x*31)
+    return mix(mix(buff,dark,band*streak),cinnamon,smooth(top,-.18,.23))
   },
   nape: (_, top) => mix(buff, cinnamon, smooth(top, -.64, .45)),
   face: (_, top, side) => mix(buff, mix(cinnamon, dark, .4 + .43 * Math.abs(side)), smooth(top, -.9, -.42)),
-  fan: .24, wedge: .069, train: .365, neck: 0,
+  fan: .265, wedge: .086, neck: 0,
   tail: (p, top) => {
-    const band = 1 - smooth(Math.abs(p.x + .285), .012, .04)
-    return mix(mix(color(0xf5b879), rust, top + .81), dark, band * .9)
+    const band = 1 - smooth(Math.abs(p.x + .324 - .25*Math.abs(p.z)),.008,.026)
+    return mix(mix(peach,rust,.73 + .26*top),dark,band*.72)
   },
-  outline: [[.154, -.155], [.159, -.264], [.223, -.178], [.109, -.187]],
-  split: .812,
-  tips: [[.156, .905, .034], [.084, .974, .042], [-.012, 1, .046],
-    [-.112, .973, .038], [-.197, .894, .027]],
+  outline: [[.154,-.155], [.177,-.25], [.216,-.215], [.131,-.204]],
+  split: .806,
+  tips: [[.162,.904,.034], [.083,.971,.042], [-.015,1,.046],
+    [-.121,.965,.035], [-.211,.887,.023]],
   wing: (z, chord, top) => {
     const patagium = (1 - smooth(chord, .135, .26)) * (1 - smooth(z, .38, .53))
-    const under = mix(buff, quill, Math.max(patagium, smooth(chord, .81, .98)))
-    const back = mix(cinnamon, dark, .45 + .33 * Math.cos(z * 37 + 3 * chord))
-    return mix(under, back, smooth(top, -.16, .25))
+    const barring = .18 * (1 + Math.cos(31*z + 19*chord))
+    const under = mix(buff, quill, Math.max(patagium, smooth(chord,.81,.98), barring))
+    const back = mix(cinnamon,dark,.54 - .75*covertRows(z,chord) + .09*Math.cos(z*37))
+    return mix(under, back, smooth(top,-.32,.1))
   },
   vane: (z, top, u) => {
     const band = .19 + .16 * Math.cos(u * 13)
-    return mix(mix(buff, cinnamon, smooth(top, -.1, .54)), quill,
-      Math.max(band, smooth(z, .72, .9), smooth(u, .71, .95)))
+    const edge = mix(mix(buff,cinnamon,smooth(top,-.1,.54)),quill,
+      Math.max(band,smooth(z,.72,.9),smooth(u,.71,.95)))
+    return mix(cinnamon,edge,smooth(z,.18,.46))
   },
 })

@@ -15,7 +15,8 @@ const black = color(0x100f16)
 function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
   const bill = plum.tip ?? .158, base = bill - plum.bill, point = -.012 - plum.hook
   const [eyeX,eyeY,eyeZ] = plum.eye ?? [.023,.018,.058]
-  const jaw = joint(head, 'Mandible', base, -.014)
+  const depth = plum.billDepth ?? 1
+  const jaw = joint(head, 'Mandible', base, -.014*Math.min(1,depth))
   const beakTip = joint(head, 'Bill tip', bill, point)
   const lids = joint(head, 'Upper lids', eyeX, eyeY+.018)
   const bone = fixed(root,head)
@@ -23,23 +24,37 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
     const rows = [[base-.006,-.002,0,.026,.032],[base+.012,.001,0,.028,.034],
       [base+plum.bill*.45,.004,0,.024,.025],[bill-.017,.001,0,.019,.018],
       [bill-.005,point*.38,0,.013,.011],[bill,point,0,.001,.001]]
-    s.loft(tier === 2 ? [rows[0],rows[5]] : tier ? [rows[0],rows[2],rows[4],rows[5]] : rows,
+    for (const row of rows) {
+      row[3] *= depth
+      row[4] *= Math.min(1,depth)
+    }
+    s.loft(tier ? [rows[0],rows[2],rows[4],rows[5]] : rows,
       (_,top,_side,t) => mix(color(t < .33 ? plum.cere : 0x23232b),color(0xb2bfca),.15*Math.max(top,0)),
-      { rings: [9,6,3][tier], steps: 1 })
+      { rings: tier ? 6 : 9, steps: 1 })
     if (tier) return
     for (const side of sides) {
-      s.oval([base+.016,.011,side*.028],[.005,.0025,.003],0x2d2022,.12,4)
+      if (plum.beard) {
+        // Short bristles follow the arch over the nostrils.
+        for (let i = 0; i < 4; i++) {
+          const y = .036-.006*i, z = side*(.005+.009*i)
+          s.loft([[.047,y+.003,z,.009,.009],[.069,y,z,.006,.006],
+            [.094-.004*i,y-.009,z*.88,.001,.001]],0x20222c,{ rings: 4, steps: 1 })
+        }
+      } else {
+        s.oval([base+.016,.011*depth,side*.028*depth],[.005,.0025,.003],0x2d2022,.12,4)
+      }
       if (plum.gape !== undefined) {
         // The cheek is convex. Follow it around to the cere so the middle
         // of the gold line cannot disappear into the face.
         s.tube([[eyeX,-.01,side*.054,.0006],[eyeX+.007,-.011,side*.052,.0012],
           [base,-.0115,side*.046,.0014],[base+.009,-.011,side*.036,.0015],
-          [base+.014,-.01,side*.026,.0014]],plum.gape,5,1)
+          [base+.014,-.01,side*.026*depth,.0014]],plum.gape,5,1)
       }
     }
-  }, true)
+  }, true, 2)
   part(ctx, jaw, 'Lower bill', fixed(root,jaw), (s,tier) => {
-    s.loft([[0,0,0,.015,.03],[plum.bill*.46,-.005,0,.009,.021],
+    const scale = Math.min(1,depth)
+    s.loft([[0,0,0,.015*scale,.03*scale],[plum.bill*.46,-.005,0,.009*scale,.021*scale],
       [plum.bill-.013,-.005,0,.003,.006]],0x302c31,{ rings: tier ? 5 : 8, steps: 1 })
   }, true, 2)
   const eyes = joint(head, 'Orbits', eyeX, eyeY)
@@ -100,7 +115,11 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
     ]
     const selected = tier === 2 ? [0,3,5,7,10,13] : tier ? [0,1,2,3,4,5,6,7,8,10,11,12,13] : rows.map((_,i) => i)
     const profile = selected.map(i => rows[i])
-    if (tier < 2) {
+    if (tier === 2) {
+      // Keep the full reach of the bill in the last head section. At
+      // distance a separate bill costs as much as an inner wing feather.
+      profile[profile.length-1] = [x+(plum.tip ?? .158),.031-plum.hook,0,.004,.004]
+    } else {
       // The far mantle has one section from rump to shoulder. Keep its
       // lower taper so the rim still turns outward when the wings close.
       profile[0] = [-.251,.03,0,.013,.025]
@@ -108,9 +127,15 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       profile.splice(4, 0, [-.164,.003,0,.071,.077])
     }
     s.loft(profile, (v,h,f,t) => {
+      if (tier === 2 && t === 1) return color(0x23232b)
       const throat = smooth(v.x,.105,.181), crown = smooth(v.x,x-.073,x-.016)
       const down = (1-smooth(h,-.87,-.12))*throat*(1-crown)
       v.y -= plum.throat*down
+      if (!plum.hackles) {
+        const neck = smooth(v.x,.116,.165) * (1 - smooth(v.x,x-.07,x-.026))
+        v.y -= .014*h*neck
+        v.z -= .009*f*neck
+      }
       // Round the keel without moving the sockets or their seams.
       v.y -= .017*(1-smooth(h,-.82,-.16))*smooth(v.x,-.09,.08)*(1-smooth(v.x,.084,.168))
       // The scapular feathers overlap the folded secondaries. Give the
@@ -123,6 +148,19 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       const cheek = plum.face(local.set(v.x-x,v.y-.043,v.z),h,f,t)
       return mix(mix(breast,nape,throat),cheek,crown)
     }, { rings: [20,10,4][tier], steps: 1, fixedUp: [0,1,0], sockets: [...wings,...legs].map(l => l.socket) })
+    if (!tier) {
+      // Long scapulars overlap the inner wing. The outer pair lie
+      // lower on the folded secondaries, following the curve of the back.
+      for (const side of sides) for (const i of [0,2]) {
+        const z = side*(.052+.014*i)
+        s.loft([[-.235+.021*i,.065-.013*i,.83*z,.002,.004],
+          [-.181+.016*i,.095-.014*i,z,.01,.019],
+          [-.107,.098-.014*i,z,.015,.021],
+          [-.038,.078-.013*i,z,.016,.022],[.071,.06-.012*i,.8*z,.008,.013]],
+        (p,h,f,t) => plum.breast(p,.74-.18*i,f,t).multiplyScalar(.89+.1*h+.1*t),
+        { rings: 4, steps: 1, fixedUp: [0,1,0] })
+      }
+    }
     if (plum.hackles && !tier) {
       // The pointed gold hackles end at staggered heights over the mantle.
       for (let i = -4; i <= 4; i++) {
@@ -133,6 +171,28 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
           [x-.025,.042+.061*h,.059*f,.002,.009]],
         (p,top,edge,u) => plum.nape(p,h,f,.28+.64*u).multiplyScalar(1-.27*Math.abs(edge)),
         { rings: 4, steps: 1, axis: [0,-f,h] })
+      }
+    }
+    if (!plum.boots && !tier) {
+      // A soft edge of flank plumage falls over the feathered thigh.
+      for (const side of sides) {
+        s.loft([[-.096,-.086,.06*side,.003,.004],[-.051,-.081,.071*side,.023,.016],
+          [.011,-.074,.075*side,.036,.02],[.08,-.052,.059*side,.034,.019]],
+        (v,h,f,t) => plum.breast(v,-.55+.19*h,side*.52,t).multiplyScalar(.79+.21*t),
+        { rings: 7, steps: 1, fixedUp: [0,1,0] })
+      }
+    }
+    if (plum.beard && !tier) {
+      // Ragged throat feathers grow back from the chin. The unequal
+      // points follow the neck and breast as the head turns above them.
+      for (let i = -5; i <= 5; i++) {
+        const side = i/5, z = .058*side
+        const y = -.118 + .048*side*side + .012*Math.cos(3*i)
+        const end = .129 + .012*Math.sin(4*i)
+        s.loft([[end,y,z,.001,.002],[.166,y+.02,z,.009,.012],
+          [x-.033,y+.061,.83*z,.007,.01]],
+        (p,h,f,t) => plum.nape(p,h,f,t).multiplyScalar(.73+.43*t-.19*Math.abs(f)),
+        { rings: 4, steps: 1 })
       }
     }
     for (const w of wings) w.draw(s,tier)
@@ -160,6 +220,7 @@ export function bird(plum: Plumage): BirdBuilder {
     const wings = sides.map(side => wing(body,side,plum))
     const legs = sides.map(side => leg(ctx,body,side,plum))
     skin(ctx,body,plum,back,wings,legs)
+    for (const w of wings) w.tertials(ctx)
     const steer = tail(ctx,body,plum)
     const perch = V(0,-gripDepth).multiplyScalar(plum.length)
     const wanted = new Quaternion(), inverse = new Quaternion(), angles = new Euler(), origin = V(0,0)
@@ -179,7 +240,9 @@ export function bird(plum: Plumage): BirdBuilder {
         // normal bank takes the head with it, including a raven's full roll.
         const roll = Math.atan2(Math.sin(root.rotation.x), Math.cos(root.rotation.x))
         const bank = -roll * (1 - smooth(Math.abs(roll), .67, 1.62))
-        wanted.setFromEuler(angles.set(bank,-p.headYaw,-p.headPitch,'YZX'))
+        // Roll about the line of sight, so the bill stays on the subject.
+        const tilt = (plum.cant ?? 0) * rest * Math.sin(p.headYaw)
+        wanted.setFromEuler(angles.set(bank+tilt,-p.headYaw,-p.headPitch,'YZX'))
         wanted.premultiply(inverse.copy(body.quaternion).invert())
         carryHead(neck,head,origin,wanted,1.62)
         jaw.rotation.z = -.48*p.beak

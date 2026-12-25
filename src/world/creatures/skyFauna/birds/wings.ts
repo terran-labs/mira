@@ -1,6 +1,6 @@
 import { Vector3, type Group } from 'three/webgpu'
 import { color, joint, mix, smooth, type Coat, type Sculpt, type Socket } from '../../worldFauna/sculpt'
-import { strand, type Hold } from '../../worldFauna/skin'
+import { fixed, strand, type Hold } from '../../worldFauna/skin'
 import { part, type Plumage, type Tier } from './plumage'
 import type { BirdPose } from './types'
 
@@ -38,7 +38,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
 
   function move(p: BirdPose, ripple: number, flare: number) {
     const open = (p.spread + (1-p.spread)*flare) * (1 - p.tuck), shut = 1 - open
-    const bend = open * p.flex, stroke = open * p.flap
+    const bend = open * p.flex * (plum.sweep ?? 1), stroke = open * p.flap
     const brake = Math.max(flare, p.legs * (1 - p.grip)) * open
     const lift = p.dihedral * open + .82 * stroke + .39 * brake
     const pack = smooth(shut, 0, 1)
@@ -55,7 +55,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     elbow.position.set(0, -.016 * pack, span * elbowAt * length * (1 - .09 * pack))
     elbow.rotation.set(side * (.14 * stroke - .17 * settle), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .305 * settle), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * ((plum.wristLag ?? .29) * stroke - .08 * open * ripple + .2 * brake - .305 * settle), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.38 * pack
@@ -69,11 +69,34 @@ export function wing(body: Group, side: number, plum: Plumage) {
     hand.scale.set(1 - .948 * pack - .2 * bend, 1 - .85 * pack, length)
   }
 
+  // The tertials grow from the upper arm, overlapping the mantle and
+  // the first secondaries. They turn with the shoulder, so the trailing
+  // edge can reach the rump without stretching the skin at the socket.
+  function tertials(ctx: Coat) {
+    part(ctx,body,'Inner flight feathers',fixed(body.parent!,coverts),(s,tier) => {
+      const rows = [
+        [-.204,.033,0,.006,.057],[-.17,.035,0,.015,.102],
+        [-.107,.044,0,.022,.125],[-.042,.046,0,.024,.117],[.045,.038,0,.016,.087],
+      ]
+      // Two triangular sections span the notch in the far silhouette.
+      const far = [[-.174,.035,0,.012,.159],[.04,.038,0,.015,.131]]
+      s.loft(tier === 2 ? far : rows, (v,top,f) => {
+        v.z += side*.135
+        v.y += .012*(1-side*f)
+        const chord = (.045-v.x)/.249
+        return plum.wing(.083+.076*side*f,chord,top).multiplyScalar(1-.13*chord)
+      },{ rings: [10,6,3][tier], steps: 1, fixedUp: [0,1,0] })
+    })
+  }
+
   function draw(s: Sculpt, tier: Tier) {
     const { outline, split, tips } = plum
     const axis: [number, number, number] = [-side, 0, 0]
     const stations = [.035, elbowAt, wristAt, split]
-    const cuts = tier === 2 ? [1, 1, 1] : tier ? [2, 3, 3] : [5, 6, 6]
+    // The pointed wing has no separated fingers. Spend those distant
+    // triangles on the long curve from the wrist to its single tip.
+    const far = tips.length ? [1,1,1] : [1,2,3]
+    const cuts = tier === 2 ? far : tier ? [2,3,3] : [5,6,6]
     const rows: number[][] = [], centers: number[] = []
     for (let i = 0; i < 3; i++) {
       const [a,b] = outline[i], [c,d] = outline[i+1]
@@ -97,7 +120,11 @@ export function wing(body: Group, side: number, plum: Plumage) {
       const relief = smooth(rows[row][4],.01,.075)
       v.y += .018 * Math.sin(Math.PI*chord) * (1 - .7*u) * relief
       const scallop = .5 - .5*Math.cos(2*Math.PI*(u*21 - .3*chord))
-      v.x += .009 * relief * scallop * smooth(chord,.77,1)
+      // Keep the shoulder's trailing corner forward of the breast as
+      // the wing closes. Soften the edge only beyond the elbow so the
+      // surface normals at the shoulder also keep the same direction.
+      const inset = row <= cuts[0] ? .009 : .005
+      v.x += inset * relief * scallop * smooth(chord,.77,1)
       return plum.wing(u,chord,top).multiplyScalar(.98 - .18*scallop)
     }, { axis, rings: [16,8,4][tier], steps: 1, grain: 1.4 })
 
@@ -119,39 +146,29 @@ export function wing(body: Group, side: number, plum: Plumage) {
         return plum.vane(start+u*(z-start), top, u).multiplyScalar(1 - .29*Math.abs(edge))
       }, { axis, rings: [8,4,3][tier], steps: 1 })
     }
-    if (tier) return
-    // Lay the rounded tips outboard of their roots. As the hand turns,
-    // each slides toward the tail over the vane behind it.
-    // Keep even the innermost vane outside the breast at bind time.
-    // On a short wing its inner corner can otherwise stick to the body.
-    const first = Math.max(.078, .035 + .049/reach)
-    for (let i = 0; i < 12; i++) {
-      const t = first + (.595-first)*i/11, z = side*shoulder + span*t
-      const a = t < elbowAt ? 0 : t < wristAt ? 1 : 2
-      const u = (t - stations[a]) / (stations[a+1] - stations[a])
-      const x = outline[a][1]*(1-u) + outline[a+1][1]*u - (a === 1 ? .042 : .023)*4*u*(1-u)
-      const w = .032*reach
-      s.loft([[x-.003,height+.002,z+side*.019,.002,w*.28], [x+.01,height+.005,z+side*.005,.006,w],
-        [x+.044,height+.006,z,.019,w], [x+.114,height+.008,z-side*.01,.022,w*.72]],
-      (_,top,edge,f) => mix(plum.vane(t,top,1-f), quill, .37*Math.abs(edge)), { rings: 4, steps: 1 })
-    }
   }
-  return { hold, socket, draw, move }
+  return { hold, socket, draw, move, tertials }
 }
 
 export function tail(ctx: Coat, body: Group, plum: Plumage) {
-  const x = plum.train + plum.neck - .591
+  // Hinge at the end of the mantle. The closed primaries meet the
+  // tail at the same height even on a bird with a long neck.
+  const x = -.166
   const fan = joint(body, 'Tail fan', x, .015)
   const skin = strand(body.parent!, body, [{ bone: fan, at: V(x-.028,.015), way: V(-1,0), soft: .083 }])
   part(ctx, fan, 'Tail feathers', skin, (s,tier) => {
-    const length = plum.train, width = plum.fan
+    const length = .425 - plum.neck, width = plum.fan
     const edge = -length + plum.wedge
     const rows = [
       [-length,.003,0,.003,width*.095], [-length+plum.wedge*.46,.003,0,.005,width*.56],
       [edge,.005,0,.008,width], [edge*.8,.006,0,.012,width*.91],
       [edge*.43,.006,0,.022,width*.67], [0,0,0,.043,.074], [.066,-.008,0,.028,.045],
     ]
-    s.loft(tier === 2 ? [rows[0],rows[2],rows[5]] : rows, plum.tail, { rings: [12,6,4][tier], steps: 1 })
+    // The far cross section has its sides at 120 and 240 degrees.
+    // Preserve the width of the fan seen from above.
+    const far = [rows[0],rows[2],rows[5]]
+    if (tier === 2) for (const row of far) row[4] *= 2/Math.sqrt(3)
+    s.loft(tier === 2 ? far : rows, plum.tail, { rings: [12,6,3][tier], steps: 1 })
     if (tier) return
     for (let i = -5; i <= 5; i++) {
       const f = i/5, end = -length + plum.wedge*Math.abs(f)
