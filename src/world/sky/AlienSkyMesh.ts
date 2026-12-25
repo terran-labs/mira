@@ -28,7 +28,7 @@ import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
 import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
 import {
-  Fn, If, Loop, abs, acos, add, asin, atan, cameraPosition, clamp, context, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
+  Break, Fn, If, Loop, abs, acos, add, asin, atan, cameraPosition, clamp, context, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, uniformArray, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
@@ -60,7 +60,7 @@ import { milkyWayLook } from './milkyWayParams'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
 import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
-import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE } from './skyMath'
+import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, METEOR_LANE_PERIODS, METEOR_NIGHT_LANES, meteorLaneChance } from './skyMath'
 
 type N = any // TSL node; the published types are too strict for shader code written like this
 
@@ -1055,6 +1055,8 @@ export class AlienSkyMesh extends Mesh {
   readonly iono = createIonoUniforms()
   /** Periodic night shooting-star intensity (sky.meteors). */
   readonly meteorStrength = uniform(0)
+  /** How many times more often than usual shooting stars appear (#808). Read on the CPU only. */
+  meteorRate = 1
   /** Weather-controlled rare comet probability (weather.cometFrequency). */
   readonly cometFrequency = uniform(cometFrequency.value).setGroup(renderGroup).onRenderUpdate(() => cometFrequency.value)
   /** Comet coma and ion-tail brightness (weather.cometStrength). */
@@ -1193,13 +1195,10 @@ export class AlienSkyMesh extends Mesh {
     }
     const uCometHead = new Vector4(0, 1, 0, 0)
     const uCometTail = new Vector4(0, 1, 0, 0)
-    const uMeteorHeadVecs = [new Vector4(0, 1, 0, 0), new Vector4(0, 1, 0, 0)]
-    const uMeteorTanVecs = [new Vector4(0, 1, 0, 0), new Vector4(0, 1, 0, 0)]
-    const uMeteorPackVecs = [new Vector4(0, 1, 0, 0), new Vector4(0, 1, 0, 0)]
-    const uMeteors = [
-      { head: uMeteorHeadVecs[0], tan: uMeteorTanVecs[0], pack: uMeteorPackVecs[0] },
-      { head: uMeteorHeadVecs[1], tan: uMeteorTanVecs[1], pack: uMeteorPackVecs[1] },
-    ]
+    // Meteors in flight are packed to the front, so the shader stops at the first empty one.
+    const uMeteorHeadVecs = METEOR_LANE_PERIODS.map(() => new Vector4(0, 1, 0, 0))
+    const uMeteorTanVecs = METEOR_LANE_PERIODS.map(() => new Vector4(0, 1, 0, 0))
+    const uMeteorPackVecs = METEOR_LANE_PERIODS.map(() => new Vector4(0, 1, 0, 0))
     let lastKinematicsTime = -1
     const updateKinematics = (now: number) => {
       if (now === lastKinematicsTime) return
@@ -1261,21 +1260,18 @@ export class AlienSkyMesh extends Mesh {
           uCometTail.set(tx, ty, tz, 1 / tailLen)
         }
       }
-      // Shooting-star kinematics (2 lanes)
+      // Shooting-star kinematics: two lanes every night, the rest only during a meteor shower (#808)
       const mStr = this.meteorStrength.value
-      for (let lane = 0; lane < 2; lane++) {
-        const m = uMeteors[lane]
-        m.head.set(0, 1, 0, 0)
-        m.tan.set(0, 1, 0, 0)
-        m.pack.set(0, 1, 0, 0)
-        if (!(mStr > 0)) continue
-        const period = lane === 0 ? 7.2 : 10.3
+      const lanes = !(mStr > 0) ? 0 : this.meteorRate > 1 ? METEOR_LANE_PERIODS.length : METEOR_NIGHT_LANES
+      let flying = 0
+      for (let lane = 0; lane < lanes; lane++) {
+        const period = METEOR_LANE_PERIODS[lane]
         const cycle = (now + lane * 3.15) / period
         const slot = Math.floor(cycle)
         const frac = cycle - slot
         const hb = hash3Cpu(slot + 19.0, lane * 5.9 + 3.7, 11.1)
         const hBx = hb[0], hBy = hb[1], hBz = hb[2]
-        const chance = smoothstepCpu(0.81, 0.91, hBx)
+        const chance = meteorLaneChance(lane, hBx, this.meteorRate)
         if (!(chance > 0.001)) continue
         const hc = hash3Cpu(slot + 43.0, lane * 8.3 + 2.9, 19.7)
         const hCx = hc[0], hCy = hc[1], hCz = hc[2]
@@ -1287,7 +1283,7 @@ export class AlienSkyMesh extends Mesh {
         if (!(active > 0.001)) continue
         const sizeScale = 0.52 + (0.86 - 0.52) * (hCx * hCx)
         const invSizeSq = 1.0 / (sizeScale * sizeScale)
-        m.pack.set(invSizeSq, (0.28 + (0.65 - 0.28) * hCx) * active, (0.12 + (0.36 - 0.12) * hCy) * active, hBz)
+        uMeteorPackVecs[flying].set(invSizeSq, (0.28 + (0.65 - 0.28) * hCx) * active, (0.12 + (0.36 - 0.12) * hCy) * active, hBz)
         const ha = hash3Cpu(slot, lane * 13.7 + 1.1, 7.3)
         const hAx = ha[0], hAy = ha[1], hAz = ha[2]
         const sy = 0.28 + (0.86 - 0.28) * hAx
@@ -1311,9 +1307,11 @@ export class AlienSkyMesh extends Mesh {
         let hx = stx + tnx * u * arcDist, hy = sty + tny * u * arcDist, hz = stz + tnz * u * arcDist
         inv = 1 / (Math.sqrt(hx * hx + hy * hy + hz * hz) || 1)
         hx *= inv; hy *= inv; hz *= inv
-        m.head.set(hx, hy, hz, active)
-        m.tan.set(tnx, tny, tnz, 1 / ((0.03 + (0.085 - 0.03) * hCy) * sizeScale))
+        uMeteorHeadVecs[flying].set(hx, hy, hz, active)
+        uMeteorTanVecs[flying].set(tnx, tny, tnz, 1 / ((0.03 + (0.085 - 0.03) * hCy) * sizeScale))
+        flying++
       }
+      for (let i = flying; i < uMeteorHeadVecs.length; i++) uMeteorHeadVecs[i].set(0, 1, 0, 0)
     }
     const uSunTerms = new Vector4(0, 1, 0, 0) // (grade, dayFactor, nightGlow, celestialSunVis)
     const sunTerms = uniform(uSunTerms).setGroup(renderGroup).onRenderUpdate(() => {
@@ -1917,14 +1915,14 @@ export class AlienSkyMesh extends Mesh {
         })
 
         // Periodic deterministic shooting stars; kinematics uniform per frame.
-        // Uniform-trip TSL Loop(2) over 3 vec4 uniformArrays avoids duplicating callMeteorStreak twice.
+        // One TSL Loop over 3 vec4 uniformArrays, left at the first empty entry: with none in flight
+        // a pixel pays one uniform test.
         const meteorStr = this.meteorStrength as N
         If(meteorStr.greaterThan(0.0).and(skyY.greaterThan(0.05)), () => {
-          Loop(2, ({ i }: { i: Node<'int'> }) => {
+          Loop(METEOR_LANE_PERIODS.length, ({ i }: { i: Node<'int'> }) => {
             const head: N = vMeteorHeadArr.element(i).toVar()
-            If(head.w.greaterThan(0.001), () => {
-              texColor.addAssign(callMeteorStreak(direction, head, vMeteorTanArr.element(i), vMeteorPackArr.element(i)).mul(meteorStr).mul(Fex))
-            })
+            If(head.w.lessThanEqual(0.001), () => { Break() })
+            texColor.addAssign(callMeteorStreak(direction, head, vMeteorTanArr.element(i), vMeteorPackArr.element(i)).mul(meteorStr).mul(Fex))
           })
         })
 

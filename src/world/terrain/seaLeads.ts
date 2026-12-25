@@ -476,6 +476,16 @@ export function nearestLead(plan: LeadPlan, x: number, z: number, reach: number,
   return out
 }
 
+/** The plan with only the capsules within `reach` metres of a place, to ask `nearestLead` of again and again; null with none. */
+export function leadsNear(plan: LeadPlan | null | undefined, x: number, z: number, reach: number): LeadPlan | null {
+  const caps: number[] = []
+  for (let k = 0; plan && k < plan.count * 5; k += 5) {
+    const [ax, az, bx, bz, r] = plan.caps.subarray(k, k + 5)
+    if (segmentDistance(x, z, ax, az, bx, bz, plan.size) - r <= reach) caps.push(ax, az, bx, bz, r)
+  }
+  return plan && caps.length ? { ...plan, caps: Float64Array.from(caps), count: caps.length / 5 } : null
+}
+
 /**
  * Hand `found` the open water of the plan that `hidden` does not rule out, as circles on the ground that hold
  * all of it, ragged edge included. Each lead is taken whole at its image nearest (x, z), the one the ice is cut

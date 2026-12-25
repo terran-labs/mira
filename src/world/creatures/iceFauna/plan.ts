@@ -225,7 +225,7 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
     for (let s = 0; s < half * 0.95; s += 4, x += ix * 4, z += iz * 4) {
       if (world.ground(x, z) > world.ice + 0.3) { foot = [x - ix * 4, z - iz * 4]; break }
     }
-    if (!foot) continue
+    if (!foot || world.clear?.(foot[0], foot[1], 1.2) === false) continue
     if (taken.some(([tx, tz]) => (tx - foot![0]) ** 2 + (tz - foot![1]) ** 2 < 120 * 120)) continue
     // Climb while the slope stays gentle enough to waddle up and steep enough to slide down.
     let bx = foot[0], bz = foot[1], by = world.ground(bx, bz), run = 0

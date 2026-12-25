@@ -196,6 +196,8 @@ interface Cord {
   normal: THREE.Vector3
   rest: number
   since: number
+  /** Game time this cord was last heard of, for another player's (UNHEARD). */
+  heardAt: number
   /** For drawing: last pull and reduced mass, and a twang that decays. */
   pull: number
   mass: number
@@ -294,6 +296,12 @@ const LIFT = 0.12
 const UP = new THREE.Vector3(0, 1, 0)
 const DOUBLE_TAP = 0.35
 const RESEND = 2
+/**
+ * Someone else's cord on our vehicle is over once we have heard nothing of it for this long:
+ * four resends. The room ends one whose owner went away, sooner; this is for when that word
+ * never comes, so we are never left tied to a vehicle nobody is driving (#986).
+ */
+const UNHEARD = RESEND * 4
 const SEND_GAP = 0.1
 
 /**
@@ -676,6 +684,7 @@ export class Bungee implements System {
     let c = this.cords.get(from)
     if (!c) c = this.makeCord(from)
     c.hook = null
+    c.heardAt = this.game.time
     c.to = wire.to ?? null
     c.toEnd = wire.e === 'nose' ? 'nose' : 'hitch'
     c.fromEnd = wire.to !== undefined ? (wire.oe === 'nose' ? 'nose' : 'hitch') : 'nose'
@@ -932,7 +941,7 @@ export class Bungee implements System {
     this.remove(owner)
     const ownerVehicle = this.hooks.vehicleOf(owner)
     const c: Cord = {
-      owner, hook: null, to: null, toEnd: 'hitch', fromEnd: 'hitch', at: null, normal: new THREE.Vector3(0, 1, 0), rest: 0, since: this.game.time,
+      owner, hook: null, to: null, toEnd: 'hitch', fromEnd: 'hitch', at: null, normal: new THREE.Vector3(0, 1, 0), rest: 0, since: this.game.time, heardAt: this.game.time,
       pull: 0, mass: 1, twang: 0, flow: 1, phase: 0, paint: { body: '', accent: '', rgb: [...TAUT_RGB] }, slot: this.look.takeCord(),
       drawn: null, drawnRgb: [...SLACK_RGB],
       maglevA: createZorbMaglevState(),
@@ -1214,6 +1223,11 @@ export class Bungee implements System {
     }
     const ownsA = this.hooks.owns(c.owner)
     const ownsB = c.to !== null && this.hooks.owns(c.to)
+    if (ownsB && c.owner !== this.hooks.self() && this.game.time - c.heardAt > UNHEARD) {
+      this.loosen(c, 'released')
+      this.remove(c.owner)
+      return
+    }
     const e = this.ends(c, true)
     if (!e) return
     const owner = this.hooks.vehicleOf(c.owner)!

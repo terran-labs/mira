@@ -18,6 +18,7 @@ import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
 import type { LeadPlan } from './terrain/seaLeads'
+import type { GeographyPlace } from './guide/geography'
 
 export type { LandmarkKind, LandmarkTier, LiquidBody }
 
@@ -41,6 +42,33 @@ export interface SpawnPoint {
   position: THREE.Vector3
   /** Radians about +Y. 0 faces -Z. */
   heading: number
+}
+
+/**
+ * A lens of its own for a link's first picture (`?meet=`, creatures/meet.ts): where it stands, the heading it looks along, how
+ * far that line is tipped (radians, up positive) and its near plane, metres. Ordinary play never meets one.
+ */
+export interface MeetPose {
+  x: number; y: number; z: number; yaw: number; pitch: number; near: number
+  /** How many times as far from the animal the lens stands where motion is reduced. */
+  still?: number
+}
+
+/** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */
+export interface MeetAnswer {
+  animal: { x: number; y: number; z: number }
+  home: number
+  hour?: number
+}
+/** A start beside it: the line the chase camera is given, a lens of its own, and whether that lens goes with the animal. */
+export interface MeetStart extends MeetAnswer, SpawnPoint {
+  look: number
+  pose?: MeetPose
+  follow?: string
+  /** Where others who open the same link are put while somebody stands at the start, nearest first. */
+  beside: readonly { x: number; z: number }[]
+  /** What was found, for the console line. */
+  note: string
 }
 
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
@@ -99,6 +127,8 @@ export interface TerrainStaticObstacle {
   radius: number
   topY: number
   airOnly?: boolean
+  /** Only wheels keep clear of it: aircraft have a wider mark for the whole. */
+  groundOnly?: boolean
 }
 
 /** Render detail request from the graphics level system. Never changes heights or physics. */
@@ -145,10 +175,21 @@ export interface Terrain {
   hasLava?(): boolean
   /** The planet's single designated entry/materialization point (Pad 0). */
   materializationPoint?(): SpawnPoint
+  /** The clear places round that point, nearest first, where a base stands beside it. */
+  arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
   setPadArrivalGlow?(strength: number): void
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
+  /**
+   * A start beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts). Undefined when none lives here, and
+   * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height.
+   */
+  meetStart?(animal: string, aspect?: number): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
+  meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
+  /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
+  meetClear?(x: number, z: number, r: number): boolean
   /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
    * none. Vehicles use it for buoyancy.
@@ -251,6 +292,8 @@ export interface Terrain {
    * Each entry carries an optional subtype (`kind`) and `#rrggbb` tint for 3-tier minimap rendering.
    */
   landmarks?(): readonly TerrainLandmark[]
+  /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
+  geography?(): readonly GeographyPlace[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
   /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */
@@ -266,6 +309,13 @@ export interface Terrain {
     queryRadius: number,
     visit: (ox: number, oz: number, radius: number) => void,
   ): void
+  /**
+   * Every solid a tree within `reach` of (x, z) puts in the physics world (trunks, a giant's foot,
+   * fallen logs, stumps), read from the planted trees at the sizes their colliders have
+   * (terrain/trees.ts `treeSolidsOf`). `visit` gets one shared object. A pass over every tree: for a
+   * saved spot at entry (terrain/treeClearance.ts), not for each frame.
+   */
+  forEachTreeSolidNear?(x: number, z: number, reach: number, visit: (solid: Readonly<import('./terrain/trees').TreeSolid>) => void): void
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**

@@ -7,6 +7,8 @@
  *    voluntarily ends an idle follow on a stationary target.
  * 3. BotManager pad spawns keep >= 10 m (11 m for hover/jet) from parked humans and >= 8.5 m
  *    between bots, and bot recovery teleports stay clear of both humans and other bots.
+ *    A bot sent somewhere past a parked player drives round them (#542: one leaned on a player's
+ *    empty buggy at full throttle for seventy metres while they were building).
  * 4. SkyTowDirector never grapple-hoists bots off the materialization pad (or while materializing).
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -32,6 +34,38 @@ const savedParams = params.snapshot('all')
 afterEach(() => params.applySnapshot(savedParams, 'preset'))
 
 describe('spawn-pad bot clearance and anti-overlap invariants', () => {
+  it('a bot sent to a place beyond a parked player drives round the player and gets there', () => {
+    for (const [kind, x] of [['buggy', 0], ['buggy', 1.5], ['hovercraft', -1]] as const) {
+      const w = testWorld(() => 0, 800, 4)
+      ;(w.game as unknown as { input: Input }).input = new Input(new EventTarget() as unknown as Window)
+      const player = new MiraBuggy(w.game, w.terrain, new Vector3(0, 1, 0), 0)
+      player.isLocal = true
+      const bot = kind === 'buggy' ? new MiraBuggy(w.game, w.terrain, new Vector3(x, 1, 30), 0) : new Hovercraft(w.game, w.terrain, new Vector3(x, 1.2, 30), 0)
+      bot.isLocal = false; bot.botDriven = true
+      const terrain = w.terrain as unknown as BotTerrain
+      const mind = new Mind(bot, terrain, createPilot(bot, terrain)!, { seed: `past-${kind}-${x}`, others: () => [player, bot] })
+      const step = () => {
+        player.fixedUpdate(FIXED_DT); bot.fixedUpdate(FIXED_DT); w.world.step()
+        player.postPhysics(FIXED_DT); bot.postPhysics(FIXED_DT)
+      }
+      try {
+        for (let i = 0; i < 60; i++) step()
+        const from = { ...player.body.translation() }
+        mind.hold({ x: 0, y: 0, z: -30 }, 4, 60)
+        let closest = Infinity, arrived = -1
+        for (let i = 0; i < 40 / FIXED_DT && arrived < 0; i++) {
+          mind.step(FIXED_DT, bot.input); step()
+          const b = bot.body.translation(), p = player.body.translation()
+          closest = Math.min(closest, Math.hypot(b.x - p.x, b.z - p.z))
+          if (Math.hypot(b.x, b.z + 30) < 6) arrived = i * FIXED_DT
+        }
+        const at = player.body.translation(), label = `${kind} from ${x}: closest ${closest.toFixed(1)} m, there after ${arrived.toFixed(1)} s`
+        expect(Math.hypot(at.x - from.x, at.z - from.z), label).toBeLessThan(0.2)
+        expect(arrived, label).toBeGreaterThan(0)
+      } finally { w.free() }
+    }
+  }, 30000)
+
   it('Hovercraft following a parked Buggy from the opposite side routes around it without ramming or overlapping', () => {
     const w = testWorld(() => 0, 800, 4)
     ;(w.game as unknown as { input: Input }).input = new Input(new EventTarget() as unknown as Window)

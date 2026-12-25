@@ -6,7 +6,7 @@
  * iterates active sources without importing terrain, physics, or creature systems.
  */
 
-export type WildlifeMarkKind = 'deer' | 'bear' | 'elk' | 'seal'
+export type WildlifeMarkKind = 'deer' | 'bear' | 'elk' | 'seal' | 'yeti'
 
 export interface WildlifeMark {
   x: number

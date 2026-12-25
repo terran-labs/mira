@@ -151,11 +151,13 @@ describe('creature records in the room', () => {
   // One person must not be able to hold every animal, or flood the welcome everyone else receives.
   it('holds a person to a few live trips at once, and refuses an animal or plan the room does not know', () => {
     const a = join('A'), b = join('B')
-    expect(CREATURE_LIVE_PER_PERSON).toBeLessThanOrEqual(CREATURE_PLAN_SHAPES[CREATURE_PLANS.sierraDeer][0])
-    for (let member = 0; member < CREATURE_LIVE_PER_PERSON; member++) propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member }))
+    // The largest family sets the limit: a vehicle passing Glacial's Yeti file makes several step aside (#1012).
+    const plan = CREATURE_PLANS.glacialYeti
+    expect(CREATURE_LIVE_PER_PERSON).toBeLessThan(CREATURE_PLAN_SHAPES[plan][0])
+    for (let member = 0; member <= CREATURE_LIVE_PER_PERSON; member++) propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, plan, member }))
     expect(heard(b.peer).map(e => e!.member)).toEqual([...Array(CREATURE_LIVE_PER_PERSON).keys()])
     clock += 13_000
-    for (const over of [{ plan: 2 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))
+    for (const over of [{ plan: 2 }, { plan: 5 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))
     expect(heard(b.peer)).toHaveLength(CREATURE_LIVE_PER_PERSON)
   })
 

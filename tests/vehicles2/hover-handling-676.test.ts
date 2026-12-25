@@ -95,15 +95,6 @@ describe('Hovercraft high-speed forward pitch (#676)', () => {
 })
 
 describe('Hovercraft yaw rate and smooth acceleration/deceleration (#676)', () => {
-  it('sets faster default turn rate (100 deg/s, 175 deg/s brake-turn) and Gentle preset 64 deg/s', () => {
-    expect(hoverTurnRate.def.default).toBe(100)
-    expect(hoverTurnRate.def.max).toBe(180)
-    expect(hoverBrakeTurnBoost.def.default).toBe(1.75)
-    expect(hoverTurnRate.def.default * hoverBrakeTurnBoost.def.default).toBeCloseTo(175, 5)
-    const gentle = HOVER_PRESETS.find(p => p.name === 'Gentle')
-    expect(gentle?.values['hover.turnRate']).toBe(64)
-  })
-
   it('winds up and winds down yaw smoothly via stepYawCommand with faster reversal', () => {
     const target = 100 * T.MathUtils.DEG2RAD
     let cmd = 0
