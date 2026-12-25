@@ -28,6 +28,14 @@ const V = THREE.Vector3
 const IDENTITY = new THREE.Matrix4()
 const { sin, cos, PI } = Math
 
+/**
+ * Festive outfit visibility range (metres), decoupled from `residentMid` so visitors
+ * arriving ~44 m from the fire (camera ~53 m away, #1275) see the family dressed at
+ * every mobile and desktop graphics preset rather than undressed until 20 m.
+ */
+export const YETI_OUTFIT_RANGE = 75
+const YETI_OUTFIT_RANGE_SQ = YETI_OUTFIT_RANGE * YETI_OUTFIT_RANGE
+
 interface AgeProfile {
   tall: number
   girth: number
@@ -513,8 +521,11 @@ export function createYetiCelebrationWardrobe(
       for (let i = 0; i < meshes.length; i++) {
         const mesh = meshes[i]
         const root = mesh.userData.yetiRoot as THREE.Group
-        // Show festive clothing at near & mid range (< 55m), drop cleanly at far LOD 2.
-        mesh.visible = root.visible && (root.userData.level ?? 0) < 2
+        // Keep festive clothing visible out to YETI_OUTFIT_RANGE (75 m) independent of residentMid
+        // so visitors arriving ~53 m away see the family dressed on Minimal/Low/Medium presets too.
+        const dist2 = root.userData.dist2 as number | undefined
+        const inRange = dist2 !== undefined ? dist2 <= YETI_OUTFIT_RANGE_SQ : (root.userData.level ?? 0) < 2
+        mesh.visible = root.visible && inRange
       }
     },
     dispose() {

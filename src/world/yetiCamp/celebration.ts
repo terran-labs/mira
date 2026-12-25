@@ -265,8 +265,10 @@ function addCompactPresentHut(
   facingAngle: number,
   cycle: CelebrationCycle,
   phase: number,
-  fine: boolean,
+  detail: 0 | 1 | 2,
+  mobile: boolean,
 ): void {
+  const fine = detail === 2 && !mobile
   const ct = cos(facingAngle), sn = sin(facingAngle)
   const worldAt = (lx: number, lz: number): [number, number] => [cx + lx * ct + lz * sn, cz - lx * sn + lz * ct]
   const localGround = (lx: number, lz: number) => {
@@ -304,14 +306,14 @@ function addCompactPresentHut(
   }
 
   // Vaulted cozy wool shell with warm baked interior glow!
-  const cols = fine ? 14 : 10, rows = fine ? 6 : 4
+  const cols = detail === 0 ? 7 : fine ? 14 : 10, rows = detail === 0 ? 2 : fine ? 6 : 4
   frame.panel(cols, rows, (u, v) => arch(u, v), (u, v) => {
     const skirt = u < .18 || u > .82 ? .65 : 1
     return creamWool.clone().lerp(skirtCol, (1 - skirt) * .7).multiplyScalar(.88 + .12 * sin(PI * u) - .08 * v)
   }, (u, v) => [u, v], (u, v) => .55 * sin(PI * u) * (.45 + .55 * (1 - v)))
 
   // Closed curved back wall with warm glow bounce.
-  frame.panel(cols, 4, (u, v) => {
+  frame.panel(cols, detail === 0 ? 2 : 4, (u, v) => {
     const top = arch(u, 1)
     const lx = -halfW * .86 * cos(PI * u), lz = -depth * .5
     const botY = localGround(lx, lz) - .08
@@ -319,25 +321,24 @@ function addCompactPresentHut(
   }, (_u, v) => creamWool.clone().multiplyScalar(.72 + .22 * v), (u, v) => [u, v], (u, v) => .72 * sin(PI * u) * (.4 + .6 * v))
 
   // Snow blanket resting softly on the hut crown.
-  frame.panel(cols, 4, (u, v) => {
+  frame.panel(cols, detail === 0 ? 2 : 4, (u, v) => {
     const su = .24 + .52 * u
     const edge = Math.sin(PI * u) * Math.sin(PI * v)
     return arch(su, v, .03 + .09 * edge)
   }, () => snowCol, (u, v) => [u, v], () => 0)
 
-  // Three bent timber arch ribs + front festive knit valance band.
-  for (const v of [0, .5, 1]) {
-    frame.rod(samplePath(cols, u => arch(u, v, .015)), v === 0 ? .058 : .04, bark, 5)
+  // Bent timber arch ribs + front festive knit valance band.
+  for (const v of detail === 0 ? [0, 1] : [0, .5, 1]) {
+    frame.rod(samplePath(cols, u => arch(u, v, .015)), v === 0 ? .058 : .04, bark, detail === 0 ? 4 : 5)
   }
-  knit.panel(cols, 2, (u, v) => arch(.1 + .8 * u, v * .18, .025), () => primaryCol, (u, v) => [u * 4, v], () => .35)
+  knit.panel(cols, detail === 0 ? 1 : 2, (u, v) => arch(.1 + .8 * u, v * .18, .025), () => primaryCol, (u, v) => [u * 4, v], () => .35)
 
   // Warm glowing hanging lantern nestled just under the front arch apex!
   const apex = arch(.5, .14, -.22)
-  glow.sphere(apex, .11, .14, .11, glowCol, 8, 6, 1)
-  frame.rod([arch(.5, .14, 0), apex.clone().add(new V(0, .1, 0))], .016, cord, 4)
+  glow.sphere(apex, .11, .14, .11, glowCol, detail === 0 ? 6 : 8, detail === 0 ? 4 : 6, 1)
+  if (detail > 0) frame.rod([arch(.5, .14, 0), apex.clone().add(new V(0, .1, 0))], .016, cord, 4)
 
   // Pack the compact hut FULL of wrapped presents, gift sacks & ribboned rolls!
-  // Back tier (stacked high right up to the arched ribs).
   const placeParcel = (lx: number, lz: number, lift: number, w: number, h: number, d: number, turn: number, k: number) => {
     const [wx, wz] = worldAt(lx, lz)
     const y = ground(wx, wz) - .02 + lift
@@ -352,6 +353,15 @@ function addCompactPresentHut(
     const [wx, wz] = worldAt(lx, lz)
     const y = ground(wx, wz) - .02 + lift
     addGiftRoll(knit, frame, wx, y, wz, r, len, facingAngle + turn, wraps[k % wraps.length], ribbons[k % ribbons.length], .55)
+  }
+
+  // At LOD 0 (distant/low), render 4 chunky colourful gift blocks filling the arch cleanly.
+  if (detail === 0) {
+    placeParcel(-.56, .08, 0, .68, .72, .62, .06, 0)
+    placeParcel(.04, -.04, 0, .64, .98, .62, -.04, 1)
+    placeParcel(.60, .08, 0, .62, .70, .58, -.08, 2)
+    placeParcel(-.18, .58, 0, .58, .44, .46, .16, 3)
+    return
   }
 
   let k = 0
@@ -566,6 +576,7 @@ function addSnowYetiEasterEgg(
   facingAngle: number,
   cycle: CelebrationCycle,
   phase: number,
+  detail: 0 | 1 | 2,
 ): void {
   const y0 = ground(x, z) - .04
   const ct = cos(facingAngle), sn = sin(facingAngle)
@@ -575,42 +586,47 @@ function addSnowYetiEasterEgg(
   const stoneCol = new THREE.Color(0x363d48)
   const primaryCol = new THREE.Color(cycle.palette.primary)
   const accentCol = new THREE.Color(cycle.palette.accent)
+  const segs = detail === 0 ? 6 : 10, rows = detail === 0 ? 4 : 6
 
   // Chubby snow base, chest, and big friendly Yeti head.
-  frame.sphere(to(0, .34, 0), .40, .36, .42, snowCol, 10, 7, 0, .06, phase)
-  frame.sphere(to(0, .78, 0), .31, .28, .33, snowCol, 10, 6, 0, .06, phase + 1)
-  frame.sphere(to(.02, 1.14, 0), .24, .22, .25, packedCol.clone().lerp(snowCol, .65), 10, 6, 0, .05, phase + 2)
+  frame.sphere(to(0, .34, 0), .40, .36, .42, snowCol, segs, rows, 0, .06, phase)
+  frame.sphere(to(0, .78, 0), .31, .28, .33, snowCol, segs, rows, 0, .06, phase + 1)
+  frame.sphere(to(.02, 1.14, 0), .24, .22, .25, packedCol.clone().lerp(snowCol, .65), segs, rows, 0, .05, phase + 2)
 
-  // Pebble eyes & wide cheerful pebble smile facing +lx!
-  for (const s of [-1, 1]) {
-    frame.sphere(to(.22, 1.18, s * .085), .03, .03, .03, stoneCol, 5, 4)
-  }
-  for (let i = -2; i <= 2; i++) {
-    frame.sphere(to(.235 - .008 * i * i, 1.07 + .009 * i * i, i * .038), .018, .018, .018, stoneCol, 4, 3)
-  }
-  // Waving forked birch-twig arms!
-  for (const s of [-1, 1]) {
-    const lift = s > 0 ? 1.18 : .96
-    frame.rod([to(0, .82, s * .28), to(.04, lift, s * .62)], .022, bark, 4)
-    frame.rod([to(.03, (lift + .82) * .5 + .08, s * .50), to(.05, lift + .14, s * .54)], .014, bark, 4)
+  if (detail > 0) {
+    // Pebble eyes & wide cheerful pebble smile facing +lx!
+    for (const s of [-1, 1]) {
+      frame.sphere(to(.22, 1.18, s * .085), .03, .03, .03, stoneCol, 5, 4)
+    }
+    for (let i = -2; i <= 2; i++) {
+      frame.sphere(to(.235 - .008 * i * i, 1.07 + .009 * i * i, i * .038), .018, .018, .018, stoneCol, 4, 3)
+    }
+    // Waving forked birch-twig arms!
+    for (const s of [-1, 1]) {
+      const lift = s > 0 ? 1.18 : .96
+      frame.rod([to(0, .82, s * .28), to(.04, lift, s * .62)], .022, bark, 4)
+      frame.rod([to(.03, (lift + .82) * .5 + .08, s * .50), to(.05, lift + .14, s * .54)], .014, bark, 4)
+    }
   }
 
   // Tiny matching festive scarf + hanging tail!
-  knit.panel(12, 3, (u, v) => {
+  knit.panel(detail === 0 ? 6 : 12, detail === 0 ? 2 : 3, (u, v) => {
     const a = u * 2 * PI
     const r = .255 + .018 * sin(PI * v)
     return to(r * cos(a), .93 + .11 * v, r * sin(a))
   }, () => accentCol, (u, v) => [u * 3, v], () => .15, true)
-  knit.panel(3, 4, (u, v) => to(.26 + .05 * (1 - v), .60 + .34 * v, .09 + (u - .5) * .11), () => accentCol, (u, v) => [u, v], () => .15)
+  if (detail > 0) {
+    knit.panel(3, 4, (u, v) => to(.26 + .05 * (1 - v), .60 + .34 * v, .09 + (u - .5) * .11), () => accentCol, (u, v) => [u, v], () => .15)
+  }
 
   // Tiny matching holiday cap + pom-pom!
-  knit.panel(12, 5, (u, v) => {
+  knit.panel(detail === 0 ? 6 : 12, detail === 0 ? 3 : 5, (u, v) => {
     const a = u * 2 * PI
     const arch = Math.sqrt(Math.max(0, 1 - v * v * .92))
     const r = .255 * arch + .01
     return to(.01 + r * cos(a), 1.24 + .22 * v, r * sin(a))
   }, () => primaryCol, (u, v) => [u * 3, v], () => .15, true)
-  frame.sphere(to(.01, 1.49, 0), .065, .065, .065, accentCol, 6, 4, .1, .15, phase)
+  frame.sphere(to(.01, 1.49, 0), .065, .065, .065, accentCol, detail === 0 ? 5 : 6, detail === 0 ? 3 : 4, .1, .15, phase)
 }
 
 /** Easter Egg 2: Miniature snow-dusted celebration star-tree / shrine decked with glowing ornaments! */
@@ -623,6 +639,7 @@ function addCelebrationTreeEasterEgg(
   z: number,
   cycle: CelebrationCycle,
   phase: number,
+  detail: 0 | 1 | 2,
 ): void {
   const y0 = ground(x, z) - .04
   const pineCol = new THREE.Color(0x285648)
@@ -634,43 +651,48 @@ function addCelebrationTreeEasterEgg(
   const glowCol = new THREE.Color(cycle.palette.glow)
 
   // Sturdy little wooden trunk.
-  frame.rod([new V(x, y0, z), new V(x, y0 + 1.48, z)], .065, bark, 5)
+  frame.rod([new V(x, y0, z), new V(x, y0 + 1.48, z)], .065, bark, detail === 0 ? 4 : 5)
 
-  // Four layered snow-frosted evergreen bough tiers!
-  const tiers: readonly [yBot: number, yTop: number, rBot: number, rTop: number][] = [
-    [.24, .74, .64, .18],
-    [.58, 1.06, .52, .14],
-    [.90, 1.34, .38, .10],
-    [1.20, 1.58, .24, .02],
-  ]
+  // Layered snow-frosted evergreen bough tiers (single lean cone at LOD 0 so solid collider is always visible!).
+  const tiers: readonly [yBot: number, yTop: number, rBot: number, rTop: number][] = detail === 0
+    ? [[.24, 1.58, .62, .04]]
+    : [
+      [.24, .74, .64, .18],
+      [.58, 1.06, .52, .14],
+      [.90, 1.34, .38, .10],
+      [1.20, 1.58, .24, .02],
+    ]
   for (let t = 0; t < tiers.length; t++) {
     const [yb, yt, rb, rt] = tiers[t]
-    frame.panel(10, 3, (u, v) => {
+    frame.panel(detail === 0 ? 6 : 10, detail === 0 ? 2 : 3, (u, v) => {
       const a = u * 2 * PI
-      const scallop = 1 + .14 * sin(5 * a + t * 1.1 + phase) * (1 - v)
+      const scallop = detail === 0 ? 1 : 1 + .14 * sin(5 * a + t * 1.1 + phase) * (1 - v)
       const r = THREE.MathUtils.lerp(rb, rt, v) * scallop
       return new V(x + r * cos(a), y0 + THREE.MathUtils.lerp(yb, yt, v), z + r * sin(a))
     }, (_u, v) => pineCol.clone().lerp(frostCol, v > .65 ? .45 : .12), (u, v) => [u, v], () => .12, true)
 
-    // Glowing cultural ornaments / baubles hanging around each tier!
-    const count = 5 - t
-    for (let j = 0; j < count; j++) {
-      const a = (j / count) * 2 * PI + t * .7 + phase
-      const r = rb * .92
-      const orbCol = j % 2 === 0 ? glowCol : (t % 2 === 0 ? primaryCol : accentCol).clone().lerp(glowCol, .55)
-      glow.sphere(new V(x + r * cos(a), y0 + yb + .05, z + r * sin(a)), .052, .052, .052, orbCol, 6, 4, 1)
+    if (detail > 0) {
+      // Glowing cultural ornaments / baubles hanging around each tier!
+      const count = 5 - t
+      for (let j = 0; j < count; j++) {
+        const a = (j / count) * 2 * PI + t * .7 + phase
+        const r = rb * .92
+        const orbCol = j % 2 === 0 ? glowCol : (t % 2 === 0 ? primaryCol : accentCol).clone().lerp(glowCol, .55)
+        glow.sphere(new V(x + r * cos(a), y0 + yb + .05, z + r * sin(a)), .052, .052, .052, orbCol, 6, 4, 1)
+      }
     }
   }
 
   // Radiant cultural finial crowning the top (8-point star / lantern / sunburst)!
   const top = new V(x, y0 + 1.66, z)
-  glow.sphere(top, .10, .14, .10, accentCol.clone().lerp(glowCol, .65), 6, 4, 1)
-  glow.sphere(top, .15, .05, .05, glowCol, 6, 3, 1)
-  glow.sphere(top, .05, .05, .15, glowCol, 6, 3, 1)
-
-  // Two cute tiny presents nestled at the tree's snowy base!
-  addParcel(knit, frame, x + .46, ground(x + .46, z + .24) - .02, z + .24, .32, .26, .28, .4, primaryCol, ribbonCol, .3, false)
-  addParcel(knit, frame, x - .42, ground(x - .42, z + .30) - .02, z + .30, .28, .22, .26, -.35, secondaryCol, accentCol, .3, false)
+  glow.sphere(top, .10, .14, .10, accentCol.clone().lerp(glowCol, .65), detail === 0 ? 5 : 6, detail === 0 ? 3 : 4, 1)
+  if (detail > 0) {
+    glow.sphere(top, .15, .05, .05, glowCol, 6, 3, 1)
+    glow.sphere(top, .05, .05, .15, glowCol, 6, 3, 1)
+    // Two cute tiny presents nestled at the tree's snowy base!
+    addParcel(knit, frame, x + .46, ground(x + .46, z + .24) - .02, z + .24, .32, .26, .28, .4, primaryCol, ribbonCol, .3, false)
+    addParcel(knit, frame, x - .42, ground(x - .42, z + .30) - .02, z + .30, .28, .22, .26, -.35, secondaryCol, accentCol, .3, false)
+  }
 }
 
 export function createCampCelebration({ seed, mobile, ground, initialCycle, onRebuild }: CampCelebrationOptions): CampCelebrationHandle {
@@ -736,17 +758,20 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
     const glow = new MergedBucket()
     const fine = detail === 2 && !mobile
 
-    // 1. Compact Packed Present Hut (front-left wing, prominent in ?planet=ice&meet=yeti, clear of approach & seats).
+    // 1. All five solid FESTIVE_CAMP_LAYOUT structures are drawn at every detail (0, 1, 2)
+    // across all 14 holidays so no collider is ever invisible on Minimal/Low presets or distant arrival.
     const { presentHut, leftTent, rightTent, starTree, snowYeti } = FESTIVE_CAMP_LAYOUT
-    if (cycle.campProps.presents || detail > 0) {
-      addCompactPresentHut(knit, frame, glow, ground, presentHut.x, presentHut.z, presentHut.angle, cycle, phase, fine)
-    }
+    addCompactPresentHut(knit, frame, glow, ground, presentHut.x, presentHut.z, presentHut.angle, cycle, phase, detail, mobile)
 
     // 2. Two cozy glowing Round Wool-Tuft Hearth Tents in the background semicircle.
     addHearthTent(knit, frame, ground, leftTent.x, leftTent.z, leftTent.doorYaw, leftTent.radius, leftTent.height, cycle, phase + .7, fine)
     addHearthTent(knit, frame, ground, rightTent.x, rightTent.z, rightTent.doorYaw, rightTent.radius, rightTent.height, cycle, phase + 1.9, fine)
 
-    // 3. Main bow shelter festive arch banner + cozy interior corner present stacks.
+    // 3. Easter Egg 1 & 2 (drawn at all 3 details in lean LOD0 form so their solid colliders always match visuals).
+    addSnowYetiEasterEgg(knit, frame, ground, snowYeti.x, snowYeti.z, snowYeti.facing, cycle, phase, detail)
+    addCelebrationTreeEasterEgg(knit, frame, glow, ground, starTree.x, starTree.z, cycle, phase, detail)
+
+    // 4. Main bow shelter festive arch banner + cozy interior corner present stacks (detail > 0).
     if (detail > 0) {
       const primary = new THREE.Color(cycle.palette.primary)
       const secondary = new THREE.Color(cycle.palette.secondary)
@@ -792,12 +817,6 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
         const signR = new V(railX(.84), ground(railX(.84), railZ(.84)) + 2.26, railZ(.84))
         addGarlandSpan(knit, frame, glow, signL, signR, .18, 5, cycle, phase + 5.1)
       }
-
-      // 5. Easter Egg 1: Carved Snow-Yeti friend waving near the visitor sign & sleds!
-      addSnowYetiEasterEgg(knit, frame, ground, snowYeti.x, snowYeti.z, snowYeti.facing, cycle, phase)
-
-      // 6. Easter Egg 2: Miniature glowing celebration star-tree / shrine beside the present hut!
-      addCelebrationTreeEasterEgg(knit, frame, glow, ground, starTree.x, starTree.z, cycle, phase)
     }
 
     // 7. Silhouette-adapting glowing cultural lamps flanking the entrance, hut, and shelter!

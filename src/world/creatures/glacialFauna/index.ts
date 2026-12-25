@@ -627,6 +627,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       const pose = one.pose
       const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
       b.root.visible = distance < drawn * drawn
+      b.root.userData.dist2 = distance
       b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
       if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
@@ -639,6 +640,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     if (rider && carrier) {
       rider.root.visible = carrier.root.visible
+      rider.root.userData.dist2 = carrier.root.userData.dist2
       rider.root.userData.level = carrier.root.userData.level
       if (rider.root.visible) {
         driveRider(t, people, dt)

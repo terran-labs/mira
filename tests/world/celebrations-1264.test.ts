@@ -17,7 +17,7 @@ import {
 import type { YetiGathering } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { yeti } from '../../src/world/creatures/glacialFauna/yeti'
 import { YETI_FAMILY, YETI_RIDER } from '../../src/world/creatures/glacialFauna/yetiSpecies'
-import { createYetiCelebrationWardrobe, type YetiWardrobeTarget } from '../../src/world/creatures/glacialFauna/yetiCelebration'
+import { createYetiCelebrationWardrobe, YETI_OUTFIT_RANGE, type YetiWardrobeTarget } from '../../src/world/creatures/glacialFauna/yetiCelebration'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { trunkHeight } from '../../src/world/creatures/rig'
@@ -299,13 +299,17 @@ describe('Live festive Glacial Yeti village camp & wardrobe invariants (#1264)',
       }
     }
 
-    // Visibility sync respects Yeti visibility and LOD (< 2).
+    // Visibility sync uses its own YETI_OUTFIT_RANGE (75 m) independent of residentMid (level === 2),
+    // so visitors arriving ~53 m away see dressed Yetis on Minimal/Low/Medium presets too.
     targets[0].root.visible = true
-    targets[0].root.userData.level = 0
+    targets[0].root.userData.level = 2
+    targets[0].root.userData.dist2 = 53 * 53
     targets[1].root.visible = true
     targets[1].root.userData.level = 2
+    targets[1].root.userData.dist2 = (YETI_OUTFIT_RANGE + 5) ** 2
     targets[2].root.visible = false
     targets[2].root.userData.level = 0
+    targets[2].root.userData.dist2 = 10 * 10
     wardrobe.sync(xmas)
     expect(wardrobe.meshes[0].visible).toBe(true)
     expect(wardrobe.meshes[1].visible).toBe(false)
@@ -404,6 +408,34 @@ describe('Live festive Glacial Yeti village camp & wardrobe invariants (#1264)',
       expect(world.colliders.len()).toBe(1) // only the test car remains
     } finally {
       world.free()
+    }
+  })
+
+  it('draws every solid FESTIVE_CAMP_LAYOUT piece at all three details (0, 1, 2) for all 14 global holidays', () => {
+    const spots = Object.entries(FESTIVE_CAMP_LAYOUT) as [string, { x: number; z: number }][]
+    for (const cycle of CELEBRATION_CYCLES) {
+      const camp = createCampCelebration({ seed: 526290, mobile: true, ground: slopeGround, initialCycle: cycle })
+      try {
+        for (const detail of [0, 1, 2] as const) {
+          camp.update(10, .6, detail, cycle)
+          const hits = new Map<string, number>(spots.map(([k]) => [k, 0]))
+          camp.root.traverseVisible(node => {
+            if (!(node instanceof THREE.Mesh)) return
+            const pos = node.geometry.getAttribute('position')
+            for (let i = 0; i < pos.count; i++) {
+              const x = pos.getX(i), z = pos.getZ(i)
+              for (const [name, spot] of spots) {
+                if (Math.hypot(x - spot.x, z - spot.z) < 1.6) hits.set(name, (hits.get(name) ?? 0) + 1)
+              }
+            }
+          })
+          for (const [name] of spots) {
+            expect(hits.get(name), `${cycle.id} detail=${detail} must draw ${name}`).toBeGreaterThan(10)
+          }
+        }
+      } finally {
+        camp.dispose()
+      }
     }
   })
 })
