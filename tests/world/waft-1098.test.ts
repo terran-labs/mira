@@ -30,6 +30,16 @@ it('leaves an inaccessible grotto empty and admits a Buggy from the open side', 
   }
 })
 
+it('admits a Buggy between trees when neither straight approach is open', () => {
+  const clear = (x: number, z: number, radius: number) => Math.hypot(x, Math.abs(z) - 12) > 1 + radius
+  const plan = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2, clear)!
+  const { entry, eye } = plan
+  for (let i = 0; i <= 20; i++) {
+    const x = entry.x + (eye.x - entry.x) * i / 20, z = entry.z + (eye.z - entry.z) * i / 20
+    expect(clear(x, z, 1.5)).toBe(true)
+  }
+})
+
 it('keeps a fading trace on the same cap across a handover and a late join', () => {
   const make = () => planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
   const plan = make(), start = -plan.group.phase

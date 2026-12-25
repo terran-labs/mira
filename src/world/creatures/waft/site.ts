@@ -26,6 +26,28 @@ export function chooseGarden(seed: number, look: number, sites: readonly GrottoS
     const h = ground(x, z), wet = water(x, z)
     return Number.isFinite(wet) && h <= wet ? NaN : h
   }
+  // Sample the whole approach, including both ends and both wheel tracks.
+  function canDrive(nose: Point, entry: Point, vx: number, vz: number) {
+    const steps = Math.ceil(hypot(entry.x - nose.x, entry.z - nose.z))
+    let last = ground(nose.x, nose.z)
+    for (let i = 0; i <= steps; i++) {
+      const x = MathUtils.lerp(nose.x, entry.x, i / steps), z = MathUtils.lerp(nose.z, entry.z, i / steps)
+      const y = dry(x, z)
+      const left = dry(x + vz * halfBeam, z - vx * halfBeam)
+      const right = dry(x - vz * halfBeam, z + vx * halfBeam)
+      if (!Number.isFinite(y + left + right) || !clear(x, z, halfBeam + .1)) return false
+      if (abs(y - last) >= .38 || abs(y - left) >= .56 || abs(y - right) >= .56) return false
+      last = y
+    }
+    return true
+  }
+  function canSee(eye: Vector3, p: Point, top: number) {
+    for (let i = 1; i < 8; i++) {
+      const x = MathUtils.lerp(eye.x, p.x, i / 8), z = MathUtils.lerp(eye.z, p.z, i / 8)
+      if (ground(x, z) >= MathUtils.lerp(eye.y, top, i / 8) - .16 || !clear(x, z, .35)) return false
+    }
+    return true
+  }
   // Draw the order of the grottos once. A rejected site cannot change
   // another one's plants, species or order of preference.
   const order = sites.map(site => ({ site, rank: hash2(Math.round(site.x), Math.round(site.z), seed) }))
@@ -49,36 +71,34 @@ export function chooseGarden(seed: number, look: number, sites: readonly GrottoS
       const cx = (a.p.x + b.p.x) / 2, cz = (a.p.z + b.p.z) / 2
       for (const sign of [1, -1]) {
         const hx = sign * (a.p.z - b.p.z) / length, hz = sign * (b.p.x - a.p.x) / length
-        const at = (d: number) => ({ x: cx + hx * d, z: cz + hz * d })
-        const stop = at(6 + .3 * length), nose = at(6 + .3 * length - halfLength), entry = at(16)
-        if (hypot(stop.x - site.x, stop.z - site.z) > 12) continue
-        if (stems.some(s => distance(s.p, nose, entry) < s.radius + halfBeam)) continue
-        if (neighbours.some(s => distance(s.p, stop, a.p) < s.radius || distance(s.p, stop, b.p) < s.radius)) continue
-
-        // Check both wheel tracks, the driver's sight lines, then the
-        // whole strip swept by both bells, including their passing side.
-        let open = true, last = ground(nose.x, nose.z)
-        for (let d = 6 + .3 * length - halfLength; d <= 16 && open; d += 1) {
-          const { x, z } = at(d), y = dry(x, z)
-          const left = dry(x + hz * halfBeam, z - hx * halfBeam)
-          const right = dry(x - hz * halfBeam, z + hx * halfBeam)
-          open = abs(y - last) < .38 && abs(y - left) < .56 && abs(y - right) < .56 && clear(x, z, halfBeam + .1)
-          last = y
-        }
-        const eye = new Vector3(stop.x, ground(stop.x, stop.z) + 1.45, stop.z)
-        for (const { p, top } of [a, b]) {
-          for (let i = 1; open && i < 8; i++) {
-            const x = MathUtils.lerp(stop.x, p.x, i / 8), z = MathUtils.lerp(stop.z, p.z, i / 8)
-            open = ground(x, z) < MathUtils.lerp(eye.y, top, i / 8) - .16 && clear(x, z, .35)
-          }
-        }
-        for (let i = 0; open && i <= Math.ceil(length); i++) {
+        // Check the whole strip swept by both bells, including their passing side.
+        let safe = true
+        for (let i = 0; safe && i <= Math.ceil(length); i++) {
           const u = i / Math.ceil(length)
           const x = MathUtils.lerp(a.p.x, b.p.x, u), z = MathUtils.lerp(a.p.z, b.p.z, u)
           const low = Math.min(a.top, b.top)
-          open = dry(x - hx, z - hz) < low - .8 && clear(x - hx, z - hz, 2.12)
+          safe = dry(x - hx, z - hz) < low - .8 && clear(x - hx, z - hz, 2.12)
         }
-        if (open) return { site, plants: sign > 0 ? [a.p, b.p] : [b.p, a.p], eye, entry, neighbours }
+        if (!safe) continue
+
+        // Look for an oblique entrance if trees block the straight line.
+        for (const angle of [0, .42, -.42, .72, -.72]) {
+          const vx = hx * Math.cos(angle) + hz * Math.sin(angle)
+          const vz = hz * Math.cos(angle) - hx * Math.sin(angle)
+          const at = (d: number) => ({ x: cx + vx * d, z: cz + vz * d })
+          const entry = at(16)
+          for (const range of [6 + .3 * length, 5.5, 4.5]) {
+            const stop = at(range), nose = at(range - halfLength)
+            if (hypot(stop.x - site.x, stop.z - site.z) > 12) continue
+            if (stems.some(s => distance(s.p, nose, entry) < s.radius + halfBeam)) continue
+            if (neighbours.some(s => distance(s.p, stop, a.p) < s.radius || distance(s.p, stop, b.p) < s.radius)) continue
+
+            if (!canDrive(nose, entry, vx, vz)) continue
+            const eye = new Vector3(stop.x, ground(stop.x, stop.z) + 1.45, stop.z)
+            if (!canSee(eye, a.p, a.top) || !canSee(eye, b.p, b.top)) continue
+            return { site, plants: sign > 0 ? [a.p, b.p] : [b.p, a.p], eye, entry, neighbours }
+          }
+        }
       }
     }
   }
