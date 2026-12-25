@@ -28,6 +28,7 @@ import {
   type RailGap,
   type SpaceBaseArchetypeId,
   type SpaceBasePlan,
+  DOME_LANE,
   archRng,
   buildLandingArcRampPoints,
   buildStraightRampPoints,
@@ -90,7 +91,7 @@ function addCompanionBiosphere(
       guardRails: true, glowRim: true, railOpenings: [{ angle: angle + Math.PI, halfArc: opening(radius) }],
     },
     {
-      kind: 'dome', ...center, y: wing.y + 0.1, radius: domeRadius, subdivisions: 2, haloRing: true, biosphere,
+      kind: 'dome', ...center, y: wing.y + 0.1, radius: radius - DOME_LANE, subdivisions: 2, haloRing: true, biosphere,
     },
   )
   return Math.hypot(center.x, center.z) + radius
@@ -255,7 +256,7 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   primitives.push({
     kind: 'dome',
     x: bioX, y: upperY + 0.1, z: bioZ,
-    radius: bioRadius,
+    radius: bioDeckR - DOME_LANE,
     subdivisions: 2,
     haloRing: true,
     biosphere: makeBiosphere(next, seed ^ 0x51a7, bioRadius, palette.mist),
@@ -584,7 +585,7 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
     primitives.push({
       kind: 'dome',
       x: px, y: podY + 0.1, z: pz,
-      radius: satDomeR,
+      radius: satDeckR - DOME_LANE,
       subdivisions: 2,
       haloRing: true,
       biosphere: makeBiosphere(next, seed ^ (0x6701 + sIdx * 997), satDomeR, palette.mist),
@@ -827,7 +828,7 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
       primitives.push({
         kind: 'dome',
         x: ax, y: y + 0.1, z: az,
-        radius: annexDomeR,
+        radius: annexDeckR - DOME_LANE,
         subdivisions: 2,
         haloRing: true,
         biosphere: makeBiosphere(next, seed ^ 0x912d, annexDomeR, palette.mist),
@@ -1063,7 +1064,7 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
   primitives.push({
     kind: 'dome',
     x: fx, y: roofY + 0.1, z: fz,
-    radius: flankDomeR,
+    radius: flankDeckR - DOME_LANE,
     subdivisions: 3,
     haloRing: true,
     biosphere: makeBiosphere(next, seed ^ 0x77b2, flankDomeR, palette.mist),

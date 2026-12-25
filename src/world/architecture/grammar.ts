@@ -21,6 +21,13 @@ export const LEVIATHAN_ENVELOPE = {
   height: 3.1,
 } as const
 
+/**
+ * The lane (m) a dome leaves to the rail of the deck it stands on: longer than the longest truck (7.0 m). At 5.4 m, about
+ * a truck's own length, one that slid along the rail could turn across the lane with its nose on the glass and its tail
+ * on the rail, and neither reverse nor steering moved it (#1115).
+ */
+export const DOME_LANE = 7.4
+
 export type ArchMaterialRole =
   | 'shell'
   | 'deck'
