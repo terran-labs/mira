@@ -138,7 +138,7 @@ MOST_WAITING, MOST_PER_THREAD, MOST_SHARED = 8, 4, 24
 # A long limit alone says little: that day 201 of the 366 captures that asked for more than 20 minutes took less.
 # NEXUS_NIGHT is the hours, as in 0-7, or `off`.
 NIGHT, NIGHT_ZONE, LONG_S = os.environ.get('NEXUS_NIGHT') or '0-7', zoneinfo.ZoneInfo('America/Los_Angeles'), 1200
-MEASURES = re.compile(r'sweep|cost|bench|perf(?:ormance)?\b|\bfps\b|(?:frame|gpu)-?time', re.I)
+MEASURES = re.compile(r'sweep|cost|benchmark|perf(?:ormance)?\b|\bfps\b|(?:frame|gpu)-?time', re.I)
 KEEP_FREE = 4  # idle cores we leave alone
 RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room, or they would keep it waiting
 KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and somebody waits for each

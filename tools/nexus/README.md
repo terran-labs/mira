@@ -279,7 +279,7 @@ They start between midnight and 7:00 AM (America/Los_Angeles), and only when the
 |---|---|
 | Any `add cost` | A release operator's job, whatever it is |
 | A film with a `--limit` above 1200 | A film of 20 minutes or less |
-| A capture or a run with a `--limit` above 1200 whose name or command says sweep, cost, bench, perf, fps or frame time | The same with a `--limit` of 1200 or less, which is then stopped there |
+| A capture or a run with a `--limit` above 1200 whose name or command says sweep, cost, benchmark, perf, fps or frame time | The same with a `--limit` of 1200 or less, which is then stopped there |
 | Anything added with `--night` | Everything else, however long: 201 of the 366 captures that asked for more than 20 minutes that day took less |
 
 `add` says when a job is held, and `list` shows it as `waits for midnight`. No mark lifts it, and another Mac does not get

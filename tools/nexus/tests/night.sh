@@ -16,7 +16,7 @@ Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
 gone() { local n=0; until [ -e "$D/$1.json" ] || [ $n -gt 80 ]; do sleep 0.5; n=$((n + 1)); done; }
 echo operator-thread > "$H/mira-queue/operator"
 fill() { J a-cost cost 60 900 x; J a-film film 58 1800 'node cinema.mjs'; J a-sweep capture 56 2400 'node tools/wave-sweep.mjs'; J a-flag run 54 60 'node a.mjs' '"night":true'; J a-marked cost 52 900 x '"next":true'; }
-fill; J b-film film 9 1200 'node cinema.mjs'; J b-long capture 8 2400 'node tools/look.mjs'; J b-sweep run 7 600 'node tools/wave-sweep.mjs'; J b-op cost 6 900 x '"by":"operator-thread"'
+fill; J b-film film 9 1200 'node cinema.mjs'; J b-long capture 8 2400 'node tools/stone-bench-shots.mjs'; J b-sweep run 7 600 'node tools/wave-sweep.mjs'; J b-op cost 6 900 x '"by":"operator-thread"'
 export NEXUS_NIGHT=0-0
 Q list > "$H/day.txt"
 ( gone b-film; gone b-long; gone b-sweep; gone b-op; sleep 3; Q drain ) > /dev/null &
