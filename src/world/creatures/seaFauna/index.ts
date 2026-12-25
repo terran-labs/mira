@@ -12,11 +12,12 @@
 import type { TerrainData } from '../../terrain/generate'
 import { mountSeaFamily, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaStage } from './family'
 import { isTropicSea, planTropicSea, type TropicSeaPlan } from './world'
+import { reef } from './reef'
 
 export type TropicSeaPart = (stage: SeaStage, plan: TropicSeaPlan) => SeaCast<TropicSeaPlan>
 
 /** Every group of animals in the Tropic sea, in the order they are sculpted. */
-export const TROPIC_SEA: readonly TropicSeaPart[] = []
+export const TROPIC_SEA: readonly TropicSeaPart[] = [reef]
 
 /** Several parts as one cast. */
 function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPlan> {
