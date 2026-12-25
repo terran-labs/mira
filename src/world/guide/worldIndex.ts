@@ -111,6 +111,7 @@ const LANDMARKS: Record<Exclude<NonNullable<TerrainLandmark['kind']>, 'cavern'>,
   spring: ['Hot spring', 'water', 'pool geothermal', 18],
   ramp: ['Launch ramp', 'landmark', 'jump kicker stunt', 18],
   minor: ['Overlook', 'landmark', 'monolith arcade viewpoint', 18],
+  worldArch: ['World arch', 'landmark', 'ring gateway portal another world planet', 25],
 }
 const GEOGRAPHY: Record<GeographyKind, readonly [string, FindGroup, string]> = {
   range: ['Mountain range', 'peak', 'mountains peaks'], summit: ['Mountain', 'peak', 'peak summit top'],

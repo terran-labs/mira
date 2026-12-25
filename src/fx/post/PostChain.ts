@@ -63,6 +63,7 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
+import { glowMarked, markGlow } from './glowMark'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunGlare, coveredSunKept, coveredSunStep, easedDiscSeen, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
@@ -1250,6 +1251,7 @@ export class PostChain {
     this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined, undefined, volumeShare)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
     this.drewGraph = true
+    markGlow(spec.glowOn && u.bloom.value > 1e-4)
     try {
       const lowQuality = level !== undefined && level < 2
       const glassSelected = glassShaderSelected(this.isWebGPU(renderer), level)
@@ -1299,6 +1301,8 @@ export class PostChain {
       this.drewGraph = false
       this.setGraphEffectsActive(false)
       throw error
+    } finally {
+      markGlow(false)
     }
   }
 
@@ -2973,7 +2977,9 @@ export class PostChain {
       // Jimenez (2014) 13-tap Karis prefilter at quarter resolution without subpixel flicker (#537).
       const sampleExposed = (p: N) => {
         const clampedUv = p.clamp(vec2(0, 0), vec2(1, 1))
-        const mask = step(depth.sample(clampedUv).level(float(0)).r, float(0.99995))
+        const mask = step(depth.sample(clampedUv).level(float(0)).r, float(0.99995)).toVar()
+        // Nor does sky seen through an opening, which the opening marks (glowMark.ts).
+        If(glowMarked.greaterThan(0), () => { mask.mulAssign(min(scenePass.getTextureNode('output').sample(clampedUv).level(float(0)).a, float(1))) })
         return min(color.sample(clampedUv).level(float(0)).rgb.mul(u.exposure), vec3(hot)).mul(mask)
       }
       const glow: N = fastBloom(vec4(0, 0, 0, 1), u.bloom, u.bloomRadius, u.bloomThreshold, {

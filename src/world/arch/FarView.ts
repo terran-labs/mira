@@ -33,8 +33,8 @@
  * place: the sight line is always the screen's own, and the far eye's height is set so the far
  * sill falls on the near one (farSight.ts).
  *
- * Over the picture lies the opening's own surface, a still pool stood on edge (farPool.ts): near the ring
- * the sight line sways a little and this world's sky shows faintly in it. It is gone before a crossing.
+ * Over the picture lies the opening's own surface, a still pool stood on edge (farPool.ts): slow swells bend
+ * the next world, most near the ring, and carry broad bands of this world's sky, with the sun on a crest that faces it. It is gone before a crossing.
  *
  * Before the far ground is ready the opening shows the destination's own sky over its own
  * horizon haze, still and dim (available at once: the sky needs no terrain), and the ground
@@ -59,6 +59,7 @@ import {
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { qualityBudget, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
+import { glowShare, showsSky } from '../../fx/post/glowMark'
 import type { Grade } from '../../fx/post/looks'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
@@ -85,7 +86,7 @@ import {
 } from './contract'
 import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, emptyFarDay, farDaySteps, type FarDay } from './farAir'
 import { FAR_FADE_SECONDS, FAR_LAND_SECONDS, FAR_QUIET_SECONDS, copyFarHour, emptyFarHour, emptyFarNumbers, readFarHour, slideAir, slideNumbers, slideSky } from './farHour'
-import { FarPool, poolSurface } from './farPool'
+import { FarPool, POOL_OVER_DARK, POOL_STEEPEST, poolSurface, throughPool } from './farPool'
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farDeckStone, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import {
@@ -140,6 +141,18 @@ const HOLD_BEHIND = 24
 const HOLD_AT_ONCE = 1.5
 /** How long the light of a vehicle's passing runs over the opening, seconds, and how near the ring it may begin, as a share of its radius. */
 const SHIMMER_SECONDS = 1.8, SHIMMER_WITHIN = 0.9
+/**
+ * This world's horizon as the opening's surface mirrors it: how much brighter it stands than the sky lamp's even
+ * light, and the least and the most it is, exposed; how bright the sky overhead is beside it; and how much deeper in colour each is.
+ */
+const HORIZON_GAIN = 8, HORIZON_LEAST = 0.16, HORIZON_MOST = 1, ZENITH_SHARE = 0.4, HORIZON_DEEP = 2.4, ZENITH_DEEP = 1.7
+const brightness = (c: THREE.Color): number => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+/** `to`: the colour `from` as bright as it is and its hue `much` times as deep. */
+function deeper(to: THREE.Color, from: THREE.Color, much: number): THREE.Color {
+  const was = brightness(from)
+  to.setRGB(Math.max(from.r, 0) ** much, Math.max(from.g, 0) ** much, Math.max(from.b, 0) ** much)
+  return to.multiplyScalar(was / Math.max(brightness(to), 1e-9))
+}
 /** The far cloud's puffs, pixels round the bearing and up from the horizon, stepped as the sky table is. */
 const PUFFS_WIDTH = 1024, PUFFS_HEIGHT = 128
 
@@ -511,11 +524,17 @@ export class FarView {
   private readonly pool = new FarPool()
   private readonly uPool: N = uniform(new THREE.Vector2(0, 0))
   private readonly uPoolBeat: N = uniform(new THREE.Vector3())
+  /** Metres a pixel at the opening. */
+  private readonly uPoolGrain: N = uniform(0.05)
+  /** This world's sky overhead and at its horizon, and its sun, all as this frame's exposure has them; and the way to that sun in the opening's plane. */
   private readonly uPoolSky: N = uniform(new THREE.Color(0, 0, 0))
-  private readonly uPoolGround: N = uniform(new THREE.Color(0, 0, 0))
+  private readonly uPoolHorizon: N = uniform(new THREE.Color(0, 0, 0))
+  private readonly uPoolShine: N = uniform(new THREE.Color(0, 0, 0))
+  private readonly uPoolSun: N = uniform(new THREE.Vector2(0, 0))
   private readonly lessMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
   /** This world's sky light, and frames until it is looked for again where there is none. */
   private skyLamp: THREE.HemisphereLight | null = null
+  private sunLamp: THREE.DirectionalLight | null = null
   private lampLook = 0
   private readonly uDim: N = uniform(0)
   // The light as the opening shows it: its sky, that sky's sun and exposure, and the horizon to the sun's side.
@@ -551,6 +570,7 @@ export class FarView {
   private readonly m4 = new THREE.Matrix4()
   private readonly toScreen = new THREE.Matrix3()
   private readonly v2d = new THREE.Vector2()
+  private readonly tint = new THREE.Color()
   private readonly v = new THREE.Vector3()
   private readonly v2 = new THREE.Vector3()
   private readonly v3 = new THREE.Vector3()
@@ -873,6 +893,7 @@ export class FarView {
   update(camera: THREE.PerspectiveCamera, nearArchPose: PortalPose, dt: number): void {
     if (this.disposed) return
     const mesh = this.apertureMesh
+    showsSky(this, false)
     const want = this.tierOf()
     if (want !== this.tier) { this.tier = want; this.buildTier() }
     else if (this.plane && this.widest !== archFarPixels.value) this.sizePlane(this.plane)
@@ -915,6 +936,7 @@ export class FarView {
       this.sphere.center.set(p[0], p[1], p[2])
       if (!this.frustum.intersectsSphere(this.sphere)) return
     }
+    showsSky(this, true)
 
     this.prepare()
     this.pump()
@@ -986,7 +1008,9 @@ export class FarView {
       left: 1 - this.shimmerAge / SHIMMER_SECONDS, calm: this.lessMotion?.matches === true,
     })
     this.uPool.value.set(this.pool.lean, this.pool.mirror); this.uPoolBeat.value.fromArray(this.pool.beat)
-    this.mirrorSky()
+    const rows = this.renderer.getDrawingBufferSize?.(this.v2d.set(0, 0)).y
+    this.uPoolGrain.value = rows ? 2 * Math.max(Math.hypot(a, b, depth), 1) / (camera.projectionMatrix.elements[5] * rows) : 0.05
+    this.mirrorSky(exposure)
     const turned = this.shownFront !== this.front
     // Every line of sight goes through the opening, under its crown, until the view is held over the screen.
     this.trimGround(sill + (filling ? Math.max(H, over) : H), Math.max(FAR_PICTURE_BACK, filling ? Math.hypot(a, depth) : 0))
@@ -1050,7 +1074,7 @@ export class FarView {
     // A low rate picture is read until the next one: it takes in what the opening will uncover by then.
     const pad = WINDOW_PAD + (this.tier === FAR_VIEW_LOW_RATE ? Math.min(0.35, speed * FAR_LOW_RATE_INTERVAL * 1.3 / Math.max(depth, 1)) : 0)
     // And what a sight line that leans on the opening's surface sees past its edge.
-    const lean = this.pool.lean * 1.3 * (1 + Math.max(left * left, right * right) + Math.max(top * top, bottom * bottom))
+    const lean = this.pool.lean * POOL_STEEPEST
     const px = (right - left) * pad + lean, py = (top - bottom) * pad + lean
     left -= px; right += px; top += py; bottom -= py
     if (fill > 0) {
@@ -1083,15 +1107,34 @@ export class FarView {
     this.shownFront = this.front
   }
 
-  /** What the opening's surface has to mirror: this world's sky and ground, as bright as its own sky light has them (Environment.ts). None in a bare test scene. */
-  private mirrorSky(): void {
+  /**
+   * What the opening's surface has to mirror: this world's sky and sun, exposed as this frame is. The lamp
+   * (Environment.ts) has the sky's light spread over all of it. The sky itself is brighter, most at the horizon,
+   * and deeper in colour, which is read off the game's own frame of a clear day. On a world with next to no sky the
+   * ring's own light is there, for a surface that nothing lights could not be seen. None in a bare test scene.
+   */
+  private mirrorSky(exposure: number): void {
     if (!this.skyLamp?.parent && this.lampLook-- <= 0) {
-      this.skyLamp = (this.apertureMesh.parent?.children.find(o => (o as THREE.HemisphereLight).isHemisphereLight) as THREE.HemisphereLight | undefined) ?? null
+      const lamps = this.apertureMesh.parent?.children
+      this.skyLamp = (lamps?.find(o => (o as THREE.HemisphereLight).isHemisphereLight) as THREE.HemisphereLight | undefined) ?? null
+      this.sunLamp = (lamps?.find(o => (o as THREE.DirectionalLight).isDirectionalLight) as THREE.DirectionalLight | undefined) ?? null
       this.lampLook = this.skyLamp ? 0 : 120
     }
-    const lamp = this.skyLamp, k = (lamp?.intensity ?? 0) / Math.PI
+    const lamp = this.skyLamp, sun = this.sunLamp, horizon: THREE.Color = this.uPoolHorizon.value, high: THREE.Color = this.uPoolSky.value
     if (!lamp) return
-    this.uPoolSky.value.copy(lamp.color).multiplyScalar(k); this.uPoolGround.value.copy(lamp.groundColor).multiplyScalar(k)
+    horizon.copy(lamp.color).multiplyScalar(lamp.intensity / Math.PI * exposure * HORIZON_GAIN)
+    const bright = brightness(horizon)
+    deeper(horizon, horizon, HORIZON_DEEP)
+    if (bright < HORIZON_LEAST) horizon.add(this.tint.copy(this.glow).multiplyScalar((HORIZON_LEAST - bright) / Math.max(brightness(this.glow), 1e-3)))
+    else if (bright > HORIZON_MOST) horizon.multiplyScalar(HORIZON_MOST / bright)
+    deeper(high, horizon, ZENITH_DEEP).multiplyScalar(ZENITH_SHARE)
+    const shine: THREE.Color = this.uPoolShine.value, way = this.v
+    if (!sun) { shine.setRGB(0, 0, 0); return }
+    way.copy(sun.position).sub(sun.target.position).normalize()
+    this.uPoolSun.value.set(way.dot(this.uR.value), way.dot(this.uU.value))
+    // Its colour, and no brighter than a full day's: a moon's glint is a faint one.
+    shine.copy(sun.color).multiplyScalar(sun.intensity * exposure / Math.PI)
+    shine.multiplyScalar(1 / Math.max(shine.r, shine.g, shine.b, 1))
   }
 
   /** The far arch's frame on the face the driver comes out of, in the far scene, whose origin is that arch's ground point: small numbers, exact at any world size. */
@@ -1196,6 +1239,7 @@ export class FarView {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    showsSky(this, false)
     unregisterAcrossWater(this.apertureMesh)
     this.apertureMesh.removeFromParent()
     this.worker?.terminate()
@@ -2246,7 +2290,7 @@ export class FarView {
     return from.mul(sheen.mul(sheen).mul(rim).mul(float(1).sub(out.mul(0.5))).mul(this.uShimmer.w))
   }
 
-  /** The far picture along this pixel's sight line, as light for the main scene. `opening`: in its ring, not held over the screen. Call inside an `Fn`. */
+  /** The far picture along this pixel's sight line, as light for the main scene, and in `a` how much of it may glow. `opening`: in its ring, not held over the screen. Call inside an `Fn`. */
   private picture(opening = false): N {
     const { plane, layers, spare } = this
     // The sight line as the screen has it. The opening is drawn bent round this world's planet, so
@@ -2256,11 +2300,12 @@ export class FarView {
     const sight = normalize(cameraWorldMatrix.mul(vec4(view, 0)).xyz).toVar()
     // In the opening's frame: across, up, and through it.
     const across = dot(sight, this.uR).toVar(), up = dot(sight, this.uU).toVar(), out = max(dot(sight, this.uN).negate(), 1e-4).toVar()
-    // From here on the sight line is the one that leans on the opening's surface, and the surface's own light waits to be laid on top.
-    const mirrored: N = vec3(0, 0, 0).toVar()
+    // From here on the sight line is the one that leans on the opening's surface. The light on that surface, and in `a` how much of the picture it covers, waits to be laid over it.
+    const onSurface: N = vec4(0, 0, 0, 0).toVar(), gather: N = float(1).toVar()
     if (opening) If(this.uPool.y.greaterThan(0), () => {
-      const surface = poolSurface(positionGeometry.xy, across, up, out, this.uPool, this.uPoolBeat, this.uPoolSky, this.uPoolGround), lean: N = surface.lean.toVar()
-      mirrored.assign(surface.light)
+      const surface = poolSurface(positionGeometry.xy, up, out, { pool: this.uPool, beat: this.uPoolBeat, grain: this.uPoolGrain, high: this.uPoolSky, low: this.uPoolHorizon, sun: this.uPoolSun, shine: this.uPoolShine })
+      const lean: N = surface.lean.toVar()
+      onSurface.assign(vec4(surface.light, surface.cover)); gather.assign(surface.gather)
       sight.addAssign(this.uR.mul(lean.x).add(this.uU.mul(lean.y))); across.addAssign(lean.x); up.addAssign(lean.y)
     })
     let far: N
@@ -2292,11 +2337,30 @@ export class FarView {
       })
     })
     if (opening) If(this.uShimmer.w.greaterThan(0), () => { light.addAssign(this.shimmerLight(across, out)) })
+    // The surface's own light is laid over it here, before the bend: that turns a bright sky into light so lopsided that anything mixed with it after would come out yellow.
+    // None of it feeds this world's glow, however strong it is set: over the far land too, only that land's own light may.
+    const quiet: N = open.toVar()
+    if (opening) If(this.uPool.y.greaterThan(0), () => {
+      light.assign(throughPool(light, { gather, cover: onSurface.a, light: onSurface.rgb }))
+      const measure = vec3(0.2126, 0.7152, 0.0722)
+      quiet.assign((mix as N)(open, 1, clamp(dot(onSurface.rgb, measure).div(max(dot(light, measure), 1e-4)), 0, 1)))
+    })
     // Bent the other way from this world's colour grade, which the whole frame is about to go through, to the far world's own.
     const own = texture3D(this.gradeTex, encodeFar(light).mul((FAR_GRADE_SIDE - 1) / FAR_GRADE_SIDE).add(0.5 / FAR_GRADE_SIDE), float(0)).rgb
-    const seen = decodeFar(own).mul(this.uGain).mul(this.uDim.mul(this.uDim))
-    // Over the view lie the light of a vehicle's passing and the surface's faint mirror. Only between destinations does the opening hold a little of the frame's own light.
-    return seen.add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05))).add(mirrored)
+    const shows: N = this.uDim.mul(this.uDim), seen = decodeFar(own).mul(shows)
+    // Only between destinations does the opening hold a little of the frame's own light, and the surface alone, as it lies over a black sky.
+    const between: N = onSurface.rgb.mul(float(1).sub(shows)).mul(POOL_OVER_DARK)
+    return vec4(seen.add(between).mul(this.uGain).add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05))), glowShare(quiet))
+  }
+
+  /**
+   * Lay a material's pixels down as they are, alpha and all: that is the glow's mark (glowMark.ts), and
+   * no opacity. Not `NoBlending`, for which the weather's fog would take a mark of 0 for a pixel unseen.
+   */
+  private laid(m: THREE.Material): void {
+    m.blending = THREE.CustomBlending
+    m.blendSrc = THREE.OneFactor
+    m.blendDst = THREE.ZeroFactor
   }
 
   /** The opening in its frame. */
@@ -2306,8 +2370,13 @@ export class FarView {
     m.transparent = true
     m.depthWrite = true
     m.side = THREE.FrontSide
+    this.laid(m)
     if (this.curve) applyCurve(m)
-    m.colorNode = Fn(() => vec4(this.picture(true), this.uAlpha))()
+    m.colorNode = Fn(() => {
+      // At the far end of its range it comes pixel by pixel: there is no see-through to be had.
+      If((interleavedGradientNoise as N)(screenCoordinate.xy).greaterThanEqual(this.uAlpha), () => { Discard() })
+      return this.picture(true)
+    })()
     return m
   }
 
@@ -2328,6 +2397,7 @@ export class FarView {
     m.depthWrite = !wipe
     m.side = THREE.DoubleSide
     m.forceSinglePass = true
+    this.laid(m)
     if (this.curve) applyCurve(m)
     const square = attribute('farSquare', 'vec2'), open = smoothstep(0, 1, this.uFill)
     // The depth of a point straight ahead, whichever way the renderer's depth runs. The wipe is a hair nearer.
@@ -2336,7 +2406,7 @@ export class FarView {
     m.vertexNode = vec4(at.xy, ahead.z.div(ahead.w).mul(at.w), at.w)
     m.colorNode = Fn(() => {
       If((interleavedGradientNoise as N)(screenCoordinate.xy.add(this.uGrain)).lessThan(this.uDissolve), () => { Discard() })
-      return vec4(this.picture(), 1)
+      return this.picture()
     })()
     return m
   }
