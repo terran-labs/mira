@@ -660,6 +660,14 @@ on the Fold8 at High the synchronous build of 165 draws' pipelines held the GPU 
 lobby stood frozen for about 16 s after it appeared (4 December 2026, `window.miraStartup`).
 The WebGL 2 path has no asynchronous request and draws as before.
 
+**The lobby opens before the first world exists.** The loading screen lifts as soon as the lobby can
+be used. The terrain worker makes the first world's ground, and the main thread builds the rest a piece
+at a time with a frame of the lobby between pieces (`src/world/terrain/firstWorld.ts`, #866, 24 December
+2026). A piece ends at the first pause after 10 ms while nobody waits, and after 100 ms once a player has
+asked to enter. A new part of the world gives the build a pause (`yield`) before any work that would hold
+the lobby still, and every other caller runs the same steps at once. A tap on another world drops the
+build and makes the tapped world the first one. A plain first visit builds the public world it enters.
+
 Cold entry overlaps tread hull preparation with fleet prefetch and staging, then joins that work before it needs the vehicle draw (#151, 12 December 2026).
 
 The next cold entry update defers helper passes through covered pipeline discovery and skips shader branches and vehicle warm paths the selected level does not use (#151, 13 December 2026).
