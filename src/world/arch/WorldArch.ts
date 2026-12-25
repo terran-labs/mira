@@ -357,8 +357,8 @@ export class WorldArch implements System {
   get farDrawn(): boolean { return this.hold?.built ?? true }
 
   prepareWorldDraw(): void {
-    // The rebuild starts after the crossing's own frame, whose draw is the dearest: the terrain
-    // still says it is ready in it.
+    // The rebuild starts after the crossing's own frame, whose draw is the dearest. The terrain is not ready
+    // from the moment it is asked for one, but only `awaitingGround` says that the ground is still the near world's.
     const finished = !this.awaitingGround && this.terrain.ready !== false
     this.hold?.beforeDraw(finished)
     // Only behind a far view that is truly on screen: without one the world must be seen.
