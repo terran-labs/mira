@@ -1,0 +1,6 @@
+H=$(mktemp -d $TOP/held.XXXX); export HOME=$H PATH=$H/bin:$PATH; mkdir -p $H/bin $H/mira-runner $H/mira-queue/waiting
+printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n55 20 25 1 1 1\\n"\n' > $H/bin/iostat; chmod +x $H/bin/iostat
+for s in suite capture run cost rest; do printf '#!/bin/bash\nsleep 6; echo "NEXUS CAPTURE DONE x rc=0 wall=1s"\n' > $H/mira-runner/nexus-$s.sh; done
+N=$(date +%s); J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"b\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\"],\"added\":$((N - $3 * 60))}" > $H/mira-queue/waiting/$1.json; }
+J first-capture capture 60; J old-suite suite 50; J young-capture capture 5; J young-run run 1; J run-b run 1; J run-c run 1
+python3 -I $NEW work --hours 0.011 --memory 40

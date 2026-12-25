@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { vehicleShading } from '../../src/core/quality'
 import { createLiquidState } from '../../src/vehicles/lava'
+import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from '../../src/vehicles/rey/params'
 import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculpt, type ReySculptJoints } from '../../src/vehicles/rey/sculpt'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
@@ -38,6 +39,49 @@ function rig() {
 }
 
 describe('Rey sculpt', () => {
+  it('keeps both cuff openings flush with the shins from standing through a board landing', () => {
+    const rider = new ReyRig()
+    const size = reyBootSize.value
+    try {
+      for (const level of [0, 1, 2] as const) {
+        rider.setDetail(level)
+        const body = rider.object.getObjectByName(`rey-sculpt-${level}`)!.getObjectByName('rey-sculpt-body') as T.SkinnedMesh
+        const { position, skinIndex } = body.geometry.attributes
+        const vertices = Array.from({ length: position.count }, (_, i) => i)
+        const bones = body.skeleton.bones
+        const ankles = bones.filter(b => b.matrix.elements[13] === rider.leftLeg.ankle.position.y)
+        expect(ankles).toHaveLength(2)
+        const pairs = ankles.flatMap(bone => {
+          const knee = bones.indexOf(bone.parent as T.Bone), ankle = bones.indexOf(bone)
+          // The suit ends at the cuff. Match both sides of the entire seam in bind space.
+          const shin = vertices.filter(i => skinIndex.getX(i) === knee)
+          const bottom = Math.min(...shin.map(i => position.getY(i)))
+          const seam = vertices.filter(i => Math.abs(position.getY(i) - bottom) < 1e-6)
+          const ends = seam.filter(i => skinIndex.getX(i) === knee)
+          const rim = seam.filter(i => skinIndex.getX(i) === ankle)
+          expect(ends.length).toBeGreaterThanOrEqual(3)
+          expect(rim).toHaveLength(ends.length)
+          return ends.map((i, j) => [i, rim[j]])
+        })
+        const a = new T.Vector3(), b = new T.Vector3()
+        for (const scale of [reyBootSize.def.min!, reyBootSize.def.default, reyBootSize.def.max!]) {
+          params.set(reyBootSize.def.id, scale)
+          for (const [boardBlend, crouch] of [[0, 0], [1, 0], [1, .5], [1, 1]]) {
+            const speed = boardBlend * 10
+            rider.update({ dt: 1 / 60, speed, forwardSpeed: speed, lateralSpeed: 0, verticalSpeed: 0,
+              steer: 0, grounded: true, boardBlend, bankRad: 0, glideBlend: 0, towed: false, crouch, reset: true })
+            rider.object.updateMatrixWorld(true)
+            const gaps = pairs.map(([i, j]) => body.getVertexPosition(i, a).distanceTo(body.getVertexPosition(j, b)))
+            expect(Math.max(...gaps), `LOD ${level}, size ${scale}, board ${boardBlend}, crouch ${crouch}`).toBeLessThan(.0001)
+          }
+        }
+      }
+    } finally {
+      params.set(reyBootSize.def.id, size)
+      rider.dispose()
+    }
+  })
+
   it('uses a shared vertex color lookup only for the near head and middle showroom meshes', () => {
     const sceneRoot = new T.Group()
     sceneRoot.userData.vehicleHeat = createLiquidState()

@@ -10,6 +10,7 @@ import { graniteMaterial } from './graniteBoulders/surface'
 import { terrainSnowHeight } from './alpineIce'
 import { zoneTop } from './elevationZones'
 import { zoneSnowLine, zoneSnowOn } from './elevationZonesShader'
+import { drain, type SliceStep } from '../../core/sliced'
 import { alpineRevision } from './settings'
 import type { HeightSampler } from './sampler'
 import type { ShoreBoulder, ShoreForm } from './shoreBoulderLayout'
@@ -88,6 +89,10 @@ export class ShoreBoulders {
   }
 
   rebuild(stones: readonly GraniteInstance[], size: number, sampler?: HeightSampler): void {
+    drain(this.rebuildSteps(stones, size, sampler))
+  }
+
+  *rebuildSteps(stones: readonly GraniteInstance[], size: number, sampler?: HeightSampler): Generator<SliceStep, void> {
     this.clear()
     this.size = size
     // Same switch as the ground shader. Keep the no-snow sentinel even on
@@ -134,6 +139,7 @@ export class ShoreBoulders {
         freezeMatrix(mesh)
         this.group.add(mesh)
         levels.push({ mesh, water, ground })
+        yield
       }
     }
     markStaticCurveTree(this.group)
@@ -141,6 +147,35 @@ export class ShoreBoulders {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     for (const batch of this.batches.values()) for (const level of batch.levels) yield level.mesh
+  }
+
+  /**
+   * Before a covered draw: give every level with no stone in reach one stone to draw (#1045). A
+   * mesh with no instances is not drawn, so the cover builds only what the levels in reach need.
+   * The levels share one shader graph for each pass (six attributes and the instance matrix stay
+   * within three's eight vertex buffers), but only the finest boulder levels cast a shadow, and
+   * they are empty unless a boulder is close: their sun cascade depth shaders would first be
+   * built in view. The next update() puts back what is really in reach.
+   */
+  prepareCovered(): void {
+    for (const { list, levels, poses, planes } of this.batches.values()) {
+      if (!list.length) continue
+      for (const { mesh, water, ground } of levels) {
+        if (mesh.count > 0) continue
+        const p = planes[0], s = list[0]
+        mesh.setMatrixAt(0, poses[0].setPosition(s.x, s.y, s.z))
+        ground.setXYZW(0, p.x, p.y, p.z, p.w - p.x * s.x - p.z * s.z)
+        water.setX(0, s.waterY ?? 0)
+        mesh.count = 1
+        mesh.instanceMatrix.clearUpdateRanges()
+        water.clearUpdateRanges()
+        ground.clearUpdateRanges()
+        mesh.instanceMatrix.needsUpdate = true
+        water.needsUpdate = true
+        ground.needsUpdate = true
+      }
+    }
+    this.lastCamX = NaN
   }
 
   update(camX: number, camZ: number): void {

@@ -25,6 +25,7 @@
  * 5. Stride follows speed, so steps shorten as an animal pulls up. `pose.ts` keys footfalls to
  *    distance along the path: a planted foot is one fixed world point until it lifts.
  */
+import { drain, type SliceStep } from '../../core/sliced'
 import { hash2, subSeed } from '../terrain/noise'
 
 /** Everything a ground animal does. There is no fear state because none exists. */
@@ -946,5 +947,15 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
 }
 
 export function planCreatures(world: CreatureWorld, groups: readonly GroupSpec[]): CreaturePlan {
-  return { groups: groups.map(spec => planGroup(world, spec)) }
+  return drain(planCreatureSteps(world, groups))
+}
+
+/** `planCreatures`, one group at a time. */
+export function* planCreatureSteps(world: CreatureWorld, groups: readonly GroupSpec[]): Generator<SliceStep, CreaturePlan> {
+  const planned: CreaturePlan['groups'][number][] = []
+  for (const spec of groups) {
+    planned.push(planGroup(world, spec))
+    yield
+  }
+  return { groups: planned }
 }
