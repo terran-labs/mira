@@ -369,12 +369,13 @@ async function readRecord({ root, out, state, memory, start }) {
   // While the list of closed places is newer than the reading, a branch that stands on a commit of a closed place does not say
   // so yet. Then no line is offered or looked up and Nexus is not asked: what is once on a public issue cannot be taken back.
   if (!marked) for (const w of all) w.bundle = null
-  // Work that a line may say was dropped: on its issue, or on the ledger's own for a preview join, which has none.
-  const loosed = marked ? all.filter((w) => w.unpushed && w.head && !w.old && !w.closed && !w.bundleHeld && !NEVER_PUSHED.test(w.branch ?? '')) : []
+  // Work that a line may say was dropped: on its issue, or on the ledger's own, #1063, for a preview join, which has none, and for
+  // the hundreds of older rows, whose issues are not all asked for.
+  const loosed = marked ? all.filter((w) => w.unpushed && w.head && !w.closed && !w.bundleHeld && !NEVER_PUSHED.test(w.branch ?? '')) : []
   for (const w of loosed) w.deleted = Boolean(w.branch && / was deleted on origin on /.test(w.heldBecause ?? '') && !onGitHubNow?.has(w.branch))
   // A branch kept on this Mac on purpose, by a line on its issue. No branch on GitHub may have led to that issue. Asked one by one, as above.
   const own = all.filter((w) => w.branch && w.bundle && w.unpushed && !w.old && !w.closed), here = []
-  await pool([...new Set([...own.map((w) => w.issue), ...loosed.map((w) => w.issue), loosed.length && 1063])].filter((n) => n && text && !text.has(n)), async (n) => {
+  await pool([...new Set([...own.map((w) => w.issue), ...loosed.filter((w) => !w.old).map((w) => w.issue), loosed.length && 1063])].filter((n) => n && text && !text.has(n)), async (n) => {
     try { for (const [number, found] of await issueText(root, [n])) here.push([number, found]) } catch (error) { if (!/Could not resolve/.test(error.message)) problems.push({ source: 'the issue text', text: `Nobody could read whether a line on #${n} parks or drops work: ${why(error)}.` }) }
   }, 3)
   const saying = (read) => [...text ?? [], ...here].flatMap(([issue, found]) => read(found.comments).map((l) => ({ ...l, issue }))).sort((x, y) => y.at - x.at)
@@ -384,7 +385,7 @@ async function readRecord({ root, out, state, memory, start }) {
   for (const w of loosed) {
     w.dropped = drops.find((l) => w.head.startsWith(l.tip)) ?? null
     const there = w.dropped && [w.dropped.branch, w.branch].find((name) => onGitHubNow?.has(name))
-    if (w.dropped) w.still = !onGitHubNow ? 'nobody could read which branches are on GitHub' : there ? `${there} is still on GitHub` : null
+    if (w.dropped) w.still = !onGitHubNow ? 'nobody could read which branches are on GitHub' : there ? `${there} is still on GitHub, or this checkout still remembers it (git fetch origin --prune)` : null
   }
   const asking = [...new Set([...own.filter((w) => w.parked).map((w) => w.bundle), ...loosed.filter((w) => w.dropped && !w.still).map((w) => w.dropped.file)])]
   const heads = asking.length ? await bundleHeads(out, asking) : new Map()

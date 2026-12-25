@@ -149,11 +149,13 @@ export const NEVER_PUSHED = /^(main|master|HEAD)$|^release\//
 /**
  * Work somebody decided to drop: Dropped: `<tip>` on `<branch>` (<reason>; bundle `<file>`). The file is only a name, to be looked
  * for in the rescue folder on Nexus: a comment on a public issue never says where to look, nor holds what a shell would read.
+ * The branch is named as GitHub names it, however git printed it: `origin/x`, which no list of GitHub's holds, would pass for gone.
  */
 export function droppedLines(comments) {
   return linesOf('Dropped', comments).flatMap((line) => {
     const said = /^([^<>]{10,}?)\s*[;,]\s*bundle\s+`?(\w[\w.-]*\.bundle)`?$/.exec(line.why)
-    return said && !NEVER_PUSHED.test(line.branch) ? [{ ...line, why: said[1], file: said[2] }] : []
+    const branch = line.branch.replace(/^refs\/(heads|remotes)\//, '').replace(/^origin\//, '')
+    return said && !NEVER_PUSHED.test(branch) ? [{ ...line, branch, why: said[1], file: said[2] }] : []
   })
 }
 
@@ -322,7 +324,7 @@ export function judge(record, overrides = {}) {
     const drop = !w.closed && w.unpushed && w.dropped, kept = drop && (w.still || notSaved(w, w.droppedHeads)), dropped = Boolean(drop && !kept)
     const level = dropped ? 'done' : parked ? 'parked' : w.closed || onlyShut ? 'watch' : w.old ? 'older' : w.backedUp ? (missed ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
     add({ key: diskKey(w), closed: w.closed || undefined, backlog: level === 'red' ? before(diskKey(w), w, at) : null, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
-      notes: [dropped && `${drop.by ?? 'Somebody'} wrote that on issue #${drop.issue} ${when(drop.at)}. The bundle on Nexus holds this tip, and ${drop.branch} is gone from GitHub.`, kept && `The line on issue #${drop.issue} does not settle it: ${kept}.`,
+      notes: [dropped && `${drop.by ?? 'Somebody'} wrote that on issue #${drop.issue} ${when(drop.at)}. The bundle on Nexus holds this tip, and ${drop.branch} is gone from GitHub.${w.branch && w.branch !== drop.branch ? ` Here the branch is called ${w.branch}.` : ''}`, kept && `The line on issue #${drop.issue} does not settle it: ${kept}.`,
         !dropped && parked && `${line.by ?? 'Somebody'} wrote that on issue #${line.issue} ${when(line.at)}. The bundle on Nexus holds this tip.`, but && `The line on issue #${line.issue} does not park it: ${but}.`,
         level === 'red' && w.unpushed && w.bundle && w.branch && w.issue && !w.unread && !w.files && !w.untracked && `When it stays on this Mac on purpose, this line on issue #${w.issue} parks it: Parked: \`${w.head.slice(0, 9)}\` on \`${w.branch}\` (local on purpose: <why>; bundle \`${w.bundle.split('/').at(-1)}\`)`,
         level === 'red' && w.deleted && !w.unread && !w.files && !w.untracked && `When it was dropped on purpose, this line on issue #${w.issue ?? 1063} settles it: Dropped: \`${w.head.slice(0, 9)}\` on \`${w.branch}\` (<why>; bundle \`${w.bundle?.split('/').at(-1) ?? '<file>'}\`)`,
@@ -335,7 +337,7 @@ export function judge(record, overrides = {}) {
       reasons: [dropped ? { kind: 'dropped', text: `Dropped on purpose. ${drop.why}` } : parked ? { kind: 'parked', text: `On this Mac only, on purpose. ${line.why}` } : { kind: 'one-disk', text: safe && saved && (w.old || w.unpushed) ? `Backed up, undecided: ${saved}, ${[bundled, w.copied].filter(Boolean).join(', ') || w.backedUp}.` : w.backedUp && saved ? `${saved}, copied: ${w.backedUp}.` : `${bundled ? `Backed up: ${commits}, ${bundled}. ` : ''}On this disk only: ${bundled ? files : what}.` }], safe: Boolean(safe),
       // A push is only ever the rescue's own, of a commit it has looked through: this repository is public. The
       // command is not shown, because nobody runs it before the coordinator says so (24 December 2026).
-      next: dropped || parked ? '' : w.closed ? 'Nothing: it is held on purpose.' : onlyShut ? (shut ? 'Nothing: what is left there must not be committed.' : 'Look through it, then delete it when nobody needs it.') : w.unpushed && w.push === 'ready' ? 'The local rescue has looked through it and can push it, when the coordinator says so.' : w.unpushed && w.push === 'held' ? `Not to be pushed as it is: ${w.heldBecause}.`
+      next: dropped ? `${w.path.startsWith('/') ? 'The worktree' : 'The local branch'} can go${w.ignored?.all ? ' once somebody has looked at what git ignores there' : ''}: the bundle holds its commits.` : parked ? '' : w.closed ? 'Nothing: it is held on purpose.' : onlyShut ? (shut ? 'Nothing: what is left there must not be committed.' : 'Look through it, then delete it when nobody needs it.') : w.unpushed && w.push === 'ready' ? 'The local rescue has looked through it and can push it, when the coordinator says so.' : w.unpushed && w.push === 'held' ? `Not to be pushed as it is: ${w.heldBecause}.`
         : w.unpushed ? `node tools/local-rescue.mjs --only ${w.branch ?? w.path}`
         : copies ? `Ask the coordinator before anybody commits from ${w.path}: ${copies} of its files must not leave this Mac.`
         : `Commit and push from ${w.path}, or drop it.${shut ? ` ${shut} of its files must stay out of the commit.` : ''}` })

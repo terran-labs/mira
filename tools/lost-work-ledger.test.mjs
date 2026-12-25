@@ -165,7 +165,8 @@ test('done: work somebody dropped, by a line that names the bundle, once its bra
   assert.deepEqual([line.why, line.file], ['the merged version replaced it', 'closed-1224.bundle'])
   const row = (over) => only({ worktrees: [{ path: '/wt/11', branch: null, head, unpushed: 1, newestCommit: NOW - 30 * H, files: 0, untracked: 0, newestEdit: null, issue: 11, backedUp: null, bundled: null, bundle: null, dropped: line, still: null, droppedHeads: ['d'.repeat(40), head], ...over }] })
   // A decision to drop has no end: this line is a month old.
-  assert.deepEqual([row().level, row().reasons[0].text, row().next], ['done', 'Dropped on purpose. the merged version replaced it', ''])
+  assert.deepEqual([row().level, row().reasons[0].text, row().next], ['done', 'Dropped on purpose. the merged version replaced it', 'The worktree can go: the bundle holds its commits.'])
+  assert.match(row({ branch: 'fix/11-other' }).notes[0], /rescue\/11-thing is gone from GitHub\. Here the branch is called fix\/11-other\./)
   const stays = { 'still on GitHub': { still: 'rescue/11-thing is still on GitHub' }, 'another tip in it': { droppedHeads: ['d'.repeat(40)] }, 'nobody could ask': { droppedHeads: null }, files: { files: 1, newestEdit: NOW - 30 * H }, 'new files': { untracked: 1, newestEdit: NOW - 30 * H }, 'an unread worktree': { unread: true } }
   for (const [name, over] of Object.entries(stays)) { assert.equal(row(over).level, 'red', name); assert.match(row(over).notes.join(), /does not settle it: /, name) }
   assert.deepEqual([row({ closed: true }).level, row({ closed: true }).next], ['watch', 'Nothing: it is held on purpose.'])
@@ -174,7 +175,9 @@ test('done: work somebody dropped, by a line that names the bundle, once its bra
   assert.deepEqual([read(handed).length, read(handed.replace('<why>', 'the merged version replaced it'))[0].file], [0, '155444-ccccccccc.bundle'])
   // This repository is public: a stranger's line, a release branch, and a file that is more than a name settle nothing.
   const said = (branch, file) => `Dropped: \`ccccccccc\` on \`${branch}\` (the merged version replaced it; bundle \`${file}\`)`
-  assert.deepEqual([read(said('fix/11-thing', 'a.bundle'), 'NONE'), read(said('release/beta-3547', 'a.bundle')), read(said('main', 'a.bundle')), read(said('fix/11-thing', '../a.bundle')), read(said('fix/11-thing', '*.bundle')), read(said('fix/11-thing', '$(id).bundle'))].flat(), [])
+  assert.deepEqual([read(said('fix/11-thing', 'a.bundle'), 'NONE'), read(said('release/beta-3547', 'a.bundle')), read(said('main', 'a.bundle')), read(said('origin/main', 'a.bundle')), read(said('origin/release/beta-1', 'a.bundle')), read(said('refs/remotes/origin/release/beta-1', 'a.bundle')), read(said('fix/11-thing', '../a.bundle')), read(said('fix/11-thing', '*.bundle')), read(said('fix/11-thing', '$(id).bundle'))].flat(), [])
+  // Bug: a name as `git branch -r` prints it is on no list of GitHub's, so it passed for a branch that is gone.
+  assert.deepEqual(['origin/', 'refs/heads/', 'refs/remotes/origin/'].map((front) => read(said(`${front}fix/11-thing`, 'a.bundle'))[0].branch), Array(3).fill('fix/11-thing'))
 })
 
 test('the local rescue file counts once it has worked, and an edit after the copy is not backed up', () => {
@@ -509,18 +512,23 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
 
   // Bugs these guard: a line that settles work whose branch is still on GitHub, and the date in a preview's name taken for an issue.
   test('a preview join is settled by a line on #1063, once its branch is gone from GitHub', inFolder(async ({ git, ledger, data, rescued, old, bin }) => {
-    const name = 'preview/1224-everything', head = git('rev-parse', 'fix/14-this-disk'), row = () => data().rows.find((r) => r.branch === name && r.key.startsWith('disk:'))
-    rescued([{ path: null, branch: name, head, unpushed: 1, lastCommitAt: old, files: 0, untracked: 0, newestEdit: null, push: 'held', heldBecause: `${name} was deleted on origin on 2026-12-24: ask before bringing it back` }])
-    const line = { body: `Dropped: \`${head.slice(0, 9)}\` on \`${name}\` (a preview join, its parts are on their own branches; bundle \`joins.bundle\`)`, createdAt: old, authorAssociation: 'OWNER', author: { login: 'someone' } }
+    const name = 'preview/1224-everything', head = git('rev-parse', 'fix/14-this-disk'), row = () => data().rows.find((r) => r.tip === head.slice(0, 9) && r.key.startsWith('disk:'))
+    const here = (over) => rescued([{ path: null, branch: name, head, unpushed: 1, lastCommitAt: old, files: 0, untracked: 0, newestEdit: null, push: 'held', heldBecause: `${name} was deleted on origin on 2026-12-24: ask before bringing it back`, ...over }])
+    here()
+    const line = { body: `Dropped: \`${head.slice(0, 9)}\` on \`origin/${name}\` (a preview join, its parts are on their own branches; bundle \`joins.bundle\`)`, createdAt: old, authorAssociation: 'OWNER', author: { login: 'someone' } }
     writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nwhile read -r f; do echo "= $f"; [ "$f" = joins.bundle ] && echo "${head} refs/remotes/origin/${name}"; done; echo end\n`, { mode: 0o755 })
     const first = await ledger()
     assert.deepEqual([row().level, row().issue, /this line on issue #1063 settles it/.test(row().notes.join())], ['red', null, true], first.stdout + first.stderr)
     renameSync(join(bin, 'gh'), join(bin, 'gh-others'))
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *i1063:issue*) echo '${JSON.stringify({ data: { repository: { i1063: { body: '', comments: { nodes: [line] } } } } })}' ;; *) exec gh-others "$@" ;; esac\n`, { mode: 0o755 })
     git('push', '-q', 'origin', `main:refs/heads/${name}`)
+    here({ path: '/wt/joins', branch: null }) // no branch checked out: only the line says which one it was
     await ledger(); assert.deepEqual([row().level, /does not settle it: preview\/1224-everything is still on GitHub/.test(row().notes.join())], ['red', true])
     git('push', '-q', 'origin', `:refs/heads/${name}`)
     await ledger(); assert.deepEqual([row().level, row().reasons[0].text], ['done', 'Dropped on purpose. a preview join, its parts are on their own branches'])
+    // Bug: the list of older work waits for just such a decision, and the line did nothing there and said nothing.
+    here({ lastCommitAt: new Date(Date.now() - 20 * 24 * H).toISOString() })
+    await ledger(); assert.equal(row().level, 'done')
   }))
 
   // Bugs these guard: a second install that gives everything another 48 hours, and a row that leaves the page by growing old.
