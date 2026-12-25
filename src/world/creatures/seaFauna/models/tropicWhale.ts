@@ -67,6 +67,34 @@ function sections(brow: number): Parameters<typeof swimBody>[2] {
   return rows
 }
 
+// The short spans that shape the eyelids would run all the way around
+// the skull as thin strips. Fan them out over the brow and throat while
+// keeping the same cross sections. The lip and lids keep their spacing.
+function headSurface(profile: Parameters<typeof swimBody>[2]) {
+  const start = profile.findIndex(row => row[0] === 8.12)
+  const end = profile.findIndex(row => row[0] === 11.04)
+  return (p: THREE.Vector3, top: number, side: number, level: number) => {
+    if (p.x > profile[start][0] && p.x < profile[end][0]) {
+      const spread = smooth(top, .1, .52) + smooth(-top, .39, .76)
+      if (spread > 0) {
+        let i = start
+        while (profile[i + 1][0] < p.x) i++
+        const u = (p.x - profile[i][0]) / (profile[i + 1][0] - profile[i][0])
+        const even = THREE.MathUtils.lerp(profile[start][0], profile[end][0], (i + u - start) / (end - start))
+        p.x = THREE.MathUtils.lerp(p.x, even, spread * .76)
+        let j = start
+        while (profile[j + 1][0] < p.x) j++
+        const v = (p.x - profile[j][0]) / (profile[j + 1][0] - profile[j][0])
+        const delta = (k: number) => THREE.MathUtils.lerp(profile[j][k], profile[j + 1][k], v)
+          - THREE.MathUtils.lerp(profile[i][k], profile[i + 1][k], u)
+        p.y += delta(1) + top * delta(2)
+        p.z += side * delta(3)
+      }
+    }
+    contour(p, top, side, level)
+  }
+}
+
 export function buildTropicWhale(ctx: Coat, seed = 1089) {
   const root = new THREE.Group()
   root.name = 'Tropic whale'
@@ -83,9 +111,9 @@ export function buildTropicWhale(ctx: Coat, seed = 1089) {
   const flukes = [-1, 1].map(s => ({ s, ...swimArm(stock, 0, .06, s * .46, -.32, -.17, s * 2.42) }))
   function pectoral({ s, arm, tip }: typeof hands[number]): Fin {
     return {
-      from: 17, to: 21, angle: s * 1.94, spread: .252, arm, tip, paint: blade,
+      from: 17, to: 21, angle: s * 1.94, spread: .209, arm, tip, paint: blade,
       sections: [
-        [5.67, -1.012, s * 2.9, 1.68, .674], [5.54, -1.265, s * 3.532, 1.52, .476],
+        [5.67, -1.012, s * 3.012, 1.68, .607], [5.54, -1.265, s * 3.548, 1.52, .484],
         [5.13, -1.585, s * 3.98, 1.419, .429], [4.48, -2.065, s * 4.72, 1.492, .381],
         [3.55, -2.606, s * 5.54, 1.56, .319], [2.4, -3.106, s * 6.31, 1.36, .244],
         [1.65, -3.403, s * 6.77, 1.14, .191], [.91, -3.786, s * 7.19, 1.195, .207],
@@ -112,8 +140,8 @@ export function buildTropicWhale(ctx: Coat, seed = 1089) {
   const profile = sections(brow)
   const blink = joint(body.spine[0], 'Lids', eye.x - body.stations[0], eye.y)
   swimBody(ctx, body, profile, skin(random()), [...hands.map(pectoral), ...flukes.map(fluke)], {
-    latitude, contour, flex: { bone: blink, weight: blinkWeight },
-    detail: [ctx.mobile ? [52, 2, 16] : [60, 3, 20], [28, 1, 9], [12, 1, 5]],
+    latitude, contour: headSurface(profile), flex: { bone: blink, weight: blinkWeight },
+    detail: [ctx.mobile ? [64, 2, 16] : [64, 3, 20], [32, 1, 9], [12, 1, 5]],
   })
 
   const forehead = profile.find(row => row[0] === CROWN)!

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { tropicWhaleLength } from '../../shared/faunaParams'
 import { buildTropicWhale } from '../../src/world/creatures/seaFauna/models/tropicWhale'
+import { eye as socket } from '../../src/world/creatures/seaFauna/models/tropicWhaleSkin'
 import { seaSkin } from '../../src/world/creatures/seaFauna/skin'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
@@ -55,6 +56,31 @@ function checkBend(mesh: THREE.SkinnedMesh, shell: THREE.BufferGeometry) {
   }
 }
 
+// A second patch of iris used to appear through the lower fold on a
+// high glance. The whole cheek outside the lid rolls must clear the
+// globe, including the space between the vertices of a coarse triangle.
+function checkLids(mesh: THREE.SkinnedMesh, shell: THREE.BufferGeometry, iris: THREE.Object3D) {
+  const place = skinPlacer(mesh, iris.matrixWorld.clone().invert())
+  const position = shell.attributes.position, index = shell.index!.array
+  const triangle = new THREE.Triangle(), nearest = new THREE.Vector3(), origin = new THREE.Vector3()
+  let clearance = Infinity
+  for (let f = 0; f < index.length; f += 3) {
+    const i = index[f], j = index[f + 1], k = index[f + 2]
+    if (position.getZ(i) > 0 || Math.abs(position.getX(i) - socket.x) > socket.radius * 1.5) continue
+    const a = position.getY(i) - socket.y
+    const b = position.getY(j) - socket.y
+    const c = position.getY(k) - socket.y
+    if (Math.min(a,b,c) < socket.radius / 2 && Math.max(a,b,c) > -socket.radius / 2) continue
+    place(i, triangle.a)
+    place(j, triangle.b)
+    place(k, triangle.c)
+    triangle.closestPointToPoint(origin, nearest)
+    clearance = Math.min(clearance, nearest.length() - socket.radius)
+  }
+  expect(Number.isFinite(clearance)).toBe(true)
+  expect(clearance).toBeGreaterThan(0)
+}
+
 it.each([false, true])('keeps the whale welded and the eye on its visitor through the night rise (mobile %s)', mobile => {
   const top = new THREE.Group(), batch = new Sample(), palette = seaSkin(mobile)
   const { root, pose, length } = buildTropicWhale({ mobile, batch, palette, random: randomStream(1089) })
@@ -99,6 +125,21 @@ it.each([false, true])('keeps the whale welded and the eye on its visitor throug
   }
   expect(new THREE.Vector3(1, 0, 0).transformDirection(eye.parent!.matrixWorld).y)
     .toBeGreaterThan(Math.sin(THREE.MathUtils.degToRad(50)))
+  pose(time + 1)
+  top.updateMatrixWorld(true)
+  for (const level of [0, 1]) {
+    root.userData.level = level
+    batch.sync()
+    const coat = draws.find(m => m.visible && m.material === palette.fur)!
+    for (const height of [-3, 0, 3]) {
+      for (const x of [-2, 0, 2]) {
+        const visitor = eye.localToWorld(new THREE.Vector3(x, height, 4))
+        pose(time + 1, visitor)
+        top.updateMatrixWorld(true)
+        checkLids(coat, batch.shells[level], iris)
+      }
+    }
+  }
   // Moving the entire stand cannot steer an eye. Moving within it must.
   const glance = (x: number) => {
     pose(time, new THREE.Vector3(x, 0, -9))

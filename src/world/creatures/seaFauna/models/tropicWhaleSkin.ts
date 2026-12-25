@@ -32,28 +32,36 @@ export function latitude(angle: number, around: number, x: number, y: number, he
   const step = 2 * PI / around
   const theta = sign > 0 ? angle : 2 * PI - angle
   const near = around >= 48
-  const row = near ? around / 2 - 8 : Math.round(.29 * around)
+  const row = near ? 20 : 10
   const index = Math.round(theta / step)
   const d = index - row
   const latitudeOf = (h: number) => acos(clamp((h - y) / height, -.96, .96))
   const jaw = latitudeOf(mouth(x))
   const span = d < 0 ? jaw : PI - jaw
   const count = d < 0 ? row : around / 2 - row
-  const tight = Math.min(near ? 2 : 1, count - 1)
+  const tight = near ? 2 : 1
   const edge = Math.min((near ? .076 : .045) / height, tight * span / count)
   const distance = abs(d) < tight ? edge * .26 * abs(d) : lerp(edge, span, (abs(d) - tight) / (count - tight))
   let target = jaw + Math.sign(d) * distance
+
+  // Keep the grooves on the same meridians from the throat to the chest.
+  // Moving them with the lip used to put alternating peaks on the outline.
+  const throat = near ? 4 : 2
+  if (d >= throat) target = theta
+  else if (d > tight) target = lerp(jaw + edge, (row + throat) * step, (d - tight) / (throat - tight))
+
   const dx = x - eye.x
-  if (near && d < -2 && abs(dx) < 1.08) {
+  if (d < -tight && abs(dx) < 1.16) {
     const arc = opening(dx)
     const lo = -.121 * arc, hi = .119 * arc
-    const lids = [
-      -.224, lo - .066, lo - .028, lo - .008, lo + .012, 0,
-      hi - .012, hi + .009, hi + .035, hi + .061, hi + .082, hi + .125, .342,
-    ]
-    const socket = d < -15 ? latitudeOf(eye.y + .342) * index / (row - 15)
-      : latitudeOf(eye.y + lids[-d - 3])
-    target = lerp(target, socket, 1 - smooth(abs(dx), .43, 1.08))
+    const lids = near ? [
+      -.23, lo - .064, lo - .032, lo - .009, lo + .012, 0,
+      hi - .012, hi + .009, hi + .035, hi + .068, hi + .137, .375,
+    ] : [lo - .059, lo + .016, 0, hi - .016, hi + .059, .368]
+    const last = row - tight - lids.length
+    const socket = index < last ? latitudeOf(eye.y + lids[lids.length - 1]) * index / last
+      : latitudeOf(eye.y + lids[-d - tight - 1])
+    target = lerp(target, socket, 1 - smooth(abs(dx), .34, 1.16))
   }
   return sign * lerp(theta, target, smooth(x, 8.05, 9.14))
 }
@@ -72,14 +80,17 @@ function socket(p: THREE.Vector3, dx: number, dy: number) {
   const fold = .018 * bell((d - .06) / .02) * bell(dx / .251)
   const base = abs(p.z) + mound + brow - fold
   const round = eye.radius ** 2 - (p.x - centre.x) ** 2 - (p.y - centre.y) ** 2
-  const globe = centre.z + sqrt(Math.max(0, round))
+  // Past the exposed cap, continue along its tangent. Clamping the
+  // square root at zero extended a flat shelf all the way to the lip.
+  const cap = .15
+  const globe = centre.z + (round > cap * cap ? sqrt(round) : (round + cap * cap) / (2 * cap))
   // Leave clearance over the entire ball, including below the bottom
   // fold when the lid follows a visitor. Round off the join to the cheek.
-  const rim = globe + .031
+  const rim = globe + .044
   const blend = Math.max(0, .062 - abs(rim - base))
   const cheek = Math.max(rim, base) + blend * blend / (.062 * 4)
-  const edge = -.027 + .051 * smooth(d, -.02, .014)
-  const follow = (1 - smooth(d, .01, .061)) * (1 - smooth(abs(dx), .144, .195))
+  const edge = -.027 + .056 * smooth(d, -.018, .014)
+  const follow = (1 - smooth(d, .012, .052)) * (1 - smooth(abs(dx), .144, .195))
   const wrinkle = smooth(-dx, .135, .22) * (1 - smooth(-dx, .27, .51))
   const a = dy + .08 + .13 * dx
   const folds = bell(a / .021) + .74 * bell((a + .087) / .025)
@@ -89,23 +100,23 @@ function socket(p: THREE.Vector3, dx: number, dy: number) {
 // Let the channels fan out over the throat and disappear behind the hands.
 function pleat(x: number, top: number) {
   if (top > -.5 || x < -2 || x > 13.72) return 0
-  const fade = smooth(x, -2, 4.3) * (1 - smooth(x, 12.7, 13.72)) * smooth(-top, .5, .82)
-  return fade * cos(acos(-top) * (16 + 1.6 * smooth(x, 4, 11)))
+  const fade = smooth(x, -2, 3.1) * (1 - smooth(x, 12.68, 13.72)) * smooth(-top, .605, .81)
+  return fade * cos(acos(-top) * (15.4 + 1.35 * smooth(x, 3.8, 12.4)))
 }
 
 export function contour(p: THREE.Vector3, top: number, side: number, level: number) {
   const ridge = (p.x + 6.24) / 1.04
   if (top > 0) p.y += .51 * top ** 17 * exp(-ridge * ridge)
-  const fold = .059 * pleat(p.x, top)
+  const fold = (level === 2 ? .012 : .068) * pleat(p.x, top)
   p.y -= top * fold
   p.z -= side * fold
   // Carry the muscle of the shoulder out onto the leading edge of the hand.
-  const shoulder = bell((p.x - 5.74) / 1.65) * bell((p.y + .884) / .96)
-  p.z += side * .225 * shoulder
+  const shoulder = bell((p.x - 5.67) / 1.98) * bell((p.y + 1.03) / 1.12)
+  p.z += side * .282 * shoulder
 
   if (p.x < 8.5) return
   const dx = p.x - eye.x, dy = p.y - eye.y
-  if (abs(dx) < 1.1 && abs(dy) < .84) socket(p, dx, dy)
+  if (abs(dx) < 1.5 && abs(dy) < 1.15) socket(p, dx, dy)
   const d = p.y - mouth(p.x)
   const roll = .034 * bell((d + .066) / .065) + .018 * bell((d - .048) / .051)
   const crease = .019 * bell(d / .019)
@@ -126,13 +137,13 @@ export function skin(seed: number): Paint {
     const eddy = sin(x * 1.9 + z * 2 + phase) * cos(y * 3.2 + sin(x + z))
     const cloud = cos(x * 3.2 - y * 2.1 + eddy) * sin(3.4 * z + eddy * 2)
     const grain = sin(x * 143 + 59 * z) * sin(y * 127 + phase + 43 * x)
-    coat.multiplyScalar(1 + .072 * eddy + .044 * cloud + .036 * grain - .105 * pleat(x, top))
+    coat.multiplyScalar(1 + .072 * eddy + .044 * cloud + .036 * grain - .186 * pleat(x, top))
 
     // Pale healed tracks across the shoulder and behind the cheek.
     const scar = x - (3.6 + 1.7 * seed) - top * 1.4 + .14 * cos(top * 5)
     const healed = bell(scar / .19) + .6 * bell((scar + .46) / .14)
-    const trace = bell((y - .27 - .36 * (x - 9.1) ** 2) / .064) * bell((x - 9.19) / .32)
-    coat.lerp(pearl, (side > 0 ? .36 : .17) * healed * bell((top - .45) / .26) + .19 * trace)
+    const trace = bell((y - .42 + .22 * (x - 9.1)) / .13) * bell((x - 9.19) / .35)
+    coat.lerp(pearl, (side > 0 ? .36 : .17) * healed * bell((top - .45) / .26) + .045 * trace)
 
     const dx = x - eye.x, dy = y - eye.y
     if (abs(dx) < .32 && abs(dy) < .27) {
