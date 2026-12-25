@@ -1,8 +1,9 @@
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
+import { spaceBaseSolids } from '../../architecture/baseFootprint'
 import { fernSites } from '../../terrain/ArchipelagoFerns'
 import { lavaSurfaceAt } from '../../terrain/lava'
-import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
+import { SceneryOccupancy, structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { designedArrival, materializationPointOf } from '../../terrain/spawn'
 import { plantedTropicFlora } from '../../terrain/tropicFlora/tropicLayout'
 import { plantClearance } from '../plantClearance'
@@ -42,7 +43,7 @@ const bare = 1.8
 const strand = 140
 
 const around = new WeakMap<Shore, (x: number, z: number, r: number) => boolean>()
-/** Whether a circle is free of trees, plants and buildings, as the search for this shore saw them. */
+/** Whether the air over a circle is free of trees, plants and buildings. Over a landing pad or a road it is, though nobody may nest there. */
 export const openAround = (shore: Shore) => around.get(shore)
 
 /** Search outwards from the landing area. All players use the settled sea and
@@ -59,14 +60,25 @@ export function* findShore(
   // The forest index omits the Tropic canopy. Include the prop roots
   // at the ends of the fig's boughs and the full spread of the ferns.
   const flora = plantedTropicFlora(data, sea)
-  const reserve = (x: number, z: number, radius: number) =>
+  // What stands up into the air. A visitor is parked on a landing pad, and that is where a tern comes to look.
+  const tall = new SceneryOccupancy(size)
+  const stands = (x: number, z: number, radius: number, category: string) => tall.register({ x, z, radius, clearance: 0, category })
+  if (data.monument) stands(data.monument.x, data.monument.z, data.monument.radius, 'monument')
+  for (const a of data.arches ?? []) stands(a.x, a.z, a.halfSpan + 2 * a.pierRadius, 'arch')
+  for (const a of data.architectures ?? []) stands(a.x, a.z, a.radius * a.scale, 'architecture')
+  for (const base of data.spaceBases ?? []) for (const s of spaceBaseSolids(base)) stands(s.x, s.z, s.r, 'spaceBase')
+  const reserve = (x: number, z: number, radius: number) => {
     structures.register({ x, z, radius, clearance: 0, category: 'plant' })
+    stands(x, z, radius, 'plant')
+  }
   for (const site of flora?.canopy ?? []) reserve(site.x, site.z, 7.7 * site.scale)
   for (const site of flora?.lagoon ?? []) reserve(site.x, site.z, site.radius)
   for (const grove of fernSites(sampler)) for (const f of grove) reserve(f.x, f.z, 2.7 * f.scale)
   const plants = plantClearance(size, ctx.plants ?? [], 'reach')
   const open = (x: number, z: number, r: number) =>
     !structures.overlaps(x, z, r) && plants.circle(x, z, r) && (ctx.clear?.(x, z, r) ?? true)
+  const air = (x: number, z: number, r: number) =>
+    !tall.overlaps(x, z, r) && plants.circle(x, z, r) && (ctx.clear?.(x, z, r) ?? true)
   yield
   const high = sea + WAVE_MAX_AMPLITUDE
   const height = (x: number, z: number) => sampler.heightAt(x, z)
@@ -233,6 +245,6 @@ export function* findShore(
   // Bare sand near the arrival, just over the highest wave. Failing that any level ground over the beach.
   const half = Math.round(n / 2)
   const shore = (yield* scan(.05, bare, Math.min(half, Math.round(strand / cell)))) ?? (yield* scan(2, 5, half))
-  if (shore) around.set(shore, open)
+  if (shore) around.set(shore, air)
   return shore
 }

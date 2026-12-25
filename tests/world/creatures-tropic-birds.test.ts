@@ -304,7 +304,8 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     birds.update(6)
     expect(first.visible).toBe(false)
     expect(list()).toEqual([])
-    camera.lookAt(camera.position.clone().add(new Vector3(.1, 1, 0)))
+    // Down, for eight of them weave overhead.
+    camera.lookAt(camera.position.clone().add(new Vector3(.1, -1, 0)))
     camera.updateMatrixWorld(true)
     birds.update(7)
     expect(list()).toEqual(live)
