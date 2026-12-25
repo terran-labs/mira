@@ -200,8 +200,7 @@ const LANDING_SETBACK = 12
 /** Most (m) the ground may fall away at the foot of the ramp a landing faces. */
 const MAX_LEDGE = 0.1
 export function withLanding(s: HeightSampler, grade: SiteGrade, lane: Lane, setback: number, free: (x: number, z: number) => boolean): SiteGrade | null {
-  const x = lane.x + lane.dx * setback, z = lane.z + lane.dz * setback
-  const y = laneHeight(lane, grade.y, setback > LANDING_SETBACK ? setback : 0)
+  const { x, y, z } = landingOn(grade, lane, setback)
   const { cell, size } = s.data
   const radius = PAD_DECK_RADIUS + cell * Math.SQRT2
   const reach = radius + LANDING_BLEND
@@ -222,6 +221,11 @@ export function withLanding(s: HeightSampler, grade: SiteGrade, lane: Lane, setb
   const ground = sampleSiteGrade(s, result), foot = laneHeight(lane, grade.y, 0)
   if ([-1, 0, 1].some(side => foot - ground(lane.x - side * lane.halfWidth * lane.dz, lane.z + side * lane.halfWidth * lane.dx) > MAX_LEDGE)) return null
   return result
+}
+
+/** Where a landing `setback` metres out along a lane stands. */
+export function landingOn(grade: SiteGrade, lane: Lane, setback: number): { x: number; y: number; z: number } {
+  return { x: lane.x + lane.dx * setback, y: laneHeight(lane, grade.y, setback > LANDING_SETBACK ? setback : 0), z: lane.z + lane.dz * setback }
 }
 
 /** Height of a lane's profile `u` metres out from its ramp. */
