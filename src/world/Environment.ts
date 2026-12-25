@@ -14,7 +14,7 @@ import { lightTwilightReadability, skyFillSaturation } from '../../shared/previe
 import { horizonSky } from './sky/horizonSky'
 import { localSolarHour } from './sky/localHour'
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, getCurrentStack, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, setCurrentStack, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
@@ -329,6 +329,9 @@ class QualitySunShadow extends CSMShadowNode {
   activeCascades = 0
   /** The land's own shadow joins the cascades' (weather/terrainShade.ts landSunlight, issue 357). Part of the graph. */
   land = false
+  /** The cascades' own graph, and whether it fades between them (setup). */
+  private sampled?: N
+  private sampledFade = false
   /** Cloud shadows join the cascades' only once weather.cloudShadows is enabled (omits 2D weather + 3D atlas bindings on Mobile Minimal..High). */
   clouds = false
 
@@ -359,7 +362,18 @@ class QualitySunShadow extends CSMShadowNode {
 
   override setup(builder: THREE.NodeBuilder) {
     const initializing = this.camera === null
-    const sampled = super.setup(builder) as N
+    // One graph for every lit material. Three makes the shadow range's uniforms anew for each, and a shader lists
+    // its uniforms by age: in the first material drawn they were older than the cascades' own, in every later one
+    // younger, so the first never shared a shader with its twin. On a frozen sea that was the ice, compiled twice
+    // over (#1019). Made outside the shader being written, which would otherwise get one of its lines twice.
+    if (initializing || !this.sampled || this.sampledFade !== this.fade) {
+      const open = getCurrentStack()
+      setCurrentStack(null)
+      try { this.sampled = super.setup(builder) as N }
+      finally { setCurrentStack(open) }
+      this.sampledFade = this.fade
+    }
+    const sampled = this.sampled
     if (initializing) {
       const depthContext = context({})
       type Cascade = { renderShadow(frame: { renderer: THREE.WebGPURenderer; scene: THREE.Scene }): void }

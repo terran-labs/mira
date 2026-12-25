@@ -84,9 +84,9 @@ html:root .mira-shell.has-touch.has-bottom-notice .spawn-help { visibility: hidd
   /* In play the strip is centred between the minimap and the thumb buttons, paused on the screen.
      The mic chip takes one place for both, or a pause would move it sideways: the middle of the
      screen, unless the thumb buttons reach that far (the jet's third column on a small phone).
-     75px is half the widest label. */
+     100px is half the widest label, "Voice connecting". */
   html .mira-shell.has-touch > .bottom-stack > .voice-chip {
-    --off-centre: calc(max(0px, var(--drive-left-clearance) + 75px - 50vw) + min(0px, 50vw - 75px - var(--drive-right-clearance)));
+    --off-centre: calc(max(0px, var(--drive-left-clearance) + 100px - 50vw) + min(0px, 50vw - 100px - var(--drive-right-clearance)));
     translate: var(--off-centre);
   }
   html .mira-shell.has-touch.is-playing:not(.is-paused):not(.is-panels) > .bottom-stack > .voice-chip {
