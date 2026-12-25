@@ -53,7 +53,7 @@ function globe(n: number, phase: number, near: boolean) {
   lens.point(0, 0, radius, pupil)
   // Centre a sample in the glint. Match the spacing across the pupil
   // to the spacing round it so its reflection has a soft, round edge.
-  const start = near ? Math.atan2(.054, -.041) : 0
+  const start = near ? Math.atan2(.028, -.041) : 0
   const rings = near
     ? [.106, .15, .182, .208, .232, .254, .268, .28, .313, .39, .465, .502, .535, .56, .63, .78, .96, 1.16, 1.42, 1.78]
     : [.245, .39, .54, .85, 1.32, 1.76]
@@ -67,7 +67,8 @@ function globe(n: number, phase: number, near: boolean) {
       const iris = mix(umber, honey, gold).lerp(pupil, smooth(angle, .45, .525))
       const white = mix(sclera, ink, .31 + .69 * smooth(angle, .67, .99))
       const shade = angle < .28 ? pupil.clone() : iris.lerp(white, smooth(angle, .56, .705))
-      const distance = Math.hypot(x + .041, y - .054)
+      shade.multiplyScalar(1 - .43 * smooth(y, .017, .062))
+      const distance = Math.hypot(x + .041, y - .028)
       const glint = near ? Math.exp(-((distance / .015) ** 2)) : n > 7 ? 1 - smooth(distance, .009, .042) : 0
       shade.lerp(wet, glint)
       // Keep the black pupil. The warm reflection lies low on the iris.
@@ -117,7 +118,7 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
   const aim = new THREE.Vector3()
   const inverse = new THREE.Matrix4()
   return (seconds: number, visitor: THREE.Vector3 | undefined, rise: number, breath: number, upright: number) => {
-    const blink = 1 - smooth(1 - cos(strokePhase(seconds, 1 / 9.4, phase)), .001, .022)
+    const blink = 1 - smooth(1 - cos(strokePhase(seconds, 1 / 9.4, phase)), .005, .125)
     let attention = 0, follow = 0
     for (const { side, frame, iris, nostril } of eyes) {
       // The visitor is in the frame containing the animal. The stand or a
@@ -144,14 +145,15 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
       pitch *= 1 - .78 * upright
       // Retract into the socket on a blink so the entire wet surface
       // passes under the fold, including the crescent below the pupil.
-      iris.position.z = -eye.inset - .048 * blink
+      iris.position.z = -eye.inset - .048 * smooth(blink, .63, .98)
       iris.rotation.set(-pitch, yaw, 0, 'YXZ')
       nostril.scale.y = .156 + .844 * breath
     }
-    // Open the upper lid another tenth when looking at a visitor. Scale
-    // about the lower rim, then yield to the blink.
-    const lift = .1 * Math.min(1, attention) * (1 - blink)
-    lids.position.y = eye.y + .066 * follow / Math.max(1, attention) * (1 - blink) + eye.lower * lift
-    lids.scale.set(1, 1 - .64 * blink + lift, 1 + .006 * blink)
+    // Hinge at the lower lid. It lifts a few millimetres as the heavier
+    // upper lid descends. The corners soften into the cheek on either side.
+    const lift = .055 * Math.min(1, attention) * (1 - blink)
+    const travel = lift - .78 * blink
+    lids.position.y = eye.y + .038 * follow / Math.max(1, attention) * (1 - blink) + .9 * eye.lower * travel
+    lids.scale.set(1, 1 + travel, 1 + .004 * blink)
   }
 }

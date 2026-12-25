@@ -11,14 +11,30 @@ const lip = color(0x47343b), pearl = color(0xb8c9c7), rim = color(0x233441)
 
 export const eye = {
   x: 9.64, y: -.16, z: 2.479, radius: .295, inset: .203,
-  upper: .092, lower: .105,
+  upper: .065, lower: .083,
   outward: new THREE.Vector3(.228, -.138, 1).normalize(),
 }
 // The globe's centre in the right half of the head. Mirror across the cheek.
 const centre = new THREE.Vector3(eye.x, eye.y, eye.z).addScaledVector(eye.outward, -eye.inset)
 
+// The lower lid rises slightly at the corners. Keep the last samples
+// apart where the lids meet so the cheek remains a continuous surface.
 function opening(dx: number) {
-  return Math.max(.18, Math.max(0, 1 - (dx / .139) ** 2) ** .65)
+  return Math.max(.27, 1 - (abs(dx) / .149) ** 1.85)
+}
+
+function lidDistance(dx: number, dy: number) {
+  const arc = opening(dx)
+  return dy > 0 ? dy - eye.upper * arc : -dy - eye.lower * arc ** 1.16
+}
+
+// Two shallow creases run out from each corner along the body.
+function creases(dx: number, dy: number) {
+  const x = abs(dx)
+  const length = smooth(x, .085, .16) * (1 - smooth(x, .19, .435))
+  const top = .052 + .16 * (x - .16)
+  const low = -.039 - .083 * (x - .16)
+  return length * (bell((dy - top) / .028) + .63 * bell((dy - low) / .022))
 }
 
 function mouth(x: number) {
@@ -57,7 +73,7 @@ export function latitude(angle: number, around: number, x: number, y: number, he
   const spanToEye = near ? (dx < 0 ? 2.25 : 1.52) : dx < 0 ? eye.x - 5.7 : 2.85
   if (d < -tight && abs(dx) < spanToEye) {
     const arc = opening(dx)
-    const lo = -eye.lower * arc, hi = eye.upper * arc
+    const lo = -eye.lower * arc ** 1.16, hi = eye.upper * arc
     const lids = near ? [
       -.23, lo - .064, lo - .032, lo - .009, lo + .012, 0,
       hi - .012, hi + .009, hi + .035, hi + .068, hi + .137, .375,
@@ -86,14 +102,10 @@ export function blinkWeight(x: number, y: number) {
 // At the aperture the cheek tucks just behind the wet globe. Follow the
 // globe for the rolled edge only, leaving the brow a much longer curve.
 function socket(p: THREE.Vector3, dx: number, dy: number) {
-  const d = abs(dy) - opening(dx) * (dy > 0 ? eye.upper : eye.lower)
+  const d = lidDistance(dx, dy)
   const mound = .077 * bell(dx / .472) * bell((dy - .046) / .257)
   const brow = .037 * bell(dx / .37) * bell((dy - .204 + .43 * dx * dx) / .112)
-  // Let the fold end with the lid. A long crease trailing back along
-  // the body hangs vertically below the eye as soon as the head lifts.
-  const arc = Math.hypot(dx * .78, dy)
-  const fold = .015 * bell((arc - .166) / .026) + .009 * bell((arc - .222) / .037)
-  const base = abs(p.z) + mound + brow - fold
+  const base = abs(p.z) + mound + brow - .013 * creases(dx, dy)
   const round = eye.radius ** 2 - (p.x - centre.x) ** 2 - (p.y - centre.y) ** 2
   // Past the exposed cap, continue along its tangent. Clamping the
   // square root at zero extended a flat shelf all the way to the lip.
@@ -104,10 +116,14 @@ function socket(p: THREE.Vector3, dx: number, dy: number) {
   const rim = globe + .044
   const blend = Math.max(0, .062 - abs(rim - base))
   const cheek = Math.max(rim, base) + blend * blend / (.062 * 4)
-  const edge = -.027 + .056 * smooth(d, -.018, .014)
-  const lid = .024 * bell((d - .031) / .031) * bell(dx / .152)
-  const follow = (1 - smooth(d, .012, .052)) * (1 - smooth(abs(dx), .088, .136))
-  p.z = Math.sign(p.z) * (lerp(cheek, globe + edge, follow) + lid)
+  // Lay a heavy upper fold over the iris and turn up a finer lower lip.
+  // Let the crease close the aperture at the canthi, clear of the globe.
+  const upper = dy > 0
+  const edge = -.025 + .051 * smooth(d, -.015, .017)
+  const lid = upper ? .037 * bell((d - .044) / .034) : .011 * bell((d - .023) / .019)
+  const end = 1 - smooth(abs(dx), .115, .159)
+  const follow = (1 - smooth(d, .01, .059)) * end
+  p.z = Math.sign(p.z) * (lerp(cheek, globe + edge, follow) + lid * end)
 }
 
 // Five valleys run along fixed meridians. Cut them into the throat so the ridges between
@@ -170,12 +186,11 @@ export function skin(seed: number): Paint {
 
     const dx = x - eye.x, dy = y - eye.y
     if (abs(dx) < .52 && abs(dy) < .32) {
-      const d = abs(dy) - opening(dx) * (dy > 0 ? eye.upper : eye.lower)
-      const edge = 1 - smooth(abs(dx), .096, .151)
-      coat.lerp(rim, edge * (.71 * bell(d / .024) + .21 * bell(dy / .012)))
-      const arc = Math.hypot(dx * .78, dy)
-      coat.multiplyScalar(1 - .32 * bell((arc - .166) / .026) - .17 * bell((arc - .222) / .037))
-      coat.lerp(pearl, .14 * edge * bell((d - .025) / .019))
+      const d = lidDistance(dx, dy)
+      const edge = 1 - smooth(abs(dx), .115, .16)
+      coat.lerp(rim, edge * (dy > 0 ? .86 : .55) * bell(d / .021))
+      coat.multiplyScalar(1 - .31 * creases(dx, dy))
+      coat.lerp(pearl, .11 * edge * bell((d - (dy > 0 ? .048 : .024)) / .018))
     }
     const smile = smooth(x, 9.31, 9.56) * (1 - smooth(x, 13.96, 14))
     return coat.lerp(lip, .56 * smile * bell((p.y - mouth(x)) / .024))
