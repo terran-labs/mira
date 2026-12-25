@@ -20,6 +20,7 @@ import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
 import { nearCavern } from './caves/cavernLayout'
+import { madeGround } from './madeGround'
 import { MONUMENT_ACCENT_HEX } from './monumentShapes'
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { paletteFor } from './palettes'
@@ -115,6 +116,15 @@ const STARSHIP_REAR_R_REV = [5.0, 5.4, 5.9, 6.2, 6.3, 6.3] as const
 const layouts = new WeakMap<TerrainData, Map<number, SunkenSite[]>>()
 const ringGatesByLayout = new WeakMap<readonly SunkenSite[], { gates: SunkenSite[]; maxY: number }>()
 
+/** Whether the bed under a wreck is near enough level, and far enough down. */
+function liesLevel(bed: HeightSampler, sea: number, x: number, z: number, y: number, radius: number): boolean {
+  for (let k = 0; k < 12; k++) {
+    const h = bed.heightAt(x + FOOTPRINT_X[k] * radius, z + FOOTPRINT_Z[k] * radius)
+    if (Math.abs(h - y) >= 2.5 + radius * 0.05 || sea - h < SUNKEN_HEADROOM) return false
+  }
+  return true
+}
+
 /**
  * Where this world's sunken structures lie for a sea level: deterministic, fleet wrecks and
  * alien gates spread a fifth of the world apart, every one whole under the sea with
@@ -127,6 +137,18 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
   if (!bySea) layouts.set(data, (bySea = new Map()))
   const cached = bySea.get(sea)
   if (cached) return cached
+
+  if (data.made) {
+    // Chosen on the world as it was made (madeGround.ts): one whose bed was shaped since stays while it still lies whole under the sea.
+    const now = new HeightSampler(data), made = madeGround(now)
+    const kept = buildSunkenLayout(data.made, sea).flatMap(w => {
+      const y = w.y + now.heightAt(w.x, w.z) - made.heightAt(w.x, w.z)
+      if (sea - y < SUNKEN_KIND_HEIGHT[w.kind] * w.scale + SUNKEN_HEADROOM || !liesLevel(now, sea, w.x, w.z, y, w.radius)) return []
+      return [y === w.y ? w : { ...w, y }]
+    })
+    bySea.set(sea, kept)
+    return kept
+  }
 
   const s = new HeightSampler(data)
   const seed = subSeed(data.seed, 87)
@@ -173,15 +195,6 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
     }
     return true
   }
-  const footprintLevel = (x: number, z: number, y: number, radius: number, maxDiff: number, minSubmerged: number): boolean => {
-    for (let k = 0; k < 12; k++) {
-      const h = s.heightAt(x + FOOTPRINT_X[k] * radius, z + FOOTPRINT_Z[k] * radius)
-      if (Math.abs(h - y) >= maxDiff) return false
-      if (minSubmerged > 0 && sea - h < minSubmerged) return false
-    }
-    return true
-  }
-
   const spacing = size * 0.18
   const spacingSq = spacing * spacing
   const sites: SunkenSite[] = []
@@ -210,7 +223,7 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
       // Never over or in a cave's lane (#705): the wreck's footprint plus room to swim round it.
       if (nearCavern(data, c.x, c.z, radius + 16)) continue
       if (!clearOfSpawns(c.x, c.z, radius + 35, radius + 30)) continue
-      if (!footprintLevel(c.x, c.z, c.y, radius, 2.5 + radius * 0.05, SUNKEN_HEADROOM)) continue
+      if (!liesLevel(s, sea, c.x, c.z, c.y, radius)) continue
       const turn = unit01(hash2(slot, 5, seed)) * TAU
       bestScore = score
       best = {

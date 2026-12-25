@@ -10,6 +10,7 @@
  * All motion is pure, deterministic on the shared room clock (`dayNow`), calm, and non-violent:
  * zero fear, flinch, or teleport states.
  */
+import { nearestImage } from '../../../../shared/wrap'
 import type { FaunaFrame } from './species'
 import type { Ground } from './sculpt'
 
@@ -41,6 +42,8 @@ export interface BeaverLodgeAnchor {
   readonly lodgeInterior?: Vec3XYZ
   /** Calm open-water surface exit point just beyond the underwater tunnel mouth (y ~ 0). */
   readonly surfaceExit: Vec3XYZ
+  /** Which of the world's lakes it is in: 0, or left out, for the animals' own, beside the landing pad. */
+  readonly lake?: number
 }
 
 /**
@@ -55,6 +58,8 @@ export interface SunkenLogAnchor {
   readonly baskSpot?: Vec3XYZ
   /** Optional heading (radians, +X = 0) along the log for basking alignment. */
   readonly baskYaw?: number
+  /** Which of the world's lakes it is in: 0, or left out, for the animals' own, beside the landing pad. */
+  readonly lake?: number
 }
 
 /** Optional freshwater lake habitat anchors supplied by lake-floor scenery into `WorldFaunaContext`. */
@@ -77,6 +82,8 @@ export interface ResolvedFreshwaterHabitat {
   readonly lodgeInterior?: Vec3XYZ
   readonly sunkenLogs: readonly SunkenLogAnchor[]
   readonly otterHome?: { x: number; z: number; radius: number }
+  /** The log the otters loop round: one of `sunkenLogs`, or a line through open water where none will do. */
+  readonly otterLog?: SunkenLogAnchor
   readonly turtleBask?: { x: number; y: number; z: number; yaw: number; waterDirX: number; waterDirZ: number }
   readonly turtleGlide?: { x: number; z: number; radius: number }
   readonly loonHome?: { x: number; z: number; radius: number }
@@ -215,6 +222,38 @@ function defaultBeaverLodge(
   }
 }
 
+/** Radius of the otters' home, m. */
+const OTTER_RADIUS = 7.5
+/** Metres their loop reaches along their log and, at its widest, to each side of it. */
+const otterReach = (radius: number) => ({ along: Math.min(radius * 0.72, 5.2), across: Math.min(radius * 0.44, 3.1) * 0.5 })
+
+/** Whether otters can loop round a log: it lies under water, and so does the bed all the way round their loop. */
+function loopsClear(log: SunkenLogAnchor, land: Ground, waterY: number): boolean {
+  const { start, end } = log
+  if (!((start.y + end.y) * 0.5 < waterY - 0.9 && Math.max(start.y, end.y) < waterY - 0.45)) return false
+  const len = Math.hypot(end.x - start.x, end.z - start.z) || 1
+  const ax = (end.x - start.x) / len, az = (end.z - start.z) / len, { along, across } = otterReach(OTTER_RADIUS)
+  for (let k = 0; k < 32; k++) {
+    const u = Math.sin((k * TAU) / 32) * along, v = Math.sin((k * TAU) / 16) * across
+    if (!(land((start.x + end.x) * 0.5 + ax * u - az * v, (start.z + end.z) * 0.5 + az * u + ax * v) < waterY - 0.5)) return false
+  }
+  return true
+}
+
+/**
+ * A home in the animals' own lake, written beside the rest of their country. Where the lake is across the
+ * world's seam from the pad, the lodge and logs are numbered from the other side of the world, and an
+ * animal sent to those numbers is drawn a whole world away from its lake.
+ */
+function beside<A extends BeaverLodgeAnchor | SunkenLogAnchor>(anchor: A, at: Vec3XYZ, frame: FaunaFrame, size: number): A {
+  if (anchor.lake || !(size > 0)) return anchor
+  const dx = nearestImage(at.x, frame.lake.centre.x, size) - at.x, dz = nearestImage(at.z, frame.lake.centre.z, size) - at.z
+  if (!dx && !dz) return anchor
+  const moved = (v: unknown): unknown => Array.isArray(v) ? v.map(moved)
+    : v && typeof v === 'object' ? { ...v, x: (v as Vec3XYZ).x + dx, z: (v as Vec3XYZ).z + dz } : v
+  return Object.fromEntries(Object.entries(anchor).map(([k, v]) => [k, moved(v)])) as unknown as A
+}
+
 function validLodge(l: BeaverLodgeAnchor | undefined): l is BeaverLodgeAnchor {
   return Boolean(l && finiteVec3(l.lodgeCenter) && finiteVec3(l.underwaterEntrance) && finiteVec3(l.surfaceExit))
 }
@@ -222,12 +261,17 @@ function validLodge(l: BeaverLodgeAnchor | undefined): l is BeaverLodgeAnchor {
 /**
  * Resolve freshwater habitat anchors from optional scenery-provided anchors, falling back
  * deterministically to basin-frame lake sites so every Alpine world is richly inhabited.
+ *
+ * The animals live in the frame's lake, so only a lodge, a log or a perch in that lake is a home. Building
+ * can take the last one there: the next in the list may be another lake's, a walk over the hills away.
+ * `size`: the world's width where it wraps.
  */
 export function resolveFreshwaterHabitat(
   land: Ground,
   frame: FaunaFrame,
   swimCenter: Vec2XZ | undefined,
   supplied?: FreshwaterHabitatAnchors,
+  size = 0,
 ): ResolvedFreshwaterHabitat {
   const frameWaterY = frame.waterY ?? (frame.lake as { waterY?: number }).waterY
   const waterY = supplied?.waterY !== undefined && Number.isFinite(supplied.waterY)
@@ -235,14 +279,14 @@ export function resolveFreshwaterHabitat(
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
 
   const suppliedLodges: BeaverLodgeAnchor[] = []
-  if (validLodge(supplied?.beaverLodge)) suppliedLodges.push(supplied.beaverLodge)
+  if (validLodge(supplied?.beaverLodge)) suppliedLodges.push(beside(supplied.beaverLodge, supplied.beaverLodge.lodgeCenter, frame, size))
   if (supplied?.beaverLodges) {
     for (let i = 0; i < supplied.beaverLodges.length; i++) {
       const l = supplied.beaverLodges[i]
-      if (validLodge(l) && !suppliedLodges.includes(l)) suppliedLodges.push(l)
+      if (validLodge(l) && l !== supplied.beaverLodge) suppliedLodges.push(beside(l, l.lodgeCenter, frame, size))
     }
   }
-  const rawLodge = suppliedLodges[0] ?? defaultBeaverLodge(land, frame, waterY, swimCenter)
+  const rawLodge = suppliedLodges.find(l => !l.lake) ?? defaultBeaverLodge(land, frame, waterY, swimCenter)
   const beaverLodges = suppliedLodges.length ? suppliedLodges : (rawLodge ? [rawLodge] : [])
 
   const lodgeInterior: Vec3XYZ | undefined = rawLodge
@@ -260,7 +304,7 @@ export function resolveFreshwaterHabitat(
     for (let i = 0; i < supplied.sunkenLogs.length; i++) {
       const l = supplied.sunkenLogs[i]
       if (finiteVec3(l.start) && finiteVec3(l.end) && Number.isFinite(l.radius) && l.radius > 0.05) {
-        logs.push(l)
+        logs.push(beside(l, l.start, frame, size))
       }
     }
   }
@@ -271,11 +315,11 @@ export function resolveFreshwaterHabitat(
   // River otter play zone: wide open deep water around a sunken log or deep lake pocket
   // (6.8 m clearance radius keeps corkscrew figure-8 loops cleanly off steep underwater banks).
   let otterHome: { x: number; z: number; radius: number } | undefined
-  const deepLog = logs.find(l => (l.start.y + l.end.y) * 0.5 < waterY - 0.9)
-  if (deepLog) {
-    const mx = (deepLog.start.x + deepLog.end.x) * 0.5
-    const mz = (deepLog.start.z + deepLog.end.z) * 0.5
-    otterHome = { x: mx, z: mz, radius: 7.5 }
+  let otterLog = logs.find(l => !l.lake && loopsClear(l, land, waterY))
+  if (otterLog) {
+    const mx = (otterLog.start.x + otterLog.end.x) * 0.5
+    const mz = (otterLog.start.z + otterLog.end.z) * 0.5
+    otterHome = { x: mx, z: mz, radius: OTTER_RADIUS }
     used.push({ x: mx, z: mz })
   } else {
     const spot = findDeepPatch(
@@ -288,19 +332,19 @@ export function resolveFreshwaterHabitat(
       used, 6,
     )
     if (spot) {
-      otterHome = { x: spot.x, z: spot.z, radius: 7.5 }
+      otterHome = { x: spot.x, z: spot.z, radius: OTTER_RADIUS }
       used.push(spot)
-      // Synthesize a virtual submerged patrol log axis when scenery hasn't supplied logs yet.
+      // A line through the open water stands in for the log.
       const axis = frame.dirToWorld({ x: 1, z: 0.35 })
       const aLen = Math.hypot(axis.x, axis.z) || 1
       const ax = (axis.x / aLen) * 3.0, az = (axis.z / aLen) * 3.0
       const floorY = land(spot.x, spot.z)
       const ly = Number.isFinite(floorY) ? Math.max(floorY + 0.32, waterY - 2.2) : waterY - 1.8
-      logs.push({
+      otterLog = {
         start: { x: spot.x - ax, y: ly, z: spot.z - az },
         end: { x: spot.x + ax, y: ly, z: spot.z + az },
         radius: 0.28,
-      })
+      }
     }
   }
 
@@ -308,7 +352,7 @@ export function resolveFreshwaterHabitat(
   // always bask on a real sunlit log/bank and glide in bright shallow water, never abyssal depths).
   let turtleBask: ResolvedFreshwaterHabitat['turtleBask']
   let turtleGlide: { x: number; z: number; radius: number } | undefined
-  const baskLog = logs.find(l => finiteVec3(l.baskSpot))
+  const baskLog = logs.find(l => !l.lake && finiteVec3(l.baskSpot))
   if (baskLog && baskLog.baskSpot) {
     const bs = baskLog.baskSpot
     const yaw = Number.isFinite(baskLog.baskYaw)
@@ -367,6 +411,7 @@ export function resolveFreshwaterHabitat(
     lodgeInterior,
     sunkenLogs: logs,
     otterHome,
+    otterLog,
     turtleBask,
     turtleGlide,
     loonHome,
@@ -535,8 +580,9 @@ export function evaluateRiverOtterPose(
   const aSpeed = 0.24 * (1 - 0.82 * backFloat)
   const theta = (safeT + safePhase * 1.37) * 0.24
   // Slow the angular progression visually during back-float by easing the sample angle.
-  const rx = Math.min(home.radius * 0.72, 5.2) * (0.85 + 0.15 * safeScale)
-  const rz = Math.min(home.radius * 0.44, 3.1) * (0.85 + 0.15 * safeScale)
+  const reach = otterReach(home.radius), size = 0.85 + 0.15 * safeScale
+  const rx = reach.along * size
+  const rz = reach.across * 2 * size
   const u = Math.sin(theta) * rx
   const v = Math.sin(2 * theta) * 0.5 * rz
   const du = Math.cos(theta) * rx * 0.24

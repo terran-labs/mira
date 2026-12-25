@@ -77,13 +77,18 @@ export function bankContact(ground: BankGround, x: number, z: number, nx: number
   return -1
 }
 
+/** What a bank draws its numbers by: where its lava is, so another river or pool in the world shifts none of them. */
+const laneAt = (x: number, z: number, side: number): number => hash2(Math.round(x * 4), Math.round(z * 4), 7331 + side) >>> 8
+
 /**
  * Every stone of a world's banks. Deterministic in the sources and the seed: the same world
  * plants the same stones. `out` is appended to and returned.
+ *
+ * A stone's numbers come from its own bank and its step along it, never from how many were laid before
+ * it (#542): a hollow dug at one river must not turn over the stones of every other.
  */
 export function plantBankStones(sources: BankSources, ground: BankGround, seed: number, out: BankStone[] = []): BankStone[] {
-  let serial = 0
-  const place = (x: number, z: number, nx: number, nz: number, surface: number, start: number, reach: number, along: number, lane: number, edge: number) => {
+  const place = (x: number, z: number, nx: number, nz: number, surface: number, start: number, reach: number, along: number, nth: number, lane: number, edge: number) => {
     let contact = bankContact(ground, x, z, nx, nz, surface, start, reach)
     if (contact < 0) {
       // No channel here: the lava stands on the ground as a low slab, its edge draped down onto
@@ -98,7 +103,7 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
     // A bank steeper than a scree slope carries nothing: the lava runs against a wall there.
     const rise = ground.heightAt(bx + nx * 1.2, bz + nz * 1.2) - ground.heightAt(bx, bz)
     if (rise > 1.5) return
-    const h = hash2(serial++, lane, seed)
+    const h = hash2(nth, lane, seed)
     const levee = run(along * 0.11, lane * 7 + seed)
     // A levee lobe: long along the bank, low, in runs that break (rank low where the run is strong).
     if (levee > 0.42) {
@@ -120,7 +125,7 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
     // Clinker: a few small stones scattered behind the contact, more where the levee is not.
     const count = 1 + Math.floor(unit(h, 7) * 3)
     for (let i = 0; i < count; i++) {
-      const g = hash2(serial++, lane + 31, seed)
+      const g = hash2(nth * 3 + i, lane + 31, seed)
       const back = 0.5 + 2.6 * unit(g, 0) * unit(g, 10), side = (unit(g, 20) - 0.5) * STEP * 1.6
       const px = bx + nx * back - nz * side, pz = bz + nz * back + nx * side
       if (ground.roadDistanceAt(px, pz) < ROAD_CLEAR) continue
@@ -133,36 +138,35 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
       })
     }
   }
-  let lane = 0
   for (const strip of sources.strips) {
     const pts = strip.points
-    let along = 0, carry = 0
+    if (!pts.length) continue
+    // Both banks, each its own lane of hashes so they do not mirror one another.
+    const left = laneAt(pts[0].x, pts[0].z, 0), right = laneAt(pts[0].x, pts[0].z, 1)
+    let along = 0, carry = 0, nth = 0
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i], c = pts[i + 1]
       const dx = c.x - a.x, dz = c.z - a.z, len = Math.sqrt(dx * dx + dz * dz)
       if (len < 1e-6) continue
       const invLen = 1 / len
       const ux = dx * invLen, uz = dz * invLen
-      for (let s = carry; s < len; s += STEP) {
+      for (let s = carry; s < len; s += STEP, nth++) {
         const t = s * invLen, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
-        // Both banks, each its own lane of hashes so they do not mirror one another.
-        place(x, z, -uz, ux, y, 0, strip.half + 3.5, along + s, lane, strip.half)
-        place(x, z, uz, -ux, y, 0, strip.half + 3.5, along + s, lane + 1, strip.half)
+        place(x, z, -uz, ux, y, 0, strip.half + 3.5, along + s, nth, left, strip.half)
+        place(x, z, uz, -ux, y, 0, strip.half + 3.5, along + s, nth, right, strip.half)
       }
       carry = (carry + Math.ceil((len - carry) / STEP) * STEP) - len
       along += len
     }
-    lane += 2
   }
   for (const disc of sources.discs) {
     const steps = Math.max(8, Math.floor(disc.radius * 2 * Math.PI / STEP))
     const stepA = (Math.PI * 2) / steps
-    const fromD = Math.max(0, disc.radius - 4), reachD = disc.radius + 3.5
+    const fromD = Math.max(0, disc.radius - 4), reachD = disc.radius + 3.5, lane = laneAt(disc.x, disc.z, 2)
     for (let i = 0; i < steps; i++) {
       const a = i * stepA, nx = Math.cos(a), nz = Math.sin(a)
-      place(disc.x, disc.z, nx, nz, disc.surface, fromD, reachD, i * STEP, lane, disc.radius)
+      place(disc.x, disc.z, nx, nz, disc.surface, fromD, reachD, i * STEP, i, lane, disc.radius)
     }
-    lane += 1
   }
   return out
 }

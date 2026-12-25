@@ -8,6 +8,7 @@ import { freezeMatrix } from '../staticMatrix'
 import { ARCHIPELAGO_LOOK } from './archipelagoCascades'
 import { nearEnclosurePlan } from './caves/enclosurePlan'
 import { lavaSurfaceAt } from './lava'
+import { laidOnce, madeGround, standing } from './madeGround'
 import { rng, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
 import type { HeightSampler } from './sampler'
@@ -100,7 +101,13 @@ export interface FernSite { x: number; y: number; z: number; scale: number; yaw:
  * Keeps every fern dry above shelf/river water, clear of roads and drivable corridors, and
  * outside the open waterfall channel so sightlines stay unobstructed.
  */
-export function fernSites(ground: HeightSampler): FernSite[][] {
+export function fernSites(now: HeightSampler): FernSite[][] {
+  return laidOnce(now, 'ferns', () => layFerns(madeGround(now)))
+    .map(sites => standing(now, (x, z, world) => lavaSurfaceAt(world.lava, x, z, 0), sites, () => ({ radius: 1.5, up: 0, dry: 0.22, road: 18 })))
+    .filter(sites => sites.length > 0)
+}
+
+function layFerns(ground: HeightSampler): FernSite[][] {
   const data = ground.data
   if (data.settings.look !== ARCHIPELAGO_LOOK || !data.settings.archipelagoCascades) return []
   const river = data.lava.rivers.find(r => r.cascade)

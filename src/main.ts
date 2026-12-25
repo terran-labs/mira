@@ -38,18 +38,17 @@ import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
-import { landInPlay } from './build/landStore'
-import { pathsInPlay } from './build/pathStore'
+import { landFor, landInPlay } from './build/landStore'
+import { pathsFor, pathsInPlay } from './build/pathStore'
 import { groundIsHeld } from './world/terrain/heldGround'
 import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
-import { Vector3 } from 'three/webgpu'
+import { Quaternion, Vector3 } from 'three/webgpu'
 import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
-import { keepOutFor, scatterInPlay } from './build/scatterStore'
+import { keepOutFor, scatterFor, scatterInPlay } from './build/scatterStore'
 import { setPathsSource } from './world/terrain/playerPaths'
-import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
 import { BotManager } from './bots/BotManager'
@@ -67,7 +66,7 @@ import { applyCaptureLimits, CAPTURE_4K_PRESET, captureLimitsState, restoreCaptu
 import { setCutoutSubject } from './world/water/vehicleCutout'
 import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
-import { showStartFailure, startupTiming } from './core/diagnostics'
+import { BUTTON_STYLE, showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
@@ -135,6 +134,7 @@ async function main(): Promise<void> {
   let ufoVisitHold = false
   /** True while the player is in build mode (#542). Their vehicle is parked: idle cruising must not drive it off. */
   let isBuilding = () => false
+  let cameBackToBuild = (_at: { x: number; y: number; z: number }) => {}
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
@@ -167,6 +167,7 @@ async function main(): Promise<void> {
         const link = document.createElement('a')
         link.href = returnLobbyURL().href
         link.textContent = 'Return to the lobby'
+        link.style.cssText = `${BUTTON_STYLE};text-decoration:none`
         document.getElementById('fatal')?.append(link)
       }
       return
@@ -353,6 +354,10 @@ async function main(): Promise<void> {
     setPathsSource(() => pathsInPlay(buildKey(), roomHumans(), roomBuild))
     setScatterSource(() => scatterInPlay(buildKey(), roomHumans(), roomBuild))
     setScatterKeepOutSource(() => keepOutFor(buildKey(), roomHumans(), roomBuild))
+    shell.handWorkOf = (planet, seed, name) => {
+      const key = `${planet}:${seed}:${name}`
+      return { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
+    }
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
@@ -753,12 +758,6 @@ async function main(): Promise<void> {
         appliedPreset = true
       }
     }
-    // Only a fresh galaxy drop opts in. Old saves omit the original off value,
-    // and a room that is already occupied supplies its own terrain on welcome.
-    if (target.recipe && !created && !saved && !shell.enteringSavedWorld && !query.has('world')
-        && !query.has('world.spaceBases') && !worldArrivalCourt.value && !worldSpaceBases.value) {
-      params.set(worldSpaceBases.def.id, 2, 'preset')
-    }
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
@@ -931,6 +930,7 @@ async function main(): Promise<void> {
       saved: sessionSnapshot, network: connection,
       canSave: () => shell.playing && !shell.transitioning,
       cameraMode: () => cameraBeforeBuild,
+      onRestored: at => cameBackToBuild(at),
       entrySearch: lobbyAddress.playURL().search,
     }), 'Session resume')
   }
@@ -988,7 +988,6 @@ async function main(): Promise<void> {
         resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
-      if (!created && !worldArrivalCourt.value && !worldSpaceBases.value) params.set(worldSpaceBases.def.id, 2, 'preset')
     })
     sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
     return true
@@ -1227,6 +1226,10 @@ async function main(): Promise<void> {
       const vehicle = slot.current
       vehicle.teleport(new Vector3(x, y + vehicle.restHeight(), z), headingOf(vehicle.body.rotation()))
     },
+    carryTo: y => {
+      const vehicle = slot.current, at = vehicle.body.translation(), turn = vehicle.body.rotation()
+      vehicle.snapPose(new Vector3(at.x, y, at.z), new Quaternion(turn.x, turn.y, turn.z, turn.w))
+    },
     others: otherVehicles,
     // This browser's own, or the copies of the host's.
     bots: () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))],
@@ -1261,6 +1264,7 @@ async function main(): Promise<void> {
   })
   shell.worldInUse = () => build.isActive
   isBuilding = () => build.isActive
+  cameBackToBuild = at => build.cameBack(at)
   // Lift me out (#542): offered while the ground a player shaped leaves no way to drive out (build/wayOut.ts).
   let groundChanges = 0
   let passage: ReturnType<NonNullable<typeof terrain.builtPassage>> = null

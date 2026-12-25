@@ -31,7 +31,7 @@ interface PlanetMapRequest {
 }
 
 /** `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762). */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[] }
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; made?: boolean }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
   if (!event.data) return
@@ -65,7 +65,9 @@ scope.onmessage = event => {
     const start = performance.now()
     // A word after every stage, so a slow phone still at work is not taken for a silent worker (#840).
     const working = (stage: string) => scope.postMessage({ key, progress: stage })
-    const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}) })
+    const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}), made: event.data.made === true })
+    // The unshaped world gets the same last touches as the shaped one, and goes with it.
+    if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null
@@ -78,9 +80,12 @@ scope.onmessage = event => {
     if (rtinLevels?.length) {
       try { rtin = buildRtinChunks(data, rtinLevels, insetHoleCells(data)) } catch (error) { console.warn('Far terrain build failed in the worker', error) }
     }
-    const transfer: Transferable[] = [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer]
-    if (data.treeOriginalSlots) transfer.push(data.treeOriginalSlots.buffer)
-    if (data.treePlan) transfer.push(data.treePlan.buffer)
+    const transfer: Transferable[] = []
+    for (const world of data.made ? [data, data.made] : [data]) {
+      transfer.push(world.heights.buffer, world.volcanic.buffer, world.roadDist.buffer, world.trees.buffer)
+      if (world.treeOriginalSlots) transfer.push(world.treeOriginalSlots.buffer)
+      if (world.treePlan) transfer.push(world.treePlan.buffer)
+    }
     if (realHoles) transfer.push(...realHoleTransfers(realHoles))
     if (rtin) transfer.push(...rtinTransfers(rtin))
     scope.postMessage({ key, data, seam, ms, rtin, realHoles }, transfer)

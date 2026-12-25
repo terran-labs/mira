@@ -1,5 +1,5 @@
 import { MAX_DRIVABLE_RAMP_TAN, type SpaceBasePlan } from './grammar'
-import { districtFootprintClear, planDistrictSite } from './siteFootprint'
+import { districtFootprintClear, planDistrictSite, type Opens } from './siteFootprint'
 import { gradeRefusals, sampleSiteGrade } from './siteGrading'
 import { buildTropicHarbour, HARBOUR_PAD_RADIUS } from './tropicHarbour'
 import type { HeightSampler } from '../terrain/sampler'
@@ -117,14 +117,20 @@ export const harbourAudit: { current: HarbourAudit | null } = { current: null }
 
 /** Best-scored poses checked in full at each size. */
 const FULL_CHECKS = 240
+const STRIDE = 61
 
 /**
  * Find a beach: dry sand for the court, both ramp toes and their lanes, with shallow water under
  * the crescent. A world without one still gets its harbour, on the best open ground: the second
- * pass drops the demand for water and keeps every other rule. `free` is ground no road, liquid, arrival pad or structure has claimed, wet or dry.
+ * pass drops the demand for water and keeps every other rule. `free` is ground no road, liquid, arrival pad or structure
+ * has claimed, wet or dry. Only sites that `reachable` accepts, and whose landing still `joins` the rest of the world
+ * once the ground is graded, are taken.
  */
 export function fitHarbourSite(
   sampler: HeightSampler, seed: number, sea: number, free: (x: number, z: number) => boolean,
+  reachable: (x: number, z: number) => boolean = () => true,
+  joins: (placed: NonNullable<ReturnType<typeof planDistrictSite>>) => boolean = () => true,
+  opens?: Opens,
 ) {
   const { size } = sampler.data
   const limit = size / 2 - 60
@@ -147,11 +153,15 @@ export function fitHarbourSite(
     // Domes stand inside their decks, and the court is held dry below.
     const over: SpaceBasePlan = { ...core, primitives: core.primitives.filter(p =>
       p.kind !== 'dome' && p.kind !== 'plinth') }
+    // What the crescent stands over is the same at every pose. Asked a stride apart, a bad pose fails in a few points.
+    const footprint: [number, number, number][] = []
+    districtFootprintClear(over, 0, (u, v, deckY = 0) => { footprint.push([u, v, deckY]); return true })
+    const asked = Array.from({ length: STRIDE }, (_, i) => footprint.filter((_, j) => j % STRIDE === i)).flat()
     const sites: { x: number; z: number; yaw: number; score: number }[] = []
     for (let x = -limit; x <= limit; x += 16) {
       for (let z = -limit; z <= limit; z += 16) {
         const h = sampler.heightAt(x, z) - sea
-        if (h < 1.2 || h > (minWet ? 9 : 60) || !free(x, z)) continue
+        if (h < 1.2 || h > (minWet ? 9 : 60) || !free(x, z) || !reachable(x, z)) continue
         for (let k = 0; k < YAWS; k++) {
           const yaw = k * 2 * Math.PI / YAWS
           const c = Math.cos(yaw), s = Math.sin(yaw)
@@ -183,20 +193,21 @@ export function fitHarbourSite(
       const world = (u: number, v: number): [number, number] => [x + u * c + v * s, z - u * s + v * c]
       // Level the court just proud of the beach, whatever small dune the sample stood on.
       const y = Math.max(sea + 2.2, Math.min(minWet ? sea + 6 : Infinity, sampler.heightAt(x, z)))
-      const standing = districtFootprintClear(over, 0, (u, v, deckY = 0) => {
+      const standing = asked.every(([u, v, deckY]) => {
         const [px, pz] = world(u, v)
-        if (!free(px, pz)) return false
+        // The bed first: what has claimed the ground costs far more to ask.
         const bed = sampler.heightAt(px, pz) - sea
-        return bed > 1 || deckY > OVER_WATER_Y && bed > -HARBOUR_MAX_DEPTH
+        return (bed > 1 || deckY > OVER_WATER_Y && bed > -HARBOUR_MAX_DEPTH) && free(px, pz)
       })
       if (!standing) { refuse('a deck, bridge or lane over deep, low or claimed ground'); continue }
       const before = audit && { ...gradeRefusals }
-      const placed = planDistrictSite(sampler, core, base => base, x, z, y, yaw, HARBOUR_PAD_RADIUS, dry, true)
+      const placed = planDistrictSite(sampler, core, base => base, x, z, y, yaw, HARBOUR_PAD_RADIUS, dry, reachable, opens)
       if (!placed?.grade.lanes.length) {
         const why = before && Object.keys(gradeRefusals).find(k => gradeRefusals[k] !== before[k])
         refuse(`grading: ${why ?? 'shoulder, landing or road meets the ground'}`)
         continue
       }
+      if (!joins(placed)) { refuse('its own banks close the only way to it'); continue }
       const graded = sampleSiteGrade(sampler, placed.grade)
       const traps = harbourTraps(core, (u, v) => graded(...world(u, v)), sea, undefined, !!audit)
       if (audit && minWet) {

@@ -17,6 +17,7 @@ import { reefCatalog } from './sceneryCatalog'
 import { nearCavern } from './caves/cavernLayout'
 import { hasMarsOceans } from './settings'
 import { isFreshwaterWorld } from './worldTraits'
+import { settled } from './madeGround'
 
 /** The formations, drawn by reefShapes.ts. Kinds below `tableCoral` are rock. */
 export const BENTHIC_KIND = REEF_KIND
@@ -26,6 +27,8 @@ export const MAX_BENTHIC_INSTANCES = 2600
 export const MIN_BENTHIC_DEPTH = 9
 /** Water kept over the top of every formation, metres. */
 export const BENTHIC_HEADROOM = 2
+/** Least upward part of the bed's normal a formation stands on, and an arch, which wants level ground under both feet. */
+const MIN_BENTHIC_UP = 0.72, MIN_ARCH_UP = 0.9
 
 /** A formation a vehicle cannot pass through: `index` is its place in `instances`. */
 export interface BenthicCollider {
@@ -49,6 +52,8 @@ export interface BenthicLayout {
   shapeSeed: number
   /** Biome palette index (`terrain.look` 0..8) used to build reef shapes and colors. */
   look: number
+  /** On shaped ground, each formation's place in the list the world was made with, which its colour is drawn from. */
+  from?: number[]
 }
 
 const worldReefs = new WeakMap<TerrainData, { sea: number; chimneyContact: boolean; layout: BenthicLayout }>()
@@ -169,6 +174,29 @@ function pickBiomeCoralKind(weights: readonly (readonly [number, number])[], rol
   return weights[weights.length - 1][0]
 }
 
+/** The reef the world was made with, as a bed somebody has shaped now holds it: gone where it is too shallow or steep (#542). */
+function standingReef(data: TerrainData, sea: number, laid: BenthicLayout): BenthicLayout {
+  const now = new HeightSampler(data), n = { x: 0, y: 1, z: 0 }, was = laid.instances
+  const rocks: { x: number; y: number; z: number; radius: number; at: number }[] = []
+  for (let at = 0; at < was.length; at += BENTHIC_STRIDE) {
+    rocks.push({ x: was[at], y: was[at + 1], z: was[at + 2], radius: reefCatalog[was[at + 5]].radius * was[at + 6], at })
+  }
+  const out: number[] = [], colliders: BenthicCollider[] = [], from: number[] = []
+  for (const rock of settled(now, rocks, 0)) {
+    const { at, x, y, z } = rock
+    const scale = was[at + 3], yaw = was[at + 4], kind = was[at + 5], girth = was[at + 6]
+    // The same object comes back where the ground under it did not change.
+    if (rock !== rocks[at / BENTHIC_STRIDE]) {
+      if (sea - y < MIN_BENTHIC_DEPTH || scale * REEF_KIND_HEIGHT[kind] > sea - y - BENTHIC_HEADROOM) continue
+      if (now.normalAt(x, z, n).y < (kind === BENTHIC_KIND.coralArch ? MIN_ARCH_UP : MIN_BENTHIC_UP)) continue
+    }
+    const index = from.push(at / BENTHIC_STRIDE) - 1
+    out.push(x, y, z, scale, yaw, kind, girth)
+    if (benthicSolid(kind, scale)) colliders.push({ index, x, y, z, scale, girth, yaw, kind })
+  }
+  return { ...laid, instances: new Float32Array(out), colliders, from }
+}
+
 /**
  * Deterministic deep-ocean rock spire and coral formation layout for a world & sea level.
  * Strictly leaves shallow shores (`depth < 9 m`), dry worlds, and ice-world coral zones clear,
@@ -179,6 +207,7 @@ export function buildBenthicLayout(
   sea: number,
   densityScale = 1,
 ): BenthicLayout {
+  if (data.made) return standingReef(data, sea, densityScale === 1 ? worldReefLayout(data.made, sea) : buildBenthicLayout(data.made, sea, densityScale))
   const shapeSeed = subSeed(data.seed, 88)
   const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
   if (data.settings.dry > 0 || hasMarsOceans(data.settings) || !(densityScale > 0) || !Number.isFinite(sea)) {
@@ -223,7 +252,7 @@ export function buildBenthicLayout(
       if (inlandBodyClaims(waterBodiesForData(data, sea), x, z, sea)) continue
       if (nearCavern(data, x, z, 12)) continue
       const flat = s.normalAt(x, z, n).y
-      if (flat < 0.72) continue
+      if (flat < MIN_BENTHIC_UP) continue
 
       const rockNoise = fbm(x * 0.011 + 31, z * 0.011 - 17, reefSeed + 5, 2)
       const roll = unit(hash2(cx, cz, seed31))
@@ -231,8 +260,8 @@ export function buildBenthicLayout(
       const boulderPick = pick >= 0.44
       const sizeRoll = unit(hash2(cx, cz, seed57))
       const yaw = unit(hash2(cx, cz, seed71)) * Math.PI * 2
-      // An arch wants level ground under both feet and water over its crown.
-      const archFits = flat >= 0.9 && (depth - BENTHIC_HEADROOM) / archHeight >= 0.85
+      // An arch also wants water over its crown.
+      const archFits = flat >= MIN_ARCH_UP && (depth - BENTHIC_HEADROOM) / archHeight >= 0.85
 
       let kind = -1
       let scale = 1

@@ -14,6 +14,7 @@ import {
 import { stationaryHistory } from '../chainSlots'
 import { bakeImpostors, impostorGeometry, impostorMaterial } from '../conifers/coniferImpostor'
 import type { BankSources } from '../lavaBanks'
+import type { WaterIn } from '../madeGround'
 import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { fireSites } from './layout'
@@ -188,7 +189,7 @@ export function createFireFlora(
   scene: T.Scene,
   renderer: T.WebGPURenderer,
   sampler: HeightSampler,
-  liquid: (x: number, z: number) => number,
+  liquid: WaterIn,
   banks: BankSources,
   sun: T.Vector3,
   world?: RAPIER.World,

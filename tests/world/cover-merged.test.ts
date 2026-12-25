@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { COVER_LEVELS, GroundCover, MergedCover } from '../../src/world/terrain/groundcover'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SceneryOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 
 interface BatchView { shown: boolean; drawn: number; room: number; originArr: Float32Array; paramArr: Float32Array; tintArr: Float32Array; groundArr: Float32Array; mesh: THREE.Mesh }
@@ -84,6 +85,41 @@ describe('merged ground cover draw', () => {
       }
     } finally { cover.dispose() }
   }, 30_000)
+
+  // On a planet with mushroom grottos each brush stroke in Build mode lays them out afresh, partway through
+  // the ground's rebuild. The cover answered at once with a new material, whose program was built in view, and
+  // the end of the rebuild planted everything a second time (#542).
+  it('waits for the ground when the grottos move, and keeps its mesh and material', () => {
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(pad.x - pad.dirZ * 45, 0, pad.z + pad.dirX * 45)
+    let footprints = new SceneryOccupancy(data.size), rebuilding = false
+    const cover = new GroundCover(new THREE.Scene(), sampler, camera, () => 1, null, () => footprints, true)
+    try {
+      cover.replantComing = () => rebuilding
+      cover.sliceMs = Infinity
+      cover.update()
+      const { mesh } = cover.mergedDraw!, { material } = mesh
+      const planted = () => (cover as unknown as { layers: LayerView[] }).layers
+      const before = planted()
+      rebuilding = true
+      footprints = new SceneryOccupancy(data.size)
+      cover.update()
+      expect(planted()).toBe(before)
+      cover.rebuild(true)
+      rebuilding = false
+      const after = planted()
+      expect(after).not.toBe(before)
+      cover.update()
+      expect(planted()).toBe(after)
+      // Laid out afresh with the ground left alone, as when a player changes how many there are: replanted at once.
+      footprints = new SceneryOccupancy(data.size)
+      cover.update()
+      expect(planted()).not.toBe(after)
+      expect(cover.mergedDraw!.mesh).toBe(mesh)
+      expect(mesh.material).toBe(material)
+      expect(cover.mergedDraw!.mesh.parent).not.toBeNull()
+    } finally { cover.dispose() }
+  })
 
   // Behind the Applying cover it is all planted there: spread out, it thickened in view once the
   // cover had lifted.

@@ -24,6 +24,7 @@ import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
 import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../gear/Gear'
+import { persistGatewayGun } from '../gear/portal/preference'
 import { GearSelector, type GearSource } from './gear/GearSelector'
 import { tagModeFor } from './tagStick'
 import { postTier } from '../fx/post/gate'
@@ -31,7 +32,7 @@ import { PerformancePanel } from './PerformancePanel'
 import type { PauseControl } from './pauseControl'
 import { HeightAboveGround } from './heightAboveGround'
 import { altitudeAboveSea } from './altitude'
-import { speedUnit, speedValue } from './units'
+import { distanceText, speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
 import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
 import { SavedMoons } from './galaxy/SavedMoons'
@@ -72,8 +73,11 @@ import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
-import { LobbySpotlight } from './galaxy/LobbySpotlight'
+import { LobbySpotlight, type SpotlightResult } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
+import { WorldGuide } from './finder/WorldGuide'
+import { GuideArrow } from '../world/guide/GuideArrow'
+import { compassPoint, offsetTo, toGo } from '../world/guide/worldIndex'
 import { inEditable, isSearchShortcut } from './searchShortcut'
 import type { PublicSearchResult } from './galaxy/publicSearch'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
@@ -85,7 +89,7 @@ import { Inspector, type ExtraCardOptions } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
-import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
+import { DEFAULT_TRIM, isBotId, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode } from './inspector/params'
 import { confirmedMapAdmin, mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
@@ -106,6 +110,7 @@ import { rideVehicleVisibility, rideVisibilityMix } from '../vehicles/effects/ri
 import { arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import type { HandWork } from '../world/terrain/ProceduralTerrain'
 import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
@@ -378,6 +383,8 @@ export class Shell implements System {
   selectedFreshAlpine = false
   private alpineSwitchRoom?: string
   onPreconnect?: (galaxyId: string) => void
+  /** What this player has made by hand in a world they are not in yet (#542). */
+  handWorkOf?: (planetId: string, seed: number, nameSeed: number | undefined) => HandWork
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
@@ -443,6 +450,8 @@ export class Shell implements System {
   /** The frame rate meter (Settings > Diagnostics), over everything in the lower right. */
   private readonly fpsMeter: FpsMeter
   private readonly raceHud: RaceHud
+  /** Search in the world and the marker it sets (#1155). */
+  readonly guide: WorldGuide
   onRaceLeave?: () => void
   onRaceCancel?: () => void
   private telemetry: { speed: number; altitude: number; thrust?: number; thrustHeld?: boolean; seaAltitude: number } = { speed: 0, altitude: 0, seaAltitude: 0 }
@@ -614,15 +623,17 @@ export class Shell implements System {
           <span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span>
         </div>
       </div>
-      <div class="pause-utility">
-        <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
-        <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span>Welcome</span></button>
-        <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
-        <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
-        <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
-      </div>
-      <div class="pause-photo-row">
-        <button type="button" class="pause-photo liquid-glass" aria-label="Open Live Photo Camera" data-tip="Compose freely while the world keeps moving (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
+      <div class="pause-lower">
+        <div class="pause-utility">
+          <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
+          <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span>Welcome</span></button>
+          <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
+          <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
+          <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
+        </div>
+        <div class="pause-photo-row">
+          <button type="button" class="pause-photo liquid-glass" aria-label="Open Live Photo Camera" data-tip="Compose freely while the world keeps moving (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
+        </div>
       </div>
     </div>
     <div class="live-photo-bar" role="group" aria-label="Live Photo Camera" hidden>
@@ -695,6 +706,7 @@ export class Shell implements System {
       leave: () => this.playerPanel.leave(),
       openId: () => this.playerPanel?.openId ?? null,
     })
+    this.abort.signal.addEventListener('abort', persistGatewayGun(), { once: true })
     this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.available)
     // TAG reads the gear in hand: Plasma Tag streams while held, other gear sends on the lift,
     // and Cancel drops a charge or carry the way the in-play guide does (src/ui/tagStick.ts).
@@ -934,7 +946,8 @@ export class Shell implements System {
         }
       },
       settings: () => this.lobbySettings.spotlightSettings(),
-      placeholder: () => this.playing ? 'Settings' : 'Settings, worlds, players',
+      placeholder: () => this.playing ? 'Creatures, places, settings' : 'Settings, worlds, players',
+      places: query => this.placeResults(query),
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
       savedWorlds: () => {
         // In a world, Search finds settings only: a saved or public world is the lobby's to open.
@@ -1035,6 +1048,10 @@ export class Shell implements System {
     railTop.remove()
     const cards = this.inspector.element.querySelector('.wi-cards')!
     cards.before(command); cards.after(foot)
+    // What Search finds in the world stands between the field and the settings it filters.
+    this.guide = new WorldGuide(search, this.element, { picked: pinned => this.guidePicked(pinned) }, signal)
+    command.after(this.guide.finder.element)
+    noticeStack.prepend(this.guide.chip.element)
     // The column's width and its grab handle (sidebarWidth.ts). Mounted before the shell's own
     // keydown listener, so the handle's arrow keys resize instead of driving.
     mountSidebarResize({ shell: this.element, rail: this.inspector.element, signal })
@@ -1715,6 +1732,7 @@ export class Shell implements System {
     this.padUnsub = terrain.onRegenerate?.(() => { this.padDirty = true })
     this.minimap?.dispose()
     this.minimap = new Minimap(terrain, this.element)
+    this.guide.setTerrain(terrain)
     this.minimap.setVisible(showMinimap.value && effectiveMapShow(hasCreatorAccess()))
   }
   /** Overlap the deferred minimap terrain bake with entry pipeline compilation (#151). */
@@ -1732,6 +1750,30 @@ export class Shell implements System {
   stopAttract(): void { this.lastActivity = performance.now() }
   get attracting(): boolean { return false }
   setMapEntities(entities: readonly MapEntity[]): void { this.minimap?.setEntities(entities) }
+  /** Search in the world for the shortcut's own card (LobbySpotlight). */
+  private placeResults(query: string): SpotlightResult[] {
+    const { guide, self } = this
+    if (!this.playing || !self) return []
+    const size = this.ground?.wrapSize ?? this.ground?.size ?? 1
+    return guide.find(query).slice(0, 6).map(find => {
+      const to = offsetTo(self, find, size), kind = find.kind === find.name ? '' : `${find.kind} · `
+      return {
+        kind: 'place', id: find.id, label: find.name,
+        detail: `${kind}${distanceText(toGo(find, to.distance, find.y - (self.y ?? 0)))} ${compassPoint(to.x, to.z)}`,
+        // Chosen by name here, so it is always marked, never let go.
+        activate: () => { if (!guide.waypoint.isPinned(find)) guide.pick(find) },
+      }
+    })
+  }
+  /** Something was picked in the world: give the keys back to driving, and on touch the view. */
+  private guidePicked(pinned: boolean): void {
+    this.audio.cue('click')
+    const field = this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!
+    field.blur()
+    if (!pinned || !this.touch.available || !this.inspector.open) return
+    if (field.value) { field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })) }
+    this.returnToDriving()
+  }
   setMapSelf(entity: MapEntity): void { this.self = entity; this.minimap?.setSelf(entity) }
   /**
    * The player's speed (m/s), height above the ground (m, for the arrival camera) and height
@@ -1918,6 +1960,7 @@ export class Shell implements System {
     if (this.dropping) return
     this.stopAttract()
     if (this.started) {
+      if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
       if (this.leftWorld && descend && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         void this.descent(galaxyId)
       } else this.closeMenu()
@@ -2018,6 +2061,15 @@ export class Shell implements System {
   /** True from a drop's tap until the player is on the ground. */
   private dropping = false
   private leftWorld = false
+  /**
+   * The player-made public planet this player was the last to leave. The room service retires it then, so
+   * there is nothing to return to: the lobby offers the standing planet of that kind instead (#974).
+   */
+  private retiredRoom?: string
+  private get returnIsGone(): boolean {
+    return this.leftWorld && this.retiredRoom !== undefined && this.sessionNet()?.room === this.retiredRoom
+      && this.canSwitchPublicPlanet(currentPlanet().id)
+  }
   /** True while a descent into a world or an ascent out of one is running. */
   get transitioning(): boolean { return this.dropping || this.savedEntering }
   /** A saved world is being entered (enterSavedWorld): it opens in a private room of its own. */
@@ -2029,6 +2081,8 @@ export class Shell implements System {
     this.closeAbout()
     this.lobbyAddress?.showLobby()
     if (this.exitAsking) this.setExitAsking(false)
+    const enter = this.element.querySelector<HTMLButtonElement>('.shell-play')
+    if (enter) enter.textContent = this.returnIsGone ? 'Enter World ›' : 'Return to Game ›'
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     setNativeGameState(false, 'none')
     this.releaseCursor()
@@ -2159,7 +2213,7 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId)): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId), exactName?: number): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
@@ -2177,7 +2231,7 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
+    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine, exactName)
     const skipping = new AbortController()
     let covered = false, entering = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
@@ -2432,6 +2486,7 @@ export class Shell implements System {
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
     this.lobbySpotlight?.close(false)
+    if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
     if (this.leftWorld) { void this.enterWithoutFlight(undefined, false, { arrivalCue: false }); return }
     recordInvitedPlay()
     // A welcome may have replaced the proposed recipe. Only replace the previous
@@ -2674,7 +2729,10 @@ export class Shell implements System {
       this.leftWorld = true
       clearMushroomTrips()
       this.onLeaveWorld?.()
-      this.sessionNet()?.leaveWorld()
+      const net = this.sessionNet()
+      // Bots do not keep a planet: with no other person here, leaving retires one a player made.
+      this.retiredRoom = net && createdPublicRoom(net.room) && [...net.players.keys()].every(id => id === net.id || isBotId(id)) ? net.room : undefined
+      net?.leaveWorld()
       void this.ascent()
     }
     else this.element.querySelector<HTMLButtonElement>(this.userPaused ? '.pause-exit' : '.exit-world')?.focus({ preventScroll: true })
@@ -3818,7 +3876,7 @@ export class Shell implements System {
     if (flight) {
       // The claim is a known new target. Borrow the globe for the flight, then restore its public map.
       const release = recipe === 'alpine' ? this.galaxy?.savedWorldTarget(recipe, world.seed, freshAlpineSettings(), address) : undefined
-      try { await this.descent(recipe, join, world.seed, recipe === 'alpine') } finally { release?.() }
+      try { await this.descent(recipe, join, world.seed, recipe === 'alpine', world.nameSeed) } finally { release?.() }
     } else {
       this.galaxy?.setSurfaceWorld(recipe)
       await this.enterWithoutFlight(join, true)
@@ -4732,11 +4790,7 @@ export class Shell implements System {
         const world = worlds.find(w => w.id === id)
         return world && !world.forming ? world.recipe ?? world.id : undefined
       },
-      nameOf: id => {
-        if (this.planetCardEntry?.id === id) return this.planetCardEntry.name
-        const world = worlds.find(w => w.id === id)
-        return world && !world.forming ? planetLabelText(world).name : undefined
-      },
+      pinnedNameOf: id => this.planetCardEntry?.id === id ? this.planetCardEntry.name : undefined,
       onShown: shownId => {
         for (const [key, chip] of chips) chip.classList.toggle('is-card-open', key === shownId)
       },
@@ -5012,8 +5066,8 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
-  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): void {
-    const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings): Promise<void> } | undefined)?.prepare
+  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean, exactName?: number): void {
+    const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings, work?: HandWork): Promise<void> } | undefined)?.prepare
     if (typeof prepare !== 'function') return
     const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
     if (!world || world.forming) return
@@ -5027,12 +5081,14 @@ export class Shell implements System {
     const target = { ...currentTerrainSettings() } as Record<keyof TerrainSettings, number>
     for (const [field, param] of Object.entries(TERRAIN_PARAMS) as [keyof TerrainSettings, Param<number>][]) {
       const id = param.def.id
-      if (recipeKeys.has(id) || ((sierra || leavingAlpine) && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id))) {
+      if (recipeKeys.has(id) || id === 'world.spaceBases' || ((sierra || leavingAlpine) && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id))) {
         const value = (sierra ? ALPINE_SIERRA_SETTINGS[id] : undefined) ?? recipe.values[id]
         target[field] = typeof value === 'number' ? value : param.def.default
       }
     }
-    void prepare.call(this.ground, targetSeed, target as TerrainSettings)
+    // Its own hills, roads and plants, never those of the world left behind: made with those, it is made a second time under the dive.
+    const work = this.handWorkOf?.(targetId, targetSeed, exactSeed === undefined ? world.nameSeed : exactName)
+    void prepare.call(this.ground, targetSeed, target as TerrainSettings, work)
   }
 
   private isFreshAlpineSelection(galaxyId: string): boolean {
@@ -5852,7 +5908,7 @@ export class Shell implements System {
     const rows = this.sessionLines.filter(line => /^([ >]) /.test(line)).join('\n')
     const peers = net?.connected ? net.players : undefined
     const localCount = !net?.connected ? (this.localBotStatus?.count() ?? 0) : ''
-    const key = `${peers ? net?.id : ''}:${net?.hostId ?? 0}:${localCount}\n${rows}`
+    const key = `${peers ? net?.id : ''}:${net?.hostId ?? 0}:${net?.micsRevision ?? 0}:${localCount}\n${rows}`
     let membershipChanged = peers?.size !== this.sessionPeers?.size
     if (!membershipChanged && peers) {
       for (const [id, peer] of peers) {
@@ -5880,6 +5936,7 @@ export class Shell implements System {
           score: net.game.scores[player.id] ?? 0,
           it: king || (net.mode !== MODE_KOTH && player.id === net.game.it),
           paused: !player.bot && (self ? (this.pauseControl?.paused ?? this.userPaused) : net.pausedOf(player.id)),
+          micOpen: net.micOpenOf(player.id),
           muted: !self && net.chat.muted.has(player.id),
         }
       }).sort((a, b) => Number(a.bot) - Number(b.bot) ||
@@ -5972,14 +6029,17 @@ export class Shell implements System {
       this.minimap?.refreshMapAccess()
       this.inspector.rebuild()
     }
+    // The camera has moved for this frame already (the chase camera updates before the shell).
+    const inWorld = this.playing && !this.menuVisible && !this.transitioning
+    if (!this.menuVisible) this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
+    this.guide.update(dt, this.self, this.viewHeading, inWorld, interfaceMode.value === 2 || (this.touch.available && this.inspector.open), this.inspector.open)
     if (this.minimap) {
       const mapVisible = showMinimap.value && effectiveMapShow(hasCreatorAccess())
       this.minimap.setVisible(mapVisible)
       if (!this.menuVisible && mapVisible) {
-        // The camera has moved for this frame already (the chase camera updates before the shell).
         this.minimap.setNorthUp(mapNorthUp.value)
-        this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
         this.minimap.setView(this.viewHeading)
+        this.minimap.setGuide(this.guide.waypoint.target ? this.guide.waypoint.at : null, this.guide.waypoint.shown)
         this.minimap.update(now)
       }
     }
@@ -6305,6 +6365,8 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   const tipInput: Omit<TipInput, 'touch' | 'tagAllowed'> = {
     kind: activePlayer.kind, x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
   }
+  // Over the player's own roof, so after the camera and the vehicle have moved this frame.
+  const guideArrow = game.add(new GuideArrow(game, shell.guide.waypoint, () => shell.playing && !shell.transitioning && interfaceMode.value !== 2 ? activePlayer : null), 'Guide arrow')
   const bridge = game.add({ update(dt = 0) {
     const v = activePlayer.body.linvel(), p = activePlayer.body.translation(), speed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
     shell.setSpeed(speed)
@@ -6343,7 +6405,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     shell.updateTips(dt, tipInput)
   } }, 'Telemetry and hints')
   game.add(audio, 'Game audio')
-  return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind, next.config) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }
+  return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind, next.config) }, dispose() { game.remove(guideArrow); game.remove(bridge); game.remove(shell); game.remove(audio) } }
 }
 
 /** Mode toggle toast copy for vehicles that expose their secondary mode through `wingsOpen` (#716). */

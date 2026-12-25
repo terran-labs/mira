@@ -52,6 +52,7 @@ export function placeCurvedCamera(target: THREE.Vector3, eye: THREE.Vector3, rad
 }
 import { waterUnderwater } from '../world/water/underwater'
 import { nearestImage } from '../../shared/wrap'
+import { rememberSettings } from './rememberedSettings'
 const number = (id: string, label: string, value: number, min: number, max: number, step = 0.1) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value, min, max, step })
 const boolean = (id: string, label: string, value: boolean) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value })
 // _Runtime.prefab:8755-8795, terra.buggy.prefab:586, CoreCamera.cs:177.
@@ -146,6 +147,15 @@ export const camRideHeight = number('rideHeight', 'Fallback ride height', 0.95, 
 export const DIRECTOR_HANDBACK_SECONDS = 1.2
 /** Cut between cinematic shots while the vehicle drives itself (Daydream). */
 export const camDaydreamShots = boolean('daydreamShots', 'Cinematic shots while daydreaming', true)
+// What a player sets and how the camera feels survive a reload (#975). The mode is kept with the
+// resume record, and the four smart orbit preview settings (#554) are left out on purpose.
+rememberSettings([
+  camDistance, camFov, camRideFov, camAutoFollow, camSensitivity, camZoomSpeed, camZoomFar, camScope, camGyro,
+  camFlight, cockpitZoomDial, camDaydreamShots, camRoamSpeed,
+  camHeight, camOffset, camAimClearance, camClearance, camAutoDelay, camPitchDamping, camRotationClose,
+  camRotationFar, camAutoRotation, camRideRotation, camDistanceSmoothing, camVelocitySmoothing, camFovSmoothing,
+  camHorizonSmoothing, camSpeedDistance, camSpeedMultiplier, camRideHeight,
+])
 
 export interface CameraVehicle extends Vehicle {
   wingOpen?: boolean
@@ -617,8 +627,6 @@ export function holdLensInOpen(
   }
   return out
 }
-/** The distance chosen this session: kept across reloads in this tab (sessionStorage), not for good. */
-const DISTANCE_KEY = 'mira.cameraDistance'
 const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 const clamp = THREE.MathUtils.clamp
 
@@ -995,10 +1003,6 @@ export class ChaseCamera implements System {
   private readonly armTilt = new THREE.Quaternion()
   constructor(private readonly game: Game, private readonly terrain: Terrain) {
     if (typeof window === 'undefined') return
-    try {
-      const saved = Number(sessionStorage.getItem(DISTANCE_KEY))
-      if (sessionStorage.getItem(DISTANCE_KEY) !== null && Number.isFinite(saved)) params.set(camDistance.def.id, saved)
-    } catch { /* Storage is optional. */ }
     const listen = (target: EventTarget, type: string, handler: EventListener, options?: AddEventListenerOptions) => {
       target.addEventListener(type, handler, options)
       this.unbind.push(() => target.removeEventListener(type, handler, options))
@@ -1009,9 +1013,12 @@ export class ChaseCamera implements System {
       if (editable(event.target) || this.game.input.suspended || this.game.input.typing || event.ctrlKey || event.metaKey) return
       this.keys.add(event.code)
       if (event.code === 'KeyC' && !event.repeat) {
-        // Release old driving keys before entering roam, then capture its controls below.
-        for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keyup', { code }))
         const nextMode = nextCameraMode(camMode.value)
+        // Release old driving keys before entering roam, then capture its controls below. In every
+        // other mode the same keys still drive, so a held one stays held (#951).
+        if (nextMode === CAMERA_MODE.roam) {
+          for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keyup', { code }))
+        }
         params.set(camMode.def.id, nextMode); event.preventDefault()
         if (this.director.active) this.yieldDirector(nextMode !== CAMERA_MODE.ride)
       }
@@ -1408,7 +1415,6 @@ export class ChaseCamera implements System {
     if (Math.abs(next - this.distance) < 1e-5) return false
     this.distance = next
     params.set(camDistance.def.id, next)
-    try { sessionStorage.setItem(DISTANCE_KEY, String(params.get(camDistance.def.id)?.value ?? next)) } catch { /* Storage is optional. */ }
     this.applyPausedOrbitPose()
     return true
   }
@@ -1416,7 +1422,7 @@ export class ChaseCamera implements System {
   /**
    * Proportional wheel input (and a touch pinch, as wheel pixels), preserving scope and roam
    * units and parameter ranges. The chase and orbit distance stops at the vehicle's limits
-   * (zoomLimits) and is remembered for the session.
+   * (zoomLimits) and is remembered (rememberSettings).
    */
   zoom(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): void {
     if (this.director.active) this.yieldDirector(true)
@@ -1441,7 +1447,6 @@ export class ChaseCamera implements System {
       next = clamp(next, Math.min(near, param.value), Math.max(far, param.value))
     }
     params.set(param.def.id, next)
-    if (param === camDistance) try { sessionStorage.setItem(DISTANCE_KEY, String(params.get(param.def.id)?.value ?? next)) } catch { /* Storage is optional. */ }
   }
 
   /** Chooses shots while the vehicle drives itself. Started and stopped by Daydream's event. */

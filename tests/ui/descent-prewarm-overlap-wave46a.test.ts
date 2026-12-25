@@ -6,6 +6,8 @@
  *   live params or calling `underLight` early.
  * - Produces exact `ProceduralTerrain.key(seed, settings)` parity (`JSON.stringify` key order +
  *   values) with `applyPlanet(targetId, targetSeed)` across all 10 planet recipes (`PLANETS`).
+ * - With what this player made by hand in the world ahead (#542). It was made with the hills, roads
+ *   and plants of the world left behind, never matched, and was made again under the dive.
  * - Clean no-op for same planet+seed, missing/non-finite seed, `world.forming`, or absent `prepare`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -44,6 +46,7 @@ function makeFlightShell(worlds: Partial<GalaxyWorld>[], groundPrepare?: ReturnT
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
     game: { holdDraws: false, prefetchEntryFleet: vi.fn() },
+    handWorkOf: (planet: string, seed: number, name?: number) => ({ of: `${planet}:${seed}:${name}` }),
     ground: groundPrepare ? { staged: false, prepare: groundPrepare } : { staged: false },
     galaxyWorlds: worlds,
     overlay: { inert: false, style: { removeProperty: vi.fn() } },
@@ -74,10 +77,10 @@ describe('Wave 46A Shell.prepareDescentTerrain off-thread worker overlap (#151)'
 
   it('calls ground.prepare during galaxy.descend without mutating live params or calling underLight early', async () => {
     applyPlanet('archipelago', 4)
-    const groundPrepare = vi.fn(async (_seed: number, _settings?: TerrainSettings) => {})
+    const groundPrepare = vi.fn(async (_seed: number, _settings?: TerrainSettings, _work?: unknown) => {})
     const { shell, galaxy } = makeFlightShell([
       { id: 'archipelago', recipe: 'archipelago', seed: 4 },
-      { id: 'volcanic', recipe: 'volcanic', seed: 91234 },
+      { id: 'volcanic', recipe: 'volcanic', seed: 91234, nameSeed: 7 },
       { id: 'archipelago~1', recipe: 'archipelago', seed: 55555 },
     ], groundPrepare)
 
@@ -89,7 +92,8 @@ describe('Wave 46A Shell.prepareDescentTerrain off-thread worker overlap (#151)'
 
     // Immediately kicks off off-thread worker generation BEFORE galaxy.descend() resolves.
     expect(groundPrepare).toHaveBeenCalledOnce()
-    const [prepSeed, prepSettings] = groundPrepare.mock.calls[0]
+    const [prepSeed, prepSettings, work] = groundPrepare.mock.calls[0]
+    expect(work).toEqual({ of: 'volcanic:91234:7' })
     expect(prepSeed).toBe(91234)
     expect(prepSettings).toBeDefined()
 
@@ -143,7 +147,7 @@ describe('Wave 46A Shell.prepareDescentTerrain off-thread worker overlap (#151)'
     expect(currentPlanet().id).toBe('alpine')
     expect(worldSeed.value).toBe(373048)
     expect(currentTerrainSettings()).toMatchObject({ alpineAscent: 1, alpineRelief: 4 })
-    if (!reduced) expect(prepare).toHaveBeenCalledWith(worldSeed.value, currentTerrainSettings())
+    if (!reduced) expect(prepare).toHaveBeenCalledWith(worldSeed.value, currentTerrainSettings(), expect.anything())
   })
 
   it('leaves a private world alone if locked during the flight or returning to classic Alpine', () => {

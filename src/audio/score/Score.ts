@@ -230,6 +230,7 @@ export class Score {
   private reliefDirty = true
   private lastContourOn = false
   private offCapacity?: () => void
+  private offState?: () => void
   private readonly retiring = new Set<{ synth: ScoreSynth; timer: ReturnType<typeof setTimeout> }>()
 
   constructor(private readonly context: BaseAudioContext, private readonly output: AudioNode, seed: number,
@@ -240,6 +241,11 @@ export class Score {
     this.composer = this.compose(seed)
     const lite = this.setting(scoreLite)
     this.synth = new ScoreSynth(context, output, lite, lite || this.setting(scoreNetworkHall))
+    // Sound coming back after a mute, a pause or a hidden tab drops a few buffers of its own (a
+    // Pixel, 24 December 2026: one to three each time, #838). That says nothing about the score.
+    const onState = (): void => { if (context.state === 'running') this.settle() }
+    context.addEventListener?.('statechange', onState)
+    this.offState = () => context.removeEventListener?.('statechange', onState)
     // Where the browser can tell us how hard the audio thread is working, watch it. Two bad
     // readings in a row and the score steps down to its lighter instruments, for good.
     const capacity = (context as { renderCapacity?: { start(options: { updateInterval: number }): void; addEventListener(type: 'update', listener: (event: { averageLoad: number; underrunRatio: number }) => void): void; removeEventListener?(type: 'update', listener: (event: { averageLoad: number; underrunRatio: number }) => void): void } }).renderCapacity
@@ -333,6 +339,15 @@ export class Score {
     this.resetTravel()
     this.seed = seed; this.composer = this.compose(seed); this.reliefDirty = true
   }
+  /**
+   * The audio clock ran on without the score: for a whole pause kept alive for voice (#966), or
+   * for the last of an ordinary pause's fade, which can outlast the notes already scheduled. Take
+   * up from now. Not a stall, so it is not counted as one.
+   */
+  pickUp(): void {
+    const now = this.context.currentTime
+    if (this.nextTime < now) this.nextTime = now + 0.06
+  }
   /** A pause or world handoff must earn the beat again. */
   resetTravel(): void {
     this.travel.reset()
@@ -375,6 +390,8 @@ export class Score {
     this.strain = this.active && bad ? this.strain + 1 : 0
     if (!this.settings && this.strain >= 2 && !this.setting(scoreLite)) { params.set(scoreLite.def.id, true); steppedDown = true }
   }
+  /** Start the count of strained readings again, from two seconds on. */
+  private settle(): void { this.strain = 0; this.underrunEvents = -1; this.nextPoll = this.context.currentTime + 2 }
   /** Chrome's other counter: output frames the device was left without. Polled every two seconds. */
   private pollUnderruns(now: number): void {
     const stats = (this.context as { playbackStats?: { underrunEvents?: number; fallbackFramesEvents?: number } }).playbackStats
@@ -634,6 +651,7 @@ export class Score {
   dispose(): void {
     this.active = false
     this.offCapacity?.(); this.offCapacity = undefined
+    this.offState?.(); this.offState = undefined
     for (const entry of this.retiring) { clearTimeout(entry.timer); entry.synth.dispose() }
     this.retiring.clear()
     this.synth.dispose()

@@ -2,6 +2,48 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (about 9:50 PM PST): you arrive facing open country, with the base beside or behind you (`#1119`)
+
+**Decided** by the owner on a question card, "When a world has a space base, may you arrive facing it?": "Face open country". The other choice was to face the base's ramp, which is what v26.12.2414 does.
+
+**Why.** He had asked on the same day for arrivals that face "the most interesting direction" with "no large walls, cliffs, etc. right in front of it" (`#1104`).
+
+**What it changes.** The landing stays before a ramp, but the view chooser of `#1104` now picks the way you face there too, and closes every bearing with a part of the base on it. Where a landing has the base on one side and cliffs on the rest, the site search takes a landing nearby with an open side, but never at the price of the base's outer district. That moves the ground in about one world in ten: 9 of the 88 worlds the base studies use, and 18 of 175 fresh ones. None of them loses its outer district. A landing closed all round still faces the ramp; none of the 88 is.
+
+## Thursday 24 December (about 2:45 PM PST): space bases stay on in every world (`#542`)
+
+**Decided** by the owner: "Are space bases turned off right now? If so, this is wrong. Please turn them back on and continue improving them."
+
+**Why.** `#665` had paused them in active worlds while they were reworked, so a world a player made, or a private one, opened without a base.
+
+**What it changes.** `world.spaceBases` defaults to 2: every new world opens at its planet's base, on beta and production alike (`#680`). The bases improve in place, with no setting that keeps an older one. A saved world that stored "no bases" keeps that choice.
+
+## Thursday 24 December: the production receipt says what ran the checks, and those checks run on the M5 (`#1103`)
+
+**Decided** by the owner on the test audit of `#1103`, in four approved changes to the production release checks: a stopped promotion resumes from the check it stopped in; the frame cost timings leave the verdict; the ten core browser checks run when the beta is cut and the promotion reads their result; and the receipt says what ran the checks and is refused from a checkout with changed tracked files. The same day, on where they run: "Production checks always run on your M5."
+
+**Why.** A promotion stopped in its sixth check started again at the first and lost 45 minutes. A run with patched check files and a substituted browser left the same receipt as a clean one. WebKit crashes on Nexus, and nothing heavy runs on the release Mac (`#1050`).
+
+**What it changes.** Heavy checks (suites, typechecks, builds, browsers) run directly on Nexus through its queue. The rare job that must run on the release Mac goes through `tools/heavy.sh`. No bespoke wrappers or receipt harnesses go around a test that finishes in seconds. The release's own receipt is not such a harness: it records what ran the production checks (the checkout, the machine, each browser and its build, and a hash of the frozen copy they ran on), and a promotion reads it and runs none of them on the release Mac. `AGENTS.md` says this in one short line because the file is held under 12 KiB; the full rules are in `ops/RELEASE.md`. Rulings made the same day by the coordinator, not the owner, are marked as such there: an error in the frame cost tool still fails the tier, `MIRA_SKIP_TIER` is refused on anything that reaches production, and the long sweeps are queued by the operator after each beta.
+
+## Thursday 24 December (about 11:47 AM PST): the art guide is approved, and loading a prepared mesh becomes a question to test (`#1065`)
+
+**Decided** by the owner after reading the art guide for modeling agents, in three parts:
+
+1. **All 26 numbered rules (N1 to N26) are approved.** They cover form, skeletons, animation, fur, wetness, glow, how plants and rocks meet the ground, triangle limits, and the proof shown before a model is accepted.
+2. **Generating at run time stays the default. A prepared mesh may be tested against it for each new type of entity.** The modeler runs the comparison and recommends one. A type is loaded only after the owner approves it by name.
+3. **The Expert Modeler profile builds every model:** creatures, characters, vegetation, vehicles and the rest (named by the owner about 11:45 AM the same day). Other builders keep the systems, tests, captures and review. The owner wants the choice of modeling agent looked at again when new models are released.
+
+**Why.** Nobody had written down how to rig, animate or ground a model here, and the first mountain goats showed it in their necks. The owner also asked whether generating everything costs quality. Our own record is mixed. The generated fir (`#762`) read better than a premade spruce at 400 m and was close at 40 m, but the note written at the time still found it lighter up close, against more than four times the triangles. The entry of 19 December below gives that comparison to the fir outright. The prepared Omega body (`#783`) and the loaded Alpine rock surface (`#762`) both beat the generated versions. No animal has been made both ways.
+
+**What it changes.** The rules live in `.claude/skills/mira-art-style/SKILL.md` and the files beside it, and `generate-or-load.md` there sets out what each route costs and what a fair test is. `AGENTS.md` section 1, `docs/ART-STYLE.md` sections 4 and 5 and `docs/PERFORMANCE-STANDARDS.md` section 4 agree with them. The mountain goat is the first head to head. The size limits, the ban on third-party meshes and the rule that the first download and the lobby request no model file are unchanged (`#1025`), so the build gate still refuses every model file except Omega's until the owner approves another type.
+
+## Thursday 24 December (about 9:55 AM PST): the Mac stays responsive; suites, builds and captures run on Nexus (`#1050`)
+
+**Decided** by the owner, after his answers to question cards took 10 to 30 seconds to register and a preview he had asked for could not start: "Can't you run the beta releases Unit Suite on the Nexus? Why are you allowing these things to overload this box here? This box needs to be responsive at all times." And: "Now that the Nexus is available, you should revisit your logic about what you run where. It's been taking me more than 10, sometimes even 30 seconds, for every single question I answer to register here. This is unacceptable. You need to keep yourself responsive at all times."
+**Why.** The release Mac is also the Host that runs the Vorteo server. That morning its one-minute load sat between 36 and 59 on 12 cores for most of an hour: lane jobs in three heavy and two fast slots, a beta release running its own unit suite with six workers, and about 30 live threads.
+**What it changes.** Nothing heavy runs on the Mac: no suite, build, browser capture, film or batch, through `tools/heavy.sh` or beside it. They go to Nexus with `nexus-queue.py add`. `tools/heavy.sh` has one heavy slot and one fast slot and refuses a full suite, a build and a browser capture with the line that queues it on Nexus; work that needs the Mac (the Pixel, a production shader probe, the owner's preview) names itself with `MIRA_HEAVY_NEEDS_MAC`. `tools/release.sh --beta` no longer runs the unit suite: it reads the result Nexus wrote for the exact commit and stops without one (`ops/RELEASE.md`). Replaces "at most three heavy builders on the Mac" in `ops/PROTOCOL.md` section 4.
+
 ## Thursday 24 December (9:52 PST): a saved world opens on the improved terrain (`#819`)
 
 **Decided** by the owner, asked whether saved worlds should get the new spring caves: "Yes, replace the huts everywhere. Note: You weren't supposed to remove the spring caves. You were supposed to make them look completely unique and gorgeous. We have already talked about this. In cases where we're improving the terrain with things that are just better in every way, like this, saving a world should take you to that world with the improved terrain. If you want to play things exactly as they were, that's what the previous version system is for. Please ensure you're not doing a bunch of extra work to save old worlds in new versions of the game when players can instead just play the old version of the game."
@@ -25,6 +67,11 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 **Decided** by the owner, asked whether shipped model files should stay: "Keep Omega, tighten the rule".
 **Why.** The build carried model files nothing requested in play: four cliff meshes, 618 KB with their texture, shipped in every build until `#957` removed them. The Omega's sculpted body is the one case where a generated shape did not match a real vehicle.
 **What it changes.** The first download contains no model file and the lobby requests none. Geometry is generated by default. The one exception is a sculpted real-world vehicle the owner has approved by name (Omega, `#783`): geometry only, no textures, meshopt compressed, built from checked-in scripts, at most 250 KiB a file and 1.2 MiB together, requested only when its vehicle is needed and mounted under the covered preparation. Every model file in the deployed build must be reachable by a player, and a new one needs the owner's approval naming it. `tools/build-size-check.mjs` fails a build that ships a model file no deployed script names, or whose `index.html` names one, and its test fails when a source file outside `MODEL_LOADERS` imports one.
+
+## Wednesday 23 December (11:08 PM PST): any player's portal carries anyone (`#1038`)
+
+**Decided** by the owner, asked whether another player's portal should be able to carry your vehicle: "Keep: any gateway carries anyone". The choice reads in full: "Playful, matches the grapple. Add it to the rule's list of exceptions."
+**What it changes.** `AGENTS.md` section 3 names the portal gun beside the grapple and the tow cord, as something that may move a player. It holds for a player who does not have the portal gun, which is not open to every player yet (`#1075`).
 
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 

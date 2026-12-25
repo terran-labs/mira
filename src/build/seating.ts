@@ -24,7 +24,8 @@
  */
 import { pathsKey, type PathTuning, type PlayerPaths } from '../world/terrain/playerPaths'
 import { sculptKey, type SculptStamp } from '../world/terrain/sculpt'
-import { pieceKind, pieceRadius, spanAllowed, standingTogether, type BuildPiece } from './playerBase'
+import { wrapDelta } from '../../shared/wrap'
+import { pieceFootprint, pieceKind, pieceRadius, spanAllowed, standingTogether, type BuildPiece } from './playerBase'
 
 const STORE = 'mira.seats.v1:'
 /** Ground that moved less than this under a base has not moved, m: a wheel does not notice it. */
@@ -200,6 +201,27 @@ export function settled(pieces: readonly BuildPiece[], clear: readonly number[],
     }
     return is ? { ...pieces[i], y: is.y, ...(is.y2 === undefined ? {} : { y2: is.y2 }) } : pieces[i]
   })
+}
+
+/**
+ * How far up or down what a vehicle was on or in has gone: the highest piece that was under it. `moved` is
+ * each piece as it was with what it is now, `now` all that stands: one that stayed put carries nobody,
+ * whatever has moved below it, and neither does a bridge over the vehicle's head. Nought where nothing did.
+ */
+export function carriedBy(at: { x: number; y: number; z: number }, moved: ReadonlyMap<BuildPiece, BuildPiece>, now: readonly BuildPiece[], size: number): number {
+  const came = new Set(moved.values())
+  let under = -Infinity, by = 0
+  for (const [was, is] of [...moved, ...now.filter(p => !came.has(p)).map(p => [p, p] as const)]) {
+    const f = pieceFootprint(was)
+    if (!f) continue
+    const ax = wrapDelta(f.x, at.x, size), az = wrapDelta(f.z, at.z, size), bx = wrapDelta(f.x, f.x2, size), bz = wrapDelta(f.z, f.z2, size)
+    const long = bx * bx + bz * bz, t = long > 0 ? Math.max(0, Math.min(1, (ax * bx + az * bz) / long)) : 0
+    if (Math.hypot(ax - bx * t, az - bz * t) > f.r) continue
+    const level = (p: BuildPiece) => p.y + ((p.y2 ?? p.y) - p.y) * t
+    const floor = level(was)
+    if (at.y >= floor && floor > under) { under = floor; by = level(is) - floor }
+  }
+  return by
 }
 
 export function readSeats(key: string): Seats | null {
