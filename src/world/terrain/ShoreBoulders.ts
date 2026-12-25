@@ -60,8 +60,7 @@ export class ShoreBoulders {
   readonly group = new THREE.Group()
   private snowHeight = 1e6
   private summit = 0
-  private readonly material = graniteMaterial(true, () =>
-    this.summit > 0 && zoneSnowOn.value > 0.5 ? this.summit * zoneSnowLine.value : this.snowHeight)
+  private readonly material: ReturnType<typeof graniteMaterial>
   private readonly batches = new Map<number, Batch>()
   private size = 0
   private lastCamX = NaN
@@ -72,7 +71,10 @@ export class ShoreBoulders {
   stats = { boulders: 0, cobbles: 0, solid: 0 }
 
   /** `chips`: draw the small stones as broken talus chips rather than rounded cobbles (#821). */
-  constructor(parent: THREE.Object3D, private readonly chips = false) {
+  constructor(parent: THREE.Object3D, private readonly chips = false,
+    weathering?: { amount: () => number; tint: readonly [number, number, number] }) {
+    this.material = graniteMaterial(true, () =>
+      this.summit > 0 && zoneSnowOn.value > 0.5 ? this.summit * zoneSnowLine.value : this.snowHeight, weathering)
     this.group.name = 'shore-boulders'
     freezeMatrix(this.group)
     parent.add(this.group)
