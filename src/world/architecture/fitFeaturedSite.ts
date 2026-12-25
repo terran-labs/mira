@@ -1,11 +1,11 @@
 import { buildArrivalCourtPlan } from './arrivalCourt'
 import { fitHarbourSite } from './harbourSite'
 import { generateWorldSpaceBase } from './archetypes'
-import { fitSpaceBaseDistrict } from './districtLayout'
+import { fitSpaceBaseDistrict, withSpaceBaseDistrict } from './districtLayout'
 import type { FeaturedDesign } from './featuredBase'
 import type { SpaceBasePlan } from './grammar'
 import { districtFootprintClear, planDistrictSite } from './siteFootprint'
-import { applySiteGrade, planSiteGrade, type SiteGrade } from './siteGrading'
+import { applySiteGrade, groundFeatures, planSiteGrade, type SiteGrade } from './siteGrading'
 import { isRoadFord } from '../../bots/nav/fords'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
@@ -141,6 +141,47 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
   return level.sort((a, b) => a.score - b.score)
 }
 
+/** How many of the best poses for a whole district are then tried in full. */
+const BROAD_POSES = 120
+/** How far (m) the ground may rise or fall along a lane off one of the base's ramps. */
+const LANE_RISE = 10
+/** How far (m) the ground may rise above the base under a road. Roads stand on tall columns, but cannot run through a hill. */
+const ROAD_RISE = 20
+
+/**
+ * Poses that keep the ground under the whole district nearest the base's own level: its roads, its
+ * stations, and the lanes that lead off the base's own ramps. Best first.
+ */
+function broadPoses(
+  sampler: HeightSampler, core: SpaceBasePlan, design: FeaturedDesign,
+  clear: (x: number, z: number) => boolean, reach: (x: number, z: number) => boolean,
+) {
+  const lanes = groundFeatures(core).ramps.flatMap(({ toe, dir }) => [4, 14, 24].map(d => [toe[0] + dir[0] * d, toe[1] + dir[1] * d]))
+  const roads = withSpaceBaseDistrict(core, design).primitives.slice(core.primitives.length).flatMap(p =>
+    p.kind === 'overpass' ? p.points.filter((_, i) => i % 6 === 0).map(q => [q[0], q[2]])
+      : p.kind === 'ramp' ? [[p.points[0][0], p.points[0][2]]] : p.kind === 'deck' ? [[p.x, p.z]] : [])
+  const poses: { x: number; z: number; yaw: number; score: number }[] = []
+  for (const { x, z } of worldShelves(sampler, clear)) {
+    if (!reach(x, z)) continue
+    const y = sampler.heightAt(x, z)
+    for (const yaw of YAWS) {
+      const cos = Math.cos(yaw), sin = Math.sin(yaw)
+      const at = ([u, v]: number[]): [number, number] => [x + u * cos + v * sin, z - u * sin + v * cos]
+      let over = 0, under = 0
+      const level = (p: number[], most: number, least: number) => {
+        const rise = sampler.heightAt(...at(p)) - y
+        over = Math.max(over, rise)
+        under = Math.max(under, -rise)
+        return rise <= most && rise >= least
+      }
+      // Heights first: asking about roads and liquids costs far more.
+      if (!lanes.every(p => level(p, LANE_RISE, -LANE_RISE)) || !roads.every(p => level(p, ROAD_RISE, -Infinity))) continue
+      if (lanes.every(p => clear(...at(p))) && roads.every(p => clear(...at(p)))) poses.push({ x, z, yaw, score: over + under * 0.5 })
+    }
+  }
+  return poses.sort((a, b) => a.score - b.score).slice(0, BROAD_POSES)
+}
+
 /** Apply the first successful grade only. The Lab passes a copy, normal generation owns its heightfield. */
 export function fitFeaturedSite(
   data: TerrainData, design: FeaturedDesign, sea: number, seed = data.seed,
@@ -184,8 +225,6 @@ export function fitFeaturedSite(
   }
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
     fitSpaceBaseDistrict(base, design, groundY)
-  const expandStepped = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
-    fitSpaceBaseDistrict(base, design, groundY, true)
   // Asked of the ground as the base would leave it: its own banks can close the only way to its landing.
   const joins = ({ grade }: { grade: SiteGrade }): boolean => {
     const graded = { ...data, heights: data.heights.slice() }
@@ -208,9 +247,21 @@ export function fitFeaturedSite(
     const isle = fitHarbourSite(sampler, seed, sea, open)
     return isle && seat(isle.core, isle.placed, isle.yaw, false)
   }
+  /** The base as it would stand here. The Arrival Court takes the shape of its ground, every other design its own. */
+  const coreAt = (x: number, z: number, y: number, yaw: number, grade: boolean): { core: SpaceBasePlan; plinth: number } => {
+    const cos = Math.cos(yaw), sin = Math.sin(yaw)
+    const original = regularCore ?? buildArrivalCourtPlan(look, seed, (lx, lz) =>
+      sampler.heightAt(x + lx * cos + lz * sin, z - lx * sin + lz * cos) - y)
+    const core = grade ? gradedCourt(original) : original
+    return { core, plinth: arrival ? 0 : Math.min(36, Math.max(24, core.footprintRadius * 0.56)) }
+  }
+  /** Whether the base itself, without its district, stands here clear of what the world already holds. */
+  const stands = (core: SpaceBasePlan, x: number, z: number, y: number, yaw: number, plinth: number): boolean => {
+    const cos = Math.cos(yaw), sin = Math.sin(yaw)
+    return !!planSiteGrade(sampler, core, x, z, y, yaw, plinth, clear)
+      && districtFootprintClear(core, 0, (u, v) => clear(x + u * cos + v * sin, z - u * sin + v * cos))
+  }
   let compact: Parameters<typeof seat> | undefined
-  /** Poses that take the base but no level district. */
-  const slopes: { core: SpaceBasePlan; x: number; z: number; y: number; yaw: number; plinth: number; reachable?: (x: number, z: number) => boolean; joined: boolean }[] = []
   let shelves = 0
   for (const { x, z, grade, reachable, joined = false } of positions()) {
     if (compact && shelves >= 16) break
@@ -218,20 +269,12 @@ export function fitFeaturedSite(
     if (Math.max(Math.abs(x), Math.abs(z)) + 65 >= half || !clear(x, z)) continue
     const y = sampler.heightAt(x, z)
     for (const yaw of line ? broadsideYaws(sampler, x, z, y) : YAWS) {
-      const cos = Math.cos(yaw), sin = Math.sin(yaw)
-      const localGroundY = (lx: number, lz: number) =>
-        sampler.heightAt(x + lx * cos + lz * sin, z - lx * sin + lz * cos) - y
-      const original = regularCore ?? buildArrivalCourtPlan(look, seed, localGroundY)
-      const core = grade ? gradedCourt(original) : original
-      const plinth = arrival ? 0 : Math.min(36, Math.max(24, core.footprintRadius * 0.56))
-      if (available && !planSiteGrade(sampler, core, x, z, y, yaw, plinth, clear)) continue
-      if (available && !districtFootprintClear(core, 0, (u, v) =>
-        clear(x + u * cos + v * sin, z - u * sin + v * cos))) continue
+      const { core, plinth } = coreAt(x, z, y, yaw, grade)
+      if (available && !stands(core, x, z, y, yaw, plinth)) continue
       const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reachable)
       if (placed && (!available || placed.grade.lanes.length) && (!joined || joins(placed))) return seat(core, placed, yaw, joined)
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
-      if (available) slopes.push({ core, x, z, y, yaw, plinth, reachable, joined })
       if (available && !compact) {
         const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, reachable)
         if (site?.grade.lanes.length && (!joined || joins(site))) compact = [core, site, yaw, joined]
@@ -239,11 +282,15 @@ export function fitFeaturedSite(
     }
   }
   if (!compact) return null
-  // Hilly planets have no shelf wide enough for a district at one level (#542). Before settling for
-  // the base alone, try the same poses with roads that step down the slope.
-  for (const { core, x, z, y, yaw, plinth, reachable, joined } of slopes) {
-    const placed = planDistrictSite(sampler, core, expandStepped, x, z, y, yaw, plinth, clear, reachable)
-    if (placed?.grade.lanes.length && (!joined || joins(placed))) return seat(core, placed, yaw, joined)
+  // The shelves above are level under the base and say nothing of the ground its roads would cross. Before settling for
+  // the base alone (#542), take the poses with the gentlest ground under the whole district.
+  if (line) return seat(...compact)
+  const reach = groundFromPad(data, sea)
+  for (const { x, z, yaw } of broadPoses(sampler, regularCore ?? buildArrivalCourtPlan(look, seed, () => 0), design, clear, reach)) {
+    const y = sampler.heightAt(x, z), { core, plinth } = coreAt(x, z, y, yaw, arrival)
+    if (!stands(core, x, z, y, yaw, plinth)) continue
+    const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reach)
+    if (placed?.grade.lanes.length && joins(placed)) return seat(core, placed, yaw, true)
   }
   return seat(...compact)
 }

@@ -33,18 +33,6 @@ const HALF_WIDTH = 5.8
 const SLAB = 1.10
 const STATION_RADIUS = 12.5
 const TAU = 2 * Math.PI
-/** Space under a district road or station, for a vehicle and the columns (m). */
-const GROUND_CLEARANCE = 6.0
-/** Length kept level through a station, past its rim (m). */
-const STATION_LEVEL = STATION_RADIUS + 2
-/** Steepest a stepped road climbs. The entry ramps peak a little above this. */
-const STEP_GRADE = 0.38
-/** Share of a climb given to the vertical curve at each of its ends. */
-const STEP_EASE = 0.25
-/** Least height between the two roads where a fold crosses itself (m): clearance, slab and a margin. */
-const CROSSING_GAP = GROUND_CLEARANCE + SLAB + 0.9
-/** How far a satellite may stand above or below its junction (m), at the same grade over its short link. */
-const SATELLITE_STEP = 3.5
 
 /** A station's perimeter is its guard. A level ribbon inside it must leave the plaza open. */
 function openStationRails(district: ArchPrimitive[], stations: readonly DeckSpec[]): void {
@@ -207,131 +195,23 @@ function straight(from: Point, to: Point, flatStart: number, flatEnd: number): P
   })
 }
 
-/** The part of a district that is the same on any ground, so a search over many poses works it out once. */
-interface Frame {
-  readonly style: DistrictStyle
-  readonly reach: number
-  readonly dock?: Dock
-  readonly exit?: GroundExit
-  readonly yaw: number
-  readonly a: number
-  readonly b: number
-  readonly shear: number
-  /** Random draws spent here. The landmarks go on from this point in the same sequence. */
-  readonly draws: number
-}
-const frames = new WeakMap<SpaceBasePlan, Frame>()
-
-function districtFrame(plan: SpaceBasePlan, style: Exclude<DistrictStyle, 'tropic-harbour'>): Frame {
-  const known = frames.get(plan)
-  if (known?.style === style) return known
-  const shape = SHAPES[style]
-  const random = archRng(plan.seed ^ 0x32bdf65)
-  let draws = 0
-  const next = () => { draws++; return random() }
-  const reach = coreReach(plan)
-  const dock = findDock(plan, range(next, -0.12, 0.12), reach, style === 'arrival-court')
-  const exit = dock ? undefined : groundExit(plan, reach)
-  const yaw = dock?.yaw ?? exit?.yaw ?? (style === 'arrival-court' ? Math.PI : range(next, -Math.PI, Math.PI))
-  const a = shape.reach * range(next, 0.95, 1.08)
-  const b = shape.spread * range(next, 0.94, 1.08)
-  const shear = range(next, -0.19, 0.19) * b
-  const frame = { style, reach, dock, exit, yaw, a, b, shear, draws }
-  frames.set(plan, frame)
-  return frame
-}
-
-/** A constant grade with a vertical curve at each end, so a climb uses the whole run it has. */
-function easedClimb(t: number): number {
-  if (t <= 0) return 0
-  if (t >= 1) return 1
-  const curve = 2 * STEP_EASE * (1 - STEP_EASE)
-  if (t < STEP_EASE) return t * t / curve
-  if (t > 1 - STEP_EASE) return 1 - (1 - t) ** 2 / curve
-  return (t - STEP_EASE / 2) / (1 - STEP_EASE)
-}
-
-/** One level stretch of a stepped road: where it is along the road, how far it stays level each way, its least height. */
-interface Terrace { readonly at: number; readonly level: number; readonly least: number }
-
-/**
- * Heights for a road that steps with its ground (#542). Each terrace takes the least height that
- * clears the ground along the road beside it, then the lower of two neighbours rises until the climb
- * between them is drivable. Heights only ever go up, so clearing one thing cannot undo another.
- * `apart` holds terrace 1 that far above terrace 3, where a fold crosses itself.
- */
-function steppedProfile(
-  terraces: readonly Terrace[], length: number, closed: boolean,
-  needs: readonly { readonly at: number; readonly y: number }[], lift: number, apart: number,
-): ((at: number) => number) | undefined {
-  const n = terraces.length
-  const legs = Array.from({ length: closed ? n : n - 1 }, (_, i) => {
-    const from = terraces[i], to = terraces[(i + 1) % n]
-    const start = from.at + from.level
-    const run = (i + 1 < n ? to.at : length) - to.level - start
-    return { i, j: (i + 1) % n, start, run, most: STEP_GRADE * run * (1 - STEP_EASE) }
-  })
-  if (legs.some(leg => leg.run <= 0)) return undefined
-  const y = terraces.map(t => t.least)
-  const share = (at: number) => {
-    const leg = legs.filter(l => at >= terraces[l.i].at).pop() ?? legs[0]
-    return { leg, t: easedClimb((at - leg.start) / leg.run) }
-  }
-  const spots = needs.map(need => ({ ...share(need.at), y: need.y }))
-  let settled = false
-  for (let pass = 0; pass < 60 && !settled; pass++) {
-    settled = true
-    for (const { leg: { i, j }, t, y: need } of spots) {
-      const short = need - (y[i] + (y[j] - y[i]) * t)
-      if (short <= 1e-3) continue
-      const weight = (1 - t) ** 2 + t ** 2
-      y[i] += short * (1 - t) / weight
-      y[j] += short * t / weight
-      settled = false
-    }
-    if (apart && y[1] < y[3] + apart - 1e-3) { y[1] = y[3] + apart; settled = false }
-    for (const { i, j, most } of legs) {
-      const low = y[i] < y[j] ? i : j, high = low === i ? j : i
-      if (y[high] - y[low] <= most + 1e-3) continue
-      y[low] = y[high] - most
-      settled = false
-    }
-  }
-  if (!settled) return undefined
-  // Keep the design's rise and fall where the grade still has room for it.
-  for (const mid of apart ? [1] : [1, 3]) {
-    const beside = legs.filter(l => l.i === mid || l.j === mid)
-      .map(l => ({ y: y[l.i === mid ? l.j : l.i], most: l.most }))
-    const wanted = apart ? y[3] + 2 * lift : (beside[0].y + beside[1].y) / 2 + lift
-    y[mid] = Math.max(y[mid], Math.min(wanted, ...beside.map(b => b.y + b.most)))
-  }
-  return at => {
-    const { leg, t } = share(at)
-    return y[leg.i] + (y[leg.j] - y[leg.i]) * t
-  }
-}
-
 export function withSpaceBaseDistrict(
   plan: SpaceBasePlan,
   style: DistrictStyle = plan.archetype,
   terrainY?: (x: number, z: number) => number,
 ): SpaceBasePlan {
-  // Only a stepped district can fail to lay itself out.
-  return layDistrict(plan, style, terrainY, false) ?? plan
-}
-
-/** Lay out a district at one level above its highest ground, or stepped with the ground under each part. */
-function layDistrict(
-  plan: SpaceBasePlan, style: DistrictStyle,
-  terrainY: ((x: number, z: number) => number) | undefined, stepped: boolean,
-): SpaceBasePlan | null {
   if (style === 'tropic-harbour') return plan
   const shape = SHAPES[style]
-  const { reach, dock, exit, yaw, a, b, shear, draws } = districtFrame(plan, style)
   const next = archRng(plan.seed ^ 0x32bdf65)
-  for (let i = 0; i < draws; i++) next()
+  const reach = coreReach(plan)
+  const dock = findDock(plan, range(next, -0.12, 0.12), reach, style === 'arrival-court')
+  const exit = dock ? undefined : groundExit(plan, reach)
+  const yaw = dock?.yaw ?? exit?.yaw ?? (style === 'arrival-court' ? Math.PI : range(next, -Math.PI, Math.PI))
   const axisX = Math.cos(yaw), axisZ = Math.sin(yaw)
   const origin: Point = dock?.start ?? exit?.point ?? [0, 0, 0]
+  const a = shape.reach * range(next, 0.95, 1.08)
+  const b = shape.spread * range(next, 0.94, 1.08)
+  const shear = range(next, -0.19, 0.19) * b
   const open = shape.form === 'crescent'
   const folded = shape.form === 'fold'
   const startAngle = open ? 0.50 : 0
@@ -370,71 +250,7 @@ function layDistrict(
     }
   })
   let level = folded ? shape.lift + 7.2 : 9.5
-  let roadY = (angle: number) => level + crest(angle)
-  const satelliteY = new Map<number, number>()
-  if (terrainY && stepped) {
-    /** Highest ground under a disc, plus the clearance. */
-    const over = (u: number, v: number, radius: number) => {
-      let ground = -Infinity
-      for (let i = -1; i < 8; i++) {
-        const r = i < 0 ? 0 : radius, sample = i * TAU / 8
-        const q = at(u + r * Math.cos(sample), 0, v + r * Math.sin(sample))
-        ground = Math.max(ground, terrainY(q[0], q[2]))
-      }
-      return ground + GROUND_CLEARANCE
-    }
-    const span = TAU - 2 * startAngle, parts = 256
-    const arc = [0]
-    for (let i = 1; i <= parts; i++) {
-      const p = local(startAngle + span * (i - 1) / parts), q = local(startAngle + span * i / parts)
-      arc.push(arc[i - 1] + Math.hypot(q.u - p.u, q.v - p.v))
-    }
-    const along = (angle: number) => {
-      let part = (angle - startAngle) / span * parts
-      part = open ? Math.max(0, Math.min(parts, part)) : (part + parts) % parts
-      const i = Math.min(parts - 1, Math.floor(part))
-      return arc[i] + (arc[i + 1] - arc[i]) * (part - i)
-    }
-    const stationLeast = (angle: number, radius: number) => {
-      const { u, v } = local(angle)
-      return over(u, v, radius)
-    }
-    // Each satellite asks its junction for as much height as a short link cannot make up itself.
-    const asked = satelliteSites.map(({ u, v, angle, radius, junction }) => {
-      let least = over(u, v, radius), near = -Infinity
-      for (let i = 1; i <= 10; i++) {
-        const t = i / 10
-        const clear = over(junction.u + t * (u - junction.u), junction.v + t * (v - junction.v), HALF_WIDTH)
-        if (t < 0.5) near = Math.max(near, clear)
-        else least = Math.max(least, clear)
-      }
-      return { angle, least, junction: Math.max(near, least - SATELLITE_STEP) }
-    })
-    const askedAt = (angle: number) =>
-      Math.max(-Infinity, ...asked.filter(s => Math.abs(s.angle - angle) < 1e-6).map(s => s.junction))
-    // The link from a raised rim of the base has a fixed run, so it limits the first terrace both ways.
-    const dockReach = dock ? 0.4 * (dock.endsAt - 7 - STATION_LEVEL) / 1.5 : Infinity
-    const quarters = [startAngle, startAngle + span * 0.25, Math.PI, startAngle + span * 0.75, ...(open ? [startAngle + span] : [])]
-    const terraces = quarters.map((angle, i): Terrace => {
-      const quarter = i === 1 || i === 3
-      const junction = askedAt(angle)
-      const station = !quarter || junction > -Infinity
-      return {
-        at: i === 0 ? 0 : i === 4 ? arc[parts] : along(angle),
-        level: i === 4 ? 17 : station ? STATION_LEVEL : folded ? 10 : 4,
-        least: Math.max(stationLeast(angle, station ? 15 : HALF_WIDTH), junction,
-          i === 0 && dock ? dock.start[1] - dockReach : -Infinity),
-      }
-    })
-    const needs = angles.map(angle => {
-      const { u, v } = local(angle)
-      return { at: along(angle), y: over(u, v, HALF_WIDTH) }
-    })
-    const profile = steppedProfile(terraces, arc[parts], !open, needs, shape.lift, folded ? CROSSING_GAP : 0)
-    if (!profile || dock && profile(0) > dock.start[1] + dockReach) return null
-    roadY = angle => profile(along(angle))
-    for (const s of asked) satelliteY.set(s.angle, Math.max(s.least, roadY(s.angle) - SATELLITE_STEP))
-  } else if (terrainY) {
+  if (terrainY) {
     const raiseForGround = (u: number, v: number, rise: number, radius: number, clearance: number) => {
       const q = at(u, 0, v)
       level = Math.max(level, terrainY(q[0], q[2]) + clearance - rise)
@@ -446,25 +262,25 @@ function layDistrict(
     }
     for (const angle of angles) {
       const { u, v } = local(angle)
-      raiseForGround(u, v, crest(angle), HALF_WIDTH, GROUND_CLEARANCE)
+      raiseForGround(u, v, crest(angle), HALF_WIDTH, 6.0)
     }
     for (const angle of [startAngle, Math.PI, ...(open ? [TAU - startAngle] : [])]) {
       const { u, v } = local(angle)
-      raiseForGround(u, v, crest(angle), 15, GROUND_CLEARANCE)
+      raiseForGround(u, v, crest(angle), 15, 6.0)
     }
     for (const site of satelliteSites) {
       const { u, v, angle, radius, junction } = site
       const rise = crest(angle)
-      raiseForGround(u, v, rise, radius, GROUND_CLEARANCE)
+      raiseForGround(u, v, rise, radius, 6.0)
       for (let i = 1; i <= 10; i++) {
         const t = i / 10
-        raiseForGround(junction.u + t * (u - junction.u), junction.v + t * (v - junction.v), rise, HALF_WIDTH, GROUND_CLEARANCE)
+        raiseForGround(junction.u + t * (u - junction.u), junction.v + t * (v - junction.v), rise, HALF_WIDTH, 6.0)
       }
     }
   }
   const routeAt = (angle: number): Point => {
     const { u, v } = local(angle)
-    return at(u, roadY(angle), v)
+    return at(u, level + crest(angle), v)
   }
   const points = angles.map(routeAt)
   const district: ArchPrimitive[] = []
@@ -524,30 +340,26 @@ function layDistrict(
     include(from, terrainEntry ? 30 + HALF_WIDTH : HALF_WIDTH)
     include(to, HALF_WIDTH)
   }
-  let unreachable = false
   const addEntry = (u: number, v: number, destination: Point, direction: -1 | 1) => {
-    const landing = STATION_LEVEL
+    const landing = STATION_RADIUS + 2
     let run = Math.max(48, Math.abs(destination[1]) * 3.7 + landing)
     let toe = at(u + direction * run, 0.10, v)
     if (terrainY) {
-      let settled = false
-      for (let i = 0; i < (stepped ? 8 : 4); i++) {
+      for (let i = 0; i < 4; i++) {
         toe = at(u + direction * run, 0.10, v)
         const ground = Math.min(...[-HALF_WIDTH, 0, HALF_WIDTH].map(side =>
           terrainY(toe[0] - side * axisZ, toe[2] + side * axisX)))
         toe = [toe[0], ground - 0.12, toe[2]]
-        settled = Math.abs(ground - destination[1]) <= (run - landing) * 0.27
-        if (settled) break
+        if (Math.abs(ground - destination[1]) <= (run - landing) * 0.27) break
         run = Math.max(run + 12, Math.abs(ground - destination[1]) * 3.7 + landing)
       }
-      if (!settled) unreachable = true
     }
     addLink(toe, destination, true)
     return toe
   }
   const road: OverpassSpec = {
     kind: 'overpass', points, closed: !open, halfWidth: HALF_WIDTH, thickness: SLAB,
-    underClearance: GROUND_CLEARANCE, pylons: 13, guardRails: true, glowRails: true,
+    underClearance: 6.0, pylons: 13, guardRails: true, glowRails: true,
   }
   district.push(road)
   points.forEach(q => include(q, HALF_WIDTH))
@@ -575,7 +387,7 @@ function layDistrict(
   for (const { u, v, angle, radius } of satelliteSites) {
     // Folded roads branch at the outer turnaround, clear of the crossing.
     const junction = folded ? outer : routeAt(angle)
-    const satellite = at(u, satelliteY.get(angle) ?? junction[1], v)
+    const satellite = at(u, junction[1], v)
     if (!folded) addStation(junction, STATION_RADIUS, 5, angle)
     addStation(satellite, radius, 8)
     addLink(junction, satellite)
@@ -588,7 +400,6 @@ function layDistrict(
     addDistrictLandmark(district, style, end, yaw, next, plan, true)
   }
   openStationRails(district, Array.from(stations.values(), ({ index }) => district[index] as DeckSpec))
-  if (stepped && unreachable) return null
   return {
     ...plan,
     footprintRadius: Math.ceil(boundary),
@@ -596,25 +407,15 @@ function layDistrict(
   }
 }
 
-/** The land a district takes on level ground, measured once per base. */
-const nominals = new WeakMap<SpaceBasePlan, { readonly style: DistrictStyle; readonly plan: SpaceBasePlan }>()
-
-/**
- * Reject slopes that would push the district beyond the land reserved for this design.
- * `stepped` lets the roads follow the slope in terraces, for ground too steep for one level.
- */
+/** Reject slopes that would push the district beyond the land reserved for this design. */
 export function fitSpaceBaseDistrict(
   core: SpaceBasePlan,
   style: DistrictStyle,
   terrainY: (x: number, z: number) => number,
-  stepped = false,
 ): SpaceBasePlan | null {
   if (style === 'tropic-harbour') return core
-  const known = nominals.get(core)
-  const nominal = known?.style === style ? known.plan : withSpaceBaseDistrict(core, style)
-  if (nominal !== known?.plan) nominals.set(core, { style, plan: nominal })
-  const fitted = layDistrict(core, style, terrainY, stepped)
-  if (!fitted) return null
+  const nominal = withSpaceBaseDistrict(core, style)
+  const fitted = withSpaceBaseDistrict(core, style, terrainY)
   const approach = fitted.primitives.slice(core.primitives.length).find(p => p.kind === 'ramp')
   if (!approach || approach.groundEntry && !fitted.primitives.some(p => p.kind === 'avenue')) return null
   if (fitted.footprintRadius > nominal.footprintRadius + 55) return null
