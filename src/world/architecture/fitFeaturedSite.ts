@@ -149,8 +149,9 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
 }
 
 /**
- * How many of the best poses for a whole district are then tried in full. Of 420 worlds, 126 find one with an open landing when
- * 2,500 are tried and 121 when 250 are, the last at the 206th (25 December 2026).
+ * How many of the best poses for a whole district are then tried in full. Of 420 worlds, 60 of each planet but the
+ * Moon, Mars and Tropic, 126 find one with an open landing when 2,500 are tried and 121 when 250 are, the last at the
+ * 206th. Two of 60 Moons search at all, and take the first or second (25 December 2026).
  */
 const BROAD_POSES = 250
 /** A district reaches some 300 m one way, so where it points matters more than for the base alone. */
@@ -162,7 +163,8 @@ const ROAD_RISE = 20
 
 /**
  * Poses that keep the ground under the whole district nearest the base's own level: its roads, its
- * stations, and the lanes that lead off the base's own ramps. Best first.
+ * stations, and the lanes that lead off the base's own ramps. Best first. Like the shelves it favours uplands: the
+ * flat floor of a dry lunar basin, 60 m down, would beat every one of them.
  */
 function broadPoses(
   sampler: HeightSampler, core: SpaceBasePlan, design: FeaturedDesign, shelves: readonly { x: number; z: number }[],
@@ -189,7 +191,7 @@ function broadPoses(
       }
       // Heights first: asking about roads and liquids costs far more.
       if (!lanes.every(p => level(p, LANE_RISE, -LANE_RISE)) || !roads.every(p => level(p, ROAD_RISE, -Infinity))) continue
-      if (lanes.every(p => clear(...at(p))) && roads.every(p => clear(...at(p)))) here.push({ x, z, yaw, score: toMillimetre(over + under * 0.5) })
+      if (lanes.every(p => clear(...at(p))) && roads.every(p => clear(...at(p)))) here.push({ x, z, yaw, score: toMillimetre(over + under * 0.5 + Math.max(0, -y)) })
     }
     // A few from each place, or a hundred turns of one good shelf would crowd out the next.
     poses.push(...here.sort((a, b) => a.score - b.score).slice(0, 4))
