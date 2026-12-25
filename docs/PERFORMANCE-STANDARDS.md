@@ -128,6 +128,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `fauna.residentNear` | 0 | 0 | 8 | 16 | 20 | 26 |
 | `fauna.residentMid` | 14 | 20 | 32 | 55 | 70 | 90 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
+| `bases.nightLights` | 0 | default | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `water.riverStones` | 1 | 2 | default | default | default | default |
 | `sky.limbShafts` | 0 | 0 | 0 | default | default | default |
@@ -210,6 +211,8 @@ The path-based water optics (#631) reuse the existing colour and depth copies on
 Fog continuity (#647, #652) uses the existing fog evaluation. The bank depth skips zero contributions and retains thin positive ones. Height haze bounds the haze-only veil, and the grazing weight confines foreground haze reduction to shallow sight lines.
 
 One atmosphere for land and every water (#631, 11 December 2026; `src/world/weather/atmosphere.ts`, `src/world/weather/fog.ts`): land, the sea, lakes, rivers and pools take the air between the camera and a point from one evaluation of the existing fog sums (height haze, aerial scattering, the Balanced horizon veil and the fog banks), as a per-channel transmit and in-scatter pair. Water applies it to its own surface once, and takes the same evaluation at the bed point out of the refracted scene, so air is counted once. The open-water horizon melt and the fog banks are terms inside that one evaluation: no texture, sampler or pass is added for them. The melt reads only the sea's height and the sight line, and fades out between 3 and 15 m above the sea on what stands there (`SEA_MELT_SHORE`). The fog banks apply in full on land and water alike. The full unified build has no frame-cost measurement. Four shared-air runs of `tools/quality-frame-cost.mjs` (Apple M2 Max, Chrome 158, 1280 by 720 at DPR 1, Alpine seed 4 at 23:00, 11 to 12 December 2026, beta v26.12.1104 against the shared-air branch at `9928381f2`, alternating builds) were each taken while the machine's load rose above its 12 cores (sampled peaks 29.3, 17.8, 15.5 and 12.6). The two beta runs at WebGPU Cinematic measured 22.5 and 14.9 ms total p50. In one pair WebGL 2 was slower with the change at every level (Cinematic 24.8 against 17.8 ms), and in the other it was not. This leaves the WebGL 2 cost unresolved. It has not been measured on the reference phone.
+
+Open water in a frozen sea (#892, #1026, 24 December 2026; `src/world/terrain/seaLeads.ts`, `src/world/terrain/seaIce.ts`): cracks and pools are cut through the ice by a mask the ice material reads, and the water, shelf and walls under them are one mesh each, drawn only when one of their cells is in sight and above the horizon. Drawing them wherever the camera looked cost 2 to 3 ms on open ice with no crack in view. The ice receives sun shadows. The sea's ice, the wide apron of it beyond the detailed ground and the ice on lakes are one pipeline; every lit material reads one shared graph for the sun's cascades (`QualitySunShadow` in `src/world/Environment.ts`), because a graph made anew for each gave the first material drawn a shader of its own. On a Pixel 11 Pro (Chrome, beta `e8bf00e71` against `ee7454d30`, warm phone, median GPU milliseconds of four runs a cell, 24 December 2026) driving over cracked ice went from 11.0 to 14.3 at High and from 8.6 to 10.1 at Medium, and parked beside a crack from 9.5 to 10.2 at High (the runs overlap) and from 7.6 to 8.7 at Medium. Driving at High held 57.8 frames a second against 59.7. On an Apple M5 Max (Chrome, phone page at High, 24 December 2026), leaving parts out of the same drive put the hole in the ice at 0.4 ms, the ice's sun shadows at up to 0.5 ms and the animals at 0.1 ms, of 4.2 ms in all; single builds of that rig vary by up to 1 ms.
 
 The air volume (#771, 19 December 2026; `src/world/weather/airVolume.ts`) carries the shared air to the small things in the picture. #743 had given vehicles, sprites, ribbons, beams, points, lava particles and the props tagged for the cheap fog tiers the land's full air graph. Shader and pipeline counts stayed the same, but each of those shaders grew by about 18 KB of WGSL, and a Pixel 11 Pro's Medium to High preparation doubled (#771). Those materials now read the air from one half-float atlas of 32 x 18 cells by 40 slices (256 x 180 texels, the froxel atlas layout and logarithmic slice spacing from 4 m to 16 km). One full-screen draw fills the atlas with the scene's own `airAt` at each cell's centre, using the camera that is rendering. That is one fill a frame in chase view and two in ride view, where the hull pass draws the vehicle again. A reader takes four filtered reads from that one texture, in place of the fog bank map it bound before, so no reader's texture count changed. The land, cave walls (`userData.airVolume = false`) and liquid surfaces keep the per-pixel air and gain no binding. The fill material is a covered post quad: its pipeline is requested during covered preparation. `?airVolume=0` puts every reader back on the per-pixel graph for a visit. In headless Chrome on the M2 Max (default world, Medium entry then High; built bundles, 19 December 2026), shader modules and pipelines were unchanged apart from the fill. Entry WGSL fell from 4,509,908 to 3,631,953 bytes and the High change from 5,265,190 to 4,648,927 bytes against beta `85571e2f6`. With a phone user agent (mobile profile) entry fell from 4,509,013 to 3,478,491 bytes and the High change from 3,654,411 to 2,940,645 bytes. Shaders carrying the air graph fell from 67 to 17 on desktop and from 67 to 7 on the phone profile, the fill included. A fill measured 0.05 to 0.33 ms of wall time including submission, at a machine load of 17 to 31, which is not evidence of its cost. It has not been measured on the reference phone or on an idle desktop.
 
@@ -320,6 +323,8 @@ A graph that draws no effects (tier `base`: Low, and a shed) leaves out the four
 Fog and cloud coupled (`post.cloudFogBridge`, a world setting, issue #438 stage 3, 8 December 2026; graduated to default 9 December 2026; `src/world/weather/fogBridge.ts`) adds no draw, pass, material, texture or sampler. The scene fog reads the fourth channel of the fog map it already samples, and skips that term when the setting is off. The two maps are re-coupled on the CPU only when one is rebuilt or the setting changes, never in steady play, and switching it builds no shader. With it on, the cloud march covers only the heights the world's weather map reaches (`columnExtremes` in `src/fx/post/cloudColumns.ts`), worked out once per map; the step count is unchanged. Its frame cost has not been measured.
 
 The Mire's night glow (`water.mireNightGlow`, issue #402, 6 December 2026; graduated to default 9 December 2026) adds no mesh, pass, render target or texture. Its light is worked out in the underwater fog node that every material already evaluates (`src/world/water/underwater.ts`) and in the existing mote batch (`src/world/water/motes.ts`), behind one uniform (`mireGlowUniforms.strength` in `src/world/water/mireGlow.ts`): the code is in those shaders at every level, so the setting, a quality change, nightfall or a dive builds nothing. With the strength at 0 (any other world, daylight, out of water, Minimal and Low) a fragment pays two uniform branches. With it on, a submerged fragment adds two screen-space derivatives and about a dozen sines for the biofilm, and a fragment seen through the water adds six exponentials for the algal bands, the mist and underside terms, and a loop over the four nearest vents. Its frame cost has not been measured on a quiet machine or on the reference phone.
+
+A base's night lighting (`bases.nightLights`, issue #542, 23 December 2026, `src/world/architecture/baseNight.ts`) adds no light source, mesh, draw, pass, render target, texture or material. Landing lights, the beacon and warm glass are emissive terms in the two shared base materials, behind one uniform, so the setting, a quality change or nightfall builds nothing. By day, with the setting at 0, and at Minimal a base fragment pays one uniform comparison. After dusk a solid fragment adds three smoothsteps, two sines, one cosine, one power and two square roots; a glass fragment adds one sine. Its frame cost has not been measured.
 
 The frame-rate cap, the render-scale axis and the thermal guard:
 
@@ -524,7 +529,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   23 December 2026; the second world `#1090`, 24 December 2026). The trip has a page of its
   own because a second world at the end of the longer run found nothing on v26.12.2405, where
   this one found 12 builds in one run and 15 in another (Nexus, headless Chrome, 24 December
-  2026). With `gfx.lobbyVehiclePreload` enabled
+  2026). A last run enters as a phone with Auto on, forces each step Auto can take in play across
+  a level edge and back, and reports the same way (`#961`, 23 December 2026). With
+  `gfx.lobbyVehiclePreload` enabled
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
   player vehicles, bot reserve looks, Zorb shields and gear one cold mesh per available
   frame, then confirms the complete look.
@@ -564,9 +571,19 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
   resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).
+- **Auto raises the graphics level only behind an entry into another world (the coordinator, 25 December
+  2026, `#932`; `Game.takeEntryClimb`).** A level needs the whole world prepared, which that entry does
+  already. It still costs the player about 5 s more from Medium to High (14.6 s against 9.2 s) and 4 s more
+  from High to Cinematic (14.5 s against 10.7 s), once for each level: Nexus, headless Chrome, WebGPU,
+  shaders new to the machine, two runs each at load 31 to 43 on 32 cores, 25 December 2026. Nothing climbs
+  in the lobby, on a flight or on a return to the world just left, which is given back at the level it was
+  left at. WebGL 2 does not climb there: Low to Medium took 35.3 and 36.4 s against 27.4 s (same machine and
+  day, load 28 to 36). Phones and tablets do not until one has been measured. In
+  play Auto only goes back up to a level it has just dropped from (`canClimbVisible`). Held by
+  `tests/core/galaxy-draw-hold.test.ts`.
 - **An entry in the dark prepares shadows too (24 December 2026, `#1046`).** The game draws no sun
   shadow maps while the sun is down (`#808`). Every draw made only to prepare shaders (the covered
-  entry, a quality change behind its veil, a climb) draws them anyway at zero strength, so no
+  entry, a quality change behind its veil) draws them anyway at zero strength, so no
   caster's shadow shader is left to build in play when the light returns (`Game.preparingDraws`,
   `src/world/Environment.ts`, held by `tests/sky/night-lighting-pacing-808.test.ts`).
 - **Planet selection (owner, 6 December 2026, issue #406).** The galaxy camera has the

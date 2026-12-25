@@ -57,9 +57,10 @@ import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } f
 import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
-import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
+import { linkedPublicSlot } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -577,13 +578,10 @@ export class Shell implements System {
 
   private readonly shaderCovered: () => boolean
 
-  private readonly coveredClimb: NonNullable<Game['onCoveredClimb']> = (level, job) => this.showCoveredClimb(level, job)
-
   constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null) {
     // Match tools/gl-error-probe.mjs: covered only while quality work runs behind a mounted veil (#719).
     this.shaderCovered = () => this.game.isApplyingQuality && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil'))
     setShaderCoveredPredicate(this.shaderCovered)
-    game.onCoveredClimb = this.coveredClimb
     this.previousSuspended = game.input.suspended; game.input.suspended = true
     this.element.className = 'mira-shell exploration-ui'
     this.element.innerHTML = `<section class="shell-overlay" role="dialog" aria-modal="true" aria-label="Mira lobby">
@@ -1851,7 +1849,7 @@ export class Shell implements System {
           this.choice.vehicleKind = kind
           this.choice.vehicleConfigs = savedConfigs
           this.activeVehicleConfig = next.config ?? config
-          if (!sameKind) this.resumedTint = null
+          if (!sameKind) { this.resumedTint = null; this.lobbyAddress?.dropVehicle() }
           // Paint the vehicle in its own resolved colours when switching into or out of a signature vehicle.
           const own = this.resumedTint ?? tintFor(this.choice, kind)
           const nextTrim = next.colors?.trim ?? own.trim
@@ -2573,12 +2571,6 @@ export class Shell implements System {
     this.queuedPost = { label, apply: () => { prev?.(); apply() }, onShadingTimeout }
     if (!this.qualityVeil) void this.applyQualityBehindVeil()
   }
-  /** A level climb the game takes behind this veil (Game.takeCoveredClimb): shown until it is done. */
-  private queuedClimb?: { level: QualityLevel; job: Promise<void> }
-  private showCoveredClimb(level: QualityLevel, job: Promise<void>): void {
-    this.queuedClimb = { level, job }
-    if (!this.qualityVeil) void this.applyQualityBehindVeil()
-  }
   qualityCheckSignal?: AbortSignal
   private async applyQualityBehindVeil(): Promise<void> {
     const veil = document.createElement('div')
@@ -2596,16 +2588,7 @@ export class Shell implements System {
     this.syncThrottleBlock()
     this.element.append(veil)
     try {
-      while ((this.queuedQuality || this.queuedPost || this.queuedGlass || this.queuedClimb) && !this.abort.signal.aborted) {
-        if (this.queuedClimb) {
-          const { level, job } = this.queuedClimb
-          this.queuedClimb = undefined
-          title.textContent = 'Applying ' + LEVELS[level].name
-          status.textContent = 'Updating graphics settings'
-          this.game.climbStatus = phase => { status.textContent = phase }
-          try { await job } finally { this.game.climbStatus = undefined }
-          continue
-        }
+      while ((this.queuedQuality || this.queuedPost || this.queuedGlass) && !this.abort.signal.aborted) {
         if (!this.queuedQuality && !this.queuedPost && this.queuedGlass) {
           const load = this.queuedGlass
           this.queuedGlass = undefined
@@ -3819,7 +3802,8 @@ export class Shell implements System {
     })
   }
 
-  private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>): Promise<boolean> {
+  /** Into the room of `row`. `anySeat`: into the planet's own public world, whichever of its rooms the server has a seat in, so a full first room is no closed door. */
+  private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>, anySeat = false): Promise<boolean> {
     const selected = this.selectedBiome
     if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible() || this.biomeEntryPending) return false
     const address = publicRoomAddress(row.room)
@@ -3832,9 +3816,12 @@ export class Shell implements System {
     }
     const { recipeId } = row
     if (this.deferEntry?.(() => {
-      if (this.selectedBiome === selected) void this.enterPublicInstance(row)
+      if (this.selectedBiome === selected) void this.enterPublicInstance(row, anySeat)
     })) return true
-    if (this.started && this.sessionNet()?.actualRoomName === row.room) {
+    const net = this.started ? this.sessionNet() : undefined, here = net?.actualRoomName
+    const inOwn = anySeat && currentPlanet().id === recipeId &&
+      (net?.room === row.room || !!here && !createdPublicRoom(here) && exactPublicBase(publicRoomAddress(here) ?? '') === row.room)
+    if (here === row.room || inOwn) {
       this.biomeBanner.close(false); this.closeMenu(); return true
     }
     let preset = { seed: canonicalSeed(recipeId), nameSeed: canonicalNameSeed(recipeId) }
@@ -3857,7 +3844,7 @@ export class Shell implements System {
     if (this.started) {
       this.biomeBanner.close(false)
       void this.enterWithoutFlight(() => {
-        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, address, created ? preset : undefined)) {
+        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, created ? preset : undefined)) {
           this.say('This session cannot switch public planets.'); return false
         }
         this.galaxy?.setSurfaceWorld(recipeId)
@@ -3866,7 +3853,7 @@ export class Shell implements System {
       return true
     }
     this.biomeBanner.close(false)
-    this.roomInput.value = address
+    this.roomInput.value = anySeat ? row.room : address
     applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
     this.play(false, false, timeOfDay, recipeId)
     return true
@@ -4351,6 +4338,11 @@ export class Shell implements System {
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
       guest: recipe => this.linkGuest?.(recipe),
+      meetName: (recipe, rows) => {
+        const base = publicRoomFor(recipe), slot = linkedPublicSlot(base, rows)
+        return this.publicPlanetName({ room: publicRoomId(base, slot), recipeId: recipe, slot, joinable: true, players: 0, active: 0, held: 0, capacity: 0 })
+      },
+      meet: recipe => { if (!this.openingPublicWorld) void this.enterPublicInstance({ room: publicRoomFor(recipe), recipeId: recipe, slot: 1, joinable: true }, true) },
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
       newWorld: recipe => {
         const selected = this.selectedBiome
@@ -6232,7 +6224,6 @@ export class Shell implements System {
   }
   dispose(): void {
     clearShaderCoveredPredicate(this.shaderCovered)
-    if (this.game.onCoveredClimb === this.coveredClimb) this.game.onCoveredClimb = undefined
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.(); this.sessionChatUnsubscribe = undefined
     this.pauseFade?.cancel()

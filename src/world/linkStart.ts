@@ -51,6 +51,8 @@ export interface LinkWorld {
   aspect?: number
   /** The planet arrived at. Absent, it is taken to be the link's. */
   planet?: string
+  /** The people who stand somewhere already, as far as they have been heard from: the start and its lens keep clear of them. */
+  others?: readonly { x: number; y: number; z: number }[]
 }
 
 export interface LinkStart {
@@ -58,7 +60,10 @@ export interface LinkStart {
   readonly asks: boolean
   /** The planet whose card the lobby opens by itself. Undefined for a link that names a room or a world of its own, or no animal of its planet. */
   readonly card?: RecipeId
-  /** One line for a planet's card: who lives there and what the link does. Only the link's planet, and only until its start is used. */
+  /**
+   * One line for a planet's card: who lives there. Only the link's planet, and only until its start is used. The card's button to them
+   * leads to the planet's own public world, where they do live; a new world has a seed of its own, and may be without them.
+   */
   says(planet: string): string | undefined
   /**
    * Whether the place this tab saved is restored at an arrival. `saved` does the restoring. On a page that opened a link that
@@ -67,13 +72,18 @@ export interface LinkStart {
   orSaved(saved: () => boolean): boolean
   /** The link's start, at the first arrival. Undefined then when the pad is to be used, and always afterwards. */
   take(world: LinkWorld): MeetStart | undefined
+  /**
+   * The same start once more, before the player has seen it: somebody was heard from only after it was taken, and stands there. The hour
+   * is left alone. Undefined unless the link's start was the one used, and when it is to stay as it is.
+   */
+  again(world: LinkWorld): MeetStart | undefined
 }
 
 /** Read the link once. `reloaded`: this page is a reload, and not a visit that has just opened the link. `log` is the console. */
 export function readLinkStart(query: URLSearchParams, log: (line: string) => void = line => console.info(line), reloaded = false): LinkStart {
   const raw = query.get('meet'), animal = meetAnimal(raw), asked = linkHour(query.get('time'))
   if (raw && !animal) log(`[meet] "${raw}" is not an animal this link knows (${MEET_ANIMALS.join(', ')}); starting at the pad`)
-  let taken = false, restored = false
+  let taken = false, restored = false, used = false
   // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
   const own = ['room', 'seed', 'world'].some(key => query.has(key)), its = animal && MEET[animal]
   const planet = own || !its ? undefined : cleanRecipeId(query.get('planet')?.trim().toLowerCase()) ?? its.planet
@@ -81,7 +91,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   return {
     asks: animal !== undefined,
     card,
-    says: on => card !== undefined && on === card && !taken ? `${its!.lives} here. Enter a world and you start beside them.` : undefined,
+    says: on => card !== undefined && on === card && !taken ? `${its!.lives} here.` : undefined,
     orSaved: saved => {
       // Restored already, the later of the two arrival paths asks again and is told the same.
       if (animal !== undefined && !restored && (taken || !reloaded)) return false
@@ -90,11 +100,11 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       if (back) restored = taken = true
       return back
     },
-    take({ terrain, opens, setHour, aspect, planet: at }) {
+    take({ terrain, opens, setHour, aspect, planet: at, others }) {
       if (taken || animal === undefined) return undefined
       if (planet !== undefined && at !== undefined && at !== planet) { log(`[meet] the link's ${animal} is on another planet; starting at the pad`); return undefined }
       taken = true
-      const ask = () => terrain.meetStart?.(animal, aspect)
+      const ask = () => terrain.meetStart?.(animal, aspect, others)
       let start = ask()
       if (!start) { log(`[meet] no ${animal} lives in this world; starting at the pad`); return undefined }
       let light = 'the hour is left alone, this room was already running'
@@ -111,6 +121,13 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       const a = start.animal, where = `${animal} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}`
       if (!start.position) { log(`[meet] ${where}; nowhere within reach of it to start; starting at the pad; ${light}`); return undefined }
       log(`[meet] ${where}; starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}; ${light}`)
+      used = true
+      return start as MeetStart
+    },
+    again({ terrain, aspect, others }) {
+      const start = used && animal !== undefined ? terrain.meetStart?.(animal, aspect, others) : undefined
+      if (!start?.position) return undefined
+      log(`[meet] somebody is there already; starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}`)
       return start as MeetStart
     },
   }

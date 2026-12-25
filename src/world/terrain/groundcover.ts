@@ -3095,7 +3095,7 @@ export class GroundCover implements System {
     this.applyBudget()
   }
 
-  /** A climbed level (Game.prepareClimbedLevel): take its cover budget now, so the preparation draw builds what it plants. */
+  /** A level changed out of view: take its cover budget now, so the preparation draw builds what it plants. */
   prepareClimb(behindVeil = false): void {
     this.applyBudget()
     // The player waits behind a cover: plant it all there, not thicker and thicker after it lifts.
