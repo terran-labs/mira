@@ -5,6 +5,7 @@
  */
 export * from './WheelSuspension'
 export * from './WheelContact'
+export * from './OmniTireContact'
 export * from './BrushDrivetrain'
 export * from './SteeringRig'
 export * from './ThrusterPack'

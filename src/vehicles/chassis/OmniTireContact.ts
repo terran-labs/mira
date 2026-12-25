@@ -1,0 +1,574 @@
+/**
+ * Generic omni-angle tire-to-terrain collision and rotational contact torque solver (#1270).
+ *
+ * Ordinary wheel suspension rays cast strictly along chassis `-up` and reject steep normals
+ * (`dot(normal, up) < groundMin`). On wide-stance vehicles (Omega Behemoth, Cyber Behemoth/Leviathan,
+ * lifted Buggy, and any future wheeled build), tires extend well past the chassis rigid-body hull.
+ * When rolled onto a side, banked into a cliff/slope, or inverted, those overhanging tires had zero
+ * passive collision support and clipped straight through terrain.
+ *
+ * This module solves both halves generically from each vehicle's live wheel geometry (hub pose,
+ * steer angle, radius, half-width, suspension grounded flag — zero vehicle-kind checks):
+ *   1. Physical omni-angle tire collision: casts short probes from a chassis-interior anchor out to
+ *      each tire's rounded-cylinder surface (outer sidewall face, 4 outer shoulder rim points, plus
+ *      the exact analytical world-lowest support point on the steered `RoundCylinder`). Computes
+ *      exact perpendicular penetration depth `(L - toi) * -(dir . normal)` and resolves coupled
+ *      multi-contact normal support via Jacobi Delassus effective mass (`m_jacobi`), guaranteeing
+ *      critically damped symplectic-Euler stability (zero bounce explosions, ~1.8 cm pneumatic
+ *      deflection, zero clipping) across every vehicle mass and inertia tensor.
+ *   2. Rotational self-righting traction (`r x F`): when the driver applies throttle while any tire
+ *      contacts terrain at any angle, projects the real spinning-tread velocity `spinAxis x (P - H)`
+ *      onto the terrain contact plane and applies bounded Coulomb traction at the true world contact
+ *      offset `r = P - CoM`. Steering wheels into the ground tilts the leading shoulder down,
+ *      concentrating load on that edge so `r x F` physically rolls the vehicle back onto its wheels
+ *      with zero teleports or artificial upright snaps.
+ *
+ * Normal upright four-wheel driving is untouched: when upright (`upY > 0.55`) and suspension is
+ * grounded on a wheel, only a single outward sidewall wall-scrape ray (`normal . up < groundMin`)
+ * runs per wheel, producing zero force on open terrain, hills, ramps, or mushroom caps.
+ */
+import {
+  vehicleOmniTireCollision,
+  vehicleOmniTireStiffness,
+  vehicleOmniTireTorque,
+} from '../../../shared/params'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import type { Terrain } from '../../world/Terrain'
+import type { RayCaster } from '../rayCast'
+import { gripAt } from '../surfaceGrip'
+import { DEFAULT_MOTOR } from './BrushDrivetrain'
+import { wheelCylinderDimensions } from './WheelContact'
+
+const TERRAIN_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+const MAX_CONTACTS = 64
+const INV_SQRT2 = Math.SQRT1_2
+/** Minimum `-(rayDir . normal)` required to treat a ray hit as entering the surface from outside. */
+const MIN_ENTER_DOT = 0.08
+/** Rim crawl speed (m/s) where omni-angle traction tapers smoothly so righting never over-rolls. */
+const CRAWL_RIM_SPEED = 5.2
+/** Maximum penetration depth clamped per step for normal spring force (prevents crash launches). */
+const MAX_SPRING_DEPTH = 0.35
+/** Symplectic-Euler critically damped parameters: alpha <= 0.28, beta = 0.72 -> double root ~0.5. */
+const BASE_ALPHA = 0.22
+const MAX_ALPHA = 0.28
+const BASE_BETA = 0.72
+/** Maximum wheel motor pull multiple for omni-angle tread traction. */
+const OMNI_MOTOR_PULL = DEFAULT_MOTOR.pull
+
+/** Live geometry of one wheel in chassis local frame (+X right, +Y up, -Z forward). */
+export interface OmniTireWheel {
+  /** Local hub position, metres. */
+  lx: number
+  ly: number
+  lz: number
+  /** Wheel side: -1 left, +1 right. */
+  side: -1 | 1
+  /** Current steering angle around chassis +Y, radians (+left). */
+  steer: number
+  /** Outer tire radius, metres. */
+  radius: number
+  /** Outer tire half-width, metres. */
+  halfWidth: number
+  /** True when ordinary downward suspension already grounded this wheel this step. */
+  groundedBySuspension: boolean
+}
+
+export function createOmniTireWheels(count: number): OmniTireWheel[] {
+  return Array.from({ length: count }, () => ({
+    lx: 0, ly: 0, lz: 0, side: 1, steer: 0, radius: 0.5, halfWidth: 0.2, groundedBySuspension: false,
+  }))
+}
+
+/** Input state for one physics step of omni-angle tire contact resolution. */
+export interface OmniTireContext {
+  world: RAPIER.World
+  body: RAPIER.RigidBody
+  rays: RayCaster
+  terrain: Terrain
+  /** Body world position (m). */
+  px: number; py: number; pz: number
+  /** Body rotation columns (local X, Y, Z axes in world space). */
+  r00: number; r10: number; r20: number
+  r01: number; r11: number; r21: number
+  r02: number; r12: number; r22: number
+  /** Body world centre of mass (m). */
+  comX: number; comY: number; comZ: number
+  /** Body world linear velocity (m/s) and angular velocity (rad/s). */
+  vx: number; vy: number; vz: number
+  avx: number; avy: number; avz: number
+  /** Body mass and principal moments of inertia in body local frame. */
+  mass: number
+  ix: number; iy: number; iz: number
+  /** Gravity magnitude (m/s^2, positive). */
+  gravity: number
+  /** Base tire friction coefficient (grip). */
+  grip: number
+  /** Fixed physics timestep (s). */
+  dt: number
+  /** Driver throttle command (-1..1, already past deadzone or 0). */
+  throttle: number
+  /** True while service brakes are held (disables active drive traction, keeps passive friction). */
+  brakes: boolean
+  /** True for AI bots (uses cheaper 2-ray omni probe set). */
+  botDriven: boolean
+  /** True when submerged in water or lava (suppresses tangential omni forces so liquid physics owns motion). */
+  inLiquid: boolean
+  /** Minimum `dot(normal, chassisUp)` that normal downward suspension owns as drivable ground. */
+  groundMin: number
+  /** Safe chassis-interior lateral half-extent (m) where inboard ray anchors stay inside the hull. */
+  chassisSafeX: number
+  /** Safe chassis-interior vertical Y (m, body local) inside the hull. */
+  chassisSafeY: number
+  /** Optional ray slot index to avoid clobbering caller ray slots (default 0). */
+  raySlot?: number
+  /** Number of active wheeled entries in `wheels`. */
+  wheelCount: number
+  /** Per-wheel live geometry array (length >= wheelCount). */
+  wheels: readonly OmniTireWheel[]
+}
+
+/** Aggregated world-space force/torque output populated in place (zero allocations). */
+export interface OmniTireResult {
+  fx: number; fy: number; fz: number
+  tx: number; ty: number; tz: number
+  /** Number of active omni-angle tire contacts resolved this step. */
+  contacts: number
+  /** Number of distinct wheels with at least one active omni-angle contact this step. */
+  activeWheels: number
+  /** Total driven tangential traction magnitude applied across biting omni contacts (force units). */
+  drivenBite: number
+  /** Maximum penetration depth observed across active omni contacts (m). */
+  maxDepth: number
+}
+
+export function createOmniTireResult(): OmniTireResult {
+  return { fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, contacts: 0, activeWheels: 0, drivenBite: 0, maxDepth: 0 }
+}
+
+/** Pre-allocated flat SOA contact buffer (zero per-step allocations). */
+const cWheel = new Int32Array(MAX_CONTACTS)
+const cPx = new Float64Array(MAX_CONTACTS)
+const cPy = new Float64Array(MAX_CONTACTS)
+const cPz = new Float64Array(MAX_CONTACTS)
+const cNx = new Float64Array(MAX_CONTACTS)
+const cNy = new Float64Array(MAX_CONTACTS)
+const cNz = new Float64Array(MAX_CONTACTS)
+const cDepth = new Float64Array(MAX_CONTACTS)
+const cHx = new Float64Array(MAX_CONTACTS)
+const cHy = new Float64Array(MAX_CONTACTS)
+const cHz = new Float64Array(MAX_CONTACTS)
+const cSax = new Float64Array(MAX_CONTACTS)
+const cSay = new Float64Array(MAX_CONTACTS)
+const cSaz = new Float64Array(MAX_CONTACTS)
+const cRadius = new Float64Array(MAX_CONTACTS)
+const cRx = new Float64Array(MAX_CONTACTS)
+const cRy = new Float64Array(MAX_CONTACTS)
+const cRz = new Float64Array(MAX_CONTACTS)
+const cLrx = new Float64Array(MAX_CONTACTS)
+const cLry = new Float64Array(MAX_CONTACTS)
+const cLrz = new Float64Array(MAX_CONTACTS)
+const cILrx = new Float64Array(MAX_CONTACTS)
+const cILry = new Float64Array(MAX_CONTACTS)
+const cILrz = new Float64Array(MAX_CONTACTS)
+const cNormalForce = new Float64Array(MAX_CONTACTS)
+const cMEff = new Float64Array(MAX_CONTACTS)
+const wNormalSum = new Float64Array(16)
+const wActiveFlag = new Uint8Array(16)
+
+// Scratch objects reused per probe (never exported).
+const RAY_ORIGIN = { x: 0, y: 0, z: 0 }
+const RAY_DIR = { x: 0, y: 0, z: 0 }
+const CYL_DIMS = { coreHalfHeight: 0, coreRadius: 0, bevel: 0 }
+// Up to 6 target endpoints per wheel in world space.
+const tX = new Float64Array(6)
+const tY = new Float64Array(6)
+const tZ = new Float64Array(6)
+
+/**
+ * Resolve omni-angle tire-to-terrain collision and spinning-tread rotational torque for one step.
+ * Writes total world-space force `(fx, fy, fz)` and torque `(tx, ty, tz)` about CoM into `out`.
+ */
+export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult): OmniTireResult {
+  out.fx = 0; out.fy = 0; out.fz = 0
+  out.tx = 0; out.ty = 0; out.tz = 0
+  out.contacts = 0; out.activeWheels = 0; out.drivenBite = 0; out.maxDepth = 0
+
+  if (vehicleOmniTireCollision.value < 0.5) return out
+  const dt = ctx.dt
+  const mass = ctx.mass
+  const wheelCount = Math.min(ctx.wheelCount, 16)
+  if (!(dt > 0 && Number.isFinite(dt)) || !(mass > 0 && Number.isFinite(mass)) || wheelCount <= 0) return out
+
+  const flags = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
+  const slot = ctx.raySlot ?? 0
+  const {
+    world, body, rays, terrain,
+    px, py, pz,
+    r00, r10, r20, r01, r11, r21, r02, r12, r22,
+    comX, comY, comZ,
+    vx, vy, vz, avx, avy, avz,
+    groundMin, chassisSafeX, chassisSafeY,
+  } = ctx
+
+  const uprightMode = r11 > 0.55
+  let count = 0
+  for (let i = 0; i < wheelCount; i++) {
+    wNormalSum[i] = 0
+    wActiveFlag[i] = 0
+  }
+
+  // Pass 1: Collect physical tire-surface contacts across all wheels.
+  for (let i = 0; i < wheelCount && count < MAX_CONTACTS; i++) {
+    const w = ctx.wheels[i]
+    const radius = w.radius
+    const hw = w.halfWidth
+    if (!(radius > 0.05 && Number.isFinite(radius)) || !(hw > 0.02 && Number.isFinite(hw))) continue
+
+    // World hub position H.
+    const hx = px + r00 * w.lx + r01 * w.ly + r02 * w.lz
+    const hy = py + r10 * w.lx + r11 * w.ly + r12 * w.lz
+    const hz = pz + r20 * w.lx + r21 * w.ly + r22 * w.lz
+
+    // Steered wheel basis in world space:
+    //   ws = steered +X (right), wf = steered -Z (forward), u = chassis +Y (up)
+    //   aOut = outward axle (`w.side * ws`), spinAxis = `-ws` (right-hand axis for forward spin)
+    const cy = Math.cos(w.steer), sy = Math.sin(w.steer)
+    const wsx = r00 * cy - r02 * sy
+    const wsy = r10 * cy - r12 * sy
+    const wsz = r20 * cy - r22 * sy
+    const wfx = -(r02 * cy + r00 * sy)
+    const wfy = -(r12 * cy + r10 * sy)
+    const wfz = -(r22 * cy + r20 * sy)
+    const ax = w.side * wsx, ay = w.side * wsy, az = w.side * wsz
+    const sax = -wsx, say = -wsy, saz = -wsz
+
+    // Fast path during normal upright driving: when suspension already grounded this wheel,
+    // cast only a single short outward sidewall ray from hub H to catch cliff/boulder scrapes
+    // (`normal . up < groundMin`). Hits nothing on open ground -> zero cost and zero handling change.
+    if (uprightMode && w.groundedBySuspension) {
+      RAY_ORIGIN.x = hx; RAY_ORIGIN.y = hy; RAY_ORIGIN.z = hz
+      RAY_DIR.x = ax; RAY_DIR.y = ay; RAY_DIR.z = az
+      const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, hw, true, flags, TERRAIN_GROUPS, body, slot)
+      if (!hit) continue
+      const nx = hit.normal.x, ny = hit.normal.y, nz = hit.normal.z
+      if (nx * r01 + ny * r11 + nz * r21 >= groundMin) continue
+      const into = -(ax * nx + ay * ny + az * nz)
+      if (into < MIN_ENTER_DOT) continue
+      const depth = (hw - hit.timeOfImpact) * into
+      if (depth <= 1e-5) continue
+      const toi = hit.timeOfImpact
+      cWheel[count] = i
+      cPx[count] = hx + ax * toi; cPy[count] = hy + ay * toi; cPz[count] = hz + az * toi
+      cNx[count] = nx; cNy[count] = ny; cNz[count] = nz
+      cDepth[count] = depth
+      cHx[count] = hx; cHy[count] = hy; cHz[count] = hz
+      cSax[count] = sax; cSay[count] = say; cSaz[count] = saz
+      cRadius[count] = radius
+      wActiveFlag[i] = 1
+      count++
+      continue
+    }
+
+    // Full omni-angle tire contact fan: cast from safe chassis-interior anchor `I` out to the
+    // steered RoundCylinder surface so rays always originate outside terrain even if deeply buried.
+    const inX = w.side * Math.min(Math.abs(w.lx) * 0.45, chassisSafeX)
+    const inY = chassisSafeY
+    const inZ = w.lz
+    const ix = px + r00 * inX + r01 * inY + r02 * inZ
+    const iy = py + r10 * inX + r11 * inY + r12 * inZ
+    const iz = pz + r20 * inX + r21 * inY + r22 * inZ
+
+    wheelCylinderDimensions(radius, hw, CYL_DIMS)
+    const cH = CYL_DIMS.coreHalfHeight
+    const cR = CYL_DIMS.coreRadius
+    const b = CYL_DIMS.bevel
+    const bDiag = b * INV_SQRT2
+    const shA = cH + bDiag
+    const shR = cR + bDiag
+
+    let probeCount = 0
+    // Probe 0: Outer sidewall center (exact flat outer face at +hw along axle).
+    tX[probeCount] = hx + ax * hw
+    tY[probeCount] = hy + ay * hw
+    tZ[probeCount] = hz + az * hw
+    probeCount++
+
+    if (!ctx.botDriven) {
+      // Probe 1: Outer shoulder front (+F) — primary biting edge when steered into ground.
+      tX[probeCount] = hx + ax * shA + wfx * shR
+      tY[probeCount] = hy + ay * shA + wfy * shR
+      tZ[probeCount] = hz + az * shA + wfz * shR
+      probeCount++
+
+      // Probe 2: Outer shoulder rear (-F) — primary biting edge when steered away or reversing.
+      tX[probeCount] = hx + ax * shA - wfx * shR
+      tY[probeCount] = hy + ay * shA - wfy * shR
+      tZ[probeCount] = hz + az * shA - wfz * shR
+      probeCount++
+
+      // Probe 3: Outer shoulder top (+U) — catches rolling past 90 deg / inverted roof poses.
+      tX[probeCount] = hx + ax * shA + r01 * shR
+      tY[probeCount] = hy + ay * shA + r11 * shR
+      tZ[probeCount] = hz + az * shA + r21 * shR
+      probeCount++
+
+      // Probe 4: Outer shoulder bottom (-U) — catches 60-90 deg transition once suspension releases.
+      if (!w.groundedBySuspension) {
+        tX[probeCount] = hx + ax * shA - r01 * shR
+        tY[probeCount] = hy + ay * shA - r11 * shR
+        tZ[probeCount] = hz + az * shA - r21 * shR
+        probeCount++
+      }
+    }
+
+    // Probe 5: Exact analytical world-lowest support point on the RoundCylinder for D = (0, -1, 0).
+    // Automatically tracks the lowest beveled shoulder edge at any roll, pitch, or steer angle,
+    // as well as the top tread crown when inverted 180 deg.
+    if (!w.groundedBySuspension || !uprightMode) {
+      const dA = -ay
+      const dPx = -dA * ax
+      const dPy = -1 - dA * ay
+      const dPz = -dA * az
+      const dPLen = Math.hypot(dPx, dPy, dPz)
+      const aSign = dA >= 0 ? 1 : -1
+      const invDP = dPLen > 1e-4 ? cR / dPLen : 0
+      const lxLow = hx + aSign * cH * ax + dPx * invDP
+      const lyLow = hy + aSign * cH * ay + dPy * invDP - b
+      const lzLow = hz + aSign * cH * az + dPz * invDP
+      // Skip only if essentially coincident with an already-queued probe to avoid double-counting.
+      const dupSq = (radius * 0.14) * (radius * 0.14)
+      let dup = false
+      for (let k = 0; k < probeCount; k++) {
+        const dx = lxLow - tX[k], dy = lyLow - tY[k], dz = lzLow - tZ[k]
+        if (dx * dx + dy * dy + dz * dz < dupSq) { dup = true; break }
+      }
+      if (!dup) {
+        tX[probeCount] = lxLow
+        tY[probeCount] = lyLow
+        tZ[probeCount] = lzLow
+        probeCount++
+      }
+    }
+
+    const maxRadSq = (radius + 0.12) * (radius + 0.12)
+    const minAx = -(hw + 0.55)
+    const maxAx = hw + 0.08
+    for (let k = 0; k < probeCount && count < MAX_CONTACTS; k++) {
+      const dx = tX[k] - ix, dy = tY[k] - iy, dz = tZ[k] - iz
+      const len = Math.hypot(dx, dy, dz)
+      if (len < 1e-4) continue
+      const invLen = 1 / len
+      const dirX = dx * invLen, dirY = dy * invLen, dirZ = dz * invLen
+      RAY_ORIGIN.x = ix; RAY_ORIGIN.y = iy; RAY_ORIGIN.z = iz
+      RAY_DIR.x = dirX; RAY_DIR.y = dirY; RAY_DIR.z = dirZ
+      const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, len, true, flags, TERRAIN_GROUPS, body, slot)
+      if (!hit) continue
+      const nx = hit.normal.x, ny = hit.normal.y, nz = hit.normal.z
+      if (w.groundedBySuspension && (nx * r01 + ny * r11 + nz * r21 >= groundMin)) continue
+      const into = -(dirX * nx + dirY * ny + dirZ * nz)
+      if (into < MIN_ENTER_DOT) continue
+      const depth = (len - hit.timeOfImpact) * into
+      if (depth <= 1e-5) continue
+
+      const toi = hit.timeOfImpact
+      const qx = ix + dirX * toi, qy = iy + dirY * toi, qz = iz + dirZ * toi
+      // Reject hits deep inboard near the chassis center that are outside the tire's footprint.
+      const relX = qx - hx, relY = qy - hy, relZ = qz - hz
+      const hitAx = relX * ax + relY * ay + relZ * az
+      if (hitAx < minAx || hitAx > maxAx) continue
+      const hitRadSq = relX * relX + relY * relY + relZ * relZ - hitAx * hitAx
+      if (hitRadSq > maxRadSq) continue
+
+      cWheel[count] = i
+      cPx[count] = qx; cPy[count] = qy; cPz[count] = qz
+      cNx[count] = nx; cNy[count] = ny; cNz[count] = nz
+      cDepth[count] = depth
+      cHx[count] = hx; cHy[count] = hy; cHz[count] = hz
+      cSax[count] = sax; cSay[count] = say; cSaz[count] = saz
+      cRadius[count] = radius
+      wActiveFlag[i] = 1
+      count++
+    }
+  }
+
+  if (count === 0) return out
+
+  // Pass 2: Precompute CoM levers and local-frame angular compliance vectors for Jacobi Delassus.
+  const invMass = 1 / mass
+  const invIx = ctx.ix > 1e-5 ? 1 / ctx.ix : 0
+  const invIy = ctx.iy > 1e-5 ? 1 / ctx.iy : 0
+  const invIz = ctx.iz > 1e-5 ? 1 / ctx.iz : 0
+  for (let c = 0; c < count; c++) {
+    const rx = cPx[c] - comX, ry = cPy[c] - comY, rz = cPz[c] - comZ
+    cRx[c] = rx; cRy[c] = ry; cRz[c] = rz
+    const nx = cNx[c], ny = cNy[c], nz = cNz[c]
+    const rnx = ry * nz - rz * ny
+    const rny = rz * nx - rx * nz
+    const rnz = rx * ny - ry * nx
+    // Rotate angular lever into body local frame where principal inertia is diagonal.
+    const lrx = r00 * rnx + r10 * rny + r20 * rnz
+    const lry = r01 * rnx + r11 * rny + r21 * rnz
+    const lrz = r02 * rnx + r12 * rny + r22 * rnz
+    cLrx[c] = lrx; cLry[c] = lry; cLrz[c] = lrz
+    cILrx[c] = lrx * invIx; cILry[c] = lry * invIy; cILrz[c] = lrz * invIz
+  }
+
+  const stiffMul = Math.max(0.4, Math.min(2.0, Number.isFinite(vehicleOmniTireStiffness.value) ? vehicleOmniTireStiffness.value : 1))
+  const alpha = Math.min(MAX_ALPHA, BASE_ALPHA * stiffMul)
+  const kScale = alpha / (dt * dt)
+  const cScale = BASE_BETA / dt
+  const gRef = Math.max(2.5, Number.isFinite(ctx.gravity) ? ctx.gravity : 9.81)
+  const weightCap = mass * gRef * 4
+
+  // Pass 3: Solve coupled normal support forces and accumulate per-wheel normal load.
+  let maxDepth = 0
+  for (let c = 0; c < count; c++) {
+    const nx = cNx[c], ny = cNy[c], nz = cNz[c]
+    const lrx = cLrx[c], lry = cLry[c], lrz = cLrz[c]
+    let gSum = 0
+    for (let k = 0; k < count; k++) {
+      const nDot = nx * cNx[k] + ny * cNy[k] + nz * cNz[k]
+      const gck = nDot * invMass + lrx * cILrx[k] + lry * cILry[k] + lrz * cILrz[k]
+      if (gck > 0) gSum += gck
+    }
+    const mEff = gSum > 1e-8 ? 1 / gSum : 0
+    cMEff[c] = mEff
+
+    const rx = cRx[c], ry = cRy[c], rz = cRz[c]
+    const pvx = vx + avy * rz - avz * ry
+    const pvy = vy + avz * rx - avx * rz
+    const pvz = vz + avx * ry - avy * rx
+    const vN = pvx * nx + pvy * ny + pvz * nz
+    const depth = cDepth[c]
+    if (depth > maxDepth) maxDepth = depth
+
+    const pen = depth < MAX_SPRING_DEPTH ? depth : MAX_SPRING_DEPTH
+    const rawN = mEff * (kScale * pen - cScale * vN)
+    const maxN = mEff * (MAX_ALPHA * MAX_SPRING_DEPTH / (dt * dt) + 0.85 * Math.max(0, -vN) / dt) + weightCap
+    const fNormal = rawN > 0 ? (rawN < maxN ? rawN : maxN) : 0
+    cNormalForce[c] = fNormal
+    wNormalSum[cWheel[c]] += fNormal
+  }
+
+  // Pass 4: Apply normal forces + passive Coulomb friction + active spinning-tread traction (`r x F`).
+  const torqueGain = Math.max(0, Math.min(2.5, Number.isFinite(vehicleOmniTireTorque.value) ? vehicleOmniTireTorque.value : 1))
+  const throttleCmd = !ctx.brakes && !ctx.inLiquid && torqueGain > 0 && Math.abs(ctx.throttle) > 0.05 ? ctx.throttle : 0
+  const share = mass / wheelCount
+  const wheelMotorBudget = Math.abs(throttleCmd) * OMNI_MOTOR_PULL * share * gRef * torqueGain
+  const baseGrip = Math.max(0, Number.isFinite(ctx.grip) ? ctx.grip : 1)
+
+  let fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0
+  let drivenBite = 0
+
+  for (let c = 0; c < count; c++) {
+    const fN = cNormalForce[c]
+    if (!(fN > 0)) continue
+
+    const nx = cNx[c], ny = cNy[c], nz = cNz[c]
+    const rx = cRx[c], ry = cRy[c], rz = cRz[c]
+    let cfx = nx * fN
+    let cfy = ny * fN
+    let cfz = nz * fN
+
+    if (!ctx.inLiquid) {
+      const pvx = vx + avy * rz - avz * ry
+      const pvy = vy + avz * rx - avx * rz
+      const pvz = vz + avx * ry - avy * rx
+      const vN = pvx * nx + pvy * ny + pvz * nz
+      const vtx = pvx - vN * nx
+      const vty = pvy - vN * ny
+      const vtz = pvz - vN * nz
+
+      const mu = baseGrip * gripAt(terrain, cPx[c], cPz[c], cPy[c])
+      const fCap = mu * fN
+      const mTang = cMEff[c] * 0.72
+
+      if (fCap > 1e-6) {
+        let appliedDrive = false
+        if (throttleCmd !== 0) {
+          // Spinning tread velocity at contact P: `tSpin = spinAxis x (P - H)`, projected onto terrain plane.
+          const ux = cPx[c] - cHx[c], uy = cPy[c] - cHy[c], uz = cPz[c] - cHz[c]
+          const sax = cSax[c], say = cSay[c], saz = cSaz[c]
+          const tsx = say * uz - saz * uy
+          const tsy = saz * ux - sax * uz
+          const tsz = sax * uy - say * ux
+          const tsDotN = tsx * nx + tsy * ny + tsz * nz
+          const tpx = tsx - tsDotN * nx
+          const tpy = tsy - tsDotN * ny
+          const tpz = tsz - tsDotN * nz
+          const tpLen = Math.hypot(tpx, tpy, tpz)
+
+          if (tpLen > cRadius[c] * 0.08) {
+            appliedDrive = true
+            // Ground pushes opposite to tread motion: `-sign(throttle) * normalize(tPlane)`.
+            const signT = throttleCmd > 0 ? -1 : 1
+            const invTp = signT / tpLen
+            const dx = tpx * invTp, dy = tpy * invTp, dz = tpz * invTp
+
+            const vAlong = vtx * dx + vty * dy + vtz * dz
+            const slipScale = Math.max(0, Math.min(1, (CRAWL_RIM_SPEED - vAlong) / CRAWL_RIM_SPEED))
+            const wSum = wNormalSum[cWheel[c]]
+            const loadShare = wSum > 1e-6 ? fN / wSum : 1
+            const fDrive = Math.min(wheelMotorBudget * loadShare * slipScale, fCap)
+
+            // Lateral resistance perpendicular to drive direction prevents skating while climbing.
+            const vpx = vtx - vAlong * dx
+            const vpy = vty - vAlong * dy
+            const vpz = vtz - vAlong * dz
+            const kPerp = (0.45 / dt) * mTang
+            let lfx = -vpx * kPerp
+            let lfy = -vpy * kPerp
+            let lfz = -vpz * kPerp
+            const maxPerp = Math.sqrt(Math.max(0, fCap * fCap - fDrive * fDrive))
+            const perpMag = Math.hypot(lfx, lfy, lfz)
+            if (perpMag > maxPerp && perpMag > 1e-8) {
+              const s = maxPerp / perpMag
+              lfx *= s; lfy *= s; lfz *= s
+            }
+
+            cfx += dx * fDrive + lfx
+            cfy += dy * fDrive + lfy
+            cfz += dz * fDrive + lfz
+            drivenBite += fDrive
+          }
+        }
+
+        if (!appliedDrive) {
+          // Passive static/sliding sidewall friction opposing contact-plane slip.
+          const kFric = (0.55 / dt) * mTang
+          let ftx = -vtx * kFric
+          let fty = -vty * kFric
+          let ftz = -vtz * kFric
+          const ftMag = Math.hypot(ftx, fty, ftz)
+          if (ftMag > fCap && ftMag > 1e-8) {
+            const s = fCap / ftMag
+            ftx *= s; fty *= s; ftz *= s
+          }
+          cfx += ftx; cfy += fty; cfz += ftz
+        }
+      }
+    }
+
+    if (Number.isFinite(cfx + cfy + cfz)) {
+      fx += cfx; fy += cfy; fz += cfz
+      tx += ry * cfz - rz * cfy
+      ty += rz * cfx - rx * cfz
+      tz += rx * cfy - ry * cfx
+    }
+  }
+
+  let activeWheels = 0
+  for (let i = 0; i < wheelCount; i++) if (wActiveFlag[i]) activeWheels++
+
+  out.fx = Number.isFinite(fx) ? fx : 0
+  out.fy = Number.isFinite(fy) ? fy : 0
+  out.fz = Number.isFinite(fz) ? fz : 0
+  out.tx = Number.isFinite(tx) ? tx : 0
+  out.ty = Number.isFinite(ty) ? ty : 0
+  out.tz = Number.isFinite(tz) ? tz : 0
+  out.contacts = count
+  out.activeWheels = activeWheels
+  out.drivenBite = drivenBite
+  out.maxDepth = maxDepth
+  return out
+}

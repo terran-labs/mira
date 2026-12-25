@@ -20,6 +20,7 @@ import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
+import { createOmniTireResult, createOmniTireWheels, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import { gripAt } from '../surfaceGrip'
 import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
@@ -30,11 +31,10 @@ import {
   type SpringRates, type SuspensionTune, type TyreSample,
 } from '../chassis/WheelSuspension'
 import {
-  AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER,
+  AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST,
   airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, motorForce, resetAirGyroState,
-  rollAssist, shoulderCatch, stepAirGyroState, armedAirInput, stepAirArming, type AirArmInput, type AirGyroState,
+  rollAssist, stepAirGyroState, armedAirInput, stepAirArming, type AirArmInput, type AirGyroState,
   type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type RollAssistInput, type RollAssistState, type RollAssistTune,
-  type ShoulderContact, type ShoulderOut,
 } from '../chassis/BrushDrivetrain'
 import { LEGACY_TURN_SHARE, smoothWheelSteer, steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
 import { finStability, reliefArm, type FinOut, type FinState, type FinTune } from '../chassis/ChassisStability'
@@ -318,12 +318,10 @@ const NEAR_GROUND_S = 0.3
 const HARD_LANDING = 7
 const LANDING_WINDOW = 0.8
 const MIN_REBOUND = 1.5
-/** Side-lying tyre shoulder recovery + roll assist (matches Omega's chassis contract). */
+/** Side-lying tyre omni-contact & roll assist gates (matches Omega's chassis contract). */
 const SHOULDER_TILT = 0.42
 const SHOULDER_STEER = 0.25
 const SHOULDER_EASE = 0.25
-const SHOULDER_SAMPLES = 12
-const SHOULDER_INSET = 0.35
 const ROLL_ASSIST_STRENGTH = 18
 const ROLL_ASSIST_CHARGE = 1.2
 /** Attitude-thruster base angular accelerations, RCS fuel cost, and rate damping (#778). */
@@ -368,8 +366,8 @@ const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
 const ARM_IN: AirArmInput = { throttle: 0, brakes: false }
 const ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
 const THRUST_IN: ThrusterInput = { x: 0, y: 0, w: 0, space: false, lift: false }
-const SHOULDER_IN: ShoulderContact = { depth: 0, vN: 0, throttle: 0, share: 0, g: G0, grip: 1.6 }
-const SHOULDER_OUT: ShoulderOut = { normal: 0, drive: 0 }
+const CYBER_OMNI_CTX = {} as OmniTireContext
+const CYBER_OMNI_OUT = createOmniTireResult()
 const ROLL_IN: RollAssistInput = { biting: false, engaged: false, into: 0, throttle: 0, upY: 1, rate: 0 }
 const ROLL_TUNE: RollAssistTune = { ...DEFAULT_ROLL_ASSIST, strength: ROLL_ASSIST_STRENGTH, chargeTime: ROLL_ASSIST_CHARGE }
 const BRUSH = { ...DEFAULT_BRUSH }
@@ -455,6 +453,10 @@ export class Cyber extends Vehicle {
   private throttle = 0
   private forwardSpeed = 0
   private shoulderEase = 0
+  /** Active omni-angle tire contacts and max penetration depth from the last fixed step (#1270). */
+  omniTireContacts = 0
+  omniTireDepth = 0
+  private readonly omniWheels: OmniTireWheel[]
   private readonly rollState: RollAssistState = { charge: 0, t: 0 }
 
   private readonly massUnits: number
@@ -620,6 +622,7 @@ export class Cyber extends Vehicle {
     this.lastPodRock = Array.from({ length: n }, () => 0)
     this.wheelEffects = createWheelEffects(n)
     this.waterWheels = createWaterWheels(n)
+    this.omniWheels = createOmniTireWheels(n)
 
     const chassis = build.chassis
     const world = game.world
@@ -789,6 +792,8 @@ export class Cyber extends Vehicle {
       this.handbrake = false
       this.creep = false
       this.airReach = 0
+      this.omniTireContacts = 0
+      this.omniTireDepth = 0
       this.contactNormals.resetAll()
       resetAirGyroState(this.airGyro)
       resetAirGyroState(this.thrusterArming)
@@ -866,6 +871,12 @@ export class Cyber extends Vehicle {
       for (let i = 0; i < n; i++) this.steer[i] = smoothWheelSteer(this.steer[i], crabYaw, dt)
     } else {
       const rig = steerRig(this.steerInput, crabCmd, horizSpeed, wheelbase, Math.max(1, gravity), STEER_LIMITS, STEER_OUT)
+      // Side-lying omni-tire cooperative steering (#1270): align rear wheels in-phase with the fronts
+      // while in side-lying tire contact so all biting tyres roll the chassis upright together.
+      if (!build.isTracks && r11 < SHOULDER_TILT && this.omniTireContacts > 0) {
+        const rearLim = STEER_LIMITS.rearSteer * (Math.PI / 180)
+        rig.rear = clamp(rig.front, -rearLim, rearLim)
+      }
       for (let i = 0; i < n; i++) {
         const wheel = this.wheels[i]
         const targetYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, rig), -trackMaxYaw, trackMaxYaw) * (wheel.front ? driftFront : 1)
@@ -1157,61 +1168,58 @@ export class Cyber extends Vehicle {
       }
     }
 
-    // Side-lying tyre shoulder catch + roll assist (shared BrushDrivetrain primitives, never in water/lava).
+    // Omni-angle tire-to-terrain collision and spinning-tread rotational torque (#1270) + roll assist.
     const tilted = r11 < SHOULDER_TILT && r11 > -SHOULDER_TILT * 0.7
     const asking = human && Math.abs(rawThrottle) > DEADZONE && Math.abs(this.steerInput) > SHOULDER_STEER
     this.shoulderEase = tilted && asking && !inLiquidNow ? Math.min(1, this.shoulderEase + dt / SHOULDER_EASE) : 0
+    this.omniTireContacts = 0
+    this.omniTireDepth = 0
     let shoulderBit = false
-    if (this.shoulderEase > 0 && !build.isTracks && grounded < n) {
-      const hw = build.tyreHalfWidth * (1 + (this.tyre / build.tyreMul - 1) * 0.5)
+    if (!build.isTracks) {
       for (let i = 0; i < n; i++) {
-        if (this.wheelEffects[i].grounded) continue
-        const wheel = this.wheels[i], yaw = this.steer[i], cy = Math.cos(yaw), sy = Math.sin(yaw)
-        const lx = wheel.side * hubX, ly = bumpY - this.drop[i], lz = this.wheelZ(wheel)
-        const fX = -sy, fZ = -cy, oX = wheel.side * cy, oZ = -wheel.side * sy
-        let best = Infinity, bx0 = 0, by0 = 0, bz0 = 0
-        for (let k = 0; k < SHOULDER_SAMPLES; k++) {
-          const th = (k / SHOULDER_SAMPLES) * Math.PI * 2
-          const c0 = Math.cos(th) * radius, s0 = Math.sin(th) * radius
-          const qx = lx + oX * hw + fX * c0, qy = ly + s0, qz = lz + oZ * hw + fZ * c0
-          const wy = p.y + r10 * qx + r11 * qy + r12 * qz
-          if (wy < best) { best = wy; bx0 = qx; by0 = qy; bz0 = qz }
-        }
-        const ix = lx - oX * SHOULDER_INSET, iz = lz - oZ * SHOULDER_INSET
-        const hx = p.x + r00 * ix + r01 * ly + r02 * iz
-        const hy = p.y + r10 * ix + r11 * ly + r12 * iz
-        const hz = p.z + r20 * ix + r21 * ly + r22 * iz
-        const tx0 = p.x + r00 * bx0 + r01 * by0 + r02 * bz0 - hx
-        const ty0 = best - hy
-        const tz0 = p.z + r20 * bx0 + r21 * by0 + r22 * bz0 - hz
-        const reachLen = Math.hypot(tx0, ty0, tz0)
-        if (reachLen < 1e-6) continue
-        ORIGIN.x = hx; ORIGIN.y = hy; ORIGIN.z = hz
-        FWD.x = tx0 / reachLen; FWD.y = ty0 / reachLen; FWD.z = tz0 / reachLen
-        const hit = this.rays.cast(this.game.world, ORIGIN, FWD, reachLen, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT)
-        if (!hit) continue
-        const depth = reachLen - hit.timeOfImpact
-        if (depth <= 0) continue
-        shoulderBit = true
-        const px = hx + FWD.x * hit.timeOfImpact, py = hy + FWD.y * hit.timeOfImpact, pz = hz + FWD.z * hit.timeOfImpact
-        const rx = px - comX, ry = py - comY, rz = pz - comZ
-        const pvx = vx + avy * rz - avz * ry, pvy = vy + avz * rx - avx * rz, pvz = vz + avx * ry - avy * rx
-        SHOULDER_IN.depth = depth
-        SHOULDER_IN.vN = pvx * hit.normal.x + pvy * hit.normal.y + pvz * hit.normal.z
-        SHOULDER_IN.throttle = rawThrottle
-        SHOULDER_IN.share = share
-        SHOULDER_IN.g = Math.max(1, gravity)
-        SHOULDER_IN.grip = grip * gripAt(this.terrain, px, pz, py)
-        const sc = shoulderCatch(SHOULDER_IN, DEFAULT_SHOULDER, MOTOR, SHOULDER_OUT)
-        const sfx = hit.normal.x * sc.normal * this.shoulderEase
-        const sfy = hit.normal.y * sc.normal * this.shoulderEase
-        const sfz = hit.normal.z * sc.normal * this.shoulderEase
-        const dfx = (r00 * fX + r02 * fZ) * sc.drive * this.shoulderEase
-        const dfy = (r10 * fX + r12 * fZ) * sc.drive * this.shoulderEase
-        const dfz = (r20 * fX + r22 * fZ) * sc.drive * this.shoulderEase
-        const cfx = sfx + dfx, cfy = sfy + dfy, cfz = sfz + dfz
-        fx += cfx; fy += cfy; fz += cfz
-        tx += ry * cfz - rz * cfy; ty += rz * cfx - rx * cfz; tz += rx * cfy - ry * cfx
+        const wheel = this.wheels[i], ow = this.omniWheels[i]
+        ow.lx = wheel.side * hubX
+        ow.ly = bumpY - this.drop[i]
+        ow.lz = this.wheelZ(wheel)
+        ow.side = wheel.side
+        ow.steer = this.steer[i]
+        ow.radius = radius
+        ow.halfWidth = cyberHalfWidth
+        ow.groundedBySuspension = this.wheelEffects[i].grounded
+      }
+      CYBER_OMNI_CTX.world = this.game.world
+      CYBER_OMNI_CTX.body = b
+      CYBER_OMNI_CTX.rays = this.rays
+      CYBER_OMNI_CTX.terrain = this.terrain
+      CYBER_OMNI_CTX.px = p.x; CYBER_OMNI_CTX.py = p.y; CYBER_OMNI_CTX.pz = p.z
+      CYBER_OMNI_CTX.r00 = r00; CYBER_OMNI_CTX.r10 = r10; CYBER_OMNI_CTX.r20 = r20
+      CYBER_OMNI_CTX.r01 = r01; CYBER_OMNI_CTX.r11 = r11; CYBER_OMNI_CTX.r21 = r21
+      CYBER_OMNI_CTX.r02 = r02; CYBER_OMNI_CTX.r12 = r12; CYBER_OMNI_CTX.r22 = r22
+      CYBER_OMNI_CTX.comX = comX; CYBER_OMNI_CTX.comY = comY; CYBER_OMNI_CTX.comZ = comZ
+      CYBER_OMNI_CTX.vx = vx; CYBER_OMNI_CTX.vy = vy; CYBER_OMNI_CTX.vz = vz
+      CYBER_OMNI_CTX.avx = avx; CYBER_OMNI_CTX.avy = avy; CYBER_OMNI_CTX.avz = avz
+      CYBER_OMNI_CTX.mass = m
+      CYBER_OMNI_CTX.ix = this.inertia.x; CYBER_OMNI_CTX.iy = this.inertia.y; CYBER_OMNI_CTX.iz = this.inertia.z
+      CYBER_OMNI_CTX.gravity = Math.max(1, gravity)
+      CYBER_OMNI_CTX.grip = grip
+      CYBER_OMNI_CTX.dt = dt
+      CYBER_OMNI_CTX.throttle = human ? rawThrottle : throttle
+      CYBER_OMNI_CTX.brakes = brakes
+      CYBER_OMNI_CTX.botDriven = this.botDriven
+      CYBER_OMNI_CTX.inLiquid = inLiquidNow
+      CYBER_OMNI_CTX.groundMin = DEFAULT_GROUND_MIN
+      CYBER_OMNI_CTX.chassisSafeX = 0.55
+      CYBER_OMNI_CTX.chassisSafeY = 0.10
+      CYBER_OMNI_CTX.raySlot = CLIMB_SLOT
+      CYBER_OMNI_CTX.wheelCount = n
+      CYBER_OMNI_CTX.wheels = this.omniWheels
+      const omni = solveOmniTireContacts(CYBER_OMNI_CTX, CYBER_OMNI_OUT)
+      this.omniTireContacts = omni.contacts
+      this.omniTireDepth = omni.maxDepth
+      if (omni.contacts > 0) {
+        fx += omni.fx; fy += omni.fy; fz += omni.fz
+        tx += omni.tx; ty += omni.ty; tz += omni.tz
+        shoulderBit = !inLiquidNow && tilted && asking && omni.drivenBite > 0
       }
     }
     const downSide = r10 > 0 ? 1 : -1
@@ -1264,7 +1272,7 @@ export class Cyber extends Vehicle {
     // Dedicated air-arming latch (#712, #778) for cold-gas thrusters so throttle or brakes held
     // unchanged across a jump lip (including from ground creep) never trigger unwanted nose-dive or
     // belly lift, while allowing deliberate mid-air Shift lift + W/S pitch at any horizontal speed.
-    const airArmable = grounded === 0 && !this.inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0
+    const airArmable = grounded === 0 && this.omniTireContacts === 0 && !this.inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0
     const heldThrottle = rawThrottle !== 0 ? rawThrottle : throttle
     ARM_IN.throttle = rawThrottle
     ARM_IN.brakes = brakes
@@ -1573,6 +1581,8 @@ export class Cyber extends Vehicle {
     this.forwardSpeed = 0
     this.steerInput = this.crabInput = this.throttle = 0
     this.shoulderEase = 0
+    this.omniTireContacts = 0
+    this.omniTireDepth = 0
     this.rollState.charge = 0; this.rollState.t = 0
     this.windS.fill(0); this.windF.fill(0)
     this.drop.fill(this.build.travel / 2); this.lastDrop.fill(this.build.travel / 2)

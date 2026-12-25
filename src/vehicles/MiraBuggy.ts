@@ -47,6 +47,7 @@ import { finStability, type FinOut, type FinState, type FinTune } from './chassi
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
 import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
+import { createOmniTireResult, createOmniTireWheels, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from './chassis/OmniTireContact'
 import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
@@ -84,6 +85,8 @@ const BUGGY_PROBE = tyreProbe(1, 2 * TYRE_HALF_WIDTH, 5)
 const BUGGY_BOT_PROBE = tyreProbe(1, 2 * TYRE_HALF_WIDTH, 3)
 const BUGGY_VOL_HIT = createWheelVolumeHit()
 const BUGGY_VOL_Q = {} as WheelVolumeQuery
+const BUGGY_OMNI_CTX = {} as OmniTireContext
+const BUGGY_OMNI_OUT = createOmniTireResult()
 /**
  * Share of the extra radius by which the centre of mass sits lower than the body's lift. Big
  * tyres and the hubs and axles that carry them are heavy and low, so the buggy's weight does
@@ -727,6 +730,10 @@ export class MiraBuggy extends Vehicle {
   private wingTime = 0
   /** Shared ECU contact grace and drivetrain spin-up envelope for airborne gyro (#570). */
   private readonly airGyro = createAirGyroState()
+  /** Active omni-angle tire contacts and max penetration depth from the last fixed step (#1270). */
+  omniTireContacts = 0
+  omniTireDepth = 0
+  private readonly omniWheels: OmniTireWheel[]
   override get airAttitude(): AirGyroState { return this.airGyro }
   override get unloadedWheelSpeed(): number { return this.wheelsGrounded > 0 ? 0 : this.motorSpeed }
 
@@ -796,6 +803,7 @@ export class MiraBuggy extends Vehicle {
     this.firstRear = Math.max(0, this.wheels.findIndex(w => !w.front))
     this.hitDistance = this.wheels.map(() => -1)
     this.waterWheels = createWaterWheels(this.wheels.length)
+    this.omniWheels = createOmniTireWheels(this.wheels.length)
     this.hitCompress = this.wheels.map(() => 0)
     this.suspForce = this.wheels.map(() => 0)
     this.stuckBumpTime = new Float32Array(this.wheelCount)
@@ -1147,6 +1155,8 @@ export class MiraBuggy extends Vehicle {
       this.creepSteerBlend = 0
       this.stuckSteps = 0
       this.wheelsGrounded = 0
+      this.omniTireContacts = 0
+      this.omniTireDepth = 0
       this.hitDistance.fill(-1)
       this.stuckBumpTime.fill(0)
       this.sliding.fill(false)
@@ -1381,6 +1391,12 @@ export class MiraBuggy extends Vehicle {
       this.followPast = this.followPast + (followGoal - this.followPast) * followAlpha
       if (Math.abs(this.followPast) < 1e-6 && followGoal === 0) this.followPast = 0
       if (this.followPast !== 0) targetFront = targetFront + this.followPast * INV_DEG
+    }
+    // Side-lying omni-tire cooperative steering (#1270): when lying on a side in tire contact
+    // (wings folded, non-tracked), align rear wheels in-phase with the fronts so all 4 wheels
+    // exert righting torque in the same roll direction instead of cancelling out in yaw.
+    if (ub.r11 < 0.45 && this.omniTireContacts > 0 && !this.areWingsOpen && !crabbing && (this.chassis.dualRayReach ?? 0) === 0) {
+      targetRear = targetFront
     }
     if (this.chassis.maxSteerDeg !== undefined) {
       const lim = this.chassis.maxSteerDeg * INV_DEG
@@ -1711,19 +1727,71 @@ export class MiraBuggy extends Vehicle {
     this.landedThisStep = wasAirborne && grounded > 0
     if (this.landedThisStep) this.landingImpact = Math.max(0, -lv.y)
 
+    // Omni-angle tire-to-terrain collision and spinning-tread rotational torque (#1270).
+    this.omniTireContacts = 0
+    this.omniTireDepth = 0
+    const rawThrottle = Math.abs(this.input.y) > THROTTLE_DEADZONE ? this.input.y : 0
+    if (podReach === 0 && !this.areWingsOpen) {
+      for (let i = 0; i < this.wheelCount; i++) {
+        const wheel = this.wheels[i], ow = this.omniWheels[i]
+        const hitD = this.hitDistance[i]
+        ow.lx = wheel.side * this.hubX
+        ow.ly = this.chassis.wheel.y - (hitD >= 0 ? hitD - this.wheelRadius : this.suspensionRange)
+        ow.lz = -this.hubZ * wheel.axle
+        ow.side = wheel.side
+        ow.steer = this.steer[i]
+        ow.radius = this.wheelRadius
+        ow.halfWidth = wheelHalfWidth
+        ow.groundedBySuspension = hitD >= 0
+      }
+      const buggyOmniGrip = (nextGen ? nextGenGrip : buggyGrip.value * gripScale) * traction
+      BUGGY_OMNI_CTX.world = this.game.world
+      BUGGY_OMNI_CTX.body = b
+      BUGGY_OMNI_CTX.rays = this.rays
+      BUGGY_OMNI_CTX.terrain = this.terrain
+      BUGGY_OMNI_CTX.px = pos.x; BUGGY_OMNI_CTX.py = pos.y; BUGGY_OMNI_CTX.pz = pos.z
+      BUGGY_OMNI_CTX.r00 = ub.r00; BUGGY_OMNI_CTX.r10 = ub.r10; BUGGY_OMNI_CTX.r20 = ub.r20
+      BUGGY_OMNI_CTX.r01 = ub.r01; BUGGY_OMNI_CTX.r11 = ub.r11; BUGGY_OMNI_CTX.r21 = ub.r21
+      BUGGY_OMNI_CTX.r02 = ub.r02; BUGGY_OMNI_CTX.r12 = ub.r12; BUGGY_OMNI_CTX.r22 = ub.r22
+      BUGGY_OMNI_CTX.comX = ub.com.x; BUGGY_OMNI_CTX.comY = ub.com.y; BUGGY_OMNI_CTX.comZ = ub.com.z
+      BUGGY_OMNI_CTX.vx = lv.x; BUGGY_OMNI_CTX.vy = lv.y; BUGGY_OMNI_CTX.vz = lv.z
+      BUGGY_OMNI_CTX.avx = wv.x; BUGGY_OMNI_CTX.avy = wv.y; BUGGY_OMNI_CTX.avz = wv.z
+      BUGGY_OMNI_CTX.mass = mass
+      BUGGY_OMNI_CTX.ix = this.inertia.x; BUGGY_OMNI_CTX.iy = this.inertia.y; BUGGY_OMNI_CTX.iz = this.inertia.z
+      BUGGY_OMNI_CTX.gravity = Math.max(1, -ub.world.gravity.y)
+      BUGGY_OMNI_CTX.grip = buggyOmniGrip
+      BUGGY_OMNI_CTX.dt = dt
+      BUGGY_OMNI_CTX.throttle = rawThrottle !== 0 ? rawThrottle : smoothed.y
+      BUGGY_OMNI_CTX.brakes = this.brakes
+      BUGGY_OMNI_CTX.botDriven = this.botDriven
+      BUGGY_OMNI_CTX.inLiquid = onLiquidSurface
+      BUGGY_OMNI_CTX.groundMin = 0.2
+      BUGGY_OMNI_CTX.chassisSafeX = Math.min(0.55, this.chassis.skid.half.x * 0.45)
+      BUGGY_OMNI_CTX.chassisSafeY = this.chassis.skid.center.y + 0.15
+      BUGGY_OMNI_CTX.raySlot = 7
+      BUGGY_OMNI_CTX.wheelCount = this.wheelCount
+      BUGGY_OMNI_CTX.wheels = this.omniWheels
+      const omni = solveOmniTireContacts(BUGGY_OMNI_CTX, BUGGY_OMNI_OUT)
+      this.omniTireContacts = omni.contacts
+      this.omniTireDepth = omni.maxDepth
+      if (omni.contacts > 0) {
+        ub.addForce(this.v2.set(omni.fx, omni.fy, omni.fz))
+        ub.addTorque(this.v3.set(omni.tx, omni.ty, omni.tz))
+      }
+    }
+
     if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, crabbing ? 0 : handbrakeEase)
     const roofGrounded = grounded === 0 && ub.r11 < 0.25 && (
       pos.y - this.terrain.heightAt(pos.x, pos.z) <= 1.4
       || this.rays.cast(ub.world, this.v1.set(pos.x, pos.y, pos.z), this.v2.set(0, -1, 0), 1.4, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_VEHICLE, GROUP_TERRAIN), this.body, 3) !== null
     )
     const creepBlocked = this.creep && getClearance() <= AIR_ROLL_CLEARANCE_LO
-    const rawThrottle = Math.abs(this.input.y) > THROTTLE_DEADZONE ? this.input.y : 0
     // Bypass input smoothing only on deliberate mid-air throttle steps or reversals (e.g. coast -> W/S
     // or W -> S) where raw and smoothed diverge meaningfully, preserving smooth ground-to-crest ramp-in (#692).
     const gyroThrottle = rawThrottle !== 0 && (rawThrottle * smoothed.y <= 0 || Math.abs(rawThrottle - smoothed.y) > 0.15)
       ? rawThrottle
       : smoothed.y
-    const gyroAirborne = grounded === 0 && !creepBlocked && !roofGrounded && this.wingState < 0.5 && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
+    const gyroAirborne = grounded === 0 && this.omniTireContacts === 0 && !creepBlocked && !roofGrounded && this.wingState < 0.5 && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
     // Arming (#712): the raw pedals decide what is held; an input changed with the wheels off the
     // ground reaches the gyro on that step. Held unchanged from takeoff, it reads as coasting.
     BUGGY_ARM_IN.throttle = rawThrottle
@@ -2573,6 +2641,8 @@ export class MiraBuggy extends Vehicle {
     this.totalSuspensionCompression = 0
     this.updateMassProperties()
     this.wheelsGrounded = 0
+    this.omniTireContacts = 0
+    this.omniTireDepth = 0
     this.bumpGroundHold = 0
     this.peakGroundShare = 0
     this.followPast = 0
