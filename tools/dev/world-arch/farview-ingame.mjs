@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface] [--clip] [--strengths 0,0.5,1,2] [--shade]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface] [--clip] [--parked 40,25,10] [--strengths 0,0.5,1,2] [--shade]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -55,6 +55,9 @@
  *    where there is an ffmpeg ($FFMPEG, or the usual places), else the frames in a folder and the command that
  *    makes one of them. A CLIP line says what the surface did, how many frames a second were taken and how
  *    long the rest will be.
+ *  - with --clip --parked 40,25,10, in place of those two: 3 s from each of those distances, square on and
+ *    standing still, which is how a surface has to show itself. clip-<near>-into-<far>-<tier>-parked-<distance>m-x<strength>.
+ *    Every distance for the first pair, and the middle one of them for any pair after it.
  *  - with --shade, and nothing else: no arch to look through, but the real ground behind one, to find what makes it
  *    darker than the picture of it. The world, seed and hour of the drive film ($SHADE_WORLD, recipe:seed:hour, for
  *    another), the eye 28 m on from its ring the way a driver leaves it, looking along that way, everything held
@@ -117,6 +120,11 @@ const CLIP = has('--clip') ? {
   fps: 30, lead: 1.5, up: 2.5, epoch: Date.UTC(2026, 11, 24, 20), sea: 100,
   takes: [{ take: 'parked', from: 25, to: 25, speed: 0, seconds: 8, pitch: null }, { take: 'drift', from: 40, to: 2.2, speed: 31 / 8, seconds: (40 - 2.2) / (31 / 8), pitch: 10 }],
 } : null
+const parkedAt = process.argv.indexOf('--parked')
+const PARKED = CLIP && parkedAt > 0 ? process.argv[parkedAt + 1].split(',').map(Number) : null
+if (PARKED && !PARKED.every(x => x >= 3 && x <= 60)) throw new Error(`--parked takes distances from 3 to 60 metres, not ${process.argv[parkedAt + 1]}`)
+/** The clips of the pair at `index`. */
+const clipTakes = index => (PARKED ? (index ? [PARKED[PARKED.length >> 1]] : PARKED).map(m => ({ take: `parked-${m}m`, from: m, to: m, speed: 0, seconds: 3, pitch: null })) : CLIP.takes)
 const strengthsAt = process.argv.indexOf('--strengths')
 const STRENGTHS = (strengthsAt > 0 ? process.argv[strengthsAt + 1] : '0,0.5,1,2').split(',').map(Number)
 if (!STRENGTHS.every(x => x >= 0 && x <= 2)) throw new Error(`--strengths takes numbers from 0 to 2, not ${process.argv[strengthsAt + 1]}`)
@@ -596,7 +604,7 @@ const FFMPEG = CLIP ? [process.env.FFMPEG, '/opt/homebrew/bin/ffmpeg', '/usr/loc
 const encodeWith = (frames, film) => ['-y', '-loglevel', 'error', '-framerate', String(CLIP.fps), '-i', path.join(frames, '%05d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709', '-c:v', 'libx264', '-crf', '17', '-movflags', '+faststart', film]
 /** Frames stepped by the film so far and the seconds they took, and how many the whole run has. */
 const pace = { frames: 0, seconds: 0, all: 0 }
-if (CLIP) pace.all = PAIRS.length * STRENGTHS.length * CLIP.takes.reduce((sum, { seconds }) => sum + Math.round((seconds + CLIP.lead) * CLIP.fps), 0)
+if (CLIP) pace.all = STRENGTHS.length * PAIRS.flatMap((_, index) => clipTakes(index)).reduce((sum, { seconds }) => sum + Math.round((seconds + CLIP.lead) * CLIP.fps), 0)
 
 let base = '', browser
 try {
@@ -809,7 +817,7 @@ try {
         await seat(page, 100, 1)
         const { steepest } = await installFilm(page, { fps: CLIP.fps, up: CLIP.up, epoch: CLIP.epoch, sea: CLIP.sea })
         console.log(`ROAD ${name}: the eye's way rises or falls at most ${(steepest * 100).toFixed(0)} in 100`)
-        for (const way of CLIP.takes) for (const strength of STRENGTHS) await take(`clip-${name}-${label}-${way.take}-x${strength}`, async () => {
+        for (const way of clipTakes(index)) for (const strength of STRENGTHS) await take(`clip-${name}-${label}-${way.take}-x${strength}`, async () => {
           const stem = `clip-${name}-${label}-${way.take}-x${strength}`, frames = path.join(out, stem), film = path.join(out, `${stem}.mp4`)
           await rm(frames, { recursive: true, force: true })
           await mkdir(frames, { recursive: true })
