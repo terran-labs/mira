@@ -29,8 +29,13 @@ const spots: Paint = (p, top, side, t) => {
   const orbit = Math.hypot(p.x-.054,p.y-.025)
   const dark = 1-smooth(Math.min(collar,orbit),.016,.026)
   base.lerp(kelp,dark*smooth(Math.abs(side),.46,.8))
-  const dot = Math.cos(246*p.x + 23*p.y + 2*side) * Math.cos(219*p.y + 179*Math.abs(p.z) + 4*top)
-  return base.lerp(ivory, smooth(dot,.36,.8) * (1-dark*.83) * (1-belly))
+  // Arc the saddles towards the gill. Each one crosses a row retained on
+  // the far body, with a dark row between them even on the small profile.
+  const arc = 1 - top
+  const back = 1 - smooth(Math.abs(p.x + .049 - .019*arc), .004, .024)
+  const front = 1 - smooth(Math.abs(p.x - .027 - .011*arc), .006, .023)
+  const bands = Math.max(back,front) * smooth(top,-.39,.28)
+  return base.lerp(ivory, .89*bands*(1-dark*.62))
 }
 
 export function pufferSkin(ctx: Coat, j: PufferJoints) {
@@ -45,12 +50,12 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
   ])
   const body = new Sculpt(ctx, j.body, 'White spotted puffer', false, hold)
   body.loft([
-    [-.151,.007,0,.004,.001],[-.148,.007,0,.02,.002],[-.137,.007,0,.029,.003],
+    [-.151,.007,0,.007,.001],[-.143,.007,0,.027,.003],
     [-.119,.007,0,.025,.004],[-.098,.007,0,.014,.006],[-.085,.007,0,.014,.01],
     [-.069,.008,0,.025,.021],[-.052,.006,0,.044,.04],[-.031,.003,0,.059,.056],
     [-.008,.001,0,.068,.064],[.017,0,0,.07,.066],[.039,0,0,.065,.061],
     [.056,.001,0,.055,.051],[.071,.002,0,.04,.039],[.082,.003,0,.024,.028],
-    [.091,.005,0,.012,.017],[.095,.005,0,.007,.012],
+    [.088,.005,0,.016,.022],[.091,.005,0,.012,.017],[.095,.005,0,.007,.012],
   ], spots, { rings: 23, steps: 2, fixedUp: [0,1,0] })
   for (const s of sides) {
     body.oval([.093,.005+s*.004,0],[.006,.004,.011],s > 0 ? honey : ivory,0,7,'only')
