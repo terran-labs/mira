@@ -739,15 +739,13 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const gentle = !frozen && dt>0 && dt<.6 && eyeMove2<(1.4*dt)**2
     const gazeEye = frozen ? previous : eye
     if (!frozen) previous.copy(eye)
-    // Every animal lives around the primary lake shore/water (`frame.origin` .. `frame.lake.centre`).
-    const visRadius = frame.waterY !== undefined ? Math.max(150, Math.min(260, frame.lake.radius + 110)) : 150
-    const visR2 = visRadius * visRadius
+    // Classic lakes omit waterY, but their far shore can still be hundreds of metres from the inlet.
+    const lakeRadius = Math.max(150, Math.min(260, frame.lake.radius + 110))
+    const inletRadius = frame.waterY !== undefined ? lakeRadius : 150
     const eyeDy = eye.y - lakeWaterY
     const dOrig2 = dist2W(eye.x, eye.z, frame.origin.x, frame.origin.z) + eyeDy * eyeDy
-    const dLake2 = frame.waterY !== undefined
-      ? dist2W(eye.x, eye.z, frame.lake.centre.x, frame.lake.centre.z) + eyeDy * eyeDy
-      : Infinity
-    group.visible = dOrig2 < visR2 || dLake2 < visR2
+    const dLake2 = dist2W(eye.x, eye.z, frame.lake.centre.x, frame.lake.centre.z) + eyeDy * eyeDy
+    group.visible = dOrig2 < inletRadius * inletRadius || dLake2 < lakeRadius * lakeRadius
     // The quality level scales how far off animals are drawn; at zero none are.
     const reach = faunaRange.value
     if (!(reach > 0)) group.visible = false
@@ -1126,9 +1124,15 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (bounded) {
       const ox = wrapSize ? nearestImage(frame.origin.x, refX, wrapSize) : frame.origin.x
       const oz = wrapSize ? nearestImage(frame.origin.z, refZ, wrapSize) : frame.origin.z
-      const basinReach = (frame.waterY !== undefined ? Math.max(150, Math.min(260, frame.lake.radius + 110)) : 150) + queryRadius
+      const lakeRadius = Math.max(150, Math.min(260, frame.lake.radius + 110))
+      const inletReach = (frame.waterY !== undefined ? lakeRadius : 150) + queryRadius
       const bdx = ox - refX, bdz = oz - refZ
-      if (bdx * bdx + bdz * bdz > basinReach * basinReach) return
+      if (bdx * bdx + bdz * bdz > inletReach * inletReach) {
+        const lake = frame.lake.centre
+        const dx = wrapSize ? wrapDelta(refX, lake.x, wrapSize) : lake.x - refX
+        const dz = wrapSize ? wrapDelta(refZ, lake.z, wrapSize) : lake.z - refZ
+        if (dx * dx + dz * dz > (lakeRadius + queryRadius) ** 2) return
+      }
     }
     const live = group.visible && Number.isFinite(shown)
     const t = Number.isFinite(shown) ? shown : dayNow()
