@@ -12,6 +12,42 @@ function meshes(root: THREE.Group) {
 }
 
 describe('Yeti hearth', () => {
+  it('keeps the light just above a folded snow surface as the terrain changes detail', () => {
+    const hearth = { x: 674.13, y: 18, z: 715.29 }, approach = { x: .6, z: .8 }
+    let spacing = 1, lift = 0
+    const heightAt = vi.fn((x: number, z: number) =>
+      hearth.y + lift - .08 * Math.abs(x + z - 1392) - .04 * Math.abs(x - 672))
+    const fire = createCampFire({ ...options, surface: {
+      hearth, approach, cell: 2, heightAt,
+      patchAt(_x, _z, _radius, out) { out.spacing = spacing },
+    } })
+    const pool = meshes(fire.root).find(m => m.geometry.hasAttribute('spill'))!
+    const p = pool.geometry.getAttribute('position'), index = pool.geometry.index!
+    // Check triangle interiors. A light mesh can clear every corner and
+    // still disappear into the snow where a ridge crosses a face.
+    for (spacing of [1, 0, 0, 2]) {
+      lift += .025
+      fire.followSnow(hearth.x, hearth.z)
+      expect(pool.geometry.getAttribute('position')).toBe(p)
+      let min = Infinity, max = -Infinity
+      for (let i = 0; i < index.count; i += 3) {
+        const centre = new THREE.Vector3()
+        for (let j = 0; j < 3; j++) centre.add(new THREE.Vector3().fromBufferAttribute(p, index.getX(i + j)))
+        const { x, y, z } = centre.divideScalar(3)
+        const snow = heightAt(hearth.x + .8 * x + .6 * z, hearth.z - .6 * x + .8 * z)
+        const gap = hearth.y + y - snow
+        min = Math.min(min, gap)
+        max = Math.max(max, gap)
+      }
+      expect(min).toBeGreaterThan(0)
+      expect(max).toBeLessThan(.01)
+    }
+    heightAt.mockClear()
+    fire.followSnow(hearth.x, hearth.z)
+    expect(heightAt).not.toHaveBeenCalled()
+    fire.dispose()
+  })
+
   it.each([false, true])('keeps a grounded fire through every approach without rebuilding in sight (mobile %s)', mobile => {
     const ground = vi.fn(options.ground)
     const fire = createCampFire({ ...options, mobile, ground })
