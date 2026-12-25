@@ -149,14 +149,16 @@ export function fitFeaturedSite(
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
     fitSpaceBaseDistrict(base, design, groundY, base === regularCore && levelDistrict || undefined)
   // Asked of the ground as the base would leave it: its own banks can close the only way to its landing.
-  const joins = ({ grade }: { grade: SiteGrade }): boolean => {
+  // Returns that ground, so the base that is taken does not grade it again.
+  const joins = ({ grade }: { grade: SiteGrade }): Float32Array | undefined => {
     const graded = { ...data, heights: data.heights.slice() }
     applySiteGrade(graded, grade)
-    return !!grade.landing && groundFromPad(graded, sea)(grade.landing.x, grade.landing.z)
+    return grade.landing && groundFromPad(graded, sea)(grade.landing.x, grade.landing.z) ? graded.heights : undefined
   }
-  const seat = (core: SpaceBasePlan, placed: NonNullable<ReturnType<typeof planDistrictSite>>, yaw: number, joined: boolean) => {
+  const seat = (core: SpaceBasePlan, placed: NonNullable<ReturnType<typeof planDistrictSite>>, yaw: number, joined: boolean, graded?: Float32Array) => {
     const { cx: x, cz: z, y } = placed.grade
-    applySiteGrade(data, placed.grade)
+    if (graded) data.heights.set(graded)
+    else applySiteGrade(data, placed.grade)
     const plan: SpaceBasePlan = {
       ...placed.plan,
       avenueTerrainGrid: { baseX: x + data.size / 2, baseZ: z + data.size / 2, yaw, cell: data.cell },
@@ -184,12 +186,13 @@ export function fitFeaturedSite(
       const coreFree = () => free ??= !available || districtFootprintClear(core, 0, (u, v) =>
         clear(x + u * cos + v * sin, z - u * sin + v * cos))
       const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reachable)
-      if (placed && (!available || placed.grade.lanes.length) && coreFree() && (!joined || joins(placed))) return seat(core, placed, yaw, joined)
+      let graded: Float32Array | undefined
+      if (placed && (!available || placed.grade.lanes.length) && coreFree() && (!joined || (graded = joins(placed)))) return seat(core, placed, yaw, joined, graded)
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
       if (available && standsAlone && !compact) {
         const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, reachable)
-        if (site?.grade.lanes.length && coreFree() && (!joined || joins(site))) compact = [core, site, yaw, joined]
+        if (site?.grade.lanes.length && coreFree() && (!joined || (graded = joins(site)))) compact = [core, site, yaw, joined, graded]
       }
     }
   }
