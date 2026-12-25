@@ -87,6 +87,7 @@ it('looks from where the chase camera rests behind a parked buggy', () => {
   chase.setVehicle({ kind: 'buggy', object, ridePosition, body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }), translation: () => object.position } } as unknown as CameraVehicle)
   for (let i = 0; i < 120; i++) chase.update(1 / 60)
   chase.dispose()
+  // This ground is flat for ever. On a planet the camera stands .05 m higher (`placeCurvedCamera`), which `Arrival` adds itself.
   expect(camera.position.y).toBeCloseTo(CHASE_STAND.up, 2)
   expect(Math.hypot(camera.position.x, camera.position.z)).toBeCloseTo(CHASE_STAND.behind, 2)
 })

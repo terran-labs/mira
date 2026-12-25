@@ -12,7 +12,7 @@ import { fastNoise3 } from '../../../core/shaderF16'
 import { terrainCavityAO } from '../../../../shared/previewParams'
 import { applyCurve } from '../../curve'
 import { outdoorMinimum } from '../../terrain/alpineCliffs/surface'
-import { cachedCavity, sampleCavity } from '../../terrain/cavity'
+import { cachedCavity, cachedShade, sampleCavity } from '../../terrain/cavity'
 import type { TerrainData } from '../../terrain/generate'
 import { CREST_WEAR, CREVICE_TINT, type TerrainMaterial } from '../../terrain/material'
 import { paletteFor } from '../../terrain/palettes'
@@ -124,7 +124,7 @@ export interface Banks {
 export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, ground: Ground, look?: TerrainMaterial): Banks {
   const root = joint(top,'Burrow town',site.x,site.floor,site.z)
   const up = new T.Vector3(), bent = new T.Vector3()
-  const baked = terrainCavityAO.value ? cachedCavity(data) : undefined, hollows = baked && { ...baked, cavity: baked.ao }
+  const baked = terrainCavityAO.value ? cachedCavity(data) : undefined, shade = baked && cachedShade(data), hollows = shade && { ...shade, cavity: shade.ao }
   function bank(sides: number) {
     const pos: number[] = [], kind: number[] = [], shades: number[] = [], grounds: number[] = [], indices: number[] = []
     const p = { x: 0, z: 0 }
