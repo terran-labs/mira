@@ -179,8 +179,6 @@ export const RAISE = 1, CLIMB = 4
 const ABREAST = .9
 /** Since when at the most the reckoning all agree on has been done with a vehicle that is still in the way here, seconds. */
 const LATELY = .5
-/** How far from the middle of a vehicle's way, as a share of the room it wants, a goat still goes to the side that is agreed, late as it is. */
-const SWAYS = .3
 /** The tightest circle a goat supposes a vehicle will go on round, one over metres. */
 const BEND = .25
 /** A vehicle's half width, as a share of the radius of its hull. */
@@ -356,17 +354,17 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const poor = (s: number) => { const spot = to(s); return Math.abs(rise(spot.x, spot.z)) > STEEP || Math.hypot(spot.x, spot.z) > STRAY || poorFooting(spot.x, spot.z) || (!parked && taken(spot.x, spot.z)) || barred(spot.x, spot.z) }
     // It keeps the side it is on, unless it has only just started that way or has time to walk across:
     // never under the vehicle's nose.
-    const own = beside < 0 ? -1 : 1, crosses = to(-own).push <= easy * time, across = Math.abs(beside) < .15 * wide || crosses
-    // Where it may still go to either, everybody in a room takes the side from the same reckoning: the vehicle as each of them has it
-    // is never at quite the same place. It may still a little further from the middle than by itself, or one screen would and the next not.
-    const shared = goat.agreed?.(v.id), says = shared?.id === v.id && shared.rest < LATELY && shared.round === round && shared.hx * hx + shared.hz * hz > 0
-    const told = says && (crosses || Math.abs(beside) < SWAYS * wide) ? shared.side : undefined, near = told ?? own
+    // Which side that is, everybody in a room takes from the same reckoning, which holds to this too: the vehicle as each of them has it
+    // is never at quite the same place.
+    const shared = goat.agreed?.(v.id), told = shared?.id === v.id && shared.rest < LATELY && shared.round === round && shared.hx * hx + shared.hz * hz > 0 ? shared.side : undefined
+    const near = told ?? (beside < 0 ? -1 : 1)
     // As late as will do at an easy walk: the further it has to go, the sooner it starts. Once begun it goes on.
     const need = to(told === undefined && (meets || speed < CREEP) && poor(near) && !poor(-near) ? -near : near).push
     const begun = same && ride.rest === 0
     if (nudged && poor(near)) nudged = false
     if (!begun && !nudged && time > Math.max(goat.ahead, .4 + 1.2 * need / (meets ? Math.min(easy, slant(speed)) : pace)) + (meets ? TURNS : 0) || time >= soonest) continue
     soonest = time
+    const across = Math.abs(beside) < .15 * wide || to(-near).push <= easy * time
     let side = told ?? (across && same ? ride.side : near)
     // It looks at the footing once, as it sets off. Looking again at every step, on broken ground, it would dither.
     if (told === undefined && across && !begun && poor(side)) {

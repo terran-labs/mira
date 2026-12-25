@@ -55,6 +55,8 @@ const GOATS = [
 const PROMPT = [.85, 1, .7, .92]
 /** What a vehicle said of itself longer ago than this says nothing of where it is, seconds: its tab is asleep, or it has gone. */
 const STALE = 2
+/** Two reports further apart than this leave out too much to go on from the first, seconds. They come twenty times a second. */
+const BREAK = .5
 /** The kid is the curious one: it walks over to a person who has waited quietly nearby. */
 const CURIOUS = 1
 /** How far bots keep from one, as from the deer, metres. */
@@ -210,10 +212,10 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }, passing = { x: 0, z: 0, vx: 0, vz: 0 }, soon = newCreaturePose(4)
   /** The vehicles as a goat's bubble needs them, and where the band stands, as last drawn. */
   let rammers: Rammer[] = [], headings = new Map<number, Heading>(), companions: Companion[] = []
-  /** What the vehicles have told the room since the last frame; and for each, by id, the last of it and how the band makes way for that vehicle by it (`agree`). */
-  const heard: VehicleState[] = [], told = new Map<number, { t: number; heading: Heading; rides: BubbleRide[] }>()
+  /** What the vehicles have told the room since the last frame; and for each, by id, the last of it, how the band makes way for that vehicle by it (`agree`), and who does not go by that. */
+  const heard: VehicleState[] = [], told = new Map<number, { t: number; heading: Heading; rides: BubbleRide[]; alone: boolean[] }>()
   const unheard = onVehicleState(state => { if (top.visible && heard.push(state) > 600) heard.shift() })
-  const agreed = GOAT_MEMBERS.map((_, index) => (id: number) => { const said = told.get(id); return said && shown - said.t < STALE ? said.rides[index] : undefined })
+  const agreed = GOAT_MEMBERS.map((_, index) => (id: number) => { const said = told.get(id); return said && !said.alone[index] && shown - said.t < STALE ? said.rides[index] : undefined })
   const seats = GOAT_MEMBERS.map(() => newCreaturePose(4))
 
   const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }, bounce = createShieldBounce()
@@ -289,13 +291,17 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
    * So every screen reckons the step aside a second time, from what the vehicle told the room and nothing else, each word at its own
    * time and against the goat's planned place then. A friend hears that later, and comes to the same. The goat that is drawn makes
    * way for the vehicle as it is seen, without waiting for any of this, and only takes the side from here.
+   *
+   * After a break in what a vehicle says the reckoning begins afresh, and may come to the other side of it than a goat has already gone
+   * to. That goat sees to itself until the vehicle has gone by: better on two sides than under the wheels.
    */
   function agree() {
     for (const { id, t, p: [x, y, z], v: [vx, , vz] } of heard.splice(0)) {
       const vehicle = rammers.find(v => v.id === id), said = told.get(id), dt = said ? t - said.t : 0
       if (!vehicle || (said && dt <= 0 && dt > -STALE)) continue
-      if (!said || dt <= 0 || dt > STALE) { told.set(id, { t, heading: turnRate(undefined, vx, vz, 0), rides: flock.map(newBubbleRide) }); continue }
-      const { rides, heading } = said
+      if (!said || dt <= 0 || dt > BREAK) { told.set(id, { t, heading: turnRate(undefined, vx, vz, 0), rides: flock.map(newBubbleRide), alone: flock.map(({ ride }) => ride.id === id) }); continue }
+      const { rides, heading, alone } = said
+      for (const [i, { ride }] of flock.entries()) alone[i] &&= ride.id === id
       said.t = t; said.heading = turnRate(heading, vx, vz, dt)
       // Too far off to be in anybody's way: whatever they did for it is long over.
       if (!flock.some(({ pose }) => apart(pose.x, pose.z, x, z) < 1.5 * FURTHEST)) { if (rides.some(ride => ride.id !== undefined)) said.rides = flock.map(newBubbleRide); continue }

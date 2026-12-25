@@ -110,7 +110,8 @@ it('step to the same side of a car that is steered straight at them, for the dri
   let target = 0, on = 0, heading = 0
   const { apart } = together(150, car => {
     const speed = [1.6, 3, 6][target % 3], goat = ann.goats[target % 4], ahead = Math.atan2(goat.z - car.z, goat.x - car.x), off = Math.atan2(Math.sin(ahead - heading), Math.cos(ahead - heading))
-    if (on > 0) { if ((on -= speed * FRAME) <= 0) target++ } else if (Math.hypot(goat.x - car.x, goat.z - car.z) < 1.5) on = 14
+    // It steps out of the way, so she is past it as soon as it is beside her.
+    if (on > 0) { if ((on -= speed * FRAME) <= 0) target++ } else if (Math.hypot(goat.x - car.x, goat.z - car.z) < 4 && Math.abs(off) > 1) on = 14
     else heading += Math.max(-1.1 * FRAME, Math.min(1.1 * FRAME, off))
     return [speed * Math.cos(heading), speed * Math.sin(heading)]
   })
