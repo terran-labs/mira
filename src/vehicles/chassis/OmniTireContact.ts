@@ -44,8 +44,10 @@ const MAX_CONTACTS = 64
 const INV_SQRT2 = Math.SQRT1_2
 /** Minimum `-(rayDir . normal)` required to treat a ray hit as entering the surface from outside. */
 const MIN_ENTER_DOT = 0.08
-/** Rim crawl speed (m/s) where omni-angle traction tapers smoothly so righting never over-rolls. */
-const CRAWL_RIM_SPEED = 5.2
+/** Rim crawl speed (m/s) where omni-angle traction tapers smoothly without starving during lateral slide. */
+const CRAWL_RIM_SPEED = 14.0
+/** Angular-speed ceiling (rad/s) along the driven torque axis so vehicles plant cleanly upright without over-rolling. */
+const MAX_RIGHTING_OMEGA = 3.2
 /** Maximum penetration depth clamped per step for normal spring force (prevents crash launches). */
 const MAX_SPRING_DEPTH = 0.35
 /** Symplectic-Euler critically damped parameters: alpha <= 0.28, beta = 0.74 -> double root ~0.5. */
@@ -157,6 +159,9 @@ const cDepth = new Float64Array(MAX_CONTACTS)
 const cHx = new Float64Array(MAX_CONTACTS)
 const cHy = new Float64Array(MAX_CONTACTS)
 const cHz = new Float64Array(MAX_CONTACTS)
+const cTx = new Float64Array(MAX_CONTACTS)
+const cTy = new Float64Array(MAX_CONTACTS)
+const cTz = new Float64Array(MAX_CONTACTS)
 const cSax = new Float64Array(MAX_CONTACTS)
 const cSay = new Float64Array(MAX_CONTACTS)
 const cSaz = new Float64Array(MAX_CONTACTS)
@@ -231,7 +236,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     r00, r10, r20, r01, r11, r21, r02, r12, r22,
     comX, comY, comZ,
     vx, vy, vz, avx, avy, avz,
-    groundMin, chassisSafeX, chassisSafeY,
+    groundMin, chassisSafeX,
   } = ctx
 
   const uprightMode = r11 > 0.55
@@ -286,6 +291,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       cNx[count] = nx; cNy[count] = ny; cNz[count] = nz
       cDepth[count] = depth
       cHx[count] = hx; cHy[count] = hy; cHz[count] = hz
+      cTx[count] = hx + ax * hw; cTy[count] = hy + ay * hw; cTz[count] = hz + az * hw
       cSax[count] = sax; cSay[count] = say; cSaz[count] = saz
       cRadius[count] = radius
       wActiveFlag[i] = 1
@@ -293,10 +299,11 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       continue
     }
 
-    // Full omni-angle tire contact fan: cast from safe chassis-interior anchor `I` out to the
-    // steered RoundCylinder surface so rays always originate outside terrain even if deeply buried.
+    // Full omni-angle tire contact fan: cast straight inboard along the axle line `(inX, w.ly, w.lz)`
+    // from inside the chassis lateral envelope out to the steered RoundCylinder surface so every
+    // ray stays strictly within the tire radius `R` (zero roofward skew) and starts outside terrain.
     const inX = w.side * Math.min(Math.abs(w.lx) * 0.45, chassisSafeX)
-    const inY = chassisSafeY
+    const inY = w.ly
     const inZ = w.lz
     const ix = px + r00 * inX + r01 * inY + r02 * inZ
     const iy = py + r10 * inX + r11 * inY + r12 * inZ
@@ -395,6 +402,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       cNx[count] = nx; cNy[count] = ny; cNz[count] = nz
       cDepth[count] = depth
       cHx[count] = hx; cHy[count] = hy; cHz[count] = hz
+      cTx[count] = tX[k]; cTy[count] = tY[k]; cTz[count] = tZ[k]
       cSax[count] = sax; cSay[count] = say; cSaz[count] = saz
       cRadius[count] = radius
       wActiveFlag[i] = 1
@@ -480,8 +488,9 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     cHasDrive[c] = 0
 
     if (fNormal > 0 && throttleCmd !== 0) {
-      // Spinning tread velocity at contact P: `tSpin = spinAxis x (P - H)`, projected onto terrain plane.
-      const ux = cPx[c] - cHx[c], uy = cPy[c] - cHy[c], uz = cPz[c] - cHz[c]
+      // Spinning tread velocity at exact tire rim point T: `tSpin = spinAxis x (T - H)`,
+      // projected onto the terrain contact plane (avoids ray-angle skew into spurious +Z thrust).
+      const ux = cTx[c] - cHx[c], uy = cTy[c] - cHy[c], uz = cTz[c] - cHz[c]
       const sax = cSax[c], say = cSay[c], saz = cSaz[c]
       const tsx = say * uz - saz * uy
       const tsy = saz * ux - sax * uz
@@ -539,9 +548,14 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
           const dx = cDriveDx[c], dy = cDriveDy[c], dz = cDriveDz[c]
           const vAlong = vtx * dx + vty * dy + vtz * dz
           const slipScale = Math.max(0, Math.min(1, (CRAWL_RIM_SPEED - vAlong) / CRAWL_RIM_SPEED))
+          // Smooth angular-rate taper along this contact's `r x d` torque axis so righting stays weighty and never over-rolls.
+          const rdx = ry * dz - rz * dy, rdy = rz * dx - rx * dz, rdz = rx * dy - ry * dx
+          const rdLen = Math.hypot(rdx, rdy, rdz)
+          const spinAlong = rdLen > 1e-4 ? (avx * rdx + avy * rdy + avz * rdz) / rdLen : 0
+          const rateScale = Math.max(0, Math.min(1, (MAX_RIGHTING_OMEGA - spinAlong) / MAX_RIGHTING_OMEGA))
           const wSum = wDriveNormalSum[cWheel[c]]
           const loadShare = wSum > 1e-6 ? fN / wSum : 1
-          const fDrive = Math.min(wheelMotorBudget * loadShare * slipScale, fCap)
+          const fDrive = Math.min(wheelMotorBudget * loadShare * slipScale * rateScale, fCap)
 
           // Lateral resistance perpendicular to drive direction prevents skating while climbing.
           const vpx = vtx - vAlong * dx
