@@ -4,7 +4,8 @@
  *
  * Checked where the game decides it: the forest's plants after the clearing, and the shared
  * reservation every rock, boulder and plant layout asks before it places anything
- * (structuralOccupancy). With no site on the data, the reservation is exactly what it was.
+ * (structuralOccupancy). With no site on the data, the reservation is exactly what it was. The open
+ * water in a frozen sea keeps off that ground too, whatever a host asks of the sea.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -12,7 +13,7 @@ import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapCoord } from '../../shared/wrap'
 import {
   ARCH_APPROACH, ARCH_CORRIDOR_HALF_WIDTH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT,
-  archFootprintRadius, archFootprintRadiusFor, inArchClearing, withoutArchPlants,
+  archClearingDiscs, archFootprintRadius, archFootprintRadiusFor, inArchClearing, withoutArchPlants,
 } from '../../src/world/arch/archClearing'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import type { ArchSite } from '../../src/world/arch/contract'
@@ -24,9 +25,12 @@ import { blankSolid, treeSolidsOf, type TreeSolid } from '../../src/world/terrai
 import { mireSites } from '../../src/world/terrain/mireFlora/grove'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { outsideArchClearing } from '../../src/world/terrain/TerrainOutcroppings'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
+import * as leadParams from '../../shared/seaLeadParams'
 import { sharedTerrain } from './sharedTerrain'
 
 const previous = params.snapshot('world')
@@ -120,6 +124,28 @@ describe('world arch clearing (#993)', () => {
       : 'forest=none'
     console.log(`ARCH-CLEAR recipe=${recipe} ${forest} reservedSamples=${samples} footprintRadius=${footprint} corridorHalfWidth=${ARCH_CORRIDOR_HALF_WIDTH}${mire}`)
   }, 60_000)
+})
+
+/**
+ * A frozen sea has long cracks and pools of open water. With the sea raised the arch stands out on the ice, and one such crack
+ * lay across the way through it: a driver would have come out of the arch into the water.
+ */
+it.each([0, 6, 20])('ice, the sea at %i m and as much open water as a host can ask for: solid ice under the arch and all along the way through it', level => {
+  applyPlanet('ice', 90210, { source: 'preset', fresh: true })
+  params.set('world.spaceBases', 0, 'preset')
+  params.set(worldLavaAltitude.def.id, level, 'preset')
+  for (const p of Object.values(leadParams)) if (typeof p === 'object') params.set(p.def.id, p.def.max!, 'preset')
+  snapSeaLevel()
+  const data = { ...sharedTerrain(90210, currentTerrainSettings()) }
+  const site = data.worldArch = archSite(archGroundOf(data, { level, frozen: true }), 'ice', 90210)
+  const leads = new LeadKeeper()
+  leads.sync(data, 1, true)
+  expect(leads.plan.count).toBeGreaterThan(0)
+  const wet = archClearingDiscs(site).flatMap(({ x, z, radius }) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map(k => {
+    const out = k ? radius : 0
+    return leadEdgeAt(leads.plan, x + Math.cos(k * Math.PI / 4) * out, z + Math.sin(k * Math.PI / 4) * out)
+  })).filter(edge => !(edge > 0))
+  expect(wet).toEqual([])
 })
 
 // Outcroppings place themselves by their own rules, so they are filtered against the same shape.

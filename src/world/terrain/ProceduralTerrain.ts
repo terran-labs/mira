@@ -31,7 +31,7 @@ import { geographyOf, type GeographyPlace } from '../guide/geography'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
-import { withoutArchPlants } from '../arch/archClearing'
+import { archClearingDiscs, withoutArchPlants } from '../arch/archClearing'
 import { type ArchSea, archGroundOf, archHeading, archSite } from '../arch/archLayout'
 import type { ArchSite } from '../arch/contract'
 import { worldArch } from '../arch/params'
@@ -317,12 +317,14 @@ export class ProceduralTerrain implements Terrain {
    * reaches a shore of the polar bears, the animals are made again behind the veil, as for somebody who joins now. The seals
    * and penguins find new places by themselves (iceFauna/index.ts). Changes made while the veil is up are run one after the
    * other under it, so each asks again: the first makes the animals for the leads of that moment, and the rest find it done.
+   * A rebuild on its way makes the animals itself, and asks again here once it is done: the settings of a world being entered
+   * arrive before its ground, and a veil for the bears left behind would cover the crossing (#993).
    */
   private replanBears(): void {
     const data = this.data
     const moved = () => {
       const shores = this.fauna?.glacial?.plans.shores
-      return !this.disposed && !!shores && this.data === data && this.faunaData === data && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)
+      return !this.disposed && this.ready && !!shores && this.data === data && this.faunaData === data && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)
     }
     if (!moved()) return
     const apply = () => { if (moved()) this.refreshFauna() }
@@ -364,6 +366,10 @@ export class ProceduralTerrain implements Terrain {
     }
     for (const o of this.lakeFloor?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
+    }
+    // Nor does an animal's way go through the world arch or along the way to it (#993).
+    for (const { x, z, radius } of this.data.worldArch ? archClearingDiscs(this.data.worldArch) : []) {
+      rocks.register({ x, z, radius, clearance: 0, category: 'worldArch' })
     }
     this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
     this.fauna = createCast({
@@ -1359,8 +1365,9 @@ export class ProceduralTerrain implements Terrain {
       .finally(() => {
         if (this.building !== token) return
         this.building = 0
-        // The sea may have moved while the ground was on its way.
+        // The sea may have moved while the ground was on its way, and the leads with it.
         this.reseatWorldArch()
+        this.replanBears()
       })
     return this.built
   }

@@ -21,6 +21,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { applyRealHoleOpenings, serializeRealHoleState } from '../../src/world/terrain/caves/realHoles'
 import type { TerrainData } from '../../src/world/terrain/generate'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -46,7 +47,7 @@ function ground(seed: number, fresh: () => TerrainData): Ground {
   const data = fresh()
   return Object.assign(Object.create(ProceduralTerrain.prototype), {
     seed, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), look: quiet, game: { world: createWorld(9.81) },
-    listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
+    listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
     trees: { *rebuildSteps() {} }, spaceBases: { rebuild() {} }, colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
     bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
   }) as Ground

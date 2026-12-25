@@ -4,7 +4,9 @@ import { UnseenSolids } from '../../src/world/arch/unseenSolids'
 import type { TerrainStaticObstacle } from '../../src/world/Terrain'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { emptyLeadPlan, leadPlanOf } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
@@ -66,7 +68,7 @@ describe('a staged terrain rebuild', () => {
     return Object.assign(Object.create(ProceduralTerrain.prototype), {
       ...Object.fromEntries(names.map(name => [name, quiet])),
       seed: 7, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), game: { world: createWorld(9.81) },
-      listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
+      listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
       colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
       bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
       meshes: { updateSteps: () => [] }, trees: { *rebuildSteps() {} },
@@ -75,6 +77,26 @@ describe('a staged terrain rebuild', () => {
       ...over,
     }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen'> & { rebuildSteps(token: number): Generator<unknown> }
   }
+
+  /**
+   * A vehicle leaving a frozen world brings the next world's settings in before its ground, and with them the open leads close.
+   * The bears of the world left behind were then to be moved behind the settings veil, over the crossing's own picture (#993).
+   */
+  it('veils nothing to move the bears of a world being replaced, and moves those of a world that stands', async () => {
+    const veil = vi.fn(), data = {}
+    const t = Object.assign(terrain(function* () { yield; yield }), {
+      data, faunaData: data, fauna: { glacial: { plans: { shores: [{ x: 0, z: 0 }] } } }, faunaLeads: leadPlanOf([0, 0, 0, 0, 14], 10, 2048, 0),
+      leads: { plan: emptyLeadPlan(2048, 0, 10) }, game: { quality: { preparePostChange: veil } }, pending: true,
+    }) as unknown as { pending: boolean; replanBears(): void; regenerateStaged(): Promise<void> }
+    t.replanBears()
+    t.pending = false
+    const done = t.regenerateStaged()
+    t.replanBears()
+    expect(veil, 'while the next ground is on its way').not.toHaveBeenCalled()
+    // This ground came back the same, so its bears do stand on the ice that changed.
+    await done
+    expect(veil).toHaveBeenCalledOnce()
+  })
 
   /**
    * The ground changes first and the rocks many frames later. A bot that asked in between once had
