@@ -955,7 +955,7 @@ def note_end(job, text, folder, ended_by):
                 texts.append(f.read_text(errors='replace'))
     row = {**{k: job.get(k) for k in ('id', 'type', 'name', 'rc', 'by', 'host', 'started', 'finished')}, 'commit': job['args'][0], 'ended_by': ended_by,
            'line': ([l for l in lines if l.startswith('NEXUS ')] or lines or [''])[-1].strip()[:300], 'doubt': doubt(job, texts) if job['rc'] == 0 else None,
-           'log': str(RESULTS / f"{job['id']}.txt"), 'result': str(RESULTS / f"{job['id']}.tgz")}
+           'log': str(next((f for f in (RESULTS / f"{job['id']}.log",) if f.exists()), RESULTS / f"{job['id']}.txt")), 'result': str(RESULTS / f"{job['id']}.tgz")}
     out = os.open(ENDED, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         os.write(out, (json.dumps(row) + '\n').encode())
@@ -1243,7 +1243,8 @@ def work(hours, memory):
         job.update(started=time.time(), worker=os.getpid(), **({'fast': True} if fast else {}), **({'load_start': load_now()} if alone(job) else {}))
         put(RUNNING / f'{jid}.json', job)
         log = RESULTS / f'{jid}.log'
-        env = {**os.environ, 'NEXUS_QUEUE_JOB': jid, 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'}  # first in line for a slot too
+        fresh_only = rank(job, accept)[0][0] == 0 or job.get('by') in listed('operator')  # a release trusts no kept checkout
+        env = {**{k: v for k, v in os.environ.items() if k != 'NEXUS_KEEP'}, **({} if fresh_only else {'NEXUS_KEEP': '1'}), 'NEXUS_QUEUE_JOB': jid, 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'}  # first in line for a slot too
         if fast:
             env['NEXUS_FAST'] = '1'  # four test workers, however idle the box is (nexus-lib.sh)
         if past:

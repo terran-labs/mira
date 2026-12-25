@@ -38,15 +38,79 @@ limit() {
   wait "$pid"
 }
 
-WT=""
-drop_tree() { [ -z "$WT" ] || { cd "$HOME"; git -C "$HOME/mira" worktree remove --force "$WT" 2>/dev/null || say "could not remove $WT"; }; }
+# A job's checkout is kept for a later job instead of being deleted (#1066). Deleting one is 5,300 files and 11,300 of
+# packages, 48 million files a day on 24 December 2026, and macOS reports each to a service that had stopped keeping up.
+# Moving a kept one to another commit touches the files that differ. The queue decides who may (NEXUS_KEEP=1): never the
+# release operator's jobs or one marked `first`, and nothing on another Mac. A job marks its end with ENDED=1; one that was
+# stopped leaves nothing to keep. Whoever takes a kept checkout looks first, and throws it away when anything is odd.
+WT=""; CHECKOUT=fresh; ENDED=""; KEPT="$TREES/kept"; KEEP_MOST=8
+remove_tree() { git -C "$HOME/mira" worktree remove --force "$1" 2>/dev/null || say "could not remove $1"; rm -f "$KEPT/$(basename "$1").stamp"; }
+packages() { (cd "$1/node_modules" 2>/dev/null && ls -A | cksum); }  # the names at the top, to notice one that is gone
 
-# make_tree <commit>: a worktree of its own with dependencies, in $WT; full hash in $SHA.
+drop_tree() {
+  [ -n "$WT" ] || return 0
+  cd "$HOME"
+  if [ -n "$ENDED" ] && [ -f "$KEPT/$(basename "$WT").stamp" ] && [ "$(ls "$KEPT" | grep -c '\.ready$')" -lt "$KEEP_MOST" ]; then
+    rm -rf "$WT/node_modules/.vite" "$WT/node_modules/.vite-temp" "$WT/node_modules/.cache"
+    if git -C "$WT" reset -q --hard && git -C "$WT" clean -ffdxq -e /node_modules; then
+      # Written beside its place and then moved, so nobody reads half of it.
+      echo "$WT" > "$KEPT/.$$" && mv "$KEPT/.$$" "$KEPT/$LOCK.$(basename "$WT").ready" && return 0
+    fi
+  fi
+  remove_tree "$WT"
+}
+
+# odd <checkout> <its packages' store>: says what an earlier job left in a kept checkout, or nothing.
+odd() {
+  local dir="$1" found
+  [ -d "$dir/node_modules" ] || { echo "it is not whole"; return; }
+  found="$(find "$dir/node_modules" -mindepth 1 -cnewer "$KEPT/$(basename "$dir").stamp" -print 2>&1 | head -1)"
+  [ -z "$found" ] || { echo "its packages have changed: ${found#"$dir"/}"; return; }
+  [ "$(packages "$dir")" = "$(packages "$2")" ] || { echo "a package is gone"; return; }
+  found="$(git -C "$dir" status --porcelain --ignored 2>&1 | grep -v '^!! node_modules/$' | head -1)"
+  [ -z "$found" ] || { echo "git finds $found"; return; }
+  # A file can be hidden from git's own look, and a half finished merge or bisection lives beside the checkout.
+  found="$(git -C "$dir" ls-files -v | grep -v '^H' | head -1)"
+  [ -z "$found" ] || { echo "a file is hidden from git: $found"; return; }
+  found="$(ls "$(git -C "$dir" rev-parse --git-dir)" | grep -vxE 'HEAD|ORIG_HEAD|FETCH_HEAD|COMMIT_EDITMSG|index|commondir|gitdir|logs|refs' | head -1)"
+  [ -z "$found" ] || { echo "git has something open: $found"; return; }
+  found="$(lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null | awk -v d="$(cd "$dir" && pwd -P)" '/^p/ { p = substr($0, 2) } /^n/ { n = substr($0, 2); if (n == d || index(n, d "/") == 1) { print p; exit } }')"
+  [ -z "$found" ] || echo "process $found still works in it"
+}
+
+# take_kept: a kept checkout with the packages this commit wants, moved to the commit. One rename decides who gets it.
+take_kept() {
+  local ready dir why was
+  for ready in "$KEPT/$LOCK."*.ready; do
+    [ -f "$ready" ] && mv "$ready" "$KEPT/.taken.$$" 2>/dev/null || continue
+    dir="$(cat "$KEPT/.taken.$$")"; rm -f "$KEPT/.taken.$$"
+    why="$(odd "$dir" "$HOME/mira-nm/$LOCK")"; was="$(git -C "$dir" rev-parse HEAD 2>/dev/null)"
+    if [ -z "$why" ] && git -C "$dir" checkout -q --detach -f "$SHA" 2>/dev/null && [ -z "$(git -C "$dir" status --porcelain 2>&1)" ]; then
+      WT="$dir"; CHECKOUT=reused
+      say "checkout reused, $(git -C "$dir" diff --name-only "$was" "$SHA" | wc -l | tr -d ' ') files changed for ${SHA:0:9}"
+      return 0
+    fi
+    say "a kept checkout is thrown away: ${why:-it did not move to ${SHA:0:9}}"
+    remove_tree "$dir"
+  done
+  return 1
+}
+
+# make_tree <commit>: a worktree of its own with dependencies, in $WT; full hash in $SHA. $CHECKOUT says fresh or reused.
 make_tree() {
   SHA="$(git -C "$HOME/mira" rev-parse -q --verify "$1^{commit}")" || die "$1 is not on Nexus; ship it first (nexus-ship.sh on the host, then nexus-fetch.sh here)"
-  local short="${SHA:0:9}" lock store new
-  WT="$TREES/$short-$$"; local at=$SECONDS
-  git -C "$HOME/mira" worktree add -q --detach "$WT" "$SHA" || die "no worktree for $short"
+  local short="${SHA:0:9}" lock store new at=$SECONDS old
+  if [ "${NEXUS_KEEP:-}" = 1 ]; then
+    mkdir -p "$KEPT"
+    LOCK="$(git -C "$HOME/mira" show "$SHA:package-lock.json" | shasum -a 256 | cut -c1-16)"
+    # Kept ones for packages nobody has asked for in a day go, one at each start.
+    old="$(find "$KEPT" -name '*.ready' -mtime +0 ! -name "$LOCK.*" 2>/dev/null | head -1)"
+    [ -z "$old" ] || ! mv "$old" "$KEPT/.old.$$" 2>/dev/null || { remove_tree "$(cat "$KEPT/.old.$$")"; rm -f "$KEPT/.old.$$"; }
+    if take_kept; then say "ready in $((SECONDS - at)) s"; cd "$WT" || die "no $WT"; return; fi
+    short=tree  # it will hold other commits as well
+  fi
+  WT="$(mktemp -d "$TREES/$short-$$-XXXX")" || die "no folder for a worktree"  # a kept one outlives its job, whose number macOS gives out again
+  git -C "$HOME/mira" worktree add -q --detach "$WT" "$SHA" || die "no worktree for ${SHA:0:9}"
   # One install per lockfile, then a copy-on-write clone, so two jobs never write to one folder.
   lock="$(shasum -a 256 "$WT/package-lock.json" | cut -c1-16)"; store="$HOME/mira-nm/$lock"
   if [ ! -d "$store" ]; then
@@ -61,6 +125,7 @@ make_tree() {
   # One call for the whole folder, on the same volume, instead of one for each of its files.
   python3 -I -c 'import ctypes, sys; sys.exit(ctypes.CDLL(None).clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) != 0)' "$store/node_modules" "$WT/node_modules" \
     || cp -Rc "$store/node_modules" "$WT/node_modules" || die "could not clone node_modules"
+  [ "${NEXUS_KEEP:-}" != 1 ] || { sleep 0.05; touch "$KEPT/$(basename "$WT").stamp"; }  # what changes in the packages from here on is newer
   say "worktree in $tree s, dependencies in $((SECONDS - at)) s"
   cd "$WT" || die "no $WT"
 }

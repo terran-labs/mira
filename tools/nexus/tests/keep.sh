@@ -1,0 +1,80 @@
+#!/bin/bash
+# keep.sh <nexus-queue.py>: a job's checkout is kept, cleaned and given to a later job (nexus-lib.sh), which finds in it
+# what a fresh one holds and nothing else. One that an earlier job left odd is thrown away, with the reason. The release
+# operator's jobs and one marked `first` always get a fresh one. In a throwaway home folder with its own small repository.
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(cd "$(mktemp -d)" && pwd -P)"; REAL_HOME="$HOME"
+export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
+mkdir -p "$H/toolchains/ffmpeg/bin" "$H/mira-runner" "$H/mira-queue/waiting"; cp "$HERE"/*.sh "$HERE"/*.py "$H/mira-runner/"
+printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/toolchains/ffmpeg/bin/iostat"; chmod +x "$H/toolchains/ffmpeg/bin/iostat"
+G() { git -C "$H/mira" -c user.name=t -c user.email=t@t "$@"; }
+git init -q "$H/mira"; mkdir "$H/mira/src"; echo one > "$H/mira/src/a"; echo same > "$H/mira/src/b"; echo '{}' > "$H/mira/package-lock.json"; printf 'node_modules\nout\n' > "$H/mira/.gitignore"
+G add -A; G commit -qm a; A=$(G rev-parse HEAD); echo two > "$H/mira/src/a"; echo new > "$H/mira/src/c"; G add -A; G commit -qm b; B=$(G rev-parse HEAD)
+echo '{"other":1}' > "$H/mira/package-lock.json"; G add -A; G commit -qm c; C=$(G rev-parse HEAD)
+for c in "$A" "$C"; do s="$H/mira-nm/$(G show "$c:package-lock.json" | shasum -a 256 | cut -c1-16)/node_modules"; mkdir -p "$s/pkg/lib" "$s/two"; echo code > "$s/pkg/lib/x.js"; echo t > "$s/two/y.js"; done
+# job <name> <commit> <what it does in its checkout> [stopped]: as a runner script does it. Prints fresh or reused, and the folder.
+# Each is a process of its own, as in the queue. await <file>: waits for it, at most half a minute.
+await() { local i; for i in $(seq 300); do [ -e "$1" ] && return; sleep 0.1; done; echo "FAIL waited for $1"; }; export -f await
+cat > "$H/job.sh" <<'S'
+. "$HOME/mira-runner/nexus-lib.sh"; make_tree "$2" > "$HOME/$1.said"; eval "$3" > "$HOME/$1.out" 2>&1; echo "$CHECKOUT $WT" > "$HOME/$1.got"
+[ -n "${4:-}" ] || ENDED=1; drop_tree >> "$HOME/$1.said"
+S
+job() { bash "$H/job.sh" "$@"; }
+got() { cut -d' ' -f1 "$H/$1.got"; }; dir() { cut -d' ' -f2 "$H/$1.got"; }
+same() { [ "$(dir "$1")" = "$(dir "$2")" ]; }
+export NEXUS_KEEP=1; LOOK='cat src/a; ls src; cat node_modules/pkg/lib/x.js; git status --porcelain --ignored; git rev-parse HEAD'
+job one "$A" 'echo mine > src/a; echo left > src/left; mkdir -p out node_modules/.vite; echo o > out/o; echo v > node_modules/.vite/v'
+job two "$B" "$LOOK"
+( unset NEXUS_KEEP; job plain "$B" "$LOOK" )
+job back "$A" "$LOOK"
+job other "$C" "$LOOK"
+# Each of these leaves something behind; the job after it must not get that checkout.
+odd() { job "$1" "$A" "$2" "${3:-}"; [ -z "${4:-}" ] || eval "$4"; job "after-$1" "$A" "$LOOK"; }
+odd package 'echo changed > node_modules/pkg/lib/x.js'
+odd nested 'rm node_modules/pkg/lib/x.js'
+odd gone 'rm -r node_modules/two'
+odd hidden 'git update-index --skip-worktree src/b; echo secret > src/b'
+odd merge 'git bisect start'
+odd stopped 'true' stopped
+odd late 'true' '' 'echo later > "$(dir late)/src/a"'
+odd busy '(cd src && exec sleep 60) & echo $! > "$HOME/busy.pid"'
+kill "$(cat "$H/busy.pid")" 2>/dev/null
+# Two at the same time get two, and no more than eight are kept.
+job first "$A" 'touch "$HOME/in1"; await "$HOME/in2"' & await "$H/in1"
+job second "$A" 'touch "$HOME/in2"'; wait
+for i in 1 2 3 4 5 6 7 8 9 10; do ( job "many$i" "$A" "touch \$HOME/m$i; await \$HOME/go$i"; touch "$H/end$i" ) & done
+for i in 1 2 3 4 5 6 7 8 9 10; do await "$H/m$i"; done
+for i in 1 2 3 4 5 6 7 8 9 10; do touch "$H/go$i"; await "$H/end$i"; done; wait
+KEPT=$(ls "$H/mira-wt.noindex/kept" | grep -c 'ready$'); TREES=$(ls -d "$H"/mira-wt.noindex/tree-* | wc -l); KNOWN=$(G worktree list | grep -c 'tree-')
+# The queue says who may.
+unset NEXUS_KEEP; N=$(date +%s); echo op > "$H/mira-queue/operator"
+printf '#!/bin/bash\necho "keep=${NEXUS_KEEP:-no}"; echo "NEXUS CAPTURE DONE x rc=0 wall=1s"\n' > "$H/mira-runner/nexus-run.sh"
+J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"run\",\"branch\":\"b\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"$1\",\"--\",\"y\"],\"added\":$N$2}" > "$H/mira-queue/waiting/$1.json"; }
+J anybody ''; J operator ',"by":"op"'; J marked ',"first":true'
+( for i in $(seq 80); do [ "$(ls "$H/mira-queue/done" 2>/dev/null | wc -l)" -ge 3 ] && break; sleep 0.5; done; python3 -I "$NEW" drain ) > /dev/null 2>&1 &
+NEXUS_KEEP=1 NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000 python3 -I "$NEW" work --hours 0.03 --memory 40 > "$H/work.log" 2>&1; wait
+keeps() { head -1 "$H/mira-queue/results/$1.log"; }
+F=0; T=0; ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; F=$((F + 1)); fi; T=$((T + 1)); }
+CLEAN_A=$(printf 'one\na\nb\ncode\n!! node_modules/\n%s' "$A"); CLEAN_B=$(printf 'two\na\nb\nc\ncode\n!! node_modules/\n%s' "$B")
+ok 'the second job gets the checkout of the first, at its own commit, with nothing left in it' '[ "$(got one) $(got two)" = "fresh reused" ] && same one two && [ "$(cat "$H/two.out")" = "$CLEAN_B" ]'
+ok 'it says so, and how many files that changed' 'grep -q "checkout reused, 2 files changed" "$H/two.said"'
+ok 'a job without the word of the queue gets a fresh one, and leaves none' '[ "$(got plain)" = fresh ] && ! same plain two && [ ! -e "$(dir plain)" ] && [ "$(cat "$H/plain.out")" = "$CLEAN_B" ]'
+ok 'the kept one goes back to an older commit' '[ "$(got back)" = reused ] && same back one && [ "$(cat "$H/back.out")" = "$CLEAN_A" ]'
+ok 'other packages, another checkout' '[ "$(got other)" = fresh ] && ! same other back'
+while read -r name why; do
+  ok "thrown away after a job that left this: $name ($why)" "[ \"\$(got after-$name)\" = fresh ] && [ ! -e \"\$(dir $name)\" ] && [ \"\$(cat \"$H/after-$name.out\")\" = \"\$CLEAN_A\" ] && grep -q \"$why\" \"$H/after-$name.said\""
+done <<'L'
+package its packages have changed: node_modules/pkg/lib/x.js
+nested its packages have changed: node_modules/pkg/lib
+gone a package is gone
+hidden a file is hidden from git: S src/b
+merge git has something open: BISECT
+late git finds  M src/a
+busy still works in it
+L
+ok 'a job that was stopped leaves none' '[ ! -e "$(dir stopped)" ] && [ "$(got after-stopped)" = fresh ]'
+ok 'two jobs at the same time get two checkouts' '! same first second'
+ok 'at most eight are kept, and what is not kept is gone' '[ "$KEPT" -eq 8 ] && [ "$KEPT" -eq "$TREES" ] && [ "$KEPT" -eq "$KNOWN" ]'
+ok 'the queue lets anybody reuse one, but not the operator nor a job marked first' '[ "$(keeps anybody) $(keeps operator) $(keeps marked)" = "keep=1 keep=no keep=no" ]'
+[ "$F" -eq 0 ] && echo "KEEP TEST PASS $T/$T" || { echo "kept $KEPT, folders $TREES, known to git $KNOWN; scratch $H"; echo "KEEP TEST FAIL $((T - F))/$T"; }
+export HOME="$REAL_HOME"; [ "$F" -eq 0 ] && rm -rf "$H"
+exit "$F"

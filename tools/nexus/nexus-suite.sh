@@ -1,6 +1,6 @@
 #!/bin/bash
 # nexus-suite.sh <commit>: typecheck, the full Vitest suite and the tool tests, in a worktree that is
-# removed afterwards. It waits for a suite slot (nexus-lanes.sh). At most eight Vitest workers, fewer when other people are using the box.
+# cleaned for the next job or removed afterwards (nexus-lib.sh). It waits for a suite slot (nexus-lanes.sh). At most eight Vitest workers, fewer when other people are using the box.
 set -u
 [ $# -eq 1 ] || { echo "usage: nexus-suite.sh <commit>"; exit 2; }
 if [ -z "${NEXUS_INNER:-}" ]; then
@@ -35,8 +35,9 @@ grep -E '^(ℹ (tests|pass|fail|skipped)|# (tests|pass|fail)|Ran |OK|FAILED)' "$
 # tools/heavy.test.py left an endless loop behind on every run until ad3543780; branches cut before it still do.
 # Only loops of our user whose working folder is this job's own worktree are stopped (nexus-strays.py).
 echo "strays from this suite: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"
+case " $T $V $O " in *" 124 "*) ;; *) ENDED=1 ;; esac  # one that had to be stopped may have left anything
 VERDICT=PASS; [ "$T$V$O" = 000 ] || VERDICT=FAIL
 # What a release on the Mac reads back instead of running this suite there (#1050, nexus-result.py).
 python3 -I "$RUNNER/nexus-result.py" "$SHA" "$VERDICT" "$T" "$V" "$O" "$LOG" "$((SECONDS - START))" || say "could not write the suite result"
-echo "NEXUS SUITE $VERDICT $SHA typecheck=$T vitest=$V tools=$O wall=$((SECONDS - START))s load=$(sysctl -n vm.loadavg) logs=$LOG-*.log"
+echo "NEXUS SUITE $VERDICT $SHA typecheck=$T vitest=$V tools=$O wall=$((SECONDS - START))s checkout=$CHECKOUT load=$(sysctl -n vm.loadavg) logs=$LOG-*.log"
 [ $VERDICT = PASS ]

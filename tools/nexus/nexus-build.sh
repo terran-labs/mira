@@ -13,6 +13,7 @@ if [ -z "${NEXUS_INNER:-}${NEXUS_NESTED:-}" ]; then
     MIRA_HEAVY_TIMEOUT_S=1500 python3 "$HOME/mira-runner/heavy.py" bash "$0" "$@"
 fi
 . "$HOME/mira-runner/nexus-lib.sh"
+unset NEXUS_KEEP  # a build is made from a fresh checkout, and takes its packages with it
 trap drop_tree EXIT; trap 'exit 143' TERM INT
 make_tree "$SHA" >&2
 ID="nexus-${SHA:0:9}"; export MIRA_FREEZE_ID="$ID"

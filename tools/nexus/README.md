@@ -301,6 +301,21 @@ failed in a job that ended 0, by the rule of `tools/nexus-collector.mjs`, from t
 `.txt` files a run kept. The lines stand in `~/mira-queue/ended.jsonl`, which only grows, about 1 MB a day: do not trim it,
 the cursor is a place in it. Held by `tests/ended.sh`.
 
+## Checkouts are kept and used again
+
+A job used to unpack 5,300 files and copy 11,300 of packages, and delete them all at its end. macOS reports every one of
+those files to a service that watches for changes, and on 24 December 2026 that service had stopped keeping up on Nexus.
+So a checkout is now cleaned at the end of a job and given to a later one, which only moves it to its own commit. At most
+eight are kept, in `~/mira-wt.noindex/kept`.
+
+Nobody has to trust it. The next job looks before it takes one, and throws it away when a package file has changed or is
+gone, when git finds anything but the commit, when a file is hidden from git or a merge is open, when a program still works
+in it, or when the job before was stopped at its limit. Then it gets a fresh one, and its log says why. The release
+operator's jobs, a job marked `first` and every build always start from a fresh one, and so does each job on another Mac.
+
+The last line of a result says which it was: `checkout=fresh` or `checkout=reused`. When a pass or a failure looks strange
+and it says `reused`, look at that first. Held by `tests/keep.sh`.
+
 ## No quiet times
 
 By day no clock holds anything but the long measurements above, and at night none holds anything at all. On 24 December 2026 a window
