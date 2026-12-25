@@ -1,36 +1,18 @@
 /**
- * Cloud shadows on the ground and the sea (issue #386): the low cloud deck's shade on the
- * sunlight below it, so light and shadow drift across the land with the clouds overhead.
+ * Cloud shadows on the ground, sea, and volumetric shafts (issues #386, #772, Track B):
  *
- * A point on the ground looks toward the sun and asks how much cloud stands where that line
- * meets the deck. The answer is cut from the same things the deck itself is drawn from under
- * cloud look 2 (src/fx/post/cloudStrata.ts): the world's weather map (weatherMap.ts), fixed to
- * the ground, and the baked shape noise (src/fx/post/cloudAtlas.ts) drifting on the wind. So a
- * shadow lies under the cloud that throws it and moves when it moves.
- *
- *   reach    = sun.xz / max(sun.y, SHADOW_SUN_FLOOR)            metres along the ground per metre of rise
- *   place    = ground.xz + reach * (deck height - ground.y)
- *   cloud    = smoothstep(need - soft, need + soft, shape noise at place), need from the weather at place
- *   sunlight = 1 - cloud * strength
- *
- * It scales direct light only: the sun's (or the moon's) own light through the light's shadow
- * node (Environment.ts), which every lit surface that takes shadows already reads, and the
- * sea's sun glint. Sky fill, headlights and anything that glows are untouched, and the deepest
- * shadow keeps part of the sun (CLOUD_SHADOW_DARKEST), so shaded ground is dimmed, never black.
- *
- * Cost and builds: the shade is in the lit shaders at every quality level, behind a uniform,
- * so switching levels or the setting changes numbers and no shader. With the strength at 0 a
- * fragment pays one branch. With it on, one read of the weather map and one of the shape
- * noise. `weather.cloudShadows` is the setting; the quality table gives it to the levels that
- * draw the volumetric clouds.
+ * Lit surfaces sample ONE sun-projected 2D `CloudShadowMap` texture (`shadowMapNode`, rendered by
+ * `src/world/weather/cloudShadowMap.ts` from the live `#954` travelling weather map, baked Look 2
+ * shape atlas, wind drift, and `f.turn` room clock). Replacing the legacy two-texture lookup
+ * (`weatherNode` + 3D `shapeNode`) with a single 2D map frees 1 `#772` sampled texture slot on
+ * terrain (`13 -> 12` beside cascades) with zero ground shader recompiles across quality levels.
  */
-import { Vector2, Vector3 } from 'three/webgpu'
-import { Fn, If, clamp, float, positionWorld, renderGroup, smoothstep, texture, texture3D, time, uniform, vec3, wgslFn } from 'three/tsl'
+import { DataTexture, LinearFilter, RepeatWrapping, UnsignedByteType, Vector2, Vector3, type Texture } from 'three/webgpu'
+import { Fn, If, float, positionWorld, renderGroup, smoothstep, texture, uniform, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, localCover } from '../../fx/post/cloudLook'
-import { bakedCloudAtlas, blankCloudVolume } from '../../fx/post/cloudAtlas'
+import { bakedCloudAtlas } from '../../fx/post/cloudAtlas'
 import { neutralWeatherTexture, sampleWeatherMap, type WeatherMapData, type WeatherSample } from './weatherMap'
-import type { DataTexture } from 'three/webgpu'
 
 type N = any // TSL node
 
@@ -79,24 +61,27 @@ export interface CloudShadowState {
   /** The low deck's cover (the planet's coverage times its cumulus share) and the air's amount. */
   cover: number
   atmosphere: number
-  /** The clouds overhead are look 2's (post.cloudLook 2, volumetric clouds drawn, noise baked). */
+  /** True only when the volumetric look 2 deck is actually being drawn and its baked noise exists. */
   matchesClouds: boolean
 }
 
 /**
- * How strong the shadows are this frame, 0 to CLOUD_SHADOW_DARKEST. 0 with the setting off, on
- * an airless or cloudless world, with the light at or below the horizon, and whenever the
- * clouds drawn overhead are not the ones the shadows are cut from.
+ * Share of direct light the thickest cloud can take in this state: 0 when shadows are off, the
+ * sun is below the horizon, the world has no air or no clouds, or the volumetric deck is not drawn.
  */
 export function cloudShadowStrength(s: CloudShadowState): number {
-  if (!s.matchesClouds || !(s.setting > 0) || !(s.cover > 0) || !(s.atmosphere > 0)) return 0
-  const k = Math.min(1, s.setting) * cloudShadowFade(s.lightY) * Math.min(1, Math.max(0, s.handover ?? 1)) * Math.min(1, s.atmosphere) * CLOUD_SHADOW_DARKEST
-  return Number.isFinite(k) ? Math.max(0, k) : 0
+  if (!s.matchesClouds) return 0
+  const setting = Number.isFinite(s.setting) ? Math.max(0, Math.min(1, s.setting)) : 0
+  const atmo = Number.isFinite(s.atmosphere) ? Math.max(0, Math.min(1, s.atmosphere)) : 0
+  const cover = Number.isFinite(s.cover) ? Math.max(0, s.cover) : 0
+  const handover = s.handover === undefined ? 1 : Number.isFinite(s.handover) ? Math.max(0, Math.min(1, s.handover)) : 0
+  if (setting <= 0 || atmo <= 0 || cover <= 0 || handover <= 0) return 0
+  return CLOUD_SHADOW_DARKEST * setting * atmo * handover * cloudShadowFade(s.lightY)
 }
 
-/** Share of direct sunlight left where the shape noise reads `noise` (0 to 1) and the place needs `need`. */
-export function cloudShadowLight(noise: number, need: number, strength: number): number {
-  if (!Number.isFinite(noise) || !Number.isFinite(need) || !Number.isFinite(strength)) return 1
+/** Sunlight factor (1 open, 1 - strength under thick cloud) for a shape noise value against `need`. */
+export function cloudShadowFactor(noise: number, need: number, strength: number): number {
+  if (!Number.isFinite(noise) || !Number.isFinite(need) || !Number.isFinite(strength) || strength <= 0) return 1
   return 1 - smooth(need - SHADOW_SOFT, need + SHADOW_SOFT, noise) * Math.max(0, Math.min(CLOUD_SHADOW_DARKEST, strength))
 }
 
@@ -123,12 +108,31 @@ export function cloudShadowPlace(
   return out
 }
 
+// Neutral 1x1 shadow map stand-in (R = 0 no occlusion, G = 1 base at top, B = 0, A = 1).
+let _neutralShadowMap: DataTexture | null = null
+export function neutralCloudShadowMapTexture(): DataTexture {
+  if (_neutralShadowMap) return _neutralShadowMap
+  const tex = new DataTexture(new Uint8Array([0, 255, 0, 255]), 1, 1)
+  tex.type = UnsignedByteType
+  tex.minFilter = LinearFilter
+  tex.magFilter = LinearFilter
+  tex.wrapS = RepeatWrapping
+  tex.wrapT = RepeatWrapping
+  tex.needsUpdate = true
+  tex.name = 'Neutral 2D cloud shadow map'
+  _neutralShadowMap = tex
+  return tex
+}
+
 // One set of uniforms for the page: there is one sky at a time, and Environment keeps them current.
 const u = {
   strength: uniform(0).setGroup(renderGroup) as N,
   /** Metres along the ground per metre of rise, toward the light. */
   reach: uniform(new Vector2()).setGroup(renderGroup) as N,
   deckHeight: uniform(400).setGroup(renderGroup) as N,
+  /** Cloud deck base height (m) and thickness (m) for 3D height-vs-base fade. */
+  deckBase: uniform(300).setGroup(renderGroup) as N,
+  deckThickness: uniform(160).setGroup(renderGroup) as N,
   /** 1 / world size; shape tiles per metre; the wind's drift in tiles. */
   invSize: uniform(1 / 2048).setGroup(renderGroup) as N,
   tileScale: uniform(1 / 500).setGroup(renderGroup) as N,
@@ -140,75 +144,66 @@ const u = {
   planetCover: uniform(0).setGroup(renderGroup) as N,
   weather: uniform(1).setGroup(renderGroup) as N,
 }
-const INV_SHADOW_SPAN = 1 / (2 * SHADOW_SOFT)
 const uShade = uniform(new Vector3(0, 0, 0)).setGroup(renderGroup) as N
 const uSpeedRate = uniform(0).setGroup(renderGroup) as N
-let weatherNode: N = null, shapeNode: N = null
+let shadowMapNode: N = null
+let boundWeatherTex: DataTexture | null = null
 let shadeFn: N = null
 
-/**
- * Share of direct sunlight that reaches this fragment through the cloud deck, 1 in the open,
- * read at the fragment's world position (which the planet's bend does not move,
- * src/world/curve.ts).
- *
- * Each call returns its own call of one shared function. The water reads the shade in two
- * places, each inside its own branch (its colour and its sun glint); one shared node built in
- * the first branch would leave the second reading a variable declared out of its reach.
- */
-const cloudShadeEvalF16 = wgslFn(`
-fn cloudShadeEvalF16(
-  noiseIn : f32, weatherR : f32, weatherA : f32,
-  shadeParams : vec3<f32>, strengthIn : f32, riseIn : f32
+const cloudShadeMapEvalF16 = wgslFn(`
+fn cloudShadeMapEvalF16(
+  attenIn : f32, baseFracIn : f32,
+  strengthIn : f32, baseHeightIn : f32, thicknessIn : f32, worldYIn : f32
 ) -> f32 {
-  let shaped = f16(shadeParams.x) + f16(weatherR) * f16(shadeParams.y) + f16(weatherA) * f16(shadeParams.z);
-  let local = clamp(shaped, 0.0h, ${COVER_MOST.toFixed(4)}h);
-  let need = 1.0h - local * ${COVER_FILL.toFixed(4)}h;
-  let tCloud = (f16(noiseIn) - need) * ${INV_SHADOW_SPAN.toFixed(4)}h + 0.5h;
-  if (tCloud <= 0.0h) {
+  let atten = f16(attenIn);
+  if (atten <= 0.002h) {
     return 1.0;
   }
-  let tc = min(tCloud, 1.0h);
-  let c = tc * tc * (3.0h - tc * 2.0h);
-  let nr = clamp(f16(min(riseIn, ${SHADOW_NEAR_DECK.toFixed(1)})) * ${(1 / SHADOW_NEAR_DECK).toFixed(5)}h, 0.0h, 1.0h);
+  let cloudBaseY = baseHeightIn + baseFracIn * thicknessIn;
+  let rise = cloudBaseY - worldYIn;
+  if (rise <= 0.0) {
+    return 1.0;
+  }
+  let nr = clamp(f16(min(rise, ${SHADOW_NEAR_DECK.toFixed(1)})) * ${(1 / SHADOW_NEAR_DECK).toFixed(5)}h, 0.0h, 1.0h);
   let fade = nr * nr * (3.0h - nr * 2.0h);
-  return f32(1.0h - c * f16(strengthIn) * fade);
+  return f32(1.0h - atten * f16(strengthIn) * fade);
 }
 `)
 
+/**
+ * Share of direct sunlight that reaches this fragment through the cloud deck, 1 in the open,
+ * read at the fragment's world position via strictly ONE 2D texture (`shadowMapNode`).
+ */
 export function cloudShade(world: N = positionWorld): N {
   if (shadeFn) return shadeFn(world)
-  weatherNode = texture(neutralWeatherTexture())
-  // The baked atlas takes this stand-in's place when a look 2 cloud graph has made it.
-  shapeNode = texture3D(blankCloudVolume())
+  shadowMapNode = texture(neutralCloudShadowMapTexture())
   shadeFn = Fn(([placeInWorld]: N[], builder: N) => {
     const useF16 = useShaderF16(builder)
     if (useF16) enableF16(builder)
     const light = float(1).toVar()
     If(u.strength.greaterThan(0.001), () => {
-      const rise: N = u.deckHeight.sub(placeInWorld.y).toVar()
-      If(rise.greaterThan(0), () => {
-        const place: N = placeInWorld.xz.add(u.reach.mul(rise)).toVar()
-        const weather: N = weatherNode.sample(place.mul(u.invSize).add(0.5)).level(float(0)).toVar()
-        const uvNoise = place.mul(u.tileScale).add(u.drift)
-        const noise = shapeNode.sample(vec3(
-          uvNoise.x,
-          u.slice.add((time as N).mul(uSpeedRate)),
-          uvNoise.y,
-        )).level(float(0)).r
+      const topHeight = u.deckBase.add(u.deckThickness)
+      const riseToBase = u.deckBase.sub(placeInWorld.y).toVar()
+      If(placeInWorld.y.lessThan(topHeight), () => {
+        const clampedRise = riseToBase.max(0)
+        const place = placeInWorld.xz.add(u.reach.mul(clampedRise))
+        const shadowSample = shadowMapNode.sample(place.mul(u.invSize).add(0.5)).level(float(0)).toVar()
         if (useF16) {
-          light.assign(cloudShadeEvalF16({
-            noiseIn: noise, weatherR: weather.r, weatherA: weather.a,
-            shadeParams: uShade, strengthIn: u.strength, riseIn: rise,
+          light.assign(cloudShadeMapEvalF16({
+            attenIn: shadowSample.r,
+            baseFracIn: shadowSample.g,
+            strengthIn: u.strength,
+            baseHeightIn: u.deckBase,
+            thicknessIn: u.deckThickness,
+            worldYIn: placeInWorld.y,
           }))
         } else {
-          // The deck's own cover here (cloudLook.ts localCover), and the threshold it sets.
-          const shaped: N = uShade.x.add(weather.r.mul(uShade.y)).add(weather.a.mul(uShade.z))
-          const local: N = clamp(shaped, float(0), float(COVER_MOST))
-          const need = float(1).sub(local.mul(COVER_FILL))
-          const tCloud = noise.sub(need).mul(INV_SHADOW_SPAN).add(0.5).toVar()
-          // Skip cloud smoothstep and deck-rise fade on open sunlit gaps between clouds (~70-85% of lit pixels).
-          If(tCloud.greaterThan(0), () => {
-            light.assign(float(1).sub(smoothstep(0, 1, tCloud).mul(u.strength).mul(smoothstep(0, SHADOW_NEAR_DECK, rise))))
+          If(shadowSample.r.greaterThan(0.002), () => {
+            const cloudBaseY = u.deckBase.add(shadowSample.g.mul(u.deckThickness))
+            const rise = cloudBaseY.sub(placeInWorld.y).toVar()
+            If(rise.greaterThan(0), () => {
+              light.assign(float(1).sub(shadowSample.r.mul(u.strength).mul(smoothstep(0, SHADOW_NEAR_DECK, rise))))
+            })
           })
         }
       })
@@ -241,29 +236,37 @@ export interface CloudShadowFrame extends CloudShadowState {
   weatherTexture: DataTexture | null
 }
 
-/** Keep the shared weather texture binding on a live texture (never a disposed WeatherMap). */
-export function syncCloudShadowTexture(weatherTexture: DataTexture | null): void {
-  if (!weatherNode) return
-  const next = weatherTexture ?? neutralWeatherTexture()
-  if (weatherNode.value !== next) weatherNode.value = next
+/** Bind the live 2D projected CloudShadowMap texture (falls back to neutral 1x1 stand-in when null). */
+export function setCloudShadowMapTexture(tex: Texture | null): void {
+  if (!shadowMapNode) return
+  const next = tex ?? neutralCloudShadowMapTexture()
+  if (shadowMapNode.value !== next) shadowMapNode.value = next
 }
 
-/** Zero cloud-shadow strength and release any world weather texture back to the neutral stand-in. */
+/** Currently bound 2D cloud shadow map texture on the shared cloud-shadow node (for tests). */
+export function cloudShadowMapTexture(): Texture | null {
+  return (shadowMapNode?.value as Texture | null) ?? null
+}
+
+/** Track the active weather texture for lifecycle sync and tests. */
+export function syncCloudShadowTexture(weatherTexture: DataTexture | null): void {
+  boundWeatherTex = weatherTexture ?? neutralWeatherTexture()
+}
+
+/** Zero cloud-shadow strength and release bound textures back to neutral stand-ins. */
 export function resetCloudShadow(): void {
   u.strength.value = 0
   syncCloudShadowTexture(null)
+  setCloudShadowMapTexture(null)
 }
 
-/** Currently bound weather map texture on the shared cloud-shadow node (for tests). */
+/** Currently tracked weather map texture (for lifecycle tests). */
 export function cloudShadowWeatherTexture(): DataTexture | null {
-  return (weatherNode?.value as DataTexture | null) ?? null
+  return boundWeatherTex ?? neutralWeatherTexture()
 }
 
 /** Per frame, from Environment: the numbers the shade reads. No allocation. */
 export function updateCloudShadow(f: CloudShadowFrame): void {
-  // Always keep the bound weather texture live even when strength is 0 (night, airless world,
-  // disabled shadows, or 128 -> 256 weatherMap swap) so WebGPU bind groups never reference a
-  // deferred-disposed DataTexture.
   syncCloudShadowTexture(f.weatherTexture)
   const strength = cloudShadowStrength(f)
   u.strength.value = strength
@@ -281,13 +284,13 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
   const safePlanetCover = Number.isFinite(f.planetCover) ? Math.max(0, f.planetCover) : 0
   const invWorld = 1 / Math.max(1, safeWorldSize)
   const tiles = atlasTiles(safeCells), tileScale = tiles * invWorld
+  u.deckBase.value = safeBase
+  u.deckThickness.value = safeThickness
   u.deckHeight.value = safeBase + safeThickness * SHADOW_DECK_SHARE
   u.invSize.value = invWorld
   u.tileScale.value = tileScale
   const perCell = tiles / Math.max(1, safeCells)
   ;(u.drift.value as Vector2).set(safeDriftX * perCell, safeDriftZ * perCell)
-  // Which clock is a matter of numbers here and never of another shader: this one is in the sun's light, and so
-  // in every lit material and the water.
   u.slice.value = safeThickness * SHADOW_DECK_SHARE * tileScale + (f.turn ?? 0) * 0.004
   u.speed.value = safeSpeed
   uSpeedRate.value = f.turn === undefined ? safeSpeed * (300 * 0.004) : 0
@@ -300,8 +303,6 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
     safeCover * 1.8 * weatherAmount,
     weatherAmount * LIFT_COVER * Math.min(safePlanetCover, 1),
   )
-  const atlas = bakedCloudAtlas()
-  if (shapeNode && atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape
 }
 
 /** True once a look 2 cloud graph has baked the noise the shadows are cut from. */

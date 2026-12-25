@@ -57,6 +57,7 @@ import { atmosphereValue } from '../../world/weather/params'
 import { hazeNow } from '../../world/weather/fog'
 import { fogValleyFalloff } from '../../../shared/previewParams'
 import { shaftLook } from '../../world/weather/shaftLooks'
+import { ANTI_CREPUSCULAR_SHARE, cloudShaftPhase360Node } from '../../world/weather/cloudShadowMap'
 import type { SunSource } from './PostChain'
 import {
   postVolumetricFog, postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDensity,
@@ -309,6 +310,10 @@ export interface VolumetricFogInputs {
   reversedDepth: boolean
   /** 0 to 1: the governor's fade times how far the lens is out of any liquid. */
   amount: N
+  /** Optional 2D cloud shadow map visibility callback (active only when shafts360 is true). */
+  cloudVisibility?: (world: N) => N
+  /** 360-degree dual-lobe crepuscular & anti-crepuscular shafts (false emits exact legacy shader). */
+  shafts360?: boolean
 }
 
 export function volumetricFog(
@@ -473,14 +478,17 @@ export function volumetricFog(
       const viewLen = min(viewLenSq.mul(invViewLen), seaShieldDistanceNode(origin.y, direction.y)).toVar()
       const end = min(viewLen, reach).toVar()
       const cosine = dot(direction, towardLight).toVar()
-      const phase = useF16
-        ? (fogHgPhaseF16({ cosine, gIn: g, phaseCap }) as N).toVar()
-        : (() => {
-            const g2 = g.mul(g).toVar()
-            const base = float(1).add(g2).sub(g.mul(cosine).mul(2)).max(1e-4).toVar()
-            const invSqrtBase = inverseSqrt(base).toVar()
-            return float(1).sub(g2).mul(invSqrtBase).mul(invSqrtBase).mul(invSqrtBase).mul(1 / (4 * Math.PI)).min(phaseCap).toVar()
-          })()
+      // Hard OFF-path: when shafts360 is false, emit the exact legacy single-lobe HG phase shader.
+      const phase = inputs.shafts360
+        ? cloudShaftPhase360Node(cosine, g, phaseCap, float(ANTI_CREPUSCULAR_SHARE)).toVar()
+        : useF16
+          ? (fogHgPhaseF16({ cosine, gIn: g, phaseCap }) as N).toVar()
+          : (() => {
+              const g2 = g.mul(g).toVar()
+              const base = float(1).add(g2).sub(g.mul(cosine).mul(2)).max(1e-4).toVar()
+              const invSqrtBase = inverseSqrt(base).toVar()
+              return float(1).sub(g2).mul(invSqrtBase).mul(invSqrtBase).mul(invSqrtBase).mul(1 / (4 * Math.PI)).min(phaseCap).toVar()
+            })()
       // Skip all shadow-cascade lookups and haze darkening when shadows are off or sun shafts are zero.
       const hasShadow = canShade
       // Without shadow maps there is nothing to cut the light into shafts: leave the sun out.
@@ -596,6 +604,12 @@ export function volumetricFog(
               })
             }
           })
+          // 360-degree cloud-occluded crepuscular & anti-crepuscular shafts via the 1-read 2D CloudShadowMap.
+          if (inputs.shafts360 && inputs.cloudVisibility) {
+            If(lit.greaterThan(0.001), () => {
+              lit.mulAssign(inputs.cloudVisibility!(world))
+            })
+          }
         })
         const alpha = float(0).toVar()
         If(hasVolume.and(sigma.greaterThan(1e-7)), () => {

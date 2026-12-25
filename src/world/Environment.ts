@@ -64,7 +64,8 @@ import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShaf
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize, terrainMarsRealism } from '../../shared/previewParams'
 import { marsRealismActive } from './terrain/marsRegolith'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
-import { cloudShade, cloudShadowNoiseReady, resetCloudShadow, syncCloudShadowTexture, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
+import { cloudShade, cloudShadowNoiseReady, resetCloudShadow, syncCloudShadowTexture, updateCloudShadow } from './weather/cloudShadow'
+import { CloudShadowMap, type CloudShadowMapFrame } from './weather/cloudShadowMap'
 import { disposeAirVolume } from './weather/airVolume'
 import { deferTextureDispose } from '../core/textureLifecycle'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
@@ -901,6 +902,7 @@ export function createEnvironment(
     castForPreparation()
     sky.discoverViewLut(game.renderer)
     reflections.discover()
+    if (cloudShadowMap && game.renderer) cloudShadowMap.discover(game.renderer, cloudShadowFrame)
   }
   const prepareWorldDraw = () => {
     castForPreparation()
@@ -912,6 +914,9 @@ export function createEnvironment(
     reflectionElapsed = 0
     reflections.update(elapsed, P.shadowQuality.value, snapReflections)
     snapReflections = false
+    if (cloudShadowMap && game.renderer) {
+      syncCloudShadow(true)
+    }
   }
 
   const applyUniforms = () => {
@@ -939,7 +944,8 @@ export function createEnvironment(
   let cloudVolumeShare = 1, fairDomeShare = 0
   /** The cloud shadow and limb shaft strengths as last seen, for the handover across a level step (#954). */
   const stepHold = newStepHold()
-  const cloudShadowFrame: CloudShadowFrame = {
+  const cloudShadowMap: CloudShadowMap | null = game.renderer ? new CloudShadowMap(resolvedQualityProfile()) : null
+  const cloudShadowFrame: CloudShadowMapFrame = {
     setting: 0, lightY: 1, light: { x: 0, y: 1, z: 0 }, cover: 0, planetCover: 0, atmosphere: 0, matchesClouds: false,
     base: 300, thickness: 160, worldSize: 2048, cells: 17, driftX: 0, driftZ: 0, speed: 0, weatherAmount: 1, weatherTexture: null,
   }
@@ -967,13 +973,14 @@ export function createEnvironment(
   const ensureWeatherResolution = (): boolean => {
     if (!weatherMap.ensureResolution()) return false
     syncCloudShadowTexture(weatherMap.texture)
+    cloudShadowMap?.syncWeatherTexture(weatherMap.texture)
     if (atmoShade.strength > 0) setAtmoShadeMaps(skyShade.texture, weatherMap.texture)
     else setAtmoShadeMaps(null, null)
     return true
   }
 
   // A paused capture can switch the cloud graph between simulation updates.
-  const syncCloudShadow = () => {
+  const syncCloudShadow = (forceFullShadowMap = false) => {
     ensureWeatherResolution()
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
     // Fair Alpine keeps its 3D volumetric deck at every altitude (#800): never suppress deck shadows.
@@ -998,7 +1005,12 @@ export function createEnvironment(
     f.speed = clouds.speed
     f.weatherAmount = postCloudWeather.value
     f.weatherTexture = weatherMap.texture
+    f.weatherRevision = weatherMap.revision
+    f.weatherVersion = weatherMap.version
+    f.usualKind = Math.min(1, Math.max(0, 0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil))
+    f.anvilScale = strata.anvil * 0.3
     updateCloudShadow(f)
+    if (cloudShadowMap && game.renderer) cloudShadowMap.update(game.renderer, f, forceFullShadowMap)
   }
 
   // One weather for everyone (#954) is another shader wherever cloud noise turns, so a switch of it waits for the
@@ -2184,6 +2196,7 @@ export function createEnvironment(
       atmoShade.strength = 0
       atmoShade.crisp = 0
       resetCloudShadow()
+      cloudShadowMap?.dispose()
       banks.dispose()
       terrainShade.dispose()
       skyShade.dispose()

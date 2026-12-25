@@ -127,11 +127,15 @@ it.each([['WGSL', WGSLNodeBuilder], ['GLSL', GLSLNodeBuilder]] as const)(
     })
     try {
       const shadow = lang === 'WGSL' ? /:\s*texture_depth_2d/ : /uniform\s+(?:highp\s+)?sampler2DShadow/
-      const clouds = lang === 'WGSL' ? /:\s*texture_3d/ : /uniform\s+(?:highp\s+)?sampler3D/
+      const tex2d = lang === 'WGSL' ? /:\s*texture_2d</g : /uniform\s+(?:highp\s+)?sampler2D\b/g
+      const tex3d = lang === 'WGSL' ? /:\s*texture_3d/ : /uniform\s+(?:highp\s+)?sampler3D/
       expect(shaders[0]).toMatch(shadow)
-      expect(shaders[0]).toMatch(clouds)
+      // Injection samples history + the 2D projected cloud shadow map (no 3D shape atlas).
+      expect((shaders[0].match(tex2d) ?? []).length).toBeGreaterThanOrEqual(2)
+      expect(shaders[0]).not.toMatch(tex3d)
       expect(shaders[1]).not.toMatch(shadow)
-      expect(shaders[1]).not.toMatch(clouds)
+      expect((shaders[1].match(tex2d) ?? []).length).toBe(1)
+      expect(shaders[1]).not.toMatch(tex3d)
     } finally { fog.dispose() }
   },
 )
