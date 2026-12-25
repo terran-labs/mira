@@ -190,7 +190,9 @@ export function grow(name: Species, lod: Tier, seed: number) {
       const r = (t: number) => (i ? .31 : .57) * (.66 + .53 * sin(PI * t) ** .65 + .27 * cos(3 * PI * t))
       // Keep the fluted silhouette when straight chords span several ribs.
       const envelope = detail(1, 1.055, 1.18)
-      limb(spine, t => r(t) * envelope, detail(24, 10, 4), detail(16, 8, 4),
+      // Put the last wide ring of the far central stem at its bulge.
+      const row = (t: number) => !i && lod === 2 && t > .5 ? t - .04 * sin(tau * (t - .5)) : t
+      limb(t => spine(row(t)), t => r(row(t)) * envelope, detail(24, 10, 4), detail(16, 8, 4),
         0x123348, 0x56cfa0, 8, 0x26846a, (_, t) => BODY - .5 * foot(height * t))
       if (lod !== 2) for (let k = 1; k <= 9; k++) for (let j = 0; j < 5; j++) {
         const t = k / 11, b = tau * j / 5 + t * 1.72
