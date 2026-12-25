@@ -588,7 +588,10 @@ export function hashFrozenCopy(dir) {
   let files = 0
   const walk = (folder, part) => {
     for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      if (entry.name === 'node_modules' || entry.name === '.DS_Store') continue // .DS_Store: Finder leaves one in any folder it opens
+      if (entry.name === 'node_modules') continue
+      // Finder leaves a .DS_Store in any folder it opens. Outside dist it is not the copy; inside
+      // dist it would be deployed, so there it counts and refuses the receipt until it is deleted.
+      if (entry.name === '.DS_Store' && (part ?? '') !== 'dist') continue
       if (entry.name.startsWith('.') && folder === dir && entry.isDirectory()) continue
       const path = join(folder, entry.name)
       const top = part ?? entry.name

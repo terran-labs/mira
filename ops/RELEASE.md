@@ -149,7 +149,7 @@ ran on Nexus on the exact commit, on the coordinator's word. The only way past t
 line. The M5 cannot recompute it: the fingerprint bundles the Worker with the release
 checkout's `node_modules`, which a frozen copy only links to, so on another machine it fails or
 differs for no fault. Do not replace the content hash with it. So the tier hashes what it tests, one sha256 over every file of the frozen copy
-outside `node_modules` and top-level dot folders (a link is hashed by where it points), before the first check and again before the receipt,
+outside `node_modules` and top-level dot folders (a link is hashed by where it points; a Finder `.DS_Store` is passed over except inside `dist`, where it would be deployed), before the first check and again before the receipt,
 and writes it into the receipt and the progress file. The promotion hashes the copy it is about
 to ship the same way and refuses a receipt made on other bytes, saying which top-level part
 differs or is missing. A copy with one changed byte gets no promotion.

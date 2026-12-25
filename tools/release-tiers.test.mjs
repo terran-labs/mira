@@ -708,13 +708,17 @@ test('a frozen copy is hashed from its own files, and a receipt from unknown too
     rmSync(join(copy, 'dist/assets/b.js'))
     writeFileSync(join(copy, '.assetsignore'), '*.map')
     assert.equal(hashFrozenCopy(copy).files, 4)
-    // Finder's .DS_Store is not the copy: opening the folder must not refuse a receipt.
+    // Finder's .DS_Store is not the copy: opening the folder must not refuse a receipt. Inside
+    // dist it would be deployed, a list of file names, so there it does count.
     const before = hashFrozenCopy(copy).hash
     writeFileSync(join(copy, '.DS_Store'), 'finder')
-    writeFileSync(join(copy, 'dist/.DS_Store'), 'finder')
+    writeFileSync(join(copy, 'src/.DS_Store'), 'finder')
     assert.equal(hashFrozenCopy(copy).hash, before)
+    writeFileSync(join(copy, 'dist/assets/.DS_Store'), 'finder')
+    assert.notEqual(hashFrozenCopy(copy).hash, before)
     rmSync(join(copy, '.DS_Store'))
-    rmSync(join(copy, 'dist/.DS_Store'))
+    rmSync(join(copy, 'src/.DS_Store'))
+    rmSync(join(copy, 'dist/assets/.DS_Store'))
     rmSync(join(copy, '.assetsignore'))
     writeFileSync(join(copy, 'dist/assets/a.js'), 'b')
     const second = hashFrozenCopy(copy)
