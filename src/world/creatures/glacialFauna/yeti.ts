@@ -306,7 +306,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   (p, h, f) => mix(look.face, look.faceLight, smooth(h, -.08, .87)*(.42+.5*(1-smooth(p.y, -.18, .03))+.12*Math.abs(f))),
   { rings: 16, nearRings: ctx.mobile ? 29 : 44, steps: ctx.mobile ? 3 : 2 })
   cheeks.finish(true, (g, level) => {
-    if (level === 0) shapeLids(g, b, eyes.bones, look.face, look.faceLight)
+    if (level === 0) shapeLids(g, b, eyes, look.face, look.faceLight)
   })
   skin.tube([[.297, -.126, -.135, .003], [.31, -.149, -.096, .008], [.317, -.163, -.05, .009],
     [.319, -.167, 0, .009], [.317, -.163, .05, .009], [.31, -.149, .096, .008], [.297, -.126, .135, .003]], 0x341e1c, 8, 2)
