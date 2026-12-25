@@ -40,14 +40,13 @@ export const terrainPbrRocks = defineParam({
 
 /**
  * How many samples one read of a ground pack may take where the ground is seen at a low angle (#926).
- * 0 follows the device: 4 on phones, 8 on desktops. Read when a pack loads, so a change shows on the
- * next world entry and builds no shader.
+ * 0 follows the device: 4 on phones, 8 on desktops. A change shows at once and builds no shader.
  */
 export const packAnisotropy = defineParam({
   group: 'Graphics',
   scope: 'client',
   id: 'gfx.packAnisotropy',
-  label: 'Ground photographs: samples at a low angle, on the next world entry (0 by device)',
+  label: 'Ground photographs: samples at a low angle (0 by device)',
   default: 0,
   min: 0,
   max: 16,
@@ -188,7 +187,18 @@ function notifyStateChange(): void {
 onFieldSwitches(() => { notifyStateChange() })
 params.onChange((id) => {
   if (id === terrainPbrRocks.def.id) notifyStateChange()
+  if (id === packAnisotropy.def.id) refilterPacks()
 })
+
+/** Give the pack in memory the filtering now asked for. three.js renews a sampler only with its texture, so the pack is uploaded again. */
+function refilterPacks(): void {
+  for (const { loadedTexture: tex, activeTier, stats } of runtimes.values()) {
+    if (!tex || !activeTier || tex.anisotropy === packSamples(activeTier)) continue
+    tex.anisotropy = packSamples(activeTier)
+    if (stats) stats.anisotropy = tex.anisotropy
+    stampSwappableTexture(tex)
+  }
+}
 
 /** True when KTX2 PBR terrain packs are enabled for `packId` and have not fallen back on load failure. */
 export function pbrRocksActive(packId: TerrainPbrPackId = 'alpine'): boolean {
@@ -330,7 +340,7 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
       const { fetchAndTranscodeTerrainPack } = await import('./pbrTerrainPackLoad')
       const res = await fetchAndTranscodeTerrainPack(packId, tier, renderer)
       const tex = res.texture
-      tex.anisotropy = stats.anisotropy
+      tex.anisotropy = stats.anisotropy = packSamples(tier)
       stats.url = res.url
       stats.wireBytes = res.wireBytes
       stats.fetchMs = res.fetchMs

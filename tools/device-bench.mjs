@@ -47,7 +47,9 @@
  *    an A/A run: its spread is the noise floor any real difference must clear. An arm may name its
  *    own target (name@android-webview=dir:.) to compare delivery paths.
  *    A setting that only applies at load (a sample rate, a renderer option) is an arm with --pre
- *    name=js: run after the first load, then the page reloads and is measured; --undo name=js runs
+ *    name=js: run after the first load, then the page reloads and is measured (the setting must be one
+ *    the browser keeps; most are not). A setting that works live is an arm with --set name=js: run once
+ *    after the load, with no second load to warm the phone. --undo name=js runs
  *    before the page closes, so a saved client setting does not leak into later loads.
  *  - Toggles (--toggle a,b): inside one load, blocks base, off, base, off, base for each
  *    feature (FEATURES below), at each level.
@@ -176,9 +178,9 @@ const BOOLEAN_FLAGS = new Set(['list', 'help', 'trace', 'headless', 'no-gpu-time
 const VALUE_FLAGS = new Set([
   'scene', 'levels', 'rounds', 'blocks', 'steps', 'out', 'target', 'serial',
   'width', 'height', 'cool', 'room-port', 'webview-package', 'webview-extras',
-  'url', 'dir', 'channel', 'arm', 'pre', 'undo', 'toggle', 'expect-build',
+  'url', 'dir', 'channel', 'arm', 'pre', 'set', 'undo', 'toggle', 'expect-build',
 ])
-const REPEATABLE_FLAGS = new Set(['arm', 'pre', 'undo', 'expect-build'])
+const REPEATABLE_FLAGS = new Set(['arm', 'pre', 'set', 'undo', 'expect-build'])
 
 function parsePositiveInt(raw, name, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
   if (typeof raw !== 'string' || !/^-?\d+$/.test(raw.trim())) throw new Error(`--${name} requires an integer from ${min} to ${max}`)
@@ -292,6 +294,7 @@ export function parseArgs(argv) {
     return map
   }
   const pre = parseNamedScripts('pre')
+  const after = parseNamedScripts('set')
   const undo = parseNamedScripts('undo')
 
   const expectBuildGlobal = { value: null }
@@ -337,6 +340,7 @@ export function parseArgs(argv) {
     webviewExtras: (single.get('webview-extras') ?? '').split(/\s+/).filter(Boolean),
     arms: arms.map(a => ({ ...a, expectedBuild: expectBuildByArm[a.name] ?? expectBuildGlobal.value })),
     pre,
+    set: after,
     undo,
     toggles,
   }
@@ -800,6 +804,7 @@ const USAGE = `Usage: node tools/device-bench.mjs [options]
   --cool N                     Wait before each Android load until thermal status <= N
   --toggle CSV                 Within-load paired feature toggles
   --pre arm=JS / --undo arm=JS Pre-reload / teardown scripts per arm
+  --set arm=JS                 Run once after the arm's load, without a reload
   --trace                      Collect per-thread CDP toplevel trace busy ms/s
   --headless                   Run desktop Chrome headless
   --no-gpu-timer               Disable WebGPU timestamp queries
@@ -820,7 +825,7 @@ async function main() {
     return
   }
 
-  const { sceneName, scene, levels, rounds, blocks, out, serial, trace, headless, width, height, coolTo, roomPort, channel, webviewPackage, webviewExtras, pre, undo, toggles } = config
+  const { sceneName, scene, levels, rounds, blocks, out, serial, trace, headless, width, height, coolTo, roomPort, channel, webviewPackage, webviewExtras, pre, set: after, undo, toggles } = config
   const adb = (...a) => execFileSync('adb', [...(serial ? ['-s', serial] : []), ...a], { encoding: 'utf8', timeout: 30000 })
   const reversedPorts = new Set()
   const forwardedPorts = new Set()
@@ -1056,6 +1061,7 @@ async function main() {
           nativeVersion: build.nativeVersion,
           webviewPackage: arm.target === 'android-webview' ? resolvedWebview?.packageName ?? null : null,
         }
+        if (after[arm.name]) await page.evaluate(code => { new Function('S', code)(window.mira) }, after[arm.name])
         if (scene.bots) info.bots = await page.evaluate(rigCrowd, scene)
         for (const level of levels) {
           const lv = await page.evaluate(rigLevel, level)
