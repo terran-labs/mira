@@ -7,13 +7,16 @@
  *   the player had driven to, as every reload does, and the link's start is used only when there is no such place to resume
  *   (`orSaved`, asked on both arrival paths in main.ts).
  * - The start is asked for once (`take`). After it the game moves nobody: a rebuild, another world or a later arrival behaves
- *   as it always has.
+ *   as it always has. Entering another planet first does not use it up.
+ * - A link that goes to the lobby opens the card of its animal's planet there, once (`card`), and that card says who lives on
+ *   it for as long as the start still waits (`says`).
  *
  * The light. The sun on this round planet is local: at the planet's noon one side of the world is dark. So the visitor who
  * opens the room has the hour set by the sun WHERE THE ANIMAL IS: in daylight, or at the hour `&time=HH` names. Somebody
  * joining a room that already runs changes nothing: the hour is the room's.
  */
-import { MEET_ANIMALS, meetAnimal } from './creatures/meet'
+import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { MEET, MEET_ANIMALS, meetAnimal } from './creatures/meet'
 import { currentHour, dayNow } from './sky/dayCycle'
 import { hourWhere } from './sky/hourWhere'
 import { wrapHour } from './sky/skyMath'
@@ -46,11 +49,20 @@ export interface LinkWorld {
   setHour(planetHour: number): void
   /** The screen's width over its height. */
   aspect?: number
+  /** The planet arrived at. Absent, it is taken to be the link's. */
+  planet?: string
 }
 
 export interface LinkStart {
   /** The link names a start of its own. */
   readonly asks: boolean
+  /** The planet whose card the lobby opens by itself. Undefined for a link that names a room or a world of its own, or no animal of its planet. */
+  readonly card?: RecipeId
+  /**
+   * One line for a planet's card: who lives there. Only the link's planet, and only until its start is used. The card's button to them
+   * leads to the planet's own public world, where they do live; a new world has a seed of its own, and may be without them.
+   */
+  says(planet: string): string | undefined
   /**
    * Whether the place this tab saved is restored at an arrival. `saved` does the restoring. On a page that opened a link that
    * names a start it is not even asked; on one that was reloaded it is, and once it has restored, the link's start is spent.
@@ -65,8 +77,14 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   const raw = query.get('meet'), animal = meetAnimal(raw), asked = linkHour(query.get('time'))
   if (raw && !animal) log(`[meet] "${raw}" is not an animal this link knows (${MEET_ANIMALS.join(', ')}); starting at the pad`)
   let taken = false, restored = false
+  // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
+  const own = ['room', 'seed', 'world'].some(key => query.has(key)), its = animal && MEET[animal]
+  const planet = own || !its ? undefined : cleanRecipeId(query.get('planet')?.trim().toLowerCase()) ?? its.planet
+  const card = its && planet === its.planet ? planet : undefined
   return {
     asks: animal !== undefined,
+    card,
+    says: on => card !== undefined && on === card && !taken ? `${its!.lives} here.` : undefined,
     orSaved: saved => {
       // Restored already, the later of the two arrival paths asks again and is told the same.
       if (animal !== undefined && !restored && (taken || !reloaded)) return false
@@ -75,8 +93,9 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       if (back) restored = taken = true
       return back
     },
-    take({ terrain, opens, setHour, aspect }) {
+    take({ terrain, opens, setHour, aspect, planet: at }) {
       if (taken || animal === undefined) return undefined
+      if (planet !== undefined && at !== undefined && at !== planet) { log(`[meet] the link's ${animal} is on another planet; starting at the pad`); return undefined }
       taken = true
       const ask = () => terrain.meetStart?.(animal, aspect)
       let start = ask()

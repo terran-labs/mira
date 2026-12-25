@@ -16,7 +16,7 @@ import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
   Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
   normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
-  length, log2, varyingProperty, round, positionPrevious, ivec2, textureLoad,
+  length, log2, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
 } from 'three/tsl'
 import { CONIFER_ALPHA_CUTOFF, sprayUV } from './coniferAtlas'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
@@ -142,9 +142,11 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
  * `upright[i]` fits variant i's frame across and up separately (ImpostorVariant.halfWidth): for a
  * tree far taller than it is wide. Every frame's right axis is level, at the pole too (frameBasis),
  * so the tree's widest reach from its trunk line holds it from every direction.
+ * `lights`, 0 to 1 per fragment, goes into the normal atlas's alpha for a plant with small lights of its
+ * own; without it that alpha repeats the coverage.
  */
 export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.BufferGeometry[], sprays: THREE.Texture,
-  frame: number, upright?: readonly boolean[]): ImpostorAtlas {
+  frame: number, upright?: readonly boolean[], lights?: THREE.Node<'float'>): ImpostorAtlas {
   const t0 = performance.now()
   const n = IMPOSTOR_GRID
   // Two rows of blocks for up to eight variants, three for up to twelve and four beyond, keeping the
@@ -190,6 +192,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   normals.colorNode = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
   normals.opacityNode = texture(sprays, uv()).a
   normals.alphaTest = CONIFER_ALPHA_CUTOFF
+  if (lights) normals.outputNode = vec4(output.rgb, lights)
 
   const scene = new THREE.Scene()
   const variants: ImpostorVariant[] = []
@@ -326,9 +329,11 @@ const octDecode = (Fn as any)(([e]: [any]) => {
 /**
  * `views` is how many baked views blend per pixel: 3 (barycentric, smooth turning) or 2 (the two
  * heaviest of those three, renormalised: four texture reads instead of six, for phones;
- * trees.coniferImpostorViews in the quality table).
+ * trees.coniferImpostorViews in the quality table). `glow` turns the baked lights into the light they
+ * give, for an atlas baked with them: no read beyond the normal's own.
  */
-export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3): THREE.MeshStandardNodeMaterial {
+export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3,
+  glow?: (lights: THREE.Node<'float'>) => THREE.Node<'vec3'>): THREE.MeshStandardNodeMaterial {
   const n = IMPOSTOR_GRID
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide })
   material.name = 'Conifer impostors'
@@ -471,6 +476,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const world = vec3(c.mul(local.x).add(s.mul(local.z)), local.y, s.mul(local.x).negate().add(c.mul(local.z)))
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()
+  if (glow) material.emissiveNode = glow(normalTex.a)
   useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false, 'needles')
   return material
 }

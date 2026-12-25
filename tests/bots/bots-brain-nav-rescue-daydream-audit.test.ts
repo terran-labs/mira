@@ -184,7 +184,7 @@ describe('bots brain, nav, rescue, banter, and Daydream audit', () => {
     } as unknown as BotBrain
 
     registerWildlifeSource((visit) => {
-      visit(10, 10, 0, 1.0, 5.0, 'deer-1', 'deer', true)
+      visit(10, 10, 0, 1.0, 5.0, 'deer-1', 'deer', true, 0)
     })
 
     let now = 100

@@ -57,9 +57,10 @@ import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } f
 import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
-import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
+import { linkedPublicSlot } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -468,7 +469,7 @@ export class Shell implements System {
   setLobbyAddress(address: LobbyAddress): void {
     this.lobbyAddress = address
     if (!this.menuVisible) address.showPlay(this.room)
-    else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.showLobby()
+    else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.arriveInLobby()
     this.updateInvite()
   }
   private readonly previousSuspended: boolean
@@ -3819,7 +3820,8 @@ export class Shell implements System {
     })
   }
 
-  private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>): Promise<boolean> {
+  /** Into the room of `row`. `anySeat`: into the planet's own public world, whichever of its rooms the server has a seat in, so a full first room is no closed door. */
+  private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>, anySeat = false): Promise<boolean> {
     const selected = this.selectedBiome
     if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible() || this.biomeEntryPending) return false
     const address = publicRoomAddress(row.room)
@@ -3832,9 +3834,12 @@ export class Shell implements System {
     }
     const { recipeId } = row
     if (this.deferEntry?.(() => {
-      if (this.selectedBiome === selected) void this.enterPublicInstance(row)
+      if (this.selectedBiome === selected) void this.enterPublicInstance(row, anySeat)
     })) return true
-    if (this.started && this.sessionNet()?.actualRoomName === row.room) {
+    const net = this.started ? this.sessionNet() : undefined, here = net?.actualRoomName
+    const inOwn = anySeat && currentPlanet().id === recipeId &&
+      (net?.room === row.room || !!here && !createdPublicRoom(here) && exactPublicBase(publicRoomAddress(here) ?? '') === row.room)
+    if (here === row.room || inOwn) {
       this.biomeBanner.close(false); this.closeMenu(); return true
     }
     let preset = { seed: canonicalSeed(recipeId), nameSeed: canonicalNameSeed(recipeId) }
@@ -3857,7 +3862,7 @@ export class Shell implements System {
     if (this.started) {
       this.biomeBanner.close(false)
       void this.enterWithoutFlight(() => {
-        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, address, created ? preset : undefined)) {
+        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, created ? preset : undefined)) {
           this.say('This session cannot switch public planets.'); return false
         }
         this.galaxy?.setSurfaceWorld(recipeId)
@@ -3866,7 +3871,7 @@ export class Shell implements System {
       return true
     }
     this.biomeBanner.close(false)
-    this.roomInput.value = address
+    this.roomInput.value = anySeat ? row.room : address
     applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
     this.play(false, false, timeOfDay, recipeId)
     return true
@@ -3934,6 +3939,22 @@ export class Shell implements System {
       id: world.id, recipe: world.recipe ?? world.id, name: planetLabelText(world).name, opener,
       enter: () => { this.tapWorld(world.id) },
     })
+  }
+
+  /** What a visitor's link says about a planet, for its card (`?meet=`, world/linkStart.ts). Set by main.ts; absent, nothing is said. */
+  linkGuest?: (recipe: RecipeId) => string | undefined
+  /** The planet of such a link: its card opens by itself, once, when the lobby stands complete. Never over anything the visitor has opened. */
+  linkCard?: RecipeId
+  /** Asked by `lobbyUpdate`, the only tick a lobby over an unentered world has, and by `update` in a lobby without the galaxy. */
+  private openLinkCard(): void {
+    const recipe = this.linkCard
+    if (!recipe) return
+    if (this.started || this.selectedBiome || this.planetCardEntry || this.lobbySettings.isOpen || this.inviteOpen || this.creationOpen ||
+      this.lobbySpotlight.open || this.twinChooser?.open || this.lobbySheets.some(sheet => sheet.isOpen)) { this.linkCard = undefined; return }
+    if (!this.publicDirectoryVisible() || this.galaxy && !this.galaxy.awaitsChoice) return
+    this.linkCard = undefined
+    const world = this.galaxyWorlds.find(world => world.id === recipe)
+    if (world) this.activateGalaxyWorld(world, undefined, true)
   }
 
   private trackBiomeSelection(): void {
@@ -4334,6 +4355,12 @@ export class Shell implements System {
       // The drawn logo's height, from the box its last frame projected (Distance included); none while hidden.
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
+      guest: recipe => this.linkGuest?.(recipe),
+      meetName: (recipe, rows) => {
+        const base = publicRoomFor(recipe), slot = linkedPublicSlot(base, rows)
+        return this.publicPlanetName({ room: publicRoomId(base, slot), recipeId: recipe, slot, joinable: true, players: 0, active: 0, held: 0, capacity: 0 })
+      },
+      meet: recipe => { if (!this.openingPublicWorld) void this.enterPublicInstance({ room: publicRoomFor(recipe), recipeId: recipe, slot: 1, joinable: true }, true) },
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
       newWorld: recipe => {
         const selected = this.selectedBiome
@@ -6028,12 +6055,14 @@ export class Shell implements System {
   lobbyUpdate(): void {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (!this.menuVisible) return
+    if (this.linkCard) this.openLinkCard()
     this.lobbySettings.update()
     this.mobileNudge.sync()
   }
 
   update(dt = 0): void {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
+    if (this.linkCard) this.openLinkCard()
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) {
       this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false, this.trimColor)
