@@ -742,10 +742,18 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
     }
     if (hoof.free) {
       if (keeps) { const [x, z] = lands(i, hoof.step); hoof.offX = delta(foot.x + x, hoof.toX); hoof.offZ = delta(foot.z + z, hoof.toZ) }
+      const fx = delta(foot.x, hoof.px), fz = delta(foot.z, hoof.pz), got = Number.isNaN(hoof.toX) ? 0 : ease(onward(hoof.step, hoof.late))
+      const hereX = got ? fx + (delta(foot.x, hoof.toX) - fx) * got : fx, hereZ = got ? fz + (delta(foot.z, hoof.toZ) - fz) * got : fz
       hoof.step = Math.min(1, hoof.step + on / (1 - walk.duty))
-      const to = lands(i, hoof.step), [x, z] = steady([to[0] + hoof.offX, to[1] + hoof.offZ], hoof, delta(foot.x, hoof.toX), delta(foot.z, hoof.toZ)), k = ease(onward(hoof.step, hoof.late)), fx = delta(foot.x, hoof.px), fz = delta(foot.z, hoof.pz)
-      hoof.x = hoof.step < 1 ? fx + (x - fx) * k : x; hoof.z = hoof.step < 1 ? fz + (z - fz) * k : z
+      const to = lands(i, hoof.step), [x, z] = steady([to[0] + hoof.offX, to[1] + hoof.offZ], hoof, delta(foot.x, hoof.toX), delta(foot.z, hoof.toZ)), k = hoof.step < 1 ? ease(onward(hoof.step, hoof.late)) : 1
+      hoof.x = fx + (x - fx) * k; hoof.z = fz + (z - fz) * k
       hoof.toX = foot.x + x; hoof.toZ = foot.z + z
+      // With next to nothing left of its step it comes down where it has got to, no further on than one in a hurry goes.
+      const far = Math.hypot(hoof.x - hereX, hoof.z - hereZ), reaches = (OUT + 2 * at.speed) * dt
+      if (far > reaches) {
+        hoof.x = hereX + (hoof.x - hereX) * reaches / far; hoof.z = hereZ + (hoof.z - hereZ) * reaches / far
+        if (k < 1) { hoof.px = foot.x + (hoof.x - x * k) / (1 - k); hoof.pz = foot.z + (hoof.z - z * k) / (1 - k) } else { hoof.toX = foot.x + hoof.x; hoof.toZ = foot.z + hoof.z }
+      }
     } else if (hoof.step < 1) {
       const swing = foot.stance ? 1 : foot.swing, k = ease(onward(swing, hoof.late)), [x, z] = steady(wanted(i, until(swing)), hoof, hoof.toX, hoof.toZ)
       hoof.step = foot.stance ? 1 : Math.min(.999, swing)
