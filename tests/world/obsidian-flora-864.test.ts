@@ -15,9 +15,10 @@ import { bankAt } from '../../src/world/terrain/lavaBanks'
 import { WELL_INSIDE, glassCountry } from '../../src/world/terrain/obsidianFlora/country'
 import { createObsidianGrove } from '../../src/world/terrain/obsidianFlora/grove'
 import { ObsidianFlora } from '../../src/world/terrain/obsidianFlora/ObsidianFlora'
+import { emberSprouts } from '../../src/world/terrain/obsidianFlora/sprouts'
 import { growPlant } from '../../src/world/terrain/obsidianFlora/plants'
 import {
-  ARRIVAL_CLEAR, LANE_HALF, LANE_LENGTH, LAVA_CLEAR, OBSIDIAN_KINDS, OBSIDIAN_SHAPE, PAD_CLEAR_LOW, PAD_CLEAR_TALL,
+  ARRIVAL_CLEAR, LANE_HALF, LANE_LENGTH, LAVA_CLEAR, MOSS_COVERS, OBSIDIAN_KINDS, OBSIDIAN_SHAPE, PAD_CLEAR_LOW, PAD_CLEAR_TALL,
   arrivalForward, obsidianPlantSites,
 } from '../../src/world/terrain/obsidianFlora/sites'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
@@ -140,6 +141,14 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
     }
     expect(wrong).toEqual([])
     expect(forest.length > 0).toBe(planet === 'volcanic')
+  })
+
+  if (planet === 'volcanic') it('lays moss between the ember sprouts, so none comes up through a cushion', () => {
+    const ground = fireGround(sampler), scene = new T.Scene(), grove = createObsidianGrove(scene, sampler, [], ground)!
+    const sprouting = emberSprouts(sampler, ground.banks), moss = grove.sites.filter(s => s.kind === 'moss')
+    expect(moss.length).toBeGreaterThan(0)
+    expect(moss.filter(s => sprouting(s.x, s.z, s.scale * MOSS_COVERS)).length).toBe(0)
+    grove.dispose()
   })
 
   // Fire's arrival is on its red soil, so only the old look opens on a garden.

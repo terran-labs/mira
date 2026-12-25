@@ -18,7 +18,7 @@ import { fbm, hash2, rng, subSeed } from '../noise'
 import type { HeightSampler } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
-import { WELL_INSIDE, glassCountry, glassRichness, hasGlassCountry } from './country'
+import { LOOK_OLD_GLASS, WELL_INSIDE, glassCountry, glassRichness, hasGlassCountry } from './country'
 
 export const OBSIDIAN_KINDS = ['spire', 'globe', 'reed', 'fern', 'moss'] as const
 export type ObsidianKind = typeof OBSIDIAN_KINDS[number]
@@ -33,7 +33,7 @@ export interface ObsidianSite {
   /** Height against width, 1 as drawn. */
   tall: number
   yaw: number
-  /** Metres the plant fills at its widest, lean included. */
+  /** Metres of room the plant was given, lean included. Moss on Fire spreads a little past it (SPREAD). */
   radius: number
   /** How far it leans, as a slope along x and z. */
   leanX: number
@@ -72,6 +72,12 @@ const TAU = 6.283185307179586
 const NONE: readonly { x: number; z: number }[] = []
 const NOTHING: readonly Standing[] = []
 
+/** On Fire each cushion of moss spreads by this much, until it meets the next and the two make one mat. */
+const SPREAD = 1.3
+/** What a cushion covers in metres at scale 1, and a step round it for a leaning blade. */
+export const MOSS_COVERS = 0.77
+const BLADE = 0.06
+
 /** Something that already stands on the ground, and the room it takes. */
 export interface Standing { x: number; z: number; radius: number }
 
@@ -84,7 +90,7 @@ export function arrivalForward(heading: number): { x: number; z: number } {
 
 export function obsidianPlantSites(
   data: TerrainData, sampler: HeightSampler, grottos: readonly { x: number; z: number }[] = NONE,
-  standing: readonly Standing[] = NOTHING,
+  standing: readonly Standing[] = NOTHING, sprouting?: (x: number, z: number, radius: number) => boolean,
 ): ObsidianSite[] {
   const sites: ObsidianSite[] = []
   if (!((data.settings.livingArrival ?? 0) > 0) || !hasGlassCountry(data)) return sites
@@ -321,5 +327,13 @@ export function obsidianPlantSites(
     // About one silver globe in twenty has flowered.
     clump(x, z, kind, big, kind === 'globes' && random() < 0.27)
   }
-  return sites
+  if (look === LOOK_OLD_GLASS) return sites
+  // Fire's ember sprouts keep their ground: a cushion that would lie over one stays small, or is left out.
+  // Done last, so that no other plant moves for it.
+  return sites.filter(site => {
+    if (site.kind !== 'moss') return true
+    const spread = [SPREAD, 1].find(s => !sprouting?.(site.x, site.z, site.scale * s * MOSS_COVERS + BLADE))
+    site.scale *= spread ?? 1
+    return spread !== undefined
+  })
 }

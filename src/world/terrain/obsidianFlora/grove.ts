@@ -10,6 +10,8 @@ import { fireRadius, fireSites } from '../fireFlora/layout'
 import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { growPlant, type Tier } from './plants'
+import { LOOK_OLD_GLASS } from './country'
+import { emberSprouts } from './sprouts'
 import { OBSIDIAN_KINDS, obsidianPlantSites, type ObsidianKind, type ObsidianSite } from './sites'
 import { obsidianSurface } from './surface'
 
@@ -72,7 +74,8 @@ export function createObsidianGrove(
   // Fire's own trees, ferns and cycads were there first. The old glass world has none.
   const forest = ground ? fireSites(sampler, ground.liquid, ground.banks) : []
   const sites = obsidianPlantSites(sampler.data, sampler, grottos,
-    forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })))
+    forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })),
+    ground && Math.round(sampler.data.settings.look) !== LOOK_OLD_GLASS ? emberSprouts(sampler, ground.banks) : undefined)
   if (!sites.length) return null
   const size = sampler.data.size, half = size / 2
   const skin = obsidianSurface(size)

@@ -10,7 +10,7 @@ import type { TerrainData } from '../generate'
 import { LOOK_KALRAITH, kalraithObsidianZone } from '../regionalGeology'
 
 /** The look the old Obsidian world was saved with. */
-const LOOK_OLD_GLASS = 5
+export const LOOK_OLD_GLASS = 5
 
 /** How far this place is inside obsidian country, 0 to 1. */
 export function glassCountry(look: number, x: number, z: number, size: number): number {
