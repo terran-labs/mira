@@ -266,7 +266,11 @@ export const rustTumbler: TumblerBuilder = (ctx, root) => {
       gaze.scale.set(1, 1 - .98 * p.blink, 1 - .19 * p.blink)
       tail.position.set(-.096 + .17 * tuck, -.018 + .052 * tuck, 0)
       tail.rotation.z = .035 - 1.07 * stand - .135 * tuck
+      // After the feet lift, fold the elbows and knees together under
+      // the shell. Even the distant plates must cover the outsides.
+      const hipWidth = .124 - .056 * smooth(c, .83, .98)
       for (const { hip, knee, wrist, sign, side } of feet) {
+        hip.position.z = side * hipWidth
         const arm = sign > 0 ? stand : 0
         // During stance, pay out exactly the ground covered by the
         // route's 42 cm stride. Only the airborne paw catches up.
