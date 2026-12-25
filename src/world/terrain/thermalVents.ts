@@ -219,6 +219,15 @@ export class Chimneys {
       }
     }
     g.setAttribute('color', new T.BufferAttribute(colors, 3))
+    g.computeVertexNormals()
+    // Join the duplicated meridian before either mesh samples the reflected light.
+    const normals = g.attributes.normal, joined = new T.Vector3(), other = new T.Vector3()
+    for (let i = 0; i < stride; i++) {
+      const last = normals.count - stride + i
+      joined.fromBufferAttribute(normals, i).add(other.fromBufferAttribute(normals, last)).normalize()
+      normals.setXYZ(i, joined.x, joined.y, joined.z)
+      normals.setXYZ(last, joined.x, joined.y, joined.z)
+    }
     const surf = new Float32Array(pos.count * 2)
     // Project the recessed mouth into the same frame as the fluted lip.
     // A negative weight is reflected heat on stone. Positive weights are
@@ -233,15 +242,6 @@ export class Chimneys {
     }
     g.setAttribute('surf', new T.BufferAttribute(surf, 2))
     g.setAttribute('bio', new T.BufferAttribute(new Float32Array(pos.count * 4), 4))
-    g.computeVertexNormals()
-    // The lathe duplicates its first meridian for UVs. Join the lighting across that seam.
-    const normals = g.attributes.normal, joined = new T.Vector3(), other = new T.Vector3()
-    for (let i = 0; i < stride; i++) {
-      const last = normals.count - stride + i
-      joined.fromBufferAttribute(normals, i).add(other.fromBufferAttribute(normals, last)).normalize()
-      normals.setXYZ(i, joined.x, joined.y, joined.z)
-      normals.setXYZ(last, joined.x, joined.y, joined.z)
-    }
     // Stone material is purely procedural (world-space); drop LatheGeometry's unused uv so
     // hydrothermal chimneys share seabed-cobbles' RenderObject shader build instead of compiling a twin.
     g.deleteAttribute('uv')

@@ -184,11 +184,12 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
   const rings = !lod ? stalk : (lod === 1 ? [0, 1, 3, 5, 7, 8] : [0, 1, 3, 7]).map(i => stalk[i])
   // The last tube includes the shadow of the broken tubes and the red
   // reflected under the brush. The broad mineral foot is seen from above.
-  const wall: RGB = !lod ? [1, .81, .57] : lod === 1 ? [.91, .78, .55] : [1.19, .7, .49]
+  const wall: RGB = !lod ? [1, .81, .57] : lod === 1 ? [1.03, .78, .55] : [1.04, .73, .50]
+  const mineral: RGB = [.114, .082, .055]
   m.sweep([9, 7, 5][lod], rings.length - 1, (_, c, s, i) => {
     // Fold the apron into the first ring at distance. Removing its mineral
     // footprint left only a patch of scarlet when looking down on the colony.
-    if (bed && lod === 2 && i === 0) return [.17 * c, -.045, .17 * s, [.114, .106, .063], 0, -1]
+    if (bed && lod === 2 && i === 0) return [.17 * c, -.045, .17 * s, mineral, 0, -1]
     const [y, radius] = rings[i]
     const r = radius * (1 + .054 * Math.sin(c * 5 + y * 7))
     const tint = (.125 + .16 * y + .036 * c) * (y === .733 ? .28 : 1)
@@ -202,7 +203,7 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
     m.sweep(lod ? 4 : 8, 2, (t, c, s) => {
       const r = (.22 - .165 * t) * (1 + .16 * Math.sin(7 * s + c))
       const h = -.045 + .143 * t + .016 * Math.cos(c * 9 + s)
-      return [r * c, h, r * s, [.114, .082, .055], 0, -1]
+      return [r * c, h, r * s, mineral, 0, -1]
     }, true, true)
     if (!lod) for (const side of [-1,1]) {
       m.sweep(5, 2, (t, c, s) => {
@@ -219,7 +220,7 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
   for (const side of lod === 0 ? [-1, 1] : [0]) {
     const phase = 1.8 + side * .6
     // Water between the near filaments gives way to a single folded brush.
-    const coral = lod === 1 ? 1.25 : lod === 2 ? 1.11 : 1
+    const coral = lod === 1 ? 1.34 : lod === 2 ? 1.22 : 1
     m.sweep(lod ? 4 : 6, 3, (t, c, s) => {
       const spread = Math.sin(t * Math.PI * .77)
       const x = .015 + .034 * t * t + [.043, .071, .078][lod] * spread * c
