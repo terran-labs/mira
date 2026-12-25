@@ -45,6 +45,7 @@ import type {Game,System} from '../../core/Game'
 import {qualityBudget,graphicsLevel} from '../../core/quality'
 import type {Terrain} from '../../world/Terrain'
 import type {LampCave} from '../../world/terrain/caves/lampCave'
+import type {LampIce} from '../../world/terrain/lampIce'
 import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
 import {OPEN_END,RibbonBatch,markAnchor,trailAnchor,trailWidthAt} from './RibbonBatch'
@@ -347,11 +348,14 @@ class EffectWorld implements System {
   private readonly poolGround=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleBed}
   /** The cave a lamp shines in, whose floor lies under the hill the lookups above answer (#1227). */
   private readonly poolCave=(x:number,y:number,z:number,dirX:number,dirZ:number,reach:number)=>this.terrain?.lampCave?.(x,y,z,dirX,dirZ,reach)??null
+  /** The edge of the sea's ice by a lamp: its light ends there, and never lies on the open water (#1233). */
+  private readonly poolIce=(x:number,y:number,z:number,reach:number):LampIce|null=>this.terrain?.lampIce?.(x,y,z,reach)??null
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
-  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false)=>{
+  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false,onIce=false)=>{
     const t=this.terrain! as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     // A cave's floor is dry rock, whatever the hill over it is (#724, #1227).
-    if(inCave){const c=groundColour(t.lookIndex?.()??0,'rock');out.r=c[0];out.g=c[1];out.b=c[2];return}
+    // Its light ends on the ice before it gets to a place past the edge, so it has the ice's colour.
+    if(inCave||onIce){const c=groundColour(t.lookIndex?.()??0,inCave?'rock':'ice');out.r=c[0];out.g=c[1];out.b=c[2];return}
     if(!beneath&&(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)){out.r=out.g=out.b=.12;return}
     const c=groundColour(t.lookIndex?.()??0,(t.surfaceAt?.(x,z)??'dust') as SurfaceKind);out.r=c[0];out.g=c[1];out.b=c[2]
   }
@@ -536,7 +540,7 @@ class EffectWorld implements System {
       }
     }
     const terrain=this.terrain
-    if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave)}
+    if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce)}
     const poolsOn=this.pools.drawn>0
     const froxelBeams=conesOn && isFroxelVolumeEnabled()
     // The froxel volume draws dry-air beams only (#508); a lamp under water keeps its cone (#732).

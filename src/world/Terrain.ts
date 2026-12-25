@@ -169,6 +169,12 @@ export interface Terrain {
    * hill. Null for every other lamp. Reused: good until the next call.
    */
   lampCave?(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): import('./terrain/caves/lampCave').LampCave | null
+  /**
+   * The ice of a frozen sea for a lamp at (x, y, z) that is under it or has an edge of it within `reach` metres
+   * (terrain/lampIce.ts, #1233): what its light falls on and where that ends at open water. Null for every other
+   * lamp. Reused: good until the next call.
+   */
+  lampIce?(x: number, y: number, z: number, reach: number): import('./terrain/lampIce').LampIce | null
   /** True inside a roofed cavern, including where the hillside wraps across a world seam. */
   isInsideCavernAt?(x: number, y: number, z: number): boolean
   /** The water at (x, z) and what it can hold (#563 water/waterProperties.ts), written into `out`; null where none or not yet known. */

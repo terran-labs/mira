@@ -33,6 +33,7 @@ import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
 import { LampCaves, type LampCave } from './caves/lampCave'
+import { LampIces, type LampIce } from './lampIce'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
@@ -1562,6 +1563,12 @@ export class ProceduralTerrain implements Terrain {
     return this.lampCaves.find(x, y, z, dirX, dirZ, reach)
   }
   private readonly lampCaves = new LampCaves(this)
+
+  /** See Terrain.lampIce. */
+  lampIce(x: number, y: number, z: number, reach: number): LampIce | null {
+    return this.lampIces.find(x, y, z, reach)
+  }
+  private readonly lampIces = new LampIces(this)
 
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
   viewHeightAt(x: number, z: number, y: number): number {
