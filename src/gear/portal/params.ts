@@ -39,11 +39,12 @@ export function portalReach(range: number): number {
 }
 
 /**
- * Whether this player's gear offers the gateway gun (#1038). Off by default on the owner's word,
+ * Whether this player's gear offers the portal gun (#1038). Off by default on the owner's word,
  * 24 December 2026. Personal on purpose: the room's `portal.allowed` closes every pair and refuses
  * every placement when it is off, while this one only takes the tool out of this player's hands
  * and closes the pair they had open. Pairs other players open are still drawn here and still
- * carry this player. The label uses the word the tool list and the help already use.
+ * carry this player. Hidden, so no settings list shows it: the tool is not open to every player
+ * yet (#1075).
  */
 export const gatewayGunOffered = defineParam<boolean>({
   id: 'gear.gatewayGun',
@@ -51,4 +52,5 @@ export const gatewayGunOffered = defineParam<boolean>({
   group: 'Input',
   scope: 'client',
   default: false,
+  hidden: true,
 })

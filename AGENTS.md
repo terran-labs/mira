@@ -22,7 +22,7 @@ Read the matching domain guide or skill before editing files in that area:
 - **GitHub storytelling and unshipped tracking:** `ops/PROTOCOL.md`, `.claude/skills/mira-github-story/SKILL.md`
 - **Releases, player digests, weekly updates:** `ops/RELEASE.md`, `ops/RELEASE-PERFORMANCE.md`, `release-notes/README.md`, `.claude/skills/mira-release-notes/SKILL.md`
 - **Coordination, machine load, safety:** `ops/PROTOCOL.md`
-- **Decision log and experiment history:** `ops/DECISIONS.md` (archived early snapshots live in `ops/archive/`)
+- **Decision log and experiment history:** `ops/DECISIONS.md` (early snapshots in `ops/archive/`)
 
 Keep one root `AGENTS.md` (no `CLAUDE.md` or `GEMINI.md` shims).
 
@@ -50,7 +50,7 @@ A test earns its place only if its failure means a player hits a bug (`docs/TEST
 Non-violent exploration game: never move, reset, or respawn a player's vehicle because of where they drove (lava, deep water, falls, stuck, upside down).
 
 - Lava and water act by physics only; every vehicle can leave a pool under its own power. King of the Hill counts lava as off-hill without teleporting.
-- `Vehicle.uprightRescue` never fires in or over liquid. Only explicit controls (Flip `U` / touch `FLIP`, Zorb) and in-fiction help (grapple, tow cords, any gateway) may move a player; bot hops never move human-driven vehicles.
+- `Vehicle.uprightRescue` never fires in or over liquid. Only explicit controls (Flip `U` / touch `FLIP`, Zorb) and in-fiction physics help (grapple, bot tow cords, any portal gun) may move a player; bot hops never apply to human-driven vehicles.
 - Reload resumes saved pose (including in liquid); rebuilding the same world reseats at ground or liquid surface (whichever is higher); only changing worlds spawns at a pad.
 - **Better terrain reaches every world**, saves and old links too: no setting, link row or upkeep for old ground (`shared/worldLinkVersion.ts`).
 - Broken-state nets (below world, non-finite, underground tunnel) are bugs when triggered and log via `src/core/rescueLog.ts` (`tests/vehicles2/no-reset.test.ts`).

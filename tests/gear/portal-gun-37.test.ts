@@ -378,7 +378,8 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
 
   it('is off by default for this player only: no rack place, digit, step or key, while another player\'s pair still carries them (#1038)', async () => {
     await initPhysics()
-    expect(gatewayGunOffered.def).toMatchObject({ scope: 'client', default: false })
+    // Hidden: no settings list offers it, because the tool is not open to every player yet (#1075).
+    expect(gatewayGunOffered.def).toMatchObject({ scope: 'client', default: false, hidden: true })
     const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
     const winEvents = new EventTarget()
     vi.stubGlobal('window', winEvents)
