@@ -34,10 +34,10 @@ export interface WhaleVoice {
   breath: number
 }
 
-function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) {
+function animal(top: THREE.Group, mobile: boolean, seed: number, index: number, sun: THREE.Node<'vec3'>) {
   const batch = new FaunaBatch(), palette = seaSkin(mobile)
   const height = surfaceOffsetNode(positionWorld).y, runoff = uniform(0)
-  const model = buildTropicWhale({ mobile, batch, palette, random: randomStream(seed) }, seed, index === 2 ? 'calf' : 'adult', { height, runoff })
+  const model = buildTropicWhale({ mobile, batch, palette, random: randomStream(seed) }, seed, index === 2 ? 'calf' : 'adult', { height, runoff, sun })
   // The batch tests the horizon six metres above the root. Put its
   // anchor high enough that a submerged chest cannot hide a raised head.
   const root = new THREE.Group()
@@ -58,6 +58,7 @@ export class GreatWhales {
   private readonly family: ReturnType<typeof animal>[]
   readonly triangles: readonly number[]
   private sky = new WhaleSky()
+  private readonly sun = uniform(new THREE.Vector3())
   private readonly mist: WhaleBreath
   private readonly head = new THREE.Vector3()
   private readonly at = new THREE.Vector3()
@@ -71,7 +72,7 @@ export class GreatWhales {
   constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea, private readonly game?: object) {
     this.settle(water)
     this.mist = new WhaleBreath(top, mobile, subSeed(data.seed, 10894))
-    this.family = [0, 1, 2].map(i => animal(top, mobile, subSeed(data.seed, 10891 + i), i))
+    this.family = [0, 1, 2].map(i => animal(top, mobile, subSeed(data.seed, 10891 + i), i, this.sun))
     this.triangles = [0, 1, 2].map(level => this.family.reduce((sum, a) => sum + a.batch.triangles[level], 0))
   }
 
@@ -113,6 +114,7 @@ export class GreatWhales {
     this.planned = true
     this.mist.clear()
     const sea = water.sea, sky = this.sky.at(site, size, t)
+    this.sun.value.fromArray(this.sky.sun)
     for (const a of this.family) {
       const { root, model, watch, batch, voice, aim, runoff } = a
       const scale = site.scale * (watch.index === 2 ? .25 : 1)
