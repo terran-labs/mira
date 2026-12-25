@@ -4,8 +4,7 @@
  */
 import { afterAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { momentAt, standBigfoot } from '../../src/dev/theLab/bigfoot'
-import { moments } from '../../src/world/creatures/bigfoot'
+import { momentAt, offered, standBigfoot } from '../../src/dev/theLab/bigfoot'
 
 const camera = new THREE.PerspectiveCamera()
 camera.position.set(-5, 1, 2)
@@ -28,7 +27,7 @@ function measured() {
   return { box, ground: sole.max.y, triangles, middle: box.getCenter(new THREE.Vector3()) }
 }
 
-it.each(moments)('$label, on the ground and in the middle of the picture at every detail', ({ id }) => {
+it.each(offered)('$label, on the ground and in the middle of the picture at every detail', ({ id }) => {
   choice('pose').set(id)
   let before = Infinity
   for (const detail of ['near', 'middle', 'far']) {
@@ -56,8 +55,9 @@ it('starts a chosen moment over without a jump', () => {
     model.object.getObjectByName('Bigfoot')!.traverse(node => { if (!(node as THREE.Mesh).isMesh) all.push(...new THREE.Vector3().setFromMatrixPosition(node.matrixWorld).toArray()) })
     return all
   }
-  // Standing goes there and back. The other two go back to their beginning: the last moment before that, against the first.
-  for (const id of ['walk', 'look']) {
+  // Standing goes there and back. The others go back to their beginning: the last moment before that, against the first.
+  for (const { id } of offered) {
+    if (id === 'stand') continue
     let lasts = .001
     while (momentAt(id, lasts + .001) > momentAt(id, lasts)) lasts += .001
     expect(momentAt(id, lasts) - momentAt(id, 0), `${id}, seconds`).toBeGreaterThan(1)

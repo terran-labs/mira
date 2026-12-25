@@ -14,17 +14,21 @@ const LEVELS = ['near', 'middle', 'far'] as const
 /** One step of each foot at full stride, seconds. A moment that starts over after whole ones does so in the same step. */
 const { stride, speed } = bigfootSpecies(STUDY).walk, CYCLE = stride / speed
 const LAST = moments[moments.length - 1].to
+/**
+ * The moments to choose from. Walking alone is not one of them yet: he breathes on a clock of his own, so a walk that
+ * starts over after whole steps jumps by 45 mm. He walks in the look back, and when each is shown in turn.
+ */
+export const offered = moments.filter(({ id }) => id !== 'walk')
 
 /**
- * Seconds of his walk shown after `t` on the stand. Standing goes there and back. His first steps are short, so the
- * walk that is shown over and over is the one he goes on with after the look back, at full stride.
+ * Seconds of his walk shown after `t` on the stand. Standing goes there and back, the look back starts over in the same step.
  */
 export function momentAt(id: string, t: number): number {
   const one = moments.find(each => each.id === id)
   if (!one) return t % LAST
   const { from, to } = one, long = to - from
   if (id === 'stand') return from + long - Math.abs(t % (2 * long) - long)
-  return id === 'walk' ? LAST + t % CYCLE : from + t % (Math.ceil(long / CYCLE) * CYCLE)
+  return from + t % (Math.ceil(long / CYCLE) * CYCLE)
 }
 
 export function standBigfoot(camera: THREE.Object3D): Model {
@@ -61,7 +65,7 @@ export function standBigfoot(camera: THREE.Object3D): Model {
     object, radius: .84 * radius, dry: true,
     get daylight() { return night ? 0 : .9 },
     choices: () => [
-      { id: 'pose', label: 'Pose', value: chosen, options: [{ value: '', label: 'Each in turn' }, ...moments.map(({ id, label }) => ({ value: id, label }))],
+      { id: 'pose', label: 'Pose', value: chosen, options: [{ value: '', label: 'Each in turn' }, ...offered.map(({ id, label }) => ({ value: id, label }))],
         set(value) { chosen = value; shown = 0; show() } },
       { id: 'detail', label: 'Detail', value: LEVELS[level], options: [{ value: 'near', label: 'Near' }, { value: 'middle', label: 'Middle' }, { value: 'far', label: 'Far' }],
         set(value) { level = Math.max(0, LEVELS.indexOf(value as typeof LEVELS[number])) as 0 | 1 | 2; walker.setLevel(level); show() } },
