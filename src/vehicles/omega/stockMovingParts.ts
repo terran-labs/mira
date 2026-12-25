@@ -176,7 +176,7 @@ function spin(
       })
     )
   }
-  // The profile with an inward radial normal is the rim barrel, visible inside the tire.
+  // Keep the same winding through the transition between ring resolutions.
   for (let i = 1; i < rings.length; i++) {
     const a = rings[i - 1], b = rings[i]
     if (a.length !== b.length) {
@@ -239,18 +239,17 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
     [24, 12, 24],
     0,
     0,
-    true
+    !web
   )
-  spin(
-    p,
-    'matte',
-    [
-      [rim - 0.03, face + 0.05],
-      [0.095, face + 0.1],
-      [0, face + 0.055]
-    ],
-    12
-  )
+  if (web) {
+    // The old bowl faces the chassis. Spend its 36 triangles on a hub reaching
+    // the half-shaft. Reuse the 18 hidden stud bases for both sides of the disc.
+    const rotor = face + 0.08
+    spin(p, 'wheel', [[0, face + 0.052], [0.096, face + 0.052], [0.096, 0.064], [0, 0.064]], 9)
+    spin(p, 'silver', [[0.084, rotor], [0.174, rotor], [0.174, rotor + 0.022], [0.084, rotor + 0.022]], 12)
+  } else {
+    spin(p, 'matte', [[rim - 0.03, face + 0.05], [0.095, face + 0.1], [0, face + 0.055]], 12)
+  }
   const inner = rim - 0.028,
     outer = rim + 0.022,
     proud = face - 0.014
@@ -265,19 +264,13 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
     ],
     12
   )
+  function stud(role: string, tip: number, radius: number, base: number, angle: number, offset: number) {
+    const profile = [[0, tip], [radius, base]]
+    if (!web) profile.push([0, base])
+    spin(p, web ? 'silver' : role, profile, 4, angle, offset)
+  }
   for (let k = 0; k < 12; k++)
-    spin(
-      p,
-      'wheel',
-      [
-        [0, proud - 0.007],
-        [0.009, proud - 0.001],
-        [0, proud - 0.001]
-      ],
-      4,
-      (k * tau) / 12,
-      (inner + outer) / 2
-    )
+    stud('wheel', proud - 0.007, 0.009, proud + (web ? 0.001 : -0.001), (k * tau) / 12, (inner + outer) / 2)
   if (web) {
     for (const blade of radialWeb(face, .038, inner + .01, web)) p.rings('wheel', blade, 24)
   }
@@ -300,18 +293,7 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
         0
       )
     }
-    spin(
-      p,
-      'gloss',
-      [
-        [0, face + 0.03],
-        [0.013, face + 0.055],
-        [0, face + 0.055]
-      ],
-      4,
-      ((k + 0.5) * tau) / 6,
-      0.07
-    )
+    stud('gloss', face + 0.03, 0.013, face + 0.055, ((k + 0.5) * tau) / 6, 0.07)
   }
   spin(
     p,
