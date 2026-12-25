@@ -86,8 +86,8 @@ import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineVa
 import { HeightSampler, sealSeam } from './sampler'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
 
-/** A landlocked world's sea, metres: under any ground or carve. */
-const LANDLOCKED_SEA = -10_000
+/** The sea of a world that has none, metres: under any ground or carve. */
+const NO_SEA = -10_000
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
@@ -2383,11 +2383,12 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /**
-   * The sea's level for the liquid lookups: a landlocked world (#762) has none, so its sea lies far
-   * below any ground or carve and no cell anywhere is sea.
+   * The sea's level for the liquid lookups: a landlocked world (#762) and a dry one have none, so their
+   * sea lies far below any ground or carve and no cell anywhere is sea. The Moon's deepest craters reach
+   * under its own sea setting, and the lookups found water there that nobody could see (#1225).
    */
   private seaHere(): number {
-    return isLandlocked(this.data.settings) ? LANDLOCKED_SEA : seaLevel()
+    return this.data.settings.dry > 0 || isLandlocked(this.data.settings) ? NO_SEA : seaLevel()
   }
 
   private waterLevelMapSteps(version: number): Generator<void, number> {
