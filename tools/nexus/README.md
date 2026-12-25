@@ -76,11 +76,12 @@ stays, a large one without its pictures after two days. `~/mira-queue/tidied.tsv
 in the command of a job that compares with an old picture. Held by `tests/tidy.sh`.
 
 **An archive over 10 MB keeps its pictures 48 hours.** That is the owner's answer of 24 December 2026: some 600 such archives held 41 of the
-43 GiB of results, and the disk had a day left. After that `<id>.tgz` keeps its name, its logs, its tables and its `.json` (up to 5 MB of them), byte for byte,
-and loses pictures, clips and packed builds for good. `out/PICTURES-REMOVED.txt` in it lists them and says how the job was asked for;
-`~/mira-queue/pictures-removed.tsv` has the old sha256. Smaller archives keep everything. So pull or post what you want to show within
-two days. A waiting job that names an archive, or the folder it was made of, holds it. If an archive is the only copy of something, or you need it
-longer, keep it:
+43 GiB of results, and the disk had a day left. After that `<id>.tgz` loses its pictures and clips for good, told by the endings that `PICTURES` in
+`nexus-tidy.py` lists. Everything else in it stays, whatever its ending, and so does its name. `PICTURES-REMOVED.txt`, then the first file in it,
+lists what went and says how the job was asked for; `~/mira-queue/pictures-removed.tsv` has the old sha256. Smaller archives keep everything. So pull
+or post what you want to show within two days. A waiting job that names an archive, or the folder it was made of, holds it, but a script inside the
+commit is not read: if one needs an old archive, name that in the command. If an archive is the only copy of something, or you need it longer,
+keep it:
 
     python3 ~/mira-runner/nexus-queue.py keep --by <thread id> <job id>[=<sha256>] ... -- <why>
     python3 ~/mira-runner/nexus-queue.py keep --by <thread id> --release <job id> ... -- <why>

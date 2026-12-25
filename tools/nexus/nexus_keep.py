@@ -21,7 +21,8 @@ from pathlib import Path
 
 ROOT = Path.home() / 'mira-queue'
 RESULTS, LIST = ROOT / 'results', ROOT / 'keep.jsonl'
-NOTE = 'out/PICTURES-REMOVED.txt'  # what nexus-tidy.py leaves in an archive in place of its pictures
+NOTE = 'PICTURES-REMOVED.txt'  # the first file in an archive whose pictures nexus-tidy.py took out
+RESULT = r'\d{4}-\d{6}-[a-z]+-[0-9a-z~]+'  # the id of a job, and so the name of its result
 BIG = int(os.environ.get('NEXUS_TIDY_BIG') or 10 << 20)
 
 
@@ -35,8 +36,10 @@ def locked():
 
 def kept():
     """{file: {thread: what it said}}. An error when there is no list or a line cannot be read: whoever removes something must stop then."""
-    held = {}
-    for line in LIST.read_text().splitlines():
+    held, lines = {}, LIST.read_text().splitlines()
+    if not lines:
+        raise ValueError('it is empty, and nobody empties it: a release is a line of its own')
+    for line in lines:
         said = json.loads(line)
         if said.get('released'):
             held.get(said['file'], {}).pop(said['by'], None)
@@ -51,11 +54,10 @@ def sha256(path):
 
 
 def is_thin(path):
-    if path.suffix != '.tgz' or path.stat().st_size > BIG:
-        return False
     try:
         with tarfile.open(path) as tar:
-            return NOTE in tar.getnames()
+            first = tar.next()
+            return bool(first) and first.name == NOTE
     except (OSError, EOFError, tarfile.TarError):
         return False
 
@@ -81,9 +83,12 @@ def main(args):
     if not re.fullmatch(r'[\w-]{8,}', by) or not names or not why:
         sys.exit(__doc__)
     with locked():
-        held, wrong, new = kept() if LIST.exists() else {}, [], []
+        try:
+            held, wrong, new = kept() if LIST.exists() else {}, [], []
+        except (ValueError, KeyError) as e:
+            sys.exit(f'{LIST} cannot be read ({e}). Nothing was changed, and no archive loses its pictures while it is so. Tell the queue lead')
         for said in names:
-            m = re.fullmatch(r'(\d{4}-\d{6}-[a-z]+-[0-9a-z~]+?)(\.tgz|\.txt)?(?:=([0-9a-f]{64}))?', said)
+            m = re.fullmatch(r'(' + RESULT + r')(\.tgz|\.txt)?(?:=([0-9a-f]{64}))?', said)
             if not m:
                 wrong.append(f'{said!r} is not the name of a result')
                 continue
