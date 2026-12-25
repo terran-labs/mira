@@ -34,8 +34,10 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
     },
   }
   part(ctx,body,'Breast and wings',skin,(s,tier) => {
-    cover.breast(s,tier,wings.map(w => w.socket))
-    for (const w of wings) w.draw(s,tier)
+    // Keep the whole shoulder at one resolution, including its socket.
+    const detail = ctx.mobile && !tier ? 1 : tier
+    cover.breast(s,detail,wings.map(w => w.socket))
+    for (const w of wings) w.draw(s,detail,tier === 2)
   })
 
   // A narrow shoulder overlaps the innermost secondaries. The
@@ -43,7 +45,8 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
   for (const [i,side] of sides.entries()) {
     const arm = wings[i].hold
     part(ctx,body,'Shoulder feathers',fixed(arm.root,arm.bones[0]),(s,tier) => {
-      s.loft(sections(tier,[[-.171,.034,0,.004,.061],[-.134,.041,0,.012,.101],
+      const detail = ctx.mobile && !tier ? 1 : tier
+      s.loft(sections(detail,[[-.171,.034,0,.004,.061],[-.134,.041,0,.012,.101],
         [-.065,.046,0,.023,.126],[.017,.044,0,.027,.125],
         [.096,.038,0,.019,.11],[.121,.033,0,.007,.074]],[2,3],[3]),
       (p,top,f) => {
@@ -54,33 +57,50 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
         // These are the brown scapulars even where the patch curls
         // under. The pale lining belongs to the wing beneath them.
         return plum.wing(Math.abs(p.z),(.15-p.x)/.31,bib ? 1 : top).multiplyScalar(.98 + .06*row)
-      },{ rings: (bib ? [10,6,6] : [10,5,3])[tier], steps: 1, fixedUp: [0,1,0] })
-    })
+      },{ rings: (bib ? [10,6] : [10,5])[detail], steps: 1, fixedUp: [0,1,0] })
+    },false,2)
   }
   // Four overlapping rows of long coverts slide out of the flanks over
   // the packed secondaries. The actual wing still supplies the crossed tips.
   part(ctx,stack,'Long coverts',fixed(spine.root,stack),(s,tier) => {
-    for (const side of sides) for (let i = 0; i < 4; i++) {
-      const row = (i-1.5)/1.5
+    if (tier === 2) {
+      // One feather bed carries the tern's crossed tips. Keep two arched
+      // beds on the booby to cover the pale underside of the folded arm.
+      if (bib) for (const side of sides) {
+        s.loft([[-.652,.018,side*.021,.002,.002],[-.24,.008,side*.1,.056,.03],
+          [-.086,.014,side*.124,.052,.027],[-.005,.031,side*.077,.011,.008]],
+        (_,h,f,t) => cover.feather(h,0,t),{ rings: 3, steps: 1, fixedUp: [0,1,0] })
+      } else {
+        s.loft([[-.652,.018,0,.004,.024],[-.005,.031,0,.045,.105]],
+          (_,h,f,t) => cover.feather(h,0,t),{ rings: 3, steps: 1 })
+      }
+      return
+    }
+    const count = tier ? 1 : ctx.mobile ? 2 : 4
+    for (const side of sides) for (let i = 0; i < count; i++) {
+      const row = count === 4 ? (i-1.5)/1.5 : (2*i+1-count)/count
+      const tip = count === 4 ? -.498-.019*i : -.555+.019*(count-1-i)
       // On the brown wing bring the roots together in one arc over the
       // leading edge, before the four tips divide above the tail.
       const section = (x: number, y: number, z: number, width: number, depth: number) =>
         [x-.097-.022*bib*row*row*smooth(x,-.03,.09),y+row*width,
-          side*(z-.42*depth*row*row+.026*bib*smooth(x,-.104,.043)),.46*width,depth]
+          side*(z-.42*depth*row*row+.026*bib*smooth(x,-.104,.043)),(count === 4 ? .46 : 1.4/count)*width,depth]
       // Keep the arch over the shoulder even in the distant silhouette.
       // A straight cut from the flank to the tip exposes the pale lining.
-      s.loft(sections(tier,[section(-.498-.019*i,.018,.021,.002,.002),
+      s.loft(sections(tier,[section(tip,.018,.021,.002,.002),
         section(-.417,.011,.051,.019,.013),section(-.327,.003,.078,.029,.018),
         section(-.229,.002,.094,.042,.021),section(-.143,.008,.104,.05,.022),
         section(-.056,.009,.106,.052,.021),section(.011,.014,.098,.047,.018),
         section(.059,.023,.078,.036,.013),section(.092,.031,.051,.011,.004)],
-        bib ? [2,4,5,6,7] : [2,4,6],bib ? [4,5,6,7] : [4]),
+        bib ? [2,4,5,6,7] : [2,4,6],[]),
       (v,h,f,t) => cover.feather(h,row,t),
-      { rings: [7,4,bib ? 4 : 3][tier], steps: 1, fixedUp: [0,1,0] })
+      { rings: tier ? 4 : ctx.mobile ? 5 : 7, steps: 1, fixedUp: [0,1,0] })
     }
   })
   return (p: BirdPose, ripple: number, brake: number) => {
-    const closed = smooth(1-p.spread,.52,1)*(1-brake)
+    // A dive packs the arm even if the flight pose still asks for spread.
+    const open = 1-p.tuck
+    const closed = smooth(1-p.spread*open,.52,1)*(1-brake*open)
     stack.scale.set(.36+(.5+.14*cover.extraReach)*closed,.53+.47*closed,.43+.57*closed)
     for (const [i,w] of wings.entries()) {
       w.move(p,ripple,brake)

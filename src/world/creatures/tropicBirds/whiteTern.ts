@@ -54,38 +54,46 @@ function face(ctx: Coat, head: Group, frame: Group) {
   part(ctx,head,'Crown and cheeks',bone,(s,tier) => {
     s.loft(sections(tier,[[-.095,0,0,.015,.018],[-.071,.004,0,.049,.051],[-.034,.005,0,.069,.069],
       [.004,.006,0,.074,.072],[.035,.004,0,.07,.068],[.059,0,0,.058,.056],
-      [.078,-.006,0,.036,.035],[.088,-.01,0,.016,.021]],[1,2,3,4,5,6],[2,4,5]),
-    plum.face,{ rings: [36,10,8][tier], steps: tier ? 1 : 2, fixedUp: [0,1,0] })
+      [.078,-.006,0,.036,.035],[.088,-.01,0,.016,.021]],[1,2,3,4,5,6],[3]),
+    plum.face,{ rings: [ctx.mobile ? 18 : 36,8,4][tier], steps: tier || ctx.mobile ? 1 : 2, fixedUp: [0,1,0] })
   })
   const blue = color(plum.cere), ink = color(0x131723)
   part(ctx,head,'Bill and eyes',bone,(s,tier) => {
     s.loft(sections(tier,[[base,-.01,0,.021,.031],[.09,-.009,0,.018,.024],
       [.119,-.009,0,.013,.016],[.169,-.005,0,.006,.008],[tip,-.002,0,.001,.001]],[2],[2]),
     (_,top,side,t) => mix(blue,ink,smooth(t,.08,.76)).multiplyScalar(.93+.29*top),
-    { rings: [20,6,3][tier], steps: 1 })
+    { rings: tier ? 6 : ctx.mobile ? 10 : 20, steps: 1 })
     for (const side of sides) {
       // Turn a round eye slightly forward. One narrow ring of dark
       // feathers surrounds the iris, with no raised brow above it.
       const ring = (d: number, r: number) => [.032+.41*d,.012+.09*d,side*(.066+.908*d),r]
       s.loft(sections(tier,[ring(-.008,.017),ring(-.002,.022),ring(.001,.022),ring(.002,.0195),
         ring(.005,.0165),ring(.007,.011),ring(.008,.002)],[2,4],[2]),
-      (_,h,f,t) => color(tier === 2 ? 0x171826 : t < .47 ? 0x39353e : t < .6 ? plum.iris : 0x080e15),
-      { rings: [18,7,7][tier], steps: 1, axis: [-side*.908,0,.41] })
+      (_,h,f,t) => color(t < .47 ? 0x39353e : t < .6 ? plum.iris : 0x080e15),
+      { rings: tier ? 5 : ctx.mobile ? 12 : 18, steps: 1, axis: [-side*.908,0,.41] })
       if (tier) continue
       s.oval([.04,.019,side*.0705],[.0026,.0026,.002],0xfff9ef,0,6)
       s.oval([.099,-.004,side*.021],[.006,.0016,.0016],ink,-.08,4)
     }
-  },true)
+  },true,2)
   part(ctx,jaw,'Lower bill',fixed(frame,jaw),(s,tier) => {
+    if (tier === 2) {
+      s.loft([[0,.007,0,.021,.031],[plum.bill,.015,0,.001,.001]],ink,{ rings: 3, steps: 1 })
+      return
+    }
     s.loft(sections(tier,[[0,0,0,.012,.025],[.041,-.003,0,.007,.017],
       [.086,.003,0,.004,.01],[plum.bill-.004,.013,0,.001,.001]],[1],[]),
-    ink,{ rings: [14,5,3][tier], steps: 1 })
+    ink,{ rings: tier ? 4 : ctx.mobile ? 8 : 14, steps: 1 })
   },true)
   part(ctx,lids,'Blink',fixed(frame,lids),(s,tier) => {
+    if (tier === 2) {
+      s.tube([[0,-.02,-.079,.018],[0,-.02,.079,.018]],ink,3,1)
+      return
+    }
     for (const side of sides) {
       s.loft(sections(tier,[[0,0,side*.068,.012,.005],[0,-.015,side*.078,.023,.007],
         [0,-.026,side*.079,.023,.007],[0,-.042,side*.069,.014,.006]],[1],[1]),
-      pearl,{ rings: [8,4,3][tier], steps: 1, fixedUp: [1,0,0] })
+      pearl,{ rings: tier ? 4 : ctx.mobile ? 6 : 8, steps: 1, fixedUp: [1,0,0] })
     }
   })
   return { beakTip, jaw, lids }
@@ -97,18 +105,38 @@ function fork(ctx: Coat, body: Group) {
   // Twelve vanes. The middle pair end first, the outer pair form
   // two fine points even when the fan closes under the folded hands.
   part(ctx,fan,'Forked tail',hold,(s,tier) => {
-    for (let i = 0; i < 12; i++) {
-      const f = (i-5.5)/5.5, z = f*plum.fan
+    if (tier === 2) {
+      // The two outer points keep the depth of the notch, even in silhouette.
+      for (const side of sides) {
+        s.loft([[-.317,-.004,0,.005,.002],[.012,0,0,.014,.061]],(p,h,f,t) => {
+          const outer = .5 + side*f/Math.sqrt(3)
+          p.x += (1-t)*outer*plum.wedge
+          p.z = side*outer*plum.fan*(1-.82*t)
+          return plum.tail(p,h,f,t)
+        },{ rings: 3, steps: 1, fixedUp: [0,1,0] })
+      }
+      return
+    }
+    const count = tier ? 4 : ctx.mobile ? 8 : 12
+    for (let i = 0; i < count; i++) {
+      const half = (count-1)/2, f = (i-half)/half, z = f*plum.fan
       const end = -.317 + plum.wedge*f**4
       const y = .008 - .012*f*f
-      s.loft(sections(tier,[[end,y,z,.001,tier ? .018 : .005],[end+.025,y,.96*z,.005,.026],
+      s.loft(sections(tier,[[end,y,z,.001,tier ? .082 : ctx.mobile ? .024 : .005],[end+.025,y,.96*z,.005,.026],
         [end*.74,y+.006,z*.78,.009,.035],[end*.36,y+.004,z*.47,.013,.026],
-        [.012,0,z*.18,.014,.016]],[2],[2]),(v,h,edge,t) =>
-        plum.tail(v,h,edge,t).multiplyScalar(1.12-.22*edge*edge),{ rings: [6,4,3][tier], steps: 1 })
+        [.012,0,z*.18,.014,.016]],[2],[]),(v,h,edge,t) => {
+        // Broader groups overlap inward, without widening the outer fork.
+        const group = Math.abs(f) === 1 ? 1 : 0
+        if (tier || ctx.mobile) {
+          const width = (.035 + (tier ? .054 : .011))*(1-.62*t)
+          v.z = z*(1-.82*t) + edge*width*(1-group*.5) - group*f*width*.5
+        }
+        return plum.tail(v,h,edge,t).multiplyScalar(1.12-.22*edge*edge)
+      },{ rings: tier ? 4 : ctx.mobile ? 5 : 6, steps: 1 })
     }
   })
   return (p: BirdPose, brake: number) => {
-    fan.scale.z = .25 + .75*Math.max(brake,p.tail)
+    fan.scale.z = .25 + .75*Math.max(brake,p.tail)*(1-p.tuck)
     fan.rotation.set(p.tailTwist,0,p.tailPitch + .23*brake - .17*(1-p.level) + .034*p.flap,'ZXY')
   }
 }
@@ -123,7 +151,7 @@ function leg(ctx: Coat, body: Group, side: number) {
   solveLimb(bones,frame,lengths,goal)
   part(ctx,upper,'Flank',fixed(frame,upper),(s,tier) => {
     s.loft(sections(tier,[[0,0,0,.023,.02],[0,-.034,0,.018,.016],[0,-.054,0,.009,.008],
-      [0,-.064,0,.007,.007]],[1],[]),pearl,{ rings: [9,4,3][tier], steps: tier ? 1 : 2 })
+      [0,-.064,0,.007,.007]],[1],[]),pearl,{ rings: [ctx.mobile ? 6 : 9,4,3][tier], steps: tier || ctx.mobile ? 1 : 2 })
   })
   part(ctx,lower,'Shank',fixed(frame,lower),(s,tier) => {
     s.tube(sections(tier,[[0,0,0,.008],[0,-.018,0,.007],[0,-.044,0,.0055],[0,-lengths.lower,0,.007]],[],[]),
@@ -133,14 +161,18 @@ function leg(ctx: Coat, body: Group, side: number) {
   part(ctx,foot,'Web and heel',fixed(frame,foot),(s,tier) => {
     s.tube(sections(tier,[[.018,0,0,.006],[0,0,0,.006],[-.021,-.008,0,.004],
       [-.027,-.021,0,.003],[-.023,-.03,0,.001]],[2],[]),plum.leg,tier ? 3 : 5,1)
-    s.loft(sections(tier,[[0,-.002,0,.003,.006],[.018,-.002,0,.002,.014],[.025,-.003,0,.001,.016]],[],[]),
+    if (tier !== 2) s.loft(sections(tier,[[0,-.002,0,.003,.006],[.018,-.002,0,.002,.014],[.025,-.003,0,.001,.016]],[],[]),
       0xdecda0,{ rings: tier ? 3 : 6, steps: 1 })
   })
   part(ctx,toes,'Three front toes',fixed(frame,toes),(s,tier) => {
+    if (tier) {
+      s.loft([[-.012,0,0,.004,.006],[.045,-.023,0,.002,.027]],plum.leg,{ rings: 3, steps: 1 })
+      return
+    }
     for (const i of [-1,0,1]) {
       const x = .047 - .011*Math.abs(i), w = i*.024
       s.tube(sections(tier,[[-.012,0,w*.2,.004],[0,0,w*.55,.004],[x*.62,-.006,w,.0034],
-        [x*.88,-.014,w,.0026],[x*.96,-.023,w,.0007]],[2],[]),plum.leg,tier ? 3 : 5,1)
+        [x*.88,-.014,w,.0026],[x*.96,-.023,w,.0007]],[2],[]),plum.leg,ctx.mobile ? 3 : 5,1)
     }
   })
   return (p: BirdPose) => {
@@ -180,8 +212,8 @@ export function whiteTern(ctx: Coat, root: Group): BirdModel & { pose(p: TernPos
         [.143,.008,0,.084,.081],[.159,.014,0,.079,.075],
         [.182,.022,0,.074,.071],[.204,.03,0,.073,.071],
         [.221,.035,0,.075,.072],[.236,.039,0,.074,.071],[.252,.04,0,.049,.045],
-      ],[2,4,5,6,7,8,10,12,13,15],[4,6,7,8,10,13,15]),plum.breast,
-      { rings: [22,12,8][tier], steps: 1, fixedUp: [0,1,0], sockets })
+      ],[4,6,7,8,10,13,15],[4,7,8,13]),plum.breast,
+      { rings: [22,8,6][tier], steps: 1, fixedUp: [0,1,0], sockets })
     },
     feather: (h,row,t) => mix(pearl,white,.47+.36*h+.1*row).multiplyScalar(.96+.04*t-.093*h*h),
   })

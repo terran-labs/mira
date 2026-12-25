@@ -53,8 +53,11 @@ export interface BoobyPose {
   /** Strength changes the size of the gesture, never its clock. */
   strength?: number
   answer?: boolean
-  /** Walk strength and phase, in radians for a full left and right step. */
+  /** The planted foot travels back in proportion to walk. Advance the root by
+   * model.strideLength * walk metres per cycle to keep that foot still.
+   * The model already includes body length. Sleep fades the walk to zero. */
   walk?: number
+  /** Phase in radians. One turn includes both the left and right steps. */
   stride?: number
   /** Turn toward the other bird. Positive looks toward +Z. */
   look?: number
@@ -82,9 +85,9 @@ function neckAndFace(ctx: Coat, body: Group, sex: Sex) {
   part(ctx,head,'Crown and cheeks',skull,(s,tier) => {
     s.loft(sections(tier,[[-.077,0,0,.016,.013],[-.066,.006,0,.043,.041],[-.04,.008,0,.061,.055],
       [-.003,.009,0,.066,.058],[.026,.007,0,.059,.055],[.049,.002,0,.043,.039],
-      [.066,-.005,0,.028,.026]],[1,2,3,4,5],[2,3,4]),(p,h,f,t) =>
+      [.066,-.005,0,.028,.026]],[1,2,3,4,5],[3]),(p,h,f,t) =>
       mix(plum.face(p,h,f,.64+.36*t),ivory,1-smooth(h,-.85,-.25)),
-    { fixedUp: [0,1,0], rings: [44,14,8][tier], steps: tier ? 1 : 2 })
+    { fixedUp: [0,1,0], rings: [ctx.mobile ? 20 : 44,9,4][tier], steps: tier || ctx.mobile ? 1 : 2 })
   })
   const jaw = joint(head,'Lower bill',.035,-.018)
   const lids = joint(head,'Eyelids',.024,.022)
@@ -93,39 +96,48 @@ function neckAndFace(ctx: Coat, body: Group, sex: Sex) {
     s.loft(sections(tier,[[.025,-.003,0,.021,.038],[.05,-.002,0,.032,.039],[.085,-.004,0,.026,.03],
       [.149,-.01,0,.016,.018],[.193,-.016,0,.008,.009],[plum.tip!,-.026,0,.001,.001]],[1,2,3,4],[1,3]),
     (_,h,f,t) => mix(mix(dark,bill,.62+.34*h),pearl,.45*smooth(h,.56,1)+.19*t),
-    { rings: [14,8,5][tier], steps: tier ? 1 : 2, fixedUp: [0,1,0] })
+    { rings: [ctx.mobile ? 10 : 14,6][tier], steps: tier || ctx.mobile ? 1 : 2, fixedUp: [0,1,0] })
     for (const side of sides) {
-      s.loft(sections(tier,[[.003,.007,side*.054,.005,.003],[.024,.003,side*.052,.021,.008],
+      if (!tier) s.loft(sections(tier,[[.003,.007,side*.054,.005,.003],[.024,.003,side*.052,.021,.008],
         [.048,-.004,side*.039,.021,.01],[.076,-.01,side*.029,.011,.005]],[1,2],[1]),
-      (_,h) => mix(dark,bill,.52+.4*h),{ rings: [9,6,4][tier], steps: tier ? 1 : 2 })
+      (_,h) => mix(dark,bill,.52+.4*h),{ rings: ctx.mobile ? 6 : 9, steps: ctx.mobile ? 1 : 2 })
       // Lay the iris, soft limbus and pupil on one continuous dome.
       // Stacking three small globes made the pupil's rim saw through the iris.
       const pupil = sex === 'male' ? .0043 : .008
       const eye = (r: number, d: number) => [.025+.32*d,.009,side*(.055+d),r]
       s.loft(sections(tier,[eye(.0118,-.004),eye(.0122,.002),eye(.0114,.005),
         eye(.0104,.006),eye(.0096,.0066),eye(pupil+.0004,.0083),
-        eye(pupil-.0003,.0086),eye(.0004,.0091)],[1,3,4,5,6],[1,4,6]),
+        eye(pupil-.0003,.0086),eye(.0004,.0091)],[3,5,6],[]),
       (_,h,f,u) => {
-        const band = Math.round(u*[7,6,4][tier])
+        const band = Math.round(u*(tier ? 4 : 7))
         if (band <= (tier ? 1 : 2)) return mix(dark,color(0x191c2b),.55)
-        if (u > .8 || (tier === 2 && band === 3)) return color(0x0c111d)
+        if (u > .8 || (tier && band === 3)) return color(0x0c111d)
         return mix(color(0xb79b59),color(plum.iris),.84+.14*h)
-      },{ rings: [24,10,7][tier], steps: 1, axis: [-side,0,.32] })
+      },{ rings: tier ? 6 : ctx.mobile ? 12 : 24, steps: 1, axis: [-side,0,.32] })
       if (!tier) s.oval([.029,.012,side*.064],[.0014,.0014,.0008],0xfffaed,0,7)
     }
-  },true)
+  },true,2)
   part(ctx,jaw,'Mandible',fixed(frame,jaw),(s,tier) => {
+    if (tier === 2) {
+      // One blue wedge reaches the same bill tip when the gape is subpixel.
+      s.loft([[0,.015,0,.031,.037],[plum.tip!-.035,-.008,0,.001,.001]],bill,{ rings: 3, steps: 1 })
+      return
+    }
     s.loft(sections(tier,[[0,0,0,.016,.037],[.051,-.006,0,.011,.028],[.125,-.007,0,.006,.015],
       [.173,-.008,0,.001,.002]],[1,2],[1]),(_,h) => mix(bill,dark,smooth(h,.25,.93)),
-    { rings: [10,6,4][tier], steps: 1 })
+    { rings: tier ? 4 : 10, steps: 1 })
   },true)
   part(ctx,lids,'Blink',fixed(frame,lids),(s,tier) => {
+    if (tier === 2) {
+      s.tube([[0,-.013,-.065,.011],[0,-.013,.065,.011]],dark,3,1)
+      return
+    }
     for (const side of sides) {
       s.loft(sections(tier,[[0,.005,.055*side,.012,.005],[0,-.006,.064*side,.016,.006],
         [0,-.013,.065*side,.017,.006],[0,-.014,.065*side,.017,.006],
-        [0,-.021,.063*side,.015,.006],[0,-.029,.053*side,.01,.004]],[1,2,4],[2]),
+        [0,-.021,.063*side,.015,.006],[0,-.029,.053*side,.01,.004]],[2],[]),
       (_,h,f,t) => t>.39 && t<.61 ? dark : mix(pearl,bill,.68),
-      { rings: [10,6,4][tier], steps: 1, fixedUp: [1,0,0] })
+      { rings: tier ? 4 : ctx.mobile ? 6 : 10, steps: 1, fixedUp: [1,0,0] })
     }
   })
   return { neck, head, jaw, lids, beakTip, coat }
@@ -155,7 +167,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
         [.042,.251,.186,.146,.059],[.038,.27,.168,.19,.057],
         [.039,.288,.159,.23,.056],[.051,.304,.158,.271,.052],
         [.081,.315,.145,.307,.038],
-      ],[2,4,5,6,7,8,10,12,14,16,18,19,20,21],[4,6,7,9,12,15,17,19,21])
+      ],ctx.mobile ? [4,6,7,9,12,15,17,19,21] : [2,4,5,6,7,8,10,12,14,16,18,19,20,21],[4,7,9,13,17,20])
       const profile = rings.map((r,i) => [i*.74/(rings.length-1),0,0,.01,r[4]])
       s.loft(profile,(p,h,f,t) => {
         const [u,v,x,y] = rings[Math.round(t*(rings.length-1))]
@@ -165,7 +177,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
         const bib = plum.breast(p,h,f,t)
         const neck = smooth(p.y,.087,.257)
         return mix(bib,streaks(p,h,f,neck),neck*smooth(h,-.73,.55))
-      },{ rings: [44,12,8][tier], steps: 1, fixedUp: [0,1,0], sockets })
+      },{ rings: [44,ctx.mobile ? 8 : 12,6][tier], steps: 1, fixedUp: [0,1,0], sockets })
     },
     feather: (h,row,t) => mix(mix(umber,cocoa,.25+.69*t),biscuit,
       smooth(t,.55,.94)*(.16+.14*h+.07*row)).multiplyScalar(1-.28*h*h),

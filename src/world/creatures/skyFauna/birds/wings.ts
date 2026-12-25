@@ -155,13 +155,14 @@ export function wing(body: Group, side: number, plum: Plumage) {
     })
   }
 
-  function draw(s: Sculpt, tier: Tier) {
+  function draw(s: Sculpt, tier: Tier, jointsOnly = false) {
     const { outline, split, tips } = plum
     const axis: [number, number, number] = [-side, 0, 0]
     const stations = [rootAt, elbowAt, wristAt, split]
     // The pointed wing has no separated fingers. Spend those distant
     // triangles on the long curve from the wrist to its single tip.
-    const far = tips.length ? [1,1,1] : [1,2,3]
+    // For the smallest distant birds keep just the joints and the tip.
+    const far = tips.length || jointsOnly ? [1,1,1] : [1,2,3]
     const cuts = tier === 2 ? far : tier ? [3,4,4] : [8,12,14]
     const lastSecondary = tips.length ? split : .7
     const rootBack = tier === 2 ? -.004 : .004 - .005*(1-smooth(reach,.9,1.12))
