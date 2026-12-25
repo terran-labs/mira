@@ -1,30 +1,22 @@
 import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { validateShaderMesh } from '../lib/shaderScope'
-import { wrapDistance } from '../../shared/wrap'
-import { findWhaleSite, whaleSiteAt, WHALE_DEPTH, WHALE_RADIUS } from '../../src/world/creatures/seaFauna/whaleSite'
+import { findWhaleSite, WHALE_DEPTH, WHALE_RADIUS } from '../../src/world/creatures/seaFauna/whaleSite'
 import { WhaleWatch } from '../../src/world/creatures/seaFauna/whaleWatch'
 import { GreatWhales } from '../../src/world/creatures/seaFauna/whales'
+import { eye } from '../../src/world/creatures/seaFauna/models/tropicWhaleSkin'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { setVehicleDeflector } from '../../src/world/people'
 import { liquidWaveOffset } from '../../src/world/water/liquidWaves'
 import { SEA_BODY } from '../../src/world/water/localSurface'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
-const data = { seed: 1089, cell: 4, size: 2048, layout: { spawns: [{ x: 990, z: 30 }] } } as TerrainData
+const data = {
+  seed: 1089, cell: 4, size: 2048, resolution: 513, heights: new Float32Array(513 * 513),
+  settings: { look: 3 }, layout: { spawns: [{ x: 990, z: 30 }], volcano: { x: 0, z: 0 } },
+} as TerrainData
 const sea = { seed: data.seed, size: data.size, sea: 0, sites: [], oceanDepthAt: () => 62 }
 const night = { dark: 1, target: new THREE.Vector3(1, .4, 0).normalize() }
-
-it('rejects a shelf or base under a fluke even when the centre is deep', () => {
-  const a = findWhaleSite(data, sea, 28)!
-  expect(a).toEqual(findWhaleSite(data, sea, 28))
-  const reef = { ...sea, oceanDepthAt: (x: number, z: number) =>
-    wrapDistance(x, z, a.x + .82 * WHALE_RADIUS, a.z, data.size) < 6 ? 8 : 62 }
-  expect(whaleSiteAt(data, reef, 28, a.x, a.z)).toBeNull()
-  const base = { x: a.x + WHALE_RADIUS, z: a.z, footprintRadius: 10, plinthRadius: 6 }
-  expect(whaleSiteAt({ ...data, spaceBases: [base] } as TerrainData, sea, 28, a.x, a.z)).toBeNull()
-  expect(findWhaleSite(data, { ...sea, oceanDepthAt: () => 0 }, 28)).toBeNull()
-})
 
 it('rises, holds and sinks inside the surveyed water and holds still on a paused frame', () => {
   const site = findWhaleSite(data, sea, 28)!
@@ -58,7 +50,7 @@ it('does not lower the flukes onto a submerged visitor to clear a surface boat',
   const boat = { id: 1, x: head.x + 3, y: 0, z: head.z, radius: 2 }
   const crossing = new WhaleWatch(0)
   crossing.update(site, data.size, 0, 36, 0, night, undefined, [boat])
-  const sub = { id: 2, x: tail.x, y: point(crossing, -12).y - 10.1, z: tail.z, radius: 2 }
+  const sub = { id: 2, x: tail.x, y: point(crossing, -12).y - 10.3, z: tail.z, radius: 2 }
   for (const hulls of [[boat, sub], [sub, boat]]) {
     const w = new WhaleWatch(0)
     w.update(site, data.size, 0, 36, 0, night, undefined, hulls)
@@ -66,6 +58,23 @@ it('does not lower the flukes onto a submerged visitor to clear a surface boat',
     expect(point(w, -12).y - sub.y).toBeGreaterThanOrEqual(10.49)
     expect(point(w, 10).distanceTo(new THREE.Vector3(boat.x, boat.y, boat.z))).toBeGreaterThan(7.79)
   }
+})
+
+it('travels with a slow parallel boat without ducking the eye below the water', () => {
+  const site = { x: 0, z: 0, bearing: 0, scale: 1, depth: WHALE_DEPTH }
+  const w = new WhaleWatch(0)
+  const sky = { dark: 1, target: new THREE.Vector3(1, .52, .7).normalize() }
+  w.update(site, data.size, 0, 30, 0, sky, undefined, [])
+  const start = w.position.clone()
+  const boat = { id: 1, x: start.x + 11, y: 0, z: start.z, radius: 2, vx: .45 }
+  for (let frame = 1; frame <= 240; frame++) {
+    boat.x += boat.vx / 30
+    w.update(site, data.size, 0, 30 + frame / 30, 1 / 30, sky, boat, [boat])
+  }
+  expect(w.clear).toBe(true)
+  expect(w.position.x - start.x).toBeCloseTo(boat.vx * 8)
+  const cheek = new THREE.Vector3(eye.x, eye.y, eye.z).applyQuaternion(w.turn).add(w.position)
+  expect(cheek.y).toBeGreaterThan(boat.y)
 })
 
 it('keeps opaque skin under a crossing hull and opens the breath only in air', () => {

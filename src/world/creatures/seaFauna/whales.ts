@@ -10,6 +10,7 @@ import { subSeed } from '../../terrain/noise'
 import { liquidWaveOffset } from '../../water/liquidWaves'
 import { SEA_BODY } from '../../water/localSurface'
 import { surfaceOffsetNode } from '../../water/sideOfSurface'
+import type { WildlifeVisitor } from '../../wildlifeRegistry'
 import type { SwimSea } from '../swim/plan'
 import { FaunaBatch, HORIZON_ROOM } from '../worldFauna/batch'
 import { randomStream, smooth } from '../worldFauna/sculpt'
@@ -52,6 +53,7 @@ function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) 
 
 export class GreatWhales {
   private readonly family: ReturnType<typeof animal>[]
+  readonly triangles: readonly number[]
   private readonly sky = new WhaleSky()
   private water?: SwimSea
   private length = 0
@@ -60,6 +62,7 @@ export class GreatWhales {
   constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea) {
     this.settle(water)
     this.family = [0, 1, 2].map(i => animal(top, mobile, subSeed(data.seed, 10891 + i), i))
+    this.triangles = [0, 1, 2].map(level => this.family.reduce((sum, a) => sum + a.batch.triangles[level], 0))
   }
 
   private settle(water: SwimSea) {
@@ -117,6 +120,16 @@ export class GreatWhales {
         voice.seconds = t
       }
       batch.sync()
+    }
+  }
+
+  wildlife(visit: WildlifeVisitor) {
+    for (const { root, watch, model } of this.family) if (root.visible) {
+      // The horizon anchor can be metres above the actual chest.
+      const { x, z } = root.position
+      const radius = WHALE_REACH * model.root.scale.x
+      visit(x, watch.position.y, z, radius, radius + 4, 'great-whales',
+        watch.index === 2 ? 'a great whale calf' : 'a great whale', true)
     }
   }
 

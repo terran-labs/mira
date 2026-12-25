@@ -14,7 +14,7 @@ import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
-import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { dwellerPose, newSwimPose, podCentreAt, podPose, schoolFishPose, SURFACE_CLEAR } from '../../src/world/creatures/swim/pose'
@@ -327,6 +327,31 @@ describe('the family in a game', () => {
       setDayClock(() => Date.now() / 1000)
       family.dispose()
     }
+  })
+
+  it('gives bots the real chest of each visible great whale and removes it on disposal', () => {
+    const { camera, scene, family } = mount(11)
+    const count = () => {
+      let n = 0
+      forEachWildlife((x, y, z, radius, buffer, id, label, admirable) => {
+        if (id !== 'great-whales') return
+        expect(admirable).toBe(true)
+        expect(label).toBeTruthy()
+        expect(buffer).toBeGreaterThan(radius)
+        const body = scene.getObjectByName(n === 2 ? 'Tropic calf' : 'Tropic whale ' + n)!.children[0]
+        expect(body.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(x, y, z))).toBeLessThan(1e-5)
+        n++
+      })
+      return n
+    }
+    try {
+      const site = family.whales.site!
+      camera.position.set(site.x, family.plan().sea.sea + 1, site.z)
+      camera.updateMatrixWorld(true)
+      family.update(10)
+      expect(count()).toBe(3)
+    } finally { family.dispose() }
+    expect(count()).toBe(0)
   })
 
   it('keeps every model inside its triangle budget at each level', () => {

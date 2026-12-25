@@ -64,8 +64,8 @@ export interface SeaFaunaHandle {
   dispose(): void
   /** The lagoon's plan as it stands, for tools, the lab and tests. */
   plan(): TropicSeaPlan
-  /** Triangles in the skinned animals at the near, middle and far levels, and per fish per level. */
-  triangles(): { animals: readonly number[]; fish: number[][]; eel: number[] }
+  /** Counts by batch at near, middle and far, and per fish per level. */
+  triangles(): { animals: readonly number[]; whales: readonly number[]; fish: number[][]; eel: number[] }
 }
 
 /** Distances (metres, before fauna.range) a dolphin is drawn near, middle, and at all. */
@@ -441,9 +441,10 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     batch.sync()
   }
 
-  // Bots and gear keep clear of each dolphin where it was last drawn.
+  // One source for the whole sea. It leaves with the family on disposal.
   const unregisterWildlife = registerWildlifeSource(visitAnimal => {
     if (!(faunaRange.value > 0)) return
+    whales.wildlife(visitAnimal)
     for (const d of dolphins) {
       if (d.root.visible) visitAnimal(d.x, d.pose.y, d.z, DOLPHIN_LENGTH * 0.5, 4, 'spinner-dolphins', 'spinner dolphins', true)
     }
@@ -480,7 +481,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     whales,
     update,
     plan: current,
-    triangles: () => ({ animals: batch.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
+    triangles: () => ({ animals: batch.triangles, whales: whales.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
     dispose(): void {
       if (active === handle) active = null
       disposed = true

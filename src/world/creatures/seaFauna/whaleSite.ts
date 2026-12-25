@@ -1,8 +1,12 @@
 /** A volume of sea, not just a deep point under the nose (#1089). */
 import { wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { TerrainData } from '../../terrain/generate'
+import { HeightSampler } from '../../terrain/sampler'
+import { materializationPointOf } from '../../terrain/spawn'
 import { rng, subSeed } from '../../terrain/noise'
-import type { SwimSea } from '../swim/plan'
+import type { WhaleSharkWorld } from '../../water/whaleSharks/plan'
+
+type SwimSea = Pick<WhaleSharkWorld, 'sea' | 'oceanDepthAt'>
 
 export interface WhaleSite {
   x: number
@@ -53,20 +57,35 @@ export function whaleSiteAt(data: TerrainData, sea: SwimSea, length: number, x: 
   return { x, z, depth, scale, bearing: rng(subSeed(data.seed, 1089))() * Math.PI * 2 }
 }
 
-/** Start at the arrival. Use a seed phase so equally good channels do not all face north. */
+/** Search the preferred band first. Within each ring start straight
+ * ahead, alternating left and right. The seed breaks mirror ties. */
 export function findWhaleSite(data: TerrainData, sea: SwimSea, length: number): WhaleSite | null {
-  const pad = data.layout.spawns[0]
-  if (!pad || !Number.isFinite(sea.sea)) return null
-  const offset = rng(subSeed(data.seed, 10890))()
-  for (let r = 96; r <= Math.min(480, data.size / 2); r += 16) {
-    const count = Math.ceil(2 * Math.PI * r / 24)
-    for (let i = 0; i < count; i++) {
-      const a = (i / count + offset) * Math.PI * 2
-      const x = wrapCoord(pad.x + r * Math.cos(a), data.size)
-      const z = wrapCoord(pad.z + r * Math.sin(a), data.size)
+  if (!data.layout.spawns.length || !Number.isFinite(sea.sea) || !(length > 0)) return null
+  const start = materializationPointOf(new HeightSampler(data))
+  const side = rng(subSeed(data.seed, 10890))() < .5 ? -1 : 1
+  const half = data.size / 2
+  function ring(r: number) {
+    const n = Math.max(1, Math.ceil(2 * Math.PI * r / 16))
+    for (let i = 0; i < n; i++) {
+      const step = (i % 2 === 1 ? 1 : -1) * Math.ceil(i / 2) * side
+      const angle = start.heading + step * 2 * Math.PI / n
+      const dx = -r * Math.sin(angle), dz = -r * Math.cos(angle)
+      if (Math.abs(dx) > half || Math.abs(dz) > half) continue
+      const x = wrapCoord(start.x + dx, data.size), z = wrapCoord(start.z + dz, data.size)
       const site = whaleSiteAt(data, sea, length, x, z)
       if (site) return site
     }
+    return null
+  }
+  for (let r = 250; r <= 450; r += 10) {
+    const site = ring(r)
+    if (site) return site
+  }
+  // A small cove can be closer, or the only suitable channel further out.
+  for (let r = 0; r <= half * Math.SQRT2; r += 10) {
+    if (r >= 250 && r <= 450) continue
+    const site = ring(r)
+    if (site) return site
   }
   return null
 }

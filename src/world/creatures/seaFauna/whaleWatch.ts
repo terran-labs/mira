@@ -28,14 +28,24 @@ export class WhaleSky {
   private readonly sun: [number, number, number] = [0, 0, 0]
   private readonly sky = { dark: 0, target: new THREE.Vector3() }
   private next = -Infinity
+  private last = -Infinity
+  private darkness = 0
 
   at(site: WhaleSite, size: number, t: number): WatchSky {
-    if (t < this.next && t >= this.next - .25) return this.sky
+    // Sample the ephemeris four times per second. Ease the watch every
+    // frame so slowing down at dusk never steps the body round the orbit.
+    const dt = t - this.last
+    this.last = t
+    if (dt >= 0 && dt < .5) {
+      this.sky.dark = lerp(this.sky.dark, this.darkness, 1 - Math.exp(-dt / 1.5))
+      if (t < this.next) return this.sky
+    }
     this.next = t + .25
     solarCoordinates(site.x, site.z, size, sunSpatialScale.value, sunTilt.value, this.observer)
     const hour = hourWhere(site.x, size, t)
     const lights = surfaceSky(currentPlanet().id, t, hour, this.observer.latitude * 180 / PI, sunAzimuth.value, this.sun)
-    this.sky.dark = 1 - smooth(this.sun[1], -.18, -.02)
+    this.darkness = 1 - smooth(this.sun[1], -.18, -.02)
+    if (dt < 0 || dt >= .5) this.sky.dark = this.darkness
     const light = lobbyCelestial.value && lights.find(body => body.direction[1] > .07 && body.phase > .03)
     if (light) this.sky.target.fromArray(light.direction)
     else this.sky.target.fromArray(this.sun).negate()
@@ -78,11 +88,12 @@ export class WhaleWatch {
     if (first) { this.facing.reset(); this.drift.set(0, 0); this.interest = this.dive = 0; this.side = 1 }
     const calf = this.index === 2, s = site.scale * (calf ? .25 : 1)
     const slow = first ? 1 : 1 - Math.exp(-dt / 2.8)
-    const time = t + site.bearing * 13 + 43 * this.index
+    // The calf takes a breath between the two standing adults.
+    const time = t + site.bearing * 13 + (calf ? 58 : 43 * this.index)
     const clock = strokePhase(time, 1 / 108, 0) * 108 / (2 * PI)
     const stand = smooth(clock, 0, 21) * (1 - smooth(clock, 73, 96))
     // The calf watches from below. A held breath is followed by a long glide.
-    const rise = calf ? 0 : stand * sky.dark
+    const rise = calf ? 0 : stand * smooth(sky.dark, 0, .63)
     // At night most of the travel happens between watches. The correction
     // and its derivative agree at the ends of the cycle.
     const travel = smooth(clock, 0, 20) * 20 + smooth(clock, 74, 108) * 88
@@ -170,9 +181,13 @@ export class WhaleWatch {
           blocked.push(-gap - span, -gap + span)
         }
         if (gap + this.dive < -radius) continue
-        if (close < radius + 4) {
-          const leave = radius - gap - min(0, (v.vy ?? 0) * ahead)
-          soon = max(soon, leave * (1 - smooth(close, radius - 1, radius + 4)) * (1 - smooth(ahead, 1, 5)))
+        // Use the vertical chord at closest approach. Charging the full
+        // radius at the edge of a flipper ducked the eye under a boat
+        // travelling safely alongside.
+        const margin = radius + .35
+        if (close < margin) {
+          const leave = Math.sqrt(margin * margin - close * close) - gap - min(0, (v.vy ?? 0) * ahead)
+          soon = max(soon, leave * (1 - smooth(close, radius, margin)) * (1 - smooth(ahead, 1, 5)))
         }
       }
     }
