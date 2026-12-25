@@ -12,6 +12,7 @@ import { deferTextureDispose } from '../../../../core/textureLifecycle'
 import { randomStream, smooth } from '../../worldFauna/sculpt'
 import { strokePhase } from '../swimBody'
 import { SEA_SKIN_ROUGHNESS } from '../skin'
+import { CROWN } from './tropicWhaleSkin'
 
 export type WhaleAge = 'calf' | 'adult'
 const width = 1024, half = 128
@@ -99,7 +100,14 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     z.sub(shoulder).div(2 * hand).add(.5),
     p.y.add(lower).div(2 * flank).clamp(0, .5))
   const ink = texture(mask, vec2(p.x.add(14).div(28), v)).r
-  // Rigid eye and vent vertices are in their own local frame, close to z=0.
+  // The slits narrow towards the nose. They are part of the same
+  // continuous surface as the stripe, so no separate rim catches light.
+  const aperture = uniform(.005)
+  const runVent = p.x.sub(CROWN)
+  const slot = vec2(runVent.div(.25), z.sub(.225).add(runVent.mul(.31)).div(aperture))
+  const slit = smoothstep(.55, 1.14, slot.dot(slot)).oneMinus().mul(smoothstep(1.6, 2, p.y))
+  const hide = slit.mul(.96).oneMinus()
+  // Rigid eye vertices are in their own local frame, close to z=0.
   const light = uniform(0)
   const night = uniform(0)
   const moon = uniform(new THREE.Vector3(0, 1, 0))
@@ -136,7 +144,7 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const chin = smoothstep(.58, 1.21, down).mul(smoothstep(.83, 1.07, angle).oneMinus())
     .mul(smoothstep(-2.7, 1.8, p.x)).mul(smoothstep(12.6, 13.76, p.x).oneMinus())
   const grooves = chin.mul(valley.mul(valley))
-  const depth = grooves.mul(age === 'calf' ? .014 : .056)
+  const depth = grooves.mul(age === 'calf' ? .014 : .056).add(slit.mul(aperture).mul(.3))
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const across = dy.cross(normalView), along = normalView.cross(dx)
   const det = dx.dot(across)
@@ -161,6 +169,7 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const film = contact.mul(.53).add(mouth.mul(.76)).mul(close).oneMinus().max(.15)
   let fill = bounce.mul(detail).add(wet).add(marks).mul(film).mul(night)
     .mul(smoothstep(.31, .48, p.length())).mul(smoothstep(-.14, .02, air))
+  let albedo = materialColor.rgb
   if (water) {
     // At water level the horizontal foam is nearly edge on. A broken
     // meniscus catches light on the skin just above that same wave.
@@ -173,7 +182,8 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     const reflection = vec3(.012, .022, .029).mul(filmEdge).mul(edgeLight).mul(close)
     // A raised back shows a pale shoulder stripe in the daylight.
     const sunlit = night.oneMinus().mul(smoothstep(0, .12, air)).mul(smoothstep(.9, 1.6, p.y))
-    const stripe = z.sub(1.02).add(p.x.mul(.041)).add(warp.mul(.075))
+    const crest = smoothstep(0, 1.5, runVent.abs()).oneMinus()
+    const stripe = z.sub(1.02).add(p.x.mul(.041)).add(warp.mul(.075)).add(crest.mul(.23))
     const silver = smoothstep(.045, .25, stripe.abs()).oneMinus()
     const glint = smoothstep(.64, .93, normalView.y.add(warp.mul(.033)))
     const back = vec3(.115, .185, .222).mul(silver.mul(.56).add(glint).add(rim.mul(.31))).mul(sunlit)
@@ -189,11 +199,11 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     // as the world light falls, including on the middle coat.
     const shade = film.mul(throat.mul(.66).oneMinus()).mul(detail)
       .mul(mix(float(.35), float(1), night))
-    const albedo = materialColor.rgb.mul(mix(float(1), float(.72), damp)).mul(mix(float(1), shade, above.sqrt()))
+    albedo = materialColor.rgb.mul(mix(float(1), float(.72), damp)).mul(mix(float(1), shade, above.sqrt()))
     const rough = mix(float(SEA_SKIN_ROUGHNESS), float(.17), damp)
-    coat.colorNode = skipInNormalsPrePass(albedo, materialColor.rgb)
-    coat.roughnessNode = skipInNormalsPrePass(mix(rough, float(.58), above.mul(mouth)), float(1))
+    coat.roughnessNode = skipInNormalsPrePass(mix(rough, float(.58), above.mul(mouth).max(slit)), float(1))
   }
+  coat.colorNode = skipInNormalsPrePass(albedo.mul(hide), materialColor.rgb)
   // The eye joins the coat at middle distance. Its two reflection masks
   // follow the iris through that switch and fold under the lid in a blink.
   const reflected = vec3(.39, .53, .68).mul(uv().x).mul(night).mul(direct.mul(.45).add(.63))
@@ -204,9 +214,10 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const radiance = mix(point, ink, smoothstep(10, 36, distance))
   const stars = vec3(1, .75, .37).mul(light).mul(radiance).mul(smoothstep(.33, .43, z))
   gloss.emissiveNode = skipInNormalsPrePass(reflected, vec3(0))
-  coat.emissiveNode = skipInNormalsPrePass(stars.add(reflected).add(fill), vec3(0))
+  coat.emissiveNode = skipInNormalsPrePass(stars.add(reflected).add(fill.mul(hide)), vec3(0))
   const offset = randomStream(Math.imul(seed, 0x779b43))()
-  return (seconds: number, daylight: number, target?: THREE.Vector3) => {
+  return (seconds: number, daylight: number, target: THREE.Vector3 | undefined, halfWidth: number) => {
+    aperture.value = halfWidth
     light.value = whaleIntensity(seconds, daylight, offset)
     night.value = 1 - smooth(daylight, .08, .65)
     if (target) moon.value.copy(target)

@@ -11,7 +11,7 @@ const lip = color(0x47343b), pearl = color(0xb8c9c7), rim = color(0x233441)
 
 export const eye = {
   x: 9.64, y: -.16, z: 2.479, radius: .295, inset: .203,
-  upper: .065, lower: .083,
+  upper: .06, lower: .09,
   outward: new THREE.Vector3(.228, -.138, 1).normalize(),
 }
 // The globe's centre in the right half of the head. Mirror across the cheek.
@@ -20,7 +20,7 @@ const centre = new THREE.Vector3(eye.x, eye.y, eye.z).addScaledVector(eye.outwar
 // The lower lid rises slightly at the corners. Keep the last samples
 // apart where the lids meet so the cheek remains a continuous surface.
 function opening(dx: number) {
-  return Math.max(.27, 1 - (abs(dx) / .149) ** 1.85)
+  return sqrt(Math.max(.29 ** 2, 1 - (dx / .119) ** 2))
 }
 
 function lidDistance(dx: number, dy: number) {
@@ -120,8 +120,8 @@ function socket(p: THREE.Vector3, dx: number, dy: number) {
   // Let the crease close the aperture at the canthi, clear of the globe.
   const upper = dy > 0
   const edge = -.025 + .051 * smooth(d, -.015, .017)
-  const lid = upper ? .037 * bell((d - .044) / .034) : .011 * bell((d - .023) / .019)
-  const end = 1 - smooth(abs(dx), .115, .159)
+  const lid = upper ? .044 * bell((d - .044) / .037) : .011 * bell((d - .023) / .019)
+  const end = 1 - smooth(abs(dx), .097, .134)
   const follow = (1 - smooth(d, .01, .059)) * end
   p.z = Math.sign(p.z) * (lerp(cheek, globe + edge, follow) + lid * end)
 }
@@ -135,9 +135,19 @@ function pleat(x: number, top: number) {
   return fade * valley * valley
 }
 
+export const CROWN = 9.83
+
+// One soft rise in the hide, higher in front of the paired slits.
+// The long rear slope returns to the nape without a rim.
+export function guard(x: number, z: number) {
+  const u = x - (CROWN + .27)
+  return .122 * bell(u / (u < 0 ? .86 : .51)) * bell(z / .72)
+}
+
 export function contour(p: THREE.Vector3, top: number, side: number, level: number) {
   const ridge = (p.x + 6.24) / 1.04
   if (top > 0) p.y += .51 * top ** 17 * exp(-ridge * ridge)
+  if (top > .6 && p.x > 6) p.y += guard(p.x, p.z) * smooth(top, .6, .92)
   // Ease the two changes of slope where the narrow neck joins the
   // forehead and the chest. Keep the mouth and the nape where they are.
   const keel = .055 * bell((p.x - 10.53) / .83) - .091 * bell((p.x - 7.84) / 1.17)
@@ -187,7 +197,7 @@ export function skin(seed: number): Paint {
     const dx = x - eye.x, dy = y - eye.y
     if (abs(dx) < .52 && abs(dy) < .32) {
       const d = lidDistance(dx, dy)
-      const edge = 1 - smooth(abs(dx), .115, .16)
+      const edge = 1 - smooth(abs(dx), .097, .134)
       coat.lerp(rim, edge * (dy > 0 ? .86 : .55) * bell(d / .021))
       coat.multiplyScalar(1 - .31 * creases(dx, dy))
       coat.lerp(pearl, .11 * edge * bell((d - (dy > 0 ? .048 : .024)) / .018))

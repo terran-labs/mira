@@ -1,4 +1,4 @@
-/** Eyes and paired blowholes of the Tropic whale. All distances use the
+/** Eyes and lids of the Tropic whale. All distances use the
  * same cheek and the same gaze. Only the near eye needs the polished draw. */
 import * as THREE from 'three/webgpu'
 import { color, joint, mix, smooth, type Coat } from '../../worldFauna/sculpt'
@@ -10,7 +10,6 @@ const { lerp, clamp } = THREE.MathUtils
 const { radius } = eye
 const pupil = color(0x100e16), umber = color(0x311c19), honey = color(0x80522e)
 const sclera = color(0xb7a995), wet = color(0xeafaff), ink = color(0x1b2532)
-const crown = color(0x233e56), wetRim = color(0x36586b)
 
 class Surface {
   private points: number[] = []
@@ -80,25 +79,9 @@ function globe(n: number, phase: number, near: boolean) {
   return lens.mesh()
 }
 
-function vent(n: number) {
-  const skin = new Surface()
-  skin.point(0, 0, .017, pupil)
-  for (const [r, height] of [[.23,.018], [.32,.026], [.48,.036], [.7,.033], [.91,.018], [1.12,-.046]]) {
-    skin.ring(n, a => {
-      const x = .36 * r * cos(a)
-      const y = .172 * r * sin(a) + .056 * (x / .36) ** 2
-      // The opening alone is dark. A shallow, skin-coloured guard
-      // blends into the wet stripe on the back.
-      const guard = mix(wetRim, crown, smooth(r, .48, .91))
-      skin.point(x, y, height - .23 * x * x, mix(pupil, guard, smooth(r, .23, .32)))
-    })
-  }
-  return skin.mesh()
-}
-
 // +Z faces out from the cheek. Eye itself stays on the skull, so a camera
 // following the face is independent of the pupil's tracking or a blink.
-export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skullX: number, [x, y, height]: [number, number, number, number], phase: number, lids: THREE.Group) {
+export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skullX: number, phase: number, lids: THREE.Group) {
   const { batch, mobile } = ctx
   if (!batch) throw new Error('The whale face needs its body batch')
   const eyes = [-1, 1].map(side => {
@@ -109,21 +92,18 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
     const up = new THREE.Vector3().crossVectors(normal, tangent)
     frame.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(tangent, up, normal))
     const iris = joint(frame, 'Iris', 0, 0, -eye.inset)
-    const nostril = joint(skull, 'Blowhole', x - skullX, y + height - .008, side * .239)
-    nostril.rotation.set(-PI / 2 + side * .093, 0, side * .21)
     batch.add(iris, true, batch.worn ? [] : [
       globe(mobile ? 32 : 48, phase, true), globe(20, phase, false), globe(7, phase, false),
     ])
-    batch.add(nostril, false, batch.worn ? [] : [vent(mobile ? 16 : 28), vent(10)])
-    return { side, frame, iris, nostril }
+    return { side, frame, iris }
   })
 
   const aim = new THREE.Vector3()
   const inverse = new THREE.Matrix4()
-  return (seconds: number, visitor: THREE.Vector3 | undefined, rise: number, breath: number, upright: number) => {
+  return (seconds: number, visitor: THREE.Vector3 | undefined, rise: number, upright: number) => {
     const blink = 1 - smooth(1 - cos(strokePhase(seconds, 1 / 9.4, phase)), .005, .125)
     let attention = 0, follow = 0
-    for (const { side, frame, iris, nostril } of eyes) {
+    for (const { side, frame, iris } of eyes) {
       // The visitor is in the frame containing the animal. The stand or a
       // pod may have turned that frame, so take out only the whale's pose.
       let yaw = side * (.083 + .265 * rise), pitch = .075
@@ -148,9 +128,8 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
       pitch *= 1 - .78 * upright
       // Retract into the socket on a blink so the entire wet surface
       // passes under the fold, including the crescent below the pupil.
-      iris.position.z = -eye.inset - .048 * smooth(blink, .63, .98)
+      iris.position.z = -eye.inset - .048 * smooth(blink, .38, .97)
       iris.rotation.set(-pitch, yaw, 0, 'YXZ')
-      nostril.scale.y = .156 + .844 * breath
     }
     // Hinge at the lower lid. It lifts a few millimetres as the heavier
     // upper lid descends. The corners soften into the cheek on either side.

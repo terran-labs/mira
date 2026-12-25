@@ -7,12 +7,12 @@ import * as THREE from 'three/webgpu'
 import { tropicWhaleLength } from '../../../../../shared/faunaParams'
 import { color, joint, mix, randomStream, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 import { strokePhase, swimArm, swimBody, swimSpine, swimWave, type Fin } from '../swimBody'
-import { blinkWeight, contour, eye, latitude, skin } from './tropicWhaleSkin'
+import { blinkWeight, contour, CROWN, eye, guard, latitude, skin } from './tropicWhaleSkin'
 import { whaleFace } from './tropicWhaleFace'
 import { whaleLight, type WhaleAge, type WhaleWater } from './tropicWhaleLight'
 import { liquidDaylight } from '../../../water/daylight'
 
-const ADULT = 28, CROWN = 9.83
+const ADULT = 28
 // Spread the bend over a long nape. The first link and the skull stay
 // aligned so the eye and jaw travel with the cheek, even at full rise.
 const NECK = [0, .15, .215, .24, .23, .165]
@@ -171,7 +171,8 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
   })
 
   const forehead = profile.find(row => row[0] === CROWN)!
-  const look = whaleFace(ctx, root, body.spine[0], body.stations[0], forehead, offset, blink)
+  const valve = joint(body.spine[0], 'Blowhole', CROWN - body.stations[0], forehead[1] + forehead[2] + guard(CROWN, 0))
+  const look = whaleFace(ctx, root, body.spine[0], body.stations[0], offset, blink)
   const light = whaleLight(ctx.palette.fur, ctx.palette.polished, seed, age, water)
 
   // Both landmarks follow the skull, including its independent turn and lift.
@@ -197,11 +198,10 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
     landmarks() {
       skull.updateWorldMatrix(true, false)
       mouth.set(13.8 - body.stations[0], -.76, 0).applyMatrix4(skull.matrixWorld)
-      vent.set(CROWN - body.stations[0], forehead[1] + forehead[2], 0).applyMatrix4(skull.matrixWorld)
+      vent.copy(valve.position).applyMatrix4(skull.matrixWorld)
       return cue
     },
     pose(seconds: number, visitor?: THREE.Vector3, rise = 0, daylight = liquidDaylight.value, air?: number, target?: THREE.Vector3) {
-      light(seconds, daylight, target)
       const up = smooth(rise, 0, 1)
       const beat = strokePhase(seconds, 1 / 7.2, offset)
       const cycle = strokePhase(seconds, 1 / 21.6, offset)
@@ -221,10 +221,13 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
       // expansion before the skull and the tail so neither grows with it.
       const breath = air ?? smooth(cos(cycle), .937, .994)
       cue.breath = breath
+      // The blowhole landmark drives the width of both slits, in metres.
+      valve.scale.y = .005 + .051 * breath
+      light(seconds, daylight, target, valve.scale.y)
       const breadth = 1 + .036 * breath
       body.spine[body.shoulder].scale.z = breadth
       body.spine[2].scale.z = body.spine[8].scale.z = 1 / breadth
-      look(seconds, visitor, up, breath, smooth(rise, 0, .39))
+      look(seconds, visitor, up, smooth(rise, 0, .39))
       for (const { s, arm, tip } of hands) {
         arm.rotation.x = s * .16 * Math.sin(cycle + s * .56)
         tip.rotation.x = s * .24 * Math.sin(cycle + s * .56 - .75)
