@@ -1151,6 +1151,9 @@ export class Caverns implements System {
 
   private lastSyncX = NaN
   private lastSyncZ = NaN
+  /** Where the vehicle is heading, as a unit vector: 0, 0 until it has moved. */
+  private wayX = 0
+  private wayZ = 0
   private moverSyncTick = 0
   private lastMoverCount = 0
   private pendingBuild: PendingNearBuild | null = null
@@ -1196,6 +1199,10 @@ export class Caverns implements System {
         this.moverSyncTick = 0
       }
     } else if (moved) {
+      // The way it is going. A jump across the map is no way.
+      const went = Math.hypot(sdx, sdz)
+      this.wayX = went < 100 ? sdx / went : 0
+      this.wayZ = went < 100 ? sdz / went : 0
       this.lastSyncX = px
       this.lastSyncZ = pz
       this.moverSyncTick = 0
@@ -1209,7 +1216,7 @@ export class Caverns implements System {
     let pendingWx = 0, pendingWz = 0
     let bestNonUrgent: { entry: CavernEntry; wx: number; wz: number; dSq: number; playerRange: boolean; urgentApproach: boolean } | null = null
     let nonUrgentCount = 0
-    let ahead: CavernPlacement | null = null, aheadDSq = Infinity
+    let ahead: CavernPlacement | null = null, aheadBy = Infinity
     let spanStart = 0
 
     for (let i = 0; i < this.entries.length; i++) {
@@ -1234,9 +1241,15 @@ export class Caverns implements System {
           didUrgentBuild = true
           continue
         }
-        if (this.fromWorker && dSq < aheadDSq && dSq <= (c.clearRadius + WORKER_ASK_MARGIN) ** 2 && this.canEvictFor(dSq, px, pz, movers)) {
-          ahead = c
-          aheadDSq = dSq
+        if (this.fromWorker && dSq <= (c.clearRadius + WORKER_ASK_MARGIN) ** 2) {
+          // Caves on its way first, by the metres to their edge: the ones beside it may be nearer, but
+          // it is not coming to them. Any other counts as further off than all of those.
+          const along = dx * this.wayX + dz * this.wayZ, chordSq = c.clearRadius * c.clearRadius - dSq + along * along
+          const by = along > 0 && chordSq > 0 ? along - Math.sqrt(chordSq) : WORKER_ASK_MARGIN + Math.sqrt(dSq)
+          if (by < aheadBy && this.canEvictFor(dSq, px, pz, movers)) {
+            ahead = c
+            aheadBy = by
+          }
         }
         let nonUrgentWx = wx, nonUrgentWz = wz, nonUrgentDSq = dSq, playerRange = false, urgentApproach = false, eligible = false
         // Player in the urgent approach ring outside the cavity: immediately attach the prebuilt

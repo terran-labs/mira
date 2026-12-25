@@ -215,6 +215,29 @@ describe('a cave at full detail from the terrain worker', () => {
     } finally { t.w.close() }
   }, 120_000)
 
+  it('is asked for before a nearer cave that is only beside the way', async () => {
+    const real = new RealWorker(), { data, caves } = await ask(real, 'alpine', 349433), w = open({ data, seam: 0, ms: 0 }, caves)
+    try {
+      w.caverns.flushDeferredFar()
+      const wrapped = (d: number) => d - data.size * Math.round(d / data.size)
+      // Coming at a cave from 490 m out, with another one nearer by at least 50 m and off the line.
+      let way: { cave: NonNullable<typeof data.caverns>[number]; x: number; z: number } | undefined
+      for (const cave of data.caverns!) for (let k = 0; k < 64 && !way; k++) {
+        const x = Math.cos(k * Math.PI / 32), z = Math.sin(k * Math.PI / 32), r = cave.clearRadius + 480
+        const others = data.caverns!.filter(o => o !== cave).map(o => {
+          const ox = wrapped(o.centreX - cave.centreX - x * r), oz = wrapped(o.centreZ - cave.centreZ - z * r), along = -ox * x - oz * z
+          return { far: Math.hypot(ox, oz), on: along > 0 && Math.hypot(ox + along * x, oz + along * z) < o.clearRadius + 20, r: o.clearRadius }
+        })
+        // None close enough to be taken up already.
+        if (others.some(o => o.far < r - 50) && others.every(o => !o.on && o.far > o.r + 300)) way = { cave, x, z }
+      }
+      expect(way).toBeDefined()
+      const { cave, x, z } = way!, at = (out: number) => w.caverns.syncColliders(cave.centreX + x * (cave.clearRadius + out), cave.centreZ + z * (cave.clearRadius + out))
+      at(490); at(480)
+      expect(fullAsks(real)).toContain(data.caverns!.indexOf(cave))
+    } finally { w.close() }
+  }, 120_000)
+
   it('is built on the page when the worker dies on the way, and at once for a vehicle already inside', async () => {
     const mute = new Listeners(), t = await near(mute)
     try {
