@@ -8,8 +8,13 @@
  *
  * The threshold is the conifers' (coniferImpostor.ts): interleaved gradient noise fixed to the
  * pixel, not animated, so a level that is half way through is an even screen, not a twinkle.
+ *
+ * Give the answer to `material.maskNode`, which drops a pixel outright. Never write it into the
+ * opacity (#1158): with `alphaToCoverage` on, three softens an edge wherever opacity changes
+ * between neighbours. A scatter changes at every pixel, so the pixels that should stay were
+ * thinned too, and a plant turned see-through half way through its fade on every multisampled
+ * picture (a desktop at Low and Minimal).
  */
-import { float } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { ditherThreshold } from '../terrain/conifers/coniferImpostor'
 
@@ -25,10 +30,10 @@ export function lodFadeValue(progress: number, leaving: boolean): number {
   return leaving ? -1 - progress : progress
 }
 
-/** 1 where this fragment's level keeps the pixel, 0 where the other level has it. */
-export function lodDitherKeep(fade: Node<'float'>): Node<'float'> {
+/** For `maskNode`: true where this fragment's level keeps the pixel, false where the other level has it. */
+export function lodDitherKeep(fade: Node<'float'>): Node<'bool'> {
   const threshold = ditherThreshold()
   const arriving = threshold.lessThan(fade)
   const leaving = threshold.greaterThanEqual(fade.negate().sub(1))
-  return fade.greaterThanEqual(0).select(arriving, leaving).select(float(1), float(0)) as Node<'float'>
+  return fade.greaterThanEqual(0).select(arriving, leaving) as Node<'bool'>
 }
