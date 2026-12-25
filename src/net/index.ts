@@ -1137,7 +1137,9 @@ export class NetClient implements System {
     this.refusedRoom = null
     this.overflowRetries = 0
     this.busyRetries = 0
-    this.clock.reset()
+    // The room clock is kept: every room of a server runs on the same one. The new room's welcome is often
+    // read late, behind a page busy with the new world, and a clock set from it runs that much behind:
+    // everyone there then has this player's first states as old ones and runs the vehicle on ahead (#993).
     this.pingsSent = 0
     this.wasHost = false
     if (this.bots) this.bots.remote = true
@@ -1487,6 +1489,7 @@ export class NetClient implements System {
         r.wrapSize = this.wrapSize
         r.groundAt = this.groundAt
         r.steer(now - r.delay, maxEx, lp, radius, blend)
+        r.arriving = false
       }
     }
     this.applyShoves()
@@ -2656,6 +2659,7 @@ export class NetClient implements System {
     r.wrapSize = wrap
     r.groundAt = this.groundAt
     r.disposeEffects = this.attachEffects(vehicle)
+    r.arriving = s.teleported === true
     this.remotes.set(info.id, r)
     this.arrivals?.admit(info.id, vehicle, !isBotId(info.id))
     this.uiDirty = true
@@ -3031,6 +3035,8 @@ export class NetClient implements System {
     const at = performance.now()
     const measure = at - this.frameAt < LOCAL_STALL_MS && at > this.stallUntil
     r.push(s, this.clock.now(), netSendRate.value, measure)
+    // Also when a frame is drawn before the next physics step: at its first state it would be ahead of itself.
+    if (r.arriving) r.steer(this.clock.now() - r.delay, netExtrapolate.value, this.ctx.player.body.translation(), netProxyRadius.value, netProxyBlend.value)
     this.stats.statesReceived++
     if (this.pendingPadStack) {
       if (this.pendingPadStack.expected.has(s.id) && !this.pendingPadStack.seen.has(s.id)) {

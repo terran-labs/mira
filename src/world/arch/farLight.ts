@@ -14,7 +14,7 @@
 import { params } from '../../../shared/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, nightAmbientShare, strataFor } from '../../fx/post/cloudLook'
 import { airlessFloor } from '../sky/airlessLighting'
-import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
+import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunE, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
 import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget } from '../terrain/caves/skyAccessParams'
 import { paletteFor } from '../terrain/palettes'
@@ -24,6 +24,8 @@ import { greyGrade, worldGrade } from './farGrade'
 const LOW_SUN_FILL = 0.45
 /** How much of the night's fill the body of a flat cloud shows, between its thin edge and its deep middle. */
 const CLOUD_BODY = 0.875
+/** The sun on a flat cloud: the game's own share of its strength, and how much of that a cloud shows, between its bright edge and its shaded middle. */
+const CLOUD_SUN = 0.22 * 0.04, CLOUD_LIT = 0.8
 const LOOK_ALPINE = 2
 
 export interface FarLight {
@@ -116,16 +118,18 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   // The least open ground shows after dark (`skyAccessNodes.ts` `openGroundMinimumRadiance`), through that
   // world's own grade: the picture is bent to show it (`farGrade.ts`).
   const least = night * exposedForShown(openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)), greyGrade(worldGrade(world.kind, world.look, world.plain))) / (CAVE_MIN_EDGE * Math.max(exposure, 0.02))
-  // Cloud. By day white, lit as ground is: the sun from a middling angle and the sky's fill. After dark as the
-  // game lights its flat clouds (`AlienSkyMesh.ts`): the sky behind them, the land's own fill and a little
-  // starlight, each in that world's cloud colours. The neighbour planets' light on them is left out.
+  // Cloud, as the game lights its flat clouds (`AlienSkyMesh.ts` `flatCloudShadeF16`): by day the sky behind
+  // them and the sun on top, or a white cloud is a grey patch on a bright horizon; after dark the sky
+  // behind them, the land's own fill and a little starlight; each in that world's cloud colours. The
+  // neighbour planets' light on them is left out.
   const glow = own('post.nightClouds', 1), dark = night * Math.min(1, glow), tints = cloudPalette(strataFor(world.look, air), night)
   const starry = cloudStarlightFill(night, glow * own('post.cloudStarlight', 1) * air), share = FLAT_CLOUD_FILL * nightAmbientShare(glow)
+  const raised = Math.max(0.02, smoothstep(-0.08, 0.3, sun[1])), sunlit = moon > 0 ? 0 : sunE(1) * CLOUD_SUN * CLOUD_LIT / Math.max(world.intensity, 1e-6)
   const cloud: FarLight['cloud'] = { light: [0, 0, 0], sky: [0, 0, 0] }
   for (let i = 0; i < 3; i++) {
-    const day = (keyLight[i] * 0.5 + fill[i]) * 0.9 / Math.PI, lit = night * (fill[i] + 0.5 * under[i]) / Math.PI * share + starry[i] * FLAT_CLOUD_FILL
-    cloud.light[i] = day * (1 - dark) + lit * tints.shade[i] * CLOUD_BODY * dark
-    cloud.sky[i] = 0.75 * tints.shade[i] * dark
+    const lit = night * (fill[i] + 0.5 * under[i]) / Math.PI * share + starry[i] * FLAT_CLOUD_FILL
+    cloud.light[i] = keyLight[i] * sunlit * tints.lit[i] * raised * (1 - dark) + lit * tints.shade[i] * CLOUD_BODY * dark
+    cloud.sky[i] = tints.shade[i] * (raised * (1 - dark) + 0.75 * dark)
   }
   return {
     cloud, key, keyLight, sunUp: moon > 0 ? 0 : 1, fillSky: fill, fillGround: under,
