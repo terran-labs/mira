@@ -327,8 +327,9 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
       gazing = Boolean(guest)
       if (guest) { gaze.x = lead.x + dxW(lead.x, guest.x); gaze.z = lead.z + dxW(lead.z, guest.z) }
 
-      // One curious arc beside a vehicle going by, where that is this client's to decide.
-      if (escortFor === undefined && initialized && !creatureRoom() && simTime > escortNext && nightShare(hour) < .05) {
+      // One curious arc beside a vehicle going by, where that is this client's to decide. Not over the small playground at the
+      // start (#863): the arc would lead through the tumblers.
+      if (!plan!.small && escortFor === undefined && initialized && !creatureRoom() && simTime > escortNext && nightShare(hour) < .05) {
         for (const person of vehicles) {
           const speed = seen.get(person.id)?.speed ?? 0
           if (!(speed > 3 && speed < 45) || !Number.isFinite(person.x + person.z)) continue

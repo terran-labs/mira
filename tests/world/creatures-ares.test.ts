@@ -17,7 +17,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { disturbanceListeners } from '../../src/world/disturbance'
 import { wildlifeSourceCount, forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { ARES_CAST, aresKeepOut, createAresFauna } from '../../src/world/creatures/aresFauna'
-import { planAres, SKIMMERS, TUMBLERS, type AresWorld } from '../../src/world/creatures/aresFauna/plan'
+import { ARES_SMALL, planAres, SKIMMERS, smallSite, TUMBLERS, type AresWorld } from '../../src/world/creatures/aresFauna/plan'
 import { newSkimmerState, newTumblerState, skimmerPose, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -236,5 +236,38 @@ describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
         }
       }
     } finally { world.fauna.dispose() }
+  })
+})
+
+// The playground in sight of the start is ringed by the pad, the road and the way a vehicle drives off (#863). The skimmers once
+// reached 28 m from the middle of a ground that promised 17, and flew over a road's verge.
+describe.each(SEEDS)('the small playground on seed %i', seed => {
+  it('holds every animal, wing tips included, day and night, and no skimmer flies through a tumbler', () => {
+    const { ground, world, pad } = worldOf(seed)
+    // Anywhere the ground will have it: what is held is the round, not the place.
+    let site: ReturnType<typeof smallSite>
+    for (let i = 0; i < 400 && !site; i++) site = smallSite(world, pad.x + 60 + (i % 20) * 11, pad.z - 100 + Math.floor(i / 20) * 11)
+    expect(site, 'room for one near the pad').toBeDefined()
+    const plan = planAres(world, pad, site)!
+    expect(plan.small).toBe(true)
+    // Half a wing span, and a tumbler from its middle to its nose, metres, with a little over.
+    const wing = 1.1, nose = .65
+    const tumblers = Array.from({ length: TUMBLERS }, newTumblerState), skimmers = Array.from({ length: SKIMMERS }, newSkimmerState)
+    const from = (s: { x: number; z: number }) => Math.hypot(s.x - plan.site.x, s.z - plan.site.z)
+    for (let f = 0; f < 6000; f++) {
+      const t = START + f * .25, sky = f % 3
+      const hour = sky === 0 ? 12 : sky === 1 ? 1 : 17.5 + 1.5 * f / 6000
+      tumblers.forEach((s, i) => tumblerPose(plan, i, t, ground, s))
+      skimmers.forEach((s, j) => skimmerPose(plan, j, t, hour, ground, s))
+      for (const s of tumblers) if (from(s) + nose > ARES_SMALL - 5) throw Error(`A tumbler ${from(s).toFixed(1)} m out at +${f / 4} s`)
+      for (const s of skimmers) {
+        if (from(s) + wing > ARES_SMALL) throw Error(`A skimmer ${from(s).toFixed(1)} m out at +${f / 4} s, hour ${hour.toFixed(1)}`)
+        // Not at dusk: each then glides once across to where it settles.
+        if (sky < 2) for (const other of tumblers) if (Math.hypot(s.x - other.x, s.z - other.z) < wing + nose) throw Error(`A skimmer through a tumbler at +${f / 4} s, hour ${hour}`)
+      }
+      for (let a = 0; a < SKIMMERS; a++) for (let b = 0; b < a; b++) if (sky < 2 && Math.hypot(skimmers[a].x - skimmers[b].x, skimmers[a].z - skimmers[b].z) < 2 * wing) throw Error(`Two skimmers touch at +${f / 4} s`)
+      // Two whole tumblers never share a place either.
+      for (let a = 0; a < TUMBLERS; a++) for (let b = 0; b < a; b++) if (Math.hypot(tumblers[a].x - tumblers[b].x, tumblers[a].z - tumblers[b].z) < .5) throw Error(`Tumblers ${a} and ${b} overlap at +${f / 4} s`)
+    }
   })
 })

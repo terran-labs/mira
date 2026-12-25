@@ -101,6 +101,8 @@ export interface AresPlan {
   site: { x: number; z: number; radius: number }
   /** 1 on open desert, smaller where only a smaller disc was free. */
   scale: number
+  /** The small playground in sight of the start: the skimmers circle its middle, not the tumblers' line, and keep to that. */
+  small: boolean
   /** True when the round includes a dune face to roll down. */
   dune: boolean
   segments: Segment[]
@@ -125,16 +127,16 @@ const unit = (a: number, b: number) => hash(a, b) / 4294967296
 
 /**
  * A disc is a site when every point of an 8 m grid in it (`step`) is clear, dry and not a cliff. The
- * clearance asked at each point is wider than the grid, so nothing between two points is
- * nearer a road, a pad or a base than the animals may go.
+ * clearance asked at each point (`room`) is wider than the grid, so nothing between two points is
+ * nearer a road, a pad or a base than the animals may go. The grid runs `past` the disc's edge.
  */
-function siteOk(world: AresWorld, x: number, z: number, radius: number, step = 8): boolean {
-  const n = Math.ceil(radius / step) + 1, edge = radius + step * .75
+function siteOk(world: AresWorld, x: number, z: number, radius: number, step = 8, past = step * .75, room = step * 1.75): boolean {
+  const n = Math.ceil(radius / step) + 1, edge = radius + past
   for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
     const dx = i * step, dz = j * step
     if (dx * dx + dz * dz > edge * edge) continue
     const px = x + dx, pz = z + dz
-    if (!world.clear(px, pz, step * 1.75)) return false
+    if (!world.clear(px, pz, room)) return false
     const g = world.ground(px, pz)
     if (!(g > world.liquid(px, pz) + 1.2)) return false
     // Nothing here rolls up or skims over a wall.
@@ -147,14 +149,21 @@ function siteOk(world: AresWorld, x: number, z: number, radius: number, step = 8
 /** Where they play: a disc of open desert, and its size against the full one. */
 export interface AresSite { x: number; z: number; radius: number; scale: number }
 
-/** How far the round of a small playground in sight of the start goes from its middle, metres (#863). The skimmers turn a little inside it. */
-export const ARES_SMALL = 17
-/** The same as a share of the full playground. */
-const SMALL_SCALE = .28
+/**
+ * How far any part of any animal gets from the middle of the small playground in sight of the start, metres (#863). There the
+ * tumblers roll inside, at most 6.3 m out, and the skimmers circle them from outside, 8.8 m out at the least and 11.8 m at the most,
+ * wing tips included: over so little ground, circles round a moving line would leave it and cross the line itself.
+ */
+export const ARES_SMALL = 12.5
+/** The tumblers' round there as a share of the full one. No dune is short enough for it, so there is no pile. */
+export const SMALL_SCALE = .13
+/** How far inside the edge the skimmers' circle lies there, how far it breathes, metres, and how fast they go round, radians per second. */
+const RIM = 2.2, RIM_SWELL = .4, RIM_RATE = .24
 
 /** A small playground at a point, where the ground allows one: the same animals, shorter rolls. */
 export function smallSite(world: AresWorld, x: number, z: number): AresSite | undefined {
-  return siteOk(world, x, z, ARES_SMALL, 3) ? { x, z, radius: ARES_SMALL, scale: SMALL_SCALE } : undefined
+  // A fine grid whose points stand no further apart than their own clearance, so the disc itself is clear and no more is asked.
+  return siteOk(world, x, z, ARES_SMALL, 1.5, .4, 1.1) ? { x, z, radius: ARES_SMALL, scale: SMALL_SCALE } : undefined
 }
 
 /** The nearest free disc to the pad, largest scale first. */
@@ -335,21 +344,23 @@ export function planAres(world: AresWorld, pad: { x: number; z: number }, site =
   look(last[0], last[1])
   roll(w0, false)
 
-  // The skimmers: three arcs of different sizes and beats, and a ring at the middle for the night.
+  // The skimmers: three arcs of different sizes and beats, and a ring for the night.
   const RING3: readonly (readonly [number, number])[] = [[1, 0], [-.5, .8660254037844386], [-.5, -.8660254037844386]]
   const skimmers: SkimmerPlan[] = []
-  // Over a small playground they still need room to bank.
-  const wide = Math.max(scale, .5)
+  const small = scale === SMALL_SCALE, rim = site.radius - RIM
+  // In the small one the middle is the tumblers', night and day: the skimmers settle on their own circle.
+  const ring = small ? rim : 1.75
   for (let j = 0; j < SKIMMERS; j++) {
     skimmers.push({
-      radius: (13 + 4 * j + 3 * unit(seed, 60 + j)) * wide,
-      swell: (4 + 2 * unit(seed, 70 + j)) * wide,
-      rate: .27 - .035 * j,
+      radius: small ? rim : (13 + 4 * j + 3 * unit(seed, 60 + j)) * scale,
+      swell: small ? RIM_SWELL : (4 + 2 * unit(seed, 70 + j)) * scale,
+      // One pace for all three on one circle, or they would run into each other.
+      rate: small ? RIM_RATE : .27 - .035 * j,
       phase: j * 2.0943951023931953 + unit(seed, 80 + j),
       beat: 5.2 + .7 * unit(seed, 90 + j),
-      ringX: site.x + RING3[j][0] * 1.75, ringZ: site.z + RING3[j][1] * 1.75,
+      ringX: site.x + RING3[j][0] * ring, ringZ: site.z + RING3[j][1] * ring,
       inX: -RING3[j][0], inZ: -RING3[j][1],
     })
   }
-  return { seed, site: { x: site.x, z: site.z, radius: site.radius }, scale, dune: Boolean(run), segments, cycle: clock, skimmers }
+  return { seed, site: { x: site.x, z: site.z, radius: site.radius }, scale, small, dune: Boolean(run), segments, cycle: clock, skimmers }
 }

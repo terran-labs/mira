@@ -199,10 +199,10 @@ function skimmerSpot(plan: AresPlan, j: number, t: number, night: number, out: {
   const index = segmentAt(plan, t), at = mod(t, plan.cycle)
   const seg = plan.segments[index], me = plan.skimmers[j]
   const anchor = flatState(plan, index, TUMBLERS, at, flat)
-  const gx = anchor.x, gz = anchor.z
+  const { small, site } = plan, gx = small ? site.x : anchor.x, gz = small ? site.z : anchor.z
   // In behind a rolling line, out again before it stops.
   let draft = 0
-  if (seg.kind === 'roll') {
+  if (seg.kind === 'roll' && !small) {
     const local = anchor.local
     draft = ease((local - ARES.furl) / 3.5) * ease((ARES.furl + seg.travel - local) / 3)
   }
