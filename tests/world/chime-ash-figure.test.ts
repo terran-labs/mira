@@ -11,7 +11,8 @@ import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { wrapDistance } from '../../shared/wrap'
 import { HOME_STRIDE, MAX_NOTES, REST_STRIDE, energyAt, figureFor, grainHomes, pitchOf, plateTuning, settleGrains, type PlateNote } from '../../src/world/chime/figure'
-import { PLATE_HALF, chimeSites } from '../../src/world/chime/sites'
+import { CHIME_RADIUS } from '../../src/world/chime/singer'
+import { PLATE_HALF, chimeSites, singerPlace } from '../../src/world/chime/sites'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
@@ -56,7 +57,7 @@ describe('Chime ash figure', () => {
   })
 
   it('stands on the same clear, dry ground for every player, wherever the lava is when they arrive', () => {
-    const settings = settingsForRecipe(PLANETS.find(p => p.id === 'volcanic')!)
+    const settings = { ...settingsForRecipe(PLANETS.find(p => p.id === 'volcanic')!), spaceBases: 2 }
     const lava = params.get('world.lavaAltitude')!, before = lava.value
     let plates = 0
     try {
@@ -64,10 +65,20 @@ describe('Chime ash figure', () => {
         params.set('world.lavaAltitude', 0)
         const data = generateTerrain(seed, settings), sites = chimeSites(data)
         params.set('world.lavaAltitude', 40)
-        expect(chimeSites(generateTerrain(seed, settings))).toEqual(sites)
+        // A guest can ask for the singer before the terrain asks for
+        // the glass. Both must see the same row, word and walking ground.
+        const guest = generateTerrain(seed, settings)
+        const home = singerPlace(guest)
+        expect(home).toEqual(singerPlace(data))
+        expect(chimeSites(guest)).toEqual(sites)
         const sampler = new HeightSampler(data), occupied = structuralOccupancy(data)
         const liquid = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, 0)
         const plants = fireSites(sampler, liquid, { worldSize: data.size, discs: [], strips: [] })
+        if (home) {
+          expect(sites[home.site]?.plates.length).toBeGreaterThan(0)
+          expect(home.y).toBeGreaterThan(liquid(home.x, home.z))
+          expect(occupied.overlaps(home.x, home.z, CHIME_RADIUS)).toBe(false)
+        }
         for (const { x, y, z } of sites.flatMap(s => s.plates)) {
           plates++
           expect(y).toBeGreaterThan(liquid(x, z))

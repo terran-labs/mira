@@ -1,6 +1,5 @@
 import { wrapCoord } from '../../../../shared/wrap'
-import { singerClearings } from '../../chime/singer'
-import { clearOfPlates } from '../../chime/sites'
+import { clearOfPlates, singerClearings } from '../../chime/sites'
 import { nearCavern } from '../caves/cavernLayout'
 import { bankAt, bankMarginNow, type BankSources } from '../lavaBanks'
 import { rng, subSeed } from '../noise'

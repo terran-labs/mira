@@ -9,7 +9,7 @@
  * taken at the level the world was generated at (0), not where it stands now: a host who raises it
  * floods the plates where they are, as it floods the bases and the arches.
  */
-import { nearestImage, wrapDistance } from '../../../shared/wrap'
+import { wrapCoord, wrapDistance } from '../../../shared/wrap'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import type { TerrainData } from '../terrain/generate'
@@ -19,6 +19,7 @@ import { HeightSampler } from '../terrain/sampler'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../terrain/spawn'
 import { classifySurface, sampleGrid } from '../terrain/surface'
+import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, singerSearch, type SingerPlace } from './singer'
 
 /** The Fire world's look index (regionalGeology.ts LOOK_KALRAITH). */
 const LOOK_FIRE = 0
@@ -67,7 +68,8 @@ export function plateClearings(data: TerrainData): { x: number; z: number; radiu
 }
 
 /** One search a world: the drawing, the obstacle lists and every kind of plant ask. */
-const found = new WeakMap<TerrainData, readonly ChimeSite[]>()
+interface Plan { sites: ChimeSite[]; home?: SingerPlace }
+const found = new WeakMap<TerrainData, Plan>()
 
 function seeded(seed: number): () => number {
   let a = (Math.round(seed) ^ 0x1095c41e) >>> 0
@@ -80,34 +82,54 @@ function seeded(seed: number): () => number {
   }
 }
 
+function planFor(data: TerrainData | undefined): Plan | undefined {
+  if (!data || data.settings.look !== LOOK_FIRE) return
+  let plan = found.get(data)
+  if (!plan) found.set(data, plan = search(data))
+  return plan
+}
+
 /** Where this world's words stand. Empty on any world but Fire, and on a Fire world with no level glass. */
 export function chimeSites(data: TerrainData | undefined): readonly ChimeSite[] {
-  if (!data || data.settings.look !== LOOK_FIRE) return []
-  let sites = found.get(data)
-  if (!sites) found.set(data, sites = search(data))
-  return sites
+  return planFor(data)?.sites ?? []
+}
+
+export function singerPlace(data: TerrainData): SingerPlace | undefined {
+  return planFor(data)?.home
+}
+
+/** One disc encloses each path, from home to the last planted foot. */
+export function singerClearings(data: TerrainData) {
+  const place = singerPlace(data)
+  if (!place) return []
+  const { x, z, yaw } = place
+  const half = CHIME_STEP * CHIME_STRIDES
+  const dx = half * Math.cos(yaw), dz = half * Math.sin(yaw)
+  const radius = half + CHIME_RADIUS
+  return [{ x: x+dx, z: z-dz, radius }, { x: x+dz, z: z+dx, radius }]
 }
 
 /**
  * Everything the world was made with that a plate must not stand in or against. Not `data.trees`:
  * the terrain empties it on Fire, whose own plants give way to the plates instead (clearOfPlates).
  */
-function taken(data: TerrainData, sampler: HeightSampler): (x: number, z: number) => boolean {
+function taken(data: TerrainData, arrival: { x: number; z: number }): (x: number, z: number) => boolean {
   const occupied = structuralOccupancy(data)
   const reserve = (p: { x: number; z: number }, radius: number): void =>
     occupied.register({ x: p.x, z: p.z, radius, category: 'Chime clearance', clearance: 0 })
-  reserve(materializationPointOf(sampler), 38)
+  reserve(arrival, 38)
   for (const cave of data.caves ?? []) reserve(cave, cave.clearRadius + 4)
   for (const cone of [data.layout.volcano, ...data.layout.cones]) reserve(cone, cone.calderaRadius + 12)
   for (const vent of data.vents) reserve(vent, 8)
   return (x, z) => occupied.overlaps(x, z, PLATE_REACH, 2) || nearCavern(data, x, z, 8 + PLATE_REACH)
 }
 
-function search(data: TerrainData): ChimeSite[] {
+function search(data: TerrainData): Plan {
   const sites: ChimeSite[] = []
   const size = data.size, half = size * 0.5 - SEAM_MARGIN
-  if (!(half > 0)) return sites
-  const sampler = new HeightSampler(data), blocked = taken(data, sampler), next = seeded(data.seed)
+  if (!(half > 0)) return { sites }
+  const sampler = new HeightSampler(data), from = materializationPointOf(sampler)
+  const blocked = taken(data, from), next = seeded(data.seed)
   const normal = { x: 0, y: 1, z: 0 }
   const lava = (x: number, z: number): number => lavaSurfaceAt(data.lava, x, z, LAVA_LEVEL)
   const roadDistance = (x: number, z: number): number => sampleGrid(data, data.roadDist, x, z)
@@ -121,45 +143,86 @@ function search(data: TerrainData): ChimeSite[] {
       volcanic: sampleGrid(data, data.volcanic, x, z), roadDist: roadDistance(x, z), madeRoad: false, obsidianZone,
     }) === 'glass'
   }
+  function row(x: number, z: number, spin: number): ChimeSite | undefined {
+    // Face the road if one is near: toward where its distance falls fastest.
+    let fx = roadDistance(x - 8, z) - roadDistance(x + 8, z), fz = roadDistance(x, z - 8) - roadDistance(x, z + 8)
+    if (Math.hypot(fx, fz) < 0.5) { fx = Math.sin(spin); fz = Math.cos(spin) }
+    const fl = Math.hypot(fx, fz)
+    fx /= fl; fz /= fl
+    // The row runs across the way the plates face.
+    const rx = fz, rz = -fx
+    const plates: ChimeSite['plates'] = []
+    let low = Infinity, high = -Infinity, ok = true
+    for (let i = 0; i < SITE_PLATES && ok; i++) {
+      const off = (i - (SITE_PLATES - 1) / 2) * ROW_STEP + (i === SITE_PLATES - 1 ? 0.5 : -0.5) * WORD_GAP
+      const px = x + rx * off, pz = z + rz * off, py = sampler.heightAt(px, pz)
+      if (!Number.isFinite(py) || !isGlass(px, pz) || roadDistance(px, pz) < 9 || blocked(px, pz)) ok = false
+      // Level under the whole plate, and dry: no lava under it or lapping its foot.
+      for (let k = 0; k < 8 && ok; k++) {
+        const a = (k / 8) * Math.PI * 2
+        const sx = px + Math.cos(a) * PLATE_HALF * 1.3, sz = pz + Math.sin(a) * PLATE_HALF * 1.3, sy = sampler.heightAt(sx, sz)
+        if (!Number.isFinite(sy) || Math.abs(sy - py) > 0.3 || lava(sx, sz) > sy - 1) ok = false
+      }
+      // The plate leans low toward the driver: the ground there must not rise to meet its lip.
+      if (sampler.heightAt(px + fx * PLATE_HALF, pz + fz * PLATE_HALF) - py > 0.08) ok = false
+      low = Math.min(low, py); high = Math.max(high, py)
+      plates.push({ x: px, y: py, z: pz })
+    }
+    if (!ok || high - low > 1.2) return
+    // Nothing molten within a few plates' width either.
+    for (let k = 0; k < 16 && ok; k++) {
+      const a = (k / 16) * Math.PI * 2, r = k % 2 ? 9 : 14, sx = x + Math.cos(a) * r, sz = z + Math.sin(a) * r
+      if (lava(sx, sz) > sampler.heightAt(sx, sz) - 0.4) ok = false
+    }
+    if (ok) return { x, y: high, z, yaw: Math.atan2(fx, fz), plates }
+  }
   // Two passes: first beside a road, where a driver will pass; then anywhere the glass is level.
   for (let pass = 0; pass < 2 && sites.length < SITES_MOST; pass++) {
     for (let tries = 0; tries < 5000 && sites.length < SITES_MOST; tries++) {
       const x = (next() * 2 - 1) * half, z = (next() * 2 - 1) * half, spin = next() * Math.PI * 2
       const road = roadDistance(x, z)
       if (road < 12 || (pass === 0 && road > 45) || !isGlass(x, z)) continue
-      if (sites.some(s => Math.hypot(nearestImage(x, s.x, size) - s.x, nearestImage(z, s.z, size) - s.z) < SITE_SPACING)) continue
-      // Face the road if one is near: toward where its distance falls fastest.
-      let fx = roadDistance(x - 8, z) - roadDistance(x + 8, z), fz = roadDistance(x, z - 8) - roadDistance(x, z + 8)
-      if (Math.hypot(fx, fz) < 0.5) { fx = Math.sin(spin); fz = Math.cos(spin) }
-      const fl = Math.hypot(fx, fz)
-      fx /= fl; fz /= fl
-      // The row runs across the way the plates face.
-      const rx = fz, rz = -fx
-      const plates: ChimeSite['plates'] = []
-      let low = Infinity, high = -Infinity, ok = true
-      for (let i = 0; i < SITE_PLATES && ok; i++) {
-        const off = (i - (SITE_PLATES - 1) / 2) * ROW_STEP + (i === SITE_PLATES - 1 ? 0.5 : -0.5) * WORD_GAP
-        const px = x + rx * off, pz = z + rz * off, py = sampler.heightAt(px, pz)
-        if (!Number.isFinite(py) || !isGlass(px, pz) || roadDistance(px, pz) < 9 || blocked(px, pz)) ok = false
-        // Level under the whole plate, and dry: no lava under it or lapping its foot.
-        for (let k = 0; k < 8 && ok; k++) {
-          const a = (k / 8) * Math.PI * 2
-          const sx = px + Math.cos(a) * PLATE_HALF * 1.3, sz = pz + Math.sin(a) * PLATE_HALF * 1.3, sy = sampler.heightAt(sx, sz)
-          if (!Number.isFinite(sy) || Math.abs(sy - py) > 0.3 || lava(sx, sz) > sy - 1) ok = false
-        }
-        // The plate leans low toward the driver: the ground there must not rise to meet its lip.
-        if (sampler.heightAt(px + fx * PLATE_HALF, pz + fz * PLATE_HALF) - py > 0.08) ok = false
-        low = Math.min(low, py); high = Math.max(high, py)
-        plates.push({ x: px, y: py, z: pz })
-      }
-      if (!ok || high - low > 1.2) continue
-      // Nothing molten within a few plates' width either.
-      for (let k = 0; k < 16 && ok; k++) {
-        const a = (k / 16) * Math.PI * 2, r = k % 2 ? 9 : 14, sx = x + Math.cos(a) * r, sz = z + Math.sin(a) * r
-        if (lava(sx, sz) > sampler.heightAt(sx, sz) - 0.4) ok = false
-      }
-      if (ok) sites.push({ x, y: high, z, yaw: Math.atan2(fx, fz), plates })
+      if (sites.some(s => wrapDistance(x, z, s.x, s.z, size) < SITE_SPACING)) continue
+      const site = row(x, z, spin)
+      if (site) sites.push(site)
     }
   }
-  return sites
+
+  // Choose the closest safe word. Keep all three rows and their signs
+  // unchanged when one is already a short drive from arrival.
+  const distance = (p: { x: number; z: number }) => wrapDistance(from.x, from.z, p.x, p.z, size)
+  const beside = singerSearch(data, sampler)
+  let home: SingerPlace | undefined
+  for (const [i, site] of sites.entries()) {
+    const p = beside(site, i)
+    if (p && (!home || distance(p) < distance(home))) home = p
+  }
+  const original = home ? distance(home) : Infinity
+  if (original <= 400) return { sites, home }
+
+  // Spiral out from the base. The end of a row plus its singer is at
+  // most ten metres from its centre. Start just past the longest preset
+  // view of the singer (144 m). Keep the two other word indices intact.
+  const offset = next() * Math.PI * 2
+  // Try 1,024 points inside 400 m. On bare slopes allow half as many
+  // more beyond that, stopping as soon as the old home is closer.
+  const step = (390 - 155) / 1024, goldenAngle = Math.PI * (3 - Math.sqrt(5))
+  const farthest = sites.reduce((i, p, j) => distance(p) > distance(sites[i]) ? j : i, 0)
+  for (let k = 0; k < 1536; k++) {
+    const radius = 155 + step * k, angle = offset + k * goldenAngle
+    if (radius - 10 >= original) break
+    const x = wrapCoord(from.x + radius * Math.cos(angle), size)
+    const z = wrapCoord(from.z + radius * Math.sin(angle), size)
+    if (Math.abs(x) > half || Math.abs(z) > half || roadDistance(x, z) < 12 || !isGlass(x, z)) continue
+    const close = sites.findIndex(p => wrapDistance(x, z, p.x, p.z, size) < SITE_SPACING)
+    const index = close >= 0 ? close : sites.length < SITES_MOST ? sites.length : farthest
+    if (sites.some((p, i) => i !== index && wrapDistance(x, z, p.x, p.z, size) < SITE_SPACING)) continue
+    const site = row(x, z, angle)
+    if (!site) continue
+    const near = beside(site, index)
+    if (!near || distance(near) < 145 || distance(near) >= original) continue
+    sites[index] = site
+    return { sites, home: near }
+  }
+  return { sites, home }
 }
