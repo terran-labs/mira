@@ -55,20 +55,20 @@ const CROWD_WEIGHT = 400
 
 const RING_POINTS = 12
 /**
- * How far from the solar equator the floor should lie, as a share of the way to the world's
- * highest latitude (skyMath.ts, solarCoordinates): 0.95 is 28 degrees at the default tilt. Where a
- * world passes straight overhead its stone whips round the centre stone, and where it passes
- * straight underfoot its stone races half way round the ring. The planet's axis leans 22
- * degrees (Galaxy.ts, TILT) and the orbits lean a little more, so that happens well away from the
- * equator too. Over 24 hours of the room clock (measured every 3 degrees, 25 December 2026) the
- * fastest stone ran at up to 36 m/s within 21 degrees of the equator. From 24 to 30 degrees it ran at
- * 2.6 down to 1.8 m/s in the south, and at 10.7 down to 3.6 m/s in the north.
- * A cost of this many metres for lying on the equator, falling to none at the share, not a bar.
+ * The cost of lying on the solar equator, in metres of distance, falling to none at the world's
+ * highest latitude (skyMath.ts, solarCoordinates: 30 degrees at the default tilt). Where a world
+ * passes close to straight overhead or straight underfoot, its stone races round the floor, and
+ * the worlds pass that way over most of the Tropic. Measured 25 December 2026 with the lobby's
+ * planets, over one Tropic day at 1 s steps, the fastest stone ran at 5 to 73 m/s nearer the
+ * equator than 23 degrees, and slowed steadily beyond: 4.1 m/s at 24 degrees south, 3.0 at 27 and
+ * 2.4 at 30, and in the north 5.5 at 25, 4.1 at 27 and 3.0 at 30.
+ * The weight is the least of those tried that kept every floor of seeds 1 to 42 to 3.3 m/s. Half
+ * of it left one at 6.5, and twice it was no slower. A cost, not a bar.
  */
-const LATITUDE_SHARE = 0.95, LATITUDE_WEIGHT = 4000
-/** 0 where the floor may lie, 1 on the solar equator. */
+const LATITUDE_WEIGHT = 8000
+/** 0 at the highest latitude, 1 on the solar equator. */
 const equatorial = (z: number, size: number): number =>
-  Math.max(0, 1 - Math.abs(Math.sin(2 * Math.PI * Math.round(sunSpatialScale.value) * z / size)) / LATITUDE_SHARE)
+  1 - Math.abs(Math.sin(2 * Math.PI * Math.round(sunSpatialScale.value) * z / size))
 
 /** True where the whales live: the Tropic's liquid water sea. */
 export function hasSkyFloor(data: TerrainData, sea: number, seaKind: number, frozen: boolean): boolean {
