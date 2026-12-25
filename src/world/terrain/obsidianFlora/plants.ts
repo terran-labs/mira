@@ -312,13 +312,15 @@ function reed(s: Shape, tier: Tier, random: () => number) {
 }
 
 function fern(s: Shape, tier: Tier, random: () => number) {
+  // The warm note on dark ground, not the brightest thing on it: a step down, and a little toward the ground's wine.
+  const settle = (c: T.Color) => c.multiplyScalar(0.62).lerp(s.ground, 0.22)
   const fronds = [8, 7, 8][tier]
   for (let i = 0; i < fronds; i++) {
     const a = i * TAU / fronds + 0.35 * (random() - 0.5), long = 0.55 * (0.82 + 0.18 * random()), high = 0.47 * (0.75 + 0.45 * random())
     const dir = v3(cos(a), 0, sin(a)), side = v3(-sin(a), 0, cos(a)), young = random()
     // Up from the crack, over, and down at the tip.
     const spine = (t: number) => dir.clone().multiplyScalar(long * t ** 1.05 + 0.02).add(v3(0, -0.05 + high * 1.16 * sin(PI * 0.66 * t ** 0.8) * (1 - 0.18 * t), 0))
-    const paint = (t: number, e: number) => mixInk(0x430f29, 0x86301f, 0.1 + 0.6 * young + 0.25 * t).lerp(ink(0xd18a5c), 0.04 + 0.5 * e)
+    const paint = (t: number, e: number) => settle(mixInk(0x430f29, 0x86301f, 0.1 + 0.6 * young + 0.25 * t).lerp(ink(0xd18a5c), 0.04 + 0.5 * e))
     const up = (p: V) => v3(p.x * 0.6, 0.75, p.z * 0.6)
     const reach = (t: number) => 0.2 * sin(PI * (0.2 + 0.77 * t)) ** 0.75
     if (tier === 2) {
@@ -331,7 +333,7 @@ function fern(s: Shape, tier: Tier, random: () => number) {
       continue
     }
     s.patch(1, tier ? 4 : 7, (u, t) => ({
-      p: spine(t).addScaledVector(side, (u - 0.5) * 0.024 * (1 - 0.7 * t)), tint: t < 0.08 ? s.ground : mixInk(0x5a1f24, 0xb06a44, t), sway: 0.1 * t,
+      p: spine(t).addScaledVector(side, (u - 0.5) * 0.024 * (1 - 0.7 * t)), tint: t < 0.08 ? s.ground : settle(mixInk(0x5a1f24, 0xb06a44, t)), sway: 0.1 * t,
     }), up, 0.5)
     const pairs = tier ? 9 : 15
     for (let k = 0; k < pairs; k++) for (const hand of [-1, 1]) {
@@ -356,7 +358,7 @@ function fern(s: Shape, tier: Tier, random: () => number) {
     }
     const count = [20, 14, 6][tier]
     stem(s, [5, 4, 3][tier], Array.from({ length: count + 1 }, (_, k) => k / count), path,
-      t => (tier === 2 ? 0.026 : 0.019) * (1 - 0.55 * t), t => ({ tint: mixInk(0x6e2c20, 0xd98f5c, 0.1 + 0.9 * t), sway: 0.05 * t, soft: 0.8 }))
+      t => (tier === 2 ? 0.026 : 0.019) * (1 - 0.55 * t), t => ({ tint: settle(mixInk(0x6e2c20, 0xd98f5c, 0.1 + 0.9 * t)), sway: 0.05 * t, soft: 0.8 }))
   }
 }
 
