@@ -6,6 +6,9 @@
  * (`ProceduralTerrain.liquidLevelAt`: the drawn river lines, and the pools inside caves and caverns). With half the planned width
  * and no sources, as tests had it before, a tree fern stood on the public Fire that nobody sees there (25 December 2026).
  */
+import { chimeObstacles, singerClearings } from '../../src/world/chime/sites'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import type { TerrainData } from '../../src/world/terrain/generate'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
 import { wrapCoord } from '../../shared/wrap'
 import { cavernMagmaPoolSurfaceAt } from '../../src/world/terrain/caves/cavernShape'
@@ -39,4 +42,10 @@ export function plantGrottos(sampler: HeightSampler, liquid: (x: number, z: numb
   const height = (x: number, z: number) => sampler.heightAt(x, z)
   return buildGrottoLayout(sampler.data, height, (x, z) => 1 - sampler.normalAt(x, z, normal).y,
     liquid, (x, z) => height(x, z) <= liquid(x, z), worldGrottos.value, worldGrottoSeed.value, worldGrottoDensity.value)
+}
+
+/** The ground the game gives its animals to plan on (`ProceduralTerrain`, `clear` of the cast): off the trees, and off the Chime's plates and paths on Fire. Its loose rocks are not in it. */
+export function animalGround(data: TerrainData): (x: number, z: number, radius: number) => boolean {
+  const forest = forestOccupancy(data), reserved = [...chimeObstacles(data, 'steer'), ...singerClearings(data)]
+  return (x, z, r) => !forest.overlaps(x, z, r) && reserved.every(p => (x - p.x) ** 2 + (z - p.z) ** 2 >= (r + p.radius) ** 2)
 }

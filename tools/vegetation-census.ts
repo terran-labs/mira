@@ -10,14 +10,18 @@ import { wrapDistance } from '../shared/wrap'
 import { applyPlanet } from '../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../src/world/seaLevel'
 import { buildDesertFloraLayout, desertPlantStack } from '../src/world/terrain/biomeFlora/desertLayout'
-import { fireSites, firePlantStack } from '../src/world/terrain/fireFlora/layout'
+import { plantsLeaveBareForTortoises } from '../src/world/creatures/volcanicFauna/leaveBare'
+import { fireFootprint } from '../src/world/terrain/fireFlora/plantFootprints'
+import { OBSIDIAN_SHAPE, obsidianPlantSites } from '../src/world/terrain/obsidianFlora/sites'
+import { emberSprouts } from '../src/world/terrain/obsidianFlora/sprouts'
+import { fireSites, firePlantStack, fireRadius, FIRE_BANK_MARGIN } from '../src/world/terrain/fireFlora/layout'
 import { glacialPlantStack, planGlacialFlora } from '../src/world/terrain/glacialFlora/glacialPlacement'
 import { mireSites, mirePlantStack } from '../src/world/terrain/mireFlora/grove'
 import { bloomSites } from '../src/world/terrain/starBloom/StarBlooms'
 import { buildGrottoLayout } from '../src/world/terrain/Grottos'
 import { generateTerrain, type TerrainData } from '../src/world/terrain/generate'
 import { GROTTO_SPECIES } from '../src/world/terrain/grottoSpecies'
-import { plantGround } from './lib/plantGround'
+import { animalGround, plantGround } from './lib/plantGround'
 import { PlantSpace, clashSort, discExcess, kindProfile, plantStack, mushroomStack, type PlantStack } from '../src/world/terrain/plantSpace'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
@@ -34,7 +38,7 @@ function plan(data: TerrainData, sea: number, unfiltered: boolean) {
   const desert = buildDesertFloraLayout(data, sampler, liquid, wet, { unfiltered, space }).sites
   const stands = buildGrottoLayout(data, height, (x, z) => 1 - sampler.normalAt(x, z, normal).y,
     liquid, wet, 1, 0, 0.5, space)
-  const fire = fireSites(sampler, liquid, banks, undefined, { unfiltered, grottos: stands })
+  const fire = fireSites(sampler, liquid, banks, FIRE_BANK_MARGIN, { unfiltered, grottos: stands })
   const ice = planGlacialFlora(sampler, { unfiltered, grottos: stands })
   const mire = mireSites(sampler, () => sea, stands, unfiltered)
   const blooms = bloomSites(sampler, () => sea, stands)
@@ -117,6 +121,31 @@ function compare(raw: Plants, kept: Plants, size: number) {
   return { before: before.pairs, after: after.pairs, worst: before.worst, byKind, changedClear, losses }
 }
 
+// Glass grows last. Count its contact with the final forest, stands and herd separately
+// so planning the tortoises does not enter the planting times.
+function checkGlass(data: TerrainData, sea: number) {
+  const sampler = new HeightSampler(data), { banks } = plantGround(sampler, sea)
+  const layout = plan(data, sea, false)
+  const bare = plantsLeaveBareForTortoises(data, sampler, sea, animalGround(data), layout.fire.map(fireFootprint))
+  const standing = layout.fire.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) }))
+  const glass = obsidianPlantSites(data, sampler, layout.stands, standing, emberSprouts(sampler, banks), bare)
+  const plants = [...identify(layout, data.seed).values()]
+  const hits: Record<string, number> = {}
+  for (const p of glass) {
+    const { x, y, z, scale, tall } = p, shape = OBSIDIAN_SHAPE[p.kind]
+    // Include the full spread of a moss cushion and the lean of every stem.
+    const high = shape.height * scale * tall
+    const reach = scale * shape.radius + Math.hypot(p.leanX, p.leanZ) * high
+    const room = { x, z, reach, family: 'glass', kind: p.kind, discs: new Float32Array([y, y + high, x, z, reach, 1]) }
+    for (const plant of plants) {
+      if (clashSort(room, plant, data.size)) hits[plant.family] = (hits[plant.family] ?? 0) + 1
+    }
+    if (bare.some(c => high > c.under && wrapDistance(x, z, c.x, c.z, data.size) < c.radius + reach))
+      hits.herd = (hits.herd ?? 0) + 1
+  }
+  return { planted: glass.length, herdCircles: bare.length, hits }
+}
+
 function census(planet: string, groves?: number) {
   const publicSeed = canonicalSeed(planet)
   for (const [index, seed] of [publicSeed, 4, 7, 42, 751482, publicSeed].entries()) {
@@ -145,7 +174,9 @@ function census(planet: string, groves?: number) {
     }
     const mid = (samples: { ms: number }[]) => samples.map(s => s.ms).sort((x, y) => x - y)[samples.length >> 1]
     const report = compare(a[0].plants, b[0].plants, data.size)
-    console.log(JSON.stringify({ planet, seed, large, groves, beforeMs: mid(a), afterMs: mid(b), ...report }))
+    const glass = planet === 'volcanic' ? checkGlass(data, sea) : undefined
+    if (glass && Object.keys(glass.hits).length) process.exitCode = 1
+    console.log(JSON.stringify({ planet, seed, large, groves, glass, beforeMs: mid(a), afterMs: mid(b), ...report }))
     // Finish the count so a bad world cannot hide the results for the others.
     if (report.changedClear.length || report.losses.length || Object.keys(report.after).length) process.exitCode = 1
   }
