@@ -17,6 +17,7 @@
 import type * as THREE from 'three/webgpu'
 import { canonicalValue } from './renderPipelineCache'
 import { shaderModuleFor } from './shaderModuleCache'
+import { localStore } from './safeStorage'
 import type { KeptFrom, KeptReply, KeptRequest, KeptRow, KeptText } from './keptPipelineStore'
 
 interface Stage { module: object; entryPoint?: string; constants?: object; buffers?: Iterable<unknown>; targets?: Iterable<unknown> }
@@ -49,6 +50,8 @@ interface Row { label: string; vs: Text; fs: Text | null; layouts: string; state
 export interface KeptReport {
   planet: string
   level: string
+  /** The main thread piece that wrote the ground's text at the tap, where nothing was kept, in milliseconds. */
+  textMs?: number
   /** Where the requests came from: this planet's own last entry, ones every visited planet shares, or none kept. */
   from: KeptFrom | 'waiting'
   /** Handed to the browser, how many the entry then asked for, and the ones it did not (their materials). */
@@ -72,6 +75,8 @@ export interface KeptReport {
 
 /** After the cover nothing on screen moves: hand over in slices this long. */
 const COVERED_SLICE_MS = 8
+/** Which sets this build has, so the tap knows at once whether anything is kept (the store answers later). */
+const MARK = 'mira.keptPipelines'
 /** Leave the first seconds of play alone before the new texts are sent to the worker. */
 const SAVE_AFTER_MS = 6000
 
@@ -90,7 +95,6 @@ export class KeptPipelines {
   private readonly built = new WeakMap<object, Row>()
   private worker: KeptWorker | null = null
   private opened = false
-  private sets: Set<string> | null = null
   private nextText = 0
   private handing = false
   /** The hand-over in progress. Null outside an entry. */
@@ -185,8 +189,25 @@ export class KeptPipelines {
   }
   private post(message: KeptRequest): void { try { this.worker?.postMessage(message) } catch { this.worker = null } }
 
-  /** Whether requests of this planet's own are kept at this level; null while that is not known yet. */
-  has(level: string, planet: string): boolean | null { return this.sets ? this.sets.has(`${level}/${planet}`) : this.worker || !this.opened ? null : false }
+  /** Whether requests of this planet's own are kept at this level. Wrong only if the store was lost: then the entry is today's. */
+  has(level: string, planet: string): boolean {
+    if (this.loaded.has(`${level}/${planet}`)) return true
+    try {
+      const mark = JSON.parse(localStore()?.getItem(MARK) ?? 'null') as { build?: unknown; sets?: unknown } | null
+      return mark?.build === this.build && Array.isArray(mark.sets) && mark.sets.includes(`${level}/${planet}`)
+    } catch { return false }
+  }
+
+  /** What `write` asks for is asked ahead of the entry, like a request handed over, and counted with them. */
+  early(write: () => void): void {
+    const { entry } = this
+    if (!entry) return
+    const start = performance.now()
+    this.handing = true
+    try { write() } finally { this.handing = false }
+    entry.report.textMs = performance.now() - start
+    entry.report.firstAt ??= start - entry.at
+  }
 
   /** The player tapped a planet. `covered` where no dive plays (a direct entry). */
   tap(level: string, planet: string, covered = false): KeptReport {
@@ -211,10 +232,10 @@ export class KeptPipelines {
   stop(): void { this.entry = null }
 
   private hear(reply: KeptReply): void {
-    if (reply.type === 'index') { this.sets = new Set(reply.sets.map(s => `${s.level}/${s.planet}`)); return }
     const { entry } = this
     if (reply.type === 'saved') { if (this.saving) {
-      this.saving.report.storeBytes = reply.bytes; this.saving.report.storeSets = reply.sets
+      this.saving.report.storeBytes = reply.bytes; this.saving.report.storeSets = reply.sets.length
+      try { localStore()?.setItem(MARK, JSON.stringify({ build: this.build, sets: reply.sets })) } catch { /* The next first entry writes the ground's text again. */ }
       for (const t of this.saving.texts) t.known = true
       this.saving = null
     } return }
@@ -269,7 +290,6 @@ export class KeptPipelines {
       this.device.createRenderPipelineAsync({ label: row.label, layout: this.device.createPipelineLayout({ bindGroupLayouts: groups }), ...rest,
         vertex: { ...v, module: vertex }, ...(f && fragment ? { fragment: { ...f, module: fragment } } : {}) }).catch(() => {})
       const at = performance.now() - entry.at
-      entry.report.handed++
       entry.report.firstAt ??= at
       entry.report.lastAt = at
     } catch { /* The entry asks for it itself. */ } finally { this.handing = false }
@@ -288,8 +308,9 @@ export class KeptPipelines {
     const { backend, _pipelines } = this.renderer
     for (const p of _pipelines?.caches?.values() ?? []) { const made = backend?.get?.(p)?.pipeline, row = made && this.built.get(made); if (row) wanted.add(row) }
     const { report } = entry
+    report.handed = 0
     report.asked = wanted.size
-    for (const row of this.rows.values()) if (row.handed) { if (wanted.has(row)) report.used++; else report.wasted.push(row.label.replace(/^renderPipeline_|_\d+$/g, '')) }
+    for (const row of this.rows.values()) if (row.handed) { report.handed++; if (wanted.has(row)) report.used++; else report.wasted.push(row.label.replace(/^renderPipeline_|_\d+$/g, '')) }
     if (this.worker) this.keep(level, planet, [...wanted], report)
   }
 
@@ -307,7 +328,6 @@ export class KeptPipelines {
       }
       this.saving = { report, texts }
       this.post({ type: 'save', level, planet, rows: wanted.map(r => ({ label: r.label, vs: r.vs.ref, fs: r.fs?.ref ?? '', layouts: r.layouts, state: r.state, ms: Math.round(r.ms) })) })
-      this.sets?.add(`${level}/${planet}`)
     }
     setTimeout(() => idle(next), SAVE_AFTER_MS)
   }

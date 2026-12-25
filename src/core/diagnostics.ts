@@ -258,6 +258,7 @@ function keptLine(k: KeptReport | undefined): string {
   const ms = (n: number | undefined) => n === undefined ? '?' : n.toFixed(n < 10 ? 1 : 0)
   return `kept shaders (${k.planet}, level ${k.level}): ${k.from}, handed over ${k.handed}, used ${k.used} of ${k.asked} needed, wasted ${k.wasted.length}`
     + (k.handed ? `, from ${ms(k.firstAt)} to ${ms(k.lastAt)} ms after the tap, longest piece ${ms(k.longestMs)} ms` : '')
+    + (k.textMs === undefined ? '' : `, ground's text written at the tap in ${ms(k.textMs)} ms`)
     + (k.storeBytes ? `, store ${(k.storeBytes / 1024).toFixed(0)} KB` : '')
 }
 

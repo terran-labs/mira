@@ -40,10 +40,9 @@ export type KeptRequest =
   | { type: 'text'; ref: string; code: string }
   | { type: 'save'; level: string; planet: string; rows: KeptRow[] }
 export type KeptReply =
-  | { type: 'index'; sets: { level: string; planet: string }[] }
   | { type: 'row'; id: number; row: KeptRow; texts: KeptText[] }
   | { type: 'loaded'; id: number; from: KeptFrom; rows: number; ms: number }
-  | { type: 'saved'; bytes: number; sets: number; texts: number }
+  | { type: 'saved'; bytes: number; texts: number; sets: string[] }
 
 /** One table of string keys. `change` is a single transaction: all of it happens or none. */
 export interface KeptBackend {
@@ -92,7 +91,7 @@ export class KeptStore {
   private setKey(level: string, planet: string): string { return `${this.scope}set/${level}/${planet}` }
   private textKey(sum: string): string { return `${this.scope}text/${sum}` }
 
-  async index(): Promise<{ level: string; planet: string }[]> {
+  private async index(): Promise<{ level: string; planet: string }[]> {
     const at = `${this.scope}set/`
     return (await this.db.keys()).filter(k => k.startsWith(at)).map(k => { const [level, planet] = k.slice(at.length).split('/'); return { level, planet } })
   }
@@ -142,7 +141,7 @@ export class KeptStore {
   }
 
   /** Replace a planet's set. `codes` holds the texts this visit wrote itself, by hash. */
-  async save(level: string, planet: string, rows: KeptRow[], codes: ReadonlyMap<string, string>, cap = KEPT_CAP_BYTES): Promise<{ bytes: number; sets: number; texts: number } | null> {
+  async save(level: string, planet: string, rows: KeptRow[], codes: ReadonlyMap<string, string>, cap = KEPT_CAP_BYTES): Promise<{ bytes: number; texts: number; sets: string[] } | null> {
     const keys = await this.db.keys(), there = new Set(keys)
     const setsAt = `${this.scope}set/`, textsAt = `${this.scope}text/`
     const own = this.setKey(level, planet)
@@ -175,12 +174,13 @@ export class KeptStore {
     let bytes = record.data.byteLength + refs.reduce((n, [, b]) => n + b, 0)
     if (bytes > cap) return null
     const drop: string[] = keys.filter(k => !k.startsWith(this.build))
-    let sets = 1, full = false
+    const sets = [`${level}/${planet}`]
+    let full = false
     for (const [key, r] of [...stored].sort((a, b) => b[1].at - a[1].at)) {
       const more = r.refs.filter(([s]) => !live.has(s))
       const size = r.data.byteLength + more.reduce((n, [, b]) => n + b, 0)
       if (full || bytes + size > cap) { full = true; drop.push(key); continue }
-      bytes += size; sets++
+      bytes += size; sets.push(key.slice(setsAt.length))
       for (const [s, b] of more) live.set(s, b)
     }
     for (const k of setKeys) if (k !== own && !stored.has(k)) drop.push(k)
@@ -203,7 +203,6 @@ export function serveKept(connect: () => Promise<KeptBackend>, post: (reply: Kep
   const answer = async (q: KeptRequest): Promise<void> => {
     if (q.type === 'open') {
       store = connect().then(db => KeptStore.open(db, q.build, q.device)).catch(() => null)
-      post({ type: 'index', sets: await (await store)?.index().catch(() => []) ?? [] })
     } else if (q.type === 'load') {
       const start = performance.now()
       const got = await (await store)?.load(q.level, q.planet, (row, texts) => post({ type: 'row', id: q.id, row, texts })).catch(() => null)

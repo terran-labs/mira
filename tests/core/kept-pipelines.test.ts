@@ -102,6 +102,17 @@ describe('a second visit', () => {
     expect((await enter(visit(async () => backend(table)))).report).toMatchObject({ from: 'own', handed: 3 })
   })
 
+  it('knows at the tap whether anything of its own is kept, so a first entry can write the ground\'s text', async () => {
+    const saved = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v) } })
+    const table: Table = new Map(), first = visit(async () => backend(table))
+    expect(first.kept.has('2-0', 'alpine')).toBe(false)
+    await enter(first)
+    const again = visit(async () => backend(table))
+    expect([again.kept.has('2-0', 'alpine'), again.kept.has('3-0', 'alpine'), again.kept.has('2-0', 'moon')]).toEqual([true, false, false])
+    expect(visit(async () => backend(table), 'build-2').kept.has('2-0', 'alpine')).toBe(false)
+  })
+
   it('hands over nothing once the way in is over', async () => {
     const table: Table = new Map()
     await enter(visit(async () => backend(table)))
@@ -195,7 +206,7 @@ describe('the store', () => {
     for (const [i, planet] of ['ice', 'moon', 'swamp'].entries()) { clock.mockReturnValue(1000 + i); last = await world(store, '2', planet, { sky: 'sky', [planet]: long() }, 35000) }
     clock.mockRestore()
     expect(last!.bytes).toBeLessThanOrEqual(35000)
-    expect((await store.index()).map(s => s.planet).sort()).toEqual(['moon', 'swamp'])
+    expect(last!.sets.sort()).toEqual(['2/moon', '2/swamp'])
     expect(await names(store, '2', 'swamp')).toEqual({ from: 'own', out: ['sky', 'swamp'] })
     expect([...table.keys()].filter(k => k.includes('/text/'))).toHaveLength(4)
   })
@@ -205,5 +216,5 @@ it('answers every request even when the store fails under it', async () => {
   const replies: KeptReply[] = [], broken = { keys: async () => { throw new Error('gone') }, get: async () => { throw new Error('gone') }, change: async () => { throw new Error('gone') } } as KeptBackend
   const serve = serveKept(async () => broken, r => replies.push(r))
   for (const q of [{ type: 'open', build: 'b', device: 'd' }, { type: 'load', id: 1, level: '2', planet: 'ice' }, { type: 'save', level: '2', planet: 'ice', rows: [] }] as KeptRequest[]) await serve(q)
-  expect(replies).toMatchObject([{ type: 'index', sets: [] }, { type: 'loaded', from: 'none' }])
+  expect(replies).toMatchObject([{ type: 'loaded', from: 'none' }])
 })

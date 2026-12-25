@@ -70,7 +70,7 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, entryTapPipelines, qualityProfile, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { GOVERNOR, QualityController, thermalGuard, entrySliceMs, entryTapPipelines, qualityProfile, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { deferTextureDispose } from './textureLifecycle'
@@ -234,6 +234,8 @@ export interface System {
   drawEntrySubmarine?(draw: (root: THREE.Object3D) => void): void
   /** Discover off-screen helper pass pipelines asynchronously inside CoveredPipelines during entry discovery (#151). */
   discoverCoveredHelpers?(): void
+  /** The part of it the ground's own shader text depends on: the sky's light (Game.writeGroundText). */
+  discoverGroundLight?(): void
   /** Apply scene-wide material inputs to any model temporarily attached for this draw. */
   prepareCoveredDraw?(): void
   /** Apply world render state after updates can attach actors or switch their materials. */
@@ -2114,12 +2116,55 @@ export class Game {
    * a frame while the dive is in view, or in short slices where a cover is already up.
    */
   requestTapPipelines(planet: string, covered = false): void {
-    if (this.kept) startupTiming.kept = this.kept.tap(this.keptLevel(), planet, covered)
+    // A hot device enters a level lower (quality.prepareForEntry): what is asked for now would be thrown away.
+    if (!this.kept || (thermalGuard.value && (thermalStatus() ?? 0) >= GOVERNOR.thermalDropAt)) return
+    startupTiming.kept = this.kept.tap(this.keptLevel(), planet, covered)
+    this.tapped = true
+  }
+  private tapped = false
+  /** Nothing is kept for this planet at this level: the ground's text is worth writing before the flight. */
+  groundTextDue(planet: string): boolean { return this.tapped && !!this.kept && !this.kept.has(this.keptLevel(), planet) }
+  /**
+   * The first entry to a planet: write the shader text of its ground, the largest there is, and ask for
+   * its pipeline, in one piece before the flight starts (#904). The ground is drawn alone in discovery,
+   * through the real post chain, so the request is the entry's own; no draw is submitted. It needs the
+   * sky's light first, which asks for the sky dome too, the slowest shader every planet shares.
+   * Only for the planet the lobby has built: another planet's ground does not exist yet.
+   */
+  writeGroundText(): void {
+    if (!this.kept || !this.holdDraws || this.applyingQuality || this.climbJob || this.lobbyWarm?.pending || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
+    const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+    if (!batch) return
+    const ground = new Set<THREE.Object3D>(), masked: [THREE.Object3D, number][] = [], culled: THREE.Object3D[] = [], hidden: THREE.Object3D[] = []
+    this.scene.traverse(o => {
+      const material = (o as THREE.Mesh).material as THREE.Material | undefined
+      if (material?.name === 'terrain') ground.add(o)
+      else if (material) masked.push([o, o.layers.mask])
+    })
+    if (!ground.size) return
+    try {
+      this.kept.early(() => runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+        batch.runHelpers(() => { for (const system of this.systems) system.discoverGroundLight?.() })
+        for (const [o] of masked) o.layers.disableAll()
+        for (const o of ground) {
+          if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) }
+          for (let p: THREE.Object3D | null = o; p && p !== this.scene; p = p.parent) if (!p.visible) { p.visible = true; hidden.push(p) }
+        }
+        this.postChain?.setCovered?.(true)
+        batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16))
+      }))
+    } catch (error) {
+      console.warn('The ground shader could not be asked for at the tap', error)
+    } finally {
+      for (const [o, mask] of masked) o.layers.mask = mask
+      for (const o of culled) o.frustumCulled = true
+      for (const o of hidden) o.visible = false
+    }
   }
   /** The cloud covers the view: hand over the rest. */
   coverTapPipelines(): void { this.kept?.cover() }
   /** The way in is over, however it ended: nothing more is handed over in view. */
-  stopTapPipelines(): void { this.kept?.stop() }
+  stopTapPipelines(): void { this.tapped = false; this.kept?.stop() }
   /** The entry's pipelines are all built. Keep its requests for the next one, unless it was cut short or changed level. */
   keepEntryPipelines(planet: string): void {
     if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet)

@@ -2222,7 +2222,16 @@ export class Shell implements System {
       let skip = false
       // Listen from the next frame, so the tap that started the drop does not also end it.
       requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true; galaxy.skipDescent(); this.audio.cutLoadingFade() }, { signal: skipping.signal, capture: true }) })
-      covered = await galaxy.descend(galaxyId, seen > 0)
+      const planet = galaxyId.split('~')[0]
+      if (planet === currentPlanet().id && this.ground?.ready !== false && this.game.groundTextDue?.(planet)) {
+        // The tap's own answer is painted first, then the ground's text is written, then the flight's clock starts (#904).
+        await frame()
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        if (!this.abort.signal.aborted) this.game.writeGroundText?.()
+      }
+      const flight = galaxy.descend(galaxyId, seen > 0)
+      if (skip) galaxy.skipDescent()
+      covered = await flight
       if (!covered) return
       this.game.coverTapPipelines?.()
       galaxy.setSurfaceWorld(galaxyId)
