@@ -4,11 +4,11 @@
  * Each test names the fault a player would see if it failed. None pins a tuned number.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, diffuseColor, float, normalView, positionViewDirection, vec3 } from 'three/tsl'
+import { attribute, diffuseColor, float, normalView, positionViewDirection, vec3, vec4 } from 'three/tsl'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
 import { outdoorMinimum } from '../../src/world/terrain/alpineCliffs/surface'
-import { BarkMaterial, fillBarkToGround, groundTones } from '../../src/world/terrain/barkGround'
+import { BarkMaterial, barkForm, fillBarkToGround, groundTones } from '../../src/world/terrain/barkGround'
 import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
 import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
@@ -211,36 +211,42 @@ describe('trunks rooted in the ground (#1067)', () => {
   // the ground, did. Worked out from the shaders' own nodes, for a foot right at the soil under starlight alone.
   // The ground looks of palettes.ts.
   const LOOKS: Record<string, number> = { conifer: 2, desert: 1, tropic: 3, fire: 0, mire: 8, glacial: 4, 'star bloom': 8, 'plain bark on trees': 2, 'plain bark on glacial': 4, 'plain bark on fire': 0, 'plain bark on shore': 3 }
-  it.each(Object.keys(plants))('%s: a foot is as light as its ground at night', (name) => {
+  it.each(Object.keys(plants))('%s: a foot is as light as its ground at night, on a rib and in a groove', (name) => {
     const kept = { ...skyAccessLight, keyDir: skyAccessLight.keyDir.clone() }, dim = { ...dimLight }
-    const sky = 0.0016, bounce = 0.0008, key = 0.0064
+    // About a quarter of what level ground shows at night is light, as on Alpine's screen. The rest is its minimum.
+    const sky = 0.008, bounce = 0.004, key = 0.01, reflection = 0.008
     Object.assign(skyAccessLight, { keyIsSky: 1, night: 1, sky, bounce, key, groundLight: sky + key * NIGHT_SKY_DIR_Y })
     skyAccessLight.keyDir.set(Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2), NIGHT_SKY_DIR_Y, 0)
     Object.assign(dimLight, { exponent: lightDimContrast.value, reference: groundReference(LOOKS[name]) })
-    const material = plants[name].make(), { soil } = groundTones(LOOKS[name]), up = vec3(0, 1, 0)
-    // What the sky gives all that stands on the ground, as terminatorNodes.ts puts it together.
+    const material = plants[name].make(), { soil } = groundTones(LOOKS[name]), up = vec3(0, 1, 0), weights = vec3(0.2126, 0.7152, 0.0722)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const N = { material, context: {} } as any
-    const standing = () => vec3(diffuseColor.rgb).mul(dimGainHere(N)).mul(nightFaceLight(up).add(dimMinimumLight(material, null).mul(1 / Math.PI)))
-    const own = vi.spyOn(THREE.NodeMaterial.prototype as unknown as { setupLighting: () => unknown }, 'setupLighting').mockImplementation(standing)
+    const N = { material, context: {} } as any, m = material as any
+    // What the sky gives all that stands on the ground, as terminatorNodes.ts puts it together, and its reflection.
+    const standing = () => vec3(diffuseColor.rgb).mul(dimGainHere(N)).mul(nightFaceLight(up).add(dimMinimumLight(material, null).mul(1 / Math.PI)).add(reflection))
+    const base = THREE.NodeMaterial.prototype as unknown as { setupLighting: () => unknown; setupDiffuseColor: () => void }
+    let bark = 0
+    const lit = vi.spyOn(base, 'setupLighting').mockImplementation(standing)
+    const painted = vi.spyOn(base, 'setupDiffuseColor').mockImplementation(() => { diffuseColor.assign(vec4(bark, bark, bark, 1)) })
     try {
-      const pixel = (): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [0]],
+      const pixel = (): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [0]], ['vBarkPlace', [0, 1, 0]],
         [normalView, [0, 1, 0]], [positionViewDirection, [0, 0.25, Math.sqrt(1 - 0.25 ** 2)]]])
       const bright = (rgb: number[]) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-      const ground = runShader(() => dimReflectance(diffuseColor.rgb).mul(nightFaceLight(up)), pixel())[0]
-        + bright(runShader(() => outdoorMinimum(normalView).floor, pixel()))
-      const foot = bright(runShader(() => {
-        if (!(material instanceof BarkMaterial)) return (material as unknown as { setupLighting: (b: unknown) => unknown }).setupLighting(N)
-        const directDiffuse = standing().toVar(), indirectDiffuse = vec3(0).toVar()
-        fillBarkToGround({ context: { reflectedLight: { directDiffuse, indirectDiffuse } } } as unknown as THREE.NodeBuilder, float(1), float(1))
-        return directDiffuse.add(indirectDiffuse)
-      }, pixel()))
-      console.info(`night, ${name}: foot ${foot.toExponential(2)}, ground ${ground.toExponential(2)}`)
-      expect(ground).toBeGreaterThan(0)
-      expect(foot / ground).toBeGreaterThan(0.85)
-      expect(foot / ground).toBeLessThan(1.15)
+      const ground = bright(runShader(() => outdoorMinimum(normalView).floor.add(
+        vec3(diffuseColor.rgb).mul(dimReflectance(diffuseColor.rgb).div(diffuseColor.rgb.dot(weights))).mul(nightFaceLight(up).add(reflection))), pixel()))
+      for (bark of [0.01, 0.4]) {
+        const foot = bright(runShader(() => {
+          m.setupDiffuseColor(N)
+          if (!(material instanceof BarkMaterial)) return m.setupLighting(N)
+          const directDiffuse = standing().toVar(), indirectDiffuse = vec3(0).toVar()
+          fillBarkToGround({ context: { reflectedLight: { directDiffuse, indirectDiffuse } } } as unknown as THREE.NodeBuilder, float(1), barkForm)
+          return directDiffuse.add(indirectDiffuse)
+        }, pixel()))
+        console.info(`night, ${name}, bark ${bark}: foot is ${(foot / ground).toFixed(3)} of its ground`)
+        expect(foot / ground, `bark ${bark}`).toBeGreaterThan(0.85)
+        expect(foot / ground, `bark ${bark}`).toBeLessThan(1.15)
+      }
     } finally {
-      own.mockRestore(); material.dispose()
+      lit.mockRestore(); painted.mockRestore(); material.dispose()
       Object.assign(skyAccessLight, kept); Object.assign(dimLight, dim)
     }
   })

@@ -176,7 +176,9 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   private barkVertex: N = null
   /** Where `rootInGround` puts how far up the foot's climb a point is, in place of an input of its own. */
   readonly footUp: N = barkPlace.z
-  /** On the Mire: whether its wetland shore is on (#919), built in as the ground has it. Not set for any other world. An own property, so it is in the shader's key. */
+  /** Its ribs and rings as the night's least light reads them. The foot smooths them away. */
+  readonly footForm: N = barkForm
+  /** On the Mire: whether its wetland shore is on (#919), built in as the ground has it. Never on any other world. An own property, so it is in the shader's key. */
   mireShore?: boolean
   /** How much of its far side a point has lit: 0 by day, all of it on bark, and a part on petals and leaves. */
   private barkNight: N = null

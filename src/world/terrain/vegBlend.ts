@@ -33,7 +33,9 @@ import {
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegRootBlend, vegSeat } from '../../../shared/previewParams'
+import { dimMinimumLight, dimReflectance } from '../sky/dimLightNodes'
 import { outdoorMinimum } from './alpineCliffs/surface'
+import { nightFaceLight, skyAccessLight } from './caves/skyAccessNodes'
 import type { GroundReader } from './clipmapField'
 import type { FootLayers, TerrainMaterial } from './material'
 
@@ -879,16 +881,16 @@ let footGround: FootGround | null = null
 export function setFootGround(ground: FootGround | null): void { footGround = ground }
 export function currentFootGround(): FootGround | null { return footGround }
 
-/** x: 1 while plants blend into the ground, y: how high its colour reaches up a trunk (metres), z: how dark the join is. */
+/** x: 1 while plants blend into the ground, y: how high its colour reaches up a trunk (metres), z: how dark the join is, nothing by night. */
 const footState = new THREE.Vector3(1, 0.25, 0)
 const footU = uniform(footState).setGroup(renderGroup).onRenderUpdate(() =>
-  footState.set(vegBlend.value > 0 ? 1 : 0, Math.max(0.02, vegFootHeight.value), Math.min(1, FOOT_SHADE * vegContactShade.value)))
+  footState.set(vegBlend.value > 0 ? 1 : 0, Math.max(0.02, vegFootHeight.value), Math.min(1, FOOT_SHADE * vegContactShade.value) * (1 - Math.min(1, Math.max(0, skyAccessLight.night)))))
 
 /** The share of the climb that is all ground: some 5 cm on a trunk half a metre thick. */
 const FOOT_FULL = 0.2
 /** How far a groove or a rib of the bark moves the climb, as a share of it: soil lies in the grooves and wears off the ribs. */
 const FOOT_RIBS = 0.1
-/** How much darker the ground's colour is right at the join, at `terrain.vegContactShade` 1. */
+/** How much darker the ground's colour is right at the join by day, at `terrain.vegContactShade` 1. At night a dark rim is all it was. */
 const FOOT_SHADE = 0.25
 /** As matt as open ground is (material.ts, footGround's soil): a foot that faces up would catch the low sun on glossy bark. */
 const FOOT_ROUGH = 0.9
@@ -940,8 +942,10 @@ const footGlow: N = property('float', 'FootGlow')
  *
  * The ground never goes black at night (`outdoorMinimum`), and what stands on it is given less, and less still the
  * more it faces up (dimLightNodes.ts). So a foot painted and turned like the ground was a black hem on it. It is
- * filled up to the ground's own minimum, once its lights are in; by day that is nothing. A `BarkMaterial` does this
- * for all its bark (barkGround.ts).
+ * filled up to the ground's own minimum, once its lights are in; by day that is nothing. What it has already is
+ * counted as the ground counts it, from the night's light and not from the finished pixel: the sky's reflection comes
+ * on top of the ground's minimum, so it has to here. A `BarkMaterial` fills all its bark (barkGround.ts), and loses
+ * its ribs at the foot, which would hold the fill down.
  */
 export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: FootOptions): void {
   const from = footGround
@@ -1007,6 +1011,8 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       // top of the climb and stops there: a sock.
       const blend = mix(seen.xyz.div(seen.w).mul(shade).sqrt(), diffuseColor.rgb.max(0).sqrt(), own).toVar('footBlend')
       diffuseColor.assign(vec4(blend.mul(blend), diffuseColor.a))
+      // The night's least light on bark keeps its ribs (barkGround.ts). The ground at its foot has none.
+      if (m.footForm) m.footForm.assign(mix(float(1), m.footForm, own))
     })
   }
   // Round the finished light and not in the lighting model, which the shadows compare with three's own (terminatorNodes.ts).
@@ -1015,7 +1021,11 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     return Fn(() => {
       const out = lit.toVar('footLit')
       If(seen.w.greaterThan(1e-4).and(up.lessThan(1)), () => {
-        const { floor } = outdoorMinimum(normalView, diffuseColor.rgb, out.dot(vec3(0.2126, 0.7152, 0.0722)))
+        const rgb = diffuseColor.rgb, paint = dimReflectance(rgb).toVar()
+        // Ground takes half of the dim-light rule and a plant all of it (dimLight.ts): the same gain, squared.
+        const shown = paint.mul(paint).div(rgb.dot(vec3(0.2126, 0.7152, 0.0722)).max(1e-4))
+          .mul(nightFaceLight(normalView).add(dimMinimumLight(this, null).mul(1 / Math.PI)))
+        const { floor } = outdoorMinimum(normalView, rgb, shown)
         out.addAssign(floor.mul(turned().oneMinus()))
       })
       return out
