@@ -6,10 +6,12 @@
  * herd somebody was building beside was gone. And the other way round: a pit dug right through a home left
  * the animals walking on ground that was no longer there.
  */
-import { describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { afterEach, describe, expect, it } from 'vitest'
 import { worldLavaAltitude } from '../../shared/params'
 import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
+import { createCast } from '../../src/world/creatures/cast'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { DRYLAND_HOME } from '../../src/world/creatures/drylandFauna/plan'
 import { homeOf, staysHome, type HomeRecipe } from '../../src/world/creatures/home'
@@ -18,6 +20,7 @@ import { TORTOISES } from '../../src/world/creatures/volcanicFauna/plan'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { setDayClock } from '../../src/world/sky/dayCycle'
 import { fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src/world/terrain/fireFlora/layout'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { forestOccupancy } from '../../src/world/terrain/forest'
@@ -29,6 +32,7 @@ import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 type Spot = { x: number; z: number }
+afterEach(() => setDayClock(() => Date.now() / 1000))
 
 function world(planet: string, seed: number, how?: GenerateOptions): WorldFaunaContext {
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
@@ -43,7 +47,8 @@ function world(planet: string, seed: number, how?: GenerateOptions): WorldFaunaC
   const banks = { worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] }
   const flora = planet === 'volcanic' ? { plants: fireSites(sampler, water, banks, FIRE_BANK_MARGIN).map(fireFootprint), asMade: { plants: fireLaid(sampler, water, banks, FIRE_BANK_MARGIN).map(fireFootprint) } }
     : planet === 'swamp' ? { grove: { grottos: [], plants: mireSites(sampler, water, []) }, asMade: { grove: { grottos: [], plants: mireLaid(sampler, water, []) } } } : {}
-  return { data, sampler, clear, game: {} as Game, liquidHeightAt: (x, z) => water(x, z, data), arrival: new Arrival(data, sampler, clear), ...flora }
+  const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game
+  return { data, sampler, clear, game, liquidHeightAt: (x, z) => water(x, z, data), arrival: new Arrival(data, sampler, clear), ...flora }
 }
 
 const apart = (size: number, a: Spot, b: Spot) => Math.hypot(wrapDelta(a.x, b.x, size), wrapDelta(a.z, b.z, size))
@@ -80,6 +85,43 @@ function holds<T>(planet: string, seed: number, recipe: HomeRecipe<T>, places: (
     expect(homeOf(world(planet, seed, { sculpt: [] } as unknown as GenerateOptions), recipe)).toEqual({ plan, asMade: true })
   }
 }
+
+/** A hill raised right on a home: whoever lives there is on it, or somewhere else, never in it. */
+function hill<T>(planet: string, seed: number, recipe: HomeRecipe<T>, places: (home: T) => Spot[]) {
+  const home = homeOf(world(planet, seed), recipe).plan!, at = places(home)[0], size = 2048
+  const now = world(planet, seed, { sculpt: [{ t: SCULPT.raise, x: wrapCoord(at.x, size), z: wrapCoord(at.z, size), r: 30, a: 12 }] } as unknown as GenerateOptions)
+  expect(homeOf(now, recipe).asMade).toBe(false)
+  let clock = 1_800_000_000, seen = 0
+  setDayClock(() => clock)
+  const cast = createCast(now)!, moved = homeOf(now, recipe).plan, { scene, camera } = now.game, p = new THREE.Vector3()
+  for (const by of moved ? places(moved) : []) for (let k = 0; k < 8; k++) {
+    clock += 41
+    camera.position.set(by.x + 9, now.sampler.heightAt(by.x + 9, by.z) + 2, by.z)
+    camera.updateMatrixWorld()
+    cast.update(clock - 1_800_000_000)
+    scene.updateMatrixWorld(true)
+    scene.traverse(node => {
+      const mesh = node as THREE.SkinnedMesh
+      if (!mesh.isSkinnedMesh || !mesh.visible || mesh.name.endsWith('warm-up')) return
+      let root: THREE.Object3D = mesh.skeleton.bones[0], shown = true
+      while (root.parent && root.parent !== mesh.parent) root = root.parent
+      for (let n: THREE.Object3D | null = root; n; n = n.parent) shown &&= n.visible
+      root.getWorldPosition(p)
+      if (!shown || apart(now.data.size, p, by) > 25) return
+      seen++
+      if (p.y < now.sampler.heightAt(p.x, p.z) - .6) throw Error(`${root.name} is ${(now.sampler.heightAt(p.x, p.z) - p.y).toFixed(1)} m inside the ground`)
+    })
+  }
+  if (moved) expect(seen, 'animals looked at').toBeGreaterThan(5)
+  cast.dispose()
+}
+
+describe('a hill raised on a home', () => {
+  it('holds no tortoise', () => hill('volcanic', 7, TORTOISES, ({ groups: [{ stops }] }) => stops), 60_000)
+  it('holds no fox', () => hill('desert', 7, DRYLAND_HOME, home => [home]), 60_000)
+  it('holds no prairie dog', () => hill('badlands', 7, DRYLAND_HOME, home => [home]), 60_000)
+  it('holds no capybara and no frog', () => hill('swamp', 7, MIRE_HOME, ({ bank, lawn, frogs }) => [bank, ...(lawn ? [lawn] : []), ...frogs]), 60_000)
+})
 
 describe.each([7, 373048])('a world somebody shapes, seed %i', seed => {
   it('keeps the tortoises of Kalraith at home', () => holds('volcanic', seed, TORTOISES, ({ groups: [{ stops }] }) => stops), 60_000)
