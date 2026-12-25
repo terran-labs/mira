@@ -117,6 +117,9 @@ describe('UI sheets, keep, welcome, QR, and helpers audit', () => {
       canLiftOut: true,
       zorbed: false,
       zorbAvailable: true,
+      x: 0,
+      z: 0,
+      drives: true,
     }
     expect(hints.update(NaN, baseState)).toBeNull()
     expect(hints.update(-2, baseState)).toBeNull()

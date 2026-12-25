@@ -20,12 +20,15 @@
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { planCreatures, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
+import { plantClearance, type WorldPlant } from '../plantClearance'
 import { nearCavern } from '../../terrain/caves/cavernLayout'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, subSeed } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
 import type { HeightSampler } from '../../terrain/sampler'
+import { leadsNear, nearestLead, RAGGED_AMP, type LeadPlan, type LeadPoint } from '../../terrain/seaLeads'
+import { BEAR_HOME_RADIUS } from './bearFamily'
 
 /** Metres between the flood's nodes: wide enough to be quick, narrow enough to find a pass. */
 const FLOOD_STEP = 8
@@ -37,6 +40,10 @@ export const RESIDENT_PAD_CLEAR = 150
 export const BEAR_FROM_YETI = 250, BEAR_APART = 300
 /** How many homes are tried, best first, before a group goes without. Each try is one planning. */
 const TRIES = 5
+/** The bears keep this much solid ice between them and an open lead's edge, besides a cell of the terrain's grid, metres. */
+const LEAD_ROOM = 1
+/** A lead further than this from a home, metres, cannot change a bear's round: past the range it is planned in and the ragged edge's reach. */
+const LEAD_MATTERS = BEAR_HOME_RADIUS + 20
 
 type Clear = (x: number, z: number, radius: number) => boolean
 export interface ResidentHome { x: number; z: number; kind: 'cave' | 'bowl' | 'open' | 'shore'; group: CreatureGroup; spec: GroupSpec }
@@ -86,6 +93,8 @@ export function reachable(reach: Reach, size: number, x: number, z: number): boo
 /** Eight ways round a point. */
 const ROUND = [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]] as const
 
+const nearest: LeadPoint = { x: 0, z: 0, hx: 1, hz: 0, edge: 0, open: 0 }
+
 interface Site { x: number; z: number; score: number; order: number; kind: ResidentHome['kind'] }
 
 /** Everything built or hollow, as discs nobody lives on or walks through. */
@@ -101,15 +110,23 @@ function builtDiscs(data: TerrainData): { x: number; z: number; r: number }[] {
 
 export interface ResidentSurvey {
   reach: Reach
-  /** The world a group plans on at a home: `ice` lets it walk out onto the frozen sea. */
-  worldAt(ice: boolean): CreatureWorld
+  /** Every shore a bear group was planned at, taken or not: the places where a lead could change the answer. */
+  shores: { x: number; z: number }[]
+  trunks?: ReturnType<typeof plantClearance>
+  /** The world a group plans on at a home: `ice` lets it walk out onto the frozen sea, round the open leads near `home`. */
+  worldAt(ice: boolean, home?: { x: number; z: number }): CreatureWorld
   /** Whether a disc is clear of roads, the pad and everything built. */
   free(x: number, z: number, r: number): boolean
   road(x: number, z: number): number
   apart(ax: number, az: number, bx: number, bz: number): number
 }
 
-export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear?: Clear): ResidentSurvey {
+/**
+ * `leads` are the open cracks and pools of the frozen sea (#892). Only the bears go out on the ice, so only they ask: the camp,
+ * the Yeti and the plants live on land, and a lead keeps 40 m from that (terrain/seaLeads.ts).
+ */
+export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear?: Clear, plants?: readonly WorldPlant[],
+  leads?: LeadPlan | null): ResidentSurvey {
   const { size } = data, half = size / 2
   const reach = drivableReach(data, sampler)
   const built = builtDiscs(data)
@@ -132,14 +149,56 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
     return clear?.(x, z, r) ?? true
   }
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const worldAt = (ice: boolean): CreatureWorld => ({
-    seed: data.seed,
-    ground: ice ? (x, z) => iceOrLand(land(x, z)) : land,
-    // On land the frozen shore is where the walk ends. On the ice there is no water to keep off.
-    water: ice ? Number.NEGATIVE_INFINITY : SEA_LEVEL + .4,
-    clear: free,
+  const worldAt = (ice: boolean, home?: { x: number; z: number }): CreatureWorld => {
+    const near = ice && home ? leadsNear(leads, home.x, home.z, LEAD_MATTERS) : null
+    const room = near ? data.cell + LEAD_ROOM + RAGGED_AMP * near.ragged : 0
+    return {
+      seed: data.seed,
+      ground: ice ? (x, z) => iceOrLand(land(x, z)) : land,
+      // On land the frozen shore is where the walk ends. On the ice there is no water to keep off but an open lead's.
+      water: ice ? Number.NEGATIVE_INFINITY : SEA_LEVEL + .4,
+      clear: near ? (x, z, r) => !nearestLead(near, x, z, r + room, nearest) && free(x, z, r) : free,
+    }
+  }
+  const trunks = plants && plantClearance(size, plants.filter(p => p.trunkRadius > 0), 'trunkRadius')
+  return { reach, shores: [], worldAt, free, road, apart, trunks }
+}
+
+/**
+ * Whether bears planned with the leads `was` would be planned otherwise with the leads as they are `now`. Somebody who joins
+ * plans with the leads of that moment, so the bears here have to be planned again whenever this says so, and need not be else.
+ */
+export function leadsMoveBears(shores: ResidentSurvey['shores'], was: LeadPlan | null | undefined, now: LeadPlan | null | undefined): boolean {
+  return shores.some(({ x, z }) => {
+    const a = leadsNear(was, x, z, LEAD_MATTERS), b = leadsNear(now, x, z, LEAD_MATTERS)
+    return a && b ? a.count !== b.count || a.ragged !== b.ragged || a.caps.some((v, i) => v !== b.caps[i]) : a !== b
   })
-  return { reach, worldAt, free, road, apart }
+}
+
+/** A tree near a stop must not change a walk that already misses it.
+ * Keep the segment test on the grid for the way to camp and later visits. */
+function roundAt(survey: ResidentSurvey, ice: boolean, spec: GroupSpec): CreatureGroup {
+  const world = survey.worldAt(ice, spec.home), trees = survey.trunks
+  const [group] = planCreatures(world, [spec]).groups
+  if (!trees || !group.grid) return group
+  const widest = Math.max(...spec.members.map(m => m.species.radius * m.scale))
+  const { x, z, radius } = spec.home
+  if (trees.circle(x, z, radius + widest + spec.cell)) return group
+  const clearPath: NonNullable<CreatureWorld['clearPath']> = (path, body) => {
+    for (let i = 1; i < path.n; i++) {
+      if (!trees.leg(path.x[i-1], path.z[i-1], path.x[i], path.z[i], body)) return false
+    }
+    return true
+  }
+  if (group.members.every(m => m.legs.every(l => clearPath(l.path, m.spec.species.radius * m.spec.scale)))) {
+    group.grid.clearPath = clearPath
+    return group
+  }
+  // Give the pathfinder the trunks, then check each proposed curve. The
+  // ordinary planner tries tighter turns before giving up a blocked stop.
+  return planCreatures({ ...world, clearPath,
+    clear: (x, z, r) => survey.free(x, z, r) && trees.circle(x, z, r),
+  }, [spec]).groups[0]
 }
 
 /** Best first, each planned in turn, until one holds a whole round for every member. */
@@ -151,8 +210,9 @@ function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x:
     if (tries >= TRIES) break
     if (!ok(site)) continue
     tries++
+    if (ice) survey.shores.push({ x: site.x, z: site.z })
     const spec = specAt(site.x, site.z)
-    const [group] = planCreatures(survey.worldAt(ice), [spec]).groups
+    const group = roundAt(survey, ice, spec)
     // A group that found no round stands where it is for ever: that is not a home.
     if (group.stops.length < 3 || group.members.length !== spec.members.length || !group.members[0].legs.length) continue
     return { x: site.x, z: site.z, kind: site.kind, group, spec }

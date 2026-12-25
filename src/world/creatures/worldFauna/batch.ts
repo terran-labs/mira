@@ -18,6 +18,8 @@ import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { overHorizon } from '../../curve'
+import { footprintOf, GroundShade, type Footprint } from '../groundShade'
+import type { Ground } from './sculpt'
 import { skinPlacer } from './skin'
 
 interface Part {
@@ -131,7 +133,7 @@ function skeletonOf(parts: Part[]) {
   return { bones, inverses, slots }
 }
 
-const point = new THREE.Vector3(), square = new THREE.Matrix3()
+const square = new THREE.Matrix3()
 
 function merge(parts: Part[], slots: number[][], glossy: boolean, level: number): THREE.BufferGeometry | undefined {
   let totalVerts = 0, totalIndices = 0
@@ -166,9 +168,18 @@ function merge(parts: Part[], slots: number[][], glossy: boolean, level: number)
     if (part.bend) {
       const { skinIndex, skinWeight } = geometry.attributes, { frame } = part.bend
       square.getNormalMatrix(frame)
-      for (let i = 0; i < count; i++) {
-        point.fromArray(positions, v3 + i * 3).applyMatrix4(frame).toArray(positions, v3 + i * 3)
-        point.fromArray(normals, v3 + i * 3).applyNormalMatrix(square).toArray(normals, v3 + i * 3)
+      // Vector3's applyMatrix4 and applyNormalMatrix, written out: this runs for every point of every coat (#1113).
+      const e = frame.elements, s = square.elements
+      for (let i = v3, end = v3 + count * 3; i < end; i += 3) {
+        const x = positions[i], y = positions[i + 1], z = positions[i + 2]
+        const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15])
+        positions[i] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w
+        positions[i + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w
+        positions[i + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w
+        const a = normals[i], b = normals[i + 1], c = normals[i + 2]
+        const nx = s[0] * a + s[3] * b + s[6] * c, ny = s[1] * a + s[4] * b + s[7] * c, nz = s[2] * a + s[5] * b + s[8] * c
+        const long = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1)
+        normals[i] = nx * long; normals[i + 1] = ny * long; normals[i + 2] = nz * long
       }
       for (let i = 0; i < count * 4; i++) bones[v4 + i] = slots[bone][skinIndex.array[i]]
       weights.set(skinWeight.array as Float32Array, v4)
@@ -193,6 +204,18 @@ function merge(parts: Part[], slots: number[][], glossy: boolean, level: number)
 }
 
 /**
+ * An animal's plan on the ground, from its middle level's coat in the pose it was built in. One that walks says so
+ * in its root's `userData`: its `stance`, or `onLegs` where its family keeps none. One without a stance must be
+ * built standing: sculpted with its legs gathered under its root, it would seem to be sunk in the ground.
+ */
+function plan(animal: Animal): Footprint {
+  const { stance, onLegs } = animal.root.userData, mesh = (animal.meshes[2] ?? animal.meshes[0] ?? animal.meshes[4])!
+  THREE.Object3D.prototype.updateMatrixWorld.call(animal.root, true) // shown or not
+  const inverse = animal.root.matrixWorld.clone().invert()
+  return footprintOf(mesh.geometry.index!.array, skinPlacer(mesh, inverse), !!(stance || onLegs))
+}
+
+/**
  * A hidden animal's skeleton stays as it is: three works out every bone's place in the world on every frame,
  * hidden or not, and a world holds far more animals than are in view (#1019). Its root moves when it is shown
  * again, which brings every bone with it before that frame is drawn.
@@ -213,6 +236,8 @@ export class FaunaBatch {
   private readonly warm: THREE.SkinnedMesh[] = []
   private readonly warmBone = new THREE.Object3D()
   private readonly ahead = new THREE.Vector3()
+  /** The soft shade under those of its animals that stand on the ground. */
+  private shade: GroundShade | undefined
   /** Triangles in the near, middle and far levels, all animals, for the record. */
   readonly triangles = [0, 0, 0]
 
@@ -231,9 +256,10 @@ export class FaunaBatch {
    * and wear its meshes, so a colony costs one animal's sculpting and one animal's memory. `shape` names it:
    * the builder itself will do.
    *
-   * Only for a builder that makes the same animal every time: nothing taken from the random stream (tufts of
-   * fur are), and any difference in size on the root's scale. Its paint is asked for the first animal alone, so
-   * it must not keep anything there that a pose reads (the seal does, and is built one by one).
+   * Only for a builder that makes the same animal every time: what it takes from the random stream (tufts of
+   * fur) is the first animal's for all of them, and any difference in size is on the root's scale. Its paint
+   * is asked for the first animal alone, so it must not keep anything there that a pose reads (the seal does,
+   * and is built one by one).
    */
   alike<T>(shape: object, build: () => T): T {
     let mould = this.moulds.get(shape)
@@ -251,9 +277,10 @@ export class FaunaBatch {
 
   /**
    * Call once every animal is built. `top` holds the animals and sits unmoved at the world origin.
+   * Given the `ground` they walk on, every animal standing on it gets a soft shade there (groundShade.ts).
    * `atLeast` pads the skeletons to another batch's bone count, so the two share its pipelines too.
    */
-  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, atLeast = 0): void {
+  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground, atLeast = 0): void {
     this.top = top
     const byRoot = new Map<THREE.Object3D, Part[]>()
     for (const part of this.parts) {
@@ -328,6 +355,10 @@ export class FaunaBatch {
       this.warm.push(mesh)
     }
     for (const part of this.parts) for (const geometry of part.levels) geometry?.dispose()
+    if (ground && this.animals.length) {
+      this.shade = new GroundShade(this.animals.map(a => a.root.userData.afloat ? undefined : plan(a)), ground, !shadows)
+      top.add(this.shade.mesh)
+    }
   }
 
   /**
@@ -340,9 +371,11 @@ export class FaunaBatch {
    */
   sync(): void {
     const at = this.top?.position
-    for (const animal of this.animals) {
-      const { root } = animal, p = root.position
+    this.shade?.begin()
+    for (let n = 0; n < this.animals.length; n++) {
+      const animal = this.animals[n], root = animal.root, p = root.position
       if (at && root.visible && overHorizon(at.x + p.x, at.z + p.z, HORIZON_ROOM, at.y + p.y + HORIZON_ROOM)) root.visible = false
+      this.shade?.lay(n, root, at?.x ?? 0, at?.z ?? 0)
       const shown = animal.root.visible, level = animal.root.userData.level ?? 0
       for (let i = 0; i < animal.meshes.length; i++) {
         const mesh = animal.meshes[i]
@@ -359,6 +392,7 @@ export class FaunaBatch {
         part.hidden = hidden
       }
     }
+    this.shade?.end()
   }
 
   /**
@@ -468,6 +502,7 @@ export class FaunaBatch {
     this.warmBone.scale.setScalar(.001)
     this.warmBone.updateMatrixWorld(true)
     yield* this.warm
+    if (this.shade) yield this.shade.mesh
   }
 
   dispose(): void {
@@ -498,6 +533,8 @@ export class FaunaBatch {
       }
       skeleton.dispose()
     }
+    this.shade?.dispose()
+    this.shade = undefined
     this.parts.length = 0
     this.animals.length = 0
   }

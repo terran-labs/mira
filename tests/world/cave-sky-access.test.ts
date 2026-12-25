@@ -27,6 +27,7 @@ import { centreline, chamberCentreS, floorAt, hasChamber, toWorld } from '../../
 import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
+import { postToneMap } from '../../src/fx/post/params'
 import { caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
@@ -199,15 +200,18 @@ describe('cave walls never go fully black (#715, the owner 15 December 2026)', (
     }
     return out
   }
+  // The curve the game ships with (AgX since 9 December 2026): sized for another one, caves showed at over
+  // twice their setting (#1156).
+  const tone = Number(postToneMap.def.default)
   it('shows the minimum on screen at its setting through every world\'s tone map and grade', () => {
     const target = caveMinimum.def.default
     // Edge-on rock shows the setting; rock facing the eye shows more (measured darkest blocks about 1.8 times it).
     expect(target, 'the shipped minimum is above black').toBeGreaterThan(3 / 255)
     for (const [name, g] of grades()) {
-      const shown = caveMinimumShown(target, g)
+      const shown = caveMinimumShown(target, g, tone)
       // Within half an 8-bit step of the setting, or above it where a grade's own lift already is.
       expect(shown, `${name} grade`).toBeGreaterThanOrEqual(target - 0.5 / 255)
-      expect(shown, `${name} grade`).toBeLessThanOrEqual(Math.max(target + 0.5 / 255, shownFor(0, g)))
+      expect(shown, `${name} grade`).toBeLessThanOrEqual(Math.max(target + 0.5 / 255, shownFor(0, g, tone)))
     }
   })
   it('is held whatever the exposure, at the deepest point of every enclosed space, at the darkest night level', () => {
@@ -216,8 +220,8 @@ describe('cave walls never go fully black (#715, the owner 15 December 2026)', (
     // exposure, so the exposure cancels: hold that for exposures from a noon (0.3) to the night's adapted (3).
     for (const exposure of [0.3, 1, 2.3, 3]) {
       for (const [name, g] of grades()) {
-        const radiance = exposedForShown(target, g) / exposure
-        expect(shownFor(radiance * exposure, g), `${name} at exposure ${exposure}`).toBeGreaterThanOrEqual(target - 0.5 / 255)
+        const radiance = exposedForShown(target, g, tone) / exposure
+        expect(shownFor(radiance * exposure, g, tone), `${name} at exposure ${exposure}`).toBeGreaterThanOrEqual(target - 0.5 / 255)
       }
     }
     // Every enclosed space the game builds reaches the minimum: the sky's light at the deepest point only adds to it.

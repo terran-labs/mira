@@ -1,6 +1,6 @@
 /** Shared camp plan and requests to the Yeti rig (#1087). No renderer or local clock. */
 import { gestures } from '../../yetiCamp/life/gestures'
-export { gatheringAt } from '../../yetiCamp/life/site'
+export { gatheringAt, gatheringSites, nearbySites } from '../../yetiCamp/life/site'
 
 export interface YetiPoint { x: number; y: number; z: number }
 export interface YetiSeat extends YetiPoint {
@@ -9,6 +9,8 @@ export interface YetiSeat extends YetiPoint {
   size: number
 }
 export interface YetiGathering {
+  /** A family whose old walking file cannot reach the seats stays around its fire. */
+  local?: boolean
   seed: number
   /** Add to room seconds once to get the family's shared gesture time. */
   phase: number
@@ -46,7 +48,7 @@ export interface YetiContext {
   visiting?: boolean
   voiceOpen?: number
   /** One exchange shared by all the walkers, sampled at seconds + gathering.phase. */
-  speech?: { speaker: number; voiceOpen: number; meaning: string; untilCall: number; replyDelay: number }
+  speech?: { speaker: number; voiceOpen: number; meaning: string; untilCall: number; replyDelay: number; skipped?: boolean }
 }
 
 const hand = (): YetiHandGoal => ({ x: 0, y: 0, z: 0, palm: { x: 0, y: 0, z: 0 }, weight: 0 })

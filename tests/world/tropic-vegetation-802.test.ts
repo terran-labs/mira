@@ -33,6 +33,7 @@ import { grow, species } from '../../src/world/terrain/tropicFlora/tropicSpecies
 import { TROPIC_UNIFORMS } from '../../src/world/terrain/tropicFlora/tropicMaterial'
 import { placeSurfBreaks } from '../../shared/water/surfBreaks'
 import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 const savedParams = params.snapshot('all')
 afterEach(() => {
@@ -161,6 +162,9 @@ describe('Tropic procedural vegetation (#802)', () => {
     const breaks = placeSurfBreaks(data, 0)
     expect(TROPIC_SPAWN_CLEAR).toBeGreaterThanOrEqual(26)
     expect(TROPIC_ROAD_CLEAR).toBeGreaterThanOrEqual(14)
+    // Plants grow between a base's structures (#542), never in one, on its roads or where a ramp ends.
+    const blocked = spaceBaseBlocker(data.spaceBases, d => wrapDelta(0, d, data.size))
+    const offBase = (x: number, z: number, margin: number) => !blocked(x, z, margin)
     // Verify exclusion invariants for every canopy tree
     const crabs = buildSpaceCrabColonies(data, 0, 1)
     for (const t of layout.canopy) {
@@ -171,12 +175,7 @@ describe('Tropic procedural vegetation (#802)', () => {
         const d = Math.hypot(wrapDelta(t.x, sp.x, data.size), wrapDelta(t.z, sp.z, data.size))
         expect(d).toBeGreaterThanOrEqual(TROPIC_SPAWN_CLEAR)
       }
-      for (const sb of data.spaceBases ?? []) {
-        const d = Math.hypot(wrapDelta(t.x, sb.x, data.size), wrapDelta(t.z, sb.z, data.size))
-        expect(d).toBeGreaterThanOrEqual(
-          Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + TROPIC_SPACEBASE_MARGIN - 0.5,
-        )
-      }
+      expect(offBase(t.x, t.z, TROPIC_SPACEBASE_MARGIN - 0.5)).toBe(true)
       for (const cs of crabs.seeds) {
         const d = Math.hypot(wrapDelta(t.x, cs.homeX, data.size), wrapDelta(t.z, cs.homeZ, data.size))
         expect(d).toBeGreaterThanOrEqual(TROPIC_CRAB_CLEAR - 0.5)
@@ -202,12 +201,7 @@ describe('Tropic procedural vegetation (#802)', () => {
         expect(
           Math.hypot(wrapDelta(l.x, sb.cx, data.size), wrapDelta(l.z, sb.cz, data.size)),
         ).toBeGreaterThanOrEqual(Math.max(sb.rx, sb.rz) + 16)
-      for (const base of data.spaceBases ?? [])
-        expect(
-          Math.hypot(wrapDelta(l.x, base.x, data.size), wrapDelta(l.z, base.z, data.size)),
-        ).toBeGreaterThanOrEqual(
-          Math.max(base.gradeRadius ?? 0, base.footprintRadius) + TROPIC_SPACEBASE_MARGIN + l.radius,
-        )
+      expect(offBase(l.x, l.z, TROPIC_SPACEBASE_MARGIN + l.radius - 1e-3)).toBe(true)
       expect(depth).toBeLessThanOrEqual(4.2)
       for (const sp of data.layout.spawns) {
         const d = Math.hypot(wrapDelta(l.x, sp.x, data.size), wrapDelta(l.z, sp.z, data.size))
