@@ -82,14 +82,15 @@ export interface BotMatch {
  *   goto     drive to a point and stay there
  *   stay     brake where it is
  *   avoid    keep away from this vehicle
- *   control  the caller writes the controls each step; returns false when finished
+ *   control  the caller writes the controls each step; returns false when finished. `playful`
+ *            is true while it is bots enjoying themselves together, not work such as a rescue
  */
 export type BrainDirective =
   | { kind: 'follow' | 'chase'; leader: Vehicle; until: number }
   | { kind: 'goto'; x: number; y: number; z: number; radius: number; until: number }
   | { kind: 'stay'; until: number }
   | { kind: 'avoid'; threat: Vehicle; until: number }
-  | { kind: 'control'; step(dt: number, input: InputState): boolean }
+  | { kind: 'control'; step(dt: number, input: InputState): boolean; playful?(): boolean }
 
 export class BotBrain implements System {
   directive: BrainDirective | null = null

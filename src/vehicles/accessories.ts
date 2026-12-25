@@ -72,6 +72,10 @@ export interface Accessory {
   toggle(input: Input): void
   /** Shown only while this is true; always shown without it. */
   shown?(vehicle: AccessoryVehicle): boolean
+  /** Held rather than switched: a pointer on its row holds it as the key would, and `toggle` is one short press of it. */
+  hold?(input: Input, down: boolean): void
+  /** It makes its own sound, so its row plays no interface click on top (the horn). */
+  readonly quiet?: boolean
 }
 
 /** Ride inside a ball (src/vehicles/zorb.ts). Every vehicle has it; a world can turn it off. */
@@ -129,6 +133,17 @@ export const FLIP: Accessory = {
   },
   toggle(input) { input.requestFlip() },
   shown: vehicle => Boolean(vehicle.canFlip),
+}
+
+/** The horn (#847): a two-tone horn in the key of the music. Every vehicle has one. */
+export const HORN: Accessory = {
+  id: 'horn', name: 'Horn', cap: 'T', code: 'KeyT', quiet: true, title: 'Horn: two tones, in key with the music. It sounds while you hold T, or your finger on your vehicle.',
+  read(_vehicle, _input, out) {
+    out.on = false; out.value = 'Ready'; out.moving = -1; out.unavailable = ''
+    return out
+  },
+  toggle(input) { input.pressHorn('row'); input.releaseHorn('row') },
+  hold(input, down) { if (down) input.pressHorn('row'); else input.releaseHorn('row') },
 }
 
 /**
@@ -239,11 +254,11 @@ const REY_WAVE: Accessory = {
   toggle(input) { input.requestWave() },
 }
 
-const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, FLIP]
-const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, FLIP]
-const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, FLIP]
-const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, FLIP]
-const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, REY_WAVE, ZORB, FLIP]
+const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, HORN, FLIP]
+const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, HORN, FLIP]
+const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, HORN, FLIP]
+const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, HORN, FLIP]
+const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, REY_WAVE, ZORB, HORN, FLIP]
 
 /**
  * The registry: each vehicle kind's accessories, in the order the HUD lists them. Kinds not
@@ -253,7 +268,7 @@ export const ACCESSORIES: Readonly<Record<VehicleKind, readonly Accessory[]>> = 
   buggy: BUGGY_ACCESSORIES,
   'buggy-syn3h': BUGGY_ACCESSORIES,
   'buggy-classic': BUGGY_ACCESSORIES,
-  jet: [FLIGHT, ZORB, FLIP],
+  jet: [FLIGHT, ZORB, HORN, FLIP],
   hovercraft: DEFAULT_ACCESSORIES,
   tank: DEFAULT_ACCESSORIES,
   cyber: CYBER_ACCESSORIES,
