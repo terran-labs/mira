@@ -257,6 +257,20 @@ describe('a link to an animal', () => {
     }
   })
 
+  // On a narrow ledge three in ten friends with one link were sent to another family, up to a mountain away (#820).
+  it('parks a friend in a row with the first where no other place has a view, and sends them elsewhere only where no car fits', () => {
+    const x = [0, 400], tall = 1.1
+    // A shelf before the animals just wide enough for the first car and one more behind it; the ground falls away beside it.
+    for (const [deep, follow, home] of [[15.5, 'goat', 0], [11, 'goat:4', 400]] as const) for (const aspect of [1.6, 390 / 844]) {
+      const ground: MeetGround = { ...FLAT, upAt: (at, z) => Math.hypot(at, z) > 100 || Math.abs(at) < 2 && z > -6 && z < deep ? 1 : .5 }
+      const ask = (_t: number, name = 'goat') => { const i = ['goat', 'goat:4'].indexOf(name); return i < 0 ? undefined : { ...hare, keep: 8, tall, x: x[i], instead: ['goat:4'], about: () => ({ home: x[i], way: [] }) } }
+      const first = meetReply('goat', ask, T, ground, aspect), at = first?.position, say = `${deep} m deep, ${aspect.toFixed(1)}`
+      expect(first?.position && first.follow, `${say}: the first`).toBe('goat')
+      const second = meetReply('goat', ask, T, ground, aspect, [{ x: at!.x, y: at!.y, z: at!.z }])
+      expect(second?.position && { follow: second.follow, home: second.home }, say).toEqual({ follow, home })
+    }
+  })
+
   it('gives no lens to a start so far off that the hold would let it go at once', () => {
     // Too steep to park on all round the animal, out to past where the hold keeps a lens.
     const start = meetFind(hare, { ...FLAT, upAt: (x, z) => Math.hypot(x, z) < LINK_POSE_FAR + 4 ? .5 : 1 })
