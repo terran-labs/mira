@@ -295,8 +295,8 @@ Nexus`, with the time and the memory it took. Held by `tests/short.sh`.
 
 ## The night: when long measurements run
 
-The owner, 24 December 2026: "Long measurements wait for the night". The queue holds them, so nobody has to remember.
-They start between midnight and 7:00 AM (America/Los_Angeles), and only when their limit ends before 7:00. A cost run
+The owner's overnight rule for long measurements, 24 December 2026: they wait for the night. The queue holds them, so
+nobody has to remember. They start between midnight and 7:00 AM (America/Los_Angeles), and only when their limit ends before 7:00. A cost run
 counts there with the 9 minutes it usually takes and not with its limit, so one that starts late can run past 7:00.
 
 | Waits for midnight | Runs by day |

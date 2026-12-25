@@ -51,6 +51,10 @@ def texts_of(command):
         beside = [HOME / f for f in re.findall(r'\bcd\s+' + AT_HOME + r'/([\w./-]+)', text)]
         for name in set(FILE.findall(text)):
             whole = re.sub('^' + AT_HOME + '/+', lambda _: f'{HOME}/', name)
+            # `~/lists/$n.json` is a file of ours, and which one cannot be told. In mira-out the folder's own name says it already.
+            if '$' in whole and whole.startswith(f'{HOME}/') and not whole.startswith((f'{OUT}/', f'{RUNNER}/', f'{REPO}/')):
+                texts.append(None)
+                continue
             for f in [Path(whole)] if whole.startswith('/') else [folder / whole for folder in beside]:
                 f = Path(os.path.realpath(f))
                 if f in seen or HOME not in f.parents or RUNNER in f.parents or REPO in f.parents or not os.path.isfile(f):
@@ -72,7 +76,7 @@ def beginnings(text):
     found = re.findall(r'mira-out(?:/+([\w.~-]*))?', text) + re.findall(OWN + r'\}?[\s,/]+\.\.(?:[\s,/]+([\w.~-]*))?', text)
     if re.search(r'\b(?:cd|pushd)\s+\$\{?' + OWN, text):
         found += re.findall(r'\.\./+([\w.~-]*)', text)
-    if re.search(r'dirname[^\n;|&]*' + OWN, text):
+    if re.search(r'dirname[^\n;|&]*' + OWN + '|' + OWN + '%', text):  # `${NEXUS_OUT%/*}` is dirname too
         found.append('')
     return {name.rstrip('.') for name in found}
 
