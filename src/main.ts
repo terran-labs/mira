@@ -1074,7 +1074,7 @@ async function main(): Promise<void> {
       const settings = archWorldSettings(destination), found = worldArchSystem.farSite()
       // The far arch's place is known: the rebuild need not search for it again while the vehicle waits.
       if (found) (terrain as { offerWorldArch?: ProceduralTerrain['offerWorldArch'] }).offerWorldArch?.(destination.recipe, destination.seed, settings, archWorldSea(destination), found)
-      const timeOfDay = archHourNow(destination)
+      const timeOfDay = worldArchSystem.hourOf(destination)
       ufoSession?.cancel()
       // Those left behind last see the vehicle in the opening.
       sessionNetwork.announcePose()

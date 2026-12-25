@@ -27,6 +27,9 @@
  * with its slowest settings, the longest draws, each stage of the ground's rebuild, and the room. The
  * KEY line gives a hash of the settings the heights were paid for with and of those the rebuild was
  * built from, and names every setting that differs: they were used only if the two are one.
+ * The driver's page runs with the game's own trace of its long frames (?hitchTrace=1), which costs it a little:
+ * the HOLD-PART frame lines name what was in each. $ARCH_TRACE=0 leaves it out.
+ *
  * $ARCH_PROFILE=1 also records the page's own work from 8 m out to the end of the hold
  * (hold.cpuprofile, and the busiest functions on PROFILE lines); it slows the run.
  *
@@ -35,8 +38,10 @@
  * under way at its speed on the first frame and nothing of the interface in it. The game's film
  * capture (?capture=1) draws each frame of the drive a thirtieth of a second after the last, however
  * long it took. The hold is not timed like that: it is filmed as long as it lasted, though the
- * filming itself makes it longer than the HOLD line of an ordinary run. Before the run-up the film's
- * clock is moved on to an hour with the sun up in both worlds. Stills are saved beside the clip.
+ * filming itself makes it longer than the HOLD line of an ordinary run. Stills are saved beside the clip.
+ *
+ * It is day on both sides in every run: before the drive this world's clock is stopped with the sun well up at its
+ * arch, and the far world is come to at an hour that has it so there. The SUN lines say how high each stands.
  *
  * With --drive-on the vehicle is let go behind the picture as soon as the far ground is under it
  * (`worldArch.letDriveOn`, off in the game itself), and the script keeps its foot down from the plane on. It
@@ -86,7 +91,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { describeArrival, describeFrame, describeLeave, driveOnVerdict, frameLengths, installShots, readPicture, recordCrossing, watchArrive, watchLeave } from './drive-on.mjs'
+import { describeArrival, describeFrame, describeLeave, driveOnVerdict, frameLengths, installShots, readPicture, recordCrossing, standSun, watchArrive, watchLeave } from './drive-on.mjs'
 import { between, describeParts, heightsVerdict, installProbe, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
@@ -97,6 +102,8 @@ await mkdir(out, { recursive: true })
 // A production build on a busy machine compiles its pipelines in the lobby for minutes (the Mac
 // arch pass of 24 December 2026 was still there at 120 s, load 33): ARCH_ENTER_LIMIT_S raises it.
 const ENTER_LIMIT_MS = (Number(process.env.ARCH_ENTER_LIMIT_S) || 120) * 1000
+/** Well up and not overhead, degrees, and the hours tried for it, best first: the hour at the arch goes by its longitude. */
+const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 19, 5, 20, 4, 21, 3, 22, 2, 23, 1, 0], limit: 15000 }
 const DRIVE_LIMIT_MS = 180000
 const HOLD_LIMIT_MS = 30000
 // The hold's own limit, the dissolve and what is watched after it, with room for a slow machine.
@@ -109,6 +116,7 @@ const driveOn = process.argv.includes('--drive-on')
 // A driver who looks aside and down a second before the plane, and has not let the view swing back by the far side.
 const lookAside = process.argv.includes('--look') ? { at: 16, round: 50, up: -14 } : null
 const holdFrames = !clip && !driveOn && process.env.ARCH_HOLD_FRAMES === '1'
+const traced = process.env.ARCH_TRACE !== '0'
 const profiled = !clip && process.env.ARCH_PROFILE === '1'
 const speedLimit = Number(process.env.ARCH_SPEED) || 16
 // A clip, or a fast crossing, needs a run-up. The furthest place the vehicle rests on the line is used.
@@ -125,7 +133,7 @@ if (clip && witnessed) throw new Error('the film capture runs only alone in its 
 // The recipes' order (shared/recipes.ts RECIPE_IDS, which never reorders): a private room reached
 // by the arch is named with one character for the home world and one for the world it holds.
 const RECIPES = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp', 'ares']
-const query = `planet=${from}&seed=${process.env.ARCH_SEED ?? '1'}&room=${room}&vehicle=buggy&autoplay=1${clip ? '&capture=1' : ''}`
+const query = `planet=${from}&seed=${process.env.ARCH_SEED ?? '1'}&room=${room}&vehicle=buggy&autoplay=1${clip ? '&capture=1' : traced ? '&hitchTrace=1' : ''}`
 
 const server = nexusUrl ? null : spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] })
 const serverPid = server?.pid
@@ -427,6 +435,10 @@ try {
   if (!last.connected) result.notes.push('not connected to a room at the start: the arch stays shut without one')
   result.destination = last.destination
   console.log(`FROM ${last.recipe} TO ${last.destination?.recipe ?? 'nothing'} (seed ${last.destination?.seed ?? '-'}), far world in the opening ${last.picture}`)
+  // By day here and there. The game's own clocks would have it night on one side or the other most of the time.
+  result.daylight = { near: await page.evaluate(standSun, { ...DAY, far: false }), far: await page.evaluate(standSun, { ...DAY, far: true }) }
+  const day = d => (d ? `${d.high === null ? 'unknown' : d.high.toFixed(0)} degrees up at ${d.hour} h${d.off > 0 ? ' (the best there is)' : ''}` : 'NOT SET')
+  console.log(`SUN stood still for the drive: here ${day(result.daylight.near)}, in the opening ${day(result.daylight.far)}`)
 
   /** Another player's page, in the driver's room. */
   const join = async () => {
@@ -477,7 +489,7 @@ try {
     if (!saw) result.failures.push('the witness never saw the crosser before the crossing')
     await hideInterface(witness)
     if (driveOn) {
-      const { recipe } = last.destination, far = `${room}__${RECIPES.indexOf(from).toString(36)}${RECIPES.indexOf(recipe).toString(36)}`
+      const { recipe } = last.destination, farHour = result.daylight.far?.hour ?? null, far = `${room}__${RECIPES.indexOf(from).toString(36)}${RECIPES.indexOf(recipe).toString(36)}`
       await landed(witness, from, room)
       const near = await stand(witness, 25)
       await witness.evaluate(installShots)
@@ -485,8 +497,9 @@ try {
       // And a third, who goes ahead through the room switch alone, with no drive.
       greeter = await join()
       await landed(greeter, from, room)
-      const gone = await greeter.evaluate(recipe => {
+      const gone = await greeter.evaluate(({ recipe, hour }) => {
         const mira = window.mira, { terrain, worldArch, archTransit } = mira
+        if (hour !== null) worldArch.options.hour = () => hour
         for (let i = 0; i < 12 && worldArch.destination()?.recipe !== recipe; i++) worldArch.step(1)
         const to = worldArch.destination(), staged = terrain.staged
         if (to?.recipe !== recipe || !archTransit.hooks.begin(to)) return false
@@ -494,10 +507,12 @@ try {
         terrain.stagedBudgetMs = () => 32
         window.__archUnstage = () => { terrain.staged = staged; terrain.stagedBudgetMs = undefined }
         return true
-      }, recipe)
+      }, { recipe, hour: farHour })
       if (!gone) throw new Error(`the second witness could not go ahead to ${recipe}`)
       await landed(greeter, recipe, far)
       await greeter.evaluate(() => window.__archUnstage())
+      // First in that room, so its day is theirs to stop: the driver comes later, to the day in the picture.
+      if (farHour !== null) await greeter.evaluate(hour => { const { params } = window.mira; params.set('sun.dayLength', 0); params.set('sun.timeOfDay', hour) }, farHour)
       const beyond = await stand(greeter, -25)
       await hideInterface(greeter)
       await greeter.evaluate(installShots)
@@ -645,15 +660,6 @@ try {
     const drawn = 1000 / CLIP_FPS
     let still = 0
     const moving = at => { still = at.speed < STUCK_SPEED ? still + 1 : 0; if (still > STUCK_MS / drawn) throw new Error(`STUCK in the clip ${at.front?.toFixed(1)} m in front, speed ${at.speed.toFixed(2)}`) }
-    // Both worlds by day: with the vehicle at rest the film's clock is run on, 20 s of a day of some
-    // minutes at a time, until the sun is up in the opening and here. It keeps the last hour tried if none will do.
-    for (let i = 0; i < 90; i++) {
-      result.daylight = await sunUp()
-      const { picture, game, light } = result.daylight
-      if (picture === null || (picture > 14 && picture < 65 && game > 14 && light > 1)) break
-      await step('wait', false, 20000)
-      for (let k = 0; k < 4; k++) await step('wait', false, 100)
-    }
     // The run-up is driven like the rest and not kept.
     do { last = await step('drive', false, drawn); moving(last); if (last.arriving) throw new Error('crossed before the clip began') } while (last.front > CLIP_FROM_M)
     result.sunBefore = await sunUp()
@@ -738,9 +744,9 @@ try {
     if (driveOn) {
       const told = async (of, name, describe) => {
         await of.waitForFunction(name => window[name].done, name, { timeout: 15000 }).catch(() => {})
-        const seen = (result[name] = await of.evaluate(name => window[name], name)), { line, seen: whole } = describe(seen, result.onward, last.lastHold)
-        console.log(line)
-        if (!whole) fail(line)
+        const seen = (result[name] = await of.evaluate(name => window[name], name)), { lines, failures } = describe(seen, result.onward, last.lastHold)
+        for (const line of lines) console.log(line)
+        failures.forEach(fail)
         await savePictures(of, null)
       }
       await told(witness, '__archLeave', describeLeave)
@@ -765,6 +771,7 @@ try {
   console.log(h ? `KEY paid for on the approach ${h.paid ?? 'none seen'}, rebuilt from ${h.built ?? 'none seen'}: prepared heights ${h.used === null ? 'UNKNOWN' : h.used ? `USED (stored ${(h.storedBefore / 1000).toFixed(1)} s before the crossing)` : 'NOT USED'}${h.differ.length ? `; settings that differ: ${h.differ.slice(0, 20).join(', ')}` : ''}` : 'KEY unknown: nothing to watch')
   const high = v => (typeof v === 'number' ? `${v.toFixed(0)} degrees` : 'unknown')
   console.log(`SUN stood ${high(result.sunBefore?.picture)} up in the opening, the light on arrival ${high(result.sunAfter?.game)} (planet hour ${Number(result.sunAfter?.hour).toFixed(1)}); before the crossing it was ${high(result.sunBefore?.game)} here`)
+  if (clip && !(result.sunBefore?.picture > 14 && result.sunBefore.game > 14 && result.sunAfter?.game > 14)) fail('the film is not by day on both sides')
   const q = v => (v ? `level ${v.level} rung ${v.rung} scale ${v.ratio.toFixed(2)}` : 'unknown')
   console.log(`QUALITY before ${q(result.qualityBefore)}, after ${q(result.qualityAfter)}`)
   if (hold.pictureOffset) console.log(`PICTURE drawn ${hold.pictureOffset.flat.toFixed(1)} m and ${hold.pictureOffset.turn.toFixed(1)} degrees from the true far arch`)

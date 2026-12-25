@@ -14,6 +14,7 @@
 export function installShots() {
   if (window.__archShots) return
   const { mira } = window, { game, terrain, worldArch } = mira, draw = game.drawPresentedWorld
+  const net = window.miraNet ?? window.miraChat?.net
   const NO_SENSORS = 8, STANDS_ON = (0xffff << 16) | 0x0001, DOWN = { x: 0, y: -1, z: 0 }
   const shots = (window.__archShots = { pictures: [], wanted: [], after: [], error: null })
   const copy = picture => {
@@ -38,6 +39,8 @@ export function installShots() {
     while (list.length && ms >= list[0] * 1000) last = list.shift()
     return last
   }
+  /** This page's room clock against the computer's own, on which the room server runs too: behind it (negative) or ahead, ms. */
+  shots.clockOff = () => (net?.clock ? net.clock.now() * 1000 - Date.now() : null)
   shots.nameOf = collider => {
     const is = other => other?.handle === collider.handle
     if (worldArch.colliders.some(is)) return 'the arch'
@@ -98,7 +101,7 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
   const TOUCH = 0.01, DYNAMIC = 0
   const r = (window.__archOn = {
     phase: 'in', crossedAt: null, leftAt: null, shownAt: null, endedAt: null, done: false, driving: true, wallFrom: performance.timeOrigin,
-    speedIn: null, speedOut: null, path: 0, steps: 0, waits: {}, events: [], samples: [], look,
+    clockIn: null, clockOut: null, speedIn: null, speedOut: null, path: 0, steps: 0, waits: {}, events: [], samples: [], look,
   })
   const note = (kind, what, detail = '') => {
     const known = r.events.find(e => e.kind === kind && e.what === what)
@@ -189,8 +192,8 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     const at = performance.now(), held = transit.arriving, onward = transit.drivingOn
     if (mira.player !== car) note('moved', 'it is another vehicle now')
     if (r.phase === 'held') for (const [name, come] of Object.entries(waits)) r.waits[name] = come() ? r.waits[name] ?? at : null
-    if (r.phase === 'in' && held) { r.phase = 'held'; r.crossedAt = at }
-    else if (r.phase === 'held' && onward) { r.phase = 'on'; r.leftAt = at }
+    if (r.phase === 'in' && held) { r.phase = 'held'; r.crossedAt = at; r.clockIn = shots.clockOff() }
+    else if (r.phase === 'held' && onward) { r.phase = 'on'; r.leftAt = at; r.clockOut = shots.clockOff() }
     else if (r.phase === 'held' && !held) { r.phase = 'over'; r.endedAt = at }
     else if (r.phase === 'on' && !onward) { r.phase = 'shown'; r.shownAt = at }
     if ((r.phase === 'on' || r.phase === 'shown') && held) note('held again', 'another crossing began')
@@ -260,13 +263,50 @@ export function watchArrive({ frames }) {
       const wall = performance.timeOrigin + performance.now()
       r.listedAt ??= wall
       if (net.arrivals?.isWaiting(id) || !vehicle.object.parent || !vehicle.object.visible) return
-      const sight = { wall, ...shots.look(vehicle) }
+      const sight = { wall, clock: shots.clockOff(), ...shots.look(vehicle) }
       r.sights.push(sight)
       shots.take(`far-${String(r.sights.length).padStart(2, '0')}`, sight)
       r.done = r.sights.length >= frames
       return
     }
   })
+}
+
+/**
+ * Runs in the page: stand the sun still at the first of `hours` that has it between `up[0]` and `up[1]` degrees high
+ * at the arch: this world's own (`far` false; the room's host sets it for everybody), or that of the world in the
+ * opening, which a driver who crosses then brings with them. The hour, and how high the sun is.
+ */
+export async function standSun({ far, hours, up, limit }) {
+  const { params, worldArch: arch } = window.mira, frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const height = () => { const y = far ? arch.view?.uSun?.value?.y : window.__miraTerminator?.sun?.[1]; return typeof y === 'number' ? Math.asin(Math.max(-1, Math.min(1, y))) * 180 / Math.PI : null }
+  // The far sky, light and haze follow a new sun together, some frames after it. This world's follows its clock.
+  const shown = was => {
+    const { view } = arch, sun = view?.sun, lit = view?.uSun?.value
+    return !!sun && !!lit && sun !== was && !view.daySteps && !view.day && (sun[0] * lit.x + sun[1] * lit.y + sun[2] * lit.z) / Math.hypot(...sun) > 1 - 1e-6
+  }
+  const stand = async hour => {
+    const by = performance.now() + limit
+    if (far) {
+      const was = arch.view?.sun
+      arch.options.hour = () => hour; arch.farSun = null; arch.sunLook = 0
+      while (!shown(was) && performance.now() < by) await frame()
+      return shown(was) ? height() : null
+    }
+    params.set('sun.dayLength', 0); params.set('sun.timeOfDay', hour)
+    for (let still = 0, last = null; still < 3 && performance.now() < by;) { await frame(); const now = height(); still = now !== null && last !== null && Math.abs(now - last) < 0.01 ? still + 1 : 0; last = now }
+    return height()
+  }
+  let best = null
+  for (const hour of hours) {
+    const high = await stand(hour)
+    if (high === null) return best
+    const off = Math.max(up[0] - high, high - up[1], 0)
+    if (!best || off < best.off) best = { hour, high, off }
+    if (off === 0) return best
+  }
+  best.high = await stand(best.hour)
+  return best
 }
 
 /** Runs in the page: one of its pictures as a PNG, and how light it is: the darkest, the mean and the lightest of 640 places, 0 to 255. */
@@ -369,20 +409,25 @@ export function driveOnVerdict({ record: r, hold, during, after }) {
 
 /** What the witness on the near side saw last. */
 export function describeLeave({ last, goneAt }, record, hold) {
-  if (goneAt === null) return { line: `WITNESS on the near side ${last ? 'still has the vehicle' : 'never had the vehicle'}`, seen: false }
+  if (goneAt === null) { const line = `WITNESS on the near side ${last ? 'still has the vehicle' : 'never had the vehicle'}`; return { lines: [line], failures: [line] } }
   const front = `${metres(Math.abs(last.front))} ${last.front < 0 ? 'past' : 'in front of'} the plane`
-  return { line: `WITNESS on the near side last had the vehicle ${front}, at ${speed(last.speed)}; it was gone ${ms(goneAt - record.wallFrom - hold.startedAt)} after the driver crossed`, seen: true }
+  return { failures: [], lines: [`WITNESS on the near side last had the vehicle ${front}, at ${speed(last.speed)}; it was gone ${ms(goneAt - record.wallFrom - hold.startedAt)} after the driver crossed`] }
 }
 
-/** What the witness by the far arch saw first, beside where the driver truly was at that moment. */
+/**
+ * What the witness by the far arch saw first, beside where the driver truly was at that moment. It must go as fast as
+ * it says it does: one that is faster by its places runs after a place it should have been put at.
+ */
 export function describeArrival({ listedAt, sights }, record, hold) {
   const [first] = sights, last = sights.at(-1), wall = at => record.wallFrom + at
-  if (!first) return { line: `WITNESS by the far arch never had the vehicle in a frame${listedAt === null ? ', nor on its list' : ''}`, seen: false }
+  if (!first) return { lines: [`WITNESS by the far arch never had the vehicle in a frame${listedAt === null ? ', nor on its list' : ''}`], failures: ['the witness by the far arch never saw the vehicle come'] }
   const truth = record.samples.reduce((a, b) => (Math.abs(wall(b.at) - first.wall) < Math.abs(wall(a.at) - first.wall) ? b : a))
   const at = s => `${metres(Math.abs(s.front))} ${s.front < 0 ? 'past' : 'in front of'} the plane, ${metres(Math.abs(s.side))} off the line`
   const covered = sights.length > 1 ? Math.hypot(last.front - first.front, last.side - first.side) / ((last.wall - first.wall) / 1000) : null
+  const says = sights.reduce((sum, s) => sum + s.speed, 0) / sights.length, off = v => (typeof v === 'number' ? `${Math.round(v)} ms` : 'unknown')
   return {
-    line: `WITNESS by the far arch first had the vehicle ${ms(first.wall - wall(hold.startedAt))} after the crossing (${ms(first.wall - wall(record.leftAt ?? record.crossedAt))} after it was let go, on its list ${ms(first.wall - listedAt)} before): ${at(first)}, ${first.over === null ? 'NO GROUND UNDER IT' : `${first.over.toFixed(2)} m over ${first.on}`}, at ${speed(first.speed)}${covered === null ? '' : `, ${speed(covered)} by its places in ${sights.length} frames`}; the driver was then ${at(truth)}, at ${speed(truth.speed)}`,
-    seen: true,
+    failures: covered > says * 1.25 ? [`the vehicle ran out of the far arch at ${speed(covered)} by its places, and says ${speed(says)}`] : [],
+    lines: [`WITNESS by the far arch first had the vehicle ${ms(first.wall - wall(hold.startedAt))} after the crossing (${ms(first.wall - wall(record.leftAt ?? record.crossedAt))} after it was let go, on its list ${ms(first.wall - listedAt)} before): ${at(first)}, ${first.over === null ? 'NO GROUND UNDER IT' : `${first.over.toFixed(2)} m over ${first.on}`}, at ${speed(first.speed)}${covered === null ? '' : `, ${speed(covered)} by its places in ${sights.length} frames`}; the driver was then ${at(truth)}, at ${speed(truth.speed)}`,
+    `WITNESS room clocks against the server's: the driver's ${off(record.clockIn)} at the plane and ${off(record.clockOut)} when let go, the witness's ${off(first.clock)}`],
   }
 }
