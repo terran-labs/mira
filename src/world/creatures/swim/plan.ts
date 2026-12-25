@@ -563,7 +563,7 @@ export interface DwellerPlan {
 /** Plan dens and their outings. */
 export function planDwellers(
   sea: SwimSea, options: DwellerOptions, ok?: (x: number, z: number, den: boolean) => boolean,
-  first?: Iterable<readonly [number, number]>,
+  first?: { sites: Iterable<readonly [number, number]>; depth(x: number, z: number): number },
 ): DwellerPlan {
   const seed = subSeed(sea.seed, 8650 + options.stream)
   const plan: DwellerPlan = { seed, size: sea.size, sea: sea.sea, options, dwellers: [] }
@@ -581,26 +581,30 @@ export function planDwellers(
     })
   }
   for (let i = 0; i < 200; i++) spots.push([(draw(seed, i, 63) - 0.5) * sea.size, (draw(seed, i, 64) - 0.5) * sea.size])
+  // Searching for the shelf can cross hundreds of metres of deep water.
+  // Sound the bare terrain there. Always check the actual sea at the home.
+  const depth = first?.depth ?? ((x: number, z: number) => sea.oceanDepthAt(x, z))
   function tryHome(x: number, z: number, i: number) {
-    let d = sea.oceanDepthAt(x, z)
+    let d = depth(x, z)
     if (i >= 0 && d > options.maxDepth) {
       // Too deep: walk one way until the bed rises into the band, then close in on it. A deep
       // sea has its shallows in narrow shelves that a hashed point seldom lands on.
       const [cx, cz] = OCT[hash2(i, 70, seed) & 7]
       let lx = x, lz = z
       for (let step = 0; step < 160; step++) {
-        const nx = lx + cx * 8, nz = lz + cz * 8, nd = sea.oceanDepthAt(nx, nz)
+        const nx = lx + cx * 8, nz = lz + cz * 8, nd = depth(nx, nz)
         if (nd > options.maxDepth) { lx = nx; lz = nz; continue }
         let hx = nx, hz = nz
         x = nx; z = nz; d = nd
         for (let b = 0; b < 8 && !(d >= options.minDepth && d <= options.maxDepth); b++) {
-          x = (lx + hx) / 2; z = (lz + hz) / 2; d = sea.oceanDepthAt(x, z)
+          x = (lx + hx) / 2; z = (lz + hz) / 2; d = depth(x, z)
           if (d > options.maxDepth) { lx = x; lz = z } else if (d < options.minDepth) { hx = x; hz = z }
         }
         break
       }
     }
     if (!(d >= options.minDepth && d <= options.maxDepth)) return
+    if (first && !(sea.oceanDepthAt(x, z) > 0)) return
     if (ok && !ok(x, z, true)) return
     let close = false
     for (const o of plan.dwellers) {
@@ -642,7 +646,7 @@ export function planDwellers(
   // the hash, direction or timing of an existing offshore candidate.
   if (first) {
     let local = 0
-    for (const [x, z] of first) {
+    for (const [x, z] of first.sites) {
       tryHome(x, z, --local)
       if (plan.dwellers.length) break
     }

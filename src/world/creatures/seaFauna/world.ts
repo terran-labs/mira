@@ -78,13 +78,33 @@ export function isTropicSea(data: Pick<TerrainData, 'settings'>): boolean {
   return Math.round(data.settings.look) === TROPIC_LOOK
 }
 
+// Face the first deepening water, even when the arrival points inland.
+// Probe land with the height field alone. Only the lip needs a sea query.
+function firstWater(sampler: HeightSampler, sea: SwimSea, start: ReturnType<typeof materializationPointOf>) {
+  let hx = -Math.sin(start.heading), hz = -Math.cos(start.heading), distance = 151
+  for (let deg = -180; deg < 180; deg++) {
+    const yaw = -start.heading + deg * Math.PI / 180
+    const dx = Math.sin(yaw), dz = -Math.cos(yaw)
+    for (let r = 1; r < distance; r++) {
+      const x = start.x + dx*r, z = start.z + dz*r
+      if (sampler.heightAt(x,z) > sea.sea - .2 || sea.oceanDepthAt(x,z) < .2) continue
+      if (sea.oceanDepthAt(x + 5*dx,z + 5*dz) < .5 || sea.oceanDepthAt(x + 10*dx,z + 10*dz) < 2) continue
+      distance = r
+      hx = dx
+      hz = dz
+      break
+    }
+  }
+  return { hx: Math.round(hx*1024)/1024, hz: Math.round(hz*1024)/1024, distance }
+}
+
 // A four metre bed triangle has a 1.17 m inradius. At its centre even the
 // longest ridge (1.08 m) fits on one face. Read each band once for all three
-// searches. Rank the forward view first within 120 m, then go by distance.
-function sandFromArrival(sampler: HeightSampler, level: number) {
+// searches. Prefer the narrow view down the channel as a vehicle enters.
+function sandFromArrival(sampler: HeightSampler, sea: SwimSea) {
   const start = materializationPointOf(sampler)
   const { cell, size } = sampler.data, half = size / 2
-  const hx = Math.round(-Math.sin(start.heading) * 1024), hz = Math.round(-Math.cos(start.heading) * 1024)
+  const { hx, hz, distance } = firstWater(sampler, sea, start)
   const left = Math.floor((start.x + half) / cell) * cell - half
   const top = Math.floor((start.z + half) / cell) * cell - half
   const inset = cell * (1 - Math.SQRT1_2)
@@ -101,12 +121,14 @@ function sandFromArrival(sampler: HeightSampler, level: number) {
         const x = left + i * cell + offset, z = top + j * cell + offset
         const dx = x - start.x, dz = z - start.z, d2 = dx * dx + dz * dz
         if (Math.abs(dx) > half || Math.abs(dz) > half || d2 < inner * inner || d2 >= outer * outer) continue
-        const depth = level - sampler.heightAndNormalAt(x, z, normal)
+        const depth = sea.sea - sampler.heightAndNormalAt(x, z, normal)
         if (depth < OCTOPUS_DENS.minDepth || depth >= whaleSharkMinDepth.value) continue
         const grade = Math.sqrt(normal.x * normal.x + normal.z * normal.z) / normal.y
         if (grade > .3) continue
         const ahead = dx * hx + dz * hz, across = Math.abs(dx * hz - dz * hx)
-        const sector = inner || ahead >= across ? 0 : ahead > 0 ? 1 : 2
+        // A few metres into the water a portrait view spans about
+        // a third of the remaining distance either side of the course.
+        const sector = inner || across < .3*(ahead - distance - 4) ? 0 : ahead > across ? 1 : 2
         sites.push({ x: wrapCoord(x, size), z: wrapCoord(z, size), depth, grade, order: sector * reach * reach + d2 })
       }
     }
@@ -140,7 +162,7 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
   const planted = live ? worldSeabedSites(data, s.sea) : undefined
   const patches = planted?.patches
   const reef = patches && worldReefLayout(data, s.sea).instances
-  const search = patches && sandFromArrival(sampler, s.sea)
+  const search = patches && sandFromArrival(sampler, floor.bed)
   const reserved: { x: number; z: number; range: number }[] = []
   const overlaps = (x: number, z: number, cx: number, cz: number, r: number) => {
     const dx = wrapCoord(cx - x, sea.size), dz = wrapCoord(cz - z, sea.size)
@@ -177,7 +199,10 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
       }
       return true
     }
-    const plan = planDwellers(floor.bed, options, clear, search?.(options, slope))
+    const plan = planDwellers(floor.bed, options, clear, search && {
+      sites: search(options, slope),
+      depth: (x, z) => s.sea - sampler.heightAt(x, z),
+    })
     for (const { x, z } of plan.dwellers) reserved.push({ x, z, range: options.range })
     return plan
   }
