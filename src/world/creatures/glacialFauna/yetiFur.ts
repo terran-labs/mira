@@ -176,7 +176,13 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       along.set(sweep + .21 * curl + .22 * (random() - .5), -1,
         .19 * (random() - .5) + .36 * crown * n.z + .65 * part * Math.tanh(9 * p.z))
       along.addScaledVector(n, -along.dot(n)).normalize()
-      const len = length * Math.max(.08, coat(p.x, p.y, p.z)) * (.55 + .67 * random()) * (1 - .31 * crown)
+      // Looking up a waving arm, straight locks disappear end on. Comb
+      // small whorls around the forearm, tapering out above the palm.
+      const h = (p.y - wrist) / (shoulder - wrist)
+      const wristFur = brow ? 0 : smooth(Math.abs(p.z) / girth, .45, .56)
+        * smooth(h, .005, .09) * (1 - smooth(h, .32, .52))
+      if (wristFur) along.applyAxisAngle(n, 2.24 * wristFur * curl)
+      const len = length * Math.max(.08, .88 * wristFur, coat(p.x, p.y, p.z)) * (.55 + .67 * random()) * (1 - .31 * crown)
       hair.spread = width * (hair.level ? 1.83 : nearWidth)
       if (fit.forest) {
         const beard = brow && p.y < -.134
@@ -190,14 +196,14 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         const limit = brow ? .31 : hand(p.x,p.y,p.z) ? p.y - wrist + .168 : p.y - .087
         // On the convex shoulder, follow the tangent outward before falling.
         // Pointing down immediately buries the whole lock inside the arm.
-        along.y = Math.min(along.y, -.69 + .32 * cape)
+        along.y = THREE.MathUtils.lerp(Math.min(along.y, -.69 + .32 * cape), along.y, wristFur)
         along.z += .22 * cape * Math.sign(p.z)
         if (beard) along.x = -.11
         along.normalize()
         const shin = fit.longReach ? leg(p) : 0
-        hair.lift = beard ? .43 : .86 + .12 * cape + .48 * shin
+        hair.lift = beard ? .43 : .86 + .12 * cape + .48 * shin + .36 * wristFur
         hair.flare = -.08 * crown * (1 - cape)
-        hair.spread *= needle ? .22 : 1.045 + .48 * cape + .46 * shin
+        hair.spread *= needle ? .22 : 1.045 + .48 * cape + .46 * shin + .31 * wristFur
         if (hair.level) {
           hair.spread *= 1.64
           hair.lift *= 1.27
@@ -209,7 +215,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
           ? .32 * smooth(p.x, -.085, .2) * (1 - smooth(p.y, .42, .96)) : 0
         return Math.max(.005, Math.min(limit, len * (.71 + .41 * mat) * (1 - .22 * cape - taper)))
       }
-      const guard = leg(p) + .85 * arm(p)
+      const guard = leg(p) + Math.max(.85 * arm(p), wristFur)
       const cap = fit.pack && !brow ? smooth(Math.abs(p.z) / girth, .56, .75) * smooth(p.y, shoulder - .32, shoulder) : 0
       hair.spread *= 1 + .65 * guard
       hair.flare = .31 * crown * (1 - cap)
