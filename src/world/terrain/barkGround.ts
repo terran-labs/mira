@@ -62,12 +62,21 @@ export const barkNightWrap = (nl: N): N => {
   return over.mul(over).add(BARK_SHADE_EASE ** 2).sqrt().add(nl).add(shade).mul(0.5).sub(nl.max(0))
 }
 
+/**
+ * A share of bark's own night light, less the plant's foot. `rootInGround` lights that as the ground is lit, and
+ * this fades in where that fades out.
+ */
+const aboveFoot = (builder: T.NodeBuilder, share: N): N => {
+  const own = (builder as N).material?.footOwn
+  return own ? share.mul(own()) : share
+}
+
 /** Light the far side, from inside a lighting model's `direct`. `night` is 0 by day, 1 on bark, and less on petals and leaves that take a part of it. */
-export function lightBarkAtNight(input: N, night: N): void {
+export function lightBarkAtNight(input: N, night: N, builder: T.NodeBuilder): void {
   // The sky's one light only: a headlight must not reach round a trunk.
   if (!input.lightNode?.light?.isDirectionalLight) return
   input.reflectedLight.directDiffuse.addAssign(
-    barkNightWrap(normalView.dot(input.lightDirection)).mul(night).mul(input.lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI),
+    barkNightWrap(normalView.dot(input.lightDirection)).mul(aboveFoot(builder, night)).mul(input.lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI),
   )
 }
 
@@ -79,9 +88,7 @@ export function lightBarkAtNight(input: N, night: N): void {
  */
 export function fillBarkToGround(builder: T.NodeBuilder, wood: N, form: N): void {
   const { directDiffuse, indirectDiffuse } = (builder as N).context.reflectedLight
-  // A rooted plant's foot is filled by `rootInGround`, as the ground fills itself. This fades in where that fades out.
-  const above = (builder as N).material?.footOwn
-  const bark = above ? wood.mul(above()).toVar() : wood
+  const bark = aboveFoot(builder, wood).toVar()
   If(bark.greaterThan(0), () => {
     const shown = directDiffuse.add(indirectDiffuse).dot(vec3(0.2126, 0.7152, 0.0722))
     indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form)).floor.mul(form).mul(bark))
@@ -105,7 +112,7 @@ export class NightBarkLighting extends T.PhysicalLightingModel {
   constructor(private readonly night: N, private readonly wood: N, private readonly form: N) { super() }
   override direct(input: N, builder: T.NodeBuilder): void {
     super.direct(input, builder)
-    lightBarkAtNight(input, this.night)
+    lightBarkAtNight(input, this.night, builder)
   }
   override indirectSpecular(builder: T.NodeBuilder): void { plantIndirectSpecular(this, builder) }
   override indirect(builder: T.NodeBuilder): void {
