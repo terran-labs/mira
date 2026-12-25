@@ -1,35 +1,36 @@
 /**
  * Tropic lagoon cast (issue #863), second set: the animals that live on the bed.
  *
- * - A day octopus with a den of cobbles. It sits in the den the colour of the sand, comes out
- *   on a slow round of the bed flushed rust red, ripples its arms from base to tip as it goes,
+ * - A day octopus with a den of cobbles. It picks up the colours of sand and nearby coral,
+ *   takes a slow round of the bed on two arms, streams all eight behind it on a glide,
  *   and lifts one arm now and then while at home. When somebody crowds it, it walks calmly
  *   back and folds itself into the den, and comes out again once it has room.
  * - Garden eels: a colony standing in the sand, all facing the same current. Each sinks into
  *   its burrow as something passes and rises again behind it, so a turtle gliding over the
  *   colony draws a slow dip across it.
  * - A white-spotted pufferfish and the circle it keeps in the sand: it ploughs one spoke
- *   from the rim to the middle, lifts, glides to the next spoke and starts again. It is never
- *   puffed up: an inflated pufferfish is a frightened one, and nothing here is frightened.
+ *   from the rim to the middle, lifts and glides to the next spoke. It gives a visitor
+ *   a small half puff on the glide, while its belly is clear of the sand.
  *
- * Where each lives is a pure function of the world's seed (`planDwellers`), and each pose a
- * pure function of that and the room clock. The one thing each client eases on its own is how
- * crowded an octopus feels, exactly as the dolphins' bow ride is eased.
+ * The world seed sets the homes and the outings. Each pose
+ * follows the room clock. An octopus eases its coat and its response to nearby visitors locally.
  *
  * The octopus, its den, the pufferfish and its circle are sculpted parts in the family's one
  * batch. The eels are one instanced draw per detail level, in the manner of the reef schools.
  * Everything here is opaque: it writes depth and needs no place in the water's draw order.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, attribute, cameraViewMatrix, float, normalize, vec3, vec4 } from 'three/tsl'
+import { Fn, attribute, cameraViewMatrix, cos, float, normalize, sin, vec3, vec4 } from 'three/tsl'
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
+import { wrapCoord } from '../../../../shared/wrap'
+import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
 import { crowding } from '../swim/behave'
-import { draw, type Dweller, type DwellerPlan, type SwimSea } from '../swim/plan'
+import { draw, type Dweller } from '../swim/plan'
 import { dwellerPose, newSwimPose, type SwimBody, type SwimPose } from '../swim/pose'
 import { FaunaBatch } from '../worldFauna/batch'
 import { Sculpt, color, mix, scenery, type Coat } from '../worldFauna/sculpt'
-import { OCTOPUS_ARM, gardenEelGeometry, octopusJoints, octopusSkin, pufferJoints, pufferSkin, type OctopusJoints, type PufferJoints } from './models'
+import { OCTOPUS_ARM, gardenEelCoat, gardenEelGeometry, octopusJoints, octopusSkin, pufferJoints, pufferSkin, type OctopusJoints, type PufferJoints } from './models'
 import { placeRoot } from './rigs'
 
 const TAU = Math.PI * 2
@@ -57,7 +58,7 @@ const CROWD_EASE = 2.2
 const EEL_DOWN = 2.2, EEL_UP = 6.5
 /** Radius of a colony, metres, and an eel's height out of the sand. */
 const COLONY_RADIUS = 3.6, EEL_HEIGHT = 0.4
-/** How much further an eel bows over its burrow when something is close, as a share of its height. */
+/** Extra half-angle of the bow at full extension, radians. */
 const EEL_STOOP = 0.5
 
 /** The pufferfish's circle: spokes, rim and hub radii (metres), seconds a spoke takes. */
@@ -74,7 +75,7 @@ const COBBLE = color(0x8a8072), COBBLE_PALE = color(0xa69d8c)
 
 /** The one material the colonies are drawn with. */
 export function createGardenEelMaterial(mobile: boolean): THREE.MeshStandardNodeMaterial {
-  const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 })
+  const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, map: gardenEelCoat(), roughness: 0.55, metalness: 0 })
   mat.name = 'garden-eels'
   const at = attribute('eelAt', 'vec4') // (x, burrow mouth y, z, size)
   const pose = attribute('eelPose', 'vec4') // (facing x, facing z, bow, share out of the sand)
@@ -82,15 +83,23 @@ export function createGardenEelMaterial(mobile: boolean): THREE.MeshStandardNode
   const v = attribute('uv', 'vec2').y // 0 at the sand, 1 at the head
   const forward = vec3(pose.x, 0, pose.y)
   const right = vec3(pose.y.negate(), 0, pose.x)
+  // Bend just the exposed length into an arc. The head and eyes turn with
+  // the tangent, and the part entering the burrow stays upright.
+  const above = v.sub(float(1).sub(pose.w))
+  const bend = pose.z.mul(2).max(.001)
+  const angle = above.max(0).mul(bend)
+  const c = cos(angle), s = sin(angle)
+  const up = vec3(0, 1, 0)
+  const across = forward.mul(c).sub(up.mul(s))
+  const along = forward.mul(s).add(up.mul(c))
   mat.positionNode = Fn(() => {
-    // It leans further the higher up its own length, and slides straight down into the sand.
-    const lean = v.mul(v).mul(pose.z).mul(EEL_HEIGHT)
-    const down = float(1).sub(pose.w).mul(EEL_HEIGHT)
-    const p = forward.mul(local.x.add(lean)).add(vec3(0, 1, 0).mul(local.y.sub(down))).add(right.mul(local.z))
+    const radius = float(EEL_HEIGHT).div(bend)
+    const arc = forward.mul(float(1).sub(c).mul(radius)).add(up.mul(s.mul(radius).add(above.min(0).mul(EEL_HEIGHT))))
+    const p = arc.add(across.mul(local.x)).add(right.mul(local.z))
     return at.xyz.add(p.mul(at.w))
   })()
   const n = attribute('normal', 'vec3')
-  const worldNormal = forward.mul(n.x).add(vec3(0, 1, 0).mul(n.y)).add(right.mul(n.z)).toVarying('vGardenEelNormal')
+  const worldNormal = across.mul(n.x).add(along.mul(n.y)).add(right.mul(n.z)).toVarying('vGardenEelNormal')
   mat.normalNode = normalize(cameraViewMatrix.mul(vec4(worldNormal, float(0))).xyz)
   return lampsAsPainted(scenery(mat, mobile)) // fish, not ground: as dark as they are painted
 }
@@ -197,6 +206,23 @@ export function pufferSpot(seed: number, t: number, out: PufferSpot): PufferSpot
   return out
 }
 
+/** The glide gives the belly room to expand and settle before the next spoke. */
+export function posePuffer(j: PufferJoints, seed: number, t: number, spot: PufferSpot, company: number) {
+  const puff = company * smooth((spot.y - .125)/.27)
+  const beat = t*19 + seed, work = spot.working
+  j.body.scale.setScalar(1 + .018*Math.sin(t*1.9 + seed))
+  j.belly.scale.set(1 + .08*puff, 1 + .3*puff, 1 + .22*puff)
+  j.tail.rotation.y = .35*Math.sin(t*7 + seed) + .3*work*Math.sin(t*13 + seed)
+  const flutter = .35 + .45*work
+  j.finL.rotation.set(-flutter*Math.sin(beat), .3 + .19*Math.cos(beat), 0)
+  j.finR.rotation.set(flutter*Math.sin(beat+.55), -.3 - .19*Math.cos(beat+.55), 0)
+
+  // Each eye searches on its own beat. Both turn forward for the greeting.
+  const left = 1.34*t + seed, right = 1.07*t + .71*seed
+  j.eyeL.rotation.set(.12*Math.sin(left*.71) + .12*puff, .23*Math.sin(left) - .2*puff, 0)
+  j.eyeR.rotation.set(.14*Math.cos(right*.83) - .12*puff, .22*Math.cos(right) + .2*puff, 0)
+}
+
 // ---------------------------------------------------------------------------------------
 // The set
 
@@ -207,6 +233,9 @@ interface Octopus {
   pose: SwimPose
   /** 0 to 1: how crowded it feels, eased on this client. */
   shy: number
+  rust: number
+  slot: number
+  visitor: number
   x: number
   z: number
   /** Colour attributes of its three coat meshes, their rust colours, and the blend last written. */
@@ -217,6 +246,7 @@ interface Puffer {
   root: THREE.Group
   nest: THREE.Group
   joints: PufferJoints
+  company: number
   x: number
   y: number
   z: number
@@ -224,13 +254,7 @@ interface Puffer {
 
 export interface DwellerView { x: number; y: number; z: number; size: number; reach: number }
 
-export interface DwellerPlans {
-  /** The sea measured to the ground itself (seaFauna/bed.ts). */
-  bed: SwimSea
-  octopuses: DwellerPlan
-  eels: DwellerPlan
-  puffers: DwellerPlan
-}
+export type DwellerPlans = Pick<TropicSeaPlan, 'bed' | 'octopuses' | 'corals' | 'eels' | 'puffers'>
 
 const ps0: PufferSpot = { x: 0, y: 0, z: 0, working: 0 }, ps1: PufferSpot = { x: 0, y: 0, z: 0, working: 0 }
 
@@ -271,7 +295,7 @@ export class ReefDwellers {
       group.add(root)
       const joints = octopusJoints(root, 1)
       octopusSkin(coat, joints, 0)
-      this.octopuses.push({ root, den, joints, pose: newSwimPose(), shy: 0, x: 0, z: 0, coats: [] })
+      this.octopuses.push({ root, den, joints, pose: newSwimPose(), shy: 0, rust: 0, slot: -1, visitor: NaN, x: 0, z: 0, coats: [] })
     }
     for (let i = 0; i < PUFFERS; i++) {
       const nest = new THREE.Group()
@@ -299,7 +323,7 @@ export class ReefDwellers {
       group.add(root)
       const joints = pufferJoints(root, PUFFER_SCALE)
       pufferSkin(coat, joints)
-      this.puffers.push({ root, nest, joints, x: 0, y: 0, z: 0 })
+      this.puffers.push({ root, nest, joints, company: 0, x: 0, y: 0, z: 0 })
     }
     this.eelMaterial = createGardenEelMaterial(mobile)
     this.eelGeometries = ([0, 1, 2] as const).map(level => gardenEelGeometry(level))
@@ -372,7 +396,7 @@ export class ReefDwellers {
       const d2 = far2(denX, d.y, denZ)
       if (!(d2 < (OCTOPUS_FAR * reach) ** 2)) o.root.position.set(denX, d.y, denZ)
       o.root.visible = o.den.visible = d2 < (OCTOPUS_FAR * reach) ** 2
-      if (!o.root.visible) { o.shy = 0; continue }
+      if (!o.root.visible) { o.shy = 0; o.slot = -1; continue }
       const level = d2 > (OCTOPUS_MID * reach) ** 2 ? 2 : d2 > (OCTOPUS_NEAR * reach) ** 2 ? 1 : 0
       o.root.userData.level = o.den.userData.level = level
       o.den.position.set(denX, d.y, denZ)
@@ -386,18 +410,41 @@ export class ReefDwellers {
       const home = smooth(o.shy)
       pose.x += (d.x - pose.x) * home; pose.z += (d.z - pose.z) * home
       const h = (x: number, z: number): number => { const depth = sea.oceanDepthAt(x, z); return depth > 0 ? sea.sea - depth : d.y }
-      const floor = bed.y = h(pose.x, pose.z)
+      bed.y = h(pose.x, pose.z)
       bed.sx = (h(pose.x + ARM_SPAN, pose.z) - h(pose.x - ARM_SPAN, pose.z)) / (2 * ARM_SPAN)
       bed.sz = (h(pose.x, pose.z + ARM_SPAN) - h(pose.x, pose.z - ARM_SPAN)) / (2 * ARM_SPAN)
       const away = pose.away * (1 - home)
-      pose.y = floor + 0.085 + OCTOPUS_HOVER * away
-      // At home it looks out of the den's open side; it turns to its own heading as it leaves.
+      // Both the two-arm walk and the jet travel mantle first.
       const own = smooth(away * 2.5), denYaw = o.den.rotation.y
-      const hx = Math.cos(denYaw) + (pose.hx - Math.cos(denYaw)) * own, hz = -Math.sin(denYaw) + (pose.hz + Math.sin(denYaw)) * own
+      const hx = lerp(Math.cos(denYaw), -pose.hx, own), hz = lerp(-Math.sin(denYaw), -pose.hz, own)
       if (hx * hx + hz * hz > 1e-6) pose.yaw = Math.atan2(-hz, hx)
       o.x = wrapX(pose.x); o.z = wrapZ(pose.z)
-      poseOctopus(o.root, o.joints, pose, d, t, o.x, o.z, 1 - away, bed)
-      this.tint(o, level, away)
+
+      // Keep the same arm until it settles, even if two visitors cross paths.
+      const slot = Math.floor(t/13)
+      if (o.slot !== slot) {
+        o.slot = slot
+        o.visitor = NaN
+        let closest = CROWD_FAR
+        for (const visitor of crowd) {
+          const dx = wrapCoord(visitor.x - pose.x, size), dz = wrapCoord(visitor.z - pose.z, size)
+          const distance = Math.hypot(dx,dz) - (visitor.radius ?? 0)
+          if (distance < closest) {
+            closest = distance
+            o.visitor = Math.atan2(dz,dx) + denYaw
+          }
+        }
+      }
+      poseOctopus(o.root, o.joints, pose, d, t, o.x, o.z, 1 - away, bed, o.visitor)
+      // Dens and routes are on clear sand. A nearby shelf and exposed rock
+      // darken the dapples slowly, even if the nearest coral suddenly changes.
+      let stain = .47*smooth(Math.hypot(bed.sx,bed.sz)/.62)
+      for (const c of plans.corals[i]) {
+        const distance = Math.hypot(c.x-pose.x, c.z-pose.z) - c.radius
+        stain = Math.max(stain, smooth(1 - distance/14))
+      }
+      if (dt > 0) o.rust += (stain - o.rust) * (1 - Math.exp(-Math.min(dt,.25)/3))
+      this.tint(o, level, o.rust)
     }
 
     for (let i = 0; i < this.puffers.length; i++) {
@@ -407,7 +454,7 @@ export class ReefDwellers {
       const d2 = far2(nx, d.y, nz)
       if (!(d2 < (PUFFER_FAR * reach) ** 2)) f.root.position.set(nx, d.y, nz)
       f.root.visible = f.nest.visible = d2 < (PUFFER_FAR * reach) ** 2
-      if (!f.root.visible) continue
+      if (!f.root.visible) { f.company = 0; continue }
       f.root.userData.level = f.nest.userData.level = d2 > (PUFFER_MID * reach) ** 2 ? 2 : d2 > (PUFFER_NEAR * reach) ** 2 ? 1 : 0
       // The circle lies along the bed's own slope, and the fish works along the same plane.
       const h = (x: number, z: number): number => { const depth = sea.oceanDepthAt(x, z); return depth > 0 ? sea.sea - depth : d.y }
@@ -423,12 +470,15 @@ export class ReefDwellers {
       // Working, it wriggles its whole body against the sand; gliding, it is steady.
       const wriggle = here.working * Math.sin(t * 11 + d.seed)
       f.root.rotation.set(0.12 * wriggle, Math.atan2(-hz, hx) + 0.22 * wriggle, -0.2 * here.working, 'YZX')
-      const j = f.joints
-      j.body.scale.setScalar(1 + 0.02 * Math.sin(t * 1.9 + d.seed))
-      j.tail.rotation.set(0, 0.35 * (1 - here.working) * Math.sin(t * 7 + d.seed) + 0.65 * here.working * Math.sin(t * 13 + d.seed), 0)
-      const flutter = (0.35 + 0.45 * here.working) * Math.sin(t * 19 + d.seed)
-      j.finL.rotation.set(-flutter, 0.3, 0)
-      j.finR.rotation.set(flutter, -0.3, 0)
+      if (dt > 0) {
+        let near = 6
+        for (const visitor of crowd) {
+          const dx = wrapCoord(visitor.x - f.x, size), dz = wrapCoord(visitor.z - f.z, size)
+          near = Math.min(near, Math.hypot(dx, visitor.y - f.y, dz) - (visitor.radius ?? 0))
+        }
+        f.company += (smooth((6 - near)/4) - f.company) * (1 - Math.exp(-dt/.55))
+      }
+      posePuffer(f.joints, d.seed, t, here, f.company)
     }
 
     this.drawn = 0
@@ -461,8 +511,8 @@ export class ReefDwellers {
         // The mouth of the burrow sits just under the sand so no foot of the body shows floating.
         at[k] = x; at[k + 1] = y - 0.03; at[k + 2] = z; at[k + 3] = eel.scale
         ps[k] = Math.cos(yaw); ps[k + 1] = -Math.sin(yaw)
-        // It stoops as something comes by, bowing low over its burrow before it slides down into it.
-        ps[k + 2] = 0.28 + 0.2 * Math.sin(t * 0.8 + phase * 5) + EEL_STOOP * (1 - up)
+        // Bow early in the approach, while enough of the eel is out to see the nod.
+        ps[k + 2] = 0.28 + 0.2 * Math.sin(t * 0.8 + phase * 5) + EEL_STOOP * (1 - up*up*up)
         ps[k + 3] = 0.04 + 0.96 * out
       }
     }
@@ -497,77 +547,94 @@ export class ReefDwellers {
   dispose(): void {
     for (const level of this.eelLevels) { this.group.remove(level.mesh); level.mesh.geometry.dispose() }
     for (const g of this.eelGeometries) g.dispose()
+    this.eelMaterial.map?.dispose()
     this.eelMaterial.dispose()
     this.meshes.length = 0
     this.colonies.clear()
   }
 }
 
-/**
- * An octopus's body for one frame. `tuck` is 0 out on the bed and 1 folded into the den.
- * A wave runs down every arm from its base to its tip, each arm a little after the one beside
- * it; folded away, the arms coil under the body and one of them lifts now and then. `bed` is the
- * sand under it: the body leans with the slope, and an arm that would dip into the sand lies on it.
- */
-export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: SwimPose, d: Dweller, t: number, x: number, z: number, tuck: number, bed: BedPlane): void {
+// Arm angles are absolute in the plane of the bed. This keeps a curl at the
+// tip independent of a small change at the base, including on steep sand.
+const curl = [0,-.38,.09,1.15,2.32], looseness = [1.12,.77,-.93,-.83,.96,1.12,-.76,-1.15]
+const reachPitch = [.09,.66,1.42,2.3,3.58], reachRoll = [.05,.27,.46,.54,.63]
+const carry = [.04,.34,1.14,2.14,3.5]
+const carryPitch = [[.08,.77,1.87,2.77,3.81],[-.11,-.52,-1.14,-2.2,-3.26],[.01,.17,.86,1.97,3.52]]
+const plant = [2.6,2.98,3.41,4.33,5.41], recover = [2.57,1.8,.88,.12,-.54]
+const push = [-.86,-.7,-.16,.18,.82]
+const trail = [.66,.23,.08,.03,-.04], stream = [.38,.14,.12,.13,.08], fan = [.51,.29,.1,.03,.025]
+const turn = new THREE.Euler(0,0,0,'YZX'), previous = new THREE.Quaternion(), segment = new THREE.Quaternion()
+const { lerp } = THREE.MathUtils
+
+/** At home one arm unrolls towards company. Out on its route it rolls
+ * backwards on the rear pair, occasionally gathering all eight for a glide. */
+export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: SwimPose, d: Dweller,
+  t: number, x: number, z: number, tuck: number, bed: BedPlane, visitor = NaN): void {
   placeRoot(root, pose, x, z, 0, 0)
-  // Smaller in the den: it draws itself in between the cobbles.
-  const scale = d.scale * (1 - 0.28 * tuck)
+  const scale = d.scale * (1 - .28*tuck)
   root.scale.setScalar(scale)
-  const over = pose.y - bed.y - 0.03 * tuck
   const steep = Math.min(1, 1 / Math.max(1e-6, Math.hypot(bed.sx, bed.sz)))
   leanUp.set(-bed.sx * steep, 1, -bed.sz * steep).normalize()
   root.quaternion.premultiply(lean.setFromUnitVectors(UP, leanUp))
-  root.position.set(x, bed.y, z).addScaledVector(leanUp, over)
-  const base = over / scale - OCTOPUS_ARM.drop
-  const breath = Math.sin(t * 1.5 + d.seed)
-  joints.mantle.scale.set(1 + 0.05 * breath, 1 + 0.07 * breath, 1 + 0.07 * breath)
-  joints.mantle.rotation.set(0, 0, 0.2 * tuck)
-  // The arm that lifts: one at a time, a different one each slot, only while at home.
-  const slot = Math.floor(t / 13), inSlot = (t - slot * 13) / 5
-  const lifted = Math.floor(draw(d.seed, slot, 77) * 8)
-  const lift = tuck * (inSlot < 1 ? Math.sin(Math.PI * inSlot) ** 2 : 0)
-  const arms = joints as unknown as Record<string, THREE.Object3D | undefined>
-  const open = 1 - tuck
+
+  const open = 1 - tuck, clock = t + draw(d.seed,0,78)*21
+  const glide = clock - 21*Math.floor(clock/21)
+  const jet = glide < 4 ? open * Math.sin(Math.PI*glide/4) ** 2 : 0
+  const walk = open - jet, stride = Math.sin(clock*3.8)
+  const slot = Math.floor(t / 13), into = t - slot*13
+  const sector = Math.PI / 4
+  const aim = Number.isFinite(visitor) ? visitor : sector*(Math.floor(draw(d.seed,slot,77)*8) + .5)
+  const arm = Math.floor(aim/sector), lifted = (arm%8 + 8)%8, steer = aim - (arm+.5)*sector
+  const lift = into < 5 ? tuck * Math.sin(Math.PI*into/5) ** 2 : 0
+  const tilt = .015*lift - .1*walk - .47*jet
+  const height = .069 + .009*lift + (.107 + .006*stride*stride)*walk + .258*jet
+  root.position.set(x, bed.y, z).addScaledVector(leanUp, height*scale)
+  pose.y = root.position.y
+  joints.head.rotation.z = tilt
+  joints.gaze.rotation.z = -tilt
+  const breath = .056*Math.sin(1.5*t + d.seed) - .09*jet
+  joints.mantle.scale.set(1 + .5*breath, 1 + breath, 1 + breath)
+  joints.mantle.rotation.z = .035*Math.sin(1.5*t + d.seed - .45)
+
   for (let k = 0; k < 8; k++) {
-    const theta = (k + 0.5) * Math.PI / 4
-    const phase = t * 1.9 + k * 0.8 + d.seed
+    const side = k < 4 ? 1 : -1, pair = Math.min(k,7-k)
+    const base = side * (pair+.5)*sector
+    const wave = clock*1.7 + .8*k
     const up = k === lifted ? lift : 0
-    // Neighbouring arms curl opposite ways, so the eight lie like a rosette, not like spokes.
-    const side = k % 2 ? 1 : -1
-    let n = 0
-    while (n < ARM_PARTS.length && arms[`arm${k}${ARM_PARTS[n]}`]) n++
-    // Out on the sand an arm lies in a loose S: it bends one way near the body, then back and
-    // on round toward the tip, each arm a little more or less than its neighbour. Folded into
-    // the den every joint turns the same way, a flat coil beside the body.
-    const loose = 0.9 + 0.2 * draw(d.seed, k, 78)
-    // How far the joint stands over the sand, and how much of each of its axes points up.
-    let height = base, xUp = 0, yUp = 1, zUp = 0
-    for (let i = 0; i < n; i++) {
-      const part = arms[`arm${k}${ARM_PARTS[i]}`]!
-      const along = n > 1 ? i / (n - 1) : 0
-      // Each part follows the one before it by a beat: the wave runs from base to tip.
-      const lag = 1.8 * along
-      const sway = (0.08 + 0.18 * along) * open * Math.sin(phase * 0.7 - lag)
-      const ripple = (0.06 + 0.2 * along) * open * Math.sin(phase - lag)
-      if (i === 0) part.rotation.set(0, -theta + sway, -0.1 - 0.3 * open + ripple * 0.6 - 0.08 * tuck + 1.0 * up)
-      else {
-        // The tip turns up a little off the sand; a lifted arm unrolls upward and waves.
-        const tip = i === n - 1 ? 0.1 * open : 0.05
-        const bend = ARM_S[Math.min(ARM_S.length - 1, Math.round(along * (ARM_S.length - 1)))]
-        part.rotation.set(0, side * (bend * loose * open + ARM_COIL * tuck) + sway, tip + ripple + up * (1.7 / (n - 1) + 0.4 * Math.sin(t * 3 - lag)))
+    let y = height + .05*Math.cos(base)*Math.sin(tilt) - OCTOPUS_ARM.drop*Math.cos(tilt)
+    previous.copy(joints.head.quaternion)
+    const parts = OCTOPUS_ARM.joints[k]
+    for (let i = 0; i < parts.length; i++) {
+      const part = joints[parts[i]], length = OCTOPUS_ARM.length[i]
+      const ripple = Math.sin(wave - i*.53)
+      const rest = base + curl[i]*looseness[k] + (.024 + .027*i)*ripple
+      // The next joint cannot fall further than its own thickness above the bed.
+      const minimum = Math.max(-1, Math.min(1, (OCTOPUS_ARM.radius[i] + .002 - y)/length))
+      const floor = Math.asin(minimum)
+      let yaw = lerp(rest, base + steer - side*.13, up)
+      let pitch = lerp(floor + (i === 4 ? .15*(1+ripple) : 0), reachPitch[i] + .08*ripple, up)
+      let roll = -side * reachRoll[i]*up
+      if (pair === 3) {
+        // One arm rolls onto the sand while the other peels away, tip last.
+        const peel = .5 - .5*side*stride
+        yaw = lerp(yaw, side*lerp(plant[i], recover[i], peel), open)
+        pitch = lerp(pitch, push[i] + .19*peel*peel, open)
+      } else {
+        yaw = lerp(yaw, base + side*(pair === 1 ? -.55 : .6)*carry[i], open)
+        pitch = lerp(pitch, carryPitch[pair][i] + .07*ripple, open)
+        roll = lerp(roll, -side*(pair === 0 ? .68 : pair === 2 ? .47 : 0), open)
       }
-      // Its far end rests on the sand rather than in it: the least lift that keeps it out.
-      const turn = part.rotation.y, c = Math.cos(turn), s = Math.sin(turn)
-      const x1 = xUp * c - zUp * s
-      zUp = xUp * s + zUp * c
-      const span = Math.hypot(x1, yUp), rise = (0.9 * OCTOPUS_ARM.radius[i] - height) / OCTOPUS_ARM.length[i]
-      const least = Math.asin(Math.max(-1, Math.min(1, rise / span))) - Math.atan2(x1, yUp)
-      if (part.rotation.z < least) part.rotation.z = least
-      const cz = Math.cos(part.rotation.z), sz = Math.sin(part.rotation.z)
-      xUp = x1 * cz + yUp * sz
-      yUp = yUp * cz - x1 * sz
-      height += OCTOPUS_ARM.length[i] * xUp
+      yaw = lerp(yaw, base*trail[i] + .06*ripple, jet)
+      pitch = lerp(pitch, stream[i] - pair*fan[i] + tilt*Math.cos(yaw) + .06*ripple, jet)
+      roll = lerp(roll, -side*.26, jet)
+      if (Math.sin(pitch) < minimum) {
+        // A tip already curled past vertical must bend back towards its own side.
+        pitch = pitch > Math.PI/2 ? Math.PI - floor : pitch < -Math.PI/2 ? -Math.PI - floor : floor
+      }
+      segment.setFromEuler(turn.set(roll,-yaw,pitch,'YZX'))
+      part.quaternion.copy(previous).invert().multiply(segment)
+      previous.copy(segment)
+      y += length*Math.sin(pitch)
     }
   }
 }
@@ -581,9 +648,3 @@ const UP = new THREE.Vector3(0, 1, 0), leanUp = new THREE.Vector3(), lean = new 
 
 /** Den cobbles against their first size. */
 const COBBLE_SIZE = 0.6
-/** Turn at each of an arm's joints, base to tip, lying out on the sand: an S, radians. */
-const ARM_S = [0, -0.35, 0.15, 0.4, 0.55] as const
-/** Turn at every joint of an arm coiled in the den, radians. */
-const ARM_COIL = 0.9
-/** Names of an arm's parts from base to tip; the model may have any leading run of them. */
-const ARM_PARTS = ['a', 'b', 'c', 'd', 'e'] as const
