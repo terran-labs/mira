@@ -2047,8 +2047,6 @@ export class ProceduralTerrain implements Terrain {
     return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect)
   }
 
-  meetSeeks(animal: string): boolean { return this.fauna?.seeks(animal) === true }
-
   /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */
   meetWhere(animal: string): { x: number; y: number; z: number } | undefined { return this.fauna?.whereabouts?.(animal, dayNow()) }
 

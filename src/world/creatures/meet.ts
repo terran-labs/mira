@@ -31,9 +31,10 @@ export interface MeetEntry {
  * To add one, in the change that brings its family: its line here, and its answer in the family's `whereabouts(animal, t)`
  * (WorldFaunaHandle), which is `planWhereabouts` for one that follows a creature plan. One under `MEET_SMALL` tall is given the
  * lower lens, and says `keep`, since a vehicle may stand nearer to it than to a bear; one that is long for its height says `long`.
- * A family that has to look for its place first says so (`seeks`, cast.ts). meet-any-1065.test.ts then asks every
- * name here of its planet's public world, and fails for one that nobody there answers to, or that is a speck on a phone. A link to an animal of another world
- * names that world itself (`?planet=&seed=&meet=`), and needs the same two things. Swimmers have no start yet: a start is on land.
+ * A family that looks for its place while the world is made ready finishes that when it is asked, since the start is chosen once
+ * and the world is made ready round it. meet-any-1065.test.ts then asks every name here of its planet's public world, and fails
+ * for one that nobody there answers to, or that is a speck on a phone. A link to an animal of another world names that world
+ * itself (`?planet=&seed=&meet=`), and needs the same two things. Swimmers have no start yet: a start is on land.
  */
 export const MEET = {
   yeti: { planet: 'ice', lives: 'A Yeti family lives' },

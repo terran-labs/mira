@@ -248,8 +248,7 @@ describe('a link to an animal', () => {
         const first = fauna!.whereabouts(name, T)!
         for (const [i, place] of (first.herd ?? []).entries()) {
           const at = fauna!.whereabouts(`${name}:${i + 1}`, T)
-          // A family may name none of them, and the one asked for is met. One it does name is the one that stands there.
-          if (at) expect(Math.hypot(at.x - place.x, at.z - place.z), `${name}, neighbour ${i + 1}`).toBeLessThan(.01)
+          expect(at && Math.hypot(at.x - place.x, at.z - place.z), `${name}, neighbour ${i + 1}`).toBeLessThan(.01)
         }
       } finally { fauna?.dispose() }
     }

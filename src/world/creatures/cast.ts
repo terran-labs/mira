@@ -25,8 +25,6 @@ export interface CastMember {
   dispose(): void
   /** Where one of its animals is at room time `t`, for a family a `?meet=` link can open beside (meet.ts). */
   whereabouts?(animal: string, t: number): Whereabouts | undefined
-  /** True while the family is still looking for that animal's place, so that no answer yet does not mean nobody lives here. */
-  seeks?(animal: string): boolean
 }
 
 export interface CastFamily {
@@ -53,7 +51,6 @@ export interface CastHandle extends CastMember {
   /** The first view, and which family lives in it (#863), for tools and tests. */
   readonly arrival: Arrival
   whereabouts(animal: string, t: number): Whereabouts | undefined
-  seeks(animal: string): boolean
 }
 
 /** True when any family suits this world. */
@@ -98,6 +95,5 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
       }
       return undefined
     },
-    seeks: animal => members.some(member => member.seeks?.(animal) === true),
   }
 }

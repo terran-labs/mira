@@ -119,27 +119,6 @@ describe('materialize hold in networking', () => {
     } finally { now.mockRestore() }
   })
 
-  it('puts a visit at the start its link was still waiting for as the placement is finished, once, and tells the room', () => {
-    const { net } = fixture()
-    const place = vi.fn((_at: unknown, _occupants: unknown[]) => ({ x: 1, y: 2, z: 3 })), pad = { position: { x: 1, y: 2, z: 3, clone: () => ({}) }, heading: 0 }, beach = { position: { x: 90, y: 2, z: 40 }, heading: 1, beside: [] }
-    let asked = 0
-    Object.assign(net, {
-      conn: { state: 'open' }, welcomed: true, arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map(), heartbeat: { paused: false }, pauseReason: null,
-      ctx: {
-        ...net.ctx, terrain: { materializationPoint: () => pad }, restoreArrivalPose: () => false, onFreshArrival: () => {},
-        arrivalStart: () => ++asked === 2 ? beach : undefined, arrivalWaits: () => asked === 1,
-      },
-      placePlayerAtMaterialization: place, sendState: vi.fn(), sendHeartbeat: vi.fn(),
-    })
-    net.placeArrivalAfterWelcome()
-    // Placed for now: the entry does not wait for the animal.
-    expect(net.arrivalPlacementPending).toBe(false)
-    net.finishArrivalPlacement()
-    net.finishArrivalPlacement()
-    expect(place.mock.calls.map(call => call[0])).toEqual([pad, beach])
-    expect(net.sendState).toHaveBeenCalledOnce()
-  })
-
   it('honors offline reload pose in finishArrivalPlacement and falls back to fresh spawn otherwise', () => {
     const { net, player } = fixture()
     const teleport = vi.fn()
