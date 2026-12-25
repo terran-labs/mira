@@ -12,7 +12,8 @@ import { cloudGroundLight, cloudSunGain, groundColour, skySunCurve, skySunGain }
 import { postCloudGround, postCloudSun } from '../../src/fx/post/params'
 import { applyBounce, lightBounce } from '../../src/world/lightRig'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { atmosphereValue, currentSkyParams, skyTurbidity, sunIntensity } from '../../src/world/sky/skyParams'
+import { currentSkyParams, skyTurbidity, sunIntensity } from '../../src/world/sky/skyParams'
+import { atmosphereValue } from '../../src/world/weather/params'
 import { marchSource, shaderReads } from '../lib/cloudMarchSource'
 import { shaderScopeErrors } from '../lib/shaderScope'
 

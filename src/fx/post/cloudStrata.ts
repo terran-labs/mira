@@ -1147,7 +1147,7 @@ export function cloudVolumeStrata(
           // post.cloudSun (#1053): what lights the cloud's own scattering is brought toward the sun the sky is drawn with
           // (skySunGain on the CPU). The fill, the glacial fill and the light on the ground keep the clouds' own sun.
           const bodySun: N = skySun
-            ? deckSun.mul(exp(dot(skySun, clamp(sunUp.sub(vec4(...SKY_SUN_FROM)).mul(vec4(...SKY_SUN_INV_SPAN)), 0, 1)))).toVar()
+            ? deckSun.mul(exp(dot(skySun, vec4(sunUp).sub(vec4(...SKY_SUN_FROM)).mul(vec4(...SKY_SUN_INV_SPAN)).clamp(0, 1)))).toVar()
             : deckSun
           // post.cloudGround (#1053): the sunlit ground under the cloud, by the sun over it.
           const groundTerm: N = groundLight ? groundLight.mul(deck.sunlight).mul(max(sunUp, 0)).toVar() : null
