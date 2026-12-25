@@ -56,6 +56,8 @@ const BEHIND = 10
 const MADE_OUT = 30
 /** The furthest a home is ever put, and how much further than its nearest a small animal's may be, metres. */
 const FURTHEST = 80, SMALL_SPAN = 14
+/** Where the first view has no room, a family that can lives no further from the start than this, metres: a short drive. */
+export const SHORT_DRIVE = 300
 /** Half the width of the strip ahead of the vehicle that stays empty, and how far ahead it runs, metres. */
 const PATH = 4, PATH_LONG = 110
 /** Metres between two looks at the ground along a line of sight. */

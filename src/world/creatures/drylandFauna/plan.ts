@@ -96,25 +96,25 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
   })
   if (first) return first
 
-  // Search concentric rings in a seed-specific order. Prefer level ground near the
-  // arrival road so small animals can be found on foot or from a slow vehicle.
+  // Search concentric rings in a seed-specific order. Prefer level ground near where a visit
+  // starts, so small animals can be found on foot or from a slow vehicle, and then near the first pad.
   let best: DrylandPlan | undefined
   let score = Infinity
-  for (const radius of [37, 46, 58, 73, 93, 118, 150, 190]) {
+  for (const from of ctx.arrival ? [ctx.arrival, pad] : [pad]) for (const radius of [37, 46, 58, 73, 93, 118, 150, 190]) {
     for (let i=0; i<24; i++) {
       const a = hash2(radius,i,seed)/2147483648-1, b = hash2(i,radius,seed)/2147483648-1
       const norm = Math.sqrt(a*a+b*b)
       if (norm < .1) continue
       const dx = a/norm, dz = b/norm
-      const x = pad.x+radius*dx, z = pad.z+radius*dz
-      const ground = lie(x,z)
+      const x = from.x+radius*dx, z = from.z+radius*dz
+      const ground = lie(x,z,GENTLE,from === ctx.arrival)
       if (!ground) continue
       const cost = ground.grade + radius*.000008
       if (cost >= score || (ctx.clear && !ctx.clear(x,z,CLEARING))) continue
       best = { seed, town, x, z, dx, dz, floor: ground.floor, phase: hash2(863,i,seed)/4294967296 }
       score = cost
     }
-    if (best && score < .002) break
+    if (best && (score < .002 || (radius === 190 && from === ctx.arrival))) return best
   }
   return best
 }

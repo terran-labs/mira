@@ -4,8 +4,10 @@ import { params, worldLavaAltitude } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
-import { Arrival, type ArrivalAsk } from '../../src/world/creatures/arrival'
+import { Arrival, SHORT_DRIVE, type ArrivalAsk } from '../../src/world/creatures/arrival'
 import { createCast, type CastFamily } from '../../src/world/creatures/cast'
+import { planDrylands } from '../../src/world/creatures/drylandFauna/plan'
+import { planVolcanic } from '../../src/world/creatures/volcanicFauna/plan'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -57,7 +59,17 @@ function near(ctx: WorldFaunaContext, x: number, z: number, reach: number): Map<
   return found
 }
 
-describe.each(['volcanic', 'desert', 'badlands'])('the first animal on %s', id => {
+// The base fills Fire's first view, and steep sand some of the Desert's. There somebody lives a short drive away.
+describe.each([['volcanic', 373048], ['volcanic', 77], ['volcanic', 894493], ['desert', 1], ['desert', 13], ['desert', 41]] as const)('a start on %s, seed %i', (id, seed) => {
+  it('has somebody living within a short drive', () => {
+    const { data, sampler, clear } = world(id, seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value
+    const homes = id === 'volcanic'
+      ? planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival)!.groups[0].stops : [planDrylands({ data, sampler, clear, arrival }, sea)!]
+    for (const home of homes) expect(Math.hypot(wrapDelta(arrival.x, home.x, data.size), wrapDelta(arrival.z, home.z, data.size))).toBeLessThanOrEqual(SHORT_DRIVE)
+  }, 60_000)
+})
+
+describe.each(['desert', 'badlands'])('the first animal on %s', id => {
   it('is in sight at every moment, off the pad, the roads and the way ahead, and in one place for a desktop and a phone', () => {
     let clock = 1_800_000_000
     const seed = id === 'desert' ? DESERT_WITH_ROOM : SEED

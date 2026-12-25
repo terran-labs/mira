@@ -4,7 +4,7 @@ import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
 import { hash2 } from '../../terrain/noise'
 import { legOn, turnOnSpot, type CreaturePlan, type GaitSpec, type MemberSpec } from '../plan'
 import type { CreatureGround } from '../pose'
-import type { Arrival } from '../arrival'
+import { SHORT_DRIVE, type Arrival } from '../arrival'
 import { tortoiseLegs } from './models/basaltTortoise'
 
 interface Point { x: number; z: number }
@@ -61,18 +61,27 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
     return true
   }
   // In the first view when level ground lies there (#863), by a vent or not, and as near a road as their shells keep off it.
-  const first = arrival?.settle('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, tries: 60 }, place => {
-    const turn = hash2(1, 4, seed), offRoad = ROAD_FLAT_HALF + ABREAST
+  const offRoad = ROAD_FLAT_HALF + ABREAST
+  const bankAt = (place: Point, turn: number, inView: boolean): [Point, Point] | undefined => {
     for (let j = 0; j < 4; j++) {
       const [dx, dz] = compass[(turn + j) & 7]
       const a = { x: place.x - dx * HALF_BANK, z: place.z - dz * HALF_BANK }, b = { x: place.x + dx * HALF_BANK, z: place.z + dz * HALF_BANK }
-      if (safe(a, b, offRoad, true)) return [a, b] as [Point, Point]
+      if (safe(a, b, offRoad, inView)) return [a, b]
     }
-  })
+  }
+  const first = arrival?.settle('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, tries: 60 },
+    place => bankAt(place, hash2(1, 4, seed), true))
   if (first) return first
-  const pad = data.layout.spawns[0]
+  // Fire's base fills the first view. Then the nearest level ground beyond all that was graded for it, a short drive off.
+  if (arrival) for (let radius = 45; radius <= SHORT_DRIVE - 2 * HALF_BANK; radius += 15) for (let i = 0; i < 24; i++) {
+    const a = hash2(radius, i, seed) / 2147483648 - 1, b = hash2(i, radius, seed) / 2147483648 - 1, long = Math.sqrt(a * a + b * b)
+    if (long < .1) continue
+    const near = bankAt({ x: arrival.x + radius * a / long, z: arrival.z + radius * b / long }, hash2(i, 5, seed), false)
+    if (near) return near
+  }
+  const start = arrival ?? data.layout.spawns[0]
   const sources = vents.slice()
-  if (pad) sources.sort((a, b) => distance2(a, pad) - distance2(b, pad))
+  if (start) sources.sort((a, b) => distance2(a, start) - distance2(b, start))
   // Prefer neighbouring vents. A solitary pool can warm both ends of its own bank.
   for (const paired of [true, false]) {
     for (let i = 0; i < sources.length; i++) {
