@@ -132,11 +132,13 @@ const first = <K extends string>(look: Record<K, number>, names: Partial<Record<
 /** The same for the desert's animals, which ease from one thing into the next for a second or more: half sat down is not sitting,
  * and nobody stops there to be looked at. */
 const WHOLLY = new Set(['sit', 'curl', 'greet'])
+/** On the wing it is long before it is wholly so, but one about to touch down does not stand yet. */
+const EASED = new Set([...WHOLLY, 'flight'])
 const settled = <K extends string>(look: Record<K, number>, names: Partial<Record<K, string>>, otherwise: string) => {
   let doing = otherwise
   for (const key in names) {
     if (look[key]! > (WHOLLY.has(key) ? .95 : .6)) return names[key]!
-    if (WHOLLY.has(key) && look[key]! > .05) doing = ''
+    if (EASED.has(key) && look[key]! > .05) doing = ''
   }
   return doing
 }

@@ -12,14 +12,14 @@ import { randomStream } from '../../world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../world/creatures/worldFauna/skin'
 import type { Exhibit, Model, View } from './types'
 
-const MOMENTS = [{ id: 'swim', label: 'Swimming' }, { id: 'curious', label: 'Turning to look' }, { id: 'push', label: 'Pushing out its melon' }] as const
+const MOMENTS = [{ id: 'swim', label: 'Swimming' }, { id: 'curious', label: 'Turning to look' }, { id: 'push', label: 'Pursing its lips' }] as const
 /** How long each of them takes, seconds. It ends as it begins, and as the others begin. */
 export const LONG = 8
 /** How often a moment is looked at to frame all of the whale, and how much water is left round it, metres. */
 const LOOKS = 16, ROUND = .15
 /** Where whoever it turns to waits, off its right cheek, metres, and the lens they look through. */
 const VISITOR = new THREE.Vector3(3.5, .82, 2.45), LENS = 34
-/** How much higher the push of its melon is watched from, radians. */
+/** How much higher than the others the last of them is watched from, radians. */
 const OVER = .13
 const LEVELS = ['near', 'middle', 'far'] as const
 

@@ -15,7 +15,7 @@ export interface Model {
   update?(dt: number): void
   dispose?(): void
   radius?: number
-  /** What the picture has to hold, for a model a ball would frame too loosely and whose shader hides its size. */
+  /** What the picture has to hold, for a model a ball would frame too loosely and whose shader hides its size. Another box moves the camera. */
   readonly frame?: THREE.Box3
   /** Looked at from here from the moment it says so, until the visitor turns it. */
   readonly view?: View
