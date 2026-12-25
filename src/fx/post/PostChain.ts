@@ -3056,17 +3056,19 @@ export class PostChain {
       }
       // High and Medium share a graph. Use the existing device profile for its budget,
       // so changing level cannot leave a phone pyramid cached on desktop High.
-      const mobileBloom = resolvedQualityProfile() === 'mobile' && tier !== 'full'
+      const phone = resolvedQualityProfile() === 'mobile'
+      const compact = phone && tier !== 'full'
       const glow: N = fastBloom(vec4(0, 0, 0, 1), u.bloom, u.bloomRadius, u.bloomThreshold, {
         sampleAt: sampleExposed,
         chromaWeight: u.bloomChroma,
         knee: u.bloomKnee,
         anamorphic: u.bloomAnamorphic,
         leanPrefilter: tier !== 'full',
-        maxMips: mobileBloom ? 3 : BLOOM_MIPS,
+        maxMips: compact ? 3 : BLOOM_MIPS,
       })
-      glow.setResolutionScale(mobileBloom ? 0.25 : 0.5)
-      glow.setMaxBaseSize(mobileBloom ? 440 : 1024)
+      if (compact) glow.setResolutionScale(0.25).setMaxBaseSize(440)
+      else if (phone) glow.setResolutionScale(0.35).setMaxBaseSize(512)
+      else glow.setResolutionScale(0.5).setMaxBaseSize(1024)
       disposables.push(glow)
       const glowTex: N = glow.getTextureNode()
       const addBloom = Fn(([inHdr]: [N]) => {

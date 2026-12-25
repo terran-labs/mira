@@ -221,7 +221,7 @@ export class FastBloomNode extends Node {
 
   private readonly _baseSize = uniform(new Vector2(1, 1))
   private readonly _cellSize = uniform(new Vector2(1, 1))
-  private readonly _srcInvSize: { value: Vector2 } = uniform(new Vector2(1 / 1920, 1 / 1080))
+  private readonly _srcInvSize = uniform(new Vector2(1 / 1920, 1 / 1080))
   private readonly _baseHalfInvSize: { value: Vector2 } = uniform(new Vector2(0.5, 0.5))
   private readonly _streakStep: { value: Vector2 } = uniform(new Vector2(2.2 / 120, 0))
   private readonly _downInvSizes: Array<{ value: Vector2 }> = []

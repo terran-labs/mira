@@ -1,9 +1,10 @@
-/** Phone bloom keeps three levels and omits the horizontal streak shader. */
+/** Phone High keeps three levels and omits the horizontal streak shader. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { float, step, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { params, type ParamValue } from '../../shared/params'
-import { BLOOM_MIPS, fastBloom } from '../../src/fx/post/FastBloomNode'
+import { PostChain } from '../../src/fx/post/PostChain'
+import { BLOOM_MIPS, FastBloomNode, fastBloom } from '../../src/fx/post/FastBloomNode'
 import { shaderScopeErrors } from '../lib/shaderScope'
 
 type Built = {
@@ -55,6 +56,31 @@ describe('Wave 40D: FastBloomNode lite pass diet (#445, #151)', () => {
   afterEach(() => {
     for (const [id, value] of savedParams) params.set(id, value)
     savedParams.clear()
+  })
+
+  it.each([
+    { profile: 2, level: 3, tier: 'lite', mips: 5 },
+    { profile: 1, level: 3, tier: 'lite', mips: 3 },
+    { profile: 1, level: 5, tier: 'full', mips: 5 },
+  ] as const)('picks the bloom pyramid for profile $profile at level $level', ({ profile, level, tier, mips }) => {
+    setParam('gfx.profile', profile)
+    setParam('post.on', true)
+    setParam('post.bloom', 0.5)
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 4080, height: 2374 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const chain = new PostChain({ quality: { postTier: tier, getQualityState: () => ({ level }) } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    try {
+      chain.render(renderer, new THREE.Scene(), new THREE.PerspectiveCamera())
+      const node = chain['built']!.disposables.find((d): d is FastBloomNode => d instanceof FastBloomNode)!
+      node.setSize(4080, 2374)
+      expect(node.activeMips).toBe(mips)
+      if (profile === 2) expect(node._downTargets[0].width).toBeGreaterThan(512)
+      else expect(node._downTargets[0].width).toBeLessThanOrEqual(512)
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+    }
   })
 
   it('keeps a flat field at exactly the bloom strength on the lite path', () => {
