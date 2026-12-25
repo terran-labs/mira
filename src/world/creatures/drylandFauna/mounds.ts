@@ -9,10 +9,12 @@
 import * as T from 'three/webgpu'
 import { attribute, cameraViewMatrix, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
+import { terrainCavityAO } from '../../../../shared/previewParams'
 import { applyCurve } from '../../curve'
 import { outdoorMinimum } from '../../terrain/alpineCliffs/surface'
+import { cachedCavity, sampleCavity } from '../../terrain/cavity'
 import type { TerrainData } from '../../terrain/generate'
-import type { TerrainMaterial } from '../../terrain/material'
+import { CREST_WEAR, CREVICE_TINT, type TerrainMaterial } from '../../terrain/material'
 import { paletteFor } from '../../terrain/palettes'
 import { LOOK_BADLANDS } from '../../terrain/regionalGeology'
 import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
@@ -83,18 +85,22 @@ function earth(look: TerrainMaterial | undefined, sand: T.Color, badlands: boole
   useAdaptiveRoughEnvironment(material)
   // x: how freshly dug, y: volcanic share of the ground, z: how level the ground is, w: how deep in the mouth, and below 0 how far gone at the rim.
   const kind: N = attribute('aEarth','vec4'), deep: N = kind.w.max(0)
+  // The shade baked into the land's hollows, and its crevices and crests (cavity.ts): the ground has both, so a bank without them
+  // stood out pale at the foot of a hill, rim and all.
+  const shade: N = attribute('aShade','vec2')
   const ground = look?.openGround(kind.z,kind.y,badlands)
   const clods: N = fastNoise3(positionGeometry.mul(19)).toVar()
   // Crumbs a centimetre or two across go before they are smaller than a pixel.
   const crumbs: N = fastNoise3(positionGeometry.mul(61)).mul(float(1).sub(smoothstep(3,9,positionView.z.negate()))).toVar()
   const dug: N = kind.x.add(kind.x.mul(float(1).sub(kind.x)).mul(clods).mul(.9)).clamp(0,1).toVar()
   const fresh: N = vec3(.72,.6,.53).mul(clods.mul(.1).add(crumbs.mul(.13)).add(1))
-  const bare: N = vec3(ground?.col ?? sand).toVar(), tint: N = mix(vec3(1),fresh,dug).toVar()
+  const weathered = float(1).sub(shade.y.max(0).mul(CREVICE_TINT)).add(shade.y.min(0).negate().mul(CREST_WEAR))
+  const bare: N = vec3(ground?.col ?? sand).mul(weathered).toVar(), tint: N = mix(vec3(1),fresh,dug).toVar()
   material.colorNode = bare.mul(tint).mul(float(1).sub(deep.mul(.8)))
   material.roughnessNode = mix(ground?.roughness ?? float(.9),float(.96),dug)
   if (ground) material.normalNode = ground.normal(normalView)
   // Little of the sky reaches the bottom of the burrow, by day or by night.
-  material.aoNode = float(1).sub(deep.mul(.88))
+  material.aoNode = float(1).sub(deep.mul(.88)).mul(shade.x)
   // The least light open ground has at night: what the level ground round it gets, darkened as its earth is. Asked for
   // its own colour and slope, a bank would be filled up just because it is darker or turned away, and stand out pale.
   const up: N = cameraViewMatrix.mul(vec4(0,1,0,0)).xyz.normalize()
@@ -118,8 +124,9 @@ export interface Banks {
 export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, ground: Ground, look?: TerrainMaterial): Banks {
   const root = joint(top,'Burrow town',site.x,site.floor,site.z)
   const up = new T.Vector3(), bent = new T.Vector3()
+  const baked = terrainCavityAO.value ? cachedCavity(data) : undefined, hollows = baked && { ...baked, cavity: baked.ao }
   function bank(sides: number) {
-    const pos: number[] = [], kind: number[] = [], grounds: number[] = [], indices: number[] = []
+    const pos: number[] = [], kind: number[] = [], shades: number[] = [], grounds: number[] = [], indices: number[] = []
     const p = { x: 0, z: 0 }
     for (const [u,v] of mounds) {
       locate(site,u,v,p)
@@ -139,6 +146,7 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
           up.set(ground(p.x-.5,p.z)-ground(p.x+.5,p.z),1,ground(p.x,p.z-.5)-ground(p.x,p.z+.5)).normalize()
           pos.push(p.x-site.x,y-site.floor,p.z-site.z)
           kind.push(dug,rock,up.y,deep)
+          shades.push(hollows ? sampleCavity(hollows,data.size,data.cell,p.x,p.z) : 1,baked ? sampleCavity(baked,data.size,data.cell,p.x,p.z) : 0)
           grounds.push(up.x,up.y,up.z,T.MathUtils.smoothstep(radius,BROW,.54))
           if (!j) continue
           const b = row+i, c = row+(i+1)%n
@@ -151,6 +159,7 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
     const g = new T.BufferGeometry()
     g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
     g.setAttribute('aEarth',new T.Float32BufferAttribute(kind,4))
+    g.setAttribute('aShade',new T.Float32BufferAttribute(shades,2))
     g.setIndex(indices)
     g.computeVertexNormals()
     // A bank that faces its own way at the rim is lit unlike the sand there, however well its colour fits.
