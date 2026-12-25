@@ -392,10 +392,15 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
 - **Nothing changes in one frame.** Both levels are drawn while one hands over to the other, on
   a clock, so the change finishes even when the camera stops. Meshes hand over through
   complementary screen masks (`src/world/lod/lodFadeNode.ts`), where every pixel belongs to
-  exactly one level. The mask drops a pixel through `maskNode` and never goes into opacity: where
-  leaf edges are softened (`alphaToCoverage`), a scatter in the opacity reads as edges everywhere,
-  and the pixels that should stay are thinned until the plant is see-through (#1158). Terrain keeps its geometric morph. An object coming into view takes its
+  exactly one level. Terrain keeps its geometric morph. An object coming into view takes its
   level outright.
+- **The mask goes to `maskNode`, never into opacity, and a leaf's cutout texture is read before
+  any choice made per pixel.** A read inside a `select` or an `If` loses pixels that should stay,
+  and the plant turns see-through part way through its change. Measured on an Alpine pine 30%
+  through its change, on the phone page on an Apple desktop chip, 24 December 2026 (#1158): with
+  the read inside the choice, half of those pixels were lost, with softened edges
+  (`alphaToCoverage`) on or off. With the read outside the choice none were lost, and none with
+  the mask in `maskNode`. That comparison has not been run on a phone.
 - **The shadow is chosen apart from the drawn level.** The drawn level never casts it.
 - **Edges thin out.** Where a kind ends with distance, its instances fade one by one across a
   band. No stand appears at a line.

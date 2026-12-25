@@ -10,10 +10,10 @@
  * pixel, not animated, so a level that is half way through is an even screen, not a twinkle.
  *
  * Give the answer to `material.maskNode`, which drops a pixel outright. Never write it into the
- * opacity (#1158): with `alphaToCoverage` on, three softens an edge wherever opacity changes
- * between neighbours. A scatter changes at every pixel, so the pixels that should stay were
- * thinned too, and a plant turned see-through half way through its fade on every multisampled
- * picture (a desktop at Low and Minimal).
+ * opacity, and never let it choose whether a leaf's cutout texture is read. The pines did both
+ * (#1158): the texture was read inside a per-pixel `select`, half the pixels that should have
+ * stayed were lost, and a tree turned see-through part way through its change. With the mask
+ * here, or the read outside the choice, none were lost.
  */
 import type { Node } from 'three/webgpu'
 import { ditherThreshold } from '../terrain/conifers/coniferImpostor'
