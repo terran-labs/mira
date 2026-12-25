@@ -1134,6 +1134,7 @@ export function createEnvironment(
     visualClock.update(roomNow, currentHour(roomNow), dt, P.skyResumeSeconds.value)
     if (visualClock.catchingUp !== wasCatchingUp) onVisualResuming?.(visualClock.catchingUp)
     const now = skyClock.now = visualClock.now
+    skyClock.hour = visualClock.hour
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
     hour = wrapHour(visualClock.hour + surfaceObserver.longitude * RAD_TO_HOURS)

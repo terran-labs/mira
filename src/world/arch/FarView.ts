@@ -897,7 +897,7 @@ export class FarView {
     screen.axis.copy(this.farLook); screen.angle = Math.atan(Math.hypot(1 / lens[0], 1 / lens[5])) + lean
     ring.angle = filling || off <= reach ? Math.PI : Math.asin(reach / off) + lean
     ring.axis.copy(toRing).divideScalar(Math.max(off, 1e-6)).applyMatrix3(this.turn)
-    this.planets.set(shown.dest, sun, place, this.farEye, this.farRadius, this.sights)
+    this.planets.set(shown.dest, sun, place, this.farEye, this.farRadius, this.sights, filling)
     turned(this.planets)
   }
 

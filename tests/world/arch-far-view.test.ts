@@ -15,8 +15,9 @@ import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import '../../shared/previewParams'
 import { applyPlanet, currentPlanet } from '../../src/world/planets'
-import { setDayClock } from '../../src/world/sky/dayCycle'
+import { hourAt, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
+import { skyClock } from '../../src/world/sky/localHour'
 import { starFrame } from '../../src/world/sky/terminator'
 import { solarCoordinates, sunDirection, wrapHour } from '../../src/world/sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../../src/world/sky/skyParams'
@@ -524,10 +525,10 @@ describe('world arch far sun, stars and planets', () => {
     const dest = { recipe, seed: 7 }, view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_PAINTED, worker: false, holdGround: true }), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
     view.setDestination(dest, site)
     applyPlanet(recipe, dest.seed, { source: 'preset', fresh: true })
-    const real = (eye: Vector3, now: number) => {
+    const real = (eye: Vector3, now: number, planetHour = archHour(dest, now)) => {
       const at = { longitude: 0, latitude: 0 }
       solarCoordinates(eye.x, eye.z, tileSize(currentTerrainSettings().planetSize), sunSpatialScale.value, sunTilt.value, at)
-      const hour = wrapHour(archHour(dest, now) + at.longitude * 12 / Math.PI), latitude = at.latitude * 180 / Math.PI, sun: Vec3 = [0, 0, 0]
+      const hour = wrapHour(planetHour + at.longitude * 12 / Math.PI), latitude = at.latitude * 180 / Math.PI, sun: Vec3 = [0, 0, 0]
       const bodies = surfaceSky(currentPlanet().id, now, hour, latitude, sunAzimuth.value, sun, at.longitude)
       return { bodies, sun, stars: starFrame((h, declination, out) => sunDirection(h, latitude, sunAzimuth.value, out, declination), hour) }
     }
@@ -596,6 +597,39 @@ describe('world arch far sun, stars and planets', () => {
     expect(onLand()).toEqual(land)
     expect(uOpenSun.value.angleTo(sun)).toBeGreaterThan(0.001)
     view.dispose()
+  })
+
+  // The world being entered has a clock of its own, on which a night passes more than twice as fast. After a hold of three seconds its sky stood two degrees on.
+  it('goes on with the entered world while a driver is held, so nothing in the sky jumps as the picture gives way', () => {
+    const pixel = 60 / 1080 * Math.PI / 180
+    try {
+      for (const recipe of ['ice', 'moon']) for (const part of [0, 0.25, 0.5]) {
+        const { dest, view, camera, inside: { planets, farEye, uOpenSun }, real } = onto(recipe), day = planetDayLength(recipe)
+        clock = Math.ceil(clock / day) * day + day * part
+        skyClock.now = skyClock.hour = NaN
+        camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+        const off = (hour?: number) => { const there = real(farEye, clock, hour); return Math.max(uOpenSun.value.angleTo(new Vector3(...there.sun)), ...there.bodies.map((body, i) => Math.hypot(...body.direction.map((v, c) => v - planets.bodies[i].direction[c])))) }
+        for (let frame = 0; frame < 120; frame++) {
+          clock += 1 / 60
+          if (frame % 15 === 0) view.setSun(archSun(dest, archHour(dest, clock), site.pose.p))
+          view.update(camera, pose, 1 / 60)
+        }
+        const hour = archHour(dest, clock), since = clock
+        view.fill = 1
+        for (let frame = 0; frame < 180; frame++) {
+          clock += 1 / 60
+          skyClock.now = clock; skyClock.hour = hourAt(hour, since, day, clock)
+          view.update(camera, pose, 1 / 60)
+          expect(off(skyClock.hour), `${recipe} at ${part} of its day, held for ${frame} frames`).toBeLessThan(pixel / 2)
+        }
+        // A room somebody is in answers with an hour of its own. The held picture does not cut to it.
+        const sun = uOpenSun.value.clone()
+        skyClock.hour = wrapHour(skyClock.hour + 5)
+        view.update(camera, pose, 1 / 60)
+        expect(uOpenSun.value.angleTo(sun)).toBeLessThan(pixel)
+        view.dispose()
+      }
+    } finally { skyClock.now = skyClock.hour = NaN }
   })
 })
 

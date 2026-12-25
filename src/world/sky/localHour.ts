@@ -8,10 +8,10 @@
 export const localSolarHour = { value: Number.NaN }
 
 /**
- * The time this world's sky is drawn for, room seconds: a little behind the room's clock while the sky catches up after a pause
+ * The time this world's sky is drawn for, room seconds, and the planet's hour then (longitude 0): a little behind the room's clock while the sky catches up after a pause
  * (visualDayClock.ts). Written where `localSolarHour` is; NaN until a world's sky has run.
  */
-export const skyClock = { now: Number.NaN }
+export const skyClock = { now: Number.NaN, hour: Number.NaN }
 
 /** The camera's local hour, or `fallback` (the planet's hour) where no world's sky has run yet. */
 export function localHourOr(fallback: number): number {
