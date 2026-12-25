@@ -129,7 +129,7 @@ const TUNED_BY = [seaFloeTipAtRim, seaFloeTipSmall, seaFloeRefMass, seaFloePerio
 
 /** Whether number `k` of `was` is other than `now`, which it then is. */
 function changed(was: number[], k: number, now: number): boolean {
-  if (was[k] === now) return false
+  if (Object.is(was[k], now)) return false
   was[k] = now
   return true
 }
