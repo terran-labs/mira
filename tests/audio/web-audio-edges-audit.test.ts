@@ -380,7 +380,7 @@ describe('Cues, DescentWhoosh, holdGain, AirLevel, WorldAudio, AtmosphericMix, L
     sanctuaryVisit.effect = 5
     sanctuaryVisit.strength = NaN
     expect(() => lm.update(
-      { active: true, kind: 0, seed: 1, x: 0, y: 0, z: 0, radius: 50, distance: 10, speed: 5, swell: 0.8, clock: 1, effect: 1 },
+      { active: true, kind: 0, seed: 1, x: 0, y: 0, z: 0, radius: 50, distance: 10, speed: 5, swell: 0.8, clock: 1, effect: 1, gathered: 4, chorus: 4 },
       { x: 10, y: 0, z: 0 },
       { x: 0, y: 0, z: 0, w: 1 },
       true,
