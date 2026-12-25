@@ -8,8 +8,8 @@
  *           at the mouth with ceiling and floor both in frame, and from outside looking in.
  *   bed     open sea bed on --bed-world (default archipelago.8526): a level bed from above at early
  *           afternoon, and two slopes that lean opposite ways at a low sun, seen across.
- *   deck    the bed under a base's raised road over the sea, on the first --deck-world that has one: from
- *           under water beside it, from under water beneath it looking out, and from above the surface.
+ *   deck    the bed under a base's raised road over the sea, on the first --deck-world that has one: where
+ *           its shadow falls: from the sunlit bed looking in, from the shade looking out, and from above.
  *   floes   a frozen sea with floes (needs the #1019 line; --floe-world, default glacial.406384): the
  *           owner's pose near 861, 775, about 13 m down, looking up and across at the ice, and the bed
  *           straight under the nearest floe, looking down.
@@ -28,6 +28,8 @@ const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.sp
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
 const tag = flag('tag', 'now'), level = Number(flag('level', 3))
 const WORLDS = { cave: flag('cave-world', 'archipelago.406384'), bed: flag('bed-world', 'archipelago.8526'), deck: flag('deck-world', 'archipelago.406384,archipelago.8526,archipelago.4,archipelago.7'), floes: flag('floe-world', 'ice.406384') }
+// A narrow window alone runs the desktop's shaders: the game picks its phone profile from these.
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 16; Pixel 11 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36'
 const AFTERNOON = 13.5, LOW_SUN = 17.2
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('caustics-reach-shots: deadline reached'); process.exit(2) }, 40 * 60 * 1000).unref()
@@ -78,12 +80,14 @@ try {
   for (const size of sizes) for (const scene of scenesArg.split(',').filter(x => x !== 'shader')) for (const world of WORLDS[scene].split(',')) {
     if (trace.some(t => t.scene === scene && t.size === size && !t.error)) continue
     const phone = size === 'phone'
-    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 }, deviceScaleFactor: phone ? 2 : 1 })
+    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 }, deviceScaleFactor: phone ? 2 : 1, isMobile: phone, hasTouch: phone, ...(phone ? { userAgent: PHONE_AGENT } : {}) })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     await page.routeWebSocket(/\/ws/, socket => socket.close())
     await page.goto(`${base}?autoplay=1&vehicle=hovercraft&world=${world}&daydream=0`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 300000 })
+    const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+    if (profile !== (phone ? 'mobile' : 'desktop')) throw new Error(`${size} came up with the ${profile} profile`)
     const hour = h => page.evaluate(h => window.mira.params.set('sun.timeOfDay', h), h)
     await page.evaluate(() => {
       const s = window.mira
@@ -172,28 +176,36 @@ try {
         }
       }
       if (scene === 'deck') {
-        // The deepest bed, 2.5 to 9 m down, under the middle of any raised road of any base.
+        // Raised roads stand high, so their shade lies well to the side of them. Find where each one's shadow
+        // meets the bed, and take the deepest such place 2.5 to 9 m down.
+        const sky = s.game.scene.children.find(o => 'sunDirection' in o && 'underwaterTint' in o)
+        const sun = sky.sunDirection.value, wide = Math.hypot(sun.x, sun.z) * 0.75, bend = 0.75 / Math.sqrt(1 - wide * wide)
         let best = null
         for (const b of data.spaceBases ?? []) for (const q of b.plan?.primitives ?? []) {
           if (q.kind !== 'ramp') continue
           for (let i = 1; i < q.points.length; i++) {
             const m = q.points[i - 1].map((v, k) => (v + q.points[i][k]) / 2), c = Math.cos(b.yaw), n = Math.sin(b.yaw)
             const at = (x, z) => ({ x: b.x + x * c + z * n, z: b.z - x * n + z * c })
-            const p = at(m[0], m[2]), bed = t.heightAt(p.x, p.z), d = sea(p) - bed, dx = q.points[i][0] - q.points[i - 1][0], dz = q.points[i][2] - q.points[i - 1][2], l = Math.hypot(dx, dz)
-            if (d < 2.5 || d > 9 || b.y + m[1] - q.thickness < sea(p) + 1 || (best && best.d >= d)) continue
+            const road = at(m[0], m[2]), top = sea(road), under = b.y + m[1] - q.thickness - top
+            if (under < 1) continue
+            const enter = { x: road.x - sun.x / sun.y * under, z: road.z - sun.z / sun.y * under }
+            const p = { ...enter }
+            for (let k = 0; k < 4; k++) { const deep = top - t.heightAt(p.x, p.z); p.x = enter.x - sun.x * bend * deep; p.z = enter.z - sun.z * bend * deep }
+            const bed = t.heightAt(p.x, p.z), d = top - bed, dx = q.points[i][0] - q.points[i - 1][0], dz = q.points[i][2] - q.points[i - 1][2], l = Math.hypot(dx, dz)
+            if (d < 2.5 || d > 9 || (best && best.d >= d)) continue
             const side = at(m[0] - dz / l, m[2] + dx / l), along = at(m[0] + dx / l, m[2] + dz / l)
-            best = { ...p, bed, d, w: q.halfWidth, sx: side.x - p.x, sz: side.z - p.z, ax: along.x - p.x, az: along.z - p.z, deck: b.y + m[1] }
+            best = { ...p, bed, d, top, under, w: q.halfWidth, off: Math.hypot(p.x - road.x, p.z - road.z), sx: side.x - road.x, sz: side.z - road.z, ax: along.x - road.x, az: along.z - road.z }
           }
         }
-        if (!best) return { error: `no raised road over water 2.5 to 9 m deep (${(data.spaceBases ?? []).length} bases)` }
-        const o = best, at = (side, along, y) => ({ x: o.x + o.sx * side + o.ax * along, y, z: o.z + o.sz * side + o.az * along }), top = sea(o)
+        if (!best) return { error: `no road's shadow on a bed 2.5 to 9 m deep (${(data.spaceBases ?? []).length} bases)` }
+        const o = best, at = (side, along, y) => ({ x: o.x + o.sx * side + o.ax * along, y, z: o.z + o.sz * side + o.az * along }), lens = o.top - 1.2
         return {
-          note: { depth: +o.d.toFixed(1), deckOverSea: +(o.deck - top).toFixed(1), halfWidth: o.w, sun: null },
-          vehicle: at(40, 0, top + 0.5), loose: true,
+          note: { depth: +o.d.toFixed(1), roadOverSea: +o.under.toFixed(1), shadowToTheSide: +o.off.toFixed(1), halfWidth: o.w, sun: [sun.x, sun.y, sun.z].map(v => +v.toFixed(2)) },
+          vehicle: at(40, 0, o.top + 0.5), loose: true,
           shots: [
-            { name: 'deck-bed-from-beside', eye: at(o.w + 13, -6, top - 0.9), target: at(0, 0, o.bed), fov: 70 },
-            { name: 'deck-bed-across', eye: at(-o.w - 13, 6, top - 0.9), target: at(0, 0, o.bed), fov: 70 },
-            { name: 'deck-bed-from-above', eye: at(o.w + 12, -14, top + 11), target: at(-2, 0, o.bed), fov: 62 },
+            { name: 'deck-shade-from-the-sun', eye: at(o.w + 5, -2, lens), target: at(o.w - 2, 0, o.bed), fov: 74 },
+            { name: 'deck-shade-from-inside', eye: at(0, -2, lens), target: at(-o.w - 1, 0, o.bed), fov: 74 },
+            { name: 'deck-shade-from-above', eye: at(o.w + 12, -14, o.top + 11), target: at(-2, 0, o.bed), fov: 62 },
           ],
         }
       }
@@ -252,7 +264,7 @@ try {
       const path = `${out}/${tag}-${shot.name}-L${level}-${size}.png`
       await page.screenshot({ path })
       await page.evaluate(() => window.mira.game.resume?.())
-      trace.push({ tag, scene, world, size, path, hour: shot.low ? LOW_SUN : AFTERNOON, eye: shot.eye, target: shot.target, lean: shot.lean, ...probe, errors: errors.length })
+      trace.push({ tag, scene, world, size, profile, path, hour: shot.low ? LOW_SUN : AFTERNOON, eye: shot.eye, target: shot.target, lean: shot.lean, ...probe, errors: errors.length })
       console.log(`${shot.name} ${size}: ${JSON.stringify(probe)}`)
     }
     if (errors.length) console.log(`${scene} ${size} page errors: ${errors.slice(0, 3).join(' | ')}`)
