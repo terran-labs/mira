@@ -751,6 +751,14 @@ export class TerrainOutcroppings implements System {
     const first = this.batches.find(batch => batch.items.length > 0)?.items[0]
     for (const batch of this.batches) {
       const mesh = batch.mesh
+      if (mesh instanceof OutcropBatch) {
+        if (first && !mesh.visibleSites) {
+          mesh.begin()
+          mesh.select(first, first.x, first.z)
+          mesh.finish()
+        }
+        continue
+      }
       if (mesh.count > 0) continue
       // A cliff batch draws any site, so the world's first serves it; other recipes draw their own list.
       const it = this.cliffView ? first : batch.items[0]

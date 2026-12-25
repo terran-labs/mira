@@ -33,7 +33,7 @@ beforeAll(initPhysics)
 function underLedge(mesh: THREE.Mesh, sampler: HeightSampler): [number, number, number] {
   const p = mesh.geometry.getAttribute('position'), idx = mesh.geometry.index!.array
   const triangle = new THREE.Triangle(), mid = new THREE.Vector3()
-  for (let i = 0; i < idx.length; i += 3) {
+  for (let i = 0; i < mesh.geometry.drawRange.count; i += 3) {
     triangle.setFromAttributeAndIndices(p, idx[i], idx[i + 1], idx[i + 2])
     if (triangle.getNormal(mid).y > -0.5) continue
     const { x, y, z } = triangle.getMidpoint(mid)
@@ -48,11 +48,14 @@ it.each(['buried', 'sheltered'])('restores a %s buggy at its saved map position 
   applyPlanet('ares', 4, { fresh: true })
   const data = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
   const sampler = new HeightSampler(data), h = harness(3.71, false)
-  const outcroppings = new TerrainOutcroppings(h.game.scene, h.world, sampler, new THREE.PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, true)
+  const camera = new THREE.PerspectiveCamera()
+  camera.position.set(457.662, 25, -233.391)
+  camera.updateMatrixWorld()
+  updateCurve(camera.position, data.size)
+  const outcroppings = new TerrainOutcroppings(h.game.scene, h.world, sampler, camera, DEFAULT_OUTCROP_RECIPES, true)
   const terrain = Object.assign(h.terrain, { data, outcroppings, size: data.size,
     heightAt: sampler.heightAt.bind(sampler), supportBelow: ProceduralTerrain.prototype.supportBelow })
   const mesh = outcroppings.group.children[0] as OutcropBatch
-  mesh.geometry.setDrawRange(0, Infinity)
   const drawing = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
   const vehicle = createVehicle(h.game, terrain, 'buggy', new THREE.Vector3(0, 2, 0))
   const p: ResumeSnapshot['p'] = state === 'buried' ? [457.662, 17.638, -263.391] : underLedge(drawing, sampler)
@@ -222,6 +225,15 @@ it('adds no ground to a save and lets a rover touch the visible wall at the phon
       expect(sites.length).toBeGreaterThan(0)
       expect(system.stats.solid).toBe(sites.length)
       const batches = system.group.children as OutcropBatch[]
+      const ranges = batches.map(batch => batch.geometry.drawRange.count)
+      expect(ranges).toContain(0)
+      system.prepareCoveredDraw()
+      for (const batch of batches) {
+        expect(batch.visible).toBe(true)
+        expect(batch.geometry.drawRange.count).toBeGreaterThan(0)
+      }
+      system.update()
+      expect(batches.map(batch => batch.geometry.drawRange.count)).toEqual(ranges)
       expect(batches[0].maxTriangles + (sites.length - 1) * batches[3].maxTriangles).toBeLessThanOrEqual(13_800)
       // A clipmap replacement must release the old ground material.
       const ground = new THREE.MeshStandardNodeMaterial()
