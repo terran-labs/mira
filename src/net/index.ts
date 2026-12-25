@@ -75,6 +75,8 @@ import { Yoink } from '../gear/yoink/Yoink'
 import { BigRed } from '../gear/BigRed'
 import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
+import { BIN_FLOE_STATE } from '../../shared/protocol'
+import { FloeSync } from './floeSync'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_LEAD } from '../../shared/botTune'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
@@ -146,10 +148,13 @@ export interface NetAudio {
   remoteHornUp?(from: number, ms: number): void
   /** The local player's place among the people in the room, which picks their horn's part in a musical convoy (#869). */
   hornVoice?: () => number
+  /** Metres from the camera, where the player listens, to their own vehicle (voice earshot, #856). */
+  readonly listenerReach?: number
   voiceContext?: AudioContext
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
   onLoadingAudioChange?: GameAudio['onLoadingAudioChange']
+  setSpeechPresence?: GameAudio['setSpeechPresence']
   play(sound: 'laserShot' | 'laserHit' | 'materialize', position?: { x: number; y: number; z: number }, options?: { level?: number }): void
   impact(strength: number, position?: { x: number; y: number; z: number }): void
   /**
@@ -246,9 +251,10 @@ export interface NetContext {
    * A start that takes the pad's place for this arrival, when the visit asked for one (`?meet=`).
    * The same safe start search runs round it, over the places it names `beside` it where somebody is there already.
    * Undefined, as it nearly always is, means the pad. `others` are the people already there. `again`: more of them have been heard
-   * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer.
+   * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer, and null takes
+   * it back for the pad. 'lifting': the same, as the cover lifts.
    */
-  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | undefined
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -409,6 +415,18 @@ export class NetClient implements System {
   private readonly botChargeAim = new Map<number, ChargeAimReporter>()
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
+  /** The room relays ice floe records (#1019); without it this client simulates every floe alone. */
+  private roomFloes = false
+  /** Which client simulates each loaded ice floe, and what the others follow (floeSync.ts). */
+  readonly floeSync = new FloeSync({
+    now: () => this.clock.now(),
+    me: () => this.id,
+    relayed: () => this.roomFloes && this.connected,
+    // A copy: the record's buffer is reused for the next floe.
+    send: bytes => this.conn.send(bytes.slice() as Uint8Array<ArrayBuffer>),
+    delayOf: id => this.remotes.get(id)?.delay ?? 0.1,
+    ageOf: id => this.remotes.get(id)?.buffer.ping || 0.05,
+  })
   /** The room relays horns (#847). An older room would log ours as a malformed message. */
   private roomHorn = false
   private roomTunes = false
@@ -467,6 +485,7 @@ export class NetClient implements System {
           get voiceContext() { return audio.voiceContext },
           unlock: audio.unlock.bind(audio), attachSpeech: audio.attachSpeech.bind(audio),
           onLoadingAudioChange: audio.onLoadingAudioChange?.bind(audio),
+          setSpeechPresence: audio.setSpeechPresence?.bind(audio),
         },
         send: msg => this.send(msg), isHost: () => this.isHost,
         muted: peer => this.chat.muted.has(peer),
@@ -474,6 +493,7 @@ export class NetClient implements System {
         setMuted: (peer, muted) => this.chat.mute(peer, muted),
         onMuteChange: callback => this.chat.onChange(callback),
         position: peer => this.remotes.get(peer)?.vehicle.object.position,
+        listenerReach: () => audio.listenerReach ?? 0,
         mountVoice: this.ctx.mountVoice,
         unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
@@ -907,7 +927,11 @@ export class NetClient implements System {
       const msg = parseJson<ServerMessage>(text, 'welcome', this.recordOversize)
       if (msg) this.onMessage(msg)
     }
-    this.conn.onBinary = (data) => this.onState(data)
+    // By first byte: an ice floe's record (#1019), or a vehicle's or bot's state.
+    this.conn.onBinary = (data) => {
+      if (data.byteLength > 0 && new Uint8Array(data, 0, 1)[0] === BIN_FLOE_STATE) this.floeSync.receive(data)
+      else this.onState(data)
+    }
     // 4003: the room gave this player's place to a newer connection with the same secret (a
     // duplicate tab, or this tab's own reconnect after it went quiet). Resuming would take the
     // place back, and two tabs that each go quiet at times would trade it forever: stop instead.
@@ -1456,6 +1480,9 @@ export class NetClient implements System {
         r.delay = r.buffer.delay(dt, interpDelay, maxDelay)
         r.wrapSize = this.wrapSize
         r.groundAt = this.groundAt
+        r.iceSince = this.iceSince
+        r.iceSeat = this.iceSeat
+        r.iceShown = this.iceShown
         r.steer(now - r.delay, maxEx, lp, radius, blend)
       }
     }
@@ -1891,7 +1918,8 @@ export class NetClient implements System {
     const on = this.bungee.hookedBy().length > 0
     if (on && !this.cordOnUs && this.cordHints < 2 && this.mode === MODE_EXPLORE) {
       this.cordHints++
-      const touch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0
+      // What the player's hands are on now: a laptop with a touchscreen has no BRAKE button under its keys (#972, ui/TouchControls.ts).
+      const touch = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-touch-in-use')
       this.event(touch ? 'A cord is on you: double tap BRAKE to break free' : 'A cord is on you: double tap Shift (brake) to break free')
     }
     this.cordOnUs = on
@@ -2336,7 +2364,6 @@ export class NetClient implements System {
   private readonly botKinds = new Map<number, string>()
   private lastPlayerTeleportSeq = 0
   private lastBotTeleportSeq?: WeakMap<Vehicle, number>
-  private forcedBotTeleport?: WeakSet<Vehicle>
 
   private vehicleState(vehicle: Vehicle) {
     // One spare state bit, read by kind: the hovercraft's submarine mode, a rider's wave (#889).
@@ -2344,10 +2371,15 @@ export class NetClient implements System {
     return { ...vehicle.getState(), hoverSub: kindBit && !vehicle.zorbed }
   }
 
-  private sendState(): void {
-    const seq = this.ctx.player.teleportSeq ?? 0
-    const teleported = seq !== (this.lastPlayerTeleportSeq ?? 0)
+  /** Whether the car has jumped since the last state sent. True once for each jump. */
+  private tellJump(): boolean {
+    const seq = this.ctx.player.teleportSeq ?? 0, jumped = seq !== (this.lastPlayerTeleportSeq ?? 0)
     this.lastPlayerTeleportSeq = seq
+    return jumped
+  }
+
+  private sendState(): void {
+    const teleported = this.tellJump()
     const s = this.vehicleState(this.ctx.player)
     this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), ...(teleported ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     this.stats.statesSent++
@@ -2386,7 +2418,7 @@ export class NetClient implements System {
     const seq = bot.teleportSeq ?? 0
     const seqMap = this.lastBotTeleportSeq ??= new WeakMap()
     const prevSeq = seqMap.get(bot)
-    const teleported = Boolean(this.forcedBotTeleport?.delete(bot)) || (prevSeq !== undefined && seq !== prevSeq)
+    const teleported = prevSeq !== undefined && seq !== prevSeq
     seqMap.set(bot, seq)
     if (bot.state) {
       const m = this.botWireOf(id, t, bot)
@@ -2438,7 +2470,8 @@ export class NetClient implements System {
         // The pads the bot manager itself uses (BotBrain): one past the bot's index.
         const s = this.ctx.terrain.spawnPoint(id - BOT_ID_BASE + 1)
         bot.teleport(s.position, s.heading)
-        ;(this.forcedBotTeleport ??= new WeakSet()).add(bot)
+        // Marked for guests, and any cord or tow on it lets go (#1201).
+        bot.teleportSeq++
       }
     }
   }
@@ -2551,6 +2584,11 @@ export class NetClient implements System {
     origin: (): number => -this.ctx.terrain.size / 2,
   }
 
+  /** Where the ice has a paused player since we last heard (#1019, RemotePlayer.iceSince). */
+  private readonly iceSince: NonNullable<RemotePlayer['iceSince']> = (p, q, t) => this.ctx.terrain.iceSince?.(p, q, t) ?? null
+  /** Where on the ice a player driving on it was, and where that is now: we show them late (RemotePlayer.iceSeat). A bot is its host's. */
+  private readonly iceSeat: NonNullable<RemotePlayer['iceSeat']> = (id, pose, rest, t, last) => this.ctx.terrain.iceSeat?.(isBotId(id) ? this.hostId : id, pose, rest, t, last) ?? null
+  private readonly iceShown: NonNullable<RemotePlayer['iceShown']> = (seat, pose, carried) => this.ctx.terrain.iceShown?.(seat, pose, carried) ?? null
   /** The terrain's support height below a remote vehicle, honouring #705 real-cut cavern floors. */
   private readonly groundAt = (x: number, z: number, y?: number): number => {
     const t = this.ctx.terrain
@@ -2641,6 +2679,7 @@ export class NetClient implements System {
     const r = new RemotePlayer(info, vehicle)
     r.wrapSize = wrap
     r.groundAt = this.groundAt
+    r.iceSince = this.iceSince
     r.disposeEffects = this.attachEffects(vehicle)
     this.remotes.set(info.id, r)
     this.arrivals?.admit(info.id, vehicle, !isBotId(info.id))
@@ -2808,6 +2847,7 @@ export class NetClient implements System {
     const next = new RemotePlayer(info, v)
     next.wrapSize = this.wrapSize
     next.groundAt = this.groundAt
+    next.iceSince = this.iceSince
     if (extras.kind === info.kind) next.clearance = r.clearance
     if (Number.isFinite(r.delay)) next.delay = r.delay
     if (Number.isFinite(r.lastPushedAt)) next.lastPushedAt = r.lastPushedAt
@@ -2899,7 +2939,11 @@ export class NetClient implements System {
     const s = this.vehicleState(this.ctx.player)
     // A wave's timer runs in the physics step, which a pause stops: a paused rider is not waving (#889).
     if (this.ctx.player.kind === 'rey') s.hoverSub = false
-    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
+    // Parked on an ice slab (#1019) we go where it drifts: our own copy of it stands still while we are paused.
+    // Somebody else may be tipping it by now, so the word is our spot on it with nobody on it (WireState.onIce).
+    const place = this.ctx.terrain.icePlace?.(this.ctx.player), ride = place ? this.ctx.terrain.icePose?.(place, true) : null
+    if (ride) { s.p = ride.p; s.q = ride.q }
+    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, onIce: Boolean(ride), userPaused: this.pauseReason === 'user', ...(this.tellJump() ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
   }
 
@@ -2910,6 +2954,9 @@ export class NetClient implements System {
     if (!Number.isFinite(ground)) return null
     const floats = this.kind === 'hovercraft' || this.kind === 'jet'
     if (terrain.liquidKindAt?.(x, z) === 'lava') return null
+    // An ice floe (#1019) is footing for anything, wheels too, though the water round it is not.
+    const slab = terrain.floeTopAt?.(x, z) ?? -Infinity
+    if (slab > ground) return { surfaceY: slab, baseY: slab + this.ctx.player.restHeight() }
     const liquid = terrain.liquidHeightAt?.(x, z) ?? -Infinity
     const flooded = Number.isFinite(liquid) && liquid > ground + 0.15
     if (!floats && (flooded || (terrain.normalAt?.(x, z, this.spotNormal)?.y ?? 1) < 0.65)) return null
@@ -2919,16 +2966,19 @@ export class NetClient implements System {
 
   /** The places round a start the visit asked for: the pad's own are across the world from it. */
   private besideStart?: readonly { x: number; z: number }[]
-  private askedStart(occupants: readonly MaterializationOccupant[], again = false) {
+  private askedStart(occupants: readonly MaterializationOccupant[], again: boolean | 'lifting' = false) {
     const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
-    if (start || !again) this.besideStart = start && (start.beside ?? [])
-    return start
+    if (start !== undefined || !again) this.besideStart = start ? start.beside ?? [] : undefined
+    return start === null ? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0) : start
   }
 
   private placePlayerAtMaterialization(
     pad: { position: THREE.Vector3; heading: number },
     occupants: readonly MaterializationOccupant[],
   ): THREE.Vector3 {
+    // Others may have seen the car already: their copy must jump there too, not slide through whoever stands between
+    // (#1201). Only the next state says so: the car's own count would also let go of the camera a link has placed.
+    this.lastPlayerTeleportSeq = (this.ctx.player.teleportSeq ?? 0) - 1
     const wrap = this.ctx.terrain.wrapSize ?? 0
     const resolved = resolveMaterializationSpot({
       pad: { x: pad.position.x, y: this.ctx.terrain.heightAt(pad.position.x, pad.position.z) + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading },
@@ -2958,10 +3008,8 @@ export class NetClient implements System {
     return fallback
   }
 
-  private placeArrivalAfterWelcome(): void {
-    this.arrivalSpawnNeeded = false
-    if (this.ctx.restoreArrivalPose?.(false)) return
-    this.ctx.onFreshArrival?.()
+  /** Everybody whose place is known, for an arrival to keep clear of. */
+  private arrivalOccupants(): MaterializationOccupant[] {
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
       // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
@@ -2976,6 +3024,21 @@ export class NetClient implements System {
         occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
       }
     }
+    return occupants
+  }
+
+  /** As the cover lifts: a link's start that depends on that moment is chosen by it, before anybody has seen the world. */
+  placeAsCoverLifts(): void {
+    if (!this.besideStart) return
+    const occupants = this.arrivalOccupants(), start = this.askedStart(occupants, 'lifting')
+    if (start) this.placePlayerAtMaterialization(start, occupants)
+  }
+
+  private placeArrivalAfterWelcome(): void {
+    this.arrivalSpawnNeeded = false
+    if (this.ctx.restoreArrivalPose?.(false)) return
+    this.ctx.onFreshArrival?.()
+    const occupants = this.arrivalOccupants()
     const pad = this.askedStart(occupants) ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const expected = new Set<number>()
     for (const p of this.players.values()) {
@@ -3128,6 +3191,8 @@ export class NetClient implements System {
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
+        this.roomFloes = msg.floes === true
+        this.floeSync.reset()
         this.roomHorn = msg.horn === true
         this.roomTunes = msg.tunes === true
         this.roomCreatures = Array.isArray(msg.creatures)

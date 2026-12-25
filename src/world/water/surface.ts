@@ -68,7 +68,7 @@ import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shade
 import { resolvedQualityProfile } from '../../core/quality'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
-import { createMobileSeaSurface } from './mobileSea'
+import { createMobileSeaSurface, type SunkIce } from './mobileSea'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { createCanopyBed, type CanopyWorld } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
@@ -736,16 +736,19 @@ fn waterRoughnessF16(
  * fewer uniform buffers per stage than the sea (WebGPU allows 12). Chop, ripples and every optic
  * stay. Off (every other caller): the graph is exactly as before.
  *
+ * `sunk` (#1019): metres down to ice that lies in the water over the bed, for a phone, whose water
+ * sees only the bed. A desktop's water sees whatever is behind it and never asks.
+ *
  * `least` (#1019): metres of water that a marked receiver (refraction.ts SurfaceOptics.marked) is taken to lie under at
  * the least, seen from above where the frame copy is read. A lead's water passes its shelf's (seaIce.ts leadLipDepth).
  */
-export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false, still = false, least?: THREE.Node<'float'>): WaterSurface {
+export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false, still = false, sunk?: SunkIce, least?: THREE.Node<'float'>): WaterSurface {
   if (resolvedQualityProfile() === 'mobile') {
     return createMobileSeaSurface(mode, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterBodyLiftedF16,
       chopLostBase, configureWaterBlending, filteredRoughness,
-    }, alpineAscentLake, calmLake, still)
+    }, alpineAscentLake, calmLake, still, sunk)
   }
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once

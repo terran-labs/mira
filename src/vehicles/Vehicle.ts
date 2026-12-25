@@ -5,6 +5,7 @@ import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
 import { CYBER_REST_HEIGHT } from './cyber/params'
 import { REY_REST_HEIGHT } from './rey/params'
+import { BUGGY_REST } from '../core/chaseStand'
 import { VehicleMatrixWalk } from './matrixWalk'
 import { fxLuminousEnergy, monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
@@ -135,6 +136,7 @@ const UP_AXIS = new THREE.Vector3(0, 1, 0)
 const ZERO_VEC = { x: 0, y: 0, z: 0 }
 const SHIFT_SCRATCH = { x: 0, y: 0, z: 0 }
 const tmpQuat = new THREE.Quaternion()
+const CARRY_QUAT = new THREE.Quaternion()
 const tmpForward = new THREE.Vector3()
 const tmpUp = new THREE.Vector3()
 const FLIP_IMPULSE = { x: 0, y: 0, z: 0 }
@@ -153,7 +155,7 @@ const FLIP_ANGVEL = { x: 0, y: 0, z: 0 }
  * centred 0.783 m under the origin). The hovercraft's is where its four repulsor pads balance
  * its weight with the default pad settings (Hovercraft.ts); it has no height setting of its own.
  */
-export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69, cyber: CYBER_REST_HEIGHT, omega: 1.01, rey: REY_REST_HEIGHT }
+export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: BUGGY_REST, 'buggy-syn3h': BUGGY_REST, jet: 1.283, hovercraft: .87, tank: .69, cyber: CYBER_REST_HEIGHT, omega: 1.01, rey: REY_REST_HEIGHT }
 
 /** Live vehicles currently in physics worlds, for velocity-scaled Dune personal shield proximity checks (#459). */
 export const activeVehicles = new Set<Vehicle>()
@@ -586,6 +588,29 @@ export abstract class Vehicle implements System {
   /** The port of the original FixedUpdate. Called once per fixed step for every vehicle. */
   protected abstract applyForces(dt: number): void
 
+  /**
+   * The motion of the ground this vehicle rests on, m/s and rad/s, taken at its centre of mass: set
+   * every step by whatever moves that ground (an ice slab, #1019: Floes.ts), `on` false everywhere else.
+   *
+   * A controller measures slip, drag, braking and the damping of its springs against a world that
+   * stands still. So on moving ground it runs in the ground's own frame: that motion is taken out of
+   * the body's before `applyForces` and put back after it, and what a controller calls standing still is
+   * standing still on the ice. Without this a braked vehicle holds its spot in the world while the slab
+   * drifts out from under it. On ground that does not move nothing is read, written or added.
+   */
+  readonly movingGround = { on: false, v: { x: 0, y: 0, z: 0 }, w: { x: 0, y: 0, z: 0 } }
+  private readonly shiftedV = { x: 0, y: 0, z: 0 }
+  private readonly shiftedW = { x: 0, y: 0, z: 0 }
+  /** Take the ground's motion out of the body's (-1), or put it back (1). */
+  private shiftMotion(sign: 1 | -1): void {
+    const g = this.movingGround, v = this.shiftedV, w = this.shiftedW, lin = this.state.linvel()
+    v.x = lin.x + g.v.x * sign; v.y = lin.y + g.v.y * sign; v.z = lin.z + g.v.z * sign
+    const ang = this.state.angvel()
+    w.x = ang.x + g.w.x * sign; w.y = ang.y + g.w.y * sign; w.z = ang.z + g.w.z * sign
+    this.body.setLinvel(v, true)
+    this.body.setAngvel(w, true)
+  }
+
   /** Cached chassis mass (kg) when available; subclasses override to avoid per-step Rapier FFI calls. */
   protected bodyMass(): number { return this.body.mass() }
   /** Public cached mass accessor for external systems (such as WeatherSystem). */
@@ -659,8 +684,10 @@ export abstract class Vehicle implements System {
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
     // while zorbSpeed is 0.
     this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt, this.terrain)
+    const riding = this.movingGround.on && !kinematic && !this.zorbed
+    if (riding) this.shiftMotion(-1)
     // Through the snapshot (bodyState.ts): copied below, before applyForces can change the body.
-    if (!entryVelocity || this.zorbed) entryVelocity = this.state.linvel()
+    if (!entryVelocity || this.zorbed || riding) entryVelocity = this.state.linvel()
     const evHorizSq = entryVelocity.x * entryVelocity.x + entryVelocity.z * entryVelocity.z
     this.liquidState.entrySpeed = evHorizSq > 0 ? Math.sqrt(evHorizSq) : 0
     // The buggy's liquid hull softens what the controller did this step, measured from here.
@@ -679,6 +706,12 @@ export abstract class Vehicle implements System {
     this.stepPreReady = true
     this.stepKinematic = kinematic
     try {this.applyForces(dt)} finally {this.stepPreReady = false; this.zorb.release(this.input);this.input.y=escapeThrottle}
+    if (riding) {
+      this.shiftMotion(1)
+      // The liquid pass below measures what the controller did from these: back in the world too.
+      const g = this.movingGround, v = this.liquidState.preV, w = this.liquidState.preW
+      v.x += g.v.x; v.y += g.v.y; v.z += g.v.z; w.x += g.w.x; w.y += g.w.y; w.z += g.w.z
+    }
     if (this.zorbView && this.zorbed) this.zorb.drive(this.input, this.zorbView, dt, kinematic)
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt,this.stepPos,this.stepRot,kinematic)}
@@ -745,6 +778,7 @@ export abstract class Vehicle implements System {
     if (!Number.isFinite(t.x + t.y + t.z)) {
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
+      this.teleportSeq++
       reportRescue('nonfinite')
       return null
     }
@@ -757,6 +791,7 @@ export abstract class Vehicle implements System {
       const len = Number.isFinite(lenSq) && lenSq > 1e-12 ? Math.sqrt(lenSq) : 1
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
+      this.teleportSeq++
       const fv = this.forceScratch
       fv.x = vx / len; fv.y = vy / len; fv.z = vz / len
       b.setLinvel(fv, true)
@@ -1018,6 +1053,27 @@ export abstract class Vehicle implements System {
     this.object.position.x += dx; this.object.position.z += dz
     this.onShiftBy?.(dx, dz)
     ;(this.object as THREE.Object3D<VehicleObjectEvents>).dispatchEvent({ type: 'tileshift', dx, dz })
+  }
+
+  /**
+   * Move with the ground this vehicle rests on, which went on without it while its game stood still
+   * (an ice slab, #1019: Floes.ts `carry`). The drawn pose, the effects and cached world positions go
+   * along, so to the driver nothing has moved against the ice.
+   */
+  carryPose(p: readonly [number, number, number], q: readonly [number, number, number, number], v: readonly [number, number, number], w: readonly [number, number, number]): void {
+    if (![...p, ...q, ...v, ...w].every(Number.isFinite)) return
+    const from = this.body.translation(), was = this.body.rotation()
+    this.shiftBy(p[0] - from.x, p[2] - from.z)
+    const dy = p[1] - from.y
+    this.body.setTranslation({ x: p[0], y: p[1], z: p[2] }, true)
+    this.prevPos.y += dy; this.currPos.y += dy; this.object.position.y += dy
+    this.swapStillSteps = 0
+    const turn = tmpQuat.set(was.x, was.y, was.z, was.w).invert().premultiply(CARRY_QUAT.set(q[0], q[1], q[2], q[3]))
+    this.prevQuat.premultiply(turn); this.currQuat.premultiply(turn); this.object.quaternion.premultiply(turn)
+    this.body.setRotation(CARRY_QUAT, true)
+    this.body.setLinvel({ x: v[0], y: v[1], z: v[2] }, true)
+    this.body.setAngvel({ x: w[0], y: w[1], z: w[2] }, true)
+    this.zorb.syncVelocity(this.zorbVelocity.set(v[0], v[1], v[2]))
   }
 
   /** Off only in tests, to show what happens without the guard. */
@@ -1470,7 +1526,12 @@ export abstract class Vehicle implements System {
     this.prevQuat.copy(rotation)
   }
 
-  /** Monotonic count incremented on each portal transit (`teleportPose`), used by Bungee to snap tethers cleanly. */
+  /**
+   * Counts the jumps every screen must show as one: each portal transit (`teleportPose`), and each time a safety net
+   * puts a car back at its pad or a stuck bot hops to one (#1201). The network marks the next state with it; otherwise the car would slide there
+   * on other screens, through whoever stands between. Cords, tows, tracks and the camera let go on it too. Not raised
+   * by `teleport` itself, which also reseats a car where it stands.
+   */
   teleportSeq = 0
 
   /**

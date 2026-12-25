@@ -13,8 +13,10 @@
 import * as THREE from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
 import type { System } from '../../core/Game'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { RAPIER } from '../../core/physics'
 import { retire } from '../../core/retire'
+import { wrapDelta } from '../../../shared/wrap'
 import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { HeightSampler } from '../terrain/sampler'
@@ -38,8 +40,9 @@ import {
   removeSpaceBaseCollider,
   translateSpaceBaseCollider,
   buildGlassBuffer,
-  buildMergedSolidBuffer,
+  mergedSolidBufferSteps,
   buildSpaceBaseGeometry,
+  spaceBaseGeometrySteps,
   type BaseDetail,
   type BuiltSpaceBase,
   type ColliderMeshData,
@@ -160,6 +163,7 @@ export class SpaceBaseSystem implements System {
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
     private readonly streamColliders = false,
+    deferBuild = false,
   ) {
     this.group.name = 'space-bases'
     this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, this.night)
@@ -167,7 +171,7 @@ export class SpaceBaseSystem implements System {
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
     this.scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   setDrawDistance(distance: number): void {
@@ -287,15 +291,21 @@ export class SpaceBaseSystem implements System {
 
   /** Lazily build LOD0, LOD1, or LOD2 solid + glass meshes on demand when camera distance needs them (#151). */
   private ensureLod(entry: BaseEntry, lod: 0 | 1 | 2): void {
+    drain(this.ensureLodSteps(entry, lod))
+  }
+
+  private *ensureLodSteps(entry: BaseEntry, lod: 0 | 1 | 2): Generator<SliceStep, void> {
     if (entry.solidMeshes[lod] || !entry.buildCtx) return
     const ctx = entry.buildCtx
     // When building LOD1 for a streamed base, capture its collider buffers in the same pass so
     // collider activation never repeats buildSpaceBaseGeometry(plan, 1).
     const needCollider = lod === 1 && this.streamColliders && !entry.isArrival && !entry.colliderData
-    const built = buildSpaceBaseGeometry(ctx.plan, lod, needCollider, ctx.localGroundY, ctx.detail)
+    const built = yield* spaceBaseGeometrySteps(ctx.plan, lod, needCollider, ctx.localGroundY, ctx.detail)
+    yield
+    const solidGeom = yield* mergedSolidBufferSteps(built)
+    // Cleared, or built by a frame that could not wait, since this began.
+    if (entry.solidMeshes[lod] || !entry.buildCtx) { solidGeom.dispose(); return }
     if (needCollider) entry.colliderData = built.collider
-
-    const solidGeom = buildMergedSolidBuffer(built)
     const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
     solidMesh.name = `${entry.root.name}-solid-lod${lod}`
     solidMesh.castShadow = false
@@ -356,6 +366,11 @@ export class SpaceBaseSystem implements System {
   }
 
   rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  /** `rebuild`, a piece at a time. It pauses only where a base has nothing yet that `clear` would miss. */
+  *rebuildSteps(): Generator<SliceStep, void> {
     this.clear()
     const secondary = this.sampler.data.spaceBases ?? []
     const arrival = this.arrivalPlacement()
@@ -373,6 +388,7 @@ export class SpaceBaseSystem implements System {
       const isArrival = p === arrival
       const source = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
       const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
+      yield
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
       const hum = baseHumSite(p, plan)
       if (hum) this.humSites.push(hum)
@@ -404,12 +420,13 @@ export class SpaceBaseSystem implements System {
       if (deferDistant) {
         // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
         // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
+        const built3 = yield* spaceBaseGeometrySteps(plan, 3, false, localGroundY, detail)
+        yield
         refBuilt = built3
         initLod = 3
         lodTris[3] = built3.triangleCount
 
-        const solidGeom = buildMergedSolidBuffer(built3)
+        const solidGeom = yield* mergedSolidBufferSteps(built3)
         const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
         solidMesh.name = `${root.name}-solid-lod3`
         solidMesh.castShadow = true
@@ -435,9 +452,12 @@ export class SpaceBaseSystem implements System {
       } else {
         // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
         // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
-        const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY, detail)
-        const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY, detail)
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
+        const built1 = yield* spaceBaseGeometrySteps(plan, 1, true, localGroundY, detail)
+        yield
+        const built2 = yield* spaceBaseGeometrySteps(plan, 2, false, localGroundY, detail)
+        yield
+        const built3 = yield* spaceBaseGeometrySteps(plan, 3, false, localGroundY, detail)
+        yield
         const builtByLod = [null, built1, built2, built3] as const
         refBuilt = built1
         initLod = Math.max(1, this.minLod) as SpaceBaseLod
@@ -445,9 +465,14 @@ export class SpaceBaseSystem implements System {
         lodTris[2] = built2.triangleCount
         lodTris[3] = built3.triangleCount
 
+        const solids: THREE.BufferGeometry[] = []
+        for (let lod = 1; lod < 4; lod++) {
+          solids[lod] = yield* mergedSolidBufferSteps(builtByLod[lod]!)
+          yield
+        }
         for (let lod = 1; lod < 4; lod++) {
           const b = builtByLod[lod]!
-          const solidGeom = buildMergedSolidBuffer(b)
+          const solidGeom = solids[lod]
           const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
           solidMesh.name = `${root.name}-solid-lod${lod}`
           solidMesh.castShadow = lod === initLod
@@ -545,7 +570,21 @@ export class SpaceBaseSystem implements System {
     }
 
     markStaticCurveTree(this.group)
+    // What `place` is about to ask for, in pieces.
+    for (const entry of [...this.entries]) {
+      const lod = this.wantedLod(entry)
+      if (lod !== 3 && !entry.solidMeshes[lod]) yield* this.ensureLodSteps(entry, lod)
+    }
     this.place()
+  }
+
+  /** The level of detail `place` gives a base from where the camera is now. */
+  private wantedLod({ placement: p, currentLod }: BaseEntry): SpaceBaseLod {
+    const cam = this.camera?.position
+    if (!cam) return currentLod
+    const size = this.sampler.data.size
+    const distance = Math.hypot(wrapDelta(p.x, cam.x, size), wrapDelta(p.z, cam.z, size))
+    return selectSpaceBaseLod(Math.max(0, distance - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5), currentLod, this.minLod, this.lodScale)
   }
 
   private arrivalPlacement(): SpaceBasePlacement | null {

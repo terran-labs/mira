@@ -73,6 +73,12 @@ export const BIN_STATE = 1
 /** A bot's state, sent only by the host. The id slot holds the bot id, not the sender's. */
 export const BIN_BOT_STATE = 2
 
+/**
+ * An ice floe's ride and lean (issue #1019), sent by the one client that simulates that floe while
+ * something stands on it. The id slot is written as 0 and overwritten by the room with the sender's.
+ */
+export const BIN_FLOE_STATE = 3
+
 /** Bots get ids from this base up, so they share the player id space without colliding. */
 export const BOT_ID_BASE = 0xff00
 export const MAX_ROOM_PLAYERS = MAX_WORLD_VEHICLES
@@ -156,6 +162,13 @@ export const FLAG_USER_PAUSE = 32
 const FLAG_HOVER_SUB = 64
 /** The sender snapped across a discontinuity (Portal Gun transit or teleport): do not lerp from the previous state. */
 export const FLAG_TELEPORT = 128
+/**
+ * The fire bit beside FLAG_PAUSED, where it means nothing, as a stopped game fires nothing: the sender is
+ * parked on a floating ice slab (#1019), and the pose is where that is on the slab as it lies with nobody
+ * on it. Not the snap's bit: a paused page can also have been given another place (#1201). An older
+ * receiver shows the pose as it is.
+ */
+const FLAG_ON_ICE = FLAG_FIRE
 
 /**
  * Layout of a state record. The player id slot is written as 0 by the sender and
@@ -209,6 +222,12 @@ export interface WireState {
   hoverSub?: boolean
   /** Discontinuous snap (Portal Gun transit or teleport): do not interpolate from the previous state. */
   teleported?: boolean
+  /**
+   * With `paused`: parked on a floating ice slab (#1019). The pose is on the slab as it lies at `t`
+   * by the room's clock with no load on it, which every client can work out alike; each then shows
+   * the vehicle on the slab as it has it (Floes.ts poseSince).
+   */
+  onIce?: boolean
 }
 
 const clampAxis = (n: number) => Math.max(-AXIS_SCALE, Math.min(AXIS_SCALE, Math.round((Number.isFinite(n) ? n : 0) * AXIS_SCALE)))
@@ -228,7 +247,7 @@ export function encodeState(s: WireState, out?: Uint8Array): Uint8Array {
   dv.setInt8(O_IN + 1, clampAxis(inp.y))
   dv.setInt8(O_IN + 2, clampAxis(inp.z))
   dv.setInt8(O_IN + 3, clampAxis(inp.w))
-  dv.setUint8(O_FLAGS, (inp.brakes ? FLAG_BRAKES : 0) | (inp.special ? FLAG_SPECIAL : 0) | (inp.fire ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (inp.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0) | (s.teleported ? FLAG_TELEPORT : 0))
+  dv.setUint8(O_FLAGS, (inp.brakes ? FLAG_BRAKES : 0) | (inp.special ? FLAG_SPECIAL : 0) | ((s.paused ? s.onIce : inp.fire) ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (inp.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0) | (s.teleported ? FLAG_TELEPORT : 0))
   return buf
 }
 
@@ -281,7 +300,7 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
       w: Math.max(-1, dv.getInt8(O_IN + 3) / AXIS_SCALE),
       brakes: (flags & FLAG_BRAKES) !== 0,
       special: (flags & FLAG_SPECIAL) !== 0,
-      fire: (flags & FLAG_FIRE) !== 0,
+      fire: !paused && (flags & FLAG_FIRE) !== 0,
       zorb: (flags & FLAG_ZORB) !== 0,
     },
     paused,
@@ -289,8 +308,87 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
   }
   if (paused && (flags & FLAG_USER_PAUSE) !== 0) state.userPaused = true
   if ((flags & FLAG_HOVER_SUB) !== 0) state.hoverSub = true
+  if (paused && (flags & FLAG_ON_ICE) !== 0) state.onIce = true
   if ((flags & FLAG_TELEPORT) !== 0) state.teleported = true
   return state
+}
+
+// ---------------------------------------------------------------------------------------
+// Ice floes (issue #1019)
+// ---------------------------------------------------------------------------------------
+//
+// A floe drifts on the room clock, which needs no network. Under load it also rides and leans, and
+// that must be the same for every player, so one client simulates each loaded floe (the first whose
+// vehicle is on it) and sends this record about ten times a second; the room relays it and everyone
+// else follows it. Layout: kind u8, sender u16, floe u16, time f64, then six f32: heave (m), slope
+// toward +x and +z (rise per metre), and their three rates (per second).
+
+export const FLOE_BYTES = 37
+/** The most floes a world holds (src/world/terrain/floes/plan.ts MAX_FLOES; a test keeps them equal). */
+export const MAX_WIRE_FLOES = 64
+/** No floe rides or leans past these (src/world/terrain/floes/tilt.ts MAX_HEAVE, MAX_SLOPE), nor changes faster. */
+export const FLOE_MAX_HEAVE = 0.6
+export const FLOE_MAX_SLOPE = 0.36
+export const FLOE_MAX_HEAVE_RATE = 20
+export const FLOE_MAX_SLOPE_RATE = 5
+/** The room takes at most this many records a second for one floe, and this many from one player for all floes. */
+export const FLOE_STATES_PER_SECOND = 15
+export const FLOE_STATES_PER_PLAYER = 60
+/** A floe's simulator that has said nothing for this long has let it go, milliseconds. */
+export const FLOE_CLAIM_MS = 600
+/**
+ * A floe's record stamped further than this from the room's own clock is refused, milliseconds. No link is
+ * this slow. One stamped far ahead would hold back every later word on its floe; a computer back from sleep
+ * may stamp them hours behind until it has asked the time again.
+ */
+export const FLOE_CLOCK_OFF_MS = 5000
+
+export interface WireFloe {
+  /** Sender's player id. 0 when sent by a client; the room fills it in. */
+  id: number
+  /** Which floe, by its place in the world's plan. */
+  floe: number
+  /** Room clock seconds when the state was sampled. */
+  t: number
+  /** Heave, slope x, slope z, and their rates. */
+  s: [number, number, number, number, number, number]
+}
+
+const FLOE_LIMITS = [FLOE_MAX_HEAVE, FLOE_MAX_SLOPE, FLOE_MAX_SLOPE, FLOE_MAX_HEAVE_RATE, FLOE_MAX_SLOPE_RATE, FLOE_MAX_SLOPE_RATE] as const
+
+export function encodeFloe(f: WireFloe, out?: Uint8Array): Uint8Array {
+  const buf = out ?? new Uint8Array(FLOE_BYTES)
+  const dv = new DataView(buf.buffer, buf.byteOffset, FLOE_BYTES)
+  dv.setUint8(0, BIN_FLOE_STATE)
+  dv.setUint16(1, f.id, true)
+  dv.setUint16(3, f.floe, true)
+  dv.setFloat64(5, f.t, true)
+  for (let k = 0; k < 6; k++) {
+    const v = f.s[k], lim = FLOE_LIMITS[k]
+    dv.setFloat32(13 + k * 4, Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0, true)
+  }
+  return buf
+}
+
+/**
+ * Decode a floe record. Null if it is the wrong size or kind, names no floe a world can hold, or
+ * holds a number that is not finite. Values beyond what a floe can do are clamped, not refused: the
+ * room never relays a lean a floe could not have.
+ */
+export function decodeFloe(data: ArrayBuffer | Uint8Array): WireFloe | null {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+  if (bytes.byteLength !== FLOE_BYTES) return null
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, FLOE_BYTES)
+  if (dv.getUint8(0) !== BIN_FLOE_STATE) return null
+  const floe = dv.getUint16(3, true), t = dv.getFloat64(5, true)
+  if (floe >= MAX_WIRE_FLOES || !Number.isFinite(t) || Math.abs(t) > MAX_STATE_TIME) return null
+  const s: WireFloe['s'] = [0, 0, 0, 0, 0, 0]
+  for (let k = 0; k < 6; k++) {
+    const v = dv.getFloat32(13 + k * 4, true), lim = FLOE_LIMITS[k]
+    if (!Number.isFinite(v)) return null
+    s[k] = Math.max(-lim, Math.min(lim, v))
+  }
+  return { id: dv.getUint16(1, true), floe, t, s }
 }
 
 /** Overwrite the player id of an encoded state in place. Used by the server when relaying. */
@@ -572,6 +670,8 @@ export type ClientMessage =
   | { type: 'voice-channel'; channel: VoiceChannel }
   /** Players this listener has muted: the room stops sending their speech. */
   | { type: 'voice-mutes'; ids: number[] }
+  /** How far from their own vehicle this listener can hear, in metres (voiceReach), so the room can stop sending Nearby speakers beyond it (#856). Sent only to a room whose voice-session carried `earshot`. */
+  | { type: 'voice-range'; m: number }
   /** Whether this player's own microphone is open: sent on joining voice and on every change (#966). */
   | { type: 'voice-mic'; open: boolean }
   /**
@@ -732,7 +832,7 @@ export type TagEvent =
 
 export type ServerMessage =
   /** Voice (shared/voice.ts): a session for this join, with its ICE servers. */
-  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number }
+  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number; /** This room applies earshot and takes `voice-range` (#856). */ earshot?: true }
   | { type: 'voice-answer'; gen: number; sdp: string }
   /** The SFU's offer adding subscriptions; each mid plays speaker `from`. */
   | { type: 'voice-offer'; gen: number; sdp: string; tracks: { mid: string; from: number }[] }
@@ -789,6 +889,11 @@ export type ServerMessage =
       portalSync?: true
       /** Active portals currently open in this room, replayed to late joiners (#37). */
       portals?: PortalEntryWire[]
+      /**
+       * This room relays ice floe records (BIN_FLOE_STATE, #1019) and sends the live ones as binary
+       * frames straight after this welcome. Absent from older rooms: a client then simulates floes alone.
+       */
+      floes?: true
     }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'join'; player: PlayerInfo }

@@ -9,7 +9,7 @@
  * Inland Alpine ice uses the same material and friction with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, min, mix, output, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, int, min, mix, output, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { params } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
@@ -23,6 +23,7 @@ import { waterSceneCopy } from '../water/refraction'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
 import { ZONE_WIND } from './elevationZones'
+import { LEAD_LIP, SUNK_SIZE, sunkIceDepth } from './sunkIce'
 import { resolvedQualityProfile } from '../../core/quality'
 import { shadeAt } from './seamShift'
 
@@ -111,10 +112,11 @@ const LOOK_REACH = 8
 const LEAD_ENDS = 0, LEAD_RADII = LEAD_SLOTS, LEAD_SHAPES = 2 * LEAD_SLOTS, LEAD_RANGES = 3 * LEAD_SLOTS, LEAD_CELLS = 4 * LEAD_SLOTS
 /** 64 squares a side: a row is 64 bits, 16 to a component, which a 32 bit float holds exactly. */
 const NEAR_CELLS = 64
-const leadData = uniformArray(Array.from({ length: LEAD_CELLS + NEAR_CELLS }, () => new THREE.Vector4()), 'vec4')
+/** Last, the slabs nearest the camera, for the phone's lead water alone (sunkIce.ts). */
+const LEAD_SLABS = LEAD_CELLS + NEAR_CELLS
+const leadData = uniformArray(Array.from({ length: LEAD_SLABS + SUNK_SIZE }, () => new THREE.Vector4()), 'vec4')
 const leadSlot = (at: THREE.Node<'int'>, block: number): THREE.Node<'vec4'> => leadData.element(at.add(block)) as unknown as THREE.Node<'vec4'>
 const leadShapeCount = uniform(0, 'int')
-const leadShelf = uniform(10)
 /** The sea level the leads cut, metres: below it is the shelf mesh, which the hole never removes. */
 const leadSea = uniform(NO_SEA_LEVEL)
 /** The ragged edge (seaLeads.ts RAGGED_OCTAVES): the three octave seeds and the scale; and each octave's cells across the tile, and the tile. */
@@ -207,7 +209,6 @@ export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf
   }
   leadShapeCount.value = kept
   leadSea.value = Number.isFinite(sea) ? sea : NO_SEA_LEVEL
-  leadShelf.value = shelf > 0 ? shelf : 10
 }
 
 // The ragged edge's integer hash needs u32 operators the TSL typings do not carry.
@@ -331,13 +332,16 @@ export function seaLeadEdgeFromSlots(x: number, z: number): number {
  */
 export const seaLeadEdgeHere = (): THREE.Node<'float'> => leadEdge(positionWorld.xz).toVar() as unknown as THREE.Node<'float'>
 
-/**
- * Metres of water the shelf is taken to lie under: this times the square of the metres inside the lead's edge.
- * By its true depth the water was clear for eight metres, and the side of a crack looked like more snow to drive
- * on (#1019). Ice in the sun is bright, so a little of it shows far: the ice stays plain for the first
- * metre or two and is gone by about the third.
- */
-export const LEAD_LIP = 1.7
+/** Metres from the lead water's surface down to the ice in the line of sight, or the bed (sunkIce.ts), given this pixel's edge distance. */
+export function seaLeadIceDepth(edge: THREE.Node<'float'>, eye: THREE.Node<'vec3'>, grazing: THREE.Node<'float'>, bed: THREE.Node<'float'>): THREE.Node<'float'> {
+  return sunkIceDepth(at => leadSlot((typeof at === 'number' ? int(at) : at) as THREE.Node<'int'>, LEAD_SLABS), edge, positionWorld.xz, eye, grazing, bed)
+}
+/** Where the slabs' vec4s are written each frame, and from which index; null where no water reads them (a desktop's sees what is behind it). */
+export function seaLeadSlabs(): { data: THREE.Vector4[]; base: number } | null {
+  return resolvedQualityProfile() === 'mobile' ? { data: leadData.array as THREE.Vector4[], base: LEAD_SLABS } : null
+}
+
+/** Metres of water a desktop's lead takes its marked shelf to lie under (sunkIce.ts LEAD_LIP, the phone's rule too). */
 export const leadLipDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => { const into = edge.min(0); return into.mul(into).mul(LEAD_LIP) }
 
 let leadsPresent = false
@@ -441,7 +445,13 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   // The sheet floats on the sea and river ice lies above it: no light through water ever falls on either.
   material.userData.neverSubmerged = true
   const cut = options.leads !== false
-  material.customProgramCacheKey = () => cut ? 'sea-ice' : 'sea-ice-whole'
+  // The rings' ice and the plain ice (the apron, a frozen lake) are two materials, each with its own
+  // `isClipmap` below, so each needs its own build of this graph: one handed the other's would read
+  // the other's flag and place its points wrongly. They were kept apart only by the rings' geometry
+  // lacking `groundHeight`. The key says it outright. It names the build, not the shader: the two
+  // still write the same text and share one pipeline, so the flag in the key compiles nothing more.
+  const key = (cut ? 'sea-ice' : 'sea-ice-whole') + (options.clipmap ? ':rings' : '')
+  material.customProgramCacheKey = () => key
   // Uniform-branch clipmap vs plain mesh geometry so the sea-ice horizon apron and clipmap rings
   // share one vertex/fragment program and WebGPU pipeline instead of compiling two ~39 KB copies.
   const isClipmap = uniform(options.clipmap ? 1 : 0)

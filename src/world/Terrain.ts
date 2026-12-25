@@ -15,6 +15,9 @@ import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
+import type { FloeView } from './terrain/floes/Floes'
+import type { IcePlace, IcePose, IceSeat, Quat, Vec3 } from './terrain/floes/place'
+import type { Vehicle } from '../vehicles/Vehicle'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
 import type { LeadPlan } from './terrain/seaLeads'
@@ -163,6 +166,18 @@ export interface Terrain {
    * real holes (the #705 trial, caves/realHoles.ts), where a tunnel's floor under its roof counts.
    */
   supportBelow?(x: number, y: number, z: number): number
+  /**
+   * The cave a lamp at (x, y, z) is in, or whose mouth it is by or faces along (dirX, dirZ) within `reach` metres
+   * (caves/lampCave.ts, #1227): the floor its light falls on, which `heightAt` cannot name under a whole
+   * hill. Null for every other lamp. Reused: good until the next call.
+   */
+  lampCave?(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): import('./terrain/caves/lampCave').LampCave | null
+  /**
+   * The ice of a frozen sea for a lamp at (x, y, z) that is under it or has an edge of it within `reach` metres
+   * (terrain/lampIce.ts, #1233): what its light falls on and where that ends at open water. Null for every other
+   * lamp. Reused: good until the next call.
+   */
+  lampIce?(x: number, y: number, z: number, reach: number): import('./terrain/lampIce').LampIce | null
   /** True inside a roofed cavern, including where the hillside wraps across a world seam. */
   isInsideCavernAt?(x: number, y: number, z: number): boolean
   /** The water at (x, z) and what it can hold (#563 water/waterProperties.ts), written into `out`; null where none or not yet known. */
@@ -214,6 +229,24 @@ export interface Terrain {
    */
   mapColourAt?(x: number, z: number, layers?: MapSurface): number
   /**
+   * The ice floes adrift in a frozen sea's open water (#1019), as this client shows them now, for
+   * maps: pooled arrays in a stable order, nothing allocated on a read. Null with none. Outlines are
+   * `floeOutline(shape)` in terrain/floes/shape.ts, scaled by radius and turned by heading.
+   */
+  seaFloes?(): FloeView | null
+  /** The top of the ice floe over (x, z) as it lies now, or -Infinity: solid footing that `heightAt` does not count. */
+  floeTopAt?(x: number, z: number): number
+  /** Where on an ice floe a vehicle rests, or null when it rests on none: a spot that outlasts a pause or a reload, since a floe drifts on (floes/place.ts). */
+  icePlace?(vehicle: Vehicle): IcePlace | null
+  /** Where such a place is now, or null when its slab is not in this world. `room`: as a paused game tells it to the room (WireState.onIce). */
+  icePose?(place: IcePlace, room?: boolean): IcePose | null
+  /** Where the ice has a vehicle now whose paused game gave this pose on it at room time `t` (WireState.onIce), or null when its slab is not in this world. */
+  iceSince?(p: Vec3, q: Quat, t: number): IcePose | null
+  /** The seat on the ice of a vehicle that player `who` had in this pose at room time `t`, standing `rest` high, or null when it was on none (Floes.seatOf). */
+  iceSeat?(who: number, pose: IcePose, rest: number, t: number, last?: IceSeat | null): IceSeat | null
+  /** A vehicle in that seat as the ice lies now, `carried` seconds after the last word of it; `pose` is where it would be shown off the ice. Null: there. */
+  iceShown?(seat: IceSeat, pose: IcePose, carried: number): IcePose | null
+  /**
    * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.
    */
@@ -249,6 +282,11 @@ export interface Terrain {
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
+  /**
+   * A multiplier on tyre grip at a contact, on top of its surface kind's (surfaceGrip.ts): 1
+   * nearly everywhere, less on a tipped ice floe (#1019). Absent means 1.
+   */
+  gripScaleAt?(x: number, y: number, z: number): number
   /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**

@@ -19,6 +19,7 @@ import {
   length, log2, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
 } from 'three/tsl'
 import { CONIFER_ALPHA_CUTOFF, sprayUV } from './coniferAtlas'
+import { holdPlantAtNight } from '../barkGround'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 
 export const IMPOSTOR_GRID = 8
@@ -298,7 +299,11 @@ export function impostorGeometry(capacity: number): THREE.InstancedBufferGeometr
   return g
 }
 
-/** Screen-door threshold for dithered hand-overs, stable per pixel. */
+/**
+ * Screen-door threshold for dithered hand-overs, stable per pixel. Use it in maskNode, not to
+ * choose an opacity: select() is a branch, and a leaf texture read inside a branch that differs
+ * between neighbouring pixels gets an undefined mip, which dropped half the pixels kept (#1158).
+ */
 export const ditherThreshold = Fn(() => {
   // Interleaved gradient noise (Jimenez 2014): evenly spread thresholds, so a half-faded
   // tree reads as an even screen of needles rather than clumped white noise.
@@ -330,7 +335,8 @@ const octDecode = (Fn as any)(([e]: [any]) => {
  * `views` is how many baked views blend per pixel: 3 (barycentric, smooth turning) or 2 (the two
  * heaviest of those three, renormalised: four texture reads instead of six, for phones;
  * trees.coniferImpostorViews in the quality table). `glow` turns the baked lights into the light they
- * give, for an atlas baked with them: no read beyond the normal's own.
+ * give, for an atlas baked with them: no read beyond the normal's own. Such a plant is also held up at night as its
+ * near shape is (`holdPlantAtNight`).
  */
 export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3,
   glow?: (lights: THREE.Node<'float'>) => THREE.Node<'vec3'>): THREE.MeshStandardNodeMaterial {
@@ -464,8 +470,10 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // The meshes' instance tint, warm-shifted as coniferForest.ts sets it.
   material.colorNode = colorTex.rgb.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
   // Mips average coverage away; give it back so a far crown stays solid.
-  // Zero coverage where the mid mesh keeps the pixel; the alpha test drops it.
-  material.opacityNode = fade.lessThan(ditherThreshold()).select(float(0), colorTex.a.mul(coverageGain))
+  // Masked where the mid mesh keeps the pixel, the exact complement of the mesh's own mask. With the
+  // pattern in the opacity, sky showed through a crown halfway through the change (ditherThreshold).
+  material.maskNode = fade.greaterThanEqual(ditherThreshold())
+  material.opacityNode = colorTex.a.mul(coverageGain)
   material.alphaTest = CONIFER_ALPHA_CUTOFF
   material.alphaToCoverage = true
   material.normalNode = Fn(() => {
@@ -478,5 +486,6 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   })()
   if (glow) material.emissiveNode = glow(normalTex.a)
   useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false, 'needles')
+  if (glow) holdPlantAtNight(material, normalTex.z)
   return material
 }
