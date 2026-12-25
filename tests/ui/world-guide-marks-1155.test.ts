@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { RIM, UNITS, cameraHeading, placeMark, turnOffset } from '../../src/ui/Minimap'
 import { dartTurn } from '../../src/ui/finder/WorldFinder'
-import { GuideArrow, TIP_MOST, arrowAim, buildGuideArrowGeometry } from '../../src/world/guide/GuideArrow'
+import { GuideArrow, TIP_MOST, arrowAim, arrowPose, buildGuideArrowGeometry } from '../../src/world/guide/GuideArrow'
 import { Waypoint } from '../../src/world/guide/waypoint'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 
@@ -31,6 +31,18 @@ describe('the way every arrow points', () => {
     // The arrow over the roof: its nose, turned by its own yaw, faces the target.
     const nose = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(0, arrowAim(dx, 0, dz).yaw, 0, 'YXZ'))
     expect(nose.x * dx + nose.z * dz).toBeCloseTo(1500, 3)
+  })
+  it('reads like a compass from behind the vehicle: ahead is up the screen, right is right, behind is down', () => {
+    // A chase camera facing north, a little below the arrow and a little above it.
+    for (const rise of [-0.3, 0, 0.25]) {
+      const view = new THREE.Vector3(0, rise, -1).normalize(), right = new THREE.Vector3(1, 0, 0), up = new THREE.Vector3().crossVectors(right, view)
+      for (const [dx, dz, x, y] of [[0, -100, 0, 1], [100, 0, 1, 0], [0, 100, 0, -1], [-100, 0, -1, 0]]) {
+        const q = arrowPose(arrowAim(dx, 0, dz).yaw, 0, view, new THREE.Quaternion())
+        const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(q), top = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
+        expect(nose.dot(right) * x + nose.dot(up) * y).toBeGreaterThan(0.5)
+        expect(top.dot(view)).toBeLessThan(-0.5)
+      }
+    }
   })
   it('tips toward a summit or the sea floor, but never so far that it stops reading as an arrow', () => {
     expect(arrowAim(100, 30, 0).pitch).toBeGreaterThan(0); expect(arrowAim(100, -30, 0).pitch).toBeLessThan(0)

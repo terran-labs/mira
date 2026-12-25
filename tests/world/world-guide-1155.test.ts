@@ -55,6 +55,9 @@ describe('what Search finds', () => {
     const base = find({ id: 'base', name: 'Space base', kind: 'Space base', group: 'base', words: 'spire', x: 10 })
     const spire = find({ id: 'spire', name: 'Spire', kind: 'Spire', group: 'landmark', x: 900 })
     expect(searchFinds([base, spire], 'spire', { x: 0, z: 0 }, SIZE).map(f => f.id)).toEqual(['spire', 'base'])
+    // A burrow is a cave too: it takes its place among them by distance.
+    const caves = [find({ id: 'far cave', x: 900 }), find({ id: 'burrow', name: 'Burrow', kind: 'Burrow', words: 'cave den', x: 300 })]
+    expect(searchFinds(caves, 'cave', { x: 0, z: 0 }, SIZE).map(f => f.id)).toEqual(['burrow', 'far cave'])
   })
   it('never asks for a grotto\'s hidden chamber or names one', () => {
     let asked = 0

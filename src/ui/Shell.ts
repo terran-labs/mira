@@ -1748,7 +1748,7 @@ export class Shell implements System {
     const { guide, self } = this
     if (!this.playing || !self) return []
     const size = this.ground?.wrapSize ?? this.ground?.size ?? 1
-    return guide.find(query).slice(0, 8).map(find => {
+    return guide.find(query).slice(0, 6).map(find => {
       const to = offsetTo(self, find, size), kind = find.kind === find.name ? '' : `${find.kind} · `
       return {
         kind: 'place', id: find.id, label: find.name,

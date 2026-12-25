@@ -209,12 +209,15 @@ export function nearestFirst<T extends { x: number; z: number }>(finds: readonly
 }
 
 /**
- * The finds a query names, nearest first. A match on the name or the kind comes before one on a
- * word it merely answers to, so "spire" leads with a spire and not with a base that has one.
+ * The finds a query names, nearest first. A find that merely answers to the word comes after those
+ * named by it, unless it is the same sort of place: "spire" leads with a spire and not with a base
+ * that has one, while "cave" lists a burrow among the caves by how near it is.
  */
 export function searchFinds(finds: readonly WorldFind[], query: string, from: { x: number; z: number }, size: number, limit = 12): WorldFind[] {
   const near = nearestFirst(finds, from, size).map(find => ({ find, rank: findRank(find, query) })).filter(e => e.rank >= 0)
-  return near.sort((a, b) => Number(a.rank === 3) - Number(b.rank === 3)).slice(0, limit).map(e => e.find)
+  const named = new Set(near.filter(e => e.rank < 3).map(e => e.find.group))
+  const aside = (e: typeof near[number]) => Number(e.rank === 3 && named.size > 0 && !named.has(e.find.group))
+  return near.sort((a, b) => aside(a) - aside(b)).slice(0, limit).map(e => e.find)
 }
 
 const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const

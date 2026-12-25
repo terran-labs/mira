@@ -1,10 +1,11 @@
 /**
- * The guide arrow (#1155): a folded dart of amber light that floats just over the player's own
- * roof and points at what they picked in Search.
+ * The guide arrow (#1155): a folded dart of amber light that floats over the player's own vehicle
+ * and points at what they picked in Search.
  *
- * It is made to sit beside Tag's gem (src/net/ItMarker.ts), never in its place. The gem is an
- * upright green jewel with a halo and a beam, high over whoever is "it". This lies flat, is warm,
- * keeps close to the roof and leans out toward its target, so both can show over one vehicle.
+ * It keeps the rule Tag's gem keeps (itMarkerRules.ts): never over the middle of the view, where
+ * the player aims, so it rises until it is clear of that circle. When the player is also "it" it
+ * floats above their gem. The gem is upright, green and turning; this lies flat, is warm and holds
+ * its bearing.
  *
  * Generated: one small mesh and one material, no textures, one draw call.
  */
@@ -12,7 +13,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, float, mix, normalView, positionViewDirection, uniform, vec3 } from 'three/tsl'
 import type { Game, System } from '../../core/Game'
 import { retire } from '../../core/retire'
-import { ownMarkerClear } from '../../net/itMarkerRules'
+import { MARKER_TOP, type MarkerSpan, type OwnMarker, ownGem, ownMarkerClear, stepOwnMarker } from '../../net/itMarkerRules'
 import { type Envelope, renderedEnvelope } from '../../ui/nameplates/anchors'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { hotExposureDim } from '../../vehicles/skins/hotExposure'
@@ -20,10 +21,14 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { guideArrow, guideArrowSize, guideColor, guideHue } from './params'
 import type { Waypoint } from './waypoint'
 
-/** Metres over the roof, and out from the vehicle's middle toward the target. */
-const OVER_ROOF = 0.95, LEAN_OUT = 0.55
+/** Metres over the roof at the least, and over the gem's top when there is one. */
+const OVER_ROOF = 1, OVER_GEM = 0.9
+/** Camera distance at which it is drawn at its own size; further back it grows, so it still reads. */
+const FULL_SIZE_AT = 9
+/** It shows its upper side to the camera by this much (radians), as a compass is held to be read. */
+const SHOWN_FACE = 0.7
 /** Steepest it tips up or down (radians), so it still reads as an arrow from behind. */
-export const TIP_MOST = 0.6
+export const TIP_MOST = 0.35
 /** Nearer than this the camera is in or against the vehicle: the chip and the map point instead. */
 const CAMERA_LEAST = 2
 
@@ -31,6 +36,23 @@ const CAMERA_LEAST = 2
 export function arrowAim(dx: number, dy: number, dz: number): { yaw: number; pitch: number } {
   const flat = Math.hypot(dx, dz)
   return { yaw: Math.atan2(-dx, -dz), pitch: Math.max(-TIP_MOST, Math.min(TIP_MOST, Math.atan2(dy, Math.max(flat, 1e-3)))) }
+}
+
+const UP = new THREE.Vector3(0, 1, 0)
+const tiltAxis = new THREE.Vector3(), tilt = new THREE.Quaternion(), aimed = new THREE.Euler(0, 0, 0, 'YXZ')
+/**
+ * How the arrow lies: turned to its bearing, then its upper side leaned toward a camera looking
+ * along `view` (world, need not be level). Seen from behind the vehicle it would otherwise be edge
+ * on. Leaned, a target ahead points up the screen, one to the right points right, one behind, down.
+ */
+export function arrowPose(yaw: number, pitch: number, view: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
+  out.setFromEuler(aimed.set(pitch, yaw, 0))
+  tiltAxis.crossVectors(view, UP)
+  if (tiltAxis.lengthSq() < 1e-6) return out
+  // Looking down on it already shows its upper side; looking up at it needs more.
+  const down = Math.atan2(-view.y, Math.hypot(view.x, view.z))
+  const lean = Math.max(0, Math.min(1.3, SHOWN_FACE - down))
+  return out.premultiply(tilt.setFromAxisAngle(tiltAxis.normalize(), lean))
 }
 
 /** The dart, nose toward -Z: a raised spine, two swept wings and a deep notch, closed underneath. */
@@ -82,6 +104,21 @@ export class GuideArrow implements System {
   private readonly offset = new THREE.Vector3()
   private readonly envelope: Envelope = { radius: 0, rise: 0, reach: 0, top: 0 }
   private readonly unhide?: () => void
+  private readonly view = new THREE.Vector3()
+  private readonly span: MarkerSpan = { bottom: 0, top: 0 }
+  private own: OwnMarker | null = null
+  private readonly probe = new THREE.Vector3()
+  private readonly probed: [number, number] = [0, 0]
+  /** Where a point that high over the vehicle lands on screen, from the centre, in shares of its height. */
+  private readonly screenOf = (lift: number): readonly [number, number] | null => {
+    const camera = this.game.camera
+    const q = this.probe.set(this.foot.x, this.foot.y + lift, this.foot.z).applyMatrix4(camera.matrixWorldInverse)
+    if (q.z > -0.05) return null
+    q.applyMatrix4(camera.projectionMatrix)
+    this.probed[0] = q.x * camera.aspect * 0.5; this.probed[1] = q.y * 0.5
+    return this.probed
+  }
+  private readonly foot = new THREE.Vector3()
   private yaw = 0
   private pitch = 0
   private hue = NaN
@@ -93,7 +130,6 @@ export class GuideArrow implements System {
     this.mesh.renderOrder = 9
     this.mesh.frustumCulled = false
     this.mesh.visible = false
-    this.mesh.rotation.order = 'YXZ'
     registerAcrossWater(this.mesh, 'origin')
     game.scene.add(this.mesh)
     if (typeof game.hideInCapture === 'function') this.unhide = game.hideInCapture(this.mesh)
@@ -103,31 +139,35 @@ export class GuideArrow implements System {
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0
     this.t += step
     const v = this.vehicle(), w = this.waypoint
-    if (!v || v.detached || !w.target || !guideArrow.value || !Number.isFinite(w.distance)) { this.mesh.visible = false; return }
+    if (!v || v.detached || !w.target || !guideArrow.value || !Number.isFinite(w.distance)) { this.hide(); return }
     renderedEnvelope(v, this.centre, this.rotation, this.offset, this.envelope, 0)
     const camera = this.game.camera
     camera.getWorldPosition(this.cam)
-    if (!(this.cam.distanceTo(this.centre) > CAMERA_LEAST)) { this.mesh.visible = false; return }
+    const back = this.cam.distanceTo(this.centre)
+    if (!(back > CAMERA_LEAST)) { this.hide(); return }
     const aim = arrowAim(w.offset.x, w.offset.y, w.offset.z)
-    if (!this.mesh.visible) { this.yaw = aim.yaw; this.pitch = aim.pitch }
+    if (!this.own) { this.yaw = aim.yaw; this.pitch = aim.pitch }
     // Swing the short way round, quick but never a snap.
     const k = 1 - Math.exp(-step * 7), turn = aim.yaw - this.yaw
     this.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * k
     this.pitch += (aim.pitch - this.pitch) * k
-    const size = guideArrowSize.value, bob = Math.sin(this.t * 2.2) * 0.07
-    this.mesh.position.set(this.centre.x - Math.sin(this.yaw) * LEAN_OUT, this.envelope.top + OVER_ROOF * size + bob, this.centre.z - Math.cos(this.yaw) * LEAN_OUT)
-    this.mesh.rotation.set(this.pitch, this.yaw, 0)
-    this.mesh.scale.setScalar(size)
-    // Never over the middle of the view, where the player aims (the rule Tag's own gem keeps).
+    const size = guideArrowSize.value * THREE.MathUtils.clamp(back / FULL_SIZE_AT, 0.8, 3), bob = Math.sin(this.t * 2.2) * 0.07
     camera.updateMatrixWorld()
-    this.offset.copy(this.mesh.position).project(camera)
-    const clear = ownMarkerClear.value, off = Math.hypot(this.offset.x * camera.aspect, this.offset.y) * 0.5
-    const open = clear > 0 ? THREE.MathUtils.smoothstep(off, clear * 0.7, clear * 1.2) : 1
-    this.look.fade.value = w.shown * open
+    this.foot.copy(v.object.position)
+    this.span.bottom = this.span.top = 0.8 * size
+    const roof = this.envelope.top - this.foot.y + OVER_ROOF * size
+    const base = Number.isFinite(ownGem.lift) ? Math.max(roof, ownGem.lift + MARKER_TOP + OVER_GEM * size) : roof
+    this.own = stepOwnMarker(this.own, base + bob, ownMarkerClear.value, this.screenOf, step, this.span)
+    this.mesh.position.set(this.foot.x, this.foot.y + this.own.lift, this.foot.z)
+    arrowPose(this.yaw, this.pitch, this.view.copy(this.mesh.position).sub(this.cam), this.mesh.quaternion)
+    this.mesh.scale.setScalar(size)
+    this.look.fade.value = w.shown * this.own.opacity
     this.mesh.visible = this.look.fade.value > 0.01
     if (guideHue.value !== this.hue) { this.hue = guideHue.value; this.look.tint.value.set(guideColor()) }
     this.look.scale.value = hotExposureDim(this.game.renderer.toneMappingExposure)
   }
+
+  private hide(): void { this.mesh.visible = false; this.own = null }
 
   /** Built with the rest under the entry's cover, so the first pick builds nothing in view. */
   precompileMeshes(): Iterable<THREE.Mesh> { return [this.mesh] }

@@ -13,7 +13,9 @@ html[data-glass-material] .mira-shell.exploration-ui .world-inspector .world-fin
   background: rgb(14 15 18 / .82); border: 1px solid var(--s3-line);
   -webkit-backdrop-filter: var(--panel-material-filter, blur(20px)); backdrop-filter: var(--panel-material-filter, blur(20px));
 }
-html[data-glass-material] .mira-shell.exploration-ui[data-ui-frost="off"] .world-inspector .world-finder.world-finder {
+/* Over the cards it covers their text, so it is all but solid. */
+html[data-glass-material] .mira-shell.exploration-ui .world-inspector .world-finder.world-finder.is-over { background: rgb(16 17 20 / .98); }
+html[data-glass-material] .mira-shell.exploration-ui[data-ui-frost="off"] .world-inspector .world-finder.world-finder:not(.is-over) {
   background: rgb(14 14 15 / .94); -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 .mira-shell .world-finder h3 { margin: 0 10px; font: 500 11.5px/1.2 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-dim); }
