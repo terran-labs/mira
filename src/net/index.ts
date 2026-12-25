@@ -2925,20 +2925,25 @@ export class NetClient implements System {
     return start
   }
 
+  /** The place somebody arriving at `pad` gets, with `occupants` standing where they do. */
+  private arrivalSpot(pad: { position: THREE.Vector3; heading: number }, occupants: readonly MaterializationOccupant[], slot = this.slot) {
+    return resolveMaterializationSpot({
+      pad: { x: pad.position.x, y: this.ctx.terrain.heightAt(pad.position.x, pad.position.z) + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading },
+      occupants,
+      probe: (x, z) => this.probePlayerMaterialization(x, z),
+      allowStackAboveBots: false,
+      wrapSize: this.ctx.terrain.wrapSize ?? 0,
+      slot,
+      places: this.besideStart ?? this.ctx.terrain.arrivalPlaces?.(),
+    })
+  }
+
   private placePlayerAtMaterialization(
     pad: { position: THREE.Vector3; heading: number },
     occupants: readonly MaterializationOccupant[],
   ): THREE.Vector3 {
     const wrap = this.ctx.terrain.wrapSize ?? 0
-    const resolved = resolveMaterializationSpot({
-      pad: { x: pad.position.x, y: this.ctx.terrain.heightAt(pad.position.x, pad.position.z) + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading },
-      occupants,
-      probe: (x, z) => this.probePlayerMaterialization(x, z),
-      allowStackAboveBots: false,
-      wrapSize: wrap,
-      slot: this.slot,
-      places: this.besideStart ?? this.ctx.terrain.arrivalPlaces?.(),
-    })
+    const resolved = this.arrivalSpot(pad, occupants)
     if (resolved) {
       const pos = new THREE.Vector3(resolved.x, resolved.y, resolved.z)
       this.ctx.player.teleport(pos, resolved.heading)
@@ -3007,13 +3012,30 @@ export class NetClient implements System {
     return p.waited >= PAD_WAIT_MS
   }
 
+  /**
+   * Whoever was here first and has not been heard from takes the place they would have landed on, one after another. Their
+   * news can be late, or they are only just landing themselves. A newcomer that counted them as nowhere picked the same
+   * place, and the second car came down on the first: neither could pull away (#1197).
+   */
+  private withUnheard(pad: { position: THREE.Vector3; heading: number }, { occupants, expected, seen }: { occupants: readonly MaterializationOccupant[]; expected: ReadonlySet<number>; seen: ReadonlySet<number> }): MaterializationOccupant[] {
+    const all = [...occupants]
+    for (const id of [...expected].sort((a, b) => a - b)) {
+      // Whoever came after us keeps clear of us in the same way.
+      if (seen.has(id) || isBotId(id) || id > this.id) continue
+      const spot = this.arrivalSpot(pad, all, this.players.get(id)?.slot)
+      if (spot) all.push({ x: spot.x, y: spot.y, z: spot.z, human: true })
+    }
+    return all
+  }
+
   private finishPadStack(): void {
     const pending = this.pendingPadStack
     if (!pending) return
     this.pendingPadStack = null
     // Whoever opened the same link before is mostly heard from only now, and a link's start keeps clear of them, its lens too.
     const again = this.besideStart && pending.occupants.some(o => o.human) ? this.askedStart(pending.occupants, true) : undefined
-    const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
+    const pad = again ?? { position: pending.pad, heading: pending.heading }
+    const placed = this.placePlayerAtMaterialization(pad, this.withUnheard(pad, pending))
     this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
