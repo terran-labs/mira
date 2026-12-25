@@ -22,7 +22,9 @@ import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
 import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { plantKnobAprons } from '../../src/world/terrain/alpineCliffs/meadow'
 import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
+import { someOf } from '../../src/world/terrain/madeGround'
 import { buildLakeFloorLayout } from '../../src/world/terrain/LakeFloorScenery'
 import { plantBankStones } from '../../src/world/terrain/LavaBankRocks'
 import { waterRiverLines } from '../../src/world/water/falls'
@@ -72,7 +74,8 @@ export function planted(data: TerrainData): Named {
     'space crabs': buildSpaceCrabLayout(data, sea, 1).map(c => ({ ...c, x: c.homeX, z: c.homeZ })),
     'mars rocks': plantMarsRocks(data, s),
     'glacial boulders': erratics,
-    outcrops, cliffs, talus: cliffs.length ? plantTalus(data, s, cliffs) : [],
+    outcrops, cliffs, talus: cliffs.length ? plantTalus(data, s, someOf(cliffs, c => !c.variant)) : [],
+    'knob scree': plantKnobAprons(data, s, someOf(cliffs, c => !!c.variant)),
     'shore stones': plantShoreBoulders(data, s, erratics),
     'lake logs': lake.logs.map(l => ({ x: l.start.x, y: l.start.y, z: l.start.z, yaw: l.roll, scale: l.length, kind: l.kind })),
     'beaver lodges': lake.lodges.map(l => ({ ...l.anchor.lodgeCenter, yaw: l.outX })), 'lake bubbles': lake.bubbles,

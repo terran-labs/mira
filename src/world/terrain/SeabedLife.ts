@@ -1,4 +1,4 @@
-import { BENTHIC_STRIDE, worldReefLayout } from './benthic'
+import { BENTHIC_STRIDE, worldReefLayout, type BenthicLayout } from './benthic'
 import { reefCatalog, SceneryCatalog } from './sceneryCatalog'
 import { applyContact, vehicleContact } from './sceneryContact'
 import { structuralOccupancy } from './sceneryOccupancy'
@@ -416,6 +416,24 @@ function standingLife(now: HeightSampler, sea: number, laid: SeabedLifeLayout): 
   }
 }
 
+/** What the whale sharks and the sea's animals plan round. */
+export interface SeabedSites {
+  readonly kelp: readonly Readonly<SeabedKelpItem>[]
+  readonly vents: readonly Readonly<ThermalVent>[]
+}
+/** The kelp and vents of each living sea laid out so far, by its reef, which is one for a world, a sea level and its settings. */
+const seabedSites = new WeakMap<BenthicLayout, SeabedSites>()
+
+/**
+ * Where a living sea's kelp and vents stand. The layout behind them walks the whole world, and `SeabedLife` has
+ * made it already when it planted this sea, so it is made again only for a sea nobody has planted (#1113).
+ * Only these two lists are kept: the drawn seabed holds them anyway, and the rest runs to thousands of plants.
+ */
+export function worldSeabedSites(data: TerrainData, sea: number): SeabedSites {
+  // On shaped ground the lists are the made world's as the bed now carries them, which is quick to ask again (#542).
+  return (data.made ? undefined : seabedSites.get(worldReefLayout(data, sea))) ?? buildSeabedLifeLayout(data, sea, 1, false, true)
+}
+
 /**
  * Deterministic layout for shallow cobbles (`depth` 1.1..9.5 m), seagrass meadows
  * (`depth` 0.8..16 m), towering alien kelp forests (`depth` 3.2..34 m), exotic seaweeds
@@ -447,7 +465,7 @@ export function buildSeabedLifeLayout(
   const s = new HeightSampler(data)
   const wrecks = buildSunkenLayout(data, sea)
   const occupancy = structuralOccupancy(data, wrecks)
-  const reef = worldReefLayout(data, sea).instances
+  const reefLayout = worldReefLayout(data, sea), reef = reefLayout.instances
   for (let i = 0; i < reef.length; i += BENTHIC_STRIDE) {
     const entry = reefCatalog[reef[i + 5]]
     occupancy.register({ x: reef[i], z: reef[i + 2], radius: entry.radius * reef[i + 6], clearance: entry.clearance, category: 'reef' })
@@ -1190,7 +1208,7 @@ export function buildSeabedLifeLayout(
     occupancy.register({ x, z, radius, clearance: entry.clearance, category })
     return true
   }
-  const bed: SeabedLifeLayout = {
+  const layout: SeabedLifeLayout = {
     kelp, fish,
     cobbles: cobbles.filter(p => reserve(p.x, p.z, p.scaleXZ, 'cobble')),
     seaweed: seaweed.filter(p => reserve(p.x, p.z, p.scaleXZ, 'seaweed')),
@@ -1198,8 +1216,9 @@ export function buildSeabedLifeLayout(
     grass: grass.filter(p => reserve(p.x, p.z, p.scale, 'seagrass')),
     vents: ventsOn && !freshWater ? placeThermalVents(data, s, sea, occupancy) : [],
   }
-  for (const [name, room] of Object.entries(BED_ROOM)) keepPlants(data, name, bed[name as keyof typeof BED_ROOM], room as (thing: { x: number; z: number }) => number)
-  return bed
+  for (const [name, room] of Object.entries(BED_ROOM)) keepPlants(data, name, layout[name as keyof typeof BED_ROOM], room as (thing: { x: number; z: number }) => number)
+  if (ventsOn) seabedSites.set(reefLayout, { kelp, vents: layout.vents })
+  return layout
 }
 
 function pushTri(

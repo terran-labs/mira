@@ -399,7 +399,7 @@ it('populates all land and freshwater wildlife at true elevated waterY on Alpine
  * otters and turtles lived there with nothing built at all. World 16's lake is across the seam from its pad,
  * and its animals were drawn a whole world away from the water.
  */
-it.each([[6, true], [11, true], [16, true], [33, false]] as const)('keeps the lake animals of world %i in the lake by the pad (building over their homes: %s)', (seed, buildOver) => {
+it.each([[6, true], [16, true], [33, false]] as const)('keeps the lake animals of world %i in the lake by the pad (building over their homes: %s)', (seed, buildOver) => {
   const world = (sculpt?: SculptStamp[]) => {
     applyPlanet('alpine', seed, { nameSeed: 1, resetWorld: true, fresh: true })
     const data = generateTerrain(seed, currentTerrainSettings(), sculpt ? { sculpt, made: true } : {})

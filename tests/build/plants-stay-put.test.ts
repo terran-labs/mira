@@ -86,7 +86,7 @@ function waterside(d: TerrainData, all: Named): Work[] {
 }
 
 /** What the waterside case is there to watch: a world without them would pass by having nothing to turn over. */
-const WATCHED: Record<string, readonly string[]> = { alpine: ['lake logs', 'beaver lodges', 'cliffs', 'herd homes'], volcanic: ['lava stones'] }
+const WATCHED: Record<string, readonly string[]> = { alpine: ['lake logs', 'beaver lodges', 'cliffs', 'knob scree', 'herd homes'], volcanic: ['lava stones'] }
 
 describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
   const world = (how?: GenerateOptions) => worldOf(id, how)

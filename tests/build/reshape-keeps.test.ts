@@ -124,11 +124,14 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
     bases.rebuild()
     const read = (bases as unknown as { entries: { footing: number[] }[] }).entries[0].footing, rows = read.length / 3
     const feet = Array.from({ length: 14 }, (_, i) => 3 * Math.floor(rows * i / 14)).map(i => at({ x: read[i], z: read[i + 1] }, -4))
-    const rock = cliffs.obstacles()[0], river = old.lava.rivers[0]?.points[4]
+    // A cliff, and a meadow knob with its own shell and scree (#1033).
+    const rock = cliffs.obstacles()[0], knob = (cliffs as unknown as { items: TerrainOutcropping[] }).items.find(it => it.variant)
+    expect(!!knob, 'a knob to dig at').toBe(planet === 'alpine')
+    const river = old.lava.rivers[0]?.points[4]
     const spawn = old.layout.spawns[0]
     strokes.push(['in the open', [at({ x: spawn.x + 90, z: spawn.z + 60 }, 4)]])
     const cavern = old.caverns?.[0], cave = old.caves?.[0]
-    const busy = [cavern && at({ x: cavern.centreX + cavern.clearRadius * 0.5, z: cavern.centreZ }, 2), cave && at({ x: cave.x + 20, z: cave.z }, 2), rock && at(rock, 5), ...feet, river && at(river, 3)].filter(s => !!s)
+    const busy = [cavern && at({ x: cavern.centreX + cavern.clearRadius * 0.5, z: cavern.centreZ }, 2), cave && at({ x: cave.x + 20, z: cave.z }, 2), rock && at(rock, 5), knob && at(knob, -5), ...feet, river && at(river, 3)].filter(s => !!s)
     if (busy.length) strokes.push(['on rock, base, river and caves', busy])
   })
 
