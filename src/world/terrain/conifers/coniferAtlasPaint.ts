@@ -246,13 +246,19 @@ function drawSierraBrush(c: Canvas, tile: Rect): void {
     const shade = 0.84 + 0.36 * random()
     for (let i = 0; i < 43; i++) {
       const fan = random() * 2 - 1
-      const reach = 1 - 0.25 * Math.abs(fan) - 0.17 * random()
-      const offset = fan * width / len
-      const tipX = start + unit * (dx * reach - dy * offset)
-      const tipY = oy + unit * (dy * reach + dx * offset)
+      const reach = 1 - 0.37 * Math.abs(fan) - 0.22 * random()
+      const offset = fan * width * 1.25 / len
+      const tipX = start + unit * (dx * reach - dy * offset * 0.55)
+      const tipY = oy + unit * (dy * reach + dx * offset * 0.55)
       const base = scale(mix(dark, green, random() * 0.42), shade)
       const sun = scale(mix(green, light, random() * 0.78), shade)
-      c.stroke(tile, start - dy * offset * 4, oy + dx * offset * 4, tipX, tipY, 3.2, 0.6, base, sun)
+      c.stroke(tile, start - dy * offset * 10, oy + dx * offset * 10, tipX, tipY, 3.4, 0.65, base, sun)
+    }
+    // A few stray needles show against the sky only at close range.
+    for (const side of [-1, 1]) {
+      const offset = side * width * (1 + random() * 0.55) / len
+      c.stroke(tile, start, oy, start + unit * (dx * 0.68 - dy * offset),
+        oy + unit * (dy * 0.68 + dx * offset), 1.6, 0.55, dark, light)
     }
   }
 }
