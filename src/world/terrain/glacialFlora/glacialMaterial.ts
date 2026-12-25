@@ -72,6 +72,8 @@ const FROST: [number, number, number] = [0.62, 0.74, 0.86]
 /** A trunk's far side is lit at night (barkGround.ts) only beside it: gone between these distances, where a stand reads as one dark shape with small lights in it. */
 const BARK_SHADE_NEAR = 15
 const BARK_SHADE_FAR = 35
+/** How much rougher a needle is at full night. Smooth ice mirrored the low moon in hard white flashes that bloomed; now it catches it softly. */
+const NEEDLE_NIGHT = 0.45
 /** A flower's or a bell's share of its ground's colour at the foot, gone this many metres up. */
 const LEAF_FOOT = 0.7
 const LEAF_FADE = 1
@@ -303,7 +305,7 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   const close = smoothstep(BARK_SHADE_NEAR, BARK_SHADE_FAR, positionView.z.negate()).oneMinus()
   // The standard material applies instanceColor once to the diffuse channel.
   material.roughnessNode = float(0.31)
-    .add(s.bark.mul(0.26))
+    .add(mix(step(s.packed, 1).mul(dusk).mul(NEEDLE_NIGHT), float(0.26), s.bark))
     .add(s.grain.mul(0.17))
     .sub(s.map.r.mul(s.leaf).mul(0.13))
 

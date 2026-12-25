@@ -28,6 +28,7 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { buildStages, validateShaderMesh } from '../lib/shaderScope'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 /** The owner's world on 24 December 2026, the one his screenshot shows. */
 const OWNER_SEED = 698755
@@ -163,6 +164,10 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       const placed = groves.placed
       const size = data.size
       const half = size / 2
+      // The grid still plants a base's yard (#542), off everything built there. Every other plant is a grove's or
+      // stands alone, and keeps off the whole lot.
+      const grid = new Set(today.placed.map((p) => `${p.x},${p.z}`))
+      const built = spaceBaseBlocker(data.spaceBases, (d) => wrapDelta(0, d, size))
       for (const kind of species) expect(placed.some((p) => p.kind === kind), `seed ${seed} ${kind}`).toBe(true)
       expect(placed.length, `seed ${seed}`).toBeLessThanOrEqual(GLACIAL_MAX_PLANTS)
       for (const p of placed) {
@@ -179,8 +184,9 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
           expect(Math.hypot(wrapDelta(p.x, data.monument.x, size), wrapDelta(p.z, data.monument.z, size)), label).toBeGreaterThanOrEqual(data.monument.radius)
         for (const sp of data.layout.spawns)
           expect(Math.hypot(wrapDelta(p.x, sp.x, size), wrapDelta(p.z, sp.z, size)), label).toBeGreaterThanOrEqual(GLACIAL_PAD_CLEAR - 1e-3)
+        expect(built(p.x, p.z, GLACIAL_SPACE_BASE_MARGIN - 1e-3), label).toBe(false)
         for (const sb of data.spaceBases ?? [])
-          expect(Math.hypot(wrapDelta(p.x, sb.x, size), wrapDelta(p.z, sb.z, size)), label).toBeGreaterThanOrEqual(
+          if (!grid.has(`${p.x},${p.z}`)) expect(Math.hypot(wrapDelta(p.x, sb.x, size), wrapDelta(p.z, sb.z, size)), label).toBeGreaterThanOrEqual(
             Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + GLACIAL_SPACE_BASE_MARGIN - 1e-3,
           )
         for (const road of data.roads)
