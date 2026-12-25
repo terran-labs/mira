@@ -34,6 +34,15 @@ import {
   screenCoordinate, screenSize, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { cloudMarchJitter } from './cloudTemporal'
+import {
+  CloudCheckerboardMarch, CloudMarchOut, cloudMarchSampleCoords, packCloudHitInfo,
+  type CloudMarchPassContext, type CloudUpperLayerHook,
+} from './cloudCheckerboard'
+export {
+  CloudCheckerboardMarch, CLOUD_CHECKERBOARD_OFFSETS, cloudCheckerboardOffset,
+  cloudMarchHitDepthNorm, cloudR2JitterCpu,
+  type CloudUpperLayerContext, type CloudUpperLayerHook, type CloudUpperLayerResult,
+} from './cloudCheckerboard'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudVisibilityNode } from './cloudOrbit'
 import { marchSetting } from './cloudHandover'
 import { curveFactor } from '../../world/curve'
@@ -52,7 +61,7 @@ import {
   ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SIERRA_CLOUD_FILL, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudStarlightViewShare, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
 } from './cloudLook'
 import {
-  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
+  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudJitterTurn, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
 } from './params'
 
@@ -381,7 +390,7 @@ export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; hitDepth?: boolean; checkerboard?: boolean; upperLayer?: CloudUpperLayerHook },
   inlineDeck?: N,
   _sharedView?: CloudSharedView,
   surfaceView?: N,
@@ -983,11 +992,21 @@ export function cloudVolumeStrata(
   // behind it. Each stands for the stretch up to half way to its neighbours (issue 433).
   const taps: readonly (readonly [number, number])[] = options.lightTaps >= 3 ? [[0.25, 0.575], [0.9, 0.975], [2.2, 1.45]] : [[0.6, 1.2], [2.1, 1.8]]
 
-  const buildVolume = () => {
+  const checkerboardActive = Boolean(options.checkerboard && !surfaceView && !options.reduced)
+  const hitDepthActive = Boolean((options.hitDepth || checkerboardActive) && !surfaceView && !options.reduced)
+  const useEmptySkip = Boolean(checkerboardActive && atlasLook)
+  const r2TurnU = hitDepthActive ? uniform(1).setGroup(renderGroup).onRenderUpdate(() => postCloudJitterTurn.value) : null
+
+  const buildVolume = (cb?: CloudMarchPassContext) => {
     const out = vec4(0, 0, 0, 0).toVar()
+    const hitDistSum: N = cb ? float(0).toVar() : null
+    const hitWeightSum: N = cb ? float(0).toVar() : null
     If(planetCover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
-      const view = surfaceView ?? getViewPosition(uv(),
-        depth.sample(cloudDepthUV(uv(), screenSize, depth, smoothing)).level(float(0)).r, camera.projInv).toVar()
+      const coords = cb ? cloudMarchSampleCoords(cb, r2TurnU!) : null
+      const sampleUv: N = coords ? coords.sampleUv : uv()
+      const targetHeight: N = coords ? coords.targetHeight : screenSize.y
+      const view = surfaceView ?? getViewPosition(sampleUv,
+        depth.sample(cb ? sampleUv : cloudDepthUV(sampleUv, screenSize, depth, smoothing)).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-10).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()
       const viewLen = viewLenSq.mul(invViewLen)
@@ -1070,7 +1089,7 @@ export function cloudVolumeStrata(
         const marchLen = end.sub(start).sub(gap).toVar()
         const stride = options.adaptive ? cloudMarchStride(marchLen, thickness, invMarchStepsU).toVar() : invMarchStepsU
         const step = marchLen.mul(stride).toVar()
-          const jitter = select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
+          const jitter = coords ? coords.rayJitter : select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
           // The light of the place the ray enters the deck (sky.orbitalTerminator); off, the camera's as it was.
           const sunDeck = float(0).toVar()
           // At the middle of the sight line's stretch through the deck, not where it enters: from the night
@@ -1127,9 +1146,8 @@ export function cloudVolumeStrata(
           const invEnd = float(1).div(end.max(1)).toVar()
           // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
           const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2).toVar()
-          // Height of one march pixel at unit distance. screenSize follows the
-          // actual cloud target, including resizes and fractional render scales.
-          const pixelAngle = camera.projInv.element(1).y.mul(2).div(screenSize.y).toVar()
+          // Height of one march pixel at unit distance. Follows the resolved cloud target height.
+          const pixelAngle = camera.projInv.element(1).y.mul(2).div(targetHeight).toVar()
           // The horizon's haze lies under the deck: none of it is in the way from above.
           const underDeck = invHermite(origin.y, base, invThickness)
           const deckHazeWeight = band.mul(underDeck).toVar()
@@ -1142,34 +1160,40 @@ export function cloudVolumeStrata(
           const gather = (options.adaptive ? max(nearGather, 0.25) : nearGather).toVar()
           const stepIndex = float(0).toVar()
           const along = start.toVar()
-          Loop({ start: 0, end: marchStepsU, type: 'int', condition: '<', name: 'marchStep' } as never, () => {
+          const inCloud: N = useEmptySkip ? float(1).toVar() : null
+          const emptyStreak: N = useEmptySkip ? float(0).toVar() : null
+          const allowSkip: N = useEmptySkip ? (marchLen as N).greaterThan(thickness.mul(2.4)).and((step as N).lessThan(thickness.mul(0.09))).toVar() : null
+          const maxLoopSteps = useEmptySkip ? marchStepsU.add(4) : marchStepsU
+          Loop({ start: 0, end: maxLoopSteps, type: 'int', condition: '<', name: 'marchStep' } as never, () => {
             // What is left to see through is under a fiftieth: nothing behind shows.
             If(transmission.lessThan(0.02), () => { Break() })
-            let stepHere: N
-            if (options.adaptive) {
-              const lo = stepIndex.mul(stride).toVar()
-              If(lo.greaterThanEqual(1), () => { Break() })
-              const hi = min(1, lo.add(stride)).toVar()
-              const a = cloudMarchFraction(lo, gather).toVar()
-              const b = cloudMarchFraction(hi, gather).toVar()
-              // Jitter the sample inside each interval. Extinction uses its
-              // exact width, including the last partial interval.
-              along.assign(start.add(marchLen.mul(mix(a, b, jitter))))
-              stepHere = marchLen.mul(b.sub(a)).toVar()
-            } else {
-              const u = stepIndex.add(jitter).mul(invMarchStepsU).toVar()
-              along.assign(start.add(marchLen.mul(u.mul(float(1).sub(gather)).add(gather.mul(u).mul(u)))))
-              stepHere = marchLen.mul(float(1).sub(gather).add(gather.mul(u).mul(2))).mul(invMarchStepsU).toVar()
-            }
-            stepIndex.addAssign(1)
-            const distance = along.add(select(along.greaterThan(gapStart), gap, float(0))).toVar()
-            const point = origin.add(direction.mul(distance)).toVar()
-            // Fade erosion as the pixel grows across the fine wisps. The larger
-            // of the two widths wins so grazing rays aren't softened twice.
-            const across = clamp(distance.mul(pixelAngle).sub(4).mul(1 / 60), 0, 0.2).mul(footprint)
-            const sample = sampleDensityFull(point, max(stepBlur, across)).toVar()
-            const rho = sample.x
-            If(rho.greaterThan(0.001), () => {
+            const runStep = () => {
+              let stepHere: N
+              if (options.adaptive || useEmptySkip) {
+                const lo = stepIndex.mul(stride).toVar()
+                If(lo.greaterThanEqual(1), () => { Break() })
+                const hi = min(1, lo.add(stride)).toVar()
+                const a = cloudMarchFraction(lo, gather).toVar()
+                const b = cloudMarchFraction(hi, gather).toVar()
+                // Jitter the sample inside each interval. Extinction uses its
+                // exact width, including the last partial interval.
+                along.assign(start.add(marchLen.mul(mix(a, b, jitter))))
+                stepHere = marchLen.mul(b.sub(a)).toVar()
+              } else {
+                const u = stepIndex.add(jitter).mul(invMarchStepsU).toVar()
+                along.assign(start.add(marchLen.mul(u.mul(float(1).sub(gather)).add(gather.mul(u).mul(u)))))
+                stepHere = marchLen.mul(float(1).sub(gather).add(gather.mul(u).mul(2))).mul(invMarchStepsU).toVar()
+              }
+              stepIndex.addAssign(1)
+              const distance = along.add(select(along.greaterThan(gapStart), gap, float(0))).toVar()
+              const point = origin.add(direction.mul(distance)).toVar()
+              // Fade erosion as the pixel grows across the fine wisps. The larger
+              // of the two widths wins so grazing rays aren't softened twice.
+              const across = clamp(distance.mul(pixelAngle).sub(4).mul(1 / 60), 0, 0.2).mul(footprint)
+              const sample = sampleDensityFull(point, max(stepBlur, across)).toVar()
+              const rho = sample.x
+              If(rho.greaterThan(0.001), () => {
+                if (useEmptySkip) emptyStreak.assign(0)
               const h = sample.y
               // Tops open to the zenith, bases to the horizon's glow and the ground.
               const lower = float(1).sub(h).toVar()
@@ -1257,9 +1281,46 @@ export function cloudVolumeStrata(
                   shaded.assign(mix(illumination, hazeColour, haze))
                 })
               }
-              radiance.addAssign(shaded.mul(alpha).mul(transmission))
+              if (cb) {
+                const stepWeight = alpha.mul(transmission).toVar()
+                radiance.addAssign(shaded.mul(stepWeight))
+                hitDistSum.addAssign(distance.mul(stepWeight))
+                hitWeightSum.addAssign(stepWeight)
+              } else {
+                radiance.addAssign(shaded.mul(alpha).mul(transmission))
+              }
               transmission.mulAssign(float(1).sub(alpha))
             })
+            if (useEmptySkip) {
+              If(rho.lessThanEqual(0.001), () => {
+                emptyStreak.addAssign(1)
+                If(emptyStreak.greaterThanEqual(2), () => { inCloud.assign(0) })
+              })
+            }
+            }
+            if (useEmptySkip) {
+              const lo = stepIndex.mul(stride).toVar()
+              If(lo.greaterThanEqual(1), () => { Break() })
+              const didSkip = float(0).toVar()
+              If(allowSkip.and(inCloud.lessThan(0.5)), () => {
+                const hiC = min(1, lo.add(stride.mul(1.5))).toVar()
+                const aC = cloudMarchFraction(lo, gather).toVar()
+                const bC = cloudMarchFraction(hiC, gather).toVar()
+                const alongC = start.add(marchLen.mul(mix(aC, bC, 0.5))).toVar()
+                const distC = alongC.add(select(alongC.greaterThan(gapStart), gap, float(0))).toVar()
+                const coarseRho = sampleDensityCoarse(origin.add(direction.mul(distC)), float(0)).x
+                If(coarseRho.greaterThan(0.0005), () => {
+                  inCloud.assign(1)
+                  emptyStreak.assign(0)
+                }).Else(() => {
+                  stepIndex.addAssign(1.5)
+                  didSkip.assign(1)
+                })
+              })
+              If(didSkip.lessThan(0.5), runStep)
+            } else {
+              runStep()
+            }
           })
           // Close the early-out floor (< 0.02) smoothly to 0 so thick cumulus cores reach true
           // opacity 1.0 instead of permanently leaking ~2% of background sun/sky radiance (#699).
@@ -1295,11 +1356,38 @@ export function cloudVolumeStrata(
           })
         out.assign(vec4(radiance, float(1).sub(transmission)))
       })
+      if (options.upperLayer) {
+        const upper = options.upperLayer({
+          origin, direction, deckTop, deckStop, invR, radius, centre,
+          jitter: coords ? coords.rayJitter : marchOffset(), lowSun, lowDir, zenith, horizon, night, cirrusAltitude,
+        })
+        if (upper) {
+          const deckT = float(1).sub(out.a).clamp(0, 1).toVar()
+          const upperT = upper.transmission.clamp(0, 1).toVar()
+          const upperA = float(1).sub(upperT).toVar()
+          const aboveDeck = origin.y.greaterThan(deckTop)
+          const rad: N = aboveDeck.select(upper.radiance.add(out.rgb.mul(upperT)), out.rgb.add(upper.radiance.mul(deckT)))
+          out.assign(vec4(rad, float(1).sub(deckT.mul(upperT))))
+          if (cb && upper.hitDist) {
+            const wUpper: N = aboveDeck.select(upperA, upperA.mul(deckT))
+            hitDistSum.addAssign(upper.hitDist.mul(wUpper))
+            hitWeightSum.addAssign(wUpper)
+          }
+        }
+      }
     })
-    return out
+    return cb ? CloudMarchOut(out, packCloudHitInfo(hitDistSum, hitWeightSum)) : out
   }
-  if (surfaceView) return Fn(buildVolume)()
-  const target = rtt(Fn(buildVolume)(), null, null, { depthBuffer: false }).setResolutionScale(options.scale)
+  if (surfaceView) return Fn(() => buildVolume())()
+  if (hitDepthActive) {
+    return new CloudCheckerboardMarch(
+      options.scale,
+      cb => Fn(() => buildVolume(cb))(),
+      [depth],
+      checkerboardActive,
+    )
+  }
+  const target = rtt(Fn(() => buildVolume())(), null, null, { depthBuffer: false }).setResolutionScale(options.scale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
   return target
 }

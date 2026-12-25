@@ -191,6 +191,12 @@ export const postCloudFreshSmooth = defineParam({ id: 'post.cloudFreshSmooth', l
 export const postCloudHistoryAcrossResize = defineParam({ id: 'post.cloudHistoryAcrossResize', label: 'Cloud history kept across a change of size', group: g, scope: c, default: 0, min: 0, max: 1, step: 1 })
 /** Issue 709: how much of far cloud's new sample is its balanced neighbourhood mean, which cancels the march's 2x2 phase pattern (0 the raw sample as before; near cloud already takes the mean). */
 export const postCloudFarSmooth = defineParam({ id: 'post.cloudFarSmooth', label: 'Smooth the march pattern in far cloud', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+/** True transmittance-weighted hit-depth (`tHit`) + wind-advected cloud temporal reprojection (Track B). Off emits legacy shader. */
+export const postCloudHitReproject = defineParam<boolean>({ id: 'post.cloudHitReproject', label: 'Cloud true hit-depth and wind reprojection', group: g, scope: c, default: true, deferred: true })
+/** 2x2 rotating Bayer checkerboard cloud march with full-march on missing history (Track B). Off emits full-grid march. */
+export const postCloudCheckerboard = defineParam<boolean>({ id: 'post.cloudCheckerboard', label: 'Cloud 2x2 checkerboard temporal march', group: g, scope: c, default: true, deferred: true })
+/** 360-degree cloud-occluded crepuscular and anti-crepuscular volumetric shafts (Track B). Off emits legacy shader. */
+export const postCloudShafts360 = defineParam<boolean>({ id: 'post.cloudShafts360', label: '360-degree cloud-occluded volumetric shafts', group: g, scope: c, default: true, deferred: true })
 /** When Auto reduces effects, smooth the low resolution cloud pass over open sky (#709). */
 export const postCloudUpsample = defineParam({ id: 'post.cloudUpsample', label: 'Smooth reduced clouds', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
 export const postCloudDetailFootprint = defineParam({ id: 'post.cloudDetailFootprint', label: 'Fade fine detail in reduced clouds', group: g, scope: c, default: 0, min: 0, max: 2, step: 0.1 })
