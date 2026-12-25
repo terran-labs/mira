@@ -23,7 +23,7 @@ import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
 import { CAPYBARA_SIZE, planMire, type MirePlan } from './bank'
-import { capybara, capybaraPlace, chorus, frog, heron, ROUND, type Moment } from './motion'
+import { capybara, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
 
 /** How tall the grown capybara without a passenger stands, metres: measured on the drawn animal, 25 December 2026. */
 const CAPYBARA_TALL = .76
@@ -207,7 +207,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
   }
   const unregister = registerWildlifeSource(visit => {
     if (top.visible) for (const {actor,kind,label} of residents)
-      visit(actor.x,actor.y,actor.z,actor.radius,3.4,kind,label,true)
+      visit(actor.x,actor.y,actor.z,actor.radius,3.4,kind,label,true,interest.value)
   })
   const mark: WildlifeMark = {kind:'capybara',groupId:data.seed,x:0,z:0}
   const unmark = registerWildlifeMarkSource(emit => {

@@ -19,7 +19,7 @@ import { heronPads } from './models/heron'
 import { bankNormal, print, step } from './models/limb'
 import { wetCoat } from './skin'
 
-const interest = defineParam({
+export const interest = defineParam({
   id:'fauna.mireAttention', label:'Mire head turn distance (m)', group:'World: Animals',
   scope:'client', default:12, min:0, max:25, step:.5,
 })

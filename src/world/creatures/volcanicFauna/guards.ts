@@ -15,7 +15,7 @@ export interface Resident {
   moth: boolean
 }
 
-export function guardResidents(game: Game, residents: Resident[], size: number, mobile: boolean) {
+export function guardResidents(game: Game, residents: Resident[], size: number, mobile: boolean, looks: () => number) {
   const shields = residents.map(({ root, bounds, moth }) => {
     const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: false }
     return { root, bounds, moth, actor, state: createCreatureShieldState(), pulse: 0,
@@ -30,7 +30,7 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
     if (!faunaRange.value) return
     for (const { actor, moth } of shields) {
       visit(actor.x, actor.y, actor.z, actor.radius, moth ? 1 : 3, moth ? 'cinder-moth' : 'basalt-tortoise',
-        moth ? 'Cinder moths' : 'Basalt tortoises', true)
+        moth ? 'Cinder moths' : 'Basalt tortoises', true, moth ? 0 : looks())
     }
   })
   const unhear = onDisturbance((x, y, z, radius, _source, kind) => {

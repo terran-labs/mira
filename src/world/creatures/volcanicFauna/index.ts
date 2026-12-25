@@ -27,6 +27,9 @@ const glow = defineParam({ ...cosmetic, id: 'fauna.volcanicGlow', label: 'Volcan
 const beat = defineParam({ ...cosmetic, id: 'fauna.cinderBeat', label: 'Cinder moth wing speed', min: .5, max: 1.5 })
 const interest = defineParam({ ...cosmetic, id: 'fauna.tortoiseLook', label: 'Tortoise curiosity range', min: 0, max: 2 })
 
+/** How near a visitor has to be for a tortoise to look at them, metres. */
+const looks = () => 13 * interest.value
+
 /** How tall a tortoise of size 1 stands with its head up, metres: measured on the drawn animal, 25 December 2026. */
 const TORTOISE_TALL = 1.11
 
@@ -41,7 +44,7 @@ interface FamilyHandle {
 function notice(frame: FamilyPose, visitor: Visitor, vehicles: readonly WorldPerson[], size: number,
   t: number, dt: number, room: boolean) {
   const p = frame.body
-  const range = 13 * interest.value
+  const range = looks()
   let best = range * range, side = 0
   for (const v of vehicles) {
     const dx = wrapDelta(p.x, v.x, size), dz = wrapDelta(p.z, v.z, size)
@@ -102,7 +105,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
       residents.push({ root: wing.root, bounds: fit, moth: true })
     }
   }
-  const guards = guardResidents(game, residents, data.size, mobile)
+  const guards = guardResidents(game, residents, data.size, mobile, looks)
   markStaticCurveTree(top)
   let disposed = false, last = 0, shown = NaN
   function* warm(): Iterable<THREE.Mesh> {

@@ -207,7 +207,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
   }
   const unregister = registerWildlifeSource(visit => {
     if (active) for (const {actor,role} of animals) {
-      visit(actor.x,actor.y,actor.z,actor.radius,3.4,speciesIds[role],names[role],true)
+      visit(actor.x,actor.y,actor.z,actor.radius,3.4,speciesIds[role],names[role],true,watch.value)
     }
   })
   function dispose() {

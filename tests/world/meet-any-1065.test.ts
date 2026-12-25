@@ -21,6 +21,8 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
+import { wrapDelta } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 
 const T = 1_800_000_000
@@ -42,6 +44,35 @@ function worldOf(planet: RecipeId) {
   }
   return { fauna, ground, size: data.size }
 }
+
+// #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
+it('keeps a vehicle company beside every animal that notices one, on each world, and nowhere else', () => {
+  const quiet = new Set(['cinder-moth'])
+  for (const planet of ['alpine', 'ice', 'volcanic', 'desert', 'badlands', 'swamp'] as const) {
+    const { fauna, ground, size } = worldOf(planet)
+    try {
+      fauna!.update(1)
+      const all: { x: number; z: number; id: string; notices: number }[] = []
+      forEachWildlife((x, _y, z, _radius, _buffer, id, _label, _admirable, notices) => { all.push({ x, z, id: id!, notices }) })
+      expect(all.length, planet).toBeGreaterThan(0)
+      for (const { x, z, id, notices } of all) {
+        if (quiet.has(id)) expect(notices, id).toBe(0)
+        else expect(notices, `${id} says it notices nobody`).toBeGreaterThan(0)
+        if (notices) expect(wildlifeCompanyAt(x + notices * .5 - size, z + size, size), id).toBe(true)
+      }
+      // Sixty metres off, or further where that is still beside somebody, there is nobody to stay for.
+      const { x, z } = all[0], alone = Array.from({ length: 48 }, (_, i) => ({ x: x + 60 * (1 + (i >> 4)) * Math.cos(i * Math.PI / 8), z: z + 60 * (1 + (i >> 4)) * Math.sin(i * Math.PI / 8) }))
+        .find(p => all.every(a => Math.hypot(wrapDelta(a.x, p.x, size), wrapDelta(a.z, p.z, size)) >= 60))
+      expect(alone, `${planet}: no open ground`).toBeDefined()
+      expect(wildlifeCompanyAt(alone!.x, alone!.z, size), planet).toBe(false)
+      // And whoever opens a link to one is parked near enough to be left there.
+      for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) {
+        const start = meetReply(name, t => fauna!.whereabouts(name, t), T - MEET_LATER, ground)
+        expect(start?.position && wildlifeCompanyAt(start.position.x, start.position.z, size), `a link to ${name}`).toBe(true)
+      }
+    } finally { fauna?.dispose() }
+  }
+}, 120_000)
 
 describe('a link to an animal', () => {
   it('is offered only for one that its own world answers for', () => {
