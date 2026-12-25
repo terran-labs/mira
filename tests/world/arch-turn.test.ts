@@ -13,7 +13,7 @@ import type { Game } from '../../src/core/Game'
 import { showroomLights } from '../../src/vehicles/skins/showroomLights'
 import { type ArchMaterial, createArchMaterial } from '../../src/world/arch/archMaterial'
 import { StoneTurn, TURN_FRAME, TURN_SECONDS, turnOn, turnShown } from '../../src/world/arch/crossingTurn'
-import { createEnvironment } from '../../src/world/Environment'
+import { type Environment, createEnvironment } from '../../src/world/Environment'
 import { applyPlanet } from '../../src/world/planets'
 import { terminatorLive } from '../../src/world/sky/terminator'
 import type { Terrain } from '../../src/world/Terrain'
@@ -61,49 +61,57 @@ describe('the ring over the picture at a crossing', () => {
 
 describe('the light on a vehicle over the picture at a crossing', () => {
   const TILE = 2048
-  /** All that lights it, as it comes to the screen. */
-  const lit = ({ scene, renderer }: { scene: Scene; renderer: { toneMappingExposure: number } }) => {
-    const exposure = renderer.toneMappingExposure
+  /** All that lights it, as it comes to the screen: it stands where the camera does. */
+  const lit = ({ scene, camera, renderer }: { scene: Scene; camera: PerspectiveCamera; renderer: { toneMappingExposure: number } }, env: Environment) => {
+    const exposure = renderer.toneMappingExposure, left = env.terrainShade.lightLeft(camera.position)
     const sun = scene.children.find((c): c is DirectionalLight => c instanceof DirectionalLight)!
     const sky = scene.children.find((c): c is HemisphereLight => c instanceof HemisphereLight)!
     const hull = showroomLights, vector = (v: unknown) => (v as Vector3).toArray()
+    const under = (share: number, ...colours: (readonly number[])[]) => colours.flat().map(v => v * share)
     return {
       exposure, lamps: scene.userData.headlightLevel as number,
-      colours: [...terminatorLive.camLight, ...sun.color.toArray(), ...sky.color.toArray(), ...sky.groundColor.toArray(), ...vector(hull.sunColor.value), ...vector(hull.skyRimColor.value)].map(v => v * exposure),
+      shaded: left.sun < 1,
+      colours: [
+        ...under(left.sun, terminatorLive.camLight, sun.color.toArray()), ...under(left.sky, sky.color.toArray(), sky.groundColor.toArray()),
+        ...vector(hull.sunColor.value), ...vector(hull.skyRimColor.value),
+      ].map(v => v * exposure),
       toLight: [sun.position.clone().normalize(), (hull.sunDir.value as Vector3).clone()],
     }
   }
-  /** From Alpine at noon to a Desert ring `place` metres round that planet, where it is another hour. `hold` false: as if there were no crossing. */
-  const cross = (place: number, hold: boolean) => {
+  /**
+   * From Alpine at noon to a Desert ring `place` metres round that planet, where it is another hour. `hold` false: as if
+   * there were no crossing. `hill` true: the near ring stands in a pit too deep for the noon sun.
+   */
+  const cross = (place: number, hill: boolean, hold: boolean) => {
     const saved = params.snapshot('all')
     const world = (id: string) => {
       applyPlanet(id, 4, { timeOfDay: 12 })
-      params.applySnapshot({ 'sun.dayLength': 0, 'sun.spatialScale': 1, 'sky.lobbyCelestial': 0, 'light.landShadow': 0 })
+      params.applySnapshot({ 'sun.dayLength': 0, 'sun.spatialScale': 1, 'sky.lobbyCelestial': 0, 'light.landShadow': Number(hill) })
     }
-    params.set('light.landShadow', 0)
+    params.set('light.landShadow', Number(hill))
     const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
-    const env = createEnvironment(game as unknown as Game, { size: TILE, heightAt: () => 0 } as unknown as Terrain)
+    const env = createEnvironment(game as unknown as Game, { size: TILE, heightAt: (x: number, z: number) => hill && Math.abs(Math.hypot(x, z) - 60) < 20 ? 400 : 0 } as unknown as Terrain)
     try {
       world('alpine')
       for (let i = 0; i < 3; i++) env.update!(1 / 60, 0)
-      const near = lit(game)
+      const near = lit(game, env)
       world('desert')
-      if (hold) env.holdLight(true)
+      if (hold) env.holdLight(game.camera.position)
       env.update!(0.25, 0)
       params.set('gfx.shadowQuality', 1)
       env.update!(0.25, 0)
-      const held = lit(game), turn = new Matrix4().makeRotationY(2).setPosition(place, 3, -7)
+      const held = lit(game, env), turn = new Matrix4().makeRotationY(2).setPosition(place, 3, -7)
       game.camera.position.x = place
       if (!hold) env.resumeVisualClock(false)
-      env.holdLight(false, turn)
-      const carried = lit(game)
+      env.holdLight(null, turn)
+      const carried = lit(game, env)
       env.update!(0.25, 0)
-      const frames = [lit(game)]
+      const frames = [lit(game, env)]
       for (let i = 0; i < 40; i++) {
         // A setting changed on the way makes the sky's light anew.
-        if (i === 5) params.set('light.landShadow', 1)
+        if (i === 5) params.set('light.landShadow', Number(!hill))
         env.update!(1 / 60, 0)
-        frames.push(lit(game))
+        frames.push(lit(game, env))
       }
       return { near, held, carried, frames, turn }
     } finally {
@@ -113,8 +121,11 @@ describe('the light on a vehicle over the picture at a crossing', () => {
   }
   const alike = (a: readonly number[], b: readonly number[], what: string) => a.forEach((v, i) => expect(Math.abs(v - b[i]), `${what} ${i}: ${v} and ${b[i]}`).toBeLessThan(1e-5 * (1 + Math.abs(v))))
 
-  it.each([['noon', 0], ['dusk', TILE / 4], ['midnight', TILE / 2]])('stays until it is carried over, and goes to the far world\'s own without a step: %s there', (_hour, place) => {
-    const { near, held, carried, frames, turn } = cross(place, true), own = cross(place, false)
+  it.each([
+    ['noon there', 0, false], ['dusk there', TILE / 4, false], ['midnight there', TILE / 2, false], ['midnight there, out of a hill\'s shade', TILE / 2, true],
+  ])('stays until it is carried over, and goes to the far world\'s own without a step: %s', (_way, place, hill) => {
+    const { near, held, carried, frames, turn } = cross(place, hill, true), own = cross(place, hill, false)
+    expect(near.shaded).toBe(hill)
     // The far world's own light over the near ring is another one, and is never shown.
     expect(own.held.colours).not.toEqual(near.colours)
     alike(held.colours, near.colours, 'held')
