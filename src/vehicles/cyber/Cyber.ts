@@ -20,7 +20,7 @@ import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
-import { createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
+import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import { gripAt } from '../surfaceGrip'
 import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
@@ -875,7 +875,7 @@ export class Cyber extends Vehicle {
       const rig = steerRig(this.steerInput, crabCmd, horizSpeed, wheelbase, Math.max(1, gravity), STEER_LIMITS, STEER_OUT)
       // Side-lying omni-tire cooperative steering (#1270): align rear wheels in-phase with the fronts
       // (up to crab-steer reach, held across brief climbing hops) so all biting tyres roll upright together.
-      if (!build.isTracks && r11 < SHOULDER_TILT && (this.omniTireContacts > 0 || this.omniContactHold > 0)) {
+      if (!build.isTracks && r11 < OMNI_SUSPENSION_HANDOFF + 0.04 && (this.omniTireContacts > 0 || this.omniContactHold > 0)) {
         const rearLim = (build.is6x6 ? build.rearSteerDeg : Math.min(22, build.maxSteerDeg)) * (Math.PI / 180)
         rig.rear = clamp(rig.front, -rearLim, rearLim)
       }

@@ -63,7 +63,7 @@ const OMNI_MOTOR_PULL = DEFAULT_MOTOR.pull * 2.8
  * `solveOmniTireContacts` prevents full-bump-stop vertical strut slams at `toi = 0` during rollover
  * and self-righting while leaving all upright driving (including steep 55 deg ramps) untouched.
  */
-export const OMNI_SUSPENSION_HANDOFF = 0.48
+export const OMNI_SUSPENSION_HANDOFF = 0.54
 
 /** Effective `groundMin` shared by downward suspension and omni-angle tire contacts. */
 export function omniSuspensionGroundMin(legacyGroundMin: number): number {

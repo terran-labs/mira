@@ -47,7 +47,7 @@ import { finStability, type FinOut, type FinState, type FinTune } from './chassi
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
 import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
-import { createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from './chassis/OmniTireContact'
+import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from './chassis/OmniTireContact'
 import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
@@ -1397,7 +1397,7 @@ export class MiraBuggy extends Vehicle {
     // Side-lying omni-tire cooperative steering (#1270): when lying on a side in tire contact
     // (wings folded, non-tracked), align rear wheels in-phase with the fronts so all 4 wheels
     // exert righting torque in the same roll direction instead of cancelling out in yaw.
-    if (ub.r11 < 0.45 && (this.omniTireContacts > 0 || this.omniContactHold > 0) && !this.areWingsOpen && !crabbing && (this.chassis.dualRayReach ?? 0) === 0) {
+    if (ub.r11 < OMNI_SUSPENSION_HANDOFF + 0.04 && (this.omniTireContacts > 0 || this.omniContactHold > 0) && !this.areWingsOpen && !crabbing && (this.chassis.dualRayReach ?? 0) === 0) {
       targetRear = targetFront
     }
     if (this.chassis.maxSteerDeg !== undefined) {

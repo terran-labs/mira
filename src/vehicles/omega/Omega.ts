@@ -44,7 +44,7 @@ import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../c
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
-import { createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
+import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import type { Terrain } from '../../world/Terrain'
 import {
   omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaFrontBrakeBias, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
@@ -824,7 +824,7 @@ export class Omega extends Vehicle {
     // Side-lying omni-tire cooperative steering (#1270): when lying on a side in tire contact
     // (with brief hold across climbing hops), steer rear wheels in-phase up to the crab-steer cap
     // so front and rear tyres exert symmetric righting torque without spinning the truck in yaw.
-    if (!isTracks && r11 < SHOULDER_TILT && (this.omniTireContacts > 0 || this.omniContactHold > 0)) {
+    if (!isTracks && r11 < OMNI_SUSPENSION_HANDOFF + 0.04 && (this.omniTireContacts > 0 || this.omniContactHold > 0)) {
       const rearLim = crabCapDeg * Math.PI / 180
       STEER.rear = clamp(STEER.front, -rearLim, rearLim)
       if (this.airReach > 0) AIR_STEER.rear = clamp(AIR_STEER.front, -rearLim, rearLim)
