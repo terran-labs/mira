@@ -559,12 +559,26 @@ const cargoProfiles = {
   2: { bays: 3, rise: 0, thickness: .072, metal: 'matte', flutes: 3 },
   3: { bays: 2, rise: -.115, thickness: .038, metal: 'accent', flutes: 2 },
 }
+const cargoProfile = cargoStudy === '1' || cargoStudy === '2' || cargoStudy === '3' ? cargoProfiles[cargoStudy] : null
+
+/** Close the sight line through the front wheel wells on the six-wheel shell.
+ * The drive housing stops inside the full steering sweep on both sides. */
+function frontDriveHousing(parts: StockParts, spec: OmegaShapeSpec) {
+  const x = spec.wellDepth(true)
+  const axle = spec.axles[0], r = spec.wheelRadius
+  const top = spec.archHeight(axle) + 0.04, base = spec.restHub
+  parts.rings('matte', [-x, x].map(side => [
+    [side, axle - r, top], [side, axle + r, top],
+    [side, axle + r, base + 0.15], [side, axle + r - 0.15, base - 0.08],
+    [side, axle - r + 0.12, base - 0.08], [side, axle - r, base + 0.05],
+  ]), 28)
+}
 
 /** Echo the stamped vents in the rear post along the tandem wheel opening.
  * Use the body crease below the glass, clear of both the rear door and liftgate. */
 function cargoTrim(parts: StockParts, spec: OmegaShapeSpec, side: number) {
-  if (cargoStudy !== '1' && cargoStudy !== '2' && cargoStudy !== '3') return
-  const profile = cargoProfiles[cargoStudy]
+  const profile = cargoProfile
+  if (!profile) return
   const from = spec.axles[1] + .29, to = spec.axles[2] - .42
   const station = (t: number) => {
     const along = mix(from, to, t), height = .313 + (t - .5) * profile.rise
@@ -667,6 +681,7 @@ export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false)
   fixedRoof(parts, spec)
   if (hybrid) {
     // The mounted hybrid already has control arms that follow each wheel hub.
+    if (spec.build === 3 && cargoProfile) frontDriveHousing(parts, spec)
     for (const side of [-1, 1]) cargoSail(parts, spec, side)
   } else {
     runningGear(parts, spec)
