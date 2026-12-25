@@ -41,6 +41,34 @@ export function farLines(over: number, flat: number, deck: number, farRadius: nu
   }
 }
 
+/** Pixels a redrawn picture is given for each one it covers on screen, and between how few and how many it is left as it is; never under so many. */
+const FIT = 1.25, FIT_LEAST = 1.1, FIT_MOST = 1.5, FIT_FLOOR = 32
+
+/**
+ * How many pixels, across and down, a redrawn picture needs so that none of the opening's pixels on
+ * screen goes without its own, and few are drawn that nobody sees: an opening 100 m off is a tenth of
+ * the screen. Written into `size`, which holds the size it had. That is kept while it still serves, so an
+ * eye that sways does not change the picture's grain.
+ *
+ * `points`: nine of the opening, three by three, each as its two tangents from straight through it and
+ * its two places on screen in pixels. `wide`, `high`: the picture's window, in tangents.
+ */
+export function farPictureFit(points: ArrayLike<number>, wide: number, high: number, most: readonly [number, number], size: [number, number]): void {
+  let across = 0, down = 0
+  // Pixels for each unit of tangent, where they stand closest: the near side of an opening seen aslant.
+  const dense = (i: number, j: number, tangent: number): number =>
+    Math.hypot(points[j * 4 + 2] - points[i * 4 + 2], points[j * 4 + 3] - points[i * 4 + 3]) / Math.max(Math.abs(points[j * 4 + tangent] - points[i * 4 + tangent]), 1e-6)
+  for (let i = 0; i < 9; i++) {
+    if (i % 3 < 2) across = Math.max(across, dense(i, i + 1, 0))
+    if (i < 6) down = Math.max(down, dense(i, i + 3, 1))
+  }
+  const need = [across * wide, down * high]
+  for (let k = 0; k < 2; k++) {
+    if (size[k] <= most[k] && size[k] >= Math.min(most[k], need[k] * FIT_LEAST) && size[k] <= Math.max(FIT_FLOOR, need[k] * FIT_MOST)) continue
+    size[k] = Math.min(most[k], Math.max(FIT_FLOOR, Math.ceil(need[k] * FIT)))
+  }
+}
+
 /** How steeply down the horizon of level ground at height `y` lies, seen from `over` metres above it. 0 on a flat world. */
 export function horizonFall(over: number, radius: number, y: number): number {
   if (!Number.isFinite(radius) || !(radius > 0) || !(over > 0)) return 0

@@ -374,9 +374,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
   // World arch (#993, src/world/arch/FarView.ts): how the other world in the opening is produced. 0 painted
-  // once into a cube, 1 a 256 px picture redrawn about ten times a second, 2 a 512 px picture every frame.
+  // once as three layers by distance, 1 a small picture redrawn about ten times a second, 2 one redrawn every frame.
   // Nothing is generated or drawn until a player is near the arch and looking at it.
   'arch.farView': [0, 0, 1, 1, 2, 2],
+  // The widest the redrawn picture is made, pixels (half of it at the low rate). No more of it is drawn than the opening covers on screen.
+  'arch.farPixels': [512, 512, 512, 512, 512, 512],
   // How the painted far view is painted: through four samples a pixel (28 MB held while painting, then freed).
   'arch.farPaint': [1, 1, 1, 1, 1, 1],
 }

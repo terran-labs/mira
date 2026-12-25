@@ -5,7 +5,7 @@
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { PerspectiveCamera, Scene, Vector3, WebGPUCoordinateSystem, type Material, type Mesh, type WebGPURenderer } from 'three/webgpu'
+import { GLSLNodeBuilder, PerspectiveCamera, Scene, Vector3, WGSLNodeBuilder, WebGPUCoordinateSystem, type Material, type Mesh, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -18,7 +18,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
-import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
 import { FarView } from '../../src/world/arch/FarView'
 import { FAR_GRADE_SIDE, gradeCube, graded, packFar, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
@@ -28,17 +28,19 @@ import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buil
 import { FAR_DAY_SHARE, emptyFarDay, farDaySteps } from '../../src/world/arch/farAir'
 import { FAR_LAYERS, FAR_PAINT_PIECES, farWorldRows } from '../../src/world/arch/farLayers'
 import { copyFarHour, emptyFarHour, readFarHour, slideAir, slideNumbers, slideSky } from '../../src/world/arch/farHour'
+import { FarPool } from '../../src/world/arch/farPool'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { luminance } from '../../src/world/sky/skyMath'
 import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo } from '../../src/world/arch/farWorld'
-import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
+import { archFarView, archShimmer, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import { FarStandingBuilder, addFarBase } from '../../src/world/arch/farStanding'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from '../../src/world/architecture/archetypes'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { wrapCoord } from '../../shared/wrap'
+import { buildStages, shaderScopeErrors, wgslReservedKeywordErrors } from '../lib/shaderScope'
 
 // Each far world also generates the destination's full ground to find its arch site: seconds, not milliseconds, on a busy machine.
 vi.setConfig({ testTimeout: 180_000 })
@@ -572,6 +574,34 @@ describe('world arch opening and tiers', () => {
     expect(Math.max(...o.indices)).toBeLessThan(count)
   })
 
+  it('draws the far world with a pixel for each the opening covers, and shows the part it drew', () => {
+    const screen = { x: 1920, y: 1080 }
+    const renderer = Object.assign(stubRenderer(), { getDrawingBufferSize: (to: { set(x: number, y: number): unknown }) => to.set(screen.x, screen.y) })
+    const view = new FarView({ renderer, tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true, curve: false })
+    const camera = new PerspectiveCamera(60, screen.x / screen.y, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const { plane, uPart } = view as unknown as { plane: RenderTarget; uPart: { value: { x: number; y: number } } }
+    const look = (x: number, z: number): void => { camera.position.set(x, 3, z); camera.lookAt(0, 6.5, 0); camera.updateMatrixWorld(); view.update(camera, pose, 1 / 60) }
+    const place = (x: number): number => new Vector3(x, 6.5, 0).project(camera).x * screen.x / 2
+    view.setDestination({ recipe: 'desert', seed: 7 })
+    const sizes: string[] = []
+    for (const [x, z] of [[0, 120], [0, 60], [40, 40], [0, 20], [12, 12], [0, 30], [0, 90]]) {
+      look(x, z)
+      const { drawnWide, drawnHigh } = view.stats, covers = Math.abs(place(ARCH_OPENING_WIDTH / 2) - place(-ARCH_OPENING_WIDTH / 2))
+      sizes.push(`${Math.hypot(x, z).toFixed(0)} m ${drawnWide}x${drawnHigh} for ${covers.toFixed(0)}`)
+      // Fewer, and the far world is a blur in a sharp ring.
+      expect(drawnWide).toBeGreaterThanOrEqual(Math.min(plane.width, Math.floor(covers)))
+      // Read from another part than was drawn, it is shifted, or stretched, or empty at an edge.
+      expect([plane.viewport.x, plane.viewport.y, plane.viewport.z, plane.viewport.w]).toEqual([0, 0, drawnWide, drawnHigh])
+      expect([uPart.value.x * plane.width, uPart.value.y * plane.height].map(Math.round)).toEqual([drawnWide, drawnHigh])
+      // A camera that breathes at rest does not change the picture's grain back and forth.
+      const grains = new Set([`${drawnWide}x${drawnHigh}`])
+      for (let i = 0; i < 8; i++) { look(x, z * (i % 2 ? 1.01 : 0.99)); grains.add(`${view.stats.drawnWide}x${view.stats.drawnHigh}`) }
+      expect(grains.size).toBeLessThanOrEqual(3)
+    }
+    console.info(`world arch far picture: ${sizes.join(', ')}`)
+    view.dispose()
+  })
+
   it('paints once on every phone level: a phone never redraws another world each frame', () => {
     for (let level = 0; level <= 5; level++) {
       const cell = presetCell(archFarView.def.id, level as 0, 'mobile')
@@ -579,6 +609,74 @@ describe('world arch opening and tiers', () => {
     }
     // Desktop levels each name a tier the far view knows.
     for (let level = 0; level <= 5; level++) expect([0, 1, 2]).toContain(Number(presetCell(archFarView.def.id, level as 0, 'desktop')))
+  })
+})
+
+describe('world arch surface', () => {
+  const still = { coming: null, held: false, off: 25, speed: 0, left: 0, calm: false }
+
+  it('is nothing at all at strength 0, whatever passes', () => {
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true, curve: false })
+    const { uPool, uShimmer, uWin } = view as unknown as Record<'uPool' | 'uShimmer' | 'uWin', { value: { toArray(): number[]; w: number } }>
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const look = (z: number): void => { camera.position.set(0, 3, z); camera.updateMatrixWorld(); view.update(camera, pose, 1 / 60) }
+    view.setDestination({ recipe: 'desert', seed: 7 })
+    try {
+      // It is there to begin with, and what it leans to see past the opening's edge is in the picture.
+      for (let i = 0; i < 120; i++) look(25)
+      expect(Math.min(...uPool.value.toArray())).toBeGreaterThan(0)
+      const wide = uWin.value.toArray()[0]
+      params.set(archShimmer.def.id, 0)
+      view.shimmer({ x: 2, y: 1, z: 0 })
+      for (let i = 0; i < 30; i++) { look(25 - i * 0.4); expect([...uPool.value.toArray(), uShimmer.value.w]).toEqual([0, 0, 0]) }
+      look(25)
+      expect(uWin.value.toArray()[0]).toBeGreaterThan(wide)
+    } finally { params.set(archShimmer.def.id, archShimmer.def.default); view.dispose() }
+  })
+
+  it('is gone before a vehicle is at the plane, without a jump, and comes back slowly after', () => {
+    // The plain picture takes the screen at the plane: whatever of the surface is left there vanishes in one frame.
+    for (const speed of [2, 8, 16, 30, 60]) for (const dt of [1 / 60, 1 / 20]) {
+      const pool = new FarPool()
+      let metres = speed * 4, was = Infinity
+      for (; metres > 0; metres -= speed * dt) {
+        pool.step(dt, 1, { ...still, coming: metres / speed, off: metres + 8, speed })
+        if (was < Infinity) expect(was - pool.mirror, `at ${speed} m/s`).toBeLessThan(0.3)
+        was = pool.mirror
+      }
+      expect([pool.mirror, pool.lean], `at ${speed} m/s`).toEqual([0, 0])
+      pool.step(dt, 1, { ...still, coming: 0, held: true })
+      expect([pool.mirror, pool.lean]).toEqual([0, 0])
+      pool.step(1 / 60, 1, still)
+      expect(pool.mirror).toBeLessThan(0.1)
+      for (let i = 0; i < 240; i++) pool.step(1 / 60, 1, still)
+      expect(pool.mirror).toBeGreaterThan(0)
+    }
+    // A car that turns in at the last moment.
+    const late = new FarPool()
+    late.step(1 / 60, 1, still)
+    expect(late.mirror).toBeGreaterThan(0)
+    late.step(1 / 60, 1, { ...still, coming: 0.3 })
+    expect([late.mirror, late.lean]).toEqual([0, 0])
+  })
+
+  it('lies still for a player who asked for less motion', () => {
+    const pool = new FarPool()
+    pool.step(1 / 60, 1, { ...still, calm: true })
+    const beat = [...pool.beat]
+    for (let i = 0; i < 60; i++) pool.step(1 / 60, 1, { ...still, calm: true, speed: 30, left: 1, off: 10 })
+    expect(pool.lean).toBe(0)
+    expect(pool.beat).toEqual(beat)
+  })
+
+  it('gives the opening a shader both backends take', () => {
+    for (const tier of [FAR_VIEW_PAINTED, FAR_VIEW_LIVE] as const) {
+      const view = new FarView({ renderer: stubRenderer(), tier: () => tier, worker: false, holdGround: true, curve: false })
+      const wgsl = buildStages(view.apertureMesh, WGSLNodeBuilder), glsl = buildStages(view.apertureMesh, GLSLNodeBuilder)
+      expect([...shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), ...wgslReservedKeywordErrors(wgsl.fragment)]).toEqual([])
+      expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
+      view.dispose()
+    }
   })
 })
 
