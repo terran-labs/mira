@@ -85,6 +85,17 @@ export function diveNightShare(flight: number, siteSun: number): number {
   if (!Number.isFinite(flight) || !Number.isFinite(siteSun)) return 0
   return fifth((flight - DIVE_NIGHT_FROM) / DIVE_NIGHT_RISE) * fifth((DIVE_NIGHT_DAY - siteSun) / DIVE_NIGHT_SPAN)
 }
+/** How fast the dive's night light goes once no flight carries it, per second: the rate the dive's own light fades at. */
+export const DIVE_NIGHT_FADE = 1.5
+/**
+ * The share a frame after a flight has ended or been cut short (a failed entry, a lost context,
+ * a panel opening over the dive): it only ever falls, by no more than the fade allows in that
+ * frame, so the world on screen never steps darker (#1082).
+ */
+export function diveNightFade(share: number, seconds: number): number {
+  if (!Number.isFinite(share) || !Number.isFinite(seconds)) return 0
+  return Math.max(0, Math.min(1, share) - DIVE_NIGHT_FADE * Math.max(0, seconds))
+}
 
 /** The spring's rate for a settle time: critically damped, 1% left after about 6.6 / omega. */
 export const returnOmega = (seconds: number) => 6.64 / Math.max(0.1, seconds)

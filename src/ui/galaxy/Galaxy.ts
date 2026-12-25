@@ -39,7 +39,7 @@ function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmar
 import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hoverGlowSpeed } from './hoverGlow'
 import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
-import { diveNight, diveNightShare, cameraEaseTime, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, selectFraming, selectPitch, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
+import { diveNight, diveNightFade, diveNightShare, cameraEaseTime, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, selectFraming, selectPitch, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { c2Omega, c2Redirect, c2Rest, c2Settled, c2SpringStep, type C2State } from './cameraEase'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
@@ -3769,7 +3769,7 @@ export class Galaxy {
     // An opening cut short here must not leave the lobby's controls held back.
     if (this.opening) { clearOpeningCue(); this.opening = null; this.chrome(null) }
     // A finished or abandoned drop does not outlive the context: the next showing starts clean.
-    this.home()
+    this.home(); this.diveNightNow = 0
     this.logo?.dispose(); this.logo = null; this.options.onLogo?.(false)
     this.markOverlay?.remove(); this.markOverlay = null
     this.markCrisp?.dispose(); this.markCrisp = null
@@ -4076,8 +4076,9 @@ export class Galaxy {
     }
     if (!this.flight) {
       this.dive = Math.max(0, this.dive - 1.5 * this.step)
-      // The dive's night light never outlasts the dive's own light.
-      this.diveNightNow = Math.min(this.diveNightNow, this.dive)
+      // With no flight to carry it the dive's night light fades at the dive's own rate. A flight cut
+      // short zeroes the dive's light at once (home), and the world is still large on screen then.
+      this.diveNightNow = diveNightFade(this.diveNightNow, this.step)
       if (this.dive <= 0 && this.chosen < 0) this.diveLook = null
     }
     const cp = Math.cos(this.pitch), eye: Vec = [this.target[0] + Math.sin(this.yaw) * cp * this.reach, this.target[1] + Math.sin(this.pitch) * this.reach, this.target[2] + Math.cos(this.yaw) * cp * this.reach]
