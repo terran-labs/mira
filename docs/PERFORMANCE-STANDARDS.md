@@ -416,7 +416,10 @@ any material: its 64 by 64 map is a corner of the cave sky access texture. A wet
 near something registered reads that map once; elsewhere it is one uniform test. The map is sent as a block,
 never with the whole texture. Measured in headless Chrome on the Nexus Mac, main
 thread per send, 24 December 2026: 0.018 ms on WebGPU and 0.003 ms on WebGL 2, against 0.79 ms and 0.19 ms
-for the whole texture. The read's cost under water and on a phone is not measured yet.
+for the whole texture. Redrawing the map comes before that send, on the main thread, each time the camera crosses into
+another 2 m cell. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the median, 0.15 ms at the 95th
+percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
+25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
 
 **Alpine redwoods (#1044, 24 December 2026).** Measured from the generated meshes at
 unit scale. Each cell gives triangles / vertices. Near includes the middle mesh and
