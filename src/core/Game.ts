@@ -1438,17 +1438,20 @@ export class Game {
    * level it enters at. Cinematic, whose pipelines were built in one draw, held one return for 57 s
    * (Nexus, WebGPU, shaders new to the machine, 25 December 2026).
    *
-   * Phones wait for a measurement on a real one: High is over the reference phone's budget in Chrome,
-   * and a browser there reports no thermal status to hold a climb back.
+   * Phones and tablets wait for a measurement on a real one: High is over the reference phone's budget
+   * in Chrome, and a browser on either reports no thermal status to hold a climb back.
    */
   private async takeEntryClimb(): Promise<void> {
-    if (!this.holdDraws || !this.rebuiltUnplayed || deviceClassSync() === 'phone') return
+    if (!this.holdDraws || !this.rebuiltUnplayed || deviceClassSync() !== 'desktop') return
     if (!this.quality.pendingClimbReady() || !this.quality.takePendingClimb()) return
     // From here a crash is this level's: marked before anything is built for it (finishLoad clears it).
     this.quality.beginEntryLoad()
     longFrames.event('Climb at entry')
     this.quality.settleCoveredPostBudget()
-    for (const system of this.systems) system.prepareClimb?.(true)
+    // One system's failure must not cost the entry its preparation: it is built when drawn instead.
+    for (const system of this.systems) {
+      try { system.prepareClimb?.(true) } catch (error) { console.warn('System climb preparation failed', systemName(system), error) }
+    }
     // The systems take the new level up in their own updates. The covered loop does not tick every frame.
     const from = this.frames
     for (let i = 0; i < 60 && this.frames < from + 2; i++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))

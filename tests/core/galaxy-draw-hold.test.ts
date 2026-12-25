@@ -472,9 +472,47 @@ it('gives the same world back at the level it was left, and keeps the climb', as
   expect(governor).toEqual({ level: 3, pendingLevel: null })
 })
 
-it('does not climb on a phone', async () => {
-  vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36', maxTouchPoints: 5 })
+it.each([
+  ['phone', 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'],
+  ['tablet', 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'],
+])('does not climb on a %s', async (_device, userAgent) => {
+  vi.stubGlobal('navigator', { userAgent, maxTouchPoints: 5 })
   const { governor, enter } = earnedClimb()
   await enter(true)
   expect(governor).toEqual({ level: 2, pendingLevel: 3 })
+})
+
+it('prepares the world even when one system cannot take up the new level', async () => {
+  const { game, phases, enter } = earnedClimb(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  game.systems.unshift({ prepareClimb() { throw new Error('no room') } })
+  await enter(true)
+  expect(warn).toHaveBeenCalledOnce()
+  expect(phases).toContain('systems true')
+  expect(phases.at(-1)).toMatch(/^warm 3 /)
+})
+
+it('counts a world as another one from its rebuild until a frame of play has shown it', () => {
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} }
+  vi.stubGlobal('window', { localStorage: storage, sessionStorage: storage, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true })
+  vi.stubGlobal('document', { hidden: false, addEventListener() {}, removeEventListener() {} })
+  vi.stubGlobal('location', { search: '' })
+  const game = new Game({ width: 1, height: 1, style: {} } as HTMLCanvasElement) as unknown as {
+    quality: { onTerrain: (terrain: object) => void; frame: () => void; dispose(): void }
+    renderer: object; rebuiltUnplayed: boolean; last: number; view: () => string; worldDrawDue: () => boolean; step(): void
+  }
+  let rebuild = () => {}, view = 'lobby'
+  game.quality.onTerrain({ onRegenerate: (fn: () => void) => { rebuild = fn } })
+  game.quality.frame = () => {}
+  game.renderer = { info: { render: { drawCalls: 0, triangles: 0 } }, getPixelRatio: () => 1 }
+  game.view = () => view
+  game.worldDrawDue = () => false
+  const frame = () => { game.last = performance.now(); game.step() }
+  expect(game.rebuiltUnplayed).toBe(false)
+  rebuild()
+  frame()
+  expect(game.rebuiltUnplayed).toBe(true)
+  view = 'playing'
+  frame()
+  expect(game.rebuiltUnplayed).toBe(false)
+  game.quality.dispose()
 })
