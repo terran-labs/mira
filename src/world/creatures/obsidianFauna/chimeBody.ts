@@ -235,20 +235,23 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
 
   for (const [i,{ s, upper, lower, foot, toes }] of b.legs.entries()) {
     const z = s*span*.66, k = h - thigh
-    body.over(strand(root,hip,[link(upper,h,.099),link(lower,k,.134),link(foot,heel,.106),link(toes,sole+.071,.049)]))
+    // At full flexion a narrow blend reverses the inside rows of the
+    // knee and hock. Carry the turn out over the tapered shafts.
+    body.over(strand(root,hip,[link(upper,h,.099),link(lower,k,.21),link(foot,heel,.178),link(toes,sole+.071,.066)]))
     body.limb(hips[i], [[0,h-.049,z,w*.703,w*.512],
       [.003,h-.137,z,w*.697,w*.464],[.013,k+.124,z,.04+w*.18,.032+w*.15],
-      [.015,k+.057,z,.066,.058],[.014,k,z,.082,.064],[.004,k-.06,z,.068,.057],
-      [-.016,k-.139,z,.071,.061],[-.02,heel+.14,z,.042,.036],
-      [-.018,heel+.056,z,.045,.04],[-.012,heel,z,.066,.052],
+      [.015,k+.057,z,.073,.06],[.014,k,z,.081,.066],[.004,k-.06,z,.072,.06],
+      [-.013,k-.139,z,.068,.059],[-.02,heel+.14,z,.042,.036],
+      [-.018,heel+.056,z,.053,.044],[-.014,heel,z,.064,.052],
       [0,heel-.075,z,.04,.035],[0,sole+.19,z,.033,.03],[.003,sole+.072,z,.052,.063]],
       (_, top, _side, t) => mix(plum, basalt, .49 + .42 * top + .5 * t), { rings:11 })
     body.over(fixed(root,toes))
     body.oval([.005,sole+.055,z],[.082,.055,.075],basalt,0,8)
     // A counter-toe and three splayed toes rise at the joint and curl
     // down to separate pads. Nothing projects below the contact plane.
-    body.tube([[.01,sole+.063,z,.037],[-.054,sole+.064,z,.031],[-.112,sole+.032,z,.026],
-      [-.148,sole+.024,z,.016]], basalt,7,1)
+    body.tube([[.01,sole+.063,z,.037],[-.054,sole+.064,z,.031],[-.108,sole+.033,z,.027],
+      [-.135,sole+.022,z,.022],[-.148,sole+.017,z,.011]],
+      p => { p.y = Math.max(sole, p.y); return basalt },7,1)
     for (const d of [-1,0,1]) {
       const x = .289-.073*Math.abs(d)
       body.tube([[.002,sole+.058,z+d*.034,.034],[.067,sole+.07,z+d*.072,.033],

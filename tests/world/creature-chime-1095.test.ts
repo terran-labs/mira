@@ -142,6 +142,19 @@ describe.each(['adult','child','elder'] as const)('Chime %s', age => {
       expect(onset[1]).toBeLessThan(onset[2])
       expect(Number.isFinite(onset[2])).toBe(true)
       expect(c.response.length()).toBeCloseTo(0)
+      // The bird can read a fixed point ahead while its pelvis rolls.
+      // Check both the root-relative head and the direction of its muzzle.
+      c.pose('walk',0,0)
+      const skull = head.getWorldPosition(new Vector3())
+      const facing = head.getWorldQuaternion(new Quaternion())
+      let headRange = 0, sway = 0
+      for (let i = 1; i <= 48; i++) {
+        c.pose('walk',i%3,i*f.beat/48)
+        headRange = Math.max(headRange, head.getWorldPosition(p).sub(c.bones.root.position).distanceTo(skull))
+        sway = Math.max(sway, Math.abs(c.bones.hip.getWorldPosition(p).z))
+        expect(head.getWorldQuaternion(new Quaternion()).angleTo(facing)).toBeLessThan(.001)
+      }
+      expect(headRange).toBeLessThan(sway)
       // Both feet cross a ridge and a cross slope. Follow two separated
       // points on each support foot so a pivot about a planted toe fails too.
       const glass = (x: number, z: number) => .08*Math.sin(3*x+.4)+.12*x-.21*z

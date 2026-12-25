@@ -188,14 +188,26 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
   b.breast.position.x = .31 + .018*breath*(1-held) + .042*held + .052*fill + .032*blowing
   b.throat.position.x = .086 + .007*breath*(1-held) + .053*voice + .022*blowing
   const arch = blow ? .12-1.03*dip
-    : (sing ? .098*voice + .042*pulse : walk ? -.064+.061*bob : -.052) - f.bow
+    : (sing ? .098*voice + .042*pulse : walk ? -.064 : -.052) - f.bow
   neck.rotation.set(.137*reach, -.066*reach, arch*.31 - .169*reach)
   bend.rotation.set(.087*attend(.15), -.125*attend(.15), arch*.35 - .059*attend(.15))
   nape.rotation.set(.032*pulse, -.093*attend(.37), arch*.34 + .099*weight)
   const nod = blow ? -.275-1.085*dip : sing ? -.035 + .267*voice + .131*bell + .041*pulse
-    : walk ? -.081+.064*Math.cos(2*turn-.9) : -.022 - .145*tilt
+    : walk ? -.081 : -.022 - .145*tilt
   head.rotation.set(listen ? .187*tilt : .03*pulse, -.18*tilt,
     nod - neck.rotation.z - bend.rotation.z - nape.rotation.z - ribs.rotation.z)
+  // A wader steadies its gaze while the pelvis rolls over each foot.
+  // Let the breast take up the little rise and fall of the stride. Keep
+  // the neck's own curve and the rise of the ground under the bird.
+  neck.position.set(f.chest*.6, f.ribs*.52, 0)
+  if (walk) {
+    const undo = new THREE.Quaternion().multiplyQuaternions(hip.quaternion, ribs.quaternion).invert()
+    neck.quaternion.premultiply(undo)
+    const seat = new V(f.chest, f.hip + f.ribs - .064, 0)
+    seat.sub(hip.position).applyQuaternion(hip.quaternion.clone().invert()).sub(ribs.position)
+    seat.applyQuaternion(ribs.quaternion.clone().invert())
+    neck.position.lerp(seat, .91)
+  }
   b.jaw.rotation.z = blow ? -.063 : 0
   b.crest.rotation.z = .018*(attend(.78) - tilt) + .013*pulse - .033*bell
   mouth.visible = blow
