@@ -95,6 +95,12 @@ export const SPECIES = {
   redwoodStump: 17,
 } as const
 export const SPECIES_COUNT = Object.keys(SPECIES).length
+/**
+ * How far along the ground a plant's solid reaches from where it is planted, metres, with room to spare: what
+ * a road or the world arch's way through (#993) keeps off. A fallen redwood lies across it, root plate and all.
+ */
+export const plantSpread = (species: number): number =>
+  species === SPECIES.redwoodLog ? (REDWOOD_LOG.rootRadius - REDWOOD_LOG.rootAt) * REDWOOD_LOG.scaleMax + 1 : species === SPECIES.redwood ? REDWOOD_FLARE_RADIUS * 1.4 + 1 : 3
 const BANK_SPECIES = { aspen: SPECIES.aspen, cottonwood: SPECIES.cottonwood, willow: SPECIES.willow } as const
 /** The zoned Sierra forest's tree kinds (sierraForest.ts SIERRA_ZONE_TREES) as species. */
 /**

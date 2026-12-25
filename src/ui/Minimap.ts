@@ -1309,6 +1309,23 @@ export class Minimap {
       ctx.globalAlpha = 1
       return
     }
+    if (kind === 'worldArch') {
+      // Tier 2: the world arch (#993), an upright arch outline with the far world's light in its opening.
+      const w = 4.6 * m, foot = y + 5.2 * m, spring = y - 1.4 * m
+      ctx.globalAlpha = alpha * .5; ctx.drawImage(this.glow(color), x - 10 * m, y - 10 * m, 20 * m, 20 * m)
+      // Dark underlay first, so the outline reads on pale ice and bright lava alike.
+      ctx.globalAlpha = alpha * .88; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 4.4 * this.px
+      ctx.beginPath(); ctx.moveTo(x - w, foot); ctx.lineTo(x - w, spring); ctx.arc(x, spring, w, Math.PI, Math.PI * 2); ctx.lineTo(x + w, foot); ctx.stroke()
+      ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = 2.6 * this.px
+      ctx.beginPath(); ctx.moveTo(x - w, foot); ctx.lineTo(x - w, spring); ctx.arc(x, spring, w, Math.PI, Math.PI * 2); ctx.lineTo(x + w, foot); ctx.stroke()
+      // The sill, and the light in the opening.
+      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = color; ctx.lineWidth = 1.2 * this.px
+      ctx.beginPath(); ctx.moveTo(x - w - 1.6 * m, foot); ctx.lineTo(x + w + 1.6 * m, foot); ctx.stroke()
+      ctx.globalAlpha = alpha; ctx.fillStyle = '#ffffff'
+      ctx.beginPath(); ctx.arc(x, y + .6 * m, 1.5 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
     if (kind === 'spring') {
       // Tier 3 (~0.7x): Hot Spring / Oasis concentric glowing ripple ring.
       ctx.globalAlpha = alpha * .34; ctx.drawImage(this.glow(color), x - 6.5 * m, y - 6.5 * m, 13 * m, 13 * m)

@@ -1,4 +1,5 @@
 import { wrapDelta } from '../../../shared/wrap'
+import { archClearingDiscs } from '../arch/archClearing'
 
 import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { ROAD_FLAT_HALF } from './roadConstants'
@@ -186,6 +187,8 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
     if (base.featured) reserve(base.featured, 36, 'spaceBase')
   }
   for (const wreck of wrecks) reserve(wreck, wreck.radius, 'wreck', 2)
+  // The world arch (#993): its plinth and the corridor driven through it. Absent while `world.arch` is off.
+  if (data.worldArch) for (const disc of archClearingDiscs(data.worldArch)) reserve(disc, disc.radius, 'worldArch', 2)
   occupancy.reserveInsets(data)
   return occupancy
 }

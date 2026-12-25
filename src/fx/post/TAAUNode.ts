@@ -286,6 +286,9 @@ export class TAAUNode extends Node {
   get _historyRenderTarget(): RenderTarget { return this._targets[0] }
   get _resolveRenderTarget(): RenderTarget { return this._targets[1] }
 
+  /** The camera was carried by a rigid turn and the picture with it: `back` is that turn's inverse (PostChain.carryHistory). */
+  carryHistory(back: Matrix4): void { this._savedView.multiply(back) }
+
   resetHistory(): void {
     this._validHistory = false
     this._hasHistory.value = 0

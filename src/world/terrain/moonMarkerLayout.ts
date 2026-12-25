@@ -6,6 +6,7 @@
  * label, and nothing here may say who stood it there.
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { archFootprintRadius } from '../arch/archClearing'
 import { parentDirection } from '../sky/parentSky'
 import { solarCoordinates } from '../sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../sky/skyParams'
@@ -98,6 +99,7 @@ function madeThings(data: TerrainData): { x: number; z: number; radius: number }
     ...(data.arches ?? []).map(a => ({ x: a.x, z: a.z, radius: a.halfSpan })),
     ...(data.caverns ?? []).map(c => ({ x: c.centreX, z: c.centreZ, radius: c.clearRadius })),
     ...(data.caves ?? []).map(c => ({ x: c.x, z: c.z, radius: c.clearRadius })),
+    ...(data.worldArch ? [{ x: data.worldArch.pose.p[0], z: data.worldArch.pose.p[2], radius: archFootprintRadius(data.worldArch) }] : []),
   ]
 }
 

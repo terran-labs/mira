@@ -19,7 +19,9 @@ import type { System } from '../../core/Game'
 import { effectiveFarObjectCap } from '../../core/captureLimits'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { nearestImage } from '../../../shared/wrap'
+import { nearestImage, wrapCoord } from '../../../shared/wrap'
+import { inArchClearing } from '../arch/archClearing'
+import type { ArchSite } from '../arch/contract'
 import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
@@ -82,6 +84,16 @@ export interface OutcropRecipe {
   /** A second shell on the same grid and attributes, for pieces marked `variant` (#1033). Built only when a world has one. */
   buildVariantGeometry?(lod: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
   createMaterial(mobile: boolean): OutcropMaterialBundle
+}
+
+/** The outcroppings that stand clear of the world arch's plinth and the corridor through it (#993). */
+export function outsideArchClearing<T extends Pick<TerrainOutcropping, 'x' | 'z' | 'sx' | 'sz' | 'radius'>>(items: T[], site: ArchSite, size: number): T[] {
+  const px = site.pose.p[0], pz = site.pose.p[2]
+  return items.filter(it => {
+    // A cliff wall reaches as far as its longer side; a boulder as far as its radius.
+    const reach = Math.max(it.radius, Math.max(it.sx, it.sz) * 0.56)
+    return !inArchClearing(site, wrapCoord(it.x - px, size), wrapCoord(it.z - pz, size), reach)
+  })
 }
 
 export interface OutcropStats {
@@ -266,7 +278,9 @@ export class TerrainOutcroppings implements System {
 
     const anchors = recipe.plant(data, this.sampler)
     const procedural = usesButtresses(recipe)
-    const items = procedural ? composeBands(this.sampler, anchors) : anchors
+    const composed = procedural ? composeBands(this.sampler, anchors) : anchors
+    // The world arch (#993) keeps its plinth and corridor. Absent while `world.arch` is off: the same list.
+    const items = data.worldArch ? outsideArchClearing(composed, data.worldArch, data.size) : composed
     this.lastActive = items.length > 0
     if (!items.length) return
 

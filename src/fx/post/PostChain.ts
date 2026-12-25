@@ -63,6 +63,7 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade, liveTone } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
+import { glowMarked, markGlow } from './glowMark'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunGlare, coveredSunKept, coveredSunStep, easedDiscSeen, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
@@ -1253,6 +1254,7 @@ export class PostChain {
     this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined, undefined, volumeShare)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
     this.drewGraph = true
+    markGlow(spec.glowOn && u.bloom.value > 1e-4)
     try {
       const lowQuality = level !== undefined && level < 2
       const glassSelected = glassShaderSelected(this.isWebGPU(renderer), level)
@@ -1302,6 +1304,8 @@ export class PostChain {
       this.drewGraph = false
       this.setGraphEffectsActive(false)
       throw error
+    } finally {
+      markGlow(false)
     }
   }
 
@@ -1796,6 +1800,29 @@ export class PostChain {
 
   /** Seed the next draw from the new scene even after a short background interval. */
   invalidateHistory(): void { this.hasPrev = false }
+
+  /**
+   * The camera has been carried by one rigid turn (through a portal or a Farcaster arch) and the
+   * picture went with it: what filled the screen last frame fills it now, in other coordinates.
+   * Every last-frame camera is taken through the turn, so the next frame is drawn against the one
+   * before it and no history is dropped: anti-aliasing, cloud and fog histories carry on, and
+   * motion blur sees only the motion there was. Call it after the camera has been carried and
+   * before the next draw, and only when the picture is continuous. When it is not, the crossing
+   * is a cut: `invalidateHistory`.
+   */
+  carryHistory(turn: THREE.Matrix4): void {
+    if (!this.hasPrev) return
+    const back = this.carryBack.copy(turn).invert()
+    const height = this.prevPos.y
+    this.prevView.multiply(back)
+    this.prevPos.applyMatrix4(turn)
+    this.prevOrientation.premultiply(this.carrySpin.setFromRotationMatrix(turn))
+    this.built?.temporalNode?.carryHistory?.(back)
+    this.built?.froxelFog?.carryHistory(back)
+    this.sharedVelocity.carry(turn, height)
+  }
+  private readonly carryBack = new THREE.Matrix4()
+  private readonly carrySpin = new THREE.Quaternion()
 
   /**
    * Forget every previous frame (Game.beginCapture, issue 535): the next frame is drawn as after a
@@ -2966,7 +2993,9 @@ export class PostChain {
       // Jimenez (2014) 13-tap Karis prefilter at quarter resolution without subpixel flicker (#537).
       const sampleExposed = (p: N) => {
         const clampedUv = p.clamp(vec2(0, 0), vec2(1, 1))
-        const mask = step(depth.sample(clampedUv).level(float(0)).r, float(0.99995))
+        const mask = step(depth.sample(clampedUv).level(float(0)).r, float(0.99995)).toVar()
+        // Nor does sky seen through an opening, which the opening marks (glowMark.ts).
+        If(glowMarked.greaterThan(0), () => { mask.mulAssign(min(scenePass.getTextureNode('output').sample(clampedUv).level(float(0)).a, float(1))) })
         return min(color.sample(clampedUv).level(float(0)).rgb.mul(u.exposure), vec3(hot)).mul(mask)
       }
       const glow: N = fastBloom(vec4(0, 0, 0, 1), u.bloom, u.bloomRadius, u.bloomThreshold, {

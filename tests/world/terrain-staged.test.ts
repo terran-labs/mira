@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { UnseenSolids } from '../../src/world/arch/unseenSolids'
+import type { TerrainStaticObstacle } from '../../src/world/Terrain'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import '../../src/world/water/params'
+import { sharedTerrain } from './sharedTerrain'
 
 /**
  * A world rebuilt in slices behind the dive (regenerateStaged) must always finish, even when
@@ -27,6 +34,106 @@ describe('a staged terrain rebuild', () => {
       expect(warn).toHaveBeenCalledOnce()
     } finally { warn.mockRestore() }
   })
+
+  /**
+   * A crossing (#993) holds its driver until the far ground stands, and each frame waited for is one
+   * more they stand still. Nor may the rebuild begin before the draw of the frame that asked has put
+   * back what it hid: what the rebuild takes off the screen itself would be switched on again.
+   */
+  it('begins behind the frame that asked while a driver is held for it, and only that once', async () => {
+    let seen: string[] = []
+    const t = terrain(function* () { seen.push('ground') }) as ReturnType<typeof terrain> & { stagedAtOnce: boolean }
+    /** The change of world in the physics step, then the draw, then the next frame. */
+    const frame = async () => {
+      seen = []
+      queueMicrotask(() => { void t.regenerateStaged() })
+      queueMicrotask(() => { seen.push('the draw puts back what it hid') })
+      setTimeout(() => { seen.push('the next frame') }, 0)
+      await new Promise(resolve => setTimeout(resolve, 50))
+      return seen
+    }
+    t.stagedAtOnce = true
+    expect(await frame()).toEqual(['the draw puts back what it hid', 'ground', 'the next frame'])
+    expect(await frame()).toEqual(['the draw puts back what it hid', 'the next frame', 'ground'])
+  })
+
+  /** A ProceduralTerrain that rebuilds its ground and nothing else, but for what `over` gives it. */
+  function page(over: object) {
+    const settings = currentTerrainSettings(), fresh = () => structuredClone(sharedTerrain(7, settings, { sealed: true }))
+    const quiet = new Proxy({}, { get: () => () => {} }), data = fresh()
+    const names = ['look', 'volcanics', 'monument', 'spaceBases', 'spawnPad', 'benthic', 'seabed', 'sunken', 'caves', 'arches', 'caverns', 'rtin',
+      'cascadeFerns', 'tropicFlora', 'grottos', 'mireFlora', 'biomeFlora', 'marsRocks', 'outcroppings', 'lakeFloor', 'glacialFlora', 'marsPebbles', 'cover']
+    return Object.assign(Object.create(ProceduralTerrain.prototype), {
+      ...Object.fromEntries(names.map(name => [name, quiet])),
+      seed: 7, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), game: { world: createWorld(9.81) },
+      listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
+      colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
+      bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
+      meshes: { updateSteps: () => [] }, trees: { *rebuildSteps() {} },
+      needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
+      ...over,
+    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen'> & { rebuildSteps(token: number): Generator<unknown> }
+  }
+
+  /**
+   * The ground changes first and the rocks many frames later. A bot that asked in between once had
+   * the old world's rocks kept for it, and steered round nothing and into the new ones for good.
+   */
+  it('gives bots the new world\'s rocks once they stand, though a bot asked on the way', async () => {
+    await initPhysics()
+    // A radius no tree has marks the rocks: at x = -100 in the old world and at 100 in the new.
+    const RADIUS = 3.25, old = -100, now = 100
+    const rocks = (z: number) => {
+      let list: TerrainStaticObstacle[] = [{ x: old, z, radius: RADIUS, topY: 9 }]
+      return { active: true, rebuild() { list = [{ x: now, z, radius: RADIUS, topY: 9 }] }, obstacles: () => list }
+    }
+    const t = page({ marsRocks: rocks(0), outcroppings: rocks(40), lakeFloor: rocks(80) })
+    /** Where the marked rocks are, as the steering and as the route planner are told. */
+    const asked = () => {
+      const steer: number[] = []
+      for (const x of [old, now]) for (const z of [0, 40]) t.forEachSolidObstacleNear(x, z, 10, (ox, _oz, radius) => { if (radius === RADIUS) steer.push(ox) })
+      return { steer, plan: t.staticObstacles().filter(o => o.radius === RADIUS).map(o => o.x) }
+    }
+    const steps = t.rebuildSteps(0)
+    steps.next()
+    expect(asked()).toEqual({ steer: [old, old], plan: [old, old, old] })
+    for (const _ of steps) asked()
+    expect(asked()).toEqual({ steer: [now, now], plan: [now, now, now] })
+  }, 60_000)
+
+  /**
+   * A driver let go behind a crossing's picture (#993) sees the new ground and its bases, and not its
+   * rocks. A rock of either world in the way would stop them dead against nothing they can see.
+   */
+  it('has a crossing\'s bases solid from the first, and its rocks only once they are shown', async () => {
+    await initPhysics()
+    const HIGH = 5000, world = createWorld(9.81)
+    /** A system with one solid thing, at `old` until it is rebuilt and at `now` after. */
+    const thing = (old: number, now: number) => {
+      const make = (x: number) => world.createCollider(RAPIER.ColliderDesc.cuboid(1, 1, 1).setTranslation(x, HIGH, 0))
+      let is: RAPIER.Collider
+      return { stand() { is = make(old) }, rebuild() { world.removeCollider(is, true); is = make(now) }, syncColliders() {} }
+    }
+    const spaceBases = thing(-10, 10), outcroppings = thing(-20, 20), volcanics = thing(-30, 30)
+    const t = page({ game: { world }, spaceBases, outcroppings, volcanics })
+    for (const system of [spaceBases, outcroppings, volcanics]) system.stand()
+    const solid = () => {
+      const at: number[] = []
+      world.forEachCollider(c => { const p = c.translation(); if (c.isEnabled() && p.y === HIGH) at.push(p.x) })
+      return at.sort((a, b) => a - b)
+    }
+    expect(solid()).toEqual([-30, -20, -10])
+    const unseen = t.unseen = new UnseenSolids(world), steps = t.rebuildSteps(0)
+    steps.next()
+    expect(solid()).toEqual([])
+    steps.next()
+    expect(solid()).toEqual([10])
+    for (const _ of steps) expect(solid()).toEqual([10])
+    expect(unseen.wake(null, 0)).toBe(false)
+    unseen.hiding = false
+    expect(unseen.wake(null, 0)).toBe(true)
+    expect(solid()).toEqual([10, 20, 30])
+  }, 60_000)
 })
 
 // The room's welcome sets its world and places the player in one task; the ground follows in the

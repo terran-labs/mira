@@ -211,6 +211,7 @@ class EffectWorld implements System {
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
     this.marks.mesh.visible=this.marks.beyond.visible=false
     this.lamps.frustumCulled=false;this.lamps.count=0
+    this.lamps.name = 'vehicle-lamps'
     this.lamps.instanceMatrix.setUsage(T.StreamDrawUsage)
     addCurvePivots(this.lamps.geometry, 512)
     applyCurve(this.lamps.material, 'vehicle')

@@ -28,6 +28,8 @@ import '../shared/whaleSharkParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
 import '../src/vehicles/rey/params'
+// World arch (#993): the room validates `world.arch` from this declaration.
+import '../src/world/arch/params'
 import type { Channel } from '../shared/channel'
 import { defaultForChannel, type ParamDef, params as registry, sanitize, worldGravity } from '../shared/params'
 import {
