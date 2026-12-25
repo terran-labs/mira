@@ -16,7 +16,7 @@ const muzzleX = (x: number, fawn: boolean) => x - (fawn ? Math.max(0,x-.07)/6 : 
 
 // The same field covers both sides of a socket. The back keeps the midline,
 // while the outer skin follows the blade and arm or the sweep of the thigh.
-function pelt(back: Hold, legs: readonly LegSpec[], limbs: DeerSkeleton['limbs']): Hold {
+function pelt(back: Hold, legs: readonly LegSpec[], limbs: DeerSkeleton['limbs'], buck: boolean): Hold {
   const { root } = back
   const down = V(0, -1)
   const holds = legs.map(({ footX, hipX, hipY, ankle }, i) => {
@@ -41,7 +41,10 @@ function pelt(back: Hold, legs: readonly LegSpec[], limbs: DeerSkeleton['limbs']
       const breadth = 1 - smooth(Math.abs(x-p.x), .04, .302)
       const side = smooth(Math.abs(p.z), 0, .126)
       const flank = side * breadth * (1 - smooth(p.y, .63, fore ? 1.058 : 1.034))
-      const leg = (1 - smooth(p.y, .52, .786)) * smooth(Math.abs(p.z), 0, .085)
+      // The buck's wider brisket spans a full phone facet between the
+      // midline and each arm. Blend across it, leaving the elbow free.
+      const span = buck && fore ? .085 + .055*smooth(p.y, .4, .51) : .085
+      const leg = (1 - smooth(p.y, .52, .786)) * smooth(Math.abs(p.z), 0, span)
       // Keep the strip between the two sockets with the ribs. Across x=0
       // the nearest leg changes ends, and the two knees can pull opposite ways.
       const barrel = smooth(p.y, .45, .56) * (1 - smooth(Math.abs(p.x), .043, .177))
@@ -356,7 +359,7 @@ function* hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly Leg
     { bone: upper, at: V(.501,1.21), way: V(.84,.66), soft: .17 },
     { bone: head, at: V(.595,1.30), way: V(1,.34), soft: .15 },
   ])
-  const skin = pelt(back,legs,b.limbs)
+  const skin = pelt(back,legs,b.limbs,buck)
   const body = new Sculpt(ctx, root, 'Mule deer', false, skin)
   const sockets = legs.map(({ fore, hipX, hipZ }) => {
     const s = Math.sign(hipZ)
