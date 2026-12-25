@@ -5,10 +5,20 @@ import { strand } from '../../worldFauna/skin'
 export function pufferJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
   const body = joint(root, 'body')
+  const head = joint(body, 'head', .03)
+  const rear = joint(body, 'rear', -.041, .004)
+  function pectoral(name: string, side: number) {
+    const base = joint(body, name, .005, -.003, side*.053)
+    return {
+      base,
+      upper: joint(base, name+' upper ray', -.006, .006, side*.02),
+      lower: joint(base, name+' lower ray', -.006, -.006, side*.02),
+    }
+  }
   return {
-    body, belly: joint(body, 'belly', .005, .009), tail: joint(body, 'tail', -.085, .007),
-    finL: joint(body, 'finL', .005, -.003, -.053), finR: joint(body, 'finR', .005, -.003, .053),
-    eyeL: joint(body, 'eyeL', .054, .025, -.040), eyeR: joint(body, 'eyeR', .054, .025, .040),
+    body, head, rear, belly: joint(body, 'belly', .005, .009), tail: joint(rear, 'tail', -.044, .003),
+    finL: pectoral('finL',-1), finR: pectoral('finR',1),
+    eyeL: joint(head, 'eyeL', .024, .025, -.040), eyeR: joint(head, 'eyeR', .024, .025, .040),
   }
 }
 
@@ -49,14 +59,18 @@ const spots: Paint = (p, top, side, t) => {
 }
 
 export function pufferSkin(ctx: Coat, j: PufferJoints) {
-  // Leave the cheeks and the fin roots on the skull. Only the soft belly
-  // fills out, and the same skin narrows to the hinge of the tail.
+  // The eyes and beak follow the head. Keep the belly free to swell
+  // between the two bends in the spine.
   const root = j.body.parent!, V = THREE.Vector3
   const belly = strand(root, j.body, [
     { bone: j.belly, at: new V(0,-.025,0), way: new V(-.19,-1,0), soft: .032 },
   ])
-  const hold = strand(root, belly, [
-    { bone: j.tail, at: j.tail.position, way: new V(-1,0,0), soft: .026 },
+  const front = strand(root, belly, [
+    { bone: j.head, at: j.head.position, way: new V(1,0,0), soft: .021 },
+  ])
+  const hold = strand(root, front, [
+    { bone: j.rear, at: j.rear.position, way: new V(-1,0,0), soft: .028 },
+    { bone: j.tail, at: j.rear.position.clone().add(j.tail.position), way: new V(-1,0,0), soft: .022 },
   ])
   const body = new Sculpt(ctx, j.body, 'White spotted puffer', false, hold)
   body.loft([
@@ -73,8 +87,16 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
       [-.071,.007+s*.052,0,.008,.002],[-.081,.007+s*.053,0,.001]],
     fan, { rings: 8, steps: 1, near: true })
   }
-  function pectoral(pivot: THREE.Group, s: number) {
-    const fin = new Sculpt(ctx, pivot, 'Golden pectoral')
+  function pectoral({ base, upper, lower }: PufferJoints['finL'], s: number) {
+    // The buried end follows the same skin as the flank. Out past the
+    // gill the rays fan apart, with the middle shared between them.
+    const out = new V(0,0,s)
+    const blade = strand(root, hold, [
+      { bone: base, at: new V(0,0,s*.068), way: out, soft: .009 },
+      { bone: upper, at: new V(0,0,s*.078), way: out, soft: .009 },
+      { bone: lower, at: base.position, way: new V(0,-1,0), soft: .014 },
+    ])
+    const fin = new Sculpt(ctx, base, 'Golden pectoral', false, blade)
     fin.loft([[0,0,-s*.006,.005,.003],[0,0,s*.006,.009,.004],[-.006,0,s*.021,.017,.003],
       [-.016,0,s*.032,.015,.002],[-.026,0,s*.035,.004,.001]],
     fan, { axis: [-s,0,0], rings: 10, steps: 1 })
