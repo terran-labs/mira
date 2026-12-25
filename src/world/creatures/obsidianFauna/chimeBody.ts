@@ -113,6 +113,15 @@ function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
     }
     g.computeVertexNormals()
     instrument(g)
+    if (level === 2) {
+      // Sculpt turns a far loft half a side. Follow that turn with the
+      // two light lines, keeping the seam inside the crest's atlas strip.
+      const { uv } = g.attributes
+      const half = (uv.getY(1) - uv.getY(0)) / 2
+      for (let i = 0; i < uv.count; i++) {
+        if (i % count !== sides) uv.setY(i, uv.getY(i) + half)
+      }
+    }
   })
 }
 
