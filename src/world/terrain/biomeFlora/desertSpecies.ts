@@ -15,10 +15,14 @@ type Sample = (u: number, t: number) => [T.Vector3, T.Color, T.Color, number?]
 /**
  * The fourth number of a point: what it is made of, or how much of its light it keeps at night (#1117).
  * Bark takes its ground's colour; a cactus's body keeps its own above its foot. Everything else is 0, dark but for
- * the sky's light on it, up to 1 in a fruit or the heart of a flower. Bark below -1 is where a trunk's
- * seam is open.
+ * the sky's light on it, up to 1 in a fruit or the heart of a flower. From 2 up it is a leaf whose veins are lit
+ * by what is above 2, and which is dark between them. Bark below -1 is where a trunk's seam is open.
  */
 const BARK = -1, BODY = -.5
+
+/** Light in a leaf's veins that comes and goes along them, so no vein is lit from end to end. */
+const broken = (s: number, t: number, seed: number) =>
+  Math.max(0, Math.sin(t * 8 + seed * 2.4 + 2 * Math.abs(s)) * Math.cos(s * 2.2 + seed * 1.7)) ** .7 * Math.sin(Math.PI * Math.min(1, t * 1.1)) ** .5
 
 /** A species is a single indexed mesh. Each tier samples the same curved growth axes. */
 export function grow(name: Species, lod: Tier, seed: number) {
@@ -77,7 +81,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
     ])
   }
   function leaf(p: T.Vector3, a: number, reach: number, width: number, lift: number,
-    arch: number, twist: number, from: number, to: number, glow: number, region: number, w: number, h: number, heart = 0) {
+    arch: number, twist: number, from: number, to: number, glow: number, region: number, w: number, h: number, heart = 0, veins = 0) {
     patch(w, h, region, (u, t) => {
       const s = 2 * u - 1, fan = region === tile.fan
       const bell = sin(PI * t)
@@ -88,7 +92,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
       const edge = Math.abs(s) ** 9
       const color = C(from).lerp(C(to), t ** 1.35).multiplyScalar(.41 + .59 * Math.min(1, t * 2.6))
       if (!fan) color.lerp(C(region === tile.silk ? 0xffcb5c : 0xff9850), edge * .89)
-      return [v, color, C(glow).multiplyScalar(.25 + .47 * t + .36 * edge), heart * (1 - t) ** 2]
+      return [v, color, C(glow).multiplyScalar(.25 + .47 * t + .36 * edge), veins ? 2 + (fan ? 2.2 : 1) * broken(s, t, veins) : heart * (1 - t) ** 2]
     })
   }
   function flower(center: T.Vector3, scale: number, big: boolean) {
@@ -119,8 +123,8 @@ export function grow(name: Species, lod: Tier, seed: number) {
     // Three broken lengths of a seam, clear of the roots and the boughs. Each is one line of the mesh,
     // whole in its middle and nothing at its ends. Only some trees show them. The lines of a smaller
     // mesh are further apart and its seams wider, so they are dimmer: the light is the same.
-    const seam = (u: number, t: number) => detail(1, .84, .71) * Math.max(0, ...[[2, .64], [6, .53], [10, .58]].map(
-      ([line, at]) => Math.abs(u * 12 - line) < .01 ? 1 - ((t - at) / .17) ** 2 : 0))
+    const seam = (u: number, t: number) => detail(1, .76, .64) * Math.max(0, ...[[2, .47], [6, .43], [10, .45]].map(
+      ([line, at]) => Math.abs(u * 12 - line) < .01 ? 1 - ((t - at) / .13) ** 2 : 0))
     const girth = (t: number) => .97 - .59 * t + .51 * (1 - t) ** 6
     // What grows out of a limb starts inside it, in its colour there. As thick as the limb and darker, the
     // open end of a bough showed round the trunk as a sawtooth line.
@@ -150,7 +154,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
           const angle = k * golden + b
           leaf(head, angle, 1.65 + .53 * cos(k * 4), detail(.75, .99, 1.52),
             .48 * sin(3 * angle) - .32, .68, .18,
-            0x073f47, k % 3 ? 0x48c8ac : 0xcede64, 0x1eac8c, tile.fan, detail(4, 2, 1), detail(5, 3, 2))
+            0x073f47, k % 3 ? 0x48c8ac : 0xcede64, 0x1eac8c, tile.fan, detail(4, 2, 1), detail(5, 3, 2), 0, k % 5 < 2 ? 1 + k + 7 * j + i : 0)
         }
         if (j !== 1) {
           const cord = (t: number) => radial(head, b, .35 * sin(2 * t), -t * (2.17 + .86 * cos(b * 2)))
@@ -195,7 +199,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
         leaf(radial(root, a, .02, .18 + .11 * j), a, 2.04 - j * .42, .42 - .054 * j,
           .27 + .58 * j + .115 * sin(a * 5), .32 - .085 * j, .16,
           0x06264c, [0x1586aa, 0x27c3b3, 0x84ddb4][j], 0x19b8a0,
-          tile.sword, detail(8, 4, 2), detail(11, 7, 4))
+          tile.sword, detail(8, 4, 2), detail(11, 7, 4), 0, (i + j) % 2 ? 0 : 1 + i + 5 * j)
       }
     }
     flower(new V(0, 1.19, 0), 1.03, true)

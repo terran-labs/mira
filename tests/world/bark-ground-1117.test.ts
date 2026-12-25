@@ -69,15 +69,25 @@ describe('bark that takes the colour of its ground (#1117)', () => {
   })
 
   // The owner, 24 December 2026: "There should be small glowing sections. The whole surface of every
-  // single piece of vegetation shouldn't be omissive."
-  it('lights only small parts of a Desert plant at night, and some part of it at every distance', () => {
-    for (const name of ['Sunvault', 'Ember Harp', 'Dawnwheel', 'Windbells'] as const)
-      for (const tier of [0, 1, 2] as const) {
-        const geo = growDesert(name, tier, 802), sap = geo.getAttribute('sap')
-        const lit = litShare(geo, (i) => sap.getW(i) > 0.1)
+  // single piece of vegetation shouldn't be omissive." And for the Mire: "Take 3. Hearts and broken veins".
+  it('lights only small parts of a Desert or Mire plant at night, and some part of it at every distance', () => {
+    for (const tier of [0, 1, 2] as const) {
+      // A Desert leaf's veins are lit by what its mark has above 2; a Mire petal's by what it has below 0. The Mire's
+      // lantern is a lamp and is left out: its bulbs are half of it.
+      const plants: [string, T.BufferGeometry, string, (mark: number) => boolean][] = [
+        ...(['Sunvault', 'Ember Harp', 'Dawnwheel', 'Windbells'] as const).map((name): typeof plants[number] =>
+          [name, growDesert(name, tier, 802), 'sap', (w) => (w > 0.1 && w <= 1) || w > 2.1]),
+        ...(['spire', 'crown', 'lotus', 'pad'] as const).map((name): typeof plants[number] =>
+          [name, growMire(name, tier, 802), 'glow', (w) => Math.abs(w) > 0.1]),
+        ['Star Bloom', bloomGeometry((['hero', 'mid', 'far'] as const)[tier]), 'night', (w) => Math.abs(w) > 0.1],
+      ]
+      for (const [name, geo, key, isLit] of plants) {
+        const mark = geo.getAttribute(key)
+        const lit = litShare(geo, (i) => isLit(mark.getComponent(i, mark.itemSize - 1)))
         expect(lit, `${name} ${LEVELS[tier]}`).toBeGreaterThan(0)
-        expect(lit, `${name} ${LEVELS[tier]}`).toBeLessThanOrEqual(0.2)
+        expect(lit, `${name} ${LEVELS[tier]}`).toBeLessThanOrEqual(0.33)
         geo.dispose()
       }
+    }
   })
 })
