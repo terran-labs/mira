@@ -83,7 +83,7 @@ export interface LevelBudget {
  * level (the owner: the automatic system sets the pixel ratio by itself).
  */
 export const LEVELS: readonly LevelBudget[] = [
-  { name: 'Minimal', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 240, bots: 2, drawDistance: 700, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
+  { name: 'Minimal', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 240, bots: 2, drawDistance: 700, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'base' },
   { name: 'Low', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'base' },
   { name: 'Medium', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 1, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1600, bots: 6, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
@@ -230,7 +230,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'terrain.accent': [0, D, D, D, D, D],
   'light.bounce': [0, D, D, D, D, D],
   'light.skyReflection': [0, D, D, D, D, D],
-  'post.on': [false, true, true, true, true, true],
+  // Minimal draws as Low does, one sample a pixel into the chain's own target (#1252). Straight to the
+  // canvas it was four samples, and every shader of the world was built a second time for it at entry.
+  'post.on': [true, true, true, true, true, true],
   // Every level has sun rays: Minimal and Low draw the sky's cheap form (src/fx/post/sunburst.ts).
   'post.shafts': [D, D, D, D, D, D],
   // Fog banks (src/world/weather/fogMap.ts): off at Minimal, one sample at Low, three above.

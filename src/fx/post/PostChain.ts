@@ -957,7 +957,7 @@ export class PostChain {
     this.updateBurst(camera, P.postShafts.value * (1 - shaftShare) * dry)
     if (tier === 'off') {
       this.plainLook()
-      this.glass?.release(level === 0 ? 'Minimal quality' : !P.postOn.value ? 'post effects off' : 'post budget shed')
+      this.glass?.release(!P.postOn.value ? 'post effects off' : 'post budget shed')
       this.glassActive = false
       this.glassReleasedReason = null
       if (!this.isAutoDropEligible()) this.resetLatchedDrop()
@@ -1498,7 +1498,6 @@ export class PostChain {
     if (!latched || this.latchedDropLevel < 0) return false
     if (resolvedQualityProfile() !== this.latchedDropProfile) return false
     if (this.built?.key !== latched.key && !this.standby.has(latched.key)) return false
-    // A level without a post chain (desktop Minimal) never asks: it draws straight to the canvas.
     if (activeLevel >= this.latchedDropLevel) return false
     if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap) return false
     if (colorSpace !== this.latchedDropColorSpace) return false
@@ -1724,8 +1723,8 @@ export class PostChain {
           map.delete(candidate)
           continue
         }
-        // Minimal bypasses post. Keep Low’s next graph parked across that bypass
-        // so the return through Low to Medium reuses its shafts and composite.
+        // Keep Low’s next graph parked at Minimal too, so the return through
+        // Low to Medium reuses its shafts and composite.
         if (candidate <= Math.max(level, 1) + 1) continue
         // A covered glass graph can restore its surfaces when quality climbs.
         // Park it under the same target budget and context lifetime.
@@ -1951,7 +1950,7 @@ export class PostChain {
 
   /**
    * No chain grades this frame: the renderer's own ACES curve is on screen. The night and cave minimums are
-   * sized for what is on screen (#1156), so a drop to Minimal must not leave them on the chain's darker curve.
+   * sized for what is on screen (#1156), so switching post effects off must not leave them on the chain's darker curve.
    */
   private plainLook(): void {
     liveTone.map = 0

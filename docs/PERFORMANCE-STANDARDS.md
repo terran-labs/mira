@@ -98,7 +98,7 @@ In code: `LEVELS`, `PRESET_TABLE` and the governor in `src/core/quality.ts`
 <!-- generated:levels (from LEVELS in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Level | Start pixel ratio | Target fps | Particles | Shadows | Bots | Draw distance (m) | Detail scale | Post chain |
 |---|---|---|---|---|---|---|---|---|
-| 0 Minimal | 1 | 30 | 240 | 0 | 2 | 700 | 0.5 | off |
+| 0 Minimal | 1 | 30 | 240 | 0 | 2 | 700 | 0.5 | base |
 | 1 Low | 1 | 30 | 960 | 0 | 4 | 1400 | 0.75 | base |
 | 2 Medium | 1 | 60 | 960 | 1 | 4 | 1400 | 0.75 | lite |
 | 3 High | 1.25 | 60 | 1600 | 1 | 6 | 2200 | 0.9 | lite |
