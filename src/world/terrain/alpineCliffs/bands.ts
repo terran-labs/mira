@@ -25,7 +25,7 @@ export const MAX_PIECES = 115
 // the regional dip after nonuniform scale, before local weathering.
 export const DIP_X = 0.081
 export const DIP_Z = -0.04
-/** The least cliff worth standing on the glaciated range, metres from its foot to its top. */
+/** The least cliff worth standing, metres from its foot to its top. */
 const LEAST_FACE = 16
 const MIN_SLOPE = Math.tan(6 * Math.PI / 180)
 const MAX_SLOPE = Math.tan(16 * Math.PI / 180)
@@ -37,12 +37,14 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
   const distance = (x: number, z: number, p: { x: number; z: number }) =>
     Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size))
   const out: TerrainOutcropping[] = []
-  // The glaciated range (#1009) has narrow summits, where the older ranges have broad ones.
-  const narrow = data.settings.alpineGeomorph === 2
+  // Pieces the ground does not back. They keep their places while the layout is planned and are left
+  // out of the result. Filling a gap would shift every piece planned after it, and put rock over open
+  // ground where someone in a saved world may be parked: a world can lose a cliff here, never gain one.
+  const unbacked = new Set<TerrainOutcropping>()
 
   // The minimum over every grid vertex in the padded footprint also bounds every
   // barycentric height inside it. Include the seam cell on both sides of a wrap.
-  function seat(it: TerrainOutcropping, foothill = false): boolean {
+  function seat(it: TerrainOutcropping): void {
     const pad = Math.ceil(it.radius / cell) + 1
     const cx = Math.round((it.x + size / 2) / cell)
     const cz = Math.round((it.z + size / 2) / cell)
@@ -53,59 +55,41 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
         bottom = Math.min(bottom, heights[row + (cx + dx + resolution - 1) % (resolution - 1)])
       }
     }
-    // Follow the uphill shoulder rather than extruding above the highest
-    // sample anywhere on the footprint. A narrow horn cannot lift both wings.
+    // A piece is about 60 m wide right up to its crown. Set to the height of a summit a few metres
+    // wide it stood clear of the mountain on every side, a sheer tower on the peak (#1169). So it
+    // rises only as far as the ground at its back, across its own width: a crest thinner than the
+    // piece is deep does not hold it up.
     const nx = Math.sin(it.yaw), nz = Math.cos(it.yaw)
-    let ridge = narrow ? -Infinity : height(it.x, it.z)
-    for (const d of narrow ? [1, 1.4] : [0.35, 0.7, 1, 1.4, 1.8]) {
-      const x = it.x - nx * it.sz * d, z = it.z - nz * it.sz * d
-      const side = it.sx * (narrow ? 0.6 : 0.4)
-      const dx = side * nz, dz = side * nx
-      const left = height(x + dx, z - dz), right = height(x - dx, z + dz)
-      const middle = height(x, z)
-      // A piece is 60 m wide right up to its crown. Set to the height of a summit a few metres
-      // wide it stood clear of the mountain on every side: pillars on a dome, from the pad of seed
-      // 349433 (#1009). So there it rises only as far as the ground at its back, which must be as
-      // broad as the piece: a crest thinner than the piece is deep does not hold it up either.
-      ridge = Math.max(ridge, narrow ? Math.min(left, middle, right) : middle * 0.65 + (left + right) * 0.5 * 0.35)
+    const across = (depth: number, half: number) => {
+      const x = it.x - nx * it.sz * depth, z = it.z - nz * it.sz * depth
+      const dx = it.sx * half * nz, dz = it.sx * half * nx
+      return { middle: height(x, z), low: Math.min(height(x + dx, z - dz), height(x - dx, z + dz)) }
     }
-    // Nor on a shoulder: with open air past both its ends it is a stack again, seen from the front.
-    // The lower side carries it, and it may stand one storey over that.
-    if (narrow) {
-      const dx = it.sx * 1.15 * nz, dz = it.sx * 1.15 * nx
-      const x = it.x - nx * it.sz * 0.6, z = it.z - nz * it.sz * 0.6
-      ridge = Math.min(ridge, Math.min(height(x + dx, z - dz), height(x - dx, z + dz)) + LEAST_FACE)
+    let ridge = -Infinity
+    for (const depth of [1, 1.4]) {
+      const back = across(depth, 0.6)
+      ridge = Math.max(ridge, Math.min(back.middle, back.low))
     }
-    // Legacy lake anchors face the shore. Their backing slope can lie
-    // across the strike, so probe a wider arc for the supporting ridge.
-    if (foothill && !narrow) {
-      for (let i = -4; i <= 4; i++) {
-        const a = it.yaw + i * Math.PI / 8
-        const dx = Math.sin(a) * it.sx, dz = Math.cos(a) * it.sx
-        ridge = Math.max(ridge, (height(it.x - dx * 2, it.z - dz * 2)
-          + height(it.x - dx * 2.5, it.z - dz * 2.5)) / 2)
-      }
-    }
-    // On a low lakeside spur leave room for an exposed crown proportional
-    // to the supporting rock width. Surveyed ridge faces stay under the crest.
-    const crown = foothill && !narrow ? Math.min(it.sx * 0.86, (ridge - bottom) * 0.51) : Math.min(4, it.sy * 0.07)
-    const top = Math.min(it.y + it.sy, ridge + crown)
-    if (narrow && top < it.footMinY + LEAST_FACE) return false
+    // Nor does it stand on a shoulder with open air past both its ends. The lower side carries it,
+    // and it may stand one storey over that.
+    ridge = Math.min(ridge, across(0.6, 1.15).low + LEAST_FACE)
+    const top = Math.min(it.y + it.sy, ridge + Math.min(4, it.sy * 0.07))
     const gradient = Math.hypot(DIP_X / it.sx, DIP_Z / it.sz)
     const sy = Math.max(top - it.y, (top - bottom + 5) / 1.75, MIN_SLOPE / gradient)
     const dipCorrection = Math.min(0, MAX_SLOPE / gradient - sy)
     const y = top - sy
-    out.push({ ...it, y, sy, dipCorrection, pitch: 0, roll: 0, solid: true, topY: top, skirtBottomY: y - 0.75 * sy })
-    return true
+    const piece = { ...it, y, sy, dipCorrection, pitch: 0, roll: 0, solid: true, topY: top, skirtBottomY: y - 0.75 * sy }
+    out.push(piece)
+    if (top < it.footMinY + LEAST_FACE) unbacked.add(piece)
   }
 
   // Keep the original basin anchors up to the budget. For landlocked Alpine retain the large
   // lake anchors and let the actual steep terrain dictate the rest of the chain.
   if (!isMultiLakeWorld(data)) {
     for (const it of anchors.slice(0, MAX_PIECES)) seat(it)
-    return out
+    return out.filter(it => !unbacked.has(it))
   }
-  for (const it of anchors) if (it.sy >= 58 && out.length < 18) seat({ ...it, sy: it.sy * 0.81 }, true)
+  for (const it of anchors) if (it.sy >= 58 && out.length < 18) seat({ ...it, sy: it.sy * 0.81 })
 
   const frame = multiLakeFaunaFrame(data, sampler)
   const homes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(frame, g))
@@ -170,9 +154,10 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     if (lakes.some(l => distance(x, z, l) < l.radius + radius && footMinY < l.elevation + 2)) return false
     const y = footMinY + (footMaxY - footMinY) * 0.18
     const sy = footMaxY - y + 12 + ((bits >>> 4) & 15) - step * 5
-    return seat({ x, y, z, sx, sy, sz, yaw: Math.atan2(nx, nz), pitch: 0, roll: 0,
+    seat({ x, y, z, sx, sy, sz, yaw: Math.atan2(nx, nz), pitch: 0, roll: 0,
       archetype: step === 0 ? 0 : step === 1 ? 1 : 3, radius, solid: true,
       footMinY, footMaxY, skirtBottomY: y - 0.75 * sy, topY: y + sy })
+    return true
   }
 
   for (const site of sites) {
@@ -201,5 +186,5 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     if (it.archetype < 2 || out.some(o => distance(it.x, it.z, o) < it.radius + o.radius)) continue
     out.push(seatKnob(sampler, it))
   }
-  return out
+  return out.filter(it => !unbacked.has(it))
 }
