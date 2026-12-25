@@ -1,4 +1,4 @@
-import { Group, MathUtils, Quaternion } from 'three/webgpu'
+import { Group, MathUtils, Quaternion, type Vector3 } from 'three/webgpu'
 import { placeOf } from '../../chain'
 import { fixed, strand, type Hold } from '../../worldFauna/skin'
 import { Sculpt, color, joint, mix, sides, smooth, type Socket } from '../../worldFauna/sculpt'
@@ -112,14 +112,17 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       const a = Math.PI*i/slices
       return [.007-.0094*Math.cos(a),.006,.012*s,.0096*Math.sin(a),.0084*Math.sin(a)]
     })
-    mask.loft(brow,p=>{
+    const eyeRim = (p: Vector3)=>{
       const cheek = leafGreen(1.1+100*p.x,100*p.z,(p.y-.0002)/.0116)
       return mix(cheek,fern,.85*smooth(p.z*s,.014,.020))
-    },{rings:12,steps:1})
+    }
+    mask.loft(brow,eyeRim,{rings:12,steps:1})
     mask.oval([.018,.004,.005*s],[.0011,.0007,.001],moss,0,6)
-    const lip = [[.011,-.002,.0187*s,.00031],[.018,-.001,.0133*s,.00032],
-      [.02153,.00019,.0072*s,.00033],[.02246,.00041,.0039*s,.00031],[.02254,.00046,0,.00031]]
-    mask.tube(lip,moss,5)
+    // Carry the crease around the widest part of the cheek, under the eye.
+    const lip = [[.0026,-.0014,.01772*s,.00013],[.0054,-.00196,.01815*s,.00028],
+      [.0108,-.002,.0181*s,.00031],[.0156,-.00164,.01434*s,.00032],
+      [.0198,-.00048,.00974*s,.00033],[.0219,.00032,.00551*s,.00031],[.02254,.00046,0,.00031]]
+    mask.tube(lip,moss,5,1)
     mask.tube(lip.map(([x,y,z,r])=>[x-.00011,y-.00051,z,r*1.32]),cream,5,1)
     // Concentric rings turn from a round cornea into a horizontal pupil.
     // Small dark flecks sit against the pupil, leaving the outer gold clear.
@@ -129,11 +132,12 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       [21.96,3.23,5.25],[22.17,2.65,5.01],[22.28,2.28,4.88],[22.83,1.71,3.79],[23.06,.19,.39],
     ]
     gaze.loft(iris.map(([z,h,w])=>[.009+(z-17)*.00018,.009,z*s*.001,h*.001,w*.001]),
-    (_p,h,f,t)=>{
+    (p,h,f,t)=>{
+      if (t<.24) return eyeRim(p)
       if (t>.79) return black
       const a = Math.atan2(f,h)
       const fleck = t>.65 ? smooth(Math.cos(5*a+21*t),.83,.998) : 0
-      return mix(amber,black,t<.24 ? .83 : .54*fleck)
+      return mix(amber,black,.54*fleck)
     },{axis:[-s,0,0],rings:9,nearRings:24,steps:1,near:true})
     gaze.oval([.012,.011,.02277*s],[.0008,.0008,.00054],0xfffbe4,0,5)
     // The translucent-looking rim rises from below, leaving the iris round.
