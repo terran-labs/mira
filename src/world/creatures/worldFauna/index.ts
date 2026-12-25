@@ -1155,7 +1155,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         }
         dodging = stepBubbleRide(ride,pose,{
           way: deer.way, now: shown,
-          radius: species.radius*scale, scale, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index, clear,
+          radius: species.radius*scale, scale, legs: species.legs, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index, clear,
         },rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
         if (dodging) applyBubbleRide(ride,member,land,pose)
       }
