@@ -7,6 +7,9 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { proposesNamedAlpine } from '../../src/core/publicWorlds'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
+import { applyRoomWorld } from '../../src/net/params'
+import { bindDayClock, currentHour, dayNow, setDayClock } from '../../src/world/sky/dayCycle'
+import { roomSeconds } from '../../src/core/clock'
 
 // Bugs caught: a reload rolling a new planet under a player; a shared link opening the
 // wrong world; every new room starting on the same planet.
@@ -256,6 +259,44 @@ describe('the world a tab starts on', () => {
     expect(worldSeed.value).toBe(9001)
     applyStartWorld(new URLSearchParams('planet=ice&seed=12'), none, () => 4242)
     expect(worldSeed.value).toBe(12)
+  })
+})
+describe('the hour across a reload (#1188)', () => {
+  const defaults = params.snapshot('world')
+  afterEach(() => { setDayClock(roomSeconds); params.applySnapshot(defaults, 'preset') })
+  const NOW = 1_800_000_000
+  /** A page in the room for half an hour, whose day was last set as it came in. */
+  const page = (planet: string, room: string, wasHost: boolean) => session(canonicalSeed(planet), {
+    room, wasHost, timeOfDay: 9.3, world: { ...params.snapshot('world'), 'world.seed': canonicalSeed(planet), 'sun.timeOfDay': 3, 'sun.dayEpoch': NOW - 1800 },
+  })
+  const reload = (query: string, saved: Pick<Storage, 'getItem'>) => {
+    setDayClock(() => NOW)
+    expect(applyStartWorld(new URLSearchParams(query), saved).source).toBe('resume')
+    return bindDayClock()
+  }
+
+  it.each([
+    ['ice', 'public-ice', 'planet=ice&meet=yeti&autoplay=1'], ['ice', 'public-ice', ''], ['desert', 'public-desert', ''],
+    ['alpine', 'public-alpine', ''], ['ice', 'camp', 'room=camp'],
+  ])('is the one on screen for the page that ran the room: %s in %s, address "%s"', (planet, room, query) => {
+    applyPlanet(planet, canonicalSeed(planet), { source: 'preset' })
+    const unbind = reload(query, page(planet, room, true))
+    try {
+      // The half hour before the reload is in the hour that was saved, and is not counted again.
+      expect(currentHour()).toBeCloseTo(9.3, 3)
+      expect(params.get('sun.dayEpoch')?.value).toBe(dayNow())
+    } finally { unbind() }
+  })
+
+  it("is the room's for a guest, whatever hour the guest's page had saved", () => {
+    applyPlanet('ice', canonicalSeed('ice'), { source: 'preset' })
+    const usual = params.get('sun.timeOfDay')!.value
+    const unbind = reload('', page('ice', 'public-ice', false))
+    try {
+      expect(params.get('sun.timeOfDay')?.value).toBe(usual)
+      applyRoomWorld({ ...params.snapshot('world'), 'sun.timeOfDay': 21, 'sun.dayEpoch': NOW })
+      expect(currentHour()).toBeCloseTo(21, 3)
+    } finally { unbind() }
   })
 })
 // An occupied room is never replaced by a newcomer's seed: tests/net/room.test.ts
