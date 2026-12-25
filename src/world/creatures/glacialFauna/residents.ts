@@ -27,7 +27,7 @@ import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
-import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome, type ResidentSurvey } from './habitat'
+import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type EarlierRounds, type FoundRounds, type ResidentHome, type ResidentSurvey } from './habitat'
 import { campRound, localRound } from './yetiRound'
 import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
@@ -44,6 +44,8 @@ export interface ResidentPlans {
   bears: (ResidentHome | undefined)[]
   /** The shores the bears were tried at (`leadsMoveBears`). */
   shores: ResidentSurvey['shores']
+  /** The rounds as they were found, and how long they linger: the next plan takes over what still holds. */
+  found: { rounds: FoundRounds; linger: number }
   /** One plan per room record key. A group with no home is present and empty, so indices hold. */
   yetiPlan: CreaturePlan
   bearPlan: CreaturePlan
@@ -56,8 +58,10 @@ const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], me
 /** Plan everyone. Pure: the same world and settings give the same residents on every client. */
 export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
-  plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint), leads?: LeadPlan | null): ResidentPlans {
-  const survey = surveyResidents(data, sampler, clear, plants, leads)
+  plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint), leads?: LeadPlan | null,
+  earlier?: { plans: Pick<ResidentPlans, 'found'>; untouched: EarlierRounds['untouched'] }): ResidentPlans {
+  const known = earlier?.plans.found.linger === linger ? { rounds: earlier.plans.found.rounds, untouched: earlier.untouched } : undefined
+  const survey = surveyResidents(data, sampler, clear, plants, leads, known)
   const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
   const world = survey.worldAt(false)
@@ -118,7 +122,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
     }
   }
   return {
-    yeti, bears, shores: survey.shores, gathering, campRest: round?.rest, syncCamp: round?.sync,
+    yeti, bears, shores: survey.shores, found: { rounds: survey.rounds, linger }, gathering, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),
@@ -142,6 +146,7 @@ export function samePlans(a: ResidentPlans, b: ResidentPlans): boolean {
 /** Go on by `plans` on the world `next`, its equal, was planned on. */
 export function walkBy(plans: ResidentPlans, next: ResidentPlans): void {
   plans.shores = next.shores
+  plans.found = next.found
   for (const plan of ['yetiPlan', 'bearPlan'] as const) for (const [g, { grid }] of plans[plan].groups.entries()) {
     if (grid) grid.clearPath = next[plan].groups[g].grid?.clearPath
   }

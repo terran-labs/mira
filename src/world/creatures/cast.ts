@@ -33,9 +33,10 @@ export interface CastMember {
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   /**
    * After somebody shaped the world: true when it lives on as it does, false when it cannot, undefined when only the ground it
-   * planned from can tell (home.ts). `spared` answers that, for a family that would rather plan again than be made again.
+   * planned from can tell (home.ts). `spared` answers that, for a family that would rather plan again than be made again, and
+   * `untouched` the same of any part of that ground, for one whose plan has parts that can be kept.
    */
-  stays?(ctx: WorldFaunaContext, spared: () => boolean): boolean | undefined
+  stays?(ctx: WorldFaunaContext, spared: () => boolean, untouched: (asked: GroundTiles) => boolean): boolean | undefined
   /** Plan again on the world as it now is, for a family whose bodies fit any plan. One without this is made again when it cannot stay. */
   reseat?(ctx: WorldFaunaContext): void
 }
@@ -120,7 +121,7 @@ export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (as
   // All of them are asked: each may keep the world it is shown. One that planned again to answer read other ground than before.
   for (const one of old.living) {
     const { family, member } = one, now = ground?.ask(), here = () => !!one.asked && spared(one.asked)
-    const stays = member.stays?.(world, here) ?? here()
+    const stays = member.stays?.(world, here, spared) ?? here()
     if (!stays) moved.add(one)
     if (now && !now.empty) {
       looked.set(family, now)

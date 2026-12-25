@@ -184,6 +184,14 @@ export class NotingSampler extends HeightSampler {
     return this.asked = new GroundTiles(this.data.size)
   }
   settle(): void { this.noting = false }
+  /** Make something, and list what it asked about by itself: whoever is noted now asked about that too. No list while nobody is. */
+  during<T>(make: () => T): { made: T; asked?: GroundTiles } {
+    if (!this.noting) return { made: make() }
+    const all = this.asked, asked = this.asked = new GroundTiles(this.data.size)
+    try { return { made: make(), asked } } finally { this.asked = all.add(asked) }
+  }
+  /** As if every place in `asked` had been asked about again. */
+  recall(asked: GroundTiles): void { if (this.noting) this.asked.add(asked) }
   /** A place asked about in some other way: what grows or flows there. With `reach`, all the ground that far round it. */
   override note(x: number, z: number, reach = 0): void {
     if (!this.noting) return

@@ -6,7 +6,7 @@
  * built, and again while the graphics card built shaders for them.
  */
 import * as THREE from 'three/webgpu'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { worldLavaAltitude } from '../../shared/params'
 import { wrapCoord } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
@@ -17,6 +17,7 @@ import { homeOf, type HomeRecipe } from '../../src/world/creatures/home'
 import type { IceFaunaHandle } from '../../src/world/creatures/iceFauna'
 import { Keepsakes } from '../../src/world/creatures/keepsakes'
 import { MIRE_HOME } from '../../src/world/creatures/mireFauna/bank'
+import type { TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
 import { TORTOISES } from '../../src/world/creatures/volcanicFauna/plan'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
@@ -34,6 +35,14 @@ import { sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
+/** Everything handed over to be freed in the renderer, with what hung on it at that moment. */
+const retired = vi.hoisted(() => new Set<unknown>())
+vi.mock('../../src/core/retire', async original => {
+  const real = await original<typeof import('../../src/core/retire')>()
+  return { ...real, retire: (...roots: Parameters<typeof real.retire>) => { for (const root of roots) root?.traverse(node => { retired.add(node) }) } }
+})
+beforeEach(() => retired.clear())
+
 type Spot = { x: number; z: number }
 const NOON = 1_800_000_000
 afterEach(() => setDayClock(() => Date.now() / 1000))
@@ -43,10 +52,13 @@ function world(planet: string, seed: number) {
   setDayClock(() => NOON)
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
+  // Every shaped world of one planet holds the same made one, as in the game: what is known of that is worked out once.
+  let made: TerrainData | undefined
   const make = (how?: GenerateOptions): TerrainData => {
-    const data = generateTerrain(seed, currentTerrainSettings(), how ? { ...how, made: true } : {})
+    const data = generateTerrain(seed, currentTerrainSettings(), how)
     sealSeam(data)
-    if (data.made) sealSeam(data.made)
+    if (made) data.made = made
+    else made = data
     return data
   }
   const ground = new NotingSampler(make()), sea = worldLavaAltitude.value, leads = new LeadKeeper()
@@ -74,14 +86,17 @@ function world(planet: string, seed: number) {
 }
 
 /** Every mesh of the animals, and what it is made of. */
-function meshes(scene: THREE.Scene) {
+function meshes(scene: THREE.Object3D) {
   const out: THREE.Mesh[] = []
   scene.traverse(node => { if ((node as THREE.Mesh).isMesh) out.push(node as THREE.Mesh) })
   return out
 }
 
+/** Who is in a scene, by name. A family that was made again stands last in it, and that is no difference anybody sees. */
+const families = (scene: THREE.Scene) => [...scene.children].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+
 /** Those that were sculpted: the animals' own bodies. */
-const bodiesOf = (scene: THREE.Scene) => meshes(scene).filter(m => (m as unknown as THREE.SkinnedMesh).isSkinnedMesh)
+const bodiesOf = (scene: THREE.Scene) => families(scene).flatMap(meshes).filter(m => (m as unknown as THREE.SkinnedMesh).isSkinnedMesh)
 
 /** What was sculpted under each name, in order. */
 function shapesByName(all: THREE.Mesh[]) {
@@ -102,9 +117,7 @@ function seen(cast: CastHandle, { game }: WorldFaunaContext, at: Spot, y: number
     cast.update(clock - NOON)
   }
   scene.updateMatrixWorld(true)
-  // A family that was made again stands last in the scene, and that is no difference anybody sees.
-  const families = [...scene.children].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
-  for (const family of families) family.traverse(node => out.push({ name: node.name, visible: node.visible, at: node.matrixWorld.elements.map(v => Math.round(v * 1000) / 1000 + 0) }))
+  for (const family of families(scene)) family.traverse(node => out.push({ name: node.name, visible: node.visible, at: node.matrixWorld.elements.map(v => Math.round(v * 1000) / 1000 + 0) }))
   setDayClock(() => NOON)
   return out
 }
@@ -112,6 +125,8 @@ function seen(cast: CastHandle, { game }: WorldFaunaContext, at: Spot, y: number
 const home = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>) => homeOf({ ...ctx, arrival: new Arrival(ctx.data, ctx.sampler, ctx.clear) }, recipe).plan
 const HOMES: [string, number, (ctx: WorldFaunaContext, cast: CastHandle) => Spot | undefined][] = [
   ['ice', 6, (_, cast) => cast.glacial!.plans.gathering?.hearth],
+  // One bear family alone: the camp and the other bears are planned out of what was found before.
+  ['ice', 6, (_, cast) => cast.glacial!.plans.bears.find(Boolean)],
   ['alpine', 6, (_, cast) => cast.alpine!.creatures.groups[0].stops[0]],
   ['volcanic', 7, ctx => home(ctx, TORTOISES)?.groups[0].stops[0]],
   ['desert', 5, ctx => home(ctx, DRYLAND_HOME)],
@@ -132,9 +147,17 @@ it.each(HOMES)('makes the animals of %s %i again out of what they were, when the
   expect(skinned.length).toBeGreaterThan(5)
   for (const { name, material } of meshes(scene)) for (const m of [material].flat()) expect(paint.get(m), `what ${name} is painted with, as it was`).toBe(m.version)
   for (const { name, geometry } of skinned) expect(shapes.has(geometry), `${name} was sculpted again`).toBe(true)
+  // What is no longer there was given back to the renderer, which held it, its bones and its buffers for as long as the page is open.
+  const here = new Set(meshes(scene))
+  expect(was.filter(mesh => !here.has(mesh) && !retired.has(mesh)).map(mesh => mesh.name), 'left behind in the renderer').toEqual([])
   // And they are what somebody who joins now meets: nothing of the old place is left on them.
   const theirs = context(), joined = createCast(theirs)!, at = homeIn(theirs, joined) ?? lived, y = ground.heightAt(at.x, at.z)
   expect(seen(next, now, at, y)).toEqual(seen(joined, theirs, at, y))
+  // Glacial's bears and Alpine's lake lie too far off to be shown from there.
+  for (const far of [...joined.glacial?.plans.bears ?? [], joined.alpine?.freshwater?.loonHome]) if (far) {
+    const high = ground.heightAt(far.x, far.z)
+    expect(seen(next, now, far, high), `from ${Math.round(far.x)}, ${Math.round(far.z)}`).toEqual(seen(joined, theirs, far, high))
+  }
   // Several share a name, the near and the far body of one animal for instance: those are compared in their order.
   const sculpted = shapesByName(bodiesOf(theirs.game.scene)), again = shapesByName(skinned)
   for (const [name, bodies] of again) expect(bodies, name).toEqual(sculpted.get(name))
@@ -163,6 +186,20 @@ it('plans the penguins, the seals and the foxes again where they are, with the b
   expect(ice(next)).toBe(ice(cast))
   expect(ice(next).plan()).toEqual(ice(joined).plan())
   if (next.glacial === cast.glacial) expect(meshes(scene)).toEqual(bodies)
+  joined.dispose()
+  next.dispose()
+}, 60_000)
+
+it('plans the homes on the Tropic sea bed again when the bed moves, with the bodies they have', () => {
+  const { context, stroke } = world('archipelago', 5), scene = new THREE.Scene(), cast = createCast(context(scene))!
+  const sea = (of: CastHandle) => of.living.find(one => one.family.id === 'tropic-sea')!.member as unknown as { plan(): TropicSeaPlan }
+  const homes = (of: CastHandle) => { const { octopuses, corals, eels, puffers } = sea(of).plan(); return { corals, dens: [octopuses, eels, puffers].map(plan => plan.dwellers) } }
+  const before = homes(cast), den = before.dens.flat()[0], bodies = meshes(scene)
+  expect(den, 'an animal with a home on the bed').toBeDefined()
+  const moved = stroke(SCULPT.raise, den, 20, 5), next = reshapeCast(cast, context(scene), asked => !moved.meets(asked))!, joined = createCast(context())!
+  expect(homes(next)).not.toEqual(before)
+  expect(homes(next)).toEqual(homes(joined))
+  expect(meshes(scene)).toEqual(bodies)
   joined.dispose()
   next.dispose()
 }, 60_000)

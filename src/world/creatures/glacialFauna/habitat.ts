@@ -29,6 +29,7 @@ import { plantClearance, type WorldPlant } from '../plantClearance'
 import { nearCavern } from '../../terrain/caves/cavernLayout'
 import { riverEdgeDistance } from '../../terrain/forest'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
+import { NotingSampler, type GroundTiles } from '../../terrain/groundTiles'
 import { laidOnce, madeWorld } from '../../terrain/madeGround'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, subSeed } from '../../terrain/noise'
@@ -117,8 +118,18 @@ function builtDiscs(data: TerrainData): { x: number; z: number; r: number }[] {
   ]
 }
 
+/** A round as it was found: the group before a camp or a clock changed anything of it, the ground it asked about, and the leads of that time. */
+interface FoundRound { group: CreatureGroup; asked: GroundTiles; leads: LeadPlan | null | undefined }
+export type FoundRounds = ReadonlyMap<string, FoundRound>
+/** What an earlier plan found, and whether ground it asked about is as it was then, with all that stands on it. */
+export interface EarlierRounds { rounds: FoundRounds; untouched(asked: GroundTiles): boolean }
+
 export interface ResidentSurvey {
   reach: Reach
+  /** Every round this plan tried, for the next one (`EarlierRounds`). */
+  rounds: FoundRounds
+  /** What `find` comes to for this group at this home, or came to before, where nothing it hangs on has changed. */
+  round(who: string, home: { x: number; z: number }, ice: boolean, find: () => CreatureGroup): CreatureGroup
   /** Every shore a bear group was planned at, taken or not: the places where a lead could change the answer. */
   shores: { x: number; z: number }[]
   trunks?: ReturnType<typeof plantClearance>
@@ -136,7 +147,7 @@ export interface ResidentSurvey {
  * the Yeti and the plants live on land, and a lead keeps 40 m from that (terrain/seaLeads.ts).
  */
 export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear?: Clear, plants?: readonly WorldPlant[],
-  leads?: LeadPlan | null): ResidentSurvey {
+  leads?: LeadPlan | null, earlier?: EarlierRounds): ResidentSurvey {
   const { size } = data, half = size / 2
   const made = data.made ?? data
   const reach = laidOnce(sampler, 'glacial-reach', () => drivableReach(made, madeWorld(sampler)))
@@ -176,7 +187,36 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
     }
   }
   const trunks = plants && plantClearance(size, plants.filter(p => p.trunkRadius > 0), 'trunkRadius')
-  return { reach, shores: [], worldAt, free, road, apart, trunks }
+  // Finding the rounds is four fifths of planning these families, and a stroke seldom reaches the ground of more than one of them.
+  const rounds = new Map<string, FoundRound>(), notes = sampler instanceof NotingSampler ? sampler : undefined
+  const round: ResidentSurvey['round'] = (who, { x, z }, ice, find) => {
+    const key = `${who} ${x} ${z}`, old = earlier?.rounds.get(key)
+    if (old && earlier?.untouched(old.asked) && !(ice && leadsMoveBears([{ x, z }], old.leads, leads))) {
+      notes?.recall(old.asked)
+      rounds.set(key, { ...old, leads })
+      const group = ownCopy(old.group)
+      if (group.grid?.clearPath && trunks) group.grid.clearPath = pastTrunks(trunks)
+      return group
+    }
+    if (!notes) return find()
+    const { made: group, asked } = notes.during(find)
+    if (asked) rounds.set(key, { group: ownCopy(group), asked, leads })
+    return group
+  }
+  return { reach, shores: [], worldAt, free, road, apart, trunks, rounds, round }
+}
+
+/** The same round for somebody to change: a camp gives its walkers other legs, seats, stops and hours. A path itself is never written to. */
+const ownCopy = (group: CreatureGroup): CreatureGroup => ({
+  ...group, stops: [...group.stops], members: group.members.map(m => ({ ...m, legs: [...m.legs] })), grid: group.grid && { ...group.grid },
+})
+
+/** Whether a path keeps off every trunk. */
+const pastTrunks = (trees: NonNullable<ResidentSurvey['trunks']>): NonNullable<CreatureWorld['clearPath']> => (path, body) => {
+  for (let i = 1; i < path.n; i++) {
+    if (!trees.leg(path.x[i-1], path.z[i-1], path.x[i], path.z[i], body)) return false
+  }
+  return true
 }
 
 /**
@@ -199,12 +239,7 @@ function roundAt(survey: ResidentSurvey, ice: boolean, spec: GroupSpec): Creatur
   const widest = Math.max(...spec.members.map(m => m.species.radius * m.scale))
   const { x, z, radius } = spec.home
   if (trees.circle(x, z, radius + widest + spec.cell)) return group
-  const clearPath: NonNullable<CreatureWorld['clearPath']> = (path, body) => {
-    for (let i = 1; i < path.n; i++) {
-      if (!trees.leg(path.x[i-1], path.z[i-1], path.x[i], path.z[i], body)) return false
-    }
-    return true
-  }
+  const clearPath = pastTrunks(trees)
   if (group.members.every(m => m.legs.every(l => clearPath(l.path, m.spec.species.radius * m.spec.scale)))) {
     group.grid.clearPath = clearPath
     return group
@@ -217,7 +252,7 @@ function roundAt(survey: ResidentSurvey, ice: boolean, spec: GroupSpec): Creatur
 }
 
 /** Best first, each planned in turn, until one holds a whole round for every member. */
-function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x: number, z: number) => GroupSpec,
+function settle(survey: ResidentSurvey, who: string, sites: Site[], ice: boolean, specAt: (x: number, z: number) => GroupSpec,
   ok: (site: Site) => boolean): ResidentHome | undefined {
   sites.sort((a, b) => b.score - a.score || a.order - b.order)
   let tries = 0
@@ -227,7 +262,7 @@ function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x:
     tries++
     if (ice) survey.shores.push({ x: site.x, z: site.z })
     const spec = specAt(site.x, site.z)
-    const group = roundAt(survey, ice, spec)
+    const group = survey.round(who, spec.home, ice, () => roundAt(survey, ice, spec))
     // A group that found no round stands where it is for ever: that is not a home.
     if (group.stops.length < 3 || group.members.length !== spec.members.length || !group.members[0].legs.length) continue
     return { x: site.x, z: site.z, kind: site.kind, group, spec }
@@ -280,7 +315,7 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
     if (!(h > SEA_LEVEL + 3) || room < .7) continue
     add(x, z, hollow > 2.5 ? 'bowl' : 'open', hollow > 2.5 ? 1.6 : 0, lay)
   }
-  return settle(survey, sites, false, specAt, site =>
+  return settle(survey, 'yeti', sites, false, specAt, site =>
     reachable(survey.reach, size, site.x, site.z) && survey.apart(site.x, site.z, pad.x, pad.z) > RESIDENT_PAD_CLEAR && survey.free(site.x, site.z, 6))
 }
 
@@ -314,7 +349,7 @@ export function bearHomes(data: TerrainData, sampler: HeightSampler, survey: Res
   }
   const homes: (ResidentHome | undefined)[] = []
   for (const specAt of specs) {
-    homes.push(settle(survey, sites.slice(), true, specAt, site =>
+    homes.push(settle(survey, `bears ${homes.length}`, sites.slice(), true, specAt, site =>
       reachable(survey.reach, size, site.x, site.z)
       && survey.apart(site.x, site.z, pad.x, pad.z) > RESIDENT_PAD_CLEAR
       && (!yeti || survey.apart(site.x, site.z, yeti.x, yeti.z) > BEAR_FROM_YETI)

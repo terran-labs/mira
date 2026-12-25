@@ -54,7 +54,7 @@ import { sameValue } from '../../terrain/groundTiles'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import { waterSeaFrozen } from '../../water/params'
 import { BEAR_FAMILIES, bearSlide } from './bearFamily'
-import { iceOrLand, leadsMoveBears } from './habitat'
+import { iceOrLand, leadsMoveBears, type EarlierRounds } from './habitat'
 import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, samePlans, walkBy, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
@@ -99,7 +99,7 @@ interface Body {
 
 export interface GlacialResidentsHandle extends WorldFaunaHandle {
   /** After somebody shaped the world (cast.ts). They plan again on it, and live on where that comes out the same. */
-  stays(ctx: WorldFaunaContext, spared: () => boolean): boolean
+  stays(ctx: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): boolean
   /** The plans and every resident's live pose, for tools, the lab and tests. */
   residents: Residents
   plans: ResidentPlans
@@ -835,9 +835,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     return { ...at, keep: MEET_BIG, about }
   }
-  function stays(now: WorldFaunaContext, spared: () => boolean): boolean {
+  function stays(now: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): boolean {
     if (leadsMoveBears(plans.shores, leads, now.leads) || !spared()) {
-      const next = planResidents(now.data, now.sampler, residentLinger.value, now.clear, undefined, now.plants, now.leads)
+      const next = planResidents(now.data, now.sampler, residentLinger.value, now.clear, undefined, now.plants, now.leads, untouched && { plans, untouched })
       if (!samePlans(plans, next) || !sameValue(standing, footings(plans, land))) {
         planned.set(now.data, { leads: now.leads, plans: next })
         return false

@@ -1,5 +1,6 @@
 /** A folded wool carrier. +X is forward. All cloth measurements are adult metres. */
 import * as THREE from 'three/webgpu'
+import { retire } from '../../../core/retire'
 import { wovenWool } from './yetiWool'
 import { keepsake } from '../keepsakes'
 import type { ShieldEllipsoid } from '../worldFauna/batch'
@@ -264,6 +265,8 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
     },
     dispose() {
       for (const mesh of meshes) mesh.removeFromParent()
+      // Its cloth is kept for the next making, so nothing but this lets go of what the renderer holds for the old meshes.
+      retire(...meshes)
       cut.dispose()
       skeleton.dispose()
       cloth.dispose()

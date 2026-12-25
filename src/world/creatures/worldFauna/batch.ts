@@ -268,7 +268,8 @@ export class FaunaBatch {
    * Only for a builder that makes the same animal every time: what it takes from the random stream (tufts of
    * fur) is the first animal's for all of them, and any difference in size is on the root's scale. Its paint
    * is asked for the first animal alone, so it must not keep anything there that a pose reads (the seal does,
-   * and is built one by one).
+   * and is built one by one). A number for a pose is drawn before the first loft: the ones that wear a finished
+   * shape draw none for their fur, and any number after that would be another one for them.
    */
   alike<T>(shape: object | string, build: () => T): T {
     let mould = this.moulds.get(shape)
