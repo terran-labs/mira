@@ -42,7 +42,7 @@ beforeAll(async () => {
 })
 afterAll(() => { vi.unstubAllGlobals(); applyPlanet('volcanic', 1, { nameSeed: 0 }) })
 
-it.for(WORLDS)('sets a vehicle saved where a meadow rock now stands down beside it, able to drive off, and moves no other: seed $seed, revision $revision', ({ seed, revision }, { skip }) => {
+it.for(WORLDS)('sets a vehicle saved where a meadow rock now stands down beside it, able to drive off, and moves no other: seed $seed, revision $revision', { timeout: 240_000 }, ({ seed, revision }, { skip }) => {
   applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
   snapSeaLevel()
   const data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: revision }), sampler = new HeightSampler(data)
@@ -72,11 +72,20 @@ it.for(WORLDS)('sets a vehicle saved where a meadow rock now stands down beside 
     const hull = hullOf(buggy.body), rest = buggy.restHeight(), upright = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), FACING)
     const step = () => { buggy.fixedUpdate(FIXED_DT); sim.step(); buggy.postPhysics(FIXED_DT) }
     step()
-    /** How far stone stands over the ground at (x, z), metres; under 0 where there is none. */
+    /**
+     * How far stone stands over the ground at (x, z), metres; under 0 where there is none. The highest
+     * of three rays a centimetre or two apart: a rock's mesh has a seam running straight downhill from
+     * its middle, and one ray along it can slip between two triangles.
+     */
     const stone = (x: number, z: number) => {
-      const from = knob.topY + 60, hit = sim.castRay(new RAPIER.Ray({ x, y: from, z }, { x: 0, y: -1, z: 0 }), 400, true,
-        undefined, undefined, undefined, undefined, collider => collider.handle !== ground.handle && collider.parent() === null)
-      return hit ? from - hit.timeOfImpact - sampler.heightAt(x, z) : -Infinity
+      const from = knob.topY + 60
+      let top = -Infinity
+      for (const [dx, dz] of [[0, 0], [0.013, 0.007], [-0.008, 0.011]]) {
+        const hit = sim.castRay(new RAPIER.Ray({ x: x + dx, y: from, z: z + dz }, { x: 0, y: -1, z: 0 }), 400, true,
+          undefined, undefined, undefined, undefined, collider => collider.handle !== ground.handle && collider.parent() === null)
+        if (hit) top = Math.max(top, from - hit.timeOfImpact)
+      }
+      return top - sampler.heightAt(x, z)
     }
     /** The most stone standing anywhere under the upright hull at (x, z). */
     const under = (x: number, z: number) => {
@@ -152,6 +161,7 @@ it.for(WORLDS)('sets a vehicle saved where a meadow rock now stands down beside 
       let edge = 0
       while (stone(knob.x + down[0] * edge, knob.z + down[1] * edge) > 0) edge += 0.25
       const ex = knob.x + down[0] * edge, ez = knob.z + down[1] * edge
+      console.info(`[1239] ${name}: a middle is inside it to ${side.toFixed(2)} m downhill, and its foot is at ${edge.toFixed(2)} m`)
       for (const [where, p] of [['on top', [knob.x, top + rest, knob.z]], ['against its foot', [ex, sampler.heightAt(ex, ez) + rest, ez]]] as [string, number[]][]) {
         const back = resume(p)
         expect([back.x, back.y, back.z], `${name}: ${where} it comes back exactly`).toEqual(p.map(Math.fround))
@@ -165,4 +175,4 @@ it.for(WORLDS)('sets a vehicle saved where a meadow rock now stands down beside 
       sim.free()
     }
   }
-}, 240_000)
+})

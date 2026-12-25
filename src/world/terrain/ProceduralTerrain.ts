@@ -2380,7 +2380,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   rocksNear(x: number, z: number, reach: number): readonly RockShell[] {
-    return this.outcroppings.rocksNear(x, z, reach)
+    return this.outcroppings?.rocksNear(x, z, reach) ?? []
   }
 
   forEachSolidObstacleNear(
