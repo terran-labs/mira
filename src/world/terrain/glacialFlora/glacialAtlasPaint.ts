@@ -7,13 +7,16 @@ export const GLACIAL_ATLAS_H = GLACIAL_ATLAS_W
 export function glacialAtlasLevels() {
   const n = GLACIAL_ATLAS_W,
     random = rng(802)
+  // Whole turns across the width: a limb's bark closes on itself there, and its grain has to meet (#1067).
+  const grain = (2 * Math.PI * 32) / n,
+    sway = (2 * Math.PI * 6) / n
   const data = new Uint8Array(n * n * 4)
   for (let y = 0; y < n; y++)
     for (let x = 0; x < n; x++) {
       const k = (y * n + x) * 4,
         dx = Math.abs(x - n * 0.5),
         edge = n * 0.5 - dx
-      const stripe = x * 0.39 + 1.3 * Math.sin(y * 0.042 + x * 0.073)
+      const stripe = x * grain + 1.3 * Math.sin(y * 0.042 + x * sway)
       const vein = y - 0.31 * dx - 8 * Math.sin(dx * 0.016 + y * 0.01)
       data[k] =
         dx < 2
