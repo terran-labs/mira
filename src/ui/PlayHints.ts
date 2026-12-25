@@ -20,10 +20,17 @@ export interface HintState {
    * the buggy sinks (the others float or fly), so only the buggy is ever told how to get out.
    */
   canLiftOut: boolean
+  /** Lift me out is offered: there is no way to drive out (Vehicle.canLift). */
+  canLift?: boolean
   /** The Zorb ball is out. */
   zorbed: boolean
   /** This world allows the Zorb (`zorb.speed` above 0). */
   zorbAvailable: boolean
+  /** Where it is (m). */
+  x: number
+  z: number
+  /** The drive keys alone should be moving it: no brakes, no cord on it, nobody else at the wheel. */
+  drives: boolean
 }
 /**
  * A hint. `cue: 'zorb'` means the Zorb control says it better than words: the shell pulses the
@@ -55,6 +62,10 @@ const THROTTLE_USED = 0.5
 export const ZORB_CUE_SECONDS = 10
 /** Seconds clear of the liquid before a new sinking may be cued again. */
 const DRY_TO_REARM = 3
+/** Driven for this long (s) without getting this far (m), a vehicle is wedged. */
+const WEDGED_SECONDS = 4, WEDGED_REACH = 1.5
+/** Off the drive keys this long (s), the count starts again. Rocking to and fro does not reset it. */
+const WEDGED_PAUSE = 3
 
 /**
  * Hints that appear in play only when the player seems stuck.
@@ -69,6 +80,10 @@ const DRY_TO_REARM = 3
  * the Zorb is on, the buggy is out, or after ZORB_CUE_SECONDS. A new sinking counts only after
  * a few seconds clear, so bobbing at the surface does not restart it. Where the world has the
  * Zorb off, name the wings instead, once per sinking too.
+ *
+ * Any vehicle on wheels, treads or a cushion that is driven and goes nowhere: a truck on its nose in a
+ * corner, or across a lane as wide as it is long. The Zorb rolls clear of all of them (#1115), and
+ * until now a player had to know that.
  */
 export class PlayHints {
   private pushing = 0
@@ -85,10 +100,30 @@ export class PlayHints {
    * contextual help's prompt (ContextHelp.ts). Unlike the pulse it lasts the whole sinking.
    */
   sunk: 'zorb' | 'wings' | null = null
+  /** Driven for a while and still in the same place, where the Zorb would roll it clear. */
+  wedged = false
+  private pushed = 0
+  private idle = 0
+  private atX = 0
+  private atZ = 0
+  private watchWedge(dt: number, s: HintState): void {
+    const walksOrFlies = s.kind === 'jet' || s.kind === 'rey'
+    const moved = !(Math.hypot(s.x - this.atX, s.z - this.atZ) < WEDGED_REACH)
+    if (moved || walksOrFlies || !s.drives || s.zorbed || !s.zorbAvailable || s.canLiftOut) {
+      this.pushed = 0; this.atX = s.x; this.atZ = s.z
+    } else if (s.pitch > THROTTLE_USED || s.pitch < -THROTTLE_USED) {
+      this.pushed += dt; this.idle = 0
+    } else {
+      this.idle += dt
+      if (this.idle > WEDGED_PAUSE) this.pushed = 0
+    }
+    this.wedged = this.pushed >= WEDGED_SECONDS
+  }
   update(dt: number, s: HintState): Hint | null {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     if (this.rest > 0) { const r = this.rest - safeDt; this.rest = r > 0 ? r : 0 }
     if (this.cueLeft > 0) { const c = this.cueLeft - safeDt; this.cueLeft = c > 0 ? c : 0 }
+    this.watchWedge(safeDt, s)
     let sunk: Hint | null = null
     if (s.canLiftOut) {
       this.stuck += safeDt; this.dry = 0
@@ -108,6 +143,8 @@ export class PlayHints {
     this.sunk = s.canLiftOut && !s.zorbed && this.stuck >= 0.8 ? (s.zorbAvailable ? 'zorb' : 'wings') : null
     this.zorbCue = this.cueLeft > 0 && s.canLiftOut && !s.zorbed
     if (!this.zorbCue) this.cueLeft = 0
+    // Shut in, only the lift gets them out, and the prompt says so: nothing points at the Zorb (#542).
+    if (this.wedged && !s.canLift && this.pushed < WEDGED_SECONDS + ZORB_CUE_SECONDS) this.zorbCue = true
     if (sunk) return sunk
     if (s.kind !== 'jet') { this.pushing = 0; return null }
     // The jet's throttle is eased: it lingers a hair above zero long after a press, and the
@@ -122,5 +159,5 @@ export class PlayHints {
     return s.touch ? LIFTOFF_TOUCH : LIFTOFF_KEY
   }
   /** A new vehicle starts fresh. */
-  reset(): void { this.pushing = 0; this.rest = 0; this.shown = 0; this.stuck = 0; this.dry = DRY_TO_REARM; this.cued = false; this.cueLeft = 0; this.zorbCue = false; this.sunk = null }
+  reset(): void { this.pushing = 0; this.rest = 0; this.shown = 0; this.stuck = 0; this.dry = DRY_TO_REARM; this.cued = false; this.cueLeft = 0; this.zorbCue = false; this.sunk = null; this.pushed = 0; this.idle = 0; this.wedged = false }
 }

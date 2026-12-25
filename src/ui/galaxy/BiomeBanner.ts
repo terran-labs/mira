@@ -22,6 +22,8 @@ export interface BiomeBannerOptions {
   enter(row: PublicRoomRow): void
   newWorld(recipe: RecipeId): void
   close(): void
+  /** One line about who is there, under the name: the visitor's link asked for them (`?meet=`, world/linkStart.ts). */
+  guest?(recipe: RecipeId): string | undefined
   /** The lobby logo's height on screen in CSS px, so the card's hologram grain matches it (#747). */
   markHeight?(): number | undefined
 }
@@ -86,6 +88,7 @@ export class BiomeBanner {
   private readonly title: HTMLElement
   private readonly facts: HTMLElement
   private readonly story: HTMLElement
+  private readonly guest: HTMLElement
   private readonly scrollBody: HTMLElement
   private fade?: Animation
   private retiring?: HTMLElement
@@ -144,6 +147,7 @@ export class BiomeBanner {
             <span class="biome-heading-glyph" aria-hidden="true"></span>
             <h2 id="biome-banner-title" class="pc-name"></h2>
           </div>
+          <p class="biome-banner-guest" hidden></p>
           <p class="pc-history"></p>
           <dl class="pc-facts"></dl>
         </section>
@@ -165,7 +169,8 @@ export class BiomeBanner {
     this.scrollBody = banner.querySelector('.biome-pane-content')!
     this.title = banner.querySelector('#biome-banner-title')!
     this.facts = banner.querySelector('dl')!
-    this.story = banner.querySelector('.biome-banner-facts p')!
+    this.story = banner.querySelector('.pc-history')!
+    this.guest = banner.querySelector('.biome-banner-guest')!
     this.worldsTitle = banner.querySelector('[data-scroll-header-rule]')!
     this.newWorld = banner.querySelector('.biome-banner-new')!
     this.suggestion = this.newWorld.querySelector('small')!
@@ -275,6 +280,9 @@ export class BiomeBanner {
     const titleGlyph = this.title.previousElementSibling
     if (titleGlyph) titleGlyph.innerHTML = biomeGlyph(recipe)
     this.story.textContent = card?.history ?? ''
+    const guest = this.options.guest?.(recipe)
+    this.guest.textContent = guest ?? ''
+    this.guest.hidden = !guest
     if (card) {
       const [land, sea] = card.swatch
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)

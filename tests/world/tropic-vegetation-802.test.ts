@@ -33,7 +33,7 @@ import { grow, species } from '../../src/world/terrain/tropicFlora/tropicSpecies
 import { TROPIC_UNIFORMS } from '../../src/world/terrain/tropicFlora/tropicMaterial'
 import { placeSurfBreaks } from '../../shared/water/surfBreaks'
 import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
-import { spaceBaseBlocker } from '../../src/world/architecture/baseFootprint'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 const savedParams = params.snapshot('all')
 afterEach(() => {

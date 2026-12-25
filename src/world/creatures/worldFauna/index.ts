@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
+import type { GroundPatch } from '../../terrain/groundPatch'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { worldSeed } from '../../../../shared/params'
@@ -20,7 +21,10 @@ import {
 import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
+import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { mireSites } from '../../terrain/mireFlora/grove'
+import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { madeGround } from '../../terrain/madeGround'
 import { alpineRevision } from '../../terrain/settings'
@@ -37,6 +41,7 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { muleDeer, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
+import type { Arrival } from '../arrival'
 import type { Whereabouts } from '../meet'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
@@ -241,10 +246,20 @@ export interface WorldFaunaContext {
   clear?: (x: number, z: number, radius: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
+  /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */
+  arrival?: Arrival
+  /** The marsh grove's plants, or what it is planted by, for animals that live on them (mireFauna). `grottos`: where they were laid. */
+  grove?: { grottos: readonly { x: number; z: number }[] } & ({ plants: ReturnType<typeof mireSites> } | { waterAt: Ground })
+  /** All planned plants before any client chooses what to draw. */
+  plants?: readonly WorldPlant[]
+  /** The same plants as the world was made with them, where somebody may shape it: homes are chosen among these (home.ts). */
+  asMade?: Pick<WorldFaunaContext, 'grove' | 'plants'>
+  /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */
+  look?: TerrainMaterial
   /** Small ground effects can follow the visible triangles instead of the collider. */
   drawnGround?: {
     heightAt: Ground
-    patchAt(x: number, z: number, radius: number, out: { spacing: number; relief: number; morph: number }): void
+    patchAt(x: number, z: number, radius: number, out: GroundPatch): boolean
   }
 }
 
@@ -736,15 +751,13 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const gentle = !frozen && dt>0 && dt<.6 && eyeMove2<(1.4*dt)**2
     const gazeEye = frozen ? previous : eye
     if (!frozen) previous.copy(eye)
-    // Every animal lives around the primary lake shore/water (`frame.origin` .. `frame.lake.centre`).
-    const visRadius = frame.waterY !== undefined ? Math.max(150, Math.min(260, frame.lake.radius + 110)) : 150
-    const visR2 = visRadius * visRadius
+    // Classic lakes omit waterY, but their far shore can still be hundreds of metres from the inlet.
+    const lakeRadius = Math.max(150, Math.min(260, frame.lake.radius + 110))
+    const inletRadius = frame.waterY !== undefined ? lakeRadius : 150
     const eyeDy = eye.y - lakeWaterY
     const dOrig2 = dist2W(eye.x, eye.z, frame.origin.x, frame.origin.z) + eyeDy * eyeDy
-    const dLake2 = frame.waterY !== undefined
-      ? dist2W(eye.x, eye.z, frame.lake.centre.x, frame.lake.centre.z) + eyeDy * eyeDy
-      : Infinity
-    group.visible = dOrig2 < visR2 || dLake2 < visR2
+    const dLake2 = dist2W(eye.x, eye.z, frame.lake.centre.x, frame.lake.centre.z) + eyeDy * eyeDy
+    group.visible = dOrig2 < inletRadius * inletRadius || dLake2 < lakeRadius * lakeRadius
     // The quality level scales how far off animals are drawn; at zero none are.
     const reach = faunaRange.value
     if (!(reach > 0)) group.visible = false
@@ -1123,9 +1136,15 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (bounded) {
       const ox = wrapSize ? nearestImage(frame.origin.x, refX, wrapSize) : frame.origin.x
       const oz = wrapSize ? nearestImage(frame.origin.z, refZ, wrapSize) : frame.origin.z
-      const basinReach = (frame.waterY !== undefined ? Math.max(150, Math.min(260, frame.lake.radius + 110)) : 150) + queryRadius
+      const lakeRadius = Math.max(150, Math.min(260, frame.lake.radius + 110))
+      const inletReach = (frame.waterY !== undefined ? lakeRadius : 150) + queryRadius
       const bdx = ox - refX, bdz = oz - refZ
-      if (bdx * bdx + bdz * bdz > basinReach * basinReach) return
+      if (bdx * bdx + bdz * bdz > inletReach * inletReach) {
+        const lake = frame.lake.centre
+        const dx = wrapSize ? wrapDelta(refX, lake.x, wrapSize) : lake.x - refX
+        const dz = wrapSize ? wrapDelta(refZ, lake.z, wrapSize) : lake.z - refZ
+        if (dx * dx + dz * dz > (lakeRadius + queryRadius) ** 2) return
+      }
     }
     const live = group.visible && Number.isFinite(shown)
     const t = Number.isFinite(shown) ? shown : dayNow()

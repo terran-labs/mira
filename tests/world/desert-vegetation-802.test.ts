@@ -33,7 +33,7 @@ import {
   WEBGPU_MAX_VERTEX_BUFFERS,
 } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
-import { spaceBaseBlocker } from '../../src/world/architecture/baseFootprint'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 beforeAll(async () => {
   await initPhysics()
@@ -161,9 +161,12 @@ describe('Live Desert procedural vegetation (#802)', () => {
     // The way a driver faces follows live settings. The trunks are solid, so they may not (#1119).
     const facing = materializationPointOf(sampler).heading
     params.set('arrival.welcome', false)
-    expect(materializationPointOf(sampler).heading).not.toBe(facing)
-    expect(buildDesertFloraLayout(data, sampler, liquidTop, wet)).toEqual(layoutA)
-    params.set('arrival.welcome', true)
+    try {
+      expect(materializationPointOf(sampler).heading).not.toBe(facing)
+      expect(buildDesertFloraLayout(data, sampler, liquidTop, wet)).toEqual(layoutA)
+    } finally {
+      params.set('arrival.welcome', true)
+    }
     expect(layoutA.groves.length).toBeGreaterThanOrEqual(6)
     expect(layoutA.sites.length).toBeGreaterThanOrEqual(100)
 

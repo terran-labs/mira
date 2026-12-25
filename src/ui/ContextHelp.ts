@@ -58,6 +58,8 @@ export interface HelpState {
   readonly canLift?: boolean
   /** Sunk in lava or water: what floats this vehicle out (PlayHints.sunk). */
   readonly sunk: 'zorb' | 'wings' | null
+  /** Driven and going nowhere, where the Zorb would roll it clear (PlayHints.wedged). */
+  readonly wedged?: boolean
   /** A parked jet pushed but not lifted (PlayHints), for a few seconds. */
   readonly liftOff: boolean
   /** Touch: the jet's first-use list is still to be seen on this device. */
@@ -147,6 +149,8 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   }
   if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_WINGS : CAPS_SPACE, text: s.touch ? 'Lift you out' : 'Wings lift you out' })
+  // Shut in with no way to drive out (#542), Lift me out below is the answer: a ball may not clear the walls.
+  else if (s.wedged && !(s.canLift && (s.touch || s.locked))) out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Rolls you clear' : 'Zorb rolls you clear', action: 'zorb' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_FLIP : CAPS_U, text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
   else if (s.canLift && (s.touch || s.locked)) out.push({ id: 'lift', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_LIFT : CAPS_U, text: s.touch ? 'Lifts you out' : 'Lift me out', action: 'flip' })
   if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {

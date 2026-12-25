@@ -1678,7 +1678,7 @@ export class Inspector {
       if (rows.length < 2 || oneFold || card.querySelector('[data-resets-card]')) continue
       let item = this.groupResets.get(card)
       if (!item) {
-        const reset = resetAllButton({ label: n => `Reset all ${formatInt(n)}`, confirm: n => `Confirm: reset ${formatInt(n)} ${n === 1 ? 'setting' : 'settings'}`, tip: 'Puts this card’s settings back to their defaults. Names, colours, saved worlds and the quality level are not settings and stay as they are', run: runAll(() => changedIn([...this.resets.keys()].filter(row => row.isConnected && row.closest('.wi-card') === card))), className: 'wi-card-reset-button' })
+        const reset = resetAllButton({ label: n => `Reset all ${formatInt(n)}`, confirm: n => `Confirm: reset ${formatInt(n)} ${n === 1 ? 'setting' : 'settings'}`, tip: 'Puts this card’s settings back to their defaults. The planet’s seed and biome, names, colours, saved worlds and the quality level are not settings and stay as they are', run: runAll(() => changedIn([...this.resets.keys()].filter(row => row.isConnected && row.closest('.wi-card') === card))), className: 'wi-card-reset-button' })
         item = { reset, json: this.jsonActions(card) }
         this.groupResets.set(card, item)
       }

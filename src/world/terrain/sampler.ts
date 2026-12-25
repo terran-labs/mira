@@ -46,6 +46,10 @@ export class HeightSampler {
     this._half = data.size * 0.5
   }
 
+  /** A plan passed over this place without asking its height: what stands there, a road or a plant, decided. Only `NotingSampler` (groundTiles.ts) listens. */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  note(_x: number, _z: number, _reach = 0): void {}
+
   heightAt(x: number, z: number): number {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
     const data = this.data

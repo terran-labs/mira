@@ -7,6 +7,7 @@ import { usePlantIrradiance } from '../vegBlend'
 export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const daylight = uniform(1)
   const mat = new T.MeshStandardNodeMaterial({ vertexColors: true, side: T.DoubleSide, alphaTest: .5 })
+  mat.userData.foliage = true
   const detail = texture(atlas, uv())
   const sap = attribute('sap', 'vec3')
   const rim = normalView.dot(positionViewDirection).abs().saturate().oneMinus().pow(2.7)

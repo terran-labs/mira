@@ -174,8 +174,13 @@ export class NotingSampler extends HeightSampler {
     this.asked = new GroundTiles(data.size)
   }
   settle(): void { this.noting = false }
-  /** A place asked about in some other way: what grows or flows there. */
-  note(x: number, z: number): void { if (this.noting) this.asked.mark(x, z) }
+  /** A place asked about in some other way: what grows or flows there. With `reach`, all the ground that far round it. */
+  override note(x: number, z: number, reach = 0): void {
+    if (!this.noting) return
+    this.asked.mark(x, z)
+    const step = this.asked.size / SIDE, n = Math.ceil(reach / step)
+    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) if (Math.hypot(i, j) * step < reach + step) this.asked.mark(x + i * step, z + j * step)
+  }
   override heightAt(x: number, z: number): number {
     if (this.noting) this.asked.mark(x, z)
     return super.heightAt(x, z)
