@@ -166,6 +166,7 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
 const FOLD_SHEETS_FROM = .6, FOLD_SHEETS_GONE = .97
 /** The same measure for the folded wing: where it starts to grow out of the flank and where it is whole. */
 const FOLD_FORM_FROM = .5, FOLD_FORM_WHOLE = .92
+const PERCHED_TAIL = .69
 
 /**
  * Both wings as a bird carries them shut: one smooth closed form a side, lying on the flank from
@@ -180,6 +181,12 @@ const FOLD_FORM_FROM = .5, FOLD_FORM_WHOLE = .92
 export function foldedWings(ctx: Coat, body: Group, plum: Plumage) {
   // The primaries reach nearly to the tail's tip on a falcon and a little short of it on the broad wings.
   const tip = Math.min(-.4, (plum.neck - .595) * (plum.tips.length ? .84 : .88))
+  // The tail lifts relative to the upright trunk. Aim the closed primaries at
+  // its upper surface, allowing for the different rump positions of the four birds.
+  const rump = plum.train + plum.neck - .595
+  const overlap = rump - tip
+  const carry = Math.atan2(.03 + overlap * Math.sin(PERCHED_TAIL), overlap * Math.cos(PERCHED_TAIL) - rump)
+    - Math.atan2(.044, -tip)
   const anchor = part(ctx, body, 'Folded wings', (s, tier) => {
     for (const side of [-1, 1]) {
       // [x, y, z, half height, half thickness]: shoulder, coverts, secondaries, then the primaries' bundle.
@@ -205,6 +212,7 @@ export function foldedWings(ctx: Coat, body: Group, plum: Plumage) {
     const whole = Math.max(.001, smooth(fold, FOLD_FORM_FROM, FOLD_FORM_WHOLE))
     anchor.scale.set(whole, whole * (1 - .22 * p.tuck), whole * (1 - .08 * p.tuck))
     anchor.position.x = -.035 * p.tuck * whole
+    anchor.rotation.z = -carry * (1 - p.level)
   }
 }
 
@@ -246,6 +254,6 @@ export function tail(ctx: Coat, body: Group, plum: Plumage) {
   })
   return (p: BirdPose) => {
     fan.scale.z = .35 + .65 * p.tail * (1 - p.tuck)
-    fan.rotation.set(-p.tailTwist, 0, p.tailPitch - .69 * (1 - p.level), 'ZXY')
+    fan.rotation.set(-p.tailTwist, 0, p.tailPitch - PERCHED_TAIL * (1 - p.level), 'ZXY')
   }
 }

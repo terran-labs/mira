@@ -11,7 +11,7 @@ const mantle: Paint = (p, top, flank) => {
 
 export const raven = bird({
   name: 'Raven', length: .62, span: 1.2,
-  bill: .128, hook: .003, iris: 0x554039, cere: 0x242436, leg: 0x363646, throat: .062,
+  bill: .128, hook: .003, iris: 0x554039, cere: 0x242436, leg: 0x363646, throat: .021,
   breast: mantle, nape: mantle, face: mantle,
   tail: (p, top) => mix(coal, ink, .63 + .22 * Math.cos(47 * p.z) - .13 * top),
   fan: .154, wedge: .179, train: .45, neck: .041,
