@@ -732,11 +732,13 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
         turn.multiply(lean.setFromAxisAngle(ahead.set(0, 0, 1), (fore ? .66 : .35) * lift))
       }
       pole.set(fore ? -1 : 1, 0, 0)
+      let walk = 1
       if (weight) {
         // Unload the high paws first. By the time the shoulder lands they
         // must travel with it or the standing targets pull them through the ribs.
         const carry = smooth(w.roll, side > 0 ? .065 : .025, side > 0 ? .33 : .285)
         const phase = Math.max(carry, smooth(weight, .03 + .085 * (i % 2), .85 + .085 * (i % 2)))
+        walk = 1 - phase
         const probe = i === 0 ? dip * w.fish : 0
         const reach = cub ? .43 : .52
         // Step the heels out before folding. With heels tucked under its hips the
@@ -774,7 +776,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
         at.y += .092 * Math.sin(Math.PI * phase)
         turn.slerp(groundTurn, phase)
       }
-      solveLimb(limb, root, spec, { at, turn, pole, limit: 1.45 })
+      solveLimb(limb, root, spec, { at, turn, pole, walk, limit: 1.45 })
     }
   }
   /** `dipsAt`: a moment, in its own seconds, at which its paw is right down in the hole. The shield is fitted to it. */
