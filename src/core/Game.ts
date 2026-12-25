@@ -12,6 +12,7 @@ import { refractionState } from '../world/water/refraction'
 import { curveParam } from '../world/curve'
 import { installLongFrameRenderer } from './longFrameRenderer'
 import { installShaderModuleCache } from './shaderModuleCache'
+import { groundOwnNumbers } from './ownNumbers'
 import { installRenderPipelineCache } from './renderPipelineCache'
 import { installOpaqueShadowStrip } from './shadowNodeStrip'
 import { installLightingSkip } from './lightingSkip'
@@ -68,7 +69,7 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, groundOwnNumbersOn, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
@@ -494,7 +495,7 @@ export class Game {
     installWebGPUWriteCoalescer(this.renderer)
     installUniformBufferSkip(this.renderer)
     installEmptyDrawSkip(this.renderer)
-    installShaderModuleCache(this.renderer)
+    installShaderModuleCache(this.renderer, flashSwitches.ownNumbers || groundOwnNumbersOn.value ? groundOwnNumbers : undefined)
     installRenderPipelineCache(this.renderer)
     installOpaqueShadowStrip(this.renderer)
     this.blankFrames = new BlankFrameRecorder(this.renderer as never, {
