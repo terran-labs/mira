@@ -21,7 +21,8 @@ import { terrainLook } from '../settings'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
-import { CAVE_MIN_EDGE, caveFillFollowsAccess } from './skyAccessParams'
+import { outdoorMinimum } from '../alpineCliffs/surface'
+import { caveFillFollowsAccess } from './skyAccessParams'
 import { caveInside, caveMinimumRadiance, caveSkyAccess } from './skyAccessNodes'
 
 /** Skin weight where the clipmap takes over the entire surface. */
@@ -337,13 +338,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // Walls never go fully black (#715, the owner 15 December 2026): a faint cool light on every cave
     // rock surface under cover (walls, roof, floor, and the hill's own ground where it runs inside),
     // never an arch, scaled by neither the night level, the depth nor the rock's colour, strongest where
-    // the rock faces the eye so the passage keeps its shape. Gone in open air (sky access 1).
-    const within = caveInside(access).toVar()
-    If(archOn.not().and(within.greaterThan(0.001)), () => {
-      const facing = normalView.dot(positionViewDirection).clamp(0, 1)
-      const form = facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)
-      out.addAssign(caveMinimumRadiance.mul(form.mul(within)))
-    })
+    // the rock faces the eye so the passage keeps its shape. In open air (sky access 1) it gives way to
+    // the open ground's, as on the terrain beside it (terrain/material.ts), and arches stand in the open:
+    // this material adds its own minimum, so the sky's light adds none for it (#1156).
+    const within = caveInside(access).mul(select(archOn, float(0), float(1)))
+    const { form, floor: openFloor } = outdoorMinimum(normalView)
+    out.addAssign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce

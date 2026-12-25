@@ -572,7 +572,7 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
     if (followsDimLight(builder.material)) {
       const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
-      const least = irradiance ? dimMinimumLight(Boolean(builder.material.userData.ownNightMinimum), land ? landSkylightHere : null) : null
+      const least = irradiance ? dimMinimumLight(builder.material, land ? landSkylightHere : null) : null
       if (least) irradiance.addAssign(least)
       occlusion.mulAssign(dimGainHere(builder))
     }

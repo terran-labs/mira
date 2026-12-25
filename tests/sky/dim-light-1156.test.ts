@@ -13,6 +13,8 @@ import { caveMinimum, exposedForShown, nightGroundMinimum, nightLightOnFace, ope
 import { BIOME_LOOKS, gradeFor } from '../../src/fx/post/looks'
 import { postToneMap } from '../../src/fx/post/params'
 import { luminance } from '../../src/world/sky/skyMath'
+import { MeshPhysicalNodeMaterial, MeshStandardMaterial, MeshStandardNodeMaterial, type Node } from 'three/webgpu'
+import { dimMinimumLight, followsDimLight } from '../../src/world/sky/dimLightNodes'
 
 const NEEDLE = 0.04, LEAF = 0.3
 /** Exposed light on level ground, over pi for a matt surface: noon, sunset and starlight as Alpine has them. */
@@ -80,7 +82,36 @@ describe('dim light keeps every kind of surface in the same scene', () => {
         const lit = paint * ((bounce + (sky - bounce) * (0.5 + 0.5 * up)) + key * Math.max(0, toKey))
         const fill = Math.max(0, need - paint * nightLightOnFace(up, toKey, sky, bounce, key))
         expect(shownFor(lit + fill, g, tone), `${name}, paint ${paint}, face ${up} ${toKey}`).toBeGreaterThanOrEqual(target - 0.5 / 255)
+        // A boulder or a base takes the minimum as light on its paint: paint paler than the ground shows it whole.
+        const ref = groundReference(Object.keys(BIOME_LOOKS).indexOf(name))
+        if (paint * dimGain(paint, ref, setting) < ref) continue
+        const standing = dimShown(paint, nightLightOnFace(up, toKey, sky, bounce, key), need, ref, setting)
+        expect(shownFor(standing, g, tone), `${name}, standing, paint ${paint}, face ${up} ${toKey}`).toBeGreaterThanOrEqual(target - 0.5 / 255)
       }
+    }
+  })
+
+  it('counts the light on the face itself for boulders and bases, and level ground for foliage', () => {
+    // The night sky's share by direction is the only four-part uniform in the graph.
+    const readsFace = (material: MeshStandardNodeMaterial): boolean => {
+      let found = false
+      ;(dimMinimumLight(material, null) as Node).traverse((n) => { if ((n as unknown as { value?: { isVector4?: boolean } }).value?.isVector4) found = true })
+      return found
+    }
+    const boulder = new MeshStandardNodeMaterial(), leaf = new MeshStandardNodeMaterial(), hull = new MeshPhysicalNodeMaterial({ clearcoat: 1 })
+    leaf.userData.foliage = true
+    expect(readsFace(boulder)).toBe(true)
+    expect(readsFace(hull)).toBe(true)
+    expect(readsFace(leaf)).toBe(false)
+  })
+
+  it('leaves every vehicle material out, copies and pooled paint included', () => {
+    expect(followsDimLight(new MeshStandardMaterial())).toBe(true)
+    expect(followsDimLight(new MeshStandardMaterial({ transparent: true }))).toBe(false)
+    for (const mark of ['ownNightLook', 'nightReadable', 'sharedShowroom']) {
+      const paint = new MeshStandardNodeMaterial()
+      paint.userData[mark] = true
+      expect(followsDimLight(paint), mark).toBe(false)
     }
   })
 })

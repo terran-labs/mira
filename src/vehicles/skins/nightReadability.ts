@@ -61,6 +61,9 @@ export function addNightReadability(root:T.Object3D):void {
    const fill=nightFill(paint as Node<'vec3'>)
    material.emissiveNode=original?(original as Node<'vec3'>).mul(hotExposureNode()).add(fill):fill
   }else{
+   // Plain paint has the shader of any plain prop in the world, and three does not count userData as a difference:
+   // without a key of its own, whichever drew first would decide whether both follow the dusk rule (#1156).
+   material.customProgramCacheKey=()=>'vehicle-night'
    const original=material.emissive.clone(),before=material.onBeforeRender
    material.onBeforeRender=function(renderer,scene,camera,geometry,object,group){
     before.call(this,renderer,scene,camera,geometry,object,group)
