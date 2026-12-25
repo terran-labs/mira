@@ -44,8 +44,8 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0, surface }:
   // islands, with incandescent seams just beneath the flakes of ash.
   const uv = vec2(positionLocal.x.add(positionLocal.y.mul(.53)), positionLocal.z.sub(positionLocal.y.mul(.79)))
   // fireNoise returns one value. Leaving it untyped selects TSL's colour multiply.
-  const grain: THREE.Node<'float'> = fireNoise(uv.mul(34))
-  const fissure = grain.sub(.46).abs().mul(-13).add(1).clamp()
+  const grain: THREE.Node<'float'> = fireNoise(uv.mul(12))
+  const fissure = grain.sub(.46).abs().mul(-16).add(1).clamp()
   fuel.colorNode = vec3(grain.mul(.42).add(.79))
   const breath = sin(gas.clock.mul(3.9).add(coal.y)).mul(.22).add(.84)
   // A black crust between seams. The hottest parts of a split turn yellow.

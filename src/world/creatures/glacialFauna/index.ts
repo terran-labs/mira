@@ -54,10 +54,10 @@ import { iceOrLand } from './habitat'
 import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
-import { carryPose, ride } from './yetiCarry'
+import { carryPose, ride, transferTime } from './yetiCarry'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
-import { atFire, cueFor, newYetiCue, type YetiContext } from './yetiLife'
+import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 
 /** How far off a resident is drawn, metres, before the quality level's scale. They are large and pale on a pale world. */
@@ -86,6 +86,7 @@ interface Body {
   shield: { offsetX: number; offsetY: number; rx: number; ry: number; rz: number; radius: number }
   /** Share of the greeting carried from the previous frame. */
   warmth: number
+  noticeAt?: number
   tiltWeight: number
   campWeight?: number
   yeti?: Yeti & { look: YetiLook; age: YetiAge | 'baby'; carries: boolean }
@@ -151,7 +152,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const mobile = profile === 'mobile'
   const seed = worldSeed.value
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear)
+  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear, undefined, ctx.plants)
   const residents = new Residents(plans, sampler, wrapSize)
   const gathering = plans.gathering
   const exchange = gathering ? createYetiSpeechCue() : undefined
@@ -293,7 +294,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }, alone = [self]
   const previous = camera.position.clone()
   const offset = homes.map(() => ({ x: 0, z: 0, near: false }))
-  let shown = Number.NaN, last = 0, selfReady = false, waver = -1, waveSince = 0
+  let shown = Number.NaN, last = 0, selfReady = false, waver = -1, waveSince = -Infinity
   /** How far down from the woven seat the smallest is, 0 riding to 1 on the snow. */
   let down = 0
 
@@ -351,9 +352,15 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     sit = Math.max(sit, huddle * at)
     play *= 1 - huddle
     const cruise = one.member.spec.species.walk.speed * one.member.spec.scale
-    // A car on the camp approach can watch the lesson. Come closer and
-    // the teacher and child give the visitor their full attention.
-    const target = pose.moving ? 0 : guestOf(b, people, seated ? 8 : 40, guest)
+    // By day even a family staying at its seats greets a parked driver.
+    // During the evening lesson only a closer visitor interrupts the sign.
+    const lesson = seated && gatheringWeight(context.hour) > 0
+    let target = pose.moving ? 0 : guestOf(b, people, lesson ? 8 : 40, guest)
+    // Give each sitter a beat of its own before looking up from the fire.
+    if (target && seated && !lesson) {
+      b.noticeAt ??= now + (one.member.seed >>> 0) % 101 / 80
+      if (now < b.noticeAt) target = 0
+    } else b.noticeAt = undefined
     const warmth = greet(b, target, dt)
     let alert = Math.max(.6 * pose.look * (1 - sit), warmth * (1 - .5 * huddle)), turn = target > .02 ? turnTo(b, guest.x, guest.z) : 0, tilt = 0, wave = 0
     let tiltAtVisitor = false
@@ -366,7 +373,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       // The young tip their heads at it instead.
       const parked = residents.parkedFor(guest.id, now) > WAVE_AFTER && Math.hypot(guest.x - pose.x, guest.z - pose.z) < WAVE_NEAR
       if (age === 'young' || age === 'adolescent') tiltAtVisitor = parked
-      else if (parked && dt > 0 && waver < 0 && now > waveSince + 14) { waver = bodies.indexOf(b); waveSince = now }
+      else if (!y.carries && parked && dt > 0 && waver < 0 && now > waveSince + 14) { waver = bodies.indexOf(b); waveSince = now }
     }
     // A driver can start or stop in one frame. Let the youngster finish
     // the tilt on the same slow rhythm as it began.
@@ -385,17 +392,18 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     // leave it, only while the sit is too shallow for `restHands` to place a palm, or the hand snaps to the snow.
     if (look.pat === undefined || sit <= .45) look.pat = age === 'young' && !seated
     if (y.carries) {
-      down = carryPose(look, pose, Boolean(one.trip))
+      down = carryPose(look, pose, Boolean(one.trip), dt)
       one.free = down === 0
       look.huddle *= smooth(down, .94, 1)
     }
     if (look.cue) {
       context.carrying = y.carries && down < 1
-      const ready = y.carries ? 8 : 1.6
+      const time = y.carries ? transferTime(pose) : Math.min(pose.since, pose.until)
+      const ready = y.carries ? 9.34 : 1.6
       // A detour can be booked while both hands are still at the fire.
       // Ease the whole gesture from its current weight, including the lean
       // and gaze, so a change of plan also works halfway through the rise.
-      const settled = seated && !one.trip && one.visiting < 0 ? smooth(Math.min(pose.since, pose.until), ready, ready + 2.8)
+      const settled = seated && !one.trip && one.visiting < 0 ? smooth(time, ready, ready + 2.8)
         * (1 - look.wave) * (1 - warmth) * (1 - look.huddle) : 0
       const weight = b.campWeight ?? settled
       const step = dt / .75

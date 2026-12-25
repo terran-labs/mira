@@ -53,7 +53,7 @@ export function addNightReadability(root:T.Object3D):void {
   // A material shared between vehicles (skins/showroom.ts) is decorated once, by the first.
   if(seen.has(material)||material.transparent||(material.userData.sharedShowroom&&material.userData.nightReadable))return
   if(!(material instanceof T.MeshStandardMaterial)&&!(material instanceof T.MeshStandardNodeMaterial))return
-  seen.add(material);if(material.userData.sharedShowroom)material.userData.nightReadable=true
+  seen.add(material);material.userData.ownNightLook=true;if(material.userData.sharedShowroom)material.userData.nightReadable=true
   if(material instanceof T.MeshStandardNodeMaterial){
    const paint=material.colorNode??uniform(material.color)
    const original=material.emissiveNode??(material.emissiveIntensity!==0?uniform(material.emissive).mul(material.emissiveIntensity):null)

@@ -26,15 +26,24 @@ const rootRadius = (kind: Species, scale: number) => scale * (isTall(kind) ? 3 :
 const channels = (data: TerrainData): BankSources =>
   ({ worldSize: data.size, discs: [], strips: data.lava.rivers.map((r) => ({ points: r.points, half: r.width * 0.5 })) })
 
+/** The least metres between a plant and the lava. Every bank look keeps less, so only the slider for it can ask for more. */
+export const FIRE_BANK_MARGIN = 4
+
+const hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
+const offBank = (banks: BankSources, margin: number) => (p: FireSite) => !bankAt(banks, p.x, p.z, margin + rootRadius(p.kind, p.scale), hit)
+
+const laidIn = (now: HeightSampler, water: WaterIn, margin: number) => {
+  const made = madeGround(now)
+  return laidOnce(now, `fire ${margin}`, () => layFire(made, (x, z) => water(x, z, made.data), margin))
+}
+
+/** The plants a Fire world was made with, off its own rivers of lava: nothing a player pours or digs takes one from this list. */
+export const fireLaid = (now: HeightSampler, water: WaterIn, margin: number): FireSite[] =>
+  laidOnce(now, `fire off the lava ${margin}`, () => laidIn(now, water, margin).filter(offBank(channels(madeGround(now).data), margin)))
+
 /** The plants of a Fire world, on its ground as it now is (madeGround.ts). The lava as drawn (`banks`) takes what stands in its way. */
-export function fireSites(now: HeightSampler, water: WaterIn, banks: BankSources): FireSite[] {
-  const made = madeGround(now), margin = Math.max(4, bankMarginNow()), hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
-  const laid = laidOnce(now, `fire ${margin}`, () => layFire(made, (x, z) => water(x, z, made.data)))
-  const flows = now === made ? null : channels(now.data)
-  const clear = laid.filter((p) => {
-    const reach = margin + rootRadius(p.kind, p.scale)
-    return !bankAt(banks, p.x, p.z, reach, hit) && !(flows && bankAt(flows, p.x, p.z, reach, hit))
-  })
+export function fireSites(now: HeightSampler, water: WaterIn, banks: BankSources, margin = Math.max(FIRE_BANK_MARGIN, bankMarginNow())): FireSite[] {
+  const laid = laidIn(now, water, margin).filter(offBank(banks, margin)), clear = now.data.made ? laid.filter(offBank(channels(now.data), margin)) : laid
   return standing(now, water, clear, (p) => {
     const radius = rootRadius(p.kind, p.scale)
     return { radius: margin + radius, up: isTall(p.kind) ? 0.85 : 0.93, dry: 1.3, road: ROAD_FLAT_HALF + radius + Math.max(3, now.data.cell * 0.75) }
@@ -42,7 +51,7 @@ export function fireSites(now: HeightSampler, water: WaterIn, banks: BankSources
 }
 
 /** Reservations are local to this layout. These plants never enter the physics forest. */
-function layFire(sampler: HeightSampler, liquid: (x: number, z: number) => number) {
+function layFire(sampler: HeightSampler, liquid: (x: number, z: number) => number, margin: number) {
   const { data } = sampler,
     sites: FireSite[] = []
   if (data.settings.look !== 0) return sites
@@ -63,7 +72,6 @@ function layFire(sampler: HeightSampler, liquid: (x: number, z: number) => numbe
   }
   for (const cave of data.caves ?? []) reserve(cave, cave.clearRadius + 4)
   for (const cone of [layout.volcano, ...layout.cones]) reserve(cone, cone.calderaRadius + 12)
-  const margin = Math.max(4, bankMarginNow())
   // Include the planned river footprint as well as the active, draped strips.
   // A clipped ribbon can otherwise leave a tree in the channel at a lower sea level.
   for (const river of lava.rivers) if (river.source) reserve(river.source, river.source.radius + margin)

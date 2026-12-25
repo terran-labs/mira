@@ -87,7 +87,7 @@ beforeAll(() => {
   const twin = () => batch.alike(animal, () => animal({ ...coat, random: randomStream(9) }, scene, 'Twin'))
   twin()
   twin().root.position.set(0, 0, 3)
-  batch.build(scene, palette.fur, palette.polished, false, 24)
+  batch.build(scene, palette.fur, palette.polished, false, undefined, 24)
   first = skinOf('Made up animal')
 })
 afterAll(() => { batch.dispose(); palette.dispose() })

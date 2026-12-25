@@ -46,12 +46,20 @@ describe('contextual help', () => {
     expect(helpEntries({ ...base, kind: 'buggy', sunk: 'zorb', locked: true })[0]).toMatchObject({ caps: ['Z'], kind: 'prompt', action: 'zorb' })
     expect(helpEntries({ ...base, kind: 'buggy', sunk: 'wings', locked: true })[0].caps).toEqual(['Space'])
   })
+  it('offers the Zorb to a wedged driver beside Flip, and lava keeps its own words', () => {
+    expect(helpEntries({ ...base, kind: 'omega', wedged: true, locked: true })[0]).toMatchObject({ id: 'zorb', caps: ['Z'], text: 'Zorb rolls you clear', kind: 'prompt', action: 'zorb' })
+    expect(helpEntries({ ...base, kind: 'omega', wedged: true, touch: true, canFlip: true }).map(e => e.caps[0])).toEqual(['ZORB', 'FLIP'])
+    expect(helpEntries({ ...base, kind: 'buggy', wedged: true, sunk: 'zorb', touch: true }).map(e => e.text)).toEqual(['Floats you out'])
+  })
   it('names thumb buttons on touch, from the first takeoff onward', () => {
     expect(ids({ touch: true })).toEqual(['jet.throttle', 'jet.mode'])
     expect(helpEntries({ ...base, touch: true, jetIntro: true }).flatMap(e => e.caps)).toEqual(['THR +', 'THR −', 'MODE'])
     expect(helpEntries({ ...base, touch: true, kind: 'buggy', sunk: 'zorb', canFlip: true }).map(e => e.caps[0])).toEqual(['ZORB', 'FLIP'])
     expect(helpEntries({ ...base, touch: true, kind: 'buggy', canLift: true })).toMatchObject([{ caps: ['LIFT'], action: 'flip' }])
     expect(helpEntries({ ...base, locked: true, kind: 'buggy', canLift: true })[0]).toMatchObject({ caps: ['U'], text: 'Lift me out' })
+    // Walled in and pushing: one answer, the one that always works (#542, #1115).
+    expect(helpEntries({ ...base, locked: true, kind: 'buggy', canLift: true, wedged: true }).filter(e => e.kind === 'prompt').map(e => e.id)).toEqual(['lift'])
+    expect(helpEntries({ ...base, locked: true, kind: 'buggy', wedged: true }).filter(e => e.kind === 'prompt').map(e => e.id)).toEqual(['zorb'])
   })
 })
 

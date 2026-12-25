@@ -25,8 +25,7 @@ import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
-import { MORPH_START } from './clipmapGrid'
-import { MICRO_FADE_START } from './clipmapMicro'
+import { updateGroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
@@ -109,12 +108,17 @@ import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { createStarBlooms, freeBloomSkin, type BloomSkin } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
+import { mireLaid, mireSites } from './mireFlora/grove'
+import { LOOK_MIRE } from './SucculentGroves'
 import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { MoonMarker } from './MoonMarker'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
+import { glacialFootprint } from './glacialFlora/plantFootprints'
+import { fireFootprint } from './fireFlora/plantFootprints'
+import { FIRE_BANK_MARGIN, fireLaid, fireSites } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
@@ -124,7 +128,8 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { createWorldFauna, hasWorldFaunaRecipe, type WorldFaunaHandle } from '../creatures/worldFauna'
+import { createCast, hasCast, type CastHandle } from '../creatures/cast'
+import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { hasGlacialBasin } from './worldTraits'
 import { TREE_STRIDE, forestOccupancy, plannedTrees } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
@@ -319,76 +324,79 @@ export class ProceduralTerrain implements Terrain {
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
   }
-  private fauna?: WorldFaunaHandle
+  private fauna?: CastHandle
   /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
   private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   /** What the animals living here planned their rounds from. Their ground keeps following the world. */
-  private faunaPlan: { ground: NotingSampler; data: TerrainData; trees: ArrayLike<number>; rocks: number[]; habitat: unknown } | null = null
+  private faunaPlan: { ground: NotingSampler; data: TerrainData; trees: ArrayLike<number>; rocks: number[]; plants: number[]; habitat: unknown } | null = null
+
+  /**
+   * What the animals plan round, and the same as the world was made (creatures/home.ts). Fire's plants are as every client
+   * plans them: a wider plant-free margin somebody sets for themselves moves no animal. The marsh is as it is drawn: frogs
+   * live on its plants, so they plan with the ones that grew.
+   */
+  private faunaFlora(): Pick<WorldFaunaContext, 'plants' | 'grove' | 'asMade'> {
+    const now = this.sampler, look = Math.round(this.data.settings.look)
+    if (look === LOOK_MIRE) {
+      const grottos = this.grottos.laid(), marsh = (plants: ReturnType<typeof mireSites>) => ({ grove: { grottos, plants } })
+      const here = marsh(mireSites(now, this.openWaterIn, grottos))
+      return { ...here, asMade: this.data.made ? marsh(mireLaid(now, this.openWaterIn, grottos)) : here }
+    }
+    if (look !== 0) return { plants: this.glacialFlora.plan.map(glacialFootprint) }
+    const asMade = { plants: fireLaid(now, this.waterIn, FIRE_BANK_MARGIN).map(fireFootprint) }
+    return this.data.made ? { plants: fireSites(now, this.waterIn, this.volcanics.banks.current, FIRE_BANK_MARGIN).map(fireFootprint), asMade } : { ...asMade, asMade }
+  }
 
   /** `changed`: where a reshape moved the ground (null: another world). Animals whose own country is as they planned it live on (#542). */
   private refreshFauna(changed: GroundTiles | null = null): void {
-    const data = this.data, trees = plannedTrees(data), habitat = this.lakeFloor?.habitat()
+    const data = this.data
+    if (!hasCast(data)) {
+      this.fauna?.dispose()
+      this.fauna = undefined
+      this.faunaPlan = null
+      return
+    }
+    const started = performance.now(), trees = plannedTrees(data), habitat = this.lakeFloor?.habitat(), flora = this.faunaFlora()
     const rocks = [this.marsRocks, this.outcroppings, this.lakeFloor].flatMap(s => s ? [...s.obstacles()].flatMap(o => [o.x, o.radius, o.z]) : [])
+    const plants = flora.grove && 'plants' in flora.grove ? flora.grove.plants.flatMap(p => [p.x, p.y, p.z, p.scale])
+      : (flora.plants ?? []).flatMap(p => [p.x, p.reach, p.z, p.trunkRadius])
+    const forest = forestOccupancy(data), solid = new SceneryOccupancy(data.size)
+    for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
+    const clear = this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
+    const context: WorldFaunaContext = {
+      data,
+      game: this.game,
+      sampler: this.sampler,
+      liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      clear,
+      lakeHabitat: habitat,
+      ...flora,
+      look: this.look,
+      drawnGround: {
+        heightAt: (x, z) => this.renderHeightAt(x, z),
+        patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
+      },
+    }
     const plan = this.faunaPlan
-    if (changed && this.fauna && plan && sameValue(plan.data.lava, data.lava, true) && sameValue(plan.data.caves, data.caves, true)
+    if (changed && this.fauna && plan && (this.fauna.stays(context) || (sameValue(plan.data.lava, data.lava, true) && sameValue(plan.data.caves, data.caves, true)
       && sameValue(plan.habitat, habitat) && !changed.meets(plan.ground.asked)
       && !movedThings(plan.trees, trees, TREE_STRIDE, data.size).meets(plan.ground.asked)
-      && !movedThings(plan.rocks, rocks, 3, data.size).meets(plan.ground.asked)) {
-      this.faunaPlan = { ground: plan.ground, data, trees, rocks, habitat }
+      && !movedThings(plan.rocks, rocks, 3, data.size).meets(plan.ground.asked)
+      && !movedThings(plan.plants, plants, 4, data.size).meets(plan.ground.asked)))) {
+      this.faunaPlan = { ground: plan.ground, data, trees, rocks, plants, habitat }
       return
     }
     this.fauna?.dispose()
-    this.faunaPlan = null
-    if (!hasWorldFaunaRecipe(data)) {
-      this.fauna = undefined
-      return
-    }
-    const started = performance.now()
-    const forest = forestOccupancy(data)
-    const solid = new SceneryOccupancy(data.size)
-    for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
     const ground = new NotingSampler(data)
-    this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
-    const clear = this.faunaClear
-    this.fauna = createWorldFauna({
-      data,
-      game: this.game,
+    this.fauna = createCast({
+      ...context,
       sampler: ground,
       liquidHeightAt: (x, z) => { ground.note(x, z); return this.liquidHeightAt(x, z) },
       clear: (x, z, r) => { ground.note(x, z); return clear(x, z, r) },
-      lakeHabitat: habitat,
-      drawnGround: {
-        heightAt: (x, z) => this.renderHeightAt(x, z),
-        patchAt: (x, z, radius, out) => {
-          const field = this.clip?.field
-          out.morph = 0
-          out.relief = field?.microGain.value ?? 0
-          out.spacing = this.data.cell
-          if (!field) return
-          const eye = field.eye.value
-          const d = Math.max(Math.abs(x - eye.x), Math.abs(z - eye.y))
-          let step = field.finest.value
-          // The relief fades before vertices start moving. A zero spacing
-          // means the patch straddles that transition and must track the eye.
-          const band = field.morphBand.value
-          while (step > 0 && step <= field.maxMorphStep.value) {
-            const fade = step === field.finest.value && field.microGain.value > 0 ? MORPH_START - MICRO_FADE_START : 0
-            const near = (d - radius) / step, far = (d + radius) / step
-            if (far < band.x - fade - 2) break
-            if (near <= band.y + 3) {
-              out.spacing = 0
-              out.morph = smoothstep(band.x - 2, band.x - 1, far) * smoothstep(band.y + 3, band.y + 2, near)
-              return
-            }
-            step *= 2
-          }
-          out.spacing = step
-        },
-      },
     })
     ground.settle()
-    this.faunaPlan = { ground, data, trees, rocks, habitat }
+    this.faunaPlan = { ground, data, trees, rocks, plants, habitat }
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
   }
