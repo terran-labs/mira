@@ -10,7 +10,8 @@ G() { git -C "$H/mira" -c user.name=t -c user.email=t@t "$@"; }
 git init -q "$H/mira"; mkdir "$H/mira/src"; echo one > "$H/mira/src/a"; echo same > "$H/mira/src/b"; echo '{}' > "$H/mira/package-lock.json"; printf 'node_modules\nout\n' > "$H/mira/.gitignore"
 G add -A; G commit -qm a; A=$(G rev-parse HEAD); echo two > "$H/mira/src/a"; echo new > "$H/mira/src/c"; G add -A; G commit -qm b; B=$(G rev-parse HEAD)
 echo '{"other":1}' > "$H/mira/package-lock.json"; G add -A; G commit -qm c; C=$(G rev-parse HEAD)
-for c in "$A" "$C"; do s="$H/mira-nm/$(G show "$c:package-lock.json" | shasum -a 256 | cut -c1-16)/node_modules"; mkdir -p "$s/pkg/lib" "$s/two"; echo code > "$s/pkg/lib/x.js"; echo t > "$s/two/y.js"; done
+echo '{"third":1}' > "$H/mira/package-lock.json"; G add -A; G commit -qm d; NEWEST=$(G rev-parse HEAD)
+for c in "$A" "$C" "$NEWEST"; do s="$H/mira-nm/$(G show "$c:package-lock.json" | shasum -a 256 | cut -c1-16)/node_modules"; mkdir -p "$s/pkg/lib" "$s/two"; echo code > "$s/pkg/lib/x.js"; echo t > "$s/two/y.js"; done
 # job <name> <commit> <what it does in its checkout> [stopped]: as a runner script does it. Prints fresh or reused, and the folder.
 # Each is a process of its own, as in the queue. await <file>: waits for it, at most half a minute.
 await() { local i; for i in $(seq 300); do [ -e "$1" ] && return; sleep 0.1; done; echo "FAIL waited for $1"; }; export -f await
@@ -42,6 +43,9 @@ odd runner 'true' '' 'echo x > "$H/mira-runner/INSTALLED"'
 odd store 'true' '' 'touch "$H"/mira-nm/*/node_modules'
 LSOF="$H/toolchains/ffmpeg/bin/lsof"; stub() { printf '#!/bin/bash\n%s\n' "$1" > "$LSOF"; chmod +x "$LSOF"; }
 odd silent 'true' '' 'stub "exit 1"'; rm "$LSOF"
+# An lsof that names the shell that asks, hangs, and leaves a program behind with its output open.
+printf '#!/bin/bash\necho p$(ps -o ppid= -p $PPID)\necho n/\nsleep 25 & exec sleep 25\n' > "$H/hung"
+export NEXUS_LSOF_S=1; HUNG=$SECONDS; odd hung 'true' '' 'cp "$H/hung" "$LSOF"; chmod +x "$LSOF"'; HUNG=$((SECONDS - HUNG)); unset NEXUS_LSOF_S; rm "$LSOF"
 # One that is stopped while it looks at a kept checkout removes it, and leaves nothing half taken.
 job before "$A" 'true'; stub 'touch "$HOME/looking"; sleep 2; exec /usr/sbin/lsof "$@"'
 bash "$H/job.sh" killed "$A" true & await "$H/looking"; kill $!; wait; rm "$LSOF"
@@ -58,13 +62,24 @@ for i in 1 2 3 4 5 6 7 8 9 10; do ( job "many$i" "$A" "touch \$HOME/m$i; await \
 for i in 1 2 3 4 5 6 7 8 9 10; do await "$H/m$i"; done
 for i in 1 2 3 4 5 6 7 8 9 10; do touch "$H/go$i"; await "$H/end$i"; done; wait
 KEPT=$(ls "$H/mira-wt.noindex/kept" | grep -c 'ready$'); TREES=$(ls -d "$H"/mira-wt.noindex/tree-* | wc -l); KNOWN=$(G worktree list | grep -c 'tree-')
+# Eight are kept for other packages: the oldest makes room, so the next job on the new ones finds one.
+job third "$NEWEST" 'true'; job after-third "$NEWEST" "$LOOK"; EIGHT=$(ls "$H/mira-wt.noindex/kept" | grep -c 'ready$')
 # The queue says who may.
 unset NEXUS_KEEP; N=$(date +%s); echo op > "$H/mira-queue/operator"
 printf '#!/bin/bash\necho "keep=${NEXUS_KEEP:-no}"; echo "NEXUS CAPTURE DONE x rc=0 wall=1s"\n' > "$H/mira-runner/nexus-run.sh"; cp "$H/mira-runner/nexus-run.sh" "$H/mira-runner/nexus-suite.sh"
 J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"run\",\"branch\":\"b\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"$1\",\"--\",\"y\"],\"added\":$N$2}" > "$H/mira-queue/waiting/$1.json"; }
 J anybody ''; J operator ',"by":"op"'; J marked ',"first":true'
 add() { python3 -I "$NEW" add --by "$1" suite "$2" 2>/dev/null | tail -1; }; OWN=$(add builder "$A"); THEIRS=$(add builder "$B"); HANDED=$(add op "$B")
-( for i in $(seq 80); do [ "$(ls "$H/mira-queue/done" 2>/dev/null | wc -l)" -ge 5 ] && break; sleep 0.5; done; python3 -I "$NEW" drain ) > /dev/null 2>&1 &
+# The operator asks for the builder's other suite at the very moment it starts: the mark comes too late.
+LATE=$(python3 -I - "$NEW" "$A" 2>/dev/null <<'P' | tail -1
+import importlib.machinery, importlib.util, sys
+q = importlib.util.module_from_spec(importlib.util.spec_from_loader('q', importlib.machinery.SourceFileLoader('q', sys.argv[1])))
+q.__spec__.loader.exec_module(q)
+q.change = lambda *a, **k: False
+q.add('suite', [sys.argv[2]], by='op')
+P
+)
+( for i in $(seq 80); do [ "$(ls "$H/mira-queue/done" 2>/dev/null | wc -l)" -ge 6 ] && break; sleep 0.5; done; python3 -I "$NEW" drain ) > /dev/null 2>&1 &
 NEXUS_KEEP=1 NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000 python3 -I "$NEW" work --hours 0.03 --memory 40 > "$H/work.log" 2>&1; wait
 HALF=$(ls -A "$H/mira-wt.noindex/kept" | grep -c '^[.]'); keeps() { head -1 "$H/mira-queue/results/$1.log"; }
 F=0; T=0; ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; F=$((F + 1)); fi; T=$((T + 1)); }
@@ -86,16 +101,20 @@ late git finds  M src/a
 runner it is older than .*/INSTALLED
 store it is older than .*/node_modules
 silent lsof did not answer
+hung lsof did not answer
 busy still works in it
 L
+ok 'and the job does not wait for an lsof that hangs' '[ "$HUNG" -lt 15 ]'
 ok 'a job that was stopped leaves none' '[ ! -e "$(dir stopped)" ] && [ "$(got after-stopped)" = fresh ]'
 ok 'one that is stopped while it looks at a kept checkout removes it' '[ -s "$H/before.got" ] && [ ! -e "$H/killed.got" ] && [ ! -e "$(dir before)" ] && [ "$HALF" -eq 0 ]'
 ok 'a branch that a job went to is free again, and the next job sees nothing of it' '[ "$HELD" -eq 0 ] && [ "$(got after-branch)" = reused ] && [ "$(cat "$H/after-branch.out")" = "$CLEAN_A" ]'
 ok 'the capture script keeps none that was stopped at its limit or by a signal, and one that ended with a fault' '[ "$WHERE" = "gone gone kept" ] && grep -q "rc=124 .*checkout=" "$H/limit.said" && grep -q "rc=137 " "$H/signal.said" && grep -q "rc=3 " "$H/fault.said"'
 ok 'two jobs at the same time get two checkouts' '! same first second'
 ok 'at most eight are kept, and what is not kept is gone' '[ "$KEPT" -eq 8 ] && [ "$KEPT" -eq "$TREES" ] && [ "$KEPT" -eq "$KNOWN" ]'
+ok 'when all eight are for other packages, one makes room' '[ "$KEPT $EIGHT" = "8 8" ] && [ "$(got third) $(got after-third)" = "fresh reused" ]'
 ok 'the queue lets anybody reuse one, but not the operator nor a job marked first' '[ "$(keeps anybody) $(keeps operator) $(keeps marked)" = "keep=1 keep=no keep=no" ]'
 ok 'nor for a suite that somebody else had added when the operator asked for the same one' '[ -n "$OWN" ] && [ "$HANDED" = "$THEIRS" ] && [ "$(keeps "$OWN") $(keeps "$HANDED")" = "keep=1 keep=no" ]'
+ok 'and when that one starts at the same moment, the operator gets a suite of its own' '[ -n "$LATE" ] && [ "$LATE" != "$OWN" ] && [ "$(keeps "$LATE")" = keep=no ]'
 [ "$F" -eq 0 ] && echo "KEEP TEST PASS $T/$T" || { echo "kept $KEPT, folders $TREES, known to git $KNOWN; scratch $H"; echo "KEEP TEST FAIL $((T - F))/$T"; }
 export HOME="$REAL_HOME"; [ "$F" -eq 0 ] && rm -rf "$H"
 exit "$F"

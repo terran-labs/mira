@@ -92,6 +92,7 @@ physics) under its tier summary. It does not run it on the Mac. Queue it on the 
 `~/mira-queue/suites/cave-drive-report-<commit>.json`: the commit, its tree, the report's exit code and
 its table. Pull that file to `../Syn3h-stable/nexus-suites/` on the Mac. The tier reads it, counts the
 table itself and prints `NOTE` or `LOOK` with the job id. A report for another commit is not counted.
+Its `checkout` field says `fresh` when the operator queued it, as with every job of theirs.
 The report never decides a promotion; somebody reads its line first. Held by `tests/result.sh`.
 
 ## The word beside a waiting job
@@ -317,6 +318,12 @@ A suite that ran in a reused one is written as `suite-reused-<commit>.json`, so 
 
 The last line of a result says which it was: `checkout=fresh` or `checkout=reused`. When a pass or a failure looks strange
 and it says `reused`, look at that first. Held by `tests/keep.sh`.
+
+A job that was killed outright, or a restart of the machine, leaves its folder behind, and an older runner leaves the kept
+ones. Nothing sweeps those. With the queue drained and no job running, this clears them all:
+
+    for d in ~/mira-wt.noindex/tree-*; do git -C ~/mira worktree remove --force "$d"; done
+    rm -r ~/mira-wt.noindex/kept
 
 ## No quiet times
 

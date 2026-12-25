@@ -79,11 +79,16 @@ odd() {
   [ -z "$found" ] || { echo "a file is hidden from git: $found"; return; }
   found="$(ls "$(git -C "$dir" rev-parse --git-dir)" | grep -vxE 'HEAD|ORIG_HEAD|FETCH_HEAD|COMMIT_EDITMSG|index|commondir|gitdir|logs|refs' | head -1)"
   [ -z "$found" ] || { echo "git has something open: $found"; return; }
-  # The shell that asks has a folder too, so a list without it is no answer.
-  lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null | awk -v me=$$ -v d="$(cd "$dir" && pwd -P)" '
+  # The shell that asks has a folder too, so a list without it is no answer. Nor is one that was stopped after 20 seconds:
+  # it goes to a file, so that nothing lsof has started can hold this up either.
+  local list="$KEPT/.lsof.$$"
+  perl -e 'alarm shift; exec @ARGV' "${NEXUS_LSOF_S:-20}" lsof -a -u "$(id -u)" -d cwd -Fpn > "$list" 2>/dev/null
+  [ $? -lt 128 ] || : > "$list"
+  awk -v me=$$ -v d="$(cd "$dir" && pwd -P)" '
     /^p/ { p = substr($0, 2); if (p == me) seen = 1 }
     /^n/ { n = substr($0, 2); if (!found && (n == d || index(n, d "/") == 1)) found = p }
-    END { if (found) print "process " found " still works in it"; else if (!seen) print "lsof did not answer" }'
+    END { if (found) print "process " found " still works in it"; else if (!seen) print "lsof did not answer" }' "$list"
+  rm -f "$list"
 }
 
 # take_kept: a kept checkout with the packages this commit wants, moved to the commit. One rename decides who gets it.
@@ -111,8 +116,10 @@ make_tree() {
   if [ "${NEXUS_KEEP:-}" = 1 ]; then
     mkdir -p "$KEPT"
     LOCK="$(git -C "$HOME/mira" show "$SHA:package-lock.json" | shasum -a 256 | cut -c1-16)"
-    # Kept ones for packages nobody has asked for in a day go, one at each start.
+    # Kept ones for packages nobody has asked for in a day go, one at each start. When all places are taken and none is for
+    # this job's packages, the oldest one goes at once: after a change of packages nothing would be kept for a day.
     old="$(find "$KEPT" -name '*.ready' -mtime +0 ! -name "$LOCK.*" 2>/dev/null | head -1)"
+    [ -n "$old" ] || [ "$(ls "$KEPT" | grep -c '\.ready$')" -lt "$KEEP_MOST" ] || ls "$KEPT/$LOCK."*.ready >/dev/null 2>&1 || old="$(ls -tr "$KEPT"/*.ready 2>/dev/null | head -1)"
     [ -z "$old" ] || ! mv "$old" "$KEPT/.old.$$" 2>/dev/null || { WT="$(cat "$KEPT/.old.$$")"; rm -f "$KEPT/.old.$$"; remove_tree "$WT"; WT=""; }
     if take_kept; then say "ready in $((SECONDS - at)) s"; cd "$WT" || die "no $WT"; return; fi
     short=tree  # it will hold other commits as well
