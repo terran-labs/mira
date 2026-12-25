@@ -2,7 +2,7 @@
  * Does a cave, or the night, dim things that make their own light (#1138)? A capture for review, not a check.
  *
  *   on Nexus: add capture <commit> <name> -- 'node tools/cave-light-pair.mjs "$NEXUS_OUT"'  (its server is $NEXUS_URL)
- *   options:  [--sizes=desktop,phone] [--worlds=tunnel,volcano] [--gfx=4]
+ *   options:  [--sizes=desktop,phone] [--worlds=tunnel,volcano,headlights] [--gfx=4] (levels may be a list: --gfx=1,2)
  *
  * It films one build. A before and after is two runs, one on each commit, whose files share their names:
  *
@@ -12,6 +12,10 @@
  *   splash       a splash at noon a little way into a flooded sea cave. It is not a light: it should darken, once
  *   magma        a volcano chamber's magma pool, about 75 metres in, near midnight
  *   lake-night, lake-noon   the lava lake in the open. By day it must not change
+ *
+ * `--worlds=headlights` films both sides of a pair in one run (#1227): the buggy parked with its lamps
+ * on, 10 m before the mouth, in it, just inside and deep in, first as built and then with the game told
+ * its lamps shine in no cave, as before that fix.
  *
  * The clock is stepped by the game's own filming handle (?capture=1), and the shot is caught by how far
  * it has flown, so both frames of a pair have it in one place. Its light is measured, not judged: each
@@ -41,6 +45,7 @@ const NIGHT = 23.7, NOON = 12
 const WORLDS = {
   tunnel: { world: 'archipelago.8526', views: ['mouth', 'deep', 'front', 'splash'] },
   volcano: { world: 'volcanic.3', views: ['magma', 'lake-night', 'lake-noon'] },
+  headlights: { world: 'archipelago.8526', views: ['road-10', 'road1', 'road9', 'road23'] },
 }
 /** Metres along the cave's axis from its portal: where the buggy stands. Outside is negative. */
 const PLACES = { mouth: -16, deep: 23 }
@@ -108,7 +113,7 @@ async function prepare() {
   const brightness = s.params.get('light.headlightBrightness').value
 
   /** The buggy at rest at a place, the camera at its right shoulder, and one shot warmed up and gone. */
-  const stand = async (along) => {
+  const stand = async (along, shot = true) => {
     const e = g.input.external
     e.z = 0; e.x = 0; e.brakes = true
     const p = at(along, 0, 1), dir = [c.dirX, c.dirZ]
@@ -116,7 +121,7 @@ async function prepare() {
     const eye = at(along - 7, 2.1, 1.9), look = at(along + 9, 0, 0.9)
     s.camera.setCinematicPose(eye, look, 60)
     await step(300)
-    window.miraNet.fire(undefined, at(along + 45, 0, 1.2))
+    if (shot) window.miraNet.fire(undefined, at(along + 45, 0, 1.2))
     await step(240)
     const v = s.player.body.linvel(), b = s.player.body.translation(), q = g.camera.position
     if (q.distanceTo(eye) > 0.2) throw new Error(`the camera is ${q.distanceTo(eye).toFixed(2)} m off its place`)
@@ -146,6 +151,21 @@ async function prepare() {
       }
       await step(120)
       return { row: { ...row, shots }, files }
+    },
+    /** The lamps' light on the ground ahead of a parked buggy, as built and with its lamps told they shine in no cave. */
+    async road({ along, night }) {
+      hour(night)
+      const row = await stand(along, false), files = []
+      for (const name of ['after', 'before']) {
+        if (name === 'before') s.terrain.lampCave = () => null
+        await step(2)
+        const f = await still()
+        row[name] = Object.fromEntries([5, 8, 11, 16].map((m) => [`${m} m ahead`, measure(f, at(along + m, 0, 0.1), 0.03).mean]))
+        row[name].pools = g.scene.getObjectByName("Other vehicles' headlight pools")?.visible ?? null
+        files.push({ name, data: await png(f) })
+      }
+      delete s.terrain.lampCave
+      return { row, files }
     },
     /** The buggy already stands inside. From ahead of it, looking back into its lamps and a little to one side. */
     async front({ along, night }) {
@@ -193,8 +213,8 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 const report = []
 let failed = false
 try {
-  for (const size of flag('sizes', 'desktop,phone').split(',')) for (const name of flag('worlds', 'tunnel,volcano').split(',')) {
-    const phone = size === 'phone', gfx = flag('gfx', phone ? '2' : '4'), { world, views } = WORLDS[name]
+  for (const size of flag('sizes', 'desktop,phone').split(',')) for (const name of flag('worlds', 'tunnel,volcano').split(',')) for (const gfx of flag('gfx', size === 'phone' ? '2' : '4').split(',')) {
+    const phone = size === 'phone', { world, views } = WORLDS[name]
     const page = await browser.newPage(phone
       ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT }
       : { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
@@ -220,10 +240,11 @@ try {
       await page.evaluate(() => window.mira.game.beginCapture({ seed: 'mira-1138' }))
       for (const view of views) {
         const [kind, args] = view in PLACES ? ['shots', { along: PLACES[view], marks: CATCH, night: NIGHT }]
+          : view.startsWith('road') ? ['road', { along: +view.slice(4), night: NIGHT }]
           : view.startsWith('lake') ? ['lake', { at: view.endsWith('noon') ? NOON : NIGHT }] : [view, { along: PLACES.deep, night: NIGHT, noon: NOON }]
         const { row: found, files } = await page.evaluate(([k, a]) => window.__pair[k](a), [kind, args])
         row.takes[view] = found
-        for (const f of files) await writeFile(`${out}/${size}-${view}-${f.name}.png`, Buffer.from(f.data, 'base64'))
+        for (const f of files) await writeFile(`${out}/${size}-${name === 'headlights' ? `gfx${gfx}-` : ''}${view}-${f.name}.png`, Buffer.from(f.data, 'base64'))
         if (found.speed > 0.05) row.errors.push(`${view}: the buggy was moving at ${found.speed} m/s`)
         if (found.buggyOff > 3) row.errors.push(`${view}: the buggy is ${found.buggyOff} m from where it was put`)
         if (view === 'deep' && found.shots[1].metresIn < 25) row.errors.push(`${view}: the shot is ${found.shots[1].metresIn} m in, not where this pair needs it`)

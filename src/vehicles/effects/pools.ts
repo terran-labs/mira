@@ -31,6 +31,11 @@
  * lands, bright centre and soft skirt out to the full spread. A lamp too high for its lower
  * edge to reach the ground throws no pool at all.
  *
+ * In a cave there are two grounds, the hill and the floor under it (caves/lampCave.ts, #1227), and
+ * one patch cannot lie on both without a curtain of light hung between them. So a lamp in a cave or
+ * shining into one lays two patches of the same light: one on the hill, faded out where the mouth is
+ * cut from it, and one on the floor. Deep in, only the floor's.
+ *
  * Strength per vehicle follows its lamps as the beams in mist do (cones.ts): the dusk-to-dawn
  * ramp of the real spot lights, the room's buggy headlight setting (light.buggyHeadlights) for
  * buggies, and each kind's beam factor (light.buggyBeams, light.hovercraftBeams, light.jetBeams),
@@ -42,6 +47,7 @@ import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, posit
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
+import type { LampCave } from '../../world/terrain/caves/lampCave'
 import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
@@ -96,8 +102,10 @@ export interface PoolSource {
   readonly near1?: number
 }
 
-/** The colour of the surface a pool lies on; `beneath` when it lies on the bed under water. */
-export type TintAt = (x: number, z: number, out: { r: number; g: number; b: number }, beneath?: boolean) => void
+/** The colour of the surface a pool lies on; `beneath` when it lies on the bed under water, `inCave` on a cave's floor. */
+export type TintAt = (x: number, z: number, out: { r: number; g: number; b: number }, beneath?: boolean, inCave?: boolean) => void
+/** The cave a lamp shines in, if any (Terrain.lampCave). */
+export type CaveAt = (x: number, y: number, z: number, dirX: number, dirZ: number, reach: number) => LampCave | null
 
 const POOL_RANGE_SQ = POOL_RANGE * POOL_RANGE
 const POOL_FADE_START_SQ = (POOL_RANGE - FADE_FAR) * (POOL_RANGE - FADE_FAR)
@@ -170,9 +178,10 @@ export class GroundPools {
 
   /**
    * Lay this frame's pools. `heightAt` is the surface under a world point (the ground, or water
-   * over it); `tintAt` its colour; `camera` is where the view is. Allocates nothing.
+   * over it); `tintAt` its colour; `camera` is where the view is; `caveAt` the cave a lamp shines in.
+   * Allocates nothing.
    */
-  update(sources: readonly PoolSource[], camera: T.Vector3, heightAt: (x: number, z: number) => number, tintAt: TintAt, cell = 4, origin = 0, groundAt?: (x: number, z: number) => number): void {
+  update(sources: readonly PoolSource[], camera: T.Vector3, heightAt: (x: number, z: number) => number, tintAt: TintAt, cell = 4, origin = 0, groundAt?: (x: number, z: number) => number, caveAt?: CaveAt): void {
     let n = 0, vertexCount = 0, indexCount = 0
     const d = this.data, indices = this.indices
     const hasGroundAt = groundAt !== undefined
@@ -209,7 +218,7 @@ export class GroundPools {
       // Light falls on the bed under transparent water, never on the water's surface, whether the
       // lamp is under the water or over it (the owner, 4 December 2026, #277: no lit patch on
       // the water). `groundAt` is that bed; it is the surface itself for opaque lava.
-      const surfaceAt = groundAt ?? heightAt
+      const hillAt = groundAt ?? heightAt
       // No pool unless the lower edge of the light reaches the ground within the reach.
       if (pose.spread !== cachedSpread) {
         cachedSpread = pose.spread
@@ -222,75 +231,85 @@ export class GroundPools {
       const lowLocalY = lay * cosSpread + laz * sinSpread
       const lowLocalZ = -lay * sinSpread + laz * cosSpread
       lower.set(uyX * lowLocalY + uzX * lowLocalZ, uyY * lowLocalY + uzY * lowLocalZ, uyZ * lowLocalY + uzZ * lowLocalZ)
-      if (groundHit(lamp, lower, reach, surfaceAt) === null) continue
-      // The patch runs along the ground under the axis (or the vehicle's nose, if the axis is
-      // nearly straight down), as wide as the spread at each distance.
-      let alongX = ax, alongZ = az
-      let alongLenSq = alongX * alongX + alongZ * alongZ
-      if (alongLenSq < .04) {
-        alongX = -uzX; alongZ = -uzZ
-        alongLenSq = alongX * alongX + alongZ * alongZ
-      }
-      if (alongLenSq > 0) {
-        const invAlong = 1 / Math.sqrt(alongLenSq)
-        alongX *= invAlong; alongZ *= invAlong
-      }
-      // Bound the cone projected onto the horizontal plane, including a lamp aimed down.
-      const radius = reach * cachedTanSpread
-      const endX = lx + ax * reach, endZ = lz + az * reach
-      const rx = radius * Math.sqrt(Math.max(0, 1 - ax * ax))
-      const rz = radius * Math.sqrt(Math.max(0, 1 - az * az))
-      const minX = Math.min(lx, endX - rx), maxX = Math.max(lx, endX + rx)
-      const minZ = Math.min(lz, endZ - rz), maxZ = Math.max(lz, endZ + rz)
-      const minPitch = Math.max(maxX - minX, maxZ - minZ) * INV_MAX_CELLS_M1
-      const pitch = minPitch <= cell ? cell : cell * (1 << Math.ceil(Math.log(minPitch / cell) * INV_LN2))
-      const invPitch = 1 / pitch
-      const left = origin + pitch * Math.floor((minX - origin) * invPitch)
-      const back = origin + pitch * Math.floor((minZ - origin) * invPitch)
-      const cols = Math.ceil((maxX - left) * invPitch) + 1, rows = Math.ceil((maxZ - back) * invPitch) + 1
-      const tx = lx + alongX * 8, tz = lz + alongZ * 8
-      tintAt(tx, tz, this.tint, hasGroundAt && groundAt(tx, tz) < heightAt(tx, tz) - 0.01)
-      const first = vertexCount
-      // Dark ground returns a visible pool too (#715, lampDarkGround.ts): the lamps see it at least this bright.
-      const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, headlightDarkGround.value)
-      const tr = this.tint.r * lift, tg = this.tint.g * lift, tb = this.tint.b * lift
-      for (let j = 0; j < rows; j++) {
-        const z = back + j * pitch
-        for (let i = 0; i < cols; i++) {
-          const x = left + i * pitch
-          const o = vertexCount++ * STRIDE
-          const y = surfaceAt(x, z)
-          d[o + POS] = x; d[o + POS + 1] = y + LIFT; d[o + POS + 2] = z
-          // The driver's own pool from the seat eases in over its first metres (#858). Per vertex, so
-          // the shader is unchanged; the fade is several cells long.
-          d[o + STRENGTH] = near1 > 0 ? strength * rideNearFade(Math.hypot(x - lx, y - ly, z - lz), near0, near1) : strength
-          // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
-          d[o + BENEATH] = hasGroundAt && y < heightAt(x, z) - 0.01 ? 1 : 0
-          d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
-          d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
-          d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
+      const cave = caveAt ? caveAt(lx, ly, lz, ax, az, reach) : null
+      // The hill (or the only ground there is), then the floor of the cave under it.
+      for (let sheet = 0; sheet < 2; sheet++) {
+        const onFloor = sheet === 1
+        if (onFloor ? cave === null : cave !== null && cave.sealed) continue
+        if (n >= this.capacity) break
+        const surfaceAt = onFloor ? cave!.floorAt : hillAt
+        const shareAt = cave === null ? null : onFloor ? cave.floorShare : cave.groundShare
+        if (groundHit(lamp, lower, reach, surfaceAt) === null) continue
+        // The patch runs along the ground under the axis (or the vehicle's nose, if the axis is
+        // nearly straight down), as wide as the spread at each distance.
+        let alongX = ax, alongZ = az
+        let alongLenSq = alongX * alongX + alongZ * alongZ
+        if (alongLenSq < .04) {
+          alongX = -uzX; alongZ = -uzZ
+          alongLenSq = alongX * alongX + alongZ * alongZ
         }
-      }
-      // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
-      // falloff of a grazing light is continuous across each shared triangle edge.
-      const inv2Pitch = 0.5 * invPitch
-      for (let j = 0; j < rows; j++) {
-        const hasN = j > 0, hasS = j + 1 < rows
-        const scaleZ = hasN && hasS ? inv2Pitch : invPitch
-        const rowBase = first + j * cols
-        const north = hasN ? -cols * STRIDE : 0, south = hasS ? cols * STRIDE : 0
-        for (let i = 0, v = rowBase, o = rowBase * STRIDE; i < cols; i++, v++, o += STRIDE) {
-          const hasW = i > 0, hasE = i + 1 < cols
-          const west = hasW ? o - STRIDE : o, east = hasE ? o + STRIDE : o
-          d[o + SLOPE] = (d[east + POS + 1] - d[west + POS + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
-          d[o + SLOPE + 1] = (d[o + south + POS + 1] - d[o + north + POS + 1]) * scaleZ
-          d[o + SLOPE + 2] = scale
-          if (!hasE || !hasS) continue
-          indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
-          indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
+        if (alongLenSq > 0) {
+          const invAlong = 1 / Math.sqrt(alongLenSq)
+          alongX *= invAlong; alongZ *= invAlong
         }
+        // Bound the cone projected onto the horizontal plane, including a lamp aimed down.
+        const radius = reach * cachedTanSpread
+        const endX = lx + ax * reach, endZ = lz + az * reach
+        const rx = radius * Math.sqrt(Math.max(0, 1 - ax * ax))
+        const rz = radius * Math.sqrt(Math.max(0, 1 - az * az))
+        const minX = Math.min(lx, endX - rx), maxX = Math.max(lx, endX + rx)
+        const minZ = Math.min(lz, endZ - rz), maxZ = Math.max(lz, endZ + rz)
+        const minPitch = Math.max(maxX - minX, maxZ - minZ) * INV_MAX_CELLS_M1
+        const pitch = minPitch <= cell ? cell : cell * (1 << Math.ceil(Math.log(minPitch / cell) * INV_LN2))
+        const invPitch = 1 / pitch
+        const left = origin + pitch * Math.floor((minX - origin) * invPitch)
+        const back = origin + pitch * Math.floor((minZ - origin) * invPitch)
+        const cols = Math.ceil((maxX - left) * invPitch) + 1, rows = Math.ceil((maxZ - back) * invPitch) + 1
+        const tx = lx + alongX * 8, tz = lz + alongZ * 8
+        tintAt(tx, tz, this.tint, !onFloor && hasGroundAt && groundAt(tx, tz) < heightAt(tx, tz) - 0.01, onFloor)
+        const first = vertexCount
+        // Dark ground returns a visible pool too (#715, lampDarkGround.ts): the lamps see it at least this bright.
+        const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, headlightDarkGround.value)
+        const tr = this.tint.r * lift, tg = this.tint.g * lift, tb = this.tint.b * lift
+        for (let j = 0; j < rows; j++) {
+          const z = back + j * pitch
+          for (let i = 0; i < cols; i++) {
+            const x = left + i * pitch
+            const o = vertexCount++ * STRIDE
+            const y = surfaceAt(x, z)
+            const there = shareAt === null ? strength : strength * shareAt(x, z)
+            d[o + POS] = x; d[o + POS + 1] = y + LIFT; d[o + POS + 2] = z
+            // The driver's own pool from the seat eases in over its first metres (#858). Per vertex, so
+            // the shader is unchanged; the fade is several cells long.
+            d[o + STRENGTH] = near1 > 0 ? there * rideNearFade(Math.hypot(x - lx, y - ly, z - lz), near0, near1) : there
+            // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
+            d[o + BENEATH] = !onFloor && hasGroundAt && y < heightAt(x, z) - 0.01 ? 1 : 0
+            d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
+            d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
+            d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
+          }
+        }
+        // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
+        // falloff of a grazing light is continuous across each shared triangle edge.
+        const inv2Pitch = 0.5 * invPitch
+        for (let j = 0; j < rows; j++) {
+          const hasN = j > 0, hasS = j + 1 < rows
+          const scaleZ = hasN && hasS ? inv2Pitch : invPitch
+          const rowBase = first + j * cols
+          const north = hasN ? -cols * STRIDE : 0, south = hasS ? cols * STRIDE : 0
+          for (let i = 0, v = rowBase, o = rowBase * STRIDE; i < cols; i++, v++, o += STRIDE) {
+            const hasW = i > 0, hasE = i + 1 < cols
+            const west = hasW ? o - STRIDE : o, east = hasE ? o + STRIDE : o
+            d[o + SLOPE] = (d[east + POS + 1] - d[west + POS + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
+            d[o + SLOPE + 1] = (d[o + south + POS + 1] - d[o + north + POS + 1]) * scaleZ
+            d[o + SLOPE + 2] = scale
+            if (!hasE || !hasS) continue
+            indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
+            indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
+          }
+        }
+        n++
       }
-      n++
     }
     if (!n) {
       if (this.empty) {

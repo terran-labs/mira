@@ -32,6 +32,7 @@ import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQual
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
+import { LampCaves, type LampCave } from './caves/lampCave'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
@@ -1491,6 +1492,12 @@ export class ProceduralTerrain implements Terrain {
   supportBelow(x: number, y: number, z: number): number {
     return supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
   }
+
+  /** See Terrain.lampCave. */
+  lampCave(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): LampCave | null {
+    return this.lampCaves.find(x, y, z, dirX, dirZ, reach)
+  }
+  private readonly lampCaves = new LampCaves(this)
 
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
   viewHeightAt(x: number, z: number, y: number): number {
