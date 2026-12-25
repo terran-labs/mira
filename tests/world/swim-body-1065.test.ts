@@ -26,7 +26,7 @@ const late = 1_800_000_000
 it('the turtle turns the nearer eye to visitors on either side without bending the shell', () => {
   const root = new THREE.Group(), j = turtleJoints(root), pose = newSwimPose()
   pose.yaw = .73
-  const shell = j.shell.quaternion.clone()
+  const shell = j.shell.quaternion.toArray()
   const origin = new THREE.Vector3(80, pose.y, -100)
   for (const [i, side] of [-1, 1].entries()) {
     const visitor = new THREE.Vector3(.5, .3, side * 3)
@@ -38,7 +38,7 @@ it('the turtle turns the nearer eye to visitors on either side without bending t
     const target = visitor.clone().sub(iris.getWorldPosition(new THREE.Vector3())).normalize()
     expect(direction.dot(target)).toBeGreaterThan(.97)
     expect(j.spine[0].rotation.y * side).toBeLessThan(0)
-    expect(j.shell.quaternion).toEqual(shell)
+    expect(j.shell.quaternion.toArray()).toEqual(shell)
     draw()
     expect(iris.getWorldDirection(new THREE.Vector3())).toEqual(direction)
   }
