@@ -408,9 +408,9 @@ try {
           return { arch: m.params.get?.('world.arch')?.value ?? null, error }
         })
         try {
-          await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.(), null, { timeout: 120000 })
+          await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.() && !!window.mira.worldArch.view, null, { timeout: 120000 })
         } catch {
-          throw new Error(`no arch site 120 s after world.arch was set: ${JSON.stringify(on)}`)
+          throw new Error(`no arch site, or no ring on it, 120 s after world.arch was set: ${JSON.stringify(on)}`)
         }
         await ticks(page, 180)
         const cost = await page.evaluate(() => ({ modules: window.gpuBuilt.modules - window.archOnBefore.modules, pipelines: window.gpuBuilt.pipelines - window.archOnBefore.pipelines }))

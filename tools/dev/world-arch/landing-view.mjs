@@ -74,7 +74,7 @@ async function shoot(world, size) {
     }, world)
     if (resolved.seed !== resolved.wanted || resolved.bases !== 2 || resolved.arch !== true) throw new Error(`the world did not settle: ${JSON.stringify(resolved)}`)
     await sleep(500)
-    await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.() && !!window.mira.terrain.data?.spaceBases?.length, null, { timeout: 60000 })
+    await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.() && !!window.mira.worldArch.view && !!window.mira.terrain.data?.spaceBases?.length, null, { timeout: 60000 })
     // Turning the bases and the arch on builds the world again, more than once, and each time puts the
     // car back where it was. Wait for the last of it: the same ground for three seconds.
     await page.waitForFunction(() => {
