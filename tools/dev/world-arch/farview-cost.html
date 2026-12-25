@@ -7,7 +7,10 @@ a world in a room of its own, turns the arch on, and measures the frame with the
 8 m: far view off, painted, low rate, low rate with twice the pixels each way (512 across), live, and live with
 its ground in one flat colour, each twice, in that order and back, so a device that slows down as it warms weighs
 on all alike. A GROUND line gives what the ground's own shader takes of a redraw: the live picture's time less the
-flat one's, with the same shapes drawn. Then it times one full repaint of the painted picture.
+flat one's, with the same shapes drawn. Then it hands the painted picture a sun two degrees on, ten times over: a
+SPREAD line for each says how long its pieces took and when the new light was all there, a PIECES line what each
+piece takes of the GPU, a FADE line what a frame costs while two lights are faded, and a PAINT line what all the
+pieces would take in one frame.
 
 Then the drive on past the ring, while the new world is being built (DRIVE lines): the far world over the whole
 screen, with nothing of the old one drawn, as at a crossing. Six ways: the painted picture, the live picture as it
@@ -17,7 +20,7 @@ are while the car drives on. The one with no picture is drawn in its packed colo
 same. The car is left out.
 
 Nothing has to be touched. About five minutes after the world is up the lines are on the page, with a button
-to copy them; a script reads window.farCost ({ done, failed, lines, cases, ground, drive }).
+to copy them; a script reads window.farCost ({ done, failed, lines, cases, ground, drive, spreads, pieces, paints }).
 
 Address options: near=alpine far=desert level=3 at=60,25,8 samples=24 (timed frames a block), part=ring or
 part=drive for one half alone.
@@ -40,12 +43,12 @@ is not a phone: the WHERE line says which profile, which GPU and what size was m
 <script type="module">
 const q = new URLSearchParams(location.search)
 const opt = { near: q.get('near') ?? 'alpine', far: q.get('far') ?? 'desert', level: Number(q.get('level') ?? 3), at: (q.get('at') ?? '60,25,8').split(',').map(Number), samples: Number(q.get('samples') ?? 24), part: q.get('part') ?? 'both' }
-const report = window.farCost = { done: false, failed: null, lines: [], cases: [], ground: [], drive: [], opt }
+const report = window.farCost = { done: false, failed: null, lines: [], cases: [], ground: [], drive: [], spreads: [], opt }
 const say = line => { report.lines.push(line); console.log(line) }
 const CASES = [
   { name: 'off', tier: -1 }, { name: 'painted', tier: 0 }, { name: 'low rate', tier: 1 }, { name: 'low rate at 512', tier: 1, wide: 512 },
   { name: 'live', tier: 2 }, { name: 'live, its ground in one flat colour', tier: 2, flat: true },
-], EVERY = 5, EYE_OVER_SILL = 2, PAINTS = 6
+], EVERY = 5, EYE_OVER_SILL = 2, PAINTS = 4, SPREADS = 10
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const middle = (list, share = 0.5) => { const s = [...list].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * share))] : NaN }
 const ms = v => (Number.isFinite(v) ? v.toFixed(2) : 'n/a'), mb = bytes => `${(bytes / 1e6).toFixed(1)} MB`
@@ -109,7 +112,7 @@ async function run() {
   const farHour = await lit(async h => {
     const before = view.sun
     arch.options.hour = () => h; arch.farSun = null; arch.sunLook = 0
-    await until(() => { const sun = view.sun, on = view.uSun.value; return sun && sun !== before && !view.daySteps && !view.day && (sun[0] * on.x + sun[1] * on.y + sun[2] * on.z) / Math.hypot(...sun) > 1 - 1e-9 }, 30000, `the far day at ${h} h`)
+    await until(() => { const sun = view.sun, on = view.uSun.value; return sun && sun !== before && view.settled && (sun[0] * on.x + sun[1] * on.y + sun[2] * on.z) / Math.hypot(...sun) > 1 - 1e-9 }, 30000, `the far day at ${h} h`)
   }, () => view.uSun.value.y)
 
   // The clock: a timestamp at both ends of every pass, in every fifth frame, while the game runs on as it does.
@@ -135,7 +138,7 @@ async function run() {
       if (scene === view.scene) far = { draws: info.drawCalls - draws, triangles: info.triangles - triangles }
     }
   }
-  const collect = async (into, cpu) => {
+  const collect = async (into, cpu, mark) => {
     const used = slots, passes = farPasses
     busy = true
     try {
@@ -152,7 +155,7 @@ async function run() {
         return first !== null && first > 0n && last > first ? Number(last - first) / 1e6 : null
       }
       const whole = span(Array.from({ length: used / 2 }, (_, i) => i * 2)), own = span(passes)
-      if (whole !== null) into.push({ gpu: whole, far: own, cpu })
+      if (whole !== null) into.push({ gpu: whole, far: own, cpu, ...mark })
     } finally { busy = false }
   }
   game.frame = function (...args) {
@@ -160,11 +163,11 @@ async function run() {
     const into = sink, take = into && !busy && (wantAll || ++count % EVERY === 0)
     if (!take) return tick.apply(this, args)
     slots = 0; farPasses = []; timing = true
-    const t = performance.now(), drawn = game.draws
+    const t = performance.now(), drawn = game.draws, mark = { piece: view.painting?.next ?? 0, fading: view.fade > 0 && view.fade < 1 }
     try { return tick.apply(this, args) } finally {
       timing = false
       // A tick that drew no frame is not a sample.
-      if (slots && (drawn === undefined || game.draws !== drawn)) void collect(into, performance.now() - t).catch(e => { report.failed ??= String(e) })
+      if (slots && (drawn === undefined || game.draws !== drawn)) void collect(into, performance.now() - t, mark).catch(e => { report.failed ??= String(e) })
     }
   }
   const quiet = () => until(() => !busy, 5000, 'a timing to come back')
@@ -344,33 +347,62 @@ async function run() {
     }
   }
 
-  // One full repaint, as a moved sun asks for it, a second apart.
+  // A new light for the painted picture, as a moved sun asks for it: a piece a frame out of sight, then the fade.
+  // The clock misses the frames in which the last one's times come back, so a round catches some of the pieces.
   off(false)
   stand(opt.at.includes(25) ? 25 : opt.at[0])
   params.set('arch.farView', 0)
-  await until(() => view.tier === 0 && view.phase === 'idle' && view.apertureMesh.visible, 30000, 'the painted picture')
+  await until(() => view.tier === 0 && view.settled && view.apertureMesh.visible, 30000, 'the painted picture')
   await sleep(2500)
+  const { farViewPaintBytes } = await import('/src/world/arch/farViewParams.ts'), { FAR_LAYERS, FAR_PAINT_PIECES } = await import('/src/world/arch/farLayers.ts')
+  const pieces = Array.from({ length: FAR_PAINT_PIECES }, () => []), fading = [], resting = [], from = view.sun
+  for (let i = 0; i < SPREADS; i++) {
+    await quiet()
+    // Two degrees on, and the next time back.
+    const a = i % 2 ? 0 : 2 * Math.PI / 180, [x, y, z] = from, got = [], last = view.stats.spread, steps = []
+    wantAll = true; sink = got
+    let at = await next()
+    view.setSun([x * Math.cos(a) - z * Math.sin(a), y, x * Math.sin(a) + z * Math.cos(a)])
+    const by = performance.now() + 20000
+    while (view.stats.spread === last) {
+      const now = await next(); steps.push(now - at); at = now
+      if (performance.now() > by) throw new Error(`a new light was not on show after 20 s: ${view.painting ? `at piece ${view.painting.next}` : `the fade at ${view.fade}`}`)
+    }
+    sink = null; wantAll = false
+    await quiet()
+    for (const f of got) if (f.far !== null) pieces[f.piece]?.push(f.far); else (f.fading ? fading : resting).push(f.gpu)
+    const s = { ...view.stats.spread, gap: Math.max(...steps), usual: middle(steps) }
+    report.spreads.push(s)
+    say(`SPREAD ${i + 1}: ${s.pieces} pieces, the longest ${ms(s.longest)} ms of script, all of them ${ms(s.whole)} ms, ${s.seconds.toFixed(2)} s from the sun's move to the end of the fade; frames ${ms(s.usual)} ms apart, at most ${ms(s.gap)}`)
+    await sleep(500)
+  }
+  const each = pieces.map(list => middle(list)), caught = each.filter(Number.isFinite), worst = caught.length ? each.indexOf(Math.max(...caught)) : -1
+  report.pieces = each
+  if (worst >= 0) say(`PIECES by GPU time: the longest ${ms(each[worst])} ms (slice ${Math.floor(worst / FAR_LAYERS.length) + 1}, layer ${worst % FAR_LAYERS.length + 1}), all ${caught.length} that were timed ${ms(caught.reduce((n, v) => n + v, 0))} ms; one by one ${each.map(ms).join(' ')}; ${pieces.flat().length} timed in ${SPREADS} rounds; ${mb(farViewPaintBytes())} more held while painting`)
+  else say('PIECES not timed: none fell in a timed frame')
+  say(`FADE the frame takes ${ms(middle(fading))} ms of GPU while one light gives way to another (${fading.length} frames), ${ms(middle(resting))} ms before (${resting.length} frames)`)
+
+  // And all of it in one frame, which play never asks for: what the cover pays, and what the pieces are cut from.
   const paints = []
   for (let i = 0; i < PAINTS; i++) {
     await quiet()
-    const got = [], before = view.stats.paints, paint = view.paint
-    let script = NaN
-    view.paint = function () { const t = performance.now(); try { return paint.call(this) } finally { script = performance.now() - t } }
-    wantAll = true; sink = got; view.paintDirty = true
+    const got = [], update = view.update
+    let script = NaN, ask = true
+    view.update = function (...args) { update.apply(this, args); if (ask) { ask = false; const t = performance.now(); this.paintWhole(); script = performance.now() - t } }
+    wantAll = true; sink = got
     const steps = []
     let last = await next()
     for (let k = 0; k < 6; k++) { const now = await next(); steps.push(now - last); last = now }
     sink = null; wantAll = false
-    delete view.paint
+    delete view.update
     await quiet()
     const with_ = got.find(f => f.far !== null), without = got.find(f => f.far === null)
-    if (with_ && view.stats.paints === before + 1) paints.push({ gpu: with_.far, frame: with_.gpu, other: without?.gpu ?? NaN, script, longest: Math.max(...steps) })
+    if (with_) paints.push({ gpu: with_.far, frame: with_.gpu, other: without?.gpu ?? NaN, script, longest: Math.max(...steps) })
     await sleep(1000)
   }
   if (paints.length) {
-    const of = key => paints.map(x => x[key]), light = !(params.get('arch.farPaint')?.value >= 0.5)
-    const { farViewPaintBytes } = await import('/src/world/arch/farViewParams.ts')
-    say(`PAINT the whole picture, all in one frame: GPU ${ms(middle(of('gpu')))} ms (worst ${ms(Math.max(...of('gpu')))}), script ${ms(middle(of('script')))} ms (worst ${ms(Math.max(...of('script')))}); that frame ${ms(middle(of('frame')))} ms of GPU against ${ms(middle(of('other')))} without, the longest gap between frames ${ms(middle(of('longest')))} ms (worst ${ms(Math.max(...of('longest')))}); ${mb(farViewPaintBytes(light ? 0 : 1))} more held while painting; ${paints.length} paints`)
+    const of = key => paints.map(x => x[key])
+    say(`PAINT the whole picture, all in one frame: GPU ${ms(middle(of('gpu')))} ms (worst ${ms(Math.max(...of('gpu')))}), script ${ms(middle(of('script')))} ms (worst ${ms(Math.max(...of('script')))}); that frame ${ms(middle(of('frame')))} ms of GPU against ${ms(middle(of('other')))} without, the longest gap between frames ${ms(middle(of('longest')))} ms (worst ${ms(Math.max(...of('longest')))}); ${paints.length} paints`)
   } else say('PAINT not timed: no repaint was caught in a timed frame')
   report.paints = paints
 
@@ -378,7 +410,7 @@ async function run() {
   let vertices = 0
   for (const mesh of [view.ground, view.fine, view.deck, view.standing, view.sheet]) { const geo = mesh.geometry; for (const a of [geo.index, ...Object.values(geo.attributes)]) vertices += a?.array?.byteLength ?? 0 }
   let tables = view.puffs.width * view.puffs.height
-  for (const t of [view.skyTex, view.depthTex, view.gradeTex]) tables += t.image?.data?.byteLength ?? 0
+  for (const t of [view.skyTex, view.openSky, view.depthTex, view.gradeTex]) tables += t.image?.data?.byteLength ?? 0
   report.shared = { vertices, tables, generationMs: view.stats.generationMs, sliced: view.stats.sliced }
   say(`SHARED by all three: ${mb(vertices)} of ground and shapes, ${mb(tables)} of tables; the far world took ${view.stats.generationMs.toFixed(0)} ms to make ${view.stats.sliced ? 'in slices on the main thread' : 'in its worker'}`)
 }

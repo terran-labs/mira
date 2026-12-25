@@ -175,7 +175,7 @@ const setHour = (page, far, { up, hours }) => page.evaluate(async ({ far, up, ho
   // The far sky, light and haze change together some frames after a sun is handed in. On show is the day for the last one, with none on its way.
   const farDayShown = before => {
     const view = arch.view, sun = view?.sun, lit = view?.uSun?.value
-    return !!sun && !!lit && sun !== before && !view.daySteps && !view.day && (sun[0] * lit.x + sun[1] * lit.y + sun[2] * lit.z) / Math.hypot(...sun) > 1 - 1e-9
+    return !!sun && !!lit && sun !== before && view.settled && (sun[0] * lit.x + sun[1] * lit.y + sun[2] * lit.z) / Math.hypot(...sun) > 1 - 1e-9
   }
   const set = async hour => {
     if (far && arch.view) {
