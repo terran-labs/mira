@@ -1262,15 +1262,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })().toVar()
   /**
    * Seep staining on that rock: dark wet streaks down the fall line under ledges, near the camera and
-   * on the rich ground tier only (uDetail is 0 below it). One noise, read across the slope and
-   * stretched down it; skipped on every wholly bare mountain and on level ground.
+   * on the rich ground tier only (uDetail is 0 below it). Two noises stretched down the height, each on
+   * a fixed world axis and blended by which way the face looks: a coordinate turned with the slope
+   * folds into chevrons wherever the slope bends. Skipped on every wholly bare mountain and on level ground.
    */
   const rockSeep: GroundNode = Fn(() => {
     const out = float(0).toVar()
     If(uBareRock.lessThan(BARE_WHOLE).and(uDetail.greaterThan(0)).and(volcanic.greaterThan(0.3)).and(terrainSlope.greaterThan(0.08)).and(camDist.lessThan(160)), () => {
-      const fall = vec2(surfaceNormal.x, surfaceNormal.z).normalize().toVar()
-      const across = pN.x.mul(fall.y).sub(pN.z.mul(fall.x))
-      const streak = mx_noise_float(vec3(across.mul(0.9), pN.y.mul(0.11), 3.7))
+      const nx2 = surfaceNormal.x.mul(surfaceNormal.x), nz2 = surfaceNormal.z.mul(surfaceNormal.z)
+      const facesX = smoothstep(0.35, 0.65, nx2.div(nx2.add(nz2).max(1e-5)))
+      const down = pN.y.mul(0.11).toVar()
+      const streak = mix(
+        mx_noise_float(vec3(pN.x.mul(0.9), down, 3.7)),
+        mx_noise_float(vec3(pN.z.mul(0.9), down, 9.2)),
+        facesX,
+      )
       out.assign(smoothstep(0.12, 0.42, streak).mul(smoothstep(0.08, 0.22, terrainSlope)).mul(float(1).sub(smoothstep(110, 160, camDist))))
     })
     return out
