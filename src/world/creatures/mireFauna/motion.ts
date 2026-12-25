@@ -169,11 +169,15 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   const p: HeronPose = { spread:0, flex:0, tuck:0, flap:0, dihedral:.1, tail:0, tailTwist:0, tailPitch:0,
     headYaw:0,headPitch:0,legs:1,grip:0,level:0,stride:0,beak:0,stretch:0 }
   const perch = new Vector3(), shift = new Vector3(), ride = new Quaternion()
-  const shiftEuler = new Euler()
   const {prints,plant} = footing(root,heronPads,1,.085)
+  // Sink each pad into both the fine coat and the flatter phone rings.
+  const seated = heronPads.map(pad=>({
+    at:pad.clone().setY(pad.y-.0075),
+    turn:new Quaternion().setFromEuler(new Euler(.165*Math.sign(pad.z),0,-.077)),
+    lift:0,
+  }))
   const route: Crossing[] = [[6,19,0,1.4,0],[25,31,0,0,-Math.PI],
     [33,46,0,-1.4,0],[48,54,0,0,Math.PI]]
-  p.prints = prints
   function pose(frame: Moment) {
     const t = mod(frame.t+35*i,ROUND)
     const forward = rise(t,6,19), back = rise(t,33,46)
@@ -182,34 +186,36 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
     root.position.y = frame.ground(root.position.x,root.position.z)
     const visit = i ? 0 : visitAt(t)
     const flight = 4*visit*(1-visit)
+    const angle = Math.PI*(.5-rise(t,25,31)+rise(t,48,54))
+    root.rotation.set(0,-base-angle,0)
+    p.prints = visit===1 ? seated : prints
+    if (visit<1) {
+      // Take the mud prints at the wading spot, before lifting the bird.
+      // Change the grip while the legs are folded, on the same arc both ways.
+      root.position.sub(shift.copy(model.perch).applyQuaternion(root.quaternion))
+      const crossing = route.find(([a,b])=>t>=a && t<=b)
+      if (crossing) {
+        const [a,b,x,z,turn] = crossing
+        plant(frame,angle,rise(t,a,b),turn?2:4,x,z,turn)
+      } else plant(frame,angle,0,1,0,0,0)
+      if (visit>0) {
+        root.position.add(shift)
+        const grip = rise(visit,.16,.84)
+        for (let j=0;j<prints.length;j++) {
+          prints[j].at.lerp(seated[j].at,grip)
+          prints[j].turn.slerp(seated[j].turn,grip)
+        }
+      }
+    }
     // The host is posed first. Landing and takeoff use the very same
     // point on its back, even when the family straddles the map seam.
     if (visit>0) {
       host.model.perch.getWorldPosition(perch)
       root.position.lerp(perch,visit)
       root.position.y += 1.94*flight
-    }
-    const angle = Math.PI*(.5-rise(t,25,31)+rise(t,48,54))
-    root.rotation.set(0,-base-angle,0)
-    // Match the host's roll as well as the point of support. A yaw change
-    // on the back would rake both sets of toes across the coat.
-    if (visit>0) root.quaternion.slerp(host.model.perch.getWorldQuaternion(ride),visit)
-    root.position.sub(shift.copy(model.perch).applyQuaternion(root.quaternion))
-    if (visit>0) {
-      for (let j=0;j<prints.length;j++) {
-        const pad = heronPads[j]
-        prints[j].at.copy(pad)
-        // Sink the pads into both the fine coat and the flatter phone rings.
-        prints[j].at.y -= .0075
-        prints[j].turn.setFromEuler(shiftEuler.set(.165*Math.sign(pad.z),0,-.077))
-        prints[j].lift = 0
-      }
-    } else {
-      const crossing = route.find(([a,b])=>t>=a && t<=b)
-      if (crossing) {
-        const [a,b,x,z,turn] = crossing
-        plant(frame,angle,rise(t,a,b),turn?2:4,x,z,turn)
-      } else plant(frame,angle,0,1,0,0,0)
+      // Match the roll too, so the toes never rake across the coat.
+      root.quaternion.slerp(host.model.perch.getWorldQuaternion(ride),visit)
+      root.position.sub(shift.copy(model.perch).applyQuaternion(root.quaternion))
     }
     const {stride,gait,float} = host.stance
     const riding = rise(visit,.985,1)

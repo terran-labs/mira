@@ -146,6 +146,33 @@ it('lays the long toes on the bank and keeps the awake gaze level as the belly s
   } finally { dispose() }
 })
 
+it('carries both toes continuously through takeoff and landing at either end of the visit', () => {
+  const {bird,pose,dispose} = bankPair(0)
+  try {
+    const ground = (x: number) => x*.24
+    const feet = ['left','right'].map(side=>bird.root.getObjectByName(side+' leg foot')!)
+    // Sixteenths of the longest game update. A change of support used to
+    // move a toe a centimetre in the first slice, however short the slice.
+    const dt = .1/16
+    for (const edge of [60,64,1,5]) {
+      const last = feet.map(()=>new THREE.Vector3()), motion = last.map(p=>p.clone())
+      const toe = new THREE.Vector3(), step = new THREE.Vector3()
+      let jump = 0
+      for (let j=-16;j<=16;j++) {
+        pose(edge+j*dt,ground)
+        for (const [k,foot] of feet.entries()) {
+          foot.localToWorld(toe.set(.115,.002,0))
+          step.subVectors(toe,last[k])
+          if (j>-15) jump = Math.max(jump,step.distanceTo(motion[k]))
+          last[k].copy(toe)
+          motion[k].copy(step)
+        }
+      }
+      expect(jump,'change of toe travel at '+edge+' s').toBeLessThan(.001)
+    }
+  } finally { dispose() }
+})
+
 it.each([false,true])('folds the heron neck and trails its legs in flight (mobile %s)',mobile => {
   const ctx = sample(mobile), root = new THREE.Group()
   const bird = greatBlueHeron(ctx,root)
