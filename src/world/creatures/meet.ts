@@ -860,6 +860,7 @@ export function meetCampApproach(camp: MeetCamp, ground: MeetGround, crowd?: Mee
 
 /** How many share a room, each with a number of their own (`slot`). */
 const SEATS = MAX_WORLD_VEHICLES
+const mod = (n: number, by: number): number => (n % by + by) % by, numberOf = (slot: number): number => mod(slot, SEATS)
 /** The least between two places of the ground's own pattern, metres: `APART`, and a little for a vehicle that settles. */
 const PLACE = 7.05
 /** How far from the lens a vehicle may be put, metres, short of where the hold lets the lens go, and how far with no lens. */
@@ -872,10 +873,10 @@ const FIRST_ROOM = APART + 1
  * has heard of the other, they asked at different moments, their screens differ, or the animal walked on between.
  */
 export function ownPlaces(slot: number, at: { x: number; z: number }, reach: number, size?: number): { x: number; z: number }[] {
-  const mod = (n: number, by: number) => (n % by + by) % by, high = PLACE * Math.sqrt(3) / 2, out: { x: number; z: number }[] = []
+  const high = PLACE * Math.sqrt(3) / 2, out: { x: number; z: number }[] = []
   // On a world that repeats a whole number of patterns goes round, so that it meets itself at the seam.
   const dx = size ? size / (Math.max(1, Math.floor(size / PLACE / 6)) * 6) : PLACE, dz = size ? size / (Math.max(1, Math.floor(size / high / 4)) * 4) : high
-  const mine = mod(slot, SEATS)
+  const mine = numberOf(slot)
   for (let j = Math.ceil((at.z - reach) / dz); j * dz <= at.z + reach; j++) for (let i = Math.ceil((at.x - reach) / dx - j / 2); (i + j / 2) * dx <= at.x + reach; i++) {
     if (mod(i, 2) * 6 + mod(j - i, 6) !== mine) continue
     const x = (i + j / 2) * dx, z = j * dz
@@ -938,11 +939,13 @@ function ownSeat({ slot, mine, spot, met, away, its, cars, crowd, aspect, ground
     return { firsts: firsts.map(({ one }) => one), lenses: [...firsts.flatMap(({ one, shape }) => one.pose ? [{ pose: one.pose, aspect: shape }] : []), ...crowd?.lenses ?? []].map(one => ({ ...one, back: off(one.pose, met) })) }
   })()
   /** What a place gives up: Infinity where a vehicle may not stand at all. The less the better, and among equals the nearest. */
-  const cost = (car: Place): number => {
+  const cost = (car: Place, counted = false): number => {
     const { firsts, lenses } = known()
     if (taken(car, APART) || firsts.some(one => off(one, car) < FIRST_ROOM)) return Infinity
-    let price = 0, lens = pose ? off(pose, car) : off(car, met)
-    if (off(car, met) < away) return Infinity
+    const lens = pose ? off(pose, car) : off(car, met)
+    let price = 0
+    // Round one that answers only near the places are counted off (`hearingPlaces`): the ground's own begin beyond them.
+    if (off(car, met) < (met.within === undefined || counted ? away : met.within + PLACE)) return Infinity
     for (const one of lenses) {
       const bar = bars(one.pose, car, one.aspect, one.back, size)
       if (bar > 1) return Infinity
@@ -951,7 +954,6 @@ function ownSeat({ slot, mine, spot, met, away, its, cars, crowd, aspect, ground
     if (firsts.some(one => off(car, met) < off(one, met) + APART)) price += 100
     if (!cameraRoom(ground, car.x, car.y, car.z, put(car, undefined).look)) price += 50
     if (pose && !hidden(car)) price += 400
-    if (met.within !== undefined && off(car, met) > met.within) price += 1000
     if (pose && lens > SEAT_REACH) price += 2000
     return price + lens
   }
@@ -963,15 +965,15 @@ function ownSeat({ slot, mine, spot, met, away, its, cars, crowd, aspect, ground
   }
   const beside = (but: { x: number; z: number }) => own(SEAT_REACH).filter(p => off(p, but) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z }))
   if (mine) {
-    const y = stands(mine, MEET_BERTH), stays = Number.isFinite(y) && !taken(mine, APART - .5) && off(mine, met) <= (met.within ?? SEAT_REACH)
+    // Off everybody as they stand and walk while it is looked at. Where they go a minute from now is no reason to move anybody.
+    const y = footing(ground, mine.x, mine.z, EASY, MEET_BERTH), stays = Number.isFinite(y) && !taken(mine, APART - .5) && off(mine, met) <= SEAT_REACH && [...family, ...met.looks ?? []].every(one => off(one, mine) >= WAY_ROOM)
     if (stays) return { spot: pictured({ x: near(mine.x), y, z: near(mine.z) }), how: ', where they stood', beside: beside(mine) }
   }
-  if (mod12(slot) === 0 && !heard) return { spot, how: '', beside: beside(spot) }
-  const places = [...met.within === undefined ? [] : hearingPlaces(met, met.within, away, ground, known().firsts, stands).filter((_, i) => mod12(slot) === (i + 1) % SEATS).filter(car => cost(car) < 2000), ...own(SEAT_REACH)]
+  if (numberOf(slot) === 0 && !heard) return { spot, how: '', beside: beside(spot) }
+  const places = [...met.within === undefined ? [] : hearingPlaces(met, met.within, away, ground, known().firsts, stands).filter((_, i) => numberOf(slot) === (i + 1) % SEATS).filter(car => cost(car, true) < 1000), ...own(SEAT_REACH)]
   const place = places[0] ?? own(SEAT_FAR)[0]
   return place && { spot: pictured(place), how: ', at their own place', beside: places.slice(1, 7).map(({ x, z }) => ({ x, z })) }
 }
-const mod12 = (slot: number): number => (slot % SEATS + SEATS) % SEATS
 /**
  * The places round one that answers only near, and stays where it is: there are too few for the pattern of the whole ground. They are
  * counted off from where the first visitor on a wide screen is, so everybody has them in one order.
