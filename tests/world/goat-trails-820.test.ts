@@ -13,6 +13,7 @@ import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { PINCH_REACH, TrailMap, goatTrailLines, treadsTrail } from '../../src/world/terrain/goatTrails/lines'
 import { GoatTrails, goatTrailWidth, ribbon } from '../../src/world/terrain/goatTrails/GoatTrails'
+import { JointSlots } from '../../src/world/terrain/goatTrails/JointSlots'
 import * as THREE from 'three/webgpu'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -95,10 +96,13 @@ describe('goat trails', () => {
     const g = ribbon([{ pts: new Float32Array([-2, 0, -1, 0, 1, 0, 2, 0]), wear: 1, half: .2 }], () => 0, undefined, undefined, true, at)
     const snow = g.getAttribute('snow')
     expect(Array.from({ length: snow.count }, (_, i) => snow.getX(i))).toEqual([0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
-    // The mesh that builds the pipeline at entry has the ribbon's own layout, or the first trail in view builds one there.
+    // The mesh that builds the pipeline at entry has the ribbon's own layout, or the first trail or crack in view builds one there.
     const scene = new THREE.Scene(), trails = new GoatTrails(scene, worlds.get(SEEDS[0])!.sampler, { at, sun: new THREE.Vector3(0, 1, 0) })
     const layout = (geometry: THREE.BufferGeometry) => Object.entries(geometry.attributes).map(([name, a]) => `${name} ${a.itemSize}`).sort()
-    expect(layout((trails.group.children[0] as THREE.Mesh).geometry)).toEqual(layout(g))
-    trails.dispose()
+    const slots = new JointSlots(scene, worlds.get(SEEDS[0])!.sampler, at)
+    for (const drawn of [trails, slots]) {
+      expect(layout((drawn.group.children[0] as THREE.Mesh).geometry)).toEqual(layout(g))
+      drawn.dispose()
+    }
   })
 })

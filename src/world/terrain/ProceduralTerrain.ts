@@ -651,7 +651,7 @@ export class ProceduralTerrain implements Terrain {
     this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
     this.goatTrails = new GoatTrails(game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
-    this.jointSlots = new JointSlots(game.scene, this.sampler)
+    this.jointSlots = new JointSlots(game.scene, this.sampler, (x, z) => this.snowAt(x, z))
     this.goatTrails.update(this.fauna?.goats(), game.camera)
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
@@ -693,7 +693,7 @@ export class ProceduralTerrain implements Terrain {
         this.ensureWaterLevelMap()
         this.tropicFlora.rebuild()
       }
-      if (id.startsWith('zones.')) this.goatTrails.snowMoved()
+      if (id.startsWith('zones.')) { this.goatTrails.snowMoved(); this.jointSlots.snowMoved() }
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       // A preset or a late-join snapshot sets several values at once: regenerate once.

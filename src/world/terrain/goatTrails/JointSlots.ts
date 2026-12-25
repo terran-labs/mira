@@ -5,7 +5,8 @@
  * sun lights the one facing it and leaves the other in shade, and a rounded, pale broken lip either
  * side. The coordinator's review of the first frames (23 December 2026) found a hairline that read
  * as a pen stroke; a joint has width, a shaded wall, a lit lip and debris in it. Slots are tiny, so they are built only in the chunks round the
- * camera, a couple a frame, and fade out well before the terrain's coarser rings.
+ * camera, a couple a frame, and fade out well before the terrain's coarser rings. Snow fills a joint:
+ * where the ground is drawn as snow there is no slot to see.
  *
  * A look only: no collider or ground changes. The material samples no texture (#772).
  */
@@ -17,7 +18,7 @@ import { fastNoise3 } from '../../../core/shaderF16'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { LOOK_NAMES } from '../palettes'
 import type { HeightSampler } from '../sampler'
-import { ribbon, warmMesh } from './GoatTrails'
+import { ribbon, warmMesh, type TrailSnow } from './GoatTrails'
 import { SLOT_CHUNK, slotsInChunk, type SlotWorld } from './slotLayout'
 import { slotWorldOf } from './slotWorld'
 
@@ -49,11 +50,11 @@ export class JointSlots {
   private worldData: unknown
   private frame = 0
 
-  constructor(scene: T.Scene, private readonly sampler: HeightSampler) {
+  constructor(scene: T.Scene, private readonly sampler: HeightSampler, private readonly snowAt: TrailSnow['at']) {
     this.group.name = 'Joint slots'
     scene.add(this.group)
     this.material = this.makeMaterial()
-    this.group.add(warmMesh(this.material, true))
+    this.group.add(warmMesh(this.material, true, true))
   }
 
   private makeMaterial(): T.MeshStandardNodeMaterial {
@@ -93,11 +94,16 @@ export class JointSlots {
     // Far off a slot's walls and floor blur into one mid-grey shade, not a black stroke on the cliff.
     const far: N = smoothstep(12, 35, toEye).mul(0.75)
     m.colorNode = mix(mix(lipColor, inner, slot), rock.mul(0.42), far.mul(slot))
-    m.opacityNode = slot.mul(float(0.97).sub(far.mul(0.4))).add(lip.mul(lip).mul(0.35)).mul(t.y.min(1)).mul(this.strength).mul(near)
+    // Gone before the snow is full, as a goat trail's soil is.
+    const clear: N = float(1).sub(smoothstep(0, 0.6, attribute('snow', 'vec2').x))
+    m.opacityNode = slot.mul(float(0.97).sub(far.mul(0.4))).add(lip.mul(lip).mul(0.35)).mul(t.y.min(1)).mul(this.strength).mul(near).mul(clear)
     m.roughnessNode = float(0.92)
     m.metalnessNode = float(0)
     return m
   }
+
+  /** The snow lies somewhere else: every chunk is built again, a couple a frame. */
+  snowMoved(): void { this.clear() }
 
   private slotWorld(): SlotWorld {
     return slotWorldOf(this.sampler.data, (x, z) => this.sampler.heightAt(x, z))
@@ -131,7 +137,7 @@ export class JointSlots {
         built++
         const ox = Math.floor(wrapCoord(mx, size) / SLOT_CHUNK), oz = Math.floor(wrapCoord(mz, size) / SLOT_CHUNK)
         const lines = slotsInChunk(this.world, ox, oz)
-        const mesh = new T.Mesh(lines.length ? ribbon(lines, this.world.ground, LIP + 0.05, 0.035, true) : new T.BufferGeometry(), this.material)
+        const mesh = new T.Mesh(lines.length ? ribbon(lines, this.world.ground, LIP + 0.05, 0.035, true, this.snowAt) : new T.BufferGeometry(), this.material)
         mesh.name = 'joint slots'
         mesh.receiveShadow = true
         registerAcrossWater(mesh, 'above')
