@@ -127,6 +127,16 @@ test('a signed Mac download without its notarization key is a failure', () => {
   assert.doesNotMatch(out.called, /^xcodebuild /m, 'nothing was built')
 })
 
+test('a bundled Android build that is interrupted stops, and takes the web build out of the app', () => {
+  // The fault: its trap cleared the files on Ctrl-C and then went on, to an APK without its game and exit 0.
+  const gradlew = 'tools/android-webview/gradlew'
+  const { files } = cases[android]
+  const out = run(android, cases[android].args, { ...cases[android], files: { ...files, [gradlew]: `${files[gradlew]}kill -TERM $PPID\n` } })
+  assert.equal(out.status, 143, out.stderr)
+  assert.ok(!out.left.includes(assets))
+  assert.doesNotMatch(out.stdout, /^APK: /m)
+})
+
 test('the bundled Android build and the Nexus build end 0 when they finish', () => {
   for (const script of [android, nexus]) {
     const out = run(script, cases[script].args, cases[script])
