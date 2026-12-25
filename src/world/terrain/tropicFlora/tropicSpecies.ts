@@ -19,6 +19,8 @@ class Surface {
   uv: number[] = []
   botanics: number[] = []
   faces: number[] = []
+  /** Where a limb leaves its trunk: a point, the way the trunk faces there, and how much of that the limb takes. */
+  joints: [number, T.Vector3, number][] = []
   patch(n: number, m: number, tile: number, point: Point) {
     const start = this.pos.length / 3
     for (let j = 0; j <= m; j++)
@@ -37,7 +39,8 @@ class Surface {
         }
       }
   }
-  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2) {
+  /** `shade` is how much of its colour a tube has where it starts. It has all of it at its end. */
+  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2, shade = 0.55) {
     let axis = new V(0.77, 0.2, 0.6).normalize()
     this.patch(n, m, tile, (u, t) => {
       const d = path(Math.min(1, t + 0.001))
@@ -45,7 +48,7 @@ class Surface {
         .normalize()
       axis.addScaledVector(d, -axis.dot(d)).normalize()
       const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, u * tau), radius(t))
-      return [p, new C(color).multiplyScalar(0.55 + 0.45 * t), light]
+      return [p, new C(color).multiplyScalar(shade + (1 - shade) * t), light]
     })
   }
   geometry() {
@@ -59,6 +62,11 @@ class Surface {
       g.setAttribute(key, new T.Float32BufferAttribute(array, size))
     g.setIndex(this.faces)
     g.computeVertexNormals()
+    const normal = g.getAttribute('normal')
+    for (const [i, facing, share] of this.joints) {
+      const n = new V().fromBufferAttribute(normal, i).lerp(facing, share).normalize()
+      normal.setXYZ(i, n.x, n.y, n.z)
+    }
     return g
   }
 }
@@ -134,10 +142,11 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
   }
   if (kind === 1) {
     const bark = 0xb58058
+    const core = (t: number) => new V(0.5 * sin(4 * t), t * 7, 0)
     s.tube(
       q(15, 8, 5),
       q(12, 6, 3),
-      (t) => new V(0.5 * sin(4 * t), t * 7, 0),
+      core,
       (t) => 0.64 + 1.2 * (1 - t) ** 4,
       bark,
     )
@@ -145,11 +154,26 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       const a = i * 2.4,
         r = 4 + rng() * 1.7,
         h = 5.4 + rng() * 1.6
-      const branch = (t: number) => radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67)
-      s.tube(q(8, 5, 3), q(7, 4, 2), branch, (t) => 0.58 - 0.48 * t, bark)
+      // A limb leaves the core from the core's middle, in its colour, facing as it does, and at a height
+      // of its own. All at one height, from the plant's own axis, their undersides met it in a flat dark
+      // line, with open ends showing where the core leans half a metre aside.
+      const joint = 0.33 + 0.26 * ((i * 0.618) % 1)
+      const lean = core(joint).sub(new V(0, 3.1, 0))
+      const branch = (t: number) =>
+        radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67).addScaledVector(lean, Math.max(0, 1 - 2.2 * t) ** 2)
+      const first = s.pos.length / 3,
+        around = q(8, 5, 3),
+        along = q(7, 4, 2)
+      s.tube(around, along, branch, (t) => 0.58 - 0.48 * t, bark, 0, 2, 0.55 + 0.45 * joint)
+      for (let n = first; n < s.pos.length / 3; n++) {
+        // A tube's faces are wound inwards, so the core's own normals point at its middle.
+        const share = 1 - Math.floor((n - first) / (around + 1)) / along / 0.45
+        const [x, y, z] = s.pos.slice(3 * n, 3 * n + 3)
+        if (share > 0) s.joints.push([n, core(y / 7).setY(0).sub(new V(x, 0, z)).normalize(), share])
+      }
       for (let j = 0; j < q(3, 2, 1); j++) {
         const o = branch(0.9 - 0.22 * j)
-        const lean = 0.35 + rng() * 1.8
+        const reach = 0.35 + rng() * 1.8
         s.tube(
           q(6, 4, 3),
           q(9, 5, 2),
@@ -159,7 +183,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
               .multiplyScalar(1 - 0.56 * sin(t * PI))
               // Bend inward only in plan so the root never resurfaces through the sand.
               .setY(o.y)
-              .add(radial(a + 0.5 * sin(t * 6 + j), lean * t, -(o.y + 0.6) * t)),
+              .add(radial(a + 0.5 * sin(t * 6 + j), reach * t, -(o.y + 0.6) * t)),
           (t) => 0.1 + 0.21 * t ** 6 + 0.19 * (1 - t) ** 7,
           bark,
         )

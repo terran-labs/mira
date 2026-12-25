@@ -16,6 +16,23 @@ function footMarks(geo: T.BufferGeometry, height: number, bark: (i: number) => b
   return { foot, marked }
 }
 
+/** The share of a mesh's surface that is lit at night. */
+function litShare(geo: T.BufferGeometry, lit: (i: number) => boolean) {
+  const at = geo.getAttribute('position'), index = geo.index!.array
+  const [a, b, c] = [new T.Vector3(), new T.Vector3(), new T.Vector3()]
+  let all = 0, on = 0
+  for (let i = 0; i < index.length; i += 3) {
+    const corners = [index[i], index[i + 1], index[i + 2]]
+    a.fromBufferAttribute(at, corners[0])
+    b.fromBufferAttribute(at, corners[1]).sub(a)
+    c.fromBufferAttribute(at, corners[2]).sub(a)
+    const area = b.cross(c).length()
+    all += area
+    on += area * corners.filter(lit).length / 3
+  }
+  return on / all
+}
+
 describe('bark that takes the colour of its ground (#1117)', () => {
   it('marks the whole foot of a tree as bark at every distance, so no trunk keeps its own colour in the ground', () => {
     for (const tier of [0, 1, 2] as const) {
@@ -49,5 +66,18 @@ describe('bark that takes the colour of its ground (#1117)', () => {
       material.dispose()
       geo.dispose()
     }
+  })
+
+  // The owner, 24 December 2026: "There should be small glowing sections. The whole surface of every
+  // single piece of vegetation shouldn't be omissive."
+  it('lights only small parts of a Desert plant at night, and some part of it at every distance', () => {
+    for (const name of ['Sunvault', 'Ember Harp', 'Dawnwheel', 'Windbells'] as const)
+      for (const tier of [0, 1, 2] as const) {
+        const geo = growDesert(name, tier, 802), sap = geo.getAttribute('sap')
+        const lit = litShare(geo, (i) => sap.getW(i) > 0.1)
+        expect(lit, `${name} ${LEVELS[tier]}`).toBeGreaterThan(0)
+        expect(lit, `${name} ${LEVELS[tier]}`).toBeLessThanOrEqual(0.2)
+        geo.dispose()
+      }
   })
 })

@@ -12,7 +12,12 @@ const C = (hex: number) => new T.Color(hex)
 const radial = (o: T.Vector3, a: number, r: number, y: number, side = 0) =>
   new V(o.x + r * cos(a) - side * sin(a), o.y + y, o.z + r * sin(a) + side * cos(a))
 type Sample = (u: number, t: number) => [T.Vector3, T.Color, T.Color, number?]
-/** What a point is made of, for the shader: bark takes its ground's colour, a cactus's body keeps its own. */
+/**
+ * The fourth number of a point: what it is made of, or how much of its light it keeps at night (#1117).
+ * Bark takes its ground's colour and a cactus's body keeps its own. Everything else is 0, dark but for
+ * the sky's light on it, up to 1 in a fruit or the heart of a flower. Bark below -1 is where a trunk's
+ * seam is open.
+ */
 const BARK = -1, BODY = -.5
 
 /** A species is a single indexed mesh. Each tier samples the same curved growth axes. */
@@ -34,7 +39,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
   }
   // Parallel transport keeps rings continuous around elbows and pendant tips.
   function limb(path: (t: number) => T.Vector3, radius: (t: number) => number,
-    w: number, h: number, from: number, to: number, ribs = 0, glow = 0, part = 0) {
+    w: number, h: number, from: number, to: number, ribs = 0, glow = 0, part: number | ((u: number, t: number) => number) = 0) {
     const axis = new V(1, 0, .17), side = new V(), tangent = new V()
     let center = root
     patch(w, h, tile.rind, (u, t) => {
@@ -48,17 +53,18 @@ export function grow(name: Species, lod: Tier, seed: number) {
       const r = radius(t) * (1 + flute * .127)
       const p = center.clone().addScaledVector(axis, r * cos(a)).addScaledVector(side, r * sin(a))
       return [p, C(from).lerp(C(to), t).multiplyScalar(.82 + flute * .23),
-        C(glow).multiplyScalar(.13 + .87 * Math.max(0, flute) ** 3), part]
+        C(glow).multiplyScalar(.13 + .87 * Math.max(0, flute) ** 3),
+        typeof part === 'number' ? part : part(u, t)]
     })
   }
   function drop(p: T.Vector3, r: number, h: number, color: number, glow: number) {
     patch(detail(7, 4, 3), detail(5, 3, 2), tile.silk, (u, t) => [
       radial(p, tau * u, r * sin(PI * t) ** .72, h * (t - .5)),
-      C(0x872337).lerp(C(color), t), C(glow).multiplyScalar(.67 + .75 * t),
+      C(0x872337).lerp(C(color), t), C(glow).multiplyScalar(.67 + .75 * t), 1,
     ])
   }
   function leaf(p: T.Vector3, a: number, reach: number, width: number, lift: number,
-    arch: number, twist: number, from: number, to: number, glow: number, region: number, w: number, h: number) {
+    arch: number, twist: number, from: number, to: number, glow: number, region: number, w: number, h: number, heart = 0) {
     patch(w, h, region, (u, t) => {
       const s = 2 * u - 1, fan = region === tile.fan
       const bell = sin(PI * t)
@@ -69,7 +75,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
       const edge = Math.abs(s) ** 9
       const color = C(from).lerp(C(to), t ** 1.35).multiplyScalar(.41 + .59 * Math.min(1, t * 2.6))
       if (!fan) color.lerp(C(region === tile.silk ? 0xffcb5c : 0xff9850), edge * .89)
-      return [v, color, C(glow).multiplyScalar(.25 + .47 * t + .36 * edge)]
+      return [v, color, C(glow).multiplyScalar(.25 + .47 * t + .36 * edge), heart * (1 - t) ** 2]
     })
   }
   function flower(center: T.Vector3, scale: number, big: boolean) {
@@ -82,7 +88,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
         leaf(center, a, r, r * (big ? .31 : .49), scale * (.29 + .29 * j + .074 * sin(a * 3)),
           scale * (.092 - .068 * j), .23 + .096 * j, 0x830843, [0xff2451, 0xff5828, 0xffc53e][j],
           [0xff1a20, 0xff5009, 0xff9921][j], tile.silk,
-          big ? detail(6, 4, 2) : detail(4, 2, 1), big ? detail(9, 5, 3) : detail(5, 3, 2))
+          big ? detail(6, 4, 2) : detail(4, 2, 1), big ? detail(9, 5, 3) : detail(5, 3, 2), .5)
       }
     }
     drop(center.clone().add(new V(0, .47 * scale, 0)), scale * .27, scale * 1.14, 0xffe873, 0xff970e)
@@ -96,8 +102,13 @@ export function grow(name: Species, lod: Tier, seed: number) {
 
   if (name === 'Sunvault') {
     const trunk = (t: number) => radial(root, .2, .76 * sin(t * 4), 6.55 * t, .57 * t)
+    // Three broken lengths of a seam, clear of the roots and the boughs. Each is one line of the mesh,
+    // whole in its middle and nothing at its ends. Only some trees show them. The lines of a smaller
+    // mesh are further apart and its seams wider, so they are dimmer: the light is the same.
+    const seam = (u: number, t: number) => detail(1, .84, .71) * Math.max(0, ...[[2, .64], [6, .53], [10, .58]].map(
+      ([line, at]) => Math.abs(u * 12 - line) < .01 ? 1 - ((t - at) / .17) ** 2 : 0))
     limb(trunk, t => .97 - .59 * t + .51 * (1 - t) ** 6, detail(24, 12, 6), detail(14, 8, 4),
-      0x552637, 0xffb766, 8, 0x582006, BARK)
+      0x552637, 0xffb766, 8, 0x582006, (u, t) => BARK - seam(u, t))
     if (lod !== 2) for (let i = 0; i < 7; i++) {
       const a = i * golden
       limb(t => radial(trunk(.47 * (1 - t)), a + .41 * t, .16 + 2.16 * t ** 2, -.11 * t),
@@ -111,7 +122,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
       for (let j = 0; j < 3; j++) {
         const b = a + .3 + (j - 1) * 1.45
         const fork = (t: number) => radial(bough(.78), b, 1.42 * t, (1.04 + .34 * cos(b)) * t ** 1.6)
-        limb(fork, t => .24 - .15 * t, detail(6, 3, 3), detail(4, 3, 1), 0xb86029, 0xf0a149, 0, 0, BARK)
+        limb(fork, t => .24 - .15 * t, detail(6, 3, 2), detail(4, 3, 1), 0xb86029, 0xf0a149, 0, 0, BARK)
         const head = fork(1)
         const count = detail(11, 7, 3)
         for (let k = 0; k < count; k++) {
@@ -120,10 +131,17 @@ export function grow(name: Species, lod: Tier, seed: number) {
             .48 * sin(3 * angle) - .32, .68, .18,
             0x073f47, k % 3 ? 0x48c8ac : 0xcede64, 0x1eac8c, tile.fan, detail(4, 2, 1), detail(5, 3, 2))
         }
-        if (lod !== 2 && j !== 1) {
+        if (j !== 1) {
           const cord = (t: number) => radial(head, b, .35 * sin(2 * t), -t * (2.17 + .86 * cos(b * 2)))
-          limb(cord, () => .028, 3, detail(6, 2, 0), 0x993222, 0xe78229)
-          drop(cord(1), .19, .74, 0xffae20, 0xff8514)
+          if (lod !== 2) {
+            limb(cord, () => .028, 3, detail(6, 2, 0), 0x993222, 0xe78229)
+            drop(cord(1), .19, .74, 0xffae20, 0xff8514)
+          } else {
+            // A few pixels of light on the skyline: the crown is dark at night, and its fruit is what is
+            // seen of it. A fruit's own size and light, in two triangles.
+            patch(1, 1, tile.silk, (u, t) => [radial(cord(1), b, 0, .68 * (t - .5), .32 * (u - .5)),
+              C(0xffae20).multiplyScalar(.6), C(0xff8514).multiplyScalar(1.3), 1])
+          }
         }
       }
     }
@@ -173,7 +191,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
       patch(detail(16, 8, 4), detail(8, 5, 3), tile.silk, (u, t) => {
         const ripple = cos(6 * tau * u)
         return [radial(tip, tau * u, (.02 + .15 * t + .04 * sin(t * tau)) * (1 + .14 * ripple),
-          -.33 * t + .04 * ripple * t), C(0x9e1741).lerp(C(0xffbc32), t), C(0xff4404).multiplyScalar(t)]
+          -.33 * t + .04 * ripple * t), C(0x9e1741).lerp(C(0xffbc32), t), C(0xff4404).multiplyScalar(t), .3 * t ** 6]
       })
       drop(radial(tip, 0, 0, -.34), .068, .19, 0xffdb6a, 0xffb516)
     }
