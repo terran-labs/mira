@@ -20,7 +20,7 @@ import { geometryFromRaw } from './rawGeometry'
 import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
 import { takePreparedVariants } from './coniferPrep'
 export { CONIFER_VARIANTS, coniferVariant, type ConiferKind, type ConiferVariantDef } from './coniferVariants'
-import { bakeImpostors, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms } from './coniferImpostor'
+import { bakeImpostors, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms, type TwigEdges } from './coniferImpostor'
 
 export const coniferHeroReach = defineParam({
   id: 'trees.coniferHeroReach', label: 'Full detail conifers out to, metres', group: 'Graphics', scope: 'client',
@@ -42,6 +42,11 @@ export const coniferDeepCrowns = defineParam({
 export const coniferImpostorViews = defineParam({
   id: 'trees.coniferImpostorViews', label: 'Views blended per distant conifer', group: 'Graphics', scope: 'client',
   default: 3, min: 2, max: 3, step: 1,
+})
+/** How far the painted sprays break the blocky edge of a distant tree into twigs (#1256). 0 is the plain edge. */
+export const coniferTwigEdges = defineParam({
+  id: 'trees.coniferTwigEdges', label: 'Twigs on distant tree edges', group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 export const coniferMidReach = defineParam({
   id: 'trees.coniferMidReach', label: 'Mesh conifers out to, metres (impostors beyond)', group: 'Graphics', scope: 'client',
@@ -131,7 +136,7 @@ export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Bui
     return def.form === 'redwood' ? redwoodTree(def.age ?? 'giant', def.seed, 'bake') : base
   })
   try {
-    return bakeImpostors(renderer, meshes, sprays, frame, upright)
+    return bakeImpostors(renderer, meshes, sprays, frame, upright, undefined, pictured.map((_, i) => !!CONIFER_VARIANTS[i].fitted))
   } finally {
     meshes.forEach((mesh, i) => { if (mesh !== pictured[i].base) mesh.dispose() })
   }
@@ -326,7 +331,8 @@ export class ConiferForest {
     }
     geometry.instanceCount = pictures
     if (!impostorCache.material) {
-      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views)
+      const twigs: TwigEdges = { sprays, tiles: impostorCache.atlas.variants.map((_, v) => CONIFER_VARIANTS[v].twig), strength: () => coniferTwigEdges.value }
+      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views, undefined, twigs)
       prepare?.(impostorCache.material)
     }
     const material = impostorCache.material

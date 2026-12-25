@@ -28,6 +28,8 @@ describe('a tree stays solid while it changes to its distant picture (#1158)', (
     'tree model': () => fragment(treeGeometry(), coniferMaterial(map, { fade: true })),
     'plain tree model': () => fragment(treeGeometry(), coniferMaterial(map)),
     'distant picture': () => buildStages(new THREE.Mesh(impostorGeometry(2), impostorMaterial(atlas, reach)), THREE.WGSLNodeBuilder).fragment,
+    'distant picture with twig edges (#1256)': () => buildStages(new THREE.Mesh(impostorGeometry(2),
+      impostorMaterial(atlas, reach, 2, undefined, { sprays: map, tiles: ['fir'], strength: () => 1 })), THREE.WGSLNodeBuilder).fragment,
   }
   for (const [name, build] of Object.entries(cases)) it(`${name}: no texture is read inside a branch on the scatter`, () => {
     const text = build()
