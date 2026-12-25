@@ -378,6 +378,8 @@ export class NetClient implements System {
   private assignedRoom: string | null = null
   /** Public room that just refused us as full, so the next assign skips it. */
   private refusedRoom: string | null = null
+  /** The room the chat log and this screen's mutes belong to, as it named itself. */
+  private chatRoom: string | null = null
   private overflowRetries = 0
   private busyRetries = 0
   private helloSent = false
@@ -3083,6 +3085,9 @@ export class NetClient implements System {
           this.assignedRoom = msg.room
           if (isDefaultRoom(this.ctx.room)) this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
         }
+        // Another world, or another copy of a full one: ids mean other people there.
+        if (this.chatRoom !== null && this.chatRoom !== msg.room) this.chat.newRoom()
+        this.chatRoom = msg.room
         this.id = msg.id
         this.slot = msg.slot
         // The vehicle's own fall and underground rescue puts it back at this slot.
@@ -3235,6 +3240,9 @@ export class NetClient implements System {
         break
       case 'portal':
         if (msg.from !== this.id && this.players.has(msg.from)) this.portals?.applyRemote(msg.from, msg.portal)
+        break
+      case 'portal-refused':
+        this.portals?.refused(msg.slot, msg.p, msg.held)
         break
       case 'unhook':
         // The player our cord (or our bot's) is tied to asked to be let go. The room checked it.

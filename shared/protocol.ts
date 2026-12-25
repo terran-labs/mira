@@ -818,6 +818,11 @@ export type ServerMessage =
   | { type: 'yoink'; from: number; y: YoinkWire }
   /** Player `from` placed or closed a portal (#37). Older clients ignore it. */
   | { type: 'portal'; from: number; portal: PortalWire }
+  /**
+   * To its owner only: the room did not take the portal placed in `slot` at `p` (#1038). `held` is
+   * what the room still has in that slot, null for nothing. Older clients ignore it.
+   */
+  | { type: 'portal-refused'; slot: 0 | 1; p: [number, number, number]; held: Omit<PortalEntryWire, 'from' | 'slot'> | null }
   /** Player `from`'s Plasma Thunder charge and aim (shared/chargeAim.ts), relayed; -1 when it ends. Older clients ignore it. */
   | { type: 'charge'; from: number; c: number }
   /** Player `from` sounded their horn at this pitch in Hz (#847), relayed. Older clients ignore it. */
