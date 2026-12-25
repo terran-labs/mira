@@ -91,7 +91,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { describeArrival, describeFrame, describeLeave, driveOnVerdict, frameLengths, installShots, readPicture, recordCrossing, standSun, watchArrive, watchLeave } from './drive-on.mjs'
+import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOnVerdict, frameLengths, installShots, readPicture, recordCrossing, standSun, watchArrive, watchLeave } from './drive-on.mjs'
 import { between, describeParts, heightsVerdict, installProbe, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
@@ -550,6 +550,12 @@ try {
   result.sunAfter = await sunUp()
   result.end = await page.evaluate(tick, 'release')
 
+  /** The last five seconds of the way in, up to the plane. */
+  async function approached(startedAt) {
+    const length = 5000
+    return describeApproach(await page.evaluate(approachFrames, { from: startedAt - length, to: startedAt }), length)
+  }
+
   async function drive() {
     const driveBy = Date.now() + DRIVE_LIMIT_MS
     const marks = [[60, 'approach-60'], [25, 'approach-25'], [8, 'approach-08']]
@@ -584,7 +590,7 @@ try {
       if (cdp) await saveProfile(cdp)
       const { startedAt, released, drove } = last.lastHold
       const stretch = async (name, from, to) => describeParts(name, await page.evaluate(between, { from: startedAt + from, to: startedAt + to }), to - from)
-      result.partLines = await stretch('HOLD-PART', 0, released)
+      result.partLines = [await approached(startedAt), ...await stretch('HOLD-PART', 0, released)]
       if (drove) result.partLines.push(...await stretch('ON-PART', released, drove.shown), ...(await stretch('AFTER-PART', drove.shown, drove.shown + 2500)).filter(line => line.includes(' pipelines') || line.includes(' frames')))
       return
     }
@@ -609,7 +615,7 @@ try {
     await frame('far-2s')
     const parts = await page.evaluate(between, { from: last.lastHold.startedAt, to: last.lastHold.startedAt + last.lastHold.released })
     result.holdParts = { ...parts, pipelines: parts.pipelines.slice(0, 600), modules: parts.modules.length }
-    result.partLines = describeParts('HOLD-PART', parts, last.lastHold.released)
+    result.partLines = [await approached(last.lastHold.startedAt), ...describeParts('HOLD-PART', parts, last.lastHold.released)]
     // Pipelines the game still builds once the driver has control again are built in view.
     const later = await page.evaluate(between, { from: last.lastHold.startedAt + last.lastHold.released, to: last.lastHold.startedAt + last.lastHold.released + 2500 })
     result.partLines.push(...describeParts('AFTER-PART', later, 2500).filter(line => line.includes(' pipelines') || line.includes(' frames')))

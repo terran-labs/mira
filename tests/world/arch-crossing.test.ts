@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import {
-  applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
+  applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway, secondsToArch,
 } from '../../src/world/arch/archCrossing'
 import { archHour, archSun } from '../../src/world/arch/archClock'
 import { archWorldSettings } from '../../src/world/arch/archGround'
@@ -113,7 +113,17 @@ describe('the opening', () => {
     expect(checkArchCrossing(NEAR, { x: 1, y: 1, z: 0 }, { x: 1, y: 1, z: 0 }, { x: 0, y: 0, z: 0 })).toBe(false)
     expect(checkArchCrossing(NEAR, { x: 1, y: 1, z: 0.1 }, { x: 1.4, y: 1, z: 0.1 }, { x: 20, y: 0, z: 0 })).toBe(false)
   })
+  it('is seen coming from either side, and not by one that drives past, stands or leaves', () => {
+    for (const from of [1, -1]) {
+      const at = { x: 1, y: 3, z: 40 * from }, soon = secondsToArch(NEAR, at, { x: 0, y: -1, z: -20 * from })
+      expect(soon).toBeCloseTo(2, 6)
+      expect(secondsToArch(NEAR, at, { x: 0, y: 0, z: 20 * from })).toBeNull()
+      expect(secondsToArch(NEAR, at, { x: 0, y: 0, z: 0 })).toBeNull()
+      expect(secondsToArch(NEAR, at, { x: 30, y: 0, z: -20 * from })).toBeNull()
+    }
+  })
   it('never answers from a non-finite position', () => {
+    expect(secondsToArch(NEAR, { x: NaN, y: 1, z: 0.2 }, inward)).toBeNull()
     expect(checkArchCrossing(NEAR, { x: NaN, y: 1, z: 0.2 }, { x: 1, y: 1, z: -0.2 }, inward)).toBe(false)
   })
 })

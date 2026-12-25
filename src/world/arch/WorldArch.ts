@@ -38,6 +38,7 @@ import type { Terrain } from '../Terrain'
 import { ARCH_SHEET_ORDER, FarView } from './FarView'
 import { archFarRange } from './farViewParams'
 import { archSun } from './archClock'
+import { secondsToArch } from './archCrossing'
 import { archDesignation } from './archGlyphs'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
 import { type BuiltArch, buildArch } from './archMesh'
@@ -469,6 +470,18 @@ export class WorldArch implements System {
   private nearCamera(pose: PortalPose): PortalPose['p'] {
     const size = this.terrain.wrapSize ?? 0, eye = this.game.camera.getWorldPosition(this.v)
     return size > 0 ? [nearestImage(pose.p[0], eye.x, size), pose.p[1], nearestImage(pose.p[2], eye.z, size)] : pose.p
+  }
+
+  /**
+   * How soon the driver is in a crossing, seconds: 0 all through one and until the new world has built
+   * what it first shows, null while none is coming. For work that can wait, which must not take a frame
+   * from the driver there. As cheap as asking where the vehicle is, so it may be asked every frame.
+   */
+  get crossingIn(): number | null {
+    if (this.filling || this.handingBack || this.hold) return 0
+    const vehicle = this.arch && this.site ? this.options.vehicle?.() : undefined
+    if (!vehicle) return null
+    return secondsToArch({ ...this.site!.pose, p: this.nearCamera(this.site!.pose) }, vehicle.body.translation(), vehicle.body.linvel())
   }
 
   /** The hour it is in that world, by which the picture is lit: what a driver who crosses now brings there. */
