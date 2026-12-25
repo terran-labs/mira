@@ -10,10 +10,21 @@
  * arrival for ever: past the limit the vehicle is shown as its stand-in, and its body still
  * mounts only once it cannot be seen (Vehicle.whenUnseen).
  */
+import { defineParam } from '../../shared/params'
+
 const pending = new Set<Promise<unknown>>()
 
-/** Seconds a reveal or the entry waits for bodies before going on with stand-ins. */
-export const UNSEEN_BODY_WAIT_MS = 8000
+/**
+ * The longest an arriving player, another player's change of vehicle, or the entry cover waits for
+ * a body before going on with the stand-in. Your own switch has no limit (swap.ts prepare): until it
+ * lands you are still in the old vehicle, for you and for the room. Another player is already in the
+ * new one, so the old one you see them in is out of date and must not stay for ever.
+ */
+export const unseenBodyWait = defineParam<number>({
+  id: 'vehicles.bodyWait', label: 'Longest wait for a vehicle body (seconds)', group: 'Vehicle looks', scope: 'client',
+  default: 8, min: 1, max: 30, step: 1,
+})
+const limit = () => unseenBodyWait.value * 1000
 
 /** Register a body's wait. It must never reject. */
 export function trackUnseenBody(body: Promise<unknown>): void {
@@ -26,7 +37,7 @@ export function trackUnseenBody(body: Promise<unknown>): void {
 export function unseenBodiesPending(): number { return pending.size }
 
 /** Resolves when `work` settles or `limitMs` passes, whichever is first. Never rejects. */
-export function settled(work: Promise<unknown>, limitMs = UNSEEN_BODY_WAIT_MS): Promise<void> {
+export function settled(work: Promise<unknown>, limitMs = limit()): Promise<void> {
   return new Promise(resolve => {
     const timer = setTimeout(resolve, limitMs)
     const finish = () => { clearTimeout(timer); resolve() }
@@ -35,7 +46,7 @@ export function settled(work: Promise<unknown>, limitMs = UNSEEN_BODY_WAIT_MS): 
 }
 
 /** Resolves when every body registered so far has settled, or `limitMs` passes. Never rejects. */
-export function unseenBodiesSettled(limitMs = UNSEEN_BODY_WAIT_MS): Promise<void> {
+export function unseenBodiesSettled(limitMs = limit()): Promise<void> {
   if (pending.size === 0) return Promise.resolve()
   return settled(Promise.allSettled([...pending]), limitMs)
 }
