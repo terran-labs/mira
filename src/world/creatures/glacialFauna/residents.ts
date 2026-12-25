@@ -161,7 +161,7 @@ export class Residents {
     // Returning to a seat starts another rest. The timetable may already
     // be minutes into it. Use room time so a paused redraw sees the same sit.
     const returned = one.trip?.end ?? one.tripEnd
-    if (one.kind === 'yeti' && returned !== undefined && shown >= returned && shown - returned < pose.since) {
+    if (returned !== undefined && shown >= returned && shown - returned < pose.since) {
       pose.since = shown - returned
       pose[one.activity] *= Math.min(1, pose.since / 1.6)
     }
@@ -169,10 +169,10 @@ export class Residents {
       const { start, out } = one.trip
       const seated = pose[one.activity]
       one.visiting = visitPose(herd, one.trip, shown, ground, pose)
-      // A seated elder rises while drawing in its feet. visitPose clears
+      // A resting cub or elder rises while drawing in its feet. visitPose clears
       // the stop action at once, before the first step has even started.
       const rise = out.pre + .25 * out.ramp
-      if (one.kind === 'yeti' && shown >= start && shown - start < rise) {
+      if (shown >= start && shown - start < rise) {
         pose[one.activity] = seated * (1 - (shown - start) / rise)
       }
       if (one.visiting >= 0) one.play = visitPlay(one.trip, shown)
