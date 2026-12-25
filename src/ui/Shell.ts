@@ -3824,6 +3824,7 @@ export class Shell implements System {
 
   /** Into the room of `row`. `anySeat`: into the planet's own public world, whichever of its rooms the server has a seat in, so a full first room is no closed door. */
   private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>, anySeat = false): Promise<boolean> {
+    if (this.dropping || this.savedEntering) return false
     const selected = this.selectedBiome
     if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible() || this.biomeEntryPending) return false
     const address = publicRoomAddress(row.room)
@@ -3842,7 +3843,11 @@ export class Shell implements System {
     const inOwn = anySeat && currentPlanet().id === recipeId &&
       (net?.room === row.room || !!here && !createdPublicRoom(here) && exactPublicBase(publicRoomAddress(here) ?? '') === row.room)
     if (here === row.room || inOwn) {
-      this.biomeBanner.close(false); this.closeMenu(); return true
+      this.biomeBanner.close(false)
+      if (this.leftWorld && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        this.goBack(() => void this.descent(recipeId))
+      } else this.closeMenu()
+      return true
     }
     let preset = { seed: canonicalSeed(recipeId), nameSeed: canonicalNameSeed(recipeId) }
     if (created) {
@@ -3861,15 +3866,36 @@ export class Shell implements System {
       if (this.selectedBiome !== selected || !this.biomeBanner.open || !this.publicDirectoryVisible()) return false
     }
     const timeOfDay = this.lobbySolarHour(recipeId)
+    const flight = !!this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches
     if (this.started) {
+      this.stopAttract()
       this.biomeBanner.close(false)
-      void this.enterWithoutFlight(() => {
+      const switchWorld = () => {
         if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, created ? preset : undefined)) {
           this.say('This session cannot switch public planets.'); return false
         }
-        this.galaxy?.setSurfaceWorld(recipeId)
+        if (!flight) this.galaxy?.setSurfaceWorld(recipeId)
         return true
-      })
+      }
+      if (flight) void this.descent(recipeId, switchWorld, preset.seed, false)
+      else void this.enterWithoutFlight(switchWorld, true)
+      return true
+    }
+    // Fly the full planetary entry dive (radial blur, rushing light streaks, and aerial fall) when
+    // entering a public planet or ?meet= link from the lobby (#1275), matching enterClaimedPublicWorld.
+    if (flight) {
+      recordStartupPlayRequest()
+      this.stopAttract()
+      this.requestEntryCursor()
+      this.syncWorldBiome(recipeId)
+      this.unlockAudio()
+      this.biomeBanner.close(false)
+      void this.descent(recipeId, () => {
+        this.roomInput.value = anySeat ? row.room : address
+        applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
+        this.begin(false)
+        this.onPlay?.({ timeOfDay, automatic: false })
+      }, preset.seed, false)
       return true
     }
     this.biomeBanner.close(false)

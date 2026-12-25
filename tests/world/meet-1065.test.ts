@@ -14,7 +14,7 @@ import type { Game } from '../../src/core/Game'
 import { LINK_HOLD_MOVE, LINK_POSE_CLEAR, linkCameraHold } from '../../src/core/linkCamera'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
-import { MEET, MEET_ANIMALS, MEET_BIG, MEET_LATER, MEET_STAY, WAY_ROOM, meetAnimal, meetReply, meetThrough, planWhereabouts, type MeetAnimal, type MeetGround } from '../../src/world/creatures/meet'
+import { CAMP_APPROACH_MIN, CAMP_APPROACH_MULT, MEET, MEET_ANIMALS, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_UP, MEET_LATER, MEET_STAY, WAY_ROOM, meetAnimal, meetReply, meetThrough, planWhereabouts, type MeetAnimal, type MeetGround } from '../../src/world/creatures/meet'
 import { canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
 import { RESUME_KEY, ResumeSession } from '../../src/core/resume'
 import { applyStartWorld } from '../../src/core/startWorld'
@@ -196,7 +196,7 @@ describe('on Glacial', () => {
     }
   }
 
-  it('opens the Yeti link in daylight with the whole family at its fire, on a desktop and a phone', () => {
+  it('opens the Yeti link in daylight at least 3x back from camp facing straight at the hearth, on desktop and phone', () => {
     let fires = 0
     for (const at of worlds) for (const aspect of [DESKTOP, PHONE]) {
       const start = visit(at, 'yeti', aspect)
@@ -204,17 +204,49 @@ describe('on Glacial', () => {
       const local = hourWhere(at.family.plans.yeti!.x, at.size, T)
       expect(local).toBeGreaterThan(7)
       expect(local).toBeLessThan(17.5)
-      expect(start!.pose, `${at.seed}: no lens`).toBeDefined()
-      if (!at.family.plans.gathering) { starts(at, start!, 'yeti', aspect); continue }
+      const gathering = at.family.plans.gathering
+      if (!gathering) {
+        expect(start!.pose, `${at.seed}: no lens`).toBeDefined()
+        starts(at, start!, 'yeti', aspect)
+        continue
+      }
       fires++
-      for (const wait of [MEET_LATER, MEET_LATER + MEET_STAY, MEET_LATER + 30]) for (const one of everybody(at, T + wait)) if (one.kind === 'yeti') {
-        const shows = meetThrough(start!.pose!, one.x, one.y + .5, one.z, aspect, at.size), say = `${at.seed} at ${wait} s: ${(shows.at * 100).toFixed(0)}% across, ${(shows.up * 100).toFixed(0)}% up`
-        expect(shows.ahead, say).toBeGreaterThan(3)
-        expect(shows.at, say).toBeGreaterThan(.02)
-        expect(shows.at, say).toBeLessThan(.98)
-        // Over the map, or over the drag ring of a phone.
-        expect(shows.up, say).toBeGreaterThan(aspect < 1 ? .335 : .2)
-        expect(shows.up, say).toBeLessThan(.8)
+      const { hearth, parking } = gathering, pos = start!.position
+      const parkDist = wrapDistance(parking.x, parking.z, hearth.x, hearth.z, at.size)
+      const dropDist = wrapDistance(pos.x, pos.z, hearth.x, hearth.z, at.size)
+      expect(dropDist, `${at.seed}: must drop >= 3x further than camp parking`).toBeGreaterThanOrEqual(Math.max(CAMP_APPROACH_MIN, parkDist * CAMP_APPROACH_MULT) - 0.01)
+      // Chase camera lands behind the vehicle looking straight over the hood toward camp (#1275).
+      expect(start!.pose, `${at.seed}: camp approach should land in chase camera, not a close portrait lens`).toBeUndefined()
+      expect(start!.look, `${at.seed}: chase camera must look straight along vehicle heading`).toBeCloseTo(start!.heading, 6)
+      let toX = hearth.x - pos.x, toZ = hearth.z - pos.z
+      if (toX > at.size / 2) toX -= at.size; else if (toX < -at.size / 2) toX += at.size
+      if (toZ > at.size / 2) toZ -= at.size; else if (toZ < -at.size / 2) toZ += at.size
+      const fwdDot = (-Math.sin(start!.heading) * toX - Math.cos(start!.heading) * toZ) / Math.hypot(toX, toZ)
+      expect(fwdDot, `${at.seed}: vehicle must point straight at camp hearth`).toBeGreaterThan(0.9995)
+      // Verify unobstructed sightline and centered camp framing from the chase camera behind the vehicle.
+      const eye = {
+        x: pos.x + Math.sin(start!.look) * MEET_CAMERA_BACK,
+        y: pos.y + MEET_CAMERA_UP,
+        z: pos.z + Math.cos(start!.look) * MEET_CAMERA_BACK,
+      }
+      const chasePose: MeetPose = { ...eye, yaw: start!.look, pitch: 0, near: 0.1 }
+      const fireView = meetThrough(chasePose, hearth.x, hearth.y + 0.5, hearth.z, aspect, at.size)
+      expect(fireView.ahead, `${at.seed}: hearth must be far ahead of chase camera`).toBeGreaterThan(CAMP_APPROACH_MIN)
+      expect(Math.abs(fireView.at - 0.5), `${at.seed}: camp hearth must sit dead-center ahead`).toBeLessThan(0.03)
+      for (const wait of [MEET_LATER, MEET_LATER + MEET_STAY]) for (const one of everybody(at, T + wait)) if (one.kind === 'yeti') {
+        const shows = meetThrough(chasePose, one.x, one.y + 0.5, one.z, aspect, at.size)
+        expect(shows.ahead, `${at.seed} at ${wait} s`).toBeGreaterThan(CAMP_APPROACH_MIN - 5)
+        expect(shows.at, `${at.seed} at ${wait} s`).toBeGreaterThan(0.25)
+        expect(shows.at, `${at.seed} at ${wait} s`).toBeLessThan(0.75)
+      }
+      // Verify the straight drive-up lane from the drop point to the camp opening is dry, smooth and clear.
+      const len = Math.hypot(toX, toZ), ux = toX / len, uz = toZ / len
+      for (let step = 0; step <= len - 12; step += 2) {
+        const px = pos.x + ux * step, pz = pos.z + uz * step, py = at.ground.heightAt(px, pz)
+        expect(Number.isFinite(py), `${at.seed} lane step ${step}`).toBe(true)
+        expect(at.ground.liquidHeightAt(px, pz) <= py + 0.15, `${at.seed} lane dry at ${step}`).toBe(true)
+        expect(at.ground.upAt(px, pz), `${at.seed} lane slope at ${step}`).toBeGreaterThanOrEqual(Math.cos(20 * Math.PI / 180))
+        expect(at.ground.clear!(px, pz, 2.6), `${at.seed} lane clear at ${step}`).toBe(true)
       }
       starts(at, start!, 'yeti', aspect)
     }

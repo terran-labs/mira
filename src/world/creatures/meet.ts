@@ -233,7 +233,7 @@ const APART = 7
  * Where people opened the same link before this visit: the room its lens keeps from any vehicle then, metres, how far off one
  * counts, and the furthest from the animal its own vehicle is put for a lens. */
 export const CROWD_LENS = 5
-const CROWD_REACH = 60, CROWD_FAR = 26
+const CROWD_REACH = 96, CROWD_FAR = 26
 /**
  * The people who stand there already, and the lenses their own visits most likely opened with: on a wide screen and on a phone, since
  * nobody is told which they have. A vehicle arrives in a tall beam, so one anywhere across a picture fills it from top to bottom.
@@ -692,6 +692,84 @@ function besideStart(spot: MeetSpot, from: Place, room: number, ground: MeetGrou
   return out
 }
 
+/**
+ * Seated camp approach (#1275): drop visitors at least 3x further back than the camp's 12 m parking apron (`>= 36 m`,
+ * targeting ~44 m) pointed straight at the hearth so they arrive behind their vehicle in chase camera and drive up
+ * slowly in suspense. Small angular fans stay inside the open entrance arc when straight ahead hits a tree, cliff or lead.
+ */
+export const CAMP_APPROACH_MULT = 3, CAMP_APPROACH_MIN = 36
+const CAMP_APPROACH_DISTANCES = [44, 48, 40, 52, 36, 56, 62, 68] as const
+const CAMP_APPROACH_ANGLES = [0, 6, -6, 12, -12, 18, -18, 24, -24, 30, -30].map(degrees => degrees * Math.PI / 180)
+const CAMP_BERTH = HULL + .5
+
+/** Whether the straight drive-up lane from `(x, z)` into the camp opening (`CAMP_GROUND + HULL`) is dry, smooth and unobstructed. */
+function drivableCampApproach(ground: MeetGround, hearth: Place, x: number, z: number, checkClear: boolean): boolean {
+  const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
+  const dx = near(x - hearth.x), dz = near(z - hearth.z), length = Math.hypot(dx, dz)
+  const start = CAMP_GROUND + HULL
+  if (!(length >= start)) return false
+  const ux = dx / length, uz = dz / length
+  let prevY = ground.heightAt(near(hearth.x + ux * start), near(hearth.z + uz * start))
+  if (!Number.isFinite(prevY)) return false
+  for (let d = start; d <= length; d = Math.min(length, d + 2)) {
+    const px = near(hearth.x + ux * d), pz = near(hearth.z + uz * d), py = ground.heightAt(px, pz)
+    if (!Number.isFinite(py) || ground.lavaAt(px, pz) || ground.liquidHeightAt(px, pz) > py + .15) return false
+    if (!(ground.upAt(px, pz) >= EASY) || Math.abs(py - prevY) > 1.2) return false
+    if (checkClear && ground.clear?.(px, pz, HULL) === false) return false
+    prevY = py
+    if (d === length) break
+  }
+  return true
+}
+
+/**
+ * The drive-up approach for a family at its fire (#1275): at least 3x further back from the hearth than the camp's
+ * 12 m parking apron (`>= 36 m`), along a clean drivable lane pointed straight at the hearth, with the chase camera
+ * landing directly behind the vehicle looking over the hood toward the glowing camp (no close-up portrait lens).
+ */
+export function meetCampApproach(camp: MeetCamp, ground: MeetGround, crowd?: MeetCrowd, beside?: { x: number; z: number }, most = 0): MeetSpot | undefined {
+  const { hearth, approach } = camp, size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
+  const parkDistance = Math.hypot(near(camp.parking.x - hearth.x), near(camp.parking.z - hearth.z))
+  const minDistance = Math.max(CAMP_APPROACH_MIN, parkDistance * CAMP_APPROACH_MULT)
+  const evaluate = (rawX: number, rawZ: number, bench: number, needLane: boolean, clearLane: boolean, girth?: number): MeetSpot | undefined => {
+    const x = near(rawX), z = near(rawZ)
+    const dx = near(x - hearth.x), dz = near(z - hearth.z), distance = Math.hypot(dx, dz)
+    if (distance < minDistance - 1e-3) return undefined
+    const y = footing(ground, x, z, bench, CAMP_BERTH)
+    if (!Number.isFinite(y) || crowd && crowdCost(crowd, { x, y, z }, hearth, size) > most) return undefined
+    // Forward along a heading is (-sin, -cos): pointing straight at the hearth from (x, z).
+    const heading = Math.atan2(dx, dz)
+    if (!cameraRoom(ground, x, y, z, heading)) return undefined
+    const eye = { x: near(x + Math.sin(heading) * MEET_CAMERA_BACK), y: y + MEET_CAMERA_UP, z: near(z + Math.cos(heading) * MEET_CAMERA_BACK) }
+    if (!sight(ground, eye, hearth, .5, girth)) return undefined
+    if (needLane && !drivableCampApproach(ground, hearth, x, z, clearLane)) return undefined
+    return { x, y, z, heading, look: heading, distance, seen: true }
+  }
+  if (beside) {
+    return evaluate(beside.x, beside.z, EASY, true, true, .3)
+      ?? evaluate(beside.x, beside.z, EASY, true, false)
+      ?? evaluate(beside.x, beside.z, EASY, false, false)
+  }
+  const line = Math.atan2(approach.x, approach.z)
+  const distances = CAMP_APPROACH_DISTANCES.some(d => d >= minDistance - 1e-3)
+    ? CAMP_APPROACH_DISTANCES.filter(d => d >= minDistance - 1e-3)
+    : [minDistance * 1.2, minDistance * 1.35, minDistance, minDistance * 1.55]
+  const passes: readonly [bench: number, needLane: boolean, clearLane: boolean, girth: number | undefined][] = [
+    [BENCH, true, true, .3],
+    [EASY, true, true, .3],
+    [EASY, true, false, undefined],
+    [EASY, false, false, undefined],
+  ]
+  for (const [bench, needLane, clearLane, girth] of passes) {
+    for (const distance of distances) for (const swing of CAMP_APPROACH_ANGLES) {
+      const yaw = line + swing
+      const spot = evaluate(hearth.x + Math.sin(yaw) * distance, hearth.z + Math.cos(yaw) * distance, bench, needLane, clearLane, girth)
+      if (spot) return spot
+    }
+  }
+  return undefined
+}
+
 /** A neighbour this near, metres, may be the one the lens goes round to an animal's back. */
 const NEIGHBOUR = 3.5
 /** What a start is worth that shares the picture of those who are there: less than any of its own, and more than one far from them. */
@@ -729,15 +807,15 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     const lenses = cars.flatMap(car => [MEET_ASPECT, MEET_PHONE].flatMap(shape => { const pose = lensOf(car, shape); return pose ? [{ pose, aspect: shape }] : [] }))
     return cars.length ? { cars, lenses } : undefined
   }
-  const fire = camp?.seated ? meetCamp(camp, ground, aspect) : undefined
+  const fire = camp?.seated ? meetCampApproach(camp, ground) : undefined
   if (camp && fire) {
-    // Theirs is the camp's own lens, whichever place they stand at: the parking place is the first one's.
-    const crowd = crowdAt(camp.hearth, (_car, shape) => meetCamp(camp, ground, shape)?.pose)
+    // Drop >= 3x back facing the hearth in chase camera (#1275); friends line up behind/beside along the approach.
+    const crowd = crowdAt(camp.hearth, () => undefined)
     let spot = crowd ? undefined : fire
     if (crowd) {
       const far = (p: { x: number; z: number }) => Math.hypot(near(p.x - camp.hearth.x), near(p.z - camp.hearth.z))
       const places = besideStart(fire, camp.hearth, here.keep ?? MEET_BIG, ground, about).sort((a, b) => far(a) - far(b))
-      for (const most of [0, OWN_NEAR, IN_MINE]) for (const place of [undefined, ...places]) spot ??= meetCamp(camp, ground, aspect, crowd, place, most)
+      for (const most of [0, OWN_NEAR, IN_MINE]) for (const place of [undefined, ...places]) spot ??= meetCampApproach(camp, ground, crowd, place, most)
     }
     return reply(camp.hearth, spot ?? fire, 'the family at its fire')
   }

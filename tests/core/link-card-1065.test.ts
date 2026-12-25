@@ -86,4 +86,79 @@ describe('the lobby a plain ?meet= link opens', () => {
       expect(ready.call({ ...still, ...busy }), Object.keys(busy)[0]).toBe(false)
     }
   })
+
+  // #1275: clicking "Start Beside Them" (or a public world row) on a ?meet= card previously called
+  // play(false) / enterWithoutFlight, skipping the planetary entry dive and blurred light streaks.
+  it('runs the full planetary entry descent when entering a ?meet= public world from the lobby', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    const enterPublicInstance = (Shell.prototype as unknown as {
+      enterPublicInstance(row: { room: string; recipeId: 'ice'; slot: number; joinable: boolean }, anySeat?: boolean): Promise<boolean>
+    }).enterPublicInstance
+    const makeShell = (overrides: object = {}) => {
+      const descent = vi.fn((..._args: unknown[]) => Promise.resolve())
+      const enterWithoutFlight = vi.fn((..._args: unknown[]) => Promise.resolve())
+      const play = vi.fn((..._args: unknown[]) => {})
+      const shell = {
+        dropping: false, savedEntering: false, started: false, menuVisible: true, leftWorld: false,
+        selectedBiome: { recipe: 'ice' },
+        biomeBanner: { open: true, close: vi.fn(), showEntryNotice: vi.fn() },
+        publicDirectoryVisible: () => true,
+        galaxy: { live: true, setSurfaceWorld: vi.fn() },
+        lobbySolarHour: () => 14,
+        roomInput: { value: '' },
+        stopAttract: vi.fn(), requestEntryCursor: vi.fn(), syncWorldBiome: vi.fn(), unlockAudio: vi.fn(),
+        begin: vi.fn(), onPlay: vi.fn(), say: vi.fn(), closeMenu: vi.fn(),
+        descent, enterWithoutFlight, play,
+        ...overrides,
+      }
+      return { shell, descent, enterWithoutFlight, play }
+    }
+    const row = { room: 'public-ice', recipeId: 'ice' as const, slot: 1, joinable: true }
+
+    // First entry via "Start Beside Them" -> runs full planetary descent, never play(false).
+    const first = makeShell()
+    expect(await enterPublicInstance.call(first.shell, row, true)).toBe(true)
+    expect(first.descent).toHaveBeenCalledOnce()
+    expect(first.descent.mock.calls[0][0]).toBe('ice')
+    expect(first.play).not.toHaveBeenCalled()
+    expect(first.enterWithoutFlight).not.toHaveBeenCalled()
+
+    // Switching public worlds while already started -> also runs full planetary descent.
+    const switching = makeShell({ started: true, sessionNet: () => ({ actualRoomName: 'public-alpine', room: 'public-alpine' }) })
+    expect(await enterPublicInstance.call(switching.shell, row, true)).toBe(true)
+    expect(switching.descent).toHaveBeenCalledOnce()
+    expect(switching.enterWithoutFlight).not.toHaveBeenCalled()
+
+    // Reduced motion -> cleanly falls back without flight.
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    const calm = makeShell()
+    expect(await enterPublicInstance.call(calm.shell, row, true)).toBe(true)
+    expect(calm.descent).not.toHaveBeenCalled()
+    expect(calm.play).toHaveBeenCalledWith(false, false, 14, 'ice')
+  })
+
+  // #1275: closing a BiomeBanner calls selectBiome(undefined) -> easeTo(freshPose) right before descend().
+  // Galaxy.descend must cancel that return ease so stepReturn never fights the dive flight and radial blur.
+  it('cancels any pending biome-close return ease when Galaxy.descend starts', () => {
+    const galaxy = {
+      active: true, live: true,
+      options: { worlds: [{ id: 'ice' }] },
+      finishDivePresentation: vi.fn(),
+      lookOf: () => ({ air: [0.6, 0.8, 1], airDepth: 1 }),
+      choose: vi.fn(),
+      present: { now: 1000 },
+      target: [1, 2, 3], reach: 14, yaw: 0.5, pitch: 0.3,
+      returnTo: { framing: true },
+      pendingEase: { yaw: 0.5, pitch: 0.3, distance: 14 },
+      selectionPose: { yaw: 0.5, pitch: 0.3, distance: 14 },
+      arrived: false, diving: false, wake: 0, away: false, flightDone: true, flight: undefined as unknown,
+      diveLook: undefined as unknown, divePresentation: undefined as unknown,
+    }
+    void Galaxy.prototype.descend.call(galaxy, 'ice', false)
+    expect(galaxy.returnTo).toBeNull()
+    expect(galaxy.pendingEase).toBeUndefined()
+    expect(galaxy.selectionPose).toBeUndefined()
+    expect(galaxy.diving).toBe(true)
+    expect(galaxy.flight).toBeDefined()
+  })
 })
