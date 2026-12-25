@@ -171,6 +171,7 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     root.scale.setScalar(member.spec.scale)
     const model = emberling({ mobile, palette, batch, random: randomStream(seed ^ (0x3e61 + i * 0x9e3)) },
       root, member.spec.species.legs, trunkHeight(member), i)
+    model.rig.tread = land
     const pose = root.userData.stance = newCreaturePose(member.spec.species.legs.length)
     return {
       member, root, model, pose, frame: newEmberlingFrame(),

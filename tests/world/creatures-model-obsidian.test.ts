@@ -38,7 +38,7 @@ function fixture<T>(name: string, variant: number, build: (ctx: Coat, root: THRE
       expect(mesh.geometry.index!.count).toBeGreaterThan(position.count)
       const n = new THREE.Vector3()
       for (let i = 0; i < position.count; i++) {
-        for (const k of slotsOf(mesh, i)) if (!level) bound.add(k)
+        for (const k of slotsOf(mesh, i, name === 'Emberling')) if (!level) bound.add(k)
         if (!(Math.abs(n.fromBufferAttribute(normal,i).length()-1) < .001)) throw Error('Invalid normal')
         const r = color.getX(i), g = color.getY(i), b = color.getZ(i)
         const chroma = Math.max(r,g,b)-Math.min(r,g,b)
