@@ -1,7 +1,7 @@
 /**
  * Captures of the whales' sky floor (issue #1089) for review. Not a blocking check.
  *
- *   node tools/sky-floor-shots.mjs <url> <out dir> [planet:seed] [desktop,phone,dive]
+ *   node tools/sky-floor-shots.mjs <url> <out dir> [planet:seed] [desktop,phone,dive] [night-stone-desktop,...]
  *
  * Opens the game at <url> (a server somebody else started) and finds the floor the world laid.
  *   desktop, phone  a moment within the next six hours of the room clock when the most worlds stand
@@ -10,14 +10,16 @@
  *                   run fails if the game does not take its phone profile.
  *   dive            a hovercraft at rest on the sea over the floor becomes the submarine by its own
  *                   key and dives by its own key: the time to the bed, and the driver's view.
+ * A fourth argument keeps only the shots named there (label-view-size), and skips what none needs.
  * Writes shots.json beside the PNGs with the stones, the sky's own bodies and where each falls in
  * the frame, and compare-desktop.png: the floor from above beside the sky at the same moment, named.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 
-const [url = 'http://127.0.0.1:5173/', out = './sky-floor-shots', world = 'archipelago:7', partsArg = 'desktop,phone,dive'] = process.argv.slice(2)
+const [url = 'http://127.0.0.1:5173/', out = './sky-floor-shots', world = 'archipelago:7', partsArg = 'desktop,phone,dive', onlyArg = ''] = process.argv.slice(2)
 const [planet, seed] = world.split(':'), parts = partsArg.split(',')
+const only = onlyArg ? new Set(onlyArg.split(',')) : null, wants = (label, view, size) => !only || only.has(`${label}-${view}-${size}`)
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const SIZES = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
@@ -52,7 +54,7 @@ const read = async () => {
     sea: s.params.get('world.lavaAltitude')?.value ?? 0,
     radius: s.params.get('water.skyFloorRadius')?.value,
     stones: s.skyFloor.floor.placed.map(p => ({ id: p.id, kind: p.kind, x: +p.x.toFixed(2), z: +p.z.toFixed(2), radius: +p.radius.toFixed(2), glow: +p.glow.toFixed(2), pixel: site && pixel(drawn(new V(at.x + p.x, site.y + p.radius * 0.6, at.z + p.z))) })),
-    drawn: { stones: s.skyFloor.floor.stones.count, chart: s.skyFloor.floor.near.count, near: s.skyFloor.floor.near.visible, visible: s.skyFloor.floor.group.visible },
+    drawn: { stones: s.skyFloor.floor.stones.reduce((sum, m) => sum + m.count, 0), chart: s.skyFloor.floor.near.count, contacts: s.skyFloor.floor.contact.count, near: s.skyFloor.floor.near.visible, visible: s.skyFloor.floor.group.visible },
     sky: [...sky].map(b => ({ id: b.id, kind: b.kind, direction: b.direction.map(v => +v.toFixed(4)), pixel: pixel(new V(...b.direction).multiplyScalar(1000).add(camera.position)) })),
   }
 }
@@ -147,6 +149,7 @@ async function findMoment(page, site, R) {
 }
 
 async function shoot(page, size, label, name) {
+  if (!wants(label, name, size)) return page.evaluate(read)
   const file = `${out}/${label}-${name}-${size}.png`
   await page.screenshot({ path: file })
   const state = await page.evaluate(read)
@@ -169,7 +172,7 @@ async function stills(size) {
   const wide = size === 'phone' ? 100 : 78
   const views = now => {
     // A diver beside a marker: the stone's own surface has to hold up at arm's length.
-    const s = now.stones.filter(s => s.kind === 'world' && s.glow > 0.9)[0] ?? nearest
+    const s = now.stones.filter(s => s.kind === 'world' && s.glow > 0.8)[0] ?? nearest
     const sx = x + s.x, sz = z + s.z
     const high = [...now.sky].sort((a, b) => b.direction[1] - a.direction[1])[0]
     return [
@@ -186,15 +189,16 @@ async function stills(size) {
     ]
   }
   for (const [label, hour] of [['night', night.hour], ['day', day.hour]]) {
+    if (only && ![...only].some(n => n.startsWith(`${label}-`) && n.endsWith(`-${size}`) && !n.includes('dive'))) continue
     await setParam(page, 'sun.timeOfDay', hour)
     await ticks(page, 260) // The eye settles.
     for (const view of views(await page.evaluate(read))) {
-      if (label === 'day' && view.name === 'sky') continue
+      if ((label === 'day' && view.name === 'sky') || !wants(label, view.name, size)) continue
       await page.evaluate(pose, view)
       await ticks(page, view.name === 'sky' || view.name === 'boat' ? 260 : 90)
       const shot = await shoot(page, size, label, view.name)
       if (Math.abs(shot.camera[1] - view.from.y) > 0.2) { failed = true; console.log(`  the camera is at ${shot.camera[1]} m, not ${view.from.y}`) }
-      if (label === 'day' && view.name === 'stone') {
+      if (wants(label, 'stone-unlit', size) && label === 'day' && view.name === 'stone') {
         // The same stone with its light off: what the light itself adds by day.
         await setParam(page, 'water.skyFloorGlow', 0)
         await ticks(page, 10)
@@ -214,14 +218,14 @@ async function compare(size) {
   if (!floor || !sky) return
   const { width, height } = SIZES[size].viewport
   const names = { archipelago: 'Tropic (you are here)', swamp: 'Mire', alpine: 'Alpine', desert: 'Desert', volcanic: 'Fire', ice: 'Glacial', ares: 'Mars', moon: 'Moon', sun: 'Sun' }
-  const tag = (p, text) => p ? `<i style="left:${p[0]}px;top:${p[1]}px"></i><b style="left:${Math.min(p[0] + 14, width - 90)}px;top:${p[1] - 9}px">${text}</b>` : ''
+  const tag = (p, text, down = 0) => p ? `<i style="left:${p[0]}px;top:${p[1]}px"></i><b style="left:${Math.min(p[0] + 14, width - 90)}px;top:${p[1] - 9 + down}px">${text}</b>` : ''
   // 28 m on the bed, from the frame's own scale: the camera is 24 m up and looks straight down.
   const fov = size === 'phone' ? 100 : 78, metre = height / 2 / Math.tan(fov * Math.PI / 360) / 24
   const pane = async (shot, title, tags, extra = '') => `<div style="position:relative;width:${width}px;height:${height}px"><img style="width:100%;height:100%" src="data:image/png;base64,${(await readFile(shot.file)).toString('base64')}">${tags}${extra}<h1>${title}</h1></div>`
   const whale = `<u style="left:${width / 2 - 14 * metre}px;width:${28 * metre}px"></u><b style="left:${width / 2 - 60}px;bottom:14px">28 m, a grown whale</b>`
   const page = await browser.newPage({ viewport: { width: width * 2 + 8, height } })
   await page.setContent(`<style>body{margin:0;background:#111;display:flex;gap:8px;font:14px system-ui}b,h1{position:absolute;color:#fff;text-shadow:0 0 4px #000,0 0 2px #000;font-weight:600;white-space:nowrap}h1{left:14px;top:10px;margin:0;font-size:18px}i{position:absolute;width:22px;height:22px;margin:-12px;border:1px solid #fff9;border-radius:50%}u{position:absolute;bottom:38px;height:6px;border:1px solid #fff;border-top:0}</style>`
-    + await pane(floor, 'The floor from above. North up, east right.', floor.stones.map(s => tag(s.pixel, names[s.id] ?? s.id)).join(''), whale)
+    + await pane(floor, 'The floor from above. North up, east right.', floor.stones.map(s => tag(s.pixel, names[s.id] ?? s.id, s.kind === 'moon' ? 20 : 0)).join(''), whale)
     + await pane(sky, 'The sky, same moment. North up, east left.', sky.sky.map(b => tag(b.pixel, names[b.id] ?? b.id)).join('')))
   await page.screenshot({ path: `${out}/compare-${size}.png` })
   await page.close()
@@ -234,6 +238,7 @@ async function dive() {
   const hz = await page.evaluate(async () => (await import('/src/core/physics.ts')).FIXED_HZ)
   const craft = () => page.evaluate(() => { const s = window.mira, p = s.player.object.position, v = s.player.body.linvel(); return { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), sub: s.player.wingsOpen === true, time: s.game.tick } })
   for (const [label, hour] of [['day', day.hour], ['night', night.hour]]) {
+    if (only && ![...only].some(n => n.startsWith(`${label}-dive`))) continue
     await setParam(page, 'sun.timeOfDay', hour)
     // Afloat over the floor's south edge, facing north, at rest before the dive.
     await page.evaluate(([x, y, z]) => { const s = window.mira; s.player.teleport(new s.game.camera.position.constructor(x, y, z), 0) }, [x, sea + 1.5, z + 14])

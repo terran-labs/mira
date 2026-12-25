@@ -76,6 +76,7 @@ export function surface(atlas: T.Texture) {
   const seconds = uniform(0), daylight = uniform(1)
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
   material.name = 'Mire foliage'
+  material.userData.foliage = true
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
   const N = normalViewGeometry
   const facing = N.dot(positionViewDirection)

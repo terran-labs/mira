@@ -9,24 +9,19 @@
  * glows softly while its light is above the horizon. A world the sky does not draw gets a small
  * unlit stone at its true place: the whales have worked out more than an eye can see. A moon of
  * another world is a pebble against its parent's stone. The Sun has a stone. This world is the
- * centre stone. Bodies with no world of their own (the ephemeris's small moons) get none.
+ * centre stone. Bodies with no world of their own (the ephemeris's small moons) and recipes merged
+ * into another world (shared/recipes.ts, #1093) get none.
  *
  * A stone's place is a plain function of the room clock: nothing is integrated, so a carrier can
  * be given the same course later (the canon lead, 24 December 2026).
  */
+import { isMergedWorld } from '../../../../shared/recipes'
 import { PLANETS, planetById } from '../../planetRecipes'
 import { currentHour, dayNow } from '../../sky/dayCycle'
 import { surfaceSky, surfaceWorlds } from '../../sky/ephemeris'
 import { solarCoordinates, wrapHour, type Vec3 } from '../../sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../../sky/skyParams'
 import { risen, skyToFloor } from './layout'
-
-/**
- * Worlds merged into others that the recipe list still carries on this base: Obsidian is part of
- * Fire and Badlands part of Mars. They get no stone. #1093 is adding the one list of real worlds;
- * read that here when it lands and delete this.
- */
-const MERGED_AWAY: ReadonlySet<string> = new Set(['obsidian', 'badlands'])
 
 export type StoneKind = 'home' | 'sun' | 'world' | 'unseen' | 'moon'
 
@@ -41,7 +36,7 @@ export interface Stone {
   radius: number
   /** Pale stone tinted a little toward its world, linear 0..1. */
   tint: [number, number, number]
-  /** Its own soft light, 0..1: faint for a stone that only marks a place, full while its light is above the horizon and the sky draws it. */
+  /** Its own soft light: faint for a stone that only marks a place, stronger while its light is above the horizon and the sky draws it, over 1 for the centre and the Sun. */
   glow: number
 }
 
@@ -57,10 +52,16 @@ export const STONE_RADIUS = {
 const PALE: readonly [number, number, number] = [0.56, 0.55, 0.51]
 /**
  * By night the deep plain is dark, so every stone carries a little light of its own or it could
- * not be found: a world below the horizon rests at REST_GLOW, a world no eye
- * sees at UNSEEN_GLOW.
+ * not be found: a world below the horizon rests at REST_GLOW and brightens to RISEN_GLOW, a world
+ * no eye sees stays at UNSEEN_GLOW. The centre and the Sun are the two easiest to find, by night
+ * too (the canon lead, 25 December 2026): a diver reads every other stone against them. A glow
+ * over CROWN_FROM also lights the stone's whole top (SkyFloor.ts).
  */
-export const REST_GLOW = 0.25
+export const HOME_GLOW = 1.5
+export const SUN_GLOW = 1.3
+export const CROWN_FROM = 1.1
+export const RISEN_GLOW = 0.85
+export const REST_GLOW = 0.3
 export const UNSEEN_GLOW = 0.1
 const SUN_TINT: readonly [number, number, number] = [0.66, 0.56, 0.36]
 const base = (id: string) => id.split('~')[0]
@@ -85,9 +86,9 @@ const RAD_TO_HOURS = 12 / Math.PI, RAD_TO_DEG = 180 / Math.PI
  * What surfaceSky is asked for the floor: the same observer the sky uses (Environment.ts), at the
  * floor's centre in place of the camera, on the room clock.
  */
-export function floorObserver(place: FloorPlace, now: number): { hour: number; latitude: number; azimuth: number } {
+export function floorObserver(place: FloorPlace, now: number): { hour: number; latitude: number; azimuth: number; longitude: number } {
   solarCoordinates(place.x, place.z, place.size, sunSpatialScale.value, sunTilt.value, observer)
-  return { hour: wrapHour(currentHour(now) + observer.longitude * RAD_TO_HOURS), latitude: observer.latitude * RAD_TO_DEG, azimuth: sunAzimuth.value }
+  return { hour: wrapHour(currentHour(now) + observer.longitude * RAD_TO_HOURS), latitude: observer.latitude * RAD_TO_DEG, azimuth: sunAzimuth.value, longitude: observer.longitude }
 }
 
 /**
@@ -95,9 +96,9 @@ export function floorObserver(place: FloorPlace, now: number): { hour: number; l
  * world in play. The first stone is always this world's, at the centre.
  */
 export function stonesAt(recipe: string, place: FloorPlace, radius: number, out: Stone[], now: number = dayNow()): Stone[] {
-  const { hour, latitude, azimuth } = floorObserver(place, now)
-  const drawn = surfaceSky(recipe, now, hour, latitude, azimuth, sun)
-  const every = surfaceWorlds(recipe, now, hour, latitude, azimuth, sun)
+  const { hour, latitude, azimuth, longitude } = floorObserver(place, now)
+  const drawn = surfaceSky(recipe, now, hour, latitude, azimuth, sun, longitude)
+  const every = surfaceWorlds(recipe, now, hour, latitude, azimuth, sun, longitude)
   let n = 0
   const put = (id: string, kind: StoneKind, r: number): Stone => {
     const s = out[n] ?? (out[n] = { id, kind, x: 0, z: 0, radius: r, tint: [PALE[0], PALE[1], PALE[2]], glow: 0 })
@@ -108,11 +109,11 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
   }
   const home = put(base(recipe), 'home', STONE_RADIUS.home)
   home.tint[0] = 0.62; home.tint[1] = 0.62; home.tint[2] = 0.59
-  home.glow = 0.55
+  home.glow = HOME_GLOW
   const sunStone = put('sun', 'sun', STONE_RADIUS.sun)
   skyToFloor(sun, radius, at)
   sunStone.x = at.x; sunStone.z = at.z
-  sunStone.glow = REST_GLOW + (1 - REST_GLOW) * risen(sun)
+  sunStone.glow = SUN_GLOW
   sunStone.tint[0] = SUN_TINT[0]; sunStone.tint[1] = SUN_TINT[1]; sunStone.tint[2] = SUN_TINT[2]
   // Planets first, so a moon can be set against its parent's stone.
   for (let pass = 0; pass < 2; pass++) {
@@ -121,7 +122,7 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
       if (id === undefined) continue
       const world = planetById(base(id))
       // Small moons and companions have no world of their own to stand for.
-      if (body.kind === 'trojan' || body.kind === 'moonlet' || !world || MERGED_AWAY.has(world.id)) continue
+      if (body.kind === 'trojan' || body.kind === 'moonlet' || !world || isMergedWorld(world.id)) continue
       const moonOf = world.body?.parent && body.kind === 'neighbour' ? world.body.parent : undefined
       if ((moonOf !== undefined) !== (pass === 1)) continue
       const seen = drawn.some(d => d.id === id)
@@ -142,7 +143,7 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
       skyToFloor(body.direction, radius, at)
       s.x = at.x; s.z = at.z
       tintOf(world.swatch[0], seen ? 0.22 : 0.1, s.tint)
-      s.glow = seen ? REST_GLOW + (1 - REST_GLOW) * risen(body.direction) : UNSEEN_GLOW
+      s.glow = seen ? REST_GLOW + (RISEN_GLOW - REST_GLOW) * risen(body.direction) : UNSEEN_GLOW
     }
   }
   out.length = n

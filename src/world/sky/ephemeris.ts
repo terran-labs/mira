@@ -1,6 +1,7 @@
 import { orbitalPaths, planetSolarHour, solarDeclination, trojanPaths, type OrbitBody } from '../../ui/galaxy/Galaxy'
 import { ORDINARY_BODY, PLANETS } from '../planets'
 import { sunDirection, type Vec3 } from './skyMath'
+import { parentDirection } from './parentSky'
 import { defineParam } from '../../../shared/params'
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../../shared/previewParams'
 import { planetDayLength, seasonOrbitTime, seasonsOn, sunPath } from './dayCycle'
@@ -102,6 +103,9 @@ function projectAt(
   latitude: number,
   azimuth: number,
   orbitTime = time,
+  /** The observer's longitude, radians: given, a moon's planet stands still in its sky (parentSky.ts). */
+  longitude?: number,
+  /** Every other planet and moon, drawn by the sky or not (surfaceWorlds). */
   everyWorld = false,
 ) {
   const observer = model.paths[index]
@@ -121,7 +125,9 @@ function projectAt(
     const ox = position[0] - at[0], oy = position[1] - at[1], oz = position[2] - at[2]
     _offset[0] = ox; _offset[1] = oy; _offset[2] = oz
     const centerDistance = Math.sqrt(ox * ox + oy * oy + oz * oz)
-    const direction = sunDirection(planetSolarHour(_offset, spin), latitude, azimuth, undefined, solarDeclination(_offset))
+    const direction = longitude !== undefined && observer.parent === i
+      ? parentDirection(longitude, latitude, azimuth)
+      : sunDirection(planetSolarHour(_offset, spin), latitude, azimuth, undefined, solarDeclination(_offset))
     // Move the eye from the planet centre onto the surface directly below the observer.
     direction[1] -= observer.radius / centerDistance
     const length = Math.sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
@@ -198,8 +204,9 @@ export function projectCelestials(model: ReturnType<typeof celestialSystem>, id:
 export function spinForSolarHour(position: readonly [number, number, number], hour: number) {
   return (planetSolarHour(position, 0) - hour) * Math.PI / 12
 }
-export function surfaceSky(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3) {
-  return surfaceBodies(recipe, time, hour, latitude, azimuth, sun, false)
+/** The sky over one spot: `hour` is its local solar hour, `longitude` (radians) where it is on the world. */
+export function surfaceSky(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude = 0) {
+  return surfaceBodies(recipe, time, hour, latitude, azimuth, sun, longitude, false)
 }
 /**
  * Every other planet and moon of the system as it stands over a world's surface, whether the sky
@@ -207,10 +214,10 @@ export function surfaceSky(recipe: string, time: number, hour: number, latitude:
  * sky floor charts worlds no eye sees). Same clock, season and frame as surfaceSky, so a body
  * both return has the same direction in both; `radius` is only meaningful for bodies the sky draws.
  */
-export function surfaceWorlds(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3) {
-  return surfaceBodies(recipe, time, hour, latitude, azimuth, sun, true)
+export function surfaceWorlds(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude = 0) {
+  return surfaceBodies(recipe, time, hour, latitude, azimuth, sun, longitude, true)
 }
-function surfaceBodies(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, everyWorld: boolean) {
+function surfaceBodies(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3, longitude: number, everyWorld: boolean) {
   // The chain moves the planets: a system made under the other setting is made again.
   if (system && system.resonant !== lobbyResonantOrbits.value) system = celestialSystem(systemBodies ?? system.bodies)
   system ??= celestialSystem(PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] })))
@@ -228,5 +235,5 @@ function surfaceBodies(recipe: string, time: number, hour: number, latitude: num
   const orbitTime = seasonOrbitTime(time, seasonal, recipe)
   const position = path.positionAt(time, orbitTime)
   sunDirection(hour, latitude, azimuth, sun, seasonsOn() ? solarDeclination(seasonal.positionAt(orbitTime)) : 0)
-  return projectAt(system, index, position, time, hour, latitude, azimuth, orbitTime, everyWorld)
+  return projectAt(system, index, position, time, hour, latitude, azimuth, orbitTime, longitude, everyWorld)
 }

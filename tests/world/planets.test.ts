@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { previewFixture } from '../core/previewFixture'
 import { defineParam, params, worldSeed } from '../../shared/params'
-import { PLANETS, applyPlanet, currentPlanet, decodeWorld, encodeWorld, planetName } from '../../src/world/planets'
+import { PLANETS, applyPlanet, currentPlanet, decodeWorld, encodeWorld, planetName, worldLinkIsNewer } from '../../src/world/planets'
+import { forgetNewerWorld, newerWorldSeen } from '../../src/core/newerLink'
+import { currentLinkVersion } from '../../shared/worldLinkVersion'
 import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, hasMarsOceans, KIND_VOLCANIC, worldSeaKind } from '../../src/world/terrain/settings'
@@ -329,12 +331,31 @@ describe('world link versions (#827)', () => {
     applyPlanet('volcanic', 1, { source: 'preset' })
   })
 
-  it('reads a marker without treating it as a setting, and keeps an unknown version harmless', () => {
+  it('reads a marker it knows without treating it as a setting', () => {
     applyPlanet('volcanic', 1, { source: 'preset' })
-    expect(decodeWorld('desert.77~v=1')).toBe(true)
+    expect(decodeWorld(`desert.77~v=${currentLinkVersion()}`)).toBe(true)
     expect(currentPlanet().id).toBe('desert')
-    expect(decodeWorld('alpine.373048~terrain.alpineRevision=2,v=999')).toBe(true)
-    expect(params.get('terrain.alpineRevision')?.value).toBe(2)
+    applyPlanet('volcanic', 1, { source: 'preset' })
+  })
+
+  // #1036. The bug: a link written by a newer Mira names settings this build drops or lowers, so it
+  // opened on different ground from the sender's, without a word.
+  it('does not open a link from a newer version, changes nothing and says so', () => {
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    forgetNewerWorld()
+    const before = params.snapshot('world')
+    const newer = `alpine.373048~terrain.alpineRevision=2,v=${currentLinkVersion() + 1}`
+    expect(worldLinkIsNewer(newer)).toBe(true)
+    expect(decodeWorld(newer)).toBe(false)
+    expect(currentPlanet().id).toBe('volcanic')
+    expect(params.snapshot('world')).toEqual(before)
+    expect(newerWorldSeen()).toBe(true)
+    // The marker alone decides: the same link at this build's version opens.
+    forgetNewerWorld()
+    expect(worldLinkIsNewer(`alpine.373048~terrain.alpineRevision=2,v=${currentLinkVersion()}`)).toBe(false)
+    expect(worldLinkIsNewer('alpine.373048')).toBe(false)
+    expect(decodeWorld(`alpine.373048~terrain.alpineRevision=2,v=${currentLinkVersion()}`)).toBe(true)
+    expect(newerWorldSeen()).toBe(false)
     applyPlanet('volcanic', 1, { source: 'preset' })
   })
 

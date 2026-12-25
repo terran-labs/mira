@@ -5,7 +5,7 @@
  * normals taken from the swollen surface itself so it shades as one rounded thing at any vertex
  * count (docs/ART-STYLE.md: nothing natural is flat-faceted).
  *
- * - A marker stone: a water-rounded cobble, nearly a ball, so it can be rolled.
+ * - A marker stone: a water-worn cobble in three outlines, each round enough to roll.
  * - A coral head: a low lumpy dome for the fixed chart, in a near shape and a far one.
  */
 import * as THREE from 'three/webgpu'
@@ -26,13 +26,14 @@ function swells(seed: number, count: number, freq: [number, number], amp: number
 
 /**
  * A swollen ball. `squash` flattens it; `foot` (0..1) draws the underside in toward a flat base
- * so a coral head sits on the bed instead of balancing on it.
+ * so a coral head sits on the bed instead of balancing on it. `worn` is how far out the ball
+ * stands in a direction before the swells (wornFaces).
  */
-function blob(seed: number, around: number, up: number, squash: number, list: Swell[], foot: number): THREE.BufferGeometry {
+function blob(seed: number, around: number, up: number, squash: number, list: Swell[], foot: number, worn?: (x: number, y: number, z: number) => number): THREE.BufferGeometry {
   const at = (dx: number, dy: number, dz: number, out: THREE.Vector3) => {
     const n = 1 / Math.hypot(dx, dy, dz)
     const x = dx * n, y = dy * n, z = dz * n
-    let r = 1
+    let r = worn ? worn(x, y, z) : 1
     for (const s of list) r += s.a * Math.sin((x * s.wx + y * s.wy + z * s.wz) * s.f + s.p)
     const low = y < 0 ? 1 + y * foot : 1
     return out.set(x * r, y * r * squash * low, z * r)
@@ -75,9 +76,53 @@ function blob(seed: number, around: number, up: number, squash: number, list: Sw
   return g
 }
 
-/** A marker stone, radius 1: a rounded cobble with a few worn shoulders. About 3,000 triangles: a diver swims right up to one, and its outline must stay round. */
-export function stoneGeometry(): THREE.BufferGeometry {
-  return blob(11, 48, 32, 0.92, [...swells(11, 5, [1.4, 2.6], 0.15), ...swells(13, 5, [3.4, 5.6], 0.05)], 0)
+/**
+ * A ball worn flat on a few broad faces, as a stone is where it has lain and rubbed: the ball cut
+ * by planes `near` to `far` of its radius from the centre, every cut run softly into the next
+ * (a p-norm of the cuts), so there is no edge anywhere.
+ */
+function wornFaces(seed: number, count: number, near: number, far: number): (x: number, y: number, z: number) => number {
+  const rand = mulberry(seed)
+  const faces = Array.from({ length: count }, (_, i) => {
+    // Spread over the ball by the golden angle, each pushed off its place.
+    const u = 1 - 2 * (i + 0.5) / count + (rand() - 0.5) * 0.35, t = i * 2.399963 + (rand() - 0.5) * 0.9
+    const y = Math.min(0.98, Math.max(-0.98, u)), s = Math.sqrt(1 - y * y)
+    return { x: s * Math.cos(t), y, z: s * Math.sin(t), h: near + rand() * (far - near) }
+  })
+  const SOFT = 9
+  return (x, y, z) => {
+    let sum = 1
+    for (const f of faces) {
+      const c = (x * f.x + y * f.y + z * f.z) / f.h
+      if (c > 0) sum += c ** SOFT
+    }
+    return sum ** (-1 / SOFT)
+  }
+}
+
+/** The three outlines of a marker stone: seed, worn faces and how near they cut, and its three breadths. */
+const OUTLINES = [
+  { seed: 11, faces: 5, near: 0.72, far: 0.86, size: [1.02, 0.94, 1.08] }, // a blunt block
+  { seed: 37, faces: 4, near: 0.66, far: 0.80, size: [1.22, 0.86, 1.0] }, // a long loaf
+  { seed: 53, faces: 7, near: 0.76, far: 0.88, size: [0.96, 1.12, 1.0] }, // many small faces, taller
+] as const
+export const STONE_OUTLINES = OUTLINES.length
+
+/** A marker stone, radius about 1, in outline `which`. About 3,000 triangles: a diver swims right up to one, and its outline must stay smooth. */
+export function stoneGeometry(which: number): THREE.BufferGeometry {
+  const o = OUTLINES[which]
+  const g = blob(o.seed, 48, 32, 1, [...swells(o.seed, 4, [1.4, 2.6], 0.07), ...swells(o.seed + 2, 5, [3.4, 5.6], 0.035)], 0, wornFaces(o.seed + 4, o.faces, o.near, o.far))
+  // Its breadths, with the normals carried through (BufferGeometry.scale uses the normal matrix).
+  g.scale(o.size[0], o.size[1], o.size[2])
+  return g
+}
+
+/** The dark at a stone's foot: a flat disc of radius 1, its own shade left to the material. */
+export function contactGeometry(): THREE.BufferGeometry {
+  const g = new THREE.RingGeometry(0.001, 1, 28, 4)
+  g.rotateX(-Math.PI / 2)
+  g.name = 'sky-floor-contact'
+  return g
 }
 
 /** Radius a coral head is built at, metres: the size of a real one, so its polyps are the reef's size (BenthicReef.ts, POLYP_DENSITY). */

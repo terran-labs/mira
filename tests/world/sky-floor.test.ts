@@ -7,6 +7,7 @@
  * compass direction, at its angle from straight up laid along the floor's radius.
  */
 import { expect, it } from 'vitest'
+import { isMergedWorld } from '../../shared/recipes'
 import { skyFloorRadius } from '../../shared/skyFloorParams'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
 import type { Vec3 } from '../../src/world/sky/skyMath'
@@ -29,13 +30,13 @@ it('every light in the Tropic sky has a stone under it, and the unseen worlds ha
     // Two clients with the room's settings and clock lay every stone in the same place, whatever each computed before.
     stonesAt('archipelago', { ...place, x: -50 }, radius, [], now + 400)
     expect(stonesAt('archipelago', place, radius, [], now)).toEqual(stones)
-    const { hour, latitude, azimuth } = floorObserver(place, now)
+    const { hour, latitude, azimuth, longitude } = floorObserver(place, now)
     const sun: Vec3 = [0, 1, 0]
-    const sky = surfaceSky('archipelago', now, hour, latitude, azimuth, sun)
+    const sky = surfaceSky('archipelago', now, hour, latitude, azimuth, sun, longitude)
     expect(sky.length).toBeGreaterThan(0)
     for (const body of [...sky.map(b => ({ id: b.id!, direction: b.direction })), { id: 'sun', direction: sun }]) {
-      // Obsidian and Badlands are merged away and carry no stone (stones.ts, MERGED_AWAY, #1093).
-      if (body.id === 'obsidian' || body.id === 'badlands') continue
+      // A recipe merged into another world is no world of its own and carries no stone (#1093).
+      if (isMergedWorld(body.id)) continue
       const stone = stones.find(s => s.id === body.id)
       expect(stone, `a stone for ${body.id}`).toBeDefined()
       const [dx, dy, dz] = body.direction

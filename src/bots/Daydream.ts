@@ -8,7 +8,8 @@
  * network and the camera cannot tell the difference, and it never teleports the player.
  *
  * It does nothing in the lobby or a menu (input is suspended there), in a hidden tab, or for
- * a vehicle no pilot can drive yet.
+ * a vehicle no pilot can drive yet. Nor does it begin by itself beside an animal that notices
+ * visitors: whoever stopped there is watching it (#1194).
  */
 import { readGamepads } from '../../shared/gamepad'
 import { params, worldSeed } from '../../shared/params'
@@ -16,6 +17,7 @@ import { CAMERA_MODE, camMode, normalizeCameraMode } from '../core/ChaseCamera'
 import type { Game, System } from '../core/Game'
 import { emptyInput } from '../core/Input'
 import type { Vehicle } from '../vehicles/Vehicle'
+import { wildlifeCompanyAt } from '../world/wildlifeRegistry'
 import type { BotTerrain } from './BotBrain'
 import { Mind, type MindOptions } from './mind/Mind'
 import type { Personality } from './mind/personality'
@@ -190,7 +192,12 @@ export class Daydream implements System {
       return
     }
     this.idleFor += safeDt
-    if (!this.active && limit > 0 && this.idleFor >= limit) this.engage()
+    if (!this.active && limit > 0 && this.idleFor >= limit) {
+      // Asked only here, once per limit: a drive under way or begun from Pause passes animals freely.
+      const { x, z } = this.player.body.translation()
+      if (wildlifeCompanyAt(x, z, this.terrain.wrapSize)) this.idleFor = 0
+      else this.engage()
+    }
     // Every frame while daydreaming, so the text node is edited in place and only when the caption
     // changes: replacing it each frame re-checked the page's :has() rules (the pill is in body).
     if (this.active && this.pill && this.mind) {

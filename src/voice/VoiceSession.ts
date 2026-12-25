@@ -18,7 +18,7 @@
 import { beginMicrophoneSession } from '../audio/audioSession'
 import { failureName, type CaptureFailure } from './captureFailure'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
-import { VOICE_TURN_REFRESH, type VoiceEndReason, type VoiceIceServer } from '../../shared/voice'
+import { VOICE_JOIN_ANSWER_MS, VOICE_TURN_REFRESH, type VoiceEndReason, type VoiceIceServer } from '../../shared/voice'
 
 export interface VoiceState {
   readonly status: 'off' | 'requesting' | 'live' | 'error'
@@ -26,11 +26,18 @@ export interface VoiceState {
   readonly ended?: VoiceEndReason
   readonly muted: boolean
   readonly speaking: boolean
+  /** Live here, but the room has not taken this player's speech yet: nobody hears them (#977). */
+  readonly waiting?: boolean
 }
 
 export type VoiceServerMessage = Extract<ServerMessage, { type: 'voice-session' | 'voice-answer' | 'voice-offer' | 'voice-drop' | 'voice-ice' | 'voice-end' }>
 
+/** A microphone the browser offers: its id and the name the browser gives it. Shown only to the player, never sent. */
+export interface VoiceInput { id: string; label: string }
+
 export interface VoiceSessionOptions {
+  /** The microphone the player last chose on this device, if it is still there (#855). */
+  inputId?: string
   echoCancellation?: boolean
   listenOnly?: boolean
   /**
@@ -95,9 +102,16 @@ export class VoiceSession {
   private readonly mids = new Map<string, number>()
   private readonly playing = new Set<number>()
   private refresh?: ReturnType<typeof setTimeout>
+  private answerDue?: ReturnType<typeof setTimeout>
   private releaseAudioSession?: () => void
   private stopMeter?: () => void
+  /** The publication's sender, kept so the microphone can be swapped without renegotiating (#855). */
+  private sender?: RTCRtpSender
+  private inputRms: number | undefined = 0
   private readonly counts = { offers: 0, answers: 0, drops: 0, refreshes: 0, failures: 0 }
+  private answerSize = 0
+  /** Size of the last answer sent to the room, in characters (SDP is ASCII): it grows with every subscription the room re-adds (#937). */
+  get answerBytes(): number { return this.answerSize }
 
   constructor(private readonly options: VoiceSessionOptions) {
     if (options.muted && !options.listenOnly) this.current = { ...this.current, muted: true }
@@ -133,6 +147,114 @@ export class VoiceSession {
     if (!tracks) return undefined
     for (let i = 0; i < tracks.length; i++) if (tracks[i].readyState === 'live') return tracks[i]
     return undefined
+  }
+
+  /**
+   * The microphone's level right now, RMS 0 to 1, for the meter in the Voice tab. Zero while muted.
+   * Undefined when it cannot be read: it is measured on the game's audio clock, which stops while
+   * the game's own sound is muted (#980). The microphone goes on working then.
+   */
+  get level(): number | undefined { return this.current.muted ? 0 : this.inputRms }
+
+  /** The id of the microphone in use, where the browser reports one. */
+  get inputId(): string | undefined {
+    const id = this.liveAudioTrack()?.getSettings?.().deviceId
+    return typeof id === 'string' && id ? id : undefined
+  }
+
+  /** The microphones the browser offers. Names are only filled in once capture is allowed. */
+  async inputs(): Promise<VoiceInput[]> {
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices()
+      const out: VoiceInput[] = []
+      for (const device of all) if (device.kind === 'audioinput' && device.deviceId) out.push({ id: device.deviceId, label: device.label })
+      return out
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * Switch microphones without leaving voice (#855): open the chosen one, hand its track to the
+   * existing publication, then release the old one. The mute carries over. False leaves
+   * everything as it was.
+   */
+  async setInput(deviceId: string): Promise<boolean> {
+    if (this.disposed || this.options.listenOnly || this.current.status !== 'live' || !this.stream || this.switching) return false
+    const generation = this.generation
+    // Some browsers allow one capture at a time and end the microphone in use when a second
+    // opens. While the switch is in flight that is not the microphone being lost, so the watcher
+    // stands down; the stream left in use is checked once the switch settles.
+    this.switching = true
+    try {
+      return await this.switchInput(deviceId, generation)
+    } finally {
+      this.switching = false
+      const tracks = this.stream?.getAudioTracks() ?? []
+      if (generation === this.generation && !this.disposed && tracks.length > 0 && tracks.every(track => track.readyState === 'ended')) this.leaveWithError('Track ended')
+    }
+  }
+  private switching = false
+  /** A microphone just opened and not yet in use: leaving voice stops it too. */
+  private incoming?: MediaStream
+
+  private async switchInput(deviceId: string, generation: number): Promise<boolean> {
+    let next: MediaStream
+    try {
+      next = await navigator.mediaDevices.getUserMedia({ audio: { ...this.constraints(), deviceId: { exact: deviceId } } })
+    } catch {
+      return false
+    }
+    const stop = () => { for (const track of next.getTracks()) track.stop() }
+    const track = next.getAudioTracks().find(t => t.readyState === 'live')
+    if (generation !== this.generation || !track) { stop(); return false }
+    track.enabled = !this.current.muted
+    const sender = this.sender
+    // A connection closed in this moment may never settle the handover, so nothing after it can be
+    // relied on to stop the new microphone (reset does).
+    this.incoming = next
+    try {
+      await sender?.replaceTrack(track)
+    } catch {
+      stop()
+      return false
+    } finally {
+      if (this.incoming === next) this.incoming = undefined
+    }
+    // Voice ended, or its connection was replaced and carries the microphone before.
+    if (generation !== this.generation || sender !== this.sender) { stop(); return false }
+    const old = this.stream
+    // The new microphone ended while it was being handed over (unplugged at that moment): nobody
+    // was watching it yet. Put the one before back, so voice is never live and silent.
+    if (track.readyState !== 'live') {
+      const before = old?.getAudioTracks().find(t => t.readyState === 'live')
+      if (before) await this.sender?.replaceTrack(before).catch(() => {})
+      stop()
+      return false
+    }
+    this.stream = next
+    // A mute tapped while the switch was in flight reached only the old track: apply it to this one.
+    track.enabled = !this.current.muted
+    this.watch(next)
+    for (const t of old?.getTracks() ?? []) t.stop()
+    this.stopMeter?.()
+    this.startMeter(next)
+    return true
+  }
+
+  private constraints(): MediaTrackConstraints {
+    return { echoCancellation: this.options.echoCancellation ?? true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+  }
+
+  /** Voice ends if every track of the stream in use ends (unplugged, or taken by the system). */
+  private watch(stream: MediaStream): void {
+    const tracks = stream.getAudioTracks()
+    for (const track of tracks) {
+      track.addEventListener('ended', () => {
+        if (this.switching) return
+        if (this.stream === stream && tracks.every(track => track.readyState === 'ended')) this.leaveWithError('Track ended')
+      }, { once: true })
+    }
   }
 
   micSettings(): VoiceMicSettings | undefined {
@@ -229,15 +351,20 @@ export class VoiceSession {
     }
     if (this.current.status !== 'live') return Promise.resolve()
     if (msg.type === 'voice-session') {
-      if (this.gen) return Promise.resolve()
+      if (msg.gen === this.gen) return Promise.resolve()
+      // The room holds one join per player, the newest. A session already here was the late answer
+      // to a join this browser had given up, and nothing published on it would be heard: start over.
+      if (this.gen) this.dropConnection()
       this.gen = msg.gen
+      this.awaitRoom()
     } else if (msg.gen !== this.gen) return Promise.resolve()
-    const generation = this.generation
+    const generation = this.generation, gen = this.gen
+    const stale = () => generation !== this.generation || gen !== this.gen
     this.queue = this.queue.then(async () => {
-      if (generation !== this.generation) return
+      if (stale()) return
       await this.step(msg)
     }).catch(() => {
-      if (generation !== this.generation) return
+      if (stale()) return
       this.counts.failures++
       this.leaveWithError('Negotiation failed')
     })
@@ -249,9 +376,11 @@ export class VoiceSession {
       case 'voice-session': {
         const connection = this.connect(msg.iceServers)
         this.scheduleRefresh(msg.ttl)
+        if (this.options.listenOnly) this.answered()
         const track = this.liveAudioTrack()
         if (!track) return // Listening only: the SFU's first subscription offer starts the connection.
         const transceiver = connection.addTransceiver(track, { direction: 'sendonly', streams: [this.stream!] })
+        this.sender = transceiver.sender
         const offer = await connection.createOffer()
         if (!this.isCurrent(connection)) return
         await connection.setLocalDescription(offer)
@@ -261,8 +390,12 @@ export class VoiceSession {
       }
       case 'voice-answer': {
         const connection = this.connection
-        if (!connection || connection.signalingState !== 'have-local-offer') return
-        await connection.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
+        if (!connection) return
+        if (connection.signalingState === 'have-local-offer') {
+          await connection.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
+          if (!this.isCurrent(connection)) return
+        }
+        this.answered()
         return
       }
       case 'voice-offer': {
@@ -281,6 +414,7 @@ export class VoiceSession {
         await connection.setLocalDescription(answer)
         if (!this.isCurrent(connection) || !connection.localDescription) return
         this.counts.answers++
+        this.answerSize = connection.localDescription.sdp.length
         this.options.send({ type: 'voice-answer', gen: this.gen, sdp: connection.localDescription.sdp })
         return
       }
@@ -356,8 +490,9 @@ export class VoiceSession {
     try {
       if (typeof navigator.mediaDevices?.getUserMedia !== 'function') return this.fail('Capture API unavailable')
       this.releaseAudioSession = beginMicrophoneSession()
+      // The remembered microphone is a preference: if it is gone the browser picks another.
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: this.options.echoCancellation ?? true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+        audio: { ...this.constraints(), ...(this.options.inputId ? { deviceId: { ideal: this.options.inputId } } : {}) },
       })
       if (generation !== this.generation) {
         // A grant that arrives after leaving stops at once.
@@ -367,14 +502,8 @@ export class VoiceSession {
       this.stream = stream
       const tracks = stream.getAudioTracks()
       if (!tracks.some(track => track.readyState === 'live')) return this.fail('No live track')
-      for (const track of tracks) {
-        track.enabled = !this.current.muted
-        track.addEventListener('ended', () => {
-          if (this.stream === stream && tracks.every(track => track.readyState === 'ended')) {
-            this.leaveWithError('Track ended')
-          }
-        }, { once: true })
-      }
+      for (const track of tracks) track.enabled = !this.current.muted
+      this.watch(stream)
       this.startMeter(stream)
       return this.join(generation)
     } catch (error) {
@@ -387,9 +516,30 @@ export class VoiceSession {
     if (generation !== this.generation) return false
     this.pending = undefined
     this.joined = true
-    this.update({ status: 'live', failure: undefined, ended: undefined })
+    this.update({ status: 'live', failure: undefined, ended: undefined, waiting: true })
     this.options.send({ type: 'voice-join', ...(this.options.listenOnly ? { listen: true } : {}) })
+    this.awaitRoom()
     return true
+  }
+
+  /**
+   * The room owes an answer: first to the join, then to the microphone track offered after it.
+   * Until both have come nobody can hear this player, so voice is not on yet (`waiting`), and an
+   * answer that never comes ends the attempt instead of leaving them talking to nobody (#977).
+   */
+  private awaitRoom(): void {
+    clearTimeout(this.answerDue)
+    this.answerDue = setTimeout(() => {
+      this.options.send({ type: 'voice-leave' })
+      this.reset('error', undefined, 'timeout')
+    }, VOICE_JOIN_ANSWER_MS)
+  }
+
+  /** The room takes this player's speech, or needs none from a listener: voice is on. */
+  private answered(): void {
+    clearTimeout(this.answerDue)
+    this.answerDue = undefined
+    this.update({ waiting: false })
   }
 
   private fail(failure: CaptureFailure): false {
@@ -407,16 +557,28 @@ export class VoiceSession {
     this.joined = false
     this.pending = undefined
     this.gen = 0
-    this.queue = Promise.resolve()
-    clearTimeout(this.refresh)
-    this.refresh = undefined
+    clearTimeout(this.answerDue)
+    this.answerDue = undefined
     const stream = this.stream
     this.stream = undefined
-    for (const track of stream?.getTracks() ?? []) track.stop()
+    for (const track of [...stream?.getTracks() ?? [], ...this.incoming?.getTracks() ?? []]) track.stop()
+    this.incoming = undefined
     this.releaseAudioSession?.()
     this.releaseAudioSession = undefined
     this.stopMeter?.()
     this.stopMeter = undefined
+    this.inputRms = 0
+    this.dropConnection()
+    this.update({ status, failure, ended, speaking: false, waiting: false })
+  }
+
+  /** Close the connection, and forget what was sent and heard on it. The microphone stays as it is. */
+  private dropConnection(): void {
+    this.queue = Promise.resolve()
+    clearTimeout(this.refresh)
+    this.refresh = undefined
+    this.sender = undefined
+    this.answerSize = 0
     const connection = this.connection
     this.connection = undefined
     if (connection) {
@@ -428,7 +590,6 @@ export class VoiceSession {
     this.mids.clear()
     for (const id of this.playing) this.options.onRemoteAudio(id, null)
     this.playing.clear()
-    this.update({ status, failure, ended, speaking: false })
   }
 
   private startMeter(stream: MediaStream): void {
@@ -442,12 +603,21 @@ export class VoiceSession {
       // Leave the analyser disconnected from the speakers. This is only a local indicator.
       source.connect(analyser)
       if (!shared && context.state === 'suspended') void context.resume().catch(() => {})
+      const clock = context
       const samples = new Float32Array(analyser.fftSize)
       const speechEnergyThreshold = 0.025 * 0.025 * samples.length
       let lastSpeech = -Infinity
       const timer = setInterval(() => {
         if (this.current.muted) {
           lastSpeech = -Infinity
+          this.inputRms = 0
+          return
+        }
+        // A stopped analyser keeps handing back its last block, which would freeze the mark on or off.
+        if (clock.state !== 'running') {
+          lastSpeech = -Infinity
+          this.inputRms = undefined
+          if (this.current.speaking) this.update({ speaking: false })
           return
         }
         analyser.getFloatTimeDomainData(samples)
@@ -456,6 +626,7 @@ export class VoiceSession {
           const s = samples[i]
           energy += s * s
         }
+        this.inputRms = Math.sqrt(energy / samples.length)
         const now = performance.now()
         if (energy >= speechEnergyThreshold) lastSpeech = now
         const speaking = lastSpeech === now || (this.current.speaking && now - lastSpeech < 200)
@@ -475,7 +646,8 @@ export class VoiceSession {
   private update(patch: Partial<VoiceState>): void {
     const next = { ...this.current, ...patch }
     if (next.status === this.current.status && next.muted === this.current.muted &&
-        next.speaking === this.current.speaking && next.failure === this.current.failure && next.ended === this.current.ended) return
+        next.speaking === this.current.speaking && next.failure === this.current.failure && next.ended === this.current.ended &&
+        !next.waiting === !this.current.waiting) return
     this.current = next
     this.options.onState(next)
   }

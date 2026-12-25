@@ -1,33 +1,36 @@
 /**
  * The whales' sky floor (issue #1089): what is drawn.
  *
- * Two instanced draws at a time. The marker stones (one draw, a material of their own) are placed every
- * frame from the ephemeris while the camera is near. The fixed coral chart is placed once per
+ * Five instanced draws at a time. The marker stones (one draw to each of their three outlines, one
+ * material) are placed every frame from the ephemeris while the camera is near, each with a dark
+ * contact on the sand under it (one draw). The fixed coral chart is placed once per
  * world, in a near shape and a far one, switched by distance (discrete levels of detail,
  * docs/PERFORMANCE-STANDARDS.md), in the reef's own coral material.
  *
- * Everything is opaque, so it is drawn before the water and takes the surface's refraction, tint
- * and depth absorption like the bed it lies on. Nothing here is transparent; a halo added later
- * must register with registerAcrossWater (src/world/water/acrossSurface.ts).
+ * The stones and coral are opaque, so they are drawn before the water and take the surface's
+ * refraction, tint and depth absorption like the bed they lie on. The contact is transparent and
+ * registers with registerAcrossWater (src/world/water/acrossSurface.ts) to do the same.
  *
  * A look only: no collider. A stone that moves must never push or pin a vehicle (AGENTS.md,
  * "nothing but physics moves a player").
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, instanceIndex, normalWorldGeometry, positionGeometry, renderGroup, sin, smoothstep, time, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, max, mix, mx_noise_float, normalViewGeometry, normalWorldGeometry, positionGeometry, positionViewDirection, renderGroup, sin, smoothstep, time, uniform, vec3 } from 'three/tsl'
 import { wrapCoord } from '../../../../shared/wrap'
 import { skyFloorDetail, skyFloorDrawn, skyFloorGlow, skyFloorStoneScale } from '../../../../shared/skyFloorParams'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../../core/quality'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve, markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { createOpaqueStoneMaterial, stoneLook } from '../../terrain/BenthicReef'
 import { nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
 import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { BELOW_HORIZON_SHELF, chartKnobs, mulberry } from './layout'
-import { CORAL_RADIUS, coralGeometry, stoneGeometry } from './shape'
+import { CORAL_RADIUS, STONE_OUTLINES, contactGeometry, coralGeometry, stoneGeometry } from './shape'
 import type { SkyFloorSite } from './site'
-import { MAX_STONES, stonesAt, type Stone } from './stones'
+import { CROWN_FROM, MAX_STONES, stonesAt, type Stone } from './stones'
 
 type N = any // TSL node
 
@@ -36,14 +39,25 @@ export const CHART_NEAR = 90, FLOOR_FAR = 360
 const KNOB_CAPACITY = 320
 /** How deep a coral head sits in the sand, as a share of its height. */
 const SUNK = 0.14
-/** How deep a marker stone sits, as a share of its height. */
+/** How deep a marker stone sits, as a share of its height as it lies. */
 const STONE_SUNK = 0.2
+/** The dark on the sand round a stone's foot: its reach in stone radii, and how dark it is at the stone. */
+const CONTACT = { reach: 1.75, dark: 0.72 } as const
 /**
- * The polyps that light a marker stone. `cells` is how many stand to a unit of the pattern and
- * `haze` the faint light of the tissue between them. The eye is about seven times less sensitive
- * by day than by night (the sky's auto exposure), so `dayLift` keeps them readable by day.
+ * The polyps that light a marker stone: small points of two sizes, `cells` and `fine` to a unit of
+ * the pattern, with nothing lit between them. `core` is a point's own brightness and `mean` what a
+ * field of them comes to once they are smaller than a pixel. The eye is about seven times less
+ * sensitive by day than by night (the sky's auto exposure), so `dayLift` keeps them readable by day.
  */
-const POLYPS = { cells: 6.5, haze: 0.16, dayLift: 1.5 } as const
+const POLYPS = { cells: 12, fine: 23, core: 4, fineShare: 0.6, mean: 0.14, dayLift: 1.5 } as const
+/**
+ * Which outline (shape.ts) a body's stone has, the same for everyone, chosen so worlds that lie
+ * near each other differ. The centre stone lies low, so it takes the long loaf.
+ */
+const OUTLINE_OF: Readonly<Record<string, number>> = { sun: 0, volcanic: 2, alpine: 1, desert: 2, swamp: 0, ice: 0, ares: 1, moon: 2 }
+const outlineOf = (s: Stone): number => s.kind === 'home' ? 1 : OUTLINE_OF[s.id] ?? 0
+
+const UP = new THREE.Vector3(0, 1, 0)
 
 export interface SkyFloorWorld {
   seed: number
@@ -54,7 +68,9 @@ export interface SkyFloorWorld {
 
 export class SkyFloor {
   readonly group = new THREE.Group()
-  readonly stones: THREE.InstancedMesh
+  /** The marker stones, a batch to each outline (shape.ts). */
+  readonly stones: THREE.InstancedMesh[] = []
+  readonly contact: THREE.InstancedMesh
   readonly near: THREE.InstancedMesh
   readonly far: THREE.InstancedMesh
   /** The stones as last placed, for anything that wants to stand at one (a carrier, a lesson). */
@@ -62,7 +78,10 @@ export class SkyFloor {
   private readonly stoneMaterial = this.buildStoneMaterial()
   /** The reef's own coral: the same shader and pipeline, so the chart compiles nothing new. */
   private readonly coralMaterial = createOpaqueStoneMaterial({ isPolyp: 1, roughBias: 0.25, name: 'benthic-polyp' })
-  private readonly stoneTint: THREE.InstancedBufferAttribute
+  private readonly contactMaterial = this.buildContactMaterial()
+  private readonly stoneTint: THREE.InstancedBufferAttribute[] = []
+  /** Points over each outline, for how far down a turned stone reaches. */
+  private readonly hull: Float32Array[] = []
   private site: SkyFloorSite | null = null
   private world: SkyFloorWorld | null = null
   private radius = 30
@@ -86,11 +105,21 @@ export class SkyFloor {
       this.group.add(out)
       return out
     }
-    this.stoneTint = new THREE.InstancedBufferAttribute(new Float32Array(MAX_STONES * 4), 4).setUsage(THREE.DynamicDrawUsage)
-    const stone = stoneGeometry()
-    stone.setAttribute('floorTint', this.stoneTint)
-    this.stones = mesh(stone, this.stoneMaterial, MAX_STONES, 'sky-floor-stones')
-    this.stones.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    for (let k = 0; k < STONE_OUTLINES; k++) {
+      const stone = stoneGeometry(k), tint = new THREE.InstancedBufferAttribute(new Float32Array(MAX_STONES * 4), 4).setUsage(THREE.DynamicDrawUsage)
+      stone.setAttribute('floorTint', tint)
+      const batch = mesh(stone, this.stoneMaterial, MAX_STONES, `sky-floor-stones-${k}`)
+      batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      batch.receiveShadow = resolvedQualityProfile() !== 'mobile'
+      this.stones.push(batch)
+      this.stoneTint.push(tint)
+      const p = stone.getAttribute('position'), hull: number[] = []
+      for (let i = 0; i < p.count; i += 7) hull.push(p.getX(i), p.getY(i), p.getZ(i))
+      this.hull.push(new Float32Array(hull))
+    }
+    this.contact = mesh(contactGeometry(), this.contactMaterial, MAX_STONES, 'sky-floor-contact')
+    this.contact.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    registerAcrossWater(this.contact, 'below')
     // The chart's two shapes share one set of matrices.
     this.near = mesh(coralGeometry(false), this.coralMaterial, KNOB_CAPACITY, 'sky-floor-chart-near')
     this.far = mesh(coralGeometry(true), this.coralMaterial, KNOB_CAPACITY, 'sky-floor-chart-far')
@@ -113,41 +142,79 @@ export class SkyFloor {
     useAdaptiveRoughEnvironment(material, 0.84)
     const tint: N = attribute('floorTint', 'vec4') // pale colour, light 0..1
     const strength = (uniform(1) as N).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, skyFloorGlow.value))
-    const organ: N = (float(instanceIndex) as N).mul(0.6180339887).fract().toVarying('vSkyStone')
-    // Each stone its own piece of the pattern. About metres: a marker is 0.4 to 1.9 across its radius.
+    // Each stone its own piece of the pattern, told apart by its colour. About metres: a marker is 0.4 to 1.9 across its radius.
+    const organ: N = (tint.x as N).mul(13.7).add(tint.y.mul(29.1)).add(tint.z.mul(7.3)).fract().toVarying('vSkyStone')
     const at: N = (positionGeometry as N).mul(1.3).add(organ.mul(23))
     const stone = stoneLook(at, { scale: 1.7, relief: 1.1, bedding: 0, silt: 0.45 })
     material.colorNode = skipInNormalsPrePass(Fn(() => {
       const out = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
-      out.assign(stone.paint(tint.xyz))
+      // Little light reaches the turned-under foot where the stone goes into the sand.
+      out.assign(stone.paint(tint.xyz).mul(smoothstep(-0.8, -0.1, normalWorldGeometry.y).mul(0.7).add(0.3)))
       return out
     })(), vec3(0.5))
     material.roughnessNode = skipInNormalsPrePass(stone.roughness, float(1))
-    material.normalNode = stone.normal()
+    // At the outline the relief is finer across the view than a pixel and breaks into dots: it fades out there.
+    material.normalNode = stone.normal(smoothstep(0.08, 0.4, normalViewGeometry.dot(positionViewDirection)))
     material.emissiveNode = skipInNormalsPrePass(Fn(() => {
       const out = vec3(0).toVar()
       const level = tint.w.mul(strength).toVar()
+      // How wide a pixel is on the pattern: read outside every branch, as derivatives must be.
+      const pixel: N = max(at.dFdx().length(), at.dFdy().length()).toVar()
       If(level.greaterThan(0.001), () => {
-        // Colonies of small polyps in patches, thickest on the side turned up to the light.
-        const patch = (smoothstep(-0.08, 0.3, fastNoise3(at.mul(1.1).add(7.3)) as N) as N)
-          .mul(smoothstep(-0.5, 0.5, normalWorldGeometry.y).mul(0.7).add(0.3)).toVar()
-        If(patch.greaterThan(0.001), () => {
-          // One polyp to a cell, off centre by the cell's own hash, three cells in ten bare.
-          const cells = at.mul(POLYPS.cells).toVar(), cell = cells.floor()
+        // How thickly the polyps grow here, 0 to 1: along the ridges of a slow noise and in the
+        // stone's own pits (stoneLook's pit noise at this scale), a stray few between, fewer underneath.
+        const ridge = float(1).sub(smoothstep(0, 0.34, (fastNoise3(at.mul(1.5).add(7.3)) as N).abs()))
+        const pit = smoothstep(0.25, 0.7, mx_noise_float(at.mul(1.7 * 3.1).add(31)))
+        const up = normalWorldGeometry.y
+        const grown = max(ridge.mul(0.7), pit.mul(0.95)).add(0.07).mul(smoothstep(-0.7, 0.4, up).mul(0.75).add(0.25))
+        // The centre stone and the Sun are lit over their whole tops, so they are found first.
+        const crown = smoothstep(CROWN_FROM - 0.05, CROWN_FROM + 0.05, tint.w).mul(smoothstep(0.1, 0.85, up)).mul(0.85)
+        const thick = max(grown, crown).toVar()
+        /** One size of polyp: a point to a cell, off centre, its size its own, only where they grow thickly enough for it. */
+        const colony = (density: number): N => {
+          const cells = at.mul(density).toVar(), cell = cells.floor()
           const h = sin(cell.dot(vec3(127.1, 311.7, 74.7))).mul(43758.5453).fract().toVar()
           const h2 = h.mul(61.7).fract().toVar()
-          const off = cells.fract().sub(0.5).sub(vec3(h, h2, h.mul(113.3).fract()).sub(0.5).mul(0.4)).length()
-          const polyp = float(1).sub(smoothstep(0.08, 0.32, off)).mul(h.mul(29.3).fract().greaterThan(0.3).select(float(1), float(0)))
+          const off = cells.fract().sub(0.5).sub(vec3(h, h2, h.mul(113.3).fract()).sub(0.5).mul(0.24)).length()
+          // It shrinks away as the colony thins, so a colony has no edge.
+          const here = h.mul(29.3).fract().toVar()
+          const size = h2.mul(0.22).add(0.12).mul(smoothstep(here.sub(0.12), here.add(0.12), thick)).add(0.0001)
+          const point = float(1).sub(smoothstep(size.mul(0.35), size, off))
           // Each opens and closes in its own slow time, so a stone never pulses as one.
           const open = sin(time.mul(h2.mul(0.3).add(0.2)).add(h.mul(6.2832))).mul(0.2).add(0.8)
-          const hour = nightBloomNode.add(float(1).sub(nightVisNode).mul(POLYPS.dayLift))
-          out.assign(tint.xyz.mul(polyp.mul(open).add(POLYPS.haze)).mul(patch).mul(level).mul(hour))
-        })
+          // Smaller than a pixel they would sparkle: they run into what a field of them comes to.
+          return mix(point.mul(open).mul(POLYPS.core), thick.mul(POLYPS.mean), smoothstep(0.3, 0.8, pixel.mul(density)))
+        }
+        const hour = nightBloomNode.add(float(1).sub(nightVisNode).mul(POLYPS.dayLift))
+        out.assign(tint.xyz.mul(colony(POLYPS.cells).add(colony(POLYPS.fine).mul(POLYPS.fineShare))).mul(level).mul(hour))
       })
       return out
     })(), vec3(0))
     applyCurve(material, 'instance')
     return material
+  }
+
+  /** The dark where a stone meets the sand: the light it keeps off the bed close to its foot. */
+  private buildContactMaterial(): THREE.MeshBasicNodeMaterial {
+    const material = new THREE.MeshBasicNodeMaterial({ name: 'Sky floor contact', color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+    const out: N = (positionGeometry as N).xz.length()
+    const fall: N = float(1).sub(smoothstep(0.75 / CONTACT.reach, 1, out))
+    material.opacityNode = fall.mul(fall).mul(CONTACT.dark)
+    applyCurve(material)
+    return material
+  }
+
+  /** Every batch, holding at least one instance, for the covered warm up: the group is hidden until the camera is near. */
+  warmMeshes(): THREE.InstancedMesh[] {
+    const all = [...this.stones, this.contact, this.near, this.far]
+    this.m.makeScale(0, 0, 0)
+    for (const batch of all) {
+      if (batch.count > 0) continue
+      batch.setMatrixAt(0, this.m)
+      batch.instanceMatrix.needsUpdate = true
+      batch.count = 1
+    }
+    return all
   }
 
   /** Lay the floor at a site of a world, or take it up with null. */
@@ -156,7 +223,8 @@ export class SkyFloor {
     this.world = world
     this.radius = radius
     this.detail = -1
-    this.stones.count = 0
+    for (const batch of this.stones) batch.count = 0
+    this.contact.count = 0
     this.near.count = 0
     this.far.count = 0
     this.placed.length = 0
@@ -212,30 +280,49 @@ export class SkyFloor {
     this.far.visible = !near
     const stones = stonesAt(world.recipe, { x: site.x, z: site.z, size: world.size }, this.radius, this.placed)
     const scale = skyFloorStoneScale.value
-    for (let i = 0; i < stones.length && i < MAX_STONES; i++) {
+    const n = Math.min(stones.length, MAX_STONES)
+    for (const batch of this.stones) { batch.count = 0; batch.castShadow = near }
+    for (let i = 0; i < n; i++) {
       const st = stones[i]
       const r = st.radius * scale
       const flat = st.kind === 'home' ? 0.5 : 1
-      const y = world.heightAt(site.x + st.x, site.z + st.z) + r * 0.92 * flat * (1 - 2 * STONE_SUNK)
+      const which = outlineOf(st), batch = this.stones[which], slot = batch.count++
+      const wx = site.x + st.x, wz = site.z + st.z, bed = world.heightAt(wx, wz)
       // Rolled, not slid: its turn is its distance travelled over its radius, on each axis.
       if (st.kind === 'home') this.q.identity()
       else {
         this.q.setFromAxisAngle(this.v.set(0, 0, 1), -st.x / r)
         this.q.premultiply(this.qx.setFromAxisAngle(this.v.set(1, 0, 0), st.z / r))
       }
-      this.m.compose(this.v.set(st.x, y, st.z), this.q, this.s.set(r, r * flat, r))
-      this.stones.setMatrixAt(i, this.m)
-      this.stoneTint.setXYZW(i, st.tint[0], st.tint[1], st.tint[2], st.glow)
+      this.m.compose(this.v.set(st.x, 0, st.z), this.q, this.s.set(r, r * flat, r))
+      // No outline is a ball, so how far it reaches down depends on how it lies: a fifth of its height is always in the sand.
+      const e = this.m.elements, hull = this.hull[which]
+      let low = Infinity, high = -Infinity
+      for (let k = 0; k < hull.length; k += 3) {
+        const y = e[1] * hull[k] + e[5] * hull[k + 1] + e[9] * hull[k + 2]
+        if (y < low) low = y
+        if (y > high) high = y
+      }
+      e[13] = bed - low - (high - low) * STONE_SUNK
+      batch.setMatrixAt(slot, this.m)
+      this.stoneTint[which].setXYZW(slot, st.tint[0], st.tint[1], st.tint[2], st.glow)
+      // Its contact lies on the bed's own slope.
+      const slopeX = (world.heightAt(wx + 1, wz) - world.heightAt(wx - 1, wz)) / 2, slopeZ = (world.heightAt(wx, wz + 1) - world.heightAt(wx, wz - 1)) / 2
+      this.q.setFromUnitVectors(UP, this.s.set(-slopeX, 1, -slopeZ).normalize())
+      this.contact.setMatrixAt(i, this.m.compose(this.v.set(st.x, bed + 0.03, st.z), this.q, this.s.setScalar(r * CONTACT.reach)))
     }
-    this.stones.count = Math.min(stones.length, MAX_STONES)
-    this.stones.instanceMatrix.needsUpdate = true
-    this.stoneTint.needsUpdate = true
+    this.contact.count = n
+    this.contact.instanceMatrix.needsUpdate = true
+    for (let k = 0; k < STONE_OUTLINES; k++) {
+      this.stones[k].instanceMatrix.needsUpdate = true
+      this.stoneTint[k].needsUpdate = true
+    }
   }
 
   dispose(): void {
     this.group.parent?.remove(this.group)
-    this.stones.geometry.dispose(); this.near.geometry.dispose(); this.far.geometry.dispose()
-    this.stones.dispose(); this.near.dispose(); this.far.dispose()
-    this.stoneMaterial.dispose(); this.coralMaterial.dispose()
+    unregisterAcrossWater(this.contact)
+    for (const batch of [...this.stones, this.contact, this.near, this.far]) { batch.geometry.dispose(); batch.dispose() }
+    this.stoneMaterial.dispose(); this.contactMaterial.dispose(); this.coralMaterial.dispose()
   }
 }

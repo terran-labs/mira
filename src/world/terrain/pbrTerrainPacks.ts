@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu'
+import { GRUS, HIGH_ROCK, PBR_ROCK, TALUS } from './rockCover'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
-  Fn, If, cameraPosition, color, dot, float, int, max, mix, pow, select, smoothstep, texture, uniform, vec2, vec3, vec4,
+  Fn, If, cameraPosition, color, dot, float, int, max, mix, pow, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { onFieldSwitches } from '../../core/fieldSwitches'
@@ -27,6 +28,34 @@ export const terrainPbrRocks = defineParam({
   min: 0,
   max: 1,
   step: 1,
+})
+
+/**
+ * Where the turf's photographed grain gives way to the meadow's own broad colour (#1035).
+ * The owner, 24 December 2026: "This texture also has obvious repeating patterns visible from a
+ * distance." The turf picture repeats every 7 m and its light and dark is stretched about four
+ * times to colour the meadow, so a far slope showed a grid of pale and dark squares. From this
+ * distance the picture is read more and more blurred (wider sampling gradients, so a smaller mip
+ * and no extra read) until, by `terrain.turfGrainFar`, every pixel takes the picture's mean and
+ * the slope is coloured by the world-space fields alone (sun, hollows, broad and mid patches),
+ * which do not repeat. 0 for the far distance turns it off.
+ */
+export const terrainTurfGrainNear = defineParam({
+  group: 'Terrain', scope: 'client', id: 'terrain.turfGrainNear',
+  label: 'Meadow ground: metres to where the turf grain starts to blur', default: 30, min: 0, max: 400, step: 5,
+})
+export const terrainTurfGrainFar = defineParam({
+  group: 'Terrain', scope: 'client', id: 'terrain.turfGrainFar',
+  label: 'Meadow ground: metres to where no turf grain is left (0 keeps it at any distance)', default: 200, min: 0, max: 1200, step: 10,
+})
+/** Sampling gradients are widened by up to this at the far distance: about seven mip levels, past one whole tile a pixel. */
+const TURF_FAR_SPREAD = 128
+const turfGrain = new THREE.Vector2()
+const turfGrainU: GroundNode = uniform(turfGrain).setGroup(renderGroup).onRenderUpdate(() => {
+  const far = terrainTurfGrainFar.value
+  // (near, 1 / span); a zero span leaves the blur at 0 everywhere.
+  const near = Math.max(0, Math.min(terrainTurfGrainNear.value, far - 1))
+  return turfGrain.set(near, far > 0 ? 1 / Math.max(1, far - near) : 0)
 })
 
 /**
@@ -431,11 +460,12 @@ export function pbrAlpineSurface(
   // multi-scale fracture seam noise so granite ribs emerge crisply out of mossy hillsides.
   const on = float(zoned)
   const top = mix(float(summit), float(zoneTop), on).toVar()
-  const alpineBand = smoothstep(top.mul(0.43), top.mul(0.69), y.add(float(broad).mul(36)))
-    .mul(mix(float(1), smoothstep(0.06, 0.16, slope), on)).toVar()
-  const seamBreak = float(broad).mul(0.045).add(float(mid).mul(0.046)).add(float(fine).mul(0.022)).add(hollow.mul(0.035))
-  const cliffExposure = smoothstep(0.085, 0.195, slope.add(seamBreak)).mul(float(bareGround)).toVar()
-  const rockMask = max(cliffExposure, alpineBand.mul(0.82)).clamp(0, 1).toVar()
+  const alpineBand = smoothstep(top.mul(HIGH_ROCK.lo), top.mul(HIGH_ROCK.hi), y.add(float(broad).mul(HIGH_ROCK.wander)))
+    .mul(mix(float(1), smoothstep(HIGH_ROCK.slopeLo, HIGH_ROCK.slopeHi, slope), on)).toVar()
+  const seamBreak = float(broad).mul(PBR_ROCK.broad).add(float(mid).mul(PBR_ROCK.mid))
+    .add(float(fine).mul(PBR_ROCK.fine)).add(hollow.mul(PBR_ROCK.hollow))
+  const cliffExposure = smoothstep(PBR_ROCK.lo, PBR_ROCK.hi, slope.add(seamBreak)).mul(float(bareGround)).toVar()
+  const rockMask = max(cliffExposure, alpineBand.mul(PBR_ROCK.high)).clamp(0, 1).toVar()
 
   // Subtle domain warp from shared low-frequency fields so large faces never show tiled repeats.
   const warp2 = vec2(float(broad).mul(0.18).add(float(mid).mul(0.06)), float(mid).mul(0.14).sub(float(broad).mul(0.08))).toVar()
@@ -445,13 +475,14 @@ export function pbrAlpineSurface(
   const turfDyB = vec2(dxzY.x.mul(0.39).sub(dxzY.y.mul(0.16)), dxzY.x.mul(0.16).add(dxzY.y.mul(0.39)))
 
   // Shared talus & bank masks (computed once for both albedo and normal/roughness passes).
-  const screeSlope = smoothstep(0.10, 0.22, slope).mul(float(1).sub(smoothstep(0.36, 0.52, slope)))
-  const highBand = smoothstep(top.mul(0.24), top.mul(0.48), y.add(float(broad).mul(24)))
+  // The numbers are rockCover.ts's, which keeps plants off this stone (#1035).
+  const screeSlope = smoothstep(TALUS.slopeLo, TALUS.slopeHi, slope).mul(float(1).sub(smoothstep(TALUS.steepLo, TALUS.steepHi, slope)))
+  const highBand = smoothstep(top.mul(TALUS.bandLo), top.mul(TALUS.bandHi), y.add(float(broad).mul(TALUS.wander)))
   const windScour = zoneSnowCover ? vec4(zoneSnowCover).z : float(0)
   const talusAmt = max(
-    screeSlope.mul(highBand).mul(float(1).add(hollow.mul(0.25))),
-    alpineBand.mul(float(1).sub(smoothstep(0.10, 0.22, slope))).mul(max(windScour, smoothstep(top.mul(0.55), top.mul(0.72), y))),
-  ).mul(float(talusSetting)).mul(float(zoneTintSetting).mul(0.5).add(0.5)).mul(float(bareGround)).mul(float(1).sub(cliffExposure.mul(0.35))).clamp(0, 0.92).toVar()
+    screeSlope.mul(highBand).mul(float(1).add(hollow.mul(TALUS.hollow))),
+    alpineBand.mul(float(1).sub(smoothstep(TALUS.slopeLo, TALUS.slopeHi, slope))).mul(max(windScour, smoothstep(top.mul(TALUS.fellLo), top.mul(TALUS.fellHi), y))),
+  ).mul(float(talusSetting)).mul(float(zoneTintSetting).mul(0.5).add(0.5)).mul(float(bareGround)).mul(float(1).sub(cliffExposure.mul(TALUS.cliff))).clamp(0, TALUS.max).toVar()
   const bankPebble = smoothstep(0.12, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5)))
     .mul(float(0.26).add(slope.mul(1.3)).add(float(1).sub(smoothstep(0.0, 2.2, yW)).mul(0.45))).clamp(0, 0.72).toVar()
 
@@ -461,8 +492,11 @@ export function pbrAlpineSurface(
     // 1. Layer 3 (+ close Layer 2 pebble grit on rich tiers): rich woodland moss, dark chocolate
     // humus, warm needle duff, and scattered soil pebbles across valleys, hillsides, and banks.
     const turfUvA = xz.mul(0.14).add(warp2.mul(0.42)).toVar()
-    const turfA = sampleAlbedoGrad(packNode, turfUvA, dxzX.mul(0.14), dxzY.mul(0.14), int(LAYER_TURF_ALBEDO)).toVar()
-    const turfB = sampleAlbedoGrad(packNode, turfUvB, turfDxB, turfDyB, int(LAYER_TURF_ALBEDO)).toVar()
+    // #1035: with distance the two repeating reads blur toward the picture's mean, so no tile grid shows on a far slope.
+    const grainGone = camD.sub(turfGrainU.x).mul(turfGrainU.y).clamp(0, 1).toVar()
+    const grainSpread = grainGone.mul(grainGone).mul(TURF_FAR_SPREAD).add(1).toVar()
+    const turfA = sampleAlbedoGrad(packNode, turfUvA, dxzX.mul(grainSpread.mul(0.14)), dxzY.mul(grainSpread.mul(0.14)), int(LAYER_TURF_ALBEDO)).toVar()
+    const turfB = sampleAlbedoGrad(packNode, turfUvB, turfDxB.mul(grainSpread), turfDyB.mul(grainSpread), int(LAYER_TURF_ALBEDO)).toVar()
     const turfRaw = mix(turfA, turfB, smoothstep(-0.35, 0.45, float(mid)).mul(0.42).add(0.32)).toVar()
 
     if (rich) {
@@ -535,10 +569,17 @@ export function pbrAlpineSurface(
       const dapple = smoothstep(0.04, 0.56, float(fine).mul(0.62).add(float(mid).mul(0.38)))
         .mul(float(1).sub(smoothstep(0.65, 0.94, can))).toVar()
       const needleMat = smoothstep(0.30, 0.84, can.add(float(fine).mul(0.18)))
-      const coolMossShade = outCol.mul(vec3(0.38, 0.48, 0.40))
-      const pineDuff = mix(vec3(0.032, 0.027, 0.021), vec3(0.072, 0.048, 0.026), smoothstep(-0.3, 0.5, float(fine))).mul(turfVal)
+      // The paint tints the floor; the trees' own shadow darkens it. Real needle duff is a pale, dry
+      // brown, and with the moss at 0.38 to 0.48 of the turf a shaded floor drew near black. The four
+      // tints below are the look the Alpine lead picked from frames of the running page on 24 December
+      // 2026 (#1044): the moss barely darker than the turf, the duff and the sun fleck half again as
+      // bright as before. It is all in the constants, so the shader does no more work than it did.
+      const coolMossShade = outCol.mul(vec3(0.87, 0.99, 0.84))
+      // Dry red-brown needle duff: 0x3d2c1e, and 0x604630 warmed toward the needles' 0x7d4c2e, in
+      // linear light, each half again as bright.
+      const pineDuff = mix(vec3(0.0705, 0.0375, 0.0195), vec3(0.225, 0.099, 0.0435), smoothstep(-0.3, 0.5, float(fine))).mul(turfVal)
       const floorBase = mix(coolMossShade, pineDuff, needleMat.mul(0.66))
-      const shadedFloor = mix(floorBase, outCol.mul(vec3(1.04, 1.08, 0.94)), dapple.mul(0.72))
+      const shadedFloor = mix(floorBase, outCol.mul(vec3(1.56, 1.62, 1.41)), dapple.mul(0.72))
       outCol.assign(mix(outCol, shadedFloor, shade.mul(0.86)))
     }
 
@@ -546,8 +587,8 @@ export function pbrAlpineSurface(
     // a skirt round the foot of every face, so walls rise out of their own debris instead of out
     // of lawn. Strongest where the skirt is dry and sunny, mossier in shaded hollows. Colour only,
     // from the turf texture's own luma for grain.
-    const apron = smoothstep(0.0, 0.2, rockMask).mul(float(1).sub(smoothstep(0.55, 0.9, rockMask)))
-      .mul(float(0.55).add(float(sunward).mul(0.3)).sub(hollow.mul(0.4))).clamp(0, 0.75).toVar()
+    const apron = smoothstep(0.0, GRUS.hi, rockMask).mul(float(1).sub(smoothstep(GRUS.offLo, GRUS.offHi, rockMask)))
+      .mul(float(GRUS.base).add(float(sunward).mul(GRUS.sun)).sub(hollow.mul(GRUS.hollow))).clamp(0, GRUS.max).toVar()
     If(apron.greaterThan(0.004), () => {
       const grit = smoothstep(0.03, 0.25, turfLuma)
       const grus = mix(vec3(0.24, 0.22, 0.19), vec3(0.42, 0.39, 0.34), grit.mul(0.7).add(smoothstep(-0.4, 0.5, float(fine)).mul(0.3)))

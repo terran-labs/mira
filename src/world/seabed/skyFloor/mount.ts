@@ -10,6 +10,7 @@
  * The site is found again when the world or its settled sea changes, or the floor's radius does.
  * Every input is the room's (seed, terrain, settings, clock), so every client sees the same floor.
  */
+import type { Mesh } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { skyFloorRadius } from '../../../../shared/skyFloorParams'
 import type { Game, System } from '../../../core/Game'
@@ -50,9 +51,19 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     const sampler = new HeightSampler(data)
     floor.place(site, { seed: data.seed, size: data.size, recipe: currentPlanet().id, heightAt: (x, z) => sampler.heightAt(x, z) }, radius)
   }
+  // Whether this world lays a floor at all, cheaply: asked before the site is found.
+  const wanted = (): boolean => {
+    const data = hooks.data()
+    return data !== null && hasSkyFloor(data, worldLavaAltitude.value, worldSeaKind.value, seaFrozen())
+  }
+  // The floor is hidden until the camera is near, so its shaders are built under the covered entry
+  // (and behind the veil of a quality change), never on the way down.
+  const warm = (): Iterable<Mesh> => wanted() ? floor.warmMeshes() : []
   return {
     floor,
     site: () => site,
+    precompileMeshes: warm,
+    precompileQualityMeshes: warm,
     // Find the site under the covered entry, not in the first frame of play: it reads the bed and
     // the reef, wreck and cave layouts the whale shark planner reads.
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
