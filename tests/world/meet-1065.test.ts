@@ -369,11 +369,14 @@ describe('the room an animal is given', () => {
   it('meets an animal that watches the car from the car\'s side of it, within 60 degrees, the car out of the picture', () => {
     const watchers = MEET_ANIMALS.filter(meetWatches)
     expect(watchers).toContain('polar-bear')
-    // A bear by her skeleton, and one of every height the table gives.
-    const tall = [1.25, ...watchers.map(meetTall).filter((height): height is number => height !== undefined)]
+    // Nobody is forgotten: an animal of the land that joins the table is measured first, with a car at its meeting place and without.
+    const rows = MEET as Record<string, { tall?: unknown; watches?: boolean }>
+    expect(MEET_ANIMALS.filter(name => rows[name].tall !== undefined && rows[name].watches === undefined), 'measure how far its head turns to a parked car, and say `watches`').toEqual([])
+    // A bear, a deer and a goat by their skeletons, and one of every height the table gives.
+    const tall = [1.25, 1.07, .9, ...watchers.map(meetTall).filter((height): height is number => height !== undefined)]
     const apartOf = (spot: MeetSpot, lens: { x: number; z: number }) => Math.abs(Math.atan2(spot.x * lens.z - spot.z * lens.x, spot.x * lens.x + spot.z * lens.z))
     for (const height of tall) for (const aspect of [MEET_ASPECT, .46]) for (const walk of [undefined, { x: 4, y: 0, z: 3 }]) {
-      const animal = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: height, watches: true, ...(height > 1 ? { keep: MEET_BIG } : {}), ...(walk && height > 1 ? { after: walk } : {}) }
+      const animal = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: height, watches: true, ...(height > 1.1 ? { keep: MEET_BIG } : {}), ...(walk && height > 1.1 ? { after: walk } : {}) }
       const spot = meetFind(animal, open, false, aspect)!.spot!, pose = spot.pose!, label = `${height} m on ${aspect}`
       expect(pose, `a lens for ${label}`).toBeDefined()
       expect(apartOf(spot, pose), label).toBeLessThan(MEET_WATCH_WITHIN)
