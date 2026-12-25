@@ -19,7 +19,7 @@
  */
 import { worldLavaAltitude } from '../../../shared/params'
 import { canonicalSeed } from '../../../shared/publicWorldIdentity'
-import { ARCH_WORLD_SPACE_BASES, archWorldSea, archWorldSettings, asPlayed } from '../../../src/world/arch/archGround'
+import { archWorldSea, archWorldSettings, asPlayed } from '../../../src/world/arch/archGround'
 import { archGroundOf, archSite, archSillY } from '../../../src/world/arch/archLayout'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, archRampRun, archShore, type ArchDestination, type ArchSite } from '../../../src/world/arch/contract'
 import { buildFarDeck, buildFarFineMesh, type FarMesh } from '../../../src/world/arch/farMesh'
@@ -93,7 +93,7 @@ function firstWet(seconds: number): string | null {
 function run(text: string): void {
   const [, recipe, seed, raised, bases] = /^([a-z]+):(\d+)(?:\+(\d+))?(?::(\d+))?$/.exec(text) ?? []
   if (!recipe) throw new Error(`${text}: give a world as recipe:seed, recipe:seed+metres or recipe:seed+metres:bases`)
-  measure(text, { recipe, seed: Number(seed), spaceBases: Number(bases ?? ARCH_WORLD_SPACE_BASES) }, Number(raised ?? 0))
+  measure(text, { recipe, seed: Number(seed), ...(bases === undefined ? {} : { spaceBases: Number(bases) }) }, Number(raised ?? 0))
 }
 
 const asked = process.argv.slice(2)
