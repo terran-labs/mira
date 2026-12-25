@@ -310,6 +310,7 @@ it('holds input and stages a changed world until its destination draws are ready
   expect(ground.staged).toBe(false)
   expect(shell.game.holdDraws).toBe(false)
   expect(closeMenu).toHaveBeenCalledOnce()
+  expect(shell.onPrepareWorldArrival).toHaveBeenCalledOnce()
   expect(shell.onWorldArrival).toHaveBeenCalledOnce()
 })
 

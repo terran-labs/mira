@@ -1,11 +1,7 @@
 /** Mobile portrait and landscape HUD & modal layout invariants (#714). */
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Input } from '../../src/core/Input'
 import { bindThrottleButton } from '../../src/ui/TouchControls'
-
-const readUiCss = (rel: string) => readFileSync(resolve(process.cwd(), 'src/ui', rel), 'utf8')
 
 describe('mobile HUD and modal invariants (#714)', () => {
   it('bindThrottleButton survives a throwing setPointerCapture without losing input', () => {

@@ -212,6 +212,7 @@ describe('the chase and orbit lens stays in the open cavity in every cave (#713)
     }, 180_000)
   }
   // Every kind of enclosed space must actually have been visited, or the test proves nothing.
+  it('the worlds that ran put the camera in a cave', () => { expect(kinds.size).toBeGreaterThan(0) })
   it.runIf(LONG_SWEEPS)(sweepName(true, 'the worlds above put the camera in every cave kind'), () => {
     for (const kind of ['cavern', 'through-tunnel', 'spring-outlet', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto', 'spring-cave']) {
       expect([...kinds], `no ${kind} visited`).toContain(kind)

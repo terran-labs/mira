@@ -153,8 +153,9 @@ describe('Wave 44A Mobile High lite god-ray diet & #699 cloud occlusion parity (
       }
     }
 
-    // The one-pixel sun probe is the same shader on both tiers, so glare is hidden by a cloud edge
-    // exactly where the sky draws that edge (#699).
+    // The one-pixel sun probe is the same shader on both tiers, so the lite tier hides glare behind a
+    // cloud edge exactly where the full tier does (#699). This compares the two tiers with each other,
+    // not with the sky's own cloud field.
     for (const variant of ['wgslF16', 'wgslF32', 'glsl'] as const) {
       expect(lite.sunSeen[variant].fragment).toBe(full.sunSeen[variant].fragment)
     }

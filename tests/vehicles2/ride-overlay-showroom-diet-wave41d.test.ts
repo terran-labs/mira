@@ -51,29 +51,15 @@ function buildWithF16(
   }
 }
 
-function expectRideCalls(fragment: string, calls: Record<string, number>, label: string) {
-  for (const [name, count] of Object.entries(calls)) {
-    const definitions = fragment.match(new RegExp(`^(?:fn|float) ${name}\\b`, 'gm')) ?? []
-    const occurrences = fragment.match(new RegExp(`\\b${name}\\s*\\(`, 'g')) ?? []
-    expect(definitions.length, `${label}: ${name} definitions`).toBe(1)
-    expect(occurrences.length - definitions.length, `${label}: ${name} calls`).toBe(count)
-  }
-}
-
 function wgslTextureUse(fragment: string) {
-  const depthTextures = new Set(Array.from(
-    fragment.matchAll(/\bvar\s+(\w+)\s*:\s*texture_depth_\w+\b/g),
-    match => match[1],
-  ))
   const allTextures = new Set(Array.from(
     fragment.matchAll(/\bvar\s+(\w+)\s*:\s*texture_(?:depth_)?(?:1d|2d|2d_array|3d|cube|cube_array|multisampled_2d|external)\b/g),
     match => match[1],
   ))
   const dimensionQueries = Array.from(fragment.matchAll(/\btextureDimensions\(\s*(\w+)/g), match => match[1])
   const unresolvedTextureQueries = dimensionQueries.filter(texture => !allTextures.has(texture))
-  const depthQueries = dimensionQueries.filter(texture => depthTextures.has(texture)).length
   const sampledTextures = fragment.match(/\bvar\s+\w+\s*:\s*texture_(?:depth_)?(?:1d|2d|2d_array|3d|cube|cube_array|multisampled_2d|external)\b/g) ?? []
-  return { depthQueries, sampledTextures: sampledTextures.length, unresolvedTextureQueries }
+  return { sampledTextures: sampledTextures.length, unresolvedTextureQueries }
 }
 
 describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => {
