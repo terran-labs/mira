@@ -4,7 +4,7 @@ import type { Tier } from './flora'
 const tau = 2 * Math.PI
 const { sin, cos, pow } = Math
 export type LobeKind = 'ripple' | 'catcher'
-export interface Fork { x: number; y: number; z: number; yaw: number; size: number }
+export interface Fork { x: number; y: number; z: number; yaw: number; size: number; pitch?: number }
 
 // One indexed surface from pole to pole. A single vertex at each end lets
 // the normal turn continuously over the lip, even on the coarsest shell.
@@ -64,24 +64,33 @@ export function lobe(kind: LobeKind, tier: Tier) {
   const pad = kind === 'ripple', g = new Shell()
   const rings = [9, 5, 2][tier]
   const sides = (pad ? [36, 14, 8] : [26, 12, 6])[tier]
-  const green = new T.Color(pad ? 0x799661 : 0x719a75)
-  const rim = new T.Color(pad ? 0xb87c77 : 0xacc751)
-  const shade = new T.Color(0x50592a), tint = new T.Color()
+  const green = new T.Color(pad ? 0x799661 : 0x81b987)
+  const rim = new T.Color(pad ? 0xb87c77 : 0xb7cd73)
+  const shade = new T.Color(pad ? 0x50592a : 0x44b7a9), tint = new T.Color()
+  const violet = new T.Color(0xc480cb)
   g.sweep(rings, sides, (u, a) => {
     const farRim = tier === 2 && u > 0 && u < 1
     const d = farRim ? .98 : sin(Math.PI * u), up = -cos(Math.PI * u)
-    const angle = farRim ? a + (u > .5 ? 1 : -1) * .19 * tau / sides : a
+    // Spend the pad's eight rim points around its broad nose.
+    const angle = farRim ? a - (pad ? .43 * sin(a) : 0) + (u > .5 ? 1 : -1) * .13 * tau / sides : a
     const t = .5 + .5 * d * cos(angle), side = d * sin(angle)
     const lip = t ** 3, roll = side * side
-    const x = pad ? 4.44 * t : 3.04 * t ** 1.32
-    const z = side * (pad ? 1.52 * (t + .14) : 1.89 * (.94 + .15 * t)) + .08 * lip
+    const flare = d ** 6
+    const x = pad ? 4.44 * t : (2.83 + .3 * flare) * t ** 1.32
+    const z = side * (pad ? 1.52 * (t + .14) : (1.73 + .21 * flare) * (.94 + .15 * t)) + .08 * lip
     const y = pad
       ? .16 + .24 * sin(t * Math.PI) + .88 * lip + roll * .69 + .14 * side * t + up * (.26 + .2 * t)
-      : .14 + 1.64 * t ** 2.3 + roll * (1.23 + .2 * t) + .13 * side * (t + .3) + up * (.18 + .1 * t)
+      : .14 + (1.29 * t ** 2.3 + roll * (.99 + .15 * t)) * (1 - .2 * flare)
+        + .11 * side * (t + .3) + up * (.17 + .11 * t)
     const top = T.MathUtils.smoothstep(up, -.65, .44)
     const edge = T.MathUtils.smoothstep(d, .65, 1) * T.MathUtils.smoothstep(t, .38, .91)
-    tint.copy(shade).lerp(green, top).lerp(rim, edge).multiplyScalar(.68 + .42 * t + .16 * roll)
-    g.vertex(x, y, z, tint, .5 + .48 * side, t, 1, top)
+    tint.copy(shade)
+    if (!pad) tint.lerp(violet, T.MathUtils.smoothstep(t + .27 * roll, .2, .96))
+    tint.lerp(green, top).lerp(rim, edge * (farRim ? .56 : 1) * (pad ? 1 : top))
+      .multiplyScalar(.68 + .42 * t + .16 * roll)
+    // Fold the cup kind into the face weight so the material needs no
+    // additional interpolator for its translucent underside.
+    g.vertex(x, y, z, tint, .5 + .48 * side, t, 1, top + (pad ? 0 : 2))
   })
   return g.finish()
 }
@@ -130,25 +139,26 @@ const forks: Fork[] = [
   { x: .42, y: 10.65, z: -.35, yaw: -.18, size: 1.1 },
   { x: -5.16, y: 8.36, z: .68, yaw: .55, size: 1 },
   { x: 5.27, y: 7.92, z: -.65, yaw: .29, size: .97 },
-  { x: 1.67, y: 6.85, z: 4.44, yaw: -.37, size: .84 },
-  { x: -.85, y: 7.25, z: -4.88, yaw: .84, size: .91 },
+  { x: 1.67, y: 6.52, z: 4.44, yaw: -.37, size: .84, pitch: .59 },
+  { x: -.85, y: 7.06, z: -4.88, yaw: .84, size: .91, pitch: -.55 },
 ]
 function treeLeaves(forks: Fork[]) {
   return forks.flatMap(f => [0, 1].map(i => {
     const yaw = f.yaw + i * Math.PI
     return { x: f.x + .035 * cos(yaw), y: f.y - .12 * f.size, z: f.z - .035 * sin(yaw),
-      yaw, size: f.size * (i ? .96 : 1) }
+      yaw, size: f.size * (i ? .96 : 1), pitch: (f.pitch ?? 0) * (i ? -1 : 1) }
   }))
 }
 
 function limb(g: Shell, tier: Tier, f: Fork, trunk: boolean) {
   const V = T.Vector3, tip = new V(f.x, f.y, f.z)
+  const rise = f.y - 3.19
   const path = new T.CatmullRomCurve3(trunk ? [
     new V(0, -.52, 0), new V(.16, 1.58, .19), new V(.6, 3.85, .16),
     new V(-.51, 6.42, -.05), new V(.21, 8.93, -.58), tip,
   ] : [
-    new V(.42, 3.19, .16), new V(.26 * f.x, 4.96, .26 * f.z),
-    new V(.68 * f.x, 5.5, .68 * f.z), new V(.94 * f.x, f.y - 1.53, .94 * f.z), tip,
+    new V(.42, 3.19, .16), new V(.27 * f.x, 3.19 + .4 * rise, .27 * f.z),
+    new V(.66 * f.x, 3.19 + .53 * rise, .66 * f.z), new V(.93 * f.x, f.y - .3 * rise, .93 * f.z), tip,
   ])
   const rings = (trunk ? [30, 16, 8] : [16, 8, 5])[tier]
   const sides = (trunk ? [30, 12, 5] : [16, 8, 3])[tier]

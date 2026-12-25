@@ -87,13 +87,31 @@ for (const kind of ['ripple', 'catcher'] as const) {
     try {
       draw()
       const item = grove.items[0], base = item.tiers[0].base
-      const before = new T.Matrix4(), during = new T.Matrix4()
+      const before = new T.Matrix4(), during = new T.Matrix4(), rest = new T.Quaternion()
       base.getMatrixAt(0, before)
+      // A tilted cup can look right while a wheel hangs in the air above
+      // it. Check the outside edge of every blade against its live hull.
+      springs.step(b.body, 0)
+      const cups = item.tiers[0].cups, p = cups.geometry.getAttribute('position')
+      let edge = 0
+      for (let i = 1; i < p.count; i++) if (p.getZ(i) > p.getZ(edge)) edge = i
+      for (let i = 0; i < cups.count; i++) {
+        const matrix = new T.Matrix4()
+        cups.getMatrixAt(i, matrix)
+        const point = new T.Vector3().fromBufferAttribute(p, edge).applyMatrix4(matrix)
+        let nearest = Infinity
+        world.forEachCollider(col => {
+          if (!col.parent()?.isKinematic()) return
+          const hit = col.projectPoint(point, false)
+          if (hit) nearest = Math.min(nearest, point.distanceTo(hit.point))
+        })
+        expect(nearest).toBeLessThan(.01)
+      }
       let peak = 0
       bed.run(2, () => {
         step()
         draw()
-        const lean = item.leaves[0].tilt.angleTo(new T.Quaternion())
+        const lean = item.leaves[0].tilt.angleTo(rest)
         if (lean > peak) { peak = lean; base.getMatrixAt(0, during) }
       })
       expect(peak).toBeGreaterThan(.005)
@@ -102,7 +120,7 @@ for (const kind of ['ripple', 'catcher'] as const) {
       b.body.setTranslation({ x: 14, y: 1, z: 0 }, true)
       b.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
       bed.run(4, step)
-      expect(item.leaves[0].tilt.angleTo(new T.Quaternion())).toBeLessThan(.02)
+      expect(item.leaves[0].tilt.angleTo(rest)).toBeLessThan(.02)
     } finally {
       springs.dispose()
       grove.dispose()

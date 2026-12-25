@@ -25,7 +25,9 @@ export function lobeSites(sampler: HeightSampler, level: Water, grottos: readonl
   flora: readonly (Site & { scale: number })[]) {
   const sites: LobeSite[] = []
   const mushrooms = grottos.reduce((n, g) => n + (g.plants?.length ?? 0), 0)
-  const target = Math.min(48, Math.floor(mushrooms / 2))
+  // At most 19 pads and 12 trees. Even a world with every stand in view
+  // then costs at most 12,080 triangles at the far budgets.
+  const target = Math.min(31, Math.floor(mushrooms / 2))
   if (!target) return sites
   const { data } = sampler, { size } = data
   const random = rng(data.seed ^ 0x568)

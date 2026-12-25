@@ -18,7 +18,9 @@ export function lobeSurface(atlas: T.Texture, { daylight }: ReturnType<typeof su
   const blade = wood.add(seed).oneMinus()
   const map = texture(atlas, skin.xy)
   const fibre = map.b.sub(.5)
-  const vein = map.r.mul(blade).mul(skin.w)
+  const bowl = smoothstep(1.1, 1.9, skin.w)
+  const top = skin.w.sub(bowl.mul(2))
+  const vein = map.r.mul(blade).mul(mix(top, top.mul(.7).add(.3), bowl))
   const rise = smoothstep(.02, 1.15, positionGeometry.y)
   // Sample at the foot, even up the bole. No terrain noise on the blades.
   const paint = Fn(() => {
@@ -43,7 +45,10 @@ export function lobeSurface(atlas: T.Texture, { daylight }: ReturnType<typeof su
   const along = skin.y.sub(segment).abs(), across = skin.x.sub(.5).abs()
   const fade = smoothstep(.06, .24, along.add(across.mul(.73))).oneMinus()
   const threads = fade.mul(vein).mul(smoothstep(.08, .28, skin.y))
-  material.emissiveNode = vec3(1, .29, .06).mul(seed.mul(skin.w).mul(1.55))
+  // Only the thin tissue next to the seed transmits its light.
+  const heel = smoothstep(.05, .51, skin.y.add(across.mul(.73))).oneMinus()
+  const spill = heel.mul(bowl).mul(top.mul(.29).add(.15))
+  material.emissiveNode = vec3(1, .29, .06).mul(seed.mul(skin.w).mul(1.55).add(spill))
     .add(vec3(.42, .67, .15).mul(threads)).mul(daylight.oneMinus())
   applyCurve(material, 'instance')
   return material

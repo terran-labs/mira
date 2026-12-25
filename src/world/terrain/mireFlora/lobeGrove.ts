@@ -26,7 +26,15 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
     if (!members.length) return []
     const variants = [...new Set(members.map(p => p.variant ?? 0))]
     const shared: T.InstancedMesh[] = []
-    let shape: ReturnType<typeof lobeProfile>
+    const shapes = new Map<number, ReturnType<typeof lobeProfile>>()
+    function shape(pitch = 0) {
+      let profile = shapes.get(pitch)
+      if (!profile) {
+        profile = lobeProfile(shared[0].geometry, pitch)
+        shapes.set(pitch, profile)
+      }
+      return profile
+    }
     return variants.flatMap(variant => {
       const plants = members.filter(p => (p.variant ?? 0) === variant)
       const tiers = ([0, 1, 2] as const).map(level => {
@@ -42,7 +50,6 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
           })
           blade.setAttribute('veinCentre', new T.InstancedBufferAttribute(lamp, 1))
           shared[level] = batch(name + ' lobes', blade, n)
-          if (!level) shape = lobeProfile(blade)
         } else blade.dispose()
         trunk.setAttribute('veinCentre', new T.InstancedBufferAttribute(new Float32Array(plants.length), 1))
         const cups = shared[level]
@@ -53,7 +60,7 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
       })
       return plants.map(p => ({
         p, tiers, x: p.x, z: p.z, d: 0, level: -1,
-        leaves: tiers[0].forks.map(fork => attachLobe(p, fork, shape, springs)),
+        leaves: tiers[0].forks.map(fork => attachLobe(p, fork, shape(fork.pitch), springs)),
       }))
     })
   }
