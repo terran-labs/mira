@@ -20,12 +20,13 @@ function interval(t: number, a: number, b: number, fade: number) {
 export function newFrame() {
   return {
     x: 0, y: 0, z: 0, yaw: 0, tilt: 0,
+    visit: { last: NaN, id: Infinity, x: 0, z: 0, quiet: 0, time: 0, turn: 0, stretch: 0 },
     look: {
       yaw: 0, pitch: 0, blink: 0, stride: 0, trot: 0, sit: 0, dig: 0, curl: 0, earLeft: 0, earRight: 0,
       hop: 0, phase: 0, steer: 0, upright: 0, groom: 0, bob: 0, flight: 0, flap: 0, stretchLeft: 0, stretchRight: 0,
       walk: 0, stand: 0, yip: 0, greet: 0, tilt: 0,
       travel: 0, strides: 0, distance: 0, arc: 0, turn: 0, spring: 0, slopeX: 0, slopeZ: 0,
-      gather: 0, push: 0, land: 0, flick: 0,
+      gather: 0, push: 0, land: 0, flick: 0, recline: 0, frontStretch: 0, backStretch: 0,
     } satisfies FennecPose & JerboaPose & OwlPose & PrairieDogPose,
   }
 }
@@ -143,7 +144,55 @@ function town(site: DrylandPlan, role: Role, t: number, now: Moment, out: Frame)
   p.yip = interval(t,start,start+.88,.44)
 }
 
-/** No integration or previous frame. Vehicle positions affect attention only. */
+/** A visitor can wake the fox without starting her night route. Keep the
+ * visit on this actor so two stands or rooms never share a listening pose. */
+function listen(out: Frame, now: Moment, visitor: WorldPerson | undefined, distance: number,
+  bearing: number, awake: number, beat: number) {
+  const p = out.look, v = out.visit
+  const dt = Number.isFinite(v.last) ? now.seconds-v.last : 0
+  v.last = now.seconds
+  if (dt<0 || dt>3) {
+    v.id = Infinity
+    v.time = v.turn = v.stretch = v.quiet = 0
+  }
+  const elapsed = dt>0 && dt<=3 ? dt : 0
+  const near = ease((now.watch-distance)/(.5*now.watch))
+  if (visitor && near) {
+    const moved = Math.hypot(wrapDelta(v.x,visitor.x,now.size),wrapDelta(v.z,visitor.z,now.size))
+    if (visitor.id!==v.id || moved>.16 || Math.hypot(visitor.vx ?? 0,visitor.vz ?? 0)>.55) {
+      v.id = visitor.id
+      v.x = visitor.x
+      v.z = visitor.z
+      v.quiet = now.seconds
+    }
+  } else {
+    v.id = Infinity
+    v.quiet = now.seconds
+  }
+  // A passing car gets a listen. Only a quiet one gets the long stretch.
+  const settled = near>.4 && now.seconds-v.quiet>=2.8
+  const approach = (from: number, to: number, rate: number) =>
+    from+Math.max(-rate*elapsed,Math.min(rate*elapsed,to-from))
+  v.time = approach(v.time,settled ? 7 : near*2.8,1)
+  v.stretch = approach(v.stretch,settled ? 1 : 0,1.4)
+  v.turn = approach(v.turn,near*bearing,1.45)
+  const t = v.time, sleep = 1-awake
+  const lift = ease((t-.9)/1.9), rise = ease((t-3.45)/2.72)
+  p.curl = sleep*(1-lift)
+  p.recline = ease(sleep/.68)*(1-rise)
+  p.frontStretch = sleep*v.stretch*interval(t,2.85,5.05,1.02)
+  p.backStretch = sleep*v.stretch*interval(t,4.65,6.95,1.06)
+  p.pitch += .19*sleep*lift
+  p.yaw = p.yaw*(1-ease(t/.95))+v.turn*.53*ease((t-.63)/1.34)
+  const blink = ease((Math.sin(9*beat)-.994)/.006)
+  p.blink = blink+(1-blink)*sleep*(1-ease((t-.72)/.92))
+  // Give each ear a small independent search, even for a visitor straight ahead.
+  const swivel = .7*v.turn
+  p.earLeft = .22*Math.sin(beat*7)+swivel*ease(t/.65)+.32*interval(t,0,1.12,.48)
+  p.earRight = .24*Math.sin(beat*5+.8)+swivel*ease((t-.37)/.74)-.28*interval(t,.37,1.61,.56)
+}
+
+/** Paths, leaps and footfalls depend only on the room clock. */
 export function drylandPose(site: DrylandPlan, role: Role, now: Moment, out: Frame) {
   const t = ((now.seconds % CYCLE)+CYCLE*(1+site.phase))%CYCLE
   const awake = site.town ? 1 : ease((Math.abs(now.hour-12)-4.7)/1.6)
@@ -163,10 +212,12 @@ export function drylandPose(site: DrylandPlan, role: Role, now: Moment, out: Fra
   }
 
   let best = Infinity, id = Infinity, sideways = 0, front = 0
+  let visitor: WorldPerson | undefined
   for (const v of now.visitors) {
     const dx = wrapDelta(out.x,v.x,now.size), dz = wrapDelta(out.z,v.z,now.size)
     const dy = v.y-out.y, r2 = dx*dx+dz*dz+dy*dy
     if (r2 < best || (r2 === best && v.id < id)) {
+      visitor = v
       best = r2
       id = v.id
       sideways = dx*Math.sin(out.yaw)+dz*Math.cos(out.yaw)
@@ -180,7 +231,7 @@ export function drylandPose(site: DrylandPlan, role: Role, now: Moment, out: Fra
   const offset = role === 'west' ? -1 : role === 'east' ? 1 : role === 'owl' ? 2 : 0
   const scan = Math.sin(3*beat+offset)*.4 + Math.sin(7*beat-offset)*.12
   const turn = Math.atan2(sideways,Math.max(.45,front))
-  p.yaw = free*awake*(scan*(1-attention)+attention*turn*.48)
+  p.yaw = role === 'fox' ? awake*scan : free*awake*(scan*(1-attention)+attention*turn*.48)
   p.blink = 1-awake+awake*ease((Math.sin(9*beat+offset)-.994)/.006)
   if (pair) {
     p.yaw += (role === 'west' ? 1 : -1)*exchange*1.39
@@ -196,7 +247,6 @@ export function drylandPose(site: DrylandPlan, role: Role, now: Moment, out: Fra
     out.tilt = attention*perch*.82*Math.sin(beat*5)
     p.bob += (1-p.bob)*attention*perch*ease((Math.cos(beat*13)-.42)/.58)
   } else if (role === 'fox') {
-    p.earLeft = .7*p.yaw + .48*Math.sin(beat*7)
-    p.earRight = .7*p.yaw + .53*Math.sin(beat*5+.8)
+    listen(out,now,visitor,Math.sqrt(best),turn,awake,beat)
   }
 }

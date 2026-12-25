@@ -21,6 +21,9 @@ export interface Route {
 }
 
 export interface FennecPose extends Gaze, Route {
+  recline?: number
+  frontStretch?: number
+  backStretch?: number
   spring?: number
   gather?: number
   push?: number
