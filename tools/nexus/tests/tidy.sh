@@ -34,7 +34,9 @@ old cut; old broken                                                             
 echo keep > "$H/elsewhere/file"; ln -s "$H/elsewhere" "$O/inside/there"; pack inside; old inside  # a link in it, also in the archive
 made target; ln -s "$O/target" "$O/a-link"; touch "$O/target/capture.log"
 ln -s "$H/elsewhere/file" "$O/link-in/new"; old link-in                                     # a link that the archive does not have
-(cd "$O/open" && exec sleep 400) & OPEN=$!
+# Whoever has a folder open here has it until the test ends that process itself (`kill` near the end). At 400 s it was gone before its turn on a slow
+# Mac, and "one in use stays" was red without a fault in the cleaning.
+(cd "$O/open" && exec sleep 7200) & OPEN=$!
 A="$(ls "$R" | cksum)"
 # Nothing goes without the list of what threads keep, and nothing while it is not whole.
 echo '200 298' > "$H/free"; tidy > "$H/k-none.txt"; ok 'nothing goes while there is no list of what threads keep' 'grep -q "^nothing is removed, because the list of what threads keep is missing" "$H/k-none.txt" && [ -d "$O/whole" ]'
@@ -73,10 +75,13 @@ made any; echo '{"id": "9", "args": ["abc", "p9", "--", "[ -f ~/mira-builds/$1/d
 ok 'a job that picks a build by a variable keeps no folder, however many builds there are' '[ ! -e "$O/any" ] && ! grep -q "may read any folder" "$H/builds.txt"'
 ok 'and a list beside the builds is still read' '[ -e "$O/in-builds" ]'; rm "$Q/waiting/9-any.json"; rm -r "$H/mira-builds"
 echo '{"id": "9"' > "$Q/waiting/9-half.json"; made any; tidy > "$H/any.txt"; ok 'and one whose record cannot be read' '[ -e "$O/any" ] && grep -q "^9-half may read any" "$H/any.txt"'; rm "$Q/waiting/9-half.json"
+# What one cleaning takes differs from machine to machine, so the same one with a short line is timed first.
+reads() { made any; echo '{"id": "9", "args": ["abc", "p9", "--", "node a.mjs ~/lists/long.txt"]}' > "$Q/waiting/9-any.json"; AT=$(date +%s); tidy > "$H/slow.txt"; TOOK=$(($(date +%s) - AT)); rm "$Q/waiting/9-any.json"; }
+echo 'one line' > "$H/lists/long.txt"; reads; SHORT_LINE_S=$TOOK
 for c in '"[" + ",".join(str(n * 7919 % 100003) for n in range(700000)) + "]"' '"a7" * 2000000' '"~/shots/a7.png," * 270000'; do
   python3 -I -c "print('one line:' + $c)" 2>/dev/null | grep '^one line' > "$H/lists/long.txt"
-  made any; echo '{"id": "9", "args": ["abc", "p9", "--", "node a.mjs ~/lists/long.txt"]}' > "$Q/waiting/9-any.json"; AT=$(date +%s); tidy > "$H/slow.txt"
-  ok "one line of $(($(stat -f %z "$H/lists/long.txt") / 1000000)) MB does not hold it up" '[ $(($(date +%s) - AT)) -lt 20 ] && [ "$(stat -f %z "$H/lists/long.txt")" -gt 3900000 ] && [ ! -e "$O/any" ]'; rm "$Q/waiting/9-any.json"
+  reads
+  ok "one line of $(($(stat -f %z "$H/lists/long.txt") / 1000000)) MB does not hold it up ($TOOK s, a short one $SHORT_LINE_S s)" '[ "$TOOK" -lt $((2 * SHORT_LINE_S + 20)) ] && [ "$(stat -f %z "$H/lists/long.txt")" -gt 3900000 ] && [ ! -e "$O/any" ]'
 done; made any
 # A folder that gives an error ends itself and not the run. The first is met before `any`, and so is the second.
 made a-shut; chmod 000 "$O/a-shut/shots"; made a-stuck; chmod 500 "$O/a-stuck/shots"; old a-stuck; tidy > "$H/errors.txt"; chmod 700 "$O/a-shut/shots" "$O"/.tidied/a-stuck.*/shots
@@ -93,7 +98,7 @@ LOOSE=$(git -C "$M" commit-tree -m loose "HEAD^{tree}"); for c in "$IN_LEDGER" "
 mkdir -p "$B/${SHUT:0:9}/src/shut"; built "$SHUT"; chmod 000 "$B/${SHUT:0:9}/src/shut"; built "$YOUNG" 1
 echo mine > "$H/try.ts"; touch -t 202601010000 "$H/try.ts"; sleep 2; mkdir -p "$B/${TRIED:0:9}/src/deep"; cp -p "$H/try.ts" "$B/${TRIED:0:9}/src/deep/"; touch -t "$(date -v-13H +%Y%m%d%H%M)" "$B/${TRIED:0:9}/src/deep" "$B/${TRIED:0:9}/src" "$B/${TRIED:0:9}"; echo packed > "$B/pixel-${PLAIN:0:9}-dist.tgz"; touch -t 202612010000 "$B"/*.tgz
 echo "{\"id\": \"1\", \"args\": [\"$WHOLE\", \"x\", \"--\", \"node a.mjs ${SHORT:0:7}\"]}" > "$Q/waiting/1.json"; ln -s "$B/${LINKED:0:9}/node_modules" "$H/elsewhere/borrowed"
-(cd "$B/${OPENED:0:9}/dist" && exec sleep 400) & USER_PID=$!
+(cd "$B/${OPENED:0:9}/dist" && exec sleep 7200) & USER_PID=$!
 there() { [ -e "$B/${1:0:9}/dist/build.json" ]; }
 tidy --look > "$H/b-look.txt"; ok '--look names the build that would go' 'grep -q "^would remove 1 builds" "$H/b-look.txt" && there "$PLAIN"'
 echo '{"id": "2", "args": ["abc", "y", "--", "ls ~/mira-builds | head -3"]}' > "$Q/waiting/2.json"; tidy > "$H/b-all.txt"; ok 'a job that looks at all of them keeps all of them' 'grep -q "^removed 0 builds" "$H/b-all.txt" && there "$PLAIN"'

@@ -20,7 +20,7 @@ J pair-old capture pair old 9; J pair-new capture pair new 8; J other capture ot
 # The other Mac has the first half of a third pair, so the second waits here until that has come back.
 echo "{\"id\":\"lent-old\",\"kind\":\"v2\",\"type\":\"capture\",\"host\":\"m5\",\"branch\":\"x\",\"issues\":[],\"name\":\"lent\",\"args\":[\"old\",\"lent\",\"--\",\"true\"],\"added\":$N,\"started\":$N}" > "$H/mira-queue/running/lent-old.json"
 J lent-new capture Lent new 4; J pair-3 capture pair new 1  # `Lent`: one folder with `lent` on a disk that takes no notice of case
-( until [ -e "$H/mira-queue/running/pair-old.json" ]; do sleep 0.2; done; python3 -I "$NEW" list > "$H/list.txt" 2>/dev/null ) &
+( for _ in $(seq 150); do [ -e "$H/mira-queue/running/pair-old.json" ] && break; sleep 0.2; done; python3 -I "$NEW" list > "$H/list.txt" 2>/dev/null ) &
 HOME="$H" python3 -I "$NEW" lend m5 captures > "$H/lent.txt" 2>/dev/null; HOME="$H" python3 -I "$NEW" lend m5 captures >> "$H/lent.txt" 2>/dev/null
 python3 -I "$NEW" work --hours 0.007 --memory 60 > "$H/work.log" 2>&1; wait
 python3 -I - "$H" "$HERE" <<'PY'

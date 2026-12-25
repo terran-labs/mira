@@ -626,8 +626,8 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
     if kind == 'run' and not may_be_fast(job):
         print(f'this run asks for {asks(job):.0f} s, so it waits in the ordinary line. With --limit {FAST_ASKS_S} or less it could take the fast lane' if asks(job) > FAST_ASKS_S
               else f'{several(job)} starts several programs side by side, so this run waits in the ordinary line. With && between them and no lone & it could take the fast lane', file=sys.stderr)
-    twin = next((j['id'] for d in (RUNNING, WAITING) for j in jobs(d) if writes_to(job) and writes_to(j) == writes_to(job) and j['id'] not in (replaces, *(o['id'] for o in older))), None)
-    if twin and kind != 'cost':  # no other job runs beside a cost run, whatever they are called
+    twin = next((j['id'] for d in (RUNNING, WAITING) for j in jobs(d) if writes_to(job) and writes_to(j) == writes_to(job) and not alone(j) and j['id'] not in (replaces, *(o['id'] for o in older))), None)
+    if twin and not alone(job):  # nothing runs beside a job that runs alone, whatever the two are called
         print(f"{twin} writes ~/mira-out/{job['name']} too, so the two run one after the other. Compare their archives, ~/mira-queue/results/<id>.tgz, and not that folder. A name for each, such as {job['name']}-before, lets them run together", file=sys.stderr)
     if waits_for_night(job):
         why = '' if night or alone(job) else f' (it asks for {asks(job):.0f} s; {LONG_S} or less runs by day and is stopped there)'
