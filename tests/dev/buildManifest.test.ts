@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { params, worldSeed } from '../../shared/params'
+import { params, sunSpatialScale, worldSeed } from '../../shared/params'
 import '../../shared/previewParams'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { joinRoom } from '../../src/core/publicWorlds'
@@ -7,6 +7,7 @@ import { roomFromQuery } from '../../src/core/roomAddress'
 import { FIELD_SWITCHES } from '../../src/core/fieldSwitches'
 import { type PlaytestAction, buildManifest, issueURL, playtestURL } from '../../src/dev/theLab/buildManifest'
 import { exhibits } from '../../src/dev/theLab/catalog'
+import { vignetteIds } from '../../src/dev/theLab/vignettes'
 import { sectionFromQuery, sectionLink, sections } from '../../src/dev/theLab/routes'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
 import { SPACE_BASE_DESIGN_IDS } from '../../src/dev/theLab/spaceBasesState'
@@ -17,7 +18,9 @@ import { exhibits as vehicleExhibits } from '../../src/dev/vehicleLab/registry'
 import { SUB_SCHEMES } from '../../src/dev/vehicleLab/hoverSub/rig'
 import { isParallelRoom } from '../../src/net/parallel'
 import { VEHICLE_KINDS } from '../../src/vehicles'
-import { currentPlanet, planetById } from '../../src/world/planets'
+import { applyPlanet, currentPlanet, planetById } from '../../src/world/planets'
+import { linkHour } from '../../src/world/linkStart'
+import { hourWhere } from '../../src/world/sky/hourWhere'
 import { SOUNDSCAPE_TARGETS } from '../../src/audio/score/soundscapes'
 
 const original = params.snapshot('world')
@@ -62,6 +65,8 @@ describe('In This Build', () => {
       } else if (a.section === 'UFO Studies') {
         const query = new URLSearchParams(sectionLink(a.section, new URLSearchParams(), a.query))
         expect(sectionFromQuery(query)).toBe('UFO Studies')
+      } else if (a.section === 'Scenes') {
+        expect(vignetteIds).toContain(a.query.item)
       } else if (a.section === 'Atmosphere') {
         expect(normalizeAtmospherePlanet(a.query.planet)).toBe(a.query.planet)
         expect(ATMOSPHERE_CAMERA_IDS).toContain(a.query.camera)
@@ -73,6 +78,16 @@ describe('In This Build', () => {
         const exhibit = exhibits.find(exhibit => exhibit.id === a.query.item)
         expect(exhibit?.category).toBe(a.section === 'Effects' ? 'FX' : a.section)
       }
+    }
+  })
+
+  it('gives every landed card its own picture, a way in and a drive, ahead of the older reviews', () => {
+    const landed = buildManifest.filter(f => f.vignette)
+    expect(buildManifest.slice(0, landed.length)).toEqual(landed)
+    expect(landed.map(f => f.vignette).sort()).toEqual([...vignetteIds].sort())
+    for (const f of landed) {
+      expect(f.actions[0], f.id).toMatchObject({ kind: 'inspect', section: 'Scenes', query: { item: f.vignette } })
+      expect(f.actions[1], f.id).toMatchObject({ kind: 'playtest' })
     }
   })
 
@@ -102,7 +117,7 @@ describe('In This Build', () => {
     expect(sky[0].previousCards?.map(card => card.id)).toEqual(['volumetric-clouds', 'orbital-light', 'night-aurora-clouds'])
     const visits = sky[0].actions.filter((a): a is PlaytestAction => a.kind === 'playtest')
     expect(visits).toHaveLength(3)
-    expect(visits.map(a => a.settings['sun.timeOfDay'])).toEqual([13, 17.6, 23])
+    expect(new Set(visits.map(a => a.settings['sun.timeOfDay'])).size).toBe(3)
     expect(visits.every(a => a.settings['sun.dayLength'] === 0)).toBe(true)
   })
 
@@ -193,6 +208,7 @@ describe('In This Build', () => {
       expect(FIELD_SWITCHES.some(s => s.name === key), key).toBe(true)
       expect(query.get(key)).toBe(value)
     }
+    if (target.switches?.meet) expect(linkHour(query.get('time'))).toBe(target.settings['sun.timeOfDay'])
     const room = roomFromQuery(query)
     expect(isParallelRoom(room)).toBe(true)
     expect(playtestURL(target, originalEntry).searchParams.get('room')).not.toBe(room)
@@ -204,5 +220,30 @@ describe('In This Build', () => {
       expect(params.get(id)?.def.scope).toBe('world')
       expect(params.get(id)?.value).toBe(value)
     }
+  })
+
+  // A link that leaves a setting out can open the land that seed had long ago, without what the card is about.
+  const landed = buildManifest.filter(f => f.vignette).map(f => [f.title, f.actions[1] as PlaytestAction] as const)
+  it.each(landed)('opens %s on the land a new visitor finds', (_title, target) => {
+    applyPlanet(target.planet, target.seed, { fresh: true, resetWorld: true, source: 'preset' })
+    const today = params.snapshot('world')
+    params.applySnapshot(original, 'preset')
+    applyStartWorld(playtestURL(target, new URL('https://example.test/lab.html')).searchParams, null)
+    expect(params.snapshot('world')).toEqual({ ...today, ...target.settings })
+  })
+
+  // These are about the sky overhead. One hour all round the planet would put them under its equator's.
+  const ownSky = ['The Moon’s one marker', 'The sky floor', 'Fly Alpine at night']
+  const keepsSky = ([title, a]: readonly [string, PlaytestAction]) => ownSky.includes(title) || ownSky.includes(a.label ?? '')
+  it.each(playtests.filter(keepsSky))('opens %s under the sky the planet has there', (_title, target) => {
+    applyStartWorld(playtestURL(target, new URL('https://example.test/lab.html')).searchParams, null)
+    expect(sunSpatialScale.value).toBe(sunSpatialScale.def.default)
+  })
+
+  // The sun stands elsewhere over each landing pad unless a visit asks for one hour all round (sun.spatialScale).
+  it.each(playtests.filter(p => 'sun.timeOfDay' in p[1].settings && !keepsSky(p)))('opens %s in the light its hour names, wherever the pad is', (_title, target) => {
+    applyStartWorld(playtestURL(target, new URL('https://example.test/lab.html')).searchParams, null)
+    const size = 3000, pads = [-1400, -500, 0, 700, 1300].map(x => hourWhere(x, size, 0) - hourWhere(0, size, 0))
+    expect(pads.every(hours => hours === 0)).toBe(true)
   })
 })

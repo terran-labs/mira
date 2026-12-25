@@ -82,7 +82,8 @@ import { serveStable } from './serve-stable.mjs'
 
 /**
  * The scenes. A new biome or cast is one entry. heading is radians from the spawn pad; drive
- * scenes weave with the given steering amplitude at full throttle.
+ * scenes weave with the given steering amplitude at full throttle. `at` is [x, z] in metres for a
+ * scene that starts somewhere other than the pad.
  */
 export const SCENES = {
   'alpine-drive': { planet: 'alpine', seed: 4, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4 from the first pad: throttle and a slow weave, no bots.' },
@@ -92,14 +93,20 @@ export const SCENES = {
   // toggles (bots, audio) and read across-load figures as approximate.
   'alpine-bots': { planet: 'alpine', seed: 4, motion: 'drive', bots: 4, live: true, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4, the drive scene with four live bots driving themselves (not deterministic).' },
   // A scene may name a shared world (`world`, in place of planet and seed) and a place to park
-  // (`place`: x and z in metres) in place of the first pad. #1044: the redwood crowns' cards
+  // (`place`: x and z in metres, and y where the ground is not what to stand on, as in a cave) in place of the first pad. #1044: the redwood crowns' cards
   // cover about twice the screen they did, so this one fills a phone's screen with the grove.
   'alpine-grove': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [457.5, -309.75], motion: 'parked', bots: 0, heading: 0, timeOfDay: 10.5, note: 'Alpine 894493, parked beside the hollow stump inside a redwood grove, looking up the trunks: the cost of crowns and ferns filling the screen.' },
   // The yardstick for the grove: the same world's densest fir and hemlock wood as v26.12.2408 plants it,
   // found from the planted trees (46 within 80 m ahead). Read it on a build from before #1044.
   'alpine-firwood': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [-540, -100], motion: 'parked', bots: 0, heading: Math.PI, timeOfDay: 10.5, note: 'Alpine 894493, parked in the densest fir and hemlock wood, trees across the frame: what a forest already costs.' },
+  // Cave glow worms (#1003), from the spots a chase camera sees the most of them: a dry chamber with 3,671
+  // lights, and a flooded sea cave with 1,174 and their reflections. Toggle glowWorms and glowSilk.
+  'glow-worm-chamber': { planet: 'alpine', seed: 4, place: [738.6, 652.7, 60.7], motion: 'parked', bots: 0, heading: 1.963, timeOfDay: 23.7, note: 'Alpine seed 4, parked under the largest glow worm colony, no water.' },
+  'glow-worm-sea-cave': { planet: 'archipelago', seed: 8526, vehicle: 'hovercraft', place: [455.7, 750.6, 1], motion: 'parked', bots: 0, heading: 5.105, timeOfDay: 23.7, note: 'Archipelago seed 8526, afloat in a sea cave under glow worms and over their reflections.' },
   'archipelago-drive': { planet: 'archipelago', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Archipelago seed 1: the drive scene over a water-heavy planet.' },
   'volcanic-drive': { planet: 'volcanic', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Volcanic seed 1: lava, glow and particles.' },
+  // On the ice beside a basin, looking over its slabs (#1019): for --toggle floes.
+  'glacial-floes': { planet: 'ice', seed: 373048, motion: 'parked', bots: 0, place: [715.6, -51.2], heading: -2.618, timeOfDay: 12, note: 'Glacial seed 373048, parked on the ice 10 m from open water, facing 14 floes, the widest 74 m across and 211 m off.' },
 }
 
 export const TARGETS = new Set(['desktop', 'android-chrome', 'android-webview'])
@@ -117,6 +124,7 @@ const SETTLE_STEPS = 50, MEASURE_STEPS = 300, WEAVE = 0.35, WEAVE_PERIOD_STEPS =
 
 // Toggles: [turn off, turn back on]. `S` is window.mira; __base holds each param's value at the
 // start of the block pair, so "on" restores whatever the level set.
+// `check` (optional) is read after each state's blocks and ends the run when it returns a reason. `alone` refuses other toggles.
 const P = (id, v) => `S.params.set(${JSON.stringify(id)}, ${JSON.stringify(v)})`
 const RESTORE = id => `S.params.set(${JSON.stringify(id)}, window.__base[${JSON.stringify(id)}])`
 const param = (id, off) => ({ off: P(id, off), on: RESTORE(id), ids: [id] })
@@ -132,13 +140,16 @@ export const FEATURES = {
   bloom: param('post.bloom', 0), heat: param('post.heat', 0), temporal: param('post.temporal', false), ao: param('post.ao', 0), contact: param('post.contact', 0),
   clouds: param('post.clouds', 0), flare: param('post.flare', 0), motionBlur: param('post.motionBlur', 0), shafts: param('post.shafts', 0),
   fogBanks: param('gfx.fogBanks', 0), headlightCones: param('light.headlightCones', 0), groundPools: param('light.groundPools', 0), skyReflection: param('light.skyReflection', 0),
+  // No ice floes at all, drawn or solid: the world plans them again on the change, inside the block's settling second.
+  floes: multi([['sea.floes.perBasin', 0], ['sea.floes.perLead', 0]]),
   waterDetail: param('water.detail', false), waterRipples: param('water.ripples', false), caustics: param('water.caustics', 0), seabedLife: param('water.seabedLife', 0),
   terrainDetailNormal: param('terrain.detailNormal', 0), groundCover: param('cover.density', 0), vehicleShading: param('gfx.vehicleShading', 0), tyreMarks: param('gfx.tyreMarks.strength', 0),
+  glowWorms: param('caves.glowWorms', false), glowSilk: param('gfx.glowWormSilk', 0),
   // Promotions: a higher level's setting turned on at this level. Here "off" is the promoted state.
   '+temporal': param('post.temporal', true), '+shadows2': param('gfx.shadowQuality', 2), '+shading3': param('gfx.vehicleShading', 3),
   '+ao': promote('post.ao'), '+contact': promote('post.contact'), '+groundPools': promote('light.groundPools'), '+bloom': promote('post.bloom'),
   '+heat': promote('post.heat'), '+clouds': promote('post.clouds'), '+flare': promote('post.flare'), '+motionBlur': promote('post.motionBlur'),
-  '+cover0.8': param('cover.density', 0.8), '+seabed0.75': param('water.seabedLife', 0.75),
+  '+glowSilk0.4': param('gfx.glowWormSilk', 0.4), '+cover0.8': param('cover.density', 0.8), '+seabed0.75': param('water.seabedLife', 0.75),
   // Modern AA, TAAU, sharpening, and volumetric cloud presets (within-load paired A/B toggles).
   '+msaa': multi([['post.taauPreset', false], ['post.aaMode', 0], ['post.taauScale', 1], ['post.sharpen', 0], ['post.cloudScale', 0.5], ['post.cloudSteps', 24]]),
   '+taau100': multi([['post.aaMode', 3], ['post.taauScale', 1], ['post.sharpen', 0]]),
@@ -151,6 +162,25 @@ export const FEATURES = {
   // Pixel ratio, set straight on the renderer and put back.
   '+dpr1.25': { off: 'window.__pr = S.game.renderer.getPixelRatio(); S.game.renderer.setPixelRatio(1.25)', on: 'S.game.renderer.setPixelRatio(window.__pr)' },
   '+dpr1.5': { off: 'window.__pr = S.game.renderer.getPixelRatio(); S.game.renderer.setPixelRatio(1.5)', on: 'S.game.renderer.setPixelRatio(window.__pr)' },
+  // The cloud and mist fade of a level change (post.cloudHandover, #824), held half way: "off" is the held state, with the
+  // painted sky and the marched clouds both drawn, as every frame of a real fade has them. No setting can stop a fade, so
+  // this writes a length far past the setting's own limit and puts both fades at their middle.
+  // Give the level that marches clouds first, then the one below it: --levels 3,2 on a desktop, 4,3 on a phone. The lower
+  // level then draws on the upper one's graph, as an automatic drop does. Another toggle in the same run would be
+  // measured on that kept graph too, so this one runs by itself.
+  cloudFade: {
+    alone: true, ids: ['post.cloudHandover'],
+    off: `const c = S.game.postChain; S.params.get('post.cloudHandover').value = 1e9
+      c.cloudHandover.progress = 0.5; c.mistHandover.progress = 0.5`,
+    on: `const c = S.game.postChain; c.isAutoDropEligible = () => true
+      S.params.get('post.cloudHandover').value = window.__base['post.cloudHandover']; c.skipHandovers()`,
+    // Read after every block. A held frame that drew only one of the two skies would report a fade that costs nothing.
+    check: `const c = S.game.postChain, cloud = c.cloudHandover, mist = c.mistHandover, half = f => Math.abs(f.share - 0.5) < 0.001
+      const marches = !!c.built?.clouds, volume = !!c.built?.froxelFog
+      if (state === 'off') return !marches ? 'no marched clouds were drawn: is the level that has them listed first?'
+        : !half(cloud) ? 'the clouds stand at ' + cloud.share + ', not half way' : volume && !half(mist) ? 'the mist stands at ' + mist.share + ', not half way' : ''
+      return cloud.fading || mist.fading ? 'a fade is still running' : S.params.get('post.clouds').value > 0 && !marches ? 'this level asks for marched clouds and none were drawn' : ''`,
+  },
   // Every CSS backdrop-filter (the frosted controls over the canvas) off.
   backdrop: { off: `if (!document.getElementById('__nobd')) { const st = document.createElement('style'); st.id = '__nobd'; st.textContent = '* { backdrop-filter: none !important; -webkit-backdrop-filter: none !important }'; document.head.append(st) }`, on: `document.getElementById('__nobd')?.remove()` },
   // CSS animations running in play paused.
@@ -311,6 +341,7 @@ export function parseArgs(argv) {
   const toggles = (single.get('toggle') ?? '').split(',').filter(Boolean)
   for (const t of toggles) if (!FEATURES[t]) throw new Error(`Unknown toggle ${t}; --list shows them`)
   if (toggles.length && arms.length > 1) throw new Error('--toggle runs within one arm; omit extra --arm entries')
+  if (toggles.length > 1) for (const t of toggles) if (FEATURES[t].alone) throw new Error(`--toggle ${t} runs by itself; leave the others out`)
 
   return {
     list: false,
@@ -592,7 +623,7 @@ export function sceneURL(arm, scene, round, now = Date.now()) {
   const set = (k, v) => { if (!u.searchParams.has(k)) u.searchParams.set(k, String(v)) }
   if (scene.world) set('world', scene.world)
   else { set('planet', scene.planet); set('seed', scene.seed) }
-  set('autoplay', '1'); set('vehicle', 'buggy'); set('daydream', '0')
+  set('autoplay', '1'); set('vehicle', scene.vehicle ?? 'buggy'); set('daydream', '0')
   u.searchParams.set('room', `bench-${arm.name}-${round}-${now.toString(36)}`)
   return u.href
 }
@@ -761,7 +792,7 @@ async function rigBlock(scene) {
   const { settle, steps, weave, period } = scene.steps
   const pad = S.terrain.spawnPoint(0).position.clone()
   if (scene.place) pad.set(scene.place[0], 0, scene.place[1])
-  S.player.teleport(pad.clone().setY(S.terrain.heightAt(pad.x, pad.z) + 1), scene.heading)
+  S.player.teleport(pad.clone().setY(scene.place?.[2] ?? S.terrain.heightAt(pad.x, pad.z) + 1), scene.heading)
   d.plan = scene.motion === 'drive'
     ? k => k < settle ? [0, 0] : [weave * Math.sin(2 * Math.PI * (k - settle) / period), 1]
     : () => [0, 0]
@@ -1105,6 +1136,8 @@ async function main() {
                 loadedOrigin: info.loadedOrigin, buildId: info.buildId, buildVersion: info.buildVersion, buildCommit: info.buildCommit,
                 nativeVersion: info.nativeVersion, webviewPackage: info.webviewPackage,
               }))
+              const wrong = f.check && await page.evaluate(({ code, state }) => new Function('S', 'state', code)(window.mira, state), { code: f.check, state })
+              if (wrong) throw new Error(`${toggle} at level ${info.level}, ${state}: ${wrong}`)
             }
           }
         })

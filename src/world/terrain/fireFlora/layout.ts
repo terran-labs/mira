@@ -2,7 +2,7 @@ import { wrapCoord } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { clearOfPlates, singerClearings } from '../../chime/sites'
 import { nearCavern } from '../caves/cavernLayout'
-import { bankAt, bankMarginNow, type BankSources } from '../lavaBanks'
+import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
 import { rng, subSeed } from '../noise'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import type { HeightSampler } from '../sampler'
@@ -23,11 +23,11 @@ export interface FireSite {
   yaw: number
 }
 
-/** The least metres between a plant and the lava. Every bank look keeps less, so only the slider for it can ask for more. */
+/** Metres between a plant and the lava. Every bank look keeps less, so only a player's own slider for it can ask for more. */
 export const FIRE_BANK_MARGIN = 4
 
 const tallPlant = (kind: Species) => kind === 'araucaria' || kind === 'fern'
-const radiusOf = (kind: Species, scale: number) => scale * (tallPlant(kind) ? 3 : kind === 'cycad' ? 1.65 : 1)
+export const fireRadius = (kind: Species, scale: number) => scale * (tallPlant(kind) ? 3 : kind === 'cycad' ? 1.65 : 1)
 
 export function firePlantStack(p: FireSite) {
   const id = 'fire:' + p.kind
@@ -40,7 +40,7 @@ interface FireOptions { grottos?: readonly GrottoSite[]; unfiltered?: boolean }
 
 /** Reservations are local to this layout. These plants never enter the physics forest. */
 export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources,
-  margin = Math.max(FIRE_BANK_MARGIN, bankMarginNow()), options: FireOptions = {}) {
+  margin = bankMarginNow(), options: FireOptions = {}) {
   return drain(fireSiteSteps(sampler, liquid, banks, margin, options))
 }
 
@@ -69,9 +69,9 @@ export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: nu
   for (const cone of [layout.volcano, ...layout.cones]) reserve(cone, cone.calderaRadius + 12)
   // Include the planned river footprint as well as the active, draped strips.
   // A clipped ribbon can otherwise leave a tree in the channel at a lower sea level.
-  for (const river of lava.rivers) if (river.source) reserve(river.source, river.source.radius + margin)
-  for (const pool of lava.pools) reserve(pool, pool.radius + margin)
-  if (lava.lake) reserve(lava.lake, lava.lake.radius + margin)
+  for (const river of lava.rivers) if (river.source) reserve(river.source, river.source.radius + FIRE_BANK_MARGIN)
+  for (const pool of lava.pools) reserve(pool, pool.radius + FIRE_BANK_MARGIN)
+  if (lava.lake) reserve(lava.lake, lava.lake.radius + FIRE_BANK_MARGIN)
   const planned = {
     worldSize: size,
     discs: [],
@@ -85,7 +85,7 @@ export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: nu
       return null
     if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))
       return null
-    const reach = margin + radius
+    const reach = FIRE_BANK_MARGIN + radius
     if (bankAt(banks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit)) return null
     // Check the entire root neighbourhood against the actual sea and inland surface.
     for (let i = 0; i < 8; i++) {
@@ -100,7 +100,7 @@ export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: nu
       z = wrapCoord(rawZ, size)
     const tall = tallPlant(kind)
     const scale = (tall ? 0.85 : 0.68) + random() * 0.52
-    const radius = radiusOf(kind, scale)
+    const radius = fireRadius(kind, scale)
     if (planted.overlaps(x, z, radius)) return
     const y = rooted(x, z, tall, radius)
     if (y === null) return
@@ -139,7 +139,7 @@ export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: nu
         q = points[i + 1]
       const theta = Math.atan2(q.z - p.z, q.x - p.x)
       for (const side of [-1, 1]) {
-        const off = side * (river.width * 0.5 + margin + 3 + random() * 9)
+        const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + 3 + random() * 9)
         const x = p.x - off * Math.sin(theta),
           z = p.z + off * Math.cos(theta)
         plant(x, z, 'rosette')
@@ -167,21 +167,23 @@ export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: nu
     return paths.every(c => (p.x-c.x)**2 + (p.z-c.z)**2 >= (c.radius+reach)**2)
   }
   const wild = paths.length ? clear.filter(besidePaths) : clear
-  if (options.unfiltered) return wild
+  // A player's wider bank hides plants only after everyone has planned the same forest.
+  const sees = (left: FireSite[]) => margin > FIRE_BANK_MARGIN ? clearOfBanks(left, p => fireRadius(p.kind, p.scale), margin, banks, planned) : left
+  if (options.unfiltered) return sees(wild)
 
   const space = new PlantSpace(size)
   reserveMushrooms(space, options.grottos ?? [], data.seed)
-  const stems = stemSpacing(wild, size, p => radiusOf(p.kind, p.scale), radiusOf('fern', .85 + .52))
+  const stems = stemSpacing(wild, size, p => fireRadius(p.kind, p.scale), fireRadius('fern', .85 + .52))
   const slide: Slide<FireSite> = {
     accepted: stems.accepted,
     moved(site, x, z) {
       if (stems.overlaps(site, x, z)) return null
-      const y = rooted(x, z, tallPlant(site.kind), radiusOf(site.kind, site.scale))
+      const y = rooted(x, z, tallPlant(site.kind), fireRadius(site.kind, site.scale))
       if (y === null) return null
       const next = { ...site, x, y, z }
       if (!besidePaths(next) || !clearOfPlates(data, [next], p => fireFootprint(p).reach).length) return null
       return next
     },
   }
-  return yield* seatSteps(wild, landKinds.fire, p => p.kind, firePlantStack, space, slide)
+  return sees(yield* seatSteps(wild, landKinds.fire, p => p.kind, firePlantStack, space, slide))
 }

@@ -254,5 +254,5 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   // The flat picture's embers: the same branch ends, baked (emberLights). As much light in all as the
   // points above give where the shape gives way to the picture; a phone's picture has fewer texels.
   const flatEmbers = (lights: T.Node<'float'>) => FIRE_LIGHT.mul(lights.mul(dusk).mul(mobile ? 0.35 : 0.25))
-  return { material, clock, dusk, flatEmbers }
+  return { material, clock, dusk, leaf, flatEmbers }
 }
