@@ -67,6 +67,11 @@ else if(oY>=lo&&oY<=hi){e=st;}
 return vec4<f32>(s,min(max(0.0,e-s-g),5400.0),gs,g);
 }`)
 
+const cirrusMidUvWgsl = wgslFn(`
+fn cirrusMidUvWgsl(oXZ:vec2<f32>,dXZ:vec2<f32>,h:vec4<f32>,iT:f32)->vec2<f32>{
+return (oXZ+dXZ*(h.x+h.y*0.5))*iT+vec2<f32>(f32(${0.5 - CIRRUS_NEAR}),0.5);
+}`)
+
 const cirrusBlendWgsl = wgslFn(`
 fn cirrusBlendWgsl(o:vec4<f32>,rad:vec3<f32>,tr:f32,vis:f32,oY:f32,lo:f32)->vec4<f32>{
 let rA=1.0-tr;let cA=min(rA*vis,f32(${CIRRUS_OPACITY_CAP}));
@@ -354,7 +359,7 @@ export function createVolumetricCirrus(deps: {
     }) as N).toVar()
     If(hit.y.greaterThan(1), () => {
       const stepDist = hit.y.mul(invSteps).toVar()
-      const w0 = deps.weatherNode.sample(origin.xz.add(direction.xz.mul(hit.x.add(hit.y.mul(0.5)))).mul(uGeo.w).add(vec2(0.5 - CIRRUS_NEAR, 0.5))).level(float(0))
+      const w0 = deps.weatherNode.sample(cirrusMidUvWgsl({ oXZ: origin.xz, dXZ: direction.xz, h: hit, iT: uGeo.w })).level(float(0))
       const prep = (cirrusPrepF16({
         cosA: dot(direction, uDir), w: w0, mW: uAmp.x, cW: uAmp.y, outW: uAmp.z, farF: float(1), gGlow: uAmp.w,
       }) as N).toVar()
