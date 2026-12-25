@@ -46,7 +46,7 @@ import {
   type CyberConfigId,
 } from './params'
 import {
-  BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, LEVIATHAN_SHAPE,
+  BAJA_RADIUS_SCALE, BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, LEVIATHAN_SHAPE,
   cyberHullPoints, cyberShapeFor, levelRun, type CyberShape,
 } from './shape'
 import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
@@ -232,7 +232,7 @@ export function cyberBuildFor(rawConfig: number): CyberConfigBuild {
   switch (config) {
     case CYBER_CONFIG.knobby: {
       const shape = cyberShapeFor(config)
-      const tyreMul = 1.17
+      const tyreMul = BAJA_RADIUS_SCALE
       const baseRadius = shape.wheelRadius * tyreMul
       // Drawing stance: Baja stands on 0.527 m tyres with 0.31 m hub offset over standard ground (0.8615 m).
       const baseRest = CYBER_BAJA_REST_HEIGHT + (baseRadius - shape.wheelRadius)

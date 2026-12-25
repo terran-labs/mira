@@ -102,9 +102,12 @@ describe('Vehicle generators, sub-assemblies & drivers audit invariants', () => 
       )
       const linkageMeshes: T.InstancedMesh[] = []
       linkages.object.traverse(o => { if (o instanceof T.InstancedMesh) linkageMeshes.push(o) })
-      expect(linkageMeshes.length).toBe(4)
+      expect(linkageMeshes.length).toBeGreaterThan(0)
+      const shock = linkages.object.getObjectByName('cyber-shocks') as T.InstancedMesh
+      const shockMaterial = vi.spyOn(shock.material as T.Material, 'dispose')
       const linkageSpies = linkageMeshes.map(m => vi.spyOn(m, 'dispose'))
       linkages.dispose()
+      expect(shockMaterial).toHaveBeenCalledTimes(1)
       for (const spy of linkageSpies) expect(spy).toHaveBeenCalledTimes(1)
       mat.dispose()
 

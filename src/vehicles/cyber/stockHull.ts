@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { cyberArches } from './shape'
 import { buildCyberWindowCutters } from './stockGlassCuts'
+import { roadStudy } from './standardStudy'
 import {
   box,
   carve,
@@ -478,7 +479,7 @@ function archBand(hull: Solid, profile: Pair[], side: number, axle: number, leve
     if (n.dot(new T.Vector2(y - axle, z - shape.hub)) < 0) n.negate()
     let t = Math.min(1, dist[i] / 0.22, (dist[dist.length - 1] - dist[i]) / 0.22)
     t *= t * (3 - 2 * t)
-    const band = 0.02 + 0.048 * t,
+    const band = 0.02 + (shape === stockCladding && roadStudy ? roadStudy.band : 0.048) * t,
       flare = 0.005 + 0.083 * t
     const oy = Math.min(
         2.8 * shape.length + shape.shift - 0.004,
@@ -545,9 +546,10 @@ function foldedRocker(hull: Solid, side: number, shape: CladdingShape): Solid {
     .flatMap(([y, full]) => {
       const h = shape.height
       const heel = 0.05 * (1 - full)
+      const step = shape === stockCladding && roadStudy ? roadStudy.step : .032
       const section = [
         [0.506 + heel, -0.062], [0.482 + heel, 0.008 + 0.015 * full],
-        [0.442 + heel, 0.008 + 0.032 * full], [0.371 + heel, 0.007 + 0.027 * full],
+        [0.442 + heel, 0.008 + step * full], [0.371 + heel, 0.007 + (step - .005) * full],
         [0.347 + heel, -0.042], [0.365 + heel, -0.092],
       ]
       return section.map(([z, rise]) => {

@@ -19,6 +19,7 @@ import type { Game } from '../../../core/Game'
 import { emptyInput } from '../../../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../../core/physics'
 import { detailDistances } from '../../../vehicles/skins/mergeStatic'
+import { lampAxis, lampPoseFor } from '../../../vehicles/effects/lamps'
 import { VEHICLE_KINDS, createVehicle, type VehicleKind } from '../../../vehicles'
 import { vehicleConfigs } from '../../../vehicles/configs'
 import type { Vehicle } from '../../../vehicles/Vehicle'
@@ -52,7 +53,9 @@ const flat: Terrain = {
  */
 function loaded(vehicle: Vehicle): Promise<unknown> {
   const v = vehicle as unknown as { modelReady?: Promise<void>; skin?: { ready?: Promise<void> } | null; model?: { ready?: Promise<void> } }
-  const waits = [v.modelReady, v.skin?.ready, v.model?.ready].filter((p): p is Promise<void> => !!p)
+  // A truck can still be mounting its running gear after the last file arrives.
+  // Measure the wheel contact plane and frame the camera only once that mount settles.
+  const waits = [vehicle.waitForCoveredBody(), v.modelReady, v.skin?.ready, v.model?.ready]
   return Promise.race([Promise.allSettled(waits), new Promise(resolve => setTimeout(resolve, 20000))])
 }
 
@@ -145,22 +148,47 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
       const eyePoint = ride ? ride.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, rest.y + DEFAULT_EYE, 0)
       const hide: THREE.Object3D[] = []
       object.traverse(o => { if (o.userData.hideInRide === true) hide.push(o) })
-      const beams = addHeadlightBeams(object, [-1, 1].map(s => new THREE.Vector3(s * box.max.x * .55, box.min.y + (box.max.y - box.min.y) * .45, box.min.z + .15)))
+      const ground = kind === 'buggy' || kind === 'cyber' || kind === 'omega'
+      // Keep the beams attached to the chassis. Wider tyres and a raised spoiler
+      // change the framing box without moving either lamp.
+      const pose = ground ? lampPoseFor(kind) : null
+      const aim = new THREE.Vector3()
+      const beams = pose
+        ? addHeadlightBeams(vehicle.object, [-1, 1].map(s => new THREE.Vector3(s * pose.x, pose.y, pose.z)),
+          { angle: pose.spread, distance: pose.reach, aim: lampAxis(pose, aim) })
+        : addHeadlightBeams(object, [-1, 1].map(s => new THREE.Vector3(s * box.max.x * .55, box.min.y + (box.max.y - box.min.y) * .45, box.min.z + .15)))
 
-      // Detail: -1 lets the lab camera's distance decide, as in the game; 0 and 1 force it.
+      // Negative one restores distance control. Other values select a discrete level.
       let forced = -1
       let special = 0, time = 0, accumulator = 0
       const controls: LabControl[] = [{
         kind: 'cycle', id: 'game.special', label: 'Special (wings, flight mode)', group: 'Input', options: ['Auto', 'On', 'Off'], index: 0,
         onChange(i) { special = i },
       }]
+      if (ground || kind === 'jet' || kind === 'hovercraft') {
+        const key = 'study1065'
+        const selected = new URLSearchParams(location.search).get(key)
+        controls.unshift({
+          kind: 'cycle', id: 'game.study', label: 'Design', group: 'Body',
+          options: ['Current', 'A', 'B', 'C'],
+          index: selected && /^[123]$/.test(selected) ? Number(selected) : 0,
+          onChange(i) {
+            // A fresh showroom rebuilds the cached templates for the new study.
+            // The lab keeps the current vehicle and configuration in its URL.
+            const url = new URL(location.href)
+            if (i) url.searchParams.set(key, String(i))
+            else url.searchParams.delete(key)
+            location.replace(url)
+          },
+        })
+      }
 
       return {
         object,
         groundY: box.min.y,
-        lods: kind === 'buggy' ? ['Near', 'Mid', 'Far'] : ['Near', 'Far'],
+        lods: ground ? ['Near', 'Mid', 'Far'] : ['Near', 'Far'],
         // The game's own distances at the current quality level (mergeStatic.ts detailDistances).
-        lodDistances: kind === 'buggy' ? [detailDistances().near, detailDistances().far] : [detailDistances().near],
+        lodDistances: ground ? [detailDistances().near, detailDistances().far] : [detailDistances().near],
         setLod(i) { forced = i },
         setColors: (body, accent) => vehicle.setColors(body, accent),
         resetColors: () => vehicle.setColors(colors.body, colors.accent),
@@ -176,9 +204,16 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
           while (accumulator >= FIXED_DT) { step(); accumulator -= FIXED_DT }
           // The stand-in camera sits where the detail choice needs it, in the vehicle's frame.
           if (forced === 0) eye.position.copy(vehicle.object.position)
-          else if (forced > 0) eye.position.copy(vehicle.object.position).setX(kind === 'buggy' && forced === 1 ? 60 : FAR)
+          else if (forced > 0) eye.position.copy(vehicle.object.position).setX(ground && forced === 1 ? detailDistances().near * 2 : FAR)
           else object.worldToLocal(ctx.camera.getWorldPosition(eye.position))
+          // The studio beams and the model's actual lamp faces use separate scenes.
+          game.scene.userData.headlightLevel = state.headlights ? 1 : 0
           vehicle.update(dt, accumulator / FIXED_DT)
+          if (kind === 'buggy' && state.headlights) {
+            // The Buggy's landing distance can be tuned while the lab is open.
+            lampAxis(lampPoseFor(kind), aim)
+            for (const light of beams.lights) light.target.position.copy(light.position).add(aim)
+          }
           beams.update(state)
         },
         cockpit: { eye: eyePoint, hide },

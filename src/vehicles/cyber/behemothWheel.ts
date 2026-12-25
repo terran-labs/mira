@@ -1,9 +1,21 @@
 import { Euler, Group, Quaternion, Vector3 } from 'three/webgpu'
 import { buildCyberWheel } from './stockHardware'
 import type { Point } from '../omega/stockGeometry'
+import { sweptSpokes } from '../skins/spokes'
+
+import { take } from '../skins/study1065'
+const patterns = {
+  // A deep web with an exposed outer fastener ring.
+  1: { count: 6, width: .32, dish: .21, sweep: 0, split: false, bolts: 12 },
+  // Paired swept forks and a fine ring.
+  2: { count: 7, width: .085, dish: .135, sweep: -.12, split: true, bolts: 14 },
+  // Five wide scoops with an offset ridge.
+  3: { count: 5, width: .39, dish: .17, sweep: .29, split: false, bolts: 10 },
+}
+const study = take === '1' || take === '2' || take === '3' ? patterns[take] : null
 
 /** Behemoth and Leviathan share the authored beadlock wheel. The mount sets its scale for each chassis. */
-export function buildCyberBehemothWheel() {
+export function buildCyberBehemothWheel(profile = false) {
   const hw = 0.175, rim = 0.228, radius = 0.45
   return buildCyberWheel(hw, rim, (spin, face, lathe) => {
     const axle = new Vector3(1, 0, 0)
@@ -31,6 +43,23 @@ export function buildCyberBehemothWheel() {
       [rim - 0.026, face - 0.016], [rim - 0.024, face + 0.01],
       [rim + 0.016, face + 0.01], [rim + 0.018, face - 0.008],
     ], 24)
+    if (profile && study) {
+      for (const sections of sweptSpokes(rim, face, study)) spin.rings('CyberAlloy', sections, 25)
+      lathe('CyberRotor', [[rim - .017, face + .009], [rim - .013, face + .014],
+        [rim + .003, face + .014], [rim + .006, face + .009]], 32)
+      for (let i = 0; i < study.bolts; i++) {
+        const a = (i + .5) * tau / study.bolts
+        const r = rim - .005
+        const ring = (x: number, size: number) => Array.from({ length: 6 }, (_, j): Point => {
+          const theta = a + j * tau / 6
+          return [x, r * Math.sin(a) + size * Math.sin(theta), r * Math.cos(a) + size * Math.cos(theta)]
+        })
+        spin.rings('CyberAlloy', [ring(face + .012, .008), ring(face + .02, .006)], 0)
+      }
+      lathe('CyberAlloy', [[0, face - .038], [.07, face - .04], [.067, face + .01],
+        [.047, face + .021], [.029, face + .021], [.024, face + .012], [0, face + .012]], 12)
+      return
+    }
     const spokeLength = rim - 0.068
     for (let k = 0; k < 6; k++) {
       for (const side of [-1, 1]) {
@@ -46,10 +75,12 @@ export function buildCyberBehemothWheel() {
 }
 
 let shared: Group | undefined
+let trial: Group | undefined
 /**
  * The one Behemoth and Leviathan wheel scene, built once: the trucks mount it (cyberVariant), and
  * the loading cover reads its tyre's contact points from it (treadWarm.ts) without building a body.
  */
-export function cyberBajaWheel(): Group {
+export function cyberBajaWheel(behemoth = false): Group {
+  if (behemoth && study) return trial ??= new Group().add(...buildCyberBehemothWheel(true))
   return shared ??= new Group().add(...buildCyberBehemothWheel())
 }
