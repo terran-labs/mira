@@ -193,7 +193,7 @@ describe('Live festive Glacial Yeti village camp & wardrobe invariants (#1264)',
         expect(mat.normalMap).toBeNull()
 
         const g = node.geometry
-        for (const attr of Object.values(g.attributes)) {
+        for (const attr of Object.values(g.attributes) as THREE.BufferAttribute[]) {
           for (let i = 0; i < attr.array.length; i++) {
             expect(Number.isFinite(attr.array[i])).toBe(true)
           }
@@ -279,7 +279,7 @@ describe('Live festive Glacial Yeti village camp & wardrobe invariants (#1264)',
       for (const inv of mesh.skeleton.boneInverses) {
         expect(inv.elements.every(Number.isFinite)).toBe(true)
       }
-      for (const attr of Object.values(mesh.geometry.attributes)) {
+      for (const attr of Object.values(mesh.geometry.attributes) as THREE.BufferAttribute[]) {
         for (let i = 0; i < attr.array.length; i++) {
           expect(Number.isFinite(attr.array[i])).toBe(true)
         }

@@ -56,14 +56,14 @@ import { iceOrLand } from './habitat'
 import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
-import { keystoneCelebrationFor } from '../celebrations'
-import { createYetiCelebrationWardrobe, type YetiWardrobeTarget } from './yetiCelebration'
 import { carryPose, ride, transferTime } from './yetiCarry'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
+import { keystoneCelebrationFor } from '../celebrations'
+import { createYetiCelebrationWardrobe, type YetiWardrobeTarget } from './yetiCelebration'
 
 /** How far off a resident is drawn, metres, before the quality level's scale. They are large and pale on a pale world. */
 const DRAWN = 230, DRAWN_MOBILE = 150
