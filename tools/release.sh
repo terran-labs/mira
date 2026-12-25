@@ -424,6 +424,9 @@ settle() { : >>"$3"; node tools/settle-gate.mjs "$@"; }
 # while it is set, for any reason, rolls back.
 DEPLOYED=""
 STAGING_DEPLOYED=""
+# Set at each place this script really ends well. On an unset variable the shell on macOS stops the
+# script but hands the exit trap 0, so a release that died halfway read as rc=0 (#1103).
+FINISHED=""
 
 roll_back_staging() {
   echo "Rolling staging back to Worker version $STAGING_PREV_VERSION (build $STAGING_LIVE_ID)." >&2
@@ -474,6 +477,10 @@ roll_back() {
 on_exit() {
   status=$?
   trap - EXIT
+  if [ "$status" -eq 0 ] && [ -z "${FINISHED:-}" ]; then
+    status=1
+    printf '\nRELEASE DID NOT FINISH: the script stopped before its end; the reason is above. Check what is live before running it again.\n' >&2
+  fi
   if [ -n "$STAGING_DEPLOYED" ]; then
     trap '' INT TERM
     roll_back_staging || true
@@ -660,7 +667,7 @@ else
     fi
     echo "Promote only on the owner's approval of $CALVER in their own words:"
     echo "  tools/release.sh <n> \"$NOTE\" --promote $ID --approved $CALVER --approval \"<their words>\""
-    exit 0
+    FINISHED=1; exit 0
   fi
   fi
   if [ -n "$STAGE_ONLY" ]; then
@@ -668,7 +675,7 @@ else
     echo
     echo "STAGING OK: $MILESTONE ($COMMIT) frozen as $ID passed on the staging Worker. Production was not touched; nothing was recorded or tagged."
     echo "Note: this repointed ../Syn3h-stable/current at $ID."
-    exit 0
+    FINISHED=1; exit 0
   fi
   if [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then
     machine running
@@ -757,7 +764,7 @@ if [ -n "$DRY" ]; then
   echo
   echo "DRY RUN OK: $MILESTONE ($COMMIT) frozen as $ID is deployable. Nothing was deployed or tagged."
   echo "Note: this repointed ../Syn3h-stable/current at $ID."
-  exit 0
+  FINISHED=1; exit 0
 fi
 
 # --- Primary public acceptance ---------------------------------------------------------------
@@ -861,3 +868,4 @@ fi
 
 # Last, so every other step has run: a release whose archive failed ends in failure.
 [ -z "${ARCHIVE_FAILED:-}" ] || { echo "release-$N is live but $CALVER is NOT stored in R2: run the archive command above before the next release." >&2; exit 1; }
+FINISHED=1
