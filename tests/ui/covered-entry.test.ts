@@ -1048,6 +1048,25 @@ it('kicks off prefetchEntryFleet when Play enters waitForEntryWorld', async () =
   await waiting
 })
 
+it('builds no shader and lifts no cover until the entered ground has its files (#926)', async () => {
+  let arrived!: () => void
+  const entryGround = vi.fn(() => new Promise<void>(resolve => { arrived = resolve }))
+  const precompile = vi.fn(async () => {})
+  const status = { setAttribute: vi.fn(), remove: vi.fn() }
+  vi.stubGlobal('document', { createElement: () => status })
+  const shell = Object.assign(Object.create(Shell.prototype), {
+    bottomStack: { isConnected: true, append: vi.fn() }, ground: { entryGround }, game: { precompile },
+  })
+  const warming = shell.warmEntryGraphics()
+  await Promise.resolve()
+  expect(entryGround).toHaveBeenCalledOnce()
+  expect(precompile).not.toHaveBeenCalled()
+  arrived()
+  await warming
+  expect(precompile).toHaveBeenCalledOnce()
+  expect(status.remove).toHaveBeenCalledOnce()
+})
+
 it('starts prefetchEntryFleet at descent start and hands straight to clearCinematicPose(0.9) without a 1.2 s settle stall (#151)', async () => {
   const { shell, galaxy } = flight()
   const prefetchEntryFleet = vi.fn()

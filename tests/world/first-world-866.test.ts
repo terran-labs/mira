@@ -62,11 +62,11 @@ afterEach(() => {
 })
 
 describe('an entry before the first world is ready', () => {
-  function open(planet = 'volcanic', seed = 4711) {
+  function open(planet = 'volcanic', seed = 4711, fetchGround?: () => void) {
     vi.stubGlobal('Worker', FakeWorker)
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     applyPlanet(planet, seed, { nameSeed: 9, source: 'preset' })
-    return new FirstWorld()
+    return new FirstWorld(fetchGround)
   }
 
   it('a tap on another world is entered on that world, built once', async () => {
@@ -125,6 +125,31 @@ describe('an entry before the first world is ready', () => {
     expect(await world).toMatchObject({ planet: 'archipelago', seed: 31337, groundFor: 31337 })
     expect(log.begun).toHaveLength(1)
     expect(FakeWorker.made).toHaveLength(1)
+  })
+
+  it('fetches the ground photographs of the tapped world from the tap on, and none for a world only on show (#926)', async () => {
+    const asked: string[] = []
+    const first = open('volcanic', 4711, () => { asked.push(currentPlanet().id) }), { log, steps } = builder()
+    const world = first.build({} as Game, steps)
+    latest().answer()
+    await vi.waitFor(() => expect(log.begun).toHaveLength(1))
+    expect(asked).toEqual([])
+    first.choose(tap('archipelago'))
+    expect(asked).toEqual(['archipelago'])
+    latest().answer()
+    await world
+    expect(asked).toEqual(['archipelago'])
+  })
+
+  it('asks again once the device has said how many textures it gives, for a tap or a reload that came before (#926)', async () => {
+    const asked: string[] = []
+    const first = open('volcanic', 4711, () => { asked.push(currentPlanet().id) }), { steps } = builder()
+    first.hurry()
+    expect(asked).toEqual([])
+    const world = first.build({} as Game, steps)
+    expect(asked).toEqual(['volcanic'])
+    latest().answer()
+    await world
   })
 
   it('a world setting changed in the lobby is in the world that opens', async () => {

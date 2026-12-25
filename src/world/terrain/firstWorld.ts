@@ -66,6 +66,9 @@ export class FirstWorld {
     this.settling = setTimeout(() => this.follow(), SETTLE_MS)
   })
 
+  /** `fetchGround`: start on the files of the ground the settings now describe (#926). Only for a world somebody waits to enter. */
+  constructor(private readonly fetchGround: () => void = () => {}) {}
+
   /** Somebody waits to enter: finish fast. */
   hurry(): void { this.waiting = true }
 
@@ -83,6 +86,7 @@ export class FirstWorld {
       apply()
     } finally { this.choosing = false }
     this.follow()
+    this.fetchGround()
   }
 
   /** A frame for the lobby between two parts of the start. None once somebody waits. */
@@ -98,6 +102,8 @@ export class FirstWorld {
   async build<T>(game: Game, steps: WorldSteps<T>): Promise<T> {
     const start = performance.now()
     let dropped = 0
+    // Again for a lava world: only now has the device said how many textures it gives.
+    if (this.waiting) this.fetchGround()
     try {
       for (;;) {
         this.follow()
