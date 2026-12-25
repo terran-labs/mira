@@ -1473,7 +1473,9 @@ export class PostChain {
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
     const cloudHighRes = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
     const cloudTemporal = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudTemporal, preset) : P.postCloudTemporal.value)
-    const cloudCheckerboard = cloudTemporal && cloudLook >= 2 && postValue(P.postCloudCheckerboard, preset)
+    // Motion-stability gate: 2x2 checkerboard runs only at >= 0.45x (Desktop Cinematic/Ultra 0.5x -> 1/16
+    // pixels/frame). Sub-0.45x phone/medium buffers stay full-grid with true tHit + wind-advected reprojection.
+    const cloudCheckerboard = cloudTemporal && cloudLook >= 2 && cloudScale >= 0.45 && postValue(P.postCloudCheckerboard, preset)
     const cloudHitReproject = cloudTemporal && cloudLook >= 2 && (cloudCheckerboard || postValue(P.postCloudHitReproject, preset))
     const cloudShafts360 = effects && postValue(P.postCloudShafts360, preset)
     const cloudAdaptive = !!cloudLook && postValue(P.postCloudAdaptive, preset)
@@ -1594,7 +1596,8 @@ export class PostChain {
       if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
       if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
       if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false
-      if (raw.cloudHitReproject !== latched.cloudHitReproject || raw.cloudCheckerboard !== latched.cloudCheckerboard || raw.cloudChromaClamp !== latched.cloudChromaClamp || raw.cloudAdaptive !== latched.cloudAdaptive) return false
+      if ((raw.cloudHitReproject && !latched.cloudHitReproject) || (raw.cloudCheckerboard && !latched.cloudCheckerboard)) return false
+      if (raw.cloudChromaClamp !== latched.cloudChromaClamp || raw.cloudAdaptive !== latched.cloudAdaptive) return false
     }
     // The painted deck (sky.paintedDeck, issue 954) is the sun mask's cloud field where the march is off, so it
     // is compared outside the clouds block: a kept graph with another look would cover the sun with clouds the

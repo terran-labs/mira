@@ -581,16 +581,14 @@ export class CloudTemporal extends Node {
       const maxFullUv = vec2(1).sub(halfFull).toVar()
       const isFullFrame = fullFrameU.greaterThan(0.5).toVar()
 
-      // Cheap 4-tap coarse empty-sky check (~75-85% of screen skips all resolve work).
+      // Cheap 4-tap coarse empty-sky check on current march (~75-85% of screen skips all resolve work).
       const mHalf = invMarch.mul(0.5).toVar()
       const q00 = marchColor.sample(p.add(vec2(mHalf.x.negate(), mHalf.y.negate()))).level(0)
       const q10 = marchColor.sample(p.add(vec2(mHalf.x, mHalf.y.negate()))).level(0)
       const q01 = marchColor.sample(p.add(vec2(mHalf.x.negate(), mHalf.y))).level(0)
       const q11 = marchColor.sample(p.add(vec2(mHalf.x, mHalf.y))).level(0)
       const qPeak: N = max(max(q00, q10), max(q01, q11)).toVar()
-      const histQuick = vec4(0).toVar()
-      If(this.valid.greaterThan(0.5), () => { histQuick.assign(this.history.sample(p).level(0)) })
-      const anyCloud = max(max(qPeak.a, max(qPeak.r, max(qPeak.g, qPeak.b))), max(histQuick.a, max(histQuick.r, max(histQuick.g, histQuick.b)))).toVar()
+      const anyCloud = max(qPeak.a, max(qPeak.r, max(qPeak.g, qPeak.b))).toVar()
 
       const outColor = vec4(0, 0, 0, 0).toVar()
       const outMeta = vec4(CLOUD_NO_HIT * invDepthRange, 0, 0, 1).toVar()
