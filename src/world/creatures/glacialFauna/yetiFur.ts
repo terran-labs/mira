@@ -272,10 +272,13 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
           } else {
             // Sweep back in the tangent plane. With the comb's tip lift
             // the ends rise about 25 degrees from the scalp.
-            nape.set(-1, 0, .25 * side + .12 * curl)
+            // A straight sweep towards the nape is end-on from behind.
+            // Let each side curl across the dome from an off-centre whorl.
+            const whorl = Math.sign(p.z + .023 + .009 * curl)
+            nape.set(-.74, 0, whorl * (.9 + .25 * curl))
             nape.addScaledVector(n, -nape.dot(n)).normalize().addScaledVector(n, .205)
             along.lerp(nape, tuft).normalize()
-            len = THREE.MathUtils.lerp(len, length * (.8 * variation + .09 * curl), tuft)
+            len = THREE.MathUtils.lerp(len, length * (.6 * variation + .084 * curl), tuft)
             // Keep one point visible from behind the bowed head.
             hair.reverseFork = tuft > .33
           }
@@ -323,6 +326,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       if (hair.level) {
         hair.spread = width * (ctx.mobile ? 3.24 : 2.51) * (brow ? .7 : 1)
         hair.spread *= 1 - (downy ? .44 : .21) * back
+        if (!downy) hair.spread *= 1 - .24 * crest(p, n)
         hair.lift *= brow ? 1.12 : .65 - .15 * back
         hair.flare *= .45
       }
