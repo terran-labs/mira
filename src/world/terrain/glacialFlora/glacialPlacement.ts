@@ -11,6 +11,7 @@ import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import { GroveSpacing, grovePoints, groveQuotas, groundHabitat, planGroves, planLoners, type GrovePoint, type Habitat } from '../groves'
 import type { HeightSampler } from '../sampler'
 import type { GlacialSpeciesKind } from './glacialSpecies'
+import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 export interface PlacedGlacialPlant {
   x: number
@@ -92,7 +93,17 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const flowerCeiling = seaDatum + (summit - seaDatum) * 0.9
 
   // Build compact exclusion discs (monument, caves, space bases + ramps, arch piers, pools)
-  const excl: { x: number; z: number; r2: number }[] = []
+  type Disc = { x: number; z: number; r2: number }
+  const excl: Disc[] = []
+  // What a base stands on, and the whole lot round it, which was kept bare until #542.
+  const built: Disc[] = [], yards: Disc[] = []
+  const within = (discs: readonly Disc[], x: number, z: number): boolean => {
+    for (let i = 0; i < discs.length; i++) {
+      const dx = wrapDelta(x, discs[i].x, size), dz = wrapDelta(z, discs[i].z, size)
+      if (dx * dx + dz * dz < discs[i].r2) return true
+    }
+    return false
+  }
   if (data.monument) {
     const r = data.monument.radius + 6
     excl.push({ x: data.monument.x, z: data.monument.z, r2: r * r })
@@ -102,8 +113,8 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     excl.push({ x: c.x, z: c.z, r2: r * r })
   }
   for (const sb of data.spaceBases ?? []) {
-    const r = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + GLACIAL_SPACE_BASE_MARGIN
-    excl.push({ x: sb.x, z: sb.z, r2: r * r })
+    for (const d of spaceBaseDiscs(sb)) built.push({ x: d.x, z: d.z, r2: (d.r + GLACIAL_SPACE_BASE_MARGIN) ** 2 })
+    yards.push({ x: sb.x, z: sb.z, r2: (Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + GLACIAL_SPACE_BASE_MARGIN) ** 2 })
     if (sb.featured) excl.push({ x: sb.featured.x, z: sb.featured.z, r2: 38 * 38 })
   }
   for (const a of data.arches ?? []) {
@@ -135,11 +146,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       const dz = wrapDelta(z, spawns[i].z, size)
       if (dx * dx + dz * dz < padR2) return true
     }
-    for (let i = 0; i < excl.length; i++) {
-      const dx = wrapDelta(x, excl[i].x, size)
-      const dz = wrapDelta(z, excl[i].z, size)
-      if (dx * dx + dz * dz < excl[i].r2) return true
-    }
+    if (within(excl, x, z)) return true
     if (nearCavern(data, x, z, 10)) return true
     if (roads.length > 0) {
       for (let i = 0; i < roads.length; i++) {
@@ -161,26 +168,34 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const out: PlacedGlacialPlant[] = []
   const n = { x: 0, y: 1, z: 0 }
   const random = rng(seed)
+  // Every plant's place comes off one run of dice, so one plant more would move all that come after it. What
+  // grows in a yard therefore rolls its own and is added last, and the rest of the planet stays as it was: the
+  // Yeti family plans its walk round these trunks.
+  const yard: PlacedGlacialPlant[] = []
+  const yardDice = (x: number, z: number, cx: number, cz: number, salt: number) => within(yards, x, z) ? rng(hash2(cx, cz, seed ^ salt)) : null
   // Grow a bell on the sheltered side of a clump. Recheck its own footprint
   // so a permitted parent can never reach across a pad or graded approach.
-  function chimes(x: number, z: number, angle: number, distance: number) {
+  function chimes(x: number, z: number, angle: number, distance: number, own: (() => number) | null) {
     x = wrapCoord(x + Math.cos(angle) * distance, size)
     z = wrapCoord(z + Math.sin(angle) * distance, size)
     const y = sampler.heightAt(x, z)
     if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling || isExcluded(x, z, y)) return
+    // A bell of a clump outside never came up in a yard.
+    if (!own && within(yards, x, z)) return
     sampler.normalAt(x, z, n)
     if (n.y < 0.82) return
-    const height = 0.73 + 0.47 * random()
-    out.push({
+    const dice = own ?? random, height = 0.73 + 0.47 * dice()
+    const bell: PlacedGlacialPlant = {
       kind: 'chimes',
       x,
       y: y - 0.13 * height,
       z,
-      yaw: random() * 2 * Math.PI,
+      yaw: dice() * 2 * Math.PI,
       girth: height,
       height,
-      tint: 0.91 + 0.17 * random(),
-    })
+      tint: 0.91 + 0.17 * dice(),
+    }
+    if (!within(built, x, z)) (own ? yard : out).push(bell)
   }
   const reachSq = (data.layout.islandRadius * 1.28) ** 2
 
@@ -215,11 +230,13 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
 
       const h2 = hash2(cx, cz, seed + 31)
       const scale = lerp(0.74, 1.32, unit(h2))
-      const girth = scale * lerp(0.88, 1.14, random())
-      const yaw = random() * Math.PI * 2
+      const own = yardDice(x, z, cx, cz, 0x7961), dice = own ?? random, clear = !within(built, x, z)
+      if (own && !clear) continue
+      const girth = scale * lerp(0.88, 1.14, dice())
+      const yaw = dice() * Math.PI * 2
       const tint = lerp(0.9, 1.08, unit(hash2(cx, cz, seed + 53)))
 
-      out.push({
+      if (clear) (own ? yard : out).push({
         x,
         y: y - 0.35 * scale,
         z,
@@ -229,7 +246,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
         tint,
         kind: 'bristlecone',
       })
-      if (random() < 0.3) chimes(x, z, yaw + 2.4, 4.6)
+      if (dice() < 0.3) chimes(x, z, yaw + 2.4, 4.6, own)
     }
   }
 
@@ -264,11 +281,13 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
 
       const h2 = hash2(cx, cz, seed + 89)
       const scale = lerp(0.8, 1.38, unit(h2))
-      const girth = scale * lerp(0.92, 1.12, random())
-      const yaw = random() * Math.PI * 2
+      const own = yardDice(x, z, cx, cz, 0x7262), dice = own ?? random, clear = !within(built, x, z)
+      if (own && !clear) continue
+      const girth = scale * lerp(0.92, 1.12, dice())
+      const yaw = dice() * Math.PI * 2
       const tint = lerp(0.92, 1.08, unit(hash2(cx, cz, seed + 107)))
 
-      out.push({
+      if (clear) (own ? yard : out).push({
         x,
         y: y - 0.1 * scale,
         z,
@@ -278,7 +297,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
         tint,
         kind: 'sunrose',
       })
-      if (random() < 0.72) chimes(x, z, yaw, 3.1 * scale)
+      if (dice() < 0.72) chimes(x, z, yaw, 3.1 * scale, own)
     }
   }
 
@@ -290,7 +309,8 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       out[i] = out[j]
       out[j] = swap
     }
-    out.length = GLACIAL_MAX_PLANTS
+    // Shuffled, so the yards' share can come off the end without baring any one place.
+    out.length = Math.max(0, GLACIAL_MAX_PLANTS - yard.length)
   }
   // Groves (#1056). The grid plan above is today's, and its total is the budget: the same plants,
   // gathered. Nothing below can plant more than `budget`, whatever GLACIAL_GROVE is tuned to.
@@ -300,6 +320,8 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     out.length = 0
     const groveSeed = subSeed(seed, 0x67726f76) // 'grov'
     const heightAt = (x: number, z: number) => sampler.heightAt(x, z)
+    // A grove keeps off a base's whole lot. What grows in the yard is the grid's (#542), added last.
+    const barred = (x: number, z: number, y: number): boolean => within(yards, x, z) || isExcluded(x, z, y)
     const windX = data.layout.windX,
       windZ = data.layout.windZ
     const habitat: Habitat = { slope: 0, hollow: 0, lee: 0, bench: 0 }
@@ -341,7 +363,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       const y = sampler.heightAt(x, z)
       if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + 0.6 || y > flowerCeiling) return 0
       groundHabitat(heightAt, x, z, 14, windX, windZ, habitat)
-      if (habitat.slope > 0.45 || isExcluded(x, z, y)) return 0
+      if (habitat.slope > 0.45 || barred(x, z, y)) return 0
       const hollow = habitat.hollow <= 0 ? 0 : habitat.hollow >= 2.5 ? 1 : habitat.hollow / 2.5
       const lee = habitat.lee > 0 ? habitat.lee : 0
       const worth = 0.12 + 0.3 * lee + 0.3 * hollow + 0.3 * habitat.bench + 0.4 * bankAt(x, z) + 0.22 * marginAt(x, z)
@@ -356,7 +378,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       if (!spacing.fits(x, z, 2.4 * girth)) return false
       // Bristlecones belong to the rock. On the glacier itself fewer take.
       if (unit(hash2(roll, 11, groveSeed)) > 0.75 && sampleGlacialField(x, z, size, phases) > 0.56) return false
-      if (sampler.normalAt(x, z, n).y < 0.72 || isExcluded(x, z, y)) return false
+      if (sampler.normalAt(x, z, n).y < 0.72 || barred(x, z, y)) return false
       spacing.add(x, z, 2.4 * girth)
       const yaw = unit(hash2(roll, 13, groveSeed)) * Math.PI * 2
       out.push({ x, y: y - 0.35 * scale, z, yaw, girth, height: scale, tint: lerp(0.9, 1.08, unit(hash2(roll, 14, groveSeed))), kind: 'bristlecone' })
@@ -373,7 +395,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       if (!spacing.fits(x, z, room)) return false
       // Sunroses belong to the ice. On bare rock fewer open.
       if (!bell && unit(hash2(roll, 22, groveSeed)) > 0.75 && sampleGlacialField(x, z, size, phases) < 0.18) return false
-      if (sampler.normalAt(x, z, n).y < (bell ? 0.82 : 0.78) || isExcluded(x, z, y)) return false
+      if (sampler.normalAt(x, z, n).y < (bell ? 0.82 : 0.78) || barred(x, z, y)) return false
       spacing.add(x, z, room)
       const yaw = unit(hash2(roll, 25, groveSeed)) * Math.PI * 2
       const tint = bell ? 0.91 + 0.17 * unit(hash2(roll, 26, groveSeed)) : lerp(0.92, 1.08, unit(hash2(roll, 26, groveSeed)))
@@ -416,5 +438,5 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       if (unit(hash2(p.roll, 41, groveSeed)) < 0.6 ? tree(p.x, p.z, lerp(0.66, 1.05, unit(hash2(p.roll, 42, groveSeed))), p.roll) : flower(p.x, p.z, p.roll)) lone++
     }
   }
-  return out
+  return out.concat(yard.slice(0, GLACIAL_MAX_PLANTS - out.length))
 }

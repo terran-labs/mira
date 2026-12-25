@@ -58,7 +58,10 @@ export interface LinkStart {
   readonly asks: boolean
   /** The planet whose card the lobby opens by itself. Undefined for a link that names a room or a world of its own, or no animal of its planet. */
   readonly card?: RecipeId
-  /** One line for a planet's card: who lives there and what the link does. Only the link's planet, and only until its start is used. */
+  /**
+   * One line for a planet's card: who lives there. Only the link's planet, and only until its start is used. The card's button to them
+   * leads to the planet's own public world, where they do live; a new world has a seed of its own, and may be without them.
+   */
   says(planet: string): string | undefined
   /**
    * Whether the place this tab saved is restored at an arrival. `saved` does the restoring. On a page that opened a link that
@@ -81,7 +84,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   return {
     asks: animal !== undefined,
     card,
-    says: on => card !== undefined && on === card && !taken ? `${its!.lives} here. Enter a world and you start beside them.` : undefined,
+    says: on => card !== undefined && on === card && !taken ? `${its!.lives} here.` : undefined,
     orSaved: saved => {
       // Restored already, the later of the two arrival paths asks again and is told the same.
       if (animal !== undefined && !restored && (taken || !reloaded)) return false

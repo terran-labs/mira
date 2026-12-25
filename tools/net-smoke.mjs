@@ -645,22 +645,34 @@ try {
   await b.waitForFunction((id) => window.miraNet.players.get(id)?.colors[0] === '#ff2200', idA, { timeout: 5000 }).catch(() => {})
   const infoA = await b.evaluate((id) => window.miraNet.players.get(id), idA)
   check('vehicle kind and colours reach B', infoA?.kind === 'buggy-syn3h' && infoA.colors[0] === '#ff2200' && infoA.colors[1] === '#00ffcc', infoA)
-  // Put B behind A, looking at it, so A's tag is on B's screen. 24 m back: at 14 the tag stood
+  // Put B in front of A, looking back at it, so A's tag is on B's screen. 24 m off: at 14 the tag stood
   // up by the heading line and the gear's explanation, which labels keep clear of by design
   // (the left column's hard areas), and hid or showed depending on where the camera settled.
+  // In front is the way the landing faces, which is chosen for its open ground, and B shoots from here
+  // again in the bot step. A fixed 24 m along +z put B against a ramp of the base on Kalraith, and every
+  // shot at the bot struck the ramp (25 December 2026).
   await a.evaluate(() => { const s = window.mira.terrain.spawnPoint(0); window.mira.player.teleport(s.position, 0) })
-  await b.evaluate(() => {
+  const parkedB = await b.evaluate(() => {
     const s = window.mira.terrain.spawnPoint(0)
-    s.position.z += 24
+    s.position.x -= 24 * Math.sin(s.heading)
+    s.position.z -= 24 * Math.cos(s.heading)
     s.position.y = window.mira.terrain.heightAt(s.position.x, s.position.z) + 1.5
-    window.mira.player.teleport(s.position, 0)
+    window.mira.player.teleport(s.position, s.heading + Math.PI)
     window.mira.camera?.clearCinematicPose?.(0)
+    return { x: s.position.x, y: s.position.y, z: s.position.z }
   })
   const tagged = await settle(() => b.evaluate(() => [...document.querySelectorAll('.mira-nametags div')].map((d) => ({ text: d.textContent, display: d.style.display, opacity: d.style.opacity }))),
     (tags) => tags.some((t) => t.text.startsWith('Alice') && t.display === 'block' && Number(t.opacity) > 0.5))
   const tag = tagged.value
   check('B shows a name tag for A', tag.some((t) => t.text.startsWith('Alice') && t.display === 'block' && Number(t.opacity) > 0.5), { tag, waitedMs: tagged.waitedMs })
   await b.screenshot({ path: shot })
+  // Dropped from 1.5 m, B must come to rest level and where it was put. Something it was dropped against
+  // pushes it aside and then stands in its line of fire: say so here, not as a shot that missed.
+  const rest = (await settle(() => b.evaluate((put) => {
+    const { body } = window.mira.player, p = body.translation(), q = body.rotation(), v = body.linvel()
+    return { put, at: p, moved: +Math.hypot(p.x - put.x, p.z - put.z).toFixed(2), fell: +(put.y - p.y).toFixed(2), up: +(1 - 2 * (q.x * q.x + q.z * q.z)).toFixed(3), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2) }
+  }, parkedB), (r) => r.fell > 0.3 && r.speed < 0.1)).value
+  check('B stands level where it was put, on open ground', rest.fell > 0.3 && rest.speed < 0.1 && rest.moved < 0.4 && rest.up > 0.95, rest)
   })
 
   // 8. Hidden tab heartbeat.
@@ -694,7 +706,10 @@ try {
   await a.evaluate(() => {
     const s = window.mira
     const p = s.terrain.spawnPoint(0)
-    p.position.x += 20
+    // To the side of the landing: B stands in front of it (step 7) and shoots at the bot on it, so A,
+    // a quarter turn away whichever way the landing faces, is never in the line.
+    p.position.x += 20 * Math.cos(p.heading)
+    p.position.z -= 20 * Math.sin(p.heading)
     p.position.y = s.terrain.heightAt(p.position.x, p.position.z) + 1.5
     s.player.teleport(p.position, 0)
     s.params.set('bots.canDrive', false); s.params.set('bots.tagBeams', false); s.params.set('bots.gameGear', false)
