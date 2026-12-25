@@ -3,7 +3,7 @@
  *
  * Bugs these catch:
  * 1. Harsh high-pitched airborne buzzing/whining when holding throttle in midair on Buggy,
- *    Cyber, Hovercraft, Jet, or Omega.
+ *    Cyber, Hovercraft or Omega.
  * 2. A motor as loud in the air as on the ground at full throttle, or silent there.
  * 3. Hovercraft pulsing during ordinary driving (#741).
  * 4. Single-frame audio snaps when transitioning between ground and air.
@@ -297,7 +297,7 @@ describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
     const { context, output } = fakeEngineContext()
     const engine = new Engine(context, output)
     // The engine's own nodes by name, so adding a node to the voice does not move them.
-    const { toneFilter, pulseDepth, tone, roar } = engine as unknown as { toneFilter: BiquadFilterNode; pulseDepth: GainNode; tone: GainNode; roar: GainNode }
+    const toneFilter = engine['toneFilter'], pulseDepth = engine['pulseDepth'], tone = engine['tone'], roar = engine['roar']
     try {
       const drive = { kind: 'buggy-syn3h', speed: 45, throttle: 1, wings: false }
       engine.update({ ...drive, airborne: false }, true, 1.0)

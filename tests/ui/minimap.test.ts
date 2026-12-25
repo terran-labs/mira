@@ -102,6 +102,11 @@ describe('people and bots on the minimap', () => {
   })
 })
 
+it('lifts a dark vehicle colour until its mark shows on the dark map', () => {
+  const light = (hex: string) => [1, 3, 5].reduce((sum, i) => sum + parseInt(hex.slice(i, i + 2), 16), 0)
+  expect(light(markColor('#0d0d40'))).toBeGreaterThan(light('#0d0d40'))
+})
+
 describe("the map shows the world's own colours", () => {
   const flat = (colour: number, liquid: 'lava' | 'water' | null = null) => heightPixels({ size: 600, heightAt: () => 0, mapColourAt: () => colour, liquidKindAt: () => liquid }, 4)
   const rgb = (p: Uint8ClampedArray) => [p[0], p[1], p[2]]

@@ -1,7 +1,7 @@
 /**
  * The lobby's planet card (src/ui/galaxy/PlanetTooltip.ts, issue #411). Bugs these catch: the
- * card showing in production, where the setting is off; lingering over a descent; covering the
- * planet it describes or hanging off the screen; and a card for a world that has none.
+ * card showing with its setting off; lingering over a descent; covering the planet it describes
+ * or hanging off the screen; and a card for a world that has none.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {

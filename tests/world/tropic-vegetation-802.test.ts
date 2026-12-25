@@ -217,7 +217,7 @@ describe('Tropic procedural vegetation (#802)', () => {
     }
   })
 
-  it('loads lazily on Tropic only, respects Desktop vs Phone budgets, and disposes cleanly', () => {
+  it('loads on Tropic only, after entry, never draws past its room, and leaves nothing behind', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
 

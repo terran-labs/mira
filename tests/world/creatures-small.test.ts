@@ -3,15 +3,15 @@ import { CREATURE_ACTIVITIES, planCreatures } from '../../src/world/creatures/pl
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { lookout, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { worldFaunaCover } from '../../src/world/creatures/worldFauna/cover'
-import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
+import { WATER, sierraWorld } from './sierraWorlds'
 
 // What a player would see as a bug in Alpine's small animals (#762): one that stands on its
 // spot forever, a paw that skates or a leg that cannot reach it, a body or paw that jumps, an
 // animal in the lake or on the arrival pad, or two players seeing it in different places.
 // Small feet step fast, so the clock is sampled finely enough to see every swing.
-// Two seeds at revision 0 and 1, among the trees and rocks of each (sierraWorlds.ts); the deer
-// family walks all four in creatures-motion.test.ts.
-const WORLDS = SIERRA_WORLDS.slice(0, 4)
+// One seed at both revisions, then two more where the turned basin moves the lake and the homes
+// (sierraWorlds.ts); the deer family walks every seed in creatures-motion.test.ts.
+const WORLDS: [number, number][] = [[373048, 0], [373048, 1], [1, 1], [4242, 1]]
 it.each(WORLDS)('moves the cottontails, chipmunk and bank beaver over Sierra seed %i, revision %i, on planted paws', (seed, revision) => {
   const { ground, frame, pad, trees, inRock, world, sampler } = sierraWorld(seed, revision)
   const groups = smallGroupsIn(frame)

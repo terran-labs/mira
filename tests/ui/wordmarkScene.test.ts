@@ -294,8 +294,8 @@ describe('wordmark in space', () => {
     const glacial = { x: 668, y: 309, radius: 24 }
     const higherCenter = { x: 1100, y: 300, radius: 10 }
     const start = wordmarkOverviewAnchor(0, 504, [glacial, higherCenter], 132)
-    // Above the top of the highest globe, and on the screen.
-    expect(start).toBeGreaterThan(0); expect(start).toBeLessThan(glacial.y - glacial.radius)
+    // The anchor is the middle of the name: its foot clears the highest globe, its head stays on the screen.
+    expect(start + 66).toBeLessThan(glacial.y - glacial.radius); expect(start - 66).toBeGreaterThanOrEqual(0)
     const target = wordmarkOverviewAnchor(0, 504, [{ ...glacial, y: 220 }, higherCenter], 132)
     expect(target).toBeLessThan(start)
     expect(followWordmarkAnchor(start, target, 1 / 30, true, false)).toBe(start)
@@ -303,6 +303,8 @@ describe('wordmark in space', () => {
     expect(released).toBeGreaterThan(target)
     expect(released).toBeLessThan(start)
     expect(followWordmarkAnchor(start, target, 1 / 30, false, true)).toBe(target)
+    // On a small screen, with a globe right under it, the name never climbs over the bar above it.
+    expect(wordmarkOverviewAnchor(48, 190, [{ x: 40, y: 114, radius: 28 }], 64) - 32).toBeGreaterThanOrEqual(48)
   })
 
   it('starts the holographic sweep before a projected globe touches the mark and clears it at contact', () => {

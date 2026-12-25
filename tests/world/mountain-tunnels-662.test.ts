@@ -19,7 +19,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
 import { params } from '../../shared/params'
-import { terrainCaves, terrainClipmap } from '../../shared/previewParams'
+import { terrainCaves, terrainCavityAO, terrainClipmap } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
@@ -509,9 +509,10 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
   }, 60_000)
 
   it('draws cavern ground with the cave rock\'s own material when the clipmap is on: one build fewer, on desktop and phone', () => {
-    const savedClipmap = terrainClipmap.value
+    const savedClipmap = terrainClipmap.value, savedShade = terrainCavityAO.value
     try {
       params.set(terrainClipmap.def.id, 1)
+      params.set(terrainCavityAO.def.id, 1)
       const { data } = buildWorld('archipelago', 7, 1)
       const sampler = new HeightSampler(data)
       for (const prof of [2, 1] as const) {
@@ -522,14 +523,18 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
         try {
           const groundMeshes = [...caverns.precompileMeshes()].filter(m => m.name.startsWith('cavern-ground'))
           expect(groundMeshes.length).toBe(data.caverns!.length)
+          let darkest = 1
           for (const m of groundMeshes) {
             expect(m.material, `prof=${prof}`).toBe(rock.material)
             const light = m.geometry.getAttribute('cavernData') as THREE.BufferAttribute
             for (let i = 0; i < light.count; i++) {
               const l = light.getY(i)
               if (!(l >= 0 && l <= 1 + 1e-4)) throw Error(`cavern ground light ${l}, prof=${prof}`)
+              darkest = Math.min(darkest, l)
             }
           }
+          // The shade baked into the hollows reaches this ground too; without it the floor is evenly lit.
+          expect(darkest, `prof=${prof} baked shade`).toBeLessThan(1)
         } finally {
           caverns.dispose()
           rock.dispose()
@@ -539,6 +544,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       }
     } finally {
       params.set(terrainClipmap.def.id, savedClipmap)
+      params.set(terrainCavityAO.def.id, savedShade)
     }
   }, 60_000)
 })

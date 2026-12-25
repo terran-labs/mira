@@ -279,6 +279,15 @@ describe('Terrain shader compilation for Kalraith and Badlands (#690)', () => {
               expect(f16.vertex.length, `${tag} wgsl-f16 vertex`).toBeGreaterThan(0)
               expect(f16.fragment.length, `${tag} wgsl-f16 fragment`).toBeGreaterThan(0)
               expect(shaderScopeErrors(f16.vertex, f16.fragment, 'wgsl'), `${tag} wgsl-f16`).toEqual([])
+              if (c.look === 0) {
+                // The picture and the wheel each hold their own copy of where obsidian lies. When
+                // they part, a car slides on ground that looks like rock, so both must carry the
+                // same edges: the vein, its side veins and the band those follow.
+                for (const edge of ['0.57, 0.75', '0.68, 0.94', '0.26, 0.72']) {
+                  expect(f16.vertex, `${tag} drawn edge`).toContain(edge)
+                  expect(kalraithObsidianGeology.toString(), 'driven edge').toContain(edge)
+                }
+              }
 
               const f32 = buildStages(mesh, THREE.WGSLNodeBuilder)
               expect(shaderScopeErrors(f32.vertex, f32.fragment, 'wgsl'), `${tag} wgsl-f32`).toEqual([])
