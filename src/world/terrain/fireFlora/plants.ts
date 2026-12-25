@@ -174,8 +174,8 @@ export function grow(kind: Species, lod: Level, seed: number) {
               tier(4, 3, 2),
               tier(2, 1, 1),
               0.62 + 0.42 * f + 0.42 * rand(),
-              // An ember at the end of each branch. Below zero: lit at night only.
-              !far && b === count - 1 ? (t) => -0.2 * pow(t, 4) : undefined,
+              // Embers on the last third of each branch. Below zero: lit at night only.
+              !far && b === count - 1 ? (t) => Math.min(0, 2 - 3 * t) : undefined,
             )
           }
         }

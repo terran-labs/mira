@@ -188,6 +188,12 @@ export function atlas(seed: number, mobile: boolean) {
   return paintedTexture(data)
 }
 
+const FIRE_LIGHT = vec3(1, 0.28, 0.026)
+/** How bright an ember's point is. */
+const EMBER = 4.2
+/** What the bake of the flat pictures writes for the embers. */
+export const emberLights = () => attribute('warmth', 'float').negate().clamp(0, 1)
+
 export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const dusk = uniform(0)
   const material = new T.MeshStandardNodeMaterial({
@@ -202,7 +208,8 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const leaf = attribute('leaf', 'float'),
     warmth = attribute('warmth', 'float')
   const tex = texture(map, uv())
-  const view = cameraPosition.sub(positionWorld).normalize()
+  const toEye = cameraPosition.sub(positionWorld)
+  const view = toEye.normalize()
   const rim = float(1).sub(normalWorld.dot(view).abs()).max(0).pow(2)
   const toSun = uniform(sun)
   const through = view.negate().dot(toSun).max(0).pow(3)
@@ -221,14 +228,29 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .mul(vec3(1, 0.57, 0.19))
     .mul(leaf)
     .mul(light)
-  // Warmth above zero burns and pulses day and night. Below zero it is a steady light, at night only.
+  // Warmth above zero burns and pulses, day and night.
   const heat = warmth
     .max(0)
     .mul(pulse)
     .mul(dusk.mul(2.6).add(1.2))
-    .add(warmth.negate().max(0).mul(dusk).mul(3.8))
     .mul(tex.r.mul(0.8).add(0.2))
-  material.emissiveNode = scatter.add(vec3(1, 0.28, 0.026).mul(heat))
+  // Below zero it is an ember, steady and at night only: a point on each needle's bright tip, not on the
+  // rib, brighter towards the end of the branch. The texture's smaller levels average the tips away, so
+  // a share of plain light grows with distance and the branch end keeps the light its points gave.
+  const rib = smoothstep(0.02, 0.09, uv().x.mul(4).fract().sub(0.5).abs())
+  const tips = tex.r.mul(tex.r)
+  const share = smoothstep(8, 32, toEye.length()).mul(0.11).add(0.06)
+  const points = warmth
+    .negate()
+    .max(0)
+    .mul(rib)
+    .mul(tips.mul(tips).add(tex.r.mul(share)))
+    .mul(dusk)
+    .mul(EMBER)
+  material.emissiveNode = scatter.add(FIRE_LIGHT.mul(heat.add(points)))
   if (!mobile) material.normalNode = bumpMap(tex.g, float(0.42), normalViewGeometry)
-  return { material, clock, dusk }
+  // The flat picture's embers: the same branch ends, baked (emberLights). As much light in all as the
+  // points above give where the shape gives way to the picture; a phone's picture has fewer texels.
+  const flatEmbers = (lights: T.Node<'float'>) => FIRE_LIGHT.mul(lights.mul(dusk).mul(mobile ? 0.35 : 0.25))
+  return { material, clock, dusk, flatEmbers }
 }
