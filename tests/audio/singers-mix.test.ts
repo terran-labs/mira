@@ -26,6 +26,8 @@ const fire = { id: 1, tribeSeed: 7, phase: 0, fire: { x: 0, y: 0, z: 0 }, burnin
 function game() {
   vi.stubGlobal('document', new EventTarget())
   vi.stubGlobal('navigator', {})
+  vi.stubGlobal('requestIdleCallback', () => 1)
+  vi.stubGlobal('cancelIdleCallback', () => {})
   const audio = new GameAudio(new PerspectiveCamera())
   audio['context'] = context
   audio['ambientBus'] = ambient
