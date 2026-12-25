@@ -4,6 +4,7 @@ import { params } from '../../shared/params'
 import { glacialGroves } from '../../shared/previewParams'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapDelta } from '../../shared/wrap'
+import { applyCurve } from '../../src/world/curve'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
@@ -27,7 +28,9 @@ import { GroveSpacing, grovePoints, groundHabitat, groveQuotas, planGroves, plan
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { buildStages, validateShaderMesh } from '../lib/shaderScope'
+import { usePlantIrradiance } from '../../src/world/terrain/vegBlend'
+import { pixelInputs } from '../lib/pixelInputs'
+import { validateShaderMesh } from '../lib/shaderScope'
 import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 /** The owner's world on 24 December 2026, the one his screenshot shows. */
@@ -385,18 +388,23 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       }
   })
 
-  it('builds one shader with both lights, no bigger than the one that held every take', () => {
+  // Bug: a browser refuses a shader that takes in one value too many, and then not one plant is drawn.
+  it('builds one shader with both lights, inside the inputs every browser allows', () => {
     const atlas = createGlacialFloraAtlas()
     const geo = buildGlacialVariants()[0].far
     const { material } = createGlacialFloraMaterial(atlas.texture)
+    // As the game dresses it (GlacialFlora.ts).
+    usePlantIrradiance(material)
+    applyCurve(material, 'instance')
     const mesh = new T.InstancedMesh(geo, material, 1)
     mesh.setMatrixAt(0, new T.Matrix4())
     mesh.setColorAt(0, new T.Color(1, 1, 1))
     expect(validateShaderMesh(mesh)).toEqual([])
-    const { vertex, fragment } = buildStages(mesh, T.WGSLNodeBuilder)
-    console.log(`GLACIAL-SHADER-BYTES vertex ${vertex.length} fragment ${fragment.length}`)
-    // 17,170 bytes with the switch, the plant as it first shipped and three takes (2d5a4ca49).
-    expect(fragment.length).toBeLessThanOrEqual(17170)
+    for (const backend of ['webgpu', 'webgl2'] as const) {
+      const { used, limit, names } = pixelInputs(mesh, backend)
+      console.log(`GLACIAL-INPUTS ${backend} ${used} of ${limit}`)
+      expect(used, names.join(' ')).toBeLessThanOrEqual(limit)
+    }
     material.dispose()
     geo.dispose()
     atlas.texture.dispose()

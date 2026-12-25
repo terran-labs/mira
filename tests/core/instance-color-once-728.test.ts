@@ -176,20 +176,20 @@ describe('instanced material instanceColor applied at most once (#728)', () => {
       const js = fragment.slice(fragment.indexOf('// code', fragment.indexOf('@fragment')), fragment.indexOf(diffuse) + diffuse.length)
         .replace(/textureSample\([^)]*\)/g, 'texel').replace(/vec[234]<f32>\(/g, 'first(').replace(/\.xyz\b/g, '.x')
         .replace(/^\s*let /gm, 'var ').replace(/^\s*(\w+) = /gm, 'var $1 = ')
-      const run = new Function('first', 'dot', 'mix', 'clamp', 'smoothstep', 'sqrt', 'max', 'texel', 'object', 'vInstanceColor',
+      const run = new Function('first', 'dot', 'mix', 'clamp', 'smoothstep', 'step', 'sqrt', 'max', 'texel', 'object', 'vInstanceColor',
         varying('pigment'), varying('tissue'), varying('position'), `${js}\nreturn DiffuseColor`)
       const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x))
       const smoothstep = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }
-      /** `leaf` is 1 on a leaf and -1 on bark, `up` metres above the root, and every uniform is `set`: 0 is day, 1 night with the ground's colour in full. */
-      const drawn = (leaf: number, up: number, ground: number, set: number): number => {
-        const uniform = Object.assign(Object(set), { x: set, y: set, z: set })
-        return run((x: number) => x, (x: number) => x, (a: number, b: number, t: number) => a + (b - a) * t, clamp, smoothstep, Math.sqrt, Math.max,
+      /** `leaf` is 1 on a leaf and -1 on bark, `kind` below 1 on a Bristlecone, `up` metres above the root, and every uniform is `set`: 0 is day, 1 night with the ground's colour in full. */
+      const drawn = (leaf: number, up: number, ground: number, set: number, kind = 0): number => {
+        const uniform = Object.assign(Object(set), { x: set, y: set, z: set, w: set })
+        return run((x: number) => x, (x: number) => x, (a: number, b: number, t: number) => a + (b - a) * t, clamp, smoothstep, (edge: number, x: number) => (x < edge ? 0 : 1), Math.sqrt, Math.max,
           { x: 0.5, y: 0.5, z: 0.5, w: 1 }, new Proxy({}, { get: () => uniform }), ground,
-          { x: 0.12, y: 0.12, z: 0.12, w: 0 }, { x: 0, y: 0, z: leaf, w: 0 }, { x: 0, y: up, z: 0 })
+          { x: 0.12, y: 0.12, z: 0.12, w: kind }, { x: 0, y: 0, z: leaf, w: 0 }, { x: 0, y: up, z: 0 })
       }
-      for (const ground of [0.05, 0.3, 1]) {
-        expect(drawn(1, 5, ground, 0), `a leaf by day over ground ${ground}`).toBeCloseTo(0.12, 6)
-        expect(drawn(1, 5, ground, 1), `a leaf at night over ground ${ground}`).toBeCloseTo(drawn(1, 5, 1, 1), 6)
+      for (const ground of [0.05, 0.3, 1]) for (const [kind, leaf] of [[0, 'a needle'], [1.2, 'a petal']] as const) {
+        expect(drawn(1, 5, ground, 0, kind), `${leaf} by day over ground ${ground}`).toBeCloseTo(0.12, 6)
+        expect(drawn(1, 5, ground, 1, kind), `${leaf} at night over ground ${ground}`).toBeCloseTo(drawn(1, 5, 1, 1, kind), 6)
         expect(drawn(-1, 0, ground, 1) / drawn(-1, 0, 1, 1), `bark at the foot on ground ${ground}`).toBeCloseTo(ground, 6)
       }
     } finally {
