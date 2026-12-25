@@ -88,6 +88,27 @@ it('matches fogSunShaftShare across night, twilight and daylight while preservin
   } finally { model.dispose() }
 })
 
+// Bug this catches: a valley that goes dark at night, or on a world with no air, for shade from a sun that lights nothing (#860).
+it('lets shaded haze darken the view only while the sun lights the haze, and never all of it', () => {
+  const inputs = sunlight(), model = new FroxelSun(inputs)
+  // What FroxelSun.darkening makes of `depth` of shaded haze, looking straight at the sun, from the live numbers.
+  const darkens = (depth: number) => {
+    const t = model['trough'].value
+    return Math.min(t.y, -Math.expm1(-depth * t.x) * t.w)
+  }
+  try {
+    model.update(1)
+    expect(darkens(0)).toBe(0)
+    expect(darkens(0.5)).toBeGreaterThan(0)
+    expect(darkens(1e6)).toBeLessThan(1)
+    model.update(0)
+    expect(darkens(1e6)).toBe(0)
+    inputs.source.sunDirection.y = -0.5
+    model.update(1)
+    expect(darkens(1e6)).toBe(0)
+  } finally { model.dispose() }
+})
+
 it('keeps sun, diffuse fill and headlights distinct in the slab transfer equation', () => {
   const model = new FroxelSun(sunlight())
   try {
@@ -118,14 +139,14 @@ it('keeps sun, diffuse fill and headlights distinct in the slab transfer equatio
   } finally { model.dispose() }
 })
 
-it.each([['WGSL', WGSLNodeBuilder], ['GLSL', GLSLNodeBuilder]] as const)(
-  'generates the lit atlas shader in %s with cascade and cloud visibility confined to injection', (lang, Builder) => {
+it.each([['WGSL', false, WGSLNodeBuilder], ['GLSL', false, GLSLNodeBuilder], ['WGSL', true, WGSLNodeBuilder], ['GLSL', true, GLSLNodeBuilder]] as const)(
+  'generates the lit atlas shader in %s with cascade and cloud visibility confined to injection (post.fogShade %s)', (lang, fogShade, Builder) => {
     const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
     Object.assign(renderer, { _bindings: undefined })
     Object.assign(renderer.backend, { renderer })
     renderer.hasFeature = () => false
     renderer.hasCompatibility = () => false
-    const camera = new PerspectiveCamera(), inputs = sunlight()
+    const camera = new PerspectiveCamera(), inputs = { ...sunlight(), fogShade }
     inputs.source = { ...inputs.source, terrainShade: { ceiling: () => float(5) } as unknown as TerrainShade }
     const fog = new FroxelFogNode(froxelGrid(48)!, camera, undefined, inputs)
     const shaders = (['injectMaterial', 'gatherMaterial'] as const).map(key => {
@@ -149,8 +170,9 @@ it.each([['WGSL', WGSLNodeBuilder], ['GLSL', GLSLNodeBuilder]] as const)(
 
 // Bug this catches: the volume failing to build, and so the picture stopping, once the scene draws the mist (#954).
 it.each([
-  ['WGSL', 1, WGSLNodeBuilder], ['WGSL', 2, WGSLNodeBuilder], ['GLSL', 1, GLSLNodeBuilder], ['GLSL', 2, GLSLNodeBuilder],
-] as const)('builds the atlas shaders in %s over fog banks with post.mistMatch %s', (_lang, mistMatch, Builder) => {
+  ['WGSL', 1, false, WGSLNodeBuilder], ['WGSL', 2, false, WGSLNodeBuilder], ['GLSL', 1, false, GLSLNodeBuilder], ['GLSL', 2, false, GLSLNodeBuilder],
+  ['WGSL', 0, true, WGSLNodeBuilder], ['WGSL', 2, true, WGSLNodeBuilder], ['GLSL', 0, true, GLSLNodeBuilder], ['GLSL', 2, true, GLSLNodeBuilder],
+] as const)('builds the atlas shaders in %s over fog banks with post.mistMatch %s and post.fogShade %s', (_lang, mistMatch, fogShade, Builder) => {
   const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
@@ -161,7 +183,7 @@ it.each([
     map: texture(map), weights: uniform(new Vector2(0.01, 0.01)), invSize: uniform(1 / 2048), height: uniform(25), detail: uniform(2),
     atCamera: uniform(new Vector3()), glow: uniform(1), bridge: uniform(0.005), invBridgeReach: uniform(0.01), bridgeAtCamera: uniform(0),
   }
-  const fog = new FroxelFogNode(froxelGrid(32)!, camera, banks, { ...sunlight(), mistMatch })
+  const fog = new FroxelFogNode(froxelGrid(32)!, camera, banks, { ...sunlight(), mistMatch, fogShade })
   try {
     for (const key of ['injectMaterial', 'gatherMaterial'] as const) {
       const builder = new Builder(new QuadMesh(fog[key]), renderer) as unknown as { scene: Scene; camera: PerspectiveCamera; build(): void; fragmentShader: string }
@@ -174,14 +196,14 @@ it.each([
 
 // WebGPU gathers the light in a compute pass, not in the material the test above builds. Bug this catches: that
 // pass failing to build, which leaves Cinematic and Ultra with no fog volume on every WebGPU device (#954).
-it.each([0, 1, 2] as const)('builds the WebGPU gather pass with post.mistMatch %s', (mistMatch) => {
+it.each([[0, false], [1, false], [2, false], [0, true], [1, true], [2, true]] as const)('builds the WebGPU gather pass with post.mistMatch %s and post.fogShade %s', (mistMatch, fogShade) => {
   const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
   renderer.hasFeature = () => false
   renderer.hasCompatibility = () => false
   const camera = new PerspectiveCamera()
-  const fog = new FroxelFogNode(froxelGrid(32)!, camera, undefined, { ...sunlight(), mistMatch })
+  const fog = new FroxelFogNode(froxelGrid(32)!, camera, undefined, { ...sunlight(), mistMatch, fogShade })
   try {
     // Three builds a compute node with no object and hands it over as `compute` (NodeManager getForCompute).
     const builder = new WGSLNodeBuilder(null as never, renderer) as unknown as { scene: Scene; camera: PerspectiveCamera; compute: unknown; build(): void; computeShader: string }

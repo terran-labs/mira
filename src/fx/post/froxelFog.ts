@@ -60,6 +60,8 @@ import { postBeamSum, postFroxelLampGain, postFroxelLampForward } from './params
 type N = any
 
 const LOG_SPAN = Math.log(FROXEL_FAR / FROXEL_NEAR)
+/** Rec. 709 luminance. */
+const LUMA = [0.2126, 0.7152, 0.0722] as const
 /** Where in a cell the sample is taken, frame after frame: a low-discrepancy walk through its depth. */
 const JITTER = [0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875, 0.0625]
 
@@ -117,6 +119,8 @@ export class FroxelFogNode extends Node {
     weatherCam: uniform(new Vector4(0, 1, 0, 0)), // startHeight, exp(-startHeight), 0, 0
     gain: uniform(1), forward: uniform(0.25),
     lampCount: uniform(0),
+    /** For post.fogShade: the lamps' mean colour at a luminance of 1. */
+    lampTint: uniform(new Vector3(1, 1, 1)),
   }
   private readonly lampPlace = Array.from({ length: FROXEL_LAMPS }, () => new Vector4())
   private readonly lampAim = Array.from({ length: FROXEL_LAMPS }, () => new Vector4(0, 0, 1, 0))
@@ -137,6 +141,12 @@ export class FroxelFogNode extends Node {
   private readonly beams?: BeamSum
   /** Who draws the added mist (world/weather/mistLayer.ts). Fixed for the life of the node: it shapes the shaders. */
   private get mistMatch(): MistMatch { return this.sun?.inputs.mistMatch ?? 0 }
+  /**
+   * Whether air in the shade of land darkens what lies behind it (post.fogShade, #860). A cell then holds what the
+   * gather needs for that in place of a finished colour: the sun no land or object keeps from it, the sun that
+   * reaches it past the clouds too, its mist, and its lamp light as a luminance. Fixed for the life of the node.
+   */
+  private get shadeOn(): boolean { return !!this.sun?.inputs.fogShade }
 
   constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs, beamSum = false) {
     super('float')
@@ -319,10 +329,12 @@ export class FroxelFogNode extends Node {
           const lampLum = dot(rawLamp, vec3(0.2126, 0.7152, 0.0722))
           emission.assign(rawLamp.div(float(1).add(lampLum.mul(1 / FROXEL_LAMP_EMISSION_CAP))))
         })
-        if (this.sun) {
+        if (this.sun && !this.shadeOn) {
           emission.addAssign(this.sun.scattering(world, direction, sigma.mul(this.reachWeight(centre)), extra, centre.mul(LOG_SPAN / g.slices)))
         }
-        const fresh: N = vec4(emission, sigma).toVar()
+        const fresh: N = (this.shadeOn
+          ? vec4(this.sun!.seen(world, sigma.mul(this.reachWeight(centre)).add(extra), centre.mul(LOG_SPAN / g.slices)), sigma, dot(emission, vec3(...LUMA)))
+          : vec4(emission, sigma)).toVar()
         out.assign(fresh)
         // Where this cell was in the last frame's volume, and the blend with it.
         // Derive NDC directly from `was` (4 FMAs) instead of a second mat4 multiply (prevClipFromWorld * drawn).
@@ -345,7 +357,8 @@ export class FroxelFogNode extends Node {
                   this.historyNode.sample(this.atlasAt(prevView, min(k.add(1), g.slices - 1))).level(float(0)), f,
                 ).toVar()
                 // Let the history go where the light changed: a beam that swung away leaves no trail.
-                const now = dot(fresh.rgb, vec3(1 / 3)), then = dot(old.rgb, vec3(1 / 3))
+                const bright = (cell: N): N => this.shadeOn ? this.sun!.level(cell, extra) : dot(cell.rgb, vec3(1 / 3))
+                const now = bright(fresh), then = bright(old)
                 const change = clamp(now.sub(then).abs().div(max(max(now, then), 1e-6)), 0, 1).toVar()
                 out.assign(mix(old, fresh, float(FROXEL_BLEND).add(change.mul(change).mul(1 - FROXEL_BLEND))))
               })
@@ -381,6 +394,35 @@ export class FroxelFogNode extends Node {
     return out
   }
 
+  /** Both gathers with post.fogShade: the sight line at `view`, its phase and the sum of the shaded mist along it. */
+  private shadeLine(view: N): { vertical: N; horizSq: N; phase: N; shaded: N } {
+    const ray = this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).xyz.toVar()
+    return { vertical: ray.y, horizSq: ray.y.mul(ray.y).oneMinus().max(0).toVar(), phase: this.sun!.phaseAlong(ray).toVar(), shaded: float(0).toVar() }
+  }
+
+  /**
+   * One slab of either gather with post.fogShade: its light from what the cell holds, by the same transfer as without.
+   * Only mist somebody draws can be in shade; with none drawn (mistMatch 2) that is the scene's own haze alone.
+   */
+  private shadeSlab(line: { vertical: N; horizSq: N; phase: N; shaded: N }, cell: N, centre: N, depth: N, sums: { light: N; through: N; extraDepth: N }): void {
+    const mist = this.mistAt(line.vertical, centre, line.horizSq).toVar()
+    const extra = this.mistMatch === 2 ? float(0) : mist
+    const carrier = cell.z.mul(this.reachWeight(centre)).toVar()
+    const light = this.sun!.cellLight(cell.y, line.phase, carrier, mist).add(this.u.lampTint.mul(cell.w))
+    if (!this.mistMatch) sums.extraDepth.addAssign(extra.mul(depth))
+    line.shaded.addAssign(cell.x.oneMinus().max(0).mul(carrier.add(extra)).mul(depth))
+    const extinction = cell.z.add(extra).toVar()
+    const transmit = exp(extinction.mul(depth).negate()).toVar()
+    const length = extinction.mul(depth).lessThan(0.001).select(depth, transmit.oneMinus().div(extinction.max(1e-8)))
+    sums.light.addAssign(light.mul(sums.through).mul(length))
+    sums.through.mulAssign(transmit)
+  }
+
+  /** The share of what lies behind that the mist so far hides, and that its shade darkens. */
+  private shadeAlpha(line: { phase: N; shaded: N }, extraDepth: N): N {
+    return exp(extraDepth.negate()).mul(this.sun!.darkening(line.shaded, line.phase).oneMinus()).oneMinus()
+  }
+
   private gatherGraph(): N {
     const g = this.grid
     return Fn(() => {
@@ -389,7 +431,8 @@ export class FroxelFogNode extends Node {
       If(slice.lessThan(g.slices - 0.5), () => {
         const gatheredLight = vec3(0).toVar(), through = float(1).toVar()
         const extraDepth = this.sun ? float(0).toVar() : undefined
-        const vertical = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).y.toVar() : undefined
+        const line = this.shadeOn ? this.shadeLine(view) : undefined
+        const vertical = this.sun && !line ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).y.toVar() : undefined
         const horizSq = vertical ? vertical.mul(vertical).oneMinus().max(0).toVar() : undefined
         const last = int(slice)
         const stepRatio = Math.exp(LOG_SPAN / g.slices)
@@ -402,7 +445,9 @@ export class FroxelFogNode extends Node {
           const cell = this.injectedNode.sample(this.atlasAt(view, k)).level(float(0)).toVar()
           // The slab's depth: the far end less the near, by the same exponential spacing.
           const depth = near.mul(depthScale).toVar()
-          if (extraDepth) {
+          if (line) {
+            this.shadeSlab(line, cell, near.mul(halfRatio), depth, { light: gatheredLight, through, extraDepth })
+          } else if (extraDepth) {
             // Mist the scene draws hides nothing here (mistMatch); with none drawn it dims no light either.
             const extra = this.mistMatch === 2 ? float(0) : this.mistAt(vertical, near.mul(halfRatio), horizSq).toVar()
             if (!this.mistMatch) extraDepth.addAssign(extra.mul(depth))
@@ -419,7 +464,7 @@ export class FroxelFogNode extends Node {
           }
           near.mulAssign(stepRatio)
         })
-        out.assign(vec4(gatheredLight, extraDepth ? exp(extraDepth.negate()).oneMinus() : through))
+        out.assign(vec4(gatheredLight, line ? this.shadeAlpha(line, extraDepth) : extraDepth ? exp(extraDepth.negate()).oneMinus() : through))
       })
       return out
     })()
@@ -439,9 +484,10 @@ export class FroxelFogNode extends Node {
       If(x.lessThan(g.width).and(y.lessThan(g.height)), () => {
         const gatheredLight = vec3(0).toVar(), through = float(1).toVar()
         const extraDepth = this.sun ? float(0).toVar() : undefined
-        const extraAlpha = this.sun ? float(0).toVar() : undefined
+        const extraAlpha = this.sun && !this.shadeOn ? float(0).toVar() : undefined
         const view = vec2(float(x).add(0.5).mul(1 / g.width), float(y).add(0.5).mul(1 / g.height))
-        const vertical = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).y.toVar() : undefined
+        const line = this.shadeOn ? this.shadeLine(view) : undefined
+        const vertical = this.sun && !line ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).y.toVar() : undefined
         const horizSq = vertical ? vertical.mul(vertical).oneMinus().max(0).toVar() : undefined
         const near = float(FROXEL_NEAR).toVar()
         Loop(g.slices, ({ i }: { i: N }) => {
@@ -449,7 +495,9 @@ export class FroxelFogNode extends Node {
           const px = tx.mul(g.width).add(x).toVar(), py = ty.mul(g.height).add(y).toVar()
           const cell = this.injectedNode.load(ivec2(px, py)).level(0).toVar()
           const depth = near.mul(depthScale).toVar()
-          if (extraDepth && extraAlpha) {
+          if (line) {
+            this.shadeSlab(line, cell, near.mul(halfRatio), depth, { light: gatheredLight, through, extraDepth })
+          } else if (extraDepth && extraAlpha) {
             const extra = this.mistMatch === 2 ? float(0) : this.mistAt(vertical, near.mul(halfRatio), horizSq).toVar()
             if (!this.mistMatch) If(extra.greaterThan(0), () => {
               extraDepth.addAssign(extra.mul(depth))
@@ -464,7 +512,7 @@ export class FroxelFogNode extends Node {
             gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
             through.mulAssign(exp(cell.a.mul(depth).negate()))
           }
-          textureStore(this.gatheredStorage, uvec2(px, py), vec4(gatheredLight, extraAlpha ?? through)).toWriteOnly()
+          textureStore(this.gatheredStorage, uvec2(px, py), vec4(gatheredLight, line ? this.shadeAlpha(line, extraDepth) : extraAlpha ?? through)).toWriteOnly()
           near.mulAssign(stepRatio)
         })
       })
@@ -509,6 +557,11 @@ export class FroxelFogNode extends Node {
       this.lampLight[i].set(on ? l.r : 0, on ? l.g : 0, on ? l.b : 0, on ? (l.waterY ?? FROXEL_NO_WATER_CEIL) : FROXEL_NO_WATER_CEIL)
     }
     u.lampCount.value = lit && !this.beams ? count : 0
+    if (this.shadeOn && u.lampCount.value > 0) {
+      const tint = (u.lampTint.value as Vector3).set(0, 0, 0)
+      for (let i = 0; i < count; i++) { tint.x += lamps[i].r; tint.y += lamps[i].g; tint.z += lamps[i].b }
+      tint.divideScalar(Math.max(1e-6, tint.x * LUMA[0] + tint.y * LUMA[1] + tint.z * LUMA[2]))
+    }
     u.gain.value = gain
     u.forward.value = Math.min(0.95, Math.max(0, postFroxelLampForward.value))
     ;(u.projInv.value as Matrix4).copy(camera.projectionMatrixInverse)

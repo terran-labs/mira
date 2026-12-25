@@ -1,5 +1,5 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, Vector4, type DirectionalLight, type Texture } from 'three/webgpu'
-import { Fn, If, clamp, dot, float, floor, inverseSqrt, ivec2, smoothstep, step, texture, uniform, vec2, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, clamp, dot, exp, float, floor, inverseSqrt, ivec2, smoothstep, step, texture, uniform, vec2, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { fogDensity } from '../../world/sky/skyParams'
@@ -10,7 +10,7 @@ import { shaftLook } from '../../world/weather/shaftLooks'
 import type { SunSource } from './PostChain'
 import { postFogSunGreen, postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShafts, postVolumetricFogShade } from './params'
 import { FROXEL_FAR } from './froxelGrid'
-import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, fogSunShaftShare, usableCascades } from './volumetricFog'
+import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, FOG_SHADE_FLOOR, FOG_SHADE_MOST, TERRAIN_SHADE_SOFT, fogSunShaftShare, usableCascades } from './volumetricFog'
 
 type N = any // TSL node
 
@@ -40,6 +40,8 @@ export interface FroxelSunInputs {
    * lights it: the scene's fog has already coloured and hidden what the mist colours and hides.
    */
   mistMatch?: MistMatch
+  /** Whether mist in the shade of land darkens what lies behind it (post.fogShade, #860). Fixed when the volume is built. */
+  fogShade?: boolean
 }
 
 /** Derivative of the scene's squared-exponential weather optical depth (density * distance)^2. */
@@ -76,6 +78,10 @@ export class FroxelSun {
   private readonly phaseCap = uniform(1)
   private readonly shafts = uniform(1)
   private readonly shadeDepth = uniform(1)
+  /** For post.fogShade: the look's trough and the most it darkens, 1 / the phase straight at the sun, and how much of the shade shows now. */
+  private readonly trough = uniform(new Vector4(1, FOG_SHADE_MOST, 1, 0))
+  /** For post.fogShade: how bright a lit and an unlit cell of the same mist are, for the blend with the last frame. */
+  private readonly levels = uniform(new Vector2())
   private readonly count = uniform(0)
   private readonly cascades: ReturnType<typeof usableCascades> = []
   private readonly slots
@@ -110,6 +116,10 @@ export class FroxelSun {
     this.phaseCap.value = look.phaseCap
     this.shafts.value = postVolumetricFogShafts.value * look.glow
     this.shadeDepth.value = postVolumetricFogShade.value
+    const most = Math.min(FOG_SHADE_MOST, Math.max(0, look.troughMost)), peak = Math.min(look.phaseCap, (1 + g) / ((1 - g) * (1 - g) * 4 * Math.PI))
+    this.trough.value.set(Math.max(0, look.trough), most, 1 / Math.max(1e-4, peak), air > 0 ? strength * postVolumetricFogShade.value : 0)
+    const lum = (c: Vector3) => (c.x + c.y + c.z) / 3
+    this.levels.value.set(lum(this.sunlight.value) * look.phaseCap * FOG_HAZE_GLOW, lum(this.carrierSky.value))
     this.reach.value = Math.min(FROXEL_FAR, Math.max(20, postVolumetricFogDistance.value))
     this.mist.value = addedMistDensity(air)
     // The layer the scene draws has the air's own height, and the light must lie where the mist does.
@@ -137,6 +147,52 @@ export class FroxelSun {
     })
   }
 
+  /**
+   * How much of the sun reaches a cell, 0 to 1, past the land, the shadow maps and the clouds. Called inside a node
+   * function. `solid`, when given, gets the same without the clouds: the shade of things that stand in the light.
+   */
+  private sunSeen(world: N, slabDepth: N, useDirectLoad: boolean, solid?: N): N {
+    const visibility = float(1).toVar()
+    const shade = this.inputs.source.terrainShade
+    if (shade) {
+      const soft = slabDepth.mul(0.3).max(TERRAIN_SHADE_SOFT).toVar()
+      if (shade.maxCeilingU) {
+        If(world.y.lessThan(shade.maxCeilingU.add(soft)), () => {
+          const top = shade.ceiling(world).toVar()
+          visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
+        })
+      } else {
+        const top = shade.ceiling(world).toVar()
+        visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
+      }
+    }
+    solid?.assign(visibility)
+    If(visibility.greaterThan(0.001), () => {
+      const found = float(0).toVar()
+      const world4 = vec4(world, 1).toVar()
+      this.slots.forEach((slot, i) => {
+        If(found.lessThan(0.5).and(this.count.greaterThan(i + 0.5)), () => {
+          const c = slot.matrix.mul(world4).xyz.toVar()
+          If(c.x.greaterThan(0.01).and(c.x.lessThan(0.99)).and(c.y.greaterThan(0.01)).and(c.y.lessThan(0.99)).and(c.z.greaterThan(0)).and(c.z.lessThan(1)), () => {
+            const z = this.inputs.reversedDepth ? c.z.sub(slot.bias) : c.z.add(slot.bias)
+            if (useDirectLoad) {
+              const sz = slot.size
+              const texel = clamp(floor(vec2(c.x, c.y.oneMinus()).mul(sz) as N) as N, vec2(0), sz.sub(1) as N) as N
+              const sampled = slot.map.load(ivec2(texel)).r
+              visibility.mulAssign(this.inputs.reversedDepth ? step(sampled, z) : step(z, sampled))
+            } else {
+              visibility.mulAssign(slot.map.sample(vec2(c.x, c.y.oneMinus())).compare(z))
+            }
+            found.assign(1)
+          })
+        })
+      })
+      solid?.assign(visibility)
+      if (this.inputs.cloudVisibility) visibility.mulAssign(this.inputs.cloudVisibility(world))
+    })
+    return visibility
+  }
+
   scattering(world: N, ray: N, carrier: N, extra: N, slabDepth: N): N {
     return Fn((_: unknown[], builder: N) => {
       const useF16 = useShaderF16(builder)
@@ -147,42 +203,7 @@ export class FroxelSun {
       // Haze and banks already colour the scene. Only directional illumination is added to them.
       const radiance = (this.inputs.mistMatch ? this.carrierSky.mul(carrier) : this.sky.mul(extra).add(this.carrierSky.mul(carrier))).toVar()
       If(dot(this.sunlight, this.sunlight).greaterThan(0).and(extra.add(carrier).greaterThan(1e-7)), () => {
-        const visibility = float(1).toVar()
-        const shade = this.inputs.source.terrainShade
-        if (shade) {
-          const soft = slabDepth.mul(0.3).max(TERRAIN_SHADE_SOFT).toVar()
-          if (shade.maxCeilingU) {
-            If(world.y.lessThan(shade.maxCeilingU.add(soft)), () => {
-              const top = shade.ceiling(world).toVar()
-              visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
-            })
-          } else {
-            const top = shade.ceiling(world).toVar()
-            visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
-          }
-        }
-        If(visibility.greaterThan(0.001), () => {
-          const found = float(0).toVar()
-          const world4 = vec4(world, 1).toVar()
-          this.slots.forEach((slot, i) => {
-            If(found.lessThan(0.5).and(this.count.greaterThan(i + 0.5)), () => {
-              const c = slot.matrix.mul(world4).xyz.toVar()
-              If(c.x.greaterThan(0.01).and(c.x.lessThan(0.99)).and(c.y.greaterThan(0.01)).and(c.y.lessThan(0.99)).and(c.z.greaterThan(0)).and(c.z.lessThan(1)), () => {
-                const z = this.inputs.reversedDepth ? c.z.sub(slot.bias) : c.z.add(slot.bias)
-                if (useDirectLoad) {
-                  const sz = slot.size
-                  const texel = clamp(floor(vec2(c.x, c.y.oneMinus()).mul(sz) as N) as N, vec2(0), sz.sub(1) as N) as N
-                  const sampled = slot.map.load(ivec2(texel)).r
-                  visibility.mulAssign(this.inputs.reversedDepth ? step(sampled, z) : step(z, sampled))
-                } else {
-                  visibility.mulAssign(slot.map.sample(vec2(c.x, c.y.oneMinus())).compare(z))
-                }
-                found.assign(1)
-              })
-            })
-          })
-          if (this.inputs.cloudVisibility) visibility.mulAssign(this.inputs.cloudVisibility(world))
-        })
+        const visibility = this.sunSeen(world, slabDepth, useDirectLoad)
         const cosVal = dot(ray, this.direction)
         if (useF16) {
           radiance.addAssign(froxelSunDirectF16({
@@ -199,6 +220,46 @@ export class FroxelSun {
       })
       return radiance
     })()
+  }
+
+  /**
+   * For post.fogShade: x the share of the sun no land or object keeps from a cell, y that share less the clouds' shade.
+   * Kept apart because an overcast sky is drawn dark already. Clear air (`mist` near 0) is not looked up and reads as lit.
+   */
+  seen(world: N, mist: N, slabDepth: N): N {
+    return Fn((_: unknown[], builder: N) => {
+      const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend && typeof builder?.enableDirective === 'function')
+      const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
+      const solid = float(1).toVar(), seen = float(1).toVar()
+      If(dot(this.sunlight, this.sunlight).greaterThan(0).and(mist.greaterThan(1e-7)), () => { seen.assign(this.sunSeen(world, slabDepth, isWebGPU && !hasCompare, solid)) })
+      return vec2(solid, seen)
+    })()
+  }
+
+  /** For post.fogShade: how bright a cell with `extra` added mist looks, near enough to tell a change of light from noise. */
+  level(cell: N, extra: N): N { return cell.z.add(extra).mul(cell.y.mul(this.levels.x).add(this.levels.y)).add(cell.w) }
+
+  /** For post.fogShade: the sun's phase along `ray`, the same all the way down it. */
+  phaseAlong(ray: N): N {
+    const inv = inverseSqrt(this.hgParams.x.sub(this.hgParams.y.mul(dot(ray, this.direction).clamp(-1, 1))).max(1e-4)).toVar()
+    return this.hgParams.z.mul(inv).mul(inv).mul(inv).min(this.phaseCap)
+  }
+
+  /** For post.fogShade: a cell's light per metre where `seen` of the sun reaches it, by the sums `scattering` makes. */
+  cellLight(seen: N, phase: N, carrier: N, extra: N): N {
+    const direct = seen.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
+    const sun = this.sunlight.mul(phase).mul(direct).mul(extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW)))
+    const fill = this.carrierSky.mul(carrier)
+    return sun.add(this.inputs.mistMatch ? fill : fill.add(this.sky.mul(extra)))
+  }
+
+  /**
+   * For post.fogShade: the share of what lies behind that `shaded` haze (its optical depth) takes away. The scene drew
+   * that haze as if the sun were on it. Most toward the sun, where that light is strongest (volumetricFog.ts, #357).
+   */
+  darkening(shaded: N, phase: N): N {
+    const toward = phase.mul(this.trough.z).max(FOG_SHADE_FLOOR)
+    return exp(shaded.mul(this.trough.x).negate()).oneMinus().mul(toward).mul(this.trough.w).clamp(0, this.trough.y)
   }
 
   dispose(): void { for (const slot of this.slots) deferTextureDispose(slot.fallback) }

@@ -560,7 +560,7 @@ describe('levels, fine-tuning and the governor', () => {
     c.dispose()
   })
 
-  it.each([['who draws the mist (#954)', 'post.mistMatch', 1, 2], ['which headlight beams are built (#860)', 'post.beamSum', 0.5, 1]] as const)(
+  it.each([['who draws the mist (#954)', 'post.mistMatch', 1, 2], ['which headlight beams are built (#860)', 'post.beamSum', 0.5, 1], ['whether shaded haze darkens (#860)', 'post.fogShade', 1, 0]] as const)(
     'prepares a new choice of %s behind the veil, and only when it needs a build', async (_, id, first, second) => {
       const { c } = await boot({ adapter: 'available' })
       const labels: string[] = []
