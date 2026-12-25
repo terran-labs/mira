@@ -6,7 +6,9 @@
  *
  * Each entry is a world and a `world.monumentVariant` (-1 the world's own design). The buggy stands at
  * rest 45 m from the landmark, facing it, on whichever side of it the ground is most level, seen by
- * the game's own chase camera at 2 in the afternoon. Only the game's canvas is drawn.
+ * the game's own chase camera by day. Only the game's canvas is drawn. `sun.timeOfDay` is the planet's
+ * hour and not the landmark's, so the hour is found from the sun itself: 25 to 50 degrees up and, of
+ * those, the one that lights most of the side in the picture. A frame without such a sun is a FAILED one.
  *
  * With $NEXUS_URL set it uses that server, with $NEXUS_OUT set it writes there; otherwise it needs
  * $ARCH_URL. It starts no server. Every wait has a limit, and a frame that cannot be made is a
@@ -48,6 +50,27 @@ const settled = page => page.waitForFunction(() => {
   return now - w.landmarkSince > 3000
 }, null, { timeout: 60000, polling: 200 })
 
+/** Sets the planet's hour, waits for the sun to follow, and says how high it stands and how far on the camera's side. */
+const sunAt = async (page, hour, side) => {
+  const from = await page.evaluate(hour => { window.mira.params.set('sun.timeOfDay', hour); return window.mira.game.tick }, hour)
+  await page.waitForFunction(from => window.mira.game.tick >= from + 8, from, { timeout: 30000 })
+  const at = await page.evaluate(() => window.__miraTerminator?.sun ?? null)
+  if (!at || !at.every(Number.isFinite)) return null
+  const flat = Math.hypot(at[0], at[2]) || 1
+  return { hour, deg: Math.atan2(at[1], flat) * 180 / Math.PI, front: (at[0] * side.ex + at[2] * side.ez) / flat }
+}
+/** Leaves the clock at the hour with the best day on the side the camera sees. */
+async function daylight(page, side) {
+  let best = null
+  for (let hour = 0; hour < 24; hour += 0.5) {
+    const sun = await sunAt(page, hour, side)
+    if (!sun) return null
+    sun.off = Math.max(25 - sun.deg, sun.deg - 50, 0)
+    if (!best || sun.off < best.off || (sun.off === best.off && sun.front > best.front)) best = sun
+  }
+  return { ...best, ...(await sunAt(page, best.hour, side)) }
+}
+
 async function shoot({ world, variant }) {
   const name = `${world}-${variant < 0 ? 'own' : `design${variant}`}`
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -58,7 +81,8 @@ async function shoot({ world, variant }) {
     await page.evaluate(async ({ world, variant }) => {
       const { canonicalSeed } = await import('/shared/publicWorldIdentity.ts')
       const p = window.mira.params
-      p.set('world.seed', canonicalSeed(world)); p.set('world.spaceBases', 2); p.set('world.monumentVariant', variant); p.set('sun.timeOfDay', 14)
+      p.set('world.seed', canonicalSeed(world)); p.set('world.spaceBases', 2); p.set('world.monumentVariant', variant)
+      p.set('sun.dayLength', 0); p.set('weather.storminess', 0); p.set('bots.count', 0); p.set('daydream.seconds', 0)
     }, { world, variant })
     await settled(page)
     await hideInterface(page)
@@ -78,9 +102,11 @@ async function shoot({ world, variant }) {
       // Heading h faces (-sin h, -cos h).
       s.camera.clearCinematicPose?.()
       s.player.teleport({ x: best.x, y: t.heightAt(best.x, best.z) + 1.2, z: best.z, clone() { return { ...this } } }, Math.atan2(best.x - m.x, best.z - m.z))
-      return { variant: s.params.get('world.monumentVariant')?.value, seed: s.params.get('world.seed')?.value, kind: m.kind, rough: best.rough, x: best.x, z: best.z, size }
+      return { variant: s.params.get('world.monumentVariant')?.value, seed: s.params.get('world.seed')?.value, kind: m.kind, rough: best.rough, x: best.x, z: best.z, size, ex: (best.x - m.x) / 45, ez: (best.z - m.z) / 45 }
     })
     if (!placed) throw new Error('this world has no landmark')
+    const sun = await daylight(page, placed)
+    if (!sun || sun.off > 0 || sun.front <= 0) throw new Error(`no hour with the sun up in front of it: ${JSON.stringify(sun)}`)
     for (let still = 0, tries = 0; still < 6 && tries < 40; tries++) {
       const speed = await page.evaluate(() => { const v = window.mira.player.body.linvel(); return Math.hypot(v.x, v.y, v.z) })
       still = speed < 0.3 ? still + 1 : 0
@@ -90,7 +116,7 @@ async function shoot({ world, variant }) {
     const off = await page.evaluate(({ x, z, size }) => { const p = window.mira.player.body.translation(), w = v => v - Math.round(v / size) * size; return Math.hypot(w(p.x - x), w(p.z - z)) }, placed)
     if (off > 8) throw new Error(`the car stands ${off.toFixed(0)} m from where it was put`)
     await page.screenshot({ path: path.join(out, `landmark-${name}.png`) })
-    console.log(`FRAME landmark-${name}: seed ${placed.seed}, world design ${placed.kind}, drawn as ${placed.variant}, ground within ${placed.rough.toFixed(1)} m (${clock()})`)
+    console.log(`FRAME landmark-${name}: seed ${placed.seed}, world design ${placed.kind}, drawn as ${placed.variant}, ground within ${placed.rough.toFixed(1)} m, sun ${sun.deg.toFixed(0)} degrees up, ${sun.front.toFixed(2)} in front, planet hour ${sun.hour} (${clock()})`)
   } catch (e) {
     failures++
     console.log(`FAILED landmark-${name}: ${String(e).split('\n')[0]} (${clock()})`)
