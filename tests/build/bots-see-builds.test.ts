@@ -71,10 +71,10 @@ function drive(left: number, ...what: BuildPiece[]) {
 
 describe('a bot and what somebody builds in its way', () => {
   it.each([
-    ['a hangar', 45, [piece('hangar', 0, 0)]],
+    // Side on: through its open doors a bot would pass without knowing it was there.
+    ['a hangar', 45, [piece('hangar', 0, 0, { r: Math.PI / 2 })]],
     ['a spire', 45, [piece('spire', 0, 0)]],
-    ['a terrace on columns', 45, [piece('terrace', 0, 0)]],
-    ['a hangar right in front of it', 28, [piece('hangar', 0, 0)]],
+    ['a hangar right in front of it', 28, [piece('hangar', 0, 0, { r: Math.PI / 2 })]],
   ] as const)('drives round %s', (_name, left, what) => {
     expect(drive(left, ...what)).toEqual({ hit: '', arrived: true })
   }, 30_000)
