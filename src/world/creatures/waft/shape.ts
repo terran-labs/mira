@@ -74,12 +74,12 @@ function ring(n: number, point: (a: number, i: number) => number) {
 const reed = new Color(0x3b6352), sage = new Color(0x85a776), wax = new Color(0xe9c882)
 const shade = new Color(0x213d38)
 
-// A cross section through the turned edge of a petal. The sheet rolls
-// back a little in angle, then returns underneath its neighbour. Distances
-// are along the local surface normal so the overlap follows the underside.
+// Angle with the fold relaxed, angle at the overlap, height above the
+// surface and tint. Keep the return shallow enough to follow the rolled
+// underside of the lip without folding back through it.
 const overlap = [
-  [0, 0, 1], [.16, .004, 1.03], [.285, .019, 1.12],
-  [.309, .001, 1.04], [.215, -.037, .71], [.35, -.03, .86],
+  [0, 0, 0, 1], [.086, .092, .004, 1.025], [.142, .153, .011, 1.08],
+  [.185, .17, .003, 1.03], [.234, .143, -.009, .82], [.335, .302, -.005, .96],
 ]
 
 export function waftShape(rig: WaftRig, detail: Detail) {
@@ -164,17 +164,28 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     const eye = rig.eyes[k]
     const rows = [
       [.15, -.023, 0x827653], [.141, .018, 0x46573d], [.127, .044, 0x152b26],
-      [.107, .062, 0x344d3c], [.084, .071, 0x182e2a], [.061, .075, 0x061816], [.001, .079, 0x061112],
+      [.107, .062, 0x344d3c], [.084, .071, 0x182e2a], [.061, .075, 0x061816],
     ]
     for (const [j, [r, z, paint]] of rows.entries()) {
       const row = ring(d.eye, a => {
         const focus = smooth(j, 2, 5)
         const p = new V(side * (.226 - .032 * focus) + cos(a) * r,
           .39 + sin(a) * r * (sin(a) < 0 ? .71 : .82) - .017 * focus, .345 + z)
-        const shine = (j === 4 || j === 5) && cos(a) < -.14 && cos(a) > -.78 && sin(a) > .52
-        return skin.point(p, new Color(shine ? 0xffedce : paint), shine ? 1.65 : .02, .24, eye)
+        return skin.point(p, new Color(paint), .02, .24, eye)
       })
       if (j) skin.join(last, row)
+      last = row
+    }
+    // Close the pupil around an offset round reflection. Its soft edge
+    // belongs to the dome itself and narrows with the eyelid in a blink.
+    const centre = new V(side * .194 - .02, .39, .424)
+    for (const [radius, paint, light] of [[.022, 0x061112, .02], [.012, 0xffedce, 1.42], [0, 0xfff6df, 1.65]]) {
+      const row = ring(radius ? Math.min(10, d.eye) : 1, a => {
+        const p = new V(radius * cos(a), radius * sin(a), 0).add(centre)
+        p.z -= (p.x - side * .194) ** 2 + ((p.y - .373) / .82) ** 2
+        return skin.point(p, new Color(paint), light, .24, eye)
+      })
+      skin.join(last, row)
       last = row
     }
   }
@@ -195,15 +206,19 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     const section = profile.getPoint(t)
     const lip = 1 - smooth(t, .22, .44), top = smooth(t, .78, 1)
     const tangent = profile.getTangent(t)
-    const roll = smooth(t, .045, .17) * (1 - smooth(t, .27, .374))
+    // Unroll before spreading the columns back out across the cheek.
+    // Doing both at once drags a thin crease up to the eye.
+    const gather = smooth(t, 0, .115) * (1 - smooth(t, .34, .55))
+    const roll = smooth(t, .055, .156) * (1 - smooth(t, .24, .336))
     const quarter = d.shell / 4
     const row = ring(d.shell, (angle, column) => {
       const i = column % quarter
-      const [offset, depth, tint] = overlap[i] ?? [
-        MathUtils.lerp(.35, PI / 2, (i - 5) / (quarter - 5)), 0, 1,
+      const u = (i - 5) / (quarter - 5)
+      const [flat, folded, depth, tint] = overlap[i] ?? [
+        MathUtils.lerp(.335, PI / 2, u), MathUtils.lerp(.302, PI / 2, u), 0, 1,
       ]
-      const turn = Math.floor(column / quarter) * PI / 2 + offset
-      const a = MathUtils.lerp(angle, turn, roll)
+      const turn = Math.floor(column / quarter) * PI / 2 + MathUtils.lerp(flat, folded, roll)
+      const a = MathUtils.lerp(angle, turn, gather)
       const rib = .5 + .5 * cos(7 * a + .36 * sin(3 * a + t * 4) - .52 * t)
       const fold = rib ** 2
       // Four long waves carry the folds round the skirt together. Holding
