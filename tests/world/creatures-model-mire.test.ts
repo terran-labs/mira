@@ -112,9 +112,15 @@ function bankPair(water: number) {
 it('lays the long toes on the bank and keeps the awake gaze level as the belly settles', () => {
   const {host,bird,pose,dispose} = bankPair(-5)
   try {
-    for (const t of [0,58.72,63]) {
-      const roots = t===63 ? [host.root] : [host.root,bird.root]
+    // At the loop boundary the heron rides on the back. It lands on the
+    // bank at 5 s, takes its first step at 6 and flies again at 60.
+    const feet = ['left','right'].map(side=>bird.root.getObjectByName(side+' leg foot')!)
+    const onBack = (foot: THREE.Object3D) =>
+      host.model.perch.worldToLocal(foot.localToWorld(new THREE.Vector3(.115,.002,0)))
+    for (const t of [0,5.5,58.72,63]) {
+      const roots = t===0 || t===63 ? [host.root] : [host.root,bird.root]
       pose(t,()=>0)
+      const seated = t===0 ? feet.map(onBack) : []
       const heads = roots.map(root=>root.getObjectByName('head')!)
       const level = heads.map(head=>head.getWorldQuaternion(new THREE.Quaternion()))
       const muzzle = host.model.nose.getWorldPosition(new THREE.Vector3())
@@ -122,6 +128,8 @@ it('lays the long toes on the bank and keeps the awake gaze level as the belly s
       for (const [sx,sz] of [[.17,0],[-.17,0],[0,.17],[0,-.17]]) {
         const ground = (x: number,z: number) => sx*x+sz*z
         pose(t,ground)
+        for (const [i,toe] of seated.entries())
+          expect(onBack(feet[i]).distanceTo(toe)).toBeLessThan(.006)
         if (host.stance.doze===1) {
           host.model.nose.getWorldPosition(muzzle)
           expect((muzzle.y-ground(muzzle.x,muzzle.z))/Math.hypot(1,sx,sz)).toBeCloseTo(height,2)
