@@ -7,13 +7,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Vector3, WebGPUCoordinateSystem, type WebGPURenderer } from 'three/webgpu'
 import { params, worldSeed } from '../../shared/params'
+import { Room } from '../../server/room'
 import { joinRoom } from '../../src/core/publicWorlds'
 import { roomFromQuery } from '../../src/core/roomAddress'
+import { NetClient } from '../../src/net'
 import { ArchLink } from '../../src/world/arch/archLink'
 import { archFacePose, FAR_VIEW_LIVE, type PortalPose } from '../../src/world/arch/contract'
 import { FarView } from '../../src/world/arch/FarView'
 import { worldArch } from '../../src/world/arch/params'
 import { WorldArch } from '../../src/world/arch/WorldArch'
+import { joinRoom as enterRoom } from '../build/joinRoom'
 
 const SEED = 373048
 const seedBefore = worldSeed.value
@@ -34,12 +37,37 @@ function open(address: string, resumed = false) {
   return { link, said, arch: () => worldArch.value }
 }
 
+/** The page is in `room`: the real room's answer to its hello, read by the real client, which then calls the link as main.ts has it. */
+function welcomed(page: ReturnType<typeof open>, room: Room): void {
+  const values = Object.fromEntries(params.all().filter(p => p.def.scope === 'world' && p.value !== p.def.default).map(p => [p.def.id, p.value]))
+  const { welcome } = enterRoom(room, 'Visitor', true, '', undefined, '', values)
+  const lists = ['players', 'botTraits', 'botKindOverrides', 'botKinds', 'botChargeAim'], readers = ['floeSync', 'chargeAim', 'clock', 'raceBridge']
+  const nothing = ['saveAssignedSeat', 'syncBotPlayerCount', 'enterVoiceRoom', 'leaveVoiceRoom', 'updateBotRole', 'applyHostBotOverrides', 'resendUnsent', 'sendHeartbeat', 'sendState', 'event']
+  const net = Object.assign(Object.create(NetClient.prototype), {
+    ctx: { room: 'our-own', player: {}, terrain: {}, onWelcome: () => page.link.welcome() },
+    conn: { state: 'open' }, welcomed: false, hostTerm: 0, botRams: {}, heartbeat: { paused: false }, pauseReason: null, seat: { bounds: {} },
+    ...Object.fromEntries(lists.map(name => [name, new Map()])), ...Object.fromEntries(readers.map(name => [name, { reset: () => {}, seed: () => {}, receive: () => {}, update: () => {} }])),
+    ...Object.fromEntries(nothing.map(name => [name, () => {}])),
+  })
+  net.onMessage(welcome)
+}
+
 describe('a link that asks for the world arch', () => {
   it.each([`planet=alpine&seed=${SEED}&arch=1`, 'planet=alpine&room=our-own&arch=1', `seed=${SEED}&room=our-own&arch=1`])('has it in the first ground of a world of its own: %s', address => {
     const page = open(address)
     expect(page.arch()).toBe(true)
     page.link.join(true)
-    page.link.welcome(true)
+    welcomed(page, new Room('our-own'))
+    expect(page.arch()).toBe(true)
+    expect(page.said).toEqual([])
+  })
+
+  it('has nothing to say to a guest who finds the arch standing', () => {
+    const room = new Room('our-own')
+    enterRoom(room, 'Host', true, '', undefined, '', { [worldArch.def.id]: true })
+    const page = open('planet=alpine&room=our-own&arch=1')
+    page.link.join(true)
+    welcomed(page, room)
     expect(page.arch()).toBe(true)
     expect(page.said).toEqual([])
   })
@@ -48,7 +76,7 @@ describe('a link that asks for the world arch', () => {
     const page = open('planet=alpine&arch=1')
     expect(page.arch()).toBe(false)
     page.link.join(joinRoom(roomFromQuery(new URLSearchParams('planet=alpine&arch=1')), 'alpine').recipe === null)
-    page.link.welcome(true)
+    page.link.welcome()
     expect(page.arch()).toBe(false)
     expect(page.said).toHaveLength(1)
   })
@@ -57,20 +85,21 @@ describe('a link that asks for the world arch', () => {
     const page = open(`planet=alpine&seed=${SEED}&arch=1`)
     page.link.join(false)
     expect(page.arch()).toBe(false)
-    page.link.welcome(true)
+    page.link.welcome()
     expect(page.arch()).toBe(false)
     expect(page.said).toHaveLength(1)
   })
 
   it('keeps the world of a room somebody else already runs, and says so', () => {
     const page = open('planet=alpine&room=theirs&arch=1')
+    const room = new Room('our-own')
+    enterRoom(room, 'Host')
     page.link.join(true)
-    // The room's own world has replaced this page's by the time it is welcomed.
-    params.set(worldArch.def.id, false, 'remote')
-    page.link.welcome(false)
+    expect(page.arch()).toBe(true)
+    welcomed(page, room)
     expect(page.arch()).toBe(false)
     expect(page.said).toHaveLength(1)
-    page.link.welcome(false)
+    welcomed(page, room)
     expect(page.said).toHaveLength(1)
   })
 
@@ -78,11 +107,11 @@ describe('a link that asks for the world arch', () => {
     const page = open(`planet=alpine&seed=${SEED}&arch=1`)
     params.set(worldArch.def.id, false)
     page.link.join(true)
-    page.link.welcome(true)
+    page.link.welcome()
     expect(page.arch()).toBe(false)
     const again = open(`planet=alpine&seed=${SEED}&arch=1`, true)
     again.link.join(true)
-    again.link.welcome(true)
+    again.link.welcome()
     expect(again.arch()).toBe(false)
     expect([...page.said, ...again.said]).toEqual([])
   })
@@ -94,7 +123,7 @@ describe('a link that asks for the world arch', () => {
     link.start(query, 'alpine', false)
     link.join(true)
     link.join(false)
-    link.welcome(false)
+    link.welcome()
     off()
     expect(changed).toEqual([])
     expect(said).toEqual([])

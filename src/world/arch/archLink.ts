@@ -46,10 +46,13 @@ export class ArchLink {
     this.nothing('a planet\'s shared world is the same for everyone. Add a seed or a room name to the link to open one of your own.')
   }
 
-  /** The room has answered and its world is in force. `host`: this player runs it. */
-  welcome(host: boolean): void {
+  /**
+   * The room has answered and its world is in force. Whether the arch stands in it is all that is asked: who
+   * runs the room is not known yet in this step, and somebody who finds the arch there has what they came for.
+   */
+  welcome(): void {
     if (!this.asked) return
-    if (!host || !worldArch.value) this.nothing('this room was already open and keeps the world it has.')
+    if (!worldArch.value) this.nothing('this room was already open and keeps the world it has.')
     this.asked = false
   }
 
