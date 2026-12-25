@@ -17,10 +17,10 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { wrapCoord, wrapDelta } from '../../shared/wrap'
 
-function world(how?: GenerateOptions) {
-  applyPlanet('ice', 6, { nameSeed: 1, resetWorld: true, fresh: true })
+function world(how?: GenerateOptions, seed = 6) {
+  applyPlanet('ice', seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
-  const d = generateTerrain(6, currentTerrainSettings(), how ? { ...how, made: true } : {})
+  const d = generateTerrain(seed, currentTerrainSettings(), how ? { ...how, made: true } : {})
   sealSeam(d)
   if (d.made) sealSeam(d.made)
   return d
@@ -43,7 +43,8 @@ it('leaves Glacial\'s residents at home when somebody draws a road past another 
 }, 60_000)
 
 it('walks the Yeti family round a pond poured on their path', () => {
-  const plain = world(), { yeti } = planResidents(plain, new HeightSampler(plain)), { size } = plain
+  const seed = 3 // Whose family walks open ground: on world 6 every step is by a road or something standing.
+  const plain = world(undefined, seed), { yeti } = planResidents(plain, new HeightSampler(plain)), { size } = plain
   expect(yeti, 'a Yeti family to watch').toBeDefined()
   const apart = (a: { x: number; z: number }, x: number, z: number) => Math.hypot(wrapDelta(a.x, x, size), wrapDelta(a.z, z, size))
   const steps = (home: typeof yeti) => home!.group.members.flatMap(m => m.legs.flatMap(({ path }) => Array.from({ length: path.n }, (_, i) => ({ x: path.x[i], z: path.z[i] }))))
@@ -51,7 +52,7 @@ it('walks the Yeti family round a pond poured on their path', () => {
   const round = steps(yeti).sort((a, b) => apart(yeti!, b.x, b.z) - apart(yeti!, a.x, a.z))
   const spot = round.find(p => !pondRefusal(plain, p.x, p.z, MIN_POND))
   expect(spot, 'ground on their round that takes a pond').toBeDefined()
-  const wet = world({ sculpt: [{ t: SCULPT.pond, x: spot!.x, z: spot!.z, r: MIN_POND, a: 0 }] })
+  const wet = world({ sculpt: [{ t: SCULPT.pond, x: spot!.x, z: spot!.z, r: MIN_POND, a: 0 }] }, seed)
   const [pond] = wet.lava.pools.filter(p => p.player)
   expect(pond, 'the pond was poured').toBeDefined()
   expect(steps(yeti).some(p => apart(pond, p.x, p.z) < pond.radius), 'it lies on their old round').toBe(true)
