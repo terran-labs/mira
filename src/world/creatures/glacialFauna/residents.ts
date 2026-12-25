@@ -28,7 +28,8 @@ import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome, type ResidentSurvey } from './habitat'
 import { campRound, localRound } from './yetiRound'
-import { campPassage } from './yetiPassage'
+import { campPassage, reserveSeats } from './yetiPassage'
+import { yetiCrowd } from './yetiCrowd'
 import { atFire, gatheringSites, nearbySites, type YetiGathering, type YetiPoint } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
 import { campClearing } from '../../yetiCamp/life/site'
@@ -117,6 +118,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       }
     }
   }
+  if (gathering && yeti) reserveSeats(gathering, yeti.group)
   return {
     yeti, bears, shores: survey.shores, gathering, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
@@ -163,6 +165,9 @@ export class Residents {
   readonly bears: Resident[] = []
   private readonly calm = new Map<number, Calm>()
   private readonly passage?: ReturnType<typeof campPassage>
+  private readonly separate: ReturnType<typeof yetiCrowd>
+  private frame = NaN
+  private sampled = 0
   private readonly standing = { x: 0, z: 0, hx: 1, hz: 0 }
 
   constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0) {
@@ -180,6 +185,7 @@ export class Residents {
     }
     // The child who walks fourth in the file is the curious one; among the bears, the first cub.
     add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 3)
+    this.separate = yetiCrowd(this.yeti)
     if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
     if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {
@@ -215,6 +221,19 @@ export class Residents {
    * one is due. `now` is the clock `watch` was given. With `frozen` nothing new is decided.
    */
   advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
+    if (one.kind === 'bear') return this.sample(one, shown, now, people, vehicles, frozen)
+    // Sample the whole family on the first request, independent of draw order.
+    const bit = 1 << one.index
+    if (this.frame !== shown || (this.sampled & bit)) {
+      this.frame = shown
+      this.sampled = 0
+      for (const walker of this.yeti) this.sample(walker, shown, now, people, vehicles, frozen)
+      this.separate(shown)
+    }
+    this.sampled |= bit
+  }
+
+  private sample(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen: boolean) {
     const { plan, planKey, group, index, pose, ground } = one
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
     one.spareSeat = undefined

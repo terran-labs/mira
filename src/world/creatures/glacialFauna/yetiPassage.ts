@@ -17,7 +17,7 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   const across = dx * a.z - dz * a.x, along = dx * a.x + dz * a.z
   if (Math.abs(across) > 3) return
   const side = Math.sign(across)
-  const [u, v] = along > 0 ? [3.55, 2.72] : Math.abs(across) < 2 ? [3.48, -3.26] : [4.34, -1.99]
+  const [u, v] = along > 0 ? [3.55, 2.72] : Math.abs(across) < 2 ? [3.41, -3.60] : [4.34, -1.99]
   const x = side * u * a.z + v * a.x - dx, z = v * a.z - side * u * a.x - dz
   const length = Math.hypot(x, z), n = 1 + Math.ceil(length / .05)
   const path: CreaturePath = { n, length, ds: length / (n - 1), x: new Float64Array(n), z: new Float64Array(n),
@@ -33,6 +33,35 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   pathSeat(path, true, spare)
   return { leg, seat, spare, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
     side, near: false, atSeat: false, arrived: false, until: 0, deadline: 0, detour: 0 }
+}
+
+/** The normal and outside places belong to the same family index for the
+ * whole round. Reserve both while someone greets a driver or steps away.
+ * Apply this to the trip grid after planning the round, so local trips and
+ * room proposals (including replays) all reject the same unsafe stops. */
+export function reserveSeats(site: YetiGathering, group: import('../plan').CreatureGroup) {
+  const grid = group.grid
+  if (!grid) return
+  const slots = group.members.map((member, i) => {
+    const seat = site.seats[i], spare = step(site, member, i)?.spare
+    return { seat, spare, radius: member.spec.scale * member.spec.species.radius }
+  })
+  const even = grid.even
+  grid.even = (path, half) => {
+    if (even && !even(path, half)) return false
+    // sideTrip supplies the half-width of the footprint (0.3 body radii).
+    // A return leg ends exactly at its owner's original seat.
+    const last = path.n - 1, x = path.x[last], z = path.z[last]
+    const home = slots.find(({ seat }) => Math.hypot(path.x[0] - seat.x, path.z[0] - seat.z) < .001)
+    for (const slot of slots) {
+      const { seat, spare, radius } = slot
+      const d = Math.hypot(x - seat.x, z - seat.z)
+      if (!home && d < .001) continue
+      const reach = radius + half / .3
+      if (d < reach || (spare && Math.hypot(x - spare.x, z - spare.z) < reach)) return false
+    }
+    return true
+  }
 }
 
 // Bend the last few metres towards the spare seat. Use each footprint's
