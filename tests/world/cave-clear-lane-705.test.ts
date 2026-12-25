@@ -435,11 +435,13 @@ function turnsRound(
 /** Worlds that between them hold every cave kind phases 1 to 4 place, the Moon's lava tubes included. */
 const WORLDS: readonly [string, number][] = [
   ['archipelago', 8526], ['alpine', 373048], ['volcanic', 1], ['moon', 1], ['badlands', 3],
+  // A knob of rock hung in a burrow's mouth here, at the height of a truck's windows.
+  ['badlands', 6],
   ['archipelago', 7], ['alpine', 7], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
   ['ice', 7], ['desert', 7], ['swamp', 7], ['ares', 1],
 ]
 /** The first row blocks a beta; the rest run with the long sweeps, with the every-kind check (#1103). */
-const BLOCKING_WORLDS = 5
+const BLOCKING_WORLDS = 6
 
 describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
   it('the lane the caves are built to keep is wide enough for the widest vehicle', () => {
