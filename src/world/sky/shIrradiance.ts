@@ -235,8 +235,8 @@ export function updateShIrradiance(inp: ShIrradianceInputs, state: ShIrradianceS
   const bounceScale = inp.bounceSetting === undefined ? 1 : clamp(Number.isFinite(inp.bounceSetting) ? inp.bounceSetting : 1, 0, 1.5)
   const sunElev = smoothstep(0.0, 0.28, sun[1])
   if (sunElev > 1e-4 && vbStrength > 1e-4 && bounceScale > 1e-4) {
-    // Irradiance bounced off a sunlit canyon wall of albedo rho: ~0.42 * rho * sunColor * elev.
-    const gain = 0.42 * sunElev * vbStrength * bounceScale * Math.min(strength, 1.5)
+    // Irradiance bounced off a sunlit canyon wall of albedo rho: ~0.55 * rho * sunColor * elev.
+    const gain = 0.55 * sunElev * vbStrength * bounceScale * Math.min(strength, 1.5)
     const r = inp.bounceAlbedo[0] * inp.sunColor[0] * gain
     const g = inp.bounceAlbedo[1] * inp.sunColor[1] * gain
     const b = inp.bounceAlbedo[2] * inp.sunColor[2] * gain
@@ -314,7 +314,7 @@ export function updateShIrradiance(inp: ShIrradianceInputs, state: ShIrradianceS
   // Soft hue-preserving luminance knee on scaled sky samples: prevents the 1-deg direct solar
   // aureole (already cast by TerminatorSunLight) from dominating L2 SH and causing ringing, while
   // keeping the full golden-sunset vs cool-anti-solar chromaticity intact.
-  const skySampleCeil = Math.max(targetZenLum * 3.8, 0.08)
+  const skySampleCeil = Math.max(targetZenLum * 5.0, 0.08)
   // Cloud softening + night damping of Preetham contrast (at night, starlight + aurora carry direction).
   const skyContrast = cloudSoft * (1 - 0.55 * night)
 
@@ -370,7 +370,7 @@ export function updateShIrradiance(inp: ShIrradianceInputs, state: ShIrradianceS
       const curtain = Math.pow(0.5 + 0.5 * poleDot, 2.2) * (1 - 0.55 * dy)
       // Zero-mean directional tilt around the average curtain weight (~0.35) so zenith floor
       // stays anchored while pole-facing cliffs/snow/ice glow vividly with aurora colour.
-      const dirGain = (curtain - 0.32) * aurora * 2.6
+      const dirGain = (curtain - 0.32) * aurora * 3.6
       const colorMix = clamp(dy * 1.4, 0, 1)
       const ar = inp.auroraColorA[0] + (inp.auroraColorB[0] - inp.auroraColorA[0]) * colorMix
       const ag = inp.auroraColorA[1] + (inp.auroraColorB[1] - inp.auroraColorA[1]) * colorMix
@@ -433,7 +433,7 @@ export function updateShIrradiance(inp: ShIrradianceInputs, state: ShIrradianceS
     inp.hemiColor[0], inp.hemiColor[1], inp.hemiColor[2],
     inp.groundColor[0], inp.groundColor[1], inp.groundColor[2],
   )
-  const cap = maxAmbient * 0.75 * Math.min(strength, 1.5)
+  const cap = maxAmbient * 0.95 * Math.min(strength, 1.5)
   const writeBand = (dst: RGB, rIn: number, gIn: number, bIn: number) => {
     const r = Number.isFinite(rIn) ? rIn : 0
     const g = Number.isFinite(gIn) ? gIn : 0
