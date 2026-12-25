@@ -66,6 +66,9 @@ export interface BuildFeature {
 /**
  * An hour with the clock running on from it, for what changes with the light. It is the hour all round the planet:
  * left to itself the sun is elsewhere over each landing pad, and a visit "by day" can open at midnight.
+ *
+ * Not for a visit that is about the sky itself. One hour all round puts every place on the equator, with an equator's
+ * planets, aurora and sky floor. Such a card names the planet's hour that suits its own place (linkStart.ts, planetHourFor).
  */
 const from = (hour: number) => ({ 'sun.timeOfDay': hour, 'sun.spatialScale': 0 })
 /** The same with the clock standing still. */
@@ -114,7 +117,8 @@ export const buildManifest: readonly BuildFeature[] = [
     id: 'sky-floor', title: 'The whales’ sky floor', issues: [1089], status: 'Needs Sign-Off', category: 'Water', print: 'orb', vignette: 'sky-floor',
     working: 'Out on Tropic’s sea bed, below the whales, somebody has laid out the sky in stones. The stones move to keep up with it, and glow softly after dark.',
     lookFor: ['Dive to the floor, about a kilometre from the arrival pad, and match a stone to the planet overhead.', 'Stay down past sunset: the light is small points on the stone, never the whole stone.'],
-    actions: [scene('sky-floor'), visit('archipelago', 'hovercraft', from(15))],
+    // Three in the afternoon by the sun over the floor, with the clock running.
+    actions: [scene('sky-floor'), visit('archipelago', 'hovercraft', { 'sun.timeOfDay': 19.79 })],
   },
   {
     id: 'capybaras', title: 'Capybaras and their heron', issues: [863, 1065], status: 'Needs Sign-Off', category: 'Creatures', print: 'manta', vignette: 'capybaras',
@@ -149,9 +153,11 @@ export const buildManifest: readonly BuildFeature[] = [
   },
   {
     id: 'moon-marker', title: 'The Moon’s one marker', issues: [1100], status: 'Needs Sign-Off', category: 'Structures', print: 'orb', vignette: 'moon-marker',
-    working: 'The Moon gained a single plain stone with a sign cut into one side. Alpine holds still in the sky above it, and nobody here is going to explain it.',
-    lookFor: ['Find it, about a kilometre from the arrival pad, and see how the low Sun fills the cut on its carved side.', 'Check that nothing else on the Moon looks made.'],
-    actions: [scene('moon-marker'), visit('moon', 'buggy', DAY)],
+    working: 'The Moon gained a single plain stone, with a sign cut into the side that looks to Alpine. Alpine holds still in the sky there, and nobody here is going to explain it.',
+    lookFor: ['Find it, about 600 m from the arrival pad, and see how the low Sun fills the cut on its carved side.', 'Turn round from the sign: Alpine hangs where the stone is looking. The picture shows the two together.', 'Check that nobody has left anything else beside it.'],
+    // A quarter past seven by the sun at the stone, which lights the cut side. On the public Moon it is night at the pad then;
+    // on this one it is one in the afternoon.
+    actions: [scene('moon-marker'), fresh('moon', 45, 'buggy', { 'sun.timeOfDay': 10.44, 'sun.dayLength': 0 })],
   },
   {
     id: 'merged-worlds', title: 'Obsidian country, inside the Fire world', issues: [1093, 690, 746], status: 'Needs Sign-Off', category: 'Planets', print: 'volcano', vignette: 'merged-worlds',
@@ -186,7 +192,8 @@ export const buildManifest: readonly BuildFeature[] = [
       study('Atmosphere', { planet: 'alpine', camera: 'flight' }, 'Open the atmosphere workbench'),
       world('alpine', 384, 'jet', DAY, 'Fly Alpine by day'),
       world('archipelago', 385, 'jet', DUSK, 'Fly Tropic at sunset'),
-      world('alpine', 410, 'jet', NIGHT, 'Fly Alpine at night'),
+      // Eleven at night by the sun at the landing pad.
+      world('alpine', 410, 'jet', { 'sun.timeOfDay': 16.55, 'sun.dayLength': 0 }, 'Fly Alpine at night'),
     ],
   },
   {

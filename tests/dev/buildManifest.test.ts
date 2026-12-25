@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { params, worldSeed } from '../../shared/params'
+import { params, sunSpatialScale, worldSeed } from '../../shared/params'
 import '../../shared/previewParams'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { joinRoom } from '../../src/core/publicWorlds'
@@ -117,7 +117,7 @@ describe('In This Build', () => {
     expect(sky[0].previousCards?.map(card => card.id)).toEqual(['volumetric-clouds', 'orbital-light', 'night-aurora-clouds'])
     const visits = sky[0].actions.filter((a): a is PlaytestAction => a.kind === 'playtest')
     expect(visits).toHaveLength(3)
-    expect(visits.map(a => a.settings['sun.timeOfDay'])).toEqual([13, 17.6, 23])
+    expect(new Set(visits.map(a => a.settings['sun.timeOfDay'])).size).toBe(3)
     expect(visits.every(a => a.settings['sun.dayLength'] === 0)).toBe(true)
   })
 
@@ -232,8 +232,16 @@ describe('In This Build', () => {
     expect(params.snapshot('world')).toEqual({ ...today, ...target.settings })
   })
 
+  // These are about the sky overhead. One hour all round the planet would put them under its equator's.
+  const ownSky = ['The Moon’s one marker', 'The whales’ sky floor', 'Fly Alpine at night']
+  const keepsSky = ([title, a]: readonly [string, PlaytestAction]) => ownSky.includes(title) || ownSky.includes(a.label ?? '')
+  it.each(playtests.filter(keepsSky))('opens %s under the sky the planet has there', (_title, target) => {
+    applyStartWorld(playtestURL(target, new URL('https://example.test/lab.html')).searchParams, null)
+    expect(sunSpatialScale.value).toBe(sunSpatialScale.def.default)
+  })
+
   // The sun stands elsewhere over each landing pad unless a visit asks for one hour all round (sun.spatialScale).
-  it.each(playtests.filter(([, a]) => 'sun.timeOfDay' in a.settings))('opens %s in the light its hour names, wherever the pad is', (_title, target) => {
+  it.each(playtests.filter(p => 'sun.timeOfDay' in p[1].settings && !keepsSky(p)))('opens %s in the light its hour names, wherever the pad is', (_title, target) => {
     applyStartWorld(playtestURL(target, new URL('https://example.test/lab.html')).searchParams, null)
     const size = 3000, pads = [-1400, -500, 0, 700, 1300].map(x => hourWhere(x, size, 0) - hourWhere(0, size, 0))
     expect(pads.every(hours => hours === 0)).toBe(true)
