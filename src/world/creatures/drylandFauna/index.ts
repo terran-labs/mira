@@ -16,7 +16,6 @@ import {
   createShieldBounce, stepCreatureShield,
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
-import type { Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, HORIZON_ROOM, shieldBetween } from '../worldFauna/batch'
 import { joint, materials, randomStream, type Coat } from '../worldFauna/sculpt'
@@ -26,7 +25,7 @@ import { jerboa } from './models/jerboa'
 import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
-import { DRYLAND_SIZE, locate, matchesDrylands, mounds, planDrylands, type DrylandPlan } from './plan'
+import { DRYLAND_SIZE, matchesDrylands, planDrylands, type DrylandPlan } from './plan'
 import { CYCLE, drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 
 const watch = defineParam({
@@ -42,15 +41,11 @@ const speciesIds: Record<Role, string> = {
   owl: 'dryland-burrowing-owl', fox: 'dryland-fennec-fox', jerboa: 'dryland-jerboa',
 }
 
-/** How tall the sentinel stands on her mound, metres, and the nearest a vehicle is put to her by a link. */
-const SENTINEL_TALL = .33, SENTINEL_KEEP = 5
-
 export interface DrylandsHandle {
   site?: DrylandPlan
   animals: readonly { role: Role; frame: Frame; root: T.Group; nose: T.Object3D }[]
   update(seconds: number): void
   dispose(): void
-  whereabouts?(animal: string, t: number): Whereabouts | undefined
 }
 
 function model(role: Role, coat: Coat, root: T.Group): DrylandModel<Frame['look']> {
@@ -254,23 +249,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     animals.length = 0
   }
   update(0)
-  /** For `?meet=prairie-dog`: the sentinel, the one who always stands up and never leaves her mound. */
-  function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    if (disposed || animal !== 'prairie-dog' || !site.town) return undefined
-    const frame = newFrame(), at = (role: Role, seconds: number) => {
-      drylandPose(site,role,{ ...moment, seconds, hour: 12, visitors: [] },frame)
-      return { x: frame.x, y: frame.y, z: frame.z, hx: Math.cos(frame.yaw), hz: -Math.sin(frame.yaw) }
-    }
-    const here = at('sentinel',t)
-    if (!Number.isFinite(here.x+here.y+here.z)) return undefined
-    // The whole town is kept clear of a visitor's wheels: its mounds, and wherever the others go in their round.
-    const about = () => ({ home: here.x, way: [
-      ...mounds.map(([u,v]) => { const p = { x: 0, z: 0 }; locate(site,u,v,p); return p }),
-      ...TOWN.flatMap(role => Array.from({ length: CYCLE/2 }, (_,i) => at(role,t+2*i))),
-    ] })
-    return { ...here, tall: SENTINEL_TALL, keep: SENTINEL_KEEP, about }
-  }
-  const handle = { site, animals, update, dispose, whereabouts }
+  const handle = { site, animals, update, dispose }
   top.userData.fauna = handle
   return handle
 }
