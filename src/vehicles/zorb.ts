@@ -630,13 +630,13 @@ export class ZorbBall {
         met = true
         const n = hit.normal, share = hit.timeOfImpact / left.length()
         const next = this.guardNext.copy(at).addScaledVector(left, share).addScaledVector(n, FACE_MARGIN)
-        // Another face stands closer than the margin: stay.
+        const into = velocity.dot(n)
+        if (into < 0) velocity.addScaledVector(n, -into)
+        // Another face stands closer than the margin: stay, but no longer push at this one.
         if (this.faceAhead(at, this.guardStep.subVectors(next, at))) break
         at.copy(next)
         left.multiplyScalar(1 - share)
         left.addScaledVector(n, -left.dot(n))
-        const into = velocity.dot(n)
-        if (into < 0) velocity.addScaledVector(n, -into)
       }
       if (met) {
         const p = this.body.translation(), v = this.body.linvel()
@@ -647,7 +647,8 @@ export class ZorbBall {
         this.faceGuardHits++
       }
     }
-    if (!met && this.radius === this.target && this.isClear(to)) this.guarding = false
+    // The opening is over and the ball is clear. The classic opening has no morph: its size says when it is over.
+    if (!met && this.morphDir === 0 && Math.abs(this.radius - this.target) < 0.01 && this.isClear(to)) this.guarding = false
     return met
   }
 
