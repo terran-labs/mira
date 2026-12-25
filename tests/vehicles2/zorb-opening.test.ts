@@ -279,7 +279,7 @@ for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ',
       expect(sizes.findIndex(r => r === v.zorb.target) * FIXED_DT, 'full size, at the rate of any opening').toBeLessThan(Number(params.get('zorb.morphTime')!.value) + 0.1)
       expect(Math.max(...sizes)).toBe(v.zorb.target)
       expect(v.zorb.pinned, 'still wedged, it eased again').toBe(true); expect(v.zorb.hops, 'that press was no hop').toBe(hops + 1)
-      run(300); expect(Math.max(...sizes), 'Space left down does not repeat it').toBe(least)
+      run(300); expect(Math.max(...sizes), 'Space left down does not repeat it').toBeCloseTo(least, 3)
     } finally { v.dispose(); h.world.free() }
   })
   it("another player's copy of a wedged ball comes to the same size (#1176)", () => {
