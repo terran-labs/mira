@@ -98,7 +98,7 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
   for (const distance of [56, 50, 60, 44, 40]) {
     const x = c.x - distance * c.dirX, z = c.z - distance * c.dirZ
     const y = land(x, z)
-    if (y < SEA_LEVEL + 2 || !clearOfWaterAndBuilt(data, x, z, 16, 17)) continue
+    if (y < SEA_LEVEL + 2 || !clearOfWaterAndBuilt(data, x, z, 16, 25)) continue
     const access = reachable(reach, data.size, x, z) ? 0 : -800
     const meadow = evaluateMeadowVista(data, land, x, z)
     const gap = yetiStructureClearance(data, x, z)
@@ -109,7 +109,7 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
       for (let d = 8; d <= 60; d += 4) {
         const px = x + d * outX, pz = z + d * outZ, h = land(px, pz)
         if (Math.max(Math.abs(px), Math.abs(pz)) > data.size / 2 - 32 ||
-            h < SEA_LEVEL - 1 || !clearOfWaterAndBuilt(data, px, pz, 9, 13)) { delta = Infinity; break }
+            h < SEA_LEVEL - 1 || !clearOfWaterAndBuilt(data, px, pz, 9, 20)) { delta = Infinity; break }
         delta = Math.max(delta, Math.abs(h - y))
       }
       if (!Number.isFinite(delta) || delta > 18) continue
@@ -145,7 +145,6 @@ export function planVillageHall(data: TerrainData, cleanSampler: Pick<HeightSamp
     hearthZ: number
     chimneyRadius: number
     chimneyRimY: number
-    chimneyRimMaxY: number
     side: 1 | -1
     score: number
   } | null = null
@@ -189,12 +188,10 @@ export function planVillageHall(data: TerrainData, cleanSampler: Pick<HeightSamp
         // Verify chimney rim ring on exterior hillside is dry, above sea level, and clear of roads.
         const chimneyRadius = YETI_CHIMNEY_RADIUS
         const ringR = chimneyRadius * 1.5 + 3.0
-        let chimneyRimMaxY = rimY
         for (let k = 0; k < 8 && valid; k++) {
           toWorld(c, hearthS + RING8_COS[k] * ringR, hearthT + RING8_SIN[k] * ringR, w)
           const gh = cleanSampler.heightAt(w.x, w.z)
           if (gh < SEA_LEVEL + 8 || gh - fl < 11 || gh - fl > 76) { valid = false; break }
-          if (gh > chimneyRimMaxY) chimneyRimMaxY = gh
           if (gridRoadDist(data, w.x, w.z) < 24) { valid = false; break }
         }
         if (!valid) continue
@@ -217,7 +214,7 @@ export function planVillageHall(data: TerrainData, cleanSampler: Pick<HeightSamp
           bestHall = {
             hallS, hallT, hallLong, hallWide, hallHeight,
             hearthS, hearthT, hearthX, hearthY: fl, hearthZ,
-            chimneyRadius, chimneyRimY: rimY, chimneyRimMaxY, side, score,
+            chimneyRadius, chimneyRimY: rimY, side, score,
           }
         }
         break // Largest fitting hall tier at this (s, side)
@@ -318,8 +315,10 @@ function gradeWelcomeTerrace(
       const w = (1 - smoothstep(localFlat, localBlend, dist)) * portalGuard * roadGuard
       const idx = iz * n + ix
       const before = data.heights[idx]
-      const blended = before + (targetY - before) * w
-      data.heights[idx] = blended
+      // A level approach hides the fire behind the buggy. Let the drive
+      // rise toward the family, levelling out before the parking circle.
+      const dip = Math.min(2.1, targetY - SEA_LEVEL - 2) * smoothstep(15, 44, along)
+      data.heights[idx] = before + (targetY - dip - before) * w
     }
   }
 }

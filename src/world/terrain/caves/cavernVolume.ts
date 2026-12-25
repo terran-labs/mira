@@ -713,7 +713,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // Lanterns at the jambs, with a broad pool extending down the ramp.
             const throat = Math.abs(t - centreline(c, Math.max(0, s)))
             const jamb = Math.hypot(s - c.portal, throat - c.tunnelHalf * .76, y - c.y - 3)
-            const lamp = .62 / (1 + .026 * jamb * jamb) * (1 - smoothstep(10, 28, jamb))
+            const lamp = .47 / (1 + .026 * jamb * jamb) * (1 - smoothstep(10, 28, jamb))
             const heat = hallGlow * (1 - shaft) + lamp
             vGlow[v] = (heat - ice * smoothstep(0, 13, distIn)) * rockMask
             const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask
