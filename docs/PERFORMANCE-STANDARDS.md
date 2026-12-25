@@ -392,7 +392,9 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
 - **Nothing changes in one frame.** Both levels are drawn while one hands over to the other, on
   a clock, so the change finishes even when the camera stops. Meshes hand over through
   complementary screen masks (`src/world/lod/lodFadeNode.ts`), where every pixel belongs to
-  exactly one level. Terrain keeps its geometric morph. An object coming into view takes its
+  exactly one level. The mask drops a pixel through `maskNode` and never goes into opacity: where
+  leaf edges are softened (`alphaToCoverage`), a scatter in the opacity reads as edges everywhere,
+  and the pixels that should stay are thinned until the plant is see-through (#1158). Terrain keeps its geometric morph. An object coming into view takes its
   level outright.
 - **The shadow is chosen apart from the drawn level.** The drawn level never casts it.
 - **Edges thin out.** Where a kind ends with distance, its instances fade one by one across a
