@@ -13,6 +13,7 @@ import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 import { plateClearings, singerClearings } from '../../chime/sites'
+import type { BareGround } from '../../creatures/volcanicFauna/leaveBare'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { forestOccupancy } from '../forest'
 import { SEA_LEVEL, type TerrainData } from '../generate'
@@ -105,6 +106,7 @@ export function obsidianPlantSites(...world: Parameters<typeof obsidianPlantSite
 export function* obsidianPlantSiteSteps(
   data: TerrainData, sampler: HeightSampler, grottos: readonly { x: number; z: number }[] = NONE,
   standing: readonly Standing[] = NOTHING, sprouting?: (x: number, z: number, radius: number) => boolean,
+  herd: readonly BareGround[] = [],
 ): Generator<SliceStep, ObsidianSite[]> {
   const sites: ObsidianSite[] = []
   if (!hasGlassCountry(data)) return sites
@@ -162,6 +164,13 @@ export function* obsidianPlantSiteSteps(
   const hollow = (x: number, z: number) =>
     (ground(x + 10, z) + ground(x - 10, z) + ground(x, z + 10) + ground(x, z - 10)) * 0.25 - ground(x, z)
 
+  // The tortoises walk on glass too, and are seen from the start (#863). All of their ground lies within `herdFar` of its first circle.
+  const herdFar = herd.reduce((far, c) => Math.max(far, wrapDistance(herd[0].x, herd[0].z, c.x, c.z, size) + c.radius), 0)
+  /** Would a plant so wide and so high stand in the herd's walk, or hide it from the start? */
+  const inTheWay = (x: number, z: number, wide: number, high: number) =>
+    herd.length > 0 && wrapDistance(herd[0].x, herd[0].z, x, z, size) < herdFar + wide &&
+    herd.some(c => high > c.under && wrapDistance(c.x, c.z, x, z, size) < c.radius + wide)
+
   function place(rawX: number, rawZ: number, kind: ObsidianKind, scale: number): ObsidianSite | null {
     const x = wrapCoord(rawX, size), z = wrapCoord(rawZ, size), low = kind === 'fern' || kind === 'moss'
     const leanMax = kind === 'reed' ? 0.07 : kind === 'moss' ? 0 : 0.05
@@ -172,6 +181,8 @@ export function* obsidianPlantSiteSteps(
     const radius = scale * (shape.radius + lean * shape.height * tall)
     if (obsidianCountry(look, x, z, size) <= WELL_INSIDE) return null
     if (planted.overlaps(x, z, radius, 0.04)) return null
+    const drawn = kind === 'moss' ? SPREAD : 1
+    if (inTheWay(x, z, radius * drawn, shape.height * scale * tall * drawn)) return null
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) return null
     if (sampler.normalAt(x, z, normal).y < (low ? 0.82 : 0.87)) return null

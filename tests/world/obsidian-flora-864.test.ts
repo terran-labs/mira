@@ -7,11 +7,13 @@ import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { presetFor } from '../../src/core/quality'
 import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
 import { plateClearings, singerClearings } from '../../src/world/chime/sites'
+import { plantsLeaveBareForTortoises } from '../../src/world/creatures/volcanicFauna/leaveBare'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { nearEnclosurePlan } from '../../src/world/terrain/caves/enclosurePlan'
 import { shadowQuality } from '../../src/world/sky/skyParams'
-import { fireRadius, fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { FIRE_BANK_MARGIN, fireRadius, fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { bankAt, bankMarginNow } from '../../src/world/terrain/lavaBanks'
 import { WELL_INSIDE } from '../../src/world/terrain/obsidianFlora/country'
@@ -29,11 +31,14 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { validateShaderMesh } from '../lib/shaderScope'
+import { animalGround } from './firePlants'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [373048, 1]
 /** Obsidian is a region of the Fire world (#1093); `obsidian` is a world saved with the old look. */
 type Planet = 'obsidian' | 'volcanic' | 'alpine'
+/** Fire worlds whose tortoises live where the glass would grow. */
+const HERD_ON_GLASS = [0]
 const WORLDS: [Planet, number][] = [['obsidian', 373048], ['obsidian', 1], ['volcanic', 373048], ['volcanic', 7]]
 function world(seed: number, share = 1, planet: Planet = 'obsidian') {
   applyPlanet(planet, seed)
@@ -232,6 +237,26 @@ describe('two friends in one world', () => {
     const away = (sites: typeof before) => sites.filter(s => wrapDistance(s.x, s.z, p.x, p.z, data.size) > 60)
     expect(after).not.toContainEqual(p)
     expect(away(after)).toEqual(away(before))
+  })
+})
+
+// Fire's tortoises may live on the glass beside the start (#863), and Fire's own forest is planned before both.
+describe.each(HERD_ON_GLASS)('the herd on Fire %i', seed => {
+  it('walks through no plant of the glass, and none stands before it so high that it hides the herd', () => {
+    const sampler = world(seed, 1, 'volcanic'), { data } = sampler, ground = fireGround(sampler), clear = animalGround(data)
+    const forest = fireSites(sampler, ground.liquid, ground.banks, FIRE_BANK_MARGIN).map(fireFootprint)
+    const bare = plantsLeaveBareForTortoises(data, sampler, 0, clear, forest)
+    /** Plants that reach into the circles and are too high for them, as wide and as high as they are drawn. */
+    const wrong = (animals?: { clear: typeof clear; sea: number }) => {
+      const grove = createObsidianGrove(new T.Scene(), sampler, [], { ...ground, animals })!
+      const found = grove.sites.filter(s => bare.some(c =>
+        wrapDistance(s.x, s.z, c.x, c.z, data.size) < c.radius + OBSIDIAN_SHAPE[s.kind].radius * s.scale &&
+        OBSIDIAN_SHAPE[s.kind].height * s.scale * s.tall > c.under))
+      grove.dispose()
+      return found.map(s => `${s.kind} at ${s.x.toFixed(1)} ${s.z.toFixed(1)}`)
+    }
+    expect(wrong().length, 'in the way when nobody asks').toBeGreaterThan(0)
+    expect(wrong({ clear, sea: 0 })).toEqual([])
   })
 })
 

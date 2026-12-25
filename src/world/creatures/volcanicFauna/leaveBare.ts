@@ -1,8 +1,9 @@
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
 import { Arrival } from '../arrival'
 import type { WorldPlant } from '../plantClearance'
-import { BANK_ROOM, HERD, planVolcanic, TORTOISE_SIZE } from './plan'
+import { BANK_ROOM, HERD, planVolcanicSteps, TORTOISE_SIZE } from './plan'
 
 /** Ground where no plant may grow higher than `under` metres: 0 where the herd walks, more under a line along which it is seen. */
 export interface BareGround { x: number; z: number; radius: number; under: number }
@@ -27,10 +28,16 @@ const LOW = .2
  * Plants that stay lower than `under` must not go into the `plants` the animals are given either: `Arrival` knows how wide a plant is
  * and not how high, so moss under a line of sight would move the home.
  */
-export function plantsLeaveBareForTortoises(data: TerrainData, sampler: HeightSampler, sea: number,
-  clear: (x: number, z: number, radius: number) => boolean, plants: readonly WorldPlant[]): BareGround[] {
+export function plantsLeaveBareForTortoises(...world: Parameters<typeof plantsLeaveBareSteps>): BareGround[] {
+  return drain(plantsLeaveBareSteps(...world))
+}
+
+/** `plantsLeaveBareForTortoises`, a little at a time (#866). */
+export function* plantsLeaveBareSteps(data: TerrainData, sampler: HeightSampler, sea: number,
+  clear: (x: number, z: number, radius: number) => boolean, plants: readonly WorldPlant[]): Generator<SliceStep, BareGround[]> {
   const arrival = new Arrival(data, sampler, clear, plants), bare: BareGround[] = []
-  const plan = planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival, plants)
+  yield
+  const plan = yield* planVolcanicSteps(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival, plants)
   if (!plan) return bare
   const [a, b] = plan.groups[0].stops, dx = b.x - a.x, dz = b.z - a.z, long = Math.sqrt(dx * dx + dz * dz), hx = dx / long, hz = dz / long
   // A little more than the room itself, so that nothing grows into it between two circles.
@@ -38,7 +45,10 @@ export function plantsLeaveBareForTortoises(data: TerrainData, sampler: HeightSa
   for (let i = 0; i <= steps; i++) bare.push({ x: a.x + dx * i / steps, z: a.z + dz * i / steps, radius: BANK_ROOM + .05, under: 0 })
   for (const k of [0, .25, .5, .75, 1]) for (const [along, side, scale] of HERD) {
     const x = a.x + hx * (long * k + along) - hz * side, z = a.z + hz * (long * k + along) + hx * side
-    if (arrival.points(x, z, TORTOISE_SIZE * scale, .6 * scale) > 0) arrival.sightline(x, z, LOW * scale, APART, (px, pz, over) => {
+    yield
+    if (!(arrival.points(x, z, TORTOISE_SIZE * scale, .6 * scale) > 0)) continue
+    yield
+    arrival.sightline(x, z, LOW * scale, APART, (px, pz, over) => {
       // Over the highest ground of the circle, not only over its middle.
       const middle = sampler.heightAt(px, pz)
       let rise = 0

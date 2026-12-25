@@ -3,11 +3,13 @@ import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
 import { obsidianFloraBudget, obsidianFloraDensity, obsidianFloraReach } from '../../../../shared/obsidianFloraParams'
 import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { plantsLeaveBareSteps } from '../../creatures/volcanicFauna/leaveBare'
 import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
 import { seaLevel } from '../../seaLevel'
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
 import { FIRE_BANK_MARGIN, fireRadius, fireSiteSteps } from '../fireFlora/layout'
+import { fireFootprint } from '../fireFlora/plantFootprints'
 import { bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
 import { LOOK_OBSIDIAN } from '../regionalGeology'
 import type { HeightSampler } from '../sampler'
@@ -69,7 +71,12 @@ function pose(site: ObsidianSite, sampler: HeightSampler): T.Matrix4 {
 }
 
 /** Where the liquid lies now, for laying out Fire's own forest again exactly as it was planted. */
-export interface FireGround { liquid: (x: number, z: number) => number; banks: BankSources }
+export interface FireGround {
+  liquid: (x: number, z: number) => number
+  banks: BankSources
+  /** The very ground and lava level the animals are planned on. Without it the herd's walk is not known, and is not kept bare. */
+  animals?: { clear: (x: number, z: number, radius: number) => boolean; sea: number }
+}
 
 type GroveWorld = [scene: T.Scene, sampler: HeightSampler, grottos: readonly { x: number; z: number }[], ground?: FireGround]
 
@@ -83,9 +90,11 @@ function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground]
   // They are planned as every client plans them: the bank a player keeps bare on their own screen moves nothing (#1093).
   const forest = ground ? yield* fireSiteSteps(sampler, ground.liquid, ground.banks, FIRE_BANK_MARGIN) : []
   const onFire = Math.round(sampler.data.settings.look) !== LOOK_OBSIDIAN
+  const animals = onFire ? ground?.animals : undefined
+  const herd = animals ? yield* plantsLeaveBareSteps(sampler.data, sampler, animals.sea, animals.clear, forest.map(fireFootprint)) : []
   const planned = yield* obsidianPlantSiteSteps(sampler.data, sampler, grottos,
     forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })),
-    ground && onFire ? emberSprouts(sampler, ground.banks) : undefined)
+    ground && onFire ? emberSprouts(sampler, ground.banks) : undefined, herd)
   const bare = bankMarginNow()
   const sites = ground && bare > LAVA_CLEAR ? clearOfBanks(planned, p => p.radius, bare, ground.banks) : planned
   if (!sites.length) return null
