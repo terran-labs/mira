@@ -11,12 +11,14 @@
  */
 import * as THREE from 'three/webgpu'
 import { attribute, float, mix, normalView, positionViewDirection, uniform, vec3 } from 'three/tsl'
+import { wrapDelta } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
 import { retire } from '../../core/retire'
 import { MARKER_TOP, type MarkerSpan, type OwnMarker, ownGem, ownMarkerClear, stepOwnMarker } from '../../net/itMarkerRules'
 import { type Envelope, renderedEnvelope } from '../../ui/nameplates/anchors'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { hotExposureDim } from '../../vehicles/skins/hotExposure'
+import { copyCurveState, curveOffsetAt } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { guideArrow, guideArrowSize, guideColor, guideHue } from './params'
 import type { Waypoint } from './waypoint'
@@ -25,34 +27,104 @@ import type { Waypoint } from './waypoint'
 const OVER_ROOF = 1, OVER_GEM = 0.9
 /** Camera distance at which it is drawn at its own size; further back it grows, so it still reads. */
 const FULL_SIZE_AT = 9
-/** It shows its upper side to the camera by this much (radians), as a compass is held to be read. */
-const SHOWN_FACE = 0.7
-/** Steepest it tips up or down (radians), so it still reads as an arrow from behind. */
-export const TIP_MOST = 0.35
+/** Extra lift (in shares of size) when pointing steeply downward, keeping the nose clear of the roof. */
+const NOSE_ROOM = 0.5
 /** Nearer than this the camera is in or against the vehicle: the chip and the map point instead. */
 const CAMERA_LEAST = 2
 
-/** Heading (about +Y, 0 facing -Z) and tip of the arrow for an offset to the target. */
+export interface Point3 { x: number; y: number; z: number }
+
+/** Exact unclamped heading (about +Y, 0 facing -Z) and elevation pitch ([-pi/2, +pi/2]) for a 3D offset. */
 export function arrowAim(dx: number, dy: number, dz: number): { yaw: number; pitch: number } {
+  if (!Number.isFinite(dx + dy + dz)) return { yaw: 0, pitch: 0 }
   const flat = Math.hypot(dx, dz)
-  return { yaw: Math.atan2(-dx, -dz), pitch: Math.max(-TIP_MOST, Math.min(TIP_MOST, Math.atan2(dy, Math.max(flat, 1e-3)))) }
+  if (!(flat > 0) && dy === 0) return { yaw: 0, pitch: 0 }
+  return { yaw: flat > 1e-9 ? Math.atan2(-dx, -dz) : 0, pitch: Math.atan2(dy, flat) }
+}
+
+const arrowOff = { x: 0, y: 0, z: 0 }, targetOff = { x: 0, y: 0, z: 0 }
+/**
+ * Straight-line 3D vector from the arrow's rendered position to the target's rendered position under
+ * the active planet curvature (`bend` = `(camX, camZ, invR)`). On a curved world, distant same-altitude
+ * targets sit visually below the local tangent plane so this vector pitches cleanly down through the
+ * horizon along the true chord to the target. On a flat world (`bend.z === 0`) it reduces to `targetFlat - arrowFlat`.
+ */
+export function curvedAimVector(arrowFlat: Point3, targetFlat: Point3, bend: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  curveOffsetAt(bend, arrowFlat.x, arrowFlat.y, arrowFlat.z, arrowOff)
+  curveOffsetAt(bend, targetFlat.x, targetFlat.y, targetFlat.z, targetOff)
+  return out.set(
+    (targetFlat.x + targetOff.x) - (arrowFlat.x + arrowOff.x),
+    (targetFlat.y + targetOff.y) - (arrowFlat.y + arrowOff.y),
+    (targetFlat.z + targetOff.z) - (arrowFlat.z + arrowOff.z),
+  )
 }
 
 const UP = new THREE.Vector3(0, 1, 0)
-const tiltAxis = new THREE.Vector3(), tilt = new THREE.Quaternion(), aimed = new THREE.Euler(0, 0, 0, 'YXZ')
+const DEFAULT_RIGHT = new THREE.Vector3(1, 0, 0)
+const FALLBACK_AXIS = new THREE.Vector3(0, 0, 1)
+const fwd = new THREE.Vector3(), xAxis = new THREE.Vector3(), yAxis = new THREE.Vector3(), zAxis = new THREE.Vector3()
+const horizRight = new THREE.Vector3(), camRight = new THREE.Vector3(), basis = new THREE.Matrix4()
 /**
- * How the arrow lies: turned to its bearing, then its upper side leaned toward a camera looking
- * along `view` (world, need not be level). Seen from behind the vehicle it would otherwise be edge
- * on. Leaned, a target ahead points up the screen, one to the right points right, one behind, down.
+ * Orient the dart so its nose (local -Z) points strictly along `direction` in 3D, with zero upward
+ * skyward bias or pitch clamp. Wings stay level across normal horizon, valley, and mountain angles;
+ * only when pointing nearly straight down or up (`|dir.y| > 0.85`) does roll around `direction`
+ * smoothly align the wings with the camera's horizontal right so the broad face stays readable
+ * without altering the nose direction by even a fraction of a degree.
  */
-export function arrowPose(yaw: number, pitch: number, view: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
-  out.setFromEuler(aimed.set(pitch, yaw, 0))
-  tiltAxis.crossVectors(view, UP)
-  if (tiltAxis.lengthSq() < 1e-6) return out
-  // Looking down on it already shows its upper side; looking up at it needs more.
-  const down = Math.atan2(-view.y, Math.hypot(view.x, view.z))
-  const lean = Math.max(0, Math.min(1.3, SHOWN_FACE - down))
-  return out.premultiply(tilt.setFromAxisAngle(tiltAxis.normalize(), lean))
+export function arrowPose(
+  direction: THREE.Vector3,
+  out: THREE.Quaternion,
+  view?: THREE.Vector3,
+  fallbackRight?: THREE.Vector3,
+): THREE.Quaternion {
+  const lenSq = direction.lengthSq()
+  if (!(lenSq > 1e-12) || !Number.isFinite(lenSq)) return out
+  fwd.copy(direction).multiplyScalar(1 / Math.sqrt(lenSq))
+  zAxis.copy(fwd).negate()
+  const ref = fallbackRight && fallbackRight.lengthSq() > 1e-8 ? fallbackRight : DEFAULT_RIGHT
+  xAxis.crossVectors(fwd, UP)
+  const hasHoriz = xAxis.lengthSq() > 1e-8
+  if (hasHoriz) horizRight.copy(xAxis).normalize()
+  else horizRight.copy(ref)
+
+  const absY = Math.abs(fwd.y)
+  if (absY > 0.85 && view) {
+    camRight.crossVectors(view, UP)
+    if (camRight.lengthSq() > 1e-8) {
+      camRight.normalize()
+      if (camRight.dot(horizRight) < 0) camRight.negate()
+      const s = Math.min(1, (absY - 0.85) / 0.13)
+      const blend = s * s * (3 - 2 * s)
+      xAxis.copy(horizRight).lerp(camRight, blend)
+    } else {
+      xAxis.copy(horizRight)
+    }
+  } else {
+    xAxis.copy(horizRight)
+  }
+  xAxis.addScaledVector(fwd, -xAxis.dot(fwd))
+  if (xAxis.lengthSq() <= 1e-8) xAxis.copy(DEFAULT_RIGHT).addScaledVector(fwd, -fwd.x)
+  if (xAxis.lengthSq() <= 1e-8) xAxis.copy(FALLBACK_AXIS).addScaledVector(fwd, -fwd.z)
+  xAxis.normalize()
+  yAxis.crossVectors(zAxis, xAxis)
+  return out.setFromRotationMatrix(basis.makeBasis(xAxis, yAxis, zAxis))
+}
+
+const tiltAxis = new THREE.Vector3(), tilt = new THREE.Quaternion()
+/**
+ * Pre-compensate the mesh's flat-space quaternion for the local planetary curve rotation that
+ * `applyCurve` applies in the vertex shader at `arrowFlat`, so the rendered nose stays aligned
+ * with the exact curved-space straight line even when the camera is far from the vehicle.
+ */
+export function undoLocalCurveTilt(arrowFlat: Point3, bend: THREE.Vector3, quat: THREE.Quaternion): THREE.Quaternion {
+  const invR = bend.z
+  if (!(invR > 0) || !Number.isFinite(invR)) return quat
+  const dx = arrowFlat.x - bend.x, dz = arrowFlat.z - bend.y
+  const d = Math.hypot(dx, dz)
+  if (!(d > 1e-6)) return quat
+  const t = Math.min(d * invR, Math.PI)
+  tiltAxis.set(-dz / d, 0, dx / d)
+  return quat.premultiply(tilt.setFromAxisAngle(tiltAxis, t))
 }
 
 /**
@@ -123,8 +195,15 @@ export class GuideArrow implements System {
     return this.probed
   }
   private readonly foot = new THREE.Vector3()
-  private yaw = 0
-  private pitch = 0
+  private readonly targetFlat = new THREE.Vector3()
+  private readonly bend = new THREE.Vector3()
+  private readonly aimVec = new THREE.Vector3()
+  private readonly noseDir = new THREE.Vector3(0, 0, -1)
+  private readonly targetQuat = new THREE.Quaternion()
+  private readonly renderedQuat = new THREE.Quaternion()
+  private readonly lastRight = new THREE.Vector3(1, 0, 0)
+  private lastTarget: Waypoint['target'] = null
+  private hasPose = false
   private hue = NaN
   private t = 0
 
@@ -149,21 +228,52 @@ export class GuideArrow implements System {
     camera.getWorldPosition(this.cam)
     const back = this.cam.distanceTo(this.centre)
     if (!(back > CAMERA_LEAST)) { this.hide(); return }
-    const aim = arrowAim(w.offset.x, w.offset.y, w.offset.z)
-    if (!this.own) { this.yaw = aim.yaw; this.pitch = aim.pitch }
-    // Swing the short way round, quick but never a snap.
-    const k = 1 - Math.exp(-step * 7), turn = aim.yaw - this.yaw
-    this.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * k
-    this.pitch += (aim.pitch - this.pitch) * k
+    const wasHidden = !this.own
     const size = guideArrowSize.value * THREE.MathUtils.clamp(back / FULL_SIZE_AT, 0.8, 3), bob = Math.sin(this.t * 2.2) * 0.07
     camera.updateMatrixWorld()
     this.foot.copy(v.object.position)
-    this.span.bottom = this.span.top = 0.8 * size
-    const roof = this.envelope.top - this.foot.y + OVER_ROOF * size
-    const base = Number.isFinite(ownGem.lift) ? Math.max(roof, ownGem.lift + MARKER_TOP + OVER_GEM * size) : roof
+
+    // Give the nose extra roof clearance whenever the arrow points steeply downward (#1271).
+    const downShare = this.hasPose ? Math.max(0, -this.noseDir.set(0, 0, -1).applyQuaternion(this.renderedQuat).y) : 0
+    const nose = downShare * NOSE_ROOM * size
+    this.span.top = 0.8 * size; this.span.bottom = this.span.top + nose
+    const roof = this.envelope.top - this.foot.y + OVER_ROOF * size + nose
+    const base = Number.isFinite(ownGem.lift) ? Math.max(roof, ownGem.lift + MARKER_TOP + OVER_GEM * size + nose) : roof
     this.own = stepOwnMarker(this.own, base + bob, ownMarkerClear.value, this.screenOf, step, this.span)
     this.mesh.position.set(this.foot.x, this.foot.y + this.own.lift, this.foot.z)
-    arrowPose(this.yaw, this.pitch, this.view.copy(this.mesh.position).sub(this.cam), this.mesh.quaternion)
+
+    // Aim along the exact 3D straight line from the arrow's rendered position to the target's rendered
+    // curved-world position, handling torus wrap relative to the vehicle's current frame position.
+    const worldSize = w.worldSize
+    if (worldSize > 0 && Number.isFinite(w.at.x + w.at.y + w.at.z)) {
+      this.targetFlat.set(
+        this.foot.x + wrapDelta(this.foot.x, w.at.x, worldSize),
+        w.at.y,
+        this.foot.z + wrapDelta(this.foot.z, w.at.z, worldSize),
+      )
+    } else {
+      this.targetFlat.set(this.foot.x + w.offset.x, this.foot.y + w.offset.y, this.foot.z + w.offset.z)
+    }
+    copyCurveState(this.bend)
+    curvedAimVector(this.mesh.position, this.targetFlat, this.bend, this.aimVec)
+    if (this.aimVec.lengthSq() > 1e-8) {
+      this.view.copy(this.mesh.position).sub(this.cam)
+      arrowPose(this.aimVec, this.targetQuat, this.view, this.lastRight)
+      this.lastRight.set(1, 0, 0).applyQuaternion(this.targetQuat)
+      if (wasHidden || !this.hasPose || (step === 0 && w.target !== this.lastTarget)) {
+        this.renderedQuat.copy(this.targetQuat)
+        this.hasPose = true
+      } else if (step > 0) {
+        this.renderedQuat.slerp(this.targetQuat, 1 - Math.exp(-step * 10))
+      }
+    } else if (!this.hasPose) {
+      this.renderedQuat.identity()
+    }
+    this.lastTarget = w.target
+    this.mesh.quaternion.copy(this.renderedQuat)
+    if (this.bend.z > 0 && (this.mesh.material as { curved?: boolean }).curved) {
+      undoLocalCurveTilt(this.mesh.position, this.bend, this.mesh.quaternion)
+    }
     this.mesh.scale.setScalar(size)
     this.look.fade.value = w.shown * this.own.opacity
     this.mesh.visible = this.look.fade.value > 0.01
@@ -171,7 +281,7 @@ export class GuideArrow implements System {
     this.look.scale.value = hotExposureDim(this.game.renderer.toneMappingExposure)
   }
 
-  private hide(): void { this.mesh.visible = false; this.own = null }
+  private hide(): void { this.mesh.visible = false; this.own = null; this.hasPose = false; this.lastTarget = null }
 
   /** Built with the rest under the entry's cover, so the first pick builds nothing in view. */
   precompileMeshes(): Iterable<THREE.Mesh> { return [this.mesh] }
