@@ -509,6 +509,18 @@ export const alpineGeomorph = defineParam<number>({
 })
 
 /**
+ * Granite shelves (#820). 1 carves drivable shelves into a revision 2 Alpine world's ordinary granite
+ * hillsides, each with an approach a vehicle can climb and leave by (src/world/terrain/alpineGeo/shelves.ts).
+ * Better in every way, so it carries no link row (#1054): every revision 2 Alpine world, saved or new,
+ * opens with it on, and the pass gates on biome and revision. 0 is kept for tuning only.
+ * The same default on beta and production (#680).
+ */
+export const alpineShelves = defineParam<number>({
+  id: 'terrain.alpineShelves', label: 'Granite shelves (#820)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
+})
+
+/**
  * Alpine river banks (#816). 1 cuts a revision 2 Alpine world's steep river reaches deeper and gives
  * them shoulders, so cascades sit in the rock instead of on it. It moves the ground beside rivers by
  * metres, so fresh Alpine worlds stamp it on and every world made before it stays at 0.
@@ -1154,6 +1166,13 @@ export const lavaBankBounce = defineParam<number>({ id: 'lava.bankBounce', label
 export const lavaBankMargin = defineParam<number>({ id: 'lava.bankMargin', label: 'Lava banks: plant-free margin', group: 'Lava', scope: 'client', default: 1, min: 0, max: 2, step: 0.05, deferred: true })
 /** Cooled lobes and clinker along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
 export const lavaBankRocks = defineParam<number>({ id: 'lava.bankRocks', label: 'Lava banks: levee lobes and clinker', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05, deferred: true })
+/**
+ * Granite shelves and goat ledges (#820): how much of the bench ground the shader paints, 0..1:
+ * the tread's slab, soil, scree and tufts, the lip and the talus at the wall's foot, and bare
+ * granite on ridge crests. Only worlds with shelves have the mask; 0 draws the plain meadow.
+ * A uniform: a change of level builds nothing. The level's row in PRESET_TABLE sheds it.
+ */
+export const terrainBenchGround = defineParam<number>({ id: 'terrain.benchGround', label: 'Alpine shelves and ledges: bench ground', group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 /**
  * Alpine lake shore granite (issue 762): the share of cobbles, wading stones and small boulders
  * that draw, 0..1. Solid boulders always draw. The level's row in PRESET_TABLE scales it.

@@ -42,7 +42,9 @@ import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
-import { alpineGeomorphPass } from './alpineGeo/pass'
+import { alpineGeomorphPass, graniteShelvesPass } from './alpineGeo/pass'
+import type { GraniteShelf } from './alpineGeo/shelves'
+import type { BenchLink, BenchPatch } from './alpineGeo/benchPatches'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
@@ -348,6 +350,15 @@ export interface TerrainData {
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
+  /** Drivable granite shelves and their approaches (#820, alpineGeo/shelves.ts). */
+  graniteShelves?: GraniteShelf[]
+  /** Goat ledges (#820 prototype): narrow benches on steep rock, the same shape as graniteShelves. */
+  goatLedges?: GraniteShelf[]
+  /** Per grid cell, 1 where a shelf floor or approach must stay clear of trees and rocks (#820). */
+  graniteShelfClear?: Uint8Array
+  /** Level treads above the meadow and the ramps joining them, read from the finished ground (#820, alpineGeo/benchPatches.ts): where goats live. */
+  benchPatches?: BenchPatch[]
+  benchLinks?: BenchLink[]
   /**
    * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
    * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).
@@ -1530,7 +1541,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
+  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, graniteShelvesPass, forestPass]
 }
 
 /**

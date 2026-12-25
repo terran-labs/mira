@@ -21,6 +21,7 @@ import { nearCavern } from './caves/cavernLayout'
 import { ZONE_BANDS, zoneTop } from './elevationZones'
 import { plannedTrees, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
+import { onGraniteShelf } from './alpineGeo/shelfKeepOut'
 import { hash2, lerp, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
@@ -168,6 +169,8 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     const x = wrapCoord(rawX, size)
     const z = wrapCoord(rawZ, size)
     const radius = Math.max(sx, sz) * 1.12
+    // Granite shelves and their approaches stay open (#820).
+    if (onGraniteShelf(data, x, z, radius)) return null
 
     // Keep clear of spawn pad (+15 m beyond keepOut, and clear of the full 53 m arrival shelf).
     if (Math.hypot(wrapDelta(x, pad.x, size), wrapDelta(z, pad.z, size)) < padMinDist + radius) return null

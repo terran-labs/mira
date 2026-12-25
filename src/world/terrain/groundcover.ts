@@ -93,6 +93,8 @@ import {
 } from './vegBlend'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { type BenchGround, bakeBenchGround, benchEdgeAt } from './alpineGeo/benchGround'
+import { terrainBenchGround } from '../../../shared/previewParams'
 import { onCaptureClock } from '../../core/clock'
 export const groundCover = terrainGroundCover
 
@@ -1187,6 +1189,8 @@ class Layer {
   private hasNearLava = false
   private hasNearCavern = false
   private readonly forestOcc: SceneryOccupancy
+  /** Shelf and ledge ground (#820), when the world has benches and terrain.benchGround paints them. */
+  private readonly bench: BenchGround | null
   private readonly cells: number
   private readonly pc: number
   private readonly rc: number
@@ -1297,6 +1301,7 @@ class Layer {
     this.maxRoll22 = spec.maxRoll22 ?? 1
     this.maxHeight = spec.maxHeight ?? Infinity
     this.forestOcc = forestOccupancy(data)
+    this.bench = terrainBenchGround.value > 0 ? bakeBenchGround(data) : null
     if (data.arches && data.arches.length) {
       for (const a of data.arches) {
         const pr = a.pierRadius + 4, pr2 = pr * pr
@@ -2129,6 +2134,18 @@ class Layer {
       const t = (road - TRACK_RUTS) * (1 / (TRACK_CLEAR - TRACK_RUTS))
       if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return false
       roadScale = 0.55 + 0.45 * t
+    }
+    if (this.bench && !this.spec.motes) {
+      // Benches (#820): the shader paints soil, grit and slab on a tread with grass in tufts, and
+      // talus and broken rock either side of its edge. Cover grows in the same clumps, thicker
+      // toward the tread's middle, and none over the lip or the talus.
+      const { edge } = benchEdgeAt(this.bench, worldSize, wx, wz)
+      if (edge < 3.5) {
+        if (edge > -0.8) return false
+        const depth = Math.min(1, -edge / 4)
+        const clump = unit(hash2(Math.floor(wx * 0.7), Math.floor(wz * 0.7), this.seed + 820), 3)
+        if (clump > 0.12 + depth * 0.4) return false
+      }
     }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return false
