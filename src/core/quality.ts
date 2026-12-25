@@ -1750,8 +1750,9 @@ export class QualityController implements QualitySource {
   private recovery: { dropped: boolean; from: QualityLevel | null; crashed: QualityLevel | null } = { dropped: false, from: null, crashed: null }
   /** A world is loading (beginEntryLoad to finishEntryLoad). */
   private entering = false
-  /** The page has been hidden during this load. A phone may take the graphics device back then, which says nothing about the level. */
+  /** The page has been hidden during this load, with the graphics device still there. A phone may take it back then, which says nothing about the level. */
   private hiddenInLoad = false
+  private get deviceLost() { return (this.renderer as { _isDeviceLost?: boolean } | null)?._isDeviceLost === true }
   /** A level from the address is for this page load only and is not saved as the device's level. */
   private transient = false
   private writing = 0
@@ -1795,7 +1796,8 @@ export class QualityController implements QualitySource {
   }
   private readonly onVisibility = () => {
     if (!document.hidden) this.onGameMode()
-    if (this.loading || this.entering) { this.hiddenInLoad ||= document.hidden; this.markLoad() }
+    // Leaving a page hides it too, after pagehide: once the device is lost in view, that must not excuse the level.
+    if (this.loading || this.entering) { this.hiddenInLoad ||= document.hidden && !this.deviceLost; this.markLoad() }
     if (this.recovery.from !== null) this.save()
     this.history.resetEvidence()
     this.publishPerformance()
@@ -1886,8 +1888,7 @@ export class QualityController implements QualitySource {
     if (this.transient) return
     const g = this.governor, { dropped, from, crashed } = this.recovery, automatic = g.auto && !g.levelPinned
     const trying = from !== null && automatic && g.level > from
-    const lost = (this.renderer as { _isDeviceLost?: boolean } | null)?._isDeviceLost === true
-    const atRisk = trying && (this.loading || this.entering) && (lost ? !this.hiddenInLoad : !(leaving || document.hidden))
+    const atRisk = trying && (this.loading || this.entering) && (this.deviceLost ? !this.hiddenInLoad : !(leaving || document.hidden))
     const worst = atRisk ? Math.min(g.level, crashed ?? g.level) as QualityLevel : crashed
     const level = trying ? from : g.level
     saveQuality(this.store, { level, auto: g.auto, pinned: g.levelPinned, overrides: this.overrides,
@@ -2208,7 +2209,7 @@ export class QualityController implements QualitySource {
       if (saved.auto && saved.level < Math.min(normal, crashed === null ? normal : crashed - 1)) this.recovery.from = saved.level
     }
     const wanted = this.recovery.from === null ? saved?.level ?? normal : this.recovery.from + 1 as QualityLevel
-    // The marker beginLoad leaves is taken back at once in a tab opened hidden: apply() below settles it (markLoad).
+    // In a tab opened hidden, the marker beginLoad leaves is taken back by the apply() that ends this constructor (markLoad).
     const level: QualityLevel = override !== undefined ? override : beginLoad(this.session, wanted)
     this.hiddenInLoad = document.hidden
     if (saved) { this.overrides = { ...saved.overrides }; this.write(autoQuality.def.id, saved.auto) }

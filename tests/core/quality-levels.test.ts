@@ -288,6 +288,8 @@ describe('choosing the starting level', () => {
     const slow = (c: QualityController, to: number) => { for (let i = 0; i < 60 && c.getQualityState().level > to; i++) play(c, 10_000, 45) }
     /** The player switches away from the page, or back to it. */
     const show = (b: { heard: Map<string, () => void> }, shown: boolean) => { (document as unknown as { hidden: boolean }).hidden = !shown; b.heard.get('visibilitychange')!() }
+    /** The page is closed or reloaded: a browser sends pagehide, then hides the page. */
+    const leave = (b: { c: QualityController; heard: Map<string, () => void> }) => { b.heard.get('pagehide')!(); show(b, false); b.c.dispose() }
     /** Open the game in a new tab (no crash marker of its own) on a phone, up to the galaxy. */
     const open = async (device: Device) => { const b = await boot({ adapter: 'available', userAgent: PHONE, ...device }); b.c.finishLobbyLoad(); return b }
     /** One visit that enters a world: the level it opened at. `crash` ends it while the world loads, with no goodbye from the page. */
@@ -340,20 +342,22 @@ describe('choosing the starting level', () => {
       for (let n = 0; n < 4; n++) expect(await visit({ local })).toBe(1)
     })
     it('counts leaving or hiding the page during a load as no crash, and a lost graphics device as one', async () => {
-      for (const away of ['left', 'hidden']) {
-        const b = await open({ local: state(1) })
-        b.c.beginEntryLoad(); if (away === 'left') b.heard.get('pagehide')!(); else show(b, false)
-        b.c.dispose()
-        expect(await visit({ local: b.local }), away).toBe(2)
-      }
-      // A phone may take the device back while the page is hidden. Only a loss in view speaks of the level.
-      for (const inView of [true, false]) {
+      const left = await open({ local: state(1) }); left.c.beginEntryLoad(); leave(left)
+      expect(await visit({ local: left.local }), 'left').toBe(2)
+      const hidden = await open({ local: state(1) }); hidden.c.beginEntryLoad(); show(hidden, false); hidden.c.dispose()
+      expect(await visit({ local: hidden.local }), 'hidden').toBe(2)
+      // A phone may take the device back while the page is hidden. Only a loss in view speaks of the level,
+      // and it still does when the player reads the notice, looks at another app and comes back.
+      for (const [story, next] of [['lost in view', 1], ['lost in view, then away and back', 1], ['lost while away', 2]] as const) {
         const renderer = { _isDeviceLost: false, backend: { isWebGPUBackend: true }, setPixelRatio() {} }, b = await open({ local: state(1) })
         b.c.attachRenderer(renderer as unknown as Parameters<QualityController['attachRenderer']>[0])
-        b.c.beginEntryLoad(); if (!inView) show(b, false)
-        renderer._isDeviceLost = true; if (!inView) show(b, true)
-        b.heard.get('pagehide')!(); b.c.dispose()
-        expect(await visit({ local: b.local }), `lost in view: ${inView}`).toBe(inView ? 1 : 2)
+        b.c.beginEntryLoad()
+        if (story === 'lost while away') show(b, false)
+        renderer._isDeviceLost = true
+        if (story === 'lost in view, then away and back') show(b, false)
+        if (story !== 'lost in view') show(b, true)
+        leave(b)
+        for (let n = 0; n < 2; n++) expect(await visit({ local: b.local }), story).toBe(next)
       }
     })
     it('does not take a hidden tab the phone closed for a crash, on a first visit or a later one', async () => {
@@ -365,6 +369,9 @@ describe('choosing the starting level', () => {
         b.c.dispose() // Closed without a word. The browser opens the same tab again, with its own notes.
         expect(await visit({ local, session })).toBe(2)
       }
+      // A tab opened hidden and closed before the graphics probe has answered: the constructor alone must leave no marker.
+      const session = store(); (await boot({ userAgent: PHONE, session, hidden: true })).c.dispose()
+      session.entries.clear(); const early = new QualityController(); expect(session.entries.has(LOAD_KEY)).toBe(false); early.dispose()
     })
     it('counts a crash after the player came back to the page', async () => {
       for (const local of [store(), state(1)]) {
