@@ -1680,11 +1680,12 @@ export class FarView {
     // The sun's disc, the game's own size (AlienSkyMesh.ts). Its glow is the sky model's own.
     const disc = clamp(dot(dir, this.uSun).sub(SUN_DISC_COS).mul(SUN_DISC_EDGE), 0, 1).mul(40)
     const sky: N = read.rgb.add(this.uSunlight.mul(disc).mul(this.uSunUp))
-    // High thin cloud from the recipe's cover: still, and lit by that world's sun.
+    // High thin cloud from the recipe's cover: still, and lit as `farLight` says.
     const puff = texture(this.puffs.texture, vec2(atan(dir.z, dir.x).div(Math.PI * 2), sqrt(asin(clamp(dir.y, 0, 1)).div(Math.PI / 2))), float(0)).r
     const cover = smoothstep(float(1.02).sub(this.uClouds.mul(0.75)), float(1.32).sub(this.uClouds.mul(0.75)), puff.add(0.25))
       .mul(smoothstep(0.015, 0.2, dir.y)).mul(smoothstep(0, 0.05, this.uClouds))
-    const veil = cover.mul(0.8)
+    // Seen through the air before it, as a star is.
+    const veil = cover.mul(0.8).mul(read.a)
     return vec4(mix(sky, sky.mul(this.uCloudSky).add(this.uCloudLight), veil), read.a.mul(float(1).sub(veil)))
   }
 
