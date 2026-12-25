@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { FIXED_DT } from '../../src/core/physics'
+import { laserSpeed } from '../../src/gear/params'
+import { absorbCreatureShieldShot, createCreatureShieldState } from '../../src/world/creatures/shield'
 import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import { setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -21,7 +23,7 @@ function playing(update: (seconds: number) => void, late = 0) {
   }) as ProceduralTerrain
   let left = late
   return {
-    game, again: () => terrain.afterCamera(),
+    clock: game, again: () => terrain.afterCamera(),
     picture(dt: number) {
       for (left += dt; left >= FIXED_DT; left -= FIXED_DT) game.time += FIXED_DT
       terrain.afterCamera(left / FIXED_DT)
@@ -46,8 +48,24 @@ it('never goes back, and stands still in a picture that is drawn again', () => {
   }
   for (let i = 1; i < seen.length; i++) expect(seen[i], `picture ${i}`).toBeGreaterThanOrEqual(seen[i - 1])
   // A capture starts the game's clock again.
-  play.game.time = 3; play.picture(1 / 60)
+  play.clock.time = 3; play.picture(1 / 60)
   expect(seen.at(-1)).toBeLessThan(3.05)
+})
+
+it.each([30, 45, 60, 120, 144])('finds a bolt on its way through a cottontail at %i pictures a second', rate => {
+  // Bolts go on with the physics, wherever in a step a picture falls: nearly 7 m at once at their fastest, and she is small.
+  const speed = laserSpeed.def.max!, rabbit = { x: 0, y: .2, z: 0, radius: .25, naturalEscape: false }
+  for (let k = 0; k < 24; k++) {
+    const state = createCreatureShieldState(), from = -9 - .3 * k
+    let last = NaN, found = false
+    const play: ReturnType<typeof playing> = playing(seconds => {
+      const x = from + speed * (play.clock.time - 100)
+      if (seconds > last) found ||= absorbCreatureShieldShot(state, rabbit, x, .2, 0, speed, 0, 0, seconds - last, seconds)
+      last = seconds
+    }, .0007 * k)
+    for (let i = 0; i < rate / 4; i++) play.picture(1 / rate)
+    expect(found, `from ${from.toFixed(1)} m`).toBe(true)
+  }
 })
 
 it('shows two players the same animals at the same time, one at 60 pictures a second and one at 120, and moves none in a pause', () => {
