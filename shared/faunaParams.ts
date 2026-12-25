@@ -6,6 +6,7 @@
  * No renderer imports here.
  */
 import { defineParam } from './params'
+import { GOAT_BANDS_MAX, GOATS_PER_BAND } from './creatureEvents'
 
 const C = { group: 'World: Animals', scope: 'client' as const }
 const W = { group: 'World: Animals', scope: 'world' as const }
@@ -73,4 +74,39 @@ export const residentNear = defineParam<number>({
 /** Beyond this many metres a resident is drawn in its plain distant form (set by the quality level). */
 export const residentMid = defineParam<number>({
   ...C, id: 'fauna.residentMid', label: 'Yeti and bear plain form beyond (m)', default: 55, min: 5, max: 200, step: 1,
+})
+
+/**
+ * Mountain goats (#820) on Alpine's steep granite. What they do is the same for every player in a
+ * world, so it is the world's; how many goats of a band are drawn is this screen's.
+ */
+export const goatBands = defineParam<number>({
+  ...W, id: 'fauna.goatBands', label: 'Mountain goat bands', default: 6, min: 0, max: GOAT_BANDS_MAX, step: 1, deferred: true,
+})
+/** Share of a band's longer moves made at a bound rather than a walk. */
+export const goatScurry = defineParam<number>({
+  ...W, id: 'fauna.goatScurry', label: 'Mountain goat scurrying', default: 0.65, min: 0, max: 1, step: 0.05, deferred: true,
+})
+/** Scales how long a band stands at each ledge before it moves on. */
+export const goatLinger = defineParam<number>({
+  ...W, id: 'fauna.goatLinger', label: 'Mountain goat pause (scale)', default: 1, min: 0.4, max: 3, step: 0.1, deferred: true,
+})
+/**
+ * A goat in a vehicle's way steps off its line at a walk, this many seconds before the vehicle would reach
+ * it. Late on purpose: one that sets off while the vehicle is still well away looks as if it is fleeing.
+ */
+export const goatAhead = defineParam<number>({
+  ...W, id: 'fauna.goatAhead', label: 'Mountain goats make way ahead by (s)', default: 2.4, min: 1, max: 5, step: 0.1,
+})
+/** Scales how briskly a goat steps aside and walks back. On foot none goes faster than 2 m/s, whatever this says. */
+export const goatPace = defineParam<number>({
+  ...W, id: 'fauna.goatPace', label: 'Mountain goats make way at a pace of (scale)', default: 1, min: 0.5, max: 1.4, step: 0.05, deferred: true,
+})
+/** A vehicle slower than this is as good as parked, and nobody moves for it, m/s. */
+export const goatHeed = defineParam<number>({
+  ...W, id: 'fauna.goatHeed', label: 'Mountain goats make way above (m/s)', default: 0.5, min: 0.2, max: 5, step: 0.1,
+})
+/** Goats of each band this screen draws (set by the quality level, `PRESET_TABLE`). */
+export const goatsDrawn = defineParam<number>({
+  ...C, id: 'fauna.goatsDrawn', label: 'Mountain goats drawn per band', default: GOATS_PER_BAND, min: 0, max: GOATS_PER_BAND, step: 1,
 })

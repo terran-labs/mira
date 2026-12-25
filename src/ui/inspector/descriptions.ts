@@ -138,7 +138,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'hud.guideHue': 'The colour of the arrow, the map marker and the chip that point to what you picked.',
   'hud.mapZorb': 'Replace the vehicle marker with a circle in Zorb mode.',
   'hud.mapWhaleSharks': 'Show one shark per nearby pod or lone adult.',
-  'hud.mapWildlife': 'Show custom icons for large land wildlife such as Alpine deer.',
+  'hud.mapWildlife': 'Show custom icons for large land wildlife such as Alpine deer and mountain goats.',
   'hud.mapSurfBreaks': 'Mark breaking waves with a pair of curves.',
   'hud.mapCutaway': 'Show underground passages on your minimap. Turn off to hide all cave layers. These settings never change the terrain.',
   'hud.mapUnderground': 'Show your vehicle as a hollow marker under a cave roof.',

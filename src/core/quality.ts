@@ -192,6 +192,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
   'fauna.residentNear': [0, 0, 8, 16, 20, 26],
   'fauna.residentMid': [14, 20, 32, 55, 70, 90],
+  // Mountain goats of the nearest band (issue 820): fewer goats at the lowest levels, never plainer ones.
+  'fauna.goatsDrawn': [2, 3, 4, 4, 4, 4],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
