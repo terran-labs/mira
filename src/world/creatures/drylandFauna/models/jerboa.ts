@@ -112,19 +112,28 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
     nose,length:.29,
     pose(p) {
       onSand(frame,p)
-      const air = p.hop*(.5-.5*Math.cos(p.phase)), kick = p.hop*Math.sin(p.phase)
+      const arc = .5-.5*Math.cos(p.phase), swing = Math.sin(p.phase)
+      const air = p.hop*arc, kick = p.hop*swing
+      // Fold over the heels at contact. Either side of it the feet
+      // sweep through with zero speed at the print and at the apex.
+      const load = p.hop*(1-smooth(arc,0,.14))
+      const drive = p.hop*swing*swing*(1-arc)
+      const push = swing>0 ? drive : 0, reach = drive-push
       const wash = p.groom, high = p.upright
-      pelvis.position.y = 6.1+8.3*air+1.14*high-.38*wash
-      pelvis.rotation.z = .21*high-.28*air-.09*wash
-      chest.rotation.z = .17*high-.21*air-.09*wash+.073*kick
+      pelvis.position.y = 6.1+8.3*air+1.14*high-.38*wash+6.2*drive-1.46*load
+      pelvis.rotation.z = .21*high-.28*air-.09*wash+.17*push-.095*reach-.09*load
+      chest.rotation.z = .17*high-.21*air-.09*wash+.073*kick+.18*push-.12*reach-.09*load
       look(-p.yaw,.12*kick+p.pitch-.18*wash,-.42*p.yaw,-.22*wash+.1*kick)
       blink(p.blink)
       ears.forEach((ear,i) => {
         const s = sides[i]
-        ear.rotation.set(s*(.31+.06*wash),-s*.29,.33+.34*air-.22*high+.15*p.hop*Math.sin(p.phase-.51-i*.16),'YZX')
+        const lag = .15*p.hop*Math.sin(p.phase-.51-i*.16)-(.16-.025*i)*(p.earSettle ?? 0)
+        ear.rotation.set(s*(.31+.06*wash),-s*.29,.33+.34*air-.22*high+lag,'YZX')
       })
       for (const l of heels) {
-        l.plant(l.foot.x+2.6*air-1.34*kick,9.1*air+1.35*kick*kick,l.foot.z,-.29*air-.15*kick)
+        // Roll over the bristles, gather the feet, then offer the heels.
+        l.plant(l.foot.x+2.6*air-6.9*push+5.06*reach,9.1*air+3*push+.35*reach,
+          l.foot.z,-.29*air-.97*push+.61*reach)
       }
       placeOf(head,frame,cheek,face)
       for (const l of hands) {
@@ -141,7 +150,8 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
       // feet have changed course, even on a pose sampled out of order.
       tail.trail(p.phase,.6,(phase,a) => {
         a.y = -.63*(p.steer ?? 0)*Math.cos(phase-p.phase)-.19*p.hop*Math.sin(phase)
-        a.z = .164-.34*high-.15*air-.11*p.hop*Math.sin(phase)
+        // Keep the flag low through the push and lift it as the heels reach.
+        a.z = .164-.34*high-.15*air-.11*p.hop*Math.sin(phase)+.13*push-.11*reach
       })
     },
   }
