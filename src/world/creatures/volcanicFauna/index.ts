@@ -1,0 +1,202 @@
+import type * as THREE from 'three/webgpu'
+import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
+import { defineParam, worldLavaAltitude } from '../../../../shared/params'
+import { nearestImage, wrapDelta } from '../../../../shared/wrap'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { retire } from '../../../core/retire'
+import { markStaticCurveTree } from '../../curve'
+import { worldVehicles, type WorldPerson } from '../../people'
+import { dayNow } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
+import { freezeMatrix } from '../../staticMatrix'
+import type { TerrainData } from '../../terrain/generate'
+import { creatureRoom } from '../events'
+import type { CreaturePlan } from '../plan'
+import { applyCreaturePose } from '../rig'
+import type { WorldFaunaContext } from '../worldFauna'
+import { FaunaBatch } from '../worldFauna/batch'
+import { joint, randomStream } from '../worldFauna/sculpt'
+import { guardResidents, type Resident } from './guards'
+import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
+import { planVolcanic } from './plan'
+import { newFamilyPose, volcanicPose, type FamilyPose, type Visitor } from './pose'
+import { MEET_SMALL, poseWhereabouts, type Whereabouts } from '../meet'
+
+const cosmetic = { scope: 'client' as const, group: 'World: Animals', default: 1, step: .05 }
+const glow = defineParam({ ...cosmetic, id: 'fauna.volcanicGlow', label: 'Volcanic animal glow', min: 0, max: 2 })
+const beat = defineParam({ ...cosmetic, id: 'fauna.cinderBeat', label: 'Cinder moth wing speed', min: .5, max: 1.5 })
+const interest = defineParam({ ...cosmetic, id: 'fauna.tortoiseLook', label: 'Tortoise curiosity range', min: 0, max: 2 })
+
+interface FamilyHandle {
+  plan?: CreaturePlan
+  /** Where the first tortoise is, as last posed: every family is posed each frame, near or far (`meet.ts`). */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
+  frames?: FamilyPose[]
+  update(seconds: number): void
+  dispose(): void
+}
+
+function notice(frame: FamilyPose, visitor: Visitor, vehicles: readonly WorldPerson[], size: number,
+  t: number, dt: number, room: boolean) {
+  const p = frame.body
+  const range = 13 * interest.value
+  let best = range * range, side = 0
+  for (const v of vehicles) {
+    const dx = wrapDelta(p.x, v.x, size), dz = wrapDelta(p.z, v.z, size)
+    const d = dx * dx + dz * dz + (p.y - v.y) ** 2
+    if (!(d < best)) continue
+    best = d
+    side = (dz * p.hx - dx * p.hz) / Math.sqrt(1 + d)
+  }
+  const weight = range > 0 ? Math.min(1, 2 * (1 - best / (range * range))) : 0
+  // In a room a glance can follow a vehicle, but the herd's timetable belongs
+  // to everyone, including late arrivals. Only offline can a pass delay it.
+  if (room) visitor.stoppedAt = undefined
+  else if (weight > .5 && visitor.attention <= .5 && p.moving &&
+    (visitor.stoppedAt === undefined || t - visitor.stoppedAt > 15)) visitor.stoppedAt = t
+  const ease = 1 - Math.exp(-3 * dt)
+  visitor.attention += (weight - visitor.attention) * ease
+  visitor.side += (side - visitor.side) * ease
+}
+
+export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
+  const { game, sampler, data } = ctx
+  const { scene, camera } = game
+  const land = (x: number, z: number) => sampler.heightAt(x, z)
+  const plan = planVolcanic(data, land, worldLavaAltitude.value, ctx.clear)
+  if (!plan) return { update() {}, dispose() {} }
+  const group = plan.groups[0], home = group.stops[0]
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const top = joint(scene, 'Volcanic wildlife')
+  freezeMatrix(top)
+  const palette = volcanicMaterials(mobile), batch = new FaunaBatch()
+  const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 0x863) }
+  const families = group.members.map((member, i) => {
+    const root = joint(top, 'Basalt tortoise ' + (i + 1))
+    root.scale.setScalar(member.spec.scale)
+    const model = basaltTortoise(coat, root, i)
+    const frame = newFamilyPose()
+    const moths = frame.moths.map((pose, j) => {
+      const wing = joint(top, 'Cinder moth ' + (2 * i + j + 1))
+      wing.scale.setScalar(pose.scale)
+      return { root: wing, model: cinderMoth(coat, wing, (2 * i + j) % 4), pose }
+    })
+    const visitor: Visitor = { attention: 0, side: 0 }
+    return { root, model, member, frame, moths, visitor }
+  })
+  batch.build(top, palette.fur, palette.polished, !mobile, land)
+  const residents: Resident[] = []
+  for (const [i, { root, model, member, frame, moths }] of families.entries()) {
+    volcanicPose(plan, i, 0, 12, () => 0, frame)
+    applyCreaturePose(model.rig, member, frame.body)
+    const bounds = batch.fitEllipsoid(root, [0, -.75, .75].map(yaw => () =>
+      model.pose({ ...frame.look, reach: 1, pitch: -.45, yaw, tuck: 0 })))!
+    residents.push({ root, bounds, moth: false })
+    for (const wing of moths) {
+      const fit = batch.fitEllipsoid(wing.root, [-1, 0, 1].map(stroke => () =>
+        wing.model.pose({ ...wing.pose.wings, beat: stroke, spread: 1 })), .025)!
+      residents.push({ root: wing.root, bounds: fit, moth: true })
+    }
+  }
+  const guards = guardResidents(game, residents, data.size, mobile)
+  markStaticCurveTree(top)
+  let disposed = false, last = 0, shown = NaN
+  function* warm(): Iterable<THREE.Mesh> {
+    if (disposed) return
+    yield* batch.warmMeshes(camera)
+    yield* guards.warm()
+  }
+  const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
+  game.add(warmUp, 'Volcanic wildlife warm-up')
+
+  function update(seconds: number) {
+    if (disposed || !Number.isFinite(seconds)) return
+    guards.finishWarm()
+    const initialized = Number.isFinite(shown)
+    if (initialized && (game.isPaused || seconds <= last)) return
+    const eye = camera.position
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const dt = initialized ? seconds - last : 0
+    last = seconds
+    const roomTime = dayNow()
+    if (!initialized || dt > .6 || Math.abs(roomTime - shown) >= 20) shown = roomTime
+    else shown += dt * (1 + Math.max(-.5, Math.min(.5, (roomTime - shown - dt) * .5)))
+    const hour = hourWhere(home.x, data.size, shown), vehicles = worldVehicles(), room = !!creatureRoom()
+    const tileX = nearestImage(home.x, eye.x, data.size) - home.x
+    const tileZ = nearestImage(home.z, eye.z, data.size) - home.z
+    if (tileX !== top.position.x || tileZ !== top.position.z) {
+      top.position.set(tileX, 0, tileZ)
+      top.updateMatrix()
+      top.updateMatrixWorld(true)
+    }
+    const range = faunaRange.value
+    top.visible = range > 0
+    for (let i = 0; i < families.length; i++) {
+      const { member, model, frame, moths, visitor } = families[i]
+      notice(frame, visitor, vehicles, data.size, shown, dt, room)
+      volcanicPose(plan!, i, shown, hour, land, frame, visitor, glow.value, beat.value)
+      applyCreaturePose(model.rig, member, frame.body)
+      model.pose(frame.look)
+      for (const wing of moths) {
+        const p = wing.pose
+        wing.root.position.set(p.x, p.y, p.z)
+        wing.root.rotation.set(p.bank, p.yaw, 0, 'YXZ')
+        wing.model.pose(p.wings)
+      }
+    }
+    // Each near animal needs a second draw for gloss. Reserve three extra
+    // draws on phones and give them to the closest animals.
+    for (const resident of residents) {
+      const { root } = resident, p = root.position
+      root.userData.distance = (eye.x - p.x - tileX) ** 2 + (eye.y - p.y) ** 2 + (eye.z - p.z - tileZ) ** 2
+    }
+    residents.sort((a, b) => a.root.userData.distance - b.root.userData.distance)
+    let extra = mobile ? 3 : residents.length
+    for (const { root, moth } of residents) {
+      const d = root.userData.distance
+      root.visible = d < ((mobile ? 85 : 145) * range * (moth ? .36 : 1)) ** 2
+      const near = (mobile ? 4 : 6) * range * (moth ? .5 : 1)
+      const middle = near * (faunaDetail.value ? 4 : 2)
+      if (d < near * near && extra > 0) {
+        root.userData.level = 0
+        extra--
+      } else root.userData.level = d < middle * middle ? 1 : 2
+    }
+    guards.update(dt, seconds, vehicles, top.position)
+    batch.sync()
+  }
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    game.remove(warmUp)
+    guards.dispose()
+    top.removeFromParent()
+    batch.dispose()
+    palette.dispose()
+    top.userData.fauna = undefined
+    retire(top)
+    top.clear()
+    families.length = residents.length = 0
+  }
+  update(0)
+  // The first tortoise and the first of its moths, posed for the asked time as a frame poses
+  // them: far from the camera, and before the first frame, the frame holds an older moment.
+  const whereabouts = (animal: string, t: number) => {
+    const first = families[0]
+    if (!first || (animal !== 'basalt-tortoise' && animal !== 'cinder-moth')) return undefined
+    volcanicPose(plan!, 0, t, hourWhere(home.x, data.size, t), land, first.frame, first.visitor, glow.value, beat.value)
+    if (animal === 'basalt-tortoise') return poseWhereabouts(first.frame.body)
+    const moth = poseWhereabouts(first.frame.moths[0])
+    return moth && { ...moth, keep: MEET_SMALL }
+  }
+  const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts }
+  top.userData.fauna = handle
+  return handle
+}
+
+export const VOLCANIC_CAST = {
+  id: 'volcanic-cast',
+  matches: ({ settings }: Pick<TerrainData, 'settings'>) => settings.look === 0 && settings.kind === 0 && !settings.dry,
+  create: createVolcanicFauna,
+} as const

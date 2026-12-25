@@ -3,7 +3,8 @@
  * metres at unit scale in the body frame: +X forward, +Y up from the ground, +Z right. Legs
  * are listed fore right, fore left, hind right, hind left.
  */
-import type { GroupSpec, SpeciesSpec } from '../plan'
+import { planCreatures, type CreaturePlan, type GroupSpec, type SpeciesSpec } from '../plan'
+import type { CreatureGround } from '../pose'
 import { sierraBasinFrame, type SierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { defaultTerrainSettings } from '../../terrain/settings'
 import type { TerrainData } from '../../terrain/generate'
@@ -106,6 +107,8 @@ export const MULE_DEER: SpeciesSpec = {
   fast: { phases: [0, .5, .5, 0], duty: .46, stride: 1.22, speed: 2.2, lift: .13, bob: .018, bobRate: 2, rock: 0 },
   turnRadius: 1.1,
   hurryOver: 14,
+  // A quarter of its walk: far enough to read as a step, near enough that the leg still reaches.
+  shore: .195,
 }
 
 /**
@@ -117,6 +120,23 @@ export const SIERRA_PAD_KEEP_OUT = { x: 0, z: 24, radius: 26 }
 /** The pad keep-out in a frame: the frame's pad, and the wider of its keep-out and the animals'. */
 export function padKeepOut(frame: FaunaFrame): { x: number; z: number; radius: number } {
   return { x: frame.pad.x, z: frame.pad.z, radius: Math.max(frame.pad.keepOut, SIERRA_PAD_KEEP_OUT.radius) }
+}
+
+/**
+ * The deer family's plan on a world: the one herd, at its home in the frame (the shore of the
+ * lake beside the pad), kept off the pad and out of whatever `clear` refuses. The game's own
+ * call, kept here so that a test of the herd plans it where the game does: the link's test once
+ * planned it at the world's origin, on a mountainside, and judged the link by ground no deer
+ * stands on (#1065, 24 December 2026).
+ */
+export function planDeerFamily(seed: number, frame: FaunaFrame, ground: CreatureGround, water: number,
+  clear?: (x: number, z: number, radius: number) => boolean, wrapSize = 0): CreaturePlan {
+  const pad = padKeepOut(frame), wraps = wrapSize > 0 && Number.isFinite(wrapSize)
+  const off = (from: number, to: number) => wraps ? wrapDelta(from, to, wrapSize) : to - from
+  return planCreatures({
+    seed, ground, water,
+    clear: (x, z, r) => Math.hypot(off(x, pad.x), off(z, pad.z)) > pad.radius + r && (clear?.(x, z, r) ?? true),
+  }, [homeIn(frame, SIERRA_DEER_FAMILY)])
 }
 
 /** The deer family. `home` is frame-local (and the world at revision 0): see `homeIn`. */

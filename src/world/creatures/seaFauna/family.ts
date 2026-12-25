@@ -1,0 +1,284 @@
+/**
+ * Sea families (issue #863): what every one of them does the same way.
+ *
+ * A family is the sea residents of one world. Each has its own animals and plan, and all of
+ * them share this: one skinned batch and its two materials, a plan that follows the settled
+ * sea, a clock that follows the room's and stops with the game, drawing distances scaled by
+ * fauna.range, a warm-up under the loading cover, and a clean dispose.
+ *
+ * Time: every pose is read at `t`, which follows `dayNow()` and holds while the game is paused
+ * or a redraw comes with no time passing (Ultra Shot, #796). `dt` is 0 on such a frame, and
+ * anything a client eases on its own must not move then.
+ */
+import * as THREE from 'three/webgpu'
+import { worldLavaAltitude } from '../../../../shared/params'
+import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import { resolvedQualityProfile } from '../../../core/quality'
+import type { Game } from '../../../core/Game'
+import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { markStaticCurveTree } from '../../curve'
+import { dayNow } from '../../sky/dayCycle'
+import type { TerrainData } from '../../terrain/generate'
+import { seaFrozen } from '../../terrain/seaIce'
+import { worldSeaKind } from '../../terrain/settings'
+import type { WhaleSharkSea } from '../../water/whaleSharks/world'
+import { registerWildlifeSource, type WildlifeVisitor } from '../../wildlifeRegistry'
+import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type CreatureShieldState, type ShieldActor } from '../shield'
+import { CreatureShieldVisual } from '../shieldVisual'
+import type { SwimBody } from '../swim/pose'
+import { FaunaBatch } from '../worldFauna/batch'
+import { randomStream, type Coat } from '../worldFauna/sculpt'
+import { seaSkin } from './skin'
+import type { Whereabouts } from '../meet'
+
+export interface SeaFamilyContext { data: TerrainData; game: Game }
+
+/** An animal that carries the tight force field. */
+export interface Shielded {
+  shield: CreatureShieldState
+  field?: CreatureShieldVisual
+  pulse: number
+}
+export const newShielded = (): Shielded => ({ shield: createCreatureShieldState(), pulse: 0 })
+
+/** The field's fit round an animal: contact radius, then the lit ellipsoid's half axes. */
+export interface FieldFit { radius: number; rx: number; ry: number; rz: number }
+
+/**
+ * A family's force fields: fast contact with a large animal turns the hull aside and the
+ * animal carries on along its plan. A small pool of the shared visual, the first one built
+ * under the loading cover, and one cooldown per vehicle across the whole family.
+ */
+export class SeaFields {
+  private readonly pool: CreatureShieldVisual[]
+  private readonly actor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
+  private readonly bounce = createShieldBounce()
+  private readonly cooldowns = new Map<number, number>()
+  private warming = false
+
+  constructor(private readonly scene: THREE.Scene, private readonly size: number, private readonly mobile: boolean) {
+    this.pool = [new CreatureShieldVisual(scene)]
+    this.pool[0].resetForPool()
+  }
+
+  release(s: Shielded): void {
+    if (!s.field) return
+    if (this.pool.length < 2) { s.field.resetForPool(); this.pool.push(s.field) }
+    else s.field.dispose()
+    s.field = undefined
+  }
+
+  /** Step one animal's field for this frame. Not called while the game is held. */
+  sync(s: Shielded, fit: FieldFit, x: number, y: number, z: number, yaw: number, frame: SeaFrame, far: boolean): void {
+    if (!(frame.dt > 0)) return
+    if (!(faunaShield.value > 0)) { this.release(s); return }
+    const a = this.actor
+    a.x = x; a.y = y; a.z = z; a.radius = fit.radius
+    const b = this.bounce
+    if (stepCreatureShield(s.shield, a, frame.vehicles, frame.now, faunaShieldBounce.value, b, undefined, this.cooldowns, this.size)) {
+      deflectVehicle(b.vehicleId, b.vx, b.vy, b.vz, b.wx, b.wy, b.wz)
+    }
+    const fresh = s.shield.pulseSeq > s.pulse
+    if (!fresh && !s.field) return
+    if (fresh) s.pulse = s.shield.pulseSeq
+    if (!s.field) {
+      const pooled = this.pool.pop()
+      if (pooled) pooled.activateFromPool()
+      s.field = pooled ?? new CreatureShieldVisual(this.scene)
+    }
+    s.field.update(frame.dt, frame.now, s.shield, x, y, z, fit.rx, fit.ry, fit.rz, yaw, this.mobile || far)
+    if (!s.field.mesh.visible) this.release(s)
+  }
+
+  /** The one field staged in front of the camera for the covered build. */
+  *warm(camera: THREE.Camera): Iterable<THREE.Mesh> {
+    const field = this.pool[0]
+    if (field) { field.prepareForWarm(camera); this.warming = true; yield field.mesh }
+  }
+
+  /** Put the staged field back once play begins. */
+  settle(): void {
+    if (!this.warming) return
+    this.warming = false
+    for (const field of this.pool) field.resetForPool()
+  }
+
+  dispose(): void {
+    for (const field of this.pool) field.dispose()
+    this.pool.length = 0
+  }
+}
+
+/** What a family's builder is given to sculpt into. */
+export interface SeaStage {
+  group: THREE.Group
+  coat: Coat
+  mobile: boolean
+  data: TerrainData
+  fields: SeaFields
+}
+
+/** One frame, as every family sees it. */
+export interface SeaFrame {
+  /** Room time the poses are read at, and seconds since the last frame (0 while held). */
+  t: number
+  dt: number
+  /** The game's own seconds, which the force field's cooldowns run on. */
+  now: number
+  /** Camera position, world side, and fauna.range. */
+  view: { x: number; y: number; z: number; size: number; reach: number }
+  vehicles: readonly WorldPerson[]
+  people: readonly WorldPerson[]
+  /** The hulls as bodies to part round. */
+  bodies: readonly SwimBody[]
+}
+
+/** A family's animals. `P` is its plan. */
+export interface SeaCast<P> {
+  /** Called once the batch is built. */
+  built?(): void
+  update(frame: SeaFrame, plan: P): void
+  /** Nothing is drawn (fauna.range is 0). */
+  hide(): void
+  /** Where one of its animals of that name is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  whereabouts?(animal: string, t: number, plan: P): Whereabouts | undefined
+  /** Each drawn animal bots and gear should keep clear of. */
+  visit?(visit: WildlifeVisitor): void
+  /** Instanced meshes of its own, for the covered warm-up draw. */
+  meshes?(): Iterable<THREE.Mesh>
+  dispose(): void
+}
+
+export interface SeaFamilyHandle<P> {
+  update(seconds: number): void
+  dispose(): void
+  plan(): P
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
+  /** Triangles in the skinned animals at the near, middle and far levels. */
+  triangles(): readonly number[]
+}
+
+/** The image of (x, z) nearest the camera across the world's seam. */
+export const nearX = (frame: SeaFrame, x: number): number => x + Math.round((frame.view.x - x) / frame.view.size) * frame.view.size
+export const nearZ = (frame: SeaFrame, z: number): number => z + Math.round((frame.view.z - z) / frame.view.size) * frame.view.size
+/** Squared distance from the camera. */
+export const fromEye2 = (frame: SeaFrame, x: number, y: number, z: number): number =>
+  (x - frame.view.x) ** 2 + (y - frame.view.y) ** 2 + (z - frame.view.z) ** 2
+/** The detail level for a squared distance: 0 near, 1 middle, 2 far. */
+export const levelAt = (frame: SeaFrame, d2: number, near: number, mid: number): number =>
+  d2 > (mid * frame.view.reach) ** 2 ? 2 : d2 > (near * frame.view.reach) ** 2 ? 1 : 0
+
+let active: { name: string; plan(): unknown; triangles(): readonly number[] } | null = null
+/** The sea family mounted now, if any, for diagnostics and capture scripts. */
+export function activeSeaFamily(): { name: string; plan(): unknown; triangles(): readonly number[] } | null { return active }
+
+/** Mount a family: `planOf` plans it for a sea, `build` sculpts its animals before the batch is built. */
+export function mountSeaFamily<P>(
+  ctx: SeaFamilyContext, name: string,
+  planOf: (data: TerrainData, sea: WhaleSharkSea) => P,
+  build: (stage: SeaStage, plan: P) => SeaCast<P>,
+): SeaFamilyHandle<P> {
+  const { game, data } = ctx
+  const { scene, camera } = game
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const group = new THREE.Group()
+  group.name = name
+  scene.add(group)
+
+  // The plan follows the settled sea: a rising sea replans once, not every frame.
+  let plan!: P
+  let key = ''
+  const current = (): P => {
+    const s = { sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() }
+    const k = `${s.sea}|${s.seaKind}|${s.frozen}`
+    if (k !== key) { key = k; plan = planOf(data, s) }
+    return plan
+  }
+  current()
+
+  const palette = seaSkin(mobile)
+  const batch = new FaunaBatch()
+  const coat: Coat = { mobile, batch, palette, random: randomStream(data.seed ^ 0x863) }
+  const fields = new SeaFields(scene, data.size, mobile)
+  const cast = build({ group, coat, mobile, data, fields }, plan)
+  batch.build(group, palette.fur, palette.polished, !mobile)
+  // Only a near coat casts a shadow: nothing here is culled by the view, so every mesh that
+  // casts is drawn again in each shadow cascade (see the lagoon's mount). Local, until #886.
+  for (const child of group.children) if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
+  cast.built?.()
+  markStaticCurveTree(group)
+
+  let disposed = false
+  const warmMeshes = function* (): Iterable<THREE.Mesh> {
+    if (disposed) return
+    yield* batch.warmMeshes(camera)
+    if (cast.meshes) yield* cast.meshes()
+    yield* fields.warm(camera)
+  }
+  if (typeof game.add === 'function') game.add({ precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }, `${name} warm-up`)
+
+  const eye = new THREE.Vector3()
+  const bodies: SwimBody[] = []
+  const pool: SwimBody[] = []
+  const frame: SeaFrame = { t: 0, dt: 0, now: 0, view: { x: 0, y: 0, z: 0, size: data.size, reach: 1 }, vehicles: [], people: [], bodies }
+  let shown = Number.NaN
+  let last = Number.NaN
+
+  const update = (seconds: number): void => {
+    const p = current()
+    camera.getWorldPosition(eye)
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    fields.settle()
+    const initialized = Number.isFinite(shown)
+    const rawDt = seconds - last
+    // Pause and Ultra Shot redraws come with no time passing: hold every pose (#796).
+    const frozen = initialized && (Boolean(game.isPaused) || !(rawDt > 0))
+    const dt = frozen ? 0 : Number.isFinite(rawDt) ? rawDt : 0
+    if (!frozen) {
+      last = seconds
+      const room = dayNow()
+      // Follow the room's clock; after a long gap take it at once, otherwise close on it gently
+      // so a resumed game does not jump its animals forward (matches the land animals).
+      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < 0.6)) shown = room
+      else shown += dt * (1 + Math.max(-0.5, Math.min(0.5, (room - shown - dt) * 0.5)))
+    }
+    const reach = faunaRange.value
+    frame.t = shown; frame.dt = dt; frame.now = last
+    frame.view.x = eye.x; frame.view.y = eye.y; frame.view.z = eye.z; frame.view.reach = reach
+    if (!(reach > 0)) { cast.hide(); batch.sync(); return }
+    frame.vehicles = worldVehicles(); frame.people = worldPeople()
+    bodies.length = 0
+    frame.vehicles.forEach((v, i) => {
+      const b = pool[i] ?? (pool[i] = { x: 0, y: 0, z: 0, radius: 0 })
+      b.x = v.x; b.y = v.y; b.z = v.z; b.radius = v.radius ?? 2
+      bodies.push(b)
+    })
+    cast.update(frame, p)
+    batch.sync()
+  }
+
+  const unregister = registerWildlifeSource(visit => {
+    if (!(faunaRange.value > 0)) return
+    cast.visit?.(visit)
+  })
+
+  const handle: SeaFamilyHandle<P> = {
+    update,
+    plan: current,
+    whereabouts: (animal, t) => cast.whereabouts?.(animal, t, current()),
+    triangles: () => batch.triangles,
+    dispose(): void {
+      if (active === entry) active = null
+      disposed = true
+      unregister()
+      cast.dispose()
+      fields.dispose()
+      batch.dispose()
+      palette.dispose()
+      scene.remove(group)
+    },
+  }
+  const entry = { name, plan: current, triangles: handle.triangles }
+  active = entry
+  return handle
+}

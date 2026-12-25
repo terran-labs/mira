@@ -17,6 +17,7 @@ import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
+import type { LeadPlan } from './terrain/seaLeads'
 
 export type { LandmarkKind, LandmarkTier, LiquidBody }
 
@@ -40,6 +41,34 @@ export interface SpawnPoint {
   position: THREE.Vector3
   /** Radians about +Y. 0 faces -Z. */
   heading: number
+}
+
+/** A start beside an animal, and where that animal was when it was chosen. */
+export interface MeetStart extends SpawnPoint {
+  animal: { x: number; y: number; z: number }
+  /** The line the chase camera is given at this start, a heading: the nose is turned off it toward the animal (creatures/meet.ts). */
+  look?: number
+  /**
+   * How far that line is tipped, radians: down where the start looks down on something flat, and up (negative),
+   * from lower on the camera's arm, where an animal near the camera would stand under the map. Level when absent.
+   */
+  tip?: number
+  /** How far behind the vehicle the camera stands for the first picture, metres, where the start was planned on an arm (creatures/meet.ts, `MEET_ARM_MOST`). */
+  arm?: number
+  /** Why the start is not as near as wanted on level ground, when it is not: for the console line. */
+  note?: string
+}
+
+/** A start at or beside a place a link asked for (`?start=`): how far it was moved, and why. */
+export interface StartPlace extends SpawnPoint {
+  moved: number
+  why?: string
+}
+
+/** An animal that is in the world with nowhere round it to start, and why: for the console line. */
+export interface MeetRefusal {
+  animal: { x: number; y: number; z: number }
+  refused: string
 }
 
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
@@ -149,6 +178,19 @@ export interface Terrain {
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
   /**
+   * A start on open ground beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts).
+   * For an animal of the water it is on the water, and only for a vehicle that `floats`.
+   * Undefined when no such animal lives here; a refusal when one does and nowhere near it will do.
+   * `aspect` is the screen's width over its height, for where the animal shows in the first picture.
+   */
+  meetStart?(animal: string, floats?: boolean, aspect?: number): MeetStart | MeetRefusal | undefined
+  /**
+   * A start at a place a link asks for (`?start=X,Z,HEADING`, creatures/meet.ts): that place if a
+   * vehicle can be seated there, else the nearest that will do. `degrees` is by the compass.
+   * Undefined when nothing within reach will do.
+   */
+  startAt?(place: { x: number; z: number; degrees?: number }, floats?: boolean): StartPlace | undefined
+  /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
    * none. Vehicles use it for buoyancy.
    */
@@ -183,6 +225,10 @@ export interface Terrain {
    * ground stands above the liquid.
    */
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
+  /** Open leads in a frozen sea (#892): the current plan (seaLeads.ts LeadPlan), empty where there are none. */
+  seaLeads?(): LeadPlan
+  /** Bumped whenever the leads are planned anew; anything drawn from seaLeads() rebuilds when it changes. */
+  seaLeadRevision?(): number
   /**
    * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
    * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.

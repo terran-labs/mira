@@ -43,6 +43,7 @@ import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
+import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -60,6 +61,9 @@ import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
+import { MEET_BOAT } from './world/creatures/meet'
+import { readLinkStart } from './world/linkStart'
+import { canEditWorld, hostControls } from './ui/worldPermissions'
 import type { TerrainData } from './world/terrain/generate'
 import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
@@ -106,6 +110,35 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
+  // ?meet=<animal> and ?start=X,Z,HEADING (world/linkStart.ts): the first start of this visit is
+  // beside that animal or at that place and not on the pad, and a pose saved by an earlier visit
+  // is not restored over it. Read once here; the start is asked for once, at the first arrival,
+  // when the room's clock is known.
+  const linkStart = readLinkStart(query)
+  // An animal of the water is met from a vehicle that floats, unless the link names its own.
+  if (linkStart.afloat && !query.has('vehicle')) query.set('vehicle', MEET_BOAT)
+  // A link's start was chosen for what the chase camera shows: its line, tip and arm are held by the
+  // camera from the placement until the player looks, zooms or drives off (core/linkCamera.ts).
+  // Made at the first link start: the camera is made further down, after the vehicle it follows.
+  let linkHold: LinkCameraHold | undefined
+  const arrivalStart = () => {
+    const net = hostControls()
+    const start = linkStart.take({
+      terrain, kind: slot.current.kind,
+      // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
+      opens: (!net || net.connected === false || net.isHost) && canEditWorld(),
+      setHour: hour => params.set('sun.timeOfDay', hour),
+      // The shape of this screen: the animal is put where it shows left of the vehicle on it.
+      aspect: game.camera.aspect,
+    })
+    if (start) (linkHold ??= linkCameraHold(camera, () => terrain.wrapSize ?? 0)).take(start, slot.current.teleportSeq)
+    return start
+  }
+  const turnLinkCamera = (dt: number) => {
+    if (!linkHold?.held) return
+    const p = slot.current.body.translation()
+    linkHold.step(dt, slot.current.teleportSeq, p.x, p.z)
+  }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
   // address now, before anything captures the URL, so no reload, saved session or shared link
   // carries it. Kept only for a deliberate playtest visit with an allowed shape and finish.
@@ -395,6 +428,7 @@ async function main(): Promise<void> {
 
     camera = game.add(new ChaseCamera(game, terrain), 'Chase camera')
     camera.setVehicle(player)
+    game.add({ update: turnLinkCamera }, 'Link start camera')
     slot.onChange((next) => camera.setVehicle(next))
     // A wrapping world carries the player, the camera and the bots across its seam.
     ;(terrain as { followSeam?: (f: unknown) => void }).followSeam?.({ get player() { return slot.current }, camera, others: () => bots.vehicles })
@@ -778,7 +812,8 @@ async function main(): Promise<void> {
         }
         universes.onWelcome()
       },
-      restoreArrivalPose: offline => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
+      restoreArrivalPose: offline => linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
+      arrivalStart,
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
       // off until the player turns it on. The switches are field diagnostics, read once.
@@ -908,7 +943,7 @@ async function main(): Promise<void> {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
     preparedArrival = true
-    if (first && sessionResume?.restoreOnEntry(true)) {
+    if (first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)) {
       shell.entryTint(saved?.colors)
       return
     }
@@ -1002,13 +1037,17 @@ async function main(): Promise<void> {
   const landPeople: WorldPerson[] = []
   setWorldPeople(() => {
     landPeople.length = 0
-    const p = slot.current.body.translation()
-    landPeople.push({ id: net?.id ?? 0, x: p.x, y: p.y, z: p.z })
-    if (net) for (const [id, r] of net.remotes) {
-      if (isBotId(id)) continue
-      const q = r.vehicle.body.translation()
-      landPeople.push({ id, x: q.x, y: q.y, z: q.z })
+    // Which way each faces and how big it is, so an animal that walks up stops beside the nose (#1065).
+    const person = (id: number, v: { body: { translation(): { x: number; y: number; z: number }; rotation(): { x: number; y: number; z: number; w: number } }; zorb?: { active?: boolean; radius?: number }; hullPlanRadius(): number }) => {
+      const p = v.body.translation(), q = v.body.rotation()
+      landPeople.push({
+        id, x: p.x, y: p.y, z: p.z,
+        heading: Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)),
+        hull: v.zorb?.active && v.zorb.radius ? v.zorb.radius : v.hullPlanRadius(),
+      })
     }
+    person(net?.id ?? 0, slot.current)
+    if (net) for (const [id, r] of net.remotes) if (!isBotId(id)) person(id, r.vehicle)
     return landPeople
   })
   // The bots this client drives now and then play a tune on their horns (#1023).
@@ -1024,12 +1063,12 @@ async function main(): Promise<void> {
   const landVehicles: WorldPerson[] = []
   const vehicleRadiusOf = (v: { zorb?: { active?: boolean; radius?: number }; camOffset?: number }) =>
     v.zorb?.active && v.zorb.radius ? v.zorb.radius : Math.max(1.25, Math.min(2.8, (v.camOffset ?? 3) * 0.5))
-  const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number }) => {
+  const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number; hullPlanRadius(): number }) => {
     const p = v.body.translation(), vel = v.body.linvel()
-    const radius = vehicleRadiusOf(v)
+    const radius = vehicleRadiusOf(v), hull = v.zorb?.active && v.zorb.radius ? v.zorb.radius : v.hullPlanRadius()
     const entry = landVehicles[idx]
-    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius }
-    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius }
+    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius; entry.hull = hull }
+    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius, hull }
   }
   setWorldVehicles(() => {
     let n = 0

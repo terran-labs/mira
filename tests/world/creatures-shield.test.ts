@@ -15,6 +15,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
 afterEach(() => {
   setDayClock(() => Date.now() / 1000)
@@ -252,7 +253,6 @@ it('fully encompasses every shielded land and freshwater species including buck 
       let totalVerts = 0
       const pt = new THREE.Vector3()
       const invEllipsoid = new THREE.Matrix4()
-      const boneToEllipsoid = new THREE.Matrix4()
       const ellipsoidMat = new THREE.Matrix4()
       const qYaw = new THREE.Quaternion()
       const posCenter = new THREE.Vector3()
@@ -282,13 +282,11 @@ it('fully encompasses every shielded land and freshwater species including buck 
         for (const mesh of nearMeshes) {
           if (!mesh.visible) continue
           const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute
-          const skinAttr = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute
-          const bones = mesh.skeleton.bones
+          const { skinIndex, skinWeight } = mesh.geometry.attributes, { bones } = mesh.skeleton, placed = skinPlacer(mesh, invEllipsoid)
           for (let i = 0; i < posAttr.count; i++) {
-            const b = bones[skinAttr.getX(i)]
-            if (!b || b.scale.x === 0) continue
-            boneToEllipsoid.multiplyMatrices(invEllipsoid, b.matrixWorld)
-            pt.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)).applyMatrix4(boneToEllipsoid)
+            // A stiff part that is hidden has been shrunk to nothing.
+            if (skinWeight.getX(i) === 1 && bones[skinIndex.getX(i)].scale.x === 0) continue
+            placed(i, pt)
             const nx = pt.x * invRx, ny = pt.y * invRy, nz = pt.z * invRz
             const dSq = nx * nx + ny * ny + nz * nz
             if (dSq > maxNormSq) maxNormSq = dSq

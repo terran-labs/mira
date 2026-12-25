@@ -623,6 +623,8 @@ export function holdLensInOpen(
   return out
 }
 const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
+/** How fast the camera comes back from a link's arm to the player's own distance, per second: about two seconds, so nothing on screen jumps (#1065). */
+const LINK_ARM_EASE = 1.5
 const clamp = THREE.MathUtils.clamp
 
 type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt' | 'supportBelow' | 'hasLava' | 'isInsideCavernAt'>>
@@ -956,6 +958,18 @@ export class ChaseCamera implements System {
   private lastRotYaw = NaN
   private lastRotRoll = NaN
   private distance = camDistance.value
+  /**
+   * A link's first picture (#1065): the arm it was planned on, metres from the vehicle to the lens,
+   * held in place of the player's distance until they look, zoom or drive. No setting is written.
+   */
+  private linkArm: number | null = null
+  /** True from letting that arm go until the camera is back at the player's distance: that way is taken slowly. */
+  private linkArmEasing = false
+  /**
+   * A link's first picture (#1065): the line it was planned along, as this camera's own yaw and pitch, kept
+   * every frame until the player looks or zooms or the link lets go (`holdLine`).
+   */
+  private linkLine: { yaw: number; pitch: number } | null = null
   private speed = 0
   private elapsed = 0
   private lastManual = -Infinity
@@ -1109,10 +1123,78 @@ export class ChaseCamera implements System {
     if (this.target) this.previousPosition.copy(this.target.position)
   }
 
+  /**
+   * Snap the view to look along a heading (radians about +Y, 0 facing -Z, as a spawn heading),
+   * whichever way the target has come to face: for a start chosen for what is in front of it (#1065).
+   * `tip` turns the view down by that many radians as well, which lifts the camera on its arm: for a
+   * start chosen to look down on something flat, such as an ice slab. It is the turn the pointer
+   * gives, no setting, and the view follows the vehicle again as soon as it is driven.
+   */
+  snapAlong(heading: number, tip = 0): void {
+    if (!Number.isFinite(heading)) return
+    this.snapBehind(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading))
+    // Pitch is positive looking up: tipped down is negative.
+    if (Number.isFinite(tip) && tip > 0) this.pitch = this.shownPitch = this.lastAheadPitch = -Math.min(tip, Math.PI * 0.4)
+  }
+
+  /**
+   * Hold the camera `arm` metres from the vehicle, whatever distance the player has chosen: for a
+   * start whose first picture was planned on that arm (#1065, creatures/meet.ts). A bear keeps a
+   * vehicle eight metres off and a deer's bank will not hold one, so the vehicle stands further
+   * along the camera's line and the camera stays where the animal is a tenth of the picture. Taken
+   * at once, since it is asked before the arrival is uncovered. Let go by `releaseArm`, by the
+   * pointer and by the wheel; nothing is saved, and the player's distance is as they left it.
+   */
+  holdArm(arm: number | undefined): void {
+    if (arm === undefined || !Number.isFinite(arm) || !(arm > 0)) {
+      if (this.linkArm !== null) { this.linkArm = null; this.linkArmEasing = true }
+      return
+    }
+    this.linkArm = clamp(arm, 4, 32)
+    this.linkArmEasing = false
+    if (Number.isFinite(this.offset)) this.distance = Math.max(0, this.linkArm - this.offset)
+  }
+
+  /**
+   * Hold the view along a heading (as `snapAlong`), tipped down by `tip` radians or up by a negative
+   * one, every frame until it is let go: for a link's start, whose first picture was planned along
+   * that line (#1065). The chase camera follows the way a vehicle travels, and a vehicle slides a
+   * little as it lands; unheld, that turned the view and put the animal at the edge of the picture
+   * (preview round 19, 24 December 2026). Let go with the arm, by `releaseArm`, the pointer and the wheel.
+   */
+  holdLine(heading: number, tip = 0): void {
+    if (!Number.isFinite(heading)) return
+    // Pitch is positive looking up: tipped down is negative.
+    this.linkLine = { yaw: heading, pitch: clamp(Number.isFinite(tip) ? -tip : 0, -Math.PI * 0.4, Math.PI * 0.4) }
+    this.keepLinkLine()
+  }
+
+  /** The held line, put over whatever the camera made of the frame. */
+  private keepLinkLine(): void {
+    const line = this.linkLine
+    if (!line) return
+    this.yaw = this.shownYaw = this.lastAheadYaw = line.yaw
+    this.pitch = this.shownPitch = this.lastAheadPitch = line.pitch
+    this.turn[0] = this.turn[1] = 0
+    this.yawRate = 0; this.pitchRate = 0
+  }
+
+  /** Let a link's picture go: the view follows the vehicle again, and the camera eases back to the player's distance. */
+  releaseArm(): void {
+    this.linkLine = null
+    if (this.linkArm === null) return
+    this.linkArm = null
+    this.linkArmEasing = true
+  }
+
+  /** True while a link's picture is held: its arm or its line. */
+  get armHeld(): boolean { return this.linkArm !== null || this.linkLine !== null }
+
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */
   look(dx: number, dy: number): void {
     if (this.game.input.suspended || this.game.input.typing || !Number.isFinite(dx) || !Number.isFinite(dy)) return
     if (this.director.active) this.yieldDirector(true)
+    this.releaseArm()
     const sensitivity = camSensitivity.value * (normalizeCameraMode(camMode.value) === CAMERA_MODE.ride ? 1 / Math.max(1, opticalZoom(this.game.camera.fov) * 0.7) : this.scopeHeld ? 0.75 / 4 : 1) * Math.PI / 180 * 0.1
     this.yaw -= dx * sensitivity; this.pitch = clamp(this.pitch - dy * sensitivity, -Math.PI * 0.49, Math.PI * 0.49)
     this.lastManual = this.elapsed
@@ -1319,6 +1401,7 @@ export class ChaseCamera implements System {
   zoomWhilePaused(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): boolean {
     if (!Number.isFinite(deltaY) || deltaY === 0) return false
     if (!this.ensurePausedOrbitSeed()) return false
+    this.releaseArm()
     const [near, far] = zoomLimits(this.vehicle?.kind)
     const step = camZoomSpeed.value * (source === 'pinch' ? 1.2 : 1)
     const next = clamp(this.distance + cameraWheelNotches(deltaY, deltaMode) * step, near, far)
@@ -1336,6 +1419,7 @@ export class ChaseCamera implements System {
    */
   zoom(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): void {
     if (this.director.active) this.yieldDirector(true)
+    this.releaseArm()
     const mode = normalizeCameraMode(camMode.value)
     const param = this.scopeHeld ? camScope : mode === CAMERA_MODE.ride ? camRideFov : mode === CAMERA_MODE.roam ? camRoamSpeed : camDistance
     if (param === camRideFov) {
@@ -1754,6 +1838,8 @@ export class ChaseCamera implements System {
       this.narrowHoldTime = 0; this.turn[0] = this.turn[1] = 0
       this.yawRate = 0; this.pitchRate = 0; this.armRate[0] = 0
     } else if (!this.steady.equals(this.velocity)) this.steady.lerp(this.velocity, ease(dt, 5))
+    // A link's line outlasts the placement, which has just put the view behind the nose (#1065).
+    this.keepLinkLine()
     this.previousTarget = target; this.previousPosition.copy(target.position)
     const speed = this.velocity.length(), mode = normalizeCameraMode(camMode.value), first = mode === CAMERA_MODE.ride || this.scopeHeld
     camera.userData.firstPerson = first
@@ -1777,13 +1863,18 @@ export class ChaseCamera implements System {
     const kind = vehicle?.kind
     const nearLimit = kind === 'jet' ? 3 : kind === 'tank' ? 2.5 : 1.5
     const farLimit = camZoomFar.value + (kind === 'jet' ? 8 : kind === 'tank' ? 2 : 0)
-    const targetDistance = clamp(camDistance.value, nearLimit, farLimit)
     // A zorb ball is a larger clearance: keep the camera outside it (src/vehicles/zorb.ts).
     const unified = camUnifiedOrbit.value > 0
     const wantedOffset = Math.max(vehicle?.camOffset ?? camOffset.value, vehicle?.zorb?.radius ?? 0)
+    // A link's first picture holds an arm of its own in place of the player's distance (holdArm, #1065).
+    const linkArm = this.linkArm
+    const targetDistance = linkArm !== null ? Math.max(nearLimit, linkArm - wantedOffset) : clamp(camDistance.value, nearLimit, farLimit)
     const needOffsetEase = !reset && Number.isFinite(this.offset) && this.offset !== wantedOffset
     const distEase = ease(dt, camDistanceSmoothing.value)
-    if (this.distance !== targetDistance) this.distance = THREE.MathUtils.lerp(this.distance, targetDistance, distEase)
+    // Held, the arm is the picture's from the frame the vehicle is placed; let go, it comes back to the player's distance slowly.
+    if (linkArm !== null && reset) this.distance = targetDistance
+    else if (this.distance !== targetDistance) this.distance = THREE.MathUtils.lerp(this.distance, targetDistance, this.linkArmEasing ? ease(dt, Math.min(camDistanceSmoothing.value, LINK_ARM_EASE)) : distEase)
+    if (this.linkArmEasing && Math.abs(this.distance - targetDistance) < 0.05) this.linkArmEasing = false
     if (needOffsetEase) this.offset = THREE.MathUtils.lerp(this.offset, wantedOffset, distEase)
     else if (reset || !Number.isFinite(this.offset)) this.offset = wantedOffset
     this.pivot.copy(target.position)
@@ -1882,6 +1973,8 @@ export class ChaseCamera implements System {
         if (Math.abs(this.turn[1]) < 1e-4) this.turn[1] = 0
       }
     } else this.turn[0] = this.turn[1] = 0
+    // And it outlasts the follow above: a vehicle that slides as it lands does not turn a link's picture.
+    this.keepLinkLine()
     const wantedRoll = camGyro.value && (flight || first) ? this.euler.setFromQuaternion(target.quaternion, 'YXZ').z : 0
     const rate = first ? camRideRotation.value : THREE.MathUtils.lerp(camRotationClose.value, camRotationFar.value, clamp(distance * 0.04, 0, 1))
     if (reset || vehicle?.camSmooth === false) {
