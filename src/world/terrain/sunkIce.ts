@@ -77,9 +77,9 @@ export function setSlab(data: THREE.Vector4[], base: number, s: number, shape: n
 
 /**
  * How deep the shelf is taken to lie: this many metres, times the square of the metres inside a lead's edge. By its
- * true depth the water was clear for eight metres, and the side of a lead looked like more ice to drive on. The
- * shelf is as bright as the snow: a quarter of its light still looks two thirds white, so the water has to
- * close fast. The ice shows as a lip along the edge, and three metres out the water is water.
+ * true depth the water was clear for eight metres, and the side of a lead looked like more ice to drive on. Ice
+ * in the sun is bright: a quarter of its light still looks two thirds white, so the water has to close fast.
+ * The ice shows as a lip along the edge, and three metres out the water is water.
  */
 const SHELF = 1.7
 
