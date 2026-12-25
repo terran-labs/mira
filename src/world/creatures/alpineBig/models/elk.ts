@@ -23,6 +23,9 @@ export const elkLegs = legs(
   {hipX:.481,hipY:1.155,upper:.394,lower:.445,cannon:.323,ankle:.079,footX:.509},
   {hipX:-.494,hipY:1.155,upper:.394,lower:.445,cannon:.323,ankle:.079,footX:-.548},
   .158,.178)
+// Stagger the prints themselves so neither hoof slides into a grazing pose.
+elkLegs[0].footX += .058
+elkLegs[1].footX -= .058
 
 const cream = color(0xe6d2a7), ivory = color(0xf6e5c3), velvet = color(0x704d37)
 const black = color(0x251b19), chocolate = color(0x4e3224), muzzle = color(0xb69a7d)
@@ -76,11 +79,11 @@ function robe(ctx: Coat, b: ValleyBones, kind: ElkKind, end: number, fur: THREE.
     width: .038+.02*ctx.random(),
   })) : []
   body.loft([
-    [-.807,1.19,0,.083,.102],[-.731,1.159,0,.254,.209],[-.591,1.157,0,.328,.267],
+    [-.803,1.173,0,.124,.121],[-.75,1.164,0,.234,.2],[-.635,1.157,0,.316,.26],
     [-.439,1.161,0,.331,.271],[-.259,1.135,0,.303,.239],[-.078,1.128,0,.315,.24],
     [.095,1.139,0,.352,.259],[.241,1.158,0,.378,.251],[.367,1.188,0,.386,.244],
     [.463,1.233,0,.377,.212],[.541,1.321,0,.362*collar,.197*collar],
-    neck(.619,1.443,.321,.176),neck(.692,1.547,.284,.155),neck(.751,1.626,.238,.136),
+    neck(.636,1.463,.31,.176),neck(.721,1.584,.27,.155),neck(.789,1.679,.231,.136),
     face(-.067,-.076,.182,.126),face(.008,-.015,.152,.128),face(.075,-.013,.135,.116),
     face(.134,-.042,.109,.091),face(end*.55,-.077,.083,.076),
     face(end*.73,-.115,.074,.07),face(end*.898,-.139,.071,.076),
@@ -238,11 +241,12 @@ export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
       const exhale = p.breath ?? call, lift = smooth(call,.17,1)
       const yaw = p.yaw*(1-.49*dip)
       pelvis.position.set(elkLegs[2].hipX,0,0)
-      loin.rotation.set(0,-.049*yaw,-.11*dip+.032*lift)
-      give.rest.y = .007*Math.sin(2*time)+.032*(lift-exhale)-.18*dip*dip
+      loin.rotation.set(0,-.049*yaw,-.06*dip+.032*lift)
+      give.rest.y = .007*Math.sin(2*time)+.032*(lift-exhale)-.051*dip*dip
       chest.position.copy(give.rest)
-      chest.rotation.set(0,-.068*yaw,-.143*dip+.049*lift)
-      b.shoulders(1-p.lie,0,0)
+      chest.rotation.set(0,-.068*yaw,-.104*dip+.049*lift)
+      // The blades slide up the rib cage as the neck drops between them.
+      b.shoulders(1-p.lie,.117*dip,0)
       b.balance(load)
       // Stretch forward before lifting the nose. A call spends the held
       // breath. The rack and jaw follow the poll throughout the turn.
@@ -252,7 +256,7 @@ export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
       b.shares[0] = .41 + .38*dip
       b.shares[1] = .33 - .17*dip
       b.shares[2] = .26 - .21*dip
-      neck.spread(-.61*yaw,.23*listen+.12*lift-stretch-1.612*dip-.22*p.lie)
+      neck.spread(-.61*yaw,.23*listen+.12*lift-stretch-1.84*dip-.22*p.lie)
       aim.setFromEuler(turn.set(0,-yaw,.092*listen+.715*lift-.89*dip,'YZX'))
       mouthToGround(neck,head,nose.position,aim,1.32,rig.tread ?? flat,smooth(dip,.78,1),.04,give)
       jaw.rotation.z = -.32*lift-.064*p.chew

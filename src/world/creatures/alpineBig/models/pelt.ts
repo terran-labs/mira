@@ -28,17 +28,17 @@ export function valleySkeleton(root: THREE.Group, specs: readonly LegSpec[], bea
   const loin = joint(pelvis, 'Loin', -specs[2].hipX)
   const chest = joint(loin, 'Chest', bear ? .264 : .342)
   const base = joint(chest, 'Neck base', .062, bear ? .041 : .066)
-  const middle = joint(base, 'Middle neck', bear ? .119 : .161, bear ? .041 : .19)
-  const upper = joint(middle, 'Upper neck', bear ? .105 : .154, bear ? .022 : .203)
-  const head = joint(upper, 'Poll', bear ? .092 : .165, bear ? .009 : .169)
+  const middle = joint(base, 'Middle neck', bear ? .119 : .177, bear ? .041 : .209)
+  const upper = joint(middle, 'Upper neck', bear ? .105 : .169, bear ? .022 : .223)
+  const head = joint(upper, 'Poll', bear ? .092 : .182, bear ? .009 : .186)
   head.scale.setScalar(size)
   const shares = [.41, .33, .26]
   const neck = new Chain([base, middle, upper], head, bear ? [.85, .76, .66] : [1.57, .99, .9], shares)
   const jaw = joint(head, 'Chewing jaw', .047, bear ? -.078 : -.092)
   const eyes = joint(head, 'Eyelids', bear ? .109 : .079, bear ? .019 : .006)
   const gaze = joint(head, 'Gaze', eyes.position.x, eyes.position.y)
-  const ears = sides.map(s => joint(head, 'Listening ear', bear ? -.05 : -.062, bear ? .099 : .076, s * (bear ? .092 : .079)))
-  const tail = joint(pelvis, 'Tail', bear ? -.244 : -.271, bear ? .033 : .112)
+  const ears = sides.map(s => joint(head, 'Listening ear', bear ? -.05 : -.062, bear ? .099 : .076, s * (bear ? .106 : .079)))
+  const tail = joint(pelvis, 'Tail', bear ? -.244 : -.223, bear ? .033 : .112)
   const tip = joint(tail, 'Tail tip', -.04, bear ? -.05 : -.078)
   const flag = new Chain([tail, tip], joint(tip, 'Brush', -.003, -.045), [.68, .52], [.59, .41])
   const limbs = specs.map((spec, i) => {
@@ -124,8 +124,8 @@ export function pelt(b: ValleyBones, specs: readonly LegSpec[], bear: boolean) {
     const hold = strand(root, back, [
       ...(blade ? [{ bone: blade, at: V(hipX, hipY + .047), way: down, soft: .142 }] : []),
       { bone: upper, at: V(hipX, hipY - .052), way: down, soft: .148 },
-      { bone: lower, at: elbow, way: down, soft: bear ? .115 : .12 },
-      { bone: cannon, at: wrist, way: down, soft: bear ? .078 : .093 },
+      { bone: lower, at: elbow, way: down, soft: bear && fore ? .148 : .12 },
+      { bone: cannon, at: wrist, way: down, soft: bear && fore ? .112 : .089 },
       { bone: pad, at: V(footX, ankle + .019), way: down, soft: bear ? .052 : .048 },
     ])
     const x = hipX + (fore ? -.054 : .059), s = Math.sign(hipZ)
@@ -175,7 +175,9 @@ export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, openings: ReturnTy
       weigh(p, amount, shares) {
         off.subVectors(p, socket.at).divideScalar(unit)
         const h = off.dot(up), w = off.dot(axis)
-        const move = Math.max(0,h / .94) * (1 - smooth(h * h + w * w, 1.48, 1.95))
+        // Anchor the outer arch to the skull even on the shallower elk lid.
+        const pin = socket.bear ? smooth(h*h + w*w, 1.48, 1.95) : smooth(h*h + w*w, .88, 1.27)
+        const move = THREE.MathUtils.clamp(h / .94, 0, 1) * (1 - pin)
         shares.set(eyes, amount * move)
         shares.set(head, amount * (1 - move))
       },

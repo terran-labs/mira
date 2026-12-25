@@ -42,9 +42,9 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
     [-.369,.679,0,.325,.27],[-.249,.667,0,.334,.277],[-.06,.651,0,cub ? .344 : .331,cub ? .301 : .267],
     [.105,.651,0,.329,.251],[.269,.67,0,.325,.249],[.407,.672,0,.29,.223],[.52,.698,0,.197,.172],
     face(-.064,-.045,.176,.157),face(.002,-.009,.155,.15),face(.055,.001,.139,.139),
-    face(.106,-.007,.114,.116),face(.139,-.017,.088,.099),
-    face(end*.68,-.034,.066,.084),face(end*.84,-.037,.061,.078),
-    face(end*.96,-.034,.055,.063),face(end,-.032,.037,.043),
+    face(.106,-.007,.114,.116),face(.139,-.017,.091,.101),
+    face(end*.68,-.044,.076,.089),face(end*.84,-.051,.073,.082),
+    face(end*.96,-.054,.064,.068),face(end,-.054,.047,.048),
   ], (p,h,f) => {
     const x = (p.x - poll.x) / size
     const warm = .28 + .18 * h + .12 * Math.cos(p.x * 9 + p.y * 14)
@@ -65,20 +65,31 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
     // through a long heel. The toes still reach the same prints.
     const foot = (y: number, shift: number, length: number, width: number) =>
       [x+shift-heel*.5,y,z,length+heel*.5,width*broad]
-    body.over(skin).limb(socket, [
-      row(.44,elbow.y-.032,fore ? .119 : .149,fore ? .102 : .116),
-      row(.41,lerp(elbow.y,wrist.y,.37),fore ? .108 : .129,.103),
-      row(.29,lerp(elbow.y,wrist.y,.56),fore ? .096 : .115,.096),
-      [x-.26*heel,wrist.y+.054,z,fore ? .092 : .108,.09],
-      [x-.61*heel,wrist.y+.024,z,fore ? .09 : .101,.086],
-      [x-.83*heel,wrist.y,z,fore ? .085 : .094,.083],
+    // One interpolated taper through the wrist. At distance its
+    // control points alone carry the outline down to the toes.
+    const profile = fore ? [
+      row(.48,elbow.y-.035,.133,.113),
+      row(.34,lerp(elbow.y,wrist.y,.48),.117,.105),
+      row(.18,wrist.y+.03,.103,.098),
+      row(.094,wrist.y-.031,.094,.092),
+      foot(.144,.001,.091,.088),foot(.099,.014,.105,.092),
+      foot(.061,.034,.124,.099),foot(.031,.039,.128,.098),
+      foot(.01,.039,.083,.065),
+    ] : [
+      row(.44,elbow.y-.032,.149,.116),
+      row(.41,lerp(elbow.y,wrist.y,.37),.129,.103),
+      row(.29,lerp(elbow.y,wrist.y,.56),.115,.096),
+      [x-.26*heel,wrist.y+.054,z,.108,.09],
+      [x-.61*heel,wrist.y+.024,z,.101,.086],
+      [x-.83*heel,wrist.y,z,.094,.083],
       [x-.92*heel,wrist.y-.024,z,.084,.082],
       [x-.91*heel,.183,z,.082,.081],[x-.84*heel,.145,z,.085,.082],
       foot(.106,.011,.099,.09),foot(.083,.026,.114,.096),
       foot(.062,.034,.123,.099),foot(.048,.037,.127,.099),
       foot(.033,.038,.128,.098),foot(.021,.04,.119,.092),
       foot(.013,.041,.104,.081),foot(.01,.039,.083,.065),
-    ], (p,h,f) => {
+    ]
+    body.over(skin).limb(socket, profile, (p,h,f) => {
       const digit = Math.acos(h) * (10 / Math.PI)
       const front = (1 - smooth(digit,4,5)) * (1 - smooth(p.y,.038,.098))
       if (front) {
@@ -91,7 +102,7 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
       }
       const guard = mix(fur, dark, .37 * smooth(-p.y, -.37, -.098) + .21 * (1 - f * Math.sign(z)))
       return mix(pad,guard,smooth(p.y,.006,.027))
-    }, {rings:11, nearRings:20, steps:1, fixedUp:[1,0,0]})
+    }, {rings:11, nearRings:20, steps:fore ? 2 : 1, fixedUp:[1,0,0]})
     body.over(fixed(root, sole))
     const palm = x + .013 - heel*.51
     body.loft([[palm,.025,z,.087+heel*.5,.076],[palm,.008,z,.083+heel*.5,.069],
@@ -134,24 +145,24 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
 
 function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color) {
   const { head, jaw, ears, rig:{ root } } = b
-  const nose = joint(head, 'Nose tip', end+.022, -.019)
+  const nose = joint(head, 'Nose tip', end+.022, -.041)
   const leather = new Sculpt(ctx, head, 'Nose pad', true, fixed(root,head))
-  leather.loft([[end-.046,-.026,0,.031,.051],[end-.009,-.019,0,.038,.059],
-    [end+.016,-.017,0,.026,.047],[end+.022,-.018,0,.014,.028]],0x1b1516,{rings:8,nearRings:12})
-  for (const side of sides) leather.oval([end+.016,-.014,side*.032],[.007,.008,.012],0x080607,-.38,6,'only')
+  leather.loft([[end-.046,-.042,0,.031,.051],[end-.009,-.039,0,.038,.059],
+    [end+.016,-.04,0,.026,.047],[end+.022,-.042,0,.014,.028]],0x1b1516,{rings:8,nearRings:12})
+  for (const side of sides) leather.oval([end+.016,-.036,side*.032],[.007,.008,.012],0x080607,-.38,6,'only')
   leather.finish()
   const chin = new Sculpt(ctx, head, 'Lower lip', false, strand(root, head, [
     {bone:jaw, at:at(jaw,root), way:V(.48,-1), soft:.05},
   ]))
-  chin.loft([[.037,-.072,0,.051,.076],[.114,-.093,0,.044,.09],[end*.7,-.103,0,.036,.072],
-    [end*.91,-.092,0,.023,.057],[end*.96,-.08,0,.01,.04]],
+  chin.loft([[.037,-.072,0,.051,.076],[.114,-.10,0,.049,.092],[end*.7,-.12,0,.041,.077],
+    [end*.91,-.127,0,.031,.063],[end*.96,-.112,0,.016,.045]],
     (p,h,f,t) => mix(mix(fur,cinnamon,.73*t),dark,smooth(h,.06,.56)), {rings:8,nearRings:12,near:true})
   chin.finish()
   ears.forEach((ear,i) => {
     const s = sides[i]
     const rim = new Sculpt(ctx,ear,'Round ear',false,fixed(root,ear))
-    rim.loft([[0,-.019,0,.026,.047],[0,.037,s*.012,.032,.067],
-      [.003,.078,s*.016,.029,.062],[.006,.113,s*.019,.018,.043],[.006,.126,s*.02,.006,.012]],
+    rim.loft([[0,-.019,0,.023,.038],[0,.033,s*.008,.029,.054],
+      [.003,.069,s*.013,.025,.052],[.006,.094,s*.015,.017,.035],[.006,.104,s*.016,.005,.009]],
       (p,h,f,t) => {
         const hollow = smooth(h,.36,.96) * (1-smooth(t,.61,.92))
         p.x -= .014*hollow
