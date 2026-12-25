@@ -195,8 +195,9 @@ export function createFogCloudBridge(fog: BridgeFog, weather: BridgeWeather): { 
         // The first fog there is comes as the world is entered, all at once. After that, a slice a frame.
         if (map && other && !served) weather.refeed?.(seenFog === null)
         seenFog = map; seenVersion = weather.version; seenOn = on; seenAir = air
-        const revision = weather.mistRevision ?? 0
-        if (map && seenMist !== revision) { seenMist = revision; showMist(map, weather.mist ?? null) }
+        // Undefined: the weather's own mist is still being laid out, and what is there stands until it comes.
+        const revision = weather.mistRevision ?? 0, mist = weather.mist
+        if (map && mist !== undefined && seenMist !== revision) { seenMist = revision; showMist(map, mist) }
         return
       }
       seenMist = -1

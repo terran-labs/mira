@@ -15,7 +15,10 @@
  * over most of the way to it, so a frame's share is small and even. A device too slow for that shows mist a little
  * behind its cloud, and nothing else.
  *
- * Ground remembers rain. `soak` is the map's rain as the ground holds it: it follows rain up over
+ * THE SKY COMES FIRST. Switched on in play, the weather is handed over once its sky can be drawn, and the mist is
+ * worked at after that, a slice a frame, with the mist that was there left standing until then (`mist` undefined).
+ *
+ * Ground remembers rain, for whoever asks (weatherMap.ts soak). `soak` is the map's rain as the ground holds it: it follows rain up over
  * `weather.wetting` seconds and down over `weather.drying`. It is worked out from the rain over a fixed stretch
  * of past keys, each a closed form too, so it is the same for a late joiner. weatherState.ts makes wetness of it.
  *
@@ -59,9 +62,19 @@ export interface WeatherTrack {
   storm: number
 }
 
+/** What of the work to do before the weather is handed over, and what not at all. */
+export interface LayoutOrder {
+  /** Only what the sky is drawn from. advance() works at the rest. */
+  skyFirst: boolean
+  /** The ground's memory of rain as well: most of the work, so only for a reader. Without it `shows` is never true. */
+  remember: boolean
+}
+
 interface Key { data: Uint8Array; mist: Float32Array | null }
 /** What has to be there before the mist goes on from one key to the next. */
 interface Leg { ahead: Key; soak: Uint8Array | null }
+/** The keys behind and ahead of the clock, and the soak on either side of it, null where nobody asked. */
+interface Laid { leg: number; behind: Key; ahead: Key; soakFrom: number; soakA: Uint8Array | null; soakB: Uint8Array | null }
 
 export interface MovingWeather {
   readonly layers: WeatherLayers
@@ -70,8 +83,8 @@ export interface MovingWeather {
   readonly carry: Carry
   /** The soak that is shown is the answer for room second `t`. Not while it is late, or this device's ground would be another's. */
   shows(t: number): boolean
-  /** The mist over the fog's cells, null with none, and how often it has changed. */
-  readonly mist: Float32Array | null
+  /** The mist over the fog's cells, null with none, undefined while it is still being laid out, and how often it has changed. */
+  readonly mist: Float32Array | null | undefined
   readonly mistRevision: number
   /**
    * The columns of cloud this weather can hold, wherever its systems have got to: one table, twice, for a reader
@@ -94,11 +107,11 @@ export interface MovingWeather {
   advance(now: number, budgetMs: number, out: Uint8Array): 'still' | 'copied' | 'jumped'
   /** The work done at keys so far. */
   readonly tally: Readonly<Tally>
-  /** Write the whole sky of the key behind into `out`: up to KEY_METRES old, for a reader that has only the bytes. */
+  /** Write the whole sky of the key behind into `out`: some KEY_METRES old at most, for a reader that has only the bytes. */
   copy(out: Uint8Array): void
   /** The map at a place at any room second. */
   sampleAt(x: number, z: number, t: number, out: WeatherSample): WeatherSample
-  /** The ground's memory of rain at a place at any room second, 0 to 1. Dear far from the one in play: some hundred cells' weather. */
+  /** The ground's memory of rain at a place at any room second, 0 to 1. Dear where it is not laid out: some hundred cells' weather. */
   soakAt(x: number, z: number, t: number): number
 }
 
@@ -112,12 +125,22 @@ function* fedSteps(own: WeatherFields, size: number, feeder: WeatherFeeder): Gen
   return { ...own, landB }
 }
 
-/** Lay moving weather out for the moment `clock` gives, a slice at a time: what the sky is made of, two keys of mist, and the rain the ground remembers. */
-export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: WeatherTrack, feeder: WeatherFeeder | null, clock: () => number): Generator<void, MovingWeather> {
+/**
+ * Lay moving weather out for the moment `clock` gives, a slice at a time: what the sky is made of, two keys of mist, and the
+ * rain the ground remembers. `track` may change its two times of wetting and drying: whoever keeps the rain lays it out again.
+ */
+export function* movingSteps(
+  layers: WeatherLayers, own: WeatherFields, track: WeatherTrack, feeder: WeatherFeeder | null, clock: () => number,
+  order: LayoutOrder = { skyFirst: false, remember: true },
+): Generator<void, MovingWeather> {
   const n = layers.cells, size = layers.size
   const span = KEY_METRES / track.speed, soakSpan = span * SOAK_KEYS
-  const back = Math.min(SOAK_MOST, Math.max(2, Math.ceil(LOOK_BACK * track.drying / soakSpan)))
-  const wets = 1 - Math.exp(-soakSpan / track.wetting), dries = 1 - Math.exp(-soakSpan / track.drying)
+  /** How far back the ground remembers, in layouts, and how much of the way it goes from one to the next. */
+  const memory = () => ({
+    back: Math.min(SOAK_MOST, Math.max(2, Math.ceil(LOOK_BACK * track.drying / soakSpan))),
+    wets: 1 - Math.exp(-soakSpan / track.wetting), dries: 1 - Math.exp(-soakSpan / track.drying),
+  })
+  const kept = order.remember ? memory() : null
   const fields: WeatherFields = { ...(feeder ? yield* fedSteps(own, size, feeder) : own), storm: track.storm }, columns = yield* columnSteps(fields)
   const carry = { x: 0, z: 0 }, there = { x: 0, z: 0 }, one = new Uint8Array(4)
   const carryTo = (metres: number, out: Carry) => carriedTo(metres, track.heading, size, n, out)
@@ -149,12 +172,13 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
     return Math.round(255 * mapRain(one[0] / 255, one[1] / 255, one[2] / 255, one[3] / 255, track.rule))
   }
   /** From the steady state of the oldest rain looked back on, through every one since. */
-  const remember = (rain: (at: number) => number, at: number): number => {
+  const remember = (rain: (at: number) => number, at: number, { back, wets, dries }: ReturnType<typeof memory>): number => {
     let held = rain(at - back)
     for (let k = at - back + 1; k <= at; k++) { const r = rain(k); held += (r - held) * (r > held ? wets : dries) }
     return Math.round(held)
   }
-  function* soakSteps(at: number): Generator<void, Uint8Array> {
+  function* soakSteps(at: number, law: ReturnType<typeof memory>): Generator<void, Uint8Array> {
+    const { back } = law
     for (let k = at - back; k <= at; k++) {
       if (rains.has(k)) continue
       const rain = new Uint8Array(SOAK_CELLS * SOAK_CELLS)
@@ -164,52 +188,70 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
     for (const k of rains.keys()) if (k < at - back) rains.delete(k)
     const soak = new Uint8Array(SOAK_CELLS * SOAK_CELLS), past: Uint8Array[] = []
     for (let k = at - back; k <= at; k++) past.push(rains.get(k)!)
-    for (let i = 0; i < soak.length; i++) { soak[i] = remember(k => past[k - at + back][i], at); if (i % SOAK_SLICE === SOAK_SLICE - 1) yield }
+    for (let i = 0; i < soak.length; i++) { soak[i] = remember(k => past[k - at + back][i], at, law); if (i % SOAK_SLICE === SOAK_SLICE - 1) yield }
     return soak
   }
   function* legSteps(leg: number, spare?: Key): Generator<void, Leg> {
     const ahead = yield* keySteps(leg + 1, spare)
-    return { ahead, soak: leg % SOAK_KEYS === 0 ? yield* soakSteps(leg / SOAK_KEYS + 1) : null }
+    return { ahead, soak: kept && leg % SOAK_KEYS === 0 ? yield* soakSteps(leg / SOAK_KEYS + 1, kept) : null }
   }
 
-  // The rain looked back on is the long part and hardly minds a second or two: it goes first, and the keys are
-  // laid out for the moment it is done.
   const showSpan = SHOW_METRES / track.speed
   const timeOf = (t: number) => Math.floor(t / showSpan) * showSpan
   const legAt = (t: number) => Math.floor(t / span)
-  let soakFrom = Math.floor(legAt(clock()) / SOAK_KEYS), soakA = yield* soakSteps(soakFrom), soakB = yield* soakSteps(soakFrom + 1)
-  let last = clock(), leg = legAt(last)
-  if (Math.floor(leg / SOAK_KEYS) !== soakFrom) {
-    soakFrom = Math.floor(leg / SOAK_KEYS)
-    soakA = yield* soakSteps(soakFrom); soakB = yield* soakSteps(soakFrom + 1)
+  /**
+   * Everything but the sky. The rain looked back on is the long part and hardly minds a second or two: it goes first,
+   * and the keys are laid out for the moment it is done.
+   */
+  function* restSteps(): Generator<void, Laid> {
+    let soakFrom = NaN, soakA: Uint8Array | null = null, soakB: Uint8Array | null = null
+    if (kept) for (let from = Math.floor(legAt(clock()) / SOAK_KEYS); from !== soakFrom; from = Math.floor(legAt(clock()) / SOAK_KEYS)) {
+      soakFrom = from
+      soakA = yield* soakSteps(from, kept); soakB = yield* soakSteps(from + 1, kept)
+    }
+    const leg = legAt(clock())
+    return { leg, behind: yield* keySteps(leg), ahead: yield* keySteps(leg + 1), soakFrom, soakA, soakB }
   }
-  let behind = yield* keySteps(leg), ahead = yield* keySteps(leg + 1)
-  let making: Generator<void, Leg> | null = legSteps(leg + 1), made: Leg | null = null
+  /** The sky a few metres from now in bytes, for copy() until there is a key. */
+  function* skySteps(): Generator<void, Uint8Array> {
+    const data = new Uint8Array(n * n * 4), at = carryTo(clock() * track.speed, { x: 0, z: 0 })
+    for (let z = 0, o = 0; z < n; z++) {
+      for (let x = 0; x < n; x++, o += 4) mixCell(fields, x, z, at, data, o)
+      if (z % SLICE_ROWS === SLICE_ROWS - 1) yield
+    }
+    return data
+  }
+  let sky = order.skyFirst ? yield* skySteps() : null, laid = order.skyFirst ? null : yield* restSteps()
+  let laying = laid ? null : restSteps()
+  let making: Generator<void, Leg> | null = laid && legSteps(laid.leg + 1), made: Leg | null = null
   /** The work done, and how much of it when the key being made was begun. */
   const tally: Tally = { slices: 0, longest: 0 }
   let begun = 0
 
   const share = (time: number, from: number, length: number) => Math.min(1, Math.max(0, time / length - from))
   let shown = NaN, right = false, lost = false, mistRevision = 0
-  let mist: Float32Array | null = null
+  let mist: Float32Array | null | undefined
   const soak: WeatherMapData = { data: new Uint8Array(SOAK_CELLS * SOAK_CELLS * 4), cells: SOAK_CELLS, size }
 
-  const show = (time: number) => {
+  const show = (time: number, { leg, behind, ahead, soakFrom, soakA, soakB }: Laid) => {
     shown = time
     const s = share(time, leg, span), a = behind.mist, b = ahead.mist, m = a ?? b
     if (m) {
       if (mist?.length !== m.length) mist = new Float32Array(m.length)
       for (let i = 0; i < m.length; i++) { const from = a ? a[i] : 0; mist[i] = from + ((b ? b[i] : 0) - from) * s }
     } else mist = null
-    // Past the later of its two layouts the soak waits there for the next, and is not the answer for this time.
-    // A showing falls right on a layout, so rounding may put it a hair to the wrong side.
-    right = time >= (soakFrom - 1e-6) * soakSpan && time <= (soakFrom + 1 + 1e-6) * soakSpan
-    const w = share(time, soakFrom, soakSpan)
-    for (let i = 0; i < soakA.length; i++) soak.data[i * 4] = Math.round(soakA[i] + (soakB[i] - soakA[i]) * w)
+    if (soakA && soakB) {
+      // Past the later of its two layouts the soak waits there for the next, and is not the answer for this time.
+      // A showing falls right on a layout, so rounding may put it a hair to the wrong side.
+      right = time >= (soakFrom - 1e-6) * soakSpan && time <= (soakFrom + 1 + 1e-6) * soakSpan
+      const w = share(time, soakFrom, soakSpan)
+      for (let i = 0; i < soakA.length; i++) soak.data[i * 4] = Math.round(soakA[i] + (soakB[i] - soakA[i]) * w)
+    }
     mistRevision++
   }
-  last = clock()
-  carryTo(last * track.speed, carry); show(timeOf(last))
+  let last = clock()
+  carryTo(last * track.speed, carry)
+  if (laid) show(timeOf(last), laid)
 
   const corner = new Uint8Array(4), both: readonly [ColumnTable, ColumnTable] = [columns, columns]
   return {
@@ -218,27 +260,35 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
     get mist() { return mist },
     get mistRevision() { return mistRevision },
     get lost() { return lost },
-    copy(out) { out.set(behind.data) },
+    copy(out) { out.set(laid ? laid.behind.data : sky!) },
     advance(now, budgetMs, out) {
       const passed = now - last
       last = now
       carryTo(now * track.speed, carry)
-      lost = now < leg * span - BACK || legAt(now) > leg + 1
+      lost = laid !== null && (now < laid.leg * span - BACK || legAt(now) > laid.leg + 1)
       if (passed > LOST || passed < -BACK) return 'jumped'
       if (lost) return 'still'
+      if (!laid) {
+        const done = laying && budgetMs > 0 ? workFor(laying, budgetMs, tally) : null
+        if (!done) return 'still'
+        laid = done.value; laying = sky = null
+        begun = tally.slices; making = legSteps(laid.leg + 1)
+        out.set(laid.behind.data)
+        return 'copied'
+      }
       // Late, the mist waits at the key ahead until the one after it is made.
-      if (legAt(now) > leg && made) {
-        const spare = behind
-        behind = ahead; ahead = made.ahead; leg++
-        if (made.soak) { soakA = soakB; soakB = made.soak; soakFrom++ }
-        made = null; begun = tally.slices; making = legSteps(leg + 1, spare)
-        out.set(behind.data)
+      if (legAt(now) > laid.leg && made) {
+        const spare = laid.behind
+        laid.behind = laid.ahead; laid.ahead = made.ahead; laid.leg++
+        if (made.soak) { laid.soakA = laid.soakB; laid.soakB = made.soak; laid.soakFrom++ }
+        made = null; begun = tally.slices; making = legSteps(laid.leg + 1, spare)
+        out.set(laid.behind.data)
         return 'copied'
       }
       const time = timeOf(now)
-      if (time !== shown) { show(time); return 'still' }
+      if (time !== shown) { show(time, laid); return 'still' }
       if (making && budgetMs > 0) {
-        const way = share(now, leg, span) / KEY_DUE
+        const way = share(now, laid.leg, span) / KEY_DUE
         const done = workFor(making, budgetMs, tally, way < 1 ? Math.ceil(KEY_SLICES * way) - (tally.slices - begun) : Infinity)
         if (done) { made = done.value; making = null }
       }
@@ -256,7 +306,7 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
       return out
     },
     soakAt(x, z, t) {
-      const time = timeOf(t), from = Math.floor(time / soakSpan), s = share(time, from, soakSpan), m = SOAK_CELLS
+      const time = timeOf(t), from = Math.floor(time / soakSpan), s = share(time, from, soakSpan), m = SOAK_CELLS, law = kept ?? memory()
       const fx = (x / size + 0.5) * m - 0.5, fz = (z / size + 0.5) * m - 0.5, ix = Math.floor(fx), iz = Math.floor(fz)
       // Rain worked out for the soak in play is not worked out again: a device running late asks here for every place.
       const rain = (i: number, k: number) => rains.get(k)?.[i] ?? rainAt(i, k)
@@ -264,7 +314,7 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
       for (let c = 0; c < 4; c++) {
         const cx = ix + (c & 1), cz = iz + (c >> 1), w = (c & 1 ? fx - ix : 1 - fx + ix) * (c >> 1 ? fz - iz : 1 - fz + iz)
         const i = (((cz % m) + m) % m) * m + ((cx % m) + m) % m
-        const a = remember(k => rain(i, k), from), b = remember(k => rain(i, k), from + 1)
+        const a = remember(k => rain(i, k), from, law), b = remember(k => rain(i, k), from + 1, law)
         held += Math.round(a + (b - a) * s) * w / 255
       }
       return held

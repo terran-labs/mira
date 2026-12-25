@@ -96,9 +96,9 @@ export interface WeatherMap {
   rebuild(): void
   /** What the fog gives the cloud (fogBridge.ts): the last step of a build done over several frames. */
   feeder: WeatherFeeder | null
-  /** The bytes came with the feeder's work already in them, and this is the mist it made of them. */
+  /** The bytes came with the feeder's work already in them, and this is the mist it made of them. Undefined: not made yet, leave what is there. */
   readonly fed: boolean
-  readonly mist: Float32Array | null
+  readonly mist: Float32Array | null | undefined
   /**
    * Work at a build asked for in play, for about `budgetMs`. The map in use is untouched until the new one
    * is whole. True on the call that puts it in place. Costs nothing with no build waiting.
@@ -110,8 +110,12 @@ export interface WeatherMap {
   readonly moving: MovingWeather | null
   /** Counts the changes of moving weather's mist and soak. */
   readonly mistRevision: number
-  /** The ground's memory of rain as a texture, laid over the tile as the map is: its red channel. All 0 while systems stand still. */
-  readonly soakTexture: THREE.DataTexture
+  /**
+   * The ground's memory of rain as a texture, laid over the tile as the map is: its red channel. All 0 while systems stand
+   * still. It is most of the work of laying travelling weather out, so nobody does it until the first call of this, which
+   * has it made a slice a frame. Take it where a graph is built. weatherAt's wetness is right without it, and then dear.
+   */
+  soak(): THREE.DataTexture
   /**
    * Once a frame: carry moving weather to room second `now`, and take up a speed the world has adopted
    * (params.ts systemSpeed). `hold` leaves the mist's next layout alone this frame. Nothing while systems stand still.
@@ -610,6 +614,8 @@ export function createWeatherMap(
   /** This frame did something for moving weather: that is its share, and no build is worked at. */
   let carried = false
   const soakBytes = new Uint8Array(SOAK_CELLS * SOAK_CELLS * 4), soakTexture = mapTexture(soakBytes, SOAK_CELLS, 'Rain the ground remembers')
+  /** Somebody has asked for the soak. */
+  let remembered = false
   /** Another texture is in place than the one the shaders hold, and ensureResolution has not told anyone yet. */
   let swapped = false
   /** `fresh` is what the ground, the seed and the settings give, null of moving weather; `drawn` has the fog's share in it too. */
@@ -640,13 +646,13 @@ export function createWeatherMap(
   /** Where the systems go, or null when they stand still or there are none. */
   const track = (): WeatherTrack | null => speed > 0 && weatherSynoptic.value > 0
     ? {
-        speed, heading: prevailingWindBaseHeading(), wetting: weatherWetting.value, drying: weatherDrying.value,
+        speed, heading: prevailingWindBaseHeading(), get wetting() { return weatherWetting.value }, get drying() { return weatherDrying.value },
         rule: rainRule(), storm: weatherCapCloud.value > 0 ? weatherStormCloud.value : 0,
       } : null
   /** `whole` is a build done at once: the bridge gives weather that stands still its share of the fog afterwards, as it always did. */
   function* work(targetCells: number, whole: boolean, known?: WeatherLayers): Generator<void, Built> {
     const layers = known ?? (yield* begin(targetCells)), { size, fields } = layers, way = track()
-    if (way && fields) return { cells: layers.cells, size, fresh: null, drawn: null, mist: null, moving: yield* movingSteps(layers, yield* fields(), way, api?.feeder ?? null, () => clock) }
+    if (way && fields) return { cells: layers.cells, size, fresh: null, drawn: null, mist: null, moving: yield* movingSteps(layers, yield* fields(), way, api?.feeder ?? null, () => clock, { skyFirst: !whole && !moving, remember: remembered }) }
     const fresh = (yield* composeSteps(layers)).data
     if (whole || !api?.feeder) return { cells: layers.cells, size, fresh, drawn: fresh, mist: null, moving: null }
     const drawn = fresh.slice()
@@ -656,9 +662,11 @@ export function createWeatherMap(
   const showSoak = (): boolean => {
     if (moving && seenSoak === moving.mistRevision) return false
     seenSoak = moving ? moving.mistRevision : -1
+    mistRevision++
+    if (!remembered) return true
     if (moving) soakBytes.set(moving.soak.data)
     else soakBytes.fill(0)
-    mistRevision++; soakTexture.needsUpdate = true
+    soakTexture.needsUpdate = true
     return true
   }
   const place = (next: Built, resize: boolean) => {
@@ -711,7 +719,7 @@ export function createWeatherMap(
   }
   /**
    * A change in play: a slice a frame, or all at once as it always was for the older settings without weather.shared.
-   * Never all at once where systems travel, before it or after: that is two layouts and every one of the past rain.
+   * Never all at once where systems travel, before it or after: that is two layouts, and every one of the past rain for a reader.
    */
   const change = (targetCells = resolveCells(), resize = false, stepped = sharedWeather() || moving !== null || track() !== null) => {
     if (disposed || !(terrain.size > 0)) return
@@ -758,7 +766,7 @@ export function createWeatherMap(
     if (id === weatherSynoptic.def.id || id === weatherOrographic.def.id) change()
     else if (id === weatherWindTerrain.def.id) change(resolveCells(), false, true)
     else if (id === WIND_PARAM_IDS.direction && (weatherWindTerrain.value > 0 || speed > 0)) change(resolveCells(), false, true)
-    else if (id === weatherWetting.def.id || id === weatherDrying.def.id) again()
+    else if (id === weatherWetting.def.id || id === weatherDrying.def.id) { if (remembered) again() }
     else if (id === weatherCapCloud.def.id) again(weatherStormCloud.value > 0)
     else if (id === weatherStormCloud.def.id && weatherCapCloud.value > 0) again(true)
     // The planet's cover and air are only in the ground's memory where its rain answers to the cover over the place.
@@ -771,7 +779,15 @@ export function createWeatherMap(
     get mist() { return moving ? moving.mist : mist },
     get moving() { return moving },
     get mistRevision() { return mistRevision },
-    soakTexture,
+    soak() {
+      if (!remembered) {
+        remembered = true
+        // The sky stands meanwhile, and weather still being built starts over with the rain in it.
+        if (moving) again()
+        else if (job) change(job.cells, job.resize, true)
+      }
+      return soakTexture
+    },
     move,
     // The settings veil goes by here and not by discover(): while weather is still being laid out, or has no reader yet,
     // the shader is built.

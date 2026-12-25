@@ -11,6 +11,7 @@
  *  - Turned off, the weather is the weather it was, to the byte, and there is no pass.
  *  - Nothing draws a sky nobody reads, and whoever starts to read it is never shown an old one.
  *  - How often a device draws the sky is nobody's weather: rain, mist and wet ground are the same.
+ *  - Sent on their way in play, the systems move at once: the sky waits for neither the mist nor the rain of the past.
  */
 import {
   DataTexture, GLSLNodeBuilder, type Material, NodeMaterial, PerspectiveCamera, QuadMesh, Scene, WGSLNodeBuilder, WebGPURenderer,
@@ -25,7 +26,7 @@ import { postCloudFogBridge, postClouds } from '../../src/fx/post/params'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
 import { type ColumnTable, KEY_METRES, type MovingWeather, SOAK_KEYS, type WeatherTrack, movingSteps } from '../../src/world/weather/movingWeather'
-import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherPictureSteps, weatherStormCloud, weatherSystemSpeed } from '../../src/world/weather/params'
+import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherDrying, weatherPictureSteps, weatherStormCloud, weatherSystemSpeed } from '../../src/world/weather/params'
 import { runSteps } from '../../src/world/weather/steps'
 import { SYNOPTIC, placeSystems, sampleSystems } from '../../src/world/weather/synoptic'
 import { WEATHER_MAP_COARSE_CELLS, WEATHER_PICTURE_READERS, createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
@@ -48,7 +49,7 @@ function until(done: () => boolean): number {
   throw new Error('still not done after 20,000 goes')
 }
 
-afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherStormCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, weatherPictureSteps, postCloudFogBridge, ...READERS]) p.value = p.def.default; adoptSystemSpeed() })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherDrying, weatherStormCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, weatherPictureSteps, postCloudFogBridge, ...READERS]) p.value = p.def.default; adoptSystemSpeed() })
 
 const CELLS = 128, LOOKS = SYNOPTIC.map((_, look) => look)
 const layersOf = (look: number) => runSteps(weatherLayerSteps(hills, 7, look, 0, CELLS, true, 1, 0.7))
@@ -348,51 +349,95 @@ describe('the map in play while they travel', () => {
   // With the timer still, a frame's work is counted in slices: the same run on a busy machine as on a quiet one.
   beforeEach(() => { vi.spyOn(performance, 'now').mockReturnValue(5) })
   /** The coarse map holds all of this as the fine one does, in a quarter of the cells. */
-  function enter() {
+  function enter(ground = false) {
     const wm = createWeatherMap(hills, () => WEATHER_MAP_COARSE_CELLS), fog: { map: FogMap; refreshMap(): void } = { map: buildFogMap(hills, 0, 7, 64), refreshMap() {} }, bridge = createFogCloudBridge(fog, wm)
     bridge.update()
     const frame = (dt: number) => { room.now += dt; wm.move(room.now); wm.step(); bridge.update() }
-    return { wm, fog, frame, play(seconds: number) { for (let i = 0; i < seconds * 64; i++) frame(1 / 64) },
-      /** Play on until the build that was just asked for is in place, with the clock stopped if `dt` is 0. */
-      settle(dt = 1 / 64) { frame(dt); expect(wm.building).toBe(true); until(() => { frame(dt); return !wm.building }) } }
+    /** Play on until the build that was just asked for is in place, with the clock stopped if `dt` is 0. */
+    const settle = (dt = 1 / 64) => { frame(dt); expect(wm.building).toBe(true); until(() => { frame(dt); return !wm.building }) }
+    // Somebody draws wet ground here, and has the rain of the past laid out.
+    if (ground) { wm.soak(); settle(0) }
+    return { wm, fog, frame, settle, play(seconds: number) { for (let i = 0; i < seconds * 64; i++) frame(1 / 64) } }
   }
   type Entered = ReturnType<typeof enter>
-  const expectSame = (a: Entered, b: Entered) => {
+  const expectSame = (a: Entered, b: Entered, ground = true) => {
     expect({ ...a.wm.moving!.carry }).toEqual({ ...b.wm.moving!.carry })
     expect(same(sky(a.wm.moving!.fields, a.wm.moving!.carry, 5), sky(b.wm.moving!.fields, b.wm.moving!.carry, 5)), 'cloud').toBe(true)
     expect(same(a.wm.map.data, b.wm.map.data), 'the copy').toBe(true)
     expect(same(a.fog.map.data, b.fog.map.data), 'fog and mist').toBe(true)
-    expect(same(a.wm.soakTexture.image.data as Uint8Array, b.wm.soakTexture.image.data as Uint8Array), 'soak').toBe(true)
+    if (!ground) return
+    expect(a.wm.moving!.shows(room.now), 'the soak is laid out').toBe(true)
+    expect(same(a.wm.soak().image.data as Uint8Array, b.wm.soak().image.data as Uint8Array), 'soak').toBe(true)
   }
 
   it('moves the sky and nothing else, through a slow frame too, and a newcomer sees the same sky, mist and wet ground', () => {
     room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1); set(weatherSystemSpeed, 4)
     // One who draws it seldom stands in the same weather as one who draws every step.
     set(weatherPictureSteps, 16)
-    const a = enter(), { version, layout, texture: drawn } = a.wm, before = sky(a.wm.moving!.fields, a.wm.moving!.carry, 5)
+    const a = enter(true), { version, layout, texture: drawn } = a.wm, before = sky(a.wm.moving!.fields, a.wm.moving!.carry, 5)
     a.play(10); a.frame(1); a.play(13)
     expect([a.wm.version, a.wm.layout]).toEqual([version, layout])
     expect(a.wm.texture).toBe(drawn)
     expect(same(sky(a.wm.moving!.fields, a.wm.moving!.carry, 5), before)).toBe(false)
     for (let i = 0; i < 4; i++) a.frame(0)
     set(weatherPictureSteps, 64)
-    const b = enter()
+    const b = enter(true)
     expectSame(a, b)
     a.wm.dispose(); b.wm.dispose()
   })
 
   it('counts another moment as other weather, once, and comes out where the clock is', () => {
     room.now = T0; set(weatherSynoptic, 1); set(weatherSystemSpeed, 4)
-    const a = enter(), layout = a.wm.layout
+    const a = enter(true), layout = a.wm.layout
     a.play(1); a.frame(601)
     expect(a.wm.layout).toBe(layout + 1)
     a.settle()
     a.play(2)
     for (let i = 0; i < 4; i++) a.frame(0)
     expect(a.wm.layout).toBe(layout + 1)
-    const b = enter()
+    const b = enter(true)
     expectSame(a, b)
     a.wm.dispose(); b.wm.dispose()
+  })
+
+  // Half a minute of a sky that stands still after somebody has sent it on its way, or fog that goes out and comes back.
+  it('puts the sky up first when they are sent on their way, and leaves the mist as it is until theirs is made', () => {
+    room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1)
+    const a = enter(), before = a.fog.map.data.slice()
+    set(weatherSystemSpeed, 4); a.settle()
+    const { carry } = a.wm.moving!, from = { ...carry }
+    a.frame(1)
+    expect(a.wm.moving!.mist, 'the sky waited for its mist').toBe(undefined)
+    expect({ ...carry }).not.toEqual(from)
+    expect(same(a.fog.map.data, before), 'the mist that was there').toBe(true)
+    a.play(5)
+    for (let i = 0; i < 4; i++) a.frame(0)
+    expect(same(a.fog.map.data, before)).toBe(false)
+    const b = enter()
+    expectSame(a, b, false)
+    a.wm.dispose(); b.wm.dispose()
+  })
+
+  // Rain nobody reads kept the sky waiting and stopped the mist at every touch of a slider. Left out, wet ground must not
+  // turn dry for whoever asks after it, or differ from the ground of a player who has it laid out.
+  it('lay out the rain of the past only for who reads it, and tell anybody else the same', () => {
+    room.now = T0; set(weatherSynoptic, 1); set(weatherSystemSpeed, 4)
+    const a = enter()
+    a.play(1)
+    const { version } = a.wm
+    set(weatherDrying, 1200); a.frame(0)
+    expect([a.wm.building, a.wm.version], 'nothing is laid out again').toEqual([false, version])
+    expect(a.wm.moving!.shows(room.now)).toBe(false)
+    const n = a.wm.moving!.soak.cells, places = Array.from({ length: 60 }, (_, i) => [((i * 23 % n + 0.5) / n - 0.5) * SIZE, ((i * 41 % n + 0.5) / n - 0.5) * SIZE])
+    const told = places.map(([x, z]) => a.wm.moving!.soakAt(x, z, room.now))
+    expect(Math.max(...told)).toBeGreaterThan(0.1)
+    a.wm.soak(); a.settle(0)
+    const m = a.wm.moving!
+    expect(m.shows(room.now)).toBe(true)
+    places.forEach(([x, z], i) => expect(Math.abs(sampleWeatherMap(m.soak, x, z).coverage - told[i]), `at ${x}, ${z}`).toBeLessThan(0.001))
+    // Now that it is read, another time to dry is other ground.
+    set(weatherDrying, 240); a.settle(0)
+    a.wm.dispose()
   })
 
   // Laid out at once it is two maps and some thirty of past rain in one frame: a freeze for every tick of a slider.
@@ -413,7 +458,7 @@ describe('the map in play while they travel', () => {
 
   it('brings a storm\'s own cloud with it when that is on, and no fog', () => {
     room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1); set(weatherSystemSpeed, 4); set(weatherCapCloud, 0.3)
-    const a = enter(), lifts = (w: Entered) => w.wm.map.data.filter((_, i) => i % 4 === 3), land = lifts(a), mist = a.fog.map.data.slice(), { layout } = a.wm
+    const a = enter(true), lifts = (w: Entered) => w.wm.map.data.filter((_, i) => i % 4 === 3), land = lifts(a), mist = a.fog.map.data.slice(), { layout } = a.wm
     // Turned on in play it is laid out a slice at a time and is other weather once. The clock stands, so nothing but the storm is new.
     set(weatherStormCloud, 1); a.settle(0)
     for (let i = 0; i < 4; i++) a.frame(0)
@@ -423,7 +468,7 @@ describe('the map in play while they travel', () => {
     expect(stormy.every((v, i) => v >= land[i])).toBe(true)
     expect(Math.max(...stormy.map((v, i) => v - land[i]))).toBeGreaterThan(100)
     // And it is what a newcomer sees.
-    const b = enter()
+    const b = enter(true)
     expectSame(a, b)
     a.wm.dispose(); b.wm.dispose()
   })

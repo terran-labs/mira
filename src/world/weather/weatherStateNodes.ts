@@ -73,7 +73,7 @@ export function viewColumnNode(texel: N): WeatherColumn<N> {
 
 /**
  * How wet the ground is: `rain` as weatherColumnNode has it there, and `soak` the texel of the weather map's
- * soakTexture (weatherMap.ts) at the same place. While systems stand still the soak is not read.
+ * soak() (weatherMap.ts) at the same place. While systems stand still the soak is not read.
  */
 export function wetnessNode(rain: N, soak: N): N {
   const held = mix(rain, soak.r.mul(deckC.z), deckB.w)
