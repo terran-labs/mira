@@ -127,6 +127,15 @@ export function buildFloeGeometry(shape: number, lod: number, radius: number | r
   })
   // Keep the raised corner inside the outline even at the widest foot (0.984).
   const rake = blocks.map(() => random() * 0.012 - 0.006)
+  // Seen along the ice, a corner of the outline is an angle in the slab's end. Bow the snow's shoulder
+  // and the wall out between the corners, so each turns through half as much. The flat snow keeps to the
+  // outline: that is what carries a tyre, no less and no more.
+  const bow = Array.from({ length: corners }, (_, k) => {
+    const p = (k + corners - 1) % corners, q = (k + 1) % corners
+    const ax = poly[2 * k] - poly[2 * p], az = poly[2 * k + 1] - poly[2 * p + 1], bx = poly[2 * q] - poly[2 * k], bz = poly[2 * q + 1] - poly[2 * k + 1]
+    // The tangent of half the turn.
+    return (ax * bz - az * bx) / (Math.hypot(ax, az) * Math.hypot(bx, bz) + ax * bx + az * bz)
+  })
   for (let k = 0; k < corners; k++) {
     const next = (k + 1) % corners
     const a = blocks[k]
@@ -162,8 +171,9 @@ export function buildFloeGeometry(shape: number, lod: number, radius: number | r
       for (let r = 0; r < m; r++) {
         const [s, down] = section[rings[r]]
         const u = samples[j] + joint * Math.max(0, down - W) / (T - W)
-        const x = poly[2 * k] * (1 - u) + poly[2 * next] * u
-        const z = poly[2 * k + 1] * (1 - u) + poly[2 * next + 1] * u
+        const out = rings[r] === 0 ? 0 : u * (1 - u) * (bow[k] * (1 - u) + bow[next] * u)
+        const x = poly[2 * k] * (1 - u) + poly[2 * next] * u + (poly[2 * next + 1] - poly[2 * k + 1]) * out
+        const z = poly[2 * k + 1] * (1 - u) + poly[2 * next + 1] * u - (poly[2 * next] - poly[2 * k]) * out
         const v = 1 + r * n + i
         pos[v * 3] = x * s
         pos[v * 3 + 1] = -down
