@@ -8,7 +8,8 @@ import type { YetiSkeleton } from './yetiSkeleton'
 
 export function shapeLids(g: THREE.BufferGeometry, b: YetiSkeleton, skin: Hold,
   face: THREE.Color, light: THREE.Color) {
-  const { position, color, skinWeight, skinIndex } = g.attributes
+  const { position, color, skinWeight, skinIndex, normal } = g.attributes
+  const cheek = normal.clone()
   const index = g.index!
   const { bones } = skin
   const rest = restOf(b.skull, skin.root)
@@ -21,21 +22,21 @@ export function shapeLids(g: THREE.BufferGeometry, b: YetiSkeleton, skin: Hold,
   const steps = half > 16 ? 12 : 6
   const start = half > 16 ? 2 : 1, end = start + steps
   const e = b.eye, radius = b.radius
-  const edge = 7
+  const edge = 6, lining = edge + 1
   const indices: number[] = []
   for (let i = 0; i < index.count; i += 3) {
     const first = index.getX(i)
     const k = first % pitch
     const col = Math.min(k, pitch - 2 - k)
-    if (Math.floor(first / pitch) === edge && col >= start && col < end) continue
+    if (Math.floor(first / pitch) === lining && col >= start && col < end) continue
     indices.push(first, index.getX(i+1), index.getX(i+2))
   }
   g.setIndex(indices)
 
   // Across the closed eye the lash line bows down. The short row just
   // above it follows the lash. Each higher row gives more to the skull.
-  const rise = [1.5, 1.13, .8, .38, .05, 0, 0, -.49, -.91, -1.38]
-  const follow = [0, .17, .48, .815, 1, 1]
+  const rise = [1.5, 1.13, .81, .115, 0, 0, 0, -.49, -.91, -1.38]
+  const follow = [0, .17, .48, .97, 1, 1]
   const p = new THREE.Vector3(), to = new THREE.Vector3()
   // Keep the same angle at each station all the way to the jaw. Moving
   // just the rows by the eyes pulls the temples into a point below them.
@@ -56,7 +57,15 @@ export function shapeLids(g: THREE.BufferGeometry, b: YetiSkeleton, skin: Hold,
         ? THREE.MathUtils.lerp(outer, Math.PI/2, (k-end)/(rim-end))
         : Math.PI/2 * (1 + (k-rim)/(half-rim))
       const front = Math.cos(angle)
-      p.set(x + dx*(front-1), y + dy*(front-1), s*width*Math.sin(angle))
+      // Sample the uncut cheek at this longitude. Recomputing normals
+      // along the slit leaves two vertical highlights at the corners.
+      const station = angle * half / Math.PI
+      const j = Math.min(half-1, Math.floor(station))
+      const a = center + (s > 0 ? j : 2*half-j)
+      p.fromBufferAttribute(cheek,a).lerp(to.fromBufferAttribute(cheek,a+s),station-j).normalize()
+      normal.setXYZ(i,p.x,p.y,p.z)
+      const height = y + dy*(front-1)
+      p.set(x + dx*(front-1), height, s*width*Math.sin(angle))
       let move = 0, slide = 0
       if (v >= 0 && v < rise.length && k <= end) {
         const arc = 1 - u*u
@@ -67,11 +76,18 @@ export function shapeLids(g: THREE.BufferGeometry, b: YetiSkeleton, skin: Hold,
         const t = Math.min(1, k/start) * smooth(row,2,4) * (1-smooth(row,9,11))
         p.lerp(to.set(depth, -.028 + offset, s*z), t)
         if (row === edge) p.x += .001 * corner
-        if (row === edge+1) {
+        // Turn the skin in behind the lash to meet the side of the
+        // cornea. Otherwise an oblique view sees pale fur through the slit.
+        if (row === lining) {
+          const fold = smooth(arc, 0, .22)
+          p.x = THREE.MathUtils.lerp(p.x, .244, fold)
+          p.z -= s*u*e*.14*fold
+        }
+        if (row === lining+1) {
           p.y += e * .042 * corner
           p.x -= .002 * corner
         }
-        move = row <= edge ? follow[v]*corner*t : 0
+        move = row <= lining ? follow[v]*corner*t : 0
         slide = (t-move) * (1-smooth(Math.abs(rise[v]), .58, 1.37))
       }
       position.setXYZ(i,p.x,p.y,p.z)
@@ -83,18 +99,10 @@ export function shapeLids(g: THREE.BufferGeometry, b: YetiSkeleton, skin: Hold,
       grip(shares, bones, indices4, weights4)
       skinIndex.setXYZW(i, indices4[0], indices4[1], indices4[2], indices4[3])
       skinWeight.setXYZW(i, weights4[0], weights4[1], weights4[2], weights4[3])
-      const tone = smooth(front,-.08,.87)*(.42+.5*(1-smooth(p.y,-.18,.03))+.12*Math.abs(p.z)/.316)
-      const lash = row === edge && k > start && k < end
-      const shade = mix(face, light, tone).multiplyScalar(1.34 * (lash ? .48 : 1))
+      const tone = smooth(front,-.08,.87)*(.42+.5*(1-smooth(height,-.18,.03))+.12*Math.sin(angle))
+      const lash = row === edge || row === lining ? Math.sqrt(1-u*u) : 0
+      const shade = mix(face, light, tone).multiplyScalar(1.34 * (1 - .55*lash))
       color.setXYZ(i, shade.r, shade.g, shade.b)
     }
-  }
-  g.computeVertexNormals()
-  const normal = g.attributes.normal
-  for (let i = 0; i < position.count; i += pitch) {
-    const j = i + pitch-1
-    p.fromBufferAttribute(normal, i).add(to.fromBufferAttribute(normal, j)).normalize()
-    normal.setXYZ(i, p.x, p.y, p.z)
-    normal.setXYZ(j, p.x, p.y, p.z)
   }
 }

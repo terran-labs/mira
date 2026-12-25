@@ -71,6 +71,23 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const nearWidth = ctx.mobile ? 1.34 : 1.72
   const trail: number[] = []
   let next = 0
+  // In the fur map the fine lines follow U. Keep V steady along the
+  // comb's sweep, including where the hair parts above the shoulders.
+  // Both sides of a socket use the same position in the resting body.
+  const span = head.y + .18 - shoulder
+  const grain = (p: THREE.Vector3, uv: THREE.Vector2) => {
+    const up = (brow ? head.y + size*p.y : p.y) - shoulder
+    const depth = brow ? head.x + size*p.x : p.x
+    const side = brow ? size*p.z : p.z
+    const t = THREE.MathUtils.clamp(up/span, 0, 1)
+    // Integral of the smooth part in lie(). The short ripples belong
+    // to the silhouette. Sampling them here kinks a line at every edge.
+    const part = span*t*t*t*(1-.5*t) + Math.max(0, up-span)
+    const cross = side + .6*(depth - .19*up) + part*(.65*Math.tanh(5*side) - .6*.24)
+    // Keep several fibres under a pixel at portrait distance, so the
+    // mip filter softens the undercoat behind the individual locks.
+    uv.set(-5*(up + .32*depth), 10*cross)
+  }
   const hairs: [number, number, number, number] = [locks(desktop), locks(phone), locks(200), 0]
   const comb = groom(ctx, {
     hairs,
@@ -87,18 +104,14 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       const wave = Math.sin(53 * (x - .36 * y) + 31 * Math.abs(z) + 1.9 * curl)
       const tuft = Math.sin(122 * x - 46 * y + 57 * Math.abs(z) + 2.4 * wave)
       const relief = .64 * wave + .36 * tuft
-      // The grain runs along U in the fur map. Avoid a seam at each socket by
-      // projecting the same flowing coordinates on both copies of every rim.
       const mask = coat(x, y, z)
-      const fall = -y - .13 * x + .044 * curl
-      const across = 2.8 * (z + .63 * x + .019 * curl) + .032 * wave
-      uv.set(fall * 1.28 + .013 * wave, across)
       const ripple = length * mask * relief * (level === 0 ? .084 : level === 1 ? .04 : 0)
       const pressed = pressure(x, y, z)
       p.addScaledVector(n, ripple - .022 * pressed)
+      grain(p, uv)
       if (pressed && level === 2) shade.lerp(distantWool, .78 * pressed)
       else if (pressed) shade.multiplyScalar(1 - pressed * .19)
-      shade.multiplyScalar(1 + (level === 0 ? .14 : .077) * relief * mask)
+      shade.multiplyScalar(1 + (level === 0 ? .07 : level === 1 ? .0385 : .077) * relief * mask)
     },
     lie(p, n, random, along, hair) {
       const crown = smooth(n.y, .36, .92)
