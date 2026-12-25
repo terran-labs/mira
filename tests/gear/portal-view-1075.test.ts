@@ -7,8 +7,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { discInPicture } from '../../src/gear/portal/PortalView'
+import { PortalView, discInPicture, type PortalViewEnd } from '../../src/gear/portal/PortalView'
 import { PORTAL_RADIUS } from '../../src/gear/portal/portalMath'
+import { blankPicture, type PortalMaterialRig } from '../../src/gear/portal/portalMesh'
 import { WindowCamera, aimThroughOpening, carriedFrame, openingWindow, screenOnPlane, type PlaneBox } from '../../src/gear/portal/windowCamera'
 
 const ONE = new THREE.Vector3(1, 1, 1)
@@ -73,5 +74,43 @@ describe('seeing through a portal (#1075)', () => {
     const box = openingWindow(PORTAL_RADIUS, screenOnPlane(camera, new THREE.Matrix4(), camera.position))!
     expect(box[0]).toBeCloseTo(-PORTAL_RADIUS, 6)
     expect(box[3]).toBeCloseTo(PORTAL_RADIUS, 6)
+  })
+
+  it('lets no disc read the picture while the picture is being drawn', () => {
+    // The bug: the disc that showed the far side went on reading the picture during the picture's
+    // own draw. A GPU refuses a draw that reads what it writes, so the far side stayed black in
+    // the first browser capture, with an error every frame.
+    const end = (x: number): PortalViewEnd => {
+      const mesh = new THREE.Mesh()
+      mesh.position.set(x, 0, 0)
+      mesh.updateMatrixWorld()
+      // The parts of a disc's material the view sets.
+      const rig = { picture: { value: blankPicture() as THREE.Texture }, uView: { value: 0 }, uWindow: { value: new THREE.Vector4() } }
+      return { mesh, rig: rig as unknown as PortalMaterialRig }
+    }
+    const near = end(0), far = end(500)
+    const view = new PortalView({ ends: () => [[near, far], [far, near]] })
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000)
+    camera.position.set(0, 0, 10)
+    camera.lookAt(0, 0, 0)
+    camera.updateMatrixWorld()
+    const picture = new THREE.Texture()
+    for (let frame = 0; frame < 3; frame++) {
+      const request = view.sceneView(camera)
+      expect(request, 'the opening looked at asks for its far side').not.toBeNull()
+      request!.before?.()
+      expect(near.rig.picture.value).not.toBe(picture)
+      expect(far.rig.picture.value).not.toBe(picture)
+      request!.after?.()
+      view.sceneViewDrawn(picture)
+      // For the frame's own draw, the opening looked at shows it.
+      expect(near.rig.picture.value).toBe(picture)
+      view.sceneViewEnd()
+      view.update(1 / 60)
+    }
+    // An opening that is closed holds no picture.
+    view.forget(near)
+    expect(near.rig.picture.value).not.toBe(picture)
+    view.dispose()
   })
 })
