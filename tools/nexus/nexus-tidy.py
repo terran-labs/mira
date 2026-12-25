@@ -17,9 +17,14 @@ has a removed folder is written in ~/mira-queue/tidied.tsv. To get one back:
     grep '<name>' ~/mira-queue/tidied.tsv      # when, name, files, bytes, archive
     mkdir -p ~/mira-out/<name> && tar -xzf ~/mira-queue/results/<id>.tgz -C ~/mira-out/<name> --strip-components 1 out
 
+A build in ~/mira-builds goes too, twelve hours old, because nexus-build.sh makes it again from its commit. It stays when its commit was
+released or cannot be found here, when a waiting or running job names it, and when something of ours uses it or links to it. What was
+packed there by hand stays.
+
 --look says what would go and removes nothing."""
 import fcntl
 import glob
+import itertools
 import json
 import os
 import re
@@ -34,12 +39,40 @@ from pathlib import Path
 HOME = Path.home()
 OUT, ROOT = HOME / 'mira-out', HOME / 'mira-queue'
 RESULTS = ROOT / 'results'
+BUILDS = HOME / 'mira-builds'
 OLD_S = float(os.environ.get('NEXUS_TIDY_S') or 6 * 3600)
+BUILD_OLD_S = float(os.environ.get('NEXUS_TIDY_BUILD_S') or 12 * 3600)
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
-FILE = re.compile(r'[\w./~${}*?-]+\.(?:sh|mjs|cjs|js|json|mts|ts|py|txt|tsv|csv|list)(?!\w)')
 AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + ')'
+ENDS = r'\.(?:sh|mjs|cjs|js|json|mts|ts|py|txt|tsv|csv|list)(?!\w)'
+WIDE = r'[\w./~${}*?,\[\]-]*'
+FILES = [re.compile(p + ENDS) for p in (r'[\w./~${}-]+', WIDE, AT_HOME + '/' + WIDE)]  # each finds names that the others draw together
 OWN = r'(?:NEXUS_OUT|MIRA_CHECK_OUT)'  # a job's own folder, and so the way to those beside it
 read = {}
+
+
+def filled(text):
+    """The text with every path at home put in for its variable, and `$x` for each other variable that is more than a name."""
+    texts = [text]
+    for _ in range(3):  # D=~/lists; E=$D/new; cat $E/pairs.json
+        more = []
+        for t in texts:
+            known = {}
+            for name, path in re.findall(r'\b(\w+)=(' + AT_HOME + r'[\w./~-]*)', t):
+                known.setdefault(name, []).append(path)
+            for i in range(max(map(len, known.values()), default=0)):
+                put = {name: paths[min(i, len(paths) - 1)] for name, paths in known.items()}
+                more.append(re.sub(r'\$(?:(\w+)|\{(\w+)\})', lambda m: put.get(m[1] or m[2], m[0]), t))
+        if not more or more == texts:
+            break
+        texts = more[:50]
+    done = []
+    for t in texts:
+        last = None
+        while t != last:  # from the inside out: $(basename $(dirname $f))
+            last, t = t, re.sub(r'\$\{(?!HOME\})\w+[^{}\n]*\}|\$\([^()\n]*\)', '$x', t)
+        done.append(t)
+    return done
 
 
 def texts_of(command):
@@ -50,14 +83,14 @@ def texts_of(command):
         text = re.sub(r'\\\n|["\'`]', '', todo.pop())
         texts.append(text)
         beside = [HOME / f for f in re.findall(r'\bcd\s+' + AT_HOME + r'/([\w./-]+)', text)]
-        # `~/lists/$n.json` and `~/lists/*.json` can be any of the files that fit, and all of those are read. Too many are a no.
-        plain = re.sub(r'\$\{(?!HOME\})\w+[^}\n]*\}|\$\([^()\n]*\)', '$x', text)
-        for name in set(FILE.findall(text) + FILE.findall(plain)):
+        for name in {name for t in [text, *filled(text)] for pattern in FILES for name in pattern.findall(t)}:
+            # `~/lists/$n.json` and `~/lists/*.json` can be any of the files that fit, and all of those are read. Too many are a no.
             whole = re.sub('^' + AT_HOME + '/+', lambda _: f'{HOME}/', name)
-            whole = re.sub(r'\$\{?\w*\}?|[*?]+', '*', whole)
+            whole = re.sub(r'\$\{?\w*\}?|\{[^{}]*,[^{}]*\}|\[[^\[\]]*\]|[*?]+', '*', whole)
             fits = [whole] if whole.startswith('/') else [f'{folder}/{whole}' for folder in beside]
             if '*' in whole:  # in mira-out the text itself says which folders, see beginnings()
-                fits = [f for w in fits if w.startswith(f'{HOME}/') and not w.startswith((f'{OUT}/', f'{RUNNER}/', f'{REPO}/')) for f in glob.glob(w)]
+                fits = [w for w in fits if w.startswith(f'{HOME}/') and not w.startswith((f'{OUT}/', f'{RUNNER}/', f'{REPO}/'))]
+                fits = list(itertools.islice((f for w in fits for f in glob.iglob(w)), 201))
                 if len(fits) > 200:
                     texts.append(None)
                     continue
@@ -88,7 +121,8 @@ def beginnings(text):
 
 
 def jobs():
-    """(id, its own folder, how the names begin that it may read, all it says) of every waiting and running job."""
+    """(id, its own folder, how the names begin that it may read, all it says, whether some of that cannot be read) of every waiting and
+    running job."""
     said = []
     for folder in ('waiting', 'running'):
         for f in (ROOT / folder).glob('*.json'):
@@ -97,28 +131,29 @@ def jobs():
                 if key not in read:
                     args = [str(a) for a in json.loads(f.read_text()).get('args', [])]
                     texts = texts_of('\n'.join(args))
-                    read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), '\n'.join(filter(None, texts))
+                    read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), '\n'.join(filter(None, texts)), None in texts
                 said.append(read[key])
             except FileNotFoundError:
                 continue  # it went on to the next folder: a job that has just started is read there, one that ended has no more to say
             except ValueError:
-                said.append((f.stem, '', {''}, ''))
+                said.append((f.stem, '', {''}, '', True))
     return said
 
 
 def who_needs(name):
     """The job that may read this folder, or None. The name alone is enough: a script of the commit may put the path before it."""
-    return next((jid for jid, own, begin, text in jobs() if name == own or name in text or name.startswith(tuple(begin))), None)
+    return next((jid for jid, own, begin, text, _ in jobs() if name == own or name in text or name.startswith(tuple(begin))), None)
 
 
-asked = [0, None]
+asked = {}
 
 
-def in_use():
-    """Folders in which a program of ours has something open, or None when lsof did not answer. Asked again after ten seconds."""
-    if time.time() - asked[0] > 10:
-        asked[:] = time.time(), ask_lsof()
-    return asked[1]
+def in_use(base=OUT):
+    """Folders of `base` in which a program of ours has something open, or None when lsof did not answer. Asked again after ten seconds."""
+    if time.time() - asked.get('at', 0) > 10:
+        asked.update(at=time.time(), said=ask_lsof())
+    said = asked['said']
+    return None if said is None else set(re.findall(re.escape(os.path.realpath(base)) + r'/([^/\n]+)', said))
 
 
 def ask_lsof():
@@ -126,8 +161,7 @@ def ask_lsof():
         said = subprocess.run(['lsof', '-a', '-u', str(os.getuid()), '-Fn'], capture_output=True, text=True, errors='replace', timeout=60).stdout
     except subprocess.TimeoutExpired:
         return None
-    # Every program has a folder open, this one too, so a list without a single name is no answer.
-    return set(re.findall(re.escape(os.path.realpath(OUT)) + r'/([^/\n]+)', said)) if '\nn' in said else None
+    return said if '\nn' in said else None  # every program has a folder open, this one too, so a list without a single name is no answer
 
 
 def newest(folder):
@@ -218,6 +252,66 @@ def tidy(p, archive, going, stays, now, look):
     return '', size
 
 
+def git(*args):
+    return subprocess.run(['git', '-C', str(REPO), *args], capture_output=True, text=True, timeout=60).stdout
+
+
+def released():
+    """How the names begin of the commits that were released: what the ledgers of the last release branches say, and what lies directly on
+    any release branch, because the ledger learns of a release only with the next one."""
+    refs = [f'--glob=refs/{r}' for r in ('heads/release/*', 'remotes/*/release/*', 'tags/release-*')]
+    commits = set(git('rev-list', '--first-parent', '--since=30.days', *refs).split())
+    for tip in git('rev-list', '--no-walk=sorted', '--max-count=3', *refs).split():
+        for ledger in ('betas', 'history'):
+            commits.update(re.findall(r'\b[0-9a-f]{9,40}\b', git('show', f'{tip}:release-notes/{ledger}.tsv')))
+    return {c[:9] for c in commits}
+
+
+def links():
+    """Builds that a link of our home folder points to: a checkout made by hand may borrow a build's packages."""
+    skip = [x for p in (HOME / 'Library', OUT, BUILDS, HOME / 'mira-wt.noindex') for x in ('-path', str(p), '-o')]
+    said = subprocess.run(['find', str(HOME), '-maxdepth', '4', '(', *skip[:-1], ')', '-prune', '-o', '-type', 'l', '-print'], capture_output=True, text=True, timeout=120).stdout
+    return {m[1] for link in said.splitlines() if os.path.islink(link) for m in [re.search(r'mira-builds/([^/]+)', os.readlink(link))] if m}
+
+
+def tidy_builds(going, look):
+    old = [p for p in sorted(BUILDS.iterdir()) if re.fullmatch('[0-9a-f]{9}', p.name) and p.is_dir() and not p.is_symlink()
+           and time.time() - max(f.lstat().st_mtime for f in (p, p / 'dist/build.json') if f.exists()) > BUILD_OLD_S] if BUILDS.is_dir() else []
+    if not old:
+        return print('no build is old enough')
+    gone, freed, kept, out, linked = 0, 0, {}, released(), links()
+    for p in old:
+        busy = in_use(BUILDS)
+        # A job says the whole commit, its first nine letters or fewer, or all of the folder. An unreadable one may say any.
+        named = any(unsure or p.name in text or re.search(r'mira-builds(?:/*[*;&|\s)]|/*$)', text)
+                    or any(p.name.startswith(c) for c in re.findall(r'\b[0-9a-f]{7,8}\b', text)) for _, _, _, text, unsure in jobs())
+        why = ('released' if p.name in out else 'which ones were released cannot be told' if len(out) < 20 else 'named by a job' if named
+               else 'lsof did not answer' if busy is None else 'in use' if p.name in busy or p.name in linked
+               else 'its commit is not here' if git('cat-file', '-t', p.name).strip() != 'commit' else '')
+        if why:
+            kept[why] = kept.get(why, 0) + 1
+            continue
+        size = files = 0
+        for d, folders, names in os.walk(p):
+            if d == str(p) and 'node_modules' in folders:
+                folders.remove('node_modules')  # a clone of the store, which holds next to nothing of its own
+            files, size = files + len(names), size + sum(os.lstat(os.path.join(d, n)).st_size for n in names)
+        if not look:
+            try:
+                with open(ROOT / 'tidied.tsv', 'a') as log:
+                    log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\tmira-builds/{p.name}\t{files}\t{size}\tnexus-build.sh {p.name}\n")
+                aside = going / f'{p.name}.{time.time_ns()}'
+                os.rename(p, aside)
+                shutil.rmtree(aside)
+            except OSError as e:
+                print(f'{p.name}: {e}')
+                kept['an error'] = kept.get('an error', 0) + 1
+                continue
+            time.sleep(float(os.environ.get('NEXUS_TIDY_REST_S') or 3))  # some 8,000 files each, and macOS reports every one
+        gone, freed = gone + 1, freed + size
+    print(f"{'would remove' if look else 'removed'} {gone} builds, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay: {kept or 'none'}")
+
+
 def main():
     look = '--look' in sys.argv[1:]
     if OUT.is_symlink() or not OUT.is_dir():
@@ -252,10 +346,14 @@ def main():
             kept[why] = kept.get(why, 0) + 1
         else:
             gone, freed = gone + 1, freed + size
-    for jid in [j for j, _, begin, _ in jobs() if '' in begin][:3] if old else []:
+    for jid in [j for j, _, begin, _, _ in jobs() if '' in begin][:3] if old else []:
         print(f'{jid} may read any folder, so none goes before it has ended')
     if not look:
         note.write_text(json.dumps(now))
+    try:
+        tidy_builds(going, look)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f'builds: {e}')
     print(f"{'would remove' if look else 'removed'} {gone} folders, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay: {kept or 'none'}")
 
 

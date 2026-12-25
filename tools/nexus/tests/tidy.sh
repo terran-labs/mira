@@ -10,7 +10,7 @@ F=0; T=0; ok() { T=$((T + 1)); if eval "$2"; then echo "ok   $1"; else echo "FAI
 old() { find "$O/$1" -exec touch -h -t "$(date -v-7H +%Y%m%d%H%M)" {} +; }
 pack() { echo log > "$H/log.txt"; tar -C "$O" -czf "$R/$1.tgz" -s "#^$1#out#" "$1"; echo "NEXUS CAPTURE DONE abc rc=0 wall=1s checkout=fresh out=$O/$1" > "$R/$1.txt"; }
 made() { mkdir -p "$O/$1/shots"; head -c 70000 /dev/urandom > "$O/$1/shots/a.png"; echo "$1" > "$O/$1/capture.log"; pack "$1"; old "$1"; }
-for n in whole young added changed shrunk none waits runs shots-before listed in-json by-var by-cut by-star quoted beside cut broken inside open link-in; do made "$n"; done
+for n in whole young added changed shrunk none waits runs shots-before listed in-json by-var by-trim by-path by-pick by-star quoted beside cut broken inside open link-in; do made "$n"; done
 touch "$O/young/shots/a.png"                                                                # somebody works on it
 echo mine > "$O/added/judged.md"; old added                                                 # a file of a builder's own
 printf x | dd of="$O/changed/shots/a.png" bs=1 seek=65000 conv=notrunc 2>/dev/null; old changed  # the same size, one other byte
@@ -21,8 +21,8 @@ echo '{"id": "2", "args": ["abc", "runs"]}' > "$Q/running/2.json"
 echo '{"id": "3", "args": ["abc", "pair", "--", "ls ~/mira-out/shots-*"]}' > "$Q/waiting/3.json"
 echo 'cp $HOME/mira-out/listed/shots/a.png .' > "$H/pair.sh"; echo '{"id": "4", "args": ["abc", "p", "--", "bash ~/pair.sh"]}' > "$Q/waiting/4.json"
 mkdir "$H/lists"; echo '{"before": "in-json"}' > "$H/lists/pairs.json"; echo '{"id": "5", "args": ["abc", "p5", "--", "cd ~/lists && node $T/pair.mjs pairs.json"]}' > "$Q/waiting/5.json"
-echo '["by-var"]' > "$H/lists/var-1.json"; echo '["by-cut"]' > "$H/lists/cut-1.json"; echo by-star > "$H/lists/star-1.txt"; mkdir "$H/many"; for n in $(seq 201); do echo "$n" > "$H/many/$n.txt"; done
-echo '{"id": "7", "args": ["abc", "p7", "--", "for n in 1 2; do node pair.mjs ~/lists/var-$n.json ~/lists/cut-${n%.old}.json; done; cat ~/lists/st*.txt ~/lists/$none.csv"]}' > "$Q/waiting/7.json"
+echo '["by-var"]' > "$H/lists/var-1.json"; echo '["by-trim"]' > "$H/lists/trim-1.json"; echo by-star > "$H/lists/star-1.txt"; echo '["by-path"]' > "$H/lists/path.json"; echo by-pick > "$H/lists/pick-b.txt"; mkdir "$H/many"; for n in $(seq 201); do echo "$n" > "$H/many/$n.txt"; done
+echo '{"id": "7", "args": ["abc", "p7", "--", "for n in 1 2; do node pair.mjs ~/lists/var-$n.json ~/lists/trim-$(basename $(dirname $n)).json; done; cat ~/lists/st*.txt ~/lists/$n.csv; D=~/lists; E=$D/; cat ${E}path.json ~/lists/pick-{a,b}.txt"]}' > "$Q/waiting/7.json"
 printf '%s' '{"id": "6", "args": ["abc", "p6", "--", "ls ~/mira-out/\"quot\"*/a.png; ls \"$NEXUS_OUT\"/../'"'bes'"'*"]}' > "$Q/waiting/6.json"
 head -c 40000 "$R/cut.tgz" > "$H/half"; mv "$H/half" "$R/cut.tgz"                            # an archive that is half written
 printf '\0\0\0\0' | dd of="$R/broken.tgz" bs=1 seek=$(($(stat -f %z "$R/broken.tgz") - 8)) conv=notrunc 2>/dev/null  # whole, but its checksum is wrong
@@ -39,8 +39,9 @@ ok 'one whose archive holds all of it goes' '[ ! -e "$O/whole" ]'
 ok 'and it can be had back as it was' 'mkdir "$O/whole" && tar -xzf "$R/$(awk -F"\t" "\$2 == \"whole\" { print \$5 }" "$Q/tidied.tsv")" -C "$O/whole" --strip-components 1 out && [ "$(cat "$O/whole/capture.log")" = whole ] && [ "$(stat -f %z "$O/whole/shots/a.png")" = 70000 ]'
 ok 'a link inside goes, and not what it points to' '[ ! -e "$O/inside" ] && [ "$(cat "$H/elsewhere/file")" = keep ]'
 for c in "young: a file in it is new" "added: a file is not in the archive" "changed: one byte is another" "shrunk: a file has another size" "link-in: a link is not in the archive" "none: it has no archive" \
-  "waits: a waiting job names it" "runs: a running job writes it" "shots-before: a waiting job names it by a pattern" "listed: a script names it that a waiting job runs" "in-json: a .json list names it" "by-var: a list names it that is named with a variable" "by-cut: or with a variable that is cut" "by-star: or with a star" "quoted: with quotes in the middle" "beside: by way of the job's own folder" "cut: its archive is half written" \
+  "waits: a waiting job names it" "runs: a running job writes it" "shots-before: a waiting job names it by a pattern" "listed: a script names it that a waiting job runs" "in-json: a .json list names it" "by-var: a list names it that is named with a variable" "by-trim: or with a command" "by-path: or by way of a variable for its folder" "by-pick: or with a choice" "by-star: or with a star" "quoted: with quotes in the middle" "beside: by way of the job's own folder" "cut: its archive is half written" \
   "broken: its archive fails its checksum" "open: a program has it open" "a-link: it is a link" "target: a link points to it and it is new"; do ok "stays, $c" '[ -e "$O/${c%%:*}/capture.log" ]'; done
+ok 'and for these very reasons' 'grep -q "^cut stays: its archive cannot be read" "$H/deaf.txt" && grep -q "^broken stays: its archive cannot be read" "$H/deaf.txt" && grep -q "^changed stays: 1 of 2 not in its archive" "$H/deaf.txt" && grep -q "^shrunk stays: 1 of 2" "$H/deaf.txt" && grep -q "^link-in stays: 1 of 3" "$H/deaf.txt" && grep -q "no archive.: 1[,}]" "$H/said.txt" && grep -q "in use.: 1[,}]" "$H/said.txt"'
 ok 'no archive was removed' '[ "$(ls "$R" | cksum)" = "$A" ]'
 tidy > "$H/again.txt"; ok 'one that is not all in its archive is not read again while nothing is new' 'grep -q "^added stays" "$H/deaf.txt" && ! grep -q "stays: [0-9]" "$H/again.txt" && [ -e "$O/added/judged.md" ]'
 rm "$O/added/judged.md"; old added; tidy > "$H/third.txt"; ok 'and is when something is' '[ ! -e "$O/added" ]'
@@ -53,9 +54,29 @@ echo '{"id": "9"' > "$Q/waiting/9-half.json"; tidy > "$H/any.txt"; ok 'and one w
 made a-shut; chmod 000 "$O/a-shut/shots"; made a-stuck; chmod 500 "$O/a-stuck/shots"; old a-stuck; tidy > "$H/errors.txt"; chmod 700 "$O/a-shut/shots" "$O"/.tidied/a-stuck.*/shots
 ok 'a folder that cannot be listed stays, and is no reason to stop' '[ -e "$O/a-shut/shots/a.png" ] && grep -q "^a-shut: .*Permission denied" "$H/errors.txt" && [ ! -e "$O/any" ]'
 ok 'nor is one that cannot be deleted, and it goes the next time' 'grep -q "^a-stuck: " "$H/errors.txt" && tidy > /dev/null && [ -z "$(ls "$O/.tidied")" ]'
-kill "$OPEN"; wait "$OPEN" 2>/dev/null; made late
+# Builds: made again from their commit, so an old one goes. One of a release stays, and one that a job names or something uses.
+rm "$Q"/waiting/*.json "$Q"/running/*.json; M="$H/mira"; B="$H/mira-builds"; mkdir "$B"; export NEXUS_TIDY_REST_S=0 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+git init -q "$M"; commit() { git -C "$M" commit -q --allow-empty -m "$1" && git -C "$M" rev-parse HEAD; }
+built() { D="$B/${1:0:9}"; mkdir -p "$D/dist" "$D/node_modules"; echo "$1" > "$D/dist/build.json"; touch -t "$(date -v-"${2:-13}"H +%Y%m%d%H%M)" "$D/dist/build.json" "$D"; }
+IN_LEDGER=$(commit ledger); git -C "$M" checkout -q -b release/beta-1; mkdir "$M/release-notes"; { echo "1 $IN_LEDGER"; for n in $(seq 30); do echo "$n" | shasum | cut -c1-40; done; } > "$M/release-notes/betas.tsv"
+echo > "$M/release-notes/history.tsv"; git -C "$M" add -A; ON_BRANCH=$(commit released); LATER=$(commit record); git -C "$M" checkout -q -b work
+PLAIN=$(commit plain); YOUNG=$(commit young); WHOLE=$(commit whole); SHORT=$(commit short); OPENED=$(commit opened); LINKED=$(commit linked)
+for c in "$IN_LEDGER" "$ON_BRANCH" "$PLAIN" "$WHOLE" "$SHORT" "$OPENED" "$LINKED" 0123456789abcdef; do built "$c"; done; built "$YOUNG" 11; echo packed > "$B/pixel-${PLAIN:0:9}-dist.tgz"; touch -t 202612010000 "$B"/*.tgz
+echo "{\"id\": \"1\", \"args\": [\"$WHOLE\", \"x\", \"--\", \"node a.mjs ${SHORT:0:7}\"]}" > "$Q/waiting/1.json"; ln -s "$B/${LINKED:0:9}/node_modules" "$H/elsewhere/borrowed"
+(cd "$B/${OPENED:0:9}/dist" && exec sleep 60) & USER_PID=$!
+there() { [ -e "$B/${1:0:9}/dist/build.json" ]; }
+tidy --look > "$H/b-look.txt"; ok '--look names the build that would go' 'grep -q "^would remove 1 builds" "$H/b-look.txt" && there "$PLAIN"'
+echo '{"id": "2", "args": ["abc", "y", "--", "ls ~/mira-builds | head -3"]}' > "$Q/waiting/2.json"; tidy > "$H/b-all.txt"; ok 'a job that looks at all of them keeps all of them' 'grep -q "^removed 0 builds" "$H/b-all.txt" && there "$PLAIN"'
+echo '{"id": "2", "args": ["abc", "y", "--", "cat ~/many/*.txt"]}' > "$Q/waiting/2.json"; tidy > "$H/b-all.txt"; ok 'and so does one that may say any name' 'grep -q "^removed 0 builds" "$H/b-all.txt" && there "$PLAIN"'; rm "$Q/waiting/2.json"
+git -C "$M" branch -q -m release/beta-1 other; tidy > "$H/b-none.txt"; ok 'none goes while the released ones cannot be told' 'grep -q "cannot be told.: 8" "$H/b-none.txt" && there "$PLAIN"'; git -C "$M" branch -q -m other release/beta-1
+tidy > "$H/b.txt"; ok 'an old build goes, and the log says how it is made again' '[ ! -e "$B/${PLAIN:0:9}" ] && grep -q "nexus-build.sh ${PLAIN:0:9}$" "$Q/tidied.tsv" && grep -q "^removed 1 builds" "$H/b.txt"'
+ok 'released ones stay, from the ledger and from the branch' 'there "$IN_LEDGER" && there "$ON_BRANCH" && grep -q "released.: 2[,}]" "$H/b.txt"'
+ok 'named ones stay, by the whole commit and by seven letters' 'there "$WHOLE" && there "$SHORT" && grep -q "named by a job.: 2[,}]" "$H/b.txt"'
+ok 'one in use stays, and one that a link borrows from' 'there "$OPENED" && there "$LINKED" && grep -q "in use.: 2[,}]" "$H/b.txt"'
+ok 'and a young one, one without its commit, and what was packed by hand' 'there "$YOUNG" && there 0123456789abcdef && grep -q "not here.: 1[,}]" "$H/b.txt" && [ -e "$B/pixel-${PLAIN:0:9}-dist.tgz" ]'
+kill "$OPEN" "$USER_PID"; wait "$OPEN" "$USER_PID" 2>/dev/null; made late
 # The worker does it by itself.
-rm "$Q"/waiting/*.json "$Q"/running/*.json; cp "$HERE"/*.py "$H/mira-runner/"; printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
+rm -f "$Q"/waiting/*.json "$Q"/running/*.json; cp "$HERE"/*.py "$H/mira-runner/"; printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
 ( for _ in $(seq 60); do [ -e "$O/late" ] || break; sleep 0.5; done; python3 -I "$H/mira-runner/nexus-queue.py" drain ) > /dev/null 2>&1 &
 python3 -I "$H/mira-runner/nexus-queue.py" work --hours 0.02 --memory 40 > "$H/work.log" 2>&1; wait
 ok 'the worker starts it' '[ ! -e "$O/late" ] && [ ! -e "$O/open" ] && grep -q "^removed" "$H/work.log"'
