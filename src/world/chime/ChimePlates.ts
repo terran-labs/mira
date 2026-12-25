@@ -21,7 +21,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
-import { PIVOT_HEIGHT, PLATE_HALF, PLATE_RISE, PLATE_THICK, STEM_RADIUS, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
+import { FOOT, PIVOT_HEIGHT, PLATE_HALF, PLATE_RISE, PLATE_THICK, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
 import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlateLook, chimePlateTilt, chimePlates } from './params'
 import { AshPlate } from './plate'
 import { SITE_PLATES, chimeSites, type ChimeTerrain } from './sites'
@@ -56,7 +56,7 @@ interface Standing { plate: AshPlate; x: number; y: number; z: number; site: num
 export class ChimePlates implements System {
   private readonly root = new THREE.Group()
   private look: ChimeLook | null = null
-  private geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry } | null = null
+  private geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry }[] = []
   private standing: Standing[] = []
   private words: number[][] = []
   private size = 0
@@ -90,7 +90,11 @@ export class ChimePlates implements System {
     this.size = data.size
     const tilt = (Math.min(45, Math.max(0, Number(chimePlateTilt.value) || 0)) * Math.PI) / 180
     this.look = createChimeLook(chimePlateLook.value, true)
-    this.geometries = { near: buildPlateGeometry('near', tilt), far: buildPlateGeometry('far', tilt) }
+    // One poured edge for each place in a row, its own in every world.
+    this.geometries = Array.from({ length: SITE_PLATES }, (_, i) => {
+      const variant = (Math.abs(Math.round(data.seed)) % 97) * SITE_PLATES + i
+      return { near: buildPlateGeometry('near', tilt, variant), far: buildPlateGeometry('far', tilt, variant) }
+    })
     const tuning = plateTuning(data.seed)
     const world: RAPIER.World | undefined = this.game.world
     const yawQ = new THREE.Quaternion(), tiltQ = new THREE.Quaternion(), q = new THREE.Quaternion()
@@ -100,22 +104,22 @@ export class ChimePlates implements System {
       yawQ.setFromAxisAngle(up, site.yaw)
       q.copy(yawQ).multiply(tiltQ.setFromAxisAngle(across, tilt))
       site.plates.forEach((at, index) => {
-        const plate = new AshPlate(this.look!, tuning, this.geometries!, tilt, s * SITE_PLATES + index)
+        const plate = new AshPlate(this.look!, tuning, this.geometries[index], tilt, s * SITE_PLATES + index)
         plate.group.position.set(at.x, at.y, at.z)
         plate.group.rotation.y = site.yaw
         freezeMatrix(plate.group)
         this.root.add(plate.group)
         const colliders: RAPIER.Collider[] = []
         if (world) {
-          // The slab, leaning as it is drawn, and the stem under it.
+          // The slab, leaning as it is drawn, and the foot under it.
           centre.set(0, PLATE_RISE - PLATE_THICK * 0.5, 0).applyQuaternion(q)
           colliders.push(world.createCollider(RAPIER.ColliderDesc.cuboid(PLATE_HALF * 0.95, PLATE_THICK * 0.5, PLATE_HALF * 0.95)
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.4)
             .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
             .setTranslation(at.x + centre.x, at.y + PIVOT_HEIGHT + centre.y, at.z + centre.z)))
-          colliders.push(world.createCollider(RAPIER.ColliderDesc.cylinder(PIVOT_HEIGHT * 0.5, STEM_RADIUS)
+          colliders.push(world.createCollider(RAPIER.ColliderDesc.cylinder(FOOT.height * 0.5, FOOT.radius)
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.4)
-            .setTranslation(at.x, at.y + PIVOT_HEIGHT * 0.5, at.z)))
+            .setTranslation(at.x + Math.sin(site.yaw) * FOOT.forward, at.y + FOOT.height * 0.5, at.z + Math.cos(site.yaw) * FOOT.forward)))
         }
         this.standing.push({ plate, x: at.x, y: at.y, z: at.z, site: s, index, near: false, distance: Infinity, colliders })
       })
@@ -185,9 +189,8 @@ export class ChimePlates implements System {
     this.standing = []
     this.words = []
     this.byDistance.length = 0
-    this.geometries?.near.dispose()
-    this.geometries?.far.dispose()
-    this.geometries = null
+    for (const g of this.geometries) { g.near.dispose(); g.far.dispose() }
+    this.geometries = []
     this.look?.dispose()
     this.look = null
   }

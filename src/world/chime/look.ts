@@ -2,8 +2,8 @@
  * The glass of a Chime ash plate and the ash on it (issue 1095): generated shapes, three looks.
  *
  * A plate is a square of blown glass with rounded corners and a rolled rim that keeps the ash on,
- * leaning on a ball joint at the top of one blown stem with a spread foot. Smooth everywhere: no
- * facet, no loaded mesh, no texture. Plate and stand are one shape and one draw.
+ * leaning on one thick foot of the same glass, matte, that spreads on the ground under its front
+ * lip. Smooth everywhere: no facet, no loaded mesh, no texture. Plate and foot are one draw.
  *
  * The ash is drawn twice over. The plate's own shader carries a fine floor of it, computed from
  * the figure (figure.ts) in every pixel, so the sign reads from any distance and at every quality
@@ -21,16 +21,18 @@ import { PLATE_HALF } from './sites'
 type N = any // TSL node
 
 export { PLATE_HALF }
-/** Height of the ball joint the plate leans on, above the ground. */
-export const PIVOT_HEIGHT = 0.45
+/** Height above the ground of the point the plate leans about. */
+export const PIVOT_HEIGHT = 0.55
 /** Height of the plate's top face above the joint, along the plate's own up. */
 export const PLATE_RISE = 0.22
 /** Thickness of the glass at the plate's middle, for its collider. */
 export const PLATE_THICK = 0.12
-/** The stem's widest part above the foot, for its collider. */
-export const STEM_RADIUS = 0.12
-/** Texture coordinates that mean "not the ash face": the rim's outside and underside, and the stand. */
-const OFF_FACE = 2, STAND = 4
+/** The foot as a cylinder, for its collider: radius, height, and how far forward it stands. */
+export const FOOT = { radius: 0.5, height: 0.42, forward: 0.4 } as const
+/** Texture coordinates that mean "not the ash face": the rolled rim, then the underside and the foot. */
+const RIM = 2, UNDER = 4
+/** Rings of the section that are the rolled rim, which alone carries the ember. */
+const RIM_RINGS = { near: 11, far: 2 } as const
 /** Ash on a silent plate, as a share of a full line's cover. */
 const LOOSE_COVER = 0.3
 /** The drift clock wraps every CLOCK_WRAP seconds; every drift rate is a whole number of turns in that time, so the wrap is seamless. */
@@ -79,23 +81,34 @@ const FACE_RINGS = { near: 7, far: 1 } as const
 
 interface Soup { position: number[]; normal: number[]; uv: number[]; index: number[] }
 
-function appendSlab(soup: Soup, detail: PlateDetail, place: (v: THREE.Vector3, normal: boolean) => void): void {
+/**
+ * How far this plate's edge strays from the true rounded square at `theta`, as a share of its
+ * size: poured by hand, no two alike. Only the rim strays; the ash face keeps its measure.
+ */
+function pour(theta: number, variant: number): number {
+  const a = variant * 2.399, b = variant * 4.113 + 1, c = variant * 1.337 + 2
+  return 0.014 * Math.sin(2 * theta + a) + 0.012 * Math.sin(3 * theta + b) + 0.007 * Math.sin(5 * theta + c)
+}
+
+function appendSlab(soup: Soup, detail: PlateDetail, variant: number, place: (v: THREE.Vector3, normal: boolean) => void): void {
   const rings = detail === 'near' ? SLAB_NEAR : SLAB_FAR, segments = detail === 'near' ? 84 : 20
   const face = FACE_RINGS[detail]
+  const last = rings.length - 1
   const pos: number[] = [0, 0, 0], uvs: number[] = [0, 0], idx: number[] = []
   for (let i = 0; i < rings.length; i++) {
     for (let j = 0; j < segments; j++) {
       // Closer together round the corners, where the outline turns, so none shows a straight edge.
-      const t = (j / segments) * Math.PI * 2, theta = t + 0.15 * Math.sin(4 * t), r = outline(theta) * rings[i][0]
+      const t = (j / segments) * Math.PI * 2, theta = t + 0.15 * Math.sin(4 * t), size = outline(theta), share = rings[i][0]
+      const r = size * share, edge = i > last - 3 ? 0 : Math.max(0, (share - 0.9) / 0.1)
+      const out = size * pour(theta, variant) * edge
       const x = Math.cos(theta) * r, z = Math.sin(theta) * r
-      pos.push(x, rings[i][1], z)
+      pos.push(x + Math.cos(theta) * out, rings[i][1], z + Math.sin(theta) * out)
       if (i < face) uvs.push(x / PLATE_HALF, z / PLATE_HALF)
-      else uvs.push(OFF_FACE, OFF_FACE)
+      else uvs.push(...(i < RIM_RINGS[detail] ? [RIM, RIM] : [UNDER, UNDER]))
     }
   }
-  const last = rings.length - 1
   pos.push(0, rings[last][1] - 0.004, 0)
-  uvs.push(OFF_FACE, OFF_FACE)
+  uvs.push(UNDER, UNDER)
   const under = 1 + rings.length * segments
   const at = (i: number, j: number) => 1 + i * segments + (j % segments)
   for (let j = 0; j < segments; j++) {
@@ -123,56 +136,63 @@ function appendSlab(soup: Soup, detail: PlateDetail, place: (v: THREE.Vector3, n
   slab.dispose()
 }
 
-function appendLathe(soup: Soup, profile: readonly (readonly [number, number])[], samples: number, segments: number, place: (v: THREE.Vector3, normal: boolean) => void): void {
-  const curve = new THREE.SplineCurve(profile.map(([r, y]) => new THREE.Vector2(r, y)))
-  const points = curve.getPoints(samples)
-  for (const p of points) p.x = Math.max(0, p.x)
-  const lathe = new THREE.LatheGeometry(points, segments)
-  const pos = lathe.getAttribute('position'), nor = lathe.getAttribute('normal'), idx = lathe.getIndex()!
-  const base = soup.position.length / 3, v = new THREE.Vector3()
-  for (let i = 0; i < pos.count; i++) {
-    place(v.set(pos.getX(i), pos.getY(i), pos.getZ(i)), false)
-    soup.position.push(v.x, v.y, v.z)
-    place(v.set(nor.getX(i), nor.getY(i), nor.getZ(i)), true)
-    soup.normal.push(v.x, v.y, v.z)
-    soup.uv.push(STAND, STAND)
+/**
+ * The foot: one thick pour of the plate's glass. It spreads on the ground under the front lip,
+ * where a driver sees it, gathers as it rises and meets the plate's underside on the plate's own
+ * slope. A skirt goes on down below the ground, so no gap shows where the ground falls away.
+ */
+function appendFoot(soup: Soup, detail: PlateDetail, lean: (v: THREE.Vector3, normal: boolean) => void): void {
+  const levels = detail === 'near' ? 14 : 4, segments = detail === 'near' ? 36 : 12
+  const pos: number[] = [], idx: number[] = [], top = new THREE.Vector3()
+  for (let i = 0; i <= levels; i++) {
+    // The first ring is the skirt's, straight below the second.
+    const t = Math.max(0, i - 1) / (levels - 1), gather = 1 - Math.pow(1 - t, 1.4), waist = 1 - 0.16 * Math.sin(Math.PI * gather)
+    for (let j = 0; j < segments; j++) {
+      const theta = (j / segments) * Math.PI * 2, c = Math.cos(theta), s = Math.sin(theta)
+      // Slow lumps, as thick glass sags while it cools; gone where it joins the plate.
+      const lump = 1 + (0.07 * Math.sin(3 * theta + 2.6 * t + 0.7) + 0.045 * Math.sin(5 * theta - 3.4 * t)) * (1 - t * t)
+      lean(top.set(0.52 * c, PLATE_RISE - 0.075, 0.08 + 0.46 * s), false)
+      const x = 0.74 * c + (top.x - 0.74 * c) * gather
+      const centre = 0.68 + (0.1 - 0.68) * gather, z = 0.68 + 0.74 * s + (top.z - 0.68 - 0.74 * s) * gather
+      pos.push(x * waist * lump, i === 0 ? -0.35 : top.y * t, centre + (z - centre) * waist * lump)
+    }
   }
-  for (let i = 0; i < idx.count; i++) soup.index.push(base + idx.getX(i))
-  lathe.dispose()
+  for (let i = 0; i < levels; i++) {
+    for (let j = 0; j < segments; j++) {
+      const a = i * segments + j, b = i * segments + (j + 1) % segments
+      idx.push(a, a + segments, b, b, a + segments, b + segments)
+    }
+  }
+  const foot = new THREE.BufferGeometry()
+  foot.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  foot.setIndex(idx)
+  foot.computeVertexNormals()
+  const normals = foot.getAttribute('normal'), base = soup.position.length / 3
+  for (let i = 0; i < pos.length / 3; i++) {
+    soup.position.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])
+    soup.normal.push(normals.getX(i), normals.getY(i), normals.getZ(i))
+    soup.uv.push(UNDER, UNDER)
+  }
+  for (const i of idx) soup.index.push(base + i)
+  foot.dispose()
 }
 
 /**
  * A plate on its stand, standing on y = 0 and leaning `tilt` radians toward +z. `near` is the
  * full shape; `far` is a separate, plainer one for distance (a discrete level, not a thinning).
+ * `variant` is any number: it gives the poured edge its own shape.
  */
-export function buildPlateGeometry(detail: PlateDetail, tilt: number): THREE.BufferGeometry {
+export function buildPlateGeometry(detail: PlateDetail, tilt: number, variant = 0): THREE.BufferGeometry {
   const a = Number.isFinite(tilt) ? tilt : 0, ca = Math.cos(a), sa = Math.sin(a)
-  const upright = (_v: THREE.Vector3, _normal: boolean): void => {}
   const leaning = (v: THREE.Vector3, normal: boolean): void => {
     const y = v.y * ca - v.z * sa, z = v.y * sa + v.z * ca
     v.y = normal ? y : y + PIVOT_HEIGHT
     v.z = z
   }
   const soup: Soup = { position: [], normal: [], uv: [], index: [] }
-  const h = PIVOT_HEIGHT, ball = 0.11
-  // The stem: a spread foot, a slender neck with one knop, and the ball the plate leans on.
-  const stem: (readonly [number, number])[] = [
-    [0.4, 0], [0.43, 0.014], [0.39, 0.04], [0.25, 0.066], [0.13, 0.1], [0.075, 0.16],
-    [0.062, h * 0.5], [0.1, h * 0.58], [0.066, h * 0.68],
-  ]
-  for (let i = 0; i <= 6; i++) {
-    const phi = -0.9 + (Math.PI / 2 + 0.9) * (i / 6)
-    stem.push([ball * Math.cos(phi), h + ball * Math.sin(phi)])
-  }
-  if (detail === 'near') {
-    appendLathe(soup, stem, 26, 28, upright)
-    // The boss under the plate: it flares from the ball into the glass, leaning with the plate.
-    appendLathe(soup, [[0.085, 0.02], [0.09, 0.06], [0.15, 0.1], [0.27, PLATE_RISE - 0.09]], 8, 28, leaning)
-  } else {
-    appendLathe(soup, [[0.4, 0], [0.13, 0.1], [0.07, h * 0.6], [0.11, h], [0.2, h + 0.1]], 6, 8, upright)
-  }
-  // The slab last: see-through glass is drawn in this order, so the stand shows through the plate from above.
-  appendSlab(soup, detail, leaning)
+  appendFoot(soup, detail, leaning)
+  // The slab last: see-through glass is drawn in this order, so the foot shows through the plate from above.
+  appendSlab(soup, detail, variant, leaning)
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(soup.position, 3))
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(soup.normal, 3))
@@ -205,7 +225,7 @@ export function buildGrainGeometry(): THREE.InstancedBufferGeometry {
 
 interface GlassLook {
   glass: [number, number, number]; rough: number; ash: [number, number, number]; clear: boolean
-  /** The light in the rim, the veins of the stand and, at `face` of its strength, under the ash. */
+  /** The light in the rolled rim and, at `face` of its strength, under the ash. */
   glow: [number, number, number]; face: number
   /** The ember light the ash itself holds, so a sign reads pale on dark glass by night as by day. */
   ember: [number, number, number]
@@ -214,9 +234,9 @@ interface GlassLook {
 /** The three looks offered to the owner (chime.plateLook). */
 export const GLASS_LOOKS: readonly GlassLook[] = [
   // 1 Black obsidian over ember light.
-  { glass: [0.012, 0.012, 0.018], rough: 0.07, glow: [1, 0.3, 0.05], face: 0.012, ash: [0.46, 0.45, 0.43], ember: [0.1, 0.062, 0.036], clear: false },
+  { glass: [0.012, 0.012, 0.018], rough: 0.07, glow: [1, 0.3, 0.05], face: 0, ash: [0.46, 0.45, 0.43], ember: [0.1, 0.062, 0.036], clear: false },
   // 2 Smoked see-through glass with magenta veins.
-  { glass: [0.02, 0.012, 0.028], rough: 0.05, glow: [1, 0.1, 0.5], face: 0.012, ash: [0.46, 0.45, 0.43], ember: [0.1, 0.066, 0.07], clear: true },
+  { glass: [0.02, 0.012, 0.028], rough: 0.05, glow: [1, 0.1, 0.5], face: 0, ash: [0.46, 0.45, 0.43], ember: [0.1, 0.066, 0.07], clear: true },
   // 3 Milky opal: pale glass, so its ash is dark.
   { glass: [0.62, 0.6, 0.56], rough: 0.3, glow: [0.7, 0.5, 0.34], face: 0.07, ash: [0.07, 0.065, 0.06], ember: [0, 0, 0], clear: false },
 ]
@@ -278,19 +298,16 @@ export function createChimeLook(look: number, curved: boolean): ChimeLook {
     })
     return amount
   })().toVar()
-  // The light inside the glass. Under the ash it is a bare ember, so nothing but the ash draws a
-  // line there; the rolled rim holds an even glow, and fine veins wind through the stand alone.
+  // The glass keeps its own colour at every hour: the rolled rim alone holds an ember, a thin even
+  // line of it. The face is dark, so the ash is the brightest thing on it; the foot is matte.
   const faceRadius = pow(pow(abs(p.x), PLATE_ROUNDING).add(pow(abs(p.y), PLATE_ROUNDING)), 1 / PLATE_ROUNDING)
-  const offFace = smoothstep(0.88, 0.98, faceRadius), stand = smoothstep(2.6, 4.4, faceRadius)
-  const g = positionGeometry as N
-  const veinNoise = fastNoise3(vec3(g.x.mul(1.7), g.y.mul(1.7).add(5.3), g.z.mul(1.7)))
-  const vein = float(1).sub(smoothstep(0, 0.07, abs(veinNoise))).mul(stand)
+  const under = smoothstep(2.4, 3.2, faceRadius), rolled = smoothstep(0.96, 1.5, faceRadius).mul(float(1).sub(under))
   const facing = clamp((normalView as N).dot(positionViewDirection), 0, 1)
   const rim = pow(float(1).sub(facing), 3)
   const glassColour = vec3(...spec.glass), ashColour = vec3(...spec.ash), glowColour = vec3(...spec.glow), ember = vec3(...spec.ember)
   plate.colorNode = mix(glassColour, ashColour, ash)
-  plate.roughnessNode = mix(float(spec.rough), float(0.95), ash)
-  const light = vein.mul(0.3).add(mix(float(spec.face), float(0.05), offFace)).add(rim.mul(0.2))
+  plate.roughnessNode = mix(mix(float(spec.rough), float(0.82), under), float(0.95), ash)
+  const light = mix(mix(float(spec.face), float(0.07), rolled), float(spec.face), under)
   plate.emissiveNode = mix(glowColour.mul(light), ember, ash).mul(glow)
   if (spec.clear) {
     plate.transparent = true

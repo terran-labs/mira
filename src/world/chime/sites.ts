@@ -18,8 +18,8 @@ export const PLATE_HALF = 1.2
 export const SITES_MOST = 3, SITE_SPACING = 250
 /** Plates a site: three notes and the word. */
 export const SITE_PLATES = 4
-/** Metres between neighbouring plates in a row. */
-export const ROW_STEP = 3.3
+/** Metres between neighbouring plates in a row, and the wider gap before the last: three notes, then the word they make. */
+export const ROW_STEP = 3.3, WORD_GAP = 0.9
 /** Metres a site keeps from the world's seam, so its colliders never need re-seating. */
 const SEAM_MARGIN = 160
 
@@ -98,7 +98,7 @@ export function chimeSites(terrain: ChimeTerrain): ChimeSite[] {
       const plates: ChimeSite['plates'] = []
       let low = Infinity, high = -Infinity, ok = true
       for (let i = 0; i < SITE_PLATES && ok; i++) {
-        const off = (i - (SITE_PLATES - 1) / 2) * ROW_STEP
+        const off = (i - (SITE_PLATES - 1) / 2) * ROW_STEP + (i === SITE_PLATES - 1 ? 0.5 : -0.5) * WORD_GAP
         const px = x + rx * off, pz = z + rz * off, py = terrain.heightAt(px, pz)
         if (!Number.isFinite(py) || terrain.surfaceAt(px, pz) !== 'glass' || roadDistance(px, pz) < 9) ok = false
         // Level under the whole plate, and dry: no lava or water under it or lapping its foot.
