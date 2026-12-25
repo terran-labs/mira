@@ -25,16 +25,17 @@
  * haze band is drawn over the painted cloud instead).
  *
  * The shape noise is the march's own baked atlas (cloudAtlas.ts), shared, never a second copy. It is
- * baked when the sky is made (covered entry preparation) if a look is chosen, or on the player's own
- * change of the selector; never while drawing.
+ * baked when a shader that paints the deck is built: during the covered entry preparation, or behind
+ * the settings veil when the selector changes; never while drawing.
  * It wraps in every direction and a whole number of its tiles spans the world, so a wind drift
  * that wraps by whole worlds lands on the same noise.
  *
- * TODO(954, merge): `deckWeather` below reads the weather map directly. Slice A's shader node
- * over the same map (src/world/weather/weatherState.ts) replaces it at merge.
- * TODO(954, merge): the constants under "The march's own numbers" and `deckLightFrame` mirror
- * module-private values in cloudStrata.ts. Once that file exports them, import them here.
- * tests/sky/painted-deck.test.ts fails if a mirrored number drifts in the meantime.
+ * The march's named cloud numbers are imported from cloudStrata.ts and cloudLook.ts, so retuning one retunes this
+ * deck (tests/sky/painted-deck-numbers.test.ts). The formulas they go into are still written out a second time
+ * here: a change to one of those, or to a bare number inside it, has to be made in both files.
+ *
+ * TODO(954): `deckWeather` below reads the weather map itself. It takes slice A's column over the same map
+ * (weather/weatherStateNodes.ts) when the travelling weather comes in.
  */
 import { Vector2, Vector3 } from 'three/webgpu'
 import {
@@ -54,6 +55,9 @@ import {
 } from '../../fx/post/cloudLook'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudVisibilityNode } from '../../fx/post/cloudOrbit'
 import {
+  ANVIL_COVER, BASE_BLEED, BASE_SHADE, CREASE_CUT, EXTINCTION, FILL_GAIN, GROUND_BOUNCE, PROFILE_CUT, SHADOW_GAIN, SUN_EXTINCTION, SUN_GAIN,
+} from '../../fx/post/cloudStrata'
+import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudFill, postCloudFromGround,
   postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight,
   postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
@@ -68,21 +72,7 @@ import { drawnSunHeight, placeLight, terminatorOn } from './terminatorNodes'
 
 type N = any
 
-// The march's own numbers (cloudStrata.ts, module-private there) ---------------------------------
-/** Extinction per metre of full density along the view, and toward the sun. */
-export const EXTINCTION = 0.04, SUN_EXTINCTION = 0.025
-/** Cover a tower's spreading top adds. */
-export const ANVIL_COVER = 0.3
-/** How far a thick body's base falls into shade. */
-export const BASE_SHADE = 0.65
-/** How far the cell noise cuts creases into the shape, and what the kind's profile takes off toward its top. */
-export const CREASE_CUT = 0.6, PROFILE_CUT = 0.45
-/** Light a base takes from the sunlit cloud above it, as a share of the sun; and its ground bounce. */
-export const BASE_BLEED = 0.03, GROUND_BOUNCE = 0.09
-/** Look 2's balance of sun to sky, and how much more a shadow tap darkens. */
-export const SUN_GAIN = 2.2, FILL_GAIN = 0.45, SHADOW_GAIN = 2.5
-
-/** Where in its column each tap stands (share of the column, base 0 to top 1) and the share of the column it stands for. */
+// The taps: where in its column each one stands (share of the column, base 0 to top 1) and the share of the column it stands for.
 /**
  * Look 1, the phone's: one tap, [height within the column, share of the column's depth it stands for].
  * It reads no weather of its own: the column's one reference read serves it (see build).
@@ -120,7 +110,8 @@ export const PAINTED_TAPS_3: readonly (readonly [number, number])[] = [[0.14, 0.
 export const PAINTED_SUN_TAP: readonly [number, number] = [0.9, 3]
 
 // The march's f16 steps (cloudStrata.ts cloudAtlasColumnF16, cloudAtlasShapeF16, cloudAtlasDirectF16), word for
-// word under this module's names: they are module-private there. TODO(954, merge): import them once exported.
+// word under this module's names: they are module-private there. TODO(954): slice D's cloud shape work exports them;
+// import them, and delete these, when it comes in.
 const paintedColumnF16 = wgslFn(`
 fn paintedColumnF16(
   weather : vec4<f32>, hIn : f32, usualKind : f32, weatherAmount : f32, spread : f32,
@@ -323,7 +314,7 @@ export function deckNoisePlace(p: DeckPlacement, x: number, z: number, out: [num
   return out
 }
 
-/** The sky the painted deck is lit by: Environment passes itself. */
+/** The sky the painted deck stands in and is lit by. Environment fills it in with its own live objects. */
 export interface PaintedDeckSource {
   readonly clouds: DeckPlacementInputs & { readonly speed: number; readonly sky?: CloudSky; readonly weatherMap?: { readonly texture: unknown } }
   readonly sunDirection: { readonly x: number; readonly y: number; readonly z: number }
@@ -853,8 +844,7 @@ export function createPaintedDeck(): PaintedDeck {
                 // stands, through the same light step and gains as the march's sun tap (lightK carries the sun's
                 // height). An edge stays sunlit, a core takes the march's shaded tint, and everything after this
                 // line is the march's own light. A low sun lights a cumulus from the side, so it keeps only a share of
-                // this shade (sideLit). TODO(954, merge): SHADOW_GAIN and the rest come from cloudStrata.ts
-                // once slice D exports them; until then the mirrored constants above and their drift test.
+                // this shade (sideLit).
                 else if (depth) tau.assign(rho.mul(clamp(depth.mul(1 / PAINTED_BODY_SPAN), 0, 1)).mul(PAINTED_SUN_TAP[1]).mul(lightK).mul(sideLit))
                 if (useF16) {
                   const step = (paintedDirectF16({

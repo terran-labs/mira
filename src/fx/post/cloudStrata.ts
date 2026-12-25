@@ -98,26 +98,26 @@ export const FAR_SIDE_COS_FROM = Math.cos(100 * Math.PI / 180), FAR_SIDE_COS_TO 
 const FOLD_LIFT = 0.05
 
 /** Extinction per metre of full-density cloud: along the sight line, and toward the sun (less, so cores keep some light). */
-const EXTINCTION = 0.04, SUN_EXTINCTION = 0.025
+export const EXTINCTION = 0.04, SUN_EXTINCTION = 0.025
 
 /** Detail tiles to a shape tile: wisps of 40 m and finer. */
 const DETAIL_TILES = 4
 /** Cover a tower's spreading top adds. The rest of look 2's cover numbers are in cloudLook.ts, shared with the shadows. */
-const ANVIL_COVER = 0.3
+export const ANVIL_COVER = 0.3
 /** How far a thick body's base falls into shade: light scattered many times thins on its way down. */
-const BASE_SHADE = 0.65
+export const BASE_SHADE = 0.65
 /** How far the cell noise cuts creases into the shape, and what the kind's profile takes off toward its top. */
-const CREASE_CUT = 0.6, PROFILE_CUT = 0.45
+export const CREASE_CUT = 0.6, PROFILE_CUT = 0.45
 /** Light a base takes from the sunlit cloud above it, as a share of the sun; and its ground bounce. */
-const BASE_BLEED = 0.03, GROUND_BOUNCE = 0.09
+export const BASE_BLEED = 0.03, GROUND_BOUNCE = 0.09
 /**
  * Look 2's balance of sun to sky. Look 1 lights a cloud mostly by its fill, which is even, so a
  * cloud has little modelling. Here the sun does the work: the lit side is as bright as before,
  * the side turned from the sun falls to about half of it and takes the sky's colour.
  */
-const SUN_GAIN = 2.2, FILL_GAIN = 0.45
+export const SUN_GAIN = 2.2, FILL_GAIN = 0.45
 /** How much more a shadow tap darkens than in look 1: the bodies are rounder and shade themselves. */
-const SHADOW_GAIN = 2.5
+export const SHADOW_GAIN = 2.5
 
 /**
  * Hardware f16 Look 2 cloud multi-scattering direct-light + base-shade step for WebGPU devices

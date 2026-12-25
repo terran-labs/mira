@@ -52,12 +52,15 @@ export const WGSL_RESERVED_KEYWORDS: ReadonlySet<string> = new Set([
 
 type Built = { scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; build(): void; fragmentShader: string; vertexShader: string }
 
-/** Vertex and fragment source for a mesh's current material, as the WebGPU or WebGL 2 backend would compile it. */
-export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder): { vertex: string; fragment: string } {
+/**
+ * Vertex and fragment source for a mesh's current material, as the WebGPU or WebGL 2 backend would compile it.
+ * `f16` builds for a WebGPU device with half-precision arithmetic (`shader-f16`).
+ */
+export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, f16 = false): { vertex: string; fragment: string } {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
-  renderer.hasFeature = () => false
+  renderer.hasFeature = (name: string) => f16 && name === 'shader-f16'
   ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sky = new T.HemisphereLight()
   let top: T.Object3D = mesh
@@ -69,6 +72,12 @@ export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | ty
     b.build()
     return { vertex: b.vertexShader, fragment: b.fragmentShader }
   } finally { scene.remove(top) }
+}
+
+/** Shader source with three's running object ids, which differ between any two builds, numbered by first use, so that two builds can be compared. */
+export function steadyNames(source: string): string {
+  const seen = new Map<string, string>()
+  return source.replace(/\b([A-Za-z]\w*?_)(\d+)\b/g, (whole, stem) => { if (!seen.has(whole)) seen.set(whole, `${stem}#${seen.size}`); return seen.get(whole)! })
 }
 
 /** Strip WGSL `//` line comments and nested `/* ... *\/` block comments cleanly. */

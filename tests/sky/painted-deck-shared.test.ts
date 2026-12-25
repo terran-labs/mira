@@ -17,7 +17,7 @@ import { createPaintedDeck, deckChurn, paintedDeckBuildId, paintedDeckKey, paint
 import { skyPaintedDeck } from '../../src/world/sky/skyParams'
 import { adoptSharedWeather, weatherShared } from '../../src/world/weather/params'
 import { cloudTurnAt } from '../../src/world/weather/weatherState'
-import { buildStages } from '../lib/shaderScope'
+import { buildStages, steadyNames } from '../lib/shaderScope'
 
 const shared = (on: boolean) => { params.set(weatherShared.def.id, on ? 1 : 0); adoptSharedWeather() }
 
@@ -42,18 +42,13 @@ describe('painted deck on the shared weather clock', () => {
   })
 
   it('puts a sky made before the room shared its weather on the room\'s clock when its shader is built again', () => {
-    // three puts running object ids in some names, which differ between any two builds: number them by first use.
-    const steady = (source: string): string => {
-      const seen = new Map<string, string>()
-      return source.replace(/\b([A-Za-z]\w*?_)(\d+)\b/g, (whole, stem) => { if (!seen.has(whole)) seen.set(whole, `${stem}#${seen.size}`); return seen.get(whole)! })
-    }
     shared(false)
     const deck = createPaintedDeck()
     deck.prepare = () => {} // The shape noise is not what is asked about here.
     const built = (): string => {
       const material = new THREE.NodeMaterial()
       ;(material as unknown as { fragmentNode: THREE.Node }).fragmentNode = Fn(() => vec4(deck.opacity(vec3(0.2, 0.8, 0.5).normalize(), vec3(900, 40, -700), 1)))() as unknown as THREE.Node
-      return steady(buildStages(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material), THREE.WGSLNodeBuilder).fragment)
+      return steadyNames(buildStages(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material), THREE.WGSLNodeBuilder).fragment)
     }
     const own = built()
     expect(built()).toBe(own)
