@@ -3,8 +3,9 @@
  *
  * The link is read once, when the page starts. Without the switch nothing here does anything. With it:
  *
- * - The first start of the visit is the link's, and a pose saved by an earlier visit is never restored over it (`orSaved`,
- *   asked on both arrival paths in main.ts).
+ * - The first start of a visit that opens the link is the link's. A page that was reloaded is the same visit: it resumes where
+ *   the player had driven to, as every reload does, and the link's start is used only when there is no such place to resume
+ *   (`orSaved`, asked on both arrival paths in main.ts).
  * - The start is asked for once (`take`). After it the game moves nobody: a rebuild, another world or a later arrival behaves
  *   as it always has.
  *
@@ -51,22 +52,29 @@ export interface LinkStart {
   /** The link names a start of its own. */
   readonly asks: boolean
   /**
-   * Whether a pose saved by an earlier visit is restored at an arrival. Never when the link names a start: `saved`, which does
-   * the restoring, is not even asked.
+   * Whether the place this tab saved is restored at an arrival. `saved` does the restoring. On a page that opened a link that
+   * names a start it is not even asked; on one that was reloaded it is, and once it has restored, the link's start is spent.
    */
   orSaved(saved: () => boolean): boolean
   /** The link's start, at the first arrival. Undefined then when the pad is to be used, and always afterwards. */
   take(world: LinkWorld): MeetStart | undefined
 }
 
-/** Read the link once. `log` is the console. */
-export function readLinkStart(query: URLSearchParams, log: (line: string) => void = line => console.info(line)): LinkStart {
+/** Read the link once. `reloaded`: this page is a reload, and not a visit that has just opened the link. `log` is the console. */
+export function readLinkStart(query: URLSearchParams, log: (line: string) => void = line => console.info(line), reloaded = false): LinkStart {
   const raw = query.get('meet'), animal = meetAnimal(raw), asked = linkHour(query.get('time'))
   if (raw && !animal) log(`[meet] "${raw}" is not an animal this link knows (${MEET_ANIMALS.join(', ')}); starting at the pad`)
-  let taken = false
+  let taken = false, restored = false
   return {
     asks: animal !== undefined,
-    orSaved: saved => animal === undefined && saved(),
+    orSaved: saved => {
+      // Restored already, the later of the two arrival paths asks again and is told the same.
+      if (animal !== undefined && !restored && (taken || !reloaded)) return false
+      const back = saved()
+      // Spent: a later arrival of this visit never takes the player from where they are to the animal.
+      if (back) restored = taken = true
+      return back
+    },
     take({ terrain, opens, setHour, aspect }) {
       if (taken || animal === undefined) return undefined
       taken = true

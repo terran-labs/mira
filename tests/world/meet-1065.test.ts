@@ -15,6 +15,10 @@ import { LINK_HOLD_MOVE, LINK_POSE_CLEAR, linkCameraHold } from '../../src/core/
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { MEET, MEET_ANIMALS, MEET_BIG, MEET_LATER, MEET_STAY, WAY_ROOM, meetAnimal, meetReply, meetThrough, planWhereabouts, type MeetAnimal, type MeetGround } from '../../src/world/creatures/meet'
+import { canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
+import { RESUME_KEY, ResumeSession } from '../../src/core/resume'
+import { applyStartWorld } from '../../src/core/startWorld'
+import { worldSeed } from '../../shared/params'
 import { linkHour, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -50,6 +54,52 @@ describe('the link', () => {
       expect(lines.length).toBe(query.includes('goat') ? 1 : 0)
     }
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => undefined))).toBeUndefined()
+  })
+
+  it('opens beside them on a first visit, and a reload stands where the player drove to with the ordinary camera', () => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const address = new URLSearchParams('planet=ice&meet=yeti'), room = joinRoom('lobby', 'ice').room, disk = new Map<string, string>()
+    const storage = { getItem: (key: string) => disk.get(key) ?? null, setItem: (key: string, value: string) => { disk.set(key, value) } }
+    const terrain = { size: 2048, wrapSize: 2048, heightAt: () => 0, meetStart: () => start }
+    /** One load of the page, by the calls main.ts makes: the world, the network's arrival, then the lobby's. */
+    const load = (reloaded: boolean) => {
+      const { saved } = applyStartWorld(address, reloaded ? storage : null, () => reloaded ? 9 : 7), link = readLinkStart(address, () => {}, reloaded), at = { x: 0, y: 0, z: 0 }
+      // Joining the planet's own room gives it its own world, whatever the page drew.
+      applyPlanet('ice', canonicalSeed('ice'), { fresh: true })
+      const put = (p: { x: number; y: number; z: number }) => { at.x = p.x; at.y = p.y; at.z = p.z }
+      const player = {
+        kind: 'buggy', colors: { body: '#123456', accent: '#abcdef' }, wingsOpen: false, input: {}, teleport: put, postPhysics() {}, setColors() {}, restHeight: () => 0,
+        body: { setRotation() {}, setLinvel() {}, setAngvel() {} }, getState: () => ({ p: [at.x, at.y, at.z], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0] }),
+      }
+      const session = new ResumeSession({ game: { input: { state: { special: false } } }, player, terrain, room, saved, storage, entrySearch: `?${address}`, toast() {} } as unknown as ConstructorParameters<typeof ResumeSession>[0])
+      const hours: number[] = [], arrive = (first: boolean) => link.orSaved(() => first && session.restoreOnEntry(true)) ? undefined : link.take(world(() => start, hours))
+      const begun = arrive(true)
+      if (begun) put(begun.position)
+      const resumed = link.orSaved(() => session.restoreOnEntry(true))
+      if (!resumed) session.retire()
+      return { at, put, session, begun, resumed, hours, again: () => arrive(false), seed: worldSeed.value }
+    }
+    try {
+      const opened = load(false)
+      expect([opened.begun, opened.resumed]).toEqual([start, false])
+      opened.put({ x: opened.at.x + 200, y: 1, z: 30 })
+      opened.session.save()
+      const back = load(true)
+      // Where it was driven to, in the same world, and nobody holds the camera or moves the sun.
+      expect(back.at).toEqual({ x: 210, y: 1, z: 30 })
+      expect([back.begun, back.resumed, back.hours, back.seed]).toEqual([undefined, true, [], opened.seed])
+      // Nor does a later arrival of that visit go to the Yetis.
+      expect(back.again()).toBeUndefined()
+      // The link opened again is a new visit, whatever this tab holds.
+      expect(load(false).begun).toBe(start)
+      // Reloaded with only another world's save, or with none: the link's own start.
+      disk.set(RESUME_KEY, JSON.stringify({ ...JSON.parse(disk.get(RESUME_KEY)!), room: joinRoom('lobby', 'mars').room }))
+      const other = load(true)
+      expect([other.begun, other.resumed, other.at.x]).toEqual([start, false, start.position.x])
+      disk.clear()
+      expect(load(true).begun).toBe(start)
+      for (const one of [opened, back, other]) one.session.dispose()
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('beats a saved position, is taken once, and leaves the hour of a room that already runs alone', () => {
