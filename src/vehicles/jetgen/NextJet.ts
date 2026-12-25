@@ -441,10 +441,10 @@ export class NextJet {
     const pivot = new THREE.Group(); pivot.position.set(hx, hy, hz); this.gear.add(pivot)
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D) => { const o = new THREE.Mesh(this.own(g), m); o.castShadow = false; o.receiveShadow = m !== this.materials.glow && m !== this.materials.glass; parent.add(o); return o }
     // Small fittings need few sides even in the close view; keep their articulation.
-    const radial = Math.max(3, Math.round(8 * Math.min(1, this.detail)))
+    const fittings = this.detail >= .4
+    const radial = fittings ? Math.max(4, Math.round(8 * Math.min(1, this.detail))) : 3
     // The remote gear silhouette keeps the strut, oleo and skid. Small joints,
     // braces and doors disappear together on the middle model.
-    const fittings = this.detail >= .4
     const latitude = Math.max(2, Math.round(4 * Math.min(1, this.detail)))
     // Faired upper strut, a knuckle at the hinge and a drag brace.
     mesh(new THREE.CylinderGeometry(.07, .055, upper, radial).translate(0, -upper / 2, 0), paint, pivot).scale.set(1, 1, 1.5)

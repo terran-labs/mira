@@ -46,7 +46,9 @@ export class MovingBatch {
     for (let i = 0; i < sources.length; i++) {
       const source = sources[i]
       const g = source.geometry.index ? source.geometry.toNonIndexed() : source.geometry.clone()
-      for (const attribute of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(attribute)) g.deleteAttribute(attribute)
+      // Showroom drops unused UVs from cached parts on the first vehicle. A later
+      // batch can also include fresh gear, so keep only what these untextured parts use.
+      for (const attribute of Object.keys(g.attributes)) if (attribute !== 'position' && attribute !== 'normal') g.deleteAttribute(attribute)
       const count = g.attributes.position.count
       const sg = source.geometry
       const idx = sg.index
