@@ -203,6 +203,23 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   }
 
   /**
+   * The top of the tallest standing thing along (hx, hz) that it is time to climb for, gaining `gradient` metres
+   * a metre on. They are known from much further off than the ground is scanned: begun in time, the climb
+   * carries the jet over a base without a stop in front of it.
+   */
+  function crestAhead(hx: number, hz: number, gradient: number, clearance: number): number {
+    let crest = -Infinity
+    for (let i = 0; i < standing.length; i++) {
+      const o = standing[i], rise = o.topY + clearance - pos.y
+      if (rise <= 0 || o.topY <= crest) continue
+      const dx = o.x - pos.x, dz = o.z - pos.z, along = dx * hx + dz * hz
+      if (along < -o.r || Math.abs(dx * hz - dz * hx) > o.r) continue
+      if ((along - o.r) * gradient < rise * 1.5) crest = o.topY
+    }
+    return crest
+  }
+
+  /**
    * Height to fly at: the surface a little ahead (to cancel lag) plus the altitude, raised
    * where the ground further along the velocity would otherwise come within `floor` metres
    * before the jet could climb over it at its climb limit.
@@ -463,7 +480,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     ax = leanX; az = leanZ
 
     // Vertical plan: hold altitude above the highest surface ahead.
-    const target = rule?.floor === 'below' ? groundHere + rule.clearance : Math.max(targetHeight(altitude, groundHere), aheadSurface + altitude * .6, pathTarget)
+    const target = rule?.floor === 'below' ? groundHere + rule.clearance : Math.max(targetHeight(altitude, groundHere), aheadSurface + altitude * .6, pathTarget, crestAhead(ux, uz, tune.maxClimb * tune.climbPlan / Math.max(hSpeed, 8), clearance) + clearance)
     let vyWant = clamp((target - pos.y) * tune.heightGain + clamp(surfaceRate, -tune.maxSink, tune.maxClimb), -tune.maxSink, tune.maxClimb)
     // Never sink fast near the surface.
     if (height < 5) vyWant = Math.max(vyWant, -1)
@@ -640,7 +657,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     }
     const gamma = Math.asin(clamp(vel.y / speed, -1, 1))
     const floorY = rule ? ground + rule.clearance : ground + (goal.targetAltitudeY !== undefined ? Math.max(14, altitude * .5) : altitude)
-    const wantY = Math.max(floorY, goal.targetAltitudeY ?? floorY) + peerClimbBias
+    const wantY = Math.max(floorY, goal.targetAltitudeY ?? floorY, crestAhead(hx, hz, gradient, altitude) + altitude) + peerClimbBias
     const gammaWant = clamp((wantY - pos.y) * tune.flightHeightGain / speed, -.25, .35)
     const gammaError = gammaWant - gamma
     gammaIntegral = clamp(gammaIntegral + gammaError * dt * .5, -.1, .1)
