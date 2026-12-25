@@ -69,7 +69,7 @@ test('the limits table reads the test timeout and the tier limits, and fails lou
   assert.match(table, new RegExp(`\\| Production tier, whole job \\| ${TIER_TIMEOUT_DEFAULTS.production} \\|`))
   assert.match(table, new RegExp(`accepts \\| ${MIN_PRODUCTION_TIMEOUT_S} \\|`))
   assert.match(table, new RegExp(`at the beta cut \\| ${BROWSER_CORE_TIMEOUT_S} \\|`))
-  assert.match(table, new RegExp(`Long sweeps \\(a report, never a verdict\\) \\| ${SWEEPS_TIMEOUT_S} \\|`))
+  assert.match(table, new RegExp(`Long sweeps [^|]*\\| ${SWEEPS_TIMEOUT_S} \\|`))
   assert.match(table, new RegExp(`Cave drive report \\(a report, never a verdict\\) \\| ${CAVE_REPORT_TIMEOUT_S} \\|`))
   assert.throws(() => testLimitsTable('export default {}', tiersSource), /testTimeout not found/)
   assert.throws(() => testLimitsTable(config, tiersSource.replace('MIN_PRODUCTION_TIMEOUT_S = ', 'MIN_PRODUCTION_TIMEOUT_S: number = Number(')), /MIN_PRODUCTION_TIMEOUT_S not found/)

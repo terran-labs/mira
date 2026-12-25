@@ -158,8 +158,8 @@ export function testLimitsTable(viteConfig, tiers) {
     `| Beta tier, whole job | ${tier('beta')} | \`TIER_TIMEOUT_DEFAULTS.beta\` |`,
     `| Production tier, whole job | ${tier('production')} | \`TIER_TIMEOUT_DEFAULTS.production\` |`,
     `| Shortest limit the production tier accepts | ${numberIn(tiers, 'MIN_PRODUCTION_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`MIN_PRODUCTION_TIMEOUT_S\` |`,
-    `| The ten core browser checks, run at the beta cut | ${numberIn(tiers, 'BROWSER_CORE_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`BROWSER_CORE_TIMEOUT_S\` |`,
-    `| Long sweeps (a report, never a verdict) | ${numberIn(tiers, 'SWEEPS_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`SWEEPS_TIMEOUT_S\` |`,
+    `| Core browser checks, run at the beta cut | ${numberIn(tiers, 'BROWSER_CORE_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`BROWSER_CORE_TIMEOUT_S\` |`,
+    `| Long sweeps (a report, unless \`MIRA_SWEEPS_REQUIRED=1\`) | ${numberIn(tiers, 'SWEEPS_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`SWEEPS_TIMEOUT_S\` |`,
     `| Cave drive report (a report, never a verdict) | ${numberIn(tiers, 'CAVE_REPORT_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`CAVE_REPORT_TIMEOUT_S\` |`,
   ].join('\n')
 }

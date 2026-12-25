@@ -88,22 +88,29 @@ starts.
 
 What the code enforces about these (`tools/release-tiers.mjs`, read 24 December 2026 at v26.12.2414):
 
-- The beta tier stops at the first failed check unless it is given `--keep-going`.
+- The beta tier runs none of its three checks on the release machine. It reads the suite result Nexus
+  saved for exactly this commit and tree, counts all three again from the log lines, and refuses when
+  the result is missing, failed or for another commit. Only `MIRA_BETA_SUITE_ON_MAC=<reason>` runs
+  them there.
 - The ten `browser-core` checks run when a beta is cut, from source, on a dev server, in a checkout
   of the beta's commit (`release-tiers.mjs browser-core`). The production tier only reads their saved
   result, and refuses when it is missing, failed or for another commit. The six other production
   checks run on the frozen copy that ships.
-- `quality-frame-cost` fails on a page error or a WebGL error. Its timings are a report.
+- `quality-frame-cost` fails on a page error or a WebGL error, and when it has not drawn all six levels
+  on both backends. Its timings are a report.
 - With `--receipt` and `--fingerprint`, the production tier saves each check as it passes, so a stopped
-  run goes on where it stopped, for the same frozen copy, tools and browser builds.
+  run goes on where it stopped: on the same machine, for the same frozen copy, tools commit and browser
+  builds. The saved `browser-core` result is read anew each time.
 - It writes its receipt after all seven required checks have passed, and only from a checkout with no
-  changed tracked files. A complete receipt for the same frozen copy and fingerprint is reused.
-  `--only <check>` runs one check and writes no receipt.
+  changed tracked files. A complete receipt for the same frozen copy and fingerprint is reused, unless
+  the checks themselves have changed since. `--only <check>` runs one check and writes no receipt; with
+  `--receipt` and `--fingerprint` its pass is saved for a later full run.
 - The receipt records the version, commit, fingerprint, a hash of the frozen copy, the time limit, the
   tools' commit and machine, and each check's counted result, duration and browser builds.
-- Reports come after the receipt and never change the verdict: the frame cost timings, the long sweeps
-  and the cave drive sweep. The last two are read from results saved
-  for the commit; the tier does not run them.
+- Reports come after the receipt: the frame cost timings, the long sweeps and the cave drive sweep. The
+  last two are read from results saved for the commit; only `MIRA_CAVE_REPORT_ON_MAC=<reason>` makes
+  the tier run the cave drive sweep. A report does not change the verdict, with one exception that is
+  off today: `MIRA_SWEEPS_REQUIRED=1` refuses a promotion whose long sweeps have not passed.
 
 The long sweeps are cases held out of the blocking suite: the same checks over more worlds, seeds and
 gravities. They are 33 cases in seven files (24 December 2026). A blocking run prints them as skipped,
@@ -128,8 +135,8 @@ Generated from `vite.config.ts` and `tools/release-tiers.mjs`.
 | Beta tier, whole job | 3600 | `TIER_TIMEOUT_DEFAULTS.beta` |
 | Production tier, whole job | 7200 | `TIER_TIMEOUT_DEFAULTS.production` |
 | Shortest limit the production tier accepts | 5400 | `MIN_PRODUCTION_TIMEOUT_S` |
-| The ten core browser checks, run at the beta cut | 2400 | `BROWSER_CORE_TIMEOUT_S` |
-| Long sweeps (a report, never a verdict) | 1800 | `SWEEPS_TIMEOUT_S` |
+| Core browser checks, run at the beta cut | 2400 | `BROWSER_CORE_TIMEOUT_S` |
+| Long sweeps (a report, unless `MIRA_SWEEPS_REQUIRED=1`) | 1800 | `SWEEPS_TIMEOUT_S` |
 | Cave drive report (a report, never a verdict) | 900 | `CAVE_REPORT_TIMEOUT_S` |
 <!-- /generated:testLimits -->
 
