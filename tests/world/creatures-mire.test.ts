@@ -186,3 +186,39 @@ it.each([373048,7])('grazes the mother and calf on even ground near the start, t
     }
   } finally { family.dispose() }
 })
+
+// Where the ground in the first view is too steep for them, the wading heron stands there instead (#863). A bird in the air over a
+// slope, or sunk in it to the knee, is what would show.
+it.each([90210,41])('stands the wading heron on the rise near the start, everybody else still at the bank, seed %i',seed => {
+  params.set(worldSeaKind.def.id,1)
+  const sampler = new HeightSampler(sharedTerrain(seed,settings)), {data} = sampler, scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  let now = 1800000000
+  setDayClock(() => now)
+  const arrival = new Arrival(data,sampler)
+  const family = MIRE_CAST.create({sampler,data,arrival,game:{scene,camera,isPaused:false} as unknown as Game,liquidHeightAt:() => 0})
+  try {
+    const {bank,lawn,rise,water} = family.plan!, wader = family.roots[4]
+    expect(lawn).toBeUndefined()
+    expect(rise,'a rise in the first view').toBeDefined()
+    expect(arrival.taken?.family).toBe('great blue heron')
+    const last = new T.Vector3(), feet = new T.Vector3()
+    for (let j=0;j<=ROUND*8;j++) {
+      now = 1800000000+j/8
+      camera.position.copy(wader.position)
+      family.update(j/8+1)
+      scene.updateMatrixWorld(true)
+      wader.localToWorld(feet.set(-.044,-.568,0))
+      const ground = sampler.heightAt(feet.x,feet.z)
+      expect(ground).toBeGreaterThan(water+1)
+      expect(Math.abs(feet.y-ground),'feet at '+j/8).toBeLessThan(.01)
+      // Each foot is .048 m to its side of the middle.
+      for (const side of [-.048,.048]) {
+        wader.localToWorld(feet.set(-.044,-.568,side))
+        expect(Math.abs(feet.y-sampler.heightAt(feet.x,feet.z)),'one foot at '+j/8).toBeLessThan(.03)
+      }
+      if (j && last.distanceTo(wader.position) > .15) throw Error('jumped at '+j/8)
+      last.copy(wader.position)
+      for (const root of family.roots.slice(0,3)) expect(Math.hypot(root.position.x-bank.x,root.position.z-bank.z)).toBeLessThan(9)
+    }
+  } finally { family.dispose() }
+})

@@ -130,7 +130,8 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   const root = new Group()
   root.name = i ? 'Wading heron' : 'Visiting heron'
   const model = greatBlueHeron(ctx,root)
-  const {bank} = plan
+  // The wading heron may keep ground of its own in the first view of the start (#863).
+  const bank = i && plan.rise ? plan.rise : plan.bank
   const base = Math.atan2(bank.dz,bank.dx)
   const p: HeronPose = { spread:0, flex:0, tuck:0, flap:0, dihedral:.1, tail:0, tailTwist:0, tailPitch:0,
     headYaw:0,headPitch:0,legs:1,grip:0,level:0,stride:0,beak:0,stretch:0 }

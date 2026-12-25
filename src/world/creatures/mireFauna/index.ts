@@ -134,7 +134,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
     }
   }
 
-  const {bank,lawn} = plan
+  const {bank} = plan, first = plan.lawn ?? plan.rise
   // The family is moved to the viewer as one piece, by whichever of its two grounds is the nearer: the other is then either near
   // it as well or out of sight.
   const off = (p: {x: number; z: number}, eye: {x: number; z: number}) => wrapDelta(p.x,eye.x,data.size)**2+wrapDelta(p.z,eye.z,data.size)**2
@@ -166,7 +166,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
     }
     const reach = faunaRange.value
     top.visible = reach>0 && worldSeaKind.value===1
-    const by = lawn && off(lawn,eye) < off(bank,eye) ? lawn : bank
+    const by = first && off(first,eye) < off(bank,eye) ? first : bank
     top.position.set(nearestImage(by.x,eye.x,data.size)-by.x,0,nearestImage(by.z,eye.z,data.size)-by.z)
     let visible = 0
     for (const a of residents) {
@@ -229,6 +229,6 @@ export const MIRE_CAST = {
   id:'mire-cast',
   matches:(data: Pick<TerrainData,'settings'>) => Math.round(data.settings.look)===LOOK_MIRE && !data.settings.dry,
   create,
-  // Two of the capybaras graze in sight of the start (#863).
+  // Two of the capybaras graze in sight of the start, or a heron stands there (#863).
   arrival:CAPYBARA_SIZE,
 } as const

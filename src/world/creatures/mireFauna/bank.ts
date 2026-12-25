@@ -32,6 +32,11 @@ export interface MirePlan {
   bank: Bank
   /** Absent where no lawn lies in the first view, or nobody asks for one: the three are then all at the bank. */
   lawn?: Lawn
+  /**
+   * Where no lawn lies in the first view but a rise does: the wading heron's ground, in place of its stretch of the bank. Only the
+   * direction uphill and `wades[1]` mean anything on it.
+   */
+  rise?: Bank
   water: number
   frogs: FrogPlant[]
   offset: number
@@ -82,6 +87,36 @@ function firstLawn({ data, sampler, clear, arrival }: WorldFaunaContext, water: 
       }
     }
     return lawn
+  })
+}
+
+/** A great blue heron as it stands, metres (models/heron.ts), and how far from the middle of its ground any part of it gets. */
+const HERON_SIZE = 1.04
+const RISE_ROOM = 2
+
+/**
+ * The rise in the first view, for a start with no lawn (#863): great blue herons hunt voles in open grass well away from water. Like
+ * the shallows of the bank it is walked level, along the slope, so a hillside too steep for a capybara to lie on will do.
+ */
+function firstRise({ data, sampler, clear, arrival }: WorldFaunaContext, water: number): Bank | undefined {
+  const ground = (x: number, z: number) => sampler.heightAt(x,z), home = (v: number) => wrapCoord(v,data.size)
+  const point = { x:0, z:0 }
+  return arrival?.settle('great blue heron', { size:HERON_SIZE, room:RISE_ROOM, drawn:75, tries:30 }, ({ x, z }) => {
+    const dx = ground(x+1,z)-ground(x-1,z), dz = ground(x,z+1)-ground(x,z-1), norm = Math.sqrt(dx*dx+dz*dz)
+    if (norm < .02) return
+    const ux = dx/norm, uz = dz/norm
+    // Its walk lies `edge(1)` along a bank from the bank's middle, so the middle is put that far off.
+    const rise: Bank = { x:x+uz*edge(1), z:z-ux*edge(1), dx:ux, dz:uz, pools:[], wades:[0,0] }
+    // Dry and free all along its walk. Across the slope no more than a foot can take up, along it no step.
+    for (let v=-1.5; v<=1.5; v+=.5) for (let u=-.5; u<=.5; u+=.5) {
+      bankPoint(rise,u,edge(1)+v,point)
+      const px = point.x, pz = point.z, h = ground(px,pz)
+      if (h < water+1 || !(lavaSurfaceAt(data.lava,home(px),home(pz),-Infinity) < h)) return
+      if (!arrival.open(px,pz,.5) || (clear && !clear(px,pz,.5))) return
+      if (Math.abs(ground(px+ux*.5,pz+uz*.5)-ground(px-ux*.5,pz-uz*.5)) > .26) return
+      if (Math.abs(ground(px-uz*.25,pz+ux*.25)-ground(px+uz*.25,pz-ux*.25)) > .05) return
+    }
+    return rise
   })
 }
 
@@ -205,7 +240,8 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
     if (p) frogs.push({ ...p, kind, x: bank.x+wrapDelta(bank.x,p.x,size), z: bank.z+wrapDelta(bank.z,p.z,size) })
   }
   const lawn = firstLawn(ctx,water)
+  const rise = lawn ? undefined : firstRise(ctx,water)
   // On the bank's side of the seam, like the frogs.
-  if (lawn) { lawn.x = bank.x+wrapDelta(bank.x,lawn.x,size); lawn.z = bank.z+wrapDelta(bank.z,lawn.z,size) }
-  return { bank, ...(lawn ? { lawn } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
+  for (const p of [lawn,rise]) if (p) { p.x = bank.x+wrapDelta(bank.x,p.x,size); p.z = bank.z+wrapDelta(bank.z,p.z,size) }
+  return { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
 }
