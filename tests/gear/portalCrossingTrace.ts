@@ -9,8 +9,9 @@
  * Used by tests/gear/portal-crossing-1075.test.ts, and for before and after comparisons.
  */
 import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
-import { ChaseCamera } from '../../src/core/ChaseCamera'
+import { ChaseCamera, camAutoFollow } from '../../src/core/ChaseCamera'
 import { emptyInput } from '../../src/core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
 import { PortalGun, type PortalVehicle } from '../../src/gear/portal/PortalGun'
@@ -72,6 +73,12 @@ export interface CrossingTrace {
   /** The step onto that frame, and the largest ordinary step in the half second either side of it. */
   emerge: CrossingJolt | null
   ordinaryOut: CrossingJolt
+  /**
+   * Metres between where the move handed to the camera says the vehicle came from and where its
+   * own motion had it going. The camera must be carried by the very move the vehicle made.
+   * -1 when it never crossed.
+   */
+  handed: number
 }
 
 export interface CrossingSetup {
@@ -89,6 +96,12 @@ export interface CrossingSetup {
   height?: number
   /** Metres of water over the ground, with the pair standing in it. */
   water?: number
+  /**
+   * The player has turned the view and left it there, with auto-follow off: degrees round from
+   * straight behind, and degrees of pitch (negative looks down). A view straight behind and level
+   * is where a camera that was reset lands too, so only a turned one tells a carry from a reset.
+   */
+  orbit?: { yaw: number; pitch: number }
   /**
    * The "through" view: the lens swings round behind the vehicle on the way in, and frames are
    * drawn from before the crossing until the lens has followed it through (ChaseCamera.carry).
@@ -175,6 +188,11 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
   const chase = new ChaseCamera(game, terrain)
   chase.setVehicle(buggy)
   let crossings = 0
+  let handed = -1
+  // Where the vehicle's own motion has it going by the end of the next step, before any carry.
+  const going = new THREE.Vector3()
+  const autoFollowWas = camAutoFollow.value
+  if (setup.orbit) params.set(camAutoFollow.def.id, false)
   const gun = new PortalGun(game, {
     self: () => 1,
     localVehicle: () => buggy as unknown as PortalVehicle,
@@ -183,6 +201,8 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
     inHand: () => false,
     onTransit: (turn, out) => {
       crossings++
+      const now = buggy.body.translation()
+      handed = Math.max(handed, new THREE.Vector3(now.x, now.y, now.z).applyMatrix4(turn.clone().invert()).distanceTo(going))
       if (setup.through) chase.carry(turn, { p: out.p, n: out.n, r: PORTAL_RADIUS }, true)
       else setup.onTransit?.(chase, turn, out)
     },
@@ -208,6 +228,12 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
     // Parked and settled on its springs, with the camera at rest behind it. One that flies is held level instead.
     for (let i = 0; i < 120; i++) frame(flying ? 'hover' : 'free')
     if (!gun.placeLocalPose(0, entry) || !gun.placeLocalPose(1, exit)) throw new Error('the pair was not placed')
+    if (setup.orbit) {
+      // As a drag does: the angles the view eases toward. The shown ones follow on the way in.
+      const view = chase as unknown as { yaw: number; pitch: number }
+      view.yaw += setup.orbit.yaw * Math.PI / 180
+      view.pitch = setup.orbit.pitch * Math.PI / 180
+    }
 
     const q = new THREE.Quaternion(), t0 = time
     let at = -1
@@ -219,6 +245,7 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
       const through = crossings > 0
       if (through && at < 0) { at = frames.length; ahead.applyQuaternion(backTurn.clone().invert()) }
       const bp = buggy.body.translation(), bv = buggy.body.linvel(), br = buggy.body.rotation()
+      going.set(bp.x + ahead.x * setup.speed * TRACE_DT, bp.y + (flying ? 0 : bv.y * TRACE_DT), bp.z + ahead.z * setup.speed * TRACE_DT)
       q.set(br.x, br.y, br.z, br.w)
       const p = new THREE.Vector3(bp.x, bp.y, bp.z), v = new THREE.Vector3(bv.x, bv.y, bv.z)
       const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(q)
@@ -243,8 +270,10 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
       out,
       emerge: out >= 2 ? step(frames, out) : null,
       ordinaryOut: largest(frames, out - 30, out + 30, out),
+      handed,
     }
   } finally {
+    params.set(camAutoFollow.def.id, autoFollowWas)
     gun.dispose(); chase.dispose(); buggy.dispose(); world.free()
   }
 }
@@ -262,6 +291,7 @@ export function printCrossing(name: string, trace: CrossingTrace, before = 4, af
     ? `  ${label.padEnd(18)} position ${f(j.position)} m   velocity ${f(j.velocity)} m/s   heading ${f(j.heading)} deg   camera ${f(j.camera)} m   view ${f(j.view)} deg   boom ${f(j.boom)} m`
     : `  ${label.padEnd(18)} none: the vehicle never crossed`
   lines.push(row('crossing step', trace.jolt), row('ordinary step', trace.ordinary), row('second after', trace.after))
+  lines.push(`  the move handed to the camera is ${f(trace.handed)} m from the vehicle's own`)
   if (trace.out >= 0) lines.push(`  the lens came out ${trace.out - trace.at} frames after the vehicle`, row('as it came out', trace.emerge), row('ordinary there', trace.ordinaryOut))
   return lines.join('\n')
 }

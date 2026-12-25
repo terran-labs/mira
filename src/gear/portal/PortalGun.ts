@@ -135,6 +135,8 @@ const _rayDir = { x: 0, y: 0, z: 1 }
 const _probeRay = new RAPIER.Ray(_rayOrigin, _rayDir)
 const _tmpPos = new THREE.Vector3()
 const _tmpMat = new THREE.Matrix4()
+/** A crossing's own move. Not scratch: it is handed on after the discs are laid again, which uses the scratch one. */
+const _crossTurn = new THREE.Matrix4()
 const _tmpRight = new THREE.Vector3()
 const _tmpUp = new THREE.Vector3()
 const _tmpNormal = new THREE.Vector3()
@@ -627,8 +629,8 @@ export class PortalGun implements System {
       (size <= 0 || (Math.abs(land.x - curr.x) < size * 0.45 && Math.abs(land.z - curr.z) < size * 0.45))
     for (let i = 0; i < 16; i++) if (!Number.isFinite(turn[i])) return false
 
-    _tmpMat.fromArray(turn)
-    vehicle.carryPose(_tmpMat)
+    _crossTurn.fromArray(turn)
+    vehicle.carryPose(_crossTurn)
     const out = vehicle.body.translation()
     this.syncWorldTransforms()
 
@@ -641,13 +643,13 @@ export class PortalGun implements System {
     this.burstSparks(exitLocal, to.slot, 24)
     emitDisturbance(exitLocal.p[0], exitLocal.p[1], exitLocal.p[2], 3.5, this.hooks.self(), DISTURBANCE_LASER)
     try { this.hooks.cue?.('portalTransit', _tmpSparkPos.set(out.x, out.y, out.z)) } catch { /* audio cue optional */ }
-    if (whole) this.view.pass(from, to, _tmpMat, vehicle.object)
+    if (whole) this.view.pass(from, to, _crossTurn, vehicle.object)
     // Where the turn put the entry's own plane: the exit's, moved out by any lead. The lens is
     // through once it is past that, which is also when it is clear of the rock a lead was for.
     const passed: PortalPose = lead > 0
       ? { p: [exitLocal.p[0] + exitLocal.n[0] * lead, exitLocal.p[1] + exitLocal.n[1] * lead, exitLocal.p[2] + exitLocal.n[2] * lead], n: exitLocal.n, up: exitLocal.up }
       : exitLocal
-    this.hooks.onTransit?.(_tmpMat, passed, whole)
+    this.hooks.onTransit?.(_crossTurn, passed, whole)
     return true
   }
 

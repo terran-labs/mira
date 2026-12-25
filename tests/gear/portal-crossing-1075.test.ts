@@ -22,6 +22,12 @@ const drives: { name: string; setup: CrossingSetup }[] = [
   // The view that stays on the near side until the lens itself has followed the vehicle through.
   { name: 'at speed, the view following through the opening', setup: { speed: 18, through: true, seconds: 2.5 } },
   { name: 'walking pace, the view following through the opening', setup: { speed: 1.5, through: true, seconds: 8 } },
+  // The player has turned the view and looks down on the vehicle. A view straight behind and level
+  // is also where a reset camera lands, so these are the drives that tell a carry from a reset: the
+  // first build handed the camera a matrix the gun had since reused, and only a browser showed it.
+  { name: 'at speed, the view turned 35 degrees round and looking down', setup: { speed: 18, orbit: { yaw: 35, pitch: -8 } } },
+  { name: 'walking pace, the view turned 35 degrees round and looking down', setup: { speed: 1.5, orbit: { yaw: 35, pitch: -8 } } },
+  { name: 'at speed, the turned view following through the opening', setup: { speed: 18, through: true, seconds: 2.5, orbit: { yaw: 35, pitch: -8 } } },
   { name: 'a crawl, straight in', setup: { speed: 0.4 } },
   { name: 'at speed, glancing: 65 degrees off', setup: { speed: 18, angle: 65 } },
   { name: 'through water a metre and a half deep', setup: { speed: 5, water: 1.5 } },
@@ -37,6 +43,8 @@ describe('a portal crossing has no jump in the vehicle or the camera (#1075)', (
       console.log(printCrossing(drive.name, trace))
       expect(trace.at, 'the vehicle crossed').toBeGreaterThan(2)
       const jolt = trace.jolt!, ordinary = trace.ordinary
+      // The camera is carried by the very move the vehicle made, to within a step of its own motion.
+      expect(trace.handed, 'the move handed to the camera').toBeLessThanOrEqual(ordinary.position * 2 + 0.02)
       for (const frame of trace.frames) expect(Number.isFinite(frame.p.lengthSq() + frame.cam.lengthSq() + frame.v.lengthSq())).toBe(true)
       // One step of the crossing is no rougher than an ordinary step of the same drive. The small
       // constants are a millimetre, a millimetre a frame and a hundredth of a degree: rounding, not feel.

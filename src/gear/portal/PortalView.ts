@@ -36,7 +36,7 @@ import { copyCurveState, rigidCurveMatrix } from '../../world/curve'
 import { cameraInLava, cameraInWater } from '../../world/water/daylight'
 import { portalViewSize } from './looks'
 import { PORTAL_RADIUS } from './portalMath'
-import { portalViewGate, type PortalMaterialRig } from './portalMesh'
+import { blankPicture, portalViewGate, type PortalMaterialRig } from './portalMesh'
 import { WINDOW_NEAR_MIN, WindowCamera, aimThroughOpening, carriedFrame, openingWindow, screenOnPlane, type PlaneBox } from './windowCamera'
 
 /** One end of a pair as it is drawn. */
@@ -116,6 +116,8 @@ export class PortalView implements SceneViewSource {
   private liveShare = 0
   private drawn = false
   private hidden: THREE.Mesh | null = null
+  /** The discs that read the picture. None may while it is drawn into: the GPU refuses a pass that reads what it writes. */
+  private readonly holding = new Set<PortalMaterialRig>()
   private readonly request: SceneViewRequest
   /** A crossing the frame is still drawn from before: the two ends, the turn it used and the vehicle. */
   private passage: { entry: PortalViewEnd; exit: PortalViewEnd; turn: THREE.Matrix4; hull: THREE.Object3D } | null = null
@@ -139,6 +141,9 @@ export class PortalView implements SceneViewSource {
       before() {
         // A portal inside the picture is gas, and the far end's own ring is the frame of the picture already.
         portalViewGate.value = 0
+        // Every disc reads the blank picture for this draw; the one asked for gets the new one back (sceneViewDrawn).
+        for (const rig of self.holding) rig.picture.value = blankPicture()
+        self.holding.clear()
         if (self.hidden) self.hidden.visible = false
         if (self.beyond) self.move(self.beyond, self.beyondBy)
       },
@@ -272,6 +277,7 @@ export class PortalView implements SceneViewSource {
     const asked = this.asked
     if (!asked) return
     if (asked.rig.picture.value !== picture) asked.rig.picture.value = picture
+    this.holding.add(asked.rig)
     if (this.live !== asked) {
       // The picture is now another opening's: the one that had it is gas again at once.
       if (this.live) this.live.rig.uView.value = 0
@@ -299,6 +305,8 @@ export class PortalView implements SceneViewSource {
   /** An opening was closed or moved to another pair: it holds no picture. */
   forget(end: PortalViewEnd): void {
     end.rig.uView.value = 0
+    end.rig.picture.value = blankPicture()
+    this.holding.delete(end.rig)
     if (this.live === end) this.live = null
     if (this.asked === end) this.asked = null
     if (this.passage && (this.passage.entry === end || this.passage.exit === end)) this.lose()

@@ -134,7 +134,7 @@ export function buildPortalGeometry(radius = PORTAL_RADIUS): THREE.BufferGeometr
 
 /** What a disc reads until a picture of its far side is drawn. */
 let blank: THREE.DataTexture | undefined
-function blankPicture(): THREE.DataTexture {
+export function blankPicture(): THREE.DataTexture {
   if (!blank) {
     blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
     blank.name = 'portal-no-picture'

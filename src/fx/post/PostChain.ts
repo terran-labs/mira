@@ -1263,7 +1263,7 @@ export class PostChain {
     this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined, undefined, volumeShare)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
     this.drewGraph = true
-    if (!this.covered && !this.cleanFrame) this.drawSceneViews(renderer, scene, camera, built)
+    if (!this.covered) this.drawSceneViews(renderer, scene, camera, built)
     try {
       const lowQuality = level !== undefined && level < 2
       const glassSelected = glassShaderSelected(this.isWebGPU(renderer), level)

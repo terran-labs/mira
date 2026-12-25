@@ -77,7 +77,8 @@ export class SceneViewPass {
       })
       for (let i = 0; i < target.textures.length; i++) {
         const to = target.textures[i], from = like.textures[i] ?? like.texture
-        to.name = i === 0 ? 'scene-view-color' : `scene-view-${from.name || i}`
+        // The frame's own names: a material built in this draw finds its outputs by them (MRTNode).
+        to.name = from.name
         to.colorSpace = from.colorSpace
         to.type = from.type
         to.format = from.format
