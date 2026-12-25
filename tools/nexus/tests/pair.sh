@@ -19,9 +19,10 @@ echo mine > "$H/mira-out/pair/note.txt"; sleep 0.1
 J pair-old capture pair old 9; J pair-new capture pair new 8; J other capture other old 7; J fast-old run fast old 6; J fast-new run fast new 5
 # The other Mac has the first half of a third pair, so the second waits here until that has come back.
 echo "{\"id\":\"lent-old\",\"kind\":\"v2\",\"type\":\"capture\",\"host\":\"m5\",\"branch\":\"x\",\"issues\":[],\"name\":\"lent\",\"args\":[\"old\",\"lent\",\"--\",\"true\"],\"added\":$N,\"started\":$N}" > "$H/mira-queue/running/lent-old.json"
-J lent-new capture lent new 4; J pair-3 capture pair new 1
+J lent-new capture Lent new 4; J pair-3 capture pair new 1  # `Lent`: one folder with `lent` on a disk that takes no notice of case
+( until [ -e "$H/mira-queue/running/pair-old.json" ]; do sleep 0.2; done; python3 -I "$NEW" list > "$H/list.txt" 2>/dev/null ) &
 HOME="$H" python3 -I "$NEW" lend m5 captures > "$H/lent.txt" 2>/dev/null; HOME="$H" python3 -I "$NEW" lend m5 captures >> "$H/lent.txt" 2>/dev/null
-python3 -I "$NEW" work --hours 0.007 --memory 60 > "$H/work.log" 2>&1
+python3 -I "$NEW" work --hours 0.007 --memory 60 > "$H/work.log" 2>&1; wait
 python3 -I - "$H" "$HERE" <<'PY'
 import importlib.util, json, sys, tarfile
 from pathlib import Path
@@ -42,6 +43,7 @@ checks = {
     'two of one name in the fast lane ran one after the other': {'fast-old', 'fast-new'} <= set(j) and not together('fast-old', 'fast-new'),
     'nothing starts here while the other Mac writes that folder': 'lent-new' not in j and (q / 'waiting/lent-new.json').exists(),
     'nor is the second half lent': 'lent-new' not in lent,
+    'the list says what it waits for': 'after lent-old, same folder' in next((l for l in (h / 'list.txt').read_text().splitlines() if l.startswith('waiting  lent-new')), ''),
     'the first one has its own pictures under out': old.get('out/look.png') == 'old' and old.get('out/deep/more.png') == 'old',
     'and what somebody had put there apart': old.get('earlier/note.txt') == 'mine' and 'out/note.txt' not in old,
     'the second one has only its own under out': [n for n in new if n.startswith('out/')] == ['out/look.png'] and new['out/look.png'] == 'new',

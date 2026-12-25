@@ -12,6 +12,9 @@ old() { find "$O/$1" $(ls "$R/$1.tgz" 2>/dev/null) -exec touch -h -t "$(date -v-
 pack() { echo log > "$H/log.txt"; tar -C "$O" -czf "$R/$1.tgz" -s "#^$1#out#" "$1"; echo "NEXUS CAPTURE DONE abc rc=0 wall=1s checkout=fresh out=$O/$1" > "$R/$1.txt"; }
 made() { mkdir -p "$O/$1/shots"; head -c 70000 /dev/urandom > "$O/$1/shots/a.png"; echo "$1" > "$O/$1/capture.log"; pack "$1"; old "$1"; }
 for n in whole young added changed shrunk none waits runs shots-before listed in-json by-var by-trim by-path by-pick by-star quoted beside cut broken inside open link-in; do made "$n"; done
+# In the archive of `whole` one file stands apart, because it lay in the folder before that job began (finish() in nexus-queue.py).
+X="$(mktemp -d)"; echo before > "$O/whole/older.txt"; cp -Rp "$O/whole" "$X/out"; mkdir "$X/earlier"; mv "$X/out/older.txt" "$X/earlier/"; echo log > "$X/log.txt"
+tar -czf "$R/whole.tgz" -C "$X" log.txt out earlier; old whole
 touch "$O/young/shots/a.png"                                                                # somebody works on it
 echo mine > "$O/added/judged.md"; old added                                                 # a file of a builder's own
 printf x | dd of="$O/changed/shots/a.png" bs=1 seek=65000 conv=notrunc 2>/dev/null; old changed  # the same size, one other byte
@@ -51,7 +54,7 @@ printf '#!/bin/bash\nexit 1\n' > "$H/bin/lsof"; chmod +x "$H/bin/lsof"; tidy > "
 ok 'nothing goes when lsof does not answer' 'grep -q "^removed 0 folders" "$H/deaf.txt" && grep -q "lsof did not answer.: 3" "$H/deaf.txt" && [ -d "$O/whole" ]'
 tidy > "$H/said.txt"
 ok 'one whose archive holds all of it goes' '[ ! -e "$O/whole" ]'
-ok 'and it can be had back as it was' 'mkdir "$O/whole" && tar -xzf "$R/$(awk -F"\t" "\$2 == \"whole\" { print \$5 }" "$Q/tidied.tsv")" -C "$O/whole" --strip-components 1 out && [ "$(cat "$O/whole/capture.log")" = whole ] && [ "$(stat -f %z "$O/whole/shots/a.png")" = 70000 ]'
+ok 'and it can be had back as it was' 'mkdir "$O/whole" && tar -xzf "$R/$(awk -F"\t" "\$2 == \"whole\" { print \$5 }" "$Q/tidied.tsv")" -C "$O/whole" --strip-components 1 && [ "$(cat "$O/whole/older.txt")" = before ] && [ ! -e "$O/whole/log.txt" ] && [ "$(cat "$O/whole/capture.log")" = whole ] && [ "$(stat -f %z "$O/whole/shots/a.png")" = 70000 ]'
 ok 'a link inside goes, and not what it points to' '[ ! -e "$O/inside" ] && [ "$(cat "$H/elsewhere/file")" = keep ]'
 for c in "young: a file in it is new" "added: a file is not in the archive" "changed: one byte is another" "shrunk: a file has another size" "link-in: a link is not in the archive" "none: it has no archive" \
   "waits: a waiting job names it" "runs: a running job writes it" "shots-before: a waiting job names it by a pattern" "listed: a script names it that a waiting job runs" "in-json: a .json list names it" "by-var: a list names it that is named with a variable" "by-trim: or with a command" "by-path: or by way of a variable for its folder" "by-pick: or with a choice" "by-star: or with a star" "quoted: with quotes in the middle" "beside: by way of the job's own folder" "cut: its archive is half written" \

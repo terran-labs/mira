@@ -353,13 +353,14 @@ def change(jid, without=(), **more):
 
 def writes_to(job):
     """The folder in ~/mira-out that a job writes, or None. A before and after pair is easily queued under one name, and two that ran side by side
-    left two equal archives of which nobody could say what showed which commit (join-night-863, 25 December 2026)."""
-    return job.get('name') or None if job.get('type') in ('capture', 'film', 'run', 'cost') else None
+    left two equal archives of which nobody could say what showed which commit (join-night-863, 25 December 2026). In lower case, because `Pair` and
+    `pair` are one folder on a disk that takes no notice of case."""
+    return (job.get('name') or '').lower() or None if job.get('type') in ('capture', 'film', 'run', 'cost') else None
 
 
 def folders_in_use(but=None):
-    """The folders that running jobs write, here or on another Mac, except that of the job `but`."""
-    return {writes_to(j) for j in jobs(RUNNING) if j.get('id') != but} - {None}
+    """The folders that running jobs write, here or on another Mac, except that of the job `but`: {folder: the job}."""
+    return {writes_to(j): j.get('id') for j in jobs(RUNNING) if j.get('id') != but and writes_to(j)}
 
 
 def taken(job, on='here'):
@@ -531,7 +532,7 @@ def needs_of(job, said):
     for n, tgz in ((n, line.split('\t')[4]) for n in gone[:5] for line in tidied.splitlines()[::-1] if line.split('\t')[1:2] == [n]):
         thin = re.sub(r'\.tgz$', nexus_keep.THIN, tgz)
         print(f'~/mira-out/{n} is gone and its archive has lost its pictures. The rest is in ~/mira-queue/results/{thin}, and its first file says how to make them again' if (RESULTS / thin).exists() and not (RESULTS / tgz).exists() else
-              f'~/mira-out/{n} is gone and its archive is {tgz}. Unpack it in the command itself: mkdir -p ~/mira-out/{n} && tar -xzf ~/mira-queue/results/{tgz} -C ~/mira-out/{n} --strip-components 1 out', file=sys.stderr)
+              f'~/mira-out/{n} is gone and its archive is {tgz}. Unpack it in the command itself: mkdir -p ~/mira-out/{n} && tar -xzf ~/mira-queue/results/{tgz} -C ~/mira-out/{n} --strip-components 1', file=sys.stderr)
         break
     return sorted({*(said or ()), *named} - {i for i in named if not there(i) and not comes(i)})
 
@@ -626,7 +627,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
         print(f'this run asks for {asks(job):.0f} s, so it waits in the ordinary line. With --limit {FAST_ASKS_S} or less it could take the fast lane' if asks(job) > FAST_ASKS_S
               else f'{several(job)} starts several programs side by side, so this run waits in the ordinary line. With && between them and no lone & it could take the fast lane', file=sys.stderr)
     twin = next((j['id'] for d in (RUNNING, WAITING) for j in jobs(d) if writes_to(job) and writes_to(j) == writes_to(job) and j['id'] not in (replaces, *(o['id'] for o in older))), None)
-    if twin:
+    if twin and kind != 'cost':  # no other job runs beside a cost run, whatever they are called
         print(f"{twin} writes ~/mira-out/{job['name']} too, so the two run one after the other. Compare their archives, ~/mira-queue/results/<id>.tgz, and not that folder. A name for each, such as {job['name']}-before, lets them run together", file=sys.stderr)
     if waits_for_night(job):
         why = '' if night or alone(job) else f' (it asks for {asks(job):.0f} s; {LONG_S} or less runs by day and is stopped there)'
@@ -684,8 +685,9 @@ def show():
         print(f"done     {j['id']}  rc={j.get('rc')}  {last_line(j)}")
     for j in jobs(RUNNING):
         print(f"running  {j['id']}  {j.get('name', '')}  {(time.time() - j['started']) / 60:.0f} min{', fast lane' if j.get('fast') else ''}{', on the ' + j['host'].upper() if j.get('host') else ''}" if 'started' in j else f"running  {j['id']}")
+    written = folders_in_use()
     for i, j in enumerate(order, 1):
-        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{who_marked(j)}{', alone' if alone(j) else ''}{', only on another Mac' if j.get('away') else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
+        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{who_marked(j)}{f', after {written[writes_to(j)]}, same folder' if writes_to(j) in written else ''}{', alone' if alone(j) else ''}{', only on another Mac' if j.get('away') else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
     held = sum(map(waits_for_night, order))
     left, ours = ({k: sum(j['type'] == k for j in some) for k in MOST} for some in (order, [j for j in order if not j.get('away') and not waits_for_night(j)]))
     minutes = max([ours[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + ours['cost'] * MINUTES['cost'] if order else 0
@@ -856,7 +858,8 @@ def lend(host, kind):
         return
     its = note_of(host).get('lane') if note_of(host).get('lane') in issues_away() else None
     here = {lane(j) for j in jobs(RUNNING) + ended(SAME_PLACE_S) if j.get('type') == 'capture' and not j.get('host') and 'started' in j}
-    can = [j for j in in_order()[0] if may_be_lent(j, kind) and not waits_for_night(j)]
+    written = folders_in_use()
+    can = [j for j in in_order()[0] if may_be_lent(j, kind) and not waits_for_night(j) and writes_to(j) not in written]
     wanted = {'#' + i for i in listed('away')}  # the coordinator's list of issues that go there first
     free = [j for j in can if lane(j) not in here | issues_away()]
     for job in can if kind == 'run' else [j for j in can if lane(j) in wanted or j.get('away')] + [j for j in can if lane(j) == its] + free:

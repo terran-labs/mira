@@ -15,7 +15,9 @@ The archive is read to its end first: one that is cut off or damaged fails its o
 has a removed folder is written in ~/mira-queue/tidied.tsv. To get one back, as long as its archive has its pictures:
 
     grep '<name>' ~/mira-queue/tidied.tsv      # when, name, files, bytes, archive
-    mkdir -p ~/mira-out/<name> && tar -xzf ~/mira-queue/results/<id>.tgz -C ~/mira-out/<name> --strip-components 1 out
+    mkdir -p ~/mira-out/<name> && tar -xzf ~/mira-queue/results/<id>.tgz -C ~/mira-out/<name> --strip-components 1
+
+Without the word `out` at its end: what lay in the folder before that job began is under `earlier/` in the archive, and comes back too.
 
 A build in ~/mira-builds goes too, because nexus-build.sh makes it again from its commit: when it is two hours old (`builds_hours`), when ten
 newer ones that nobody names are there (`builds_most`), or, the oldest first, while all of them take more than 8 GiB (`builds_gib`). The limits
