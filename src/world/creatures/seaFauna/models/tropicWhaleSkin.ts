@@ -11,14 +11,14 @@ const lip = color(0x47343b), pearl = color(0xb8c9c7), rim = color(0x233441)
 
 export const eye = {
   x: 9.64, y: -.16, z: 2.479, radius: .295, inset: .203,
-  upper: .119, lower: .121,
+  upper: .092, lower: .105,
   outward: new THREE.Vector3(.228, -.138, 1).normalize(),
 }
 // The globe's centre in the right half of the head. Mirror across the cheek.
 const centre = new THREE.Vector3(eye.x, eye.y, eye.z).addScaledVector(eye.outward, -eye.inset)
 
 function opening(dx: number) {
-  return Math.max(.18, Math.max(0, 1 - (dx / .179) ** 2) ** .76)
+  return Math.max(.18, Math.max(0, 1 - (dx / .139) ** 2) ** .65)
 }
 
 function mouth(x: number) {
@@ -89,7 +89,10 @@ function socket(p: THREE.Vector3, dx: number, dy: number) {
   const d = abs(dy) - opening(dx) * (dy > 0 ? eye.upper : eye.lower)
   const mound = .077 * bell(dx / .472) * bell((dy - .046) / .257)
   const brow = .037 * bell(dx / .37) * bell((dy - .204 + .43 * dx * dx) / .112)
-  const fold = .024 * bell((d - .065) / .028) * bell(dx / .286)
+  // Let the fold end with the lid. A long crease trailing back along
+  // the body hangs vertically below the eye as soon as the head lifts.
+  const arc = Math.hypot(dx * .78, dy)
+  const fold = .015 * bell((arc - .166) / .026) + .009 * bell((arc - .222) / .037)
   const base = abs(p.z) + mound + brow - fold
   const round = eye.radius ** 2 - (p.x - centre.x) ** 2 - (p.y - centre.y) ** 2
   // Past the exposed cap, continue along its tangent. Clamping the
@@ -102,12 +105,9 @@ function socket(p: THREE.Vector3, dx: number, dy: number) {
   const blend = Math.max(0, .062 - abs(rim - base))
   const cheek = Math.max(rim, base) + blend * blend / (.062 * 4)
   const edge = -.027 + .056 * smooth(d, -.018, .014)
-  const lid = .016 * bell((d - .028) / .025) * bell(dx / .198)
-  const follow = (1 - smooth(d, .012, .052)) * (1 - smooth(abs(dx), .144, .195))
-  const wrinkle = smooth(-dx, .135, .22) * (1 - smooth(-dx, .27, .51))
-  const a = dy + .08 + .13 * dx
-  const folds = bell(a / .021) + .74 * bell((a + .087) / .025)
-  p.z = Math.sign(p.z) * (lerp(cheek, globe + edge, follow) + lid - .018 * wrinkle * folds)
+  const lid = .024 * bell((d - .031) / .031) * bell(dx / .152)
+  const follow = (1 - smooth(d, .012, .052)) * (1 - smooth(abs(dx), .088, .136))
+  p.z = Math.sign(p.z) * (lerp(cheek, globe + edge, follow) + lid)
 }
 
 // Five valleys run along fixed meridians. Cut them into the throat so the ridges between
@@ -155,8 +155,12 @@ export function skin(seed: number): Paint {
     const coat = mix(ivory, chine, smooth(coast, -.69, -.34))
     const eddy = sin(x * 1.9 + z * 2 + phase) * cos(y * 3.2 + sin(x + z))
     const cloud = cos(x * 3.2 - y * 2.1 + eddy) * sin(3.4 * z + eddy * 2)
-    const grain = sin(x * 143 + 59 * z) * sin(y * 127 + phase + 43 * x)
-    coat.multiplyScalar(1 + .072 * eddy + .044 * cloud + .036 * grain - .34 * pleat(x, top))
+    // Let broad, unequal patches trail along the spine. Leave only
+    // the lengthwise pleats on the underside of the jaw.
+    const bend = sin(.86 * x + phase + .57 * sin(2.7 * y + z))
+    const patch = sin(4.8 * y + bend + .83 * x + .67 * z) + .53 * cos(2.1 * x - 3 * z + .85 * bend)
+    const blotch = .064 * patch + .041 * eddy + .019 * cloud
+    coat.multiplyScalar(1 + blotch * smooth(top, -.63, -.14) - .34 * pleat(x, top))
 
     // Pale healed tracks across the shoulder and behind the cheek.
     const scar = x - (3.6 + 1.7 * seed) - top * 1.4 + .14 * cos(top * 5)
@@ -167,11 +171,10 @@ export function skin(seed: number): Paint {
     const dx = x - eye.x, dy = y - eye.y
     if (abs(dx) < .52 && abs(dy) < .32) {
       const d = abs(dy) - opening(dx) * (dy > 0 ? eye.upper : eye.lower)
-      const edge = 1 - smooth(abs(dx), .147, .219)
+      const edge = 1 - smooth(abs(dx), .096, .151)
       coat.lerp(rim, edge * (.71 * bell(d / .024) + .21 * bell(dy / .012)))
-      const wrinkles = bell((dy + .08 + .13 * dx) / .026) + .7 * bell((dy + .167 + .13 * dx) / .029)
-      const tail = smooth(-dx, .13, .23) * (1 - smooth(-dx, .28, .51))
-      coat.multiplyScalar(1 - .33 * edge * bell((d - .061) / .024) - .28 * tail * wrinkles)
+      const arc = Math.hypot(dx * .78, dy)
+      coat.multiplyScalar(1 - .32 * bell((arc - .166) / .026) - .17 * bell((arc - .222) / .037))
       coat.lerp(pearl, .14 * edge * bell((d - .025) / .019))
     }
     const smile = smooth(x, 9.31, 9.56) * (1 - smooth(x, 13.96, 14))

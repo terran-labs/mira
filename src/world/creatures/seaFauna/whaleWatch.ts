@@ -20,6 +20,7 @@ const { PI, cos, sin, hypot, atan2, min, max } = Math
 const { lerp, clamp } = THREE.MathUtils
 const turn = (from: number, to: number) => atan2(sin(to - from), cos(to - from))
 export interface WatchSky { dark: number; target: THREE.Vector3 }
+export const WHALE_NOTICE = 42
 
 /** Use the same projection as Environment at the site, never the camera's hour.
  * In the gap between visible worlds, trace the hour circle. */
@@ -105,7 +106,7 @@ export class WhaleWatch {
     const vx = guest?.vx ?? 0, vz = guest?.vz ?? 0
     const gx = guest ? wrapDelta(x, guest.x, size) : 0, gz = guest ? wrapDelta(z, guest.z, size) : 0
     const speed = hypot(vx, vz)
-    const visit = guest && !calf ? (1 - smooth(hypot(gx, gz, guest.y - sea), 18, 42)) * (1 - smooth(speed, 3, 7)) : 0
+    const visit = guest && !calf ? (1 - smooth(hypot(gx, gz, guest.y - sea), 18, WHALE_NOTICE)) * (1 - smooth(speed, 3, 7)) : 0
     if (this.interest < .02 && visit > 0) {
       // Pick the nearer eye once. Passing across the bow cannot flip a roll.
       const yaw = Number.isFinite(this.facing.angle) ? this.facing.angle : -arc - PI / 2

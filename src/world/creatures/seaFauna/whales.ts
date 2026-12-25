@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { positionWorld, uniform } from 'three/tsl'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
-import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import type { TerrainData } from '../../terrain/generate'
@@ -10,14 +10,13 @@ import { liquidWaveOffset } from '../../water/liquidWaves'
 import { SEA_BODY } from '../../water/localSurface'
 import { surfaceOffsetNode } from '../../water/sideOfSurface'
 import { bodyFoam, bodySplash } from '../../water/splash'
-import type { WildlifeVisitor } from '../../wildlifeRegistry'
 import type { SwimSea } from '../swim/plan'
 import { FaunaBatch, HORIZON_ROOM } from '../worldFauna/batch'
 import { randomStream, smooth } from '../worldFauna/sculpt'
 import { buildTropicWhale } from './models/tropicWhale'
 import { seaSkin } from './skin'
 import { findWhaleSite, WHALE_REACH, type WhaleSite } from './whaleSite'
-import { WhaleSky, WhaleWatch } from './whaleWatch'
+import { WHALE_NOTICE, WhaleSky, WhaleWatch } from './whaleWatch'
 
 /** Borrowed until the next update. Coordinates are in the camera's world
  * tile. Breath is the actual paired vent opening, zero under a wave. */
@@ -58,6 +57,7 @@ export class GreatWhales {
   private readonly velocity = new THREE.Vector3()
   private water?: SwimSea
   private length = 0
+  private planned = false
   site: WhaleSite | null = null
 
   constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea, private readonly game?: object) {
@@ -78,6 +78,7 @@ export class GreatWhales {
   }
 
   hide() {
+    this.planned = false
     for (const a of this.family) { a.root.visible = false; a.batch.sync() }
   }
 
@@ -85,6 +86,7 @@ export class GreatWhales {
     this.settle(water)
     const site = this.site, size = this.data.size
     if (!site || !seaSettled()) { this.hide(); return }
+    this.planned = true
     const sea = water.sea, sky = this.sky.at(site, size, t)
     let guide = this.family[0].watch
     let guest: WorldPerson | undefined, best = Infinity
@@ -136,7 +138,7 @@ export class GreatWhales {
         // The entry rings have already dispersed by the long hold. Let
         // the moving water leave small separate patches around the neck.
         // Distribute them in time, skipping missed beats after a cut.
-        if (this.game && dt > 0 && elapsed > 0 && elapsed < .5 && detail < 18 && watch.lift > .84) {
+        if (this.game && dt > 0 && elapsed > 0 && elapsed < .5 && detail < 18 && watch.lift > .75) {
           const now = Math.floor(t * 32)
           const from = Math.max(now - 3, Math.floor(voice.seconds * 32))
           for (let i = from + 1; i <= now; i++) {
@@ -145,7 +147,7 @@ export class GreatWhales {
             const wave = sea + liquidWaveOffset(SEA_BODY, this.at.x, this.at.z, site.depth)
             if (!model.waterline(this.at, angle, wave)) continue
             this.at.y = wave
-            bodyFoam(this.game, this.at, scale * (.93 + .21 * Math.cos(7 * angle)))
+            bodyFoam(this.game, this.at, scale * smooth(watch.lift, .75, .84) * (.93 + .21 * Math.cos(7 * angle)))
           }
         }
         const breath = watch.breath * smooth(vent.y - surface, 0, .22)
@@ -157,13 +159,18 @@ export class GreatWhales {
     }
   }
 
-  wildlife(visit: WildlifeVisitor) {
-    for (const { root, watch, model } of this.family) if (root.visible) {
-      // The horizon anchor can be metres above the actual chest.
-      const { x, z } = root.position
-      const radius = WHALE_REACH * model.root.scale.x
-      visit(x, watch.position.y, z, radius, radius + 4, 'great-whales',
-        watch.index === 2 ? 'a great whale calf' : 'a great whale', true)
+  wildlife(visit: (x: number, y: number, z: number, radius: number, buffer: number,
+    id: string, label: string, admirable: boolean, notices: number) => void) {
+    if (!this.planned || !this.site) return
+    // The watch follows the plan even beyond draw range. Search wants
+    // the chest on the planet, independent of the camera's world tile.
+    const size = this.data.size
+    for (const { watch } of this.family) if (watch.clear) {
+      const { x, y, z } = watch.position
+      const calf = watch.index === 2
+      const radius = WHALE_REACH * this.site.scale * (calf ? .25 : 1)
+      visit(wrapCoord(x, size), y, wrapCoord(z, size), radius, radius + 4, 'great-whales',
+        calf ? 'a great whale calf' : 'a great whale', true, calf ? 0 : WHALE_NOTICE)
     }
   }
 

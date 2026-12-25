@@ -117,9 +117,9 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     .mul(exposure).mul(mix(float(.5), float(.33), night))
 
   // These marks follow the unbent skin, not the water or the camera.
-  const warp = sin(p.x.mul(7).add(p.y.mul(13))).mul(sin(z.mul(17).sub(p.x.mul(4))))
-  const grain = sin(p.x.mul(19).add(p.y.mul(7)).add(warp.mul(2)))
-    .mul(sin(p.y.mul(26).add(z.mul(11)).add(warp))).add(warp).mul(.5)
+  const warp = sin(p.x.mul(1.41).add(p.y.mul(3.1)).add(sin(z.mul(5.2))))
+  const grain = sin(p.x.mul(.92).add(p.y.mul(7.6)).add(warp.mul(1.5))).add(warp).mul(.5)
+    .mul(smoothstep(-.37, .2, p.y))
   const trace = p.y.add(p.x.sub(9.1).mul(.24)).sub(.4).add(grain.mul(.014))
   const scar = smoothstep(.003, .021, trace.abs()).oneMinus()
     .add(smoothstep(.002, .014, trace.add(.09).abs()).oneMinus().mul(.54))
@@ -127,7 +127,7 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const down = p.y.negate().max(.01)
   const valley = cosine(atan(z, down).mul(16)).mul(.5).add(.5)
   const grooves = smoothstep(.68, 1, down).mul(valley.mul(valley))
-  const detail = grain.mul(.32).sub(grooves.mul(.36)).mul(close).add(1)
+  const detail = grain.mul(.085).sub(grooves.mul(.36)).mul(close).add(1)
   // The level of the live swell sweeps the narrow reflections across the
   // curved cheek. The last hand's breadth above it carries a wet film.
   const turn = normalView.x.add(sin(air.mul(1.62).add(p.y.mul(3))).mul(.033))
@@ -150,7 +150,7 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const jaw = p.y.add(.76).sub(smoothstep(9.22, 14, p.x).oneMinus().mul(.165))
     .sub(smoothstep(9.26, 10.48, p.x).oneMinus().mul(.065))
   const mouth = smoothstep(.012, .058, jaw.abs()).oneMinus().mul(smoothstep(9.25, 9.54, p.x))
-  const marks = vec3(.008, .013, .015).mul(scar.mul(.33).add(grain.add(1).mul(.078))).mul(close)
+  const marks = vec3(.008, .013, .015).mul(scar.mul(.31).add(grain.mul(.024).add(.068))).mul(close)
   const film = contact.mul(.53).add(mouth.mul(.76)).mul(close).oneMinus().max(.15)
   const fill = bounce.mul(detail).add(wet).add(marks).mul(film).mul(night)
     .mul(smoothstep(.31, .48, p.length())).mul(smoothstep(-.14, .02, air))

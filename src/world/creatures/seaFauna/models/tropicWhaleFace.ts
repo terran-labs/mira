@@ -8,7 +8,7 @@ import { eye } from './tropicWhaleSkin'
 const { PI, sin, cos } = Math
 const { lerp, clamp } = THREE.MathUtils
 const { radius } = eye
-const pupil = color(0x100e16), umber = color(0x48241a), honey = color(0x9f5d30)
+const pupil = color(0x100e16), umber = color(0x311c19), honey = color(0x80522e)
 const sclera = color(0xb7a995), wet = color(0xeafaff), ink = color(0x1b2532)
 const crown = color(0x233e56)
 
@@ -63,7 +63,7 @@ function globe(n: number, phase: number, near: boolean) {
       a += start
       const x = r * cos(a), y = r * sin(a)
       const ray = .58 + .22 * sin(17 * a + phase) + .18 * cos(29 * a - phase)
-      const gold = ray * (1 - smooth(angle, .3, .51))
+      const gold = ray * smooth(angle, .32, .44) * (1 - smooth(angle, .465, .51))
       const iris = mix(umber, honey, gold).lerp(pupil, smooth(angle, .45, .525))
       const white = mix(sclera, ink, .31 + .69 * smooth(angle, .67, .99))
       const shade = angle < .28 ? pupil.clone() : iris.lerp(white, smooth(angle, .56, .705))
@@ -71,8 +71,8 @@ function globe(n: number, phase: number, near: boolean) {
       const glint = near ? Math.exp(-((distance / .015) ** 2)) : n > 7 ? 1 - smooth(distance, .009, .042) : 0
       shade.lerp(wet, glint)
       // Keep the black pupil. The warm reflection lies low on the iris.
-      const rim = smooth(angle, .25, .34) * (1 - smooth(angle, .45, .54))
-      const amber = rim * (.55 + .45 * ray) * (.65 - .35 * sin(a))
+      const rim = smooth(angle, .35, .455) * (1 - smooth(angle, .47, .53))
+      const amber = (.036 + .45 * rim) * (.55 + .45 * ray) * (.65 - .35 * sin(a))
       lens.point(x, y, radius * cos(angle), shade, glint, amber)
     })
   }

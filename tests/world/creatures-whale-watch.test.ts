@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { findWhaleSite, WHALE_DEPTH, WHALE_RADIUS } from '../../src/world/creatures/seaFauna/whaleSite'
-import { WhaleWatch } from '../../src/world/creatures/seaFauna/whaleWatch'
+import { WHALE_NOTICE, WhaleWatch } from '../../src/world/creatures/seaFauna/whaleWatch'
 import { GreatWhales } from '../../src/world/creatures/seaFauna/whales'
 import { eye } from '../../src/world/creatures/seaFauna/models/tropicWhaleSkin'
 import type { TerrainData } from '../../src/world/terrain/generate'
@@ -78,6 +78,28 @@ it('travels with a slow parallel boat without ducking the eye below the water', 
   expect(w.position.x - start.x).toBeCloseTo(boat.vx * 8)
   const cheek = new THREE.Vector3(eye.x, eye.y, eye.z).applyQuaternion(w.turn).add(w.position)
   expect(cheek.y).toBeGreaterThan(boat.y)
+})
+
+it('lets Search find the family beyond draw range and keeps a parked visitor beside an adult', () => {
+  const family = new GreatWhales(data, new THREE.Group(), true, sea)
+  const site = family.site!, camera = new THREE.Vector3(site.x + data.size / 2, 1, site.z)
+  const places = () => {
+    const seen: number[][] = []
+    family.wildlife((x, y, z, _r, _b, _id, _label, _a, notices) => seen.push([x, y, z, notices]))
+    return seen
+  }
+  try {
+    family.update(sea, 20, 0, camera, 1, [])
+    const far = places()
+    expect(far.map(p => p[3])).toEqual([WHALE_NOTICE, WHALE_NOTICE, 0])
+    camera.set(site.x, 1, site.z)
+    family.update(sea, 20, 0, camera, 1, [])
+    expect(places()).toEqual(far)
+    family.hide()
+    expect(places()).toEqual([])
+  } finally {
+    family.dispose()
+  }
 })
 
 it('keeps foam during a hold without replaying an entry or frothing on pause', () => {

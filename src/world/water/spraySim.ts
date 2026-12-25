@@ -1291,7 +1291,7 @@ export class SpraySim {
   /** A patch of the breach collar. Use spare droplet slots so a swimmer
    * cannot evict an entry ring or pre-empt a vehicle landing. */
   bodyFoam(x: number, y: number, z: number, radius: number) {
-    if (this.rippletCount >= this.cap.ripplets || !(radius > 0 && Number.isFinite(radius + x + y + z))) return
+    if (this.rippletCount >= Math.floor(this.cap.ripplets / 2) || !(radius > 0 && Number.isFinite(radius + x + y + z))) return
     const o = this.rippletCount++ * R, q = this.ripplets
     q[o + RX] = x; q[o + RY] = y + WAKE_LIFT; q[o + RZ] = z
     q[o + RAGE] = 0; q[o + RLIFE] = 1.15; q[o + RSIZE] = radius
@@ -1303,7 +1303,15 @@ export class SpraySim {
     if (!this.cap.ripplets || !Number.isFinite(x + y + z)) return
     let i: number
     if (this.rippletCount < this.cap.ripplets) i = this.rippletCount++
-    else { i = this.rippletNext; this.rippletNext = (this.rippletNext + 1) % this.cap.ripplets }
+    else {
+      // Preserve a large, fading patch while smaller drop marks can
+      // recycle. At most half of these slots hold a patch.
+      i = this.rippletNext
+      for (let k = 0; k < this.cap.ripplets && this.ripplets[i * R + RSOFT] === 3; k++) {
+        i = (i + 1) % this.cap.ripplets
+      }
+      this.rippletNext = (i + 1) % this.cap.ripplets
+    }
     const o = i * R, q = this.ripplets
     q[o + RX] = x; q[o + RY] = y + WAKE_LIFT; q[o + RZ] = z; q[o + RAGE] = 0; q[o + RLIFE] = .6 + Math.min(.6, size * 6)
     q[o + RSIZE] = Math.max(.2, Math.min(.6, size * 4)); q[o + RSTRENGTH] = Math.min(.35, .12 + size); q[o + RSOFT] = 2
