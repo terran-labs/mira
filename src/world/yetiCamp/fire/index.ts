@@ -44,11 +44,12 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0 }: CampFire
   const uv = vec2(positionLocal.x.add(positionLocal.y.mul(.53)), positionLocal.z.sub(positionLocal.y.mul(.79)))
   // fireNoise returns one value. Leaving it untyped selects TSL's colour multiply.
   const grain: THREE.Node<'float'> = fireNoise(uv.mul(34))
-  const fissure = grain.sub(.46).abs().mul(7).clamp()
+  const fissure = grain.sub(.46).abs().mul(-13).add(1).clamp()
   fuel.colorNode = vec3(grain.mul(.42).add(.79))
   const breath = sin(gas.clock.mul(3.9).add(coal.y)).mul(.22).add(.84)
-  const hot = coal.x.mul(breath).mul(gas.look.w.mul(.65).add(1)).mul(fissure.mul(-1.03).add(1.38))
-  fuel.emissiveNode = light.warmth.add(vec3(hot.mul(2.5), hot.mul(hot).mul(.56), hot.mul(.027)))
+  // A black crust between seams. The hottest parts of a split turn yellow.
+  const hot = coal.x.mul(breath).mul(gas.look.w.mul(.65).add(1)).mul(fissure).clamp()
+  fuel.emissiveNode = light.warmth.add(vec3(hot.mul(2.25), hot.mul(hot.mul(.99).add(.42)), hot.mul(.008)))
 
   const pool = snowPool(ground, seed, light.tint)
   pool.name = 'Hearth light on snow'
