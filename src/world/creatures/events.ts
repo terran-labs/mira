@@ -54,6 +54,11 @@ export function resetCreatureEvents(list: readonly CreatureEvent[] = []): void {
   for (const e of list) receiveCreatureEvent(e)
 }
 
+/** Whoever draws this animal has forgotten what it was doing: its records are told again, as to somebody who has just come. */
+export function retellCreatureEvents(plan: number, group: number, member: number): void {
+  for (const entry of live.get(creatureKey({ plan, group, member })) ?? []) entry.taken = false
+}
+
 /**
  * The record for this animal not yet taken and not yet over at room time `now`, marked taken:
  * building a trip searches the ground, so each record is tried once.

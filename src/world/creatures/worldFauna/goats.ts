@@ -25,7 +25,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, wayAhead, type BubbleRide, type Companion, type Heading, type Place, type Rammer } from '../bubbleRide'
 import type { CastFamily, CastMember } from '../cast'
-import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from '../events'
+import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retellCreatureEvents, type CreatureTripState } from '../events'
 import { followGaze, type Gaze } from '../gaze'
 import { shadeGeometry } from '../groundShade'
 import { heedVehicle } from '../makeWay'
@@ -257,8 +257,9 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
     }
   }
 
-  /** Forget every trip it was on or was waiting out, all of them kept in the room's time. */
+  /** Forget every trip it was on or was waiting out, all of them kept in the room's time. One the room still has it on is taken up again. */
   const forgetTrips = (goat: Goat) => {
+    retellCreatureEvents(CREATURE_PLANS.alpineGoats, band, flock.indexOf(goat))
     goat.trip = goat.pending = undefined
     goat.visitor = goat.settled = goat.aside = goat.tripEnd = undefined
   }
