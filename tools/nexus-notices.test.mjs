@@ -143,6 +143,30 @@ test('a job without a thread, an archived thread and an account that is out are 
   queue([], 24); vorteo(); late('loading'); assert.match(turn(), /waits/); late('available'); turn(); assert.deepEqual([messages().length, messages().at(-1).to], [4, id(6)])
 }))
 
+// Bug this guards: a rule for fewer messages also swallows a failure, outlives its end, or lets a thread sleep on that waits for a pass.
+test('what passed can be left out for one thread or until a date for everyone, but never a failure, a suite or a job somebody waits for', () => world(({ out, queue, thread, turn, messages, start }) => {
+  const told = () => messages().map((m) => [m.to, m.text.filter((l) => l.startsWith('Job')).map((l) => Number(l.split('-')[1]))]), note = () => messages().at(-1).text.at(-1)
+  const rules = (rule) => writeFileSync(join(out, 'quiet.json'), typeof rule === 'string' ? rule : JSON.stringify(rule)), until = (ms) => new Date(Date.now() + ms).toISOString()
+  for (const n of [1, 2, 3, 4]) thread(n)
+  start()
+  rules({ [id(1)]: { never: ['list'], redOnly: true }, [id(3)]: { never: 'x-22', redOnly: 'no' } })
+  queue([job(11, id(1), { name: 'list' }), job(12, id(1), { name: 'list', rc: 1 }), job(13, id(1)), job(14, id(1), { rc: 1 }), job(15, id(1), { rc: 'time limit' }), job(16, id(1), { doubt: ' Tests  1 failed' }), job(17, id(1), { type: 'suite', name: '' }), job(18, id(1), { name: 'x-wake' }),
+    job(21, id(2), { name: 'list' }), job(22, id(3))], 30)
+  const said = turn()
+  assert.deepEqual(told(), [[id(1), [14, 15, 16, 17, 18]], [id(2), [21]], [id(3), [22]]])
+  for (const [n, why] of [[11, 'asked never to hear'], [12, 'asked never to hear'], [13, 'it passed, and']]) assert.match(said, new RegExp(`Skipped 1224-${n}-run-aaaaaaaaa: .*${why}`))
+  assert.doesNotMatch(note(), /Until/)
+  rules({ everyone: { redOnly: true, until: until(3_600_000) }, [id(3)]: { redOnly: false }, [id(4)]: { nothing: true, until: until(3_600_000) } })
+  queue([job(31, id(2)), job(32, id(2), { rc: 1 }), job(33, id(3)), job(34, id(1), { name: 'list' }), job(35, id(4), { rc: 1 })], 40)
+  assert.match(turn(), /Skipped 1224-35-run-aaaaaaaaa: its thread asked to hear nothing until/)
+  assert.deepEqual(told().slice(3), [[id(2), [32]], [id(3), [33]]]); assert.match(note(), /^Until .* a job that passed is told only when it is a suite or its name ends in -wake\.$/)
+  rules({ [id(4)]: { nothing: true, until: until(-1000) } }); queue([job(36, id(4))], 81); turn(); assert.deepEqual(told().at(-1), [id(4), [36]])
+  for (const [n, rule] of [[91, { everyone: { redOnly: true, until: until(-1000) } }], [92, { everyone: { redOnly: true } }], [93, '{ half']]) {
+    rules(rule); queue([job(n, id(2))], n); const log = turn()
+    assert.deepEqual(told().at(-1), [id(2), [n]]); assert.equal(/quiet\.json could not be read/.test(log), n === 93)
+  }
+}))
+
 test('at most 10 messages leave in a minute and 12 jobs in a message, and the rest follow', () => world(({ out, queue, thread, turn, messages, record, start }) => {
   for (let n = 1; n <= 13; n++) thread(n)
   start(); queue([...Array.from({ length: 13 }, (_, i) => job(i + 1, id(i + 1))), ...Array.from({ length: 14 }, (_, i) => job(100 + i, id(1)))], 60)

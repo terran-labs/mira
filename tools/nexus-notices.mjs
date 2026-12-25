@@ -27,6 +27,14 @@
 // words that call it a possible repeat (the coordinator, that night). A repeat is never repeated. A restart is seen by the
 // start time in Vorteo's own record, which does not change when only its worker crashes: those are not seen here.
 //
+// Fewer messages: every one makes a thread read its whole memory again, and that uses up its account. quiet.json beside the
+// log says who hears less, and is read anew in every turn:
+//   { "everyone": { "redOnly": true, "until": "2026-12-27T08:00:00-08:00" }, "<thread id>": { "redOnly": false, "never": ["<job name>"] } }
+// `redOnly` leaves out what passed, except a suite and a job whose name ends in -wake: that is how a thread says that it
+// sleeps until this one has ended. What a thread has for itself goes before what holds for everyone. `never` names jobs a
+// thread is never told about, and { "nothing": true, "until": "..." } rests it from all of them, failures too. Without the
+// file, and after `until`, everything is told.
+//
 // While a release holds this Mac no turn does anything. The jobs of that time are told afterwards, and the log says how
 // late each message was.
 //
@@ -77,18 +85,30 @@ export function untold(job) {
   return ['dropped', 'replaced'].includes(job.rc) && own ? `${job.rc}, and the queue names no other thread as the cause` : null
 }
 
+/** Whether what passed is left out for everyone now. A rule without a readable end does not hold: nobody would notice it. */
+const quietNow = (quiet) => quiet?.everyone?.redOnly === true && Date.now() < Date.parse(quiet.everyone.until)
+
+/** Why quiet.json says not to tell the thread that queued this job, or null. */
+export function unwanted(job, quiet) {
+  const own = quiet && Object.hasOwn(quiet, job.by) ? quiet[job.by] : null
+  if (own?.nothing === true && Date.now() < Date.parse(own.until)) return `its thread asked to hear nothing until ${when(Date.parse(own.until))}`
+  if (Array.isArray(own?.never) && own.never.includes(job.name)) return 'its thread asked never to hear of this job'
+  if (!(typeof own?.redOnly === 'boolean' ? own.redOnly : quietNow(quiet))) return null
+  return job.rc === 0 && !job.doubt && job.type !== 'suite' && !/-wake$/.test(job.name ?? '') ? 'it passed, and only red ones, suites and names ending in -wake are told' : null
+}
+
 const ENDINGS = { dropped: 'was withdrawn by another thread', replaced: 'gave way to a newer job of another thread', stale: 'was skipped, because its branch has moved on', undone: 'was given up after another Mac failed at it three times',
   unmeasured: 'measured nothing, because the load was too high', 'time limit': 'was stopped at its time limit', interrupted: 'was lost, because its worker died twice' }
 
 /** One message about the jobs of one thread, all of them new or all of them told before. */
-export function notice(jobs) {
+export function notice(jobs, quiet) {
   return [jobs[0].again ? AGAIN + FIRST : FIRST, ...jobs.flatMap((job) => {
     const what = [only(/^[\w-]{1,20}$/, job.type), only(/^[\w.-]{1,80}$/, job.name)].filter(Boolean).join(' '), commit = only(/^[0-9a-f]{7,40}$/, job.commit)?.slice(0, 9), path = only(/^\/[\w./~+-]{1,300}$/, job.log) ?? only(/^\/[\w./~+-]{1,300}$/, job.result)
     const how = Number.isInteger(job.rc) ? `ended with exit code ${job.rc}` : ENDINGS[job.rc] ?? `ended as ${quoted(job.rc, 40)}`
     return ['', `Job ${job.id}${what && ` (${what})`}${commit ? ` on commit ${commit}` : ''}${job.host === 'm5' ? ', run by the M5,' : ''} ${how}${job.finished > 0 ? ` at ${when(job.finished * 1000)}` : ''}.`,
       path && `Output on Nexus: ${path}`, job.line && `Result line, quoted from its log: ${quoted(job.line)}`,
       job.rc === 0 && job.doubt && `Exit code 0 is not a pass here. Its log also says: ${quoted(job.doubt)}`]
-  })].filter((line) => line !== null && line !== undefined && line !== false).join('\n')
+  }), ...(quietNow(quiet) ? ['', `Until ${when(Date.parse(quiet.everyone.until))} a job that passed is told only when it is a suite or its name ends in -wake.`] : [])].filter((line) => line !== null && line !== undefined && line !== false).join('\n')
 }
 
 /** Whether a release holds this Mac, by the rules of hold_phase in tools/heavy.py. Signal 0 only asks if the process is there. */
@@ -178,11 +198,13 @@ async function turn(dir, sender) {
     if (state.silent) say(`Nexus answers again, after ${age(started - state.silent)}.`)
     if (state.cursor === null) say(`Starts at ${cursor}. What ended before is not told.`)
     const good = jobs.filter((j) => /^[\w.~-]{1,80}$/.test(j?.id)), seen = new Set([...state.told, ...state.waiting.map((j) => j.id)])
-    const fresh = good.filter((j) => !seen.has(j.id) && seen.add(j.id)), skipped = fresh.filter(untold)
-    if (cursor !== state.cursor || state.silent || fresh.length) keep({ cursor, silent: null, told: knowing(skipped), waiting: [...state.waiting, ...(state.cursor === null ? [] : fresh.filter((j) => !untold(j)))] })
+    const fresh = good.filter((j) => !seen.has(j.id) && seen.add(j.id))
+    const quiet = readRecord(join(dir, 'quiet.json')), why = (j) => untold(j) ?? unwanted(j, quiet), skipped = fresh.filter(why)
+    if (fresh.length && !quiet && existsSync(join(dir, 'quiet.json'))) say('quiet.json could not be read, so every thread is told everything.')
+    if (cursor !== state.cursor || state.silent || fresh.length) keep({ cursor, silent: null, told: knowing(skipped), waiting: [...state.waiting, ...(state.cursor === null ? [] : fresh.filter((j) => !why(j)))] })
     if (good.length < jobs.length) say(`Skipped ${jobs.length - good.length} jobs whose id could not be read.`)
     if (fresh.length < good.length) say(`Skipped ${ids(good.filter((j) => !fresh.includes(j)))}: the queue has given it before.`)
-    for (const job of skipped) say(`Skipped ${job.id}: ${untold(job)}.`)
+    for (const job of skipped) say(`Skipped ${job.id}: ${why(job)}.`)
   } catch (error) {
     if (!state.silent) { say(`Nexus gave no usable answer, so nothing new is told: ${error.message}`); keep({ silent: started }) }
   }
@@ -204,7 +226,7 @@ async function turn(dir, sender) {
       continue
     }
     keep({ waiting: rest, told: knowing(jobs), sending: { thread, ids: ids(jobs) }, sentAt: [...sentAt, Date.now()] })
-    const sent = await run('paseo', ['send', thread, '--behavior', 'steer', '--no-wait', '--prompt', notice(jobs)], { env: { ...process.env, PASEO_HOME: STATE, PASEO_AGENT_ID: sender }, limitMs: 20_000 })
+    const sent = await run('paseo', ['send', thread, '--behavior', 'steer', '--no-wait', '--prompt', notice(jobs, readRecord(join(dir, 'quiet.json')))], { env: { ...process.env, PASEO_HOME: STATE, PASEO_AGENT_ID: sender }, limitMs: 20_000 })
     keep({ sending: null })
     // It may have arrived all the same, so it is not sent again. One lost message says enough: the others wait a minute.
     if (sent.code) return say(`MAYBE LOST: Vorteo did not confirm the message to ${thread} about ${ids(jobs)}: ${sent.err ? quoted(sent.err) : `exit code ${sent.code}`}`)
