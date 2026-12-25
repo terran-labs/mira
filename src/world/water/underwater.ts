@@ -38,6 +38,7 @@ import { seaLevel } from '../seaLevel'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
+import { skyAccessLight } from '../terrain/caves/skyAccessNodes'
 import { cameraInLava, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
 import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, mediumHere, resetDrawnSea, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
@@ -948,6 +949,7 @@ export class Underwater {
       }
     }
     this.lights.length = 0
+    skyAccessLight.water = 1
     this.active = false
   }
 
@@ -1192,6 +1194,8 @@ export class Underwater {
     const transmission = inLavaMedium
       ? 1 + (0.48 - 1) * blendVal
       : 1 + (look.transmission * lighting.ambient - 1) * blendVal
+    // The least light the ground keeps by day (light.skySum) sinks with the daylight, or shaded beds would glow.
+    skyAccessLight.water = Math.min(1, Math.max(0, transmission))
     this.savedEnvironment = scene.environmentIntensity
     this.appliedEnvironment = this.savedEnvironment * transmission
     scene.environmentIntensity = this.appliedEnvironment

@@ -134,6 +134,8 @@ export const FEATURES = {
   fogBanks: param('gfx.fogBanks', 0), headlightCones: param('light.headlightCones', 0), groundPools: param('light.groundPools', 0), skyReflection: param('light.skyReflection', 0),
   waterDetail: param('water.detail', false), waterRipples: param('water.ripples', false), caustics: param('water.caustics', 0), seabedLife: param('water.seabedLife', 0),
   terrainDetailNormal: param('terrain.detailNormal', 0), groundCover: param('cover.density', 0), vehicleShading: param('gfx.vehicleShading', 0), tyreMarks: param('gfx.tyreMarks.strength', 0),
+  // The whole sky's light on the ground (#1080), with the ground's night minimum in all day (#1151). "off" is the setting on.
+  '+skySum1': param('light.skySum', 1), '+skySum2': param('light.skySum', 2),
   // Promotions: a higher level's setting turned on at this level. Here "off" is the promoted state.
   '+temporal': param('post.temporal', true), '+shadows2': param('gfx.shadowQuality', 2), '+shading3': param('gfx.vehicleShading', 3),
   '+ao': promote('post.ao'), '+contact': promote('post.contact'), '+groundPools': promote('light.groundPools'), '+bloom': promote('post.bloom'),

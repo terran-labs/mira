@@ -16,7 +16,7 @@ import type { GroundNode } from '../material'
  * darker than darker ground on the same slope, and the extra falls as starlight does, so
  * hills and rock keep their shape. The same arithmetic as nightMinimumShare (skyAccessParams.ts).
  * Plants call this too, so a blade takes the minimum of the ground it stands on. Nothing
- * runs by day: the radiance is 0.
+ * runs by day unless light.skySum is on: the radiance is 0.
  * A material that adds this itself sets `userData.ownNightMinimum`, or the sky light
  * (terminatorNodes.ts) adds the minimum light of everything else on top (#1156).
  * `albedo` is the surface's own colour, unless it is to be filled as another one is (#863).

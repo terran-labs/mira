@@ -47,6 +47,7 @@ import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, f
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { dimAmount, dimLight, lightDimContrast } from './sky/dimLight'
+import { GroundSky, lightSkySum } from './sky/skySum'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
@@ -865,6 +866,8 @@ export function createEnvironment(
   const AMBIENT_COS = AMBIENT_HEIGHTS.map(y => Math.sqrt(1 - y * y))
   const nightColorScratch = new THREE.Color(), nightDirScratch = new THREE.Vector3()
   let ambientKeyTurn = 0, ambientKeysReady = false
+  // The sky's light on open ground (#1080, light.skySum): the light itself and the overhead sample as the exposure reads it.
+  const groundSky = new GroundSky(), skyLight: RGB = [0, 0, 0], skyOverhead: RGB = [0, 0, 0], keyOverhead: RGB = [0, 0, 0], unusedLight: RGB = [0, 0, 0]
   const cachedAmbientRaw = new Float64Array(AMBIENT_HEIGHTS.length)
   let lastAmbBx = NaN, lastAmbBz = NaN, lastAmbVal = NaN, lastAmbStar = NaN, lastAmbMoon = NaN, lastAmbFill = NaN, lastAmbBright = NaN, lastAmbAir = NaN, lastAmbCel = false
   let lastAmbStarlight = false, lastAmbStarBright = NaN, lastAmbExp = NaN, lastAmbAutoExp = NaN
@@ -1311,7 +1314,10 @@ export function createEnvironment(
       twilightTint(sp, cachedTwilightTint)
       cloudSky.twilight[0] = cachedTwilightTint[0]; cloudSky.twilight[1] = cachedTwilightTint[1]; cloudSky.twilight[2] = cachedTwilightTint[2]
       sunKeysValid = false
+      groundSky.invalidate()
     }
+    // The light the terminator gives far places is worked out again when the sums, or their switch, change.
+    if (groundSky.update(lightSkySum.value, sp)) ambientKeysReady = false
     const sunSpSame = spSame && sun[0] === sunC0 && sun[1] === sunC1 && sun[2] === sunC2
     if (!sunSpSame) {
       sunC0 = sun[0]; sunC1 = sun[1]; sunC2 = sun[2]
@@ -1523,6 +1529,8 @@ export function createEnvironment(
     // come in with it, before sunset. Tied to the night they came after it, and dusk was the darkest hour.
     skyAccessLight.night = dimAmount(sun[1])
     dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
+    // With the whole sky's light on the ground, its night minimum is in at every hour (#1151, skySum.ts).
+    skyAccessLight.day = groundSky.on ? airVis : 0
     if (lookIdx !== dimLook) {
       dimLook = lookIdx
       dimLight.reference = groundReference(lookIdx)
@@ -1688,8 +1696,9 @@ export function createEnvironment(
     // darken the whole scene.
     // At a low sun the (graded, bounded) glow toward it gets a small share too: adapting only
     // to the dark sky overhead turned the sunward horizon into a white wall.
+    groundSky.light(sun[1], z, m, amb, fill, skyLight, skyOverhead)
     const sideRaw = hcCached.side, glowShare = low * SUNWARD_ADAPT
-    for (let i = 0; i < 3; i++) avgSky[i] = (1 - glowShare) * (0.5 * z[i] + 0.5 * sideRaw[i]) + glowShare * towardSan[i]
+    for (let i = 0; i < 3; i++) avgSky[i] = (1 - glowShare) * (0.5 * skyOverhead[i] + 0.5 * sideRaw[i]) + glowShare * towardSan[i]
     if (terminator) {
       // Above the air the eye meters the brightest ground in view: over a night side with the day
       // side below the edge of the planet, the exposure is the day's. On the ground it is unchanged.
@@ -1699,7 +1708,8 @@ export function createEnvironment(
         keySun[0] = termBx * c; keySun[1] = meter; keySun[2] = termBz * c
         horizonColors(keySun, sp, hcKey)
         const share = lowSunGrade(meter) * SUNWARD_ADAPT, kt = sanitizeRGB(hcKey.toward, 50), kz = sanitizeRGB(hcKey.zenith, 50)
-        for (let i = 0; i < 3; i++) avgSky[i] = (1 - share) * (0.5 * kz[i] + 0.5 * hcKey.side[i]) + share * kt[i]
+        groundSky.light(meter, kz, sanitizeRGB(hcKey.mean, 50), amb, lowSunGrade(meter) * LOW_SUN_FILL * amb, unusedLight, keyOverhead)
+        for (let i = 0; i < 3; i++) avgSky[i] = (1 - share) * (0.5 * keyOverhead[i] + 0.5 * hcKey.side[i]) + share * kt[i]
       }
     }
     // With no atmospheric glow to meter, eyes adapt as the sun falls below the horizon.
@@ -1731,9 +1741,9 @@ export function createEnvironment(
       const directY = moon <= 0 ? Math.max(0, sunDirection.y) : NIGHT_SKY_DIR_Y
       directScratch[0] = sunColor.r; directScratch[1] = sunColor.g; directScratch[2] = sunColor.b
       // The sky's own light at night follows the night level too (#715); by day nightLevelNow is 1.
-      natHemiScratch[0] = (z[0] * amb + m[0] * fill) * nightLevelNow
-      natHemiScratch[1] = (z[1] * amb + m[1] * fill) * nightLevelNow
-      natHemiScratch[2] = (z[2] * amb + m[2] * fill) * nightLevelNow
+      natHemiScratch[0] = skyLight[0] * nightLevelNow
+      natHemiScratch[1] = skyLight[1] * nightLevelNow
+      natHemiScratch[2] = skyLight[2] * nightLevelNow
       // Shade's sky light keeps only part of the sky's colour by day (sky.fillSaturation, #762);
       // ease back to full saturation into night so nocturnal indigo fill stays rich (#808).
       const rawFillSat = skyFillSaturation.value
@@ -1762,7 +1772,7 @@ export function createEnvironment(
     } else {
       const moonAmb = nightAmbient(starlight, moon, P.sunMoonIntensity.value, celestial ? brightest : 1)
       hemi.color.setRGB(
-        z[0] * amb + m[0] * fill + MOON_TINT[0] * moonAmb + ga.x * glow, z[1] * amb + m[1] * fill + MOON_TINT[1] * moonAmb + ga.y * glow, z[2] * amb + m[2] * fill + MOON_TINT[2] * moonAmb + ga.z * glow,
+        skyLight[0] + MOON_TINT[0] * moonAmb + ga.x * glow, skyLight[1] + MOON_TINT[1] * moonAmb + ga.y * glow, skyLight[2] + MOON_TINT[2] * moonAmb + ga.z * glow,
         THREE.LinearSRGBColorSpace,
       )
       skyGround.setRGB(m[0] * amb * 0.5, m[1] * amb * 0.5, m[2] * amb * 0.5, THREE.LinearSRGBColorSpace)
@@ -1814,9 +1824,10 @@ export function createEnvironment(
           horizonColors(keySun, sp, hcKey)
           const kz = sanitizeRGB(hcKey.zenith, 50), km = sanitizeRGB(hcKey.mean, 50)
           const keyMoon = moonAmount(y), keyLow = lowSunGrade(y), keyFill = keyLow * LOW_SUN_FILL * amb
+          groundSky.light(y, kz, km, amb, keyFill, keyRgb, keyOverhead)
           if (starlightOn) {
             const kt = sanitizeRGB(hcKey.toward, 50), kShare = keyLow * SUNWARD_ADAPT
-            for (let j = 0; j < 3; j++) keyAvgScratch[j] = (1 - kShare) * (0.5 * kz[j] + 0.5 * hcKey.side[j]) + kShare * kt[j]
+            for (let j = 0; j < 3; j++) keyAvgScratch[j] = (1 - kShare) * (0.5 * keyOverhead[j] + 0.5 * hcKey.side[j]) + kShare * kt[j]
             const keyVac = keyMoon * (1 - airVis) * starP
             const keyExp = expP * autoExposure(luminance(keyAvgScratch), autoExpP) * (1 + 5 * keyVac)
             if (keyMoon <= 0) {
@@ -1827,7 +1838,6 @@ export function createEnvironment(
               starlightKeyColor(keyMoon, starBrightness, nightRefExp, fillP, keyDirectScratch)
             }
             const kDirY = keyMoon <= 0 ? Math.max(0, y) : NIGHT_SKY_DIR_Y
-            for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill
             const kNatExp = keyExp * (luminance(keyDirectScratch) * kDirY + luminance(keyRgb))
             starlightAmbientFill(y, airVis, starBrightness, keyExp, kNatExp, fillP, starAmbScratch)
             for (let j = 0; j < 3; j++) keyRgb[j] += starAmbScratch[j]
@@ -1835,7 +1845,7 @@ export function createEnvironment(
           } else {
             const keyStar = keyMoon * (1 - airVis) * starP + (celestial ? keyMoon * airVis * fillP : 0)
             const keyAmb = nightAmbient(keyStar, keyMoon, moonP, celestial ? brightest : 1)
-            for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill + MOON_TINT[j] * keyAmb
+            for (let j = 0; j < 3; j++) keyRgb[j] += MOON_TINT[j] * keyAmb
             cachedAmbientRaw[i] = luminance(keyRgb) + airlessFloorKey(airVis, y, P.sunIntensity.value * sunE(y) / sunE(1), keyMoon, celestial ? brightest : 0)
           }
         }

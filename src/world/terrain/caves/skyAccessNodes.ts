@@ -19,6 +19,7 @@ import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, smoothstep, 
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
+import { groundMinimumAmount } from '../../sky/skySum'
 import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
@@ -358,7 +359,7 @@ export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(rende
   const rawExp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
   const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
   const target = openGroundTarget(nightGroundMinimum.value, caveMinimum.value)
-  const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
+  const night = groundMinimumAmount(skyAccessLight.night, skyAccessLight.day, skyAccessLight.water)
   const k = night * exposedForShown(target, liveGrade, liveTone.map) / (CAVE_MIN_EDGE * exposure)
   return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
@@ -377,7 +378,7 @@ const standingMinValue = new Vector3()
 export const standingMinimumRadiance: N = uniform(standingMinValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   const rawExp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
   const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
-  const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
+  const night = groundMinimumAmount(skyAccessLight.night, skyAccessLight.day, skyAccessLight.water)
   const k = night > 0 ? night * exposedForShown(openGroundTarget(nightGroundMinimum.value, caveMinimum.value), liveGrade, liveTone.map) / exposure : 0
   return standingMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
@@ -390,9 +391,11 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
 
 /**
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
- * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
+ * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame, but for `water`: the share of
+ * daylight that reaches a lens under water, which underwater.ts sets with the lights it dims. `day` is how much of the
+ * ground's night minimum is in by day (sky/skySum.ts): 0 unless light.skySum is on.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0) }
+export const skyAccessLight = { keyIsSky: 0, night: 0, day: 0, water: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0) }
 /**
  * The night sky's light on open level ground as a luminance (the sky light plus the starlight key times
  * its height, over pi), before exposure (#715): a surface's albedo times this is roughly what the night
