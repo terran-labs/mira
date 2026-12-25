@@ -10,6 +10,8 @@ const { sin, cos, PI, pow } = Math,
   golden = 2.399963
 const up = new V(0, 1, 0),
   east = new V(1, 0, 0)
+/** The tree fern's red, as a share of the leaf's own apricot. */
+const EMBER_RED = [0.8, 0.3, 0.26]
 const radial = (a: number) => new V(cos(a), 0, sin(a))
 function offset(p: V, a: number, r: number, h: number) {
   return p.clone().addScaledVector(radial(a), r).addScaledVector(up, h)
@@ -33,6 +35,7 @@ class Plant {
     leaf = 0,
     heat: (t: number, u: number) => number = () => 0,
     pointed = false,
+    red: (t: number) => number = () => 0,
   ) {
     const base = this.leaf.length
     for (let i = 0; i <= rows; i++)
@@ -42,7 +45,7 @@ class Plant {
           p = point(t, u),
           c = shade(t, u)
         this.pos.push(p.x, p.y, p.z)
-        this.color.push(c, c, c)
+        for (const ink of EMBER_RED) this.color.push(c * (1 + (ink - 1) * red(t)))
         this.leaf.push(leaf)
         this.warmth.push(heat(t, u))
         this.uv.push(((k % 4) + 0.012 + 0.976 * u) / 4, (Math.floor(k / 4) + 0.012 + 0.976 * (1 - t)) / 2)
@@ -90,6 +93,7 @@ class Plant {
     m: number,
     value: number,
     heat?: (t: number) => number,
+    red?: (t: number) => number,
   ) {
     this.grid(
       n,
@@ -104,6 +108,8 @@ class Plant {
       (t, u) => value * (0.55 + 0.61 * t + 0.16 * Math.abs(2 * u - 1)),
       1,
       heat,
+      false,
+      red,
     )
   }
   finish() {
@@ -215,7 +221,13 @@ export function grow(kind: Species, lod: Level, seed: number) {
               length * t,
               length * (0.13 * sin(t * PI) - 0.34 * t * t),
             ).addScaledVector(slope, length * t * (0.25 + 0.24 * q))
-          p.feather(pinna, slope, 0.225 * (1 - 0.5 * q), 0.24, tile.fern, hero ? 4 : 2, hero ? 2 : 1, value)
+          // Ember red at the heart of the crown and along every rib, apricot at the tips. It is what sets the crown
+          // off from Fire's yellow sky. The bends lie on rows that both shapes have, so both wear the same paint.
+          const out = Math.min(1, Math.max(0, (q - 0.2) / 0.3)),
+            apricot = out * out * (3 - 2 * out)
+          const red = (t: number) => 1 - apricot * (1 - Math.max(0.7 - 0.9 * t, 0.5 - 0.5 * t))
+          // Leaflets leave the frond to both sides. Their width turns with them, so that each one faces the sky.
+          p.feather(pinna, slope.clone().multiplyScalar(-side), 0.225 * (1 - 0.5 * q), 0.24, tile.fern, hero ? 4 : 2, hero ? 2 : 1, value, undefined, red)
         }
         if (far) p.feather(frond, radial(a + PI / 2), 0.98, -0.36, tile.plume, 5, 1, 1)
       }
@@ -236,7 +248,7 @@ export function grow(kind: Species, lod: Level, seed: number) {
   } else if (kind === 'cycad') {
     const trunk = (t: number) => new V(0.08 * t, t * 1.39 - 0.09, 0)
     p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI), 8, tier(12, 7, 4))
-    // Overlapping leaf scars with a raised keel on each diamond.
+    // Overlapping leaf scars with a raised keel on each diamond, facing out from the trunk, as the cone's scales do.
     if (!far)
       for (let i = 0; i < 84; i++) {
         const a = i * golden,
@@ -251,7 +263,7 @@ export function grow(kind: Species, lod: Level, seed: number) {
               a,
               0.275 + 0.106 * sin(PI * f) + 0.106 * sin(t * PI) * (1 - 0.56 * Math.abs(u * 2 - 1)),
               (t - 0.5) * 0.45,
-            ).addScaledVector(radial(a + PI / 2), (u - 0.5) * 0.37 * sin(t * PI)),
+            ).addScaledVector(radial(a - PI / 2), (u - 0.5) * 0.37 * sin(t * PI)),
           (t) => 0.56 + 1.65 * t,
         )
       }
@@ -291,7 +303,7 @@ export function grow(kind: Species, lod: Level, seed: number) {
               a,
               radius(f) - 0.023 + 0.097 * sin(PI * t) * sin(PI * u),
               0.21 * (t - 0.5),
-            ).addScaledVector(radial(a + PI / 2), (u - 0.5) * 0.21 * sin(PI * t)),
+            ).addScaledVector(radial(a - PI / 2), (u - 0.5) * 0.21 * sin(PI * t)),
           (t) => 0.48 + t,
           0,
           (t, u) => 0.68 - 0.64 * sin(t * PI) * sin(u * PI),
