@@ -10,6 +10,12 @@ import type { FoxPose, IceBuilder } from './types'
 const snow = color(0xfff8e9), shade = color(0x9cb5cf), deep = color(0x586d8c), soot = color(0x1c2839)
 const STAND = .233
 
+// Under the chin the tips hang free instead of lying flat against the belly.
+function bibFall(p: V) {
+  return smooth(p.x,.073,.135)*(1-smooth(p.x,.158,.2))*smooth(-p.y,.025,.104)
+    * (1-smooth(Math.abs(p.z),.04,.092))
+}
+
 // Leave the muzzle and toes clean. The undercoat follows the same rows across the
 // leg sockets, and the long ends follow the skin beneath them when the fox curls up.
 function winterCoat(ctx: Coat) {
@@ -24,7 +30,13 @@ function winterCoat(ctx: Coat) {
       // The grain turns from down the flanks to lengthwise along the brush.
       const row = x - .54*y - brush*(.79*(x+.21) + .46*y)
       const along = -.53*x - y - brush*(.47*(x+.21) - .78*y)
-      uv.set(3.1*(along + .4*Math.abs(z)) + .019*lock, 5.8*row + .036*wave)
+      // Short, fine hair rises between the eyes and runs down towards the toes.
+      // Give front-facing surfaces width across Z so the rows never wrap around the brow.
+      const face = smooth(x,.151,.214), paw = smooth(-y,.121,.199)
+      const fine = Math.max(face,paw)
+      const comb = face*(15*(x-.208)-12*(y-.081)) - paw*16*(y+.151)
+      uv.set(3.1*(along + .4*Math.abs(z)) + .019*lock + comb,
+        5.8*row + .036*wave + z*(17*fine + 6*bibFall(p)))
       const relief = (.62*wave+.38*lock)*long
       p.addScaledVector(n,relief*(level === 0 ? .0024 : level === 1 ? .0012 : 0))
       shade.multiplyScalar(1 + relief*(level === 0 ? .13 : .065))
@@ -32,7 +44,7 @@ function winterCoat(ctx: Coat) {
     thick(p,n) {
       if (p.x > .225 || p.y < -.2) return 0
       const fringe = Math.abs(n.y) + .63*Math.abs(n.x)
-      return .48 + fringe + .65*smooth(p.x,.044,.14)
+      return .48 + fringe + .65*smooth(p.x,.044,.14) + 1.4*bibFall(p)
     },
     lie(p,n,random,along,hair) {
       const brush = 1-smooth(p.x,-.28,-.16)
@@ -40,10 +52,14 @@ function winterCoat(ctx: Coat) {
       const short = Math.max(smooth(p.y,.133,.182),smooth(p.x,.168,.231),smooth(-p.y,.13,.21))
       const tuft = Math.sin(54*p.x + 28*p.y + 44*Math.abs(p.z))
       along.set(-.54-.49*brush+.2*ruff+.16*tuft, -1+.77*brush, .3*(random()-.5))
-      along.addScaledVector(n,-along.dot(n)).normalize()
+      // Gather the loose ends into a few tapered points below the breast.
+      const fall = bibFall(p), lock = 155*p.z + .55*tuft
+      along.z -= .46*fall*Math.sin(lock)
+      along.addScaledVector(n,-along.dot(n)*(1-.8*fall)).normalize()
       hair.flare = .25*Math.abs(n.y) + .08*random()
       hair.spread = 1.23
-      return (.028+.009*ruff+.008*brush)*(1-.78*short)*(.62+.56*random())
+      const length = .028+.009*ruff+.008*brush+.012*fall*Math.cos(lock)
+      return length*(1-.78*short)*(.62+.56*random())
     },
   })
 }
@@ -55,8 +71,8 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
   const body = joint(root,'body'), haunch = joint(body,'haunch',-.078)
   const shoulders = joint(body,'shoulders',.055,.002)
   const neck = joint(shoulders,'neck',.06,.022), head = joint(neck,'head',.054,.035)
-  const eyes = joint(head,'eyes',.085,.036), nose = joint(head,'nose',.155,.007)
-  const powder = joint(head,'snow',.145,.018)
+  const eyes = joint(head,'eyes',.085,.036), nose = joint(head,'nose',.163,.007)
+  const powder = joint(head,'snow',.153,.018)
   const glance = new Chain([shoulders,neck,head],nose,[.65,1.08,1.4],[.205,.334,.461])
   const dock = joint(haunch,'tail1',-.103,.014), brush = joint(dock,'tail2',-.1)
   const curl = joint(brush,'tail3',-.096), end = joint(curl,'tail4',-.083)
@@ -70,8 +86,8 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
     {bone:neck,at:new V(.115),way,soft:.046},{bone:head,at:new V(.167),way,soft:.042},
   ])
   const ears = sides.map(s => ({
-    s, ear:joint(head,s < 0 ? 'earL' : 'earR',.03,.093,s*.058),
-    socket:{at:new V(.199,.153,s*.058),way:new V(0,1,.34*s),along:.026,across:.034},
+    s, ear:joint(head,s < 0 ? 'earL' : 'earR',.03,.093,s*.054),
+    socket:{at:new V(.199,.153,s*.054),way:new V(0,1,.34*s),along:.026,across:.034},
   }))
   const legs = [true,false].flatMap(fore => sides.map(s=>{
     const x = fore ? .12 : -.131, z = s*.066, base = fore ? shoulders : haunch
@@ -93,13 +109,13 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
     [-.046,.006,0,.129,.116],[.012,.007,0,.134,.119],[.074,.008,0,.141,.124],
     [.111,.011,0,.143,.13],[.148,.024,0,.137,.124],[.174,.044,0,.119,.113],
     [.202,.068,0,.106,.116],[.225,.075,0,.097,.105],[.245,.075,0,.081,.085],
-    [.259,.066,0,.052,.053],[.271,.055,0,.033,.038],[.292,.054,0,.028,.031],
-    [.315,.057,0,.016,.018],
+    [.259,.066,0,.052,.053],[.273,.055,0,.033,.038],[.297,.054,0,.028,.031],
+    [.323,.057,0,.016,.018],
   ],(p,top,side)=>{
     // The cheek fans out above the chin. The throat hangs in a point between the forelegs.
     const bib = smooth(p.x,.036,.11)*(1-smooth(p.x,.13,.2))
     const ruff = smooth(p.x,.17,.2)*(1-smooth(p.x,.22,.26))
-    p.z *= 1+.38*ruff*Math.min(0,top)
+    p.z *= 1-ruff*(1-smooth(p.y,.028,.094))*.25+.38*ruff*Math.min(0,top)
     const throat = bib*smooth(-top,.66,1)
     p.z *= 1-.32*throat
     p.y -= .009*throat*throat
@@ -113,8 +129,8 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
     sockets:[...ears.map(e=>e.socket),...legs.map(l=>l.socket)]})
   for (const {s,ear,socket} of ears) {
     suit.over(strand(root,fur,[{bone:ear,at:socket.at,way:socket.way,soft:.015}])).limb(socket,[
-      [.2,.16,s*.058,.025,.035],[.202,.18,s*.06,.025,.032],
-      [.201,.198,s*.061,.019,.025],[.2,.208,s*.062,.012,.015],[.199,.212,s*.062,.004,.005],
+      [.2,.16,s*.054,.025,.036],[.202,.18,s*.055,.024,.029],
+      [.201,.197,s*.057,.017,.018],[.2,.208,s*.058,.01,.009],[.199,.212,s*.058,.004,.004],
     ],(p,top,side,t)=>{
       const hollow = smooth(-top,.18,.88)*(1-smooth(t,.41,.76))
       p.x -= .009*hollow
@@ -134,18 +150,18 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
     ],(_,top,side,t)=>mix(shade,snow,.43+.28*side*s+.1*top-.16*smooth(t,.69,1)),
     {fixedUp:[1,0,0],rings:8,steps:2,grain:3})
   }
-  suit.over(fixed(root,head)).loft([[.304,.064,0,.011,.014],[.315,.067,0,.013,.017],
-    [.324,.065,0,.006,.011]],soot,{rings:8})
+  suit.over(fixed(root,head)).loft([[.312,.064,0,.011,.014],[.323,.067,0,.013,.017],
+    [.332,.065,0,.006,.011]],soot,{rings:8})
   const glass = new Sculpt(ctx,eyes,'Fox eyes',true)
   for (const s of sides) {
     glass.oval([.001,0,s*.065],[.014,.011,.011],0x0b101a,.19,9,true)
     glass.oval([.008,.004,s*.073],[.0028,.0027,.002],0xe6f5ff,0,5)
-    suit.loft([[.285,.05,s*.034,.0008],[.291,.044,s*.03,.0015],
-      [.311,.045,s*.02,.0008]],soot,{rings:5,near:'only'})
+    suit.loft([[.29,.05,s*.034,.0008],[.296,.044,s*.03,.0015],
+      [.319,.045,s*.02,.0008]],soot,{rings:5,near:'only'})
   }
   glass.finish()
-  suit.over(fixed(root,powder)).oval([.314,.079,0],[.014,.008,.015],0xffffff,0,7,true)
-  suit.oval([.322,.073,.008],[.009,.007,.009],0xe3f4ff,0,6,true)
+  suit.over(fixed(root,powder)).oval([.322,.079,0],[.014,.008,.015],0xffffff,0,7,true)
+  suit.oval([.33,.073,.008],[.009,.007,.009],0xe3f4ff,0,6,true)
   suit.finish(true, winterCoat(ctx))
   const target = new V(), pad = new V(), inverse = new Quaternion()
   return {root,model:{
