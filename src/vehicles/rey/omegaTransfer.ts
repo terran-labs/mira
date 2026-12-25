@@ -1,7 +1,9 @@
-/** Local, render-only choreography for the existing Rey rig. Coordinates are in Omega's body frame. */
+/** Coordinates are in Omega's body frame. The player slot stays authoritative. */
 import * as T from 'three/webgpu'
 import { ContactIK } from './contactIK'
 import { reyBootSize } from './params'
+import { RAPIER } from '../../core/physics'
+import type { Materialize } from '../effects/Materialize'
 import type { Terrain } from '../../world/Terrain'
 import type { Omega } from '../omega/Omega'
 import { OMEGA_SEAT } from '../omega/omegaBody'
@@ -9,6 +11,7 @@ import type { PlayerSwapPose } from '../swap'
 import type { Vehicle } from '../Vehicle'
 import type { Rey } from './Rey'
 
+type TransferEffect = Pick<Materialize, 'depart' | 'cancel'>
 type Point = readonly [number, number, number]
 type Leg = Rey['rig']['leftLeg']
 type TerrainSample = Pick<Terrain, 'heightAt' | 'liquidHeightAt'>
@@ -24,6 +27,7 @@ type Beat = {
 }
 
 const DURATION = 1.85
+const STEP_X = -1.48, STEP_Z = -.24
 const LANDING_SETTLE_SECONDS = .2
 const EXIT_WALK_SECONDS = 1
 const EXIT_JOIN_SECONDS = .32
@@ -72,7 +76,7 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
   const leftGround: Point = [-1.36, groundLeft, -.39]
   const rightGround: Point = [-1.58, groundRight, -.12]
   return [
-    { time: 0, hips: [-1.48, (groundLeft + groundRight) / 2 + .84, -.24], yaw: -1.35, duck: .04,
+    { time: 0, hips: [STEP_X, (groundLeft + groundRight) / 2 + .84, STEP_Z], yaw: -1.35, duck: .04,
       leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.51, groundLeft + .81, -.54], rightHand: [-1.48, groundRight + .83, .02] },
     { time: .25, hips: [-1.38, (groundLeft + groundRight) / 2 + .85, -.24], yaw: -1.48, duck: .2,
       leftBoot: ROCKER, rightBoot: rightGround, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
@@ -90,7 +94,7 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
     { time: 1.44, hips: [-.27, .09, .04], yaw: -.58, duck: .21,
       leftBoot: FLOOR_LEFT, rightBoot: RIGHT_LOWERED, leftHand: [-.48, .38, -.20], rightHand: [-.26, .38, -.14] },
     { time: DURATION, hips: OMEGA_SEAT, yaw: 0, duck: 0,
-      leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: [-.59, .37, -.16], rightHand: [-.32, .37, -.16] },
+      leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: [-.62, .36, -.16], rightHand: [-.28, .36, -.16] },
   ]
 }
 
@@ -98,6 +102,28 @@ function dryGround(terrain: TerrainSample, x: number, z: number): number {
   const ground = terrain.heightAt(x, z)
   const liquid = terrain.liquidHeightAt?.(x, z)
   return liquid !== undefined && liquid > ground + .015 ? NaN : ground
+}
+
+/** Invert the same step offset on the return trip. Reject a bank or wet
+ * patch before committing either camera or the network to the new pose. */
+export function boardingPosition(pose: PlayerSwapPose, rotation: T.Quaternion, entering: boolean,
+  height: number, terrain: TerrainSample): T.Vector3 | null {
+  const origin = new T.Vector3().copy(pose.position)
+  const step = new T.Vector3(STEP_X, 0, STEP_Z).applyQuaternion(rotation)
+  const target = origin.clone().addScaledVector(step, entering ? -1 : 1)
+  const ground = dryGround(terrain, target.x, target.z)
+  const start = dryGround(terrain, origin.x, origin.z)
+  if (!Number.isFinite(start + ground) || Math.abs(ground - start) > .28) return null
+  const truck = entering ? target : origin
+  const sole = new T.Vector3()
+  let last = entering ? start : ground
+  for (const [x, z] of [[-1.36, -.39], [-1.58, -.12]]) {
+    sole.set(x, 0, z).applyQuaternion(rotation).add(truck)
+    const floor = dryGround(terrain, sole.x, sole.z)
+    if (!Number.isFinite(floor) || Math.abs(floor - last) > .18) return null
+    last = floor
+  }
+  return target.setY(ground + height)
 }
 
 function quiet({ x, y, z, w, zorb, fire, special, brakes }: Vehicle['input']): boolean {
@@ -149,13 +175,25 @@ export class OmegaTransfer {
   private waiting = 0
   private settled = 0
   private closed = false
+  private parkedType?: RAPIER.RigidBodyType
+  private departing = false
+  private departed = false
 
-  static start(scene: T.Scene, rey: Rey, omega: Omega, entering: boolean, terrain: TerrainSample): OmegaTransfer | null {
+  static start(scene: T.Scene, rey: Rey, omega: Omega, entering: boolean, terrain: TerrainSample, effect?: TransferEffect): OmegaTransfer | null {
     if (!omega.craft.sculpted || omega.craft.level !== 0 || omega.underwaterSeal || (!entering && !omega.object.visible)) return null
-    const transfer = new OmegaTransfer(rey, omega, entering, terrain)
+    const transfer = new OmegaTransfer(rey, omega, entering, terrain, effect)
     // Validate both foot positions now. Check rocker reach once an arriving truck has landed.
     if (!transfer.sampleGround(!entering)) return null
-    if (!entering) scene.add(omega.object)
+    if (!entering) {
+      scene.add(omega.object)
+      if (effect) {
+        // Its controller is parked. A static hull can still support contacts
+        // while Rey crosses the sill, without an unsprung truck falling away.
+        transfer.parkedType = omega.body.bodyType()
+        omega.body.setBodyType(RAPIER.RigidBodyType.Fixed, false)
+        omega.body.setEnabled(true)
+      }
+    } else if (effect) omega.boarding = true
     // The independent arrival cloud stays on the active slot. Keep the actual
     // climber out of its scan so a second rider never appears beside the truck.
     scene.add(rey.rig.object)
@@ -170,6 +208,7 @@ export class OmegaTransfer {
     readonly omega: Omega,
     readonly entering: boolean,
     private readonly terrain: TerrainSample,
+    private readonly effect?: TransferEffect,
   ) {
     const { pelvis, torso, head, leftLeg, rightLeg, leftArm, rightArm } = this.rig
     this.joints = [pelvis, torso, head, leftLeg.hip, leftLeg.knee, leftLeg.ankle, rightLeg.hip, rightLeg.knee,
@@ -188,6 +227,7 @@ export class OmegaTransfer {
 
   /** Return true when the swapper can release its animation reference. */
   update(dt: number, current: Vehicle, arrivalHeld: boolean): boolean {
+    dt = Number.isFinite(dt) && dt > 0 ? dt : 0
     if (this.closed || current !== this.active || current.detached || !current.isLocal || !quiet(current.input)) {
       this.cancel()
       return true
@@ -252,11 +292,25 @@ export class OmegaTransfer {
       return true
     }
     this.exitWalk = true
-    this.parkTruckLook()
+    if (this.effect) {
+      this.departing = true
+      void this.effect.depart(this.omega).then(() => {
+        if (this.closed) return
+        this.departing = false
+        this.departed = true
+        this.parkTruckLook()
+      })
+    } else this.parkTruckLook()
     return false
   }
 
   private parkTruckLook(): void {
+    this.omega.boarding = false
+    if (this.parkedType !== undefined && !this.omega.detached) {
+      this.omega.body.setEnabled(false)
+      this.omega.body.setBodyType(this.parkedType, false)
+      this.parkedType = undefined
+    }
     if (!this.entering) this.omega.object.removeFromParent()
     this.omega.craft.setRoofOpen(this.omega.roofOpen)
     this.omega.craft.setTransferDriverHidden(false)
@@ -292,7 +346,8 @@ export class OmegaTransfer {
     }
     const join = T.MathUtils.smoothstep(this.joinTime, 0, EXIT_JOIN_SECONDS)
     root.position.set(x, T.MathUtils.lerp(walkY, this.livePosition.y, join), z)
-    this.walkFacing.setFromAxisAngle(UP, Math.atan2(-dx, -dz))
+    if (this.effect) this.walkFacing.copy(this.liveFacing)
+    else this.walkFacing.setFromAxisAngle(UP, Math.atan2(-dx, -dz))
     root.quaternion.copy(this.exitFacing)
       .slerp(this.walkFacing, T.MathUtils.smoothstep(progress, 0, .22))
       .slerp(this.liveFacing, T.MathUtils.smoothstep(progress, .65, 1))
@@ -302,7 +357,7 @@ export class OmegaTransfer {
       dt, speed, forwardSpeed: speed, lateralSpeed: 0, verticalSpeed: 0, steer: 0,
       grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
     })
-    if (join < 1) return false
+    if (join < 1 || this.departing) return false
     this.cancel()
     return true
   }
@@ -310,7 +365,8 @@ export class OmegaTransfer {
   cancel(): void {
     if (this.closed) return
     this.closed = true
-    if (!this.exitWalk) this.parkTruckLook()
+    if (this.departing) this.effect?.cancel(this.omega)
+    if (!this.departed && (!this.exitWalk || this.effect)) this.parkTruckLook()
     this.rey.object.add(this.rig.object)
     this.rig.object.position.copy(this.rootPosition)
     this.rig.object.quaternion.copy(this.rootRotation)
@@ -335,7 +391,7 @@ export class OmegaTransfer {
   private sampleGround(requireReach: boolean): boolean {
     const left = this.groundAt(-1.36, -.39), right = this.groundAt(-1.58, -.12)
     if (!Number.isFinite(left + right) || Math.abs(left - right) > .18) return false
-    if (requireReach && (Math.min(left, right) < -1.35 || Math.max(left, right) > -.55)) return false
+    if (requireReach && (Math.min(left, right) < -1.62 || Math.max(left, right) > -.55)) return false
     this.poses = transferBeats(left, right)
     return true
   }
@@ -377,6 +433,9 @@ export class OmegaTransfer {
     this.tailDeflection = (.38 + .3 * big) * T.MathUtils.smoothstep(time, 1.14 - .1 * big, 1.23)
       * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44 + .1 * big))
       - .3 * big * T.MathUtils.smoothstep(time, .55, .68) * (1 - T.MathUtils.smoothstep(time, .80, .95))
+    const seated = T.MathUtils.smoothstep(time, 1.5, DURATION)
+    this.capeGather = Math.max(this.capeGather, seated)
+    this.tailDeflection = T.MathUtils.lerp(this.tailDeflection, 1.32, seated)
     rig.syncPose(dt, this.capeGather, this.tailDeflection)
   }
 
