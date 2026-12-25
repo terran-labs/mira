@@ -87,6 +87,13 @@ export const SCENES = {
   // Live bots keep their brains, so their paths vary between loads: use it for within-load
   // toggles (bots, audio) and read across-load figures as approximate.
   'alpine-bots': { planet: 'alpine', seed: 4, motion: 'drive', bots: 4, live: true, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4, the drive scene with four live bots driving themselves (not deterministic).' },
+  // A scene may name a shared world (`world`, in place of planet and seed) and a place to park
+  // (`place`: x and z in metres) in place of the first pad. #1044: the redwood crowns' cards
+  // cover about twice the screen they did, so this one fills a phone's screen with the grove.
+  'alpine-grove': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [457.5, -309.75], motion: 'parked', bots: 0, heading: 0, timeOfDay: 10.5, note: 'Alpine 894493, parked beside the hollow stump inside a redwood grove, looking up the trunks: the cost of crowns and ferns filling the screen.' },
+  // The yardstick for the grove: the same world's densest fir and hemlock wood as v26.12.2408 plants it,
+  // found from the planted trees (46 within 80 m ahead). Read it on a build from before #1044.
+  'alpine-firwood': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [-540, -100], motion: 'parked', bots: 0, heading: Math.PI, timeOfDay: 10.5, note: 'Alpine 894493, parked in the densest fir and hemlock wood, trees across the frame: what a forest already costs.' },
   'archipelago-drive': { planet: 'archipelago', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Archipelago seed 1: the drive scene over a water-heavy planet.' },
   'volcanic-drive': { planet: 'volcanic', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Volcanic seed 1: lava, glow and particles.' },
 }
@@ -555,7 +562,9 @@ export function verifyLoadedBuild({ expectedOrigin, expectedBuild = null, expect
 export function sceneURL(arm, scene, round, now = Date.now()) {
   const u = new URL(arm.url)
   const set = (k, v) => { if (!u.searchParams.has(k)) u.searchParams.set(k, String(v)) }
-  set('planet', scene.planet); set('seed', scene.seed); set('autoplay', '1'); set('vehicle', 'buggy'); set('daydream', '0')
+  if (scene.world) set('world', scene.world)
+  else { set('planet', scene.planet); set('seed', scene.seed) }
+  set('autoplay', '1'); set('vehicle', 'buggy'); set('daydream', '0')
   u.searchParams.set('room', `bench-${arm.name}-${round}-${now.toString(36)}`)
   return u.href
 }
@@ -722,7 +731,8 @@ async function rigLevel(level) {
 async function rigBlock(scene) {
   const S = window.mira, g = S.game, rig = window.__rig, d = rig.driver
   const { settle, steps, weave, period } = scene.steps
-  const pad = S.terrain.spawnPoint(0).position
+  const pad = S.terrain.spawnPoint(0).position.clone()
+  if (scene.place) pad.set(scene.place[0], 0, scene.place[1])
   S.player.teleport(pad.clone().setY(S.terrain.heightAt(pad.x, pad.z) + 1), scene.heading)
   d.plan = scene.motion === 'drive'
     ? k => k < settle ? [0, 0] : [weave * Math.sin(2 * Math.PI * (k - settle) / period), 1]
