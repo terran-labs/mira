@@ -148,6 +148,10 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
 
 /* In voice the mic chip stands under the pause bar (bottom-stack.css): its height and gap. */
 .mira-shell.is-paused:has(> .bottom-stack > .voice-chip:not([hidden])) { --pause-chip: 56px; }
+/* On laptop heights the bar, lifted by the chip, reaches the centred words: they rise as far as it does. */
+@media (max-height: 920px) {
+  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(24px + 2 * var(--pause-chip, 0px)); }
+}
 /* Short viewports centre the pause message in the space above the controls and build notice. */
 @media (max-height: 720px), (max-width: 520px) {
   .mira-shell.exploration-ui .pause-veil { padding-block-end: max(24px, calc(280px + var(--pause-chip, 0px) + var(--edge-bottom, 24px))); }

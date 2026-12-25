@@ -70,8 +70,9 @@ html .mira-shell.mira-shell.exploration-ui:not(.is-playing) > .bottom-stack.bott
 html .mira-shell:not(.is-playing):has(.lobby-settings-host) > .bottom-stack > .entry-wait { visibility: hidden; }
 
 /* On touch the driving notices let drags through and only their buttons take taps
-   (touch-stick.css); the build notice is a button itself, so it takes them whole. */
-html .mira-shell.exploration-ui.has-touch > .bottom-stack > #mira-build-notice { pointer-events: auto; touch-action: none; }
+   (touch-stick.css); the build notice and the mic chip are buttons themselves, so they take them
+   whole. Without this a tap on "Mic on" goes through it, and the microphone stays open. */
+html .mira-shell.exploration-ui.has-touch > .bottom-stack > :is(#mira-build-notice, .voice-chip) { pointer-events: auto; touch-action: none; }
 
 /* The touch spawn help is centred too: it steps aside while the stack shows anything, as it
    already does on a desktop (glass.css). */

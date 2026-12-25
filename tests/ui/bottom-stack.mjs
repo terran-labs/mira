@@ -140,6 +140,16 @@ try {
     for (const [i, a] of column.slice(1).entries()) assert.ok(a.top - column[i].bottom < 40, `${tag} in play: ${column[i].name} and ${a.name} are ${Math.round(a.top - column[i].bottom)}px apart, not one gap`)
     // The build notice takes a tap where it is drawn.
     assert.ok(await page.evaluate(() => { const n = document.getElementById('mira-build-notice'); const r = n.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === n && getComputedStyle(n).pointerEvents !== 'none' }), `${tag} in play: the build notice takes a tap`)
+    // So does the microphone button. Bug caught: on a phone a tap on "Mic on" went through it, and a
+    // player who meant to mute kept sending. A stand-in, since this page is not in voice.
+    assert.ok(await page.evaluate(() => {
+      const chip = document.createElement('button')
+      chip.className = 'voice-chip'; chip.textContent = 'Mic on'
+      document.querySelector('.bottom-stack').append(chip)
+      const r = chip.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === chip
+      chip.remove()
+      return hit
+    }), `${tag} in play: the microphone button takes a tap`)
     const offerShown = play.items.some(item => item.name === 'performance-recommendation')
     assert.equal(offerShown, !(touch && height < width && height <= 500), `${tag}: build notice takes priority on landscape phones`)
 
