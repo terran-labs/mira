@@ -9,6 +9,7 @@ import { rng } from '../noise'
 import { applyCurve } from '../../curve'
 import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 
 export const atlasSize = 512
 
@@ -75,7 +76,7 @@ export function paintVeins(seed: number): T.Texture {
   return atlas
 }
 
-export function bloomSurface(atlas: T.Texture) {
+export function bloomSurface(atlas: T.Texture, masked = false) {
   const seconds = uniform(0), daylight = uniform(1)
   const plant = attribute('bloomPose', 'vec4')
   const phase = plant.z
@@ -130,6 +131,7 @@ export function bloomSurface(atlas: T.Texture) {
   const glow = lamp.xyz.add(vein.mul(pearl.mul(lamp.w).add(petal.xyz.mul(petal.w)))).add(vec3(.62, 1, .81).mul(edge.mul(lamp.w.mul(2.3684))))
   material.emissiveNode = glow.mul(pulse).add(scatter)
   rootInGround(material, { layers: { shore: true }, wood: bark })
+  if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }

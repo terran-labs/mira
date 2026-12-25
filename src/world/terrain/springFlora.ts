@@ -22,6 +22,8 @@ export type FloraWheels = (body: RAPIER.RigidBody) => readonly FloraWheel[] | un
 export interface FloraPlant {
   x: number; y: number; z: number; yaw: number; radius: number
   mushroom?: MushroomContact
+  /** For a cup held up by a trunk: metres from the ground to its foot. A car runs into the cup itself where that is low. */
+  above?: number
   /** A plant cut into jointed bands from its own shape (plantChain.ts, issue 710). */
   chain?: PlantChain
   /** Metres from a vehicle, level, inside which it has a body; 65 when not given. A dense stand keeps it near. */
@@ -176,8 +178,10 @@ export class SpringFlora {
 
   /** `sprungPlantWithin`, of this stand's own plants. The index holds a plant in every cell within 65 m of it (`register`). */
   solidWithin(x: number, z: number, r: number): boolean {
-    for (const { x: px, z: pz, chain, mushroom } of this.index.candidates(x, z)) {
-      const wide = chain ? chain.soft ? 0 : plantChainReach(chain, CAR_HIGH) : mushroom && !smallMushroom(mushroom) ? mushroom.stem : 0
+    for (const { x: px, z: pz, chain, mushroom, above } of this.index.candidates(x, z)) {
+      const wide = chain ? chain.soft ? 0 : plantChainReach(chain, CAR_HIGH)
+        : !mushroom || smallMushroom(mushroom) ? 0
+        : above === undefined ? mushroom.stem : above < CAR_HIGH ? mushroom.cap : 0
       if (wide > 0 && Math.hypot(wrapDelta(x, px, this.size), wrapDelta(z, pz, this.size)) < r + wide) return true
     }
     return false
@@ -864,7 +868,8 @@ export class SpringFlora {
       const heightScale = mushroom ? Math.max(1, mushroom.scale) : chain ? Math.max(1, chain.height / 4) : 1
       const stiffness = mushroom || chain ? stemK / Math.pow(heightScale, 0.75) : stemK
       const damping = mushroom || chain ? 4 / Math.pow(heightScale, 0.45) : 4
-      recover(lean, dt, stiffness, damping, chain ? chain.bend : maxBend)
+      const limit = mushroom?.bend === undefined ? maxBend : Math.min(maxBend, mushroom.bend)
+      recover(lean, dt, stiffness, damping, chain ? chain.bend : limit)
       const angle = setTiltQuat(lean, tilt)
       if (mushroom) bendMushroomColliders(hinge, mushroom, lean.x, lean.z, angle)
       else if (chain) bendChainColliders(hinge, chain, lean.x, lean.z, angle)

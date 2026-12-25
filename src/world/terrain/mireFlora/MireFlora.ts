@@ -1,7 +1,9 @@
-import type { Camera, Mesh, Scene } from 'three/webgpu'
+import { Frustum, Matrix4, type Mesh, type PerspectiveCamera, type Scene } from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import type { HeightSampler } from '../sampler'
+import type { TerrainMaterial } from '../material'
+import type { FloraWheels } from '../springFlora'
 import { LOOK_MIRE } from '../SucculentGroves'
 import type { createGrove, Site, Water } from './grove'
 
@@ -13,16 +15,24 @@ export class MireFlora implements System {
   private retryAt = 0
   private grove?: ReturnType<typeof createGrove>
   private loading?: Promise<void>
+  private readonly frustum = new Frustum()
+  private readonly projection = new Matrix4()
 
   constructor(
-    private scene: Scene, private sampler: HeightSampler, private camera: Camera,
+    private scene: Scene, private sampler: HeightSampler, private camera: PerspectiveCamera,
     private entered: () => boolean, private grottos: () => readonly Site[],
     private level: Water, private waves: Water, private sun: () => number,
     private world?: RAPIER.World,
+    private ground?: TerrainMaterial,
   ) {}
 
   get floraSprings() {
     return this.grove?.floraSprings
+  }
+
+  /** The ground the trunks cover, once the plants are there. */
+  get feet() {
+    return this.grove?.feet
   }
 
   springPlantCount() {
@@ -37,8 +47,8 @@ export class MireFlora implements System {
     this.grove?.syncColliders(px, pz)
   }
 
-  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
-    this.grove?.stepSprings(body, dt, extraBodies)
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheels?: FloraWheels) {
+    this.grove?.stepSprings(body, dt, extraBodies, wheels)
   }
 
   clear() {
@@ -65,7 +75,7 @@ export class MireFlora implements System {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
-      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world)
+      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world, this.ground)
     }).catch(err => {
       if (revision === this.revision) {
         this.ready = true
@@ -100,7 +110,12 @@ export class MireFlora implements System {
 
   update(dt: number) {
     this.startLoad()
-    this.grove?.update(dt, this.camera.position, this.sun())
+    if (!this.grove) return
+    const { camera, frustum, projection } = this
+    camera.updateMatrixWorld()
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth)
+    this.grove.update(dt, camera.position, this.sun(), camera.fov, frustum)
   }
 
   dispose() { this.clear() }

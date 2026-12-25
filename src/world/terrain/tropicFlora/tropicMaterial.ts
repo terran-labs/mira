@@ -6,6 +6,7 @@ import {
   cameraPosition,
   cos,
   diffuseColor,
+  faceDirection,
   float,
   length,
   mix,
@@ -29,9 +30,12 @@ import {
 import type { Node } from 'three/webgpu'
 import { ARCHIPELAGO_LOOK } from '../../../../shared/water/surfBreaks'
 import { applyCurve } from '../../curve'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { BARK_FADE, BarkMaterial, barkForm, fillBarkToGround, lightBarkAtNight, plantIndirectSpecular } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { ditherThreshold } from '../conifers/coniferImpostor'
+import { qualityBudget } from '../../../core/quality'
+import { PlantShadowReach, plantShadowMask } from '../plantShadows'
 import { SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import {
@@ -76,14 +80,13 @@ export const TROPIC_UNIFORMS = {
   /** Outer edge of the canopy draw range. */
   near: makeFloatUniform(1e9),
   band: makeFloatUniform(20),
-  /** Camera position + shadow dissolve reach so shadows thin out smoothly. */
-  eye: uniform(new THREE.Vector3()),
-  shadowFar: makeFloatUniform(1e9),
-  shadowBand: makeFloatUniform(14),
   /** Distance where floating lagoon flora dissolves cleanly out. */
   lagoonFar: makeFloatUniform(240),
   lagoonBand: makeFloatUniform(28),
 }
+
+/** Whole to 67 m at High and 76 m from Cinematic, as the drawn trees' shadows were. */
+export const TROPIC_SHADOWS = new PlantShadowReach(() => 90 * qualityBudget().detail - 14)
 
 /** Grass throws less of the night's light back up at a trunk than snow or sand does. */
 const GRASS_BOUNCE = 0.6
@@ -157,8 +160,8 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   if (mobile) material.userData.leanFog = 'fx'
 
   const botanics = attribute('botanics', 'vec2')
-  // The same two as a pixel reads them.
-  const seen = material.sharedInput(botanics)
+  // The same two as a pixel reads them, and how far the tree is through a change of level.
+  const seen = material.sharedInput(vec3(botanics, attribute('lodFade', 'float')))
   const leaf = seen.x.max(0)
   const wood = float(1).sub(leaf)
   const leafAt = botanics.x.max(0), woodAt = float(1).sub(leafAt)
@@ -167,12 +170,16 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   material.emissiveNode = diffuseColor.rgb.mul(seen.y).mul(TROPIC_UNIFORMS.dusk.mul(0.9).add(0.2))
   const t = TROPIC_UNIFORMS.time
 
+  // The far fig's limbs and roots are flat strips, seen from either side. Bark turns its normal to
+  // the viewer, or a strip seen from its back is lit from its far side and takes the haze meant for
+  // surfaces facing the sun: the pale far bark of #1013 again (#1015).
+  const barkNormal = normalViewGeometry.mul(faceDirection)
   // Bark bump relief on desktop trunks (omitted on phones to save 3 texture reads, mirroring coniferMaterial.ts)
   if (!mobile) {
-    const barkBump = bumpMap(texture(atlas, uv()).g, float(3.4), normalViewGeometry)
+    const barkBump = bumpMap(texture(atlas, uv()).g, float(3.4), barkNormal)
     material.normalNode = leaf.greaterThan(0.35).select(normalViewGeometry, barkBump)
   } else {
-    material.normalNode = normalViewGeometry
+    material.normalNode = leaf.greaterThan(0.35).select(normalViewGeometry, barkNormal)
   }
 
   // Gentle trade-wind sway derived analytically from height, radial frond reach, and `leaf`
@@ -202,14 +209,13 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   const coverage = texture(atlas, uv()).bias(float(0.1)).a
   const dist = length(positionWorld.sub(cameraPosition))
   const fade = dist.sub(TROPIC_UNIFORMS.near).div(TROPIC_UNIFORMS.band).clamp()
-  material.opacityNode = fade.greaterThan(ditherThreshold()).select(float(0), coverage)
+  // A tree changing level is drawn at both levels for the fade, each pixel kept by one (#1015).
+  // Both scatters drop pixels outright. The leaf's cutout is read above, outside both: read inside
+  // a per-pixel choice, it loses pixels that should stay (#1158).
+  material.maskNode = fade.lessThanEqual(ditherThreshold()).and(lodDitherKeep(seen.z))
+  material.opacityNode = coverage
 
-  const fromEye = length(positionWorld.sub(TROPIC_UNIFORMS.eye))
-  const shadowOut = fromEye
-    .sub(TROPIC_UNIFORMS.shadowFar.sub(TROPIC_UNIFORMS.shadowBand))
-    .div(TROPIC_UNIFORMS.shadowBand)
-    .clamp()
-  material.maskShadowNode = shadowOut.lessThanEqual(ditherThreshold())
+  material.maskShadowNode = plantShadowMask(TROPIC_SHADOWS)
 
   rootInGround(material, { layers: { shore: true }, wood: woodAt })
   material.setupLightingModel = () => new TropicBotanicalLighting(leaf, 0.09, TROPIC_UNIFORMS.dusk.mul(mix(float(LEAF_BOUNCE), float(GRASS_BOUNCE), wood)))
@@ -265,7 +271,8 @@ export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean
     .sub(TROPIC_UNIFORMS.lagoonFar.sub(TROPIC_UNIFORMS.lagoonBand))
     .div(TROPIC_UNIFORMS.lagoonBand)
     .clamp()
-  material.opacityNode = farFade.greaterThan(ditherThreshold()).select(float(0), coverage)
+  material.maskNode = farFade.lessThanEqual(ditherThreshold()).and(lodDitherKeep(attribute('lodFade', 'float')))
+  material.opacityNode = coverage
 
   // Warm golden heart radiance on lotus receptacles & stamens
   material.emissiveNode = Fn(() => {

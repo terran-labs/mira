@@ -687,7 +687,7 @@ export class ProceduralTerrain implements Terrain {
         if (!this.cameraLed) this.followCamera()
         ensureStarBlooms()
         this.starBlooms?.update(dt, game.camera.position, this.seam?.player.body.translation(),
-          Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
+          Math.max(0, Math.min(1, this.sunDirScratch.y * 5)), game.camera.fov)
         if (this.fireFlora && game.isPreEntry?.()) {
           this.fireFlora.dispose()
           this.fireFlora = undefined
@@ -836,7 +836,7 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
-      this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
+      this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world, this.look), 'Mire flora')
     yield
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
@@ -874,6 +874,7 @@ export class ProceduralTerrain implements Terrain {
       const r = game.renderer as unknown as { backend?: { isWebGPUBackend?: boolean }; hasFeature?: (name: string) => boolean }
       return shaderF16Enabled.value && r?.backend?.isWebGPUBackend !== false && typeof r?.hasFeature === 'function' && r.hasFeature('shader-f16') === true
     }
+    this.cover.feet = () => this.mireFlora.feet
     this.clip?.look.setCoverShade(this.look.coverShade)
     const scene = game.scene
     const coverVehicles: THREE.Object3D[] = []
@@ -1091,7 +1092,7 @@ export class ProceduralTerrain implements Terrain {
       // Giant ferns and Astra living biome flora on jointed springs (issue 710, #802).
       this.cascadeFerns.stepSprings(f.player.body, dt, otherBodies)
       this.tropicFlora.stepSprings(f.player.body, dt, otherBodies)
-      this.mireFlora.stepSprings(f.player.body, dt, otherBodies)
+      this.mireFlora.stepSprings(f.player.body, dt, otherBodies, this.wheelsOf)
       this.biomeFlora.stepSprings(f.player.body, dt, otherBodies)
       this.fireFlora?.stepSprings(f.player.body, dt, otherBodies)
       this.glacialFlora.stepSprings(f.player.body, dt, otherBodies)

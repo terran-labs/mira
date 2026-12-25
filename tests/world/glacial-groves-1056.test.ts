@@ -378,7 +378,7 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       return row
     })
     for (const mobile of [false, true]) {
-      const view = glacialFloraViewFor(mobile, 1, 1400)
+      const view = glacialFloraViewFor(mobile, 1400)
       for (const n of [0, 5, 40, 90, 150, 400, 2000]) {
         // n plants in view, nearest first, a few metres apart, kinds in turn.
         const distOf = (k: number) => 3 + (k * view.far) / Math.max(1, n)

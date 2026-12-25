@@ -14,11 +14,13 @@ import { attribute, float, vec3 } from 'three/tsl'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { mireWetland } from '../../shared/previewParams'
+import { LEVELS, levelNumber, qualityLevel, qualityProfile } from '../../src/core/quality'
 import { seaLevel } from '../../src/world/seaLevel'
 import { groundTones, runColour } from '../../src/world/terrain/barkGround'
 import { ClipmapField, GroundReader, type GroundReading } from '../../src/world/terrain/clipmapField'
 import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
 import { createTerrainMaterial, type TerrainMaterial } from '../../src/world/terrain/material'
+import { lobeSurface } from '../../src/world/terrain/mireFlora/lobeSurface'
 import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
 import { LOOK_MIRE } from '../../src/world/terrain/palettes'
 import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
@@ -39,7 +41,7 @@ const atlas = () => new THREE.DataTexture(new Uint8Array([90, 80, 128, 255]), 1,
 function planted(material: THREE.MeshStandardNodeMaterial, instanced: Record<string, number> = {}): THREE.InstancedMesh {
   const geometry = new THREE.CylinderGeometry(0.4, 0.5, 6, 6, 2).translate(0, 3, 0)
   const n = geometry.getAttribute('position').count
-  for (const [name, size] of Object.entries({ color: 3, leaf: 1, tissue: 4, pigment: 4, glow: 4, night: 2, openPosition: 3, openNormal: 3, motion: 4, vein: 3, bloomLight: 3 }))
+  for (const [name, size] of Object.entries({ color: 3, leaf: 1, tissue: 4, pigment: 4, glow: 4, night: 2, openPosition: 3, openNormal: 3, motion: 4, vein: 3, bloomLight: 3, seat: 3 }))
     geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * size).fill(0.4), size))
   for (const [name, size] of Object.entries(instanced)) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(size), size))
   const mesh = new THREE.InstancedMesh(geometry, material, 1)
@@ -91,9 +93,12 @@ describe("the Mire's trunks on its wetland shore (#919)", () => {
     }
   })
 
+  // Each with the fade between its shapes, as the game plants it: that takes an input too (#1015).
+  const lodFade = 1
   const plants = {
-    tree: { make: () => mireSurface(atlas()).material, instanced: {} },
-    'star bloom': { make: () => bloomSurface(atlas()).material, instanced: { bloomPose: 4 } },
+    tree: { make: () => mireSurface(atlas(), true).material, instanced: { lodFade } },
+    'star bloom': { make: () => bloomSurface(atlas(), true).material, instanced: { bloomPose: 4, lodFade } },
+    'rain cup': { make: () => lobeSurface(atlas(), mireSurface(atlas(), true), look, true), instanced: { lodFade } },
   }
   it.each(Object.entries(plants))('%s: follows the shore as it is turned on and off, and back to the very same shader', (_name, plant) => {
     wear(false)
@@ -106,7 +111,7 @@ describe("the Mire's trunks on its wetland shore (#919)", () => {
       // Three builds a material's shader again only for a new version and a new key, and an own property is in the key.
       expect(on.version).toBeGreaterThan(off.version)
       expect([off.worn, on.worn]).toEqual([false, true])
-      expect(on.fragment).not.toBe(off.fragment)
+      expect(on.vertex).not.toBe(off.vertex)
       expect(shaderScopeErrors(on.vertex, on.fragment, 'wgsl')).toEqual([])
       wear(false)
       const back = seen()
@@ -161,22 +166,24 @@ describe("the Mire's trunks on its wetland shore (#919)", () => {
     } finally { go(LOOK_MIRE); mesh.geometry.dispose(); material.dispose() }
   })
 
-  for (const [name, plant] of Object.entries(plants)) for (const backend of ['webgpu', 'webgl2'] as const) {
-    it(`${name}: takes no input more on the shore, and no more than ${backend} allows`, () => {
+  for (const [name, plant] of Object.entries(plants)) for (const backend of ['webgpu', 'webgl2'] as const) for (const [device, profile] of [['phone', 1], ['desktop', 2]] as const) {
+    it(`${name}: takes no input more on the shore, and fits with the fade, ${backend} on a ${device}`, () => {
+      params.set(qualityProfile.def.id, profile)
+      params.set(qualityLevel.def.id, levelNumber(LEVELS.findIndex((level) => level.name === 'High')))
       const count = (on: boolean) => {
         wear(on)
         const mesh = planted(plant.make(), plant.instanced)
         try { return pixelInputs(mesh, backend) } finally { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose() }
       }
       const off = count(false), on = count(true)
-      console.info(`${name} ${backend}: ${off.used} off, ${on.used} on, of ${on.limit}`)
-      expect(on.used, on.names.join(' ')).toBeLessThanOrEqual(Math.min(off.used, on.limit))
+      console.info(`INPUTS ${name} ${backend} ${device}: ${off.used} off, ${on.used} on, of ${on.limit}`)
+      expect(on.used, on.names.join(' ')).toBeLessThanOrEqual(Math.min(off.used, 15))
     })
   }
 
   it('leaves the shore out where there is no terrain, as in a lab', () => {
     setFootGround(null)
-    const { material } = mireSurface(atlas()), mesh = planted(material)
+    const { material } = mireSurface(atlas(), true), mesh = planted(material)
     try { expect(shaderScopeErrors(...(Object.values(buildStages(mesh, THREE.WGSLNodeBuilder)) as [string, string]), 'wgsl')).toEqual([]) }
     finally { setFootGround({ reader, look }); mesh.geometry.dispose(); material.dispose() }
   })

@@ -173,7 +173,7 @@ it('keeps a tall tree visible until its trunk reaches the end of the mesh fade',
   const camera = new THREE.PerspectiveCamera()
   const forest = new ConiferForest([{ x: 0, y: 0, z: 0, yaw: 0, girth: 1, height: 2, tint: 1, variant: 0 }], 2048, material)
   try {
-    const view = { heroCount: 1, heroReach: 10, midReach: 30, far: 40, band: 10, shadowReach: 0, shadows: false }
+    const view = { heroCount: 1, heroReach: 10, midReach: 30, far: 40, band: 10 }
     camera.position.set(0, 0, 1)
     forest.update(camera, null, view)
     expect(forest.stats.mid).toBe(1)

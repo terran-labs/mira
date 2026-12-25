@@ -13,7 +13,8 @@
  *
  * Uniforms only (slice 1 review: no further read of the instance matrix, no vertex input): up to 8
  * hulls near the camera as capsules, and up to 32 plants near a hull with their roots, keyed by their
- * mesh's patch and instance. A plant without a slot is drawn as placed.
+ * mesh's patch and instance. A plant changing its level of detail is in two meshes and takes two of
+ * the 32. A plant without one is drawn as placed.
  *
  * A grove's large ferns (#1044) take the third mode, 'lean': a metre tall, they tore into ribbons
  * when only the vertices a hull covered were pressed down, so each leans or lies down as one plant.
@@ -61,17 +62,43 @@ const plantsLeanU = (uniformArray(plantsLean, 'vec4') as N).setGroup(renderGroup
 const gapU = uniform(0.6).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, landPartGap.value))
 let hullCount = 0
 
-/** One mesh's plants: their roots (world metres, unwrapped) and their keys. */
-export interface PartingPlant { x: number; y: number; z: number; key: number; reach: number }
+/** One plant: its root (world metres, unwrapped), and its key in each mesh that may draw it, -1 in one that does not. */
+export interface PartingPlant { x: number; y: number; z: number; reach: number; keys: number[] }
 const sources = new Set<() => readonly PartingPlant[]>()
 let nextPatch = 0
 /** A number for one mesh's instances. Up to 4096 instances a mesh. */
 export const landPartPatch = (): number => nextPatch++
 export const landPartKey = (patch: number, slot: number): number => patch * 4096 + slot
+/**
+ * Let `plants`, drawn by `meshes` (one a level of detail), part: gives each mesh its patch. The
+ * returned function says where in a mesh a plant is drawn now (`LodSlots`), -1 when it is not.
+ */
+export function partInMeshes(meshes: readonly THREE.InstancedMesh[], plants: readonly PartingPlant[]): (level: number, slot: number, place: number) => void {
+  const patches = meshes.map(mesh => mesh.userData.partPatch = landPartPatch())
+  for (const plant of plants) plant.keys = meshes.map(() => -1)
+  return (level, slot, place) => { plants[slot].keys[level] = place < 0 ? -1 : landPartKey(patches[level], place) }
+}
 /** A system's plants that may part; call the returned function to stop. */
 export function addPartingPlants(list: () => readonly PartingPlant[]): () => void {
   sources.add(list)
   return () => sources.delete(list)
+}
+
+/** The plants within reach of a hull, the image of each root nearest to it and how the plant leans, reused. */
+const near: { plant: PartingPlant; x: number; z: number; lean: THREE.Vector4 }[] = []
+let nearCount = 0
+/**
+ * Take up the keys of the plants near a hull. The hulls are published in the physics step; a plant
+ * may change its place in a mesh after that and before the frame is drawn, and its system then
+ * calls this.
+ */
+export function refreshPartingKeys(): void {
+  let n = 0
+  for (let i = 0; i < nearCount; i++) {
+    const { plant, x, z, lean } = near[i]
+    for (const key of plant.keys) if (key >= 0 && n < LAND_PART_PLANTS) { plantsLean[n].copy(lean); plants[n++].set(x, z, key, plant.y) }
+  }
+  for (; n < LAND_PART_PLANTS; n++) plants[n].z = -1
 }
 
 const turn = { x: 0, y: 0, z: 0, w: 1 }
@@ -98,21 +125,21 @@ export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: numb
     hullCount++
   }
   for (let i = hullCount; i < LAND_HULLS; i++) hullA[i].w = -1
+  nearCount = 0
   const gap = Math.max(0, landPartGap.value)
-  let n = 0
   for (const source of sources) {
     for (const plant of source()) {
-      if (n >= LAND_PART_PLANTS) break
       for (let h = 0; h < hullCount; h++) {
         const a = hullA[h], b = hullB[h]
         const x = size > 0 ? nearestImage(plant.x, a.x, size) : plant.x
         const z = size > 0 ? nearestImage(plant.z, a.z, size) : plant.z
-        const near = plant.reach + Math.max(b.z, b.w) + 1
-        if ((x - a.x) ** 2 + (z - a.z) ** 2 > near * near) continue
-        plants[n].set(x, z, plant.key, plant.y)
+        const within = plant.reach + Math.max(b.z, b.w) + 1
+        if ((x - a.x) ** 2 + (z - a.z) ** 2 > within * within) continue
+        const row = near[nearCount++] ??= { plant, x, z, lean: new THREE.Vector4() }
+        row.plant = plant; row.x = x; row.z = z
         // What the plant does as a whole: the most that any one hull asks of it. Lying under one
         // counts for more than leaning from another.
-        const lean = plantsLean[n].set(0, 0, 0, 0)
+        const lean = row.lean.set(0, 0, 0, 0)
         let most = 0
         for (let g = 0; g < hullCount; g++) {
           const ga = hullA[g], gb = hullB[g]
@@ -124,18 +151,18 @@ export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: numb
           const asked = leanOne.angle + 4 * (1 - leanOne.keep)
           if (asked > most) { most = asked; lean.set(leanOne.x * leanOne.angle, leanOne.z * leanOne.angle, leanOne.fx * (1 - leanOne.keep), leanOne.fz * (1 - leanOne.keep)) }
         }
-        n++
         break
       }
     }
   }
-  for (let i = n; i < LAND_PART_PLANTS; i++) plants[i].z = -1
+  refreshPartingKeys()
 }
 
 /** Forget every hull and plant (a new world). */
 export function clearLandHulls(): void {
   for (const v of hullA) v.w = -1
-  for (const v of plants) v.z = -1
+  near.length = nearCount = 0
+  refreshPartingKeys()
   hullCount = 0
 }
 
@@ -153,8 +180,10 @@ function comb(d: N, u: N, keep: N, turn: N, least: N): N {
   return vec3(d.x.add(u.x.mul(out)), y, d.z.add(u.y.mul(out)))
 }
 
-/** For tests: how many hulls are published. */
+/** For tests: how many hulls are published, and the plants that part round them. */
 export const landHullCount = (): number => hullCount
+export const partingRows = (): { x: number; y: number; z: number; key: number }[] =>
+  plants.filter(v => v.z >= 0).map(v => ({ x: v.x, y: v.w, z: v.y, key: v.z }))
 
 /**
  * The parted position of a leaf vertex of a material whose meshes carry `userData.partPatch`. Pair
