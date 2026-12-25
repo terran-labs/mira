@@ -32,6 +32,8 @@ export const CREATURE_ASIDE = 2
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
 export const CREATURE_PLANS = { sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4 } as const
+/** The most goat bands a world can hold, and the goats in each (worldFauna/goatHabitat.ts). */
+export const GOAT_BANDS_MAX = 8, GOATS_PER_BAND = 4
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
 export const BEAR_GROUPS: readonly number[] = [3, 1]
@@ -44,7 +46,9 @@ export const BEAR_GROUPS: readonly number[] = [3, 1]
 export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> = {
   // The Sierra's mule deer: one family, a doe, her fawn and a buck.
   [CREATURE_PLANS.sierraDeer]: [3],
-  // The mountain goats (#820) have their key and no shape yet: no world has any, so their records are refused.
+  // Mountain goats (#820): as many bands as a world may ask for. One with fewer ignores a record
+  // for a band it does not have, as it does any trip it cannot build.
+  [CREATURE_PLANS.alpineGoats]: Array.from({ length: GOAT_BANDS_MAX }, () => GOATS_PER_BAND),
   // Glacial's Yeti family (#1012): ten walk in file; the smallest rides and has no round of its own.
   [CREATURE_PLANS.glacialYeti]: [YETI_WALKERS],
   // Glacial's polar bears (#1012): a mother with two cubs, and a lone bear.
