@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { trimSockets } from '../../drylandFauna/models/skeleton'
 import { Sculpt, color, joint, mix, sides, type Coat } from '../../worldFauna/sculpt'
 import { fixed, grip, restOf, strand, type Hold, type Shares } from '../../worldFauna/skin'
 import type { GlasswingBuilder, GlasswingPose } from './types'
@@ -164,9 +165,15 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
     { bone:neck, at:new V(.155,0,0), way:new V(1,0,0), soft:.087 },
     { bone:head, at:new V(.323,0,0), way:new V(1,0,0), soft:.055 },
   ])
+  // Share the skin across each hip. The thigh leaves the side of
+  // the rump, then turns back along the trailing edge in flight.
+  const sockets = sides.map(s => ({
+    at:new V(hip,-.011,s*.062),way:new V(-.57,-.24,s*.79),along:.052,across:.04,
+  }))
   const skin = new Sculpt(ctx,root,'Breast and nape',false,spine)
-  skin.loft([[-.227,.004,0,.018],[-.169,.002,0,.063,.061],[-.09,-.009,0,.094,.083],
-    [.016,-.022,0,.121,.107],[.091,-.017,0,.114,.102],[.151,.001,0,.089,.081],
+  skin.loft([[-.227,.004,0,.018],[-.169,.005,0,.057,.061],[-.124,.006,0,.069,.075],
+    [-.077,.006,0,.081,.089],[-.023,.003,0,.093,.101],
+    [.036,-.007,0,.106,.107],[.091,-.017,0,.114,.102],[.151,.001,0,.089,.081],
     [.189,.017,0,.066,.063],[.246,.031,0,.05,.049],[.305,.044,0,.05,.054],
     [.353,.05,0,.076,.067],[.393,.044,0,.079,.071],[.445,.043,0,.055,.055],
     [.494,.045,0,.033,.037],[.601,.04,0,.024,.026],[.74,.031,0,.012],[.786,.029,0,.003]],
@@ -174,7 +181,7 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
     if (p.x>.49) return mix(ink,pearl,.53+.42*h)
     const throat = .41-.64*h+.09*Math.cos(26*p.x+6*f)
     return mix(mix(shadow,dusk,.5+.5*h),down,throat)
-  },{ rings:10,nearRings:17,steps:2,grain:2.5 })
+  },{ rings:10,nearRings:17,steps:2,grain:2.5,sockets })
 
   const crown = new Sculpt(ctx,head,'Swept crest',false,fixed(root,head))
   const high = .169+.005*variant
@@ -202,7 +209,7 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
   skin.over(strand(root,body,[{ bone:tail,at:tail.position,way:new V(-1,0,0),soft:.044 }]))
   skin.loft([[-.164,0,0,.032,.043],[-.218,.002,0,.022,.03],[-.279,.012,0,.004,.01]],
     pearl,{ rings:6,steps:2 })
-  const feet = sides.map(side => {
+  const feet = sides.map((side,i) => {
     const z = side*.055, ankle = hip-limb
     const leg = joint(body,'Leg',hip,0,z)
     const foot = joint(leg,'Ankle',-limb)
@@ -211,9 +218,10 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
       { bone:leg,at:leg.position,way,soft:.057 },
       { bone:foot,at:new V(ankle,0,z),way,soft:.032 },
     ]))
-    skin.loft([[hip+.042,-.01,z,.046],[hip-.043,-.014,z,.041],[hip-.14,-.006,z,.026],
+    skin.limb(sockets[i],[[hip-.024,-.016,side*.069,.041,.032],
+      [hip-.061,-.014,side*.073,.036,.032],[hip-.14,-.006,z,.026],
       [hip-.235,.008,z,.019],[ankle,0,z,.015],[ankle-.061,.004,z,.007]],
-      (_,h,__,t) => mix(mix(pearl,down,.4-.55*h),ink,t),{ rings:8,nearRings:10,steps:2 })
+      (_,h,__,t) => mix(mix(dusk,down,.29-.5*h),ink,t),{ rings:8,nearRings:10,steps:2 })
     skin.over(fixed(root,foot))
     for (let i=-1;i<=1;i++) {
       skin.loft([[ankle+.011,0,z+i*.006,.011],[ankle-.03,-.007,z+i*.014,.009],
@@ -224,7 +232,13 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
   })
 
   const wings = sides.map(side => wing(root,body,side,skin))
-  skin.finish()
+  skin.finish(false,g => {
+    trimSockets(g)
+    // The socket seam unwraps through negative V. The glass shader
+    // reserves that range for the membrane and never samples a coat map.
+    const uv = g.attributes.uv
+    for (let i=0;i<uv.count;i++) uv.setY(i,0)
+  })
   // Film follows the solid body in the same draw, so the chest and
   // fingers already mask anything on the far side of the animal.
   for (const { hold,side } of wings) {
