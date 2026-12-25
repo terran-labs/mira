@@ -8,6 +8,12 @@ import { FORMER_ITEMS, sections, sectionFromQuery } from '../../src/dev/theLab/r
 
 const route = (query: string) => Object.fromEntries(forgeRoute(new URLSearchParams(query)))
 
+it('retains the truck build and body study when a showroom link is reopened', () => {
+  const link = 'forge=vehicles&vehicle=game-cyber&design=cfg-3'
+  expect(route(link + '&study1065=2')).toMatchObject({ vehicle: 'game-cyber', design: 'cfg-3', study1065: '2' })
+  expect(route(link + '&study1065=9')).not.toHaveProperty('study1065')
+})
+
 it('opens every link to the former NPCs and Creatures pages on the one NPCs page', () => {
   for (const query of ['forge=npcs', 'forge=npcs&item=omega-pilot', 'forge=npcs&item=rey&vehicle=rey&lineup=1', 'forge=creatures']) {
     expect(sectionFromQuery(forgeRoute(new URLSearchParams(query))), query).toBe('NPCs')
@@ -140,8 +146,8 @@ it('forwards the UFO studies\' own selectors and nothing else', () => {
 })
 
 it('opens one animal at the pose, detail, shapes and light asked for', () => {
-  for (const forge of ['npcs', 'creatures']) expect(route('forge=' + forge + '&item=goat-billy&pose=looking-about&detail=far&shapes=phone&light=night&room=secret')).toEqual({
-    section: 'npcs', item: 'goat-billy', pose: 'looking-about', detail: 'far', shapes: 'phone', light: 'night',
+  for (const forge of ['npcs', 'creatures']) expect(route('forge=' + forge + '&item=goat-billy&pose=looking-about&detail=far&shapes=phone&light=night&show=skeleton&room=secret')).toEqual({
+    section: 'npcs', item: 'goat-billy', pose: 'looking-about', detail: 'far', shapes: 'phone', light: 'night', show: 'skeleton',
   })
   expect(route('forge=npcs&item=goat-billy&pose=%3Cscript%3E&detail=furthest')).toEqual({ section: 'npcs', item: 'goat-billy' })
 })

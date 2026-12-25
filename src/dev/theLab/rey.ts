@@ -28,7 +28,7 @@ const LEVELS = ['near', 'middle', 'far'] as const
 /** Time to settle into a pose before it is shown, and how long one chosen pose runs before it starts over, seconds. */
 const LEAD = 2, KEPT = 120
 /** How often each pose is looked at, a tenth of a second apart, to see what of Rey moves. */
-const LOOKS = 10
+const LOOKS = 10, VISITOR = new THREE.Vector3(0, 1, 6)
 /** What the room's clock says when Rey steps on the stand, seconds. */
 const NOON = 1_800_000_000
 /** The colours a new player has. */
@@ -77,14 +77,14 @@ export function standRey(camera: THREE.Object3D): Model {
   object.add(shift)
   world.add(rig.object)
   rig.setColors(BODY, ACCENT)
-  let clock = NOON, showing = 0, chosen = '', left = 0, night = false
+  let visitor = camera.position, clock = NOON, showing = 0, chosen = '', left = 0, night = false
 
   const step = (dt: number, reset = false) => {
     const { speed = () => 0, sees, waving } = POSES[showing], pace = speed()
     clock += dt
     setDayClock(() => clock)
     rig.object.position.z -= pace * dt
-    if (sees) { shift.updateWorldMatrix(true, false); shift.worldToLocal(eyes.copy(camera.position)) }
+    if (sees) { shift.updateWorldMatrix(true, false); shift.worldToLocal(eyes.copy(visitor)) }
     // Where a boot is planted is a place in Rey's own world, and the stand moves that world.
     world.removeFromParent()
     rig.update({ ...onFoot(dt, reset, pace), waving, attention: sees ? eyes : undefined })
@@ -122,7 +122,10 @@ export function standRey(camera: THREE.Object3D): Model {
     ],
     through(look) {
       const was = showing
+      // Somebody to look at, wherever the page has its camera by then: otherwise the eyes might not move at all.
+      visitor = VISITOR
       for (let n = 0; n < POSES.length; n++) { go(n); for (let k = 0; k < LOOKS; k++) { step(.1); look() } }
+      visitor = camera.position
       go(was)
       lay()
     },

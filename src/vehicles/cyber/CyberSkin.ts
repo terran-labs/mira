@@ -27,9 +27,11 @@ import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
-import type { CyberThrusterMode } from './Cyber'
+import { OmegaTrackBatches } from '../omega/omegaTrackBatches'
+import { cyberBuildFor, type CyberThrusterMode } from './Cyber'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
+import { roadStudy } from './standardStudy'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { trimTint } from '../skins/trimTint'
 import { markRideInterior } from '../effects/rideVisibility'
@@ -363,12 +365,14 @@ export class CyberSkin implements BuggySkin {
   private readonly wheelsGroup = new T.Group()
   private readonly wheelHandles: GlbWheelHandle[] = []
   private batchedSpin: T.InstancedMesh | null = null
+  private pods: OmegaTrackBatches | null = null
   private batchedCaliper: T.InstancedMesh | null = null
   private readonly batchedMat = new T.Matrix4()
   private readonly cleatDummy = new T.Object3D()
   private readonly owned: T.BufferGeometry[] = []
   private readonly config: number
   private readonly shape: CyberShape
+  private readonly stance: ReturnType<typeof cyberBuildFor>
   private readonly wheelRadius: number
   private plume: JetPlume | null = null
   /** Wishbones, coilovers and half shafts (not on the track pods). */
@@ -399,6 +403,7 @@ export class CyberSkin implements BuggySkin {
   constructor(private readonly layout: readonly WheelSpec[], shape: CyberShape = CYBER_SHAPE, config = 0) {
     this.config = config
     this.shape = shape
+    this.stance = cyberBuildFor(config)
     this.arches = cyberArches(config)
     this.wheelRadius = shape.wheelRadius
     // Cyber renders as clean brushed stainless steel and satin cladding with zero buggy hex scales.
@@ -488,6 +493,10 @@ export class CyberSkin implements BuggySkin {
     this.detachDetail = () => {}
     this.detach?.()
     this.detach = undefined
+    this.pods?.dispose()
+    this.pods = null
+    this.linkages?.dispose()
+    this.linkages = null
     const dropped: T.Object3D[] = []
     for (const group of [this.body, this.lod1, this.lod2]) {
       group.traverse(o => {
@@ -513,8 +522,6 @@ export class CyberSkin implements BuggySkin {
     if (dropped.length) retire(...dropped)
     this.wheelHandles.length = 0
     this.glbTonneau.length = 0
-    this.linkages?.dispose()
-    this.linkages = null
     this.hubCap.length = 0
     for (const g of this.owned) releaseVehicleGeometry(g)
     this.owned.length = 0
@@ -535,14 +542,22 @@ export class CyberSkin implements BuggySkin {
     const invBase = baseScene.matrixWorld.clone().invert()
     const invBody = bodySrc.matrixWorld.clone().invert()
 
-    const appendNode = (src: T.Object3D | undefined, invRoot: T.Matrix4, target: T.Group, far: boolean, extraMat?: T.Matrix4) => {
+    const appendNode = (src: T.Object3D | undefined, invRoot: T.Matrix4, target: T.Group, level: 0 | 1 | 2, extraMat?: T.Matrix4) => {
       if (!src) return
+      const far = level === 2
+      // The solar array needs two draws at middle distance. Fold the six wheeler's
+      // glass into the hull before the temporary group enters the shared cache.
+      const opaqueGlass = far || (six && level === 1)
       const mat4 = new T.Matrix4()
       src.traverse(o => {
         if (!(o instanceof T.Mesh)) return
         const srcMat = Array.isArray(o.material) ? o.material[0] : o.material
         const matName = srcMat?.name ?? ''
-        const mat = this.mapGlbMaterial(matName)
+        // At silhouette distance the glass and fixed bed cover are opaque parts of
+        // the same draw. Only closer models need a separate retractable cover.
+        const mat = opaqueGlass && matName === 'CyberGlass' ? this.solarCell
+          : far && matName === 'CyberTonneau' ? this.darkAlloy
+          : this.mapGlbMaterial(matName)
         const geo = o.geometry.clone()
         mat4.multiplyMatrices(invRoot, o.matrixWorld)
         if (extraMat) mat4.premultiply(extraMat)
@@ -586,28 +601,64 @@ export class CyberSkin implements BuggySkin {
     mountLod(this.body, six ? 'long body' : 'body', false, false, group => {
       const legacyLod0 = bodySrc.getObjectByName('LOD0')
       if (legacyLod0) {
-        appendNode(legacyLod0, invBody, group, false)
+        appendNode(legacyLod0, invBody, group, 0)
       } else {
-        appendNode(bodySrc.getObjectByName('LOD0_Steel'), invBody, group, false)
-        appendNode(bodySrc.getObjectByName('LOD0_Cladding'), invBody, group, false)
+        appendNode(bodySrc.getObjectByName('LOD0_Steel'), invBody, group, 0)
+        appendNode(bodySrc.getObjectByName('LOD0_Cladding'), invBody, group, 0)
         const sharedCarry = six ? LEVIATHAN_CARRY : undefined
         const sharedNames = [
           'Shared_Window', 'Shared_FrontLight', 'Shared_RearLight',
           'Shared_Interior', 'Shared_Trim', 'Shared_Seats', 'Shared_DriverSeat', 'Shared_Screen',
           ...(six ? [] : ['Shared_Thruster']),
         ]
-        for (const name of sharedNames) appendNode(baseScene.getObjectByName(name), invBase, group, false, sharedCarry)
+        for (const name of sharedNames) appendNode(baseScene.getObjectByName(name), invBase, group, 0, sharedCarry)
       }
     })
 
     const appendPlainLodWheels = (target: T.Group, segments: number, far: boolean) => {
       const halfW = this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth
-      const r = this.shape.wheelRadius
+      // Keep the chassis offsets at both distances. The laboratory can substitute
+      // a shape, so apply the build's offset to its hubs instead of replacing them.
+      const r = this.shape.wheelRadius * this.stance.tyreMul
+      const hubX = this.shape.hub.x + (this.stance.chassis.wheel.x - this.stance.shape.hub.x)
       const hubY = this.restHubY()
       for (const w of this.layout) {
-        const wg = new T.CylinderGeometry(r, r, halfW * 2, segments)
-        wg.rotateZ(Math.PI / 2)
-        wg.translate(w.side * this.shape.hub.x, hubY, -this.shape.hub.z * w.axle)
+        if (this.config === CYBER_CONFIG.tracks) {
+          // Follow the two idlers, flat running surface and raised drive sprocket.
+          // The belt is mirrored on the left, just as on the articulated rig.
+          const outline = new T.Shape()
+          const half = TRACK_POD_TARGET_LENGTH / 2
+          const points = [[-.92, .19], [-.71, 0], [.81, 0], [1.08, .24], [.13, .74], [-.16, .74]]
+          for (const [i, [u, y]] of points.entries()) {
+            const x = w.side * half * u
+            if (i === 0) outline.moveTo(x, y)
+            else outline.lineTo(x, y)
+          }
+          const belt = new T.ExtrudeGeometry(outline, { depth: TRACK_POD_HALF_WIDTH * 2, bevelEnabled: false })
+          belt.translate(0, 0, -TRACK_POD_HALF_WIDTH).rotateY(Math.PI / 2)
+          const x = w.side * hubX, z = -this.shape.hub.z * w.axle
+          belt.translate(x, hubY - r, z)
+          target.add(new T.Mesh(belt, this.liner))
+          if (!far) for (const u of [-.65, 0, .78]) {
+            const drum = new T.CylinderGeometry(.126, .126, .025, 8)
+            drum.rotateZ(Math.PI / 2).translate(x + w.side * TRACK_POD_HALF_WIDTH,
+              hubY - r + (u === 0 ? .51 : .193), z - w.side * u * half)
+            target.add(new T.Mesh(drum, this.darkAlloy))
+          }
+          continue
+        }
+        // Triangulate the end faces from the rim, without two centre vertices.
+        // Six sides cost 20 triangles instead of 24. Retain a vertex at ground level.
+        const ring = new T.Shape()
+        for (let i = 0; i < segments; i++) {
+          const angle = i * 2 * Math.PI / segments
+          const x = r * Math.sin(angle), y = -r * Math.cos(angle)
+          if (i) ring.lineTo(x, y)
+          else ring.moveTo(x, y)
+        }
+        const wg = new T.ExtrudeGeometry(ring, { depth: halfW * 2, bevelEnabled: false })
+        wg.translate(0, 0, -halfW).rotateY(Math.PI / 2)
+        wg.translate(w.side * hubX, hubY, -this.shape.hub.z * w.axle)
         const wm = new T.Mesh(wg, this.liner)
         wm.name = 'LOD_Wheel'
         wm.castShadow = !far
@@ -620,11 +671,11 @@ export class CyberSkin implements BuggySkin {
     const wheelKey = [this.config, this.shape.wheelRadius, this.shape.tyreHalfWidth, this.shape.hub.x,
       this.shape.hub.z, ...this.layout.flatMap(w => [w.side, w.axle])].join(',')
     mountLod(this.lod1, 'LOD1:' + wheelKey, true, false, group => {
-      appendNode(bodySrc.getObjectByName('LOD1'), invBody, group, false)
+      appendNode(bodySrc.getObjectByName('LOD1'), invBody, group, 1)
       appendPlainLodWheels(group, 8, false)
     })
     mountLod(this.lod2, 'LOD2:' + wheelKey, true, true, group => {
-      appendNode(bodySrc.getObjectByName('LOD2'), invBody, group, true)
+      appendNode(bodySrc.getObjectByName('LOD2'), invBody, group, 2)
       appendPlainLodWheels(group, 6, true)
     })
 
@@ -678,6 +729,12 @@ export class CyberSkin implements BuggySkin {
           baseRadiusScale: pod.baseRadiusScale, baseWidthScale: pod.baseWidthScale,
           trackRock: pod.rock, trackPod: pod, tyres: [...pod.belts],
         })
+      }
+      const first = this.wheelHandles[0]?.trackPod
+      if (first?.sprocket && first.belts.length === 1) {
+        this.pods = new OmegaTrackBatches(first, this.layout.length, 'cyber')
+        this.wheelsGroup.add(...this.pods.meshes)
+        for (const handle of this.wheelHandles) handle.root.visible = false
       }
     } else if (template) {
       // Batch all 4 or 6 sculpted wheel spins into ONE InstancedMesh hitting the existing tyre4 pipeline
@@ -765,7 +822,7 @@ export class CyberSkin implements BuggySkin {
     }
 
     this.warmTread()
-    this.mountLinkages()
+    this.mountLinkages(roadStudy !== null)
     this.applyTyreScales()
     this.applyShowroomSafe()
     this.solar.object.visible = this.detail < 2
@@ -830,18 +887,18 @@ export class CyberSkin implements BuggySkin {
     }
   }
 
-  /** The drawn hub's rest height over the drawing's ground (cyber_build.py BUILDS `hub`). */
+  /** Convert the chassis rest position to the drawing frame, including track lift. */
   restHubY(): number {
-    return this.config === CYBER_CONFIG.leviathan ? 0.54 : this.config === CYBER_CONFIG.knobby ? 0.31 : this.config === CYBER_CONFIG.tracks ? 0.27 : 0.45
+    return this.shape.ground + this.stance.restHubY
   }
 
   /** The running gear for wheeled builds, in the wheels' group so it shares their level of detail. */
-  private mountLinkages(): void {
+  private mountLinkages(coiled = false): void {
     if (this.config === CYBER_CONFIG.tracks) return
     const six = this.config === CYBER_CONFIG.leviathan
     this.linkages = new CyberLinkages(this.layout, { wall: 0.54 * (six ? 1.23 : 1), restHubY: this.restHubY(), ground: this.shape.ground, joint: six ? 0.12 : 0.10 }, {
       arm: this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
-    })
+    }, coiled)
     this.wheelsGroup.add(this.linkages.object)
   }
 
@@ -893,6 +950,11 @@ export class CyberSkin implements BuggySkin {
 
   private updateBatchedWheel(index: number): void {
     const h = this.wheelHandles[index]
+    if (this.pods && h?.trackPod) {
+      this.pods.set(index, h.trackPod)
+      this.pods.commit()
+      return
+    }
     if (!h?.sideFlip || (!this.batchedSpin && !this.batchedCaliper)) return
     h.root.updateMatrix()
     h.scaleNode.updateMatrix()
@@ -925,9 +987,11 @@ export class CyberSkin implements BuggySkin {
     const countRoot = (root: T.Object3D) => {
       root.traverse(o => {
         if (!(o instanceof T.Mesh)) return
+        // The contact hierarchy below already counts every instance.
+        if (this.pods && this.pods.meshes.includes(o as T.InstancedMesh)) return
         const g = o.geometry
         const tris = (g.index ? g.index.count : g.attributes.position.count) / 3
-        n += (o === this.batchedSpin || o === this.batchedCaliper) ? tris * (o as T.InstancedMesh).count : tris
+        n += o instanceof T.InstancedMesh ? tris * o.count : tris
       })
     }
     countRoot(this.body)
@@ -1025,6 +1089,7 @@ export class CyberSkin implements BuggySkin {
       anim.cleats.instanceMatrix.needsUpdate = true
     } else if (h.trackPod) {
       updateTrackPodScroll(h.trackPod, -spinAngle * this.wheelRadius, this.wheelRadius)
+      this.updateBatchedWheel(index)
     } else if (h.spinner) {
       h.spinner.rotation.x = h.flipped ? -spinAngle : spinAngle
       this.updateBatchedWheel(index)
@@ -1033,7 +1098,10 @@ export class CyberSkin implements BuggySkin {
 
   setPodRock(index: number, pitchAngle: number): void {
     const h = this.wheelHandles[index]
-    if (h?.trackRock && Number.isFinite(pitchAngle)) h.trackRock.rotation.x = pitchAngle
+    if (h?.trackRock && Number.isFinite(pitchAngle)) {
+      h.trackRock.rotation.x = pitchAngle
+      this.updateBatchedWheel(index)
+    }
   }
 
   setTyreScale(radiusScale: number, widthScale: number): void {

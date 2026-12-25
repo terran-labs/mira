@@ -282,7 +282,9 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
   }
 
   // Brushed stainless beadlock ring + 12 perimeter beadlock bolts.
-  const ringGeo = new T.TorusGeometry(rimR * 0.94, radius * 0.028, 8, 24)
+  // The fallback keeps all 24 rim stations and 12 bolts. Six facets around the
+  // beadlock tube leave room for the six sets of working suspension arms.
+  const ringGeo = new T.TorusGeometry(rimR * 0.94, radius * 0.028, 6, 24)
   ringGeo.rotateY(Math.PI / 2)
   ringGeo.translate(side * w * 0.79, 0, 0)
   owned.push(ringGeo)

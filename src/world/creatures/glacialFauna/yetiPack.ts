@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { wovenWool } from './yetiWool'
 import type { ShieldEllipsoid } from '../worldFauna/batch'
+import { useAnimalLight } from '../worldFauna/coatLight'
 import { grip, restOf, skinPlacer } from '../worldFauna/skin'
 import { joint, scenery, sides, smooth } from '../worldFauna/sculpt'
 import type { YetiSkeleton } from './yetiSkeleton'
@@ -87,6 +88,7 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
   const plain = scenery(new THREE.MeshStandardNodeMaterial({
     side: THREE.DoubleSide, roughness: .95, vertexColors: true,
   }), mobile)
+  useAnimalLight(plain)
   const meshes: THREE.SkinnedMesh[] = []
   const triangles = [0, 0, 0]
   const fit = (skin: THREE.BufferGeometry, level: number) => {
@@ -213,9 +215,11 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
       meshes.forEach((m, i) => { m.visible = i === level })
       const empty = smooth(down, .32, .52)
       const delayed = 2 * PI * stride - PI / 2
-      load.rotation.set(.044 * pace * sin(delayed), .082 * pace * Math.cos(delayed), .068 * empty)
+      // The upper roll settles inward against the shoulder blades as the
+      // seat loses its depth. Both ends remain stitched into the straps.
+      load.rotation.set(.044 * pace * sin(delayed), .082 * pace * Math.cos(delayed), -.155 * empty)
       load.position.y = .09 - .042 * empty + .013 * pace * sin(2 * delayed)
-      load.scale.set(1 - .64 * empty, 1 - .18 * empty, 1 - .14 * empty)
+      load.scale.set(1 - .79 * empty, 1 - .18 * empty, 1 - .14 * empty)
       b.seat.position.set(offset, -.002, 0).applyQuaternion(load.quaternion).add(load.position)
       b.seat.quaternion.copy(load.quaternion)
     },

@@ -90,6 +90,7 @@ export function standBigfoot(camera: THREE.Object3D): Model {
         set(value) { night = value === 'night' } },
     ],
     through(look) {
+      eyes.set(3, 1.7, 4)
       for (let n = 0; n <= LOOKS; n++) { walker.update(n * LAST / LOOKS, eyes); look() }
       show()
     },

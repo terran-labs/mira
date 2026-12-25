@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { cubeTexture, mrt, nodeObject, output, screenUV, texture } from 'three/tsl'
 import { params } from '../../shared/params'
@@ -7,6 +7,8 @@ import { vehicleShading } from '../../src/core/quality'
 import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
 import { sceneGIContext } from '../../src/fx/post/sceneGIContext'
 import { createLiquidState } from '../../src/vehicles/lava'
+import { ReyRig } from '../../src/vehicles/rey/ReyRig'
+import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { GameJet } from '../../src/vehicles/jetgen/GameJet'
 import { HoverBody } from '../../src/vehicles/hover/HoverBody'
@@ -72,6 +74,12 @@ it('fits every vehicle showroom tier in the native colour and velocity fragment 
     new HeritageHover(HERITAGE_DESIGNS[0], level, true),
   ])
   for (const craft of hover) { owner.add(craft.object); craft.showroom() }
+  // Include the skinned suit with wetness, shadows, sky, GI and velocity active.
+  const rey = new ReyRig()
+  owner.add(rey.object)
+  const releaseRey = applySharedPlainShowroom(rey.object)
+  const builder = T.NodeBuilder.prototype as T.NodeBuilder & { getUniformBufferLimit(): number }
+  const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
   const previous = vehicleShading.value
   try {
     await buggy.ready
@@ -114,6 +122,8 @@ it('fits every vehicle showroom tier in the native colour and velocity fragment 
       expect.soft(failures).toEqual([])
     }
   } finally {
+    limit.mockRestore()
+    releaseRey(); rey.dispose()
     buggy.dispose(); jet.dispose(); for (const craft of hover) craft.dispose()
     params.set(vehicleShading.def.id, previous)
     environment.dispose?.(); target.dispose(); reflection.dispose(); gi.dispose()

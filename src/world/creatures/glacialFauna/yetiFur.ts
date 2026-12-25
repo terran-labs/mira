@@ -38,6 +38,10 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const leg = (p: THREE.Vector3) => brow ? 0 : (1 - smooth(Math.abs(p.z) / girth, .44, .515))
     * smooth(p.y - .24 * p.x, .085, .265) * (1 - smooth(p.y, .76, 1.08))
     * (.5 + .5 * smooth(p.x, -.17, .12))
+  // Redistribute the carrier's fixed number of locks onto the outside of
+  // the elbow. The shoulder below the band keeps shorter, overlapping fur.
+  const arm = (p: THREE.Vector3) => fit.pack && !brow ? smooth(Math.abs(p.z) / girth, .51, .67)
+    * smooth(p.y, wrist + .04, wrist + .21) * (1 - smooth(p.y, shoulder - .29, shoulder + .075)) : 0
   // The thumb reaches over the shin in the rest pose. Follow its short diagonal
   // instead of continuing the inner edge of the palm all the way to the ankle.
   const hand = (x: number, y: number, z: number) => {
@@ -54,15 +58,20 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   // The brow is in skull space. The rest of the skin is in the root's frame.
   const coat = (x: number, y: number, z: number) => {
     if (brow) {
-      if (fit.forest && y < -.134) return 1.18 * smooth(-y, .135, .256)
-      const hairline = .11 + .018 * Math.sin(39*z + 9*x) + .012 * Math.sin(71*z)
-      return (.16 + .59 * smooth(Math.abs(z), .145, .31)) * smooth(y, hairline - .033, hairline + .084)
+      if (fit.forest) {
+        if (y < -.134) return 1.18 * smooth(-y, .135, .256)
+        const hairline = .11 + .018 * Math.sin(39*z + 9*x) + .012 * Math.sin(71*z)
+        return (.16 + .59 * smooth(Math.abs(z), .145, .31)) * smooth(y, hairline - .033, hairline + .084)
+      }
+      const hairline = .062 + .011 * Math.sin(39*z + 9*x) + .008 * Math.sin(71*z)
+      return (.32 + .43 * smooth(Math.abs(z), .145, .31)) * smooth(y, hairline - .025, hairline + .046)
     }
     const sleeve = fit.forest ? smooth(Math.abs(z) / girth, .49, .61) : smooth(Math.abs(z) / girth, .435, .53)
     // Each edge recedes at a different height around the limb. Thin the
     // last locks as well as shortening them, leaving the palms bare.
     const edge = .047 * Math.sin(16 * x + 15 * z) + .022 * Math.sin(44 * z - 21 * x)
-    const cuff = smooth(y + edge, wrist - .042, wrist + .29)
+    const outer = smooth(Math.abs(z) / girth, .59, .74)
+    const cuff = smooth(y + edge + .105 * outer, wrist - .042, wrist + .29)
     const base = smooth(y - .24 * x + edge, .047, .255) * (1 - sleeve * (1 - cuff))
     const collar = smooth(y, shoulder - .63, shoulder) * (1 - smooth(y, shoulder, head.y + .22))
     const hood = smooth(y, head.y - .22, head.y + .04)
@@ -97,14 +106,45 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const nearWidth = ctx.mobile ? 1.34 : 1.72
   const trail: number[] = []
   let next = 0
-  const hairs: [number, number, number, number] = [locks(desktop), locks(phone), locks(200), 0]
+  // In the fur map the fine lines follow U. Keep V steady along the
+  // comb's sweep, including where the hair parts above the shoulders.
+  // Both sides of a socket use the same position in the resting body.
+  const span = head.y + .18 - shoulder
+  const grain = (p: THREE.Vector3, uv: THREE.Vector2) => {
+    const up = (brow ? head.y + size*p.y : p.y) - shoulder
+    const depth = brow ? head.x + size*p.x : p.x
+    const side = brow ? size*p.z : p.z
+    const t = THREE.MathUtils.clamp(up/span, 0, 1)
+    // Integral of the smooth part in lie(). The short ripples belong
+    // to the silhouette. Sampling them here kinks a line at every edge.
+    const part = span*t*t*t*(1-.5*t) + Math.max(0, up-span)
+    const cross = side + .6*(depth - .19*up) + part*(.65*Math.tanh(5*side) - .6*.24)
+    // Keep several fibres under a pixel at portrait distance, so the
+    // mip filter softens the undercoat behind the individual locks.
+    uv.set(-5*(up + .32*depth), 10*cross)
+  }
+  const hairs: [number, number, number, number] = [locks(desktop), locks(phone), locks(fit.forest ? 1010 : 200), 0]
+  // Follow the same streaks in the short coat and over the surface of
+  // the long locks. Distant moss belongs on the back, never the hands.
+  const streak = (p: THREE.Vector3, curl: number) => .5 + .5 * Math.sin(36*p.z + 17*p.x + 4*p.y + .55*curl)
+  const mossy = (p: THREE.Vector3) => !brow && p.x < -.174 && p.y > wrist + .54
   const comb = groom(ctx, {
     hairs,
     length, root: 1, tip: 1.31,
-    thick(p) {
+    thick(p, n, level) {
       const density = coat(p.x, p.y, p.z)
-      if (fit.forest) return density > .08 ? density * (1 + 1.75 * mantle(p) + (fit.longReach ? 1.29 * leg(p) : 0)) : 0
-      return density > .08 ? density * (1 + .86 * leg(p)) : 0
+      if (fit.forest) {
+        if (density <= .08) return 0
+        if (level && !brow) {
+          const forearm = smooth(Math.abs(p.z)/girth,.46,.58) * (1-smooth(p.y,wrist+.51,shoulder))
+          const hem = 1 - smooth(Math.abs(p.y - shoulder + 1.12), .06, .36)
+          return density * (1 + 2*mantle(p) + 1.1*forearm + .9*hem + Math.abs(n.z))
+        }
+        return density * (1 + 1.75 * mantle(p) + (fit.longReach ? 1.29 * leg(p) : 0))
+      }
+      // Short locks on the lower rim soften the brow without hanging over the eye.
+      if (brow) return density * (.28 + 2.8 * smooth(p.x, .17, .29))
+      return density > .08 ? density * (1 + .86 * leg(p) + 1.18 * arm(p)) : 0
     },
     under(p, uv, n, shade, level) {
       const { x, y, z } = p
@@ -112,18 +152,21 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       const wave = Math.sin(53 * (x - .36 * y) + 31 * Math.abs(z) + 1.9 * curl)
       const tuft = Math.sin(122 * x - 46 * y + 57 * Math.abs(z) + 2.4 * wave)
       const relief = .64 * wave + .36 * tuft
-      // The grain runs along U in the fur map. Avoid a seam at each socket by
-      // projecting the same flowing coordinates on both copies of every rim.
       const mask = coat(x, y, z)
-      const fall = -y - .13 * x + .044 * curl
-      const across = 2.8 * (z + .63 * x + .019 * curl) + .032 * wave
-      uv.set(fall * 1.28 + .013 * wave, across)
+      if (level && fit.forest && mask > .08) {
+        const mat = streak(p, Math.sin(41*x + 23*y + 34*Math.abs(z)))
+        const sun = smooth(Math.abs(z)/girth,.27,.59) * smooth(y,wrist,wrist+.26)
+        shade.multiplyScalar(.75 + .51*mat + .15*sun)
+        if (mossy(p)) shade.lerp(fir, .54 * smooth(mat,.63,.96))
+        p.addScaledVector(n, length * mask * (.057 + .082*mat))
+      }
       const ripple = length * mask * relief * (level === 0 ? .084 : level === 1 ? .04 : 0)
       const pressed = pressure(x, y, z)
       p.addScaledVector(n, ripple - .022 * pressed)
+      grain(p, uv)
       if (pressed && level === 2) shade.lerp(distantWool, .78 * pressed)
       else if (pressed) shade.multiplyScalar(1 - pressed * .19)
-      shade.multiplyScalar(1 + (level === 0 ? .14 : .077) * relief * mask)
+      shade.multiplyScalar(1 + (level === 0 ? .07 : level === 1 ? .0385 : .077) * relief * mask)
     },
     lie(p, n, random, along, hair) {
       const crown = smooth(n.y, .36, .92)
@@ -137,9 +180,9 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       hair.spread = width * (hair.level ? 1.83 : nearWidth)
       if (fit.forest) {
         const beard = brow && p.y < -.134
-        const mat = .5 + .5 * Math.sin(36 * p.z + 17 * p.x + 4 * p.y + .55 * curl)
+        const mat = streak(p, curl)
         const shoulderSun = smooth(Math.abs(p.z) / girth, .27, .59) * smooth(p.y, wrist, wrist + .26)
-        const moss = !brow && p.x < -.174 && p.y > wrist + .54 && mat > .89
+        const moss = mossy(p) && mat > .89
         const needle = moss && curl > .89
         // Taper over the heels and finger joints. A lock on a downward
         // facing patch still hangs down instead of projecting off the edge.
@@ -155,6 +198,10 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         hair.lift = beard ? .43 : .86 + .12 * cape + .48 * shin
         hair.flare = -.08 * crown * (1 - cape)
         hair.spread *= needle ? .22 : 1.045 + .48 * cape + .46 * shin
+        if (hair.level) {
+          hair.spread *= 1.64
+          hair.lift *= 1.27
+        }
         hair.shade.multiplyScalar(.69 + .49 * mat)
         if (moss) hair.shade.lerp(fir, needle ? .96 : .62)
         hair.tip = 1.37 + .63 * shoulderSun + .22 * mat + .55 * shin
@@ -162,17 +209,31 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
           ? .32 * smooth(p.x, -.085, .2) * (1 - smooth(p.y, .42, .96)) : 0
         return Math.max(.005, Math.min(limit, len * (.71 + .41 * mat) * (1 - .22 * cape - taper)))
       }
-      const guard = leg(p)
+      const guard = leg(p) + .85 * arm(p)
+      const cap = fit.pack && !brow ? smooth(Math.abs(p.z) / girth, .56, .75) * smooth(p.y, shoulder - .32, shoulder) : 0
       hair.spread *= 1 + .65 * guard
-      hair.flare = .31 * crown
+      hair.flare = .31 * crown * (1 - cap)
       hair.lift = 1.04 + .39 * guard
       hair.shade.x *= .88
       hair.shade.z *= 1.055
+      // Down follows the round skull in short overlapping strokes. Turn
+      // neighbouring tips together instead of raising them like guard hair.
+      const down = smooth(size, 1.34, 1.62) * smooth((brow ? p.y : (p.y - head.y) / size), .09, .23)
+      if (down) {
+        hair.spread *= 1 - .46 * down
+        hair.lift *= 1 - .47 * down
+        hair.flare *= 1 - down
+        along.applyAxisAngle(n, .47 * down * curl)
+        n.addScaledVector(along, .17 * down).normalize()
+      }
       if (!brow && Math.abs(p.z) > .5 * girth && p.y < wrist + .63) {
-        trail.push(next, Math.min(.105, len * .78) * smooth(Math.abs(p.z) / girth, .5, .58))
+        // Only the long fringe behind the wrist hangs from the chest.
+        // Pulling the outside tips inward buries them in a bent forearm.
+        const fringe = smooth(-n.x, .12, .78) * (1 - smooth(p.y, wrist + .34, wrist + .63))
+        if (fringe) trail.push(next, Math.min(.105, len * .78) * smooth(Math.abs(p.z) / girth, .5, .58) * fringe)
       }
       next++
-      return len * (1 + .24 * guard)
+      return len * (1 + .24 * guard - .26 * cap - .22 * down)
     },
   })
   return (surface: THREE.BufferGeometry, level: number) => {
