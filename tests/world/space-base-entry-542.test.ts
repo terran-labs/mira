@@ -184,9 +184,11 @@ it.each(lobbyOrbitPlanets())('leaves a way to drive from the base to the mountai
   expect(data.spaceBases?.[0]?.featured).toBeDefined()
   const sea = data.settings.dry > 0 ? -Infinity : Number(recipe.values['world.lavaAltitude'] ?? 0)
   const nav = createNavigator(terrainOf(data, sea))
-  const base = materializationPointOf(new HeightSampler(data)), rim = data.roads.find(r => r.kind === 'rim')!.points[0]
-  expect(nav.route(base, rim, GROUND)?.reached, 'to the mountain').toBe(true)
-  expect(nav.route(rim, base, GROUND)?.reached, 'back to the base').toBe(true)
+  // The summit road ends at the rim road, or at a built place below the top where no rim road is laid (#1009).
+  const base = materializationPointOf(new HeightSampler(data)), top = data.roads.find(r => r.kind === 'rim')?.points[0] ?? data.roadSummit
+  if (!top || ('refused' in top && top.refused)) throw Error('The summit road ends nowhere')
+  expect(nav.route(base, top, GROUND)?.reached, 'to the mountain').toBe(true)
+  expect(nav.route(top, base, GROUND)?.reached, 'back to the base').toBe(true)
 }, 15000)
 
 // #1119: the places for everyone after the first stayed at the old pad, 1 km from the base. A bot appeared at the base
