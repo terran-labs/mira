@@ -76,7 +76,6 @@ import { SUN_DISC_COS, SUN_DISC_EDGE } from '../sky/marsSky'
 import { milkyWayLook } from '../sky/milkyWayParams'
 import { MONUMENT_ACCENT_HEX, mixc, monumentColours } from '../terrain/monumentShapes'
 import { paletteFor } from '../terrain/palettes'
-import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { LAND_SHADE_SEA } from '../weather/terrainShade'
 import { ARCH_WEATHER } from './archMaterial'
 import {
@@ -139,6 +138,8 @@ export const ARCH_SHEET_WIPE_ORDER = 4.5
 const HOLD_BEHIND = 24
 /** Closer to the opening than this its sheet covers the screen already: the held view starts whole. */
 const HOLD_AT_ONCE = 1.5
+/** The last of its range (`arch.farRange`) over which the opening grows from nothing to its whole size, as a share of it: 370 to 420 m. */
+const FAR_GROWS = 0.12
 /** How long the light of a vehicle's passing runs over the opening, seconds, and how near the ring it may begin, as a share of its radius. */
 const SHIMMER_SECONDS = 1.8, SHIMMER_WITHIN = 0.9
 /**
@@ -560,7 +561,6 @@ export class FarView {
   private readonly uLand: N = uniform(0)
   private readonly uGlow: N = uniform(new THREE.Color())
   private readonly uGain: N = uniform(1)
-  private readonly uAlpha: N = uniform(1)
   /** How much of the held view is gone, the grain it goes by (moved every frame), and its distance in depth, metres. */
   private readonly uDissolve: N = uniform(0)
   private readonly uGrain: N = uniform(0)
@@ -741,7 +741,6 @@ export class FarView {
     this.apertureMesh = new THREE.Mesh(geo)
     this.apertureMesh.name = 'world-arch-far-view'
     this.apertureMesh.visible = false
-    registerAcrossWater(this.apertureMesh, 'auto')
     const pass = (name: string, order: number): THREE.Mesh => {
       const mesh = new THREE.Mesh(geo)
       mesh.name = name
@@ -754,11 +753,12 @@ export class FarView {
     this.heldMesh = pass('world-arch-held-view', ARCH_SHEET_ORDER)
     this.wipeMesh = pass('world-arch-held-view-wipe', ARCH_SHEET_WIPE_ORDER)
     this.wipeMesh.userData.waterSortExempt = 'the whole screen while a crossing is held, drawn over the water by design'
-    // Contact shade is for the world's own surfaces: the picture brings its own, and must not cast any while it dissolves.
+    // Contact shade is for the world's own surfaces: the picture brings its own, and must not cast any while it
+    // dissolves. That pass draws all that is solid, and would work out the whole picture to throw it away. The held sheet goes with the opening.
     this.apertureMesh.addEventListener('added', () => {
       this.endPrePassSkip?.()
       const scene = this.apertureMesh.parent as THREE.Scene | null
-      this.endPrePassSkip = scene?.isScene ? registerPrePassSkip(scene, this.heldMesh) : null
+      this.endPrePassSkip = scene?.isScene ? registerPrePassSkip(scene, this.apertureMesh) : null
     })
     this.buildTier()
   }
@@ -922,12 +922,16 @@ export class FarView {
     mesh.position.set(p[0], p[1], p[2])
     this.m4.makeBasis(this.uR.value, this.uU.value, this.uN.value)
     mesh.quaternion.setFromRotationMatrix(this.m4)
-    mesh.updateMatrixWorld()
 
     const eye = camera.getWorldPosition(this.eye)
     const dx = eye.x - p[0], dy = eye.y - p[1], dz = eye.z - p[2]
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
     const range = archFarRange.value
+    // At the far end of its range the opening grows from its middle to its rim, at rest at both ends. How far off the
+    // eye is says all of it, so it is the same coming, going or turning round. The picture keeps to the screen and is not stretched.
+    const grown = this.fill > 0 ? 1 : Math.min(1, Math.max(0, (range - dist) / (range * FAR_GROWS)))
+    mesh.scale.setScalar(Math.max(grown * grown * (3 - 2 * grown), 1e-3))
+    mesh.updateMatrixWorld()
     const front = dx * near.n[0] + dy * near.n[1] + dz * near.n[2]
     if (this.releasing > 0) {
       this.releasing += Math.min(dt, 0.1) / this.releaseSeconds
@@ -987,7 +991,6 @@ export class FarView {
     // screen is the far world exposed and tone mapped exactly as the game shows it from inside.
     const exposure = this.renderer.toneMappingExposure > 1e-3 ? this.renderer.toneMappingExposure : 1
     this.uGain.value = archFarExposure.value / exposure
-    this.uAlpha.value = Math.min(1, (range - dist) / (range * 0.12))
     // In a painted picture the far sea lies still: its pieces are painted some frames apart, and one light gives way to another on the same water.
     if (this.tier !== FAR_VIEW_PAINTED) this.uTime.value += dt
 
@@ -1161,15 +1164,13 @@ export class FarView {
 
   /**
    * Change between the opening in its frame and the held view over the screen. The opening's mesh
-   * stays visible, on no layer, so that its two passes are drawn and it is not; it is not sorted
-   * against the water meanwhile, since that would sort its passes with it.
+   * stays visible, on no layer, so that its two passes are drawn and it is not.
    */
   private hold(on: boolean): void {
     this.held = on
     this.heldMesh.visible = this.wipeMesh.visible = on
-    const mesh = this.apertureMesh
-    if (on) { mesh.layers.disableAll(); unregisterAcrossWater(mesh); mesh.userData.waterSortExempt = 'not drawn while the view is held over the screen' }
-    else { mesh.layers.set(0); registerAcrossWater(mesh, 'auto'); delete mesh.userData.waterSortExempt }
+    if (on) this.apertureMesh.layers.disableAll()
+    else this.apertureMesh.layers.set(0)
   }
 
   /**
@@ -1253,7 +1254,6 @@ export class FarView {
     if (this.disposed) return
     this.disposed = true
     showsSky(this, false)
-    unregisterAcrossWater(this.apertureMesh)
     this.apertureMesh.removeFromParent()
     this.worker?.terminate()
     this.worker = null
@@ -2368,7 +2368,7 @@ export class FarView {
 
   /**
    * Lay a material's pixels down as they are, alpha and all: that is the glow's mark (glowMark.ts), and
-   * no opacity. Not `NoBlending`, for which the weather's fog would take a mark of 0 for a pixel unseen.
+   * no opacity. Not `NoBlending`, for which the weather's fog would take a mark of 0 on something see-through for a pixel unseen.
    */
   private laid(m: THREE.Material): void {
     m.blending = THREE.CustomBlending
@@ -2376,20 +2376,19 @@ export class FarView {
     m.blendDst = THREE.ZeroFactor
   }
 
-  /** The opening in its frame. */
+  /**
+   * The opening in its frame: as solid as the stone round it. It is drawn with the world's solid things,
+   * so whatever stands behind it, sea and sky too, is thrown away by its depth before it is shaded, and
+   * the water, the mist and the glass in front of it lie over the picture as they do over the stone.
+   * Nothing in its shader may `Discard`: on many devices that puts the depth test after the shading.
+   * Not blended: its alpha is the glow's mark (glowMark.ts), and stands as it is.
+   */
   private openingMaterial(): THREE.NodeMaterial {
-    const m = this.bare(false)
+    const m = this.bare()
     m.fog = true // the near world's own air lies over the opening, as over everything else at that distance
-    m.transparent = true
-    m.depthWrite = true
     m.side = THREE.FrontSide
-    this.laid(m)
     if (this.curve) applyCurve(m)
-    m.colorNode = Fn(() => {
-      // At the far end of its range it comes pixel by pixel: there is no see-through to be had.
-      If((interleavedGradientNoise as N)(screenCoordinate.xy).greaterThanEqual(this.uAlpha), () => { Discard() })
-      return this.picture(true)
-    })()
+    m.colorNode = Fn(() => this.picture(true))()
     return m
   }
 

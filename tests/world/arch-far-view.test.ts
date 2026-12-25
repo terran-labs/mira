@@ -5,7 +5,7 @@
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { DataUtils, GLSLNodeBuilder, PerspectiveCamera, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, type Material, type Mesh, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
+import { DataUtils, GLSLNodeBuilder, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, type Material, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -24,7 +24,7 @@ import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
 import { FarView } from '../../src/world/arch/FarView'
 import { FAR_GRADE_SIDE, gradeCube, graded, packFar, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
-import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
+import { unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { shaftLook } from '../../src/world/weather/shaftLooks'
 import { createTerrainShade, landEdgeSpan, landShadow, landShadowAmount, landShadowSoftHeight, landShadowSoftness, landShadowStrength, landSunlightAt, sampleShadeGround } from '../../src/world/weather/terrainShade'
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farDeckStone, farGroundRings, farRingIndices } from '../../src/world/arch/farMesh'
@@ -787,6 +787,42 @@ describe('world arch held view', () => {
     view.dispose()
   })
 
+  it('hides the sea and the sky behind the opening, and lies under the water in front of it', () => {
+    for (const tier of [FAR_VIEW_PAINTED, FAR_VIEW_LIVE] as const) {
+      const view = new FarView({ renderer: stubRenderer(), tier: () => tier, worker: false, holdGround: true })
+      const opening = view.apertureMesh, paint = opening.material as Material
+      const sea = new Mesh(new PlaneGeometry(), new MeshBasicMaterial({ transparent: true, depthWrite: false })), sky = new Mesh(new PlaneGeometry(), new MeshBasicMaterial({ depthWrite: false }))
+      sea.renderOrder = WATER_RENDER_ORDER
+      sky.renderOrder = 1000 // AlienSkyMesh, the last solid thing of a world
+      /** As the renderer sorts: all that is solid, then all that is see-through, each by its order. */
+      const turn = (m: Mesh) => ((m.material as Material).transparent ? 1e6 : 0) + m.renderOrder
+      for (const other of [sea, sky]) expect(turn(opening)).toBeLessThan(turn(other))
+      expect([paint.depthTest, paint.depthWrite]).toEqual([true, true])
+      view.dispose()
+    }
+  })
+
+  it('opens from nothing at the end of its range, with no jump on the way in, out or turning round', () => {
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_PAINTED, worker: false, holdGround: true })
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }, range = Number(params.get('arch.farRange')!.value)
+    view.setDestination({ recipe: 'desert', seed: 7 })
+    /** How much of its full size the opening is drawn at from `off` metres. */
+    const size = (off: number): number => {
+      camera.position.set(0, 6.5, off); camera.updateMatrixWorld()
+      view.update(camera, pose, 0.016)
+      return view.apertureMesh.visible ? view.apertureMesh.matrixWorld.getMaxScaleOnAxis() : 0
+    }
+    const way: number[] = []
+    for (let off = range + 5; off > range * 0.8; off -= 0.5) way.push(size(off))
+    expect(way[0]).toBe(0)
+    expect(way.at(-1)).toBe(1)
+    for (let i = 1; i < way.length; i++) { expect(way[i]).toBeGreaterThanOrEqual(way[i - 1]); expect(way[i] - way[i - 1]).toBeLessThan(0.03) }
+    const there = size(range * 0.94)
+    size(range * 0.9)
+    expect(size(range * 0.94)).toBe(there)
+    view.dispose()
+  })
+
   it('leaves the vehicle in front of it and the old world behind it, water included', () => {
     const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
     const scene = new Scene(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
@@ -797,7 +833,6 @@ describe('world arch held view', () => {
     const drawn = () => { const out: Mesh[] = []; scene.traverseVisible(o => { if ((o as Mesh).isMesh && o.layers.test(camera.layers)) out.push(o as Mesh) }); return out }
     view.update(camera, pose, 0.016)
     expect(drawn()).toEqual([view.apertureMesh])
-    expect(trackedAcrossWater().has(view.apertureMesh)).toBe(true)
 
     view.fill = 1
     view.update(camera, pose, 0.016)
@@ -809,15 +844,12 @@ describe('world arch held view', () => {
     // The sky is the last opaque thing of a world, at 1000 (AlienSkyMesh); water is at -2.
     expect(sheet.renderOrder).toBeGreaterThan(1000)
     expect(wipe.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
-    // The water's own sorting must not carry the wipe under the water with the opening.
-    expect(trackedAcrossWater().has(view.apertureMesh)).toBe(false)
     expect(unsortedTransparent(scene)).toEqual([])
     for (const mesh of [view.apertureMesh, sheet, wipe]) expect([...view.precompileMeshes()]).toContain(mesh)
 
     view.release(0.05)
     for (let i = 0; i < 4; i++) view.update(camera, pose, 0.05)
     expect(drawn()).toEqual([view.apertureMesh])
-    expect(trackedAcrossWater().has(view.apertureMesh)).toBe(true)
     view.dispose()
   })
 })
