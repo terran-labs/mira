@@ -96,13 +96,15 @@ function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, wor
     const depth = texs.filter(x => x.startsWith('texture_depth')).length
     const bytes = Buffer.byteLength(b.fragmentShader, 'utf8')
     const arrays = texs.filter(t => t.includes('texture_2d_array')).length
-    // Reads of the pack: each albedo and each normal lookup is one explicit-gradient array sample.
+    // Reads of the pack as written: each albedo and each normal lookup is one explicit-gradient array sample.
     const packReads = [...b.fragmentShader.matchAll(/textureSampleGrad\(/g)].length
+    // A layered pack hands its colour and its relief over together (LaidGround); whether the ground uses the colour.
+    const packColour = /\bnodeVar\d+\.colour\b/.test(b.fragmentShader)
     scene.remove(mesh)
     ground.dispose(); geo.dispose()
     // A short hash of the shader text, so two commits can be shown to build the same ground (#926).
     const hash = createHash('sha256').update(b.fragmentShader).digest('hex').slice(0, 16)
-    return { bytes, beside, depth, totalTex: beside + depth, arrays, packReads, hash }
+    return { bytes, beside, depth, totalTex: beside + depth, arrays, packReads, packColour, hash }
   } finally {
     env.dispose?.()
   }
@@ -141,8 +143,10 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
   })
 
   it('lays the Tropic pack on one texture_2d_array inside the #772 budget, and none with the pack off (#926)', () => {
-    // The bug this catches: a second biome's pack pushes the ground past the sampled texture
-    // limit and the ground fails to compile on a phone, or ?pbrRocks=0 still binds the pack.
+    // The bugs this catches: a second biome's pack pushes the ground past the sampled texture
+    // limit and the ground fails to compile on a phone, or ?pbrRocks=0 still binds the pack; or its
+    // reads are written out once per role and side again, and a phone player waits seconds more to
+    // drive while that compiles.
     const tiers: [string, 1 | 2, QualityLevel][] = [
       ['Phone Medium (gfx=2)', 1, 2],
       ['Phone High (gfx=3)', 1, 3],
@@ -155,6 +159,7 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
       console.log(`[wgsl-926] Tropic ${label}: generated=${(proc.bytes / 1024).toFixed(1)} KB (${proc.totalTex} tex) -> pack=${(pbr.bytes / 1024).toFixed(1)} KB (${pbr.totalTex} tex, beside=${pbr.beside}, depth=${pbr.depth}) sha=${pbr.hash} generatedSha=${proc.hash}`)
       expect(proc.arrays, `${label}: no pack binding with the pack off`).toBe(0)
       expect(pbr.arrays, `${label}: strictly 1 texture_2d_array binding`).toBe(1)
+      expect(pbr.packReads, `${label}: one colour and one relief read, looped`).toBe(2)
       expect(pbr.beside, `${label}: beside cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
       expect(pbr.totalTex, `${label}: total sampled textures`).toBeLessThanOrEqual(GROUND_SAMPLED_TEXTURES)
     }
@@ -193,9 +198,9 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
     for (const [prof, level] of [[1, 2], [2, 3]] as [1 | 2, QualityLevel][]) {
       const asInGame = buildAlpineGroundWgsl(prof, level, 1, 'tropic')
       const shadeFirst = buildAlpineGroundWgsl(prof, level, 1, 'tropic', true)
-      console.log(`[wgsl-926] pack reads: world then shade ${asInGame.packReads}, shade then world ${shadeFirst.packReads}`)
-      expect(asInGame.packReads).toBeGreaterThan(0)
-      expect(asInGame.packReads).toBe(shadeFirst.packReads)
+      console.log(`[wgsl-926] pack in the colour: world then shade ${asInGame.packColour}, shade then world ${shadeFirst.packColour}`)
+      expect(asInGame.packColour).toBe(true)
+      expect(shadeFirst.packColour).toBe(true)
     }
   })
 

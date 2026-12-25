@@ -1,10 +1,10 @@
-import { Fn, If, cameraPosition, float, int, max, min, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, array, cameraPosition, dot, float, int, max, min, mix, renderGroup, select, sin, smoothstep, struct, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 import {
   PACK_ROLE_COVER, PACK_ROLE_LOOSE, PACK_ROLE_SHORE, PACK_ROLE_WALL, packAlbedoLayer, packNormalLayer,
   type LayeredGroundLook,
 } from './pbrTerrainPackRegistry'
-import { luma, sampleAlbedoGrad, sampleNormRoughGrad, triWeights } from './pbrTerrainPacks'
+import { luma, sampleAlbedoGrad, sampleNormRoughGrad } from './pbrTerrainPacks'
 
 /**
  * Layered ground shading for a biome ground pack (#926): the pack's four roles laid over the
@@ -29,6 +29,11 @@ import { luma, sampleAlbedoGrad, sampleNormRoughGrad, triWeights } from './pbrTe
  *
  * Every lookup uses the seam-shifted position (#784) and explicit gradients, so the taps are
  * legal inside the branches that skip a layer where it has no weight.
+ *
+ * The read, the blend and the edge are each written once and looped over the roles, their two
+ * reads and the sides of a wall. A phone's driver writes a shader out in full before it compiles
+ * it, helpers and constant loops alike, and that wait is the last thing before a player can
+ * drive. So the loops end at uniforms, whose values no compiler can know (`loopEnd`).
  */
 /** Where a biome that maps its own ground lays the three flat roles. */
 export interface LayeredGroundZones {
@@ -80,220 +85,202 @@ export interface LayeredGroundResult {
   weight: GroundNode
 }
 
-type PlanarRole = typeof PACK_ROLE_LOOSE | typeof PACK_ROLE_SHORE | typeof PACK_ROLE_COVER
-type Role = typeof PACK_ROLE_WALL | PlanarRole
-const FACES = ['x', 'y', 'z'] as const
-type Face = typeof FACES[number]
+const ends = new Map<number, GroundNode>()
+/** `count` as a loop's end that no compiler can see through, so the body is compiled once. */
+const loopEnd = (count: number): GroundNode => {
+  let end = ends.get(count)
+  if (!end) ends.set(count, end = uniform(count, 'int').setGroup(renderGroup))
+  return end
+}
+
+const LaidGround = struct({ colour: 'vec3', tilt: 'vec4', weight: 'float' }, 'LaidGround')
+
+/**
+ * The planes a photograph is read on: the direction its columns run and the one its rows run, each with
+ * where the read starts. A tilt read from it points back along the same two. The sides of a wall come
+ * first (seen along x, y and z), then flat ground, then flat ground turned 42 degrees, so that a close
+ * tile's repeat never lines up with the broad one's.
+ *
+ * Images stand upright on a wall. Each side starts elsewhere in the tile: read from the same place, the
+ * two sides of a face between them are mirror images of each other.
+ */
+const PLANES: readonly (readonly [columns: readonly [number, number, number, number], rows: readonly [number, number, number, number]])[] = [
+  [[0, 0, 1, 0.37], [0, -1, 0, 0.61]],
+  [[1, 0, 0, 0.71], [0, 0, 1, 0.13]],
+  [[1, 0, 0, 0], [0, -1, 0, 0]],
+  [[1, 0, 0, 0], [0, 0, 1, 0]],
+  [[0.74, 0, -0.67, 0], [0.67, 0, 0.74, 0]],
+]
+const FLAT = 3, FLAT_TURNED = 4
 
 export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroundLook, input: LayeredGroundInputs): LayeredGroundResult {
   const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, natural, wet, generated, rich, zones } = input
-  const up = vec3(normal).normalize().toVar()
-  const slope = float(1).sub(up.y).toVar()
-  const h = float(aboveWater).toVar()
-  const camD = cameraPosition.sub(p).length().toVar()
-  // Where the close tile is drawn. A lean tier swaps scales instead of adding them, so its band is nearer.
-  const closeFade = (rich ? float(1).sub(smoothstep(24, 80, camD)) : float(1).sub(smoothstep(14, 40, camD))).toVar()
-  const detailFade = float(1).sub(smoothstep(120, 320, camD)).toVar()
-  const normalFade = float(1).sub(smoothstep(450, 1200, camD)).toVar()
-  const gx = vec3(dpx).toVar()
-  const gy = vec3(dpy).toVar()
-  const at = vec3(pN).toVar()
-  const dX = vec2(gx.x, gx.z).toVar()
-  const dY = vec2(gy.x, gy.z).toVar()
-  const xz = vec2(at.x, at.z).toVar()
-  // A slow warp from the shared fields bends the rows of a repeat.
-  const warp = vec2(float(big).mul(0.18).add(float(mid).mul(0.06)), float(mid).mul(0.14).sub(float(big).mul(0.08))).toVar()
-
-  // No visible repeat: a broad tile is drawn from two shifted copies, and the pair in use changes
-  // every few metres with the shared fields. Between changes one copy is read, not two.
-  const shiftOf = (i: GroundNode) => vec2(sin(i.mul(3).add(1)), sin(i.mul(7).add(2))).mul(0.5)
-  const shiftsBy = (field: GroundNode, group?: GroundNode) => {
-    const vary = field.toVar()
-    const cell = (group ? vary.floor().add(group) : vary.floor()).toVar()
-    return { between: vary.fract().toVar(), shiftA: shiftOf(cell).toVar(), shiftB: shiftOf(cell.add(1)).toVar() }
-  }
-  const shifts = shiftsBy(float(big).mul(4).add(float(mid).mul(3)))
-  // A tall wall shows a small tile many times over, and those fields give it only two or three shifts, so
-  // the copies line up into stripes. There every rock bed starts elsewhere, and the pair changes sooner
-  // along it. The seam between two beds falls on the generated bed line. No tap is added.
-  const wallShifts = look.bedShift && bed ? shiftsBy(float(big).mul(4).add(float(mid).mul(9)), float(bed).mul(5)) : shifts
-  /** `read` at one or both shifts. `lead` lets the stronger grain of the two cross first, so the join follows the surface. */
-  const varied = (read: (shift: GroundNode) => GroundNode, lead: (a: GroundNode, b: GroundNode) => GroundNode, { between, shiftA, shiftB } = shifts) => {
-    const out = vec4(0).toVar()
-    If(between.lessThan(0.13), () => {
-      out.assign(read(shiftA))
-    }).ElseIf(between.greaterThan(0.87), () => {
-      out.assign(read(shiftB))
-    }).Else(() => {
-      const a = vec4(read(shiftA)).toVar(), b = vec4(read(shiftB)).toVar()
-      out.assign(mix(a, b, smoothstep(0.25, 0.75, between.sub(float(lead(a, b)).clamp(-0.12, 0.12)))))
-    })
-    return out
-  }
-  const brighterFirst = (a: GroundNode, b: GroundNode) => luma(a.xyz).sub(luma(b.xyz)).mul(0.3)
-  const evenly = () => float(0)
-
-  // Where each role lies. Edges are broken by the shared fields, never straight contour lines.
-  const wall = smoothstep(look.wallSlope[0], look.wallSlope[1], slope.add(float(mid).mul(0.03)).add(float(fine).mul(0.015))).toVar()
-  const offWall = float(1).sub(wall)
-  const scree = smoothstep(look.looseSlope[0], look.looseSlope[1], slope.add(float(fine).mul(0.02))).mul(look.looseStrength)
-  const tideBand = smoothstep(look.tideRock[0], look.tideRock[0] + 0.8, h).mul(float(1).sub(smoothstep(look.tideRock[1] - 0.6, look.tideRock[1], h)))
-  const tidePatch = smoothstep(0.05, 0.5, float(big).mul(0.6).add(float(mid).mul(0.5)))
-  const zone = zones ? vec4(zones.at(at, h, slope, mid)).toVar() : null
-  const loose = (zone ? zone.x : max(scree, tideBand.mul(tidePatch).mul(look.tideRockStrength))).mul(offWall).clamp(0, 1).toVar()
-  // Loose rock is laid over the shore, so a mapped shore is its share of what the loose rock leaves.
-  const shore = (zone
-    ? zone.y.div(max(float(1).sub(zone.x), 1e-3)).clamp(0, 1)
-    : float(1).sub(smoothstep(look.shoreTop[0], look.shoreTop[1], h.add(float(mid).mul(0.35)).add(float(fine).mul(0.12))))).toVar()
-  const wetK = (zone ? max(float(wet), zone.z) : float(wet)).clamp(0, 1).toVar()
-  /** How much of the photographs shows: all of it, unless the biome's bed is drowned in silt. */
-  const clear = zones ? smoothstep(-zones.drowned, 0, h).toVar() : null
   /** A mapped shore left to the generated ground: photographs lie on ground cover and wall rock only. */
-  const ownShore = zone && look.generatedShore ? max(wall, zone.w) : null
-  const weight = float(ownShore ? float(natural).mul(ownShore) : natural).clamp(0, 1).toVar()
-  // The generated colour is a large graph: evaluate it once, however many roles read it.
-  const gen = vec3(generated).toVar()
+  const ownShore = !!(zones && look.generatedShore)
+  /** The roles in the order they are laid, each over the ones before it. */
+  const roles = ownShore ? [PACK_ROLE_COVER, PACK_ROLE_WALL] : [PACK_ROLE_COVER, PACK_ROLE_SHORE, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
+  const perRole = (row: (role: number) => readonly [number, number, number, number]): GroundNode => array(roles.map(role => vec4(...row(role))))
 
-  const scale = (role: PlanarRole, which: 0 | 1) => 1 / look.tile[role][which]
-  // The close tap of a planar role is turned 42 degrees so its repeat never lines up with the broad one.
-  const turned = (v: GroundNode, s: number) => vec2(v.x.mul(0.74).sub(v.y.mul(0.67)), v.x.mul(0.67).add(v.y.mul(0.74))).mul(s)
-  /** A layer's texel as contrast round its own average: 1 where it equals it. */
-  const contrast = (role: Role, uv: GroundNode, dx: GroundNode, dy: GroundNode) => {
-    const [r, g, b] = look.mean[role]
-    return vec4(vec3(sampleAlbedoGrad(packNode, uv, dx, dy, int(packAlbedoLayer(role)))).mul(vec3(1 / r, 1 / g, 1 / b)), 1)
-  }
-  /** The broad and the close tile of one layer as a single surface, `near` 0..1 of the close one. */
-  const together = (broad: GroundNode, close: GroundNode, near: GroundNode) =>
-    mix(vec3(1), broad, float(1).sub(near.mul(0.4))).mul(mix(vec3(1), close, near.mul(0.85)))
-  const reliefAt = (role: Role, uv: GroundNode, dx: GroundNode, dy: GroundNode) =>
-    vec3(sampleNormRoughGrad(packNode, uv, dx, dy, int(packNormalLayer(role))))
+  const ground: GroundNode = Fn((): GroundNode => {
+    // The generated colour is a large graph: evaluate it once, however many roles read it.
+    const gen = vec3(generated).toVar()
+    const up = vec3(normal).normalize().toVar()
+    const slope = float(1).sub(up.y).toVar()
+    const h = float(aboveWater).toVar()
+    const camD = cameraPosition.sub(p).length().toVar()
+    // How much of the close tile shows, then of the relief of low ground, then of the relief of rock. A lean
+    // tier swaps scales instead of adding them, so its close tile ends nearer.
+    const fades = vec3(1).sub(smoothstep(vec3(rich ? 24 : 14, 120, 450), vec3(rich ? 80 : 40, 320, 1200), vec3(camD))).toVar()
+    const near: GroundNode = fades.x
+    const at = vec3(pN).toVar(), gx = vec3(dpx).toVar(), gy = vec3(dpy).toVar()
+    const fields = vec3(big, mid, fine).toVar()
 
-  /**
-   * Contrast of a flat-lying role. Rich tiers multiply the close tile into the broad one, which is
-   * eased there so the pair is not harsher than either photograph; averaging the two would wash both
-   * out. Lean tiers draw one tile, and both only in the band where they change over.
-   */
-  const planar = (role: PlanarRole) => {
-    const sA = scale(role, 0), sB = scale(role, 1)
-    const broad = (shift: GroundNode) => contrast(role, xz.mul(sA).add(warp.mul(0.3)).add(shift), dX.mul(sA), dY.mul(sA))
-    const close = () => contrast(role, turned(xz, sB).add(warp.mul(0.12)), turned(dX, sB), turned(dY, sB)).xyz
-    const out = vec3(1).toVar()
-    if (rich) {
-      out.assign(varied(broad, brighterFirst).xyz)
-      If(closeFade.greaterThan(0.01), () => { out.assign(together(out, close(), closeFade)) })
-    } else {
-      If(closeFade.lessThan(0.99), () => { out.assign(broad(shifts.shiftA).xyz) })
-      If(closeFade.greaterThan(0.01), () => { out.assign(mix(out, close(), closeFade)) })
+    // Where each role lies. Edges are broken by the shared fields, never straight contour lines.
+    const wall = smoothstep(look.wallSlope[0], look.wallSlope[1], slope.add(fields.y.mul(0.03)).add(fields.z.mul(0.015))).toVar()
+    const zone = zones ? vec4(zones.at(at, h, slope, mid)).toVar() : null
+    const wetK = (zone ? max(float(wet), zone.z) : float(wet)).clamp(0, 1).toVar()
+    /** How much of the photographs shows: all of it, unless the biome's bed is drowned in silt. */
+    const clear = zones ? smoothstep(-zones.drowned, 0, h).toVar() : null
+    const weight = float(ownShore && zone ? float(natural).mul(max(wall, zone.w)) : natural).clamp(0, 1).toVar()
+    // A role wholly under a later one is not read: the ground cover first of all.
+    let masks: GroundNode
+    if (ownShore) masks = vec2(select(wall.lessThan(1), 1, 0), wall).toVar()
+    else {
+      const scree = smoothstep(look.looseSlope[0], look.looseSlope[1], slope.add(fields.z.mul(0.02))).mul(look.looseStrength)
+      const tideBand = smoothstep(look.tideRock[0], look.tideRock[0] + 0.8, h).mul(float(1).sub(smoothstep(look.tideRock[1] - 0.6, look.tideRock[1], h)))
+      const tidePatch = smoothstep(0.05, 0.5, fields.x.mul(0.6).add(fields.y.mul(0.5)))
+      const loose = (zone ? zone.x : max(scree, tideBand.mul(tidePatch).mul(look.tideRockStrength))).mul(float(1).sub(wall)).clamp(0, 1).toVar()
+      // Loose rock is laid over the shore, so a mapped shore is its share of what the loose rock leaves.
+      const shore = (zone
+        ? zone.y.div(max(float(1).sub(zone.x), 1e-3)).clamp(0, 1)
+        : float(1).sub(smoothstep(look.shoreTop[0], look.shoreTop[1], h.add(fields.y.mul(0.35)).add(fields.z.mul(0.12))))).toVar()
+      masks = vec4(select(max(shore, wall).lessThan(1), 1, 0), select(wall.lessThan(1), shore, 0), loose, wall).toVar()
     }
-    return out
-  }
 
-  /** Tilt (world xyz) and roughness of a flat-lying role, at its close tile where the relief is seen. */
-  const planarRelief = (role: PlanarRole) => {
-    const sB = scale(role, 1)
-    const nr = reliefAt(role, turned(xz, sB).add(warp.mul(0.12)), turned(dX, sB), turned(dY, sB)).toVar()
-    // An image's rows run down its second axis and its green points up, so the tilt along that axis is minus green.
-    const tx = nr.x.mul(2).sub(1), ty = float(1).sub(nr.y.mul(2))
-    // Undo the tap's turn so the tilt points the way the pattern does.
-    return vec4(vec3(tx.mul(0.74).add(ty.mul(0.67)), 0, ty.mul(0.74).sub(tx.mul(0.67))).mul(look.relief[role]), nr.z)
-  }
-
-  // A wall is read from the sides it faces. Two sides averaged wash each other out, so the blend is
-  // narrow, and a side with almost no weight is not read at all. Images stand upright on it: their
-  // rows run down the wall. Each side starts elsewhere in the tile: read from the same place, the
-  // two sides of a face between them are mirror images of each other.
-  const facing = (() => {
-    const w = vec3(triWeights(up)), sharp = w.mul(w).toVar()
-    const cut = max(sharp.div(max(sharp.x.add(sharp.y).add(sharp.z), 1e-6)).sub(0.05), vec3(0)).toVar()
-    return cut.div(max(cut.x.add(cut.y).add(cut.z), 1e-4)).toVar()
-  })()
-  const startOf: Record<Face, GroundNode> = { x: vec2(0.37, 0.61), y: vec2(0.71, 0.13), z: vec2(0, 0) }
-  const onFace: Record<Face, (v: GroundNode) => GroundNode> = {
-    x: v => vec2(v.z, v.y.negate()), y: v => vec2(v.x, v.z), z: v => vec2(v.x, v.y.negate()),
-  }
-  const onFaces = (s: number, shift: GroundNode, read: (uv: GroundNode, dx: GroundNode, dy: GroundNode, face: Face) => GroundNode) => {
-    const out = vec4(0).toVar()
-    for (const face of FACES) {
-      const w = facing[face]
-      If(w.greaterThan(0), () => {
-        out.addAssign(vec4(read(onFace[face](at).mul(s).add(startOf[face]).add(shift), onFace[face](gx).mul(s), onFace[face](gy).mul(s), face)).mul(w))
-      })
-    }
-    return out
-  }
-  // One tile of a few metres: anything broader is the generated cliff's to draw. Far off, the mips
-  // bring it to its average and the generated cliff stands alone.
-  const wallScale = 1 / look.tile[PACK_ROLE_WALL]
-  const wallShift = vec2(warp.x, warp.y).mul(0.05)
-  const onWall = (read: (uv: GroundNode, dx: GroundNode, dy: GroundNode, face: Face) => GroundNode) =>
-    (shift: GroundNode) => onFaces(wallScale, wallShift.add(shift), read)
-  const wallContrast = () => varied(onWall((uv, dx, dy) => contrast(PACK_ROLE_WALL, uv, dx, dy)), brighterFirst, wallShifts).xyz
-  const wallRelief = () => {
-    const out = varied(onWall((uv, dx, dy, face) => {
-      const nr = reliefAt(PACK_ROLE_WALL, uv, dx, dy).toVar()
-      // Along the image's columns the tilt is red; up the wall it is green.
-      const tx = nr.x.mul(2).sub(1), ty = nr.y.mul(2).sub(1)
-      const tilt = face === 'x' ? vec3(0, ty, tx) : face === 'z' ? vec3(tx, ty, 0) : vec3(tx, 0, ty.negate())
-      return vec4(tilt, nr.z)
-    }), evenly, wallShifts)
-    return vec4(out.xyz.mul(look.relief[PACK_ROLE_WALL]), out.w)
-  }
-
-  /** The contrast over its average: `share` of the layer's own colour, the rest the generated ground's. */
-  const dress = (role: Role, detail: GroundNode) => {
-    const [r, g, b] = look.colour[role]
-    const own = vec3(r, g, b).mul(float(1).sub(wetK.mul(look.wetDarken)))
-    const seen = (look.hue[role] < 1 ? mix(vec3(luma(detail)), vec3(detail), look.hue[role]) : vec3(detail)).clamp(0, 3.2)
-    return min(mix(gen, own, look.share[role]).mul(clear ? mix(vec3(1), seen, clear) : seen), vec3(0.92))
-  }
-  /** A layer's edge follows its own surface: bright stones stand clear of the layer below and dark gaps fill first. */
-  const edge = (mask: GroundNode, detail: GroundNode) =>
-    smoothstep(0.2, 0.8, mask.add(luma(detail).sub(1).clamp(-0.6, 0.6).mul(mask.mul(float(1).sub(mask))).mul(2.4)))
-
-  const colour = Fn(() => {
-    const out = vec3(gen).toVar()
+    const colour = vec3(gen).toVar()
+    const tilt = vec4(0, 0, 0, 0.9).toVar()
     If(weight.greaterThan(0.002), () => {
-      const laid = dress(PACK_ROLE_COVER, planar(PACK_ROLE_COVER)).toVar()
-      if (!ownShore) If(shore.greaterThan(0.002), () => {
-        const detail = planar(PACK_ROLE_SHORE)
-        laid.assign(mix(laid, dress(PACK_ROLE_SHORE, detail), edge(shore, detail)))
-      })
-      if (!ownShore) If(loose.greaterThan(0.002), () => {
-        const detail = planar(PACK_ROLE_LOOSE)
-        laid.assign(mix(laid, dress(PACK_ROLE_LOOSE, detail), edge(loose, detail)))
-      })
-      If(wall.greaterThan(0.002), () => {
-        const detail = wallContrast()
-        laid.assign(mix(laid, dress(PACK_ROLE_WALL, detail), edge(wall, detail)))
+      // A slow warp from the shared fields bends the rows of a repeat.
+      const warp = fields.x.mul(vec2(0.18, -0.08)).add(fields.y.mul(vec2(0.06, 0.14))).toVar()
+      // No visible repeat: a broad tile is drawn from two shifted copies, and the pair in use changes
+      // every few metres with the shared fields. Between changes one copy is read, not two.
+      // A tall wall shows a small tile many times over, and those fields give it only two or three shifts, so
+      // the copies line up into stripes. There every rock bed starts elsewhere, and the pair changes sooner
+      // along it. The seam between two beds falls on the generated bed line. No tap is added.
+      const bedShift = !!(look.bedShift && bed)
+      const turns = fields.x.mul(4).add(fields.y.mul(vec2(3, bedShift ? 9 : 3))).toVar()
+      const copies = (bedShift ? turns.floor().add(vec2(0, float(bed).mul(5))) : turns.floor()).toVar()
+      const betweens = turns.fract().toVar()
+      // A wall is read from the sides it faces. Two sides averaged wash each other out, so the blend is
+      // narrow (the normal's eighth power, less a twentieth), and a side with almost no weight is not read.
+      const up2 = up.mul(up), up4 = up2.mul(up2), up8 = up4.mul(up4).toVar()
+      const cut = max(up8.div(dot(up8, vec3(1))).sub(0.05), vec3(0)).toVar()
+      const facing: GroundNode = cut.div(max(dot(cut, vec3(1)), 1e-4)).toVar()
+
+      // One over the layer's average, and how much of the colour below is its own.
+      const evens = perRole(r => [1 / look.mean[r][0], 1 / look.mean[r][1], 1 / look.mean[r][2], look.share[r]]).toConst()
+      // The colour it averages to, and how much of the photograph's hue is kept.
+      const owns = perRole(r => [...look.colour[r], look.hue[r]]).toConst()
+      // Its albedo layer, the scale of its first and its last read, and the strength of its relief. A wall has one tile
+      // of a few metres: anything broader is the generated cliff's to draw. Far off, the mips bring it to its
+      // average and the generated cliff stands alone.
+      const reads = perRole(r => {
+        const [broad, close] = r === PACK_ROLE_WALL ? [look.tile[PACK_ROLE_WALL], look.tile[PACK_ROLE_WALL]] : look.tile[r as typeof PACK_ROLE_COVER]
+        return [packAlbedoLayer(r), 1 / broad, 1 / close, look.relief[r]]
+      }).toConst()
+      const columns: GroundNode = array(PLANES.map(([c]) => vec4(...c))).toConst(), rows: GroundNode = array(PLANES.map(([, r]) => vec4(...r))).toConst()
+      const wetOwn = look.wetDarken > 0 ? float(1).sub(wetK.mul(look.wetDarken)).toVar() : null
+      const laid = vec3(0).toVar(), laidTilt = vec4(0).toVar()
+
+      Loop({ start: 0, end: loopEnd(roles.length), type: 'int', condition: '<', name: 'laying' } as never, ({ laying }: GroundNode) => {
+        const mask: GroundNode = masks.element(laying).toConst()
+        If(mask.greaterThan(0.002), () => {
+          const read: GroundNode = reads.element(laying).toConst(), even: GroundNode = evens.element(laying).toConst(), own: GroundNode = owns.element(laying).toConst()
+          const layer: GroundNode = int(read.x).toConst()
+          const isWall: GroundNode = layer.equal(PACK_ROLE_WALL).toConst()
+          const between: GroundNode = select(isWall, betweens.y, betweens.x).toConst()
+          const copy: GroundNode = select(isWall, copies.y, copies.x).toConst()
+
+          // A role is read as a pair. For a wall that is its two shifted copies. Low ground on a lean tier has its
+          // broad tile and its close one; a rich tier reads the broad tile's two copies, and the close tile third.
+          const first = vec3(0).toVar(), second = vec3(0).toVar(), third = rich ? vec3(0).toVar() : null
+          const firstTilt = vec4(0).toVar(), secondTilt = vec4(0).toVar()
+          // Along the pair: at 0 only the first is read, at 1 only the second.
+          const along: GroundNode = (rich ? between.sub(0.13).div(0.74) : select(isWall, between.sub(0.13).div(0.74), near)).toConst()
+          Loop({ start: 0, end: rich ? select(isWall, loopEnd(2), loopEnd(3)) : loopEnd(2), type: 'int', condition: '<', name: 'taking' } as never, ({ taking }: GroundNode) => {
+            const isClose: GroundNode = isWall.not().and(taking.equal(rich ? 2 : 1)).toConst()
+            const inPair: GroundNode = select(taking.equal(0), along.lessThan(1), along.greaterThan(0))
+            const seen: GroundNode = (rich ? select(isClose, near.greaterThan(0.01), inPair) : inPair).toConst()
+            // Low ground takes its relief from the close tile alone, where it is seen.
+            const bent: GroundNode = select(isWall, seen, isClose).toConst()
+            const scale: GroundNode = select(isClose, read.z, read.y).toConst()
+            const shift = sin(copy.add(float(taking)).mul(vec2(3, 7)).add(vec2(1, 2))).mul(0.5)
+            const start: GroundNode = select(isClose, warp.mul(0.12), warp.mul(select(isWall, 0.05, 0.3)).add(shift)).toConst()
+            const sum = vec3(0).toVar(), sumTilt = vec4(0).toVar()
+            Loop({ start: 0, end: select(isWall, loopEnd(3), 1), type: 'int', condition: '<', name: 'side' } as never, ({ side }: GroundNode) => {
+              const share: GroundNode = select(isWall, facing.element(side), 1).toConst()
+              If(share.greaterThan(0), () => {
+                const plane: GroundNode = select(isWall, side, select(isClose, int(FLAT_TURNED), int(FLAT))).toConst()
+                const column: GroundNode = columns.element(plane).toConst(), row: GroundNode = rows.element(plane).toConst()
+                const on = (v: GroundNode): GroundNode => vec2(dot(v, column.xyz), dot(v, row.xyz)).mul(scale)
+                const uv = on(at).add(vec2(column.w, row.w)).add(start).toConst()
+                const dx = on(gx).toConst(), dy = on(gy).toConst()
+                If(seen, () => { sum.addAssign(sampleAlbedoGrad(packNode, uv, dx, dy, layer).mul(share)) })
+                If(bent, () => {
+                  // Red leans along the image's columns; green points up it, against the way its rows run.
+                  const nr: GroundNode = vec3(sampleNormRoughGrad(packNode, uv, dx, dy, layer.add(packNormalLayer(0)))).toConst()
+                  const lean: GroundNode = nr.xy.mul(2).sub(1).toConst()
+                  sumTilt.addAssign(vec4(column.xyz.mul(lean.x).sub(row.xyz.mul(lean.y)), nr.z).mul(share))
+                })
+              })
+            })
+            If(taking.equal(0), () => { first.assign(sum); firstTilt.assign(sumTilt) })
+              .Else(() => {
+                secondTilt.assign(sumTilt)
+                if (third) If(isClose, () => { third.assign(sum) }).Else(() => { second.assign(sum) })
+                else second.assign(sum)
+              })
+          })
+
+          // Where two copies meet, the stronger grain of the two crosses first, so the join follows the surface.
+          const lead: GroundNode = luma(first.sub(second).mul(even.xyz)).mul(0.3).clamp(-0.12, 0.12)
+          const crossed: GroundNode = smoothstep(0.25, 0.75, between.sub(lead))
+          // The layer as contrast round its own average: 1 where it equals it.
+          const detail: GroundNode = mix(first, second, rich ? crossed : select(isWall, crossed, near)).mul(even.xyz).toVar()
+          if (third) {
+            // The close tile is multiplied into the broad one, which is eased there so the pair is not harsher
+            // than either photograph; averaging the two would wash both out.
+            If(isWall.not().and(near.greaterThan(0.01)), () => {
+              detail.assign(mix(vec3(1), detail, float(1).sub(near.mul(0.4))).mul(mix(vec3(1), third.mul(even.xyz), near.mul(0.85))))
+            })
+          }
+          const grain: GroundNode = luma(detail).toConst()
+
+          // The contrast over its average: a share of the layer's own colour, the rest the generated ground's.
+          const seenHue: GroundNode = mix(vec3(grain), detail, own.w).clamp(0, 3.2)
+          const dressed: GroundNode = min(
+            mix(gen, wetOwn ? own.xyz.mul(wetOwn) : own.xyz, even.w).mul(clear ? mix(vec3(1), seenHue, clear) : seenHue), vec3(0.92))
+          // A layer's edge follows its own surface: bright stones stand clear of the layer below and dark gaps fill first.
+          const edge: GroundNode = smoothstep(0.2, 0.8, mask.add(grain.sub(1).clamp(-0.6, 0.6).mul(mask.mul(float(1).sub(mask))).mul(2.4)))
+          laid.assign(mix(laid, dressed, edge))
+
+          const tilted: GroundNode = mix(firstTilt, secondTilt, select(isWall, smoothstep(0.25, 0.75, between), 1)).toConst()
+          const relief = read.w.mul(select(layer.lessThan(PACK_ROLE_SHORE), fades.z, fades.y))
+          laidTilt.assign(mix(laidTilt, vec4(tilted.xyz.mul(relief), tilted.w), smoothstep(0.2, 0.8, mask)))
+        })
       })
       // Roads and pads keep the generated colour. Mixed here so that large graph is read once.
-      out.assign(mix(gen, laid, weight))
-    })
-    return out
-  })().toVar()
-
-  const relief = Fn(() => {
-    const out = vec4(0, 0, 0, 0.9).toVar()
-    If(weight.greaterThan(0.002), () => {
-      const laid = planarRelief(PACK_ROLE_COVER).toVar()
-      laid.assign(vec4(laid.xyz.mul(detailFade), laid.w))
-      const over = (next: GroundNode, fade: GroundNode, mask: GroundNode) => {
-        const n = vec4(next).toVar()
-        laid.assign(mix(laid, vec4(n.xyz.mul(fade), n.w), smoothstep(0.2, 0.8, mask)))
-      }
-      if (!ownShore) If(shore.greaterThan(0.002), () => { over(planarRelief(PACK_ROLE_SHORE), detailFade, shore) })
-      if (!ownShore) If(loose.greaterThan(0.002), () => { over(planarRelief(PACK_ROLE_LOOSE), normalFade, loose) })
-      If(wall.greaterThan(0.002), () => { over(wallRelief(), normalFade, wall) })
+      colour.assign(mix(gen, laid, weight))
       // A wet shore is smoother, but never glassy: the material's own wet sheen still applies on top.
-      out.assign(vec4(clear ? laid.xyz.mul(clear) : laid.xyz, mix(laid.w, laid.w.mul(0.72), wetK).clamp(0.3, 0.98)))
+      tilt.assign(vec4(clear ? laidTilt.xyz.mul(clear) : laidTilt.xyz, laidTilt.w.mul(float(1).sub(wetK.mul(0.28))).clamp(0.3, 0.98)))
     })
-    return out
+    return LaidGround(colour, tilt, weight)
   })().toVar()
 
   return {
-    colour,
-    normalDelta: relief.xyz,
-    roughness: relief.w,
-    weight,
+    colour: ground.get('colour'),
+    normalDelta: ground.get('tilt').xyz,
+    roughness: ground.get('tilt').w,
+    weight: ground.get('weight'),
   }
 }

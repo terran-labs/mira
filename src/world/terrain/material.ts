@@ -3770,7 +3770,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
             bed: bedHeight?.add(sin(bedHeight.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).floor(),
             // Frost and snow lie over the pack as the generated ground painted them.
-            natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)), wet: shoreWet,
+            natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)),
+            // Nothing is wet beside lava or a frozen sea.
+            wet: biomeWetShore ? shoreWet : float(0),
             generated: material.colorNode as GroundNode, rich: rich && !leanMobile,
             zones: ground.look.zones && LAYERED_ZONES[ground.look.zones],
           })
