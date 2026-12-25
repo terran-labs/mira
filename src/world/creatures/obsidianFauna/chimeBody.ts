@@ -1,8 +1,8 @@
-/** Fire glassworkers. The skull, crest and muzzle move as one. */
+/** Fire glassworkers. One skin from the tip of the tail to the muzzle. */
 import * as THREE from 'three/webgpu'
 import { instrument, plain, scales, throat, weave } from './chimeSurface'
 import { Sculpt, color, mix, smooth, type Coat } from '../worldFauna/sculpt'
-import { fixed, strand, type Link } from '../worldFauna/skin'
+import { fixed, restOf, strand, type Hold, type Link } from '../worldFauna/skin'
 import type { ChimeBones } from './chime'
 
 const V = THREE.Vector3
@@ -10,7 +10,7 @@ const basalt = color(0x312c3d), plum = color(0x623a58), ash = color(0xb3a6b2), s
 const link = (bone: THREE.Group, y: number, soft: number, up = false): Link =>
   ({ bone, at: new V(0, y, 0), way: new V(0, up ? 1 : -1, 0), soft })
 
-function skull(ctx: Coat, { head, root, form }: ChimeBones) {
+function skull(ctx: Coat, { head, root, crest }: ChimeBones) {
   const shape = new Sculpt(ctx, head, 'Muzzle', false, fixed(root, head))
   const eyes = new Sculpt(ctx, head, 'Eyes', true, fixed(root, head))
   for (const s of [-1,1]) {
@@ -43,14 +43,13 @@ function skull(ctx: Coat, { head, root, form }: ChimeBones) {
   eyes.finish(true, plain)
 
   // Roll the last rings back down the bore after lofting, so the tangent stays continuous at the rim.
-  const bell = new Sculpt(ctx, head, 'Hollow crest', true, fixed(root, head))
-  // The long-backed worker balances a deep, returning arch. The light
-  // walker carries the bell high and the middle one has a shallow sweep.
-  const broad = form === 'broad', high = form === 'crane'
+  const seat = restOf(head, root)
+  const bell = new Sculpt(ctx, head, 'Hollow crest', true, strand(root, head, [{
+    bone:crest, at:new V(.054,.115,0).applyMatrix4(seat), way:new V(-1,.55,0), soft:.136,
+  }]))
   const sweep = new THREE.CubicBezierCurve3(new V(.293,-.004,0), new V(-.072,.088,0),
-    new V(-.41, broad ? .773 : high ? .42 : .437, 0),
-    new V(broad ? -1.002 : -.885, broad ? .108 : high ? .589 : .339, 0))
-  const lip = broad ? .107 : high ? .064 : .078
+    new V(-.41,.437,0), new V(-.885,.339,0))
+  const lip = .078
   const rows = sweep.getPoints(22).map((p,i) => {
     const t = i/22
     const r = .047 + .049*smooth(t,0,.24) - .032*smooth(t,.26,.66) + (lip-.064)*smooth(t,.83,1)
@@ -167,23 +166,50 @@ function ashCloth(h: number, w: number, start: number) {
   return { fit, drape }
 }
 
+// Use the same load-bearing spine for scales, cloth and glass. The keel
+// and throat can fill independently without moving the nape or stretching
+// the bones that carry the hands and the instrument.
+function spine(b: ChimeBones): Hold {
+  const { root, f, hip, tail, ribs, neck, nape, head, jaw, breast, throat } = b
+  const y = f.hip + f.ribs, top = y + f.throat, x = f.chest + f.reach
+  const curve = strand(root, tail, [
+    { bone:hip, at:new V(-.17, f.hip, 0), way:new V(1,0,0), soft:.125 },
+    link(ribs, f.hip + f.ribs * .48, .29, true),
+    link(neck, y, .16, true), link(nape, y + .49*f.throat, .228, true),
+    { bone:head, at:new V(x-.176,top-.107,0), way:new V(1,.52,0), soft:.13 },
+  ])
+  return {
+    root, bones:[...curve.bones, breast, throat, jaw],
+    weigh(p, amount, shares) {
+      const low = p.y < y+.24
+      const muzzle = p.x > x+.09 && p.y > top-.21
+      const extra = muzzle ? jaw : low ? breast : throat
+      const part = muzzle ? smooth(p.x-x,.09,.26)*smooth(top-p.y,.072,.107)
+        : low ? smooth(p.x,.299,.505)*smooth(y-p.y,.045,.29)
+        : smooth(p.x,.325,.414)*smooth(p.y-y,.24,.46)*smooth(top-p.y,.135,.36)
+      if (part) shares.set(extra, amount*part)
+      if (part < 1) curve.weigh(p, amount*(1-part), shares)
+    },
+  }
+}
+
 export function chimeBody(ctx: Coat, b: ChimeBones) {
-  const { root, f, hip, ribs, neck, head, tail, heel, thigh } = b
+  const { root, f, hip, ribs, thigh, sole } = b
+  const heel = b.heel + sole
   const h = f.hip, y = h + f.ribs, w = f.span, a = f.arm, x = f.chest
   const skullX = x + f.reach, top = y + f.throat
-  const broad = b.form === 'broad'
-  // The jaw and the crest turn as one. Place the bend diagonally behind
-  // the jaw so that the throat can lengthen without pulling on the muzzle.
-  const back = strand(root, hip, [link(ribs, h + f.ribs * .48, .29, true),
-    link(neck, y, .16, true), { bone:head, at:new V(skullX-.176,top-.107,0), way:new V(1,.52,0), soft:broad ? .175 : .13 }])
-  const body = new Sculpt(ctx, root, 'Keel to muzzle', false, back)
-  body.loft([[-.231,h-.009,0,w*.42,w*.44],[-.109,h+.014,0,w*.92,w*.8],
+  const back = spine(b)
+  const body = new Sculpt(ctx, root, 'Tail to muzzle', false, back)
+  const hips = b.legs.map(({s}) => ({ at:new V(.004,h-.021,s*w*.69), way:new V(0,-1,s*.67), along:.128, across:.105 }))
+  const shoulders = b.hands.map(({s}) => ({ at:new V(x-.012,y-.099,s*w*.79), way:new V(0,-.44,s), along:.089, across:.082 }))
+  body.loft([[-f.tail,h-.244,0,.011,.01],[-.96*f.tail,h-.247,0,.028,.025],
+    [-.78*f.tail,h-.21,0,w*.265,w*.22],[-.57*f.tail,h-.127,0,w*.442,w*.34],
+    [-.32,h-.031,0,w*.65,w*.54],[-.134,h+.045,0,w*.93,w*.78],
     [.026,h+.072,0,w*1.18,w],[x*.52,h+.22,0,w*1.27,w*1.055],
     [x*.86,y-.145,0,w*1.19,w*.99],[x,y-.034,0,w*.88,w*.82],
     [x+.013,y+.088,0,.094+w*.17,.065+w*.23],[x-.028,y+.214,0,.073+w*.16,.054+w*.19],
-    // The short throat needs to turn toward the muzzle earlier in the arch.
-    [x-(broad ? .057 : .088),y+f.throat*(broad ? .46 : .48),0,.073+w*.11,.064+w*.1],
-    [x-(broad ? .029 : .079),y+f.throat*(broad ? .62 : .69),0,broad ? .096 : .087,.078],
+    [x-.088,y+f.throat*.48,0,.073+w*.11,.064+w*.1],
+    [x-.079,y+f.throat*.69,0,.087,.078],
     [skullX-.234,top-.182,0,.092,.082],
     [skullX-.16,top-.096,0,.106,.096],[skullX-.09,top-.027,0,.139,.121],
     [skullX-.018,top+.005,0,.162,.142],[skullX+.071,top+.004,0,.153,.137],
@@ -192,86 +218,78 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
     [skullX+.439,top-.06,0,.028,.035]],
     (p, rise, flank) => {
       const face = smooth(p.x, skullX-.21, skullX+.02) * smooth(p.y, top-.34, top-.11)
-      return mix(mix(basalt, plum, Math.abs(flank)**2 + face*.6*rise),
-        ash, (1-.27*face)*smooth(-rise, .35, .93))
-    }, { rings:18, steps:3 })
+      const under = smooth(-rise,.24,.96) * smooth(p.x,-.38,-.062)
+      const fade = smooth(top-p.y,.065,.29)
+      return mix(mix(basalt, plum, Math.abs(flank)**2 + face*.6*rise), ash,
+        under * (1 - .52*face) * (.62 + .38*fade))
+    }, { rings:18, steps:3, sockets:[...hips, ...shoulders] })
   const cloth = ashCloth(h, w, x+f.ribs-.07)
   const necklace: THREE.Vector3[] = []
-  body.finish(true, (g, level) => {
-    throat(g)
-    if (!level) {
-      fitBeads(g, new V(x, y+.155, 0), necklace)
-      cloth.fit(g)
-    }
-  })
-  const limbs = new Sculpt(ctx, root, 'Tail and limbs', false, back)
-  limbs.over(strand(root,hip,[{ bone:tail, at:new V(-.17, h, 0), way:new V(-1,0,0), soft:.125 }]))
-  limbs.loft([[.027,h+.061,0,.82*w,.84*w],[-.134,h+.045,0,w*.93,w*.78],
-    [-.32,h-.031,0,w*.65,w*.54],[-.57*f.tail,h-.127,0,w*.442,w*.34],
-    [-.78*f.tail,h-.21,0,w*.265,w*.22],[-.96*f.tail,h-.247,0,.028,.025],
-    [-f.tail,h-.244,0,.011,.01]],(_, top) => mix(basalt, plum, .55 + .5*top),{ rings:12 })
 
-  for (const { s, upper, lower, foot, toes } of b.legs) {
+  for (const [i,{ s, upper, lower, foot, toes }] of b.legs.entries()) {
     const z = s*w*.66, k = h - thigh
-    limbs.over(strand(root,hip,[link(upper,h,.099),link(lower,k,.134),link(foot,heel,.106),link(toes,.071,.049)]))
-    limbs.loft([[0,h+.121,z,w*.41,w*.43],[0,h,z,w*.719,w*.551],
+    body.over(strand(root,hip,[link(upper,h,.099),link(lower,k,.134),link(foot,heel,.106),link(toes,sole+.071,.049)]))
+    body.limb(hips[i], [[0,h-.049,z,w*.703,w*.512],
       [.003,h-.137,z,w*.697,w*.464],[.013,k+.124,z,.04+w*.18,.032+w*.15],
       [.015,k+.057,z,.066,.058],[.014,k,z,.082,.064],[.004,k-.06,z,.068,.057],
       [-.016,k-.139,z,.071,.061],[-.02,heel+.14,z,.042,.036],
       [-.018,heel+.056,z,.045,.04],[-.012,heel,z,.066,.052],
-      [0,heel-.075,z,.04,.035],[0,.19,z,.033,.03],[.003,.072,z,.052,.063]],
+      [0,heel-.075,z,.04,.035],[0,sole+.19,z,.033,.03],[.003,sole+.072,z,.052,.063]],
       (_, top, _side, t) => mix(plum, basalt, .49 + .42 * top + .5 * t), { rings:11 })
-    limbs.over(fixed(root,toes))
-    limbs.oval([.005,.055,z],[.082,.055,.075],basalt,0,8)
+    body.over(fixed(root,toes))
+    body.oval([.005,sole+.055,z],[.082,.055,.075],basalt,0,8)
     // A counter-toe and three splayed toes rise at the joint and curl
     // down to separate pads. Nothing projects below the contact plane.
-    limbs.tube([[.01,.063,z,.037],[-.054,.064,z,.031],[-.112,.032,z,.026],
-      [-.148,.024,z,.016]], basalt,7,1)
+    body.tube([[.01,sole+.063,z,.037],[-.054,sole+.064,z,.031],[-.112,sole+.032,z,.026],
+      [-.148,sole+.024,z,.016]], basalt,7,1)
     for (const d of [-1,0,1]) {
       const x = .289-.073*Math.abs(d)
-      limbs.tube([[.002,.058,z+d*.034,.034],[.067,.07,z+d*.072,.033],
-        [x*.62,.076,z+d*.116,.031],[x*.78,.049,z+d*.136,.03],
-        [x*.92,.028,z+d*.144,.027],[x,.021,z+d*.144,.013]],
+      body.tube([[.002,sole+.058,z+d*.034,.034],[.067,sole+.07,z+d*.072,.033],
+        [x*.62,sole+.076,z+d*.116,.031],[x*.78,sole+.049,z+d*.136,.03],
+        [x*.92,sole+.028,z+d*.144,.027],[x,sole+.021,z+d*.144,.013]],
         (_, top) => mix(soot, plum, .39+.26*top),8,1)
     }
   }
-  for (const { s, upper, lower, foot, fingers } of b.hands) {
+  for (const [i,{ s, upper, lower, foot, fingers, thumb }] of b.hands.entries()) {
     const z = s*w, u = y-.085, wrist = u-2*a
-    limbs.over(strand(root, ribs, [link(upper,u+.04,.078),link(lower,u-a,.095),link(foot,wrist,.066)]))
+    body.over(strand(root, ribs, [link(upper,u+.04,.078),link(lower,u-a,.095),link(foot,wrist,.066)]))
     // A bowed outer ridge carries the weight of the gather. It tapers
     // into a narrow, flexible wrist above the broad thumb pad.
-    limbs.loft([[x,u+.064,z*.81,.053,.048],[x,u,z,.092,.078],
+    body.limb(shoulders[i], [[x,u-.028,z,.092,.078],
       [x-.023,u-.113,z,.088,.062],[x-.038,u-.271,z,.064,.044],
       [x-.023,u-a+.122,z,.053,.04],[x-.003,u-a,z,.057,.052],
       [x+.022,u-a-.113,z,.091,.068],[x+.049,u-a-.226,z,.098,.06],
       [x+.036,wrist+.218,z,.061,.044],[x,wrist+.073,z,.032,.028],
       [x,wrist,z,.039,.033],[x,wrist-.054,z,.056,.031]],
       (_, top, _side, t) => mix(basalt, plum, .4 + .38*top + .19*Math.sin(t*12)), {rings:10})
-    limbs.over(fixed(root,foot))
-    limbs.oval([x,wrist-.082,z],[.071,.077,.034],basalt,0,10)
-    limbs.tube([[x+.024,wrist-.05,z,.036],[x+.062,wrist-.085,z-s*.023,.026],
+    body.over(fixed(root,foot))
+    body.oval([x,wrist-.082,z],[.071,.077,.034],basalt,0,10)
+    body.over(strand(root,foot,[link(thumb,wrist-.061,.027)]))
+    body.tube([[x+.024,wrist-.05,z,.036],[x+.062,wrist-.085,z-s*.023,.026],
       [x+.083,wrist-.114,z-s*.048,.021],[x+.077,wrist-.126,z-s*.072,.017]],(_, _top, _side, t) => mix(basalt,soot,t),8)
-    limbs.over(strand(root,foot,[link(fingers,wrist-.127,.035)]))
+    body.over(strand(root,foot,[link(fingers,wrist-.127,.035)]))
     for (const d of [-1,0,1]) {
       const dy = wrist-.251+.016*Math.abs(d)
-      limbs.tube([[x+.037*d,wrist-.114,z,.025],[x+.043*d,wrist-.164,z,.019],
+      body.tube([[x+.037*d,wrist-.114,z,.025],[x+.043*d,wrist-.164,z,.019],
         [x+.055*d,dy+.037,z-s*.011,.014],[x+.058*d,dy+.009,z-s*.029,.018],
         [x+.056*d,dy-.002,z-s*.038,.014],[x+.055*d,dy-.006,z-s*.043,.006]],(_, _top, _side, t) => mix(plum,soot,smooth(t, .06, .77)),7,1)
     }
   }
 
-  limbs.finish(true, (g,level) => {
-    scales(g)
-    if (!level) cloth.fit(g)
+  body.finish(true, (g,level) => {
+    throat(g)
+    if (!level) {
+      fitBeads(g, new V(x, y+.155, 0), necklace)
+      cloth.fit(g)
+    }
   })
 
-  // The large drops settle on the breast. Smaller ones follow the neck over
-  // the nape. The centres trace a continuous loop even on the broad build.
+  // The large drops settle on the breast. Smaller ones follow the neck over the nape.
   const collar = new Sculpt(ctx, root, 'Blown beads', true, back)
   const glass = [0x93c8cc,0x835883,0x689397,0xb286a0]
   const loop = necklace.map((p, i) => {
     const r = beadRadius(i)
-    collar.oval(p.toArray(), [r, r, r], glass[Math.min(i,necklace.length-i)%4], 0, 11)
+    collar.oval(p.toArray(), [r, r, r], glass[Math.min(i,necklace.length-i)%4], 0, 10)
     return [...p.toArray(), .007]
   })
   collar.tube([...loop, loop[0]], basalt, 5, 1)

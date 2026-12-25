@@ -24,7 +24,25 @@ function band(low: number, span: number, wrap = false) {
   }
 }
 
-export const throat = band(.008, .484)
+// The trunk is the first loft. Its travel increases from the tail to
+// the muzzle, then starts again at the first thigh. Keep the spine's
+// channels on the trunk and let the limbs use the plain scale strip.
+export function throat(g: THREE.BufferGeometry) {
+  const { uv } = g.attributes
+  let end = 1, wrap = 1
+  while (end < uv.count && uv.getX(end) >= uv.getX(end-1)) {
+    wrap = Math.max(wrap, uv.getY(end++))
+  }
+  const run = uv.getX(end-1)
+  for (let i = 0; i < end; ++i) {
+    // Ease in from the tail without stretching the pattern on the chest.
+    const u = uv.getX(i) / run
+    uv.setXY(i, .01 + .98*u*(.39 + .61*u), .008 + .484*uv.getY(i)/wrap)
+  }
+  for (let i = end; i < uv.count; i++) {
+    uv.setXY(i, 1 + .46*uv.getX(i), .763 + .1*THREE.MathUtils.clamp(uv.getY(i)/4, 0, 1))
+  }
+}
 export const instrument = band(.51, .23)
 export const scales = band(.763, .1, true)
 export const weave = band(.886, .062)
@@ -57,10 +75,10 @@ function atlas() {
         value = .84 + .095 * Math.cos(tau*d) - .08 * arc * arc
         if (v < .5) {
           const body = u*1.21
-          const edge = .243 + .065*Math.sin(6*body) + .014*Math.cos(21*body)
+          const edge = .243 + .057*Math.sin(6*body) + .009*Math.cos(12*body)
           const fade = smooth(body,.12,.38) * (1 - smooth(body,.955,1.05))
           const split = .04 + .017 * Math.sin(13*u)
-          const width = .008 + .012*smooth(u,.5,.72)
+          const width = .012 + .008*smooth(u,.5,.72)
           plum = fade * (1 - smooth(Math.abs(side - edge), .002, width))
           gold = .78 * fade * (1 - smooth(Math.abs(side - edge + split), .001, .72*width))
           // Three shorter branches follow the arch of the ribs.

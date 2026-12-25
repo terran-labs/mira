@@ -1,15 +1,25 @@
-import { Vector3 } from 'three/webgpu'
+import { SkinnedMesh, Vector3 } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
-import { chimeForms, createChime } from '../../src/world/creatures/obsidianFauna/chime'
+import { createChime } from '../../src/world/creatures/obsidianFauna/chime'
 
-describe.each(chimeForms)('Chime %s', form => {
+describe('Chime', () => {
   it.each([false, true])('keeps both grips and planted soles through detail changes (mobile %s)', mobile => {
-    const c = createChime(form, mobile)
+    const c = createChime(mobile)
     const { hands, legs, mouth } = c.bones
     try {
       expect(c.boneCount).toBeLessThanOrEqual(32)
       expect(Math.max(...c.triangles)).toBeLessThanOrEqual(12_000)
       const p = new Vector3()
+      // A joint present only in the hierarchy cannot move the skin.
+      const active = new Set()
+      c.object.traverseVisible(node => {
+        if (!(node instanceof SkinnedMesh)) return
+        const { skinWeight, skinIndex } = node.geometry.attributes
+        for (let i = 0; i < skinWeight.count; i++) for (let k = 0; k < 4; k++) {
+          if (skinWeight.getComponent(i,k) > 0) active.add(node.skeleton.bones[skinIndex.getComponent(i,k)])
+        }
+      })
+      expect(active.size).toBe(c.boneCount)
       for (const level of [0,1,2]) {
         for (const pose of ['listen','sing','blow'] as const) {
           expect(c.pose(pose, level), pose).toBeLessThan(.001)
