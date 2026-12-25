@@ -10,6 +10,7 @@ import { graniteMaterial } from './graniteBoulders/surface'
 import { terrainSnowHeight } from './alpineIce'
 import { zoneTop } from './elevationZones'
 import { zoneSnowLine, zoneSnowOn } from './elevationZonesShader'
+import { drain, type SliceStep } from '../../core/sliced'
 import { alpineRevision } from './settings'
 import type { HeightSampler } from './sampler'
 import type { ShoreBoulder, ShoreForm } from './shoreBoulderLayout'
@@ -90,6 +91,10 @@ export class ShoreBoulders {
   }
 
   rebuild(stones: readonly GraniteInstance[], size: number, sampler?: HeightSampler): void {
+    drain(this.rebuildSteps(stones, size, sampler))
+  }
+
+  *rebuildSteps(stones: readonly GraniteInstance[], size: number, sampler?: HeightSampler): Generator<SliceStep, void> {
     this.clear()
     this.size = size
     // Same switch as the ground shader. Keep the no-snow sentinel even on
@@ -136,6 +141,7 @@ export class ShoreBoulders {
         freezeMatrix(mesh)
         this.group.add(mesh)
         levels.push({ mesh, water, ground })
+        yield
       }
     }
     markStaticCurveTree(this.group)
