@@ -24,7 +24,7 @@ made $cut f-cut; head -c 250000 "$R/$cut.tgz" > "$H/half"; mv "$H/half" "$R/$cut
 made $bare f-bare; rm "$H"/w/out/b.MP4 "$H"/w/out/shots/a.png; head -c 300000 /dev/urandom > "$H/w/out/dist.tgz"; tar -C "$H/w" -czf "$R/$bare.tgz" log.txt out
 made $hard f-hard; ln "$H/w/out/shots/a.png" "$H/w/out/same.dat"; tar -C "$H/w" -czf "$R/$hard.tgz" log.txt out
 for i in plain small mine both named again cut bare hard byhand nojob; do noted $i; done; tar -tzf "$R/$plain.tgz" | grep -v 'a.png\|b.MP4' | sort > "$H/should.txt"
-sleep 4; made $young f-young; noted young
+sleep 4
 tidy > "$H/none.txt"; ok 'without a keep list nothing goes' 'grep -q "the keep list cannot be read, so all 8 old" "$H/none.txt" && same plain'
 : > "$Q/keep.jsonl"; tidy > "$H/none.txt"; ok 'nor with an empty one' 'grep -q "the keep list cannot be read.*it is empty" "$H/none.txt" && same plain'
 keep --by thread-one "$mine" -- x > "$H/k0.txt"; ok 'and the command does not begin such a list anew' '[ ! -s "$Q/keep.jsonl" ] && grep -q "Nothing was changed" "$H/k0.txt"'; rm "$Q/keep.jsonl"
@@ -42,11 +42,16 @@ all() { job 9-any y "$1"; tidy > "$H/any.txt"; ok "one job keeps all of them who
 all 'for i in a b; do tar -xzf ~/mira-queue/results/$i.tgz; done'; all 'cd ~/mira-queue && tar -xzf results/a.tgz'; all 'R=$HOME/mira-queue/results; ls $R'; all "node -e 'join(home, \"mira-queue\", \"results\", id)'"; all 'ls ~/mira-queue/res*/*.tgz'
 all 'tail -1 ~/mira-queue/ended.jsonl'; all 'ls ~/mira-queue/done'; all 'cat ~/mira-queue/keep.jsonl'; all 'python3 ~/mira-runner/nexus-queue.py ended'
 echo 'tar -xzf ~/mira-queue/results/$1.tgz' > "$H/go.sh"; cp "$H/go.sh" "$H/compare"; mkdir "$H/x"; cp "$H/go.sh" "$H/x/step.sh"; cp "$H/go.sh" "$OUT/there.sh"
-all 'cd ~ && bash go.sh a'; all 'D=~/x; cd $D && bash step.sh a'; all 'bash ~/compare a'; all 'cd ~/x && . ../compare'; all "bash $OUT/there.sh a"; chmod +x "$H/compare"; all '~/compare a'; all "sh $OUT/not-yet a"
+all 'cd ~ && bash go.sh a'; all 'D=~/x; cd $D && bash step.sh a'; all 'bash ~/compare a'; all 'cd ~/x && . ../compare'; all "bash $OUT/there.sh a"; all '~/compare a'; all "sh $OUT/not-yet a"
+# The script or list has no ending and no x bit, and the command says its name in a roundabout way, or not at all.
+cp "$H/go.sh" "$H/x/pick"; mkdir "$H/x/y" "$H/shots-1"; cp "$H/go.sh" "$H/x/y/deep"; cp "$H/go.sh" "$H/shots-1/go"; seq 9 > "$H/ids.log"; echo '~/mira-queue/results/$n.tgz' > "$H/names"
+all '/bin/bash ~/compare a'; all 'bash -o pipefail ~/compare'; all 'node --import tsx ~/compare'; all 'cat ~/compare | bash'; all 'bash < ~/compare'; all 'perl ~/compare'; all 'tar -T ~/names'; all 'cd ~/x && ./pick'; all 'cd ~/x; for f in ./pi*; do $f; done'
+all 'cd ~/shots-$n && bash go'; all 'cd && bash compare'; all 'cd ~/x && cd y && bash deep'; all 'S=$(ls ~/x/pi*); bash $S'; all 'cd ~/x && bash not-there-yet'
+mkdir "$H/z"; echo 'import "./steps.mjs"' > "$H/z/run.mjs"; echo 'join(home, "mira-queue/results", id)' > "$H/z/steps.mjs"; all 'node ~/z/run.mjs'
 echo '{"id": "9"' > "$Q/waiting/9-half.json"; tidy > "$H/any.txt"; ok 'and so does one whose record cannot be read' 'same plain && grep -q "^9-half may unpack any" "$H/any.txt"'; rm "$Q/waiting/9-half.json"
 # What has nothing to do with them does not hold them: a script that somebody put into the queue folder, a program, a script of the commit.
 echo 'console.log(1)' > "$Q/look.mjs"; mkdir "$H/tools"; head -c 9000 /bin/ls > "$H/tools/prog"; chmod +x "$H/tools/prog"
-job 9-other z 'cp ~/mira-queue/look.mjs . && node look.mjs; ~/tools/prog -x; bash tools/shots.sh; python3 -c "print(1)" > /dev/null'; tidy > "$H/said.txt"
+made $young f-young; noted young; job 9-other z 'cp ~/mira-queue/look.mjs . && node look.mjs; ~/tools/prog -x; bash tools/shots.sh; python3 -c "print(1)" > /dev/null; cp ~/ids.log . ; node tools/a.mjs --result $HOME/mira-queue/suites/sweeps-abc.json'; tidy > "$H/said.txt"
 ok 'the pictures and clips of an old large one go' '! same plain && ! tar -tzf "$R/$plain.tgz" | grep -q "a.png\|b.MP4" && [ "$(stat -f %z "$R/$plain.tgz")" -lt 3000 ]'
 ok 'and nothing else, whatever its name ends in' 'tar -tzf "$R/$plain.tgz" | tail -n +2 | sort | cmp -s - "$H/should.txt" && for f in cost.json fix.patch probe.mjs look.wgsl run.cpuprofile raw.f32 voice.wav dist.tgz notes; do [ "$(got $plain out/$f)" = "$f of plain" ] || exit 1; done && [ "$(got $plain log.txt)" = "log of plain" ] && tar -tvzf "$R/$plain.tgz" | grep -q "latest -> cost.json"'
 ok 'its first file says what went and how to make it again' '[ "$(tar -tzf "$R/$plain.tgz" | head -1)" = PICTURES-REMOVED.txt ] && got $plain PICTURES-REMOVED.txt | grep -q "^300000	out/shots/a.png$" && got $plain PICTURES-REMOVED.txt | grep -q "node shots.mjs"'
@@ -83,5 +88,8 @@ between kept > "$H/b1.txt"; ok 'one that is kept meanwhile stays whole' 'grep -q
 keep --by thread-one --release "$late" -- x > /dev/null; echo none > "$H/lists/ids.txt"; job 9-list q 'for i in $(cat ~/lists/ids.txt); do node a.mjs $i; done'
 between listed > "$H/b2.txt"; ok 'and one that a list names only now' 'grep -q "took the pictures out of 0 .*named by a job.: 3" "$H/b2.txt" && same late'; rm "$Q/waiting/9-list.json"
 between changed > "$H/b3.txt"; ok 'and one that is another file now' 'grep -q "changed meanwhile.: 1" "$H/b3.txt" && same late'
+made $young f-one; sleep 4; noted young; noted late; NEXUS_TIDY_THIN_MOST=1 tidy > "$H/most.txt"
+ok 'one run takes only so many, the oldest first, and the rest wait for the next' 'grep -q "^took the pictures out of 1 .*their turn comes with the next run" "$H/most.txt" && ! same young && same late'
+mv "$Q/keep.jsonl" "$H/list"; keep --by thread-one "$small" -- x > "$H/k9.txt"; ok 'a list that is lost is not begun anew' 'grep -q "is gone, though archives have lost" "$H/k9.txt" && [ ! -e "$Q/keep.jsonl" ]'
 export HOME="$REAL_HOME"; rm -rf "$OUT"
 if [ "$F" = 0 ]; then rm -rf "$H"; echo "THIN TEST PASS $T/$T"; else echo "scratch $H"; echo "THIN TEST FAIL $((T - F))/$T"; exit 1; fi

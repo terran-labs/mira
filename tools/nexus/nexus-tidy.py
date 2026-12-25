@@ -27,8 +27,9 @@ node_modules is not noticed, and goes with it. A job that puts the folder togeth
 An archive over 10 MB loses its pictures and clips 48 hours after its job ended (the owner, 24 December 2026), and nothing else: PICTURES
 below are the endings that go. `PICTURES-REMOVED.txt`, the first file in it from then on, lists them and says how the job was asked for, and
 ~/mira-queue/pictures-removed.tsv has a line with the old sha256. One stays whole when a thread keeps it (`nexus-queue.py keep`), when a waiting
-or running job may unpack it, told as for the folders, when it is no result of the queue's, and when it cannot be read to its end. None goes
-while the keep list is missing, empty or cannot be read. What a job's script inside the commit says is not read, here as for the folders.
+or running job may unpack it, when it is no result of the queue's, and when it cannot be read to its end. None goes while the keep list is
+missing, empty or cannot be read. Jobs are read more strictly here than for a folder, which can be had back: a script or list that is not
+found, or lies outside our home folder, counts as a yes for every archive. What a script inside the commit says is not read, here as there.
 
 --look says what would go and removes nothing."""
 import fcntl
@@ -56,7 +57,9 @@ BUILDS = HOME / 'mira-builds'
 OLD_S = float(os.environ.get('NEXUS_TIDY_S') or 6 * 3600)
 BUILD_OLD_S = float(os.environ.get('NEXUS_TIDY_BUILD_S') or 12 * 3600)
 THIN_S = float(os.environ.get('NEXUS_TIDY_THIN_S') or 48 * 3600)
+THIN_MOST = int(os.environ.get('NEXUS_TIDY_THIN_MOST') or 50)  # in one run: until the old ones are replaced both lie on the disk
 PICTURES = {'.avi', '.avif', '.bmp', '.gif', '.heic', '.jpeg', '.jpg', '.m4v', '.mkv', '.mov', '.mp4', '.png', '.tif', '.tiff', '.webm', '.webp'}
+REGISTERS = {'ended.jsonl', 'keep.jsonl', 'pictures-removed.tsv', 'tidied.tsv'}  # the queue's own lists of nearly everything
 OWN_S = float(os.environ.get('NEXUS_TIDY_OWN_S') or 60)  # a file that came this long after build.json is not the build's
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
 AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + ')'
@@ -66,9 +69,12 @@ NAME, WIDE = r'[\w./~${}-]', r'[\w./~${}*?,\[\]-]'
 # spaces or a picture in base64 is one run, and a search from every letter of it would take hours for a file of 4 MB. The third begins at
 # every path at home, and so looks 300 letters far: a list of ten thousand pictures in one line would take it twenty seconds otherwise.
 FILES = [re.compile(p + ENDS) for p in (f'(?<!{NAME}){NAME}+', f'(?<!{WIDE}){WIDE}*', f'{AT_HOME}/{WIDE}{{0,300}}')]
-# What a text starts, whatever its name ends in, and every path at home that is written out: `bash ~/compare`, `~/compare`.
-STARTS = re.compile(r'(?:^|[\s;&|(])(?:bash|sh|zsh|source|\.|node|python3?|tsx)\s+(?:-[\w-]+\s+)*([^\s;|&<>()]{1,300})')
-AT = re.compile(AT_HOME + r'/[\w./~-]{1,300}')
+# What a text starts, whatever its name ends in, but not the code after `bash -c` or `node -e`; `./step` and `../step`; and every path at home
+# that is written out.
+STARTS = re.compile(r'(?:(?:^|[\s;&|(/])(?:bash|sh|zsh|source|node|perl|python3?|tsx)|(?:^|[;&|(\n])[ \t]*\.)[ \t]+(?:-(?!\w*c\b|e\b|p\b|m\b|-eval\b)[\w=.,/-]+[ \t]+)*(?!-)([^\s;|&<>()]{1,300})', re.M)
+BESIDE = re.compile(r'(?<![^\s;&|(=])(\.\.?/[^\s;|&<>()]{1,300})')
+AT = re.compile(AT_HOME + r'/[\w./~${}*?-]{1,300}')
+GOES = re.compile(r'\b(?:cd|pushd)(?:[ \t]+(?!-)([^\s;|&<>()]+)|(?=\s*(?:$|[;&|)\n])))')
 SYSTEM = ('/bin/', '/dev/', '/opt/', '/usr/', '/System/', '/Library/')
 OWN = r'(?:NEXUS_OUT|MIRA_CHECK_OUT)'  # a job's own folder, and so the way to those beside it
 read = {}
@@ -98,54 +104,79 @@ def filled(text):
     return done
 
 
+def folders_in(text):
+    """The folders at home that a text goes to, one after the other: `cd ~/lists && cd new`. A variable in one is a `*`."""
+    found = []
+    for to in GOES.findall(text):
+        to = re.sub('^' + AT_HOME + '(?=/|$)', lambda _: str(HOME), re.sub(r'\$\{?(?!HOME\b)\w+\}?', '*', to)) or str(HOME)
+        found += [to] if to.startswith('/') else [f'{folder}/{to}' for folder in found]
+    return {folder for folder in found if f'{folder}/'.startswith(f'{HOME}/')}
+
+
 def texts_of(command):
-    """The command and every file of our home folder that it names, and that those name, without quotes. None in the list for one
-    that cannot be read, which may say anything."""
-    texts, todo, seen = [], [command], set()
+    """(The command and every file of our home folder that it names, and that those name, without quotes; whether it may start or read
+    something that could not be told.) None stands among the texts for a script or a list that cannot be read and may say anything."""
+    texts, todo, seen, beside, untold = [], [(command, set())], set(), set(), False
+
+    def lost(name):
+        nonlocal untold
+        untold = True
+        if re.search(ENDS + '$', name) and not name.endswith('.jsonl'):
+            texts.append(None)
     while todo:
-        text = re.sub(r'\\\n|["\'`]', '', todo.pop())
+        text, own = todo.pop()  # and the folder it lies in: `import ./steps.mjs`
+        text = re.sub(r'\\\n|["\'`]', '', text)
         texts.append(text)
-        said = [text, *filled(text)]
-        beside = {HOME / f.lstrip('/') for t in said for f in re.findall(r'\b(?:cd|pushd)\s+' + AT_HOME + r'((?:/[\w./-]*)?)', t)}
-        started = {name for t in said for name in STARTS.findall(t)}
-        listed = {name for t in said for pattern in FILES for name in pattern.findall(t)}
-        for name in listed | started | {name for t in said for name in AT.findall(t)}:
+        full = filled(text)
+        said = [text, *full]
+        beside |= {folder for t in said for folder in folders_in(t)}  # a script starts in the folder that its caller went to
+        started = {name for t in full for name in STARTS.findall(t)}
+        near = {name for t in full for name in BESIDE.findall(t)}
+        for name in {name for t in said for pattern in (*FILES, AT) for name in pattern.findall(t)} | started | near:
             # `~/lists/$n.json` and `~/lists/*.json` can be any of the files that fit, and all of those are read. Too many are a no.
             whole = re.sub('^' + AT_HOME + '/+', lambda _: f'{HOME}/', name)
             whole = re.sub(r'\$\{?\w*\}?|\{[^{}]*,[^{}]*\}|\[[^\[\]]*\]|[*?]+', '*', whole)
-            last = None
-            while whole != last:  # ~/mira-builds/$1/../list.json is ~/mira-builds/list.json
-                last, whole = whole, re.sub(r'/(?!\.\./)[^/]+/\.\.(?=/)', '', whole)
-            fits = [whole] if whole.startswith('/') else [f'{folder}/{whole}' for folder in beside]
-            if '*' in whole:  # in mira-out the text itself says which folders, see beginnings(); and a build holds what its commit holds
-                fits = [w for w in fits if w.startswith(f'{HOME}/') and not w.startswith((f'{OUT}/', f'{BUILDS}/*/', f'{RUNNER}/', f'{REPO}/'))]
-                fits = list(itertools.islice((f for w in fits for f in glob.iglob(w)), 201))
-                if len(fits) > 200:
-                    texts.append(None)
-                    continue
+            fits, found = [], False
+            for w in [whole] if whole.startswith('/') else [f'{folder}/{whole}' for folder in beside | own]:
+                last = None
+                while w != last:  # ~/mira-builds/$1/../list.json is ~/mira-builds/list.json
+                    last, w = w, re.sub(r'/\.(?=/)|/(?!\.\./)[^/]+/\.\.(?=/)', '', w)
+                if '*' not in w:
+                    fits.append(w)
+                # In mira-out the text itself says which folders, see beginnings(), and so it does for results. A build holds what its commit holds.
+                elif w.startswith(f'{HOME}/') and w != f'{BUILDS}/*' and not w.startswith((f'{OUT}/', f'{RESULTS}/', f'{BUILDS}/*/', f'{RUNNER}/', f'{REPO}/')):
+                    some = list(itertools.islice(glob.iglob(w), 201))
+                    if len(some) > 200:
+                        lost(w)
+                        found = True
+                    else:
+                        fits += some
+                else:
+                    found = True
             for f in fits:
                 f = Path(os.path.realpath(f))
+                is_file = os.path.isfile(f)
+                found = found or os.path.exists(f)
                 if HOME not in f.parents:  # nobody of ours should have a script there, and what it says is not looked at
-                    if not str(f).startswith(SYSTEM) and (name in started or os.path.isfile(f)):
-                        texts.append(None)
+                    untold = untold or not str(f).startswith(SYSTEM) and (name in started or is_file)
                     continue
-                if f in seen or RUNNER in f.parents or REPO in f.parents or not os.path.isfile(f):
-                    continue
-                known = re.search(ENDS + '$', f.name)
-                if not known and name not in started and not os.access(f, os.X_OK):
+                if f in seen or RUNNER in f.parents or REPO in f.parents or not is_file or f.parent == ROOT and f.name in REGISTERS:
                     continue
                 seen.add(f)
                 try:
-                    if not known:
+                    if not re.search(ENDS + '$', f.name):
                         with open(f, 'rb') as head:
                             if b'\0' in head.read(4096):
                                 continue  # a program, a picture, an archive
-                    if f.stat().st_size > 1 << 22 or len(seen) > 500:
+                    if f.stat().st_size > 1 << 22 or len(texts) + len(todo) > 500:
                         raise OSError
-                    todo.append(f.read_text(errors='replace'))
+                    todo.append((f.read_text(errors='replace'), {str(f.parent)}))
                 except OSError:
-                    texts.append(None)
-    return texts
+                    lost(f.name)
+            # `bash go` after a cd, or `bash $S`: when it is not found it may be any file of ours, unless the text never leaves its commit.
+            if not found and not whole.startswith('/') and (beside and name in started | near or '*' in whole and name in started and re.search(AT_HOME, text)):
+                untold = True
+    return texts, untold
 
 
 def beginnings(text):
@@ -160,9 +191,6 @@ def beginnings(text):
     return {name.rstrip('.') for name in found}
 
 
-REGISTERS = {'ended.jsonl', 'keep.jsonl', 'pictures-removed.tsv', 'tidied.tsv'}
-
-
 def packed(text):
     """How the names begin of the archives that a text may unpack; '' is all of them."""
     if text is None or re.search(r'nexus-(?:queue|result|tidy)\b|nexus_keep', text):  # these say where the results are
@@ -172,14 +200,15 @@ def packed(text):
         folder, *more = [part for part in rest.split('/') if part] or ['']
         if folder == 'results':
             names.add(more[0].rstrip('.') if more else '')
-        elif more or folder in REGISTERS or not re.search(ENDS + '$', folder):  # else a script or a list that somebody put there, and that is read
+        elif folder != 'suites' and (more or folder in REGISTERS or not re.search(ENDS + '$', folder)):  # else a script or a list that somebody put there, and that is read
             names.add('')
     return names
 
 
 def jobs():
-    """(id, its own folder, how the names begin that it may read, the same for archives, all it says, whether some of that cannot be read)
-    of every waiting and running job."""
+    """(id, its own folder, how the names begin of the folders it may read, the same for archives, all it says, whether some of that cannot
+    be read) of every waiting and running job. What `texts_of` could not tell counts for the archives alone: a folder comes back out of
+    its archive and a build is made again, but a picture is gone."""
     said = []
     for folder in ('waiting', 'running'):
         for f in (ROOT / folder).glob('*.json'):
@@ -187,8 +216,8 @@ def jobs():
                 key = f.name, f.stat().st_mtime
                 if key not in read:
                     args = [str(a) for a in json.loads(f.read_text()).get('args', [])]
-                    texts = texts_of('\n'.join(args))
-                    read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), set().union(*map(packed, texts)), '\n'.join(filter(None, texts)), None in texts
+                    texts, untold = texts_of('\n'.join(args))
+                    read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), {''} if untold else set().union(*map(packed, texts)), '\n'.join(filter(None, texts)), None in texts
                 said.append(read[key])
             except FileNotFoundError:
                 continue  # it went on to the next folder: a job that has just started is read there, one that ended has no more to say
@@ -437,6 +466,8 @@ def thinned(archive, new, gone):
     with tarfile.open(new) as tar:  # read once more: the old one is gone after this
         if [(m.name, m.size, m.type) for m in tar][1:] != left:
             raise ValueError('the new one does not hold what it should')
+        while tar.fileobj.read(1 << 20):  # its checksum
+            pass
     shutil.copystat(archive, new)
 
 
@@ -467,7 +498,10 @@ def tidy_archives(look, stays, now):
 
     def in_need(f, held):
         return 'kept by a thread' if f.name in held else 'named by a job' if who_unpacks(f, made_of(f)) else ''
-    for f in old:
+    for n, f in enumerate(old):
+        if len(ready) == THIN_MOST:
+            stay['their turn comes with the next run'] = len(old) - n
+            break
         new = RESULTS / f'.{f.name}.thin'  # a dot first: no `*.tgz` finds it
         try:
             was, why = as_it_is(f), in_need(f, held)

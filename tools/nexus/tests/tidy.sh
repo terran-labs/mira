@@ -49,6 +49,12 @@ rm "$O/added/judged.md"; old added; tidy > "$H/third.txt"; ok 'and is when somet
 all() { made any; python3 -I -c 'import json, sys; print(json.dumps({"id": "9", "args": ["abc", "p9", "--", sys.argv[1]]}))' "$1" 2>/dev/null | grep '^{' > "$Q/waiting/9-any.json"; tidy > "$H/any.txt"
   ok "one job keeps all of them: $1" '[ -e "$O/any" ] && grep -q "^removed 0 folders" "$H/any.txt" && grep -q "^9-any may read any folder" "$H/any.txt"'; rm "$Q/waiting/9-any.json"; }
 all 'for n in a b; do ls ~/mira-out/"$n"/a.png; done'; all 'cd ~/mira-out && cat an*/capture.log'; all 'D=$HOME/mira-out; cat $D/any/x'; all 'ls "$(dirname "$NEXUS_OUT")"'; all "node -e 'path.join(home, \"mira-out\", n)'"; all 'cat ~/heap/*.txt'; all 'cat "${NEXUS_OUT%/*}"/any/a.png'
+# What only an archive has to fear keeps no folder: a file outside our home folder, the queue's own list of all jobs, a script that is not found.
+AWAY="$(mktemp -d)"; echo x > "$AWAY/x.json"; for n in $(seq 3); do echo '"mira-out/any"'; done > "$Q/ended.jsonl"
+for c in "node a.mjs $AWAY/x.json" "sh $AWAY/not-there" 'tail -1 ~/mira-queue/ended.jsonl' 'cd ~/lists && bash not-there'; do
+  made any; python3 -I -c 'import json, sys; print(json.dumps({"id": "9", "args": ["abc", "p9", "--", sys.argv[1]]}))' "$c" 2>/dev/null | grep '^{' > "$Q/waiting/9-any.json"; tidy > "$H/any.txt"
+  ok "one job does not keep them: ${c/$AWAY/elsewhere}" '[ ! -e "$O/any" ] && ! grep -q "may read any folder" "$H/any.txt"'; rm "$Q/waiting/9-any.json"
+done; rm -r "$AWAY" "$Q/ended.jsonl"
 # On 24 December 2026 the 201st build ended all cleaning: `~/mira-builds/$1/dist/build.json` could be any of them, and that was too many.
 for n in $(seq 201); do mkdir -p "$H/mira-builds/b$n/dist"; echo {} > "$H/mira-builds/b$n/dist/build.json"; done; echo '["in-builds"]' > "$H/mira-builds/list-1.json"; made in-builds; echo '["by-way-up"]' > "$H/mira-builds/up.json"; made by-way-up
 made any; echo '{"id": "9", "args": ["abc", "p9", "--", "[ -f ~/mira-builds/$1/dist/build.json ] && node a.mjs ~/mira-builds/list-$1.json ~/mira-builds/$1/../up.json; cd ~/mira-builds && cat $1/dist/build.json"]}' > "$Q/waiting/9-any.json"; tidy > "$H/builds.txt"

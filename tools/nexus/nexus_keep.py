@@ -72,6 +72,9 @@ def show(held):
 
 
 def main(args):
+    if not LIST.exists() and (ROOT / 'pictures-removed.tsv').exists():
+        sys.exit(f'{LIST} is gone, though archives have lost their pictures already. A new one would forget what others keep, so nothing was '
+                 'changed, and no archive loses its pictures while it is so. Tell the queue lead')
     if not args:
         return show(kept() if LIST.exists() else {})
     if len(args) < 5 or args[0] != '--by' or '--' not in args[3:-1]:
