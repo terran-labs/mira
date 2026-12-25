@@ -48,25 +48,25 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const close = .31 * pack
     const back = 1.46 * pack + close + .49 * bend + .12 * brake
     const forward = 1.85 * pack - .45 * bend - .21 * brake
-    const sweep = 1.75 * pack + .76 * bend - .09 * brake
+    const sweep = 1.78 * pack + .76 * bend - .09 * brake
     const length = 1 + pack * (.562 / reach - 1)
     arm.position.set(.03 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.set(0, -.016 * pack, span * elbowAt * length * (1 - .09 * pack))
     elbow.rotation.set(side * (.14 * stroke - .17 * settle), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .372 * settle), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .286 * settle), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.38 * pack
     // The elbow comes in against the flank. Leave the shoulder on
     // its original arc so it cannot pull the socket through the breast.
     coverts.rotation.set(0, side * close, -.74 * pack)
-    inner.rotation.z = twist + .08 * stroke
+    inner.rotation.z = twist + .16 * settle + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake
     coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
     inner.scale.set(1 - .575 * pack, 1 - .37 * pack, length)
-    hand.scale.set(1 - .896 * pack - .2 * bend, 1 - .85 * pack, length)
+    hand.scale.set(1 - .932 * pack - .2 * bend, 1 - .85 * pack, length)
   }
 
   function draw(s: Sculpt, tier: Tier) {
@@ -131,7 +131,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
       const u = (t - stations[a]) / (stations[a+1] - stations[a])
       const x = outline[a][1]*(1-u) + outline[a+1][1]*u - (a === 1 ? .042 : .023)*4*u*(1-u)
       const w = .032*reach
-      s.loft([[x-.011,height+.003,z+side*.022,.002,w*.18], [x+.002,height+.004,z+side*.007,.006,w],
+      s.loft([[x-.003,height+.002,z+side*.019,.002,w*.28], [x+.01,height+.005,z+side*.005,.006,w],
         [x+.044,height+.006,z,.019,w], [x+.114,height+.008,z-side*.01,.022,w*.72]],
       (_,top,edge,f) => mix(plum.vane(t,top,1-f), quill, .37*Math.abs(edge)), { rings: 4, steps: 1 })
     }
