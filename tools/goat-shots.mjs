@@ -394,7 +394,7 @@ try {
     const { page, errors, profile } = await open(size, `planet=alpine&seed=${SEED}&room=goat-${Date.now().toString(36)}`, HOURS[0])
     let world, band
     const shelf = await page.evaluate(() => {
-      const { data, fauna } = window.mira.terrain, made = [...data.graniteShelves ?? [], ...data.goatLedges ?? []]
+      const { data, fauna } = window.mira.terrain, made = data.graniteShelves ?? []
       return fauna.goats.bands().homes.findIndex(home => made.some(at => at.x === home.x && at.z === home.z))
     })
     /** Whether a take is to be filmed at this hour. */
