@@ -35,6 +35,8 @@ export interface PlanetCard {
   facts: PlanetFact[]
   /** The lobby sphere's two colours, 0xRRGGBB: land and sea. The card's sheen takes them. */
   swatch: readonly [number, number]
+  /** The biome's accent, 0xRRGGBB (PlanetRecipe.accent, else its sea colour): heading, row icons, border. */
+  accent: number
 }
 
 interface Lore {
@@ -148,7 +150,7 @@ export function planetCard(recipe: PlanetRecipe | undefined): PlanetCard | undef
     airFact(recipe),
     surfaceFact(recipe),
   ]
-  return { id: recipe.id, name: recipe.label, history: lore.history, facts, swatch: recipe.swatch }
+  return { id: recipe.id, name: recipe.label, history: lore.history, facts, swatch: recipe.swatch, accent: recipe.accent ?? recipe.swatch[1] }
 }
 
 const cards = new Map<string, PlanetCard | undefined>()
