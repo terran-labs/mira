@@ -139,7 +139,7 @@ it('keeps sun, diffuse fill and headlights distinct in the slab transfer equatio
   } finally { model.dispose() }
 })
 
-it.each([['WGSL', false, WGSLNodeBuilder], ['GLSL', false, GLSLNodeBuilder], ['WGSL', true, WGSLNodeBuilder], ['GLSL', true, GLSLNodeBuilder]] as const)(
+it.each([['WGSL', 0, WGSLNodeBuilder], ['GLSL', 0, GLSLNodeBuilder], ['WGSL', 1, WGSLNodeBuilder], ['GLSL', 1, GLSLNodeBuilder], ['WGSL', 2, WGSLNodeBuilder], ['GLSL', 2, GLSLNodeBuilder]] as const)(
   'generates the lit atlas shader in %s with cascade and cloud visibility confined to injection (post.fogShade %s)', (lang, fogShade, Builder) => {
     const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
     Object.assign(renderer, { _bindings: undefined })
@@ -170,8 +170,8 @@ it.each([['WGSL', false, WGSLNodeBuilder], ['GLSL', false, GLSLNodeBuilder], ['W
 
 // Bug this catches: the volume failing to build, and so the picture stopping, once the scene draws the mist (#954).
 it.each([
-  ['WGSL', 1, false, WGSLNodeBuilder], ['WGSL', 2, false, WGSLNodeBuilder], ['GLSL', 1, false, GLSLNodeBuilder], ['GLSL', 2, false, GLSLNodeBuilder],
-  ['WGSL', 0, true, WGSLNodeBuilder], ['WGSL', 2, true, WGSLNodeBuilder], ['GLSL', 0, true, GLSLNodeBuilder], ['GLSL', 2, true, GLSLNodeBuilder],
+  ['WGSL', 1, 0, WGSLNodeBuilder], ['WGSL', 2, 0, WGSLNodeBuilder], ['GLSL', 1, 0, GLSLNodeBuilder], ['GLSL', 2, 0, GLSLNodeBuilder],
+  ['WGSL', 0, 1, WGSLNodeBuilder], ['WGSL', 2, 1, WGSLNodeBuilder], ['GLSL', 0, 2, GLSLNodeBuilder], ['GLSL', 2, 2, GLSLNodeBuilder], ['WGSL', 1, 2, WGSLNodeBuilder],
 ] as const)('builds the atlas shaders in %s over fog banks with post.mistMatch %s and post.fogShade %s', (_lang, mistMatch, fogShade, Builder) => {
   const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
@@ -196,7 +196,7 @@ it.each([
 
 // WebGPU gathers the light in a compute pass, not in the material the test above builds. Bug this catches: that
 // pass failing to build, which leaves Cinematic and Ultra with no fog volume on every WebGPU device (#954).
-it.each([[0, false], [1, false], [2, false], [0, true], [1, true], [2, true]] as const)('builds the WebGPU gather pass with post.mistMatch %s and post.fogShade %s', (mistMatch, fogShade) => {
+it.each([[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [2, 2]] as const)('builds the WebGPU gather pass with post.mistMatch %s and post.fogShade %s', (mistMatch, fogShade) => {
   const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })

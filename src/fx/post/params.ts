@@ -370,9 +370,10 @@ export const postBeamSum = defineParam<number>({ id: 'post.beamSum', label: 'Fro
  * Whether the froxel volume darkens what lies behind haze in the shade of land (#860). The scene draws its
  * haze and sky as if the sun were on them, so a valley behind a ridge glows until its shaded air takes that
  * light back. The older march has always done this (volumetricFog.ts, the trough, #357) and the volume never
- * did. 0 builds today's volume. Part of the post graph's key.
+ * did. 0 builds today's volume, 1 shades valleys, and 2 also throws a peak's dark ray across the sky and lets open
+ * sunlit air stay clearer, as the march does. Part of the post graph's key.
  */
-export const postFogShade = defineParam<number>({ id: 'post.fogShade', label: 'Froxel volume: shaded valleys (0 off, preview)', group: g, scope: c, default: 0, min: 0, max: 1, step: 1, deferred: true })
+export const postFogShade = defineParam<number>({ id: 'post.fogShade', label: 'Froxel volume: 1 shaded valleys, 2 also dark rays (0 off, preview)', group: g, scope: c, default: 0, min: 0, max: 2, step: 1, deferred: true })
 export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale', label: 'Volumetric fog resolution scale', group: g, scope: c, default: 0.3, min: 0.25, max: 0.35, step: 0.05, deferred: true })
 /** The pass's own mist, on top of the scene's haze: extinction per metre at sea level. It glows where the sun is on it. */
 export const postVolumetricFogDensity = defineParam({ id: 'post.volumetricFogDensity', label: 'Volumetric fog added mist at sea level (per m)', group: g, scope: c, default: 0.00035, min: 0, max: 0.004, step: 0.00005 })

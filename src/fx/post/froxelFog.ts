@@ -54,11 +54,16 @@ import { froxelLampsNow } from './froxelLamps'
 import { FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
 import type { MistMatch } from '../../world/weather/mistLayer'
 export type { FroxelSunInputs } from './froxelSun'
+import { FOG_RAY_ON_SURFACE } from './volumetricFog'
 import { postBeamSum, postFroxelLampGain, postFroxelLampForward } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+/** What both gathers keep along a sight line with post.fogShade; `rays` holds the further sums of 2. */
+interface ShadeLine { vertical: N; horizSq: N; phase: N; shaded: N; rays?: { sun: N; land: N; all: N; far: N; lit: N } }
 
+/** Metres past which what a sight line ends on takes a dark ray as the sky does (post.fogShade 2): half again the march's reach of 900 m. */
+const FOG_RAY_SKY = 1350
 const LOG_SPAN = Math.log(FROXEL_FAR / FROXEL_NEAR)
 /** Rec. 709 luminance. */
 const LUMA = [0.2126, 0.7152, 0.0722] as const
@@ -147,6 +152,7 @@ export class FroxelFogNode extends Node {
    * reaches it past the clouds too, its mist, and its lamp light as a luminance. Fixed for the life of the node.
    */
   private get shadeOn(): boolean { return !!this.sun?.inputs.fogShade }
+  private get raysOn(): boolean { return this.sun?.inputs.fogShade === 2 }
 
   constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs, beamSum = false) {
     super('float')
@@ -395,32 +401,50 @@ export class FroxelFogNode extends Node {
   }
 
   /** Both gathers with post.fogShade: the sight line at `view`, its phase and the sum of the shaded mist along it. */
-  private shadeLine(view: N): { vertical: N; horizSq: N; phase: N; shaded: N } {
+  private shadeLine(view: N): ShadeLine {
     const ray = this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).xyz.toVar()
-    return { vertical: ray.y, horizSq: ray.y.mul(ray.y).oneMinus().max(0).toVar(), phase: this.sun!.phaseAlong(ray).toVar(), shaded: float(0).toVar() }
+    return { vertical: ray.y, horizSq: ray.y.mul(ray.y).oneMinus().max(0).toVar(), phase: this.sun!.phaseAlong(ray).toVar(), shaded: float(0).toVar(),
+      rays: this.raysOn ? { sun: float(0).toVar(), land: float(0).toVar(), all: float(0).toVar(), far: float(0).toVar(), lit: float(0).toVar() } : undefined }
   }
 
   /**
    * One slab of either gather with post.fogShade: its light from what the cell holds, by the same transfer as without.
    * Only mist somebody draws can be in shade; with none drawn (mistMatch 2) that is the scene's own haze alone.
    */
-  private shadeSlab(line: { vertical: N; horizSq: N; phase: N; shaded: N }, cell: N, centre: N, depth: N, sums: { light: N; through: N; extraDepth: N }): void {
+  private shadeSlab(line: ShadeLine, cell: N, centre: N, depth: N, sums: { light: N; through: N; extraDepth: N }): void {
     const mist = this.mistAt(line.vertical, centre, line.horizSq).toVar()
     const extra = this.mistMatch === 2 ? float(0) : mist
     const carrier = cell.z.mul(this.reachWeight(centre)).toVar()
-    const light = this.sun!.cellLight(cell.y, line.phase, carrier, mist).add(this.u.lampTint.mul(cell.w))
+    const sun = this.sun!, rays = line.rays
+    const glow = sun.glow(carrier, mist).toVar(), still = sun.fill(carrier, mist).add(this.u.lampTint.mul(cell.w))
+    // With the rays on, the sun's part waits for the end of the line, where its open share is known.
+    const light = rays ? still : still.add(sun.sunOn(line.phase, glow.mul(sun.sunShare(cell.y))))
     if (!this.mistMatch) sums.extraDepth.addAssign(extra.mul(depth))
     line.shaded.addAssign(cell.x.oneMinus().max(0).mul(carrier.add(extra)).mul(depth))
     const extinction = cell.z.add(extra).toVar()
     const transmit = exp(extinction.mul(depth).negate()).toVar()
     const length = extinction.mul(depth).lessThan(0.001).select(depth, transmit.oneMinus().div(extinction.max(1e-8)))
     sums.light.addAssign(light.mul(sums.through).mul(length))
+    if (rays) {
+      const shines = glow.mul(sums.through).mul(length).toVar()
+      rays.all.addAssign(shines)
+      rays.sun.addAssign(shines.mul(sun.sunShare(cell.y)))
+      rays.land.addAssign(shines.mul(cell.x))
+      rays.far.addAssign(shines.mul(cell.x.oneMinus().max(0)).mul(sun.outside(rays.lit)))
+      rays.lit.addAssign(cell.x.mul(depth))
+    }
     sums.through.mulAssign(transmit)
   }
 
-  /** The share of what lies behind that the mist so far hides, and that its shade darkens. */
-  private shadeAlpha(line: { phase: N; shaded: N }, extraDepth: N): N {
-    return exp(extraDepth.negate()).mul(this.sun!.darkening(line.shaded, line.phase).oneMinus()).oneMinus()
+  /**
+   * What the atlas holds for a slab: the light so far, and the share of what lies behind that the mist hides and its
+   * shade darkens. A dark ray shows in full on the last slab, which the sky reads, and faintly on any before it.
+   */
+  private shadeOut(line: ShadeLine, light: N, extraDepth: N, last: N): N {
+    const sun = this.sun!, rays = line.rays
+    const ray = rays && sun.ray(rays.far, rays.all, line.phase, last.select(float(1), float(FOG_RAY_ON_SURFACE)))
+    const alpha = exp(extraDepth.negate()).mul(sun.darkening(line.shaded, line.phase, ray).oneMinus()).oneMinus()
+    return vec4(rays ? light.add(sun.sunOn(line.phase, rays.sun.mul(sun.openShare(rays.land, rays.all)))) : light, alpha)
   }
 
   private gatherGraph(): N {
@@ -464,7 +488,7 @@ export class FroxelFogNode extends Node {
           }
           near.mulAssign(stepRatio)
         })
-        out.assign(vec4(gatheredLight, line ? this.shadeAlpha(line, extraDepth) : extraDepth ? exp(extraDepth.negate()).oneMinus() : through))
+        out.assign(line ? this.shadeOut(line, gatheredLight, extraDepth, slice.greaterThan(g.slices - 1.5)) : vec4(gatheredLight, extraDepth ? exp(extraDepth.negate()).oneMinus() : through))
       })
       return out
     })()
@@ -512,7 +536,7 @@ export class FroxelFogNode extends Node {
             gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
             through.mulAssign(exp(cell.a.mul(depth).negate()))
           }
-          textureStore(this.gatheredStorage, uvec2(px, py), vec4(gatheredLight, line ? this.shadeAlpha(line, extraDepth) : extraAlpha ?? through)).toWriteOnly()
+          textureStore(this.gatheredStorage, uvec2(px, py), line ? this.shadeOut(line, gatheredLight, extraDepth, i.equal(g.slices - 1)) : vec4(gatheredLight, extraAlpha ?? through)).toWriteOnly()
           near.mulAssign(stepRatio)
         })
       })
@@ -698,6 +722,7 @@ export class FroxelFogNode extends Node {
   lookupVolume(at: N, distance: N): N {
     const slices = this.grid.slices
     const lastSlice = slices - 1
+    const onSky = (metres: N): N => smoothstep(FROXEL_FAR * 0.95, FOG_RAY_SKY, metres)
     return Fn(() => {
       const out = vec4(0).toVar()
       If(this.active.greaterThan(0.5), () => {
@@ -705,16 +730,23 @@ export class FroxelFogNode extends Node {
         // final slab directly with f == 1: skip log(), floor(), the redundant near-slab fetch, and mix().
         If(distance.greaterThanEqual(FROXEL_FAR), () => {
           out.assign(this.outNode.sample(this.atlasAt(at, float(lastSlice))).level(float(0)).mul(this as N))
+          // Land past the volume is not sky: the dark ray comes in over it with distance, as it does in the march.
+          if (this.raysOn) If(distance.lessThan(FOG_RAY_SKY), () => {
+            out.a.assign(mix(this.outNode.sample(this.atlasAt(at, float(lastSlice - 1))).level(float(0)).a, out.a, onSky(distance)).mul(this as N))
+          })
         }).Else(() => {
           const c = log(clamp(distance, FROXEL_NEAR, FROXEL_FAR).mul(1 / FROXEL_NEAR)).mul(slices / LOG_SPAN).clamp(0, slices).toVar()
           const k = floor(c).min(lastSlice).toVar()
           const f = c.sub(k).toVar()
           const far = this.outNode.sample(this.atlasAt(at, k)).level(float(0)).toVar()
           const near = vec4(0).toVar()
-          If(k.greaterThan(0).and(f.lessThan(0.999)), () => {
+          // The last slab's opacity is blended by distance below, so it always needs the one before it.
+          const both = this.raysOn ? f.lessThan(0.999).or(k.greaterThan(lastSlice - 0.5)) : f.lessThan(0.999)
+          If(k.greaterThan(0).and(both), () => {
             near.assign(this.outNode.sample(this.atlasAt(at, k.sub(1))).level(float(0)))
           })
           out.assign(mix(near, far, f).mul(this as N))
+          if (this.raysOn) If(k.greaterThan(lastSlice - 0.5), () => { out.a.assign(mix(near.a, far.a, onSky(distance).mul(f)).mul(this as N)) })
         })
       })
       return out

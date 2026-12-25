@@ -10,7 +10,7 @@ import { shaftLook } from '../../world/weather/shaftLooks'
 import type { SunSource } from './PostChain'
 import { postFogSunGreen, postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShafts, postVolumetricFogShade } from './params'
 import { FROXEL_FAR } from './froxelGrid'
-import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, FOG_SHADE_FLOOR, FOG_SHADE_MOST, TERRAIN_SHADE_SOFT, fogSunShaftShare, usableCascades } from './volumetricFog'
+import { FOG_BEAM_KNEE, FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, FOG_RAY_FROM, FOG_RAY_INSIDE, FOG_RAY_LIT_FIRST, FOG_RAY_TO, FOG_SHADE_FLOOR, FOG_SHADE_MOST, TERRAIN_SHADE_SOFT, fogSunShaftShare, usableCascades } from './volumetricFog'
 
 type N = any // TSL node
 
@@ -40,8 +40,11 @@ export interface FroxelSunInputs {
    * lights it: the scene's fog has already coloured and hidden what the mist colours and hides.
    */
   mistMatch?: MistMatch
-  /** Whether mist in the shade of land darkens what lies behind it (post.fogShade, #860). Fixed when the volume is built. */
-  fogShade?: boolean
+  /**
+   * What mist in the shade of land does (post.fogShade, #860), fixed when the volume is built: 0 nothing, 1 darkens
+   * what lies behind it, 2 also throws a dark ray across the sky and leaves open sunlit air clearer.
+   */
+  fogShade?: 0 | 1 | 2
 }
 
 /** Derivative of the scene's squared-exponential weather optical depth (density * distance)^2. */
@@ -80,6 +83,8 @@ export class FroxelSun {
   private readonly shadeDepth = uniform(1)
   /** For post.fogShade: the look's trough and the most it darkens, 1 / the phase straight at the sun, and how much of the shade shows now. */
   private readonly trough = uniform(new Vector4(1, FOG_SHADE_MOST, 1, 0))
+  /** For post.fogShade 2: the look's open share and rays, and 1 / the metres of sunlit air a sight line crosses before shade counts in full. */
+  private readonly rays = uniform(new Vector3(1, 0, 1))
   /** For post.fogShade: how bright a lit and an unlit cell of the same mist are, for the blend with the last frame. */
   private readonly levels = uniform(new Vector2())
   private readonly count = uniform(0)
@@ -121,6 +126,7 @@ export class FroxelSun {
     const lum = (c: Vector3) => (c.x + c.y + c.z) / 3
     this.levels.value.set(lum(this.sunlight.value) * look.phaseCap * FOG_HAZE_GLOW, lum(this.carrierSky.value))
     this.reach.value = Math.min(FROXEL_FAR, Math.max(20, postVolumetricFogDistance.value))
+    this.rays.value.set(look.open, look.rays, 1 / (this.reach.value * FOG_RAY_LIT_FIRST))
     this.mist.value = addedMistDensity(air)
     // The layer the scene draws has the air's own height, and the light must lie where the mist does.
     const h = Math.max(1, this.inputs.mistMatch === 1 ? aerialHeightNow() : postVolumetricFogHeight.value)
@@ -245,21 +251,34 @@ export class FroxelSun {
     return this.hgParams.z.mul(inv).mul(inv).mul(inv).min(this.phaseCap)
   }
 
-  /** For post.fogShade: a cell's light per metre where `seen` of the sun reaches it, by the sums `scattering` makes. */
-  cellLight(seen: N, phase: N, carrier: N, extra: N): N {
-    const direct = seen.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
-    const sun = this.sunlight.mul(phase).mul(direct).mul(extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW)))
+  /** For post.fogShade: the sums `scattering` makes, in parts. The light of `glow` along a sight line of `phase`. */
+  sunOn(phase: N, glow: N): N { return this.sunlight.mul(phase).mul(glow) }
+  /** How much a metre of mist glows in full sun, and the share of that where `seen` of the sun reaches it. */
+  glow(carrier: N, extra: N): N { return extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW)) }
+  sunShare(seen: N): N { return seen.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1) }
+  /** The sky's light in a metre of mist, in sun or shade. */
+  fill(carrier: N, extra: N): N {
     const fill = this.carrierSky.mul(carrier)
-    return sun.add(this.inputs.mistMatch ? fill : fill.add(this.sky.mul(extra)))
+    return this.inputs.mistMatch ? fill : fill.add(this.sky.mul(extra))
+  }
+
+  /** For post.fogShade 2: how much shade counts toward a dark ray after `lit` metres of sunlit air: a ray is a shadow seen from outside it. */
+  outside(lit: N): N { return smoothstep(0, 1, lit.mul(this.rays.z)).mul(1 - FOG_RAY_INSIDE).add(FOG_RAY_INSIDE) }
+  /** For post.fogShade 2: the share of its glow the sunlit air keeps: all of it where the sight line also crosses shade, a look's open share where it crosses none. */
+  openShare(land: N, all: N): N { return smoothstep(0, FOG_BEAM_KNEE, land.div(all.max(1e-6)).oneMinus()).mul(this.rays.x.oneMinus()).add(this.rays.x) }
+  /** For post.fogShade 2: the dark ray, from the share `far` of the glow that lies in shade seen from outside; `onSky` is how much of it shows here. */
+  ray(far: N, all: N, phase: N, onSky: N): N {
+    return smoothstep(FOG_RAY_FROM, FOG_RAY_TO, far.div(all.max(1e-6))).mul(this.rays.y).mul(phase.mul(this.trough.z)).mul(onSky)
   }
 
   /**
    * For post.fogShade: the share of what lies behind that `shaded` haze (its optical depth) takes away. The scene drew
    * that haze as if the sun were on it. Most toward the sun, where that light is strongest (volumetricFog.ts, #357).
    */
-  darkening(shaded: N, phase: N): N {
+  darkening(shaded: N, phase: N, ray?: N): N {
     const toward = phase.mul(this.trough.z).max(FOG_SHADE_FLOOR)
-    return exp(shaded.mul(this.trough.x).negate()).oneMinus().mul(toward).mul(this.trough.w).clamp(0, this.trough.y)
+    const trough = exp(shaded.mul(this.trough.x).negate()).oneMinus().mul(toward)
+    return (ray ? trough.add(ray) : trough).mul(this.trough.w).clamp(0, this.trough.y)
   }
 
   dispose(): void { for (const slot of this.slots) deferTextureDispose(slot.fallback) }
