@@ -13,6 +13,9 @@
  * once with `arrival.welcome=0` (the designed bearing, as before #1104) and once with it on.
  * Same world, pad, vehicle, hour and graphics level; the chase camera is where the game puts it.
  *
+ * The phone page carries a phone's user agent: the game picks its phone profile by that, never by the window's
+ * size. The report names the profile and the local solar hour it found, and a wrong profile counts as an error.
+ *
  * The vehicle is parked. A frame is taken only after it has been at rest for a full second, and
  * the report beside the frames carries that second's speeds so a settle would show (AGENTS.md,
  * the filming principle). Uses the server it is given and starts none.
@@ -36,17 +39,19 @@ const motion = page => page.evaluate(() => {
   return { speed: +Math.hypot(v.x, v.z).toFixed(3), vertical: +v.y.toFixed(3) }
 })
 
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 14; Pixel 6a) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
 // One instant for every page, so the sun and the season stand where they stood in the frame beside it.
 const PINNED_NOW = Date.UTC(2026, 11, 22, 20, 0, 0)
 const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const world of worlds) for (const size of Object.keys(VIEW)) for (const welcome of [0, 1]) {
-    const context = await browser.newContext({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const context = await browser.newContext({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone', ...(size === 'phone' ? { userAgent: PHONE_AGENT } : {}) })
     await context.addInitScript(t => { Date.now = () => t }, PINNED_NOW)
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
+    page.on('console', m => { if (/validation error|uncaptured error|pipeline creation failed|exceeds the maximum|device was lost/i.test(m.text())) { errors.push(m.text()); console.error(m.text()) } })
     const code = `${world}${world.includes('~') ? ',' : '~'}arrival.welcome=${welcome}`
     const url = `${origin}?world=${encodeURIComponent(code)}&autoplay=1&vehicle=buggy&daydream=0&room=arrive-${size}-${welcome}-${Date.now().toString(36)}`
     await page.goto(url)
@@ -94,9 +99,15 @@ try {
         welcome: params.get('arrival.welcome')?.value, hour: params.get('sun.timeOfDay')?.value,
       }
     })
+    // The same module instances the page runs: the server given here is the dev server.
+    const found = await page.evaluate(async () => ({
+      profile: (await import('/src/core/quality.ts')).resolvedQualityProfile(),
+      localHour: +(await import('/src/world/sky/localHour.ts')).localSolarHour.value.toFixed(2),
+    }))
+    if (found.profile !== (size === 'phone' ? 'mobile' : 'desktop')) errors.push(`the ${size} page runs the ${found.profile} profile`)
     const file = `${world.replace(/[^a-z0-9.]+/gi, '_')}-${welcome ? 'after' : 'before'}-${size}.png`
     await page.screenshot({ path: `${out}/${file}` })
-    const row = { file, world, size, asked: welcome, atRest, ...facts, trace, errors }
+    const row = { file, world, size, asked: welcome, atRest, ...found, ...facts, trace, errors }
     report.push(row)
     console.log(JSON.stringify(row))
     await context.close()
@@ -108,7 +119,7 @@ await writeFile(`${out}/arrival-shots.json`, JSON.stringify(report, null, 1))
 // Before and after side by side, to hold against the survey's designed and arrival bearings for the same world.
 for (const world of worlds) for (const size of Object.keys(VIEW)) {
   const [before, after] = [0, 1].map(w => report.find(r => r.world === world && r.size === size && r.asked === w))
-  console.log(`FACING ${world} ${size}: before ${before?.pad.heading} after ${after?.pad.heading} revision ${after?.revision} hour ${after?.hour}`)
+  console.log(`FACING ${world} ${size}: before ${before?.pad.heading} after ${after?.pad.heading} revision ${after?.revision} local hour ${before?.localHour} / ${after?.localHour} profile ${after?.profile}`)
 }
 const bad = report.filter(r => !r.atRest || r.errors.length)
 console.log(`arrival-shots: ${report.length} frames, ${bad.length} not at rest or with errors`)
