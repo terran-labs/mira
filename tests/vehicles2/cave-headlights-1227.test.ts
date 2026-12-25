@@ -14,7 +14,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { FLOOR_LIFT, centreline, floorAt, toLocal, toWorld, type CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
-import { applyRealHoleOpenings, surfaceField, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
+import { applyRealHoleOpenings, supportBelowAt, surfaceField, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
 import { LampCaves } from '../../src/world/terrain/caves/lampCave'
 import { LAMP_POSES, groundHit } from '../../src/vehicles/effects/lamps'
 import { GroundPools } from '../../src/vehicles/effects/pools'
@@ -112,5 +112,59 @@ describe('headlights in a cave', () => {
     expect(lampAt(before, -1)).toBeNull()
     expect(lampAt(before)).not.toBeNull()
     expect(lampAt(tunnel.portal - pose.reach - 5)).toBeNull()
+  })
+})
+
+/** A spring cave is cut from its hill's own rock (#819): no level floor, and no mouth straight across an axis. */
+describe('headlights in a cave of its own rock', () => {
+  /** The ground a car drives on from 25 m before the door to the pool, every quarter metre. */
+  const way = () => {
+    const c = data.caverns!.find((c) => c.solved && c.realHole)!
+    expect(c, 'a spring cave in this world').toBeDefined()
+    const m = c.mouths![0], fromX = m.x + m.outX * 25, fromZ = m.z + m.outZ * 25
+    const length = Math.hypot(c.solved!.pool.x - fromX, c.solved!.pool.z - fromZ)
+    const dirX = (c.solved!.pool.x - fromX) / length, dirZ = (c.solved!.pool.z - fromZ) / length
+    const steps = Array.from({ length: Math.floor(length * 4) }, (_, k) => {
+      const x = fromX + dirX * k * 0.25, z = fromZ + dirZ * k * 0.25, over = hill(x, z)
+      const ground = supportBelowAt(data, x, c.y + 3, z, over)
+      return { x, z, y: ground.y, inside: ground.kind === 'cave' && ground.y < over - 3 }
+    })
+    return { c, dirX, dirZ, steps }
+  }
+  const find = (at: { x: number; y: number; z: number }, dirX: number, dirZ: number) => lamps.find(at.x, at.y + pose.restHeight, at.z, dirX, dirZ, pose.reach)
+
+  it('are laid on the floor it really has', () => {
+    const { dirX, dirZ, steps } = way()
+    let looked = 0
+    for (let k = 0; k + 12 < steps.length; k++) {
+      const at = steps[k], ahead = steps[k + 12]
+      if (!at.inside || !ahead.inside) continue
+      const cave = find(at, dirX, dirZ)
+      expect(cave, `lamp ${k / 4} m along`).not.toBeNull()
+      expect(Math.abs(cave!.floorAt(ahead.x, ahead.z) - ahead.y), `floor 3 m ahead, ${k / 4} m along`).toBeLessThan(0.3)
+      expect(cave!.floorShare(ahead.x, ahead.z), `light 3 m ahead, ${k / 4} m along`).toBeGreaterThan(0.5)
+      expect(cave!.beamGround(ahead.x, ahead.z, hill(ahead.x, ahead.z)), `beam 3 m ahead, ${k / 4} m along`).toBeLessThan(at.y + pose.restHeight + 2)
+      looked++
+    }
+    expect(looked, 'places inside the cave').toBeGreaterThan(20)
+  })
+
+  it('change smoothly on the floor as a car drives in at the door', () => {
+    const { dirX, dirZ, steps } = way()
+    for (let j = 40; j < steps.length; j += 12) {
+      const place = steps[j]
+      if (!place.inside) continue
+      let last = NaN
+      for (let k = Math.max(0, j - 80); k < j - 12; k++) {
+        const cave = find(steps[k], dirX, dirZ), share = cave ? cave.floorShare(place.x, place.z) : 0
+        if (Number.isFinite(last)) expect(Math.abs(share - last), `floor ${j / 4} m along, lamp ${k / 4} m`).toBeLessThan(0.25)
+        last = share
+      }
+    }
+  })
+
+  it('find no cave from the hill over it when they face away from the door', () => {
+    const { dirX, dirZ, steps } = way(), over = steps[steps.length - 1]
+    expect(lamps.find(over.x, hill(over.x, over.z) + 1, over.z, dirX, dirZ, pose.reach)).toBeNull()
   })
 })

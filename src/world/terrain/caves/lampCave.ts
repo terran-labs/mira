@@ -9,13 +9,16 @@
  * floor, how much of the light gets there, and where the mouth is cut out of the hill. Both change
  * smoothly as a lamp drives through the mouth, so nothing jumps there.
  *
- * Caverns whose floor is the height grid itself (sea caves, spring outlets, magma chambers) have one
- * ground and need none of this. Plain numbers, no renderer; a query allocates nothing.
+ * Caverns whose floor is the height grid itself (sea caves, magma chambers) have one ground and need none
+ * of this. A spring cave cut from its hill's own rock (#819) is no bore with a level floor and a mouth
+ * across its axis: its floor, and whether light gets there, are read from the rock itself.
+ * Plain numbers, no renderer; a query allocates nothing.
  */
 import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainData } from '../generate'
 import { FLOOR_LIFT, centreline, floorAt, planDistance, toLocal, type CavernPlacement } from './cavernShape'
 import { realHoleState, surfaceField, terrainSurfaceAt } from './realHoles'
+import { solvedFloorAt, solvedRockAt } from './springSolve'
 
 /** The cave a lamp is in or shines into, for one lamp until the next `find`. */
 export interface LampCave {
@@ -35,6 +38,8 @@ export interface LampCave {
 const MOUTH_EDGE = 2
 /** Further than this from a cavern's outline its mouth cuts nothing out of the hill. */
 const CUT_REACH = 3
+/** In a cave of its own rock: how far over the floor light is aimed, so that the floor's own bumps do not stop it (m). */
+const OVER_FLOOR = 0.5
 
 const at = { s: 0, t: 0 }
 
@@ -48,6 +53,8 @@ export class LampCaves implements LampCave {
   private lampS = 0
   private lampT = 0
   private lampY = 0
+  private lampX = 0
+  private lampZ = 0
   /** Along the axis, where the hill surely covers the floor. */
   private coverFrom = 0
   private coverTo = 0
@@ -75,6 +82,24 @@ export class LampCaves implements LampCave {
       const far = c.clearRadius + reach
       if (dx * dx + dz * dz > far * far) continue
       const wx = c.centreX - dx, wz = c.centreZ - dz
+      if (c.solved) {
+        // In its air under the hill, or before its nearest mouth and facing it.
+        let away = Infinity, facing = false
+        for (const m of c.mouths ?? []) {
+          const toX = m.x - wx, toZ = m.z - wz, d = Math.max(0, Math.hypot(toX, toZ) - m.half)
+          if (d < away) { away = d; facing = d === 0 || dirX * toX + dirZ * toZ > 0 }
+        }
+        const inside = y < terrainSurfaceAt(data, wx, wz) && solvedRockAt(c.solved, wx, y, wz) < 0
+        if (!inside && (!facing || away > reach || away >= nearest)) continue
+        toLocal(c, wx, wz, at)
+        this.take(c, wx - x, wz - z, at.s, at.t, y)
+        this.lampX = wx; this.lampZ = wz
+        this.inside = inside
+        this.sealed = inside && away > reach
+        if (inside) return this
+        nearest = away
+        continue
+      }
       toLocal(c, wx, wz, at)
       const s = at.s, t = at.t
       const exit = c.through ? c.exitPortal ?? c.length : Infinity
@@ -124,12 +149,41 @@ export class LampCaves implements LampCave {
   private s = 0
   private t = 0
   private floor = 0
+  /** In a cave of its own rock: whether there is a floor at the place at all, and not only rock. */
+  private open = true
   private place(x: number, z: number): void {
     if (x === this.placeX && z === this.placeZ) return
     this.placeX = x; this.placeZ = z
     toLocal(this.cave!, x + this.shiftX, z + this.shiftZ, at)
     this.s = at.s; this.t = at.t
-    this.floor = floorAt(this.cave!, at.s) + FLOOR_LIFT
+    if (this.cave!.solved) this.rockFloor(x + this.shiftX, z + this.shiftZ)
+    else this.floor = floorAt(this.cave!, at.s) + FLOOR_LIFT
+  }
+
+  /** The floor under the cave's air at a place, at the lamp's height or a little over it where the floor climbs. */
+  private rockFloor(wx: number, wz: number): void {
+    const c = this.cave!, top = terrainSurfaceAt(this.world.data, wx, wz) - 0.05
+    this.open = false
+    // Where all is rock, the cave's own level: the rock hides it.
+    this.floor = c.y
+    for (let lift = 0; lift <= 2; lift += 0.5) {
+      const from = Math.min(this.lampY + lift, top), floor = solvedFloorAt(c.solved!, wx, wz, from)
+      if (floor !== undefined) { this.floor = floor; this.open = true; return }
+      if (from === top) return
+    }
+  }
+
+  /** Share of the lamp's light that gets through the cave's air to a place on its floor: rock and hill together stop it. */
+  private through(wx: number, wz: number): number {
+    const rock = this.cave!.solved!, data = this.world.data
+    let worst = -MOUTH_EDGE
+    for (let i = 1; i <= 4; i++) {
+      const k = i / 5, x = this.lampX + (wx - this.lampX) * k, z = this.lampZ + (wz - this.lampZ) * k
+      const y = this.lampY + (this.floor + OVER_FLOOR - this.lampY) * k
+      worst = Math.max(worst, Math.min(solvedRockAt(rock, x, y, z), terrainSurfaceAt(data, x, z) - y))
+    }
+    const e = (worst + 0.3) / MOUTH_EDGE
+    return e <= 0 ? 1 : e >= 1 ? 0 : 1 - e * e * (3 - 2 * e)
   }
 
   readonly floorAt = (x: number, z: number): number => {
@@ -140,6 +194,10 @@ export class LampCaves implements LampCave {
   readonly floorShare = (x: number, z: number): number => {
     this.place(x, z)
     const s = this.s, t = this.t, floor = this.floor
+    if (this.cave!.solved) {
+      const wx = x + this.shiftX, wz = z + this.shiftZ
+      return floor > terrainSurfaceAt(this.world.data, wx, wz) ? 0 : this.through(wx, wz)
+    }
     // In front of a mouth the hill falls away under the floor's level: that ground is the hill's own.
     // Between the mouths the hill stands over the whole floor.
     if ((s < this.coverFrom || s > this.coverTo) && floor > terrainSurfaceAt(this.world.data, x + this.shiftX, z + this.shiftZ)) return 0
@@ -159,7 +217,7 @@ export class LampCaves implements LampCave {
     this.place(x, z)
     const c = this.cave!, data = this.world.data, wx = x + this.shiftX, wz = z + this.shiftZ
     // Only a mouth opens the hill: before the cut begins it is whole, and past it stands well over the cave's roof.
-    if (this.s < -c.apron - c.tunnelHalf - CUT_REACH) return 1
+    if (!c.solved && this.s < -c.apron - c.tunnelHalf - CUT_REACH) return 1
     const roof = this.floor + Math.max(c.tunnelHeight, c.chamberHeight) + CUT_REACH
     if (terrainSurfaceAt(data, wx, wz) > roof || planDistance(c, this.s, this.t) > CUT_REACH) return 1
     return surfaceField(data, c, wx, wz) < 0 ? 0 : 1
@@ -167,6 +225,7 @@ export class LampCaves implements LampCave {
 
   readonly beamGround = (x: number, z: number, hill: number): number => {
     if (this.floorShare(x, z) < 0.5) return hill
+    if (this.cave!.solved) return this.open ? Math.min(this.floor, hill) : hill
     // In front of the mouth the hill still stands beside the cut.
     const outside = !this.inside && (this.s - this.mouthS) * this.inward <= 0
     return outside && this.groundShare(x, z) > 0 ? hill : this.floor
