@@ -233,7 +233,7 @@ export class ReyDrape {
     this.rig.chest.getWorldQuaternion(this.orientation).invert()
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
     const safeGather = bounded(gather, 0, 1)
-    this.writeCape(speed, safeGather, follow, flight)
+    this.writeCape(speed, safeGather, follow, bounded(flight, -1, 1))
     if (seated) this.poolHem(seated)
     this.writeTail()
     this.position.needsUpdate = true
@@ -347,7 +347,7 @@ export class ReyDrape {
         const angle = pitch - sweep * wrapForward * t
         const fall = sweep ? Math.cos(angle) : baseFall
         const trail = sweep ? Math.sin(angle) : baseTrail
-        const flare = carry * (.14 * u + .18 * (follow?.across ?? 0)) + Math.abs(flight) * .253 * u
+        const flare = carry * (.14 * u + .18 * (follow?.across ?? 0)) + Math.abs(flight) * .38 * u
         this.write(index, this.torsoMatrix,
           shoulderX + (drift + .028 - edgeTuck + .36 * wave * edge + flare) * t * t + u * widthChange,
           shoulderY - length * fall + fold * (.55 * slack + trail * t) + (belly + wave) * trail - .060 * t * t * trail + hemCurl,

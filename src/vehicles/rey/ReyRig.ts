@@ -162,7 +162,7 @@ export class ReyRig extends ReySkeleton {
     this.transferTail = safeTail
     this.transferPose.dt = safeDt
     this.transferPose.reset = safeDt === 0
-    this.tail.update(this.transferPose, safeTail, true, undefined, coil, flight)
+    this.tail.update(this.transferPose, safeTail, true, undefined, coil, Number.isFinite(flight) ? flight : 0)
     drape?.update(this.transferPose, safeGather, flight, undefined, seated)
   }
 
