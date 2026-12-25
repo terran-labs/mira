@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { applyPlanet } from '../../src/world/planets'
@@ -8,7 +8,11 @@ import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/se
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { dwellerPose, newSwimPose } from '../../src/world/creatures/swim/pose'
-import { colonyEels, eelResponse, poseOctopus } from '../../src/world/creatures/seaFauna/dwellers'
+import { colonyEels, eelResponse, poseOctopus, ReefDwellers } from '../../src/world/creatures/seaFauna/dwellers'
+import { seaSkin } from '../../src/world/creatures/seaFauna/skin'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { validateShaderMesh } from '../lib/shaderScope'
 import { OCTOPUS_ARM, octopusJoints } from '../../src/world/creatures/seaFauna/models/octopus'
 import { createTropicSea } from '../../src/world/creatures/seaFauna'
 import { reef } from '../../src/world/creatures/seaFauna/reef'
@@ -41,6 +45,46 @@ afterEach(() => {
 })
 
 describe('the reef animals', () => {
+  it.each([false, true])('keeps the shade on sloping sand and removes it with the den (mobile %s)', mobile => {
+    const group = new THREE.Group(), palette = seaSkin(mobile), batch = new FaunaBatch()
+    const cast = new ReefDwellers(group, { mobile, batch, palette, random: randomStream(1) }, mobile)
+    try {
+      batch.build(group, palette.fur, palette.polished, !mobile)
+      cast.built()
+      const shade = group.getObjectByName('Octopus shade') as THREE.InstancedMesh
+      expect(validateShaderMesh(shade)).toEqual([])
+      // The offline builder has no device to ask how many bones fit in a uniform buffer.
+      const builder = THREE.NodeBuilder.prototype as THREE.NodeBuilder & { getUniformBufferLimit(): number }
+      const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
+      try {
+        expect(validateShaderMesh(group.getObjectByName('Day octopus 0, near coat') as THREE.Mesh)).toEqual([])
+      } finally { limit.mockRestore() }
+      const plan = lagoon(373048), d = plan.octopuses.dwellers[0]
+      const view = { x: d.x, y: d.y + 2, z: d.z, size: plan.bed.size, reach: 1 }
+      const ground = (x: number, z: number) => d.y + .35*(x-d.x) - .27*(z-d.z)
+      const bed = { ...plan.bed, oceanDepthAt: (x: number, z: number) => plan.bed.sea - ground(x,z) }
+      const homes = { ...plan, bed, octopuses: { ...plan.octopuses, dwellers: [d] } }
+      cast.update(d.leaves, 0, homes, view, [], [])
+      expect(shade.visible).toBe(true)
+      const matrix = new THREE.Matrix4(), p = new THREE.Vector3()
+      for (let i = 0; i < shade.count; i++) {
+        shade.getMatrixAt(i, matrix)
+        if (!matrix.determinant()) continue
+        for (const x of [-1, 1]) for (const z of [-1, 1]) {
+          p.set(x, 0, z).applyMatrix4(matrix)
+          expect(p.y - ground(p.x,p.z)).toBeGreaterThan(0)
+          expect(p.y - ground(p.x,p.z)).toBeLessThan(.025)
+        }
+      }
+      cast.update(d.leaves, 0, { ...homes, octopuses: { ...homes.octopuses, dwellers: [] } }, view, [], [])
+      expect(shade.visible).toBe(false)
+    } finally {
+      cast.dispose()
+      batch.dispose()
+      palette.dispose()
+    }
+  })
+
   it('an octopus keeps every arm out of the sand, at home, walking and in between, on a slope', () => {
     const root = new THREE.Group(), joints = octopusJoints(root), pose = newSwimPose(), at = new THREE.Vector3()
     const d = { x: 0, z: 0, y: -4, scale: 0.9, seed: 3.1 } as Parameters<typeof poseOctopus>[3]

@@ -22,6 +22,10 @@ import { ImpactPulses } from '../../src/gear/pulse'
 import { SparkBatch } from '../../src/gear/impact/SparkBatch'
 import { ScorchMarks } from '../../src/gear/impact/ScorchMarks'
 import { AbyssalFauna } from '../../src/world/water/AbyssalFauna'
+import { ReefDwellers } from '../../src/world/creatures/seaFauna/dwellers'
+import { seaSkin } from '../../src/world/creatures/seaFauna/skin'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { WhaleSharks } from '../../src/world/water/whaleSharks/WhaleSharks'
 import { emptyPlan } from '../../src/world/water/whaleSharks/plan'
 import { UnderwaterBubbles } from '../../src/world/water/bubbles'
@@ -98,6 +102,24 @@ describe('underwater grapple drape and transparent effect water splits', () => {
       bubbles.dispose()
     }
     for (const mesh of batches) expect(trackedAcrossWater().has(mesh)).toBe(false)
+  })
+
+  it('warms the octopus shade and draws it under the water until the reef is gone', () => {
+    const group = new THREE.Group(), palette = seaSkin(true), batch = new FaunaBatch()
+    const reef = new ReefDwellers(group, { mobile: true, batch, palette, random: randomStream(1) }, true)
+    const shade = group.getObjectByName('Octopus shade') as THREE.InstancedMesh
+    try {
+      batch.build(group, palette.fur, palette.polished, false)
+      expect(reef.meshes).toContain(shade)
+      expect(trackedAcrossWater().get(shade)).toBe('below')
+      expect(orderFor(shade.renderOrder, true)).toBeLessThan(WATER_RENDER_ORDER)
+      expect((shade.material as THREE.Material).depthWrite).toBe(false)
+    } finally {
+      reef.dispose()
+      batch.dispose()
+      palette.dispose()
+    }
+    expect(trackedAcrossWater().has(shade)).toBe(false)
   })
 
   it('sorts whale shark bubble rings as an underwater batch until disposal, and draws the bodies opaque (#717)', () => {
