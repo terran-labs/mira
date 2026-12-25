@@ -6,7 +6,7 @@
  * Each parcel has a birth time in the exhale, so a pause, a camera cut
  * or two clients with different frame rates see the same cloud. */
 import * as THREE from 'three/webgpu'
-import { smoothstep, uv } from 'three/tsl'
+import { attribute, mix, sin, smoothstep, uv } from 'three/tsl'
 import { horizonColors, luminance, sunlightColor, type HorizonColors, type Vec3 } from '../../sky/skyMath'
 import { currentSkyParams, sunIntensity } from '../../sky/skyParams'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -20,6 +20,13 @@ export const BREATH_BURST = .28
 /** Of the sun's light, how much the droplets send on; of the horizon beside the sun, and of the narrow glow round the
  * sun; and how much of the colour is lost among them. */
 const ALBEDO = .92, AROUND = 1.2, GLOW = .1, WHITE = .7
+/** A great whale's breath stands ten metres high, before the sky and not before the water. So it is denser, thickest at
+ * the blowholes where it leaves the animal, and it is still seen when the sun has gone down. */
+const PAIR = .36, ROOT = 1.5, LAST = -.2
+/** How far a slow noise eats into the rim of a frayed puff once it is old, and how many times that noise turns over the
+ * height of the cloud, in radians. Seen from above, before dark water, whole puffs are balls. The fade
+ * at that broken rim widens with age, round the place MID where a puff is half gone: old mist has no hard edge. */
+const FRAY = 1.2, GRAIN = 16, MID = .35
 
 export class WhaleBreath {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial>
@@ -32,9 +39,12 @@ export class WhaleBreath {
   private readonly sky: HorizonColors = { toward: [0, 0, 0], away: [0, 0, 0], side: [0, 0, 0], mean: [0, 0, 0], zenith: [0, 0, 0] }
   private readonly body: Vec3 = [0, 0, 0]
   private readonly direct: Vec3 = [0, 0, 0]
+  /** For each corner its place in the noise, how far the noise eats in there, and how hard the rim still is. */
+  private readonly fray?: THREE.BufferAttribute
   private count = 0
 
-  constructor(group: THREE.Group, mobile: boolean, seed: number) {
+  /** `frayed`: puffs that come apart at the rim as they age, for a cloud seen from near and from above. */
+  constructor(group: THREE.Group, mobile: boolean, seed: number, frayed = false) {
     const random = randomStream(seed), n = mobile ? 32 : 48
     this.parcels = Array.from({ length: n }, (_, i) => ({
       side: i % 2 ? 1 : -1, born: (i + random()) / n, reach: .04 + .96 * ((i * .618034 + .3 * random()) % 1),
@@ -51,6 +61,7 @@ export class WhaleBreath {
     this.colors = new THREE.BufferAttribute(new Float32Array(n * 12 * 4), 4).setUsage(THREE.StreamDrawUsage)
     g.setAttribute('position', this.positions)
     g.setAttribute('color', this.colors)
+    if (frayed) g.setAttribute('aFray', this.fray = new THREE.BufferAttribute(new Float32Array(n * 12 * 4), 4).setUsage(THREE.StreamDrawUsage))
     g.setAttribute('uv', new THREE.Float32BufferAttribute(corners, 2))
     g.setIndex(faces)
     const material = scenery(new THREE.MeshBasicNodeMaterial({
@@ -58,10 +69,20 @@ export class WhaleBreath {
     }), mobile)
     material.forceSinglePass = true
     const q = uv().mul(2).sub(1)
-    const edge = smoothstep(0, 1, q.dot(q)).oneMinus()
+    const round: any = q.dot(q) // TSL's arithmetic nodes are dynamically typed.
+    let out = round
+    if (frayed) {
+      // Sines bent by sines: long threads, and no more than four of them a pixel. The middle of a puff stays whole.
+      const at: any = attribute('aFray', 'vec4')
+      const noise = sin(at.x.add(sin(at.y.mul(1.7)).mul(1.6))).mul(sin(at.y.mul(1.3).add(sin(at.x.mul(1.9)).mul(1.6))))
+      out = round.mul(noise.add(1).mul(at.z).add(1))
+      // Flatter round MID, and still nothing at the puff's own circle.
+      out = mix(round.mul(round).mul(1 - MID).add(MID), out, at.w)
+    }
+    const edge = smoothstep(0, 1, out).oneMinus()
     material.opacityNode = edge.mul(edge)
     const mesh = this.mesh = new THREE.Mesh(g, material)
-    mesh.name = 'Great whale breath'
+    mesh.name = 'Whale breath'
     mesh.visible = mesh.frustumCulled = false
     mesh.renderOrder = 3
     registerAcrossWater(mesh, 'above')
@@ -95,7 +116,10 @@ export class WhaleBreath {
     const toward = ((vent.x - eye.x) * sun[0] + (vent.y - eye.y) * sun[1] + (vent.z - eye.z) * sun[2]) / range
     // Droplets send most of the light on ahead: the edge burns when the sun is behind the cloud.
     const behind = Math.max(0, toward), glow = sunIntensity.value / Math.PI * ALBEDO * (1 + .5 * behind ** 4)
-    const density = strength * (.06 + .94 * smooth(sun[1], -.16, .05)) * (vents === 2 ? .11 : .08) * 48 / this.parcels.length
+    const day = smooth(sun[1], vents === 2 ? LAST : -.16, .05)
+    const density = strength * (.06 + .94 * day) * (vents === 2 ? PAIR : .08) * 48 / this.parcels.length
+    // The noise belongs to the cloud, so neighbours fray together. It opens with the cloud and sinks slowly through it.
+    const grain = GRAIN / (height * (.5 + .7 * seconds / life)), shift = 5 * this.count / this.parcels.length, along = side.x * right.x + side.z * right.z
     for (const p of this.parcels) {
       const t = seconds - p.born * burst
       if (t <= 0 || t >= stay) continue
@@ -109,7 +133,8 @@ export class WhaleBreath {
       const px = Math.cos(p.angle) * spread, pz = Math.sin(p.angle) * spread
       const x = vent.x + side.x * offset + px + wind.x * blown + (glide ? glide.x * late : 0)
       const z = vent.z + side.z * offset + pz + wind.z * blown + (glide ? glide.z * late : 0)
-      const opacity = Math.min(1, density * smooth(t, 0, .04 * life) * (1 - smooth(age, .15 + .25 * p.reach, .62 + .38 * p.reach)))
+      const root = vents === 2 ? 1 + ROOT * (1 - p.reach) ** 2 : 1
+      const opacity = Math.min(1, density * root * smooth(t, 0, .04 * life) * (1 - smooth(age, .15 + .25 * p.reach, .62 + .38 * p.reach)))
       const wide = open + r
       for (let j = 0; j < 4; j++) {
         const sx = j === 1 || j === 2 ? 1 : -1, sy = j < 2 ? -1 : 1
@@ -123,6 +148,7 @@ export class WhaleBreath {
         this.positions.setXYZ(v, x + sx * r * right.x, vent.y + Math.max(.01, rise + sy * tall), z + sx * r * right.z)
         for (let i = 0; i < 3; i++) this.colors.setComponent(v, i, body[i] + lit * glow * direct[i])
         this.colors.setW(v, opacity)
+        this.fray?.setXYZW(v, shift + grain * (offset * along + px * right.x + pz * right.z + sx * r), grain * (rise + sy * tall) + seconds, FRAY * (.25 + .75 * age), 1 - age)
       }
       this.count++
     }
@@ -133,7 +159,7 @@ export class WhaleBreath {
     this.mesh.visible = true
     this.mesh.geometry.setDrawRange(0, this.count * 6)
     // Only the clouds drawn this frame are sent to the graphics card.
-    for (const a of [this.positions, this.colors]) {
+    for (const a of [this.positions, this.colors, this.fray]) if (a) {
       a.clearUpdateRanges()
       a.addUpdateRange(0, this.count * 4 * a.itemSize)
       a.needsUpdate = true

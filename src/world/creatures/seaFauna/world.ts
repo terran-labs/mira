@@ -33,7 +33,7 @@ export const OCTOPUS_DENS: DwellerOptions = {
 export const EEL_FIELDS: DwellerOptions = {
   stream: 21, count: 3, minDepth: 4, maxDepth: 12, range: 5, speed: 0.3, cycle: 600, apart: 45, prefer: [],
 }
-/** Pufferfish circles: open sand a little deeper. Only the place is used. */
+/** On open sand, a little deeper than the eel colonies. Only the site is used. */
 export const PUFFER_NESTS: DwellerOptions = {
   stream: 22, count: 2, minDepth: 5, maxDepth: 16, range: 4, speed: 0.3, cycle: 600, apart: 70, prefer: [],
 }

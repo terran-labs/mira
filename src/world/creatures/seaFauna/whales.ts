@@ -72,7 +72,7 @@ export class GreatWhales {
 
   constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea, private readonly game?: object) {
     this.settle(water)
-    this.mist = new WhaleBreath(top, mobile, subSeed(data.seed, 10894))
+    this.mist = new WhaleBreath(top, mobile, subSeed(data.seed, 10894), true)
     this.family = [0, 1, 2].map(i => animal(top, mobile, subSeed(data.seed, 10891 + i), i, this.sun))
     this.triangles = [0, 1, 2].map(level => this.family.reduce((sum, a) => sum + a.batch.triangles[level], 0))
   }

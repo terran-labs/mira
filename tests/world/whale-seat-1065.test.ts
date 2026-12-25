@@ -11,6 +11,9 @@ import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from '../../src/world/
 import { WhaleVisitor } from '../../src/world/creatures/seaFauna/whaleVisitor'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { CLOCK_SWITCH_SECONDS, setWaterClock } from '../../src/world/water/seaWaves'
+import { roomSeconds } from '../../src/core/clock'
+import { setWeatherClock } from '../../src/world/weather/wind'
 import { wrapCoord, wrapDistance } from '../../shared/wrap'
 
 const SIZE = 2048, T = 1_800_000_000, SCREENS = [1.6, 390 / 844]
@@ -65,16 +68,24 @@ it('has a great whale up before its visitor in seconds at night, in the picture 
   })
 })
 
-it('looks by day where she comes up to whoever waits', () => {
-  const home = site(1)
-  at(12, home, () => {
-    for (let c = 0; c < 108; c += 12) {
-      const now = T + c, start = linkTo(home, now, 390 / 844), eyes = live(home, 0, now, start!.position!, 20, false), first = eyes.findIndex(eye => eye.y > .1)
-      expect(first, `${c} s: she never comes`).toBeGreaterThanOrEqual(0)
-      const eye = eyes[Math.min(first + 20, eyes.length - 1)], shown = meetThrough((start as { pose: Parameters<typeof meetThrough>[0] }).pose, eye.x, eye.y, eye.z, 390 / 844, SIZE)
-      expect(shown.at > .1 && shown.at < .9 && shown.up > .335 && shown.up < .7, `${c} s: she is out of the picture`).toBe(true)
-    }
-  })
+it('looks by day where she comes up to whoever waits, at any moment of the waves', () => {
+  // In a trough of the live waves the seat once found nobody, and looked beside her.
+  const home = site(1), clock = performance.now
+  try {
+    for (let wave = 0; wave < 40; wave++) at(12, home, () => {
+      // A new clock for the sea counts once its swell has calmed and risen again.
+      performance.now = () => wave * 7310
+      setWaterClock(() => wave * 7.31)
+      setWeatherClock(() => T + wave * 600)
+      performance.now = () => wave * 7310 + CLOCK_SWITCH_SECONDS * 1001
+      for (let c = 0; c < 108; c += 12) {
+        const now = T + c, say = `${c} s, waves at ${wave * 7.31} s`, start = linkTo(home, now, 390 / 844), eyes = live(home, 0, now, start!.position!, 20, false), first = eyes.findIndex(eye => eye.y > .1)
+        expect(first, `${say}: she never comes`).toBeGreaterThanOrEqual(0)
+        const eye = eyes[Math.min(first + 20, eyes.length - 1)], shown = meetThrough((start as { pose: Parameters<typeof meetThrough>[0] }).pose, eye.x, eye.y, eye.z, 390 / 844, SIZE)
+        expect(shown.at > .1 && shown.at < .9 && shown.up > .335 && shown.up < .7, `${say}: she is out of the picture`).toBe(true)
+      }
+    })
+  } finally { performance.now = clock; setWaterClock(() => 0); setWeatherClock(roomSeconds) }
 })
 
 it('rests each friend in a hull of their own, out of the first picture, and nobody on land or in a sixth hull', () => {
