@@ -1502,18 +1502,23 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     if (T.valeGrade > 0) {
       const DI = [1, -1, 0, 0, 1, 1, -1, -1], DJ = [0, 0, 1, -1, 1, -1, 1, -1]
       const queue = new Int32Array(fineCount), queued = new Uint8Array(fineCount)
-      // Distances from the cells of `out` that hold 0, through the cells `pass` allows.
-      const spread = (out: Float32Array, pass: (k: number) => boolean) => {
+      // Lowers the distances in `out` from the cells in `from`, through the cells `pass` allows, and adds
+      // every cell reached for the first time to `reached`.
+      const spread = (out: Float32Array, pass: (k: number) => boolean, from: number[], reached?: number[]) => {
         let head = 0, tail = 0, count = 0
-        for (let k = 0; k < fineCount; k++) if (out[k] === 0) { queue[tail] = k; tail = (tail + 1) % fineCount; queued[k] = 1; count++ }
+        for (const k of from) if (!queued[k]) { queue[tail] = k; tail = tail === fineCount - 1 ? 0 : tail + 1; queued[k] = 1; count++ }
         while (count > 0) {
-          const k = queue[head]; head = (head + 1) % fineCount; count--; queued[k] = 0
+          const k = queue[head]; head = head === fineCount - 1 ? 0 : head + 1; count--; queued[k] = 0
           const i = k % fineN, j = (k - i) / fineN, d = out[k]
           for (let n = 0; n < 8; n++) {
             const q = wrapIndex(j + DJ[n], fineN) * fineN + wrapIndex(i + DI[n], fineN)
             if (!pass(q)) continue
             const c = d + (n < 4 ? fineCell : dD)
-            if (c < out[q]) { out[q] = c; if (!queued[q]) { queue[tail] = q; tail = (tail + 1) % fineCount; queued[q] = 1; count++ } }
+            if (c < out[q]) {
+              if (reached && out[q] === Infinity) reached.push(q)
+              out[q] = c
+              if (!queued[q]) { queue[tail] = q; tail = tail === fineCount - 1 ? 0 : tail + 1; queued[q] = 1; count++ }
+            }
           }
         }
       }
@@ -1523,11 +1528,17 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       const pocket: number[] = []
       const inPocket = new Uint8Array(fineCount)
       const passCells = Math.ceil(T.valePass / fineCell)
+      // Joining a pocket only opens ground, so both distances can only fall: each round goes on from the
+      // cells the last one opened, and comes to the same distances as a fresh start.
+      const joined: number[] = []
+      let seeds: number[] = []
+      for (let k = 0; k < fineCount; k++) { geo[k] = meadow[k] ? 0 : Infinity; toJoined[k] = Infinity; if (meadow[k]) { seeds.push(k); joined.push(k) } }
       for (let round = 0; round < 40; round++) {
-        for (let k = 0; k < fineCount; k++) geo[k] = meadow[k] ? 0 : Infinity
-        spread(geo, isOpen)
-        for (let k = 0; k < fineCount; k++) toJoined[k] = dist[k] === 0 && geo[k] < Infinity ? 0 : Infinity
-        spread(toJoined, always)
+        spread(geo, isOpen, seeds, joined)
+        for (const k of joined) toJoined[k] = 0
+        spread(toJoined, always, joined)
+        joined.length = 0
+        seeds = []
         // The pocket of open ground nearest to ground that is joined.
         let best = -1, bestD = Infinity
         for (let k = 0; k < fineCount; k++) if (dist[k] === 0 && geo[k] === Infinity && toJoined[k] < bestD) { bestD = toJoined[k]; best = k }
@@ -1548,7 +1559,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         for (let guard = 0; guard < 2 * fineN && toJoined[k] > 0; guard++) {
           const i = k % fineN, j = (k - i) / fineN
           for (let dj = -passCells; dj <= passCells; dj++) for (let di = -passCells; di <= passCells; di++) {
-            if ((di * di + dj * dj) * fineCell * fineCell <= T.valePass * T.valePass) dist[wrapIndex(j + dj, fineN) * fineN + wrapIndex(i + di, fineN)] = 0
+            if ((di * di + dj * dj) * fineCell * fineCell > T.valePass * T.valePass) continue
+            const jq = wrapIndex(j + dj, fineN), iq = wrapIndex(i + di, fineN), q = jq * fineN + iq
+            if (dist[q] === 0) continue
+            dist[q] = 0
+            for (let n = 0; n < 8; n++) { const b = wrapIndex(jq + DJ[n], fineN) * fineN + wrapIndex(iq + DI[n], fineN); if (geo[b] < Infinity) seeds.push(b) }
           }
           let next = k, low = toJoined[k]
           for (let n = 0; n < 8; n++) {

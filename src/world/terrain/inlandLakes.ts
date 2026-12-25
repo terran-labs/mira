@@ -210,13 +210,13 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
   // foot or wheel (seeds 7, 349433 and 271828).
   const shore = data.alpineLandforms?.shore
   const shoreIndex = (v: number) => shore ? ((Math.round((v + half) / (size / shore.n)) % shore.n) + shore.n) % shore.n : 0
-  const ringRock = new Uint8Array(SHORE_RING)
+  const ringRock = new Uint8Array(SHORE_RING), ringCos = new Float64Array(SHORE_RING), ringSin = new Float64Array(SHORE_RING)
+  for (let k = 0; k < SHORE_RING; k++) { const a = k * (Math.PI * 2 / SHORE_RING); ringCos[k] = Math.cos(a); ringSin[k] = Math.sin(a) }
   const closesValley = (x: number, z: number, radius: number): boolean => {
     if (!shore) return false
     const ring = radius + LAKE_SHORE
     for (let k = 0; k < SHORE_RING; k++) {
-      const a = k * (Math.PI * 2 / SHORE_RING)
-      ringRock[k] = shore.room[shoreIndex(z + Math.sin(a) * ring) * shore.n + shoreIndex(x + Math.cos(a) * ring)] === 0 ? 1 : 0
+      ringRock[k] = shore.room[shoreIndex(z + ringSin[k] * ring) * shore.n + shoreIndex(x + ringCos[k] * ring)] === 0 ? 1 : 0
     }
     // Stretches of mountain with at least SHORE_GAP samples of open ground between them: one foot
     // that wanders in and out of the ring is still one mountain.
@@ -255,7 +255,6 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
           if (distSq(x, z, w.x, w.z) < wr * wr) { nearWater = true; break }
         }
         if (nearWater) continue
-        if (closesValley(x, z, radius)) continue
         const maxSpanExact = radius * 1.1
         const maxSpanCoarse = maxSpanExact + 7.0
         // Coarse 8-sample rim pre-screen via direct heights[iz * n + ix] indexing.
@@ -299,6 +298,8 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
         if (basin < hollow || rimMax - rimMin > maxSpanExact) continue
         // Roads keep their own heights: the carve must not reach under one.
         if (nearRoad(x, z, radius)) continue
+        // Last of the checks because it reads the most: asked of every place it was most of this pass.
+        if (closesValley(x, z, radius)) continue
         const padDistance = pad ? dist(x, z, pad.x, pad.z) : Infinity
         candidates.push({ x, z, radius, surface, score: basin + radius * 0.08 - (rimMax - rimMin) * 0.05, padDistance })
         // On the glaciated range the largest that fits may part the ground, so the smaller ones stay in hand.
