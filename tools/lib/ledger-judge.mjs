@@ -134,6 +134,12 @@ export function parkedLines(comments) {
     [...c.body.matchAll(/^\s*(?:[-*]\s+)?Parked:\s*`?([0-9a-f]{7,40})`?\s+on\s+`?([^\s`]+)`?\s+\((.+)\)\.?\s*$/gm)].map((m) => ({ tip: m[1], branch: m[2], why: m[3], by: c.by, at: c.at })))
 }
 
+/** Whether a Parked line names this failure: the Nexus job, or every file that failed. Words that only describe it are for people. */
+function namesFault(why, { job, files }) {
+  const words = new Set(why.split(/[^\w.~-]+/).map((w) => w.replace(/\.+$/, '')))
+  return words.has(job) || (files.length > 0 && files.every((f) => words.has(f.split('/').at(-1))))
+}
+
 /**
  * @param record { now, beta: {version, at, train}, branches, accepted, worktrees, threads, accounts, jobs, hidden, treesAt, firstAt, nexusAt }
  *   A part that could not be read is null, and is named in `record.problems` as { source, text }.
@@ -288,9 +294,13 @@ export function judge(record, overrides = {}) {
 
   for (const h of (record.hidden ?? []).filter((x) => x.verdict === 'open')) {
     const { branch, issue } = h, on = record.branches?.find((b) => b.branch === `origin/${branch}`), tip = h.tip?.slice(0, 9) ?? null
-    add({ key: `hidden:${h.job}`, issue, title: on?.title ?? record.branches?.find((b) => issue && b.issue === issue)?.title ?? '', branch, tip, at: h.endedAt, since: h.endedAt, level: h.maybe ? 'watch' : 'red', who: attention({ issue, branch }, h.endedAt).who,
-      reasons: [{ kind: 'hidden-failure', text: h.maybe ? `Unmarked failure, may be deliberate${h.files.length ? `: ${h.files.join(', ')}` : ''}.` : h.failedChecks?.length ? `Reported pass, a check failed, and nobody has said it is fixed: ${h.failedChecks.join('; ')}.` : h.real ? `Reported pass, test failed, somebody called it real, and nobody has said it is fixed${h.files.length ? `: ${h.files.join(', ')}` : ''}.` : `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : h.failedFiles ? `: ${h.failedFiles} files, their names cut off` : ''}.` }],
-      notes: [`Nexus job ${h.job}${h.name ? ` (${h.name})` : ''}: ${h.text}`, h.real && h.by.length > 0 && `Job ${h.by.at(-1)} passed the same ${h.files.length === 1 ? 'file' : 'files'} later. That does not clear it: the test that failed may have been taken out.`,
+    // A true fault that is written down with what is left is not lost, so it stops nothing (the coordinator, 24 December 2026).
+    // `accept` refuses its branch all the same. The line speaks for one tip: a new commit ends it, and so does time.
+    const line = h.real && on?.labels.includes('built-unshipped') && on.parked && now - on.parked.at <= options.parkedMs ? on.parked : null, noted = Boolean(line && namesFault(line.why, h))
+    add({ known: noted, key: `hidden:${h.job}`, issue, title: on?.title ?? record.branches?.find((b) => issue && b.issue === issue)?.title ?? '', branch, tip, at: h.endedAt, since: h.endedAt, level: h.maybe || noted ? 'watch' : 'red', who: attention({ issue, branch }, h.endedAt).who,
+      reasons: [{ kind: 'hidden-failure', text: noted ? `Known fault, parked: ${line.why}` : h.maybe ? `Unmarked failure, may be deliberate${h.files.length ? `: ${h.files.join(', ')}` : ''}.` : h.failedChecks?.length ? `Reported pass, a check failed, and nobody has said it is fixed: ${h.failedChecks.join('; ')}.` : h.real ? `Reported pass, test failed, somebody called it real, and nobody has said it is fixed${h.files.length ? `: ${h.files.join(', ')}` : ''}.` : `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : h.failedFiles ? `: ${h.failedFiles} files, their names cut off` : ''}.` }],
+      notes: [`Nexus job ${h.job}${h.name ? ` (${h.name})` : ''}: ${h.text}`, h.real && !noted && `It counts until it is cured, or parked as a known fault: a Parked line for the branch's current tip that names ${h.job} inside its brackets, on an issue labelled built-unshipped.`,
+        h.real && h.by.length > 0 && `Job ${h.by.at(-1)} passed the same ${h.files.length === 1 ? 'file' : 'files'} later. That does not clear it: the test that failed may have been taken out.`,
         on && on.sha !== h.tip && !h.by.length && `The branch has moved on to ${on.tip}, and no pass of these files is on record there.`,
         h.mayBeMeant && !h.maybe && /WANT_FAIL/.test(h.mayBeMeant) ? `Its author marked a test that must fail: "${h.mayBeMeant}". The mark was not taken, because it does not stand right behind one failed test with nothing else failing beside it.` : h.mayBeMeant && !h.real && `It may have been meant to fail: "${h.mayBeMeant}". That is for a person to say, and until then the branch cannot be accepted. A job that marks its proof is never asked about: put "; echo WANT_FAIL=$?" right after the test that must fail.`,
         h.tests === null && 'It ran a script, which may have tested another commit than its own.'].filter(Boolean),
@@ -316,7 +326,9 @@ export function judge(record, overrides = {}) {
       unread > options.treesStopMs && (record.treesAt ? `the worktrees were last read in full ${age(unread)} ago` : `the worktrees have not been read once in ${age(unread)}`)].filter(Boolean)
   // What the backlog excuses is said in the first line too: a go that leaves it out would be forgotten by its end.
   const buts = [unseen.length && `this page has no recent reading of ${unseen.join(' or ')}`, backlog && `${rowsOf(backlog)} from before the start ${rowsOf(backlog) === '1 row' ? 'does' : 'do'} not count until ${when(backlog.until)}`].filter(Boolean)
-  const headline = stops.length ? `New work is stopped: ${stops.join(', and ')}` : `New work may start${buts.length ? `, but ${buts.join(', and ')}` : ''}`
+  // Said apart, so that they cannot pile up unseen (the coordinator).
+  const faults = rows.filter((r) => r.known).length, apart = faults ? `. ${faults} known fault${faults > 1 ? 's' : ''} parked` : ''
+  const headline = (stops.length ? `New work is stopped: ${stops.join(', and ')}` : `New work may start${buts.length ? `, but ${buts.join(', and ')}` : ''}`) + apart
   return { headline, stopped: stops.length > 0, stoppers: stoppers.map((r) => r.key), backlog, older, rows, counts, attention: (issue) => attention({ issue }, null) }
 }
 

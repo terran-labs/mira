@@ -237,6 +237,11 @@ test('red: a job that reported a pass while a test failed, until a later pass of
   assert.deepEqual([stays.level, stays.reasons[0].text], ['red', `Reported pass, test failed, somebody called it real, and nobody has said it is fixed: ${FILE}.`])
   assert.match(stays.notes.join(' '), /Job later passed the same file later. That does not clear it/)
   assert.equal(verdict([failed, pass()], { settled: { [failed.job]: 'passed: the test is back and passes' } }), 'settled')
+  // Bug: a true fault, written on its issue with what is left, stopped the whole lane for days (the coordinator, 24 December 2026).
+  const parked = (why, over = {}, label = 'built-unshipped') => judge(record({ hidden: hiddenFailures([here, pass()], { proves: () => true, settled: { [failed.job]: 'real: not cured' } }), threads: [thread()],
+    branches: [branch({ branch: 'origin/feat/1004-daylight', sha: failed.tip, tip: 'ccccccccc', issue: 1004, labels: [label], parked: { tip: 'ccccccccc', why, by: 'freed', at: NOW - H, ...over } })] })), told = (v) => [v.stopped, v.rows.find((r) => r.key.startsWith('hidden:')).level, v.headline]
+  for (const why of [`held until ${failed.job} is cured`, `left: ${FILE}, then a drive.`]) assert.deepEqual(told(parked(why)), [false, 'watch', 'New work may start. 1 known fault parked'], why)
+  assert.deepEqual([parked('held until the light is right'), parked(`not ${failed.job}~2`), parked(failed.job, { at: NOW - 15 * 24 * H }), parked(failed.job, {}, 'needs-owner')].map((v) => told(v)[1]), ['red', 'red', 'red', 'red'])
   // Bug: a mark the collector had refused, because something beside the proof failed too, was amber.
   const refused = shown([{ ...here, mayBeMeant: 'echo WANT_FAIL=$?' }]), note = refused.rows.find((r) => r.key.startsWith('hidden:')).notes.join(' ')
   assert.equal(refused.stopped, true); assert.match(note, /The mark was not taken/); assert.doesNotMatch(note, /may have been meant/)

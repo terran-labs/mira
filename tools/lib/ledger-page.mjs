@@ -80,7 +80,8 @@ ${fold('Red, and older than two hours', 'These stop new work. Give each one a bu
 ${fold('Red, not counted yet', `Work less than two hours old${data.start ? `, or older work less than two hours after the rule started, ${when(data.start)}` : ''}.`, red.filter((r) => !stops.has(r.key) && !r.backlog), true)}
 ${fold('From before the start: commits that wait for a push, or a decision to drop them', '', red.filter((r) => r.backlog === 'push'))}
 ${fold('From before the start: files that wait for the backup', '', red.filter((r) => r.backlog === 'backup'))}
-${SECTIONS.map(([level, title, note]) => fold(title, note, of(level))).join('\n')}
+${fold('Known faults, parked', 'Somebody called each one real and wrote on its issue what is left. They stop no new work, and their branches cannot be accepted.', data.rows.filter((r) => r.known))}
+${SECTIONS.map(([level, title, note]) => fold(title, note, of(level).filter((r) => !r.known))).join('\n')}
 ${data.meant?.length ? `<details><summary>Nexus failures taken as deliberate <span class="n">${data.meant.length}</span></summary><p class="dim">Each job said so in the words quoted here. If one was a real failure: node tools/lost-work-ledger.mjs --answer 1224-093409-run-3c2d797ad "real ..."</p><ul>${data.meant.map((j) => `<li>${j.issue ? `#${j.issue} ` : ''}${esc(j.job)} <span class="dim">${esc(j.words)}</span></li>`).join('')}</ul></details>` : ''}
 ${data.asks ? `<h2 id="asks">What the owner asked for, last seven days</h2>
 <p>${asks.length - unanswered.length} of ${asks.length} are on an issue that is moving, shipped or answered. ${unanswered.length} are not.</p>
