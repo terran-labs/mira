@@ -62,15 +62,34 @@ export NEXUS_PORT MIRA_ROOM_PORT NEXUS_URL="http://127.0.0.1:$NEXUS_PORT/"
 # The browser checks keep logs and pictures in /tmp by default, outside our home folder.
 export MIRA_BROWSER_CHECKS_LOGS="$NEXUS_OUT/checks"
 [ "$SETTINGS" = 1 ] || [ ! -d "$WT/tests/ui" ] || grep -l "'/tmp/" "$WT"/tests/ui/*.mjs | while read -r f; do sed -i '' "s#'/tmp/#'$NEXUS_OUT/#g" "$f"; done
-if [ "$SERVER" != none ]; then
-  bash -c "$SERVER" >"$NEXUS_OUT/server.log" 2>&1 & SERVER_PID=$!
-  end=$((SECONDS + 300))
+# serve: starts the server and returns when it answers.
+serve() {
+  bash -c "$SERVER" >>"$NEXUS_OUT/server.log" 2>&1 & SERVER_PID=$!
+  local end=$((SECONDS + 300))
   until curl -sf --max-time 5 -o /dev/null "$NEXUS_URL$READY"; do
     kill -0 "$SERVER_PID" 2>/dev/null || { tail -20 "$NEXUS_OUT/server.log"; SERVER_PID=""; die "the server ended before it answered"; }
     [ "$SECONDS" -lt "$end" ] || { tail -20 "$NEXUS_OUT/server.log"; die "no answer at $NEXUS_URL within 300 s"; }
     sleep 1
   done
   say "server $SERVER_PID answers at $NEXUS_URL"
+}
+# room: whether the room server answers that our dev server starts beside itself (vite.config.ts). Three times on 24 December
+# 2026 it never did and printed nothing, twice in a fresh checkout and once in a reused one: the page then waits for nothing.
+ROOM_WAIT_S="${NEXUS_ROOM_WAIT_S:-20}"  # it takes a second: 60 of 60 starts that evening, in fresh and reused checkouts
+room() {
+  local end=$((SECONDS + ROOM_WAIT_S))
+  until (exec 3<>"/dev/tcp/127.0.0.1/$MIRA_ROOM_PORT") 2>/dev/null; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 0.5; done
+}
+kin() { local c; ps -o pid=,etime=,time=,stat=,command= -p "$1" | cut -c1-160; for c in $(pgrep -P "$1" 2>/dev/null); do kin "$c"; done; }
+if [ "$SERVER" != none ]; then
+  : > "$NEXUS_OUT/server.log"; serve
+  # A server of the job's own (--server) and a commit without a room server are not waited for.
+  if [ -n "$READY" ] && [ -z "${MIRA_NO_ROOM_SERVER:-}" ] && grep -q 'server/dev.ts' "$WT/vite.config.ts" 2>/dev/null && ! room; then
+    say "the room server on port $MIRA_ROOM_PORT is silent after $ROOM_WAIT_S s, so the server starts once more. What ran:"; kin "$SERVER_PID"
+    killtree "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""; serve
+    room || { kin "$SERVER_PID"; tail -20 "$NEXUS_OUT/server.log"; die "NO ROOM SERVER on port $MIRA_ROOM_PORT, twice. The capture did not start: this says nothing about the commit"; }
+    say "the room server answers at the second try"
+  fi
 fi
 deadline "$LIMIT"
 limit "$LIMIT" bash -c "$1" 2>&1 | tee "$NEXUS_OUT/capture.log"; RC=${PIPESTATUS[0]}

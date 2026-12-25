@@ -42,6 +42,12 @@ Two things no capture on Nexus can do. WebKit crashes there: use `--away`. And t
 refuses pointer lock, on the M5 as well, so a check that needs it (`cursor`, `gear-wired`) fails there on every commit.
 Run such a check with the installed Google Chrome.
 
+**A capture starts only with its room server.** The dev server starts one beside itself, and it answers within a second.
+Three times on 24 December 2026 it never did and printed nothing, and one of those captures waited 150 seconds for a page
+that had no room. Now a silent one is started once more after 20 seconds. If it is silent again, the job ends with
+`NO ROOM SERVER`: that is the machine's fault and says nothing about the commit, so add the job again. A capture with
+`--server` of its own, and a commit without a room server, are not waited for. Held by `tests/room.sh`.
+
 A commit must be on Nexus before a job names it: `~/mira-runner/nexus-fetch.sh <bundle>`. It tries a failed fetch once
 more, prints each ref with the hash the repository now has, and exits 1 if one did not arrive: read that
 line before you add a job.
