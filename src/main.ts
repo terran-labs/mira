@@ -59,6 +59,7 @@ import { BUTTON_STYLE, showStartFailure, startupTiming } from './core/diagnostic
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { mountSkyFloor } from './world/seabed/skyFloor/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
@@ -1035,6 +1036,9 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
+  const skyFloor = mountSkyFloor(game, { data: () => (terrain as unknown as { data?: TerrainData }).data ?? null })
+  game.add(skyFloor, 'Sky floor')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
   setWorldPeople(() => {
@@ -1172,7 +1176,7 @@ async function main(): Promise<void> {
     takeSample: () => takeModule?.sampleTake(),
     takeEnd: () => takeModule?.endTake() ?? null,
   }
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, skyFloor, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.
