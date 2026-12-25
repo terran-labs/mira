@@ -15,6 +15,7 @@ import {
   parsePackageDump,
   parseThermalOutput,
   resolveWebviewPackage,
+  SCENES,
   sceneURL,
   summarize,
   verifyLoadedBuild,
@@ -244,6 +245,14 @@ test('verifyLoadedBuild enforces origin, exact build ID, stale-bundle consistenc
     }),
     /Build changed between rounds/,
   )
+})
+
+test('sceneURL opens a scene that names a shared world by that world, not by planet and seed', () => {
+  const url = new URL(sceneURL({ name: 'a', url: 'http://localhost:5186/?gfx=2' }, SCENES['alpine-grove'], 0, 1))
+  assert.equal(url.searchParams.get('world'), SCENES['alpine-grove'].world)
+  assert.equal(url.searchParams.has('planet'), false)
+  assert.equal(url.searchParams.has('seed'), false)
+  assert.equal(url.searchParams.get('gfx'), '2')
 })
 
 test('sceneURL preserves arm switches, ABBA round ordering alternates, thermal and summary stats compute accurately', () => {
