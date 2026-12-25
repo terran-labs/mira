@@ -82,7 +82,8 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
   // Keep the original basin anchors up to the budget. For landlocked Alpine retain the large
   // lake anchors and let the actual steep terrain dictate the rest of the chain.
   if (!isMultiLakeWorld(data)) {
-    for (const it of anchors.slice(0, MAX_PIECES)) seat(it)
+    // A piece the mountain cannot back gives its place to the next anchor.
+    for (const it of anchors) if (out.length < MAX_PIECES) seat(it)
     return out
   }
   for (const it of anchors) if (it.sy >= 58 && out.length < 18) seat({ ...it, sy: it.sy * 0.81 })
