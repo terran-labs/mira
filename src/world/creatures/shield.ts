@@ -117,8 +117,8 @@ const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > h
 /**
  * Check all nearby vehicles against one animal's tight physical Zorb shell.
  *
- * Strictly physical contact only: zero pre-activation and zero bounce while a vehicle is
- * outside `actor.radius + vehicleRadius`. When physical contact occurs, scales repulsion
+ * Contact uses the two radii, except for slow vehicles already checked against their
+ * hull in the camp. When physical contact occurs, scales repulsion
  * smoothly with incoming closing speed (kinetic danger) and writes the bounded rebound into `out`.
  */
 export function stepCreatureShield(
@@ -131,6 +131,8 @@ export function stepCreatureShield(
   fallbackSpeed?: (id: number) => number,
   sharedCooldowns?: Map<number, number>,
   wrapSize = 0,
+  // Only for a list already filtered by actual hull contact in a tight space.
+  hullCooldown?: number,
 ): boolean {
   if (actor.naturalEscape || !Number.isFinite(now) || !Number.isFinite(actor.x + actor.y + actor.z + actor.radius) || !(actor.radius >= 0)) return false
   const scale = Number.isFinite(bounceScale) ? clamp(bounceScale, 0.4, 2.0) : 1.0
@@ -151,8 +153,9 @@ export function stepCreatureShield(
       : SHIELD_DEFAULT_VEHICLE_RADIUS
     const contactReach = actor.radius + vRad
 
-    // Strict physical contact only: never activate or rebound before touching the tight shell.
-    if (distSq > contactReach * contactReach) continue
+    const onHull = hullCooldown !== undefined && !!v.chassis
+    const beyondCircle = distSq > contactReach * contactReach
+    if (beyondCircle && !onHull) continue
 
     const hasVel = Number.isFinite(v.vx) && Number.isFinite(v.vz)
     const vx = hasVel ? (v.vx as number) : 0
@@ -160,6 +163,8 @@ export function stepCreatureShield(
     const vz = hasVel ? (v.vz as number) : 0
     const velSpeed = Math.hypot(vx, vz)
     const speed = hasVel ? velSpeed : (fallbackSpeed?.(v.id) ?? 0)
+    const cushion = onHull && speed < SHIELD_FAST_SPEED
+    if (beyondCircle && !cushion) continue
 
     const dist = Math.sqrt(distSq)
     // Outward unit horizontal normal from animal toward vehicle.
@@ -178,10 +183,12 @@ export function stepCreatureShield(
 
     // Only repel if moving into the shell or already physically overlapping inside the core.
     const innerOverlap = actor.radius + vRad * 0.72
-    if (closing <= 0.08 && dist > innerOverlap) continue
+    // A walker can close the gap to a braked vehicle even with no input.
+    // On a long hull the centre distance need never reach the inner circle.
+    if (closing <= 0.08 && dist > innerOverlap && !(cushion && speed <= .08)) continue
 
     const last = cooldowns.get(v.id) ?? -Infinity
-    if (now - last < SHIELD_BOUNCE_COOLDOWN) continue
+    if (now - last < (cushion ? hullCooldown : SHIELD_BOUNCE_COOLDOWN)) continue
     cooldowns.set(v.id, now)
 
     const posClosing = Math.max(0, closing)
@@ -226,6 +233,9 @@ export function stepCreatureShield(
     out.strength = strength
     out.comical = active
 
+    // Keep one flash and sound for a sustained contact even when the
+    // chassis needs another physical correction before the pulse fades.
+    if (cushion && now - state.impactTime < SHIELD_BOUNCE_COOLDOWN) return true
     state.activeUntil = Math.max(state.activeUntil, now + SHIELD_HOLD_BOUNCE)
     state.impactTime = now
     state.impactX = hitX; state.impactY = hitY; state.impactZ = hitZ

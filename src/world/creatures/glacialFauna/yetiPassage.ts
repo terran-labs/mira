@@ -4,7 +4,7 @@ import { LEVIATHAN_ENVELOPE } from '../../architecture/grammar'
 import { chassisGap } from '../../terrain/sceneryContact'
 import { legOn, type CreatureMember, type CreaturePath } from '../plan'
 import { pathSeat, settlePose, walkPose } from '../pose'
-import { SHIELD_BOUNCE_COOLDOWN, type ShieldBounce } from '../shield'
+import type { ShieldBounce } from '../shield'
 import type { Resident } from './residents'
 import type { YetiGathering } from './yetiLife'
 
@@ -98,14 +98,15 @@ function bendPose(p: Step, one: Resident) {
 
 const MOUTH = 4, BACK = 8.6, TYRES = .4
 
-// At the hearth an ordinary parking bounce can send a buggy into the next
-// walker before any shield can fire again. Spend at most half the tyre
-// allowance during that interval and keep the wheels on the ground.
+// Recheck before a walker overtakes a braked car. In a tenth of a second
+// the braked buggy gives way 13 cm at 1.8 m/s while the walker covers
+// 9.5 cm. Even rolling freely it uses less than half the tyre margin.
+export const CAMP_COOLDOWN = .1
 export function cushionCampBounce(bounce: ShieldBounce, touching: readonly WorldPerson[]) {
   if (bounce.comical) return
   for (const car of touching) {
     if (car.id !== bounce.vehicleId || !car.chassis) continue
-    const speed = TYRES / (2 * SHIELD_BOUNCE_COOLDOWN)
+    const speed = 1.8
     bounce.vx = bounce.hitX * speed
     bounce.vz = bounce.hitZ * speed
     bounce.vy = car.vy ?? 0

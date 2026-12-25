@@ -56,7 +56,7 @@ import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride, transferTime } from './yetiCarry'
-import { campContact, cushionCampBounce } from './yetiPassage'
+import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
@@ -620,7 +620,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       }
       vehicles = touching
     }
-    if (stepCreatureShield(b.shieldState, shieldActor, vehicles, now, faunaShieldBounce.value, bounce, fallbackSpeed, cooldowns, wrapSize)) {
+    const bounced = stepCreatureShield(b.shieldState, shieldActor, vehicles, now, faunaShieldBounce.value, bounce,
+      fallbackSpeed, cooldowns, wrapSize, vehicles === touching ? CAMP_COOLDOWN : undefined)
+    if (bounced) {
       if (vehicles === touching) cushionCampBounce(bounce, touching)
       deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
     }

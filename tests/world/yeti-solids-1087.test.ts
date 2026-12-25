@@ -6,7 +6,9 @@ import { createVehicle } from '../../src/vehicles'
 import { LEVIATHAN_ENVELOPE } from '../../src/world/architecture/grammar'
 import type { YetiGathering } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { campSolids } from '../../src/world/yetiCamp/solids'
-import { campContact, cushionCampBounce } from '../../src/world/creatures/glacialFauna/yetiPassage'
+import { CAMP_COOLDOWN, campContact, cushionCampBounce } from '../../src/world/creatures/glacialFauna/yetiPassage'
+import { YETI } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { chassisGap } from '../../src/world/terrain/sceneryContact'
 import { createCreatureShieldState, createShieldBounce, SHIELD_BOUNCE_COOLDOWN, stepCreatureShield } from '../../src/world/creatures/shield'
 import { harness } from '../vehicles2/harness'
 
@@ -81,6 +83,41 @@ describe('A solid Yeti camp', () => {
         Object.assign(car, buggy.body.translation())
         expect(campContact(car, adult, .6, 2, site, 1000)).toBe(false)
       }
+    } finally { buggy.dispose(); h.world.free() }
+  })
+
+  it.each([false, true])('keeps a walker clear of a braked buggy (sitter opposite %s)', opposite => {
+    const h = harness()
+    const input = new Input(new EventTarget() as unknown as Window)
+    Object.assign(h.game, { input, time: 0 })
+    const buggy = createVehicle(h.game, h.terrain, 'buggy', new Vector3(-2.2, 1.3, 0), Math.PI, 0, false)
+    buggy.isLocal = true
+    try {
+      input.state.brakes = true
+      h.step(buggy, 60)
+      const walker = { x: -5.6, y: 0, z: 0 }
+      const other = { x: 3.67, y: 0, z: .98 }
+      const bodies = (opposite ? [walker, other] : [walker]).map(p => ({ p, state: createCreatureShieldState() }))
+      const cooldowns = new Map<number, number>(), bounce = createShieldBounce()
+      let closest = Infinity
+      // The walker finishes on the car's original centre, then stands still.
+      for (let tick = 0; tick < 250; tick++) {
+        const t = tick * FIXED_DT, v = buggy.body.linvel()
+        const car = { id: 1, ...buggy.body.translation(), chassis: buggy.body, radius: 1.5, vx: v.x, vy: v.y, vz: v.z }
+        walker.x = Math.min(-2.2, -5.6 + YETI.walk.speed * t)
+        for (const { p, state } of bodies) {
+          const actor = { ...p, y: car.y, radius: YETI.radius, naturalEscape: false }
+          closest = Math.min(closest, chassisGap(buggy.body, actor) - actor.radius)
+          if (!campContact(car, p, actor.radius, 2, site, 1000)) continue
+          const lastPulse = state.impactTime
+          if (!stepCreatureShield(state, actor, [car], t, 1, bounce, undefined, cooldowns, 1000, CAMP_COOLDOWN)) continue
+          if (state.impactTime !== lastPulse) expect(t - lastPulse).toBeGreaterThanOrEqual(SHIELD_BOUNCE_COOLDOWN)
+          cushionCampBounce(bounce, [car])
+          buggy.body.setLinvel({ x: bounce.vx, y: bounce.vy, z: bounce.vz }, true)
+        }
+        h.step(buggy)
+      }
+      expect(closest).toBeGreaterThan(0)
     } finally { buggy.dispose(); h.world.free() }
   })
 
