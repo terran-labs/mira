@@ -27,7 +27,7 @@ import '../shared/omegaParams'
 import '../shared/whaleSharkParams'
 import '../shared/seaLeadParams'
 import '../shared/seaFloeParams'
-import { BIN_FLOE_STATE, FLOE_BYTES, FLOE_CLAIM_MS, FLOE_STATES_PER_PLAYER, FLOE_STATES_PER_SECOND, decodeFloe, encodeFloe } from '../shared/protocol'
+import { BIN_FLOE_STATE, FLOE_BYTES, FLOE_CLAIM_MS, FLOE_CLOCK_OFF_MS, FLOE_STATES_PER_PLAYER, FLOE_STATES_PER_SECOND, decodeFloe, encodeFloe } from '../shared/protocol'
 import '../shared/skyFloorParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
@@ -1799,6 +1799,7 @@ export class Room {
     if (!budget) this.floeBudgets.set(id, budget = { windowStart: now, count: 0 })
     if (now - budget.windowStart >= 1000) { budget.windowStart = now; budget.count = 0 }
     if (++budget.count > FLOE_STATES_PER_PLAYER) return true
+    if (Math.abs(record.t * 1000 - now) > FLOE_CLOCK_OFF_MS) return true
     let claim = this.floeClaims.get(record.floe)
     if (claim && claim.by !== id && now - claim.at < FLOE_CLAIM_MS && this.floeClaimantPresent(claim.by)) return true
     if (!claim || claim.by !== id) {

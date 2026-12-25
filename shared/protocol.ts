@@ -334,6 +334,12 @@ export const FLOE_STATES_PER_SECOND = 15
 export const FLOE_STATES_PER_PLAYER = 60
 /** A floe's simulator that has said nothing for this long has let it go, milliseconds. */
 export const FLOE_CLAIM_MS = 600
+/**
+ * A floe's record stamped further than this from the room's own clock is refused, milliseconds. No link is
+ * this slow. One stamped far ahead would hold back every later word on its floe; a computer back from sleep
+ * may stamp them hours behind until it has asked the time again.
+ */
+export const FLOE_CLOCK_OFF_MS = 5000
 
 export interface WireFloe {
   /** Sender's player id. 0 when sent by a client; the room fills it in. */

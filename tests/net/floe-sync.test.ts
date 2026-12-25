@@ -3,7 +3,7 @@
  *
  * Bugs these catch: two players seeing a slab at different leans; two clients both driving one floe;
  * a client speaking for a floe it does not hold; a lean no floe could have, or a number that is not
- * finite, reaching another player; a flood of records; a newcomer seeing a tipped slab level; a slab
+ * finite, reaching another player; a record from another hour, which holds back all that follow; a flood of records; a newcomer seeing a tipped slab level; a slab
  * that jumps when the player simulating it leaves mid-tilt; a slab frozen for half a minute because
  * its simulator's connection dropped; a client in a room that does not relay floes waiting for
  * records that never come; a player back from a pause on a slab that lies for them as they left it.
@@ -11,7 +11,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import {
-  BIN_FLOE_STATE, FLOE_BYTES, FLOE_CLAIM_MS, FLOE_MAX_HEAVE, FLOE_MAX_SLOPE, FLOE_STATES_PER_SECOND, MAX_WIRE_FLOES, PROTOCOL_VERSION, STATE_BYTES,
+  BIN_FLOE_STATE, FLOE_BYTES, FLOE_CLAIM_MS, FLOE_CLOCK_OFF_MS, FLOE_MAX_HEAVE, FLOE_MAX_SLOPE, FLOE_STATES_PER_SECOND, MAX_WIRE_FLOES, PROTOCOL_VERSION, STATE_BYTES,
   type ServerMessage, type WireFloe, decodeFloe, decodeState, encodeFloe,
 } from '../../shared/protocol'
 import { FLOE_FOLLOW_FOR, FloeSync, floeAuthority } from '../../src/net/floeSync'
@@ -133,6 +133,15 @@ describe('the room', () => {
     room.receive(a.peer, bad)
     room.receive(a.peer, new Uint8Array([BIN_FLOE_STATE, 1, 2, 3]))
     expect(b.peer.floes).toHaveLength(1)
+  })
+
+  it('refuses a record from another hour, and gives no claim on the floe for it', () => {
+    const a = join('A'), b = join('B'), c = join('C'), off = FLOE_CLOCK_OFF_MS / 1000 + 1
+    for (const t of [clock / 1000 + off, clock / 1000 - off, 1e300, 0]) room.receive(a.peer, floe(3, TIPPED, t))
+    expect(c.peer.floes).toHaveLength(0)
+    // The floe is still anybody's; and a slow link's word, two seconds old, is taken.
+    room.receive(b.peer, floe(3, TIPPED, clock / 1000 - 2))
+    expect(c.peer.floes.map(x => decodeFloe(x)!.id)).toEqual([b.id])
   })
 
   it('relays no more than its limit for one floe in a second, and leaves vehicle states alone', () => {

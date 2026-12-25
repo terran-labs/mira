@@ -193,6 +193,8 @@ export class Floes {
   /** Vehicle and floe pairs in contact last step, so a landing is counted once. */
   private touching = new Set<number>()
   private touchingNow = new Set<number>()
+  /** Where each vehicle this client simulates is this step, x and z in turn. */
+  private readonly near: number[] = []
   /** The simulated vehicles standing on a floe as of the last step, and which: they are told how it moves. */
   private readonly standing: Vehicle[] = []
   private readonly standingOn: number[] = []
@@ -549,6 +551,7 @@ export class Floes {
     for (let i = 0; i < n; i++) clearFloeLoad(this.loads[i])
     this.own.fill(0); this.others.fill(0)
     this.touchingNow.clear()
+    this.near.length = 0
     let riderIndex = 0
     for (const rider of this.hooks.riders()) this.gather(rider.vehicle, rider.simulated, riderIndex++, t)
     const swap = this.touching; this.touching = this.touchingNow; this.touchingNow = swap
@@ -575,6 +578,7 @@ export class Floes {
     const body = vehicle.body
     const p = body.translation()
     if (!Number.isFinite(p.x + p.y + p.z)) return
+    if (simulated) this.near.push(p.x, p.z)
     const plan = this.plan, size = plan.size
     // Nothing far above or below the sea's surface can be standing on a floe.
     if (p.y > plan.sea + DOWNWASH_REACH + 6 || p.y < plan.sea - 6) return
@@ -791,16 +795,14 @@ export class Floes {
 
   /** Metres from floe `i`'s rim to the nearest vehicle this client simulates (Infinity with none), which `_by` then has the place of. */
   private nearestRider(i: number, t: number): number {
-    const plan = this.plan
+    const plan = this.plan, near = this.near
     this.poseAt(i, t, _pose)
     let best = Infinity
-    for (const rider of this.hooks.riders()) {
-      if (!rider.simulated) continue
-      const p = rider.vehicle.body.translation()
-      const d = Math.hypot(wrapDelta(p.x - _pose.x, plan.size), wrapDelta(p.z - _pose.z, plan.size)) - plan.radius[i]
-      if (d < best) { best = d; _by.x = p.x; _by.z = p.z }
+    for (let k = 0; k < near.length; k += 2) {
+      const dx = wrapDelta(near[k] - _pose.x, plan.size), dz = wrapDelta(near[k + 1] - _pose.z, plan.size), d = dx * dx + dz * dz
+      if (d < best) { best = d; _by.x = near[k]; _by.z = near[k + 1] }
     }
-    return best
+    return Math.sqrt(best) - plan.radius[i]
   }
 
   /** Draw: every floe, at the build its distance and the graphics level give it. */

@@ -335,6 +335,8 @@ class EffectWorld implements System {
         ice=t.heightAt(x,z)
       }
     }
+    // Over open water a slab of ice may float (#1019): the light falls on it, not on the bed below.
+    if(liquid>ground&&kind==='water')ice=t.floeTopAt?.(x,z)??-Infinity
     const base=ice>ground?ice:ground
     this.poolSampleTop=liquid>base?liquid:base
     this.poolSampleBed=kind==='lava'&&liquid>ground ? liquid : base
@@ -347,8 +349,10 @@ class EffectWorld implements System {
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
   private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false)=>{
     const t=this.terrain! as Terrain & {liquidKindAt?(x:number,z:number):string|null}
-    if(!beneath&&(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)){out.r=out.g=out.b=.12;return}
-    const c=groundColour(t.lookIndex?.()??0,(t.surfaceAt?.(x,z)??'dust') as SurfaceKind);out.r=c[0];out.g=c[1];out.b=c[2]
+    const wet=(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)
+    const slab=wet&&(t.floeTopAt?.(x,z)??-Infinity)>-Infinity
+    if(wet&&!beneath&&!slab){out.r=out.g=out.b=.12;return}
+    const c=groundColour(t.lookIndex?.()??0,(slab?'ice':t.surfaceAt?.(x,z)??'dust') as SurfaceKind);out.r=c[0];out.g=c[1];out.b=c[2]
   }
   private readonly coneHaze:ConeHaze
   private readonly coneHazeState={density:0,height:40,sea:0}
@@ -1305,7 +1309,11 @@ class VehicleEffects {
           // short lived trough (treads.ts wheelMark, issue 331).
           const style=this.terrain.surfaceAt?treadStyleFor(look,kind,marsReal,pressedSnow):DEFAULT_TREAD
           const laid=wheelMark(style,kind,wheelLiq-y,this.slide[i],wheelLaid)
-          if(needsMark){
+          // None on a slab of ice afloat (#1019): it rocks and drifts on, and a mark stays where it was
+          // laid in the world, so within seconds it would hang over the ice or lie sunk in it.
+          const afloat=kind==='ice'&&Number.isFinite(wheelLiq)&&(this.terrain.floeTopAt?.(wp.x,wp.z)??-Infinity)>-Infinity
+          if(afloat)this.endMark(i)
+          else if(needsMark){
             const alpha=laid.alpha
             // Carry the surface's authored contrast into the tyre shader.
             const c=markRatio(look,kind,style,markVariant(style))

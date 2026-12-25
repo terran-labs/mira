@@ -123,16 +123,29 @@ export function planWorldFloes(leads: LeadPlan, seed: number, avoid: Float64Arra
     { giant: seaFloeGiant.value, drift: seaFloeDrift.value })
 }
 
+/** Settings that change where the slabs are, and those that change only how they tip. */
+const PLANNED_BY = [seaFloesPerBasin, seaFloesPerLead, seaFloeGiant, seaFloeDrift]
+const TUNED_BY = [seaFloeTipAtRim, seaFloeTipSmall, seaFloeRefMass, seaFloePeriod, seaFloeDamping, worldGravity, seaFloeMassShare]
+
+/** Whether number `k` of `was` is other than `now`, which it then is. */
+function changed(was: number[], k: number, now: number): boolean {
+  if (was[k] === now) return false
+  was[k] = now
+  return true
+}
+
 export function mountFloes(game: Game, hooks: FloeGameHooks): System & { floes: Floes } {
   let plan: FloePlan = emptyFloePlan()
-  let planned = ''
   let revision = 0
-  let tuned = ''
+  const planned: number[] = [], tuned: number[] = []
+  // Asked many times a step (every wheel's grip, every slab's top), so it compares numbers and makes nothing.
   const refresh = (): number => {
     const leads = hooks.leads()
-    const key = `${leads ? seaLeadRevision() : -1}|${leads?.count ?? 0}|${hooks.seed()}|${seaFloesPerBasin.value}|${seaFloesPerLead.value}|${seaFloeGiant.value}|${seaFloeDrift.value}`
-    if (key !== planned) {
-      planned = key
+    let anew = changed(planned, 0, leads ? seaLeadRevision() : -1)
+    if (changed(planned, 1, leads?.count ?? 0)) anew = true
+    if (changed(planned, 2, hooks.seed())) anew = true
+    for (let k = 0; k < PLANNED_BY.length; k++) if (changed(planned, k + 3, PLANNED_BY[k].value)) anew = true
+    if (anew) {
       const data = hooks.data()
       plan = leads ? planWorldFloes(leads, hooks.seed(), data ? narwhalWater(data, leads) : null) : emptyFloePlan()
       revision++
@@ -140,8 +153,9 @@ export function mountFloes(game: Game, hooks: FloeGameHooks): System & { floes: 
     // The slabs ride the sea as it is now. While the level glides the lead plan keeps its old water
     // (it is planned again once the sea settles), so the height is taken live, never from the plan's making.
     if (plan.count) plan.sea = seaLevel()
-    const t = `${seaFloeTipAtRim.value}|${seaFloeTipSmall.value}|${seaFloeRefMass.value}|${seaFloePeriod.value}|${seaFloeDamping.value}|${worldGravity.value}|${seaFloeMassShare.value}`
-    if (t !== tuned) { tuned = t; revision++ }
+    let retuned = false
+    for (let k = 0; k < TUNED_BY.length; k++) if (changed(tuned, k, TUNED_BY[k].value)) retuned = true
+    if (retuned) revision++
     return revision
   }
   const floes = new Floes(game.scene, {

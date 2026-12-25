@@ -846,7 +846,7 @@ export class Hovercraft extends Vehicle {
       this.skirtRest=idle?this.skirtRest+dt:0
       this.skirtSat=this.skirtRest>=SKIRT_WAIT?Math.min(1,this.skirtSat+dt/SKIRT_SIT):Math.max(0,this.skirtSat-dt/SKIRT_LIFT)
       sit=this.skirtSat*this.skirtSat*(3-2*this.skirtSat)
-    }
+    }else this.skirtRest=0
     // The pads: each pushes off the surface under it, at its own position.
     let total=0,grounded=0,minPadGap=Infinity
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
