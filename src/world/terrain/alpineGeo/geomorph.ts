@@ -99,6 +99,11 @@ export const GEOMORPH = {
   /** Erosion filter: couloir spacings (metres, each dividing the tile) and depth per metre of spacing. */
   gullySpacings: [64, 32, 16] as readonly number[],
   gullyDepth: 0.3,
+  /** Gully depth, as a share of the spacing, on a face too steep to drive (0: gullyDepth everywhere). */
+  faceGully: 0,
+  /** The slopes (tangent) over which faceGully takes over from gullyDepth. */
+  faceGullyFrom: 0.65,
+  faceGullyFull: 1.05,
   /** Rock strata: how far (in bands) the beds are folded, and the fold's wavelength as cells per tile. */
   strataWarp: 0.9,
   strataCells: 6,
@@ -335,10 +340,11 @@ export const GLACIATED = {
   // homeBack). Two alone filled two compass quarters. All four are horns (hornCurve): drawn as
   // massifs they were walls 100 m from the pad whose lip hid everything above it.
   // Census at alpineSummit 200, alpineRock 0.5 on the 12 seeds, measured over the round planet,
-  // with beds, ribs and couloirs on the horn faces (hornBeds 1, hornRibs 1) and hornCurve 1.05:
+  // with beds, ribs and couloirs on the horn faces (hornBeds 1, hornRibs 1), hornCurve 1.05 and
+  // gullied faces (faceGully 0.3):
   // rock over the trees in three of four directions from the pad (4 or more of a quarter's 18
-  // bearings) on 9 of 12 (today's ground: 6 of 12), the owner's seed 349433 among them (north 6,
-  // east 3, south 11, west 7); bearings with rock, median 26 of 72 (today's ground: about 26).
+  // bearings) on 10 of 12 (today's ground: 6 of 12), the owner's seed 349433 among them (north 6,
+  // east 3, south 11, west 7); bearings with rock, median 25.5 of 72, fewest 20 (today's ground: 26.5 and 11).
   // Their summits are ridges (homeCrest) with the crag field's towers at 1.6: as points at crag 1
   // they read from the pad as a loaf with a knob on it, and gave 7 of 12 and a median of 23.5.
   // With the ridge a steeper hornCurve draws a finer peak and loses rock: 1.12 gave 6 of 12, and
@@ -416,7 +422,13 @@ export const GLACIATED = {
   strataCells: 3,
   detail: 0.1,
   sharpen: 0.5,
+  // Shallow where a Buggy drives, full depth on the faces: at 0.06 everywhere the walls over the alp
+  // and round the pad were smooth grey sheets 100 m tall. The ground reached without a road is
+  // 16.6 to 26.1 percent on twelve seeds, 16.6 to 25.9 without. At 0.45 seed 349433 lost two of its
+  // four lakes; ribs raised as far as the gullies are cut stood another cliff clear of the ground
+  // behind it and showed no more rock.
   gullyDepth: 0.06,
+  faceGully: 0.3,
 } as const
 
 /**
@@ -1078,10 +1090,12 @@ function erosionPass(
   active: Uint8Array, rowHas: Uint8Array,
   pAbs: Float64Array, padStride: number,
   n: number, cell: number, spacing: number, gullyDepth: number,
+  faceGully: number, faceFrom: number, faceFull: number,
 ) {
   const reach = 1.5 * spacing, reach2 = reach * reach, inv = 1 / spacing
   const depthScale = gullyDepth * spacing
   const invSlopeSpan = 1 / 0.75, inv56 = 1 / 56
+  const faceScale = faceGully > 0 ? (faceGully - gullyDepth) * spacing : 0, invFace = 1 / (faceFull - faceFrom)
   const perCell = Math.round(spacing / cell)
   const pow2Cell = perCell * cell === spacing && isPow2(perCell)
   const cellShift = pow2Cell ? Math.clz32(1) - Math.clz32(perCell) : 0
@@ -1133,7 +1147,13 @@ function erosionPass(
       const shaped = g >= 0 ? 0.55 * g : g
       let a = (slope - 0.15) * invSlopeSpan; a = a >= 1 ? 1 : a * a * (3 - 2 * a)
       let b = (r - 4) * inv56; b = b >= 1 ? 1 : b * b * (3 - 2 * b)
-      const next = r + depthScale * a * b * shaped
+      let next = r + depthScale * a * b * shaped
+      if (faceScale > 0 && slope > faceFrom) {
+        let f = (slope - faceFrom) * invFace; f = f >= 1 ? 1 : f * f * (3 - 2 * f)
+        // A face is ribbed nearly to its foot, so its cut fades in over 20 m of height, not 56.
+        let h = (r - 4) * 0.05; h = h >= 1 ? 1 : h * h * (3 - 2 * h)
+        next += faceScale * f * h * shaped
+      }
       relief[k] = next > 0 ? next : 0
     }
   }
@@ -1204,7 +1224,8 @@ function erosionFilter(
       rowHas[j] = any
     }
 
-    erosionPass(relief, gx, gz, active, rowHas, pAbs, padStride, n, cell, spacing, T.gullyDepth)
+    erosionPass(relief, gx, gz, active, rowHas, pAbs, padStride, n, cell, spacing, T.gullyDepth,
+      T.faceGully, T.faceGullyFrom, T.faceGullyFull)
   }
 }
 
