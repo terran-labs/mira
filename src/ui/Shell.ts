@@ -3899,6 +3899,21 @@ export class Shell implements System {
     })
   }
 
+  /** What a visitor's link says about a planet, for its card (`?meet=`, world/linkStart.ts). Set by main.ts; absent, nothing is said. */
+  linkGuest?: (recipe: RecipeId) => string | undefined
+  /** The planet of such a link: its card opens by itself, once, when the lobby stands complete. Never over anything the visitor has opened. */
+  linkCard?: RecipeId
+  private openLinkCard(): void {
+    const recipe = this.linkCard
+    if (!recipe) return
+    if (this.started || this.selectedBiome || this.planetCardEntry || this.lobbySettings.isOpen || this.inviteOpen ||
+      this.lobbySheets.some(sheet => sheet.isOpen)) { this.linkCard = undefined; return }
+    if (!this.publicDirectoryVisible() || this.galaxy && !this.galaxy.awaitsChoice) return
+    this.linkCard = undefined
+    const world = this.galaxyWorlds.find(world => world.id === recipe)
+    if (world) this.activateGalaxyWorld(world, undefined, true)
+  }
+
   private trackBiomeSelection(): void {
     const selected = this.selectedBiome?.recipe
     this.element.classList.toggle('biome-banner-open', selected !== undefined)
@@ -4297,6 +4312,7 @@ export class Shell implements System {
       // The drawn logo's height, from the box its last frame projected (Distance included); none while hidden.
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
+      guest: recipe => this.linkGuest?.(recipe),
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
       newWorld: recipe => {
         const selected = this.selectedBiome
@@ -5987,6 +6003,7 @@ export class Shell implements System {
 
   update(dt = 0): void {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
+    if (this.linkCard) this.openLinkCard()
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) {
       this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false, this.trimColor)

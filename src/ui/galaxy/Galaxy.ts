@@ -5438,6 +5438,8 @@ export class Galaxy {
   private focusIndex = -1
   /** The view controls are active only on the unobstructed galaxy. */
   private get controllable(): boolean { return this.active && this.backdrop === 1 && !this.flight && this.chosen < 0 }
+  /** The lobby stands complete, in view and still: its opening is over and it waits for the visitor to choose. */
+  get awaitsChoice(): boolean { return this.controllable && this.opening === null && !this.returnTo && !veiled() }
   private orbit(x: number, y: number, zoom: number): void { this.overviewInput = this.handled = performance.now(); this.cancelFollowSearch(); this.selectionManual = true
     // Keys and sticks move the aim; the view eases after it as it does after a finger.
     this.wake = 2; this.adopt()
