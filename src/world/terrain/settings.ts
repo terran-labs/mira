@@ -7,6 +7,7 @@ import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
+import { floraLivingArrival } from '../../../shared/livingArrivalParams'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
 
@@ -262,6 +263,11 @@ export interface TerrainSettings {
   spaceBases?: number
   /** The connected complex at the primary arrival pad, independent of secondary bases. */
   arrivalCourt?: number
+  /**
+   * 1: the fuller planting of landings, shores and seabed (#864). Read it from the world's own
+   * settings, never from the registry: the terrain worker plants the forest and sees only these.
+   */
+  livingArrival?: number
 }
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
@@ -307,6 +313,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   hillRoads: terrainHillRoads,
   spaceBases: worldSpaceBases,
   arrivalCourt: worldArrivalCourt,
+  livingArrival: floraLivingArrival,
 }
 
 /** An older saved generator request may omit the preview selector. */
@@ -387,6 +394,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     hillRoads: terrainHillRoads.def.default,
     spaceBases: worldSpaceBases.def.default,
     arrivalCourt: worldArrivalCourt.def.default,
+    livingArrival: floraLivingArrival.def.default,
   }
 }
 
@@ -434,5 +442,6 @@ export function currentTerrainSettings(): TerrainSettings {
     hillRoads: terrainHillRoads.value,
     spaceBases: worldSpaceBases.value,
     arrivalCourt: worldArrivalCourt.value,
+    livingArrival: floraLivingArrival.value,
   }
 }
