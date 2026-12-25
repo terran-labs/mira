@@ -41,15 +41,15 @@
 //   the manifest names its `blob`. To restore, check out the manifest's `head`, unpack the tars it names
 //   from oldest to newest, git cat-file blob <blob> for the others, then remove the files under `deleted`.
 // Files that git ignores are listed and not copied; build output and caches are only counted. What a browser
-// test left under output/playwright/ is build output too, unless it is a script, and each such folder is named
-// with its count and size. Files
-// named like secrets are listed and never opened. A file that holds something shaped like a key or
-// token, or a binary nobody can search, is left out too, and only its name is ever shown.
+// test left under output/playwright/ is build output too, unless it is a script, a note or a patch, and
+// each such folder is named with its count and size. Files named like secrets are listed and never opened.
+// A file that holds something shaped like a key or token, or a binary nobody can search, is left out too,
+// and only its name is ever shown.
 // In some places this tool opens no file, not even to search it, and shows only how many there are, their
-// size and the newest date: .runtime in every worktree, which holds private notes, and each path in
-// local-rescue-skip.txt beside the record, one on a line. A repository inside such a place counts as one
-// file. `git status` may still read a tracked file there whose date has changed; that stays on this Mac, and
-// no name from there is shown.
+// size and the newest date: every folder whose name starts with .runtime, which holds private notes, and
+// each path in local-rescue-skip.txt beside the record, one on a line. A repository inside such a place
+// counts as one file. `git status` may still read a tracked file there whose date has changed; that stays on
+// this Mac, and no name from there is shown.
 // A worktree on that list is closed with every unpushed commit its reflog says it stood on, and with every
 // stash entry made on a commit it stood on: they are counted, and never searched, bundled or pushed. So is
 // every branch, worktree, stash entry or tag that stands on one of them or on a copy of one, with all its
@@ -88,8 +88,10 @@ const BUILD = new Set(['node_modules', 'dist', '.wrangler', '__pycache__', '.DS_
 /** Build output or a cache: a source map, a name in BUILD, or a folder like dist-build1/ or .vite-glass-cache/. A file may be called dist-fade.ts. */
 const isJunk = (path) => /\.(js|mjs|css)\.map$/.test(path) || path.split('/').some((part, i, all) => BUILD.has(part) || (i < all.length - 1 && /^dist[-_.]|^\.[\w.-]*cache$/i.test(part)))
 
-/** The folder of browser test output that a new file lies in, or null. A script there is somebody's work, so it is kept like any other. */
-const testOutput = (path) => (/\.([cm]?[jt]s|[jt]sx|py|sh)$/i.test(path) ? null : /^(?:.*?\/)?output\/playwright(?=\/)/.exec(path)?.[0] ?? null)
+/** A path up to the first name in it that starts with .runtime: private working files, which this tool never opens. */
+const PRIVATE = /^(?:[^/]+\/)*?\.runtime[^/]*/i
+/** The folder of browser test output that a new file lies in, or null. A script, a note or a patch there is somebody's work, so it is kept like any other file. */
+const testOutput = (path) => (/\.([cm]?[jt]s|[jt]sx|py|sh|md|patch|diff)$/i.test(path) ? null : /^(?:.*?\/)?output\/playwright(?=\/)/.exec(path)?.[0] ?? null)
 
 const SECRET_FILE = /^\.env|\.env(\.|$)|^\.dev\.vars|^creator-links|^\.(netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|dockercfg)$|^service[-_]?account.*\.json$|^id_(rsa|dsa|ecdsa|ed25519)|^authkey_|\.(pem|key|p8|p12|pfx|jks|keystore|kdbx|mobileprovision|cer|crt|asc|gpg)$/i
 const SECRET_WORD = new Set(['secret', 'secrets', 'credential', 'credentials', 'token', 'tokens', 'password', 'passwords', 'passwd', 'passphrase', 'apikey', 'apikeys', 'keychain'])
@@ -119,7 +121,9 @@ function secretsIn(text) {
   for (let m; (m = next.exec(text)); next.lastIndex = m.index + 1) {
     let from = m.index, to = from + m[0].length
     while (from > 0 && /[\w$-]/.test(text[from - 1])) from--
-    if (!/["'`]/.test(text[to - 1])) while (to < text.length && /[^\s"'`]/.test(text[to])) to++
+    const [, opened, closed] = /(["'])[^"']*(["'])$/.exec(m[0]) ?? []
+    if (!opened) while (to < text.length && /[^\s"'`]/.test(text[to])) to++
+    else if (opened !== closed) while (to < text.length && text[to] !== opened && text[to] !== '\n') to++ // a pattern takes either quote for the end
     found.set(from, text.slice(from, to))
   }
   return [...found.values()]
@@ -258,7 +262,7 @@ function unfit({ adds, sizes, published, checked }) {
   const typed = (a, set) => set.has(extname(a.path).toLowerCase()), total = [...new Set(adds.map((a) => a.blob))].reduce((n, b) => n + (sizes.get(b) ?? 0), 0)
   return mustStay({ adds, sizes, published, checked })
     ?? some((a) => a.repository, 'another repository')
-    ?? some((a) => a.path.startsWith('.runtime/'), 'private working files')
+    ?? some((a) => PRIVATE.test(a.path), 'private working files')
     ?? some((a) => typed(a, MEDIA) || typed(a, DATA), 'media, meshes, data or archives')
     ?? some((a) => sizes.get(a.blob) > 0 && !checked.text.has(a.blob), 'binary files')
     ?? (total > TOO_MUCH ? `its unpushed commits add ${Math.round(total / MB)} MB in all, over ${TOO_MUCH / MB}` : null)
@@ -418,7 +422,7 @@ async function otherRefs(main) {
  */
 async function readFiles(path, worktrees, places, leftOut = {}) {
   const status = parseStatus(await git(path, ['-c', 'core.preloadIndex=false', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching']))
-  const real = realpathSync.native(path), closed = (name) => placeOf(join(real, name), places) ?? (/^\.runtime(\/|$)/.test(name) ? join(path, '.runtime') : undefined)
+  const real = realpathSync.native(path), closed = (name) => placeOf(join(real, name), places) ?? (PRIVATE.test(name) ? join(path, PRIVATE.exec(name)[0]) : undefined)
   // What git ignores is not copied, only named. A folder that is ignored whole is one name, and so is a closed place.
   const files = [], skipped = { ignored: [...new Set(status.ignored.filter((p) => !p.startsWith('.runtime/ledger/') && !isJunk(p)).map((p) => closed(p) ?? p))], places: {}, secretLike: [], sealed: [], tooLarge: [], otherRepositories: [], unreadable: [], closedCopies: 0, buildOutput: status.ignored.filter(isJunk).length, testOutput: {} }
   let newest = 0

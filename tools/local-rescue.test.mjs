@@ -43,7 +43,7 @@ test('build output is left out; tracked and ordinary files are kept', () => {
   for (const path of ['dist-build1/assets/a.js', '.vite-glass-cache/deps/b.js', '.runtime/7/web/index.js.map']) assert.equal(sort(path), 'buildOutput', path)
   for (const path of ['tests/build/new.test.ts', 'src/cache/tiles.ts', 'src/distant-roof.ts', 'src/world/dist-fade.ts', 'tools/dist-size.mjs', 'src/dist.ts']) assert.equal(sort(path), 'keep', path)
   for (const path of ['output/playwright/run/film.webm', 'output/playwright/entry.html', 'tools/output/playwright/a.json']) assert.equal(sort(path), 'buildOutput', path)
-  for (const path of ['output/playwright/run/record.mjs', 'output/playwright/look.py', 'output/notes.md', 'src/output/playwright.png', 'myoutput/playwright/a.png']) assert.equal(sort(path), 'keep', path)
+  for (const path of ['output/playwright/run/record.mjs', 'output/playwright/look.py', 'output/playwright/run/findings.md', 'output/playwright/fix.patch', 'output/playwright/fix.diff', 'output/notes.md', 'src/output/playwright.png', 'myoutput/playwright/a.png']) assert.equal(sort(path), 'keep', path)
   assert.equal(sort('output/playwright/base.png', true), 'keep')
 })
 
@@ -62,12 +62,14 @@ test('a file goes to the private folder only when a search can see what is in it
 // Bug: made-up words from a public test kept four branches on one disk; or a real key passes, because its file is a familiar one.
 test('what looks like a secret passes only when origin has that very value in that file, or by one name in one file', () => {
   const say = (name, value) => `const ${name} = "${value}"\n`, words = 'made-up-' + 'words-for-a-test', other = 'quite-' + 'another-value', long = 'aB3'.repeat(11)
-  const block = `-----BEGIN ${'PRIVATE'} KEY-----\n`, onMain = `${say('TOKEN', words)}API_TOKEN=${long}one\n${block}`, path = 'tests/net/a.test.ts', no = (text, at = path) => harmless(at, text, onMain)
+  const block = `-----BEGIN ${'PRIVATE'} KEY-----\n`, onMain = `${say('TOKEN', words)}API_TOKEN=${long}one\n${block}${say('TOKEN', `${words}'s one`)}`, path = 'tests/net/a.test.ts', no = (text, at = path) => harmless(at, text, onMain)
   assert.equal(no(`// edited\n${say('TOKEN', words)}`)?.length, 1)
   assert.equal(no(say('TOKEN', other)), null, 'a changed value')
   assert.equal(no(say('TOKEN', words) + say('TOKEN', other)), null, 'a new value beside a known one')
   assert.equal(no(say('TOKEN', other) + say('TOKEN', words)), null, 'a new value before a known one')
   assert.equal(no(`API_TOKEN=${long}two\n`), null, 'a value that only begins like a known one')
+  assert.equal(no(say('TOKEN', `${words}'s one`))?.length, 1)
+  assert.equal(no(say('TOKEN', `${words}'s two`)), null, 'a value that differs only after an apostrophe')
   assert.equal(no(`${say('TOKEN', words)}${block}`), null, 'a key in a block, of which only the first line is known')
   assert.equal(harmless(path, say('TOKEN', words), ''), null, 'a file that origin does not have')
   const count = (name, value) => `{ "${name}": ${value}, "x": 1 }`, stats = 'dashboard/stats.json', presence = 'src/ui/galaxy/presence.ts', option = (name, value) => `fetch(url, { ${name}: '${value}' })`
@@ -98,7 +100,7 @@ test('a branch is held for every reason the coordinator named', () => {
   assert.match(why(checked({ secret: new Set(['b']) })), /add what looks like a secret/)
   assert.match(why(checked({ message: true })), /the message of an unpushed commit/)
   assert.match(why(checked({ text: new Set() })), /binary files: src\/a\.ts/) // whatever its name says
-  assert.match(why(adds('.runtime/look.mjs')), /private working files/)
+  for (const path of ['.runtime/look.mjs', '.runtime-1097/look.mjs', 'tools/.runtime-old/look.mjs']) assert.match(why(adds(path)), /private working files/, path)
   assert.match(why({ sizes: new Map([['b', 51 * 1024 * 1024]]) }), /over 50 MB/)
   assert.match(why({ sizes: new Map() }), /over 50 MB/) // a size nobody could read is no permission
   assert.match(why({ adds: ['b', 'c', 'd'].map((blob) => ({ blob, path: `src/${blob}.ts` })), sizes: new Map([['b', 8e6], ['c', 8e6], ['d', 8e6]]), ...checked({ text: new Set(['b', 'c', 'd']) }) }), /23 MB in all/)
@@ -632,7 +634,9 @@ test('a place that may not be opened is counted and nothing else', () => {
   for (const w of [shut, like]) git('worktree', 'add', '-q', '--detach', w)
   write('.runtime/notes/private.md', `see ${FAKE_TOKEN}\n`); write('.runtime/.env', 'K=1\n'); write('src/open.ts', 'x\n')
   write('new.ts', 'x\n', shut); write('src/a.ts', 'edited\n', shut); write('new.ts', 'x\n', like); write('.runtime/notes.md', 'x\n', like)
-  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md')]
+  // Bug: two scripts in a folder named .runtime-1097 went to Nexus, because only .runtime itself was closed.
+  write('.runtime-7/look.mjs', 'x\n', like); write('tools/.runtime_old/deep/look.mjs', 'x\n', like); write('src/a.runtime/open.ts', 'x\n', like)
+  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md'), join(like, '.runtime-7/look.mjs'), join(like, 'tools/.runtime_old/deep/look.mjs')]
   for (const f of closed) chmodSync(f, 0o000)
 
   // Bug: a listed path in the wrong case is there for a disk that ignores case, but it closed nothing. The
@@ -647,9 +651,10 @@ test('a place that may not be opened is counted and nothing else', () => {
   assert.equal(r.status, 1)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*repo\/\.runtime: skipped by rule and never opened/)
   assert.match(r.stderr, /NOT SAVED {2}1 files, 1 MB, in .*\/shut-not\/\.runtime: skipped by rule and never opened/)
+  for (const place of ['.runtime-7', 'tools/.runtime_old']) assert.ok(r.stderr.includes(`NOT SAVED  1 files, 1 MB, in ${like}/${place}: skipped by rule and never opened`), place)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*\/shut: skipped by rule and never opened/)
   for (const x of r.record.rows) assert.deepEqual([x.skipped.unreadable, x.skipped.secretLike], [[], []], x.path)
-  assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).match(/private\.md|notes\.md/))
+  assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).match(/private\.md|notes\.md|look\.mjs/))
   assert.deepEqual([row(shut).closed, row(shut).copiedAt, row(like).closed], [true, null, false])
   assert.deepEqual([r.record.closed.places, r.record.closed.commits, r.record.closed.files], [2, 0, 2])
   // Bug: a worktree with nothing but closed files had no date, so work of today counted as old.
@@ -657,7 +662,7 @@ test('a place that may not be opened is counted and nothing else', () => {
   assert.ok(files === 2 && Date.now() - Date.parse(newestEdit) < 600_000)
   assert.ok(row(like).copiedAt && row(join(at, 'repo')).copiedAt)
   const sent = readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.tgz'))
-  assert.deepEqual(sent.flatMap((f) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', f)], { encoding: 'utf8' }).trim().split('\n')).sort(), ['new.ts', 'src/open.ts'])
+  assert.deepEqual(sent.flatMap((f) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', f)], { encoding: 'utf8' }).trim().split('\n')).sort(), ['new.ts', 'src/a.runtime/open.ts', 'src/open.ts'])
   for (const f of closed) chmodSync(f, 0o600)
 })
 
