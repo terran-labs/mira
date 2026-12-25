@@ -214,6 +214,46 @@ describe('Glacial residents (#1012)', () => {
     }
   })
 
+  it('greets a parked driver with one wave at noon even when the family stays home', () => {
+    const land = generateTerrain(2, settingsForRecipe(planetById('ice')!))
+    const camera = new THREE.PerspectiveCamera()
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    const day = sunDayLength.value, hour = sunTimeOfDay.value
+    let family: GlacialResidentsHandle | undefined, clock = BASE
+    setDayClock(() => clock)
+    try {
+      sunDayLength.value = 0
+      family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data: land, sampler: new HeightSampler(land), liquidHeightAt: () => 0 })
+      const { gathering, yeti } = family.plans
+      if (!gathering?.local || !yeti) throw Error('Need a family that stays by its fire')
+      const shift = hourWhere(yeti.x, land.size, clock) - hour
+      camera.position.set(gathering.parking.x, gathering.hearth.y + 2, gathering.parking.z)
+      // Only the grown walkers raise a shoulder to wave. Children tilt their heads.
+      const shoulders = family.group.children.filter(root => root instanceof THREE.Group &&
+        YETI_FAMILY.some(m => m.name === root.name && (m.age === 'elder' || m.age === 'adult')))
+        .map(root => root.getObjectByName('Right collar')!)
+      const waves = (localHour: number, start: number) => {
+        sunTimeOfDay.value = (localHour - shift + 24) % 24
+        let most = 0
+        for (let i = 1; i <= 80; i++) {
+          const seconds = start + i * STEP
+          clock = BASE + seconds
+          family!.update(seconds)
+          most = Math.max(most, shoulders.filter(s => s.rotation.x < -.3).length)
+        }
+        return most
+      }
+      expect(waves(12, 0)).toBe(1)
+      expect(waves(20, 20)).toBe(0)
+    } finally {
+      family?.dispose()
+      sunDayLength.value = day
+      sunTimeOfDay.value = hour
+      setDayClock(roomSeconds)
+    }
+  })
+
   it('keeps the speaker and the visible mouth together at the parked vehicle, even on a paused redraw', () => {
     const { gathering, campRest, yeti } = plans
     if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')

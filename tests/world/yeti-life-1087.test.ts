@@ -8,7 +8,7 @@ import { planetById } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
-import { gatheringSites, nearbySites } from '../../src/world/yetiCamp/life/site'
+import { campClearing, gatheringSites, nearbySites } from '../../src/world/yetiCamp/life/site'
 import { localRound } from '../../src/world/creatures/glacialFauna/yetiRound'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
@@ -54,6 +54,19 @@ describe('Glacial camp (#1087)', () => {
       for (const other of site.seats.slice(0, i)) expect(Math.hypot(pose.x-other.x, pose.z-other.z)).toBeGreaterThan(1.3)
     }
     expect(starts.size).toBeGreaterThan(1)
+  })
+
+  it('keeps the whole plant out of the shelter, seats, parking and lane, including across the seam', () => {
+    const site = gatheringAt(seed, home, flat, dry)!
+    const { hearth, approach: a } = site
+    const fits = (forward: number, side: number) => campClearing(dry.size, [{
+      x: hearth.x + forward*a.x + side*a.z + dry.size, z: hearth.z + forward*a.z - side*a.x,
+      reach: 2, trunkRadius: 0,
+    }])(site)
+    for (const [forward, side] of [[0, 0], [0, 3.8], [0, 12], [12, 0], [23, 5]]) {
+      expect(fits(forward, side)).toBe(false)
+    }
+    expect(fits(23, 7)).toBe(true)
   })
 
   it('rejects steep, wet or blocked ground even when the family stays by the fire', () => {
