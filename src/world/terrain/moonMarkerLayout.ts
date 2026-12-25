@@ -35,6 +35,8 @@ const EYE_DROP = 0.255
 const ALPINE_HEIGHT = Math.sin(27 * Math.PI / 180)
 /** Metres of empty ground wanted between the stone and the edge of anything made. */
 const ALONE = 220
+/** How far below Alpine's middle the hills toward it must stay, as a slope: the whole disc shows, and a little sky. */
+const CLEAR_VIEW = 0.2
 const RING = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)] as const)
 const TRIES = 1600
 
@@ -70,10 +72,20 @@ export function moonMarkerSite(data: TerrainData): MoonMarkerSite | null {
     cost += (ROAD_DIST_CAP - roadDistance(data, x, z)) * 0.3
     if (!(cost < least)) continue
     const level = 1 / Math.hypot(toward[0], toward[2])
+    // No hill in front of Alpine. Only a spot that would win is looked at, and a clear view costs nothing.
+    cost += Math.max(0, skyline(ground, x, y, z, toward[0] * level, toward[2] * level) - toward[1] * level + CLEAR_VIEW) * 200
+    if (!(cost < least)) continue
     least = cost
     best = { x, y, z, dirX: toward[0] * level, dirZ: toward[2] * level }
   }
   return best
+}
+
+/** The steepest slope up to the ground that way, from a driver's eye at the stone. */
+function skyline(ground: HeightSampler, x: number, y: number, z: number, dirX: number, dirZ: number): number {
+  let steepest = -Infinity
+  for (let r = 16; r < 640; r += 4) steepest = Math.max(steepest, (ground.heightAt(x + dirX * r, z + dirZ * r) - y - 2) / r)
+  return steepest
 }
 
 /** Everything somebody built on this world, and its cave mouths, as discs. */

@@ -1,7 +1,7 @@
 /**
  * What a player would hit if this failed: two players in one room find the Moon's stone in
- * different places or not at all, its sign looks away from Alpine, it floats or lies buried,
- * a vehicle drives straight through it, or bots pile up against it (#1100).
+ * different places or not at all, its sign looks away from Alpine or into a hill that hides it,
+ * it floats or lies buried, a vehicle drives straight through it, or bots pile up against it (#1100).
  */
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -20,7 +20,8 @@ import { sharedTerrain } from './sharedTerrain'
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1) })
 
-const SEEDS = [553386, 219, 2]
+/** The public Moon, an ordinary one, and one whose stone once stood behind a hill. */
+const SEEDS = [553386, 219, 333409]
 const moon = (seed: number) => {
   applyPlanet('moon', seed)
   return sharedTerrain(seed, currentTerrainSettings())
@@ -33,10 +34,16 @@ it.each(SEEDS)('Moon %i has one stone, on the ground, facing Alpine at every hou
   solarCoordinates(site.x, site.z, data.size, sunSpatialScale.value, sunTilt.value, at)
   for (let hour = 0; hour < 24; hour++) {
     const now = 1_798_000_000 + hour / 24 * planetDayLength('moon')
-    const { direction } = surfaceSky('moon', now, hour, at.latitude * 180 / Math.PI, sunAzimuth.value, [0, 0, 0], at.longitude)
+    const { direction, radius } = surfaceSky('moon', now, hour, at.latitude * 180 / Math.PI, sunAzimuth.value, [0, 0, 0], at.longitude)
       .find(body => body.id === 'alpine')!
     const level = Math.hypot(direction[0], direction[2])
-    expect(direction[1], 'Alpine is up').toBeGreaterThan(0)
+    // From a driver's eye at the sign, the whole of Alpine stands clear of every hill toward it.
+    const foot = Math.tan(Math.asin(direction[1]) - radius)
+    for (let r = 16; r < 600; r += 8) {
+      const hill = (ground.heightAt(site.x + site.dirX * r, site.z + site.dirZ * r) - site.y - 2) / r
+      if (hill > foot) expect.fail(`a hill ${r} m away hides Alpine`)
+    }
+    expect(foot, 'Alpine is up').toBeGreaterThan(0)
     expect((direction[0] * site.dirX + direction[2] * site.dirZ) / level, 'the sign looks at Alpine').toBeCloseTo(1, 3)
   }
   // Its foot is in the ground all the way round, and it stands clear of it.

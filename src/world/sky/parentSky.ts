@@ -6,8 +6,9 @@
  *
  * A moon keeps one face to its planet, so from any one spot the planet never rises or sets. The
  * Sun and stars pass behind it while it waxes and wanes in place. Drive and it moves, as the Sun
- * does: overhead on the meridian the tile is centred on, on the horizon a quarter of the way
- * round, never up on the far half. Pure, so the ground can be laid out by the same rule.
+ * does: overhead on the meridian the tile is centred on, setting about a fifth of the way round
+ * (it is near, so the ground sees it lower than the moon's centre would), never up on the far half.
+ * Pure, so the ground can be laid out by the same rule.
  */
 import { sunDirection, type Vec3 } from './skyMath'
 
