@@ -21,7 +21,7 @@ import {
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
-import { landShadeHere } from '../weather/terrainShade'
+import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
@@ -542,7 +542,10 @@ class TerminatorSunLightNode extends DirectionalLightNode {
  * summed: this light, and the sky's reflection with it, so a sea in the planet's night does not
  * mirror the camera's day. With the gate off the share is 1 and it is three's HemisphereLight.
  */
-export class TerminatorSkyLight extends HemisphereLight {}
+export class TerminatorSkyLight extends HemisphereLight {
+  /** Whether hills shade this light (Environment.ts multiplies its colour by landSkylightHere). */
+  land = false
+}
 class TerminatorSkyLightNode extends HemisphereLightNode {
   static get type() { return 'TerminatorSkyLightNode' }
   private readonly dirVal = new Vector3(0, 1, 0)
@@ -567,9 +570,10 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     // occlusion, which three multiplies into the sky light and the sky reflection alike.
     occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder))))
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
-    // Rock, ground and low cover add a minimum of their own.
     if (followsDimLight(builder.material)) {
-      if (irradiance && !builder.material.userData.ownNightMinimum) irradiance.addAssign(dimMinimumLight())
+      const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
+      const least = irradiance ? dimMinimumLight(Boolean(builder.material.userData.ownNightMinimum), land ? landSkylightHere : null) : null
+      if (least) irradiance.addAssign(least)
       occlusion.mulAssign(dimGainHere(builder))
     }
     return undefined as never

@@ -3,8 +3,9 @@
  * apply it, so every lit opaque world surface follows it without knowing about it.
  */
 import { Vector2, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, diffuseColor, dot, float, max, pow, renderGroup, uniform, vec3 } from 'three/tsl'
+import { Fn, If, diffuseColor, dot, float, max, min, pow, renderGroup, uniform, vec3 } from 'three/tsl'
 import { nightGroundLightU, openGroundMinimumRadiance } from '../terrain/caves/skyAccessNodes'
+import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_LEAST, dimLight } from './dimLight'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -52,8 +53,20 @@ export function dimGainHere(builder: NodeBuilder): N {
 
 /**
  * The night's minimum as light, for everything that stands on the ground (irradiance): what the world's
- * ground would need to show its own minimum (#715), less what the night already gives it. As light it falls
- * on a tree's own paint and into its own shade, so needles stay darker than leaves and a crown keeps its form.
- * As the flat tone rock has, it turned a wood into grey cut-outs.
+ * ground, seen edge-on, would need to show its own minimum (#715), less what the night already gives it. As
+ * light it falls on a tree's own paint and into its own shade, so needles stay darker than leaves and a crown
+ * keeps its form; as the flat tone rock has, it turned a wood into grey cut-outs. Paint paler than the ground
+ * needs less of it for the same tone and gets less: the ground's whole share made aspens glow.
+ *
+ * `skyShare` is the share of the sky's light a hill's shadow leaves here (weather/terrainShade.ts), or null:
+ * the light that is really there is what the minimum is measured from, or shaded land dips before the night.
+ * Rock, ground and low cover (`ownMinimum`) emit their minimum as if in the open, so they get back only what
+ * the shade took of it.
  */
-export const dimMinimumLight = (): N => openGroundMinimumRadiance.div(dimU.y).sub(nightGroundLightU).max(0).mul(Math.PI)
+export function dimMinimumLight(ownMinimum: boolean, skyShare: N | null): N {
+  const here = skyShare ? nightGroundLightU.mul(skyShare) : nightGroundLightU
+  if (!ownMinimum) return openGroundMinimumRadiance.mul(CAVE_MIN_EDGE).div(dimReflectance(diffuseColor.rgb).max(dimU.y)).sub(here).max(0).mul(Math.PI)
+  if (!skyShare) return null
+  const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(CAVE_MIN_EDGE).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
+  return min(nightGroundLightU, need).sub(min(here, need)).mul(Math.PI)
+}

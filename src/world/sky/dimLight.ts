@@ -23,19 +23,19 @@ import { luminance, smoothstep, type RGB } from './skyMath'
 
 export const lightDimContrast = defineParam({
   id: 'light.dimContrast', label: 'Dusk and night: how far paint contrast is evened out', group: 'Light', scope: 'client',
-  default: 0.5, min: 0, max: 0.8, step: 0.05,
+  default: 0.25, min: 0, max: 0.8, step: 0.05,
 })
 
-/** Sun heights (sine) between which the rule fades in: none above about 11.5 degrees, all of it just under the horizon. */
+/** Sun heights (sine) between which the rule fades in: none above about 11.5 degrees, all of it at sunset. */
 export const DIM_FROM = 0.2
-export const DIM_FULL = -0.03
+export const DIM_FULL = 0
 /** The most and least a surface's light is multiplied by, so black paint does not turn grey nor snow go dull. */
 export const DIM_GAIN_MAX = 3
 export const DIM_GAIN_MIN = 0.5
 /** The least reflectance the rule reads, so pure black stays black. */
 export const DIM_LEAST = 1 / 256
 
-/** How much of the dim-light rule applies at a sun height: 0 by day, 1 from just after sunset through the night. */
+/** How much of the dim-light rule applies at a sun height: 0 by day, 1 from sunset through the night. */
 export function dimAmount(sunY: number): number {
   return Number.isFinite(sunY) ? smoothstep(DIM_FROM, DIM_FULL, sunY) : 0
 }
@@ -62,6 +62,16 @@ export const DIM_GROUND_SHARE = 0.5
 /** The world's reference reflectance from its ground palette (linear colours). */
 export function dimReference(groundLight: Readonly<RGB>, groundDark: Readonly<RGB>): number {
   return Math.max(0.01, DIM_GROUND_SHARE * 0.5 * (luminance(groundLight as RGB) + luminance(groundDark as RGB)))
+}
+
+/**
+ * The radiance a matt surface standing on the ground shows of the sky's light: its paint under the rule in
+ * `light` (radiance per reflectance), and never less than its share of `minimum`, the radiance of the ground's
+ * night minimum seen edge-on. The same arithmetic as dimMinimumLight (dimLightNodes.ts).
+ */
+export function dimShown(reflectance: number, light: number, minimum: number, reference: number, exponent: number): number {
+  const paint = reflectance * dimGain(reflectance, reference, exponent)
+  return paint * Math.max(light, minimum / Math.max(paint, reference))
 }
 
 /** Set once a frame by Environment.ts; read by dimLightNodes.ts. */

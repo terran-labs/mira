@@ -642,7 +642,8 @@ export function createEnvironment(
   const makeHemi = () => {
     const made = new TerminatorSkyLight(0xffffff, 0xffffff, 1)
     made.layers.enable(RIDE_HULL_LAYER)
-    if (landInGraph()) (made as unknown as { colorNode: unknown }).colorNode = (hemiSky as N).mul(landSkylightHere)
+    made.land = landInGraph()
+    if (made.land) (made as unknown as { colorNode: unknown }).colorNode = (hemiSky as N).mul(landSkylightHere)
     return made
   }
   let hemi = makeHemi()

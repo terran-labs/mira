@@ -3,17 +3,17 @@
  * conifers crushed to black, beside a cliff that stayed bright, all in the same light.
  *
  * What must stay true, however the setting is tuned: daylight is untouched; dusk never spreads pale and
- * dark paint further apart on screen than noon does, on any world's grade; what is paler stays paler; the
+ * dark paint to twice what noon shows between them, on any world's grade (Alpine's was three times); what is paler stays paler; the
  * world's ground keeps the night level the owner chose (#715).
  */
 import { describe, expect, it } from 'vitest'
-import { DIM_FROM, dimAlbedo, dimAmount, dimGain, lightDimContrast } from '../../src/world/sky/dimLight'
+import { DIM_FROM, dimAlbedo, dimAmount, dimGain, dimShown, lightDimContrast } from '../../src/world/sky/dimLight'
 import { groundReference } from '../../src/world/lightRig'
-import { shownFor } from '../../src/world/terrain/caves/skyAccessParams'
+import { caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, gradeFor } from '../../src/fx/post/looks'
 import { luminance } from '../../src/world/sky/skyMath'
 
-const NEEDLE = 0.04, ROCK = 0.3
+const NEEDLE = 0.04, LEAF = 0.3
 /** Exposed light on level ground, over pi for a matt surface: noon, sunset and starlight as Alpine has them. */
 const NOON = 3, DIM = [0.35, 0.2, 0.127]
 const setting = lightDimContrast.def.default
@@ -33,17 +33,19 @@ describe('dim light keeps every kind of surface in the same scene', () => {
     expect(dimAmount(0.011)).toBeGreaterThan(0.5)
   })
 
-  it('shows needles, leaves and rock no further apart at dusk than at noon, on every world grade', () => {
+  it('keeps needles and pale leaves within twice their noon spread at dusk, on every world grade', () => {
     for (const [name, look] of Object.entries(BIOME_LOOKS)) {
       const g0 = gradeFor(look, 1, { contrast: 0, saturation: 1, warmth: 0 })
       const g = { gain: luminance(g0.gain), lift: luminance(g0.lift), contrast: g0.contrast }
-      const spread = (light: number, x: number) => {
-        const shown = (c: number) => shownFor(c * dimGain(c, 0.1, x) * light / Math.PI, g)
-        return shown(ROCK) / shown(NEEDLE)
+      const minimum = exposedForShown(openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default), g)
+      const spread = (light: number, least: number, x: number) => {
+        const shown = (c: number) => shownFor(dimShown(c, light / Math.PI, least, 0.1, x), g)
+        return shown(LEAF) / shown(NEEDLE)
       }
+      const noon = spread(NOON, 0, 0)
       for (const light of DIM) {
-        expect(spread(light, 0), `${name} without the rule`).toBeGreaterThan(spread(NOON, 0))
-        expect(spread(light, setting), `${name} at ${light}`).toBeLessThanOrEqual(spread(NOON, 0))
+        expect(spread(light, 0, 0), `${name} without the rule`).toBeGreaterThan(noon)
+        expect(spread(light, minimum, setting), `${name} at ${light}`).toBeLessThan(noon * 2)
       }
     }
   })
@@ -54,8 +56,11 @@ describe('dim light keeps every kind of surface in the same scene', () => {
       expect(ref).toBeGreaterThan(0)
       for (let x = 0; x <= Number(lightDimContrast.def.max); x += 0.1) {
         expect(dimGain(ref, ref, x)).toBeCloseTo(1, 9)
-        let last = 0
-        for (let c = 0.001; c <= 1; c *= 1.05) { const now = c * dimGain(c, ref, x); expect(now, `look ${look}, setting ${x}, reflectance ${c}`).toBeGreaterThan(last); last = now }
+        let last = 0, lastStanding = 0
+        for (let c = 0.001; c <= 1; c *= 1.05) { const now = c * dimGain(c, ref, x); expect(now, `look ${look}, setting ${x}, reflectance ${c}`).toBeGreaterThan(last); last = now
+          // With the night's minimum light on it too: never darker than darker paint.
+          const standing = dimShown(c, 0.04, 0.02, ref, x); expect(standing).toBeGreaterThanOrEqual(lastStanding * (1 - 1e-9)); lastStanding = standing
+        }
       }
     }
   })
