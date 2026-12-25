@@ -166,6 +166,7 @@ checks = {
     'one whose pictures cannot be packed comes back, and what it made there stays': 'host' not in done[unread] and done[unread]['rc'] == 0 and read(n / 'mira-out/915-unread/look.png') == 'a picture from here\n'
         and len([p for p in (m / 'mira-out').glob('*/look.png') if not os.access(p, os.R_OK)]) == 1,
     'a process is a job\'s only when that can be proved, never by a number it once had': 'own [100, 101, 102, 103] [100, 104] [] [101, 107]' in there,
+    'a job there knows that it was lent': 'NEXUS_LENT' in read(m / 'saw.txt'),
     'a job there sees no token of the account': 'PATH' in read(m / 'saw.txt') and 'NEXUS_QUEUE_JOB' in read(m / 'saw.txt') and 'TOKEN' not in read(m / 'saw.txt'),
     'one that puts a link where its folder was comes back, and the place it points to is untouched': 'host' not in done[link] and done[link]['rc'] == 0 and read(m / 'keep/deep/file').strip() == 'safe',
     'a result that comes too late is dropped, and the log and the pictures made here stay as they are': read(n / 'late.txt').strip() == '1' and done.get(late, {}).get('rc') == 0 and 'host' not in done[late]

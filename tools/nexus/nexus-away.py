@@ -208,7 +208,7 @@ class Job:
             args = prepare(job, self.mark)
             self.log = places(self.mark)[0] / 'log.txt'
             # The last one keeps playwright's install from deleting browsers in this account's shared cache: another project's may be there.
-            env = {**{k: os.environ[k] for k in PASSED_ON if k in os.environ}, 'NEXUS_QUEUE_JOB': self.id, **({'NEXUS_FAST': '1'} if self.kind == 'run' else {}), 'PLAYWRIGHT_SKIP_BROWSER_GC': '1'}
+            env = {**{k: os.environ[k] for k in PASSED_ON if k in os.environ}, 'NEXUS_QUEUE_JOB': self.id, 'NEXUS_LENT': '1', **({'NEXUS_FAST': '1'} if self.kind == 'run' else {}), 'PLAYWRIGHT_SKIP_BROWSER_GC': '1'}
             low = ['nice', '-n', '10'] if self.kind == 'run' else []  # heavy.py adds ten more, and nineteen is the lowest there is
             with open(self.log, 'w') as out:
                 self.child = subprocess.Popen([*low, 'bash', str(HOME / f'mira-runner/nexus-{self.kind}.sh'), *args], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)

@@ -105,9 +105,10 @@ if [ "$SERVER" != none ]; then
 fi
 # Chrome is asked to draw on the graphics chip, also for a script that does not ask (nexus-chrome-exec). NEXUS_METAL=0 in the
 # command turns it off. Not in a run, which opens no browser, and not in a job added with --alone, whose numbers are compared
-# with older ones. A record that cannot be read counts as such a job. Another Mac has no records, and never gets one.
+# with older ones. A record that cannot be read counts as such a job. A job lent to another Mac has its record on Nexus, and one
+# added with --alone is never lent (nexus-away.py).
 lone() {
-  [ -d "$HOME/mira-queue/running" ] || return 1
+  [ -z "${NEXUS_LENT:-}" ] || return 1
   ! python3 -I -c 'import json, sys; sys.exit(bool(json.load(open(sys.argv[1])).get("alone")))' "$HOME/mira-queue/running/${NEXUS_QUEUE_JOB:-none}.json" 2>/dev/null
 }
 unset NEXUS_METAL; rm -f "$NEXUS_OUT/chrome-starts.log"
