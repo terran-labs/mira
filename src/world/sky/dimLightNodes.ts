@@ -4,7 +4,7 @@
  */
 import { Vector2, type Material, type NodeBuilder } from 'three/webgpu'
 import { Fn, If, diffuseColor, dot, float, max, min, normalView, pow, renderGroup, uniform, vec3 } from 'three/tsl'
-import { nightFaceLight, nightGroundLightU, openGroundMinimumRadiance, openGroundMinimumRise, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
+import { nightFaceLevel, nightFaceLight, nightGroundLightU, nightLightCounted, openGroundMinimumRadiance, openGroundMinimumRise, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_GROUND_PART, DIM_LEAST, dimLight } from './dimLight'
 
@@ -73,15 +73,16 @@ export function dimGainHere(builder: NodeBuilder): N {
  * level ground's, stood black beside a cliff that did not. Foliage (`userData.foliage`) is counted as level
  * ground, or every leaf in a crown would come up to the same tone and the crown would lose its form.
  * Rock, ground and low cover (`ownNightMinimum`) emit their minimum as if in the open, so they get back only what
- * the shade took of it.
+ * the shade took of it. Everything but foliage keeps part of its own light above the minimum where it is steep
+ * (light.nightFaceShape), or each dark side comes up to one flat tone.
  */
 export function dimMinimumLight(material: Material, skyShare: N | null): N {
   if (!material.userData.ownNightMinimum) {
-    const here = !material.userData.foliage ? nightFaceLight(normalView, skyShare) : skyShare ? nightGroundLightU.mul(skyShare) : nightGroundLightU
+    const here = !material.userData.foliage ? nightFaceLight(normalView, skyShare).mul(nightLightCounted(nightFaceLevel(normalView))) : skyShare ? nightGroundLightU.mul(skyShare) : nightGroundLightU
     return standingMinimumRadiance.div(dot(diffuseColor.rgb, WEIGHTS).mul(dimGainOf(diffuseColor.rgb, 1, gainMax(material))).max(dimU.y)).sub(here).max(0).mul(Math.PI)
   }
   if (!skyShare) return null
-  const open = nightFaceLight(normalView).toVar()
-  const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(CAVE_MIN_EDGE).mul(openGroundMinimumRise(dot(diffuseColor.rgb, WEIGHTS), normalView, open)).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
-  return min(open, need).sub(min(nightFaceLight(normalView, skyShare), need)).mul(Math.PI)
+  const open = nightFaceLight(normalView).toVar(), level = nightFaceLevel(normalView).toVar(), counted = nightLightCounted(level).toVar()
+  const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(CAVE_MIN_EDGE).mul(openGroundMinimumRise(dot(diffuseColor.rgb, WEIGHTS), level, open)).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
+  return min(open.mul(counted), need).sub(min(nightFaceLight(normalView, skyShare).mul(counted), need)).mul(Math.PI)
 }

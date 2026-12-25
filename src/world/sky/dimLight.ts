@@ -69,11 +69,12 @@ export function dimReference(groundLight: Readonly<RGB>, groundDark: Readonly<RG
 /**
  * The radiance a matt surface standing on the ground shows of the sky's light: its paint under the rule in
  * `light` (radiance per reflectance), and never less than its share of `minimum`, the radiance of the ground's
- * night minimum seen edge-on. The same arithmetic as dimMinimumLight (dimLightNodes.ts).
+ * night minimum seen edge-on. `kept` is the share of its own light a steep face keeps above that (nightKeptOnFace,
+ * skyAccessParams.ts). The same arithmetic as dimMinimumLight (dimLightNodes.ts).
  */
-export function dimShown(reflectance: number, light: number, minimum: number, reference: number, exponent: number): number {
+export function dimShown(reflectance: number, light: number, minimum: number, reference: number, exponent: number, kept = 0): number {
   const paint = reflectance * dimGain(reflectance, reference, exponent)
-  return paint * Math.max(light, minimum / Math.max(paint, reference))
+  return paint * Math.max(light, minimum / Math.max(paint, reference) + kept * light)
 }
 
 /** Set once a frame by Environment.ts; read by dimLightNodes.ts. */
