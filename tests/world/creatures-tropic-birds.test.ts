@@ -15,11 +15,13 @@ import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunWhere } from '../../src/world/sky/sunWhere'
+import { fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -53,6 +55,14 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
     expect(ground.upAt(s.x, s.z)).toBeGreaterThanOrEqual(Math.cos(Math.PI / 30))
     expect(structures.overlaps(s.x, s.z, 1)).toBe(false)
     expect(ctx.clear(s.x, s.z, 1)).toBe(true)
+  }
+  const { canopy } = tropicFloraAt(data, p.sea)
+  const ferns = fernSites(ctx.sampler).flat()
+  for (const point of [...p.pair, p.perch, p.park]) {
+    const room = point === p.park ? 4 : 1
+    const gap = (s: { x: number; z: number }) => wrapDistance(s.x, s.z, point.x, point.z, data.size) - room
+    expect(canopy.every(s => gap(s) >= s.scale * (s.kind === 'sunscroll' ? 4.6 : .85))).toBe(true)
+    expect(ferns.every(s => gap(s) >= s.scale * 2.3)).toBe(true)
   }
   for (const s of p.pair) {
     const x = wrapDelta(s.x, p.park.x, data.size), z = wrapDelta(s.z, p.park.z, data.size)

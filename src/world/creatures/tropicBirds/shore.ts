@@ -1,8 +1,10 @@
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
+import { fernSites } from '../../terrain/ArchipelagoFerns'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../../terrain/spawn'
+import { tropicFloraAt } from '../../terrain/tropicFlora/tropicLayout'
 import { plantClearance } from '../plantClearance'
 import type { WorldFaunaContext } from '../worldFauna'
 
@@ -31,9 +33,18 @@ export const circuit = 12
  * the collider triangles, independent of the waves, the clock and draw quality. */
 export function findShore(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear' | 'plants'>, sea: number): Shore | undefined {
   const { data, sampler } = ctx
+  if (data.settings.dry > 0) return
   const { size, cell } = data
   const start = materializationPointOf(sampler)
   const structures = structuralOccupancy(data)
+  // The forest index omits the Tropic canopy. Include the prop roots
+  // at the ends of the fig's boughs and the full spread of the ferns.
+  const flora = tropicFloraAt(data, sea)
+  const reserve = (x: number, z: number, radius: number) =>
+    structures.register({ x, z, radius, clearance: 0, category: 'plant' })
+  for (const site of flora.canopy) reserve(site.x, site.z, 7.7 * site.scale)
+  for (const site of flora.lagoon) reserve(site.x, site.z, site.radius)
+  for (const grove of fernSites(sampler)) for (const f of grove) reserve(f.x, f.z, 2.7 * f.scale)
   const plants = plantClearance(size, ctx.plants ?? [], 'reach')
   const open = (x: number, z: number, r: number) =>
     !structures.overlaps(x, z, r) && plants.circle(x, z, r) && (ctx.clear?.(x, z, r) ?? true)
