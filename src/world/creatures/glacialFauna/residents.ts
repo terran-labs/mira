@@ -221,16 +221,16 @@ export class Residents {
    * one is due. `now` is the clock `watch` was given. With `frozen` nothing new is decided.
    */
   advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
-    if (one.kind === 'bear') return this.sample(one, shown, now, people, vehicles, frozen)
-    // Sample the whole family on the first request, independent of draw order.
-    const bit = 1 << one.index
-    if (this.frame !== shown || (this.sampled & bit)) {
-      this.frame = shown
-      this.sampled = 0
-      for (const walker of this.yeti) this.sample(walker, shown, now, people, vehicles, frozen)
+    this.sample(one, shown, now, people, vehicles, frozen)
+    if (one.kind !== 'yeti') return
+    // The renderer samples the entire family before driving any rig. A tool
+    // inspecting just one resident must not book trips for the other nine.
+    if (this.frame !== shown) { this.frame = shown; this.sampled = 0 }
+    this.sampled |= 1 << one.index
+    if (this.sampled === (1 << this.yeti.length) - 1) {
       this.separate(shown)
+      this.sampled = 0
     }
-    this.sampled |= bit
   }
 
   private sample(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen: boolean) {

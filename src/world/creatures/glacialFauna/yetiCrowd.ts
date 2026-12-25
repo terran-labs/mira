@@ -2,17 +2,24 @@ import { settlePose } from '../pose'
 import type { Resident } from './residents'
 import { YETI_FAMILY, YETI_RIDER } from './yetiSpecies'
 
+function walkSpeed({ member }: Resident) {
+  let speed = 0
+  for (const leg of member.legs) if (!leg.still) speed = Math.max(speed, leg.speed)
+  return speed || member.spec.species.walk.speed * member.spec.scale
+}
+
 function walker(one: Resident) {
   const { species, scale } = one.member.spec
   return {
     one, radius: species.radius * scale,
-    x: 0, z: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
+    legs: one.member.legs, pace: walkSpeed(one),
+    x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
     steerX: 0, steerZ: 0,
     prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false })),
   }
 }
 type Walker = ReturnType<typeof walker>
-type Disc = Pick<Walker, 'x' | 'z' | 'radius'>
+type Disc = Pick<Walker, 'x' | 'z' | 'oldX' | 'oldZ' | 'radius'>
 
 /** Predict the nearest pass on the two intended tracks. The family uses a
  * single unwrapped map. Choose opposite sides of the relative track, splitting
@@ -40,13 +47,13 @@ function steer(a: Walker, b: Walker) {
 
 /** Keep a planted print fixed. Blend the detour into each airborne foot
  * independently, leaving the original stride, lift and turn timing intact. */
-function plant(w: Walker, continuous: boolean) {
+function plant(w: Walker, dt: number) {
   const { one } = w, { pose, member, ground } = one
   const dx = w.x - pose.x, dz = w.z - pose.z
   pose.x = w.x; pose.z = w.z
   for (let i = 0; i < pose.feet.length; i++) {
     const foot = pose.feet[i], print = w.prints[i]
-    if (!continuous || (foot.stance && print.swing)) {
+    if (dt < 0 || (foot.stance && print.swing)) {
       print.x = dx; print.z = dz
     }
     print.swing = !foot.stance
@@ -55,10 +62,11 @@ function plant(w: Walker, continuous: boolean) {
     foot.z += print.z + (dz - print.z) * t
     foot.y = ground(foot.x, foot.z) + foot.lift
   }
-  if (continuous) {
+  if (dt >= 0) {
     const angle = Math.atan2(w.hx * pose.hz - w.hz * pose.hx, w.hx * pose.hx + w.hz * pose.hz)
-    if (Math.abs(angle) > .09) {
-      const turn = Math.sign(angle) * .09
+    const limit = Math.min(.1, 4.8 * dt)
+    if (Math.abs(angle) > limit) {
+      const turn = Math.sign(angle) * limit
       pose.hx = w.hx * Math.cos(turn) - w.hz * Math.sin(turn)
       pose.hz = w.hz * Math.cos(turn) + w.hx * Math.sin(turn)
     }
@@ -73,7 +81,7 @@ function plant(w: Walker, continuous: boolean) {
 export function yetiCrowd(family: readonly Resident[]) {
   const walkers = family.map(walker)
   const carrier = walkers.find(w => YETI_FAMILY[w.one.index].carries)
-  const baby = { x: 0, z: 0, radius: YETI_RIDER.scale * YETI_RIDER.species.radius }
+  const baby = { x: 0, z: 0, oldX: 0, oldZ: 0, radius: YETI_RIDER.scale * YETI_RIDER.species.radius }
   const order = walkers.slice()
   const discs: Disc[] = []
   let last = NaN
@@ -82,6 +90,8 @@ export function yetiCrowd(family: readonly Resident[]) {
     last = shown
     for (const w of walkers) {
       const p = w.one.pose
+      if (w.legs !== w.one.member.legs) { w.legs = w.one.member.legs; w.pace = walkSpeed(w.one) }
+      w.oldX = w.x; w.oldZ = w.z
       w.vx = continuous && dt ? (p.x - w.rawX) / dt : 0
       w.vz = continuous && dt ? (p.z - w.rawZ) / dt : 0
       w.rawX = p.x; w.rawZ = p.z
@@ -96,48 +106,58 @@ export function yetiCrowd(family: readonly Resident[]) {
       const p = carrier.one.pose, scale = carrier.one.member.spec.scale
       baby.x = p.x + (.57 * p.hx - .95 * p.hz) * scale
       baby.z = p.z + (.57 * p.hz + .95 * p.hx) * scale
+      baby.oldX = baby.x; baby.oldZ = baby.z
       discs.push(baby)
     }
     order.sort((a, b) => Number(a.one.pose.moving) - Number(b.one.pose.moving) ||
       Number(!!a.one.trip) - Number(!!b.one.trip) || a.one.index - b.one.index)
+    const first = discs.length
     discs.push(...order)
-    for (let i = discs.length - order.length; i < discs.length; i++) {
-      const w = discs[i] as Walker
+    for (let i = 0; i < order.length; i++) {
+      const w = order[i]
+      const speed = Math.hypot(w.vx, w.vz)
+      const step = dt * Math.min(w.pace, speed + .46)
       let x = w.rawX + w.steerX, z = w.rawZ + w.steerZ
-      if (continuous) {
-        // Limit the change of course, even when a detour ends on a bend.
-        const dx = x - w.x, dz = z - w.z
-        const step = dt * Math.min(.94, Math.hypot(w.vx, w.vz) + .46)
-        const fraction = Math.min(1, step / (Math.hypot(dx, dz) || 1))
-        x = w.x + dx * fraction; z = w.z + dz * fraction
-      }
       // Earlier walkers have committed. Later ones still own their previous
       // position, so every walker can always yield by staying put.
-      const count = continuous ? discs.length : i
+      const count = continuous ? discs.length : first + i
       for (let pass = 0; ; pass++) {
+        if (continuous) {
+          const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz)
+          if (d > step) { x = w.x + dx * step / d; z = w.z + dz * step / d }
+        }
         let clear = true
         for (let j = 0; j < count; j++) {
-          if (i === j) continue
-          const b = discs[j], reach = w.radius + b.radius
+          const b = discs[j]
+          if (b === w) continue
+          const reach = w.radius + b.radius
           const dx = x - b.x, dz = z - b.z
-          if (dx * dx + dz * dz >= reach * reach) continue
+          if (dx * dx + dz * dz > (reach + .6) ** 2) continue
+          const nx = continuous ? w.oldX - b.oldX : dx
+          const nz = continuous ? w.oldZ - b.oldZ : dz
+          const d = Math.hypot(nx, nz)
+          const ux = d ? nx / d : 1, uz = d ? nz / d : 0
+          const depth = reach - (ux * dx + uz * dz)
+          if (depth <= 0) continue
           clear = false
-          const d = Math.hypot(dx, dz)
-          const push = reach + .00001 - d
-          x += d ? push * dx / d : push
-          z += d ? push * dz / d : 0
+          x += ux * (depth + .00001); z += uz * (depth + .00001)
         }
         if (clear) break
         if (pass === 7) {
-          if (continuous && !discs.includes(baby)) { x = w.x; z = w.z; break }
-          // Joining in a crowd has no previous frame. Move along a free ray.
-          x = w.rawX; z = w.rawZ
-          for (let j = 0; j < count; j++) if (i !== j) x = Math.max(x, discs[j].x + discs[j].radius + w.radius + .00001)
+          if (continuous) { x = w.x; z = w.z; break }
+          // At a clock seek there is no previous position. Find the first
+          // clear spot near the desired centre if wedged between two sitters.
+          for (let k = 1; ; k++) {
+            const r = .1 * Math.sqrt(k)
+            x = w.rawX + r * Math.cos(k * 2.4)
+            z = w.rawZ + r * Math.sin(k * 2.4)
+            if (discs.slice(0, count).every(b => Math.hypot(x - b.x, z - b.z) > w.radius + b.radius)) break
+          }
           break
         }
       }
       w.x = x; w.z = z
-      plant(w, continuous)
+      plant(w, continuous ? dt : -1)
     }
   }
 }

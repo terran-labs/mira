@@ -2,7 +2,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { LEVIATHAN_ENVELOPE } from '../../architecture/grammar'
 import { chassisGap } from '../../terrain/sceneryContact'
-import { legOn, type CreatureMember, type CreaturePath } from '../plan'
+import { legOn, type CreatureGroup, type CreatureMember, type CreaturePath } from '../plan'
 import { pathSeat, settlePose, walkPose } from '../pose'
 import type { ShieldBounce } from '../shield'
 import type { Resident } from './residents'
@@ -17,6 +17,8 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   const across = dx * a.z - dz * a.x, along = dx * a.x + dz * a.z
   if (Math.abs(across) > 3) return
   const side = Math.sign(across)
+  // The elder's spare must also clear the neighbour's normal seat while
+  // the neighbour is still turning or returning from a trip.
   const [u, v] = along > 0 ? [3.55, 2.72] : Math.abs(across) < 2 ? [3.41, -3.60] : [4.34, -1.99]
   const x = side * u * a.z + v * a.x - dx, z = v * a.z - side * u * a.x - dz
   const length = Math.hypot(x, z), n = 1 + Math.ceil(length / .05)
@@ -39,7 +41,7 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
  * whole round. Reserve both while someone greets a driver or steps away.
  * Apply this to the trip grid after planning the round, so local trips and
  * room proposals (including replays) all reject the same unsafe stops. */
-export function reserveSeats(site: YetiGathering, group: import('../plan').CreatureGroup) {
+export function reserveSeats(site: YetiGathering, group: CreatureGroup) {
   const grid = group.grid
   if (!grid) return
   const slots = group.members.map((member, i) => {
