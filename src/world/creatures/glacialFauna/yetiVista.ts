@@ -4,13 +4,60 @@
  * Pure deterministic math on the generated terrain and world-scoped defaults only: never reads
  * client graphics settings, so every player in a room settles the family in the exact same meadow.
  */
-import { wrapDelta } from '../../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { spaceBaseTop } from '../../architecture/baseFootprint'
+import type { HeightSampler } from '../../terrain/sampler'
 import { curveParam } from '../../curveParam'
 
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField, type GlacialFieldPhases } from '../../terrain/glacialFields'
 
+
+/** Metres between the flood's nodes: wide enough to be quick, narrow enough to find a pass. */
+const FLOOD_STEP = 8
+/** The steepest a vehicle is asked to climb to reach a home, rise over run. */
+export const DRIVE_SLOPE = .5
+/** What can be driven to from the pad: a node per FLOOD_STEP metres, 1 where a vehicle can get. */
+export interface Reach { n: number; step: number; half: number; open: Uint8Array }
+
+/** The ground a vehicle or a bear meets: the land, or the top of the frozen sea, whichever is higher. */
+export const iceOrLand = (h: number) => h > SEA_LEVEL ? h : SEA_LEVEL
+
+export function drivableReach(data: TerrainData, sampler: HeightSampler): Reach {
+  const half = data.size / 2, n = Math.max(8, Math.floor(data.size / FLOOD_STEP)), step = data.size / n
+  const height = new Float32Array(n * n)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) height[j * n + i] = iceOrLand(sampler.heightAt(-half + (i + .5) * step, -half + (j + .5) * step))
+  const open = new Uint8Array(n * n)
+  const start = data.layout.spawns[0] ?? { x: 0, z: 0 }
+  const at = (x: number, z: number) => {
+    const i = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(x, data.size) + half) / step)))
+    const j = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(z, data.size) + half) / step)))
+    return j * n + i
+  }
+  const queue = new Int32Array(n * n)
+  let head = 0, tail = 0
+  queue[tail++] = at(start.x, start.z)
+  open[queue[0]] = 1
+  const most = DRIVE_SLOPE * step
+  while (head < tail) {
+    const k = queue[head++], i = k % n, j = (k - i) / n
+    // The world wraps, so a node on one edge neighbours the one on the other.
+    for (let d = 0; d < 4; d++) {
+      const ni = (i + (d === 0 ? 1 : d === 1 ? n - 1 : 0)) % n, nj = (j + (d === 2 ? 1 : d === 3 ? n - 1 : 0)) % n
+      const m = nj * n + ni
+      if (open[m] || Math.abs(height[m] - height[k]) > most) continue
+      open[m] = 1
+      queue[tail++] = m
+    }
+  }
+  return { n, step, half, open }
+}
+
+export function reachable(reach: Reach, size: number, x: number, z: number): boolean {
+  const i = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(x, size) + reach.half) / reach.step)))
+  const j = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(z, size) + reach.half) / reach.step)))
+  return reach.open[j * reach.n + i] === 1
+}
 
 /** Minimum edge-to-edge clearance (m) from secondary architectures (launch ramps, overlooks, kickers). */
 export const YETI_ARCH_CLEAR = 160

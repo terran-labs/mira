@@ -30,10 +30,9 @@ import type { HeightSampler } from '../../terrain/sampler'
 import { leadsNear, nearestLead, RAGGED_AMP, type LeadPlan, type LeadPoint } from '../../terrain/seaLeads'
 import { BEAR_HOME_RADIUS } from './bearFamily'
 
-/** Metres between the flood's nodes: wide enough to be quick, narrow enough to find a pass. */
-const FLOOD_STEP = 8
-/** The steepest a vehicle is asked to climb to reach a home, rise over run. */
-export const DRIVE_SLOPE = .5
+import { drivableReach, iceOrLand, reachable, type Reach } from './yetiVista'
+export { DRIVE_SLOPE, drivableReach, iceOrLand, reachable, type Reach } from './yetiVista'
+
 /** Homes keep this far from the arrival pad, metres: nobody materialises into a family. */
 export const RESIDENT_PAD_CLEAR = 150
 /** The bears keep this far from the Yeti, and from each other, metres. */
@@ -47,48 +46,6 @@ const LEAD_MATTERS = BEAR_HOME_RADIUS + 20
 
 type Clear = (x: number, z: number, radius: number) => boolean
 export interface ResidentHome { x: number; z: number; kind: 'cave' | 'bowl' | 'open' | 'shore'; group: CreatureGroup; spec: GroupSpec }
-
-/** What can be driven to from the pad: a node per FLOOD_STEP metres, 1 where a vehicle can get. */
-export interface Reach { n: number; step: number; half: number; open: Uint8Array }
-
-/** The ground a vehicle or a bear meets: the land, or the top of the frozen sea, whichever is higher. */
-export const iceOrLand = (h: number) => h > SEA_LEVEL ? h : SEA_LEVEL
-
-export function drivableReach(data: TerrainData, sampler: HeightSampler): Reach {
-  const half = data.size / 2, n = Math.max(8, Math.floor(data.size / FLOOD_STEP)), step = data.size / n
-  const height = new Float32Array(n * n)
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) height[j * n + i] = iceOrLand(sampler.heightAt(-half + (i + .5) * step, -half + (j + .5) * step))
-  const open = new Uint8Array(n * n)
-  const start = data.layout.spawns[0] ?? { x: 0, z: 0 }
-  const at = (x: number, z: number) => {
-    const i = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(x, data.size) + half) / step)))
-    const j = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(z, data.size) + half) / step)))
-    return j * n + i
-  }
-  const queue = new Int32Array(n * n)
-  let head = 0, tail = 0
-  queue[tail++] = at(start.x, start.z)
-  open[queue[0]] = 1
-  const most = DRIVE_SLOPE * step
-  while (head < tail) {
-    const k = queue[head++], i = k % n, j = (k - i) / n
-    // The world wraps, so a node on one edge neighbours the one on the other.
-    for (let d = 0; d < 4; d++) {
-      const ni = (i + (d === 0 ? 1 : d === 1 ? n - 1 : 0)) % n, nj = (j + (d === 2 ? 1 : d === 3 ? n - 1 : 0)) % n
-      const m = nj * n + ni
-      if (open[m] || Math.abs(height[m] - height[k]) > most) continue
-      open[m] = 1
-      queue[tail++] = m
-    }
-  }
-  return { n, step, half, open }
-}
-
-export function reachable(reach: Reach, size: number, x: number, z: number): boolean {
-  const i = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(x, size) + reach.half) / reach.step)))
-  const j = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(z, size) + reach.half) / reach.step)))
-  return reach.open[j * reach.n + i] === 1
-}
 
 /** Eight ways round a point. */
 const ROUND = [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]] as const

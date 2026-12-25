@@ -11,14 +11,14 @@
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { SEA_LEVEL, type TerrainData } from '../generate'
-import { evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
+import { drivableReach, reachable, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { smoothstep } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import {
   type CavernChamber, type CavernPlacement, type CavernSkylight, type YetiCaveSanctuary,
-  centreline, floorAt, isSpringOutlet, toWorld, tunnelEndS,
+  centreline, floorAt, groundBefore, isSpringOutlet, toWorld, tunnelEndS,
 } from './cavernShape'
 import { recomputeCavernBounds } from './hillsideBurrows'
 import { isSeaCavern } from './seaCaveLayout'
@@ -55,44 +55,6 @@ export function isDryGlacialHomeCandidate(c: CavernPlacement): boolean {
 /** Find the cavern upgraded as the Glacial Yeti home sanctuary, if any. */
 export function findYetiHomeCavern(data: Pick<TerrainData, 'caverns'>): CavernPlacement | undefined {
   return data.caverns?.find(c => Boolean(c.yetiSanctuary))
-}
-
-/** Coarse drivable reachability flood from spawn[0] across land and frozen sea (matching habitat.ts). */
-function computeReachableGrid(data: TerrainData, sampler: HeightSampler) {
-  const step = 8, half = data.size / 2
-  const n = Math.max(8, Math.floor(data.size / step))
-  const cellStep = data.size / n
-  const height = new Float32Array(n * n)
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const h = sampler.heightAt(-half + (i + 0.5) * cellStep, -half + (j + 0.5) * cellStep)
-      height[j * n + i] = h > SEA_LEVEL ? h : SEA_LEVEL
-    }
-  }
-  const open = new Uint8Array(n * n)
-  const start = data.layout.spawns[0] ?? { x: 0, z: 0 }
-  const at = (x: number, z: number) => {
-    const i = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(x, data.size) + half) / cellStep)))
-    const j = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(z, data.size) + half) / cellStep)))
-    return j * n + i
-  }
-  const queue = new Int32Array(n * n)
-  let head = 0, tail = 0
-  queue[tail++] = at(start.x, start.z)
-  open[queue[0]] = 1
-  const most = 0.5 * cellStep
-  while (head < tail) {
-    const k = queue[head++], i = k % n, j = (k - i) / n
-    for (let d = 0; d < 4; d++) {
-      const ni = (i + (d === 0 ? 1 : d === 1 ? n - 1 : 0)) % n
-      const nj = (j + (d === 2 ? 1 : d === 3 ? n - 1 : 0)) % n
-      const m = nj * n + ni
-      if (open[m] || Math.abs(height[m] - height[k]) > most) continue
-      open[m] = 1
-      queue[tail++] = m
-    }
-  }
-  return (x: number, z: number) => open[at(x, z)] === 1
 }
 
 function gridRoadDist(data: TerrainData, x: number, z: number): number {
@@ -153,7 +115,7 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
       const view = scoreCampVista(data, land, { x, y, z }, { x: outX, z: outZ })
       // A cave without a perfect vista still gets the safest available yard.
       if (Math.abs(angle) > 1 && (!meadow.spaceBase || view < 4)) continue
-      const framing = Number.isFinite(view) ? view : -100 + Math.min(gap.archEdge, gap.monumentEdge) * .1
+      const framing = Number.isFinite(view) ? view : -400 + Math.min(gap.archEdge, gap.monumentEdge) * .1
       const score = (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
       if (!winner || score > winner.score) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score }
     }
@@ -162,7 +124,7 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
 }
 
 /** A meadow is useful only if the same mountainside can cover a vault. */
-export function planVillageHall(data: TerrainData, cleanSampler: HeightSampler, c: CavernPlacement) {
+export function planVillageHall(data: TerrainData, cleanSampler: Pick<HeightSampler, 'heightAt'>, c: CavernPlacement) {
   const half = data.size / 2
   const w = { x: 0, z: 0 }
   const minS = Math.max(24, Math.ceil(c.portal) + 14)
@@ -349,7 +311,7 @@ export function upgradeGlacialYetiHomeCave(
   if (!data.settings.yetiCavern || data.settings.look !== LOOK_GLACIAL || !data.settings.caves || placed.length === 0) return null
 
   const sampler = new HeightSampler(data)
-  const isReachable = computeReachableGrid(data, sampler)
+  const reach = drivableReach(data, sampler)
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
   const w = { x: 0, z: 0 }
 
@@ -357,7 +319,7 @@ export function upgradeGlacialYetiHomeCave(
   const dry = placed.filter(isDryGlacialHomeCandidate).flatMap(c => {
     const terrace = bestWelcomeMeadow(data, sampler, c)
     if (!terrace || Math.hypot(wrapDelta(terrace.x, pad.x, data.size), wrapDelta(terrace.z, pad.z, data.size)) < MIN_PAD_DIST) return []
-    return [{ c, terrace, score: terrace.score + (isReachable(terrace.x, terrace.z) ? 0 : -200) }]
+    return [{ c, terrace, score: terrace.score + (reachable(reach, data.size, terrace.x, terrace.z) ? 0 : -200) }]
   }).sort((a, b) => b.score - a.score)
 
   if (dry.length === 0) return null
@@ -366,11 +328,10 @@ export function upgradeGlacialYetiHomeCave(
   // guaranteed strictly the largest cave opening on the planet.
   for (const candidate of dry) {
     const c = candidate.c
-    // Restore pre-carve ground before measuring overburden and upgrading so heights are clean.
-    const savedGround = c.ground
-    const hadGround = savedGround.heights.length > 0
-    if (hadGround) restoreGroundPatch(data, c)
-    const cleanSampler = new HeightSampler(data)
+    // Read the saved roof directly. Rejected candidates must never change the heightfield.
+    const cleanSampler = c.ground.heights.length
+      ? { heightAt: (x: number, z: number) => groundBefore(c, data.cell, data.size / 2, x, z) }
+      : sampler
 
     const maxOtherArea = placed.reduce(
       (best, o) => (o === c || !isDryGlacialHomeCandidate(o) ? best : Math.max(best, cavernOpeningArea(o))),
@@ -381,11 +342,8 @@ export function upgradeGlacialYetiHomeCave(
     //    close inside the mouth so the warm firelight, huts, and chimney read from outside and
     //    players drive straight in from the welcome camp.
     const bestHall = planVillageHall(data, cleanSampler, c)
-    if (!bestHall) {
-      if (hadGround) carve(data, c)
-      continue
-    }
-
+    if (!bestHall) continue
+    restoreGroundPatch(data, c)
     const terrace = candidate.terrace
 
     // 3. Enlarge the cave mouth & throat into the single largest cave opening on Glacial.
@@ -436,7 +394,14 @@ export function upgradeGlacialYetiHomeCave(
       height: bestHall.hallHeight,
       cathedral: bestHall.hallHeight >= 16,
     }
-    c.chambers = [hallChamber, ...(c.chambers ?? [])]
+    // A pillar from the old chamber can narrow the vent after its air has
+    // been carved. Remove only supports inside the new inhabited vault.
+    const chambers = (c.chambers ?? []).map(ch => {
+      const p = ch.pillar
+      if (!p || Math.hypot((p.s - hallChamber.s) / hallChamber.radiusLong, (p.t - hallChamber.t) / hallChamber.radiusWide) > 1.2) return ch
+      return { ...ch, pillar: undefined }
+    })
+    c.chambers = [hallChamber, ...chambers]
 
     const chimney: CavernSkylight = {
       funnel: 5.5,

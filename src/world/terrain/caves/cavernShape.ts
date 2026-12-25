@@ -523,7 +523,7 @@ const pillarCache = new WeakMap<CavernPlacement, { key: string; at: { s: number;
  * through-cave's pillars stand on its flanks, clear of the lane by construction.
  */
 export function chamberPillarLocal(c: CavernPlacement): { s: number; t: number } | null {
-  if (!hasChamber(c) || isBurrow(c)) return null
+  if (!hasChamber(c) || isBurrow(c) || c.yetiSanctuary) return null
   if (c.through) {
     const cs = chamberCentreS(c)
     const sideSign = Math.sign(c.bend || 1)
@@ -1190,7 +1190,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
       const pillar = 1.9 + 2.6 * flare * flare + 0.5 * noise3(s * 0.2, y * 0.16, t * 0.2, c.seed + 311) - pr
       cavity = smoothMax(cavity, pillar, 2)
     }
-    if (c.through && c.chamberWide >= 14) {
+    if (c.through && !c.yetiSanctuary && c.chamberWide >= 14) {
       const ps2 = s - (cs - c.chamberLong * 0.20)
       const pt2 = t - (ct + sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.58))
       const pr2b = ps2 * ps2 + pt2 * pt2
@@ -1435,7 +1435,7 @@ export function rockFieldColumn(
   const nearPillar = withChamber && pr2 < 81
   const pr = nearPillar ? Math.sqrt(pr2) : 0
 
-  const hasSecondPillar = withChamber && !!c.through && c.chamberWide >= 14
+  const hasSecondPillar = withChamber && !!c.through && !c.yetiSanctuary && c.chamberWide >= 14
   const ps2 = hasSecondPillar ? s - (cs - c.chamberLong * 0.20) : 100
   const pt2 = hasSecondPillar ? t - (ct + sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.58)) : 100
   const pr2b = ps2 * ps2 + pt2 * pt2

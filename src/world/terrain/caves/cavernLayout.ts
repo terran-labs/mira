@@ -28,6 +28,7 @@ import {
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
+import { drivableReach, reachable } from '../../creatures/glacialFauna/yetiVista'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { bestWelcomeMeadow, planVillageHall, upgradeGlacialYetiHomeCave } from './yetiHomeCave'
 
@@ -156,7 +157,8 @@ export function findCavernSite(data: TerrainData, existing: readonly CavernPlace
   let best: CavernPlacement | null = null
   let bestScore = Infinity
   const village = data.settings.look === LOOK_GLACIAL && data.settings.yetiCavern === 1
-  const STEP = village ? 10 : 20
+  const STEP = village ? 8 : 20
+  const reach = village ? drivableReach(data, s) : undefined
 
   const bend = ((seed >>> 3) & 1 ? 1 : -1) * SHAPE.bend
   const maxG = data.layout.summitHeight * 0.6
@@ -244,9 +246,12 @@ export function findCavernSite(data: TerrainData, existing: readonly CavernPlace
         score += dist - 150 * ((dx * cand.dirX + dz * cand.dirZ) / (dist || 1))
       }
       // The usual pad-facing choice can discard the only hillside facing a base.
-      if (village) {
+      if (reach) {
         const meadow = bestWelcomeMeadow(data, s, cand)
-        if (meadow && planVillageHall(data, s, cand)) score = -10000 - meadow.score
+        if (meadow && planVillageHall(data, s, cand)) {
+          score = -10000 - meadow.score
+          if (!reachable(reach, data.size, meadow.x, meadow.z)) score += 200
+        }
       }
       if (score < bestScore) {
         bestScore = score

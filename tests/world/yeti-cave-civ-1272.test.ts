@@ -20,7 +20,7 @@ import { planCaveVillagers } from '../../src/world/creatures/glacialFauna/caveVi
 import { newCreaturePose } from '../../src/world/creatures/pose'
 import { surveyResidents, yetiHome } from '../../src/world/creatures/glacialFauna/habitat'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
-import { yetiGroup } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { YETI_HOME_RADIUS, yetiGroup } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import {
@@ -89,11 +89,11 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     const home = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, 1))
     expect(home).toBeDefined()
     expect(home!.kind).toBe('cave')
-    expect(Math.hypot(home!.x - yc!.x, home!.z - yc!.z)).toBeLessThan(80)
+    expect(Math.hypot(home!.x - sanctuary.terraceX, home!.z - sanctuary.terraceZ)).toBeLessThan(YETI_HOME_RADIUS)
 
     const plans = planResidents(data, sampler, 1)
     expect(plans.gathering).toBeDefined()
-    expect(Math.hypot(plans.gathering!.hearth.x - yc!.x, plans.gathering!.hearth.z - yc!.z)).toBeLessThan(100)
+    expect(Math.hypot(plans.gathering!.hearth.x - yc!.x, plans.gathering!.hearth.z - yc!.z)).toBeLessThanOrEqual(61)
   }, 60_000)
 
   it('meshes the natural rock chimney cleanly through HoleSkin, admits sky light, and keeps the interior floor drivable on public Glacial (526290)', () => {
