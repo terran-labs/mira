@@ -25,6 +25,7 @@ function fakeTrain(dir) {
   for (const f of ['ship.sh', 'accepted.mjs', 'unshipped-report.mjs', 'ship-dry.mjs', 'release.sh', 'cloudflare-token.sh', 'smoke-run.sh', 'lib/legacy-env.sh', 'lib/hidden-failures.mjs', 'lib/lost-work.mjs']) copyFileSync(join(HERE, f), join(repo, 'tools', f))
   writeFileSync(join(repo, 'tools/release-notes.mjs'), "console.log(process.argv[2] === 'next' ? 'v26.12.2404' : 'notes ok')\n")
   writeFileSync(join(repo, 'tools/heavy.py'), '')
+  writeFileSync(join(repo, 'tools/release-tiers.mjs'), '') // says that the unit suite passed on Nexus for this commit (#1050)
   // Stands in for the read of the Nexus queue: it writes the jobs it is given, or fails as when Nexus is away.
   writeFileSync(join(repo, 'tools/nexus-collector.mjs'), `import { readFileSync, writeFileSync } from 'node:fs'
 const at = new Date().toISOString(), jobs = JSON.parse(readFileSync(${JSON.stringify(join(dir, 'jobs.json'))}, 'utf8'))
