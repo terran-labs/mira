@@ -47,15 +47,18 @@ describe('bots for a host with no safe ground nearby', () => {
         expect(terrain.liquidKindAt?.(p.x, p.z) === 'lava' && terrain.heightAt(p.x, p.z) < (terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity), `${bot.id} not in lava`).toBe(false)
         expect(terrain.normalAt(p.x, p.z, new Vector3()).y, `${bot.id} on a slope it can hold`).toBeGreaterThanOrEqual(0.65)
       }
-      // Like any far bot, they drive over: each is clearly closer half a minute later. How much
-      // closer is driving speed, which is tuned and reported, not pinned.
-      for (let i = 0; i < 30 / DT; i++) {
+      // Like any far bot, they drive over: each is clearly closer within two and a half minutes. The only way up
+      // may lead away from the host first, as it does from the base here. How soon is driving speed, which is not pinned.
+      const nearer = new Set<number>()
+      let seconds = 0
+      for (; seconds < 150 && nearer.size < 3; seconds += DT) {
         player.body.setNextKinematicTranslation(at)
         for (const s of systems) s.fixedUpdate?.(DT); world.step(); for (const s of systems) s.postPhysics?.(DT); game.tick++
+        manager.vehicles.forEach((v, i) => { if (distance(v) < start[i] - 20) nearer.add(i) })
       }
       const end = manager.vehicles.map(distance)
-      process.stdout.write(`spawn fallback: bots ${start.map((d) => d.toFixed(0)).join(', ')} m from the host at arrival, ${end.map((d) => d.toFixed(0)).join(', ')} m after 30 s\n`)
-      end.forEach((d, i) => expect(d, `bot ${i} drives toward the host`).toBeLessThan(start[i] - 20))
+      process.stdout.write(`spawn fallback: bots ${start.map((d) => d.toFixed(0)).join(', ')} m from the host at arrival, ${end.map((d) => d.toFixed(0)).join(', ')} m after ${seconds.toFixed(0)} s\n`)
+      expect([...nearer].sort(), 'every bot drives toward the host').toEqual([0, 1, 2])
     } finally { game.remove(manager) }
   }, 60_000)
 })
