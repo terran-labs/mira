@@ -368,8 +368,9 @@ export function createVolumetricCirrus(deps: {
         })
       })
       const rawA = float(1).sub(trans).toVar()
-      const outA = min(rawA.mul(seenFrom), float(CIRRUS_OPACITY_CAP))
-      out.assign(vec4(radAcc.mul(outA.div(rawA.max(1e-4))), outA))
+      const outA: N = min(rawA.mul(seenFrom), float(CIRRUS_OPACITY_CAP)).toVar()
+      const gain: N = outA.div(rawA.max(1e-4))
+      out.assign(vec4(radAcc.mul(gain), outA))
     })
     return out
   })
