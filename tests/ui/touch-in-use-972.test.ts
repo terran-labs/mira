@@ -84,22 +84,26 @@ describe('the panels when the player changes hands (#972)', () => {
   afterEach(() => vi.unstubAllGlobals())
   /** A shell in play. The browser answers a request for the cursor only when the test says so. */
   function playing(touch: { layout: boolean; inUse: boolean }) {
-    const document = { activeElement: null, pointerLockElement: null as object | null, exitPointerLock: () => { document.pointerLockElement = null } }
+    let press: ((event: object) => void) | undefined
+    const input = { suspended: false, mouseFire: false }, document = { addEventListener() {}, activeElement: null, pointerLockElement: null as object | null, exitPointerLock: () => { document.pointerLockElement = null } }
     let answer: { yes(): void; no(): void } | undefined
-    const canvas = { requestPointerLock: () => new Promise<void>((yes, no) => { answer = { yes: () => { document.pointerLockElement = canvas; yes() }, no: () => no(new Error('refused')) } }) }
-    vi.stubGlobal('document', document); vi.stubGlobal('HTMLElement', class {})
+    const canvas = { setPointerCapture() {}, addEventListener: (name: string, heard: (event: object) => void) => { if (name === 'pointerdown') press = heard }, requestPointerLock: () => new Promise<void>((yes, no) => { answer = { yes: () => { document.pointerLockElement = canvas; yes() }, no: () => no(new Error('refused')) } }) }
+    vi.stubGlobal('document', document); vi.stubGlobal('HTMLElement', class {}); vi.stubGlobal('window', { addEventListener() {} })
     const node = () => ({ classList: { toggle() {} }, setAttribute() {}, inert: false })
     const inspector = { open: false, element: node(), hideTooltip() {} }, classes = new Map<string, boolean>()
     const shell = Object.assign(Object.create(Shell.prototype), {
-      started: true, menuVisible: false, userPaused: false, touchPanels: false, cursorPending: false, cursorRequest: 0, touch, inspector,
-      abort: new AbortController(), game: { canvas, input: { suspended: false } }, gearSelector: { element: node() }, interfaceVeil: { update() {} },
+      started: true, menuVisible: false, userPaused: false, touchPanels: false, cursorPending: false, cursorRefused: false, cursorRequest: 0, touch: Object.assign(touch, { available: true }), inspector,
+      abort: new AbortController(), game: { canvas, input }, gearSelector: { element: node() }, interfaceVeil: { update() {} },
       element: { classList: { toggle: (name: string, on: boolean) => classes.set(name, on) }, querySelector: node },
-    }) as unknown as { syncPanels(): boolean; showPanels(): void; drive(): void; captureCursor(): Promise<void> }
+    }) as unknown as { syncPanels(): boolean; showPanels(): void; drive(): void; captureCursor(): Promise<void>; bindCanvas(canvas: object): void }
+    shell.bindCanvas(canvas)
     return {
       shell, touch, open: () => { shell.syncPanels(); return inspector.open },
       /** The driving view hides the Controls button. */
       hidesControls: () => { shell.syncPanels(); return classes.get('is-focus') ?? false },
       capture: (on: boolean) => { document.pointerLockElement = on ? canvas : null }, captured: () => document.pointerLockElement === canvas,
+      /** A click of the mouse on the view. Returns whether it fires. */
+      click: () => { input.mouseFire = false; press!({ pointerType: 'mouse', button: 0, pointerId: 1, stopImmediatePropagation() {} }); return input.mouseFire },
       /** Refused twice over: Shell asks again without raw motion. */
       refuse: async () => { for (let i = 0; i < 2; i++) { answer!.no(); await new Promise(done => setTimeout(done)) } },
       grant: async () => { answer!.yes(); await new Promise(done => setTimeout(done)) },
@@ -155,6 +159,17 @@ describe('the panels when the player changes hands (#972)', () => {
     shell.showPanels(); expect(open()).toBe(true)
     shell.drive(); await refuse()
     expect(open()).toBe(false)
+  })
+
+  // Bug caught: every click only asked for the cursor again, so a mouse on such a tablet could never fire.
+  it('on a tablet whose browser refuses the cursor, the next click fires, and once it is given the first click only captures', async () => {
+    const { touch, click, refuse, grant, capture } = tablet()
+    touch.inUse = false
+    expect(click()).toBe(false)
+    await refuse()
+    expect(click()).toBe(true)
+    await grant(); capture(false)
+    expect(click()).toBe(false)
   })
 
   // Bug caught: after W the cursor was captured, which hides Controls, and a finger had no way left to the panels.

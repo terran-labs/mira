@@ -1388,7 +1388,11 @@ export class Shell implements System {
       // cursor go again, which the browser does itself. That first click only captures.
       // (Networking also listens for clicks here, after this listener; stop it hearing this one.)
       if (this.userPaused) return
-      if (this.capturesCursor && document.pointerLockElement !== canvas) { void this.captureCursor(); event.stopImmediatePropagation(); return }
+      if (this.capturesCursor && document.pointerLockElement !== canvas) {
+        void this.captureCursor()
+        // A tablet's browser may refuse every time. Its mouse must still fire, as it did before it could ask (#972).
+        if (!this.cursorRefused || !this.touch.available) { event.stopImmediatePropagation(); return }
+      }
       this.game.input.mouseFire = true
       if (document.pointerLockElement !== canvas) canvas.setPointerCapture(event.pointerId)
     }, { signal })
@@ -5360,6 +5364,8 @@ export class Shell implements System {
   private get capturesCursor(): boolean { return !this.touch.inUse && typeof this.game.canvas.requestPointerLock === 'function' }
   private cursorRequest = 0
   private cursorPending = false
+  /** The browser's last answer was no. */
+  private cursorRefused = false
   private async captureCursor(entering = false): Promise<void> {
     if (this.cursorPending || this.aboutOpen) return
     this.cursorPending = true
@@ -5374,7 +5380,8 @@ export class Shell implements System {
         // Some browsers reject raw motion. A denied fallback must not reject unhandled.
         if (active()) await this.game.canvas.requestPointerLock()
       }
-    } catch { /* A denied capture leaves the native cursor available. */ }
+      if (document.pointerLockElement === this.game.canvas) this.cursorRefused = false
+    } catch { this.cursorRefused = true /* A denied capture leaves the native cursor available. */ }
     finally {
       this.cursorPending = false
       if (!active() && document.pointerLockElement === this.game.canvas) document.exitPointerLock()
