@@ -147,13 +147,13 @@ describe('VoiceSession through the SFU', () => {
     expect(onRemoteAudio).toHaveBeenLastCalledWith(42, null)
   })
 
-  it('ignores room messages for another generation', async () => {
+  // Only a newer voice-session starts over: see 'follows the newest session' below.
+  it('ignores what the room says about an earlier session', async () => {
     const { voice, sent } = setup()
     await voice.enable()
     await voice.receive(session(7))
     const before = sent.length
     await voice.receive(offer(6, [{ mid: '1', from: 2 }]))
-    await voice.receive(session(8))
     expect(Peer.instances).toHaveLength(1)
     expect(Peer.instances[0].setRemoteDescription).not.toHaveBeenCalled()
     expect(sent).toHaveLength(before)

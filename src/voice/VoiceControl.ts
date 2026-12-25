@@ -482,6 +482,8 @@ export class VoiceControl {
     // Nor while a microphone just picked is still opening (#855): the new session would open the one before.
     if (bytes < VOICE_RENEW_HARD_BYTES && (speaking || this.choosingIn === session)) return
     this.renewals++
+    // The words to hold: nobody may have read them yet, and a card opened during the renewal does.
+    this.shownSummary = this.currentSummary()
     this.renewing = true
     this.renewingSince = now
     this.stop(true, 'renew')
