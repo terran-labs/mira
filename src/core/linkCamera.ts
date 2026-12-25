@@ -19,7 +19,8 @@
  * (`LinkPicture.pose`, creatures/meet.ts `meetPortrait`). That lens goes with the animal as it walks, by the
  * plan that draws it, and is let go at the first touch of the controls: the view then eases back to the
  * vehicle's own camera. It is also let go if a trunk or a rock comes to stand where it has to follow.
- * Only a link with `?meet=` ever makes one; ordinary play never meets it.
+ * Only a link with `?meet=` ever makes one; ordinary play never meets it. An animal that watches the vehicle is met by such a lens
+ * too, whatever its size, on the vehicle's side of it (`meetWatch`): it also lets go before it would follow into the vehicle.
  *
  * Under reduced motion the lens does not follow. It stands still, `LINK_POSE_STILL` times as far from the
  * animal on the same line, so the animal is smaller and stays in the picture longer; and letting go is a cut
@@ -37,6 +38,8 @@ export const LINK_POSE_FOLLOW = 8, LINK_POSE_JUMP = 3
 export const LINK_POSE_CLEAR = .07, LINK_POSE_GIRTH = .4
 /** Under reduced motion the lens stands this many times as far from the animal, and stays there. */
 export const LINK_POSE_STILL = 1.8
+/** How near the vehicle's middle such a lens may follow an animal, metres: any nearer and it is let go, or it would show the hull's inside. */
+export const LINK_POSE_HULL = 2.2
 
 /** What a link's hold asks of the chase camera. */
 export interface LinkCameraRig {
@@ -94,8 +97,8 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
       const still = pose !== undefined && world.still?.() === true
       if (pose && still && a) {
         // Further off along the line from the animal's feet to the lens: its feet stay where they were in the picture.
-        const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d
-        pose.x = a.x + near(pose.x - a.x) * LINK_POSE_STILL; pose.y = a.y + (pose.y - a.y) * LINK_POSE_STILL; pose.z = a.z + near(pose.z - a.z) * LINK_POSE_STILL
+        const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d, further = pose.still ?? LINK_POSE_STILL
+        pose.x = a.x + near(pose.x - a.x) * further; pose.y = a.y + (pose.y - a.y) * further; pose.z = a.z + near(pose.z - a.z) * further
       }
       camera.holdPose?.(pose)
       hold = { seq, waited: 0, ...(pose ? { pose, still, ...(a ? { from: { x: a.x, y: a.y, z: a.z } } : {}) } : {}) }
@@ -123,8 +126,9 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
           lens.x += near(tx - lens.x) * k; lens.y += (ty - lens.y) * k; lens.z += near(tz - lens.z) * k
         }
         const now = hold.lens!
-        // A trunk or a rock where it has to follow: it never stands in one.
-        if (world.clear?.(now.x, now.z, LINK_POSE_GIRTH) === false) { hold = undefined; camera.releaseArm(); return }
+        // A trunk, a rock or the vehicle itself where it has to follow: it never stands in one.
+        const placed = hold.x !== undefined, inside = placed && Math.hypot(near(now.x - x), near(now.z - z)) < LINK_POSE_HULL
+        if (inside || world.clear?.(now.x, now.z, LINK_POSE_GIRTH) === false) { hold = undefined; camera.releaseArm(); return }
         camera.holdPose?.(now)
       }
       if (hold.x === undefined || hold.z === undefined) {

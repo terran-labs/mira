@@ -49,7 +49,11 @@ export interface SpawnPoint {
  * stands, the heading it looks along, how far that line is tipped (radians, up positive) and its near plane, metres.
  * Only such a link makes one. Ordinary play never meets this pose.
  */
-export interface MeetPose { x: number; y: number; z: number; yaw: number; pitch: number; near: number }
+export interface MeetPose {
+  x: number; y: number; z: number; yaw: number; pitch: number; near: number
+  /** How many times as far from the animal the lens stands where motion is reduced, when it is not core/linkCamera.ts's own `LINK_POSE_STILL`. */
+  still?: number
+}
 
 export interface MeetStart extends SpawnPoint {
   animal: { x: number; y: number; z: number }

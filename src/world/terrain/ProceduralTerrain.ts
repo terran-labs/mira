@@ -111,7 +111,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { MEET_CAMERA_BACK, MEET_LATER, MEET_STAY, meetTall, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
+import { MEET_CAMERA_BACK, MEET_LATER, MEET_STAY, meetTall, meetWatches, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { sunWhere } from '../sky/sunWhere'
@@ -2097,6 +2097,7 @@ export class ProceduralTerrain implements Terrain {
       // Its height from the table's measure, where there is one: before none, and before what its skeleton gives.
       const tall = meetTall(animal)
       if (tall !== undefined) asked = { ...asked, tall }
+      if (meetWatches(animal)) asked = { ...asked, watches: true }
       // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
       const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER, nth)
       if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z } }

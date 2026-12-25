@@ -17,7 +17,7 @@ import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
   MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, MEET_ARM_CLEAR, meetArmClear, meetCameraUp, meetFlat, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_STAY, MEET_PASS, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
-  meetCameraRoom, meetCrowned, MEET_CROWN, MEET_PORTRAIT_GIRTH, meetThrough, meetTall, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
+  meetCameraRoom, meetCrowned, MEET_CROWN, MEET_PORTRAIT_GIRTH, meetThrough, meetTall, meetWatch, meetWatches, MEET_WATCH_WITHIN, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
@@ -47,7 +47,7 @@ import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { usesGlacialBasinPasses } from '../../src/world/terrain/worldTraits'
 import { ChaseCamera, camClearance, camDistance, camFov, camHeight, camOffset, camZoomFar, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
-import { LINK_HOLD_MOVE, LINK_HOLD_PLACED, LINK_POSE_CLEAR, LINK_POSE_STILL, linkCameraHold } from '../../src/core/linkCamera'
+import { LINK_HOLD_MOVE, LINK_HOLD_PLACED, LINK_POSE_CLEAR, LINK_POSE_HULL, LINK_POSE_STILL, linkCameraHold } from '../../src/core/linkCamera'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import type { Terrain } from '../../src/world/Terrain'
 import { planetById } from '../../src/world/planetRecipes'
@@ -359,6 +359,46 @@ describe('the room an animal is given', () => {
     expect(walled.seen).toBe(true)
     // A deer is met as it was.
     expect(meetFind({ ...owl, tall: 1.07 }, open)!.spot!.pose).toBeUndefined()
+  })
+
+  // The bug it catches: preview round 22's polar bear, who turned her head to the driver and showed the picture her neck, 160
+  // degrees from the lens. And the lead's limits: in no tree, the other side before today's picture, no car in it, and today's
+  // picture for one so tall that the lens would stand behind the vehicle.
+  it('meets an animal that watches the car from the car\'s side of it, within 60 degrees, the car out of the picture', () => {
+    const watchers = MEET_ANIMALS.filter(meetWatches)
+    expect(watchers).toContain('polar-bear')
+    // A bear by her skeleton, and one of every height the table gives.
+    const tall = [1.25, ...watchers.map(meetTall).filter((height): height is number => height !== undefined)]
+    const apartOf = (spot: MeetSpot, lens: { x: number; z: number }) => Math.abs(Math.atan2(spot.x * lens.z - spot.z * lens.x, spot.x * lens.x + spot.z * lens.z))
+    for (const height of tall) for (const aspect of [MEET_ASPECT, .46]) for (const walk of [undefined, { x: 4, y: 0, z: 3 }]) {
+      const animal = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: height, watches: true, ...(height > 1 ? { keep: MEET_BIG } : {}), ...(walk && height > 1 ? { after: walk } : {}) }
+      const spot = meetFind(animal, open, false, aspect)!.spot!, pose = spot.pose!, label = `${height} m on ${aspect}`
+      expect(pose, `a lens for ${label}`).toBeDefined()
+      expect(apartOf(spot, pose), label).toBeLessThan(MEET_WATCH_WITHIN)
+      const foot = meetThrough(pose, 0, 0, 0, aspect), head = meetThrough(pose, 0, height, 0, aspect)
+      expect(head.up - foot.up, label).toBeGreaterThan(.11)
+      expect(head.up - foot.up, label).toBeLessThan(.22)
+      expect(foot.up, label).toBeGreaterThan(meetFloor(aspect))
+      expect(Math.abs(foot.at - .5), label).toBeLessThan(.12)
+      expect(pose.near).toBeLessThan(pose.y / Math.tan(Math.max(.05, Math.atan(MEET_LENS) - pose.pitch)))
+      // No part of the car in the picture, and the lens out of the car, also where the animal has walked to.
+      for (let i = 0; i < 16; i++) {
+        const part = meetThrough(pose, spot.x + 2.4 * Math.cos(i * Math.PI / 8), spot.y + 1, spot.z + 2.4 * Math.sin(i * Math.PI / 8), aspect)
+        if (part.ahead > .1 && part.at > 0 && part.at < 1) throw Error(`the car is in the picture of ${label}, ${part.at.toFixed(2)} across`)
+      }
+      for (const { x, z } of [{ x: 0, z: 0 }, animal.after ?? { x: 0, z: 0 }]) expect(Math.hypot(pose.x + x - spot.x, pose.z + z - spot.z), label).toBeGreaterThan(LINK_POSE_HULL)
+    }
+    const bear = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: 1.25, watches: true, keep: MEET_BIG }
+    // A fir where the lens stands: it stands on the other side, or closer in, and in no boughs.
+    const spot = meetFind(bear, open)!.spot!, first = spot.pose!
+    const fir: MeetGround = { ...open, clear: (x, z, r) => Math.hypot(x - first.x, z - first.z) >= r + .1 }
+    const other = meetWatch(fir, spot, bear)!.pose
+    expect(Math.hypot(other.x - first.x, other.z - first.z)).toBeGreaterThanOrEqual(MEET_CROWN)
+    // Trees wherever it could stand: no lens of its own.
+    expect(meetWatch({ ...open, clear: () => false }, spot, bear)).toBeUndefined()
+    // One as tall as a Yeti, and one that does not watch: today's picture.
+    expect(meetFind({ ...bear, tall: 2.5 }, open)!.spot!.pose).toBeUndefined()
+    expect(meetFind({ ...bear, watches: undefined }, open)!.spot!.pose).toBeUndefined()
   })
 
   // The bug it catches: preview round 21's black bear. The lens of a 16 m arm stood in a fir, and the fir's needles were
@@ -695,6 +735,13 @@ describe('the hold on a link\'s picture', () => {
       expect(stood.x).toBeCloseTo(LINK_POSE_STILL, 9)
       expect(stood.y).toBeCloseTo(.4 * LINK_POSE_STILL, 9)
     }
+    // The vehicle where it has to follow: it lets go before it is in the hull.
+    const h = made({ ground: () => 0 })
+    h.hold.take({ heading: 0, pose, animal }, 0)
+    h.hold.step(.02, 1, 6, 0, false, animal)
+    for (let i = 1; i <= 400; i++) h.hold.step(.02, 1, 6, 0, false, { x: .02 * i, y: 0, z: 0 })
+    expect(h.freed()).toBe(1)
+    for (const stood of h.poses) expect(stood.x).toBeLessThan(6 - LINK_POSE_HULL)
     // A rock where it has to follow: it lets go and never stands in it.
     const r = made({ ground: () => 0, clear: x => x < 2 })
     r.hold.take({ heading: 0, pose, animal }, 0)
