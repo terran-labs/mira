@@ -50,8 +50,12 @@ const RELIEF_WEIGHT = 120
  * A cost, not a bar: on archipelago seed 3 no disc of the plain this wide is wholly bare
  * (measured 24 December 2026), and a floor with a reef head at its edge is still a floor. A cave
  * bore or inland water under any part of it is a bar.
+ * Measured on seeds 1 to 42 against each formation's own footprint (25 December 2026): at 400 the
+ * moving stones of two floors passed through a boulder cluster and a rock spire, one of them for
+ * six minutes of the day. At 500 none did. At 600 and over, floors gave up latitude for bare
+ * ground, and one had a stone at 4.5 m/s.
  */
-const CROWD_WEIGHT = 400
+const CROWD_WEIGHT = 500
 
 const RING_POINTS = 12
 /**
@@ -64,7 +68,7 @@ const RING_POINTS = 12
  * at 27 and 1.7 at 30, and in the north 3.8 at 25, 2.9 at 27 and 2.1 at 30. Latitude is not all of
  * it: the whole sky turns faster while it is night at x = 0 (sun.nightShare), so how fast a stone
  * swings past also depends on the floor's x.
- * The weight is the least of those tried that kept every floor of seeds 1 to 42 to 2.3 m/s. Half
+ * The weight is the least of those tried that kept every floor of seeds 1 to 42 under 2.5 m/s. Half
  * of it left one at 4.5, and twice it was no slower. A cost, not a bar.
  */
 const LATITUDE_WEIGHT = 8000
