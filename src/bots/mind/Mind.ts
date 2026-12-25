@@ -701,7 +701,9 @@ export class Mind {
         if (boxedIn && dx * fwdX + dz * fwdZ > 0) {
           goal.noReverse = true; goal.reverse = false
           this.solidObs.collect(this.terrain, here.x, here.z, 6, this.trunkMargin)
-          if (!this.standable(here.x + fwdX * 5, here.z + fwdZ * 5) || this.solidObs.nearestAhead(fwdX, fwdZ, 3.25)) goal.speed = 0
+          const x5 = here.x + fwdX * 5, z5 = here.z + fwdZ * 5
+          const open = this.pilot.profile.flies ? this.standable(x5, z5) : !Number.isNaN(this.groundStepCrossable(this.surface(here.x, here.z), x5, z5, 5))
+          if (!open || this.solidObs.nearestAhead(fwdX, fwdZ, 3.25)) goal.speed = 0
           else { goal.x = here.x + fwdX * 6; goal.z = here.z + fwdZ * 6 }
         } else if (boxedIn && goal.noReverse && !this.standable(here.x - fwdX * 5, here.z - fwdZ * 5)) goal.speed = 0
         else { goal.noReverse = false; goal.reverse = boxedIn }
