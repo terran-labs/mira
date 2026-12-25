@@ -157,11 +157,14 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   if (mobile) material.userData.leanFog = 'fx'
 
   const botanics = attribute('botanics', 'vec2')
-  const leaf = botanics.x.max(0)
+  // The same two as a pixel reads them.
+  const seen = material.sharedInput(botanics)
+  const leaf = seen.x.max(0)
   const wood = float(1).sub(leaf)
+  const leafAt = botanics.x.max(0), woodAt = float(1).sub(leafAt)
   // Its ground is grass: moss at the foot, and brown wood above. A fig's trunk is short and wide, and its mesh ends the moss sooner.
-  material.bark(wood, ARCHIPELAGO_LOOK, TROPIC_UNIFORMS.dusk, { top: 0.15, fade: botanics.x.min(0).add(BARK_FADE) })
-  material.emissiveNode = diffuseColor.rgb.mul(botanics.y).mul(TROPIC_UNIFORMS.dusk.mul(0.9).add(0.2))
+  material.bark(woodAt, ARCHIPELAGO_LOOK, TROPIC_UNIFORMS.dusk, { upright: wood, top: 0.15, fade: botanics.x.min(0).add(BARK_FADE) })
+  material.emissiveNode = diffuseColor.rgb.mul(seen.y).mul(TROPIC_UNIFORMS.dusk.mul(0.9).add(0.2))
   const t = TROPIC_UNIFORMS.time
 
   // Bark bump relief on desktop trunks (omitted on phones to save 3 texture reads, mirroring coniferMaterial.ts)
@@ -180,7 +183,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
     const wp = modelWorldMatrix.mul(vec4(p, 1.0)).xyz
     const hWeight = smoothstep(0.5, 6.2, positionGeometry.y)
     const frondReach = smoothstep(0.25, 3.6, positionGeometry.xz.length())
-    const sway = hWeight.mul(mix(float(0.16), float(0.28).add(frondReach.mul(0.85)), leaf))
+    const sway = hWeight.mul(mix(float(0.16), float(0.28).add(frondReach.mul(0.85)), leafAt))
     const phase = wp.x.mul(0.23).add(wp.z.mul(0.19)).add(wp.y.mul(0.32))
     const gustX = sin(t.mul(1.35).add(phase))
       .mul(0.1)
@@ -208,7 +211,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
     .clamp()
   material.maskShadowNode = shadowOut.lessThanEqual(ditherThreshold())
 
-  rootInGround(material, { layers: { shore: true }, wood: float(1).sub(leaf) })
+  rootInGround(material, { layers: { shore: true }, wood: woodAt })
   material.setupLightingModel = () => new TropicBotanicalLighting(leaf, 0.09, TROPIC_UNIFORMS.dusk.mul(mix(float(LEAF_BOUNCE), float(GRASS_BOUNCE), wood)))
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: unknown } }).__miraSubsurface = {
     grazing: false,

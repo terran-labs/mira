@@ -22,7 +22,7 @@
  * to look up. The root's mix is laid over this one.
  */
 import * as T from 'three/webgpu'
-import { If, diffuseColor, diffuseContribution, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
+import { If, diffuseColor, diffuseContribution, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varying, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { seaLevel } from '../seaLevel'
@@ -156,6 +156,8 @@ const stateU = uniform(state).setGroup(renderGroup).onRenderUpdate(() => state.s
  * colour in it and the foot beside it, the Desert's and the Archipelago's plants had none left (#1067).
  */
 const barkPlace: N = varyingProperty('vec4', 'vBarkPlace')
+/** In the vertex stage: the share of the sky the ground under the foot gets. */
+const footSkyAt: N = property('float', 'FootSky')
 
 /**
  * A plant's material whose bark matches its ground. Call `bark` before the first build.
@@ -174,6 +176,10 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   readonly footUp: N = barkPlace.z
   /** And where it puts how far its ground leans towards the light (`footLean`). */
   readonly footSlope: N = barkPlace.w
+  /** And the share of the sky its ground gets. */
+  readonly footSkyAt: N = footSkyAt
+  /** Where a pixel finds that share: an input of its own, or a place in one `sharedInput` made. */
+  footSky: N = varying(footSkyAt)
   /** How much of its far side a point has lit: 0 by day, all of it on bark, and a part on petals and leaves. */
   private barkNight: N = null
 
@@ -193,6 +199,17 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
     this.barkVertex = vec2(sandy, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood))
     this.barkGround = vec4(plain ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), barkPlace.x), barkPlace.y)
     this.barkNight = upright.mul(dusk)
+  }
+
+  /**
+   * Two numbers a pixel reads, in one input with the foot's share of the sky. The Desert's and the Archipelago's
+   * plants have no input left for that alone. Call it before `rootInGround`, and read the pair in a pixel only: it
+   * is written once the vertex is placed.
+   */
+  sharedInput(pair: N): N {
+    const input = varying(vec3(pair, footSkyAt))
+    this.footSky = input.z
+    return input.xy
   }
 
   // Once three has placed and swayed the vertex. The foot, which wraps this, sets its own number after it.
