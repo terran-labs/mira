@@ -154,7 +154,7 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
       { bone: upper, at: new V(0,0,s*.069), way: out, soft: .009 },
       { bone: lower, at: base.position, way: new V(0,-1,0), soft: .014 },
     ])
-    addFins(blade, [ctx.mobile ? 18 : 26, 12, 8], s)
+    addFins(blade, [ctx.mobile ? 18 : 26, 12, 6], s)
     return base
   }
   function eye(pivot: THREE.Group, s: number) {
