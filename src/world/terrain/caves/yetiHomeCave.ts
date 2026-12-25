@@ -98,7 +98,7 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
   for (const distance of [56, 50, 60, 44, 40]) {
     const x = c.x - distance * c.dirX, z = c.z - distance * c.dirZ
     const y = land(x, z)
-    if (y < SEA_LEVEL + 2 || !clearOfWaterAndBuilt(data, x, z, 16, 25)) continue
+    if (y < SEA_LEVEL + 2 || !clearOfWaterAndBuilt(data, x, z, 16, 17)) continue
     const access = reachable(reach, data.size, x, z) ? 0 : -800
     const meadow = evaluateMeadowVista(data, land, x, z)
     const gap = yetiStructureClearance(data, x, z)
@@ -109,7 +109,7 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
       for (let d = 8; d <= 60; d += 4) {
         const px = x + d * outX, pz = z + d * outZ, h = land(px, pz)
         if (Math.max(Math.abs(px), Math.abs(pz)) > data.size / 2 - 32 ||
-            h < SEA_LEVEL - 1 || !clearOfWaterAndBuilt(data, px, pz, 9, 20)) { delta = Infinity; break }
+            h < SEA_LEVEL - 1 || !clearOfWaterAndBuilt(data, px, pz, 9, 13)) { delta = Infinity; break }
         delta = Math.max(delta, Math.abs(h - y))
       }
       if (!Number.isFinite(delta) || delta > 18) continue
@@ -166,11 +166,11 @@ export function planVillageHall(data: TerrainData, cleanSampler: Pick<HeightSamp
       if (Math.abs(hearthX) > half - 48 || Math.abs(hearthZ) > half - 48) continue
       const rimY = cleanSampler.heightAt(hearthX, hearthZ)
       const hearthCov = rimY - fl
-      // Chimney needs solid rock above the vaulted ceiling (~16..56 m) so looking up frames real sky/aurora.
+      // Chimney needs solid rock above the vaulted ceiling (16.5 to 68 m) so looking up frames real sky/aurora.
       if (hearthCov < 16.5 || hearthCov > 68) continue
       if (!clearOfWaterAndBuilt(data, hearthX, hearthZ, 26)) continue
 
-      // Try spacious grand hall sizes (44x48 m down to 34x36 m) where mountain cover holds safely.
+      // Try spacious grand hall sizes (42 by 48 m down to 34 by 39 m) where mountain cover holds safely.
       for (const [hallLong, hallWide] of [[21, 24], [19, 22], [17, 19.5]] as const) {
         let valid = true
         for (let k = 0; k < 8 && valid; k++) {
@@ -309,8 +309,9 @@ function gradeWelcomeTerrace(
       local.t = -dx * c.dirZ + dz * c.dirX
       const portalGuard = smoothstep(c.portal - 6, c.portal - 16, local.s)
       if (portalGuard <= 0) continue
-      // Respect nearby roads cleanly.
-      const roadGuard = smoothstep(10, 22, data.roadDist[iz * n + ix])
+      // Leave the level road untouched. Finish the blend before the
+      // nearest possible seat or tyre at the edge of the clearing.
+      const roadGuard = smoothstep(10, 15, data.roadDist[iz * n + ix])
       if (roadGuard <= 0) continue
       const w = (1 - smoothstep(localFlat, localBlend, dist)) * portalGuard * roadGuard
       const idx = iz * n + ix
