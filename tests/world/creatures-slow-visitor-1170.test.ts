@@ -9,7 +9,8 @@
  *
  * Half again of that is allowed. Two samples of the same walk do not hold the same quickest frame, and that is all the
  * half is for. Before the cure the quickest point of the doe went 45.8 cm in a frame, with 19.8 in ordinary life, of the
- * buck 47.6 with 13.9, of the rabbit 23.2 with 13.8, and of the otter 6.84 m with 52.8 cm. Now none is over its own.
+ * buck 47.6 with 13.9, of the rabbit 23.2 with 13.8, and of the otter 6.84 m with 52.8 cm. With it
+ * the otter goes 5.8 cm with 5.7, and the others no further than in ordinary life.
  */
 import { afterEach, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
