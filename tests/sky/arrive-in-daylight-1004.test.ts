@@ -198,7 +198,7 @@ describe('an arrival that is not the first, or that names its hour, leaves the s
     const room = new Room('held', { now: () => now * 1000 })
     const first = new FakePeer(), second = new FakePeer(), third = new FakePeer()
     room.connect(first)
-    room.receive(first, JSON.stringify({ ...JSON.parse(hello('A', {})), token: '0123456789abcdef0123456789abcdef' }))
+    room.receive(first, JSON.stringify({ ...JSON.parse(hello('A', {})), resume: '0123456789abcdef0123456789abcdef' }))
     room.connect(second)
     room.receive(second, hello('B', {}))
     expect(second.welcome().held).toBeUndefined()
