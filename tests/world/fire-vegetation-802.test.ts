@@ -13,6 +13,7 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { createFireFlora } from '../../src/world/terrain/fireFlora/FireFlora'
 import { grow, species } from '../../src/world/terrain/fireFlora/plants'
+import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { fireLevels } from '../../src/world/terrain/fireFlora/mips'
 import { spaceBaseBlocker } from './spaceBaseBlocker'
 
@@ -67,6 +68,17 @@ describe('Fire vegetation (#802)', () => {
       }),
     ).toBeUndefined()
     expect(sites.some((p) => bankAt(banks, p.x, p.z, 35, hit))).toBe(true)
+  })
+  // The animals keep their homes off this much ground. A plant that grew wider would stand in one.
+  it('keeps every near plant inside the footprint its neighbours are told of', () => {
+    for (const kind of species) {
+      const at = grow(kind, 0, 802).getAttribute('position')
+      let widest = 0
+      for (let i = 0; i < at.count; i++) widest = Math.max(widest, Math.hypot(at.getX(i), at.getZ(i)))
+      const { reach } = fireFootprint({ x: 0, y: 0, z: 0, kind, scale: 1, yaw: 0 })
+      expect(widest, kind).toBeLessThanOrEqual(reach)
+      expect(widest, `${kind}, and it asks for little more than it needs`).toBeGreaterThan(reach * .8)
+    }
   })
   it('preserves sparse foliage at cutout distance without darkening exposed edges', () => {
     const w = 32,

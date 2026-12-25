@@ -69,6 +69,8 @@ type Speaker = NonNullable<ReturnType<GameAudio['attachSpeech']>>
 // The microphone picker and level meter (#855). The chosen microphone's id is remembered on this
 // device only; ids and names never leave it.
 const MIC_KEY = 'mira.voice.mic'
+/** Ids under which Chrome lists the system's own choice again, beside the microphone it stands for. */
+const SYSTEM_CHOICE = new Set(['default', 'communications'])
 /** RMS that fills the meter: ordinary speech into a built-in microphone lands around half. */
 const METER_FULL_RMS = 0.2
 const METER_STEPS = 20
@@ -570,7 +572,8 @@ export class VoiceControl {
     const key = `${inputs.map(input => `${input.id}:${input.label}`).join('|')}>${current ?? ''}`
     if (key === this.inputsKey) return
     this.inputsKey = key
-    this.inputCount = inputs.length
+    // One microphone listed twice is no choice: count the microphones, not the entries.
+    this.inputCount = inputs.filter(input => !SYSTEM_CHOICE.has(input.id)).length
     this.inputPick.replaceChildren(...inputs.map((input, i) => new Option(input.label || `Microphone ${i + 1}`, input.id, false, input.id === current)))
     this.render()
   }
