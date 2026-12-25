@@ -28,7 +28,7 @@ function mouth(x: number) {
 // Place samples on both rolls of the lip and against the cornea. Each row
 // continues across the cheek, then fans back out onto the ordinary flank.
 export function latitude(angle: number, around: number, x: number, y: number, height: number) {
-  if (x < 8.05 || around < 20) return angle
+  if (x < 7.34 || around < 20) return angle
   const sign = angle > PI ? -1 : 1
   const step = 2 * PI / around
   const theta = sign > 0 ? angle : 2 * PI - angle
@@ -64,7 +64,15 @@ export function latitude(angle: number, around: number, x: number, y: number, he
       : latitudeOf(eye.y + lids[-d - tight - 1])
     target = lerp(target, socket, 1 - smooth(abs(dx), .34, 1.16))
   }
-  return sign * lerp(theta, target, smooth(x, 8.05, 9.14))
+  let placed = lerp(theta, target, smooth(x, 8.05, 9.14))
+  // Behind the mouth the middle skin has just one row between the lip
+  // and the first pleat. Take it across the cheek like the near skin's
+  // intervening row, then bring it in for the roll of the lower lip.
+  if (!near && d === 1) {
+    const cheek = lerp(jaw + edge, (row + throat) * step, .4)
+    placed = lerp(placed, cheek, smooth(x, 7.34, 8.12) * (1 - smooth(x, 9.04, 9.53)))
+  }
+  return sign * placed
 }
 
 export function blinkWeight(x: number, y: number) {

@@ -49,19 +49,26 @@ class Surface {
 function globe(n: number, phase: number, near: boolean) {
   const lens = new Surface()
   lens.point(0, 0, radius, pupil)
+  // Centre a sample in the glint. Match the spacing across the pupil
+  // to the spacing round it so its reflection has a soft, round edge.
+  const start = near ? Math.atan2(.054, -.041) : 0
   const rings = near
-    ? [.13, .22, .263, .28, .313, .39, .465, .502, .535, .56, .63, .78, .96, 1.16, 1.42, 1.78]
+    ? [.106, .15, .182, .208, .232, .254, .268, .28, .313, .39, .465, .502, .535, .56, .63, .78, .96, 1.16, 1.42, 1.78]
     : [.245, .39, .54, .85, 1.32, 1.76]
   for (const angle of rings) {
     const r = radius * sin(angle)
     lens.ring(n, a => {
+      a += start
       const x = r * cos(a), y = r * sin(a)
       const ray = .58 + .22 * sin(17 * a + phase) + .18 * cos(29 * a - phase)
       const gold = ray * (1 - smooth(angle, .3, .51))
       const iris = mix(umber, honey, gold).lerp(pupil, smooth(angle, .45, .525))
       const white = mix(sclera, ink, .31 + .69 * smooth(angle, .67, .99))
       const shade = angle < .28 ? pupil.clone() : iris.lerp(white, smooth(angle, .56, .705))
-      if (near || n > 7) shade.lerp(wet, 1 - smooth(Math.hypot(x + .041, y - .054), .009, near ? .026 : .042))
+      if (near || n > 7) {
+        const distance = Math.hypot(x + .041, y - .054)
+        shade.lerp(wet, near ? Math.exp(-((distance / .015) ** 2)) : 1 - smooth(distance, .009, .042))
+      }
       lens.point(x, y, radius * cos(angle), shade)
     })
   }
