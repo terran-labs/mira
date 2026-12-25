@@ -1,13 +1,14 @@
 /**
  * Two players in one room watch one UFO visit (#1006): a look, and a position check.
  *
- *   node tools/ufo-two-player-capture.mjs <url> <out folder> [far]
+ *   node tools/ufo-two-player-capture.mjs <url> <out folder> [far | unasked]
  *
  * Opens two pages in a fresh room, parks player B beside player A (or a kilometre off with
  * `far`, to see the distant light), has A call a craft with Phone home, and for the length of
  * the visit records both views as video and samples, on each page, the room time and where the
  * craft is drawn. Prints UFO SYNC PASS when both pages drew the craft at the same place at the
- * same room times, and FAIL otherwise. Frames are kept for review; nothing here measures cost.
+ * same room times, and FAIL otherwise. With `unasked` nobody calls: the gap settings go to one
+ * minute and two visits must arrive by the room's schedule, the same two on both pages. Frames are kept for review; nothing here measures cost.
  */
 import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -15,7 +16,9 @@ import { join, resolve } from 'node:path'
 
 const base = process.argv[2] ?? 'http://localhost:5183/'
 const out = resolve(process.argv[3] ?? '/tmp/ufo-two-player')
-const far = process.argv[4] === 'far'
+const far = process.argv[4] === 'far', unasked = process.argv[4] === 'unasked'
+const SHAPES = ['triangle', 'pyramid', 'boomerang']  // UFO_VISIT_SHAPES, shared/ufoVisits.ts
+const arrivals = { alice: [], bob: [] }
 mkdirSync(out, { recursive: true })
 const room = `ufo${Date.now().toString(36)}`
 const size = { width: 960, height: 540 }
@@ -28,6 +31,12 @@ async function open(name) {
   const context = await browser.newContext({ viewport: size, recordVideo: { dir: join(out, name), size } })
   const page = await context.newPage()
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`))
+  // Which visits the room sent this page: who, schedule index (0 for a call), craft.
+  page.on('websocket', ws => ws.on('framereceived', ({ payload }) => {
+    if (typeof payload !== 'string' || !payload.includes('"ufo"')) return
+    let m; try { m = JSON.parse(payload) } catch { return }
+    if (m.type === 'ufo' && m.v?.[4] === 0) arrivals[name].push({ who: m.v[0], k: m.v[1], craft: SHAPES[m.v[2]] })
+  }))
   const url = new URL(base)
   url.searchParams.set('autoplay', '1'); url.searchParams.set('room', room); url.searchParams.set('name', name)
   await page.goto(url.href)
@@ -109,7 +118,9 @@ try {
     b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...x) { window.__ufoBuilt.push('graph ' + id(this.object, this.material)); return build.apply(this, x) }; return node }
     b.createRenderPipeline = function (ro, ...args) { window.__ufoBuilt.push('pipeline ' + id(ro.object, ro.material)); return pipeline.call(this, ro, ...args) }
   })
-  const called = await a.evaluate(() => window.mira.ufo.call())
+  const called = unasked
+    ? await a.evaluate(() => { const p = window.mira.params; p.set('ufo.visitGapMin', 1, 'local'); p.set('ufo.visitGapMax', 1, 'local'); return 'by schedule' })
+    : await a.evaluate(() => window.mira.ufo.call())
   console.log('CALLED', called)
   const trace = []
   const started = Date.now()
@@ -117,7 +128,7 @@ try {
   // Each page draws the copy of the craft nearest its own camera, so in a world that wraps the two
   // may hold copies one world apart: the same craft. Compare them a world apart or not.
   const along = (d, wrap) => wrap > 0 ? d - Math.round(d / wrap) * wrap : d
-  while (Date.now() - started < 60000) {
+  while (Date.now() - started < (unasked ? 240000 : 60000)) {
     const [sa, sb] = await Promise.all(pages.map(sample))
     trace.push({ ms: Date.now() - started, a: sa, b: sb })
     if (sa.craft && sb.craft) {
@@ -132,7 +143,7 @@ try {
     }
     if (sb.light) lights++
     if (trace.length % 8 === 0) for (const [i, page] of pages.entries()) await page.screenshot({ path: join(out, `${i ? 'bob' : 'alice'}-${String(trace.length).padStart(3, '0')}.png`) })
-    if (seenBoth > 20 && !sa.busy && !sb.busy) break
+    if (seenBoth > 20 && !sa.busy && !sb.busy && (!unasked || arrivals.alice.length > 1)) break
     await a.waitForTimeout(250)
   }
   writeFileSync(join(out, 'trace.json'), JSON.stringify(trace))
@@ -142,7 +153,9 @@ try {
   const onScreen = trace.filter(t => t.b.lightAt && t.b.lightAt[2] && Math.abs(t.b.lightAt[0]) < 1 && Math.abs(t.b.lightAt[1]) < 1)
   console.log('LIGHT ON SCREEN', JSON.stringify({ samples: onScreen.length, first: onScreen[0]?.b.lightAt ?? null, middle: onScreen[onScreen.length >> 1]?.b.lightAt ?? null }))
   console.log('RESULT', JSON.stringify({ called, samples: trace.length, seenBoth, compared, worstGapMetres: +worst.toFixed(2), singleSamplesApart: oneOff, bobBusy: busyOnBob, bobLightSamples: lights, errors }))
-  failed = !called || seenBoth < 20 || worst > 0 || !busyOnBob || errors.length > 0 || (far && lights < 5)
+  console.log('ARRIVALS', JSON.stringify(arrivals))
+  const scheduled = arrivals.alice.length > 1 && arrivals.alice.every(v => v.k > 0) && JSON.stringify(arrivals.alice) === JSON.stringify(arrivals.bob)
+  failed = !called || (unasked && !scheduled) || seenBoth < 20 || worst > 0 || !busyOnBob || errors.length > 0 || (far && lights < 5)
 } catch (e) {
   console.log('ERROR', e?.stack ?? String(e)); failed = true
 } finally {

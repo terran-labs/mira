@@ -1078,8 +1078,10 @@ async function main(): Promise<void> {
       underSky: () => {
         const at = slot.current?.object.position
         if (!at) return false
+        // Under a cavern's roof or a spring cave's hood, whose floor is the terrain's own height, or
+        // under the sea, lava or the ground's surface: leave it to the next player.
+        if (terrain.isInsideEnclosureAt?.(at.x, at.y, at.z)) return false
         const ground = terrain.heightAt(at.x, at.z)
-        // Under the sea or lava, or under the ground's own surface (a cave): leave it to the next player.
         return at.y > worldLavaAltitude.value - 1 && !(Number.isFinite(ground) && at.y < ground - 3)
       },
     },
