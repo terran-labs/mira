@@ -36,6 +36,7 @@ import { monumentColliderDesc } from '../terrain/MonumentSystem'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { nightAmount } from '../sky/skyMath'
 import type { Terrain } from '../Terrain'
+import { liquidsAhead } from '../water/liquidsAhead'
 import { ARCH_SHEET_ORDER, FarView } from './FarView'
 import { archFarRange } from './farViewParams'
 import { archSun } from './archClock'
@@ -682,6 +683,8 @@ export class WorldArch implements System {
     if (back >= 0) this.shown = back
     this.cameFrom = null
     if (this.shown >= this.destinations.length) this.shown = 0
+    liquidsAhead.water = liquidsAhead.lava = true
+    liquidsAhead.mire = this.destinations.some(d => d.recipe === 'swamp')
 
     const frame = orthonormalPortalFrame(site.pose.n, site.pose.up)
     const p = site.pose.p
@@ -766,6 +769,7 @@ export class WorldArch implements System {
 
   /** What is kept between builds: gone when the world has no arch. */
   private removeShared(): void {
+    liquidsAhead.water = liquidsAhead.lava = liquidsAhead.mire = false
     this.view?.dispose()
     this.view = null
     this.farSun = this.farSunSite = null

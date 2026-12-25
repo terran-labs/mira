@@ -43,6 +43,7 @@ import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, me
 import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
+import { liquidsAhead } from './liquidsAhead'
 import { waterSceneCopy } from './refraction'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { fogLayersOf, fogSource, materialAir, scaleSourceFog, type FogLayerValues } from '../weather/fog'
@@ -1120,9 +1121,9 @@ export class Underwater {
     const dry = Number(this.terrainDryParam?.value ?? 0) > 0
     const seaKind = this.seaKindParam !== undefined ? Number(this.seaKindParam.value) : 1
     const seaIsWater = !dry && seaKind === 1 && this.seaFrozenParam?.value !== true
-    const wantWater = seaIsWater || kind === 'water'
-    const wantLava = (!dry && this.seaKindParam !== undefined && seaKind === 0) || kind === 'lava' || this.lava.value > 0
-    const wantMire = !dry && this.look === MIRE_LOOK && waterMireNightGlow.value > 0
+    const wantWater = seaIsWater || kind === 'water' || liquidsAhead.water
+    const wantLava = (!dry && this.seaKindParam !== undefined && seaKind === 0) || kind === 'lava' || this.lava.value > 0 || liquidsAhead.lava
+    const wantMire = ((!dry && this.look === MIRE_LOOK) || liquidsAhead.mire) && waterMireNightGlow.value > 0
     this.ensureMediaInGraph(wantWater, wantLava, wantMire)
     sky?.ensureLiquidMedia?.(wantWater, wantLava)
     const inWater = this.lava.value === 0 && (wet || split || nearSea) && kind === 'water'
