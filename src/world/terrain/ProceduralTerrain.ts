@@ -1889,6 +1889,20 @@ export class ProceduralTerrain implements Terrain {
     return insideEnclosureAt(this.data, x, y, z) ? 'rock' : this.surfaceAt(x, z)
   }
 
+  /** True when (x, y, z) sits on the floating sea-ice sheet rather than land terrain (#1277). */
+  isSeaIceAt(x: number, z: number, y?: number): boolean {
+    if (!(this.iceTop > -Infinity)) return false
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return false
+    if (y !== undefined && insideEnclosureAt(this.data, x, y, z)) return false
+    const top = this.iceTopHere(x, z)
+    if (!(top > -Infinity)) return false
+    if (y !== undefined && Number.isFinite(y) && Math.abs(y - top) > 1.5) return false
+    const size = this.data.size, half = size * 0.5
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    return this.sampleHeightWrapped(wx, wz) < top
+  }
+
   renderHeightAt(x: number, z: number): number {
     return Math.max(this.meshes.heightAt(x, z), this.inlandIceHeightAt(x, z))
   }
@@ -2395,8 +2409,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
-  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetReply | undefined {
-    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others)
+  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetReply | undefined {
+    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others, slot)
   }
 
   /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */

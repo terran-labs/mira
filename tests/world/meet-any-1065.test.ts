@@ -150,10 +150,13 @@ it('keeps a vehicle company beside every animal that notices one, on each world,
         .find(p => all.every(a => Math.hypot(wrapDelta(a.x, p.x, size), wrapDelta(a.z, p.z, size)) >= 60))
       expect(alone, `${planet}: no open ground`).toBeDefined()
       expect(wildlifeCompanyAt(alone!.x, alone!.z, size), planet).toBe(false)
-      // And whoever opens a link to one is parked near enough to be left there. The garden is met from the start of its way in.
+      // And whoever opens a link to one is parked near enough to be left there. The garden (`waft`) and a seated Yeti camp
+      // (#1275, `pose === undefined`, >= 36 m approach) intentionally start back along the way in so the driver approaches.
       for (const name of MEET_ANIMALS) if (MEET[name].planet === planet && name !== 'waft') {
         const start = meetReply(name, (t, who = name) => fauna!.whereabouts(who, t), T - MEET_LATER, ground)
-        expect(start?.position && wildlifeCompanyAt(start.position.x, start.position.z, size), `a link to ${name}`).toBe(true)
+        expect(start?.position, `a link to ${name}`).toBeDefined()
+        if (!start?.position || (name === 'yeti' && !start.pose)) continue
+        expect(wildlifeCompanyAt(start.position.x, start.position.z, size), `a link to ${name}`).toBe(true)
       }
     } finally { fauna?.dispose() }
   }
