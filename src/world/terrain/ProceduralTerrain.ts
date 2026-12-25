@@ -1582,6 +1582,7 @@ export class ProceduralTerrain implements Terrain {
     this.starBlooms = undefined; yield
     this.biomeFlora.rebuild(); yield
     this.marsRocks.rebuild(changed); yield
+    this.moonMarker.rebuild(); yield
     yield* this.outcroppings.rebuildSteps(changed); yield
     this.lakeFloor.rebuild(undefined, changed); yield
     this.glacialFlora.rebuild()
