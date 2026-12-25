@@ -320,8 +320,8 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose,
   const species = member.spec.species, scale = member.spec.scale
   if (!(scale > 0) || !Number.isFinite(scale)) return
   const inv = 1 / scale
-  // Far off, a hoof is a pixel or two.
-  const tread = rig.root.userData.level === 2 ? undefined : rig.tread
+  // On its slope however far off it is: a pose that asks for the distance changes in the frame the camera crosses it.
+  const { tread } = rig
   for (let i = 0; i < rig.legs.length; i++) {
     const spec = species.legs[i], foot = pose.feet[i], leg = rig.legs[i]
     if (waits(leg, rig) !== chain) continue

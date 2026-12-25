@@ -41,6 +41,8 @@ describe('a paused game', () => {
       if (!cast) continue
       try {
         const names = new Set((scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(mesh => mesh.name.includes(', near')).map(mesh => mesh.name.split(',')[0]))
+        // Whoever draws its own shapes and not through the shared batch is known by the level it keeps.
+        if (!names.size) scene.traverse(node => { if (node.userData.level !== undefined) names.add(node.name) })
         const at = new THREE.Vector3()
         const wrong: string[] = []
         let seconds = 0, finer = 0, gone = 0, away = 0
