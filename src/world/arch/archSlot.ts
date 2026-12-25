@@ -61,6 +61,7 @@ export class ArchSlot implements System {
     this.make = null
     try { this.arch = make(file) } catch (error) {
       // An entry waits on this: a ring that cannot be made is a world without one, never a player kept out.
+      // Whatever it had already put into the world stays there.
       console.warn('World arch: it could not be made. There is no ring until the page is loaded again.', error)
     }
   }
