@@ -14,10 +14,10 @@ import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { leadEdgeAt, planLeads } from '../../src/world/terrain/seaLeads'
+import { leadEdgeAt, leadPlanOf, planLeads } from '../../src/world/terrain/seaLeads'
 import { seaLeadCount, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
 import { createIceFauna, iceWorldOf } from '../../src/world/creatures/iceFauna'
-import { NARWHAL_MIN_DEPTH, NARWHAL_MIN_OPEN, leadDepthAt, narwhalAt, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
+import { NARWHAL_MIN_DEPTH, NARWHAL_MIN_OPEN, leadDepthAt, narwhalAt, narwhalBreath, nextNarwhalBlow, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -124,9 +124,63 @@ describe('the narwhal pod lives in water that fits it', () => {
     for (const act of ['travel', 'breathe', 'rest', 'tusk']) expect(acts.has(act)).toBe(true)
   })
 
-  it('breathes abreast with the calf a beat behind and the blowholes clear of the sea', () => {
-    const { data, sea, leads, world } = glacial(373048, 2.5)
+  it('at an ice edge comes up one after another, twelve seconds apart, lies still for it and never through another', () => {
+    // A lead of the usual size with a bend in it, all its ice flat enough to stand on.
+    const caps: number[] = [], at = (i: number) => [i * 110 / 6 - 55, 10 * Math.sin(i * 1.1)]
+    for (let i = 0; i < 6; i++) caps.push(...at(i), ...at(i + 1), 25 + i % 3)
+    const leads = { ...leadPlanOf(caps, 10, 800, 0), shapes: Int32Array.from([0, 6]) }, ice = .15
+    const world = { seed: 1, size: 800, ice, ground: (x: number, z: number) => leadEdgeAt(leads, x, z) < 0 ? -30 : ice }
+    const pod = planNarwhals(world, leads, 2)!
+    expect(pod.edge).not.toBeNull()
+    const all = pod.members.map(() => newBody()), poses = pod.members.map(() => newWhalePose())
+    const place = (t: number) => { for (let m = 0; m < 4; m++) narwhalAt(pod, m, leads, world, 2, t, all[m], poses[m]) }
+    const rest = (t: number) => { const u = (((t + pod.offset) % pod.period) + pod.period) % pod.period; return u > pod.out - 2 && u < pod.out + pod.rest + 2 }
+    let turns = 0, blows = 0
+    for (let t = BASE; t < BASE + pod.period;) {
+      const blow = nextNarwhalBlow(pod, t), next = nextNarwhalBlow(pod, blow.t + .01)
+      expect(next.t - blow.t).toBeLessThan(52)
+      if (blow.t >= BASE + pod.period) break
+      if (!rest(blow.t)) {
+        blows++
+        place(blow.t)
+        expect(all[blow.m].act).toBe('breathe')
+        expect(poses[blow.m].blowhole).toBeGreaterThan(.5)
+        expect(all[blow.m].y).toBeGreaterThan(-.6)
+        const { x, z } = all[blow.m]
+        // The others lie close by, the calf comes up a beat after its mother.
+        for (const b of all) expect(Math.hypot(b.x - x, b.z - z)).toBeLessThan(4.5)
+        if (blow.m === 0) expect(narwhalBreath(pod, 0, blow.t) - narwhalBreath(pod, 3, blow.t)).toBeCloseTo(.8, 5)
+        place(blow.t + 1)
+        expect(Math.hypot(all[blow.m].x - x, all[blow.m].z - z)).toBeLessThan(.4)
+        if (next.t - blow.t < 13) { turns++; expect(next.t - blow.t).toBeCloseTo(12, 5); expect(next.m).toBe((blow.m + 1) % 3) }
+      }
+      t = blow.t + .01
+    }
+    // Two rounds of three at every place.
+    expect(turns).toBe(blows / 6 * 5)
+    // Nobody slides with a still tail, and no adult swims through another.
+    const was = all.map(() => ({ x: NaN, z: NaN })), step = .25
+    for (let t = BASE; t < BASE + pod.period; t += step) {
+      place(t)
+      if (rest(t)) { for (const w of was) w.x = NaN; continue }
+      for (let m = 0; m < 4; m++) {
+        const speed = Math.hypot(all[m].x - was[m].x, all[m].z - was[m].z) / step
+        if (all[m].act !== 'breathe' && poses[m].stroke < .2) expect(speed, `member ${m} at ${t - BASE}`).not.toBeGreaterThan(.5)
+        was[m].x = all[m].x; was[m].z = all[m].z
+      }
+      for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) for (let a = -1.5; a <= 1.5; a += .5) for (let b = -1.5; b <= 1.5; b += .5) {
+        const p = all[i], q = all[j]
+        expect(Math.hypot(p.x + Math.cos(p.yaw) * a - q.x - Math.cos(q.yaw) * b, p.y - q.y, p.z - Math.sin(p.yaw) * a - q.z + Math.sin(q.yaw) * b), `${i} and ${j} at ${t - BASE}`).toBeGreaterThan(.5)
+      }
+    }
+  })
+
+  it('in the middle of a lead breathes abreast with the calf a beat behind and the blowholes clear of the sea', () => {
+    const { data, sea, leads, world: open } = glacial(373048, 2.5)
+    // Nowhere beside it for a vehicle to stand, so it has no shore.
+    const world = { ...open, clear: () => false }
     const pod = planNarwhals(world, leads, data.cell)!
+    expect(pod.edge).toBeNull()
     const mother = pod.members[0]
     const b = [newBody(),newBody(),newBody()], p = [newWhalePose(),newWhalePose(),newWhalePose()]
     // Pick an actual breath outside the stop, even if the first one falls in the greeting.
@@ -196,8 +250,11 @@ describe('the narwhal pod lives in water that fits it', () => {
     const { data, leads, world } = glacial(373048, 2.5)
     const pod = planNarwhals(world, leads, data.cell)
     if (!pod) return
-    for (let i = 0; i < pod.line.length / 2; i++) {
-      const x = pod.line[i * 2], z = pod.line[i * 2 + 1]
+    // By its own line in the middle of the lead; along a shore it lies nearer the ice.
+    const middle = planNarwhals({ ...world, clear: () => false }, leads, data.cell)!
+    for (let i = 0; i < pod.line.length / 2; i++) expect(leadEdgeAt(leads, pod.line[i * 2], pod.line[i * 2 + 1])).toBeLessThan(-11)
+    for (let i = 0; i < middle.line.length / 2; i++) {
+      const x = middle.line[i * 2], z = middle.line[i * 2 + 1]
       expect(leadEdgeAt(leads, x, z)).toBeLessThan(-(NARWHAL_MIN_OPEN + leads.shelf) + 1e-6)
       expect(leadDepthAt(leads, world, x, z, data.cell)).toBeGreaterThan(NARWHAL_MIN_DEPTH - 1)
     }

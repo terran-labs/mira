@@ -13,15 +13,17 @@
  *
  * The round: the pod swims out along the run and back on two lanes a few metres apart, turning in an
  * easy loop at each end; at the far end it gathers in a loose circle and rests upright with tusks out
- * of the water, two of them slowly touching tusks, then disperses and swims on. The leading pair
- * breathe together on the way, the calf a beat later beside its mother.
+ * of the water, two of them slowly touching tusks, then disperses and swims on.
  *
- * To be met (#1019): in the middle of a great lead the pod is 20 to 40 m from anywhere a vehicle can
- * stand, a speck in the game's own view. So where the lead allows, the pod swims over to one shore for
- * every breath and for the greeting (`NarwhalEdge`), and back toward the middle between them. The shore
- * is the one with more flat ice to stand on. The ice slopes away under the water from its edge, 2.6 m
- * down for every `shelf` metres, so 12 to 13 m off is as near as a breathing body has water under it.
- * A pod whose lead has no such shore keeps the middle line and its own hours, as before.
+ * To be met (#1019, #1065): in the middle of a great lead the pod is 20 to 40 m from anywhere a vehicle
+ * can stand, a speck in the game's own view, and a pod that swims past shows one breath and is gone. So
+ * where the lead allows, the pod keeps along one shore (`NarwhalEdge`), and stops there at one breathing
+ * place after another. At each the three adults come up in turns, twelve seconds apart, the calf a beat
+ * after its mother, twice round; then they swim on under water to the next, some sixteen metres further.
+ * So whoever stands there sees one of them every few seconds. They keep to the stretch of the lead with
+ * the most flat ice beside it. The ice slopes away under the water from its edge, 2.6 m down for every
+ * `shelf` metres, so 12 to 13 m off is as near as a breathing body has water under it. A pod whose lead
+ * has no such shore keeps the middle line and its own hours, the leading pair breathing together.
  *
  * Every position is a pure function of the lead plan, the world seed and the room clock. Planning uses
  * integer hashing and + - * / sqrt only; trigonometry is in the pose. Acts: 'travel', 'breathe',
@@ -60,30 +62,36 @@ const LANE_MID = -.45
 const NARWHAL_EDGE = 14.5, BREATH_EDGE = 12.5, BREATH_EDGE_CALF = 13.8, GREET_EDGE = 13
 /** How far toward the ice from the pod's line the calf swims on the way out, metres, and how far off the ice it keeps. */
 const CALF_ASIDE = 1.96 - LANE_MID, CALF_EDGE = 11.6, CALF_EDGE_LEAST = -10.7
-/**
- * Seconds from the start of the rest to the breath that falls in it: early, so that the breaths going and those coming back lie
- * 18 m apart along the shore, and each may have its own way in. And the breath's seconds in which the pod keeps to the shore.
- */
-const REST_BREATH = 13.5, SHORE_FROM = -1, SHORE_TO = 8
-/** Seconds the way over takes at most, and the fastest it goes sideways, m/s. */
-const CROSS_OVER = 24, SIDEWAYS = 1.4
+/** Seconds from the start of the rest to the breath that falls in it. */
+const REST_BREATH = 13.5
+/** A pod at its shore, seconds: under way from one breathing place to the next, with a slow start and end of `RAMP`, and still at each. */
+const MOVE = 19, RAMP = 5, STAY = 65
+/** The turns of a stay: seconds from one to the next, the first a moment before they have come to rest; and how often each comes up. */
+const TURN = 12, TURN_FROM = -1, ROUNDS = 2
+/** The furthest from one place to the next, metres. */
+const STEP = 16.5
+/** How far past each turn they stop, metres, so that whoever swims behind the mother has come round too; and past the near one on a long shore, where there is room to close up in a straight line. */
+const PAST = 3, PAST_NEAR = 6
+/** The most of a lead's length a pod keeps to, metres: a round of a quarter of an hour, so the tusks cross as often as they did. */
+const RANGE = 91
+/** How deep they lie between two turns, metres, where they cruise at three: the third a little lower, so its tusk passes under the tails ahead of it as it closes up. */
+const LIE = 1.15, LIE_THIRD = 1.7
+/** The third adult lies this far behind the other two and between them, metres, and sets off this much later, seconds, so its tusk keeps clear of them under way. */
+const THIRD_BACK = 3, THIRD_LATE = 3.2
 /** The steepest the shore line runs in or out where the lead widens or narrows, metres for each metre along. */
 const STEEP = .5
 /** The furthest the shore line may be from the middle line, metres. */
 const FAR_SHORE = 45
-/** The time between two breaths of a pod that comes to the shore, seconds: at least this, and this if it could choose. */
-const BREATH_LEAST = 45, BREATH_WISH = 66
 
-export interface NarwhalMember { scale: number; back: number; lane: number; calf: boolean; breathEvery: number; breathPhase: number; slot: number }
+export interface NarwhalMember { scale: number; back: number; lane: number; calf: boolean; breathEvery: number; breathPhase: number; slot: number; /** How much later it sets off, seconds. */ late: number }
 
-/** Where the pod comes to the ice edge: the same for everyone, from the plan. */
+/** Where the pod keeps to the ice edge: the same for everyone, from the plan. */
 export interface NarwhalEdge {
-  /** The line along the shore, x,z pairs, one for each point of the pod's own line. */
-  line: Float64Array
-  /** The times between two stays at the shore, by the round: when each starts, how long it is, and how much of the way back to the middle the pod goes. */
-  from: Float64Array
-  long: Float64Array
-  back: Float64Array
+  /** Metres round the loop at which it stops: the start, `stays` places on the way out, the greeting, as many on the way home, and the start again. */
+  stops: Float64Array
+  stays: number
+  /** When each member's breaths begin, seconds of the round. */
+  breaths: Float64Array[]
 }
 
 export interface NarwhalPod {
@@ -92,13 +100,13 @@ export interface NarwhalPod {
   /** Where it gathers to rest and greet, and the way the greeting pair lies. */
   gather: { x: number; z: number; hx: number; hz: number }
   edge: NarwhalEdge | null
-  /** The run's centre line, x,z pairs, from one end to the other. */
+  /** The line it swims along, x,z pairs, from one end to the other: the middle of its lead, or with an edge the line along the shore. */
   line: Float64Array
   /** Cumulative length at each point, metres. */
   at: Float64Array
   length: number
   members: NarwhalMember[]
-  /** Seconds out, resting at the far end, and back; the clock offset. */
+  /** Seconds to the far end, resting there, and the whole round; the clock offset. */
   out: number
   rest: number
   period: number
@@ -196,7 +204,7 @@ export function planNarwhals(world: IceWorld, leads: LeadPlan | null, cell: numb
       // the outside of the turn and surfaces just after its mother.
       back: calf ? .55 : m === 2 ? 9 + unit(hash2(m, 2, seed)) : 0,
       lane: calf ? 1.96 : m === 0 ? .48 : m === 1 ? -1.38 : .4 * unit(hash2(m, 3, seed)),
-      calf, slot: m,
+      calf, slot: m, late: 0,
       breathEvery: m === 2 ? 50 + 40 * unit(hash2(m, 4, seed)) : familyBreath,
       breathPhase: m === 2 ? 200 * unit(hash2(m, 5, seed)) : familyPhase - (calf ? .8 : m * .22),
     })
@@ -213,59 +221,75 @@ export function planNarwhals(world: IceWorld, leads: LeadPlan | null, cell: numb
   return pod
 }
 
-/** The shore line on one side, where the greeting lies there, and how much of it a driver can stand beside. */
-interface Shore { side: 1 | -1; line: Float64Array; gather: { x: number; z: number }; stand: number }
+/** A pod's round along one shore: the line, where the greeting lies, the places it stops at, and how much of it a driver can stand beside. */
+interface Shore { side: 1 | -1; line: Float64Array; at: Float64Array; length: number; gather: { x: number; z: number }; stops: number[]; stays: number; stand: number; places: number }
 
-/**
- * Give the pod its shore, or leave it in the middle. The breaths get their places here: the round is cut into an odd number of
- * equal times with one breath in the rest, so none falls in the turn at the near end, half a round away.
- */
+/** Cumulative length at each point of a line of x,z pairs. */
+function measured(line: Float64Array): { line: Float64Array; at: Float64Array; length: number } {
+  const at = new Float64Array(line.length / 2)
+  for (let i = 1; i < at.length; i++) at[i] = at[i - 1] + Math.sqrt((line[i * 2] - line[i * 2 - 2]) ** 2 + (line[i * 2 + 1] - line[i * 2 - 1]) ** 2)
+  return { line, at, length: at[at.length - 1] }
+}
+
+/** Where a pod stops on a line this long, metres round the loop, and the same places by their distance along the line and the way it lies there. */
+function placesOn(length: number): { stops: number[]; stays: number; along: { s: number; lean: 1 | -1 }[] } {
+  const turn = Math.PI * LANE, leg = length + turn, stays = Math.max(1, Math.ceil(leg / STEP) - 1), step = leg / (stays + 1)
+  const home = Math.max(PAST, Math.min(PAST_NEAR, step - 11)), stops = [home], along: { s: number; lean: 1 | -1 }[] = [{ s: home, lean: 1 }]
+  for (let k = 1; k <= stays; k++) { stops.push(k * step); along.push({ s: Math.min(length, k * step), lean: 1 }) }
+  stops.push(leg + PAST)
+  for (let k = 1; k <= stays; k++) { stops.push(leg + k * step); along.push({ s: Math.max(0, length - k * step), lean: -1 }) }
+  stops.push(2 * leg + home)
+  return { stops, stays, along }
+}
+
+/** The stretches of its lead a pod may keep to, by their first and last point: all of a short one, else from the middle outward. */
+function stretches(at: Float64Array): [number, number][] {
+  const n = at.length
+  if (at[n - 1] <= RANGE) return [[0, n - 1]]
+  const long = Math.floor(RANGE / 2), room = n - 1 - long, step = Math.max(20, Math.ceil(room / 6)), first = room >> 1, out: [number, number][] = [[first, first + long]]
+  for (let by = step; by <= first; by += step) out.push([first + by, first + by + long], [first - by, first - by + long])
+  return out
+}
+
+/** Give the pod its shore and its breathing places, or leave it in the middle. */
 function comeToShore(pod: NarwhalPod, world: IceWorld, leads: LeadPlan, cell: number): void {
-  const breaths = Math.max(3, 2 * Math.round((pod.period / BREATH_WISH - 1) / 2) + 1), every = pod.period / breaths
-  if (every < BREATH_LEAST) return
-  const starts: number[] = [], along: { s: number; lean: 1 | -1 }[] = []
-  for (let k = 1; k < breaths; k++) {
-    const u = pod.out + REST_BREATH + k * every
-    starts.push(u)
-    // The mother's place on the line at the middle of that breath.
-    const v = wrap(u + 3.5, pod.period)
-    const d = (v < pod.out ? v : v - pod.rest) * NARWHAL_SPEED, turn = Math.PI * LANE
-    along.push({ s: Math.max(0, Math.min(pod.length, d < pod.length ? d : 2 * pod.length + turn - d)), lean: d < pod.length + turn ? 1 : -1 })
-  }
-  const right = shoreOn(pod, 1, along, world, leads, cell), left = shoreOn(pod, -1, along, world, leads, cell)
-  const shore = left && (!right || left.stand > right.stand) ? left : right
-  if (!shore || !shore.stand) return
-  pod.hand = shore.side
-  pod.gather.x = shore.gather.x; pod.gather.z = shore.gather.z
-  // One rhythm for the whole pod. The one behind breathes where the others did, as long after them as it swims behind.
-  for (const m of pod.members) {
-    m.breathEvery = every
-    m.breathPhase = pod.offset - pod.out - REST_BREATH - (m.calf ? .8 : m.back > 0 ? m.back / NARWHAL_SPEED : m.slot * .22)
-  }
-  // The stays at the shore in the order of the round, the rest first, and what is left between each and the next.
-  const stays = [[pod.out - 6, pod.out + pod.rest + 1], ...starts.map(u => [u + SHORE_FROM, u + SHORE_TO])]
-  const edge: NarwhalEdge = { line: shore.line, from: new Float64Array(breaths), long: new Float64Array(breaths), back: new Float64Array(breaths) }
-  pod.edge = edge
-  for (let i = 0; i < breaths; i++) {
-    const from = stays[i][1], long = (i + 1 < breaths ? stays[i + 1][0] : stays[0][0] + pod.period) - from
-    edge.from[i] = wrap(from, pod.period); edge.long[i] = long
-    // As far as it can go and come again without hurrying, by the widest the two lines part on the way.
-    let apart = 0
-    for (let x = 0; x <= long; x += 1) {
-      const u = wrap(from + x, pod.period), d = (u < pod.out ? u : Math.max(pod.out, u - pod.rest)) * NARWHAL_SPEED
-      loopAt(pod, d, LANE_MID, scratch2)
-      shoreAt(pod, scratch2.at, beside)
-      lineAt(pod, scratch2.at, scratch)
-      const a = beside.x - scratch.x + scratch.hz * pod.hand * (LANE + LANE_MID) * scratch2.lean, b = beside.z - scratch.z - scratch.hx * pod.hand * (LANE + LANE_MID) * scratch2.lean
-      apart = Math.max(apart, Math.sqrt(a * a + b * b))
+  let best: Shore | null = null
+  for (const [i, j] of stretches(pod.at)) {
+    const part: NarwhalPod = { ...pod, ...measured(pod.line.slice(i * 2, j * 2 + 2)) }
+    for (const side of [1, -1] as const) {
+      const shore = shoreOn(part, side, world, leads, cell)
+      if (shore?.stand && !(best && best.stand / best.places >= shore.stand / shore.places)) best = shore
     }
-    edge.back[i] = Math.min(1, SIDEWAYS * Math.min(CROSS_OVER, long / 2) / (1.5 * Math.max(1, apart)))
+    if (best && best.stand === best.places) break
   }
+  if (!best) return
+  const { stops, stays } = best, lucky = pod.offset / pod.period
+  pod.line = best.line; pod.at = best.at; pod.length = best.length
+  pod.hand = best.side
+  lineAt(pod, pod.length, pod.gather)
+  pod.gather.x = best.gather.x; pod.gather.z = best.gather.z
+  pod.out = (stays + 1) * MOVE + stays * STAY
+  pod.period = pod.out + pod.rest + (stays + 1) * (MOVE + STAY)
+  pod.offset = lucky * pod.period
+  const third = pod.members[2]
+  third.back = THIRD_BACK; third.lane = LANE_MID; third.late = THIRD_LATE
+  // Each stay but the greeting, by when they have come to rest there.
+  const rests: number[] = []
+  for (let k = 0; k < stays; k++) rests.push(k * (MOVE + STAY) + MOVE)
+  for (let k = 0; k <= stays; k++) rests.push(pod.out + pod.rest + k * (MOVE + STAY) + MOVE)
+  const breaths = pod.members.map(m => {
+    // The calf comes up a beat after its mother, in her turn.
+    const turnOf = m.calf ? 0 : m.slot, late = m.calf ? .8 : 0, starts = [pod.out + REST_BREATH + (m.calf ? .8 : m.slot * .22)]
+    for (const rest of rests) for (let round = 0; round < ROUNDS; round++) starts.push(rest + TURN_FROM + late + TURN * (turnOf + 3 * round))
+    return Float64Array.from(starts).sort()
+  })
+  pod.edge = { stops: Float64Array.from(stops), stays, breaths }
 }
 
 /** The shore on one side of the line, or null where it is out of reach or leaves no depth for the greeting. */
-function shoreOn(pod: NarwhalPod, side: 1 | -1, along: readonly { s: number; lean: 1 | -1 }[], world: IceWorld, leads: LeadPlan, cell: number): Shore | null {
-  const n = pod.line.length / 2, line = new Float64Array(n * 2), across = new Float64Array(n)
+function shoreOn(pod: NarwhalPod, side: 1 | -1, world: IceWorld, leads: LeadPlan, cell: number): Shore | null {
+  let n = pod.line.length / 2, line = new Float64Array(n * 2)
+  const across = new Float64Array(n)
   const edge = (x: number, z: number) => leadEdgeAt(leads, x, z)
   const here = { x: 0, z: 0, hx: 1, hz: 0 }
   for (let i = 0; i < n; i++) {
@@ -288,7 +312,7 @@ function shoreOn(pod: NarwhalPod, side: 1 | -1, along: readonly { s: number; lea
   }
   // An animal does not follow every notch of the ice. Smoothed over the length of a bend, where the square across from the middle
   // leaps along the shore, and drawn in again where that brought it too near.
-  const mid = pod.line
+  let mid = pod.line
   smoothAcross(line, mid, 4, 4)
   for (let pass = 0; pass < 3; pass++) {
     for (let i = 0; i < n; i++) {
@@ -315,9 +339,19 @@ function shoreOn(pod: NarwhalPod, side: 1 | -1, along: readonly { s: number; lea
     while (d < FAR_SHORE && edge(line[i * 2] - nx * d + here.hx * over, line[i * 2 + 1] - nz * d + here.hz * over) > CALF_EDGE_LEAST) d += .5
     if (d) lean(pod.at[i], nx, nz, -d, 40)
   }
+  // From here on it is the pod's own line, by its own length: every member keeps its way beside the shore, not beside the middle.
+  const even = (): void => {
+    roundOff(line)
+    mid = Float64Array.from(resample(Array.from(line), 2)); line = mid.slice(); n = line.length / 2
+    pod = { ...pod, ...measured(mid) }
+  }
+  even()
+  if (pod.length < 8) return null
+  const { along } = placesOn(pod.length)
   // At each breath the line leans in or out until the mother comes up as far off the ice as there is really water for: the
   // ragged edge moves by metres. Then away from any point of the ice that comes too near the calf.
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 4; pass++) {
+    if (pass) smoothAcross(line, mid, 3, 1)
     for (const { s, lean: way } of along) {
       lineAt(pod, s, here)
       const i = nearestIndex(pod, s), nx = -here.hz * side, nz = here.hx * side, aside = way * (.48 - LANE_MID), want = way > 0 ? BREATH_EDGE_CALF : BREATH_EDGE
@@ -342,17 +376,18 @@ function shoreOn(pod: NarwhalPod, side: 1 | -1, along: readonly { s: number; lea
       line[i * 2] += here.hz * side * push[i]; line[i * 2 + 1] -= here.hx * side * push[i]
     }
   }
+  even()
   // The greeting: as near as every body in it has water under it, those resting beside the pair on the open side.
   lineAt(pod, pod.length, here)
   const nx = -here.hz * side, nz = here.hx * side
   const deep = (x: number, z: number, a: number) => leadDepthAt(leads, world, x + here.hx * a, z + here.hz * a, cell)
-  let r = 0
-  for (let d = 0; d <= FAR_SHORE; d += .25) {
+  let r = NaN
+  for (let d = -12; d <= 6; d += .25) {
     const x = here.x + nx * d, z = here.z + nz * d
-    if (edge(x, z) > -GREET_EDGE || Math.min(deep(x, z, 0), deep(x, z, 2.7), deep(x, z, -2.7)) < 2.42 || Math.min(deep(x, z, 4.2), deep(x, z, -4.2)) < 2.2) break
+    if (edge(x, z) > -GREET_EDGE || Math.min(deep(x, z, 0), deep(x, z, 2.7), deep(x, z, -2.7)) < 2.42 || Math.min(deep(x, z, 4.2), deep(x, z, -4.2)) < 2.2) { if (r === r) break; continue }
     r = d
   }
-  if (!r) return null
+  if (!(r === r)) return null
   const gather = { x: here.x + nx * r, z: here.z + nz * r }
   /** Flat ice for a vehicle straight across from a place on the shore line. */
   const stands = (x: number, z: number, nx: number, nz: number): boolean => {
@@ -360,12 +395,12 @@ function shoreOn(pod: NarwhalPod, side: 1 | -1, along: readonly { s: number; lea
     return false
   }
   let stand = stands(gather.x, gather.z, nx, nz) ? 2 : 0
-  for (const { s } of along) {
+  const { stops, stays, along: places } = placesOn(pod.length)
+  for (const { s } of places) {
     lineAt(pod, s, here)
-    const i = nearestIndex(pod, s)
-    if (stands(line[i * 2], line[i * 2 + 1], -here.hz * side, here.hx * side)) stand++
+    if (stands(here.x, here.z, -here.hz * side, here.hx * side)) stand++
   }
-  return { side, line, gather, stand }
+  return { side, line, at: pod.at, length: pod.length, gather, stops, stays, stand, places: places.length + 2 }
 }
 
 /**
@@ -382,6 +417,22 @@ function smoothAcross(line: Float64Array, mid: Float64Array, reach: number, pass
       for (let j = from; j <= to; j++) { x += was[j * 2]; z += was[j * 2 + 1] }
       line[i * 2] = mid[i * 2] + x / (to - from + 1); line[i * 2 + 1] = mid[i * 2 + 1] + z / (to - from + 1)
     }
+  }
+}
+
+/** The sharpest corner of a shore line: this cosine between one two-metre step and the next, a bend some five metres across the inside of which the calf still swims. */
+const BEND = .92
+/** Draws in every corner sharper than that, a little at a time. */
+function roundOff(line: Float64Array): void {
+  for (let pass = 0; pass < 12; pass++) {
+    let sharp = false
+    for (let i = 1; i < line.length / 2 - 1; i++) {
+      const k = i * 2, ax = line[k] - line[k - 2], az = line[k + 1] - line[k - 1], bx = line[k + 2] - line[k], bz = line[k + 3] - line[k + 1]
+      if (ax * bx + az * bz >= BEND * Math.sqrt((ax * ax + az * az) * (bx * bx + bz * bz))) continue
+      sharp = true
+      line[k] += (bx - ax) / 4; line[k + 1] += (bz - az) / 4
+    }
+    if (!sharp) return
   }
 }
 
@@ -446,18 +497,13 @@ function lineAt(pod: NarwhalPod, s: number, out: { x: number; z: number; hx: num
 }
 const segA = { x: 1, z: 0 }, segB = { x: 1, z: 0 }
 
-/** The point of the shore line beside `s` metres along the pod's own line. */
-function shoreAt(pod: NarwhalPod, s: number, out: { x: number; z: number }): void {
-  const line = pod.edge!.line, d = Math.max(0, Math.min(pod.length, s)), i = nearestIndex(pod, d)
-  const a = pod.at[i - 1], b = pod.at[i], u = b > a ? (d - a) / (b - a) : 0
-  out.x = line[i * 2 - 2] + (line[i * 2] - line[i * 2 - 2]) * u
-  out.z = line[i * 2 - 1] + (line[i * 2 + 1] - line[i * 2 - 1]) * u
-}
-
-/** A place on the round: how far along the line it is, and which lane the way to the shore is reckoned from, 1 outward to -1 homeward. */
+/**
+ * A place on the round: how far along the line it is, and which lane the way to the shore is reckoned from, 1 outward to -1
+ * homeward. It is 1 through both turns, so a pod at its shore swings out into the lead for them and never in toward the ice.
+ */
 interface Lap { x: number; z: number; hx: number; hz: number; at: number; lean: number }
 const newLap = (): Lap => ({ x: 0, z: 0, hx: 1, hz: 0, at: 0, lean: 1 })
-const scratch = { x: 0, z: 0, hx: 1, hz: 0 }, beside = { x: 0, z: 0 }
+const scratch = { x: 0, z: 0, hx: 1, hz: 0 }
 const ahead = newLap(), scratch2 = newLap()
 const signedTurn = (cross: number) => Math.max(-1,Math.min(1,3*cross))
 
@@ -483,7 +529,7 @@ function loopAt(pod: NarwhalPod, s: number, lane: number, out: Lap): void {
     return
   }
   if (d < 2 * L + turn) {
-    out.at = L - (d - L - turn); out.lean = 1 - 2 * ease((d - L - turn) / 12)
+    out.at = L - (d - L - turn); out.lean = 1 - 2 * Math.min(ease((d - L - turn) / 12), ease(out.at / 11))
     lineAt(pod, out.at, scratch)
     const nx = -scratch.hz * hand, nz = scratch.hx * hand
     out.x = scratch.x - nx * (LANE + lane); out.z = scratch.z - nz * (LANE + lane); out.hx = -scratch.hx; out.hz = -scratch.hz
@@ -492,48 +538,69 @@ function loopAt(pod: NarwhalPod, s: number, lane: number, out: Lap): void {
   lineAt(pod, 0, scratch)
   const a = (d - 2 * L - turn) / turn * Math.PI, r = LANE + lane
   const nx = -scratch.hz * hand, nz = scratch.hx * hand
-  out.at = 0; out.lean = -Math.cos(a)
+  out.at = 0; out.lean = 1
   out.x = scratch.x - nx * r * Math.cos(a) - scratch.hx * r * Math.sin(a)
   out.z = scratch.z - nz * r * Math.cos(a) - scratch.hz * r * Math.sin(a)
   out.hx = nx * Math.sin(a) - scratch.hx * Math.cos(a); out.hz = nz * Math.sin(a) - scratch.hz * Math.cos(a)
 }
 
-/** How near the shore the pod is at a time of its round: 1 on the shore line, 0 on its own. */
-function ashore(edge: NarwhalEdge, u: number, period: number): number {
-  for (let i = 0; i < edge.from.length; i++) {
-    const x = wrap(u - edge.from[i], period), long = edge.long[i]
-    if (x >= long) continue
-    const over = Math.min(CROSS_OVER, long / 2)
-    return 1 - edge.back[i] * ease(x / over) * ease((long - x) / over)
-  }
-  return 1
+/** Where the pod is in its round: how far round the loop, how much of its cruising speed it has, seconds since it last set off, and the places it comes from and goes to. */
+interface Way { d: number; speed: number; since: number; from: number; to: number }
+const newWay = (): Way => ({ d: 0, speed: 0, since: 0, from: 0, to: 0 })
+const under = newWay(), third = newWay()
+function wayAt(pod: NarwhalPod, u: number, out: Way): void {
+  const { stops, stays } = pod.edge!, home = u >= pod.out
+  if (home && u < pod.out + pod.rest) { out.d = out.from = out.to = stops[stays + 1]; out.speed = 0; out.since = Infinity; return }
+  const x = home ? u - pod.out - pod.rest : u, k = Math.min(stays, Math.floor(x / (MOVE + STAY))), from = stops[k + (home ? stays + 1 : 0)], to = stops[k + (home ? stays + 2 : 1)]
+  const v = x - k * (MOVE + STAY), left = MOVE - v, full = MOVE - RAMP
+  const gone = left <= 0 ? full : v < RAMP ? v * v / (2 * RAMP) : left < RAMP ? full - left * left / (2 * RAMP) : v - RAMP / 2
+  out.d = from + (to - from) * gone / full
+  out.speed = left <= 0 ? 0 : Math.min(1, v / RAMP, left / RAMP) * (to - from) / full / NARWHAL_SPEED
+  out.since = v; out.from = from; out.to = to
 }
 
-/**
- * Where a member of a pod with a shore swims after `q` seconds of swimming, the rest left out. Whoever is behind takes the
- * same way as far behind.
- */
-function swimAt(pod: NarwhalPod, q: number, back: number, lane: number, out: Lap): void {
-  const v = wrap(q - back / NARWHAL_SPEED, 2 * pod.out)
-  loopAt(pod, v * NARWHAL_SPEED, lane, out)
-  const w = ashore(pod.edge!, v < pod.out ? v : v + pod.rest, pod.period)
-  if (!w) return
-  lineAt(pod, out.at, scratch)
-  shoreAt(pod, out.at, beside)
+/** Where a member of a pod with a shore is `d` metres round the loop: out and home on the same water, each beside the shore line by its own lane. */
+function swimAt(pod: NarwhalPod, d: number, lane: number, out: Lap): void {
+  loopAt(pod, d, lane, out)
   const own = pod.hand * (LANE + LANE_MID) * out.lean
-  out.x += w * (beside.x - scratch.x + scratch.hz * own)
-  out.z += w * (beside.z - scratch.z - scratch.hx * own)
+  out.x += scratch.hz * own
+  out.z -= scratch.hx * own
+}
+
+/** Seconds since a member's last breath began, at room time t. */
+export function narwhalBreath(pod: NarwhalPod, m: number, t: number): number {
+  const { breathPhase, breathEvery } = pod.members[m]
+  if (!pod.edge) return wrap(t + breathPhase, breathEvery)
+  let since = Infinity
+  for (const start of pod.edge.breaths[m]) since = Math.min(since, wrap(t + pod.offset - start, pod.period))
+  return since
+}
+
+/** Seconds into a breath at which the blow is seen. */
+const BLOW = 3.5
+/** The next blow of an adult from room time t on: whose, and when. Of a pod in the middle of its lead always the mother's. */
+export function nextNarwhalBlow(pod: NarwhalPod, t: number): { m: number; t: number } {
+  const { breathPhase, breathEvery } = pod.members[0]
+  if (!pod.edge) return { m: 0, t: t + wrap(BLOW - (t + breathPhase), breathEvery) }
+  let next = Infinity, who = 0
+  for (let m = 0; m < 3; m++) for (const start of pod.edge.breaths[m]) {
+    const wait = wrap(start + BLOW - (t + pod.offset), pod.period)
+    if (wait < next) { next = wait; who = m }
+  }
+  return { m: who, t: t + next }
 }
 
 /** From the pod toward the ice a visitor stands on, at room time t: a unit vector, square to the lead. Its own shore, or the side it always was. */
 export function narwhalShoreward(pod: NarwhalPod, t: number): { hx: number; hz: number } {
   const u = wrap(t + pod.offset, pod.period)
-  loopAt(pod, (u < pod.out ? u : Math.max(pod.out, u - pod.rest)) * NARWHAL_SPEED, 0, scratch2)
+  if (pod.edge) wayAt(pod, u, under)
+  else under.d = (u < pod.out ? u : Math.max(pod.out, u - pod.rest)) * NARWHAL_SPEED
+  loopAt(pod, under.d, 0, scratch2)
   lineAt(pod, scratch2.at, scratch)
   return { hx: -scratch.hz * pod.hand, hz: scratch.hx * pod.hand }
 }
 
-const here = newLap(), before = newLap()
+const here = newLap(), before = newLap(), aim = newLap()
 const greet = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
 
 /**
@@ -577,6 +644,28 @@ function halfway(a: Lap, b: Lap, out: Lap): void {
   if (l > 1e-6) { out.hx = hx / l; out.hz = hz / l }
 }
 
+/**
+ * The third adult `u` seconds into the round: its own way along the shore while the pod swims. To a stay it closes up from
+ * straight behind the other two, points between them there whatever bend of the shore they lie in, and leaves it the same way. Returns how far it
+ * keeps to that straight way, 0 to 1.
+ */
+function thirdAt(pod: NarwhalPod, u: number, member: NarwhalMember, out: Lap): number {
+  wayAt(pod, wrap(u, pod.period), third)
+  const { d, from, to } = third
+  swimAt(pod, d - member.back, member.lane, out)
+  const left = to - d, gone = d - from, half = (to - from) / 2, coming = left < gone || !half, near = Math.min(7, half)
+  const w = !half ? 1 : coming ? ease((Math.min(8, half) - left) / near) : ease(1 - gone / Math.min(4, half))
+  if (!w) return 0
+  const { x, z } = out, stop = coming ? to : from
+  swimAt(pod, stop - .9, member.lane, aim)
+  swimAt(pod, stop + .9, member.lane, out)
+  const mx = (aim.x + out.x) / 2, mz = (aim.z + out.z) / 2, along = d - stop - member.back
+  heading(aim, out, out)
+  out.x = x + (mx + out.hx * along - x) * w; out.z = z + (mz + out.hz * along - z) * w
+  return w
+}
+const thirdSteps: [number, Lap][] = [[-1, before], [1, ahead], [0, here]]
+
 /** One narwhal at time t. */
 export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: IceWorld, cell: number, t: number, body: IceBody, pose: WhalePose): void {
   const member = pod.members[m]
@@ -587,43 +676,60 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
   pose.bend = 0; pose.arch = 0; pose.flipperL = 0.2; pose.flipperR = 0.2; pose.melon = 0; pose.purse = 0; pose.blowhole = 0
   body.roll = 0
   // Loop distance: out to the far end, a rest there, then on round the loop and home.
-  let s: number
-  let resting = 0
-  if (u < pod.out) s = u * NARWHAL_SPEED
-  else if (u < pod.out + pod.rest) { s = pod.out * NARWHAL_SPEED; resting = Math.min(ease((u - pod.out) / 6), ease((pod.out + pod.rest - u) / 6)) }
-  else s = (u - pod.rest) * NARWHAL_SPEED
-  // The member's own place: behind the mother by its spacing (the calf beside her).
-  const ms = s - member.back
-  const edge = pod.edge
+  const edge = pod.edge, resting = u < pod.out || u >= pod.out + pod.rest ? 0 : Math.min(ease((u - pod.out) / 6), ease((pod.out + pod.rest - u) / 6))
+  // How much of its cruising speed it has: a pod in the middle never stops but to greet.
+  let moving = 1, since = Infinity
   if (edge) {
-    // The way over to the shore and back is swum, never slid: the body lies along the path it takes, and bends into it.
-    const q = s / NARWHAL_SPEED
-    swimAt(pod, q - .6, member.back, member.lane, before)
-    swimAt(pod, q + .6, member.back, member.lane, ahead)
-    swimAt(pod, q, member.back, member.lane, here)
+    wayAt(pod, wrap(u - member.late, pod.period), under)
+    moving = under.speed; since = under.since
+    // The body lies along the path it takes, and bends into it.
+    // The third looks where it goes, and where it lies straight ahead: its last step to there may be a sideways one.
+    let w = 0
+    if (member.late) {
+      for (const [dt, out] of thirdSteps) w = thirdAt(pod, u - member.late + dt, member, out)
+      w *= (1 - moving) ** 2
+    } else {
+      // Behind the mother by its spacing, the calf beside her.
+      const ms = under.d - member.back
+      swimAt(pod, ms - .9, member.lane, before)
+      swimAt(pod, ms + .9, member.lane, ahead)
+      swimAt(pod, ms, member.lane, here)
+    }
+    const { hx, hz } = here
     heading(before, here, before); heading(here, ahead, ahead)
     halfway(before, ahead, here)
-  } else { loopAt(pod, ms, member.lane, here); loopAt(pod, ms + 1, member.lane, ahead) }
+    if (w) {
+      const x = here.hx + (hx - here.hx) * w, z = here.hz + (hz - here.hz) * w, l = Math.sqrt(x * x + z * z)
+      if (l > 1e-6) { here.hx = x / l; here.hz = z / l }
+    }
+  } else {
+    const ms = (u < pod.out ? u : Math.max(pod.out, u - pod.rest)) * NARWHAL_SPEED - member.back
+    loopAt(pod, ms, member.lane, here); loopAt(pod, ms + 1, member.lane, ahead)
+  }
   let x = here.x, z = here.z
   let yaw = yawOf(here.hx, here.hz)
-  // Depth: cruise three metres down, never deeper than the water allows with a metre and a half to spare.
+  // Depth: cruise three metres down, and lie nearer the surface between two turns; never deeper than the water allows with a metre
+  // and a half to spare.
   const depth = leadDepthAt(plan, world, x, z, cell)
-  const cruise = Math.min(3, depth - 1.5)
+  const lie = member.late ? LIE_THIRD : edge ? LIE : 3, cruise = Math.min(lie + (3 - lie) * Math.min(1, moving), depth - 1.5)
   let y = pod.sea - cruise
   let pitch = 0
-  body.act = 'travel'
-  pose.stroke = 1 - .85*resting
-  // Distance stops during a greeting and wraps at home. The stroke keeps
+  body.act = moving > .05 ? 'travel' : 'rest'
+  // The tail beats as hard as the body goes: a still one only treads water.
+  const work = edge ? Math.min(1, moving) : 1 - resting
+  pose.stroke = .15 + .85 * work
+  if (edge) pose.flipperL = pose.flipperR = .2 + .25 * (1 - work)
+  // Distance stops during a greeting or a stay and wraps at home. The stroke keeps
   // its own continuous time, even as the pod slows to tread water.
   pose.strokePhase = strokePhase(t,NARWHAL_SPEED / (2.2*Math.sqrt(member.scale)),member.breathPhase)
   const from = edge ? before : here
   pose.bend = signedTurn(from.hx*ahead.hz-from.hz*ahead.hx)*(1-resting)
   body.roll = pose.bend*.32
-  const b = wrap(t + member.breathPhase, member.breathEvery)
+  const b = narwhalBreath(pod, m, t)
   if (edge) {
-    // On the way over and back the backs show for a moment, so somebody at the edge sees them come.
+    // Half way to the next place the backs show for a moment, so somebody at the edge sees them come.
     const roll = (v: number): number => ease(v / 2) * ease((5 - v) / 2)
-    const up = Math.max(roll(wrap(b + 12, member.breathEvery)), roll(b - 13), roll(u - pod.out + 16)) * (1 - resting)
+    const up = roll(since - 7 - member.slot * .5)
     y += (cruise - .3 * member.scale) * up
     pose.arch = .12 * up
   }
@@ -640,7 +746,7 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
     pose.stroke *= 1 - .76 * hold
     pose.bend *= 1 - hold
     body.roll *= 1 - hold
-    pose.flipperL = pose.flipperR = .2 + .68 * hold
+    pose.flipperL = pose.flipperR = pose.flipperL + (.88 - pose.flipperL) * hold
     if (rise > .3 && resting === 0) body.act = 'breathe'
   }
   if (resting > 0) {

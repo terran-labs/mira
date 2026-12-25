@@ -9,7 +9,7 @@ import { leadsMoveBears } from '../../src/world/creatures/glacialFauna/habitat'
 import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { crossingPenguinAt, planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
-import { leadDepthAt, narwhalAt, narwhalShoreward, nextNarwhalMeeting, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
+import { leadDepthAt, narwhalAt, narwhalShoreward, nextNarwhalBlow, nextNarwhalMeeting, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { planIce } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt } from '../../src/world/creatures/iceFauna/pose'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -142,6 +142,7 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
 it('brings the narwhals to the ice edge to breathe and to greet, wherever the lead allows it', () => {
   const edge: number[] = [], middle: number[] = [], none: number[] = [], wrong: string[] = [], far = { near: Infinity, far: 0 }, most = { speed: 0, turn: 0 }
   let shown = 0, across = 0, starts = 0
+  const waits: number[] = []
   const planning: number[] = []
   for (const seed of [...Array.from({ length: 40 }, (_, i) => i + 1), 526290]) {
     const { data, sampler, leads, ground, plants } = world(seed), sea = seaLevel()
@@ -167,15 +168,20 @@ it('brings the narwhals to the ice edge to breathe and to greet, wherever the le
       // Across the way the pod lies or swims, within 45 degrees.
       if (Math.abs(dx * -turn.hz + dz * turn.hx) / l < .71) across++
     }
-    // Every breath out of the rest, by the one who leads.
-    const lead = pod.members[0]
-    for (let k = 0; k * lead.breathEvery < pod.period - 1; k++) {
-      const t = 3.5 - lead.breathPhase + k * lead.breathEvery
-      narwhalAt(pod, 0, leads, ice, data.cell, t, body, pose)
+    // How long a visitor waits for the next to come up, at 24 moments of the round.
+    for (let k = 0; k < 24; k++) {
+      const t = 1_800_000_000 + (k + .5) * pod.period / 24, wait = nextNarwhalBlow(pod, t).t - t
+      waits.push(wait)
+      if (!(wait < 52)) say('the wait', `${wait.toFixed(1)} s`)
+    }
+    // Every breath out of the rest, by whichever adult.
+    for (let next = nextNarwhalBlow(pod, 0); next.t < pod.period; next = nextNarwhalBlow(pod, next.t + .01)) {
+      const { m, t } = next
+      narwhalAt(pod, m, leads, ice, data.cell, t, body, pose)
       if (body.act !== 'breathe') continue
       if (pose.blowhole > .5 && body.y > sea - .6) shown++; else say('a breath', `at ${body.y.toFixed(2)} over a sea at ${sea.toFixed(2)}`)
       off(body.x, body.z, 'a breath')
-      visit(body.x, body.z, t, narwhalShoreward(pod, t), 'a breath')
+      if (!m) visit(body.x, body.z, t, narwhalShoreward(pod, t), 'a breath')
     }
     const meet = nextNarwhalMeeting(pod, data.size, 0)!
     off(meet.x, meet.z, 'the greeting')
@@ -204,7 +210,8 @@ it('brings the narwhals to the ice edge to breathe and to greet, wherever the le
       }
     }
   }
-  console.info('narwhals at the ice edge', JSON.stringify({ worlds: edge.length, keepTheMiddle: middle, noPod: none, shown, starts, across, metresOff: far, most, planningMs: planning.sort((a, b) => a - b).filter((_, i, all) => i === all.length >> 1 || i > all.length - 4) }))
+  waits.sort((a, b) => a - b)
+  console.info('narwhals at the ice edge', JSON.stringify({ wait: [.5, .95, .999].map(q => +waits[Math.floor(waits.length * q)].toFixed(1)), worlds: edge.length, keepTheMiddle: middle, noPod: none, shown, starts, across, metresOff: far, most, planningMs: planning.sort((a, b) => a - b).filter((_, i, all) => i === all.length >> 1 || i > all.length - 4) }))
   expect(wrong).toEqual([])
   expect(edge).toEqual(expect.arrayContaining([14, 526290]))
   expect(across, 'a visitor looks across the pod').toBe(starts)
