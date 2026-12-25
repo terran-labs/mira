@@ -290,7 +290,7 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
 
         const height = float(0).toVar()
         // Damp crust is darker than dry, and the soaked margin of a pool darker again.
-        const tone = dry.sub(0.55).mul(0.3).mul(z.x).sub(smoothstep(-0.24, -0.02, depth).mul(soft).mul(0.14)).toVar()
+        const tone = dry.sub(0.55).mul(0.3).mul(z.x).sub(smoothstep(-0.24, -0.02, depth).mul(soft).mul(0.1)).toVar()
         // What the near detail adds to the tone: none of it shows through a film of water.
         const marks = float(0).toVar()
         // From far off the drift line is a pale, patchy band of chaff.

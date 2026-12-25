@@ -2997,7 +2997,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const laid = out.mul(surf.y.add(grain).mul(natural).add(1).max(0.2)).toVar()
           laid.assign(mix(laid, mireLitter, surf.w.max(0).mul(natural)))
           laid.assign(mix(laid, mireScum, surf.w.negate().max(0).mul(natural).mul(0.8)))
-          out.assign(laid.mul(float(1).sub(surf.z.mul(natural).mul(0.3))))
+          out.assign(laid.mul(float(1).sub(surf.z.mul(natural).mul(0.12))))
         })
         // Sierra's natural bank already darkens toward the water. Keep the
         // shared wet colour where the underlying pad and road still show.
