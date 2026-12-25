@@ -148,7 +148,8 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       q(15, 8, 5),
       q(12, 6, 3),
       core,
-      (t) => 0.64 + 1.2 * (1 - t) ** 4,
+      // And its top comes to a point under the crown.
+      (t) => 0.64 + 1.2 * (1 - t) ** 4 - 0.6 * t ** 5,
       bark,
     )
     for (let i = 0; i < q(10, 8, 5); i++) {
@@ -160,12 +161,22 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       // line, with open ends showing where the core leans half a metre aside.
       const joint = 0.33 + 0.26 * ((i * 0.618) % 1)
       const lean = core(joint).sub(new V(0, 3.1, 0))
+      // Its last part turns up through its leaves and comes to a point among them.
+      const rise = 1.3
       const branch = (t: number) =>
-        radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67).addScaledVector(lean, Math.max(0, 1 - 2.2 * t) ** 2)
+        radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67 + rise * Math.max(0, (t - 0.6) / 0.4) ** 2)
+          .addScaledVector(lean, Math.max(0, 1 - 2.2 * t) ** 2)
+      const girth = (t: number) => 0.58 - 0.48 * t - 0.08 * t ** 8
       const first = s.pos.length / 3,
         around = q(8, 5, 3),
         along = q(7, 4, 2)
-      s.tube(around, along, branch, (t) => 0.58 - 0.48 * t, bark, 0, 2, 0.55 + 0.45 * joint)
+      s.tube(around, along, branch, girth, bark, 0, 2, 0.55 + 0.45 * joint)
+      // The middle of the limb as its few rings draw it, and how thick a thing can be there and stay inside it.
+      const inside = (t: number): [T.Vector3, number] => {
+        const k = Math.min(along - 1, Math.floor(t * along)), f = t * along - k
+        const [low, high] = [k / along, (k + 1) / along]
+        return [branch(low).lerp(branch(high), f), 0.85 * cos(PI / around) * (girth(low) * (1 - f) + girth(high) * f)]
+      }
       for (let n = first; n < s.pos.length / 3; n++) {
         // A tube's faces are wound inwards, so the core's own normals point at its middle.
         const share = 1 - Math.floor((n - first) / (around + 1)) / along / 0.45
@@ -173,7 +184,8 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         if (share > 0) s.joints.push([n, core(y / 7).setY(0).sub(new V(x, 0, z)).normalize(), share])
       }
       for (let j = 0; j < q(3, 2, 1); j++) {
-        const o = branch(0.9 - 0.22 * j)
+        // It starts inside its limb: thicker than the limb, its open end was a sawn-off pole over the leaves.
+        const [o, neck] = inside(0.9 - 0.22 * j)
         const reach = 0.35 + rng() * 1.8
         s.tube(
           q(6, 4, 3),
@@ -185,12 +197,12 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
               // Bend inward only in plan so the root never resurfaces through the sand.
               .setY(o.y)
               .add(radial(a + 0.5 * sin(t * 6 + j), reach * t, -(o.y + 0.6) * t)),
-          (t) => 0.1 + 0.21 * t ** 6 + 0.19 * (1 - t) ** 7,
+          (t) => 0.1 + 0.21 * t ** 6 + (neck - 0.1) * (1 - t) ** 7,
           bark,
         )
       }
       for (let k = 0; k < q(4, 2, 0); k++) {
-        const p = branch(0.66 + rng() * 0.32),
+        const [p] = inside(0.66 + rng() * 0.32),
           l = 1.3 + rng() * 3
         s.tube(
           3,
@@ -203,7 +215,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       for (let k = 0; k < q(16, 12, 7); k++) {
         const p = branch(1),
           t = k / q(16, 12, 7)
-        p.y += t * 1.6
+        p.y += t * 1.6 - rise
         spray(
           p,
           k * 2.4 + a,

@@ -8,7 +8,7 @@ export type Tier = 0 | 1 | 2
 const { sin, cos, PI } = Math
 const tau = PI * 2, golden = 2.399963
 const V = T.Vector3
-const C = (hex: number) => new T.Color(hex)
+const C = (c: T.ColorRepresentation) => new T.Color(c)
 const radial = (o: T.Vector3, a: number, r: number, y: number, side = 0) =>
   new V(o.x + r * cos(a) - side * sin(a), o.y + y, o.z + r * sin(a) + side * cos(a))
 type Sample = (u: number, t: number) => [T.Vector3, T.Color, T.Color, number?]
@@ -39,7 +39,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
   }
   // Parallel transport keeps rings continuous around elbows and pendant tips.
   function limb(path: (t: number) => T.Vector3, radius: (t: number) => number,
-    w: number, h: number, from: number, to: number, ribs = 0, glow = 0, part: number | ((u: number, t: number) => number) = 0) {
+    w: number, h: number, from: T.ColorRepresentation, to: T.ColorRepresentation, ribs = 0, glow = 0, part: number | ((u: number, t: number) => number) = 0) {
     const axis = new V(1, 0, .17), side = new V(), tangent = new V()
     let center = root
     patch(w, h, tile.rind, (u, t) => {
@@ -56,6 +56,19 @@ export function grow(name: Species, lod: Tier, seed: number) {
         C(glow).multiplyScalar(.13 + .87 * Math.max(0, flute) ** 3),
         typeof part === 'number' ? part : part(u, t)]
     })
+  }
+  /** A point of a limb, the way the limb it grows from faces there, and how much of that it takes. */
+  const joints: [number, T.Vector3, number][] = []
+  /** Ease the limb just drawn out of its parent over its first half, so that one shade runs through the joint. */
+  function ease(parent: (t: number) => T.Vector3, w: number, h: number) {
+    const middle = Array.from({ length: 81 }, (_, i) => parent(i / 80)), first = pos.length / 3 - (w + 1) * (h + 1)
+    for (let n = first; n < pos.length / 3; n++) {
+      const share = 1 - 2 * Math.floor((n - first) / (w + 1)) / h
+      if (share <= 0) break
+      const p = new V().fromArray(pos, 3 * n)
+      const near = middle.reduce((a, b) => p.distanceToSquared(b) < p.distanceToSquared(a) ? b : a)
+      joints.push([n, p.sub(near).normalize(), share])
+    }
   }
   function drop(p: T.Vector3, r: number, h: number, color: number, glow: number) {
     patch(detail(7, 4, 3), detail(5, 3, 2), tile.silk, (u, t) => [
@@ -108,22 +121,29 @@ export function grow(name: Species, lod: Tier, seed: number) {
     // mesh are further apart and its seams wider, so they are dimmer: the light is the same.
     const seam = (u: number, t: number) => detail(1, .84, .71) * Math.max(0, ...[[2, .64], [6, .53], [10, .58]].map(
       ([line, at]) => Math.abs(u * 12 - line) < .01 ? 1 - ((t - at) / .17) ** 2 : 0))
-    limb(trunk, t => .97 - .59 * t + .51 * (1 - t) ** 6, detail(24, 12, 6), detail(14, 8, 4),
-      0x552637, 0xffb766, 8, 0x582006, (u, t) => BARK - seam(u, t))
+    const girth = (t: number) => .97 - .59 * t + .51 * (1 - t) ** 6
+    // What grows out of a limb starts inside it, in its colour there. As thick as the limb and darker, the
+    // open end of a bough showed round the trunk as a sawtooth line.
+    const bark = (t: number) => C(0x552637).lerp(C(0xffb766), t)
+    limb(trunk, girth, detail(24, 12, 6), detail(14, 8, 4),
+      bark(0), bark(1), 8, 0x582006, (u, t) => BARK - seam(u, t))
     if (lod !== 2) for (let i = 0; i < 7; i++) {
       const a = i * golden
       limb(t => radial(trunk(.47 * (1 - t)), a + .41 * t, .16 + 2.16 * t ** 2, -.11 * t),
-        t => .32 + .15 * sin(t * PI), detail(7, 4, 0), detail(7, 3, 0), 0xb25634, 0x53223a, 3, 0, BARK)
+        t => .32 + .15 * sin(t * PI), detail(7, 4, 0), detail(7, 3, 0), bark(.47), bark(0), 3, 0, BARK)
+      ease(trunk, detail(7, 4, 0), detail(7, 3, 0))
     }
     for (let i = 0; i < 6; i++) {
-      const a = i * golden, length = 3.6 + random() * 1.6, branch = trunk(.54 + .077 * i)
+      const a = i * golden, length = 3.6 + random() * 1.6, joint = .54 + .077 * i, branch = trunk(joint)
       const bough = (t: number) => radial(branch, a + .27 * t, length * t ** 1.36,
         (7.1 - branch.y + .32 * i) * t + .42 * sin(t * tau), .47 * sin(t * PI))
-      limb(bough, t => .61 - .44 * t, detail(10, 6, 3), detail(10, 6, 3), 0x96432a, 0xffc984, 4, 0, BARK)
+      limb(bough, t => Math.min(.61 - .44 * t, .7 * girth(joint) + .8 * t), detail(10, 6, 3), detail(10, 6, 3), bark(joint), 0xffc984, 4, 0, BARK)
+      ease(trunk, detail(10, 6, 3), detail(10, 6, 3))
       for (let j = 0; j < 3; j++) {
         const b = a + .3 + (j - 1) * 1.45
         const fork = (t: number) => radial(bough(.78), b, 1.42 * t, (1.04 + .34 * cos(b)) * t ** 1.6)
-        limb(fork, t => .24 - .15 * t, detail(6, 3, 2), detail(4, 3, 1), 0xb86029, 0xf0a149, 0, 0, BARK)
+        limb(fork, t => Math.min(.24 - .15 * t, .17 + .3 * t), detail(6, 3, 2), detail(4, 3, 1), bark(joint).lerp(C(0xffc984), .78), 0xf0a149, 0, 0, BARK)
+        ease(bough, detail(6, 3, 2), detail(4, 3, 1))
         const head = fork(1)
         const count = detail(11, 7, 3)
         for (let k = 0; k < count; k++) {
@@ -205,6 +225,11 @@ export function grow(name: Species, lod: Tier, seed: number) {
     geo.setAttribute(key, new T.Float32BufferAttribute(values, key === 'uv' ? 2 : key === 'sap' ? 4 : 3))
   }
   geo.computeVertexNormals()
+  const normal = geo.getAttribute('normal')
+  for (const [i, facing, share] of joints) {
+    const n = new V().fromBufferAttribute(normal, i).lerp(facing, share).normalize()
+    normal.setXYZ(i, n.x, n.y, n.z)
+  }
   geo.computeBoundingSphere()
   return geo
 }
