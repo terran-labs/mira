@@ -6,25 +6,30 @@
  * player sees the same ash at the same moment. The plates are silent in the world until the song
  * engine sings them (src/audio/song, issue 1087).
  *
- * Sites are found from the world's own data: level obsidian glass, dry, clear of lava and water,
- * a short way off a road where a driver will pass, and away from the world's seam.
+ * Sites are read from the generated world (sites.ts), the same for every player.
  *
  * Cost: one draw a plate (glass and stand are one shape), one more for the grains of the nearest
  * few. How many grains and how many plates carry them are PRESET_TABLE rows (chime.ashGrains,
  * chime.grainPlates). Plates and stands are solid; nothing about them moves a vehicle.
+ *
+ * Known limit: the glass is drawn at the image nearest the camera but is solid only where it
+ * stands, as all fixed scenery is. Across the world's seam a player can watch a bot pass through
+ * a plate. Nobody can drive through one: a vehicle that crosses the seam is carried to its side.
  */
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
+import type { Terrain } from '../Terrain'
+import type { TerrainData } from '../terrain/generate'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
 import { FOOT, PIVOT_HEIGHT, PLATE_HALF, PLATE_RISE, PLATE_THICK, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
-import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlateLook, chimePlateTilt, chimePlates } from './params'
+import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlateTilt, chimePlates } from './params'
 import { AshPlate } from './plate'
-import { SITE_PLATES, chimeSites, type ChimeTerrain } from './sites'
+import { SITE_PLATES, chimeSites } from './sites'
 
 /** Metres within which a plate is drawn at all, drawn in full, and carries grains. */
 const DRAW_REACH = 420, NEAR_REACH = 70, GRAIN_REACH = 45
@@ -51,7 +56,7 @@ export function wordSchedule(word: readonly number[], index: number, phase: numb
   else for (const semitone of word) out.notes.push({ hz: pitchOf(semitone), gain: 1 })
 }
 
-interface Standing { plate: AshPlate; x: number; y: number; z: number; site: number; index: number; near: boolean; distance: number; colliders: RAPIER.Collider[] }
+interface Standing { plate: AshPlate; x: number; y: number; z: number; site: number; index: number; near: boolean; distance: number; said: number; colliders: RAPIER.Collider[] }
 
 export class ChimePlates implements System {
   private readonly root = new THREE.Group()
@@ -66,13 +71,13 @@ export class ChimePlates implements System {
   private readonly unsubscribeTerrain: (() => void) | undefined
   private readonly unsubscribeParam: () => void
 
-  constructor(private readonly game: Game, private readonly terrain: ChimeTerrain, private readonly hooks: ChimePlatesHooks = {}) {
+  constructor(private readonly game: Game, private readonly terrain: Pick<Terrain, 'onRegenerate'> & { readonly data?: TerrainData }, private readonly hooks: ChimePlatesHooks = {}) {
     this.root.name = 'chime-plates'
     freezeMatrix(this.root)
     game.scene.add(this.root)
     this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.rebuild())
     this.unsubscribeParam = params.onChange((id) => {
-      if (id === chimePlates.def.id || id === chimePlateLook.def.id || id === chimePlateTilt.def.id) this.rebuild()
+      if (id === chimePlates.def.id || id === chimePlateTilt.def.id) this.rebuild()
     })
     this.rebuild()
   }
@@ -85,11 +90,11 @@ export class ChimePlates implements System {
     if (!chimePlates.value) return
     const data = this.terrain.data
     if (!data) return
-    const sites = chimeSites(this.terrain)
+    const sites = chimeSites(data)
     if (!sites.length) return
     this.size = data.size
     const tilt = (Math.min(45, Math.max(0, Number(chimePlateTilt.value) || 0)) * Math.PI) / 180
-    this.look = createChimeLook(chimePlateLook.value, true)
+    this.look = createChimeLook(true)
     // One poured edge for each place in a row, its own in every world.
     this.geometries = Array.from({ length: SITE_PLATES }, (_, i) => {
       const variant = (Math.abs(Math.round(data.seed)) % 97) * SITE_PLATES + i
@@ -121,7 +126,7 @@ export class ChimePlates implements System {
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.4)
             .setTranslation(at.x + Math.sin(site.yaw) * FOOT.forward, at.y + FOOT.height * 0.5, at.z + Math.cos(site.yaw) * FOOT.forward)))
         }
-        this.standing.push({ plate, x: at.x, y: at.y, z: at.z, site: s, index, near: false, distance: Infinity, colliders })
+        this.standing.push({ plate, x: at.x, y: at.y, z: at.z, site: s, index, near: false, distance: Infinity, said: NaN, colliders })
       })
     })
     markStaticCurveTree(this.root)
@@ -169,8 +174,15 @@ export class ChimePlates implements System {
     const grains = Math.max(0, Math.round(Number(chimeAshGrains.value) || 0))
     const cycle = Math.floor(now / WORD_SECONDS), phase = now - cycle * WORD_SECONDS
     for (const s of this.standing) {
+      // Out of reach nothing is drawn, so nothing is worked out: it catches up when it is near.
+      if (!s.plate.group.visible) continue
       wordSchedule(this.words[s.site], s.index, phase, this.schedule)
-      s.plate.setNotes(this.schedule.notes, cycle * WORD_SECONDS + this.schedule.offset)
+      // Told once a change, not once a frame.
+      const said = cycle * WORD_SECONDS + this.schedule.offset
+      if (said !== s.said) {
+        s.said = said
+        s.plate.setNotes(this.schedule.notes, said)
+      }
       const rank = byDistance.indexOf(s)
       const carries = rank >= 0 && rank < grainPlates
       const t = Math.min(1, Math.max(0, (GRAIN_REACH - s.distance) / (GRAIN_REACH * 0.3)))

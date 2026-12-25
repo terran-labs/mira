@@ -103,7 +103,7 @@ export class AshPlate {
     this.near.name = 'chime-plate'
     this.far.name = 'chime-plate-far'
     this.grains.name = 'chime-ash-grains'
-    this.near.castShadow = !look.clear
+    this.near.castShadow = true
     this.near.receiveShadow = true
     this.far.visible = false
     this.grains.visible = false
@@ -120,7 +120,6 @@ export class AshPlate {
     }
     // Every blended draw takes part in the water's draw order (AGENTS.md).
     registerAcrossWater(this.grains, 'above')
-    if (look.clear) { registerAcrossWater(this.near, 'above'); registerAcrossWater(this.far, 'above') }
     this.writeUniforms(0)
   }
 

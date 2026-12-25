@@ -1,7 +1,7 @@
 /**
  * The Chime ash plate in the laboratory (issue 1095): one plate on the stage and a test voice.
  *
- * The note, the chord built on it and the glass are settings beside the exhibit. The plate takes
+ * The note and the chord built on it are settings beside the exhibit. The plate takes
  * the same input here as in the world, plain frequencies, so what the laboratory shows is what a
  * song will write. The test tone is the laboratory's alone: the world's plates are silent until
  * the song engine sings them.
@@ -11,7 +11,7 @@ import { audioContext } from '../../audio/unlock'
 import type { Exhibit, Model } from '../../dev/theLab/types'
 import { MAX_NOTES, pitchOf, plateTuning, type PlateNote } from './figure'
 import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
-import { chimeAshGrains, chimeGlow, chimeLabChord, chimeLabNote, chimeLabTone, chimePlateLook, chimePlateTilt } from './params'
+import { chimeAshGrains, chimeGlow, chimeLabChord, chimeLabNote, chimeLabTone, chimePlateTilt } from './params'
 import { AshPlate } from './plate'
 
 /** Semitones above the note that each chord setting adds. */
@@ -85,7 +85,7 @@ function build(): Model {
   let look: ChimeLook | null = null
   let geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry } | null = null
   let plate: AshPlate | null = null
-  let builtLook = NaN, builtTilt = NaN
+  let builtTilt = NaN
   let time = 0
   const drop = (): void => {
     plate?.dispose()
@@ -96,17 +96,16 @@ function build(): Model {
   }
   const raise = (): void => {
     drop()
-    builtLook = Number(chimePlateLook.value)
     builtTilt = Number(chimePlateTilt.value)
     const tilt = (Math.min(45, Math.max(0, builtTilt || 0)) * Math.PI) / 180
-    look = createChimeLook(builtLook, false)
+    look = createChimeLook(false)
     geometries = { near: buildPlateGeometry('near', tilt), far: buildPlateGeometry('far', tilt) }
     plate = new AshPlate(look, plateTuning(1), geometries, tilt, 0)
     object.add(plate.group)
   }
   const update = (dt: number): void => {
     time += Number.isFinite(dt) && dt > 0 ? dt : 0
-    if (Number(chimePlateLook.value) !== builtLook || Number(chimePlateTilt.value) !== builtTilt) raise()
+    if (Number(chimePlateTilt.value) !== builtTilt) raise()
     if (!plate || !look) return
     const notes = labNotes()
     plate.setNotes(notes, time)
@@ -124,7 +123,7 @@ export const exhibits: Exhibit[] = [{
   label: 'Chime ash plate',
   category: 'Structures',
   parameters: [
-    chimeLabNote.def.id, chimeLabChord.def.id, chimeLabTone.def.id, chimePlateLook.def.id,
+    chimeLabNote.def.id, chimeLabChord.def.id, chimeLabTone.def.id,
     chimePlateTilt.def.id, chimeGlow.def.id, chimeAshGrains.def.id,
   ],
   build,

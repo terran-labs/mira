@@ -235,9 +235,9 @@ Its frame cost has not been measured on the reference phone or on an idle deskto
 
 The Chime's ash plates (issue #1095, 24 December 2026; `src/world/chime/`) stand on the Fire world only, at most 3 sites of 4 plates, and nothing is built on a world without one. What a site adds:
 
-- One draw a plate within 420 m: glass and foot are one generated shape, about 3,500 triangles within 70 m and about 260 beyond, two separate shapes and not one thinned. All plates share one lit material; each plate's figure is sixteen per-object uniforms. A pixel of the ash face costs 64 cosines and two noise reads.
+- One draw a plate within 420 m: glass and foot are one generated shape, about 4,250 triangles within 70 m and 320 beyond, two separate shapes and not one thinned. All plates share one lit material; each plate's figure is sixteen per-object uniforms. A pixel of the ash face costs 64 cosines and two noise reads, one of the foot two noise reads.
 - Grains of ash on the nearest plates within 45 m: one blended instanced draw a plate, registered in the water's draw order. `chime.ashGrains` sets the quads a plate (none at Minimal and Low, 1,200 at Medium to 8,000 at Ultra; on a phone none below High, then 1,200, 2,500 and 4,000) and `chime.grainPlates` how many plates carry them (1 to 4; on a phone 1 to 3 from High). Both are instance counts: a change of level builds nothing.
-- Where each grain rests is computed on the main thread once when a note changes, from a 97 by 97 grid, and kept for the few figures a word uses; two 128 KB instance buffers a plate are written then, and nothing is written between notes.
+- Where each grain rests is computed on the main thread once when a note changes, from a 97 by 97 grid, and kept for the few figures a word uses; two 128 KB instance buffers a plate are written then, and nothing is written between notes. Every plate holds its buffers at every level, about 3 MB for 12.
 - Two fixed colliders a plate, a box and a cylinder.
 
 Triangle counts are from the generator's segment counts. The rows are a starting guess: frame cost, and the settling's cost on a phone, have not been measured on any device.

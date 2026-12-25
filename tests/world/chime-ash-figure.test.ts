@@ -1,12 +1,25 @@
 /**
- * The Chime's ash writing (issue 1095): one invariant.
+ * The Chime's ash writing (issue 1095): two invariants.
  *
- * The bug it catches: two players in a room reading different signs for the same note, or a plate
+ * The second catches players in one room meeting different solid plates because one of them arrived
+ * after the lava was moved, and a plate standing in a base, on an arrival pad or with a tree through
+ * it. The bug the first catches: two players in a room reading different signs for the same note, or a plate
  * going blank (a non-finite number reaching the shader or a grain's position) when a note is
  * silent, absurd, or dead on one of the plate's resonances.
  */
 import { describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { wrapDistance } from '../../shared/wrap'
 import { HOME_STRIDE, MAX_NOTES, REST_STRIDE, energyAt, figureFor, grainHomes, pitchOf, plateTuning, settleGrains, type PlateNote } from '../../src/world/chime/figure'
+import { PLATE_HALF, chimeSites } from '../../src/world/chime/sites'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planets'
+import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 
 describe('Chime ash figure', () => {
   it('writes the same sign for the same note, and nothing non-finite for any note', () => {
@@ -40,5 +53,31 @@ describe('Chime ash figure', () => {
     // A different note is a different sign, and a silent plate has none.
     expect(figureFor(tuning, [{ hz: pitchOf(0), gain: 1 }]).key).not.toBe(figureFor(tuning, [{ hz: pitchOf(2), gain: 1 }]).key)
     expect(figureFor(tuning, [{ hz: NaN, gain: 1 }]).count).toBe(0)
+  })
+
+  it('stands on the same clear, dry ground for every player, wherever the lava is when they arrive', () => {
+    const settings = settingsForRecipe(PLANETS.find(p => p.id === 'volcanic')!)
+    const lava = params.get('world.lavaAltitude')!, before = lava.value
+    let plates = 0
+    try {
+      for (const seed of [1, 4]) {
+        params.set('world.lavaAltitude', 0)
+        const data = generateTerrain(seed, settings), sites = chimeSites(data)
+        params.set('world.lavaAltitude', 40)
+        expect(chimeSites(generateTerrain(seed, settings))).toEqual(sites)
+        const sampler = new HeightSampler(data), occupied = structuralOccupancy(data)
+        const liquid = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, 0)
+        const plants = fireSites(sampler, liquid, { worldSize: data.size, discs: [], strips: [] })
+        for (const { x, y, z } of sites.flatMap(s => s.plates)) {
+          plates++
+          expect(y).toBeGreaterThan(liquid(x, z))
+          expect(occupied.overlaps(x, z, PLATE_HALF)).toBe(false)
+          expect(nearCavern(data, x, z, PLATE_HALF)).toBe(false)
+          // The solid trunk and the crown over it.
+          expect(plants.filter(p => wrapDistance(x, z, p.x, p.z, data.size) < PLATE_HALF + p.scale)).toEqual([])
+        }
+      }
+    } finally { params.set('world.lavaAltitude', before) }
+    expect(plates).toBeGreaterThan(0)
   })
 })

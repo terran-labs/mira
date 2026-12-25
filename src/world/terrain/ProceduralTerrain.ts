@@ -2192,7 +2192,7 @@ export class ProceduralTerrain implements Terrain {
       for (let i = 0; i < lakeObs.length; i++) obs.push(lakeObs[i])
     }
     // The Chime's ash plates (issue 1095), so bots plan a route round the glass.
-    if (chimeOn) obs.push(...chimeObstacles(this, 'route'))
+    if (chimeOn) obs.push(...chimeObstacles(this.data, 'route'))
     this.staticObstacleCache = obs
     this.staticObstacleVer = this.version
     this.staticObstacleChime = chimeOn
@@ -2227,7 +2227,7 @@ export class ProceduralTerrain implements Terrain {
         springs,
         rocksOn ? this.marsRocks.obstacles() : undefined,
         outcroppingsOn ? this.outcroppings.obstacles() : undefined,
-        chimeOn ? chimeObstacles(this, 'steer') : undefined,
+        chimeOn ? chimeObstacles(this.data, 'steer') : undefined,
       )
       this.solidObstacleGridChime = chimeOn
       this.solidObstacleGridVer = this.version
