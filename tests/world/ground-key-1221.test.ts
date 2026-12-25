@@ -89,7 +89,7 @@ describe('the ground after a flight (#1221)', () => {
     Object.assign(renderer, { _bindings: undefined, hasFeature: () => false, hasCompatibility: () => false })
     Object.assign(renderer.backend, { renderer })
     renderer.shadowMap.enabled = true
-    const drawn = (material: T.Material): Drawn => {
+    const build = (material: T.Material): Drawn => {
       const mesh = new T.Mesh(geo, material); mesh.receiveShadow = true; scene.add(mesh)
       try {
         const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as {
@@ -102,6 +102,9 @@ describe('the ground after a flight (#1221)', () => {
         return { text: canon(b.fragmentShader), given }
       } finally { scene.remove(mesh) }
     }
+    // The first time this renderer meets a helper function three writes it in another place than ever after, so what one
+    // graph draws is read from its second build.
+    const drawn = (material: T.Material): Drawn => { build(material); return build(material) }
     try { run(drawn) } finally { geo.dispose(); env.dispose?.() }
   }
   const withText = (run: (text: (g: Ground) => string) => void): void => withDrawn((drawn) => run((g) => drawn(g.material).text))
