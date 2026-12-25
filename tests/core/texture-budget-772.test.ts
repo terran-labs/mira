@@ -156,16 +156,22 @@ describe('ground sampled textures (#772)', () => {
   })
 
   it('fits every ground variant on every level within what the device grants: 16, asked for, or more', () => {
+    // A grant decides two things: the cascades that fit, and whether Fire's photographs do. Where both are as on a smaller
+    // grant the shaders are too, and they have already passed the stricter limit: they are not built again.
+    const built = new Set<string>()
     for (const limit of [BASELINE_SAMPLED_TEXTURES, BASELINE_SAMPLED_TEXTURES + 1, GROUND_SAMPLED_TEXTURES, 48]) {
       for (const prof of [2, 1] as const) for (const level of [1, 2, 3, 4, 5] as QualityLevel[]) {
         const profile = prof === 2 ? 'desktop' : 'mobile', on = prof === 2 ? 'desktop' : 'phone'
         grant(limit, on)
         const shadowQuality = Number(presetCell('gfx.shadowQuality', level, profile) ?? 0)
+        const levelCascades = shadowQuality > 0 ? SUN_SHADOW_LEVELS[profile][shadowQuality][0] : 0
         if (shadowQuality > 0) {
           // The floor of one cascade never ships as a ground that cannot be drawn.
-          const levelCascades = SUN_SHADOW_LEVELS[profile][shadowQuality][0]
           expect(GROUND_TEXTURES_BESIDE_CASCADES + sunCascadesWithin(levelCascades, limit), `${profile} level ${level}: budget within ${limit}`).toBeLessThanOrEqual(limit)
         }
+        const same = `${profile} ${level}: ${levelCascades && sunCascadesWithin(levelCascades, limit)} cascades, photographs ${lavaPackFits(limit)}`
+        if (built.has(same)) continue
+        built.add(same)
         for (const v of groundVariants(prof, level)) {
           const beside = v.beside + LIVE_ONLY_TEXTURES
           // Look 0 reads the lava field: with a ground pack on top it needs one more, and only where that fits (#926).
@@ -176,7 +182,7 @@ describe('ground sampled textures (#772)', () => {
         }
       }
     }
-  }, 180_000) // About 20 s on a quiet machine: one real lit-scene shader build per variant (4 grants, 10 level and profile pairs, 10 looks, 2 ground kinds).
+  }, 180_000) // The slow one: a real lit-scene shader build for each variant (10 level and profile pairs, 11 looks, 2 ground kinds, and the grants that change something).
 
   it('keeps a ground on a phone granted 16 when the desktop profile is forced on it (#926)', () => {
     // The bug this catches: a limit judged by the chosen profile gives that phone three cascades beside Fire's photographs, 17 in all.
