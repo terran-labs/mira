@@ -10,7 +10,7 @@ import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
 import { featured } from '../../src/world/architecture/featuredBase'
 import { isClearOfDrivables, type ShardSpec, type SpaceBasePlan } from '../../src/world/architecture/grammar'
-import { buildSpaceBaseGeometry, type SpaceBaseLod } from '../../src/world/architecture/meshBuilder'
+import { SPACE_BASE_FINISH, buildMergedSolidBuffer, buildSpaceBaseGeometry, type SpaceBaseLod } from '../../src/world/architecture/meshBuilder'
 import { emitShard } from '../../src/world/architecture/shardMesh'
 
 const LODS: readonly SpaceBaseLod[] = [0, 1, 2, 3]
@@ -69,6 +69,24 @@ describe('Shard Crown (#542)', () => {
       emitShard(mesh as unknown as Parameters<typeof emitShard>[0], { ...b, y }, lod, () => 0)
       expect(low, `level ${lod}`).toBeLessThan(y)
       expect(low, `level ${lod}`).toBeGreaterThan(y - 2)
+    }
+  })
+
+  // The blades once wore the railings' weathered satin and read as dark planks.
+  it('makes the blades of glass and nothing else, at every level of detail', () => {
+    const plan = generateWorldSpaceBase('shard-crown', 0, 42)
+    const glass = (primitives: SpaceBasePlan['primitives'], lod: SpaceBaseLod) => {
+      const built = buildSpaceBaseGeometry({ ...plan, primitives }, lod, false), solid = buildMergedSolidBuffer(built), finish = solid.getAttribute('aFinish')
+      const count = Array.from({ length: finish.count }, (_, i) => finish.getX(i)).filter(v => v === SPACE_BASE_FINISH.volcanicGlass).length
+      solid.dispose()
+      return { count, trim: built.meshes.trim.positions.length / 3 }
+    }
+    for (const lod of LODS) {
+      const only = glass(blades(plan), lod)
+      expect(only.trim, `level ${lod}`).toBeGreaterThan(0)
+      expect(only.count, `level ${lod}`).toBe(only.trim)
+      expect(glass(plan.primitives, lod).count, `level ${lod}, in the base`).toBe(only.count)
+      expect(glass(plan.primitives.filter(p => p.kind !== 'shard'), lod).count, `level ${lod}, without them`).toBe(0)
     }
   })
 

@@ -40,6 +40,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
 import { spaceBaseFinish } from './spaceBaseFinish'
+import { volcanicGlassNormal } from './volcanicGlass'
 import { WINDOW_WARMTH, nightGlassWarmth, nightSolidGlow } from './baseNight'
 
 const _sampleFloatUniform = () => uniform(0)
@@ -74,6 +75,7 @@ export function createSpaceBaseSolidMaterial(
   const architecture = role.greaterThan(0.5)
   const concrete = role.equal(SPACE_BASE_FINISH.concrete)
   const asphalt = role.equal(SPACE_BASE_FINISH.asphalt)
+  const glass = role.lessThan(-0.5)
   const mineral = vec3(pearl).mul(vec3(1.05, 1.02, 0.97))
   const mineralWeight = asphalt.select(0.64, concrete.select(0.48, architecture.select(0.17, 0.0)))
   const weathered = mix(baseCol, mineral, mineralWeight).mul(finish.x.add(1))
@@ -81,8 +83,9 @@ export function createSpaceBaseSolidMaterial(
   const gain = emissiveScale ?? float(1.0)
   mat.colorNode = skipInNormalsPrePass(weathered, vec3(0.5))
   const roughness = surfAttr.x.sub(concrete.select(0.07, 0.0)).add(finish.y)
-  mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, 0.24, 0.96), float(0.5))
+  mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, glass.select(0.1, 0.24), 0.96), float(0.5))
   mat.metalnessNode = skipInNormalsPrePass(clamp(surfAttr.y, 0.0, 0.92), float(0.0))
+  mat.normalNode = skipInNormalsPrePass(volcanicGlassNormal(glass), normalView)
   const own = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
   // After dusk: landing lights along the glow inlays and the beacon (baseNight.ts). Nothing by day.
   mat.emissiveNode = skipInNormalsPrePass(night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z)) : own, vec3(0.0))

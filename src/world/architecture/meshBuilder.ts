@@ -22,6 +22,7 @@ import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from '.
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import { emitShard } from './shardMesh'
+import { VOLCANIC_GLASS_BODY, VOLCANIC_GLASS_SURFACE } from './volcanicGlass'
 import {
   RAMP_APPROACH,
   LEVIATHAN_MIN_CEILING,
@@ -55,6 +56,8 @@ export interface RoleMeshData {
   readonly normals: Float32Array
   readonly indices: Uint32Array
   readonly avenueRanges?: ReadonlyArray<{ start: number; end: number }>
+  /** Vertices of volcanic glass (volcanicGlass.ts), start to end. */
+  readonly glassRanges?: ReadonlyArray<{ start: number; end: number }>
 }
 
 export { anchorRampPointsToTerrain } from './rampGrounding'
@@ -126,6 +129,7 @@ class MeshCollector {
   }
   private readonly normalOverrides: Partial<Record<ArchMaterialRole, Map<number, V3>>> = {}
   private readonly avenueRanges: Partial<Record<ArchMaterialRole, Array<{ start: number; end: number }>>> = {}
+  private readonly glassRanges: Array<{ start: number; end: number }> = []
   private readonly colPos: number[] = []
   private readonly colIdx: number[] = []
   private readonly guardPos: number[] = []
@@ -405,6 +409,14 @@ class MeshCollector {
     }
   }
 
+  /** Everything `build` adds to the trim is volcanic glass. */
+  volcanicGlass(build: () => void): void {
+    const start = this.pos.trim.length / 3
+    build()
+    const end = this.pos.trim.length / 3
+    if (end > start) this.glassRanges.push({ start, end })
+  }
+
   addQuad(role: ArchMaterialRole, a: V3, b: V3, c: V3, d: V3, collide = false): void {
     this.addTri(role, a, b, c, collide)
     this.addTri(role, a, c, d, collide)
@@ -549,7 +561,7 @@ class MeshCollector {
       }
       for (const [vertex, normal] of this.normalOverrides[role] ?? []) nArr.set(normal, vertex * 3)
       triCount += iArr.length / 3
-      meshes[role] = { positions: pArr, normals: nArr, indices: iArr, avenueRanges: this.avenueRanges[role] }
+      meshes[role] = { positions: pArr, normals: nArr, indices: iArr, avenueRanges: this.avenueRanges[role], ...(role === 'trim' && this.glassRanges.length ? { glassRanges: this.glassRanges } : {}) }
     }
     return {
       plan,
@@ -2088,12 +2100,13 @@ function emitBasePrimitives(
       case 'girih-rosette': emitGirihRosette(m, prim, lod); break
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
       case 'sail': emitSail(m, prim, lod, footingBottomY(prim.x, prim.z, -6, localGroundY)); break
-      case 'shard': emitShard(m, prim, lod, localGroundY); break
+      case 'shard': m.volcanicGlass(() => emitShard(m, prim, lod, localGroundY)); break
     }
   }
 }
 
-export const SPACE_BASE_FINISH = { plain: 0, shell: 1, concrete: 2, trim: 3, asphalt: 4 } as const
+/** Above 0 is weathered (spaceBaseFinish.ts). Volcanic glass is below it: nothing settles on it. */
+export const SPACE_BASE_FINISH = { volcanicGlass: -1, plain: 0, shell: 1, concrete: 2, trim: 3, asphalt: 4 } as const
 
 const ROLE_FINISH: Partial<Record<ArchMaterialRole, number>> = {
   deck: SPACE_BASE_FINISH.concrete,
@@ -2166,6 +2179,13 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
         surfaces[v * 4] = 0.94
         surfaces[v * 4 + 1] = 0.0
         finishes[v] = SPACE_BASE_FINISH.asphalt
+      }
+    }
+    for (const { start, end } of d.glassRanges ?? []) {
+      finishes.fill(SPACE_BASE_FINISH.volcanicGlass, vCursor + start, vCursor + end)
+      for (let v = vCursor + start; v < vCursor + end; v++) {
+        surfaces.set(VOLCANIC_GLASS_SURFACE, v * 4)
+        for (let c = 0; c < 3; c++) colors[v * 3 + c] *= VOLCANIC_GLASS_BODY
       }
     }
     for (let k = 0; k < d.indices.length; k++) {
