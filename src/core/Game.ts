@@ -1447,7 +1447,7 @@ export class Game {
   private async takeEntryClimb(): Promise<void> {
     if (!this.holdDraws || !this.rebuiltUnplayed || this.backend === 'webgl' || deviceClassSync() !== 'desktop') return
     if (!this.quality.pendingClimbReady() || !this.quality.takePendingClimb()) return
-    // From here a crash is this level's: marked before anything is built for it (finishLoad clears it).
+    // From here a crash is this level's: marked before anything is built for it (finishEntryLoad clears it).
     this.quality.beginEntryLoad()
     longFrames.event('Climb at entry')
     this.quality.settleCoveredPostBudget()

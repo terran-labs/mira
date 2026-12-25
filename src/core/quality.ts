@@ -1744,6 +1744,8 @@ export class QualityController implements QualitySource {
   private recovery: { dropped: boolean; from: QualityLevel | null; crashed: QualityLevel | null } = { dropped: false, from: null, crashed: null }
   /** A world is loading (beginEntryLoad to finishEntryLoad). */
   private entering = false
+  /** The page has been hidden during this load. A phone may take the graphics device back then, which says nothing about the level. */
+  private hiddenInLoad = false
   /** A level from the address is for this page load only and is not saved as the device's level. */
   private transient = false
   private writing = 0
@@ -1787,6 +1789,7 @@ export class QualityController implements QualitySource {
   }
   private readonly onVisibility = () => {
     if (!document.hidden) this.onGameMode()
+    if (this.loading || this.entering) { this.hiddenInLoad ||= document.hidden; this.markLoad() }
     if (this.recovery.from !== null) this.save()
     this.history.resetEvidence()
     this.publishPerformance()
@@ -1871,18 +1874,30 @@ export class QualityController implements QualitySource {
    * Keep the level for the next visit. One a recovery is trying is not kept until a world has loaded at
    * it: until then the save holds the level it came from and, while something loads at the higher one,
    * names that as crashed. So a crash leaves the right save behind even if the tab, and its own crash
-   * marker, are gone. Leaving the page or hiding it is not a crash, unless the graphics device was lost.
+   * marker, are gone. Leaving the page or hiding it is not a crash, but losing the graphics device in view is.
    */
   private save(leaving = false) {
     if (this.transient) return
     const g = this.governor, { dropped, from, crashed } = this.recovery, automatic = g.auto && !g.levelPinned
     const trying = from !== null && automatic && g.level > from
     const lost = (this.renderer as { _isDeviceLost?: boolean } | null)?._isDeviceLost === true
-    const atRisk = trying && (this.loading || this.entering) && (lost || !(leaving || document.hidden))
+    const atRisk = trying && (this.loading || this.entering) && (lost ? !this.hiddenInLoad : !(leaving || document.hidden))
     const worst = atRisk ? Math.min(g.level, crashed ?? g.level) as QualityLevel : crashed
     const level = trying ? from : g.level
     saveQuality(this.store, { level, auto: g.auto, pinned: g.levelPinned, overrides: this.overrides,
-      dropped: dropped && automatic && level < defaultStartLevel(this.capability), ...(worst === null ? {} : { crashed: worst }) })
+      // Kept while Auto is off, so turning it on again still brings the level back.
+      dropped: dropped && !g.levelPinned && level < defaultStartLevel(this.capability), ...(worst === null ? {} : { crashed: worst }) })
+  }
+  /**
+   * The tab's crash marker: the level being loaded, kept only while the player can see the page. Phones
+   * close hidden tabs to get their memory back, and the page is not told, so that must not read as a
+   * crash of this level (#1226). Every write goes through here, after the old marker has been read.
+   */
+  private markLoad(leaving = false) {
+    const underWay = this.loading || this.entering
+    if (this.transient && underWay && !leaving) return
+    if (underWay && !leaving && !document.hidden) storageWrite(this.session, LOAD_KEY, String(this.governor.level))
+    else finishLoad(this.session)
   }
   /** Isolate a scripted quality sweep from saved settings and the live governor’s recovery evidence. */
   beginDiagnosticSweep() {
@@ -2182,13 +2197,14 @@ export class QualityController implements QualitySource {
     // A save from before #1226 cannot say why its level is low. It is raised too, and from then on it can.
     const crashed = pending === null || this.transient ? saved?.crashed ?? null : Math.min(levelNumber(Number(pending)), saved?.crashed ?? 5) as QualityLevel
     this.recovery.crashed = crashed
-    if (saved && saved.dropped !== false && saved.auto && !saved.pinned && pending === null && !this.transient) {
+    if (saved && saved.dropped !== false && !saved.pinned && pending === null && !this.transient) {
       this.recovery.dropped = true
-      if (saved.level < Math.min(normal, crashed === null ? normal : crashed - 1)) this.recovery.from = saved.level
+      if (saved.auto && saved.level < Math.min(normal, crashed === null ? normal : crashed - 1)) this.recovery.from = saved.level
     }
     const wanted = this.recovery.from === null ? saved?.level ?? normal : this.recovery.from + 1 as QualityLevel
+    // The marker beginLoad leaves is taken back at once in a tab opened hidden: apply() below settles it (markLoad).
     const level: QualityLevel = override !== undefined ? override : beginLoad(this.session, wanted)
-    if (!this.transient) storageWrite(this.session, LOAD_KEY, String(level))
+    this.hiddenInLoad = document.hidden
     if (saved) { this.overrides = { ...saved.overrides }; this.write(autoQuality.def.id, saved.auto) }
     // The frame-rate cap and the highest automatic render scale are kept on the device, like the render resolution.
     const savedCap = Number(storageRead(this.store, FRAME_CAP_KEY)); if (Number.isFinite(savedCap) && savedCap >= 0 && storageRead(this.store, FRAME_CAP_KEY) !== null) this.write(frameCap.def.id, savedCap)
@@ -2457,7 +2473,7 @@ export class QualityController implements QualitySource {
     const s = g.settings
     this.appliedLevel = level
     if (qualityLevel.value !== level) this.write(qualityLevel.def.id, level)
-    if (this.loading && !this.transient) storageWrite(this.session, LOAD_KEY, String(level))
+    if (this.loading || this.entering) this.markLoad()
     this.writePreset(by, covered)
     if (s.terrainRadius !== undefined && s.terrainRadius !== terrainLodRadius.value) this.write(terrainLodRadius.def.id, s.terrainRadius)
     if (s.taauScale !== undefined && Math.abs(s.taauScale - Number(params.get('post.taauScale')?.value ?? s.taauScale)) > 1e-4) this.write('post.taauScale', s.taauScale)
@@ -2511,19 +2527,19 @@ export class QualityController implements QualitySource {
   /** Finish the startup load once the galaxy lobby is live without precompiling world shaders behind it. */
   finishLobbyLoad() {
     if (!this.loading) return
-    this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
+    this.loading = false; this.markLoad(); reportLoading('ready', 1)
     if (this.recovery.from !== null) this.save()
     for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
   }
   /** Guard first-entry shader compilation with the same crash marker used during startup. */
   beginEntryLoad() {
-    if (!this.transient) storageWrite(this.session, LOAD_KEY, String(this.governor.level))
-    this.entering = true
+    this.entering = true; this.hiddenInLoad = document.hidden
+    this.markLoad()
     if (this.recovery.from !== null) this.save()
   }
   finishEntryLoad() {
-    finishLoad(this.session)
     this.entering = false
+    this.markLoad()
     // A world loaded at this level: a recovery may keep it, and it is no longer one that crashed.
     const { from, crashed } = this.recovery, proved = crashed !== null && this.governor.level >= crashed
     if (from === null && !proved) return
@@ -2534,7 +2550,7 @@ export class QualityController implements QualitySource {
   private readonly onPageLeave = () => {
     // Normal reloads, tab closes, and Android WebView app switches fire pagehide/beforeunload,
     // whereas real GPU/OOM renderer crashes terminate without firing either (#445).
-    finishLoad(this.session)
+    this.markLoad(true)
     if (this.recovery.from !== null) this.save(true)
   }
   /**
@@ -2556,7 +2572,7 @@ export class QualityController implements QualitySource {
       c.leftMs -= dtMs; if (c.leftMs <= 0) this.counting = null
     }
     if (this.loading && metrics.drawCalls > 0) {
-      this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
+      this.loading = false; this.markLoad(); reportLoading('ready', 1)
       if (this.recovery.from !== null) this.save()
       // The load finished at this level: the three-tier settings have been carried over and can go.
       for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
