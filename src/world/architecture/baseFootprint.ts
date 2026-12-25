@@ -9,7 +9,7 @@
  * Scenery and bots read this. Passes that shape the heightfield (caves, cliffs, landforms) keep the
  * full disc, so no terrain moves.
  */
-import type { ArchPrimitive } from './grammar'
+import type { ArchPrimitive, SpaceBasePlan } from './grammar'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 import { skybridgeCenterline } from './roadRibbon'
 
@@ -43,7 +43,7 @@ function solid(p: ArchPrimitive): number | undefined {
     case 'oasis-pool': return p.radius
     case 'minaret':
     case 'spire': return p.baseRadius * 1.5 + Math.hypot((p as { leanX?: number }).leanX ?? 0, (p as { leanZ?: number }).leanZ ?? 0)
-    // Their feet only, as siteFootprint.ts has them: at a vehicle's height a blade has leaned about a metre.
+    // Their feet only, as siteFootprint.ts has them: at a vehicle's height a blade has leaned a metre or two.
     case 'shard': return p.width * 0.5
     case 'sail': return p.mastRadius * 2
     // The skirt is buried in the slope below the deck. Nothing may grow up through it.
@@ -58,6 +58,42 @@ function solid(p: ArchPrimitive): number | undefined {
     // A new kind of part does not compile until it is listed: unlisted, it would be open ground to bots.
     default: { const unlisted: never = p; return unlisted }
   }
+}
+
+/** How high a part reaches above its base's own ground (m), with whatever its planet grows on a garden dome. */
+function top(p: ArchPrimitive): number {
+  switch (p.kind) {
+    case 'dome': return p.y + p.radius * (p.biosphere ? 2.6 : 1.2)
+    case 'onion-dome': return p.y + p.drumHeight + p.domeHeight + (p.finialHeight ?? p.domeHeight * 0.5)
+    case 'minaret': return p.y + p.height + (p.finialHeight ?? p.height * 0.2)
+    case 'spire':
+    case 'shard':
+    case 'sail': return p.y + p.height
+    case 'arch':
+    case 'ogee-arch': return p.y + p.height * 1.25
+    case 'room': return p.y + p.ceilingHeight + 4
+    case 'ramp':
+    case 'overpass':
+    case 'avenue': return Math.max(...p.points.map(q => q[1])) + 2
+    case 'skybridge': return Math.max(p.from[1], p.to[1]) + 2
+    case 'plinth':
+    case 'deck':
+    case 'girih-rosette':
+    case 'oasis-pool': return p.y + 3
+    default: { const unlisted: never = p; return unlisted }
+  }
+}
+
+/** The tallest of the older overlook stations, which carry no plan (m). */
+const STATION_TOP = 62
+const tops = new WeakMap<SpaceBasePlan, number>()
+
+/** The height (m) a flying vehicle has to clear a base by. */
+export function spaceBaseTop({ y, plan }: Pick<SpaceBasePlacement, 'y' | 'plan'>): number {
+  if (!plan) return y + STATION_TOP
+  let high = tops.get(plan)
+  if (high === undefined) tops.set(plan, high = Math.max(...plan.primitives.map(top)))
+  return y + high
 }
 
 /**
@@ -140,27 +176,4 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
 export function spaceBaseSolids(base: SpaceBasePlacement): readonly BaseDisc[] {
   spaceBaseDiscs(base)
   return solids.get(base)!
-}
-
-/**
- * A test for one world's bases: true where a thing of the given margin would touch a base.
- * The whole-base disc is the broad phase, so points far from every base cost one distance each.
- */
-export function spaceBaseBlocker(
-  bases: readonly SpaceBasePlacement[] | undefined, wrap: (d: number) => number = d => d,
-): (x: number, z: number, margin: number) => boolean {
-  const sites = (bases ?? []).map(base => ({ base, reach: outerRadius(base), discs: spaceBaseDiscs(base) }))
-  if (!sites.length) return () => false
-  return (x, z, margin) => {
-    for (const { base, reach, discs } of sites) {
-      const bx = wrap(x - base.x), bz = wrap(z - base.z)
-      const far = reach + margin
-      if (bx * bx + bz * bz > far * far) continue
-      for (const d of discs) {
-        const dx = wrap(x - d.x), dz = wrap(z - d.z), r = d.r + margin
-        if (dx * dx + dz * dz < r * r) return true
-      }
-    }
-    return false
-  }
 }

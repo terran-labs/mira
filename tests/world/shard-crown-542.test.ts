@@ -11,6 +11,7 @@ import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayo
 import { featured } from '../../src/world/architecture/featuredBase'
 import { isClearOfDrivables, type ShardSpec, type SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { buildSpaceBaseGeometry, type SpaceBaseLod } from '../../src/world/architecture/meshBuilder'
+import { emitShard } from '../../src/world/architecture/shardMesh'
 
 const LODS: readonly SpaceBaseLod[] = [0, 1, 2, 3]
 const blades = (plan: SpaceBasePlan) => plan.primitives.filter((p): p is ShardSpec => p.kind === 'shard')
@@ -29,7 +30,8 @@ describe('Shard Crown (#542)', () => {
       for (const b of crown) {
         // Up to 6 m, half as high again as the tallest vehicle needs, the blade's axis keeps its
         // own half width and a metre from every ramp, bridge, approach lane and raised deck.
-        for (let y = 0; y <= 6; y += 1) {
+        // Below the base's own ground too, where the land falls away under it.
+        for (let y = -8; y <= 6; y += 1) {
           const f = y / b.height
           expect(isClearOfDrivables(b.x + b.leanX * f, b.z + b.leanZ * f, b.width * 0.5 + 1, plan.primitives),
             `seed ${seed} blade at (${b.x.toFixed(1)}, ${b.z.toFixed(1)}) height ${y}`).toBe(true)
@@ -37,6 +39,25 @@ describe('Shard Crown (#542)', () => {
         // It leans away from the base, never back over the gallery.
         expect(b.x * b.leanX + b.z * b.leanZ, `seed ${seed} blade leans outward`).toBeGreaterThan(0)
       }
+    }
+  })
+
+  it.each([0, -10])('stands every level of detail of a blade on the plan\'s own line, with the ground at %i m', ground => {
+    for (const b of blades(generateWorldSpaceBase('shard-crown', 0, 42))) for (const lod of LODS) {
+      const cut: [number, number][] = [], y = ground + 3
+      const edge = (a: number[], c: number[]) => {
+        if ((a[1] - y) * (c[1] - y) >= 0) return
+        const t = (y - a[1]) / (c[1] - a[1]); cut.push([a[0] + (c[0] - a[0]) * t, a[2] + (c[2] - a[2]) * t])
+      }
+      const mesh = { addBeam() {}, addTri: (role: string, p: number[], q: number[], r: number[]) => { if (role === 'trim') { edge(p, q); edge(q, r); edge(r, p) } } }
+      emitShard(mesh as unknown as Parameters<typeof emitShard>[0], b, lod, () => ground)
+      const nx = Math.cos(b.yaw), nz = Math.sin(b.yaw), f = y / b.height
+      const middle = (dx: number, dz: number) => { const along = cut.map(([x, z]) => (x - b.x - b.leanX * f) * dx + (z - b.z - b.leanZ * f) * dz); return (Math.min(...along) + Math.max(...along)) / 2 }
+      const at = `${b.height.toFixed(0)} m blade, level ${lod}`
+      expect(cut.length, at).toBeGreaterThan(3)
+      expect(Math.abs(middle(-nz, nx)), `${at}, across`).toBeLessThan(0.3)
+      // The kite's outer ridge is nearer its middle than its inner one.
+      expect(Math.abs(middle(nx, nz) + b.depth * 0.12), `${at}, through`).toBeLessThan(0.3)
     }
   })
 

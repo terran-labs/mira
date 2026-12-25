@@ -14,7 +14,7 @@ import { fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { createFireFlora } from '../../src/world/terrain/fireFlora/FireFlora'
 import { grow, species } from '../../src/world/terrain/fireFlora/plants'
 import { fireLevels } from '../../src/world/terrain/fireFlora/mips'
-import { spaceBaseBlocker } from '../../src/world/architecture/baseFootprint'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 describe('Fire vegetation (#802)', () => {
   it('allocates no scene or atlas resources outside Fire', () => {

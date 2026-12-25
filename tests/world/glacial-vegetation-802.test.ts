@@ -32,7 +32,7 @@ import { GlacialFlora, glacialFloraViewFor } from '../../src/world/terrain/glaci
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { shaderScopeErrors } from '../lib/shaderScope'
 import { uniform } from 'three/tsl'
-import { spaceBaseBlocker } from '../../src/world/architecture/baseFootprint'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 function assertFiniteGeometry(geo: THREE.BufferGeometry, label: string): void {
   const pos = geo.getAttribute('position')
