@@ -364,7 +364,7 @@ export const describeSecondWorldProbe = (output, exitCode) => describeExtraProbe
 function describeExtraProbe(name, output, exitCode, second = false) {
   const clean = stripAnsi(output)
   const built = /^webgpu: built in play (\d+) (\{.*\})\s*$/m.exec(clean)
-  if (!built) return `${name}, report only: did not finish (exit ${exitCode})`
+  if (!built) return `${name}, report only: LOOK AT THIS: did not finish (exit ${exitCode})`
   const notes = [...clean.matchAll(/^webgpu: ((?:effects|second world) .*did not happen .*)$/gm)].map((m) => m[1])
   if (Number(built[1]) > 0) {
     const phases = Object.entries(JSON.parse(built[2])).map(([phase, what]) => `${phase} ${what.length}`)

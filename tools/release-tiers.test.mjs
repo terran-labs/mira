@@ -196,7 +196,8 @@ test('the extra probe runs name what they built, and never read an unfinished ru
     describeUltraProbe(bare('3 {"effects dropped":["graph a","pipeline a"],"effects back":["graph b"]}'), 1),
     'Ultra, report only: LOOK AT THIS: 3 built in play (effects dropped 2, effects back 1)',
   )
-  assert.match(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), /did not finish \(exit 1\)/)
+  // On v26.12.2413 the Ultra run died after 0.8 s, and no line told anybody to read that.
+  assert.equal(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), 'Ultra, report only: LOOK AT THIS: did not finish (exit 1)')
   assert.match(describeUltraProbe(bare('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
   assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${bare('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
   const entered = 'entered: archipelago (look 3, seed 8526), hovercraft, throttle held 30 s, ended 178 m from the start'
@@ -476,6 +477,7 @@ test('a page or GL error at any level fails the frame cost check; its timings on
     const probe = (report) => lookLine({ checks: [{ name: 'gl-error-probe', ok: true, report }] })
     assert.equal(probe('Ultra, report only: 0 built in play (150.0 s); Second world, report only: 0 built in play; entered: archipelago (90.0 s)'), '')
     assert.match(probe('Ultra, report only: 0 built in play (150.0 s); Second world, report only: LOOK AT THIS: 12 built in play (90.0 s)'), /1 report line says LOOK \(gl-error-probe \(Second world\)\)/)
+    assert.match(probe(`${describeUltraProbe('', 1)} (0.8 s); ${describeSecondWorldProbe('', 1)} (0.8 s)`), /2 report lines say LOOK \(gl-error-probe \(Ultra\), gl-error-probe \(Second world\)\)/)
     // Inside a promotion the same count reads READ THIS: "before promoting" would be untrue there.
     assert.match(lookLine({ ...read(receipt), promoting: true }), /^READ THIS: 1 report line says LOOK/)
     assert.match(formatSummary({ ...read(receipt), fromReceipt: true }), /READ BEFORE PROMOTING: 1 report line says LOOK/)
