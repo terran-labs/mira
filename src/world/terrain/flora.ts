@@ -1078,7 +1078,9 @@ const REED_FOOT = 0.004
  */
 export function reedBed(far = false): THREE.BufferGeometry {
   const b = new Builder(REED_FOOT)
-  const foot = C(0x241d13), mid = C(0x3e4a1c), tip = C(0x857f42), head = C(0x33261a)
+  // The foot is muddy, not black: a rough surface still gives back a little white of a headlight at a
+  // grazing angle, and on a black foot that white was all there was to see.
+  const foot = C(0x4a4028), mid = C(0x3e4a1c), tip = C(0x857f42), head = C(0x33261a)
   // Last year's leaves keep their own colour whatever the plant's tint.
   const dead = C(0x7d6c48), deadTip = C(0xab9a70)
   const leaves = far ? 3 : 7, w = far ? 0.031 : 0.0165
@@ -1171,9 +1173,9 @@ export function mireTussock(far = false): THREE.BufferGeometry {
   const peak = [0, top, 0]
   for (let i = 0; i < sides; i++) {
     if (far) { seat(rim(i), thatch, 1); seat(rim(i + 1), thatch, 1); seat(peak, thatch, 0.35); continue }
-    seat(rim(i), thatch, 1); seat(rim(i + 1), thatch, 1); seat(mid(i), thatch, 0.7)
-    seat(mid(i), thatch, 0.7); seat(rim(i + 1), thatch, 1); seat(mid(i + 1), thatch, 0.7)
-    seat(mid(i), thatch, 0.7); seat(mid(i + 1), thatch, 0.7); seat(peak, crown, 0.15)
+    seat(rim(i), thatch, 1); seat(rim(i + 1), thatch, 1); seat(mid(i), thatch, 0.5)
+    seat(mid(i), thatch, 0.5); seat(rim(i + 1), thatch, 1); seat(mid(i + 1), thatch, 0.5)
+    seat(mid(i), thatch, 0.5); seat(mid(i + 1), thatch, 0.5); seat(peak, crown, 0.15)
   }
   if (far) {
     // Six broad leaves: four green ones that keep the full shape's height and spread, two of straw low at the sides.

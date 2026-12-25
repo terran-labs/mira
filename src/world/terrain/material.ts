@@ -2999,7 +2999,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const grain: GroundNode = float(curCloseGrain.y).mul(MIRE_SURFACE.grain).mul(mireZones.x.add(mireZones.y)).mul(float(1).sub(surf.z))
           const laid = out.mul(surf.y.add(grain).mul(natural).add(1).max(sunDaylight.mul(0.12).add(0.08))).toVar()
           laid.assign(mix(laid, mireLitter, surf.w.mul(natural)))
-          out.assign(laid.mul(float(1).sub(surf.z.mul(natural).mul(0.05))))
+          out.assign(laid.mul(float(1).sub(surf.z.mul(natural).mul(MIRE_SURFACE.filmSoak))))
         })
         // Sierra's natural bank already darkens toward the water. Keep the
         // shared wet colour where the underlying pad and road still show.
@@ -3143,9 +3143,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /**
    * The sky in the film of water on the Mire's mud (#919). The ground mirrors the sky at 0.15
    * (light.skyReflection), so by day a film was only a darker patch; this is the rest of what still
-   * water shows: the sky's own horizon colour, by the water's own rise with the angle. The angle is
-   * never taken as shallower than the ground's, so no ripple outshines the water beside it. It is
-   * built into the Mire's ground only, so no other world's shader changes.
+   * water shows: the sky's own horizon colour, by the water's own rise with the angle. Looking down
+   * into a pool it is nothing and the soaked mud shows, because the sky overhead is darker than the
+   * horizon and the mud is under millimetres of water. The angle is never taken as shallower than the
+   * ground's, so no ripple outshines the water beside it. It is built into the Mire's ground only, so
+   * no other world's shader changes.
    */
   const mireSky = (uniform(new THREE.Color(0, 0, 0)) as GroundNode).setGroup(renderGroup).onRenderUpdate((_: unknown, self: GroundNode) => {
     self.value.copy(skyHorizonNow).multiplyScalar(waterReflection.value * MIRE_SURFACE.filmSky)
@@ -3161,7 +3163,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const cosine: GroundNode = max(vec3(shadedNormal).dot(positionViewDirection), level).clamp(0, 1)
       const away: GroundNode = float(1).sub(cosine).toVar()
       const away2: GroundNode = away.mul(away).toVar()
-      out.assign(vec3(mireSky).mul(away2.mul(away2).mul(away).mul(0.98).add(0.02).mul(film).mul(open)))
+      out.assign(vec3(mireSky).mul(away2.mul(away2).mul(away).mul(0.98).add(0.02).mul(film).mul(open)
+        .mul(float(1).sub(smoothstep(MIRE_SURFACE.filmSkyFrom[0], MIRE_SURFACE.filmSkyFrom[1], cosine)))))
     })
     return out
   })()
@@ -3284,12 +3287,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       return mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), sheenWet)
     })()
-    // A film of water on the Mire's mud (#919, mireSurface.ts) is a mirror for the sky; dead stems lying on it are matt.
+    // A film of water on the Mire's mud (#919, mireSurface.ts) is smooth, the damp mud round it satin, and dead stems matt.
     const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn(() => {
       const out = float(wetSheen(r)).toVar()
       If(mireOn.greaterThan(0.5), () => {
         const surf = vec4(curMireSurf).toVar()
         const natural = float(1).sub(paved)
+        out.assign(max(out, mireZones.x.add(mireZones.y).mul(natural).mul(MIRE_SURFACE.dampRoughness)))
         out.assign(mix(mix(out, float(0.9), surf.w.mul(natural)), float(MIRE_SURFACE.filmRoughness), surf.z.mul(natural)))
       })
       return out

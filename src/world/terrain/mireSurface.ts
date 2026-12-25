@@ -62,14 +62,20 @@ export const MIRE_SURFACE = {
   closeLie: 5,
   /** How far the ground's close grain lightens and darkens the mud (material.ts lays it). */
   grain: 0.3,
-  /** A water film's roughness: a mirror for the sky, broken by the ground's own grain. */
-  filmRoughness: 0.055,
+  /** A water film's roughness: the sun lies in it as a narrow, bright path. Any smoother and the path is a dot. */
+  filmRoughness: 0.16,
+  /** The roughness of damp mud between the pools: satin. Smoother, it took the sun from the water. */
+  dampRoughness: 0.5,
+  /** How much darker the mud is under a film: soaked. */
+  filmSoak: 0.3,
   /**
    * How much of the sky's horizon a film mirrors, as a share of what still water does at the same
    * angle. The ground's own reflection of the sky already gives light.skyReflection of it (0.15),
    * and the two together stay under 1: wet mud never outshines the water beside it.
    */
   filmSky: 0.8,
+  /** The cosine of the angle from straight down at which a film shows all of that sky (80 degrees), and at which it shows none and the mud is seen through it (52 degrees). */
+  filmSkyFrom: [0.17, 0.62],
 } as const
 
 /** Dead reed stems and leaf litter: low in colour, so they do not glow in a headlight. */
@@ -286,8 +292,8 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
 
         // In headlights the light comes from behind the eye: a groove's near wall is black and its
         // far wall bright, which the eye takes for a cord lit from above. So after dark the cracks and
-        // pits keep a fifth of their relief and are told by their darkness.
-        const carved: GroundNode = float(o.day).mul(0.8).add(0.2).toVar()
+        // pits have no relief and are told by their darkness.
+        const carved: GroundNode = float(o.day).toVar()
         const height = float(0).toVar()
         // Damp crust is darker than dry, and mud darkens slowly toward a pool: its edge is told by
         // what the water mirrors, not by an outline.
