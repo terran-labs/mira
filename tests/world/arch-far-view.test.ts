@@ -5,7 +5,8 @@
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { DataUtils, GLSLNodeBuilder, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, type Material, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
+import { DataUtils, GLSLNodeBuilder, HalfFloatType, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, RenderTarget, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
+import { mrt, output, velocity } from 'three/tsl'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -749,11 +750,21 @@ describe('world arch surface', () => {
   })
 
   it('gives the opening and the far land shaders both backends take', () => {
+    // The top levels draw the frame into two targets, and the second is told how each pixel moved.
+    const frame = new RenderTarget(8, 8, { count: 2, type: HalfFloatType }), moving = mrt({ output, velocity })
+    frame.textures[0].name = 'output'; frame.textures[1].name = 'velocity'
     for (const tier of [FAR_VIEW_PAINTED, FAR_VIEW_LIVE] as const) {
       const view = new FarView({ renderer: stubRenderer(), tier: () => tier, worker: false, holdGround: true, curve: false })
       const wgsl = buildStages(view.apertureMesh, WGSLNodeBuilder), glsl = buildStages(view.apertureMesh, GLSLNodeBuilder)
       expect([...shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), ...wgslReservedKeywordErrors(wgsl.fragment)]).toEqual([])
       expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
+      const targets = [vi.spyOn(WebGPURenderer.prototype, 'getMRT').mockReturnValue(moving), vi.spyOn(WebGPURenderer.prototype, 'getRenderTarget').mockReturnValue(frame)]
+      try {
+        for (const mesh of view.precompileMeshes()) {
+          const both = buildStages(mesh, WGSLNodeBuilder), other = buildStages(mesh, GLSLNodeBuilder)
+          expect([...shaderScopeErrors(both.vertex, both.fragment, 'wgsl'), ...wgslReservedKeywordErrors(both.fragment), ...shaderScopeErrors(other.vertex, other.fragment, 'glsl')]).toEqual([])
+        }
+      } finally { for (const target of targets) target.mockRestore() }
       if (tier === FAR_VIEW_LIVE) for (const [name, mesh] of Object.entries(view as unknown as Record<string, Mesh>)) if (['ground', 'fine', 'sheet', 'deck', 'standing'].includes(name)) {
         const land = buildStages(mesh, WGSLNodeBuilder), other = buildStages(mesh, GLSLNodeBuilder)
         expect([...shaderScopeErrors(land.vertex, land.fragment, 'wgsl'), ...wgslReservedKeywordErrors(land.fragment), ...shaderScopeErrors(other.vertex, other.fragment, 'glsl')], name).toEqual([])
@@ -798,6 +809,44 @@ describe('world arch held view', () => {
       const turn = (m: Mesh) => ((m.material as Material).transparent ? 1e6 : 0) + m.renderOrder
       for (const other of [sea, sky]) expect(turn(opening)).toBeLessThan(turn(other))
       expect([paint.depthTest, paint.depthWrite]).toEqual([true, true])
+      view.dispose()
+    }
+  })
+
+  it('moves on the screen as the far land does, past it and through it: else that land goes soft in a sharp ring, and smears as a vehicle crosses', () => {
+    for (const tier of [FAR_VIEW_PAINTED, FAR_VIEW_LIVE] as const) {
+      const view = new FarView({ renderer: stubRenderer(), tier: () => tier, worker: false, holdGround: true, curve: false })
+      const { uNow, uWas, roll } = view as unknown as { uNow: { value: Matrix4 }; uWas: { value: Matrix4 }; roll(frame: number): void }
+      const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), n = new Vector3(Math.sin(0.7), 0, Math.cos(0.7)), r = new Vector3(n.z, 0, -n.x), up = new Vector3(0, 1, 0), p = new Vector3(3, 6.5, -4)
+      // Far places as they would stand if this world went on behind the opening: across, up and beyond, metres. The last is the sky.
+      const places = [[-20, 4, 120], [5, -5, 25], [60, 40, 900], [0, 0, 1e7]].map(([a, b, d]) => p.clone().addScaledVector(r, a).addScaledVector(up, b).addScaledVector(n, -d))
+      view.setDestination({ recipe: 'desert', seed: 7 })
+      let frame = 0
+      /** Draw the frame `i` steps on the way past. `turn`: the crossing's, which has carried the camera and the opening with it to elsewhere. */
+      const draw = (i: number, turn: Matrix4): void => {
+        camera.position.copy(p).addScaledVector(n, 25 - i * 0.1).addScaledVector(r, i * 0.3 - 9).setY(3 + i * 0.01)
+        camera.lookAt(p.x, 6, p.z); camera.rotateY(i * 0.01); camera.updateMatrix()
+        camera.applyMatrix4(turn); camera.updateMatrixWorld()
+        view.update(camera, { p: p.clone().applyMatrix4(turn).toArray(), n: n.clone().transformDirection(turn).toArray(), up: [0, 1, 0] }, 1 / 60)
+        roll.call(view, ++frame)
+      }
+      const on = (by: Matrix4, at: Vector4): [number, number] => { const q = at.clone().applyMatrix4(by); return [q.x / q.w, q.y / q.w] }
+      const seen = (turn: Matrix4) => places.map(at => at.clone().applyMatrix4(turn).applyMatrix4(camera.matrixWorldInverse))
+      const shown = (turn: Matrix4) => seen(turn).map(q => { const at = q.clone().applyMatrix4(camera.projectionMatrix); return [at.x, at.y] })
+      const told = (turn: Matrix4) => seen(turn).map(q => { const off = q.length(), at = new Vector4(q.x / off, q.y / off, q.z / off, 1 / off), now = on(uNow.value, at), was = on(uWas.value, at); return [now[0] - was[0], now[1] - was[1]] })
+      const here = new Matrix4(), there = new Matrix4().makeRotationY(2.3).setPosition(700, 40, -350)
+      draw(0, here)
+      for (let i = 1, turn = here; i < 8; i++) {
+        const before = shown(turn)
+        if (i === 5) turn = there
+        draw(i, turn)
+        const after = shown(turn), moved = told(turn)
+        places.forEach((_, k) => { for (const axis of [0, 1]) expect(moved[k][axis], `place ${k}, frame ${i}`).toBeCloseTo(after[k][axis] - before[k][axis], 4) })
+        expect(Math.hypot(...after[1].map((v, axis) => v - before[1][axis]))).toBeGreaterThan(1e-3)
+      }
+      // A paused world is drawn again without an update, and stands still.
+      roll.call(view, ++frame)
+      for (const move of told(there)) expect(Math.hypot(...move)).toBeLessThan(1e-6)
       view.dispose()
     }
   })
