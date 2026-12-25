@@ -1,0 +1,187 @@
+/**
+ * What becomes of a goat with a vehicle about to drive where it stands (#820). It does not make way, and it never slows a vehicle or
+ * pushes one: its protective field takes it straight up, holds it over the roof while the vehicle passes under it, and sets it down
+ * where it stood. In the air it hangs at its ease and looks at whoever goes by.
+ *
+ * Where it is on the map is its day's plan and the stands the room agreed to, and no vehicle has a say in that. So it is in one place
+ * for everybody, however late one of them hears where a vehicle is. Only how high it is goes by the vehicles as this screen draws them.
+ */
+import type { WorldPerson } from '../people'
+import type { CreatureMember } from './plan'
+import { settlePose, type CreatureGround, type CreaturePose } from './pose'
+
+/** A goat's height in its field, and what it is there for. */
+export interface FieldLift {
+  /** Metres over its place, how fast that grows, metres a second, and how high it is to be. */
+  lift: number; rises: number; to: number
+  /** The vehicle it is lifted for, or last was, and the seconds since any was in its way. */
+  id?: number; rest: number
+  /** How far off its place it still is, metres and radians, when word of a stand came after that had begun; and how fast it goes home. */
+  x: number; z: number; turn: number; pace: number
+  /** Where its pose had it last. */
+  px: number; pz: number
+}
+export const newFieldLift = (): FieldLift => ({ lift: 0, rises: 0, to: 0, rest: 0, x: 0, z: 0, turn: 0, pace: 0, px: NaN, pz: NaN })
+
+/** A vehicle as a goat's field reckons with it. */
+export interface Comer {
+  id: number; x: number; y: number; z: number; vx: number; vy: number; vz: number
+  /** The way it points, how fast its way turns, radians a second from +X toward +Z, and how fast it is being pulled down, metres a second squared. */
+  hx: number; hz: number; turn: number; falls: number
+  /** Half its width and its length, and how far it reaches under and over its own middle, metres. */
+  beam: number; long: number; under: number; top: number
+}
+/** A size for whoever has none to tell, metres. */
+const SIZE = 1.5, UNDER = .6, TOP = 1.2
+/** A driver's hands and a car's springs are never quite still: how it turns and falls is evened out over this long, seconds. */
+const EVENS = .3
+/** A vehicle now, given what it was a moment before. */
+export function comerOf(v: WorldPerson, was: Comer | undefined, dt: number): Comer {
+  const vx = v.vx ?? 0, vy = v.vy ?? 0, vz = v.vz ?? 0, speed = Math.hypot(vx, vz), goes = speed > .3
+  let turn = 0, falls = 0
+  if (was && dt > 0) {
+    const k = Math.min(1, dt / EVENS), before = Math.hypot(was.vx, was.vz)
+    const now = goes && before > .3 ? Math.atan2(was.vx * vz - was.vz * vx, was.vx * vx + was.vz * vz) / dt : 0
+    turn = was.turn + (Math.max(-1.5, Math.min(1.5, now)) - was.turn) * k
+    falls = was.falls + (Math.max(-12, Math.min(0, (vy - was.vy) / dt)) - was.falls) * k
+  }
+  const hx = v.heading !== undefined ? -Math.sin(v.heading) : goes ? vx / speed : was?.hx ?? 1, hz = v.heading !== undefined ? -Math.cos(v.heading) : goes ? vz / speed : was?.hz ?? 0
+  const size = v.radius ?? SIZE
+  return { id: v.id, x: v.x, y: v.y, z: v.z, vx, vy, vz, hx, hz, turn, falls, beam: v.beam || size, long: v.long || size, under: v.under ?? UNDER, top: v.top ?? TOP }
+}
+
+/** How far a goat's body reaches from its middle at unit scale, coat and horns: ahead, behind, to a side and up, metres. */
+export const BODY = { ahead: .84, behind: .65, side: .28, high: 1.2 } as const
+/** The room it keeps from a vehicle's sides, metres, and how much more for every metre that still has to come, for it may steer, up to so much. */
+const ROOM = .25, DOUBT = .03, DOUBTS = .5
+/** How far over the roof its hooves are held, metres. */
+export const OVER = .35
+/** Further than this over the ground a vehicle is in the air, metres. */
+const FLIES = .5
+/** How closely it looks ahead, seconds. */
+const GLANCE = .1
+/** Seconds it is held once nothing is under it, and that it looks after a vehicle once that is gone. */
+const HOLD = .35, WATCHES = 3.5
+/** How soon before a vehicle is there it is to be up, seconds. */
+const EARLY = .25
+/** How gently at the least it is lifted, how hard for one that turned up late, metres a second squared, and the fastest it goes up. */
+const LIFTS = 3, HARD = 45, FAST = 9
+/** The fastest it comes down, metres a second, and how softly it starts and ends that, metres a second squared. */
+const SINKS = 1.7, SOFT = 2.2
+/** How fast it goes to a place it should have been at already, metres a second, and how high at the most it is held over the ground as it goes there. */
+const HOMEWARD = 2.5, SKIP = .3
+/** What is no distance at all, metres. */
+const NIL = .002
+
+/** The speed from which it can stop in `left`, slowing by `by` a second, in frames of `dt`. */
+const brakes = (left: number, by: number, dt: number) => Math.sqrt((by * dt / 2) ** 2 + 2 * by * left) - by * dt / 2
+const ease = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t * (3 - 2 * t) }
+
+/** How far a goat at that height has let its legs go, 0 to 1. */
+export const hangs = (lift: number) => ease((lift - .04) / .7)
+
+/** When a vehicle will be where the goat is, seconds from now, and how high over the ground there its roof will then be. Nothing if it goes by. */
+function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: boolean, delta: (from: number, to: number) => number, land: CreatureGround): { soon: number; roof: number } | undefined {
+  const x = delta(v.x, at.x), z = delta(v.z, at.z), speed = Math.hypot(v.vx, v.vz), both = speed + at.speed
+  if (Math.hypot(x, z) > both * ahead + v.long + v.beam + 2 * scale) return
+  const low = v.y - v.under, gap = low - land(v.x, v.z), flies = gap > FLIES, ground = land(at.x, at.z), step = Math.min(GLANCE, v.long / Math.max(1, both))
+  let soon = Infinity, roof = 0
+  for (let t = 0; t <= ahead; t += step) {
+    // On the ground it follows that. In the air it goes on as it does, falling if it is: one that hovers stays up there.
+    const foot = flies ? Math.max(0, low + v.vy * t + v.falls * t * t / 2 - ground) : Math.max(0, gap)
+    if (foot > BODY.high * scale + ROOM) continue
+    // Its way turns as it does now.
+    const a = v.turn * t, c = Math.cos(a / 2), s = Math.sin(a / 2), hx = v.hx * Math.cos(a) - v.hz * Math.sin(a), hz = v.hx * Math.sin(a) + v.hz * Math.cos(a)
+    const gx = x + at.hx * at.speed * t - (v.vx * c - v.vz * s) * t, gz = z + at.hz * at.speed * t - (v.vx * s + v.vz * c) * t
+    const room = BODY.side * scale + ROOM + (mine ? ROOM : 0) + Math.min(DOUBTS, DOUBT * speed * t), wide = v.beam + room, long = v.long + room
+    for (const end of [BODY.ahead * scale, 0, -BODY.behind * scale]) {
+      const ex = gx + at.hx * end, ez = gz + at.hz * end
+      if (Math.abs(ex * hx + ez * hz) > long || Math.abs(ez * hx - ex * hz) > wide) continue
+      soon = Math.min(soon, t); roof = Math.max(roof, foot + v.under + v.top)
+      break
+    }
+  }
+  return soon < Infinity ? { soon, roof } : undefined
+}
+
+/**
+ * A goat's place is all at once another than `was`, where it had it until now: word of a stand came after that had begun. A goat does not
+ * leap there. It stays where it is seen, and its field takes it over, close to the ground.
+ */
+export function stayPut(ride: FieldLift, was: CreaturePose, at: CreaturePose, delta: (from: number, to: number) => number): void {
+  const x = delta(at.x, was.x), z = delta(at.z, was.z), turn = ride.turn + Math.atan2(at.hx * was.hz - at.hz * was.hx, at.hx * was.hx + at.hz * was.hz)
+  ride.x += x; ride.z += z; ride.px -= x; ride.pz -= z
+  ride.turn = Math.atan2(Math.sin(turn), Math.cos(turn))
+}
+
+/**
+ * Move a goat's field on by `dt` seconds. `ahead` is how many seconds before a vehicle is there it begins to lift it, `delta(from, to)` the
+ * short way round the world. Returns whether the goat is anywhere but on the ground of its own place.
+ */
+export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, ahead: number, vehicles: readonly Comer[], dt: number,
+  delta: (from: number, to: number) => number, land: CreatureGround): boolean {
+  // The clock has jumped and it is somewhere else altogether: whatever held it up is not here.
+  if (Math.abs(delta(ride.px, at.x)) + Math.abs(delta(ride.pz, at.z)) > 1.5 + 4 * dt) Object.assign(ride, newFieldLift(), { id: undefined })
+  ride.px = at.x; ride.pz = at.z
+  if (!(dt > 0) || !Number.isFinite(at.x + at.y + at.z)) return ride.lift > 0 || ride.x !== 0 || ride.z !== 0
+  let soon = Infinity, to = 0
+  for (const v of vehicles) {
+    if (!Number.isFinite(v.x + v.y + v.z + v.vx + v.vy + v.vz + v.beam + v.long)) continue
+    const it = comes(v, at, scale, ahead, ride.id === v.id && ride.lift > 0, delta, land)
+    if (!it) continue
+    if (it.soon < soon) { soon = it.soon; ride.id = v.id }
+    to = Math.max(to, it.roof + OVER)
+  }
+  if (to > 0) { ride.rest = 0; ride.to = to } else { ride.rest += dt; if (ride.rest > HOLD) ride.to = 0 }
+  // Off its place it goes there just over the ground: never dragging its hooves.
+  const off = Math.hypot(ride.x, ride.z)
+  if (off > 0 || ride.turn !== 0) {
+    const left = off + .3 * Math.abs(ride.turn)
+    ride.pace = Math.min(HOMEWARD, brakes(left, 6, dt), ride.pace + 6 * dt)
+    const part = left < NIL || ride.pace * dt >= left ? 0 : 1 - ride.pace * dt / left
+    ride.x *= part; ride.z *= part; ride.turn *= part
+    ride.to = Math.max(ride.to, part ? Math.min(SKIP, .04 + .6 * left) : 0)
+  } else ride.pace = 0
+  const left = ride.to - ride.lift
+  if (left > 0) {
+    // As softly as the time there is allows.
+    let by = Math.max(LIFTS, 4.4 * ride.to / Math.max(.3, ahead - EARLY) ** 2)
+    const takes = () => (2 * Math.sqrt(by * left + ride.rises ** 2 / 2) - ride.rises) / by
+    // Over the roof already, it has all the time it wants for the rest.
+    while (left > OVER && by < HARD && takes() > soon - EARLY / 2) by *= 1.25
+    ride.rises += Math.max(-Math.max(by, ride.rises ** 2 / left) * dt, Math.min(by * dt, Math.min(FAST, brakes(left, by, dt)) - ride.rises))
+  } else ride.rises += Math.max(-SOFT * dt * (ride.rises > 0 ? 4 : 1), Math.min(HARD * dt, -Math.min(SINKS, brakes(-left, SOFT, dt)) - ride.rises))
+  ride.lift = Math.max(0, ride.lift + ride.rises * dt)
+  if (ride.to === 0 && ride.lift < NIL) ride.lift = ride.rises = 0
+  if (ride.lift === 0 && ride.rest > WATCHES) ride.id = undefined
+  return ride.lift > 0 || ride.x !== 0 || ride.z !== 0 || ride.turn !== 0
+}
+
+/** Put a pose where the field has the goat: level, its hooves folded loosely under it, each swaying a little in its own time. */
+export function applyFieldLift(ride: FieldLift, member: CreatureMember, land: CreatureGround, pose: CreaturePose, seconds = 0): void {
+  const { scale, species: { legs } } = member.spec
+  if (ride.x !== 0 || ride.z !== 0 || ride.turn !== 0) {
+    const { x, z, hx, hz } = pose, c = Math.cos(ride.turn), s = Math.sin(ride.turn)
+    const spun = (p: { x: number; z: number }) => { const px = p.x - x, pz = p.z - z; p.x = x + ride.x + px * c - pz * s; p.z = z + ride.z + px * s + pz * c }
+    pose.x += ride.x; pose.z += ride.z; pose.hx = hx * c - hz * s; pose.hz = hx * s + hz * c
+    for (const foot of pose.feet) {
+      const { hx, hz } = foot
+      spun(foot); foot.hx = hx * c - hz * s; foot.hz = hx * s + hz * c; foot.y = land(foot.x, foot.z) + foot.lift
+    }
+    const { led } = pose.sway
+    if (led) for (const print of [led.from, led.to]) { spun(print); print.y = land(print.x, print.z) }
+    settlePose(member, land, pose)
+  }
+  if (!ride.lift) return
+  const hang = hangs(ride.lift)
+  pose.y += ride.lift; pose.pitch *= 1 - .85 * hang; pose.roll *= 1 - .85 * hang
+  for (const [i, foot] of pose.feet.entries()) {
+    const { fore, footX, footZ } = legs[i], sway = Math.sin(1.7 * seconds + 2.1 * i)
+    const on = (footX - (fore ? .1 : .05) + .02 * sway) * scale, out = .85 * footZ * scale, up = ((fore ? .17 : .1) + .012 * sway) * scale
+    foot.x += (pose.x + on * pose.hx - out * pose.hz - foot.x) * hang
+    foot.z += (pose.z + on * pose.hz + out * pose.hx - foot.z) * hang
+    foot.y += ride.lift; foot.y += (pose.y + up - foot.y) * hang
+    foot.swing += (.22 - foot.swing) * hang
+    if (ride.lift > .02) foot.stance = 0
+  }
+}

@@ -215,8 +215,8 @@ export abstract class Vehicle implements System {
    */
   liquidTransitionFx(_out: LiquidTransitionFx): boolean { return false }
   private planRadius = 0
-  /** How far its solid hull reaches to the side and fore or aft of its middle, metres, measured with that. */
-  private readonly planReach = { beam: 0, long: 0 }
+  /** How far its solid hull reaches to the side, fore or aft, and over its middle, metres, measured with that. */
+  private readonly planReach = { beam: 0, long: 0, top: 0 }
   private planColliders = -1
   /**
    * The radius of a circle as big as the hull seen from above, metres: from the extents of its
@@ -228,7 +228,7 @@ export abstract class Vehicle implements System {
     if (!body) return 0
     const n = body.numColliders()
     if (n === this.planColliders) return this.planRadius
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, top = 0
     for (let i = 0; i < n; i++) {
       const col = body.collider(i)
       if (col.isSensor()) continue
@@ -238,23 +238,24 @@ export abstract class Vehicle implements System {
       const cx = t.x + box.c.x, cz = t.z + box.c.z
       x0 = Math.min(x0, cx - box.h.x); x1 = Math.max(x1, cx + box.h.x)
       z0 = Math.min(z0, cz - box.h.z); z1 = Math.max(z1, cz + box.h.z)
+      top = Math.max(top, t.y + box.c.y + box.h.y)
     }
     const halfBeam = (x1 - x0) / 2, halfLength = (z1 - z0) / 2
-    this.planReach.beam = halfBeam > 0 ? Math.max(-x0, x1) : 0; this.planReach.long = halfLength > 0 ? Math.max(-z0, z1) : 0
+    this.planReach.beam = halfBeam > 0 ? Math.max(-x0, x1) : 0; this.planReach.long = halfLength > 0 ? Math.max(-z0, z1) : 0; this.planReach.top = top
     this.planRadius = halfBeam > 0 && halfLength > 0 ? Math.sqrt(4 * halfBeam * halfLength / Math.PI) : 0
     this.planColliders = n
     return this.planRadius
   }
-  private readonly stand = { beam: 0, long: 0 }
+  private readonly stand = { beam: 0, long: 0, top: 0 }
   /**
    * Half its width and half its length where it stands, metres, for whoever has to keep clear of it (#820): its width over the outside of
    * every wheel or track pod it reports (getWaterWheels), which is wider than its hull, or of the hull where it has none; its length from
-   * its middle to whichever is furthest of those and either end of its hull.
+   * its middle to whichever is furthest of those and either end of its hull. `top` is how far its hull reaches over its middle.
    */
-  standingPlan(): { readonly beam: number; readonly long: number } {
+  standingPlan(): { readonly beam: number; readonly long: number; readonly top: number } {
     const { stand } = this, wheels = this.getWaterWheels()
     this.hullPlanRadius()
-    stand.beam = 0; stand.long = this.planReach.long
+    stand.beam = 0; stand.long = this.planReach.long; stand.top = this.planReach.top
     for (const wheel of wheels) {
       stand.beam = Math.max(stand.beam, Math.abs(wheel.x) + wheel.width / 2)
       stand.long = Math.max(stand.long, Math.abs(wheel.z) + (wheel.length ? wheel.length / 2 : wheel.radius))

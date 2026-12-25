@@ -22,6 +22,9 @@ export interface WorldPerson {
   beam?: number
   /** And half its length (m), by whichever end is further from its middle, of its wheels or its hull. 0 for one in an open Zorb. */
   long?: number
+  /** How far under `y` it stands (`Vehicle.contactHeight`), and how far over that its roof is, or the top of an open Zorb round it (m). */
+  under?: number
+  top?: number
   /** The way its vehicle faces, radians about +Y with 0 facing -Z (a spawn heading), when known. */
   heading?: number
 }
@@ -50,28 +53,6 @@ let vehicles: () => readonly WorldPerson[] = () => []
 export function setWorldVehicles(list: () => readonly WorldPerson[]): void { vehicles = list }
 
 export function worldVehicles(): readonly WorldPerson[] { return vehicles() }
-
-/**
- * What a vehicle told the room of itself: where it was, metres, how fast it was going, metres a second, and the room time at which it
- * was so. Everybody there gets the same numbers in the same order, one a moment after another, and the driver's own screen hears
- * them as they are sent, rounded alike. What is reckoned from these alone comes out the same for all.
- */
-export interface VehicleState {
-  id: number
-  t: number
-  p: readonly [number, number, number]
-  v: readonly [number, number, number]
-}
-
-const listeners = new Set<(state: VehicleState) => void>()
-
-/** Hear what every vehicle in the room says of itself, ours included. Returns how to stop. */
-export function onVehicleState(listener: (state: VehicleState) => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } }
-
-/** Whether anybody is listening. */
-export const vehicleStatesHeard = () => listeners.size > 0
-
-export function tellVehicleState(state: VehicleState): void { for (const listener of listeners) listener(state) }
 
 let deflector: VehicleDeflector = () => false
 

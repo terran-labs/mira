@@ -59,7 +59,6 @@ import type { Game, System } from '../core/Game'
 import { createVehicle, type VehicleKind } from '../vehicles'
 import { VehicleHidden, type Vehicle, type VehicleObjectEvents } from '../vehicles/Vehicle'
 import { RoundCull } from '../vehicles/roundCull'
-import { tellVehicleState, vehicleStatesHeard } from '../world/people'
 import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import { KIND_ALPINE } from '../world/terrain/settings'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
@@ -2351,16 +2350,8 @@ export class NetClient implements System {
     const teleported = seq !== (this.lastPlayerTeleportSeq ?? 0)
     this.lastPlayerTeleportSeq = seq
     const s = this.vehicleState(this.ctx.player)
-    this.sayState(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), ...(teleported ? { teleported: true } : {}) }), this.id)
+    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), ...(teleported ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     this.stats.statesSent++
-  }
-
-  /** Send a vehicle's state, and hear it here as everybody else in the room will (world/people.ts). */
-  private sayState(bytes: Uint8Array, id: number): void {
-    this.conn.send(bytes as Uint8Array<ArrayBuffer>)
-    if (!vehicleStatesHeard()) return
-    const s = decodeState(bytes)
-    if (s) tellVehicleState({ id, t: s.t, p: s.p, v: s.v })
   }
 
   /** Hold bot-leave briefly for requested slots during a same-world terrain rebuild (e.g. quality step). */
@@ -2401,11 +2392,11 @@ export class NetClient implements System {
     if (bot.state) {
       const m = this.botWireOf(id, t, bot)
       m.teleported = teleported
-      this.sayState(encodeState(m), id)
+      this.conn.send(encodeState(m) as Uint8Array<ArrayBuffer>)
     } else {
       // A stand-in with no body snapshot: the state as the vehicle reports it.
       const s = this.vehicleState(bot)
-      this.sayState(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true, ...(teleported ? { teleported: true } : {}) }), id)
+      this.conn.send(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true, ...(teleported ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     }
     this.stats.botStatesSent++
   }
@@ -2909,7 +2900,7 @@ export class NetClient implements System {
     const s = this.vehicleState(this.ctx.player)
     // A wave's timer runs in the physics step, which a pause stops: a paused rider is not waving (#889).
     if (this.ctx.player.kind === 'rey') s.hoverSub = false
-    this.sayState(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }), this.id)
+    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
   }
 
@@ -3059,7 +3050,6 @@ export class NetClient implements System {
     const at = performance.now()
     const measure = at - this.frameAt < LOCAL_STALL_MS && at > this.stallUntil
     r.push(s, this.clock.now(), netSendRate.value, measure)
-    tellVehicleState(s)
     this.stats.statesReceived++
     if (this.pendingPadStack) {
       if (this.pendingPadStack.expected.has(s.id) && !this.pendingPadStack.seen.has(s.id)) {

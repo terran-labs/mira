@@ -3,8 +3,8 @@
  * "Animals should never show fear." A band's round sends all four off to the next ledge together, some of
  * them at a bound, and doing that as a car comes up behind them looks like running from it. So one that
  * is about to set off with a vehicle near stands and grazes until the vehicle has gone, one that is
- * already bounding pulls up, and nobody goes anywhere on the vehicle's account. Stepping out of its way,
- * when it does come at one of them, is bubbleRide.ts.
+ * already bounding pulls up, and nobody goes anywhere on the vehicle's account. When it does come at one
+ * of them, that one's field lifts it over the vehicle where it stands (fieldLift.ts).
  *
  * When the vehicle has gone it walks back into its round, to the seat it left or to wherever the round
  * has got to. Like a visit, a trip is a pure function of a few numbers (when, where from, where to, and
@@ -23,9 +23,6 @@ const SETTLED = 1
 const FORESIGHT = 3
 /** Seconds more that it stands than the vehicle should need to be gone: a driver slows and turns. */
 const SPARE = 2
-/** How far ahead on its walk a goat sees a vehicle parked in its way, seconds, how near its way has to go to that one's hull, metres, and
- * how long going round it takes. Nearer than it can pull up in, it is on its way round already and goes on. */
-const SEES = 7, BESIDE = 1, ROUND = 8, STOPS = 2
 /** As fast as any of them bounds, metres a second. */
 const STRIDES = 3.5
 /** The longest one trip waits for a vehicle, seconds. Another follows it while the vehicle is still there. */
@@ -40,8 +37,6 @@ const LEAST = CREATURE_TRIP_LIMITS[CREATURE_ASIDE].least
 
 /** A vehicle and the way it is going. */
 export interface Passing { x: number; z: number; vx: number; vz: number }
-/** A vehicle that has stopped, and the radius of its hull. */
-export interface Parked { x: number; z: number; hull: number }
 
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
 const copy = (from: CreatureSeat, out: CreatureSeat) => { out.x = from.x; out.z = from.z; out.hx = from.hx; out.hz = from.hz; out.ahead = from.ahead }
@@ -179,34 +174,19 @@ const at: CreatureSeat = { x: 0, z: 0, hx: 1, hz: 0 }
  * Until when, in room time, a member should stand where it is because of a vehicle: it would set off, or
  * be bounding, with the vehicle near, or it is standing still for one and would go back while that is
  * still there. A vehicle slower than `least` is as good as parked. Undefined when it need not.
- *
- * A walk it may finish, but for one: with a vehicle parked on its way and this one coming by there, the way
- * round is not free. It pulls up short of them and stands until it is.
  */
-export function heedVehicle(group: CreatureGroup, index: number, trip: CreatureVisit | undefined, now: number, p: Passing, least: number,
-  parked: readonly Parked[] = []): number | undefined {
+export function heedVehicle(group: CreatureGroup, index: number, trip: CreatureVisit | undefined, now: number, p: Passing, least: number): number | undefined {
   const speed = Math.sqrt(p.vx * p.vx + p.vz * p.vz)
   if (!Number.isFinite(speed + p.x + p.z + now)) return
   // What it is in the middle of. A walk it may finish; whatever comes after that is setting off.
   const current = whereabouts(group, index, trip, now, at)?.leg
   const rx = at.x - p.x, rz = at.z - p.z, off = Math.sqrt(rx * rx + rz * rz)
   if (off > NEAR + EDGE + FORESIGHT * (speed + STRIDES)) return
-  // One that has parked it walks round. It does not wait for that to leave.
+  // It does not wait for one that has parked to leave: its field takes it over that.
   if (speed < least) return
   const gone = now + Math.min(PATIENCE, Math.max(0, (rx * p.vx + rz * p.vz) / speed + NEAR) / speed + SPARE)
   const still = trip && !trip.gaze && now >= trip.start ? trip : undefined
   if (still && !current && off < NEAR && creatureStep(group, index, trip, now + 1.75, at)?.leg === still.back && span(still.back) > 0) return gone
-  if (parked.length && current && !current.still && !current.gait.bound) for (let ahead = 0; ahead <= SEES; ahead += .5) {
-    if (whereabouts(group, index, trip, now + ahead, at)?.leg !== current) break
-    const by = parked.find(q => (at.x - q.x) ** 2 + (at.z - q.z) ** 2 < (q.hull + BESIDE) ** 2)
-    if (!by) continue
-    if (ahead < STOPS) break
-    // When the other is nearest to it, how near that is, and until when.
-    const qx = by.x - p.x, qz = by.z - p.z, when = (qx * p.vx + qz * p.vz) / (speed * speed), clear = NEAR / speed
-    const aside = Math.abs(p.vx * qz - p.vz * qx) / speed
-    if (aside < NEAR && when + clear > ahead && when - clear < ahead + ROUND) return now + Math.min(PATIENCE, when + clear + SPARE)
-    break
-  }
   const step = Math.min(.25, 1.5 / speed)
   for (let ahead = 0; ahead <= FORESIGHT; ahead += step) {
     const doing = whereabouts(group, index, trip, now + ahead, at)

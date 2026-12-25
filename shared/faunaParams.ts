@@ -92,19 +92,19 @@ export const goatLinger = defineParam<number>({
   ...W, id: 'fauna.goatLinger', label: 'Mountain goat pause (scale)', default: 1, min: 0.4, max: 3, step: 0.1, deferred: true,
 })
 /**
- * A goat in a vehicle's way steps off its line at a walk, this many seconds before the vehicle would reach
- * it. Late on purpose: one that sets off while the vehicle is still well away looks as if it is fleeing.
+ * How many seconds before a vehicle would drive over a goat its field begins to lift it. The less there are, the
+ * faster it goes up; with many, it hangs in the air well before anybody is there.
  */
 export const goatAhead = defineParam<number>({
-  ...W, id: 'fauna.goatAhead', label: 'Mountain goats make way ahead by (s)', default: 2.4, min: 1, max: 5, step: 0.1,
+  ...W, id: 'fauna.goatAhead', label: 'Mountain goats are lifted ahead by (s)', default: 1.6, min: 0.8, max: 4, step: 0.1,
 })
-/** Scales how briskly a goat steps aside and walks back. On foot none goes faster than 2 m/s, whatever this says. */
+/** Scales how briskly a goat that stood still for a vehicle walks back into its round. On foot none goes faster than 2 m/s, whatever this says. */
 export const goatPace = defineParam<number>({
-  ...W, id: 'fauna.goatPace', label: 'Mountain goats make way at a pace of (scale)', default: 1, min: 0.5, max: 1.4, step: 0.05, deferred: true,
+  ...W, id: 'fauna.goatPace', label: 'Mountain goats walk back at (scale)', default: 1, min: 0.5, max: 1.4, step: 0.05, deferred: true,
 })
-/** A vehicle slower than this is as good as parked, and nobody moves for it, m/s. */
+/** A vehicle slower than this is as good as parked, and nobody waits for it, m/s. */
 export const goatHeed = defineParam<number>({
-  ...W, id: 'fauna.goatHeed', label: 'Mountain goats make way above (m/s)', default: 0.5, min: 0.2, max: 5, step: 0.1,
+  ...W, id: 'fauna.goatHeed', label: 'Mountain goats wait for vehicles above (m/s)', default: 0.5, min: 0.2, max: 5, step: 0.1,
 })
 /** Goats of each band this screen draws (set by the quality level, `PRESET_TABLE`). */
 export const goatsDrawn = defineParam<number>({
