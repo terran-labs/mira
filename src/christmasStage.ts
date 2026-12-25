@@ -1,0 +1,243 @@
+/** Christmas stills only. Local +Z looks out of camp, +X is right from the visitor's side.
+ * All the feet, grips and returned landmarks are solved in world metres. */
+import * as T from 'three/webgpu'
+import { yetiLockWidth } from '../shared/faunaParams'
+import { markStaticCurveTree } from './world/curve'
+import { type CreatureMember } from './world/creatures/plan'
+import { newCreaturePose, settlePose, standPose, type CreatureGround } from './world/creatures/pose'
+import { applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, trunkHeight } from './world/creatures/rig'
+import { FaunaBatch } from './world/creatures/worldFauna/batch'
+import { joint, materials, randomStream } from './world/creatures/worldFauna/sculpt'
+import { yeti, yetiLookAtRest, type Yeti } from './world/creatures/glacialFauna/yeti'
+import { YETI_FAMILY, YETI_RIDER } from './world/creatures/glacialFauna/yetiSpecies'
+import { foldKnees, hold, palmPad, restHands } from './world/creatures/glacialFauna/yetiHands'
+import { newYetiCue, type YetiPoint } from './world/creatures/glacialFauna/yetiLife'
+import type { createCampFire } from './world/yetiCamp/fire'
+
+const V = T.Vector3, Q = T.Quaternion
+const { sin, cos, PI } = Math
+const up = new V(0, 1, 0)
+type Arm = Yeti['bones']['arms'][number]
+type Player = Yeti & { root: T.Group; member: CreatureMember; index: number }
+type Place = { origin: YetiPoint; approach: { x: number; z: number } }
+type Fire = ReturnType<typeof createCampFire>
+type Landmark = YetiPoint & { name: string }
+type StageOptions = {
+  scene: T.Object3D; live: T.Group; ground: CreatureGround; camp: Place; fire: Fire; seed: number
+}
+
+declare global {
+  interface Window { miraStage?: ReturnType<typeof christmasStage> }
+}
+
+// The two visitors have their own skeletons, faces, heights and coat streams.
+const guests = [
+  { ...YETI_FAMILY[6], name: 'Silver visitor', salt: 0xd4825, spec: { ...YETI_FAMILY[6].spec, scale: .81 } },
+  { ...YETI_FAMILY[3], name: 'Golden visitor', salt: 0x153af, spec: { ...YETI_FAMILY[3].spec, scale: .53 } },
+]
+const family = [...YETI_FAMILY, {
+  ...YETI_RIDER, age: 'baby' as const,
+  spec: { species: YETI_RIDER.species, scale: YETI_RIDER.scale, lag: 0, side: 0 },
+}, ...guests]
+
+/** Move the free tips only. Locks are independent triangles grown after the skin.
+ * Keep a copy of their rest points so scrubbing backwards never accumulates a bend. */
+function comb(mesh: T.SkinnedMesh) {
+  const p = mesh.geometry.attributes.position, ix = mesh.geometry.index!.array
+  const used = new Uint8Array(p.count)
+  for (const v of ix) used[v]++
+  const tips: number[] = []
+  for (let i = 0; i < ix.length; i += 3) {
+    const a = ix[i], b = ix[i+1], c = ix[i+2]
+    if (used[a] !== 1 || used[b] !== 1 || used[c] !== 1) continue
+    const tip = Math.max(a,b,c)
+    if (tip - Math.min(a,b,c) !== 2 || p.getY(tip) < .19 || p.getY(tip) > 2.19) continue
+    const x = p.getX(tip), z = p.getZ(tip)
+    const l = Math.hypot(x-p.getX(tip-1), p.getY(tip)-p.getY(tip-1), z-p.getZ(tip-1))
+    if (l > .035 && l < .29) tips.push(tip,x,z,l)
+  }
+  return (wind: number) => {
+    for (let i = 0; i < tips.length; i += 4) {
+      const offset = tips[i+3]*wind
+      p.setX(tips[i], tips[i+1] - .53*offset)
+      p.setZ(tips[i], tips[i+2] - .29*offset)
+    }
+    p.needsUpdate = true
+  }
+}
+
+function shoulder(p: Player, arm: Arm) {
+  return arm.upper.getWorldPosition(new V())
+}
+
+function reach(p: Player, arm: Arm, goal: T.Vector3, palm: T.Vector3, fingers: T.Vector3, pole: T.Vector3) {
+  const inverse = p.root.quaternion.clone().invert()
+  const turn = padTurn(fingers.clone().negate(), palm, new Q()).premultiply(inverse)
+  return hold(p.bones, arm, p.root.worldToLocal(goal.clone()), turn, pole, 1)
+}
+
+function hand(p: Player, side: number) {
+  return p.bones.arms.find(arm => arm.s === side)!
+}
+
+function pad(p: Player, arm: Arm) {
+  return arm.foot.localToWorld(palmPad(p.bones, new V()))
+}
+
+// Close the last few millimetres from the palm the first wrist actually achieved.
+function clasp(a: Player, left: Arm, b: Player, right: Arm, at: T.Vector3, normal: T.Vector3, fingers: T.Vector3) {
+  const pole = (arm: Arm) => new V(-.36,-1,.48*arm.s)
+  reach(a, left, at, normal, fingers, pole(left))
+  reach(b, right, pad(a,left), normal.clone().negate(), fingers, pole(right))
+  left.fingers.rotation.z = .56
+  right.fingers.rotation.z = .48
+}
+
+export function christmasStage({ scene, live, ground, camp, fire, seed }: StageOptions) {
+  const top = joint(scene, 'Christmas cast')
+  const palette = materials(false), batch = new FaunaBatch()
+  const coat = { mobile: false, palette, batch, detail: 2, lockWidth: yetiLockWidth.value }
+  const players: Player[] = family.map(({ name, spec, age, salt }, index) => {
+    const root = joint(top, name + ' ' + index)
+    root.scale.setScalar(spec.scale)
+    const member = { spec, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: salt }
+    const variant = [1,0,2,0,1,2,1,0,2,0,0,1,2][index]
+    const actor = yeti({ ...coat, random: randomStream(seed ^ salt) }, root, age, variant, spec.species.legs, trunkHeight(member))
+    return { ...actor, root, member, index }
+  })
+  batch.build(top, palette.fur, palette.polished, true, ground)
+  const coats = players.map(p => comb(top.getObjectByName(p.root.name + ', near coat') as T.SkinnedMesh))
+  markStaticCurveTree(top)
+  fire.warm(top)
+  top.visible = false
+  let shot = '', seconds = 0, size = 0
+  let frame = camp
+  let faces: Landmark[] = []
+  const point = (x: number, z: number) => {
+    const { origin: o, approach: f } = frame
+    const px = o.x + x*f.z + z*f.x, pz = o.z - x*f.x + z*f.z
+    return new V(px, ground(px,pz), pz)
+  }
+  const yaw = () => Math.atan2(frame.approach.x, frame.approach.z)
+  function pose(index: number, x: number, z: number, heading: number, options: {
+    turn?: number; nod?: number; tilt?: number; lean?: number; sway?: number
+    sit?: boolean; smile?: number; foot?: number; kick?: number; hop?: number; wave?: number
+  } = {}) {
+    const p = players[index], { member, bones: b, root } = p, k = root.scale.x
+    const t = seconds + index*4.615, { sit, foot = 0, kick = 0 } = options
+    const at = point(x,z), theta = heading - yaw()
+    const stance = newCreaturePose(2)
+    standPose(member, { x: at.x, z: at.z, hx: cos(theta), hz: sin(theta) }, ground, stance)
+    settlePose(member, ground, stance)
+    const cue = newYetiCue()
+    cue.nod = options.nod ?? 0
+    cue.lean = options.lean ?? 0
+    cue.sway = options.sway ?? 0
+    const look = { ...yetiLookAtRest(), cue, sit: sit ? 1 : 0, alert: 1,
+      tilt: options.tilt ?? .27*sin(t), turn: options.turn ?? 0, wave: options.wave ?? 0 }
+    if (foot) {
+      // Move the hips over the planted foot without sliding that foot.
+      stance.y -= k*(.12 - .085*kick)
+      stance.roll = .065*foot
+    }
+    p.posture(stance, member, look, ground)
+    root.visible = true
+    applyCreaturePose(p.rig, member, stance)
+    p.animate(t, look)
+    if (foot) b.pelvis.position.z = .161*foot
+    b.lids.rotation.z = b.lidArc
+    b.jaw.rotation.z = -.035 - .18*(options.smile ?? .21)
+    applyCreatureLegs(p.rig, member, stance)
+    if (foot) {
+      const free = foot > 0 ? 1 : 0
+      const limb = b.limbs[free]
+      solveLimb(limb, root, member.spec.species.legs[free], {
+        at: new V(.09+.34*kick, .16+.37*kick, -foot*(.25+.099*kick)),
+        pole: new V(.86,.36,-foot*.29),
+        turn: new Q().setFromEuler(new T.Euler(0,.24*foot,-.19-.39*kick)),
+      })
+      limb.toes.rotation.z = .14*kick
+      root.position.y += k*(options.hop ?? 0)
+    }
+    if (sit) {
+      foldKnees(b, member.spec.species.legs, 1)
+      restHands(b, look, stance, t, ground)
+    }
+    return p
+  }
+
+  function dance() {
+    size = 5.55
+    // A loose arc at the front leaves a sightline through the two smallest dancers.
+    const order = [5,2,7,8,3,0,11,1,12,4,9,6,10]
+    const ring = order.map((id,i) => {
+      const t = seconds*4.9 + [1.8,.65,1.45,1.29,-.55,.95,1.8,1.42,2.8,1.17,.87,1.95,2.9][i]
+      const kick = .55+.45*sin(t)
+      const small = players[id].root.scale.x < .6
+      const a = .45 + (2*PI-.9)*i/12
+      const r = 4.36 + .14*cos(i*2.24) - (small ? .27 : 0)
+      const foot = [1,1,-1,1,-1,-1,1,-1,1,1,-1,-1,1][i]
+      const neighbour = [1,-1,1,-1,1,-1,1,-1,1,1,-1,1,-1][i]
+      const p = pose(id, r*sin(a), r*cos(a), -PI/2-a + .18*neighbour, {
+        turn: -.61*neighbour, nod: small ? -.31 : .11*sin(t+i), tilt: .53*cos(t),
+        foot, kick, hop: small ? .34*Math.max(0,sin(t-.34))**2 : 0, smile: .83+.14*cos(t),
+      })
+      for (const arm of p.bones.arms) {
+        const s = arm.s, high = s === -foot || small || i === 6
+        const lift = high ? 2.2+.42*kick : 1.04+.42*cos(t+.37)
+        arm.clavicle.rotation.x = -s*.23*kick
+        arm.upper.rotation.set(-s*lift, 0, .19+.18*sin(t+s))
+        arm.lower.rotation.set(-s*(high ? .28 : .55), .19*s, .53+.21*cos(t))
+        arm.foot.rotation.set(.12*s,-s*.66,.16*sin(t))
+        arm.fingers.rotation.z = .11+.09*cos(t)
+      }
+      coats[id](.56+.35*sin(t-.62))
+      return p
+    })
+    for (const i of [2,6,9]) {
+      const a = ring[i], b = ring[i+1], l = hand(a,1), r = hand(b,-1)
+      const start = shoulder(a,l), end = shoulder(b,r)
+      const target = start.clone().lerp(end,.5)
+      target.y += .38+.12*sin(seconds*3+i)
+      clasp(a,l,b,r,target,end.sub(start).normalize(),up)
+    }
+  }
+
+  function at(time: number) {
+    if (!Number.isFinite(time)) throw new Error('Stage time must be finite')
+    seconds = time
+    frame = camp
+    faces = []
+    for (const p of players) p.root.visible = false
+    top.visible = true
+    live.visible = false
+    dance()
+    for (const p of players) if (p.root.visible) {
+      const pos = p.bones.gaze.getWorldPosition(new V())
+      faces.push({ name: p.root.name, x: pos.x, y: pos.y, z: pos.z })
+    }
+    batch.sync()
+    top.updateMatrixWorld(true)
+    return { ...frame, shot, seconds, size, faces }
+  }
+
+  function show(name: string) {
+    if (name !== 'ring-dance') throw new Error('Unknown stage shot ' + name)
+    shot = name
+    return at(0)
+  }
+
+  function update(night: number) {
+    if (!shot) return
+    live.visible = false
+    fire.update(seconds, night, 2, 3)
+    // A camera can be across the horizon at show() and only arrive later.
+    if (faces.length && players.every(p => !p.root.visible)) at(seconds)
+  }
+
+  return { show, at, update, dispose() {
+    top.removeFromParent()
+    batch.dispose()
+    palette.dispose()
+  } }
+}
