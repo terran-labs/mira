@@ -7,8 +7,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Vector3, WebGPUCoordinateSystem, type WebGPURenderer } from 'three/webgpu'
 import { params, worldSeed } from '../../shared/params'
-import { PROTOCOL_VERSION } from '../../shared/protocol'
-import { Room } from '../../server/room'
+import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import { type Peer, Room } from '../../server/room'
 import { joinRoom } from '../../src/core/publicWorlds'
 import { roomFromQuery } from '../../src/core/roomAddress'
 import { applyRoomWorld } from '../../src/net/params'
@@ -17,7 +17,14 @@ import { archFacePose, FAR_VIEW_LIVE, type PortalPose } from '../../src/world/ar
 import { FarView } from '../../src/world/arch/FarView'
 import { worldArch } from '../../src/world/arch/params'
 import { WorldArch } from '../../src/world/arch/WorldArch'
-import { FakePeer } from '../build/joinRoom'
+
+/** One client's connection, keeping what the room says to it. */
+class FakePeer implements Peer {
+  json: ServerMessage[] = []
+  send(data: string | Uint8Array): void { if (typeof data === 'string') this.json.push(JSON.parse(data)) }
+  close(): void {}
+  of<T extends ServerMessage['type']>(type: T): Extract<ServerMessage, { type: T }>[] { return this.json.filter(m => m.type === type) as never }
+}
 
 const SEED = 373048
 const seedBefore = worldSeed.value
