@@ -58,7 +58,17 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const flowerCeiling = seaDatum + (summit - seaDatum) * 0.9
 
   // Build compact exclusion discs (monument, caves, space bases + ramps, arch piers, pools)
-  const excl: { x: number; z: number; r2: number }[] = []
+  type Disc = { x: number; z: number; r2: number }
+  const excl: Disc[] = []
+  // What a base stands on, and the whole lot round it, which was kept bare until #542.
+  const built: Disc[] = [], yards: Disc[] = []
+  const within = (discs: readonly Disc[], x: number, z: number): boolean => {
+    for (let i = 0; i < discs.length; i++) {
+      const dx = wrapDelta(x, discs[i].x, size), dz = wrapDelta(z, discs[i].z, size)
+      if (dx * dx + dz * dz < discs[i].r2) return true
+    }
+    return false
+  }
   if (data.monument) {
     const r = data.monument.radius + 6
     excl.push({ x: data.monument.x, z: data.monument.z, r2: r * r })
@@ -68,7 +78,8 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     excl.push({ x: c.x, z: c.z, r2: r * r })
   }
   for (const sb of data.spaceBases ?? []) {
-    for (const d of spaceBaseDiscs(sb)) excl.push({ x: d.x, z: d.z, r2: (d.r + GLACIAL_SPACE_BASE_MARGIN) ** 2 })
+    for (const d of spaceBaseDiscs(sb)) built.push({ x: d.x, z: d.z, r2: (d.r + GLACIAL_SPACE_BASE_MARGIN) ** 2 })
+    yards.push({ x: sb.x, z: sb.z, r2: (Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + GLACIAL_SPACE_BASE_MARGIN) ** 2 })
     if (sb.featured) excl.push({ x: sb.featured.x, z: sb.featured.z, r2: 38 * 38 })
   }
   for (const a of data.arches ?? []) {
@@ -100,11 +111,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       const dz = wrapDelta(z, spawns[i].z, size)
       if (dx * dx + dz * dz < padR2) return true
     }
-    for (let i = 0; i < excl.length; i++) {
-      const dx = wrapDelta(x, excl[i].x, size)
-      const dz = wrapDelta(z, excl[i].z, size)
-      if (dx * dx + dz * dz < excl[i].r2) return true
-    }
+    if (within(excl, x, z)) return true
     if (nearCavern(data, x, z, 10)) return true
     if (roads.length > 0) {
       for (let i = 0; i < roads.length; i++) {
@@ -126,26 +133,34 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const out: PlacedGlacialPlant[] = []
   const n = { x: 0, y: 1, z: 0 }
   const random = rng(seed)
+  // Every plant's place comes off one run of dice, so one plant more would move all that come after it. What
+  // grows in a yard therefore rolls its own and is added last, and the rest of the planet stays as it was: the
+  // Yeti family plans its walk round these trunks.
+  const yard: PlacedGlacialPlant[] = []
+  const yardDice = (x: number, z: number, cx: number, cz: number, salt: number) => within(yards, x, z) ? rng(hash2(cx, cz, seed ^ salt)) : null
   // Grow a bell on the sheltered side of a clump. Recheck its own footprint
   // so a permitted parent can never reach across a pad or graded approach.
-  function chimes(x: number, z: number, angle: number, distance: number) {
+  function chimes(x: number, z: number, angle: number, distance: number, own: (() => number) | null) {
     x = wrapCoord(x + Math.cos(angle) * distance, size)
     z = wrapCoord(z + Math.sin(angle) * distance, size)
     const y = sampler.heightAt(x, z)
     if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling || isExcluded(x, z, y)) return
+    // A bell of a clump outside never came up in a yard.
+    if (!own && within(yards, x, z)) return
     sampler.normalAt(x, z, n)
     if (n.y < 0.82) return
-    const height = 0.73 + 0.47 * random()
-    out.push({
+    const dice = own ?? random, height = 0.73 + 0.47 * dice()
+    const bell: PlacedGlacialPlant = {
       kind: 'chimes',
       x,
       y: y - 0.13 * height,
       z,
-      yaw: random() * 2 * Math.PI,
+      yaw: dice() * 2 * Math.PI,
       girth: height,
       height,
-      tint: 0.91 + 0.17 * random(),
-    })
+      tint: 0.91 + 0.17 * dice(),
+    }
+    if (!within(built, x, z)) (own ? yard : out).push(bell)
   }
   const reachSq = (data.layout.islandRadius * 1.28) ** 2
 
@@ -180,11 +195,13 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
 
       const h2 = hash2(cx, cz, seed + 31)
       const scale = lerp(0.74, 1.32, unit(h2))
-      const girth = scale * lerp(0.88, 1.14, random())
-      const yaw = random() * Math.PI * 2
+      const own = yardDice(x, z, cx, cz, 0x7961), dice = own ?? random, clear = !within(built, x, z)
+      if (own && !clear) continue
+      const girth = scale * lerp(0.88, 1.14, dice())
+      const yaw = dice() * Math.PI * 2
       const tint = lerp(0.9, 1.08, unit(hash2(cx, cz, seed + 53)))
 
-      out.push({
+      if (clear) (own ? yard : out).push({
         x,
         y: y - 0.35 * scale,
         z,
@@ -194,7 +211,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
         tint,
         kind: 'bristlecone',
       })
-      if (random() < 0.3) chimes(x, z, yaw + 2.4, 4.6)
+      if (dice() < 0.3) chimes(x, z, yaw + 2.4, 4.6, own)
     }
   }
 
@@ -229,11 +246,13 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
 
       const h2 = hash2(cx, cz, seed + 89)
       const scale = lerp(0.8, 1.38, unit(h2))
-      const girth = scale * lerp(0.92, 1.12, random())
-      const yaw = random() * Math.PI * 2
+      const own = yardDice(x, z, cx, cz, 0x7262), dice = own ?? random, clear = !within(built, x, z)
+      if (own && !clear) continue
+      const girth = scale * lerp(0.92, 1.12, dice())
+      const yaw = dice() * Math.PI * 2
       const tint = lerp(0.92, 1.08, unit(hash2(cx, cz, seed + 107)))
 
-      out.push({
+      if (clear) (own ? yard : out).push({
         x,
         y: y - 0.1 * scale,
         z,
@@ -243,7 +262,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
         tint,
         kind: 'sunrose',
       })
-      if (random() < 0.72) chimes(x, z, yaw, 3.1 * scale)
+      if (dice() < 0.72) chimes(x, z, yaw, 3.1 * scale, own)
     }
   }
 
@@ -255,7 +274,8 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       out[i] = out[j]
       out[j] = swap
     }
-    out.length = GLACIAL_MAX_PLANTS
+    // Shuffled, so the yards' share can come off the end without baring any one place.
+    out.length = Math.max(0, GLACIAL_MAX_PLANTS - yard.length)
   }
-  return out
+  return out.concat(yard.slice(0, GLACIAL_MAX_PLANTS - out.length))
 }

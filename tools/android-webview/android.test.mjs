@@ -190,5 +190,5 @@ test('optional bundled beta benchmark build packages assets only when miraBundle
   assert.ok(buildSh.includes('--bundled'))
   assert.ok(buildSh.includes('-PmiraBundled=true'))
   assert.ok(buildSh.includes("find \"$assets_dir\" -name '*.map' -delete"))
-  assert.ok(buildSh.includes('trap cleanup_assets EXIT INT TERM'))
+  // That the web build leaves the app again, also after a failure or Ctrl-C: tools/script-exit.test.mjs.
 })
