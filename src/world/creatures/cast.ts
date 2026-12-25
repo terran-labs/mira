@@ -16,6 +16,7 @@ import { DRYLANDS_CAST } from './drylandFauna'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
 import type { Whereabouts } from './meet'
 import { MIRE_CAST } from './mireFauna'
+import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { VOLCANIC_CAST } from './volcanicFauna'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 
@@ -36,7 +37,7 @@ export interface CastFamily {
 
 /** Every family, in mount order. A new family adds its import above and one entry here. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
+  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST, TROPIC_SEA_FAMILY,
 ]
 
 export interface CastHandle extends CastMember {
