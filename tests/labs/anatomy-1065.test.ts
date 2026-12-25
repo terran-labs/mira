@@ -85,7 +85,7 @@ it('draws the stored instance pose, including its blended tip, after the shared 
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([0, 0, 0, 0, 0, 1, 0, 0], 4))
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, .25, .75, 0, 0], 4))
   geometry.instanceCount = 1
-  const mesh = new THREE.Mesh(geometry), object = new THREE.Group()
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial()), object = new THREE.Group()
   skin.attach(mesh)
   object.add(mesh)
   object.position.y = 4
