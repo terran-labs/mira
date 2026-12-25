@@ -111,6 +111,33 @@ describe('Environment disposal and live texture lifecycle', () => {
     }
   })
 
+  // The loading cover went up on every player in the room, at the levels where the switch builds nothing as well.
+  it('switches to one weather for every player with no veil where no cloud drawn turns on its clock', () => {
+    const saved = params.snapshot('all'), behindVeil: (() => void)[] = []
+    const game = {
+      scene: new Scene(),
+      camera: new PerspectiveCamera(),
+      renderer: { toneMappingExposure: 1 },
+      worldDrawDue: () => false,
+      quality: { preparePostChange: (_label: string, apply: () => void) => { behindVeil.push(apply) } },
+    }
+    params.set('weather.shared', 0); params.set('post.clouds', 0); params.set('sky.paintedDeck', 0)
+    const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    try {
+      for (const on of [1, 0]) {
+        params.set('weather.shared', on, 'remote')
+        expect([Number(sharedWeather()), behindVeil.length]).toEqual([on, 0])
+      }
+      // The painted deck turns on it at any level.
+      params.set('sky.paintedDeck', 1)
+      params.set('weather.shared', 1, 'remote')
+      expect([sharedWeather(), behindVeil.length]).toEqual([false, 1])
+    } finally {
+      env.dispose?.()
+      params.applySnapshot(saved)
+    }
+  })
+
   // The sky and the clouds would otherwise be compiled in play: a freeze, and for a guest at the host's touch.
   it.each([
     { does: 'switches to one weather for every player', id: 'weather.shared', on: 1, inPlay: () => Number(sharedWeather()), key: sharedTurnKey },
@@ -125,6 +152,8 @@ describe('Environment disposal and live texture lifecycle', () => {
       quality: { preparePostChange: (_label: string, apply: () => void) => { behindVeil.push(apply) } },
     }
     const make = () => createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    // Clouds are marched here, and their noise turns on the clock weather.shared picks.
+    params.set('post.clouds', 1); params.set('post.cloudLook', 2)
     params.set(id, 0)
     let env = make()
     try {
