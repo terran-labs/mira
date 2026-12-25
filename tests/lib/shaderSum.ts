@@ -10,7 +10,7 @@ const each = (f: (...v: number[]) => number, ...parts: number[][]): number[] =>
 const clamp = (v: number) => Math.min(1, Math.max(0, v))
 const OPERATORS: Record<string, (a: number, b: number) => number> = { '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b, '/': (a, b) => a / b }
 const METHODS: Record<string, (...v: number[]) => number> = {
-  max: Math.max, min: Math.min, sqrt: Math.sqrt, abs: Math.abs, sin: Math.sin, cos: Math.cos,
+  max: Math.max, min: Math.min, pow: Math.pow, clamp: (v, low, high) => Math.min(high, Math.max(low, v)), sqrt: Math.sqrt, abs: Math.abs, negate: v => -v, sin: Math.sin, cos: Math.cos,
   mix: (a, b, t) => a + (b - a) * t,
   smoothstep: (low, high, x) => { const t = clamp((x - low) / (high - low)); return t * t * (3 - 2 * t) },
 }

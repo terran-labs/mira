@@ -32,9 +32,12 @@ export function copyGrade(from: Grade, to: Grade): void {
 }
 const NONE = noGrade(), sliders = { contrast: 0, saturation: 1, warmth: 0 }
 
-/** The grade the post chain lays over a world's frame, with the player's own sliders. None with post effects off, or where the quality level has none (`plain`). */
+/** Whether the frame has no post chain to grade it: post effects off, or a quality level that has none (`plain`). */
+export const unposted = (plain = false): boolean => plain || !own('post.on', 1)
+
+/** The grade the post chain lays over a world's frame, with the player's own sliders. None where it is `unposted`. */
 export function worldGrade(kind: number, look: number, plain = false, out: Grade = noGrade()): Grade {
-  if (plain || !own('post.on', 1)) { copyGrade(NONE, out); return out }
+  if (unposted(plain)) { copyGrade(NONE, out); return out }
   sliders.contrast = own('post.contrast', 0); sliders.saturation = own('post.saturation', 1); sliders.warmth = own('post.warmth', 0)
   return gradeFor(lookForScene(kind, look, own('post.biomeLooks', 1)), own('post.look', 1), sliders, out)
 }
@@ -197,4 +200,4 @@ export function gradeCube(id: number, here: Grade, there: Grade, out: Float32Arr
 /** The tone map in force, by the number `post.toneMap` gives it. */
 export const frameTone = (): number => Math.round(own('post.toneMap', AGX))
 /** The curve on screen, as `skyAccessParams.ts` `liveTone` has it: the renderer's own where no post chain grades the frame. */
-export const shownTone = (plain = false): number => (plain || !own('post.on', 1) ? ACES : frameTone())
+export const shownTone = (plain = false): number => (unposted(plain) ? ACES : frameTone())
