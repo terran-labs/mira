@@ -1,5 +1,6 @@
 import { Matrix4, Quaternion, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { chimeEncounter, type ChimeVisitor } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { createChime, type ChimeBones } from '../../src/world/creatures/obsidianFauna/chime'
 
@@ -128,6 +129,13 @@ describe.each(['adult','child','elder'] as const)('Chime %s', age => {
           expect(p.x).toBeLessThan(.92)
         }
       }
+      const hot = c.bulb.material.emissiveIntensity
+      c.pose('blow',0,7)
+      expect(c.bulb.material.emissiveIntensity).toBeLessThan(hot)
+      for (const { foot, s } of hands) {
+        mouth.worldToLocal(foot.localToWorld(p.set(0, -.117, -s*.062)))
+        expect(Math.hypot(p.y,p.z)).toBeLessThan(.001)
+      }
       // The glow must not jump from the breast to the bell at a level change.
       // The instrument, unlike the pipe, sounds with a closed jaw.
       const onset = [Infinity,Infinity,Infinity]
@@ -181,6 +189,53 @@ describe.each(['adult','child','elder'] as const)('Chime %s', age => {
           }
         })
       }
+    } finally { c.dispose() }
+  })
+})
+
+describe('Chime visitor', () => {
+  const car: ChimeVisitor = { id: 7, x: 0, z: 8, vx: 0, vz: 0, radius: 1.5 }
+
+  it('listens before answering, without restarting a note on a paused frame', () => {
+    const hear = chimeEncounter(1.62)
+    const start = hear(17, [car])
+    expect(start.cue).toBeUndefined()
+    expect(hear(18, [car]).look).toBeGreaterThan(0)
+    const breath = hear(19,[car]).cue!
+    expect(breath.visitorId).toBe(car.id)
+    expect(breath.breathAt).toBeLessThan(breath.noteAt)
+    expect(breath.gain).toBe(0)
+    const phrase = hear((breath.noteAt+breath.endAt)*.5,[car])
+    expect(phrase.cue!.gain).toBeGreaterThan(0)
+    expect(hear((breath.noteAt+breath.endAt)*.5,[])).toBe(phrase)
+    expect(hear(breath.endAt,[car]).cue!.gain).toBe(0)
+    expect(hear(27,[car]).cue).toBeUndefined()
+  })
+
+  it.each([false,true])('steps across the path and returns without skating (along row %s)', along => {
+    const c = createChime()
+    const visitor = chimeEncounter(c.bones.f.beat)
+    const home = c.bones.root.position.clone()
+    const v = along ? { ...car, x: 9, z: 0, vx: -2 } : { ...car, vz: -2 }
+    const support = c.bones.legs.map(() => new Vector3())
+    const point = new Vector3()
+    try {
+      for (let i=0; i<=360; i++) {
+        const t = 17+i/30
+        const motion = visitor(t,i<165 ? [v] : [])
+        expect(c.pose('listen',i%3,t,undefined,motion)).toBeLessThan(.001)
+        const {root,legs} = c.bones
+        if (!i) expect(root.position.distanceTo(home)).toBeLessThan(.001)
+        if (i === 160) expect(along ? root.position.z : root.position.x).toBeGreaterThan(v.radius)
+        for (const [j,leg] of legs.entries()) {
+          leg.toes.localToWorld(point.set(-.135,0,0))
+          if (i && Math.abs(point.y) < 1e-7 && Math.abs(support[j].y) < 1e-7) {
+            expect(point.distanceTo(support[j])).toBeLessThan(.001)
+          }
+          support[j].copy(point)
+        }
+      }
+      expect(c.bones.root.position.distanceTo(home)).toBeLessThan(.001)
     } finally { c.dispose() }
   })
 })
