@@ -15,8 +15,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { FIRE_BANK_MARGIN, fireSites } from '../../src/world/terrain/fireFlora/layout'
-import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
+import { firePlants } from './firePlants'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -75,9 +74,8 @@ describe.each([['volcanic', 41], ['volcanic', 7], ['volcanic', 1009], ['desert',
 // Seeds 2 and 3 had a trunk, a cycad and rosettes in the bank the herd walked (25 December 2026).
 describe.each([2, 3, 373048])('the herd on Fire, seed %i', seed => {
   it('lives on a bank where no plant grows', () => {
-    const { data, sampler, clear } = world('volcanic', seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value, { lava, size } = data
-    const banks = { worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] }
-    const plants = fireSites(sampler, (x, z) => lavaSurfaceAt(lava, x, z, sea), banks, FIRE_BANK_MARGIN).map(fireFootprint)
+    const { data, sampler, clear } = world('volcanic', seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value, { size } = data
+    const plants = firePlants(sampler, sea)
     expect(plants.length).toBeGreaterThan(100)
     const [a, b] = planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival, plants)!.groups[0].stops
     for (let t = 0; t <= 1; t += .1) for (const p of plants) {

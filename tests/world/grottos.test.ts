@@ -128,6 +128,33 @@ describe('mushroom grottos on land (#37)', () => {
     }
   })
 
+  it('replants once with the latest room settings before dependent plants move, and ignores spring changes', async () => {
+    await initPhysics()
+    const w = land('swamp')
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const grottos = new Grottos(new THREE.Scene(), world, w.s, undefined, w.liquidTop, w.wet)
+    const pending: (() => boolean)[] = []
+    grottos.onLayoutChange = replant => pending.push(replant)
+    try {
+      const old = grottos.layout()
+      params.set(worldGrottoSeed.def.id, 13)
+      grottos.update()
+      params.set(worldGrottoDensity.def.id, .8)
+      grottos.update()
+      expect(pending).toHaveLength(1)
+      expect(grottos.layout()).toBe(old)
+      expect(pending[0]()).toBe(true)
+      const joined = buildGrottoLayout(w.data, w.heightAt, w.slopeAt, w.liquidTop, w.wet, worldGrottos.value, 13, .8)
+      expect(grottos.layout()).toEqual(joined)
+      params.set(mushroomSpringUpgrade.def.id, 1 - mushroomSpringUpgrade.value)
+      grottos.update()
+      expect(pending).toHaveLength(1)
+    } finally {
+      grottos.dispose()
+      world.free()
+    }
+  })
+
   // Bug this catches: the default game changed by a feature that is meant to be off.
   it('builds nothing at all when off, and removes everything when turned off again', async () => {
     await initPhysics()

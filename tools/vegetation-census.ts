@@ -17,7 +17,7 @@ import { bloomSites } from '../src/world/terrain/starBloom/StarBlooms'
 import { buildGrottoLayout } from '../src/world/terrain/Grottos'
 import { generateTerrain, type TerrainData } from '../src/world/terrain/generate'
 import { GROTTO_SPECIES } from '../src/world/terrain/grottoSpecies'
-import { lavaSurfaceAt } from '../src/world/terrain/lava'
+import { plantGround } from './lib/plantGround'
 import { PlantSpace, clashSort, discExcess, kindProfile, plantStack, mushroomStack, type PlantStack } from '../src/world/terrain/plantSpace'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
@@ -27,16 +27,13 @@ function plan(data: TerrainData, sea: number, unfiltered: boolean) {
   const sampler = new HeightSampler(data)
   const normal = { x: 0, y: 1, z: 0 }
   const height = (x: number, z: number) => sampler.heightAt(x, z)
-  const liquid = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, sea)
+  const { liquid, banks } = plantGround(sampler, sea)
   const wet = (x: number, z: number) => height(x, z) < liquid(x, z)
   const space = unfiltered ? undefined : new PlantSpace(data.size)
   const trees = buildTropicFloraLayout(data, sea, 1, false, { unfiltered, canopyOnly: true, space }).canopy
   const desert = buildDesertFloraLayout(data, sampler, liquid, wet, { unfiltered, space }).sites
   const stands = buildGrottoLayout(data, height, (x, z) => 1 - sampler.normalAt(x, z, normal).y,
     liquid, wet, 1, 0, 0.5, space)
-  const { lava, size } = data
-  const banks = { worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })),
-    discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] }
   const fire = fireSites(sampler, liquid, banks, undefined, { unfiltered, grottos: stands })
   const ice = planGlacialFlora(sampler, { unfiltered, grottos: stands })
   const mire = mireSites(sampler, () => sea, stands, unfiltered)

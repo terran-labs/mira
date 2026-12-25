@@ -753,13 +753,15 @@ export class Grottos implements System {
   /** What is planted now, for capture tools and tests. */
   layout(): readonly GrottoSite[] { return this.sites }
 
-  private settingsChanged(): boolean {
+  /** A dependent planting can put the whole change behind the loading veil. */
+  onLayoutChange?: (replant: () => boolean) => void
+  private layoutPending = false
+
+  private layoutChanged(): boolean {
     if (seaSettled()) this.seaQ = Math.round(seaLevel() * 10)
     const treatment = Math.round(worldGrottos.value)
     const seaKey = treatment > 0 ? this.seaQ : -1e9
-    return mushroomSpringUpgrade.value !== this.builtUpgrade
-      || scenerySpringPhysics.value !== this.builtSpring
-      || treatment !== this.builtTreatment
+    return treatment !== this.builtTreatment
       || Math.round(worldGrottoSeed.value) !== this.builtGrottoSeed
       || worldGrottoDensity.value !== this.builtDensity
       // Object.is: until the sea has first come to rest both are NaN, and NaN !== NaN is always true.
@@ -1305,7 +1307,25 @@ export class Grottos implements System {
   private readonly cullSphere = new THREE.Sphere()
 
   update(): void {
-    if (!this.rebuilding && this.settingsChanged()) { this.rebuild(); return }
+    if (!this.rebuilding && !this.layoutPending) {
+      if (this.layoutChanged()) {
+        if (!this.onLayoutChange) { this.rebuild(); return }
+        const data = this.sampler.data
+        this.layoutPending = true
+        this.onLayoutChange(() => {
+          this.layoutPending = false
+          // The slider may have returned or the terrain already rebuilt while the veil rose.
+          if (this.sampler.data !== data || !this.layoutChanged()) return false
+          this.rebuild()
+          return true
+        })
+        return
+      }
+      if (mushroomSpringUpgrade.value !== this.builtUpgrade || scenerySpringPhysics.value !== this.builtSpring) {
+        this.rebuild()
+        return
+      }
+    }
     if (!this.stands.length) return
     const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const cam = this.camera

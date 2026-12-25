@@ -10,10 +10,15 @@
  */
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { glacialGroves } from '../../shared/previewParams'
 import { glacialFloraPlanSteps, glacialPlantStack, planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { applyPlanet } from '../../src/world/planets'
-import { snapSeaLevel } from '../../src/world/seaLevel'
+import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
+import { reserveMushrooms } from '../../src/world/terrain/plantOrder'
+import { firePlantStack } from '../../src/world/terrain/fireFlora/layout'
+import { firePlantSites } from './firePlants'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { buildGrottoLayout, type GrottoSite } from '../../src/world/terrain/Grottos'
 import { GROTTO_SPECIES } from '../../src/world/terrain/grottoSpecies'
 import type { TerrainData } from '../../src/world/terrain/generate'
@@ -222,22 +227,42 @@ describe.each(SEEDS)('Tropic, seed %i', seed => {
   })
 })
 
+it('leaves the public Fire mushrooms clear of the plants the herd plans around', () => {
+  const seed = canonicalSeed('volcanic')
+  applyPlanet('volcanic', seed)
+  snapSeaLevel()
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
+  const sampler = new HeightSampler(data), space = new PlantSpace(data.size)
+  const sites = plantGrottos(sampler, plantGround(sampler, seaLevel()).liquid)
+  expect(sites.length).toBeGreaterThan(0)
+  reserveMushrooms(space, sites, data.seed)
+  for (const plant of firePlantSites(sampler, seaLevel())) {
+    const room = firePlantStack(plant)
+    expect(space.clashWith(room)).toBeUndefined()
+    space.stand(room)
+  }
+})
+
 describe('one Glacial planting for both the animals and the drawing', () => {
   it('keeps the same clear sites if a room changes the grove switch while the planner is paused', () => {
     const old = glacialGroves.value
     try {
       applyPlanet('ice', 526290)
-      const data = sharedTerrain(526290, currentTerrainSettings())
+      snapSeaLevel()
+      const data = sharedTerrain(526290, currentTerrainSettings(), { sealed: true })
       const sampler = new HeightSampler(data)
+      const grottos = plantGrottos(sampler, plantGround(sampler, seaLevel()).liquid)
+      expect(grottos.length).toBeGreaterThan(0)
       for (const mode of [0, 1]) {
         params.set(glacialGroves.def.id, mode)
-        const all = planGlacialFlora(sampler)
-        const pieces = glacialFloraPlanSteps(sampler)
+        const all = planGlacialFlora(sampler, { grottos })
+        const pieces = glacialFloraPlanSteps(sampler, { grottos })
         let result = pieces.next()
         params.set(glacialGroves.def.id, 1 - mode)
         while (!result.done) result = pieces.next()
         expect(result.value).toEqual(all)
         const space = new PlantSpace(data.size)
+        reserveMushrooms(space, grottos, data.seed)
         for (const site of all) {
           const room = glacialPlantStack(site)
           expect(space.clashWith(room)).toBeUndefined()

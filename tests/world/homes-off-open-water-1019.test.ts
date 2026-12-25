@@ -21,6 +21,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { emptyLeadPlan, iceTopAt, leadEdgeAt, leadPlanOf, LEAD_WATER_EPS, nearestLead, RAGGED_AMP } from '../../src/world/terrain/seaLeads'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from '../../src/world/terrain/spawn'
@@ -45,7 +46,8 @@ function world(seed: number) {
     liquidHeightAt: (x, z) => heightAt(x, z) < sea - LEAD_WATER_EPS ? sea : -Infinity,
     upAt: (x, z) => { sampler.normalAt(x, z, up); return sampler.heightAt(x, z) > sea ? up.y : 1 },
   }
-  return { data, sampler, leads, ground, plants: planGlacialFlora(sampler).map(glacialFootprint) }
+  const grottos = plantGrottos(sampler, plantGround(sampler, sea).liquid)
+  return { data, sampler, leads, ground, plants: planGlacialFlora(sampler, { grottos }).map(glacialFootprint) }
 }
 
 it('puts no camp, bear, plant or start of a visit over a crack or a pool, on forty frozen seas', () => {
