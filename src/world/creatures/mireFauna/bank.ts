@@ -37,6 +37,17 @@ export function bankPoint(bank: Bank, u: number, v: number, out: Site) {
 export const lane = (i: number) => (i - 1) * 1.65
 export const edge = (i: number) => i ? 4.6 : -3.9
 
+/** The largest capybara from nose to rump, metres (models/capybara.ts, the mother's scale). */
+export const CAPYBARA_SIZE = 1.3
+/** How far from its bank's middle point anybody of the family goes, metres: the far pool, the grazing and the herons' wading. */
+const BANK_ROOM = 7
+/** How far from the start a shore point is still offered to the first view, metres (#863). */
+const FIRST_SHORE = 60
+/** How many banks in the first view are measured in earnest before the family goes where it always went. */
+const FIRST_TRIES = 30
+
+type Free = (x: number, z: number, r: number) => boolean
+
 // Use the terrain's planting pass once, before any view-dependent culling.
 // The sites come from one stream of random numbers, so a single plant judged by
 // another water level moves every plant after it: the game hands over the grove's
@@ -63,7 +74,7 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
   for (const p of [start, ...data.layout.spawns]) reserved.register({ ...p, category:'pad', radius:42, clearance:0 })
   for (const p of grottos) reserved.register({ x:p.x, z:p.z, category:'grotto', radius:28, clearance:0 })
   for (const p of plants) reserved.register({ x:p.x, z:p.z, category:'flora', radius:(p.floating ? 1.6 : 2.7)*p.scale, clearance:0 })
-  const free = (x: number, z: number, r: number) =>
+  const free: Free = (x,z,r) =>
     !reserved.overlaps(x,z,r) && (!clear || clear(x,z,r)) && lavaSurfaceAt(data.lava,x,z,-Infinity) < ground(x,z)
 
   const point = { x:0, z:0 }
@@ -83,7 +94,7 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
     }
     return hi
   }
-  function fits(b: Bank) {
+  function fits(b: Bank, free: Free) {
     for (let i=0; i<3; i++) {
       const u = contour(b,lane(i),i === 2 ? .32 : .48)
       if (!Number.isFinite(u)) return false
@@ -118,31 +129,77 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
     return true
   }
 
-  let best: Bank | undefined, score = Infinity
-  // Look along grid edges that cross the sea. Start on a different row
-  // per seed, then prefer an accessible patch near the arrival pad.
+  // Look along grid edges that cross the sea. Start on a different row per seed.
   const {resolution:n, heights, cell} = data
   const stride = Math.max(1,Math.floor(4/cell))
   const first = hash2(1,2,seed) % (n-1)
-  for (let j=0; j<n-1; j+=stride) {
-    const iz = (first+j) % (n-1)
-    for (let ix=1; ix<n-stride; ix+=stride) {
-      const k = iz*n+ix
-      const h = heights[k]-water
-      const alongX = h*(heights[k+stride]-water) <= 0
-      if (!alongX && (iz+stride>=n || h*(heights[k+stride*n]-water)>0)) continue
-      const delta = heights[k+(alongX ? stride : stride*n)]-heights[k]
-      if (!delta) continue
-      const x = ix*cell-size*.5 - (alongX ? h*cell*stride/delta : 0)
-      const z = iz*cell-size*.5 - (alongX ? 0 : h*cell*stride/delta)
-      const distance = wrapDelta(start.x,x,size)**2 + wrapDelta(start.z,z,size)**2
-      if (distance >= score || !free(x,z,3)) continue
-      const dx = ground(x+2,z)-ground(x-2,z), dz = ground(x,z+2)-ground(x,z-2)
-      const norm = Math.sqrt(dx*dx+dz*dz)
-      if (norm < .18 || norm > 1.44) continue
-      const bank: Bank = { x,z,dx:dx/norm,dz:dz/norm,pools:[],wades:[] }
-      if (fits(bank)) { best=bank; score=distance }
+  function shore(each: (x: number, z: number) => void) {
+    for (let j=0; j<n-1; j+=stride) {
+      const iz = (first+j) % (n-1)
+      for (let ix=1; ix<n-stride; ix+=stride) {
+        const k = iz*n+ix
+        const h = heights[k]-water
+        const alongX = h*(heights[k+stride]-water) <= 0
+        if (!alongX && (iz+stride>=n || h*(heights[k+stride*n]-water)>0)) continue
+        const delta = heights[k+(alongX ? stride : stride*n)]-heights[k]
+        if (!delta) continue
+        each(ix*cell-size*.5 - (alongX ? h*cell*stride/delta : 0), iz*cell-size*.5 - (alongX ? 0 : h*cell*stride/delta))
+      }
     }
+  }
+  /** The bank at a shore point, where the whole family can live on it. */
+  function bankAt(x: number, z: number, free: Free): Bank | undefined {
+    if (!free(x,z,3)) return
+    const dx = ground(x+2,z)-ground(x-2,z), dz = ground(x,z+2)-ground(x,z-2)
+    const norm = Math.sqrt(dx*dx+dz*dz)
+    if (norm < .18 || norm > 1.44) return
+    const bank: Bank = { x,z,dx:dx/norm,dz:dz/norm,pools:[],wades:[] }
+    return fits(bank,free) ? bank : undefined
+  }
+
+  // In the first view when a bank lies there (#863): the same family, on the shore the player first looks at. There the
+  // pad keeps its own level ground, the roads and the way ahead (arrival.open), in place of the wide ring the family
+  // otherwise leaves round every pad.
+  let best: Bank | undefined
+  const { arrival } = ctx
+  if (arrival && !arrival.taken) {
+    const spots: (Site & { cost: number })[] = []
+    shore((x,z) => {
+      const dx = wrapDelta(arrival.x,x,size), dz = wrapDelta(arrival.z,z,size), away = Math.sqrt(dx*dx+dz*dz)
+      const side = dz*arrival.hx-dx*arrival.hz
+      // Nearest and straightest ahead first, as the place itself orders open ground.
+      if (dx*arrival.hx+dz*arrival.hz > 0 && away > 1 && away < FIRST_SHORE) spots.push({ x, z, cost:away+30*(side<0 ? -side : side)/away })
+    })
+    if (spots.length) {
+      spots.sort((a,b) => a.cost-b.cost || a.x-b.x || a.z-b.z)
+      const grown: { x: number; z: number; r: number }[] = []
+      const keep = (p: Site, r: number) => {
+        const dx = wrapDelta(arrival.x,p.x,size), dz = wrapDelta(arrival.z,p.z,size), reach = FIRST_SHORE+BANK_ROOM+r
+        if (dx*dx+dz*dz < reach*reach) grown.push({ x:p.x, z:p.z, r })
+      }
+      for (const p of grottos) keep(p,28)
+      for (const p of plants) keep(p,(p.floating ? 1.6 : 2.7)*p.scale)
+      const open: Free = (x,z,r) => {
+        if (!arrival.open(x,z,r) || (clear && !clear(x,z,r)) || !(lavaSurfaceAt(data.lava,x,z,-Infinity) < ground(x,z))) return false
+        for (const g of grown) {
+          const dx = wrapDelta(g.x,x,size), dz = wrapDelta(g.z,z,size), reach = g.r+r
+          if (dx*dx+dz*dz < reach*reach) return false
+        }
+        return true
+      }
+      best = arrival.settle('capybaras', { size:CAPYBARA_SIZE, room:BANK_ROOM, drawn:75, tries:FIRST_TRIES },
+        place => bankAt(place.x,place.z,open), spots)
+    }
+  }
+  // Otherwise prefer an accessible patch near the arrival pad.
+  if (!best) {
+    let score = Infinity
+    shore((x,z) => {
+      const distance = wrapDelta(start.x,x,size)**2 + wrapDelta(start.z,z,size)**2
+      if (distance >= score) return
+      const bank = bankAt(x,z,free)
+      if (bank) { best=bank; score=distance }
+    })
   }
   if (!best) return
   const bank = best

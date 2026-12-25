@@ -21,7 +21,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
-import { planMire, type MirePlan } from './bank'
+import { CAPYBARA_SIZE, planMire, type MirePlan } from './bank'
 import { capybara, chorus, frog, heron, ROUND, type Moment } from './motion'
 
 export interface MireFamily {
@@ -225,4 +225,6 @@ export const MIRE_CAST = {
   id:'mire-cast',
   matches:(data: Pick<TerrainData,'settings'>) => Math.round(data.settings.look)===LOOK_MIRE && !data.settings.dry,
   create,
+  // In sight of the start where a bank lies there (#863).
+  arrival:CAPYBARA_SIZE,
 } as const
