@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { createCampFire } from '../../src/world/yetiCamp/fire'
+import { lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 
 const options = { seed: 526290, mobile: false, ground: (x: number, z: number) => .16 * x - .2 * z, worldSize: 2048 }
@@ -52,16 +53,21 @@ describe('Yeti hearth', () => {
 
   it('lights the resident and its prewarm copy together without lighting another group or leaking across visits', () => {
     const group = new THREE.Group()
-    const skin = new THREE.MeshStandardNodeMaterial()
+    const skin = lampsAsPainted(new THREE.MeshStandardNodeMaterial())
+    const stone = new THREE.MeshStandardNodeMaterial()
     const geometry = new THREE.BoxGeometry()
+    const rock = new THREE.Mesh(geometry, stone)
     const animal = new THREE.Mesh(geometry, skin), prewarm = animal.clone(), unrelated = animal.clone()
     prewarm.visible = false
-    group.add(animal, prewarm)
+    group.add(animal, prewarm, rock)
     const fire = createCampFire(options)
     fire.warm(group)
     const lit = animal.material
     expect(lit).not.toBe(skin)
     expect(lit.emissiveNode).toBeTruthy()
+    expect(lit).toHaveProperty('lampsAsPainted', true)
+    expect(rock.material).not.toBe(stone)
+    expect(rock.material).not.toHaveProperty('lampsAsPainted')
     expect(prewarm.material).toBe(lit)
     expect(unrelated.material).toBe(skin)
     fire.warm(group)
@@ -73,7 +79,7 @@ describe('Yeti hearth', () => {
     expect(animal.material).toBe(skin)
     expect(prewarm.material).toBe(skin)
 
-    // CAST may unload the residents before it unloads their camp.
+    // The original skin can be retired while the fire still has its copy.
     const next = createCampFire(options)
     next.warm(group)
     animal.dispose()
@@ -81,6 +87,8 @@ describe('Yeti hearth', () => {
     next.dispose()
     expect(animal.material).not.toBe(skin)
     expect(prewarm.material).not.toBe(skin)
+    expect(rock.material).toBe(stone)
+    stone.dispose()
     geometry.dispose()
   })
 })
