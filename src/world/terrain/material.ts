@@ -2189,10 +2189,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * litter, worked out once and read by colour, roughness and the normal. Zero, for one uniform
    * test, off the Mire's look.
    */
-  const mireSurf: GroundNode = mireSurfaceNode({
-    on: mireOn, amount: uMireSurface, at: pN, zones: mireZones, above: aboveSea, slope: terrainSlope,
-    cliff: terrainCliff, foot: worldFoot, dist: camDist, fine, mid: terrainMid,
-  }).toVar()
+  const makeMireSurf = (grain: GroundNode): GroundNode => Fn(() => {
+    // The ground's close relief, read here before any branch so every pixel on every world has it.
+    const close = float(grain.x).toVar()
+    return mireSurfaceNode({
+      on: mireOn, amount: uMireSurface, at: pN, zones: mireZones, above: aboveSea, slope: terrainSlope,
+      cliff: terrainCliff, foot: worldFoot, dist: camDist, fine, mid: terrainMid, close,
+    })
+  })().toVar()
   // A stretched grain in the ground plane. Use the same transform for its
   // position and derivatives so grazing pixels filter across the short axis.
   const duffCoordinates = (at: GroundNode) => vec3(
@@ -2259,6 +2263,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const wantGraniteGrain = () => Math.round(qualityLevel.value) >= (resolvedQualityProfile() === 'mobile' ? 4 : 3)
   let graniteGrainOn = wantGraniteGrain()
   let curCloseGrain: GroundNode = makeCloseGrain(!leanMobile)
+  /** The Mire's mud surface for the close grain this build uses: rebuilt with it, so the two share one read of the grain. */
+  let curMireSurf: GroundNode = makeMireSurf(curCloseGrain)
 
   /**
    * Cliff geology (cliffGeology.ts, issue 448), worked out once a pixel and read by colour, roughness and
@@ -2719,7 +2725,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Anchor the shared grain before the natural-ground branch so colour
       // and the other material outputs can reference it in the same scope.
       if (sierraCloseGrain) anchorNode = anchorNode.add(sierraCloseGrain)
-      if (withWetShore) anchorNode = anchorNode.add(shoreWet).add(mireZones.x).add(mireSurf.x)
+      if (withWetShore) anchorNode = anchorNode.add(shoreWet).add(mireZones.x).add(curMireSurf.x)
       if (withSnow) anchorNode = anchorNode.add(curSnow)
       if (withRouteLook) {
         anchorNode = anchorNode
@@ -2985,8 +2991,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // water's scum line, laid before the wet darkening so wet mud darkens them with it.
         If(mireOn.greaterThan(0.5), () => {
           const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
-          const surf = vec4(mireSurf).toVar()
-          const laid = out.mul(surf.y.mul(natural).add(1).max(0.2)).toVar()
+          const surf = vec4(curMireSurf).toVar()
+          // The mud's grain is the ground's own close grain (to 23 a metre), which the pixel has already. None shows through a film.
+          const grain: GroundNode = float(curCloseGrain.y).mul(MIRE_SURFACE.grain).mul(mireZones.x.add(mireZones.y)).mul(float(1).sub(surf.z))
+          const laid = out.mul(surf.y.add(grain).mul(natural).add(1).max(0.2)).toVar()
           laid.assign(mix(laid, mireLitter, surf.w.max(0).mul(natural)))
           laid.assign(mix(laid, mireScum, surf.w.negate().max(0).mul(natural).mul(0.8)))
           out.assign(laid.mul(float(1).sub(surf.z.mul(natural).mul(0.3))))
@@ -3252,7 +3260,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn(() => {
       const out = float(wetSheen(r)).toVar()
       If(mireOn.greaterThan(0.5), () => {
-        const surf = vec4(mireSurf).toVar()
+        const surf = vec4(curMireSurf).toVar()
         const natural = float(1).sub(paved)
         out.assign(mix(mix(out, float(0.9), surf.w.max(0).mul(natural)), float(MIRE_SURFACE.filmRoughness), surf.z.mul(natural)))
       })
@@ -3460,7 +3468,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     If(mireOn.greaterThan(0.5), () => {
       const natural = float(1).sub(paved)
       const broad: GroundNode = pbrAlpine ? float(0) : mid.mul(0.5).mul(invHermite(dist, 40, 1 / 180))
-      height.assign(mix(height, broad, mireSurf.z.mul(natural).mul(0.92)).add(mireSurf.x.mul(natural)))
+      height.assign(mix(height, broad, curMireSurf.z.mul(natural).mul(0.92)).add(curMireSurf.x.mul(natural)))
     })
     // Granite height supplies the relief on these faces. Keep the original
     // normal bands in the uncovered surface, with a gradual handoff at its edges.
@@ -3668,6 +3676,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const snapshot = () => ({
     base,
     curCloseGrain,
+    curMireSurf,
     curAscentGranite,
     curPbrAlpine,
     curGraniteFace,
@@ -3699,6 +3708,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (saved) {
       base = saved.base
       curCloseGrain = saved.curCloseGrain
+      curMireSurf = saved.curMireSurf
       curAscentGranite = saved.curAscentGranite
       curPbrAlpine = saved.curPbrAlpine
       curGraniteFace = saved.curGraniteFace
@@ -3736,6 +3746,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // The wider Sierra primary octave remains available to colour on
       // tiers that omit close normal detail. Fine octaves keep the tier gate.
       curCloseGrain = usePbrAlpine ? vec3(0, 0, 0) : makeCloseGrain(!leanMobile, biomeGranitic)
+      curMireSurf = makeMireSurf(curCloseGrain)
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
       const natural = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
       const bareGround = smoothstep(0, 1, aboveSea).mul(natural)
