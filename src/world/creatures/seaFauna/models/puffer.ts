@@ -83,11 +83,10 @@ function distantFins(hold: Hold) {
 
 export function pufferSkin(ctx: Coat, j: PufferJoints) {
   if (!ctx.batch) throw new Error('The pufferfish needs a batch for its bending fins')
-  // The eyes and beak follow the head. Keep the belly free to swell
-  // between the two bends in the spine.
+  // The eyes and beak follow the head. Keep the belly between the two spine bends.
   const root = j.body.parent!, V = THREE.Vector3
   const belly = strand(root, j.body, [
-    // The flanks fill with the belly. A low cut leaves a point at the keel.
+    // A low cut leaves a point at the keel.
     { bone: j.belly, at: new V(0,-.004,0), way: new V(-.1,-1,0), soft: .041 },
   ])
   const front = strand(root, belly, [

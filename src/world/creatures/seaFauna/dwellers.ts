@@ -9,8 +9,8 @@
  *   its burrow as something passes and rises again behind it, so a turtle gliding over the
  *   colony draws a slow dip across it.
  * - A white-spotted pufferfish and the circle it keeps in the sand: it ploughs one spoke
- *   from the rim to the middle, lifts and glides to the next spoke. It gives a visitor
- *   a small half puff on the glide, while its belly is clear of the sand.
+ *   from the rim to the middle, lifts and glides to the next spoke. Between spokes
+ *   it looks at a visitor and flutters its fins to hover a little closer.
  *
  * The world seed sets the homes and the outings. Each pose
  * follows the room clock. An octopus eases its coat and its response to nearby visitors locally.
@@ -218,12 +218,13 @@ function stroke(fin: PufferJoints['finL'], side: number, phase: number, work: nu
   fin.lower.rotation.set(side*.58*sweep*Math.sin(phase-2), side*.28*Math.cos(phase-2), 0)
 }
 
-/** The glide gives the belly room to expand and settle before the next spoke. */
-export function posePuffer(j: PufferJoints, seed: number, t: number, spot: PufferSpot, company: number) {
-  const puff = company * smooth((spot.y - .125)/.27)
-  const beat = t*19 + seed, work = spot.working
+const approach = new THREE.Vector3()
+const glideHeight = (spot: PufferSpot) => smooth((spot.y - .125)/.27)
+
+export function posePuffer(j: PufferJoints, seed: number, t: number, spot: PufferSpot, company: number, flutter = 0) {
+  const look = company * glideHeight(spot)
+  const beat = t*19 + seed + flutter, work = spot.working
   j.body.scale.setScalar(1 + .018*Math.sin(t*1.9 + seed))
-  j.belly.scale.set(1 + .08*puff, 1 + .3*puff, 1 + .22*puff)
   const turn = spot.turn ?? 0
   j.head.rotation.y = .31*turn + .045*work*Math.sin(t*11 + seed)
   j.rear.rotation.y = -.34*turn + .09*Math.sin(t*7 + seed + .8)
@@ -233,8 +234,8 @@ export function posePuffer(j: PufferJoints, seed: number, t: number, spot: Puffe
 
   // Each eye searches on its own beat. Both turn forward for the greeting.
   const left = 1.34*t + seed, right = 1.07*t + .71*seed
-  j.eyeL.rotation.set(.12*Math.sin(left*.71) + .12*puff, .23*Math.sin(left) - .2*puff, 0)
-  j.eyeR.rotation.set(.14*Math.cos(right*.83) - .12*puff, .22*Math.cos(right) + .2*puff, 0)
+  j.eyeL.rotation.set(lerp(.12*Math.sin(left*.71), .12, look), lerp(.23*Math.sin(left), -.2, look), 0)
+  j.eyeR.rotation.set(lerp(.14*Math.cos(right*.83), -.12, look), lerp(.22*Math.cos(right), .2, look), 0)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -261,6 +262,8 @@ interface Puffer {
   nest: THREE.Group
   joints: PufferJoints
   company: number
+  hover: THREE.Vector3
+  flutter: number
   x: number
   y: number
   z: number
@@ -339,7 +342,7 @@ export class ReefDwellers {
       group.add(root)
       const joints = pufferJoints(root, PUFFER_SCALE)
       pufferSkin(coat, joints)
-      this.puffers.push({ root, nest, joints, company: 0, x: 0, y: 0, z: 0 })
+      this.puffers.push({ root, nest, joints, company: 0, hover: new THREE.Vector3(), flutter: 0, x: 0, y: 0, z: 0 })
     }
     this.eelMaterial = createGardenEelMaterial(mobile)
     this.eelGeometries = ([0, 1, 2] as const).map(level => gardenEelGeometry(level))
@@ -470,7 +473,7 @@ export class ReefDwellers {
       const d2 = far2(nx, d.y, nz)
       if (!(d2 < (PUFFER_FAR * reach) ** 2)) f.root.position.set(nx, d.y, nz)
       f.root.visible = f.nest.visible = d2 < (PUFFER_FAR * reach) ** 2
-      if (!f.root.visible) { f.company = 0; continue }
+      if (!f.root.visible) { f.company = 0; f.hover.setScalar(0); f.flutter = 0; continue }
       f.root.userData.level = f.nest.userData.level = d2 > (PUFFER_MID * reach) ** 2 ? 2 : d2 > (PUFFER_NEAR * reach) ** 2 ? 1 : 0
       // The circle lies along the bed's own slope, and the fish works along the same plane.
       const h = (x: number, z: number): number => { const depth = sea.oceanDepthAt(x, z); return depth > 0 ? sea.sea - depth : d.y }
@@ -482,19 +485,30 @@ export class ReefDwellers {
       const here = pufferSpot(d.seed, t, ps0)
       f.x = nx + here.x; f.z = nz + here.z
       f.y = d.y + sx * here.x + sz * here.z + here.y * PUFFER_SCALE
-      f.root.position.set(f.x, f.y, f.z)
       // Working, it wriggles its whole body against the sand; gliding, it is steady.
       const wriggle = here.working * Math.sin(t * 11 + d.seed)
       f.root.rotation.set(0.12 * wriggle, Math.atan2(-hz, hx) + 0.22 * wriggle, -0.2 * here.working, 'YZX')
+      const glide = glideHeight(here)
       if (dt > 0) {
-        let near = 6
+        let near = 6, x = 0, y = 0, z = 0
         for (const visitor of crowd) {
           const dx = wrapCoord(visitor.x - f.x, size), dz = wrapCoord(visitor.z - f.z, size)
-          near = Math.min(near, Math.hypot(dx, visitor.y - f.y, dz) - (visitor.radius ?? 0))
+          const dy = visitor.y - f.y, distance = Math.hypot(dx, dy, dz) - (visitor.radius ?? 0)
+          if (distance < near) { near = distance; x = dx; y = Math.max(0, dy); z = dz }
         }
-        f.company += (smooth((6 - near)/4) - f.company) * (1 - Math.exp(-dt/.55))
+        // Ease the direction too, so two visitors trading places never pull the fish across the nest.
+        const ease = 1 - Math.exp(-dt/.55), attention = smooth((6 - near)/4)
+        const step = .09 * attention * smooth(near - .3) / Math.max(1, Math.hypot(x,y,z))
+        f.company = lerp(f.company, attention, ease)
+        f.hover.lerp(approach.set(x,y,z).multiplyScalar(step), ease)
+        // Accumulate just the extra strokes. Changing a rate against absolute room time would snap the fins.
+        f.flutter = (f.flutter + 9 * f.company * glide * dt) % TAU
       }
-      posePuffer(f.joints, d.seed, t, here, f.company)
+      f.x += f.hover.x * glide
+      f.y += f.hover.y * glide
+      f.z += f.hover.z * glide
+      f.root.position.set(f.x, f.y, f.z)
+      posePuffer(f.joints, d.seed, t, here, f.company, f.flutter)
     }
 
     this.drawn = 0

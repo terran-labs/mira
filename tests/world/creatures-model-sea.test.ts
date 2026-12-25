@@ -206,19 +206,24 @@ it.each([0,1,2] as const)('keeps reef fish %i closed with a continuous nose to t
   console.info('Reef fish', species, totals)
 })
 
-it.each([false, true])('keeps the puffer fins and eyes attached during inflation (mobile %s)', mobile => {
+it.each([false, true])('greets without inflating or detaching the puffer fins and eyes (mobile %s)', mobile => {
   const group = new THREE.Group(), root = new THREE.Group()
   const palette = materials(mobile), batch = new FaunaBatch()
   group.add(root)
   const joints = pufferJoints(root)
   pufferSkin({ mobile, palette, random: randomStream(1), batch }, joints)
   batch.build(group, palette.fur, palette.polished, false)
-  // A turn or a puff must never pull an eye or fin away from the body.
+  // A visitor changes the gaze and fin strokes, never the size of the fish.
   const pivots = [joints.finL.base, joints.finR.base, joints.eyeL, joints.eyeR]
   const coats = group.children.filter(c => c.name.endsWith(' coat')) as THREE.SkinnedMesh[]
   expect(coats).toHaveLength(3)
   for (const turn of [0, -1, .45]) {
-    posePuffer(joints, 9, 1, { x: 0, y: turn ? .125 : .425, z: 0, working: 0, turn }, 1)
+    const spot = { x: 0, y: turn ? .125 : .425, z: 0, working: 0, turn }
+    posePuffer(joints, 9, 1, spot, 0)
+    const body = joints.body.scale.clone(), belly = joints.belly.scale.clone()
+    posePuffer(joints, 9, 1, spot, 1)
+    expect(joints.body.scale).toEqual(body)
+    expect(joints.belly.scale).toEqual(belly)
     group.updateMatrixWorld(true)
     for (const mesh of coats) {
       const at = skinPlacer(mesh, new THREE.Matrix4()), index = mesh.geometry.index!.array
