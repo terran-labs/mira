@@ -94,7 +94,13 @@ export class BeamSum {
   private readonly rows = Array.from({ length: FROXEL_LAMPS * 4 }, () => new Vector4())
   private readonly rowsU: N = uniformArray(this.rows, 'vec4')
 
-  /** Take the frame's lamps (froxelLamps.ts) for an eye at `eye`, in air of this share, at `strength` of the painted cone. */
+  /**
+   * Take the frame's lamps (froxelLamps.ts) for an eye at `eye`, in air of this share, at `strength` of the painted cone.
+   *
+   * A lamp's water ceiling is left out on purpose. Its light here already fades to nothing over the first 0.35 m it
+   * goes under (cones.ts froxelLampDryShare) while its painted cone takes over, so a wading vehicle's beam crosses
+   * from one to the other. The cells cut it at the surface instead, and the beam in the air goes out at once.
+   */
   update(eye: Vector3, lamps: readonly FroxelLamp[], count: number, air: number, strength: number): void {
     let n = 0
     if (air > 0 && strength > 0 && count > 0) {
