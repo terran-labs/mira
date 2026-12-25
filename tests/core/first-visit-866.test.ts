@@ -42,3 +42,11 @@ it('leaves a world the player picked alone', () => {
   visit.enter('ridge-friends')
   expect(world()).toMatchObject({ planet: 'ice', seed: 77 })
 })
+
+it('a seed typed in the lobby keeps no space bases of the public world in a room of the player\'s own', () => {
+  const visit = open()
+  params.set(worldSeed.def.id, 555)
+  visit.nameRoom('ridge-friends')
+  visit.enter('ridge-friends')
+  expect(world()).toMatchObject({ planet: 'volcanic', seed: 555, bases: worldSpaceBases.def.default })
+})

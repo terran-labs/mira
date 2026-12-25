@@ -11,6 +11,8 @@ import { worldSpaceBases } from '../../shared/previewParams'
 import { applyPlanet, currentPlanet } from '../world/planets'
 import { canonicalNameSeed, canonicalSeed, joinRoom } from './publicWorlds'
 
+const basesIn = (ownRoom: boolean) => ownRoom ? worldSpaceBases.def.default : 2
+
 export class FirstVisit {
   private readonly planet = currentPlanet().id
   private readonly draw = { seed: worldSeed.value, nameSeed: worldNameSeed.value }
@@ -28,15 +30,21 @@ export class FirstVisit {
     delete this.publicWorld['sun.dayEpoch']
   }
 
-  /** The room field changed: a planet's public room has its public world, any other room the draw. */
+  /**
+   * The room field changed: a planet's public room has its public world, any other room the draw,
+   * or the world the player picked. Space bases come with the public worlds only.
+   */
   nameRoom(asked: string): void {
     const own = !joinRoom(asked, this.planet).recipe
-    if (own === this.own || !this.unchosen()) return
+    if (own === this.own) return
+    const unchosen = this.unchosen(), bases = this.bases && worldSpaceBases.value === basesIn(this.own)
     this.own = own
     params.applySnapshot({
-      [worldSeed.def.id]: own ? this.draw.seed : canonicalSeed(this.planet),
-      [worldNameSeed.def.id]: own ? this.draw.nameSeed : canonicalNameSeed(this.planet),
-      ...(this.bases ? { [worldSpaceBases.def.id]: own ? worldSpaceBases.def.default : 2 } : {}),
+      ...(unchosen ? {
+        [worldSeed.def.id]: own ? this.draw.seed : canonicalSeed(this.planet),
+        [worldNameSeed.def.id]: own ? this.draw.nameSeed : canonicalNameSeed(this.planet),
+      } : {}),
+      ...(bases ? { [worldSpaceBases.def.id]: basesIn(own) } : {}),
     }, 'preset')
   }
 
