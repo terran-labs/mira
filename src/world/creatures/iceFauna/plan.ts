@@ -497,8 +497,9 @@ interface Round { x: number; z: number; wx: number; wz: number; up: number }
 
 /**
  * The last file moves to where a visitor can see it (#863): the same birds on a short round beside the vehicle in the first picture. They
- * climb the way the ground rises, slide back down beside it and file round home. Land or ice will do; the others' ground, the leads and the
- * way the vehicle drives off along will not.
+ * climb the way the ground rises, slide back down beside it and file round home. The others' ground, the leads and the way the vehicle
+ * drives off along will not do. In practice they live on land: `Arrival.points` reads the ground, which on the frozen sea is the bed
+ * under the ice.
  */
 function nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlant[], old: PenguinFile, plan: IcePlan, crossings: readonly LeadCrossing[]): PenguinFile | undefined {
   const { leads, size } = world, point = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
