@@ -3,7 +3,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -43,7 +43,7 @@ test('build output is left out; tracked and ordinary files are kept', () => {
   for (const path of ['dist-build1/assets/a.js', '.vite-glass-cache/deps/b.js', '.runtime/7/web/index.js.map']) assert.equal(sort(path), 'buildOutput', path)
   for (const path of ['tests/build/new.test.ts', 'src/cache/tiles.ts', 'src/distant-roof.ts', 'src/world/dist-fade.ts', 'tools/dist-size.mjs', 'src/dist.ts']) assert.equal(sort(path), 'keep', path)
   for (const path of ['output/playwright/run/film.webm', 'output/playwright/entry.html', 'tools/output/playwright/a.json']) assert.equal(sort(path), 'buildOutput', path)
-  for (const path of ['output/playwright/run/record.mjs', 'output/playwright/look.py', 'output/notes.md', 'src/output/playwright.png', 'myoutput/playwright/a.png']) assert.equal(sort(path), 'keep', path)
+  for (const path of ['output/playwright/run/record.mjs', 'output/playwright/look.py', 'output/playwright/run/findings.md', 'output/playwright/fix.patch', 'output/playwright/fix.diff', 'output/notes.md', 'src/output/playwright.png', 'myoutput/playwright/a.png']) assert.equal(sort(path), 'keep', path)
   assert.equal(sort('output/playwright/base.png', true), 'keep')
 })
 
@@ -62,12 +62,16 @@ test('a file goes to the private folder only when a search can see what is in it
 // Bug: made-up words from a public test kept four branches on one disk; or a real key passes, because its file is a familiar one.
 test('what looks like a secret passes only when origin has that very value in that file, or by one name in one file', () => {
   const say = (name, value) => `const ${name} = "${value}"\n`, words = 'made-up-' + 'words-for-a-test', other = 'quite-' + 'another-value', long = 'aB3'.repeat(11)
-  const block = `-----BEGIN ${'PRIVATE'} KEY-----\n`, onMain = `${say('TOKEN', words)}API_TOKEN=${long}one\n${block}`, path = 'tests/net/a.test.ts', no = (text, at = path) => harmless(at, text, onMain)
+  const block = `-----BEGIN ${'PRIVATE'} KEY-----\n`, single = (end) => `const TOKEN = '${words}"${end}'\n`, onMain = `${say('TOKEN', words)}API_TOKEN=${long}one\n${block}${say('TOKEN', `${words}'s one`)}${single('one')}`, path = 'tests/net/a.test.ts', no = (text, at = path) => harmless(at, text, onMain)
   assert.equal(no(`// edited\n${say('TOKEN', words)}`)?.length, 1)
   assert.equal(no(say('TOKEN', other)), null, 'a changed value')
   assert.equal(no(say('TOKEN', words) + say('TOKEN', other)), null, 'a new value beside a known one')
   assert.equal(no(say('TOKEN', other) + say('TOKEN', words)), null, 'a new value before a known one')
   assert.equal(no(`API_TOKEN=${long}two\n`), null, 'a value that only begins like a known one')
+  assert.equal(no(say('TOKEN', `${words}'s one`))?.length, 1)
+  assert.equal(no(say('TOKEN', `${words}'s two`)), null, 'a value that differs only after an apostrophe')
+  assert.equal(no(single('one'))?.length, 1)
+  assert.equal(no(single('two')), null, 'or only after a double quote')
   assert.equal(no(`${say('TOKEN', words)}${block}`), null, 'a key in a block, of which only the first line is known')
   assert.equal(harmless(path, say('TOKEN', words), ''), null, 'a file that origin does not have')
   const count = (name, value) => `{ "${name}": ${value}, "x": 1 }`, stats = 'dashboard/stats.json', presence = 'src/ui/galaxy/presence.ts', option = (name, value) => `fetch(url, { ${name}: '${value}' })`
@@ -98,7 +102,7 @@ test('a branch is held for every reason the coordinator named', () => {
   assert.match(why(checked({ secret: new Set(['b']) })), /add what looks like a secret/)
   assert.match(why(checked({ message: true })), /the message of an unpushed commit/)
   assert.match(why(checked({ text: new Set() })), /binary files: src\/a\.ts/) // whatever its name says
-  assert.match(why(adds('.runtime/look.mjs')), /private working files/)
+  for (const path of ['.runtime/look.mjs', '.runtime-1097/look.mjs', 'tools/.runtime-old/look.mjs']) assert.match(why(adds(path)), /private working files/, path)
   assert.match(why({ sizes: new Map([['b', 51 * 1024 * 1024]]) }), /over 50 MB/)
   assert.match(why({ sizes: new Map() }), /over 50 MB/) // a size nobody could read is no permission
   assert.match(why({ adds: ['b', 'c', 'd'].map((blob) => ({ blob, path: `src/${blob}.ts` })), sizes: new Map([['b', 8e6], ['c', 8e6], ['d', 8e6]]), ...checked({ text: new Set(['b', 'c', 'd']) }) }), /23 MB in all/)
@@ -133,6 +137,15 @@ test('a quick run reads what holds something, what git touched and the longest u
   const picked = new Set(quickList(worktrees, { readAt, held: new Set(['/w280']), touched }).map((w) => w.path))
   for (const p of ['/w250', '/w280', '/w299', '/w0', '/w99']) assert.ok(picked.has(p), p)
   assert.ok(!picked.has('/w200'))
+  // Bug: every worktree that held anything was read every hour, 200 of them for nothing new.
+  const hour = 3_600_000, now = 50 * hour, read = { '/w200': now - hour, '/w210': now - 6 * hour, '/w220': now - hour, '/w230': now - hour }
+  const later = new Set(quickList(worktrees, { readAt: { ...readAt, ...read }, held: new Set(Object.keys(read)), touched: new Map([...touched, ['/w230', now]]), resting: new Set(['/w200', '/w210', '/w230']), now }).map((w) => w.path))
+  assert.deepEqual(Object.keys(read).filter((p) => later.has(p)), ['/w210', '/w220', '/w230'], 'rested long enough, not saved, touched by git')
+  // Bug: all that had been read in one run came due in one run again.
+  const saved = worktrees.map((w) => w.path), dueAfter = (h) => quickList(worktrees, { readAt: Object.fromEntries(saved.map((p) => [p, now - h * hour])), held: new Set(saved), touched: new Map(saved.map((p) => [p, 1])), resting: new Set(saved), now }).length
+  assert.deepEqual([dueAfter(2.9), dueAfter(5.6)], [0, 300])
+  const [some, more] = [3.5, 4.5].map(dueAfter)
+  assert.ok(some > 0 && some < 150 && more > some && more < 300, `${some}, then ${more}, of 300`)
 })
 
 test('two worktrees of the same name get different folders that are safe in a shell', () => {
@@ -624,15 +637,68 @@ test('a backup of the commits alone sends no file, and leaves the record as it w
   assert.match(stopped.stderr, /everything is left to do\. The backup stopped while it was still looking, because a release holds this Mac/)
 })
 
+// Bug: a worktree that is left alone for some hours vanished from the record, or work in it was never copied.
+test('a saved and quiet worktree rests between readings, and one that needs a look does not', () => {
+  const { at, nexus, env, git, write, tool } = setUp('resting'), quiet = join(at, 'quiet'), shut = join(at, 'shut'), list = join(at, 'local-rescue-skip.txt'), indexFile = join(at, 'record-index.json')
+  for (const w of [quiet, shut]) git('worktree', 'add', '-q', '--detach', w)
+  const on = (where, ...a) => execFileSync('git', ['-C', where, ...a], { env, encoding: 'utf8' }).trim()
+  write('own.ts', 'x\n', quiet); on(quiet, 'add', '-A'); on(quiet, 'commit', '-qm', 'own')
+  const put = (name, days = 10) => { const when = new Date(Date.now() - days * 86_400_000); write(name, 'x\n', quiet); utimesSync(join(quiet, name), when, when) }
+  const look = (...args) => { const r = tool('--quick', ...args), row = r.record.rows.find((x) => x.path === quiet); return { row, files: row.untracked, saved: !!row.copiedAt, oldest: r.record.oldestReadAt, said: r.stdout } }
+  const shows = (r, files, saved, why) => assert.deepEqual([r.files, r.saved], [files, saved], why)
+  put('a.ts')
+  shows(look('--backup', '--files'), 1, true)
+  const first = look()
+  put('b.ts')
+  const second = look()
+  shows(second, 1, true, 'it rests, and its row stays')
+  assert.equal(second.oldest, first.oldest)
+  assert.match(second.said, /not read again: 1 worktrees/)
+  shows(look('--backup', '--files'), 2, true, 'a backup leaves none out')
+
+  // Bug: a backup that found its tar gone from Nexus, and could not send the file again, left the row saying saved.
+  look(); rmSync(join(nexus, 'mira-rescue'), { recursive: true }); chmodSync(join(quiet, 'a.ts'), 0o000)
+  look('--backup', '--files')
+  shows(look(), 2, false, 'the tar is gone and the file could not be sent again')
+  chmodSync(join(quiet, 'a.ts'), 0o600)
+  shows(look('--backup', '--files'), 2, true)
+
+  look(); put('c.ts')
+  shows(look(), 2, true)
+  writeFileSync(list, `${shut}\n`)
+  shows(look(), 3, false, 'the closed places changed')
+  put('d.ts')
+  shows(look(), 4, false, 'not all of it is saved')
+
+  look('--backup', '--files'); look(); put('e.ts')
+  const index = JSON.parse(readFileSync(indexFile, 'utf8'))
+  writeFileSync(indexFile, JSON.stringify({ ...index, readAt: { ...index.readAt, [quiet]: index.readAt[quiet] + 1 } }))
+  shows(look(), 5, false, 'another version of the tool has read it since')
+
+  put('f.ts', 1); look('--backup', '--files'); look(); put('g.ts')
+  shows(look(), 7, false, 'somebody worked there this week')
+
+  put('f.ts'); put('g.ts'); look('--backup', '--files'); look()
+  on(shut, 'checkout', '-q', '--detach', on(quiet, 'rev-parse', 'HEAD'))
+  const { row } = look()
+  assert.deepEqual([row.closed, Object.keys(row.skipped.places)], [true, [quiet]], 'a closed worktree stands on its commit now')
+})
+
 // Bug: private notes in the main checkout, and worktrees nobody may look into, were opened to be searched
 // and would have gone to Nexus (the coordinator, 24 December 2026). A file nobody may read shows an attempt.
 test('a place that may not be opened is counted and nothing else', () => {
   const { at, nexus, git, write, tool } = setUp('closed')
-  const shut = join(at, 'shut'), like = join(at, 'shut-not')
-  for (const w of [shut, like]) git('worktree', 'add', '-q', '--detach', w)
+  const shut = join(at, 'shut'), like = join(at, 'shut-not'), inner = join(at, 'repo', '.runtime-9', 'inner')
+  for (const w of [shut, like, inner]) git('worktree', 'add', '-q', '--detach', w)
   write('.runtime/notes/private.md', `see ${FAKE_TOKEN}\n`); write('.runtime/.env', 'K=1\n'); write('src/open.ts', 'x\n')
   write('new.ts', 'x\n', shut); write('src/a.ts', 'edited\n', shut); write('new.ts', 'x\n', like); write('.runtime/notes.md', 'x\n', like)
-  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md')]
+  // Bug: two scripts in a folder named .runtime-1097 went to Nexus, because only .runtime itself was closed.
+  write('.runtime-7/look.mjs', 'x\n', like); write('tools/.runtime_old/deep/look.mjs', 'x\n', like); write('src/a.runtime/open.ts', 'x\n', like)
+  write('look.mjs', 'x\n', inner) // a worktree that lies in such a folder itself
+  // And one whose folder was moved away, with a link in its place.
+  const moved = join(at, 'elsewhere')
+  git('worktree', 'add', '-q', '--detach', join(at, '.runtime-8', 'gone')); renameSync(join(at, '.runtime-8'), moved); symlinkSync(moved, join(at, '.runtime-8')); write('look.mjs', 'x\n', join(moved, 'gone'))
+  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md'), join(like, '.runtime-7/look.mjs'), join(like, 'tools/.runtime_old/deep/look.mjs'), join(inner, 'look.mjs'), join(moved, 'gone/look.mjs')]
   for (const f of closed) chmodSync(f, 0o000)
 
   // Bug: a listed path in the wrong case is there for a disk that ignores case, but it closed nothing. The
@@ -647,17 +713,18 @@ test('a place that may not be opened is counted and nothing else', () => {
   assert.equal(r.status, 1)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*repo\/\.runtime: skipped by rule and never opened/)
   assert.match(r.stderr, /NOT SAVED {2}1 files, 1 MB, in .*\/shut-not\/\.runtime: skipped by rule and never opened/)
+  for (const place of [join(like, '.runtime-7'), join(like, 'tools/.runtime_old'), dirname(inner), moved]) assert.ok(r.stderr.includes(`NOT SAVED  1 files, 1 MB, in ${place}: skipped by rule and never opened`), place)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*\/shut: skipped by rule and never opened/)
   for (const x of r.record.rows) assert.deepEqual([x.skipped.unreadable, x.skipped.secretLike], [[], []], x.path)
-  assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).match(/private\.md|notes\.md/))
+  assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).match(/private\.md|notes\.md|look\.mjs/))
   assert.deepEqual([row(shut).closed, row(shut).copiedAt, row(like).closed], [true, null, false])
-  assert.deepEqual([r.record.closed.places, r.record.closed.commits, r.record.closed.files], [2, 0, 2])
+  assert.deepEqual([r.record.closed.places, r.record.closed.commits, r.record.closed.files], [2, 0, 4])
   // Bug: a worktree with nothing but closed files had no date, so work of today counted as old.
   const [{ newestEdit, files }] = Object.values(row(shut).skipped.places)
   assert.ok(files === 2 && Date.now() - Date.parse(newestEdit) < 600_000)
   assert.ok(row(like).copiedAt && row(join(at, 'repo')).copiedAt)
   const sent = readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.tgz'))
-  assert.deepEqual(sent.flatMap((f) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', f)], { encoding: 'utf8' }).trim().split('\n')).sort(), ['new.ts', 'src/open.ts'])
+  assert.deepEqual(sent.flatMap((f) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', f)], { encoding: 'utf8' }).trim().split('\n')).sort(), ['new.ts', 'src/a.runtime/open.ts', 'src/open.ts'])
   for (const f of closed) chmodSync(f, 0o600)
 })
 
@@ -674,15 +741,23 @@ test('commits of a closed worktree, and all that stands on them, are counted and
   git('worktree', 'add', '-q', onTop, 'fix/71-carries'); write('one.ts', 'edited\n', onTop)
   git('worktree', 'add', '-q', '-b', 'fix/73-theirs', named, first)
   git('checkout', '-q', '-b', 'fix/72-open'); const open = commit('src/b.ts', 'x\n'); git('checkout', '-q', 'main')
+  // On no list, but it lies in a private folder.
+  const inner = join(at, '.runtime-9', 'inner'), inInner = (...a) => execFileSync('git', ['-C', inner, ...a], { env })
+  git('worktree', 'add', '-q', '--detach', inner); write('three.ts', 'three\n', inner); inInner('add', '-A'); inInner('commit', '-qm', 'three')
+  git('branch', 'fix/74-scratched', execFileSync('git', ['-C', inner, 'rev-parse', 'HEAD'], { env, encoding: 'utf8' }).trim())
+  // One that a listed worktree stood on as well, some time ago, is closed for that reason.
+  inInner('checkout', '-q', '--detach', 'main'); write('four.ts', 'four\n', inner); inInner('add', '-A'); inInner('commit', '-qm', 'four'); inInner('branch', 'fix/75-both')
+  inShut('checkout', '-q', '--detach', 'fix/75-both'); inShut('checkout', '-q', '--detach', second)
   hide(here, git('rev-parse', `${first}:one.ts`))
   const before = remote(), sent = () => (existsSync(join(nexus, 'mira-rescue')) ? readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => /\.(bundle|tgz)$/.test(f)) : [])
 
   writeFileSync(list, `${shut}\n${named}\n`)
   const good = tool(), seen = ({ record }) => record.rows.map((r) => [r.path && dirname(r.path) === at ? r.path.slice(at.length + 1) : null, r.branch ?? r.ref, r.closed, r.unpushed, r.push]).sort()
   assert.deepEqual([good.status, good.record.ok, good.stderr], [0, true, ''])
-  assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held']].sort())
-  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 4, files: 1, bytes: 7, copies: 0, withCopies: 0, without: 2, fileCopies: 0 })
-  for (const r of good.record.rows.filter((r) => r.closed)) assert.deepEqual([r.pushCommand, r.lastCommitAt, r.heldBecause], [null, null, [shut, named].includes(r.path) ? null : 'it stands on commits of a closed place or on copies of them, so its own are only counted too'])
+  assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/74-scratched', true, 1, 'held'], [null, 'fix/75-both', true, 1, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held'], [null, null, true, 1, 'held']].sort())
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 3, commits: 6, files: 1, bytes: 7, copies: 0, withCopies: 0, without: 2, scratched: ['fix/74-scratched'], fileCopies: 0 })
+  assert.match(good.stdout, /1 work branches are closed only because a worktree in a \.runtime folder stood on them, so nobody saves them: fix\/74-scratched\n/)
+  for (const r of good.record.rows.filter((r) => r.closed)) assert.deepEqual([r.pushCommand, r.lastCommitAt, r.heldBecause], [null, null, [shut, named, inner].includes(r.path) ? null : 'it stands on commits of a closed place or on copies of them, so its own are only counted too'])
 
   // Without a good list nobody knows what is closed, so nothing is read or sent and the last good list stays.
   for (const text of ['\n', `${shut}-typo\n`, 'shut\n']) { writeFileSync(list, text); assert.throws(() => placesToSkip(list), /nothing was read or sent/, text) }
@@ -698,19 +773,19 @@ test('commits of a closed worktree, and all that stands on them, are counted and
   const saved = tool('--backup')
   assert.equal(saved.status, 1)
   assert.doesNotMatch(saved.stderr, /PROBLEM/)
-  for (const line of [/the 2 commits of .*\/shut: a closed place/, /the 3 commits of .*\/on-top: it stands on commits of a closed place/, /the 1 commits of fix\/70-middle: it stands/, /the 3 commits of refs\/tags\/carries-too: it stands/, /1 files, 1 MB, in .*\/on-top: skipped by rule/]) assert.match(saved.stderr, line)
+  for (const line of [/the 2 commits of .*\/shut: a closed place/, /the 3 commits of .*\/on-top: it stands on commits of a closed place/, /the 1 commits of fix\/70-middle: it stands/, /the 1 commits of .*\/\.runtime-9\/inner: a closed place/, /the 3 commits of refs\/tags\/carries-too: it stands/, /1 files, 1 MB, in .*\/on-top: skipped by rule/]) assert.match(saved.stderr, line)
   assert.deepEqual(sent().map((f) => f.slice(-16)), [`${open.slice(0, 9)}.bundle`])
   tool('--push', '--all', '--only', 'fix/71-carries')
   assert.deepEqual(remote(), before)
   tool('--push', '--all')
   assert.deepEqual(remote(), { ...before, 'fix/72-open': open })
-  assert.ok(![good, saved].some((r) => (r.stdout + r.stderr + JSON.stringify(r.record)).match(new RegExp(`one\\.ts|two\\.ts|73-theirs|${FAKE_TOKEN}`))))
+  assert.ok(![good, saved].some((r) => (r.stdout + r.stderr + JSON.stringify(r.record)).match(new RegExp(`one\\.ts|two\\.ts|three\\.ts|four\\.ts|73-theirs|${FAKE_TOKEN}`))))
 
   // Bug: a closed worktree that lost its .git was no worktree any more, and its commits were open.
   rmSync(join(shut, '.git'))
   writeFileSync(list, `${shut}\n`)
   const lost = tool()
-  assert.deepEqual([lost.status, lost.record.notWorktrees, lost.record.closed.commits], [0, [shut], 4])
+  assert.deepEqual([lost.status, lost.record.notWorktrees, lost.record.closed.commits], [0, [shut], 6])
 })
 
 // Bug: a commit of a closed worktree went out under another id, from a cherry-pick, a squash, a stash entry or as
@@ -749,7 +824,7 @@ test('copies of closed commits are found by ids alone and stay here, and what on
   const before = remote(), good = tool(), shown = (r) => Object.fromEntries(r.record.rows.map((x) => [x.branch ?? x.ref ?? x.path.slice(at.length + 1), x.closed ? x.unpushed : 'open']))
   assert.deepEqual([good.status, good.stderr], [0, ''])
   assert.deepEqual(shown(good), { shut: 4, like: 'open', 'stash@{0}': 'open', 'stash@{1}': 2, 'fix/80-picked': 2, 'fix/81-on-it': 3, 'fix/82-squashed': 1, 'fix/83-changed': 'open', 'fix/84-same-picture': 'open', 'fix/85-old-version': 'open', 'fix/86-left': 1, 'fix/87-on-top': 7, 'fix/88-top-picked': 1, 'fix/89-top-squashed': 1 })
-  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 11, files: 0, bytes: 0, copies: 4, withCopies: 6, without: 4, fileCopies: 0 })
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 11, files: 0, bytes: 0, copies: 4, withCopies: 6, without: 4, scratched: [], fileCopies: 0 })
   assert.match(good.stdout, /^ {2}closed places: 2, with 2 worktrees, 11 commits and 0 files, .*\n {2}copies elsewhere: 4 commits, which keep 6 here, and 0 uncommitted files\n/m)
   assert.match(good.stdout, /not recognised: a copy that was changed in every file it took/)
 
