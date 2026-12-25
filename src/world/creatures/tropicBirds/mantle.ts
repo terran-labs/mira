@@ -63,14 +63,14 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
       },{ rings: (bib ? [10,6] : [10,5])[detail], steps: 1, fixedUp: [0,1,0] })
     },false,2)
   }
-  // Four overlapping rows of long coverts slide out of the flanks over
-  // the packed secondaries. The actual wing still supplies the crossed tips.
+  // The coverts slide out of the flanks over the packed secondaries.
+  // The actual wing still supplies the crossed tips.
   part(ctx,stack,'Long coverts',fixed(spine.root,stack),(s,tier) => {
     if (tier === 2) {
       // One feather bed carries the tern's crossed tips. Keep two arched
       // beds on the booby to cover the pale underside of the folded arm.
       if (bib) for (const side of sides) {
-        s.loft([[-.652,.018,side*.021,.002,.002],[-.105,.013,side*.124,.058,.03],[-.005,.031,side*.077,.011,.008]],
+        s.loft([[-.652,.018,side*.021,.002,.002],[-.105,.013,side*.082,.058,.03],[-.005,.031,side*.077,.011,.008]],
         (_,h,f,t) => cover.feather(h,0,t),{ rings: 3, steps: 1, fixedUp: [0,1,0] })
       } else {
         s.loft([[-.652,.018,0,.004,.024],[-.005,.031,0,.045,.105]],
@@ -78,15 +78,15 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
       }
       return
     }
-    const count = tier ? 1 : ctx.mobile ? 2 : 4
+    // The booby has one rounded leading edge. Carry the rows in its
+    // shading so the front view never sees four separate round ends.
+    const count = tier || bib ? 1 : ctx.mobile ? 2 : 4
     for (const side of sides) for (let i = 0; i < count; i++) {
       const row = count === 4 ? (i-1.5)/1.5 : (2*i+1-count)/count
       const tip = count === 4 ? -.498-.019*i : -.555+.019*(count-1-i)
-      // On the brown wing bring the roots together in one arc over the
-      // leading edge, before the four tips divide above the tail.
       const section = (x: number, y: number, z: number, width: number, depth: number) =>
-        [x-.097-.022*bib*row*row*smooth(x,-.03,.09),y+row*width,
-          side*(z-.42*depth*row*row+.026*bib*smooth(x,-.104,.043)),(count === 4 ? .46 : 1.4/count)*width,depth]
+        [x-.097,y+row*width,side*(bib ? .82*z : z-.42*depth*row*row),
+          (count === 4 ? .46 : 1.4/count)*width,depth]
       // Keep the arch over the shoulder even in the distant silhouette.
       // A straight cut from the flank to the tip exposes the pale lining.
       s.loft(sections(tier,[section(tip,.018,.021,.002,.002),
@@ -95,8 +95,8 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
         section(-.056,.009,.106,.052,.021),section(.011,.014,.098,.047,.018),
         section(.059,.023,.078,.036,.013),section(.092,.031,.051,.011,.004)],
         bib ? [2,4,5,6,7] : [2,4,6],[]),
-      (v,h,f,t) => cover.feather(h,row,t),
-      { rings: tier ? 4 : ctx.mobile ? 5 : 7, steps: 1, fixedUp: [0,1,0] })
+      (v,h,f,t) => cover.feather(h,bib ? h : row,t),
+      { rings: tier ? 4 : bib ? (ctx.mobile ? 10 : 24) : ctx.mobile ? 5 : 7, steps: 1, fixedUp: [0,1,0] })
     }
   })
   return (p: BirdPose, ripple: number, brake: number) => {
@@ -106,12 +106,17 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
     stack.scale.set(.36+(.5+.14*cover.extraReach)*closed,.53+.47*closed,.43+.57*closed)
     for (const [i,w] of wings.entries()) {
       w.move(p,ripple,brake)
-      // Leave the wrist outside the
-      // rump, then let the two hands cross just past the fork of the tail.
+      // The hands cross just past the fork of the tail.
       const [shoulder,inner,hand] = w.hold.bones
       const turn = sides[i]*closed
-      // The two breast profiles need different clearance as the inner
-      // feathers turn edge-on. The shoulder joint itself stays in place.
+      if (bib) {
+        // Set the entire folded arm against the flank. Move the elbow
+        // and wrist with it so the skin cannot pinch at the first step.
+        const arm = shoulder.parent!
+        arm.position.z -= .043*turn
+        arm.translateY(-.022*closed)
+        arm.translateZ(-.032*turn)
+      }
       const [x,y,z] = cover.foldedShoulder
       shoulder.position.set(x*closed,y*closed,z*turn)
       shoulder.rotation.y -= .19*turn

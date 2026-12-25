@@ -20,22 +20,9 @@ const plum: Plumage = {
   breast: down, nape: down, face: down, tail: down, fan: .249, wedge: -.077,
   outline: [[.122,-.166],[.248,-.07],[.238,-.008],[-.135,-.147]],
   split: 1, tips: [],
-  wing(u, chord, top) {
-    // A dense, blue-grey leading edge in shade. Leave light in the
-    // thin vanes behind it, even on the underside of the opaque wing.
-    const vane = smooth(chord,.21,.72)
-    const under = mix(shade,white,vane)
-    // Pale feather edges cast a much softer line on white than on a
-    // brown wing. Keep the line of each shaft down the length of the hand.
-    const lap = .5 + .5*Math.cos(2*Math.PI*(15.5*u + (.3-u*.47)*(1-chord)))
-    const edge = smooth(chord,.32,.56)*(1-smooth(u,.69,.82))
-    const long = smooth(u,.29,.55)*(1-smooth(u,.92,1))
-    const stripe = Math.cos(6*Math.PI*chord)
-    const lit = mix(pearl,white,.56 + .32*top).multiplyScalar(
-      (.91 + edge*(.48*lap*lap-.08))*(1 - .12*long*stripe))
-    const thin = smooth(u,.16,.84)*smooth(chord,.34,.82)*(1-smooth(top,-.44,.12))
-    return mix(under,lit,smooth(top,-.85,.42)).multiplyScalar(1 + vane*(.24 + .21*u))
-      .lerp(color(0xffe8bd).multiplyScalar(2.55),thin)
+  wing(_, chord, top) {
+    // The thin trailing edge lets more light through even from below.
+    return mix(mix(shade,pearl,smooth(chord,0,1)),white,smooth(top,-1,.65))
   },
   vane: (_, top) => mix(pearl,white,.7 + .3*top),
 }
@@ -101,11 +88,20 @@ function face(ctx: Coat, head: Group, frame: Group) {
   return { beakTip, jaw, lids }
 }
 
-// On six-sided sections the thin rim pulls the adjacent normals around
-// the edge. Blend along the feather bed without mixing its two faces.
-function smoothWing(geometry: BufferGeometry, tier: number) {
-  if (tier === 2) return
-  const { position, normal } = geometry.attributes
+function smoothWing(geometry: BufferGeometry, tier: number, mobile: boolean) {
+  const { position, normal, color } = geometry.attributes
+  // The shared quill shadows form dark bars on a white wing. Preserve
+  // the blue underside and grade the light gently across the chord.
+  for (let i=0;i<position.count;i++) {
+    const wing = smooth(Math.abs(position.getZ(i)),.105,.17)
+    if (!wing) continue
+    const light = 1.34*(.96-.08*position.getX(i))
+    const gain = 1 + wing*(light/color.getZ(i)-1)
+    color.setXYZ(i,color.getX(i)*gain,color.getY(i)*gain,color.getZ(i)*gain)
+  }
+  // Six-sided sections pull the normals around the rim. Smooth along
+  // each face of the wing independently.
+  if (tier === 2 || (!mobile && !tier)) return
   const index = geometry.index!.array
   const a = new Vector3(), b = new Vector3(), sum = normal.array.slice()
   for (let i=0;i<index.length;i+=3) for (let j=0;j<3;j++) {
@@ -238,7 +234,7 @@ export function whiteTern(ctx: Coat, root: Group): BirdModel & {
   ])
   const wings = mantle(ctx,body,spine,plum,{
     extraReach: 1, rootWeight: .8, foldedShoulder: [-.015,0,.014],
-    groom: ctx.mobile ? smoothWing : undefined,
+    groom: (geometry,tier) => smoothWing(geometry,tier,ctx.mobile),
     breast(s,level,sockets) {
       const tier = ctx.mobile && !level ? 1 : level
       s.loft(sections(tier,[

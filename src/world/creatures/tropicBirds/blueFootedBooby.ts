@@ -41,7 +41,7 @@ const plum: Plumage = {
     const back = mix(cocoa,umber,.14+.7*c)
     const bars = (.5+.5*Math.cos(27*c+Math.cos(95*u)))**3
     // The brown shoulder wraps around the leading edge at the socket.
-    const lining = smooth(u,.035,.16)*(1-smooth(h,-.58,.09))
+    const lining = smooth(u,.34,.58)*(1-smooth(h,-.58,.09))
     return mix(mix(back,biscuit,.29*bars*(1-smooth(u,.09,.53))),under,lining)
   },
   vane: (_,h) => mix(umber,cocoa,.65+.33*h),
@@ -85,9 +85,15 @@ function neckAndFace(ctx: Coat, body: Group, sex: Sex) {
   part(ctx,head,'Crown and cheeks',skull,(s,tier) => {
     s.loft(sections(tier,[[-.077,0,0,.016,.013],[-.066,.006,0,.043,.041],[-.04,.008,0,.061,.055],
       [-.003,.009,0,.066,.058],[.026,.007,0,.059,.055],[.049,.002,0,.043,.039],
-      [.066,-.005,0,.028,.026]],[1,2,3,4,5],[3]),(p,h,f,t) =>
-      mix(plum.face(p,h,f,.64+.36*t),ivory,1-smooth(h,-.85,-.25)),
-    { fixedUp: [0,1,0], rings: [ctx.mobile ? 20 : 44,9,4][tier], steps: tier || ctx.mobile ? 1 : 2 })
+      [.066,-.005,0,.028,.026]],[1,2,3,4,5],[3]),(p,h,f,t) => {
+      // Carry the dome past the centre section and out over both eyes.
+      if (tier === 2) {
+        if (h > 0 && h < .5) p.y += .018
+        if (h < 0) p.z *= 1.28
+        if (t !== .5) p.y += .015*Math.max(0,h)
+      }
+      return mix(plum.face(p,h,f,.64+.36*t),ivory,1-smooth(h,-.85,-.25))
+    },{ fixedUp: [0,1,0], rings: [ctx.mobile ? 20 : 44,9,5][tier], steps: tier || ctx.mobile ? 1 : 2 })
   })
   const jaw = joint(head,'Lower bill',.035,-.018)
   const lids = joint(head,'Eyelids',.024,.022)
@@ -150,7 +156,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
   const body = joint(frame,'Mantle',0,height)
   const { neck, head, jaw, lids, beakTip, coat } = neckAndFace(ctx,body,sex)
   const wings = mantle(ctx,body,coat,plum,{
-    extraReach: 0, brownShoulder: true, rootWeight: .52, foldedShoulder: [.01,-.012,.006],
+    extraReach: 0, brownShoulder: true, rootWeight: .7, foldedShoulder: [.01,-.012,.006],
     breast(s,level,sockets) {
       // Each ring runs from back to belly, then nape to throat. Its two
       // ends follow different curves as the breast rolls up into the neck.
@@ -196,7 +202,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
     length: plum.length, span: plum.span, strideLength: strideLength*plum.length, beakTip,
     // Metres before each change moves the outline less than a pixel at
     // 70 degrees vertically, 844 pixels on phones and 1080 on desktop.
-    near: ctx.mobile ? 13 : 16, mid: ctx.mobile ? 21 : 28,
+    near: ctx.mobile ? 13 : 16, mid: ctx.mobile ? 22 : 28,
     pose(p: BoobyPose, t: number) {
       const sleep = p.sleep ?? 0
       const second = (p.display ?? -1) - (p.answer ? answerDelay : 0)
@@ -219,9 +225,9 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
       // them, and the heel of the free foot leads its folded web.
       left(dance.left,stride,walk)
       right(dance.right,stride,walk)
-      // Keep the tips over the tail through the high steps. Open both
-      // hands as the bill rises, when the weight is back on both feet.
-      pose.spread = .49*dance.wings
+      // Let the shoulder yield as the breast shifts over a planted foot.
+      // Keep the tail down until the bill rises.
+      pose.spread = .108*dance.parade+.49*dance.wings
       pose.tail = .38+.16*dance.parade+.41*dance.wings
       pose.tailPitch = .32-.67*dance.wings
       wings(pose,.14*breath,0)
