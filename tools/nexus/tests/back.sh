@@ -30,7 +30,7 @@ def loads(text, **more):
 json.loads, sys.argv = loads, [queue, 'next', job]
 exec(compile(open(queue).read(), queue, 'exec'), {'__name__': '__main__', '__file__': queue})
 PY
-echo "rc=$?" >> "$N/race.txt"; Q next "$K-2" > "$N/mark.txt"
+echo "rc=$?" >> "$N/race.txt"; Q next --by t "$K-2" > "$N/mark.txt"
 echo "== first"; cat "$N/first.txt"; echo "== second"; cat "$N/second.txt"; echo "== race"; cat "$N/race.txt"; echo "== checks"
 python3 -I - "$N" "$J" "$K" <<'PY'
 import json, sys

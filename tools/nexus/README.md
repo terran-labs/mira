@@ -100,9 +100,11 @@ The report never decides a promotion; somebody reads its line first. Held by `te
 `list` prints one word for where a job stands. None of them is a hold: every job runs when its turn comes.
 
 - `release`: marked `first` or `urgent`, or a suite or rest on a `release/` branch. It goes first.
-- `next`: marked with `next`. After release work. `next by age` is any job that has waited three hours: it stands
-  with these, the oldest first, so one marked a moment ago goes behind it. What cannot wait for that is the coordinator's
-  decision: a branch on the list `urgent`, or a thread on the list `operator`, whose jobs may be marked `first`.
+- `next`: marked, on the coordinator's word, with `next --by <your thread id> <id> <whose word>`. After release work, the
+  oldest first. The list says who set the mark and when.
+- `next by age`: any job that has waited three hours. It goes right behind the marked ones, the oldest first. What cannot
+  wait for a mark's turn is the coordinator's decision: a branch on the list `urgent`, or a thread on the list
+  `operator`, whose jobs may be marked `first`. Held by `tests/mark.sh`.
 - `to accept`: its issue or its own id is on the `accept` list. `to accept by age` is any job that has waited 90
   minutes.
 - `in turn`: everything else. It counts as 30 minutes younger than it is, so accepted work that arrives

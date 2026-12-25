@@ -24,7 +24,7 @@ R feat/900 "$A1"
   echo "guest $(A capture "$A1" 906-now -- 'node e')"
 } > "$H/ids"
 R feat/900 "$C1"; R release/beta-1 "$B1"
-Q next "$(awk '/^asked/ {print $2}' "$H/ids")" > /dev/null
+Q next --by t "$(awk '/^asked/ {print $2}' "$H/ids")" > /dev/null
 # Jobs that never had a branch: a newer version of the same capture on a later commit, and two different ones.
 python3 -I - "$H" "$A1" "$C1" <<'PY'
 import json, sys, time
