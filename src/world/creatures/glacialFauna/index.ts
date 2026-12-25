@@ -663,7 +663,15 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   if (rider) rider.shield = { offsetX: 0, offsetY: .32, rx: .45, ry: .5, rz: .42, radius: .45 }
   update(0)
   // The elder at the head of the family's file, and the first bear there is: the mother, where she has a home.
+  //
+  // Where the family has a camp (#1087) its round is rewritten to the day's clock: when it walks in at dusk, how long
+  // the day's round is. The camp does that as a near frame is drawn. A link asks before any frame, straight after it has
+  // set the hour, so the round is brought to the clock here first: without it the link read yesterday's walk, said 8 m,
+  // and the family was drawn 31 m off on a desktop and 46 m on a phone (preview round 20, 24 December 2026). The camp's
+  // own check costs nothing when the clock has not moved. Asked for by name, since the camp is not in every build.
+  const toClock = (plans as { syncCamp?: () => void }).syncCamp
   const meet = (animal: string, t: number) => {
+    toClock?.()
     const one = animal === 'yeti' ? residents.yeti[0] : animal === 'polar-bear' ? residents.bears[0] : undefined
     const at = one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
     // Big animals: met from a little further off, so the whole of one is in the picture.
