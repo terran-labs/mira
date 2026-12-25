@@ -52,7 +52,7 @@ import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTin
 import { lavaSurfaceAt, riverStripAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
-import { KIND_VOLCANIC } from './settings'
+import { KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
@@ -63,7 +63,8 @@ import { terrainSnowHeight } from './alpineIce'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { cachedCavity, sampleCavity } from './cavity'
 import { alpineRevision } from './settings'
-import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
+import { ALPINE_VALLEY_START, alpineAscentActive, alpineLandscapeEnabled, alpineValleyActive, alpineValleyCover } from './alpineValley'
+import { bakeCanopyCover } from './canopyCover'
 import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, freshwaterLakesOf, isMultiLakeWorld, nearestFreshwaterLake, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './forestLayout'
 import { sierraBasinFrame, type SierraBasinFrame } from './glacialBasinFrame'
@@ -1190,6 +1191,7 @@ class Layer {
   private readonly halfSize: number
   private readonly invCell: number
   private readonly maxIdx: number
+  private readonly turf?: { cavity: Float32Array; canopy: Float32Array | null }
   private readonly maxRoadF: number
   private readonly invBlockSpacing: number
   private readonly halfN: number
@@ -1267,6 +1269,9 @@ class Layer {
     this.activePos = new Int32Array(count)
     this.activePos.fill(-1)
     const data = sampler.data
+    if (data.settings.look === LOOK_ALPINE && data.settings.alpineRelief === 4 && alpineLandscapeEnabled(data)) {
+      this.turf = { cavity: cachedCavity(data).cavity, canopy: bakeCanopyCover(data) }
+    }
     this.cells = Math.round(data.size / spec.spacing)
     this.pc = Math.max(1, Math.round(data.size * 0.012))
     this.rc = Math.max(1, Math.round(data.size * 0.004))
@@ -2243,6 +2248,13 @@ class Layer {
     T[s * 3] = p.r; T[s * 3 + 1] = p.g; T[s * 3 + 2] = p.b
     const G = this.slotGround
     G[s * 4] = UP.x; G[s * 4 + 1] = UP.y; G[s * 4 + 2] = UP.z; G[s * 4 + 3] = g.rock
+    if (this.turf && g.rock === 0) {
+      // The clipmap fields wrap at resolution - 1. Use the nonpositive
+      // (no basalt) half of the rock channel, even across live pack changes.
+      const k = (iz < this.maxIdx ? iz : 0) * this.maxIdx + (ix < this.maxIdx ? ix : 0)
+      const hollow = Math.max(0, this.turf.cavity[k])
+      G[s * 4 + 3] = -(Math.round(hollow * 255) + (this.turf.canopy?.[k] ?? 0) * 0.5)
+    }
     this.writeCover(s, Math.round(Math.max(rootCover, 180 * Math.min(1.4, p.scale))))
     return true
   }
@@ -2606,7 +2618,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
           // Where this vertex stands: its own place so a wide plant's roots follow ground colour across it.
           const at = vec3(origin.x.add(turned.x.mul(blendU.x)), origin.y, origin.z.add(turned.z.mul(blendU.x)))
           const surface = look
-            ? look.groundSurface(at, groundAttr.y, groundAttr.w, biomeOpts)
+            ? look.groundSurface(at, groundAttr.y, groundAttr.w, biomeOpts, groundAttr)
             : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
           const soilCol = vec3(surface.col).toVar()
           // The ground as the terrain draws it here, the shade plants leave on it included.
@@ -2683,7 +2695,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
         const sz = size.toVar()
         If(sz.greaterThan(0.001), () => {
           const surface = look
-            ? look.groundSurface(origin, groundAttr.y, groundAttr.w, biomeOpts)
+            ? look.groundSurface(origin, groundAttr.y, groundAttr.w, biomeOpts, groundAttr)
             : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
           const soilCol = vec3(surface.col).toVar()
           const col = vec3(soilCol).toVar()
