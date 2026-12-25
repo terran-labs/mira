@@ -12,7 +12,7 @@ import { buildStages } from '../lib/shaderScope'
  * a branch that differs between neighbouring pixels, where its mip is undefined. It goes in maskNode.
  */
 const map = new THREE.Texture()
-const atlas = { color: map, normal: map, cols: 1, rows: 1, frame: 128, bakeMs: 0, dispose() {}, variants: [{ radius: 3, centerY: 8, col: 0, row: 0 }] } satisfies ImpostorAtlas
+const atlas = { color: map, normal: map, cols: 1, rows: 1, frame: 128, bakeMs: 0, dispose() {}, variants: [{ radius: 3, halfWidth: 3, centerY: 8, col: 0, row: 0 }] } satisfies ImpostorAtlas
 const reach = { near: { value: 40 }, band: { value: 20 }, worldSize: { value: 0 }, far: { value: 1200 } }
 
 function treeGeometry(): THREE.BufferGeometry {
