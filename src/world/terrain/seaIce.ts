@@ -340,10 +340,13 @@ export const seaLeadEdgeHere = (): THREE.Node<'float'> => leadEdge(positionWorld
 export const LEAD_LIP = 1.7
 export const leadLipDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => { const into = edge.min(0); return into.mul(into).mul(LEAD_LIP) }
 /**
- * The same, over the shelf alone, for water that sees what is really behind it: past the shelf's inner end the sea
- * is deep already, and what floats there (an ice slab's wall) is seen as far down as the water is clear.
+ * The same for water that sees what is really behind it, over the shelf alone: what floats farther out is seen as far
+ * down as the water is clear. It runs out over LEAD_RUN_OUT metres past the shelf's inner end: stopping at once left a
+ * second pale band there, where a slanted look back still meets the shelf.
  */
-export const leadShelfDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => select(edge.greaterThan(leadShelf.negate()), leadLipDepth(edge), float(0)) as unknown as THREE.Node<'float'>
+const LEAD_DEEPEST = 20
+const LEAD_RUN_OUT = 8
+export const leadShelfDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => leadLipDepth(edge).min(LEAD_DEEPEST).mul(edge.add(leadShelf).div(LEAD_RUN_OUT).add(1).clamp(0, 1))
 
 let leadsPresent = false
 let leadEdgeCpu: (x: number, z: number) => number = () => Infinity
