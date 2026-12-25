@@ -33,7 +33,7 @@ import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIc
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { chimePlates } from '../chime/params'
-import { PLATE_HALF as CHIME_PLATE_HALF, chimeSites } from '../chime/sites'
+import { chimeObstacles } from '../chime/sites'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
@@ -369,6 +369,7 @@ export class ProceduralTerrain implements Terrain {
   private solidObstacleGridSprings = false
   private solidObstacleGridRocks = false
   private solidObstacleGridOutcroppings = false
+  private solidObstacleGridChime = false
   private landmarksCache: TerrainLandmark[] = []
   private landmarksVer = -1
   private landmarksArches = false
@@ -2190,12 +2191,8 @@ export class ProceduralTerrain implements Terrain {
       const lakeObs = this.lakeFloor.obstacles()
       for (let i = 0; i < lakeObs.length; i++) obs.push(lakeObs[i])
     }
-    if (chimeOn) {
-      // The Chime's ash plates (issue 1095): each plate on its stand, so bots drive round the glass.
-      for (const site of chimeSites(this)) {
-        for (const plate of site.plates) obs.push({ x: plate.x, z: plate.z, radius: CHIME_PLATE_HALF + 1.6, topY: plate.y + 2.2 })
-      }
-    }
+    // The Chime's ash plates (issue 1095), so bots plan a route round the glass.
+    if (chimeOn) obs.push(...chimeObstacles(this, 'route'))
     this.staticObstacleCache = obs
     this.staticObstacleVer = this.version
     this.staticObstacleChime = chimeOn
@@ -2216,8 +2213,10 @@ export class ProceduralTerrain implements Terrain {
     const springs = Boolean(scenerySpringPhysics.value)
     const rocksOn = this.marsRocks.active
     const outcroppingsOn = this.outcroppings.active
+    const chimeOn = Boolean(chimePlates.value)
     if (
       !this.solidObstacleGrid
+      || this.solidObstacleGridChime !== chimeOn
       || this.solidObstacleGridVer !== this.version
       || this.solidObstacleGridSprings !== springs
       || this.solidObstacleGridRocks !== rocksOn
@@ -2228,7 +2227,9 @@ export class ProceduralTerrain implements Terrain {
         springs,
         rocksOn ? this.marsRocks.obstacles() : undefined,
         outcroppingsOn ? this.outcroppings.obstacles() : undefined,
+        chimeOn ? chimeObstacles(this, 'steer') : undefined,
       )
+      this.solidObstacleGridChime = chimeOn
       this.solidObstacleGridVer = this.version
       this.solidObstacleGridSprings = springs
       this.solidObstacleGridRocks = rocksOn

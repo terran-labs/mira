@@ -7,7 +7,7 @@
  * so every player in a room finds the same plates.
  */
 import { nearestImage } from '../../../shared/wrap'
-import type { Terrain } from '../Terrain'
+import type { Terrain, TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from '../terrain/generate'
 
 /** The Fire world's look index (regionalGeology.ts LOOK_KALRAITH). */
@@ -22,12 +22,24 @@ export const SITE_PLATES = 4
 export const ROW_STEP = 3.3
 /** Metres a site keeps from the world's seam, so its colliders never need re-seating. */
 const SEAM_MARGIN = 160
-/** A circle round a whole row, for anything that should drive or walk round it. */
-export const SITE_RADIUS = ((SITE_PLATES - 1) / 2) * ROW_STEP + PLATE_HALF + 1.5
 
 export type ChimeTerrain = Pick<Terrain, 'heightAt' | 'surfaceAt' | 'liquidLevelAt' | 'lookIndex' | 'onRegenerate'> & { readonly data?: TerrainData }
 
 export interface ChimeSite { x: number; y: number; z: number; yaw: number; plates: { x: number; y: number; z: number }[] }
+
+/** Radius that covers a plate's rounded corners, for steering close by. */
+const PLATE_REACH = 1.5
+/** What planning a route adds to that, so a bot gives the row room. */
+const ROUTE_ROOM = 1.3
+
+/**
+ * Every plate as an obstacle. Bots read two lists: `route` for the planner's coarse map, and the
+ * solid shapes themselves for steering close by, where the bot adds its own width.
+ */
+export function chimeObstacles(terrain: ChimeTerrain, use: 'route' | 'steer'): TerrainStaticObstacle[] {
+  const radius = PLATE_REACH + (use === 'route' ? ROUTE_ROOM : 0)
+  return chimeSites(terrain).flatMap(site => site.plates.map(p => ({ x: p.x, z: p.z, radius, topY: p.y + 2.2 })))
+}
 
 /** One search a world: the drawing and the terrain's obstacle list both ask. */
 const found = new WeakMap<TerrainData, ChimeSite[]>()
