@@ -61,6 +61,17 @@ describe('Shard Crown (#542)', () => {
     }
   })
 
+  it('ends a blade on a raised deck inside the deck, at every level of detail', () => {
+    const [b] = blades(generateWorldSpaceBase('shard-crown', 0, 42)), y = 12
+    for (const lod of LODS) {
+      let low = Infinity
+      const mesh = { addBeam() {}, addTri: (_role: string, ...corners: number[][]) => { for (const c of corners.slice(0, 3)) low = Math.min(low, c[1]) } }
+      emitShard(mesh as unknown as Parameters<typeof emitShard>[0], { ...b, y }, lod, () => 0)
+      expect(low, `level ${lod}`).toBeLessThan(y)
+      expect(low, `level ${lod}`).toBeGreaterThan(y - 2)
+    }
+  })
+
   it('makes every blade solid', () => {
     const plan = generateWorldSpaceBase('shard-crown', 0, 42)
     const bare = { ...plan, primitives: plan.primitives.filter(p => p.kind !== 'shard') }
