@@ -148,7 +148,7 @@ describe('Wave 36B compile-time terrain & sky shader pruning (#151/#445)', () =>
     }
   })
 
-  it('prunes ice halos, uses Loop(2) meteors, masks liquid media, and trims Mobile Milky Way with zero Mobile 2<->3 sky recompiles', () => {
+  it('prunes ice halos, draws meteors in one loop, masks liquid media, and trims Mobile Milky Way with zero Mobile 2<->3 sky recompiles', () => {
     for (const planet of ['archipelago', 'volcanic', 'alpine'] as const) {
       applyPlanet(planet, 4)
       setProfileLevel(1, 2)
@@ -165,7 +165,7 @@ describe('Wave 36B compile-time terrain & sky shader pruning (#151/#445)', () =>
         const key3 = (sky.material as T.Material).customProgramCacheKey?.()
         expect(key3).toBe(key2)
 
-        // Single meteorStreakF16 call site inside Loop(2)
+        // Single meteorStreakF16 call site, inside the loop
         expect((wgsl2.match(/\bmeteorStreakF16\s*\(/g) ?? []).length).toBe(2) // 1 definition + 1 call inside loop
 
         // Mobile lean Milky Way emits 8 galacticNoise3F16 calls (2-octave fbm) instead of 10

@@ -1,4 +1,5 @@
-import { defineParam, params, type LobbySettingsGroup } from '../../shared/params'
+import { defineParam, params, voiceVolume, type LobbySettingsGroup } from '../../shared/params'
+import { rememberSettings } from '../core/rememberedSettings'
 import { localStore } from '../core/safeStorage'
 import { deviceClassSync } from '../core/device'
 
@@ -143,3 +144,11 @@ export const caveShapeEcho = defineParam({ id: 'audio.caveShape', label: 'Caves 
  * overtone shimmer and the brightening of its inlay light (MonumentSystem.ts). 0 keeps it still.
  */
 export const landmarkAnswer = defineParam({ id: 'audio.landmarkAnswer', label: 'Landmark answer strength', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+
+// Mute music and every volume a player can move survive a reload (#975). A new volume joins this list.
+rememberSettings([
+  musicMuted, masterVolume, musicVolume, effectsVolume, engineVolume, dirtVolume, slipVolume, windVolume,
+  worldVolume, cuesVolume, remoteVolume, voiceVolume,
+  splashVolume, footstepVolume, impactVolume, scrapeVolume, landmarkVolume, baseHumVolume, wildlifeVolume,
+  leadVolume, leadDaylight, leadLobby,
+])

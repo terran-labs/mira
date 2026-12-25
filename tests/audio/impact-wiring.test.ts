@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GameAudio } from '../../src/audio'
 import { ContactLimiter, CrashWatcher, ScrapeVoice, synthImpact } from '../../src/audio/Impacts'
+import { resetHaptics } from '../../src/audio/haptics'
 
 vi.mock('../../src/audio/Impacts', async (original) => ({
   ...await original<typeof import('../../src/audio/Impacts')>(),
@@ -49,6 +50,21 @@ describe('production crash routing', () => {
     audio.fixedUpdate(); velocity.x = 0; audio.fixedUpdate()
     expect(synthImpact).toHaveBeenCalledTimes(1)
     expect(vi.mocked(synthImpact).mock.calls[0][2].kind).toBe('snow')
+  })
+  // Muting stops the audio clock. The first blow then silenced every later one for good (#851).
+  it('still feels a crash after a landing with the sound muted', () => {
+    const vibrate = vi.fn(() => true); vi.stubGlobal('navigator', { vibrate }); resetHaptics()
+    const wall = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      const { audio, vehicle, velocity } = fixture()
+      audio.context.state = 'suspended'
+      audio.fixedUpdate()
+      vehicle.landedThisStep = true; audio.fixedUpdate(); vehicle.landedThisStep = false
+      expect(vibrate).toHaveBeenCalledTimes(1)
+      for (let step = 0; step < 60; step++) audio.fixedUpdate()
+      wall.mockReturnValue(2000); velocity.x = 0; audio.fixedUpdate()
+      expect(vibrate).toHaveBeenCalledTimes(2)
+    } finally { wall.mockRestore(); vi.unstubAllGlobals() }
   })
   it('stays quiet while zorbed, paused or in the lobby', () => {
     for (const state of ['zorb', 'paused', 'lobby']) {
