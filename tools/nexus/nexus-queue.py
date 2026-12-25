@@ -216,7 +216,7 @@ def jobs(folder):
             found.append(json.loads(p.read_text()))
         except FileNotFoundError:
             pass  # it moved on while we were looking
-    return sorted(found, key=lambda j: j['added'])
+    return sorted(found, key=lambda j: j.get('added', 0))
 
 
 def ended(seconds):
@@ -351,6 +351,17 @@ def change(jid, without=(), **more):
     return True
 
 
+def writes_to(job):
+    """The folder in ~/mira-out that a job writes, or None. A before and after pair is easily queued under one name, and two that ran side by side
+    left two equal archives of which nobody could say what showed which commit (join-night-863, 25 December 2026)."""
+    return job.get('name') or None if job.get('type') in ('capture', 'film', 'run', 'cost') else None
+
+
+def folders_in_use(but=None):
+    """The folders that running jobs write, here or on another Mac, except that of the job `but`."""
+    return {writes_to(j) for j in jobs(RUNNING) if j.get('id') != but} - {None}
+
+
 def taken(job, on='here'):
     """Take a waiting job out of the line to start it, here or `away`. Its record is read again: somebody may have changed
     it since the worker read the line, and the older one must not be written over that. False when it is gone, or when it
@@ -362,7 +373,7 @@ def taken(job, on='here'):
     now, was = json.loads((RUNNING / f"{job['id']}.json").read_text()), alone(job)
     job.clear()
     job.update(now)
-    if job.get('away' if on == 'here' else 'here') or waits_for_night(job) or alone(job) and not was:
+    if job.get('away' if on == 'here' else 'here') or waits_for_night(job) or alone(job) and not was or writes_to(job) in folders_in_use(but=job['id']):
         wait_again(job)
         return False
     return True
@@ -614,6 +625,9 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
     if kind == 'run' and not may_be_fast(job):
         print(f'this run asks for {asks(job):.0f} s, so it waits in the ordinary line. With --limit {FAST_ASKS_S} or less it could take the fast lane' if asks(job) > FAST_ASKS_S
               else f'{several(job)} starts several programs side by side, so this run waits in the ordinary line. With && between them and no lone & it could take the fast lane', file=sys.stderr)
+    twin = next((j['id'] for d in (RUNNING, WAITING) for j in jobs(d) if writes_to(job) and writes_to(j) == writes_to(job) and j['id'] not in (replaces, *(o['id'] for o in older))), None)
+    if twin:
+        print(f"{twin} writes ~/mira-out/{job['name']} too, so the two run one after the other. Compare their archives, ~/mira-queue/results/<id>.tgz, and not that folder. A name for each, such as {job['name']}-before, lets them run together", file=sys.stderr)
     if waits_for_night(job):
         why = '' if night or alone(job) else f' (it asks for {asks(job):.0f} s; {LONG_S} or less runs by day and is stopped there)'
         print(f'a long measurement, so it is held until midnight and starts before 7:00{why}. No mark lifts that. If the branch moves on before then it is skipped as stale: add it again, or add it with --base', file=sys.stderr)
@@ -1105,6 +1119,29 @@ def tell_ended(since=None, most_lines=200):
     print(json.dumps({'cursor': since}))
 
 
+def before(folder, began):
+    """What lay in this folder before the job began: an earlier job of the same name wrote it, perhaps on another commit. By the time that nobody
+    can set (ctime): a copy that keeps the date of its original still counts as this job's own."""
+    found = set()
+    for d, folders, files in os.walk(folder):
+        for p in (os.path.join(d, n) for n in folders + files):
+            try:
+                if (os.path.islink(p) or not os.path.isdir(p)) and os.lstat(p).st_ctime < began:
+                    found.add(os.path.relpath(p, folder))
+            except FileNotFoundError:
+                pass  # it went while we were looking
+    return found
+
+
+def apart(m, older):
+    """For the archive: what an earlier job left goes under `earlier`, so a picture that this one failed to make is never taken for its own."""
+    if m.name[4:] in older:
+        m.name = 'earlier' + m.name[3:]
+        if m.islnk():  # another name of the same file, so that one has moved there too
+            m.linkname = 'earlier' + m.linkname[3:]
+    return m
+
+
 def finish(job, log, rc, note='', ended_by=None):
     job.update(rc=rc, finished=time.time())
     text = Path(log).read_text(errors='replace') if log and Path(log).exists() else note
@@ -1112,12 +1149,17 @@ def finish(job, log, rc, note='', ended_by=None):
         text = text.rstrip('\n') + '\n' + load_note(job, text) + '\n'
     # What to send home: the log, and the folder the capture or cost run says it wrote.
     kept = re.findall(r'^NEXUS (?:CAPTURE|COST) .*out=(\S+)$', text, re.M)
+    older = before(kept[-1], job.get('started', 0)) if kept else set()
+    if older and log and Path(log).exists():
+        say = f'{len(older)} files lay in this folder before the job began, such as {min(older)}. In the archive they are under earlier/ and not under out/: this job did not write them\n'
+        text = re.sub(r'(?m)^(?=NEXUS (?:CAPTURE|COST) .*out=\S+$)', lambda _: say, text, count=1)
+        Path(log).write_text(text)
     with tarfile.open(RESULTS / f"{job['id']}.part", 'w:gz') as tar:
         if log and text:
             tar.add(log, arcname='log.txt')
         for folder in kept[-1:]:
             if Path(folder).is_dir():
-                tar.add(folder, arcname='out')
+                tar.add(folder, arcname='out', filter=lambda m: apart(m, older))
     os.replace(RESULTS / f"{job['id']}.part", RESULTS / f"{job['id']}.tgz")
     (RESULTS / f"{job['id']}.txt").write_text('\n'.join(text.strip().splitlines()[-40:] + [f"rc={rc}"]) + '\n')
     put(DONE / f"{job['id']}.json", job)
@@ -1457,6 +1499,8 @@ def work(hours, memory):
                     elif not night_left():
                         never_calm(j)
             order = [j for j in order if not j.get('away') and not waits_for_night(j)]  # those for another Mac are none of this worker's business
+            written = folders_in_use()
+            order = [j for j in order if writes_to(j) not in written]  # it goes when the one that writes there has ended, and holds up nobody till then
             by, why = holds(box)
             short = nexus_space.stops(stopped=bool(short), up=time.time() - begun)
             nexus_space.news(short, len(kinds), len(order), append_end)

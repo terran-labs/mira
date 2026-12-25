@@ -219,7 +219,8 @@ def missing(held, archive):
     try:
         with tarfile.open(archive) as tar:
             for m in tar:  # to the end, whatever is found: the checksum of the whole comes last
-                p = left.get(m.name[4:]) if m.name.startswith('out/') else None
+                where, _, name = m.name.partition('/')  # `earlier` holds what lay in the folder before that job began
+                p = left.get(name) if where in ('out', 'earlier') else None
                 if p is None:
                     continue
                 if m.issym():
@@ -235,7 +236,7 @@ def missing(held, archive):
                 else:
                     same = False  # a hard link inside the archive too: rare, and then the folder stays
                 if same:
-                    del left[m.name[4:]]
+                    del left[name]
             while tar.fileobj.read(1 << 20):
                 pass
     except (OSError, EOFError, zlib.error, tarfile.TarError, ValueError) as e:
