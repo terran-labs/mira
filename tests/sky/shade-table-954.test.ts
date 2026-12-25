@@ -6,7 +6,8 @@
  *  - a player who has not turned it on pays for it: another shader, a table, or the land's shadow swept every
  *    few frames at the levels with the least to spare;
  *  - the air is shaded twice, by the sky's own steps and by the table, so a level step darkens the sky;
- *  - the shadow in the sky stays where it was while the player drives on or the sun moves;
+ *  - the shadow in the sky stays where it was while the player drives on or the sun moves, in all of the table or in one band;
+ *  - a fast drive on a slow machine pays for the whole table on every frame;
  *  - a teleport or a first dawn stops the game while the whole sweep is worked out in one frame.
  */
 import { afterEach, describe, expect, it } from 'vitest'
@@ -19,9 +20,10 @@ import { createEnvironment } from '../../src/world/Environment'
 import { applyPlanet } from '../../src/world/planets'
 import type { Terrain } from '../../src/world/Terrain'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
-import { SHADE_TABLE_MOVE, SkyViewLut, type SkyTableKind } from '../../src/world/sky/SkyViewLut'
+import { SHADE_TABLE_BANDS, SHADE_TABLE_CUT, SHADE_TABLE_MOVE, SkyViewLut, type SkyTableKind } from '../../src/world/sky/SkyViewLut'
 import { atmoShade, setAtmoShadeMaps } from '../../src/world/sky/atmoNodes'
 import { atmoLive } from '../../src/world/sky/planetaryAtmo'
+import { SKY_VIEW_LUT_HEIGHT } from '../../src/world/sky/skyViewLutMath'
 import { skyPaintedDeck, skyShadeTable } from '../../src/world/sky/skyParams'
 import { createSkyShade } from '../../src/world/weather/skyShade'
 import { SHADE_CELLS, sampleShadeGround } from '../../src/world/weather/terrainShade'
@@ -96,31 +98,34 @@ describe('the shade table in the sky\'s shader', () => {
   })
 })
 
-describe('drawing the shade table', () => {
-  /** A renderer that draws nothing: every method it is asked for answers null. */
-  const renderer = () => new Proxy({ autoClear: true } as Record<string | symbol, unknown>, { get: (own, name) => name in own ? own[name] : () => null }) as unknown as THREE.WebGPURenderer
-  /** The kinds of value the sky itself hands over (AlienSkyMesh). A tint is a vector: a colour has no x, y or z, and a table is not drawn from what is not a number. */
-  const table = (kind: SkyTableKind) => new SkyViewLut({
-    sunDirection: { value: new THREE.Vector3(0.5, 0.5, 0.7).normalize() },
-    mieDirectionalG: { value: 0.76 },
-    mieParams: { value: new THREE.Vector4(1, 1, 1, 1) },
-    glowTint: { value: new THREE.Vector3(1, 1, 1) },
-    duskTint: { value: new THREE.Vector3(1, 1, 1) },
-    sunTerms: { value: new THREE.Vector4(1, 1, 1, 1) },
-    gradePlanetarySky: ray => ray.light,
-  }, kind)
+/** A renderer that draws nothing: every method it is asked for answers null, but those given it. */
+const renderer = (given: Record<string, unknown> = {}) => new Proxy({ autoClear: true, ...given } as Record<string | symbol, unknown>, { get: (own, name) => name in own ? own[name] : () => null }) as unknown as THREE.WebGPURenderer
+/** The kinds of value the sky itself hands over (AlienSkyMesh). A tint is a vector: a colour has no x, y or z, and a table is not drawn from what is not a number. */
+const table = (kind: SkyTableKind) => new SkyViewLut({
+  sunDirection: { value: new THREE.Vector3(0.5, 0.5, 0.7).normalize() },
+  mieDirectionalG: { value: 0.76 },
+  mieParams: { value: new THREE.Vector4(1, 1, 1, 1) },
+  glowTint: { value: new THREE.Vector3(1, 1, 1) },
+  duskTint: { value: new THREE.Vector3(1, 1, 1) },
+  sunTerms: { value: new THREE.Vector4(1, 1, 1, 1) },
+  gradePlanetarySky: ray => ray.light,
+}, kind)
 
+describe('drawing the shade table', () => {
   it('happens when the player, the shade or the weather moves, and not on a still frame', () => {
     const on = atmoLive.on, shade = { ...atmoShade }, map = new THREE.DataTexture(new Uint8Array(4), 1, 1), cover = new THREE.DataTexture(new Uint8Array(4), 1, 1)
     atmoLive.on = 1
     Object.assign(atmoShade, { table: 1, blend: 1, camX: 0, camZ: 0, cloud: 0.4 })
     setAtmoShadeMaps(map, cover)
-    const moves: [string, () => void][] = [
-      ['the player drove on', () => { atmoShade.camX += SHADE_TABLE_MOVE * 2 }],
-      ['the shade glides to its latest sweep', () => { atmoShade.blend = 0.5 }],
-      ['a sweep was shown', () => { map.needsUpdate = true }],
-      ['the clouds were laid out again', () => { cover.needsUpdate = true }],
-      ['more of the sky clouded over', () => { atmoShade.cloud = 0.6 }],
+    // What the drive brings is followed in bands; a jump is drawn whole, or one part of the sky would show it before another.
+    const moves: [string, () => void, number][] = [
+      ['the player drove on', () => { atmoShade.camX += SHADE_TABLE_MOVE * 2 }, SHADE_TABLE_BANDS],
+      ['the shade glides to its latest sweep', () => { atmoShade.blend = 0.5 }, SHADE_TABLE_BANDS],
+      ['a sweep was shown', () => { map.needsUpdate = true; atmoShade.blend = 0; atmoShade.landTop += 5 }, SHADE_TABLE_BANDS],
+      ['a sweep was shown at once', () => { map.needsUpdate = true; atmoShade.blend = 1 }, 1],
+      ['the clouds were laid out again', () => { cover.needsUpdate = true }, 1],
+      ['more of the sky clouded over', () => { atmoShade.cloud = 0.6 }, 1],
+      ['the player was put down elsewhere', () => { atmoShade.camZ += SHADE_TABLE_CUT * 2 }, 1],
     ]
     const shaded = [table('shade'), table('shadedSky')], sky = table('sky')
     try {
@@ -133,10 +138,15 @@ describe('drawing the shade table', () => {
         t.update(renderer())
         expect(t.stats.renders, t.kind).toBe(1)
       }
-      for (const [i, [what, move]] of moves.entries()) {
+      for (const [what, move, draws] of moves) {
+        const before = shaded.map(t => ({ ...t.stats }))
         move()
-        for (const t of all) { t.update(renderer()); t.update(renderer()) }
-        for (const t of shaded) expect(t.stats.renders, `${t.kind}: ${what}`).toBe(i + 2)
+        for (const t of all) for (let frame = 0; frame < SHADE_TABLE_BANDS + 2; frame++) t.update(renderer())
+        for (const [i, t] of shaded.entries()) {
+          expect(t.stats.renders - before[i].renders, `${t.kind}: ${what}`).toBe(draws)
+          // All of the table, once.
+          expect(t.stats.rows - before[i].rows, `${t.kind}: ${what}`).toBe(SKY_VIEW_LUT_HEIGHT)
+        }
         // The shipped table holds no shade: none of this may cost it a draw.
         expect(sky.stats.renders, what).toBe(1)
       }
@@ -150,6 +160,48 @@ describe('drawing the shade table', () => {
       expect(night.stats.renders).toBe(drawn)
     } finally {
       for (const t of [...shaded, sky]) t.dispose()
+      setAtmoShadeMaps(null, null)
+      Object.assign(atmoShade, shade)
+      atmoLive.on = on
+      map.dispose(); cover.dispose()
+    }
+  })
+})
+
+describe('the shade table on a drive', () => {
+  it('never costs a frame more than its share, and once the player stops every part of it is from where they stopped', () => {
+    const on = atmoLive.on, shade = { ...atmoShade }, map = new THREE.DataTexture(new Uint8Array(4), 1, 1), cover = new THREE.DataTexture(new Uint8Array(4), 1, 1)
+    atmoLive.on = 1
+    Object.assign(atmoShade, { table: 1, blend: 1, camX: 0, camZ: 0 })
+    setAtmoShadeMaps(map, cover)
+    const t = table('shade')
+    /** Where the camera stood when each row was last drawn. */
+    const drawnAt = new Array<number>(SKY_VIEW_LUT_HEIGHT).fill(NaN)
+    const update = () => {
+      let rows = 0
+      t.update(renderer({ render: () => {
+        const { scissor, scissorTest } = t.target, from = scissorTest ? scissor.y : 0, count = scissorTest ? scissor.w : SKY_VIEW_LUT_HEIGHT
+        drawnAt.fill(atmoShade.camX, from, from + count)
+        rows += count
+      } }))
+      return rows
+    }
+    try {
+      expect(update()).toBe(SKY_VIEW_LUT_HEIGHT)
+      // Metres a frame: a crawl, a fast drive at 60 frames a second, and a faster one on a machine that manages 30.
+      for (const pace of [0.05, 0.5, 2]) {
+        for (let frame = 0; frame < 50; frame++) {
+          atmoShade.camX += pace
+          expect(update(), `${pace} m a frame`).toBeLessThanOrEqual(SKY_VIEW_LUT_HEIGHT / SHADE_TABLE_BANDS)
+        }
+        for (let frame = 0; frame < 2 * SHADE_TABLE_BANDS; frame++) update()
+        expect(update(), `${pace} m a frame, stopped`).toBe(0)
+        for (const x of drawnAt) expect(Math.abs(atmoShade.camX - x)).toBeLessThan(SHADE_TABLE_MOVE)
+        // Nothing drawn into the table afterwards may be cut to the last band.
+        expect(t.target.scissorTest).toBe(false)
+      }
+    } finally {
+      t.dispose()
       setAtmoShadeMaps(null, null)
       Object.assign(atmoShade, shade)
       atmoLive.on = on
