@@ -19,7 +19,7 @@ import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
 import { clipmapNodes } from '../water/clipmap'
-import { waterSceneCopy } from '../water/refraction'
+import { WATER_MARK, waterSceneCopy } from '../water/refraction'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
 import { ZONE_WIND } from './elevationZones'
@@ -379,7 +379,7 @@ export function createLeadEdgeMaterial(): THREE.MeshStandardNodeMaterial {
   material.roughnessNode = mix(mix(float(0.18), float(0.6), snow), float(0.3), shelf)
   // Under water that reads the frame copy the shelf says that it is one, in the copy's alpha: the lead's water hides the
   // ice (LEAD_LIP) and nothing else, so a hull or a whale over it stays as clear as in any water (#501).
-  if (resolvedQualityProfile() === 'desktop') material.outputNode = vec4(output.rgb, float(1).sub(shelf.mul(waterSceneCopy)))
+  if (resolvedQualityProfile() === 'desktop') material.outputNode = vec4(output.rgb, mix(float(1), float(WATER_MARK), shelf.mul(waterSceneCopy)))
   return material
 }
 let currentPlan: LeadPlan | null = null
