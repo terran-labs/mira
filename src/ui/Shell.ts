@@ -2592,8 +2592,10 @@ export class Shell implements System {
     }
     if (notice.parentElement !== this.bottomStack) this.bottomStack.append(notice)
     notice.hidden = false
+    // The lobby's player count steps aside while the notice stands over it (room-notice.css).
+    this.element.classList.add('has-room-notice')
     clearTimeout(this.roomNoticeTimer); this.roomNoticeSeen?.abort()
-    const expire = () => { this.roomNoticeTimer = setTimeout(() => { notice.hidden = true }, 20000) }
+    const expire = () => { this.roomNoticeTimer = setTimeout(() => { notice.hidden = true; this.element.classList.remove('has-room-notice') }, 20000) }
     if (!untilSeen) { expire(); return }
     const seen = this.roomNoticeSeen = new AbortController()
     for (const type of ['pointermove', 'pointerdown', 'keydown']) {

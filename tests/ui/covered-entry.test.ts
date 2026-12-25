@@ -234,7 +234,7 @@ it('keeps the ejected notice up until the player is back to read it', () => {
   const win = new EventTarget(), notice = { hidden: true, setAttribute() {}, replaceChildren() {}, append() {}, parentElement: null }
   vi.stubGlobal('window', win)
   vi.stubGlobal('document', { createElement: () => ({}) })
-  const shell = Object.assign(Object.create(Shell.prototype), { roomNotice: notice, bottomStack: { append() {} } }) as Shell
+  const shell = Object.assign(Object.create(Shell.prototype), { roomNotice: notice, bottomStack: { append() {} }, element: { classList: { add() {}, remove() {} } } }) as unknown as Shell
   shell.showRoomNotice('You were ejected.', [], true)
   vi.advanceTimersByTime(600_000)
   expect(notice.hidden).toBe(false)
