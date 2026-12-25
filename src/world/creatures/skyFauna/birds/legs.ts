@@ -43,10 +43,9 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
   }
   part(ctx, foot, 'Toes', fixed(root, foot), (s,tier) => {
     if (tier) {
-      // At distance keep the foot's reach and spend its small cross
-      // sections on the outline of the inner flight feathers instead.
-      const toes = [[-.066,-.019,0,.002],[0,0,0,.012,.029],[.088,-.02,0,.002]]
-      s.loft(tier === 2 ? [toes[0],toes[2]] : toes,plum.leg,{ rings: tier === 2 ? 3 : 5, steps: 1 })
+      // Keep the middle ring on the ankle even at the far level.
+      s.loft([[-.066,-.019,0,.002],[0,0,0,.012,.029],[.088,-.02,0,.002]],plum.leg,
+        { rings: tier === 2 ? 3 : 5, steps: 1 })
       return
     }
     for (const i of [-1,0,1,2]) {

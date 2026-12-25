@@ -83,7 +83,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
         v.y += .012*(1-side*f)
         const chord = (.045-v.x)/.249
         return plum.wing(.083+.076*side*f,chord,top).multiplyScalar(1-.13*chord)
-      },{ rings: [10,6,4][tier], steps: 1, fixedUp: [0,1,0] })
+      },{ rings: [10,6,3][tier], steps: 1, fixedUp: [0,1,0] })
     })
   }
 
