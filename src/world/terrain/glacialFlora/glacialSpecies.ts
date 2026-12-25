@@ -27,7 +27,8 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     pigment: number[] = [],
     glow: number[] = [],
     tissue: number[] = [],
-    index: number[] = []
+    index: number[] = [],
+    seams: [number, number][] = []
   function patch(nx: number, ny: number, point: (u: number, v: number) => Sample) {
     for (let j = 0; j <= ny; j++)
       for (let i = 0; i <= nx; i++) {
@@ -60,6 +61,8 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     steps: number,
     upright = false,
   ) {
+    const first = pos.length / 3
+    for (let j = 0; j <= steps; j++) seams.push([first + j * (sides + 1), first + j * (sides + 1) + sides])
     patch(sides, steps, (u, t) => {
       const axis = path(t + 0.001)
         .sub(path(t - 0.001))
@@ -248,6 +251,15 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
   for (const [name, data] of Object.entries({ position: pos, pigment, glow, tissue }))
     geo.setAttribute(name, new T.Float32BufferAttribute(data, name === 'tissue' ? 4 : 3))
   geo.computeVertexNormals()
+  // A limb's first and last columns are the same line of bark, but each only sees the faces on its own side, so the
+  // light broke there: a hard line up the trunk (#1067). Both take the shared normal.
+  const normal = geo.getAttribute('normal')
+  const one = new V(), other = new V()
+  for (const [a, b] of seams) {
+    one.fromBufferAttribute(normal, a).add(other.fromBufferAttribute(normal, b)).normalize()
+    normal.setXYZ(a, one.x, one.y, one.z)
+    normal.setXYZ(b, one.x, one.y, one.z)
+  }
   geo.computeBoundingBox()
   return geo
 }

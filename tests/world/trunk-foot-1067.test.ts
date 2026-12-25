@@ -94,6 +94,21 @@ describe('trunks rooted in the ground (#1067)', () => {
     }
   })
 
+  // Bug: the light broke where an ice trunk's bark closes on itself, a hard line up the foot at night.
+  it('lights an ice trunk without a line where its bark closes', () => {
+    const tree = buildGlacialVariants().find((v) => v.kind === 'bristlecone')!
+    for (const [geometry, ring, rows] of [[tree.hero, 29, 24], [tree.mid, 15, 13], [tree.far, 7, 7]] as const) {
+      const at = geometry.getAttribute('position'), normal = geometry.getAttribute('normal')
+      const [a, b] = [new THREE.Vector3(), new THREE.Vector3()]
+      for (let j = 0; j < rows; j++) {
+        const [first, last] = [j * ring, j * ring + ring - 1]
+        expect(a.fromBufferAttribute(at, first).distanceTo(b.fromBufferAttribute(at, last))).toBeLessThan(1e-4)
+        expect(a.fromBufferAttribute(normal, first).angleTo(b.fromBufferAttribute(normal, last))).toBeLessThan(1e-3)
+        expect(a.length()).toBeCloseTo(1, 3)
+      }
+    }
+  })
+
   const layerSets: Record<string, FootLayers> = {
     trees: { alpine: true, badlands: true, shore: true }, glacial: { glacial: true }, fire: { fire: true }, shore: { shore: true },
   }
