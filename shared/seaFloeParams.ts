@@ -44,8 +44,9 @@ export const seaFloeMassShare = defineParam({ ...P, id: 'sea.floes.massShare', l
  * friction of hulls, skids and Zorbs (`surface.friction.seaIce`). Both hold a braked vehicle on a
  * slope of 20 degrees and more, so a slab that only leaned would never shed one: as a slab tips,
  * meltwater sheets across it and everything lets go. Level, a floe holds like the ice sheet (#1277).
+ * At 0.06 a tipped slab has the tyre grip it had before the sheet's went from 0.35 to 0.90 (0.15 of that).
  */
-export const seaFloeSlick = defineParam({ ...P, id: 'sea.floes.slick', label: 'Tyre grip on a tipped floe (share of ice grip)', default: 0.15, min: 0.02, max: 1, step: 0.01 })
+export const seaFloeSlick = defineParam({ ...P, id: 'sea.floes.slick', label: 'Hold on a tipped floe (share of sea ice\'s)', default: 0.06, min: 0.02, max: 1, step: 0.01 })
 /** The lean, degrees, at which a floe starts to lose its grip. */
 export const seaFloeSlickFrom = defineParam({ ...P, id: 'sea.floes.slickFrom', label: 'Floe lean where grip starts to go (deg)', default: 1.5, min: 0, max: 15, step: 0.5 })
 /** The lean, degrees, at which the grip is down to `sea.floes.slick`. */
