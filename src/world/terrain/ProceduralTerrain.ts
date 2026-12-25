@@ -95,8 +95,8 @@ import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { HeightSampler, sealSeam } from './sampler'
 import { currentSculpt, sculptKey, type SculptStamp } from './sculpt'
-import { currentKeepOut, currentScatter, keepOutKey, scatterKey } from './scatter'
-import { currentPaths, hasPaths, pathsKey, pathTuning, type PlayerPaths } from './playerPaths'
+import { currentKeepOut, currentScatter, keepOutKey, scatterKey, type KeepOut, type ScatterStamp } from './scatter'
+import { NO_PATHS, currentPaths, hasPaths, pathsKey, pathTuning, type PlayerPaths } from './playerPaths'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
 
 /** A landlocked world's sea, metres: under any ground or carve. */
@@ -189,6 +189,18 @@ export function configureWorldWater(size: number, seed: number): void {
 export function waterLevelMapWanted(flowsAreLava: boolean, waterSea: boolean, inland: boolean): boolean {
   return waterSea || (!flowsAreLava && inland)
 }
+
+/** Everything made by hand that a world is generated with: shaped ground, roads and rivers, painted plants, and the pieces plants keep off. */
+export interface HandWork {
+  readonly sculpt: readonly SculptStamp[]
+  readonly paths: PlayerPaths
+  readonly scatter: readonly ScatterStamp[]
+  readonly keepOut: readonly KeepOut[]
+}
+/** A world as its seed makes it. */
+export const NO_HAND_WORK: HandWork = { sculpt: [], paths: NO_PATHS, scatter: [], keepOut: [] }
+/** What the world now in the parameters is made with. */
+const handWork = (): HandWork => ({ sculpt: currentSculpt(), paths: currentPaths(), scatter: currentScatter(), keepOut: currentKeepOut() })
 
 export class ProceduralTerrain implements Terrain {
   /** Side of the current tile in metres. Changes with the planet size setting. */
@@ -1223,8 +1235,8 @@ export class ProceduralTerrain implements Terrain {
     return this.worker
   }
   /** A world is its seed, its settings, any ground the player shaped by hand (sculpt.ts), any roads and rivers they laid (playerPaths.ts) and any plants they painted (scatter.ts). */
-  private static key(seed: number, settings: TerrainSettings): string {
-    return `${ProceduralTerrain.groundKey(seed, settings)}${scatterKey(currentScatter())}${keepOutKey(currentKeepOut())}`
+  private static key(seed: number, settings: TerrainSettings, work = handWork()): string {
+    return `${ProceduralTerrain.groundKey(seed, settings, work.sculpt, work.paths)}${scatterKey(work.scatter)}${keepOutKey(work.keepOut)}`
   }
   /** The part of it that decides the heights: not the plants. */
   private static groundKey(seed: number, settings: TerrainSettings, sculpt = currentSculpt(), laid = currentPaths()): string {
@@ -1242,12 +1254,14 @@ export class ProceduralTerrain implements Terrain {
    * at the tap on a planet, so the heights are ready by the time the dive reaches the air.
    * A later rebuild for the same seed and settings uses the result instead of generating.
    * The worker builds the far RTIN chunks in the same job (#762), so they arrive with the heights.
+   * `work`: what was made there by hand. Unsaid, it is what the world being played is made with, so
+   * whoever prepares another world says it: this one's would be asked for, and never used (#993).
    */
-  prepare(seed: number, settings: TerrainSettings = currentTerrainSettings()): Promise<void> {
+  prepare(seed: number, settings: TerrainSettings = currentTerrainSettings(), work = handWork()): Promise<void> {
     // An Alpine world's trees: paint the needle atlas and grow the variants in their own worker
     // meanwhile (coniferPrep.ts); the rebuild waits for them briefly before planting.
     if (alpineLandscapeEnabled({ settings })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
-    const key = ProceduralTerrain.key(seed, settings)
+    const key = ProceduralTerrain.key(seed, settings, work)
     if (this.prepared.has(key)) return Promise.resolve()
     const known = this.preparing.get(key)
     if (known) return known
@@ -1260,7 +1274,7 @@ export class ProceduralTerrain implements Terrain {
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
       // that could not run or went silent is not used again.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, currentSculpt(), currentPaths(), currentScatter(), currentKeepOut()).then(result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, work.sculpt, work.paths, work.scatter, work.keepOut).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
@@ -1386,6 +1400,9 @@ export class ProceduralTerrain implements Terrain {
 
   private *rebuildSteps(token: number): Generator<SliceStep> {
     const superseded = () => token !== 0 && this.building !== token
+    // Overtaken in the frame it was asked in, as build mode's own ask does to a change of world: the
+    // heights prepared for this ground are the other's to take, or they are all made a second time.
+    if (superseded()) return
     // Each stage is a `mira:terrain ...` user-timing measure, so a frame profile can name it.
     let mark = performance.now()
     const stage = (name: string) => { const now = performance.now(); try { performance.measure(`mira:terrain ${name}`, { start: mark, end: now }) } catch { /* Older engines. */ } mark = now }
@@ -2472,16 +2489,17 @@ export class ProceduralTerrain implements Terrain {
 
   /** The place an arch was found on a world ahead of its rebuild, under everything the search reads. */
   private worldArchFound?: { key: string; site: ArchSite }
-  private static worldArchKey(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea): string {
-    return `${recipe}:${sea.level}:${sea.frozen}:${ProceduralTerrain.key(seed, settings)}`
+  private static worldArchKey(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea, work?: HandWork): string {
+    return `${recipe}:${sea.level}:${sea.frozen}:${ProceduralTerrain.key(seed, settings, work)}`
   }
   /**
    * Hand over the place the far view's worker found for the arch of a world about to be entered, so
    * the rebuild need not search again in the step that swaps the ground (up to 0.2 s, on Ice). It is
-   * used only for that very world: with any other setting or sea the rebuild searches for itself.
+   * used only for that very world: with any other setting or sea the rebuild searches for itself, and
+   * so it does where anything was made by hand, which the far view does not know of.
    */
   offerWorldArch(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea, site: ArchSite): void {
-    this.worldArchFound = { key: ProceduralTerrain.worldArchKey(recipe, seed, settings, sea), site }
+    this.worldArchFound = { key: ProceduralTerrain.worldArchKey(recipe, seed, settings, sea, NO_HAND_WORK), site }
   }
   /** The ground the space bases were last built on. */
   private basesVersion = -1

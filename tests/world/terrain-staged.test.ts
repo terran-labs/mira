@@ -91,8 +91,22 @@ describe('a world rebuilt a step at a time', () => {
       meshes: { updateSteps: () => [] }, trees: { *rebuildSteps() {} }, outcroppings: { *rebuildSteps() {} },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
       ...over,
-    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen'> & { rebuildSteps(token: number): Generator<unknown> }
+    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen'> & { prepared: Map<string, unknown>; rebuildSteps(token: number): Generator<unknown> }
   }
+
+  /**
+   * Build mode asks for its shape in the very frame a world changes (#542), and overtakes that change
+   * before it has begun. The one overtaken once used up the ground prepared for both, and the other
+   * made it all again while the player waited (#993).
+   */
+  it('leaves the ground prepared for it to the rebuild that overtook it', async () => {
+    await initPhysics()
+    const settings = currentTerrainSettings(), t = page({ building: 2 })
+    const { key } = ProceduralTerrain as unknown as { key(seed: number, s: typeof settings): string }
+    t.prepared.set(key(7, settings), { data: structuredClone(sharedTerrain(7, settings, { sealed: true })), seam: 0, ms: 1 })
+    expect(t.rebuildSteps(1).next().done).toBe(true)
+    expect(t.prepared.size).toBe(1)
+  }, 60_000)
 
   /**
    * The ground changes first and the rocks many frames later. A bot that asked in between once had

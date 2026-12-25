@@ -82,7 +82,7 @@ import { MEET_BOAT } from './world/creatures/meet'
 import { readLinkStart } from './world/linkStart'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import type { TerrainData } from './world/terrain/generate'
-import type { ProceduralTerrain } from './world/terrain/ProceduralTerrain'
+import type { HandWork, ProceduralTerrain } from './world/terrain/ProceduralTerrain'
 import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
@@ -1116,6 +1116,22 @@ async function main(): Promise<void> {
    * (`ALPINE_SIERRA_SETTINGS`), as a new Alpine is anywhere else.
    */
   const archFresh = (destination: ArchDestination): boolean => destination.recipe === 'alpine'
+  /**
+   * The room's side of a world's build in the frame a crossing asks for that world: the room just left
+   * holds nothing for it, this player is nobody's builder, and its own room has not answered yet.
+   */
+  const archRoomLeft = {
+    get live(): boolean { return roomBuild.live },
+    isBuilder: false, heldWorld: null, land: () => null, paths: () => null, scatter: () => null, pieces: () => null,
+  }
+  /** What the rebuild of a crossing to `destination` will be made with (the terrain's sources above, as they answer then). */
+  const archHandWork = (destination: ArchDestination): HandWork => {
+    const key = `${destination.recipe}:${destination.seed}:${canonicalNameSeed(destination.recipe)}`
+    return {
+      sculpt: landInPlay(key, 0, archRoomLeft), paths: pathsInPlay(key, 0, archRoomLeft),
+      scatter: scatterInPlay(key, 0, archRoomLeft), keepOut: keepOutFor(key, 0, archRoomLeft),
+    }
+  }
   let archStagedBefore: boolean | undefined
   /** Any rebuild from here is made as it was before the crossing. One under way keeps its budget. */
   const archUnstage = (): void => {
@@ -1137,8 +1153,9 @@ async function main(): Promise<void> {
       const room = archRoom(destination)
       if (room) preconnectRoom(room)
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
-      // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
-      void (terrain as { prepare?: (seed: number, settings: unknown) => Promise<void> }).prepare?.(destination.seed, archWorldSettings(destination))
+      // switch below leaves in the registry, or the rebuild would not find them (archGround.ts), and
+      // with nothing that was shaped or built in the world still being driven in.
+      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), archHandWork(destination))
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
     open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,

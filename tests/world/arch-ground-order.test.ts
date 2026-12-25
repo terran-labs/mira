@@ -22,14 +22,15 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { applyRealHoleOpenings, serializeRealHoleState } from '../../src/world/terrain/caves/realHoles'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
-import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { NO_HAND_WORK, ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SCULPT, setSculptSource } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { Trees } from '../../src/world/terrain/trees'
 import '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
 
-type Ground = Pick<ProceduralTerrain, 'worldArchSite'> & {
+type Ground = Pick<ProceduralTerrain, 'worldArchSite' | 'prepare'> & {
   data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
   reseatWorldArch(): void; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
@@ -134,6 +135,47 @@ describe('world arch ground (#993)', () => {
     expect(page.worldArchAsOffered, 'another seed').toBe(false)
     expect(taken(), 'another seed').toBe(false)
     expect(page.worldArchAsOffered, 'another seed').toBe(false)
+  }, 60_000)
+
+  /**
+   * A driver in a room somebody had shaped had the world ahead prepared with this room's hills in it.
+   * The crossing never found that ground and made its own, so they stood in the arch for all the time
+   * the approach should have saved. And what a room has shaped is not in the picture: nobody is let go on it.
+   */
+  it('ice, driven to from a room somebody has shaped: the ground prepared on the way is taken', async () => {
+    const seed = canonicalSeed('ice'), there = { recipe: 'ice', seed }
+    applyPlanet('ice', seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 2, 'preset')
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const settings = archWorldSettings(there), hill = { t: SCULPT.raise, x: 300, z: 300, r: 40, a: 12 }
+    const place = { pose: { p: [1, 2, 3], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false } as ArchSite
+    const fresh = () => structuredClone(sharedTerrain(seed, settings, { sealed: true }))
+    // A worker that answers at once with that world.
+    const asked: { key: string; sculpt?: unknown }[] = []
+    let answer = (_: Event): void => {}
+    const worker = {
+      addEventListener(type: string, listener: (event: Event) => void) { if (type === 'message') answer = listener },
+      removeEventListener() {},
+      postMessage(message: { key: string; sculpt?: unknown }) { asked.push(message); answer({ data: { key: message.key, data: fresh(), seam: 0, ms: 1 } } as MessageEvent) },
+    }
+    const page = Object.assign(ground(seed, fresh), { terrainWorker: () => worker, generate: () => { throw new Error('the ground was made again') } })
+    try {
+      setSculptSource(() => [hill])
+      await page.prepare(seed, settings, NO_HAND_WORK)
+      expect(asked.map(a => a.sculpt)).toEqual([undefined])
+      page.offerWorldArch('ice', seed, settings, archWorldSea(there), place)
+      // The crossing: the shaped room is left, and the next has not answered.
+      setSculptSource(() => [])
+      const steps = page.rebuildSteps(0)
+      steps.next()
+      steps.next()
+      expect(page.prepared.size).toBe(0)
+      expect(page.worldArchSite()).toBe(place)
+      expect(page.worldArchAsOffered).toBe(true)
+      setSculptSource(() => [hill])
+      expect(page.worldArchAsOffered).toBe(false)
+    } finally { setSculptSource(null) }
   }, 60_000)
 
   /**
