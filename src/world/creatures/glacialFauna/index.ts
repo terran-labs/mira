@@ -28,6 +28,7 @@ import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
 import { freezeMatrix } from '../../staticMatrix'
+import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -477,6 +478,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       batch.sync()
       return
     }
+    // The shade's blue is painted, not lit. As bright as by day it would glow on the night's snow.
+    shadeMaterial.color.setScalar(1 - .95 * skyAccessLight.night)
     let people = worldPeople()
     if (!people.length) {
       if (!frozen || !selfReady) { self.x = eye.x; self.y = eye.y; self.z = eye.z; selfReady = true }
