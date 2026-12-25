@@ -37,7 +37,14 @@ When unpaused and open backlog exists, keep Factory builder capacity continuousl
 
 The owner's standing directive of 25 December 2026 (`ops/DECISIONS.md`): every connected subscription earns its keep.
 
-- **When.** Whenever the coordinator or the factory reads the connected accounts (`get_account_usage`) and an account expires, or a quota window resets, within **3 days** with meaningful capacity unused.
+- **When.** Whenever the coordinator or the factory reads the connected accounts and one of these ends within **3 days** with meaningful capacity unused:
+  1. A weekly or longer quota window resets (`get_account_usage`). Five-hour windows never count.
+  2. A saved reset lapses. The usage screen warns the owner about these.
+  3. A subscription ends.
+
+  `get_account_usage` shows neither saved resets nor the end of a subscription, so those dates come from the owner. Never guess them.
+- **How often.** One card for each account and ending. Reading the usage again is no reason for another.
+- **Which capacity counts.** Only what can still be used before the end. An account marked `unknown` does not count. One marked `out` may be on a hold although most of its week is unused: check whether it still takes work, and name the hold on the card.
 - **What to do.** Reach out to the owner without being asked, on a global Question Card (`update_questions`, `audience: "owner"`), with realistic, high-leverage moonshot ideas that use the capacity before the window ends.
 - **What to pitch.** The owner welcomes three kinds:
   1. High-caliber performance and visual breakthroughs, for example real-time atmospheric GI, volumetric cloud stability, and shader or GPU wins.

@@ -8,7 +8,7 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 
 **Why.** The owner wants full use of every subscription connected here.
 
-**What it changes.** Adds "Proactive quota utilization and moonshots" to `AGENTS.md`, with the full rule in `ops/PROTOCOL.md` section 1. The coordinator added two conditions: each pitch follows a quick read-only audit, and no moonshot branch starts before the owner says yes. To stay under its 12 KiB limit, `AGENTS.md` lost only wording that `ops/PROTOCOL.md`, `src/world/AGENTS.md`, `tools/build-size-check.mjs` and the release notes guide already carry.
+**What it changes.** Adds "Proactive quota utilization and moonshots" to `AGENTS.md`, with the full rule in `ops/PROTOCOL.md` section 1. The coordinator added two conditions: each pitch follows a quick read-only audit, and no moonshot branch starts before the owner says yes. "Resets expiring" is read as both a weekly window that resets and a saved reset that lapses. Review added one card for each ending, and that five-hour windows do not count. To stay under its 12 KiB limit, `AGENTS.md` lost only wording that `ops/PROTOCOL.md`, `src/world/AGENTS.md`, `tools/build-size-check.mjs` and the release notes guide already carry.
 
 ## Thursday 24 December (about 11:46 PM PST): the shared preview and the hourly betas are one flow (`#761`)
 

@@ -12,7 +12,7 @@ Hygiene is enforced by `tests/core/agents-docs-hygiene.test.ts`.
 
 ## Proactive quota utilization and moonshots
 
-When a connected account or quota window ends within 3 days with meaningful capacity unused, audit the codebase briefly (read only) and pitch the owner moonshots on a Question Card. Launch none before a yes (`ops/PROTOCOL.md` section 1).
+When an account, weekly quota window or saved reset ends within 3 days with meaningful capacity unused, audit the codebase briefly (read only) and pitch the owner moonshots on a Question Card. Launch none before a yes (`ops/PROTOCOL.md` section 1).
 
 ## Scoped instructions and reference map
 
