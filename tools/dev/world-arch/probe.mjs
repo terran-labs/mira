@@ -117,6 +117,9 @@ export function between({ from, to }) {
     room: probe.room.filter(inside).map(r => ({ ...r, at: r.at - from })),
     terrain: performance.getEntriesByType('measure').filter(m => m.name.startsWith('mira:terrain ') && m.startTime + m.duration >= from && m.startTime < to)
       .map(m => ({ name: m.name.slice('mira:terrain '.length), at: m.startTime - from, ms: m.duration })),
+    // The game's own trace of its long frames (?hitchTrace=1): each system by the name it was added under.
+    traced: (window.mira?.game?.readLongFrames?.(0).frames ?? []).filter(f => f.startMs + f.intervalMs > from && f.startMs < to)
+      .map(f => ({ at: f.startMs - from, ms: f.intervalMs, loop: f.callbackMs, events: f.events, spans: f.spans.filter(s => s.ms >= 1), browser: f.browserEntries })),
   }
 }
 
@@ -176,9 +179,10 @@ export function describeParts(name, parts, length) {
   const seen = (parts.work ?? []).filter(w => w.kind === 'draw' && w.of > 0), before = seen.filter(w => w.waiting), after = seen.filter(w => !w.waiting)
   const said = list => `${list.length} draws with ${Math.min(...list.map(w => w.on))} to ${Math.max(...list.map(w => w.on))} of ${Math.max(...list.map(w => w.of))} things in the scene on, at most ${Math.max(...list.map(w => w.calls))} draw calls`
   if (before.length) {
-    // Behind the far view only it, the sky, the vehicle and what holds a light are drawn. As much on as in the full world: nothing was hidden.
-    const most = Math.max(...before.map(w => w.on)), full = after.length ? Math.max(...after.map(w => w.on)) : Math.max(...before.map(w => w.of))
-    lines.push(`${name} drawn before the new ground: ${said(before)}${most >= full * 0.8 ? '. THE OLD WORLD WAS NOT HIDDEN' : ''}`)
+    // Behind the far view only it, the sky, the vehicle, the ring and what holds a light are drawn: some 12 of 118 things. Half of
+    // them on: nothing was hidden. (Not held against the draws after it: a vehicle let go sees only the picture there too.)
+    const most = Math.max(...before.map(w => w.on)), full = Math.max(...before.map(w => w.of))
+    lines.push(`${name} drawn before the new ground: ${said(before)}${most >= full * 0.5 ? '. THE OLD WORLD WAS NOT HIDDEN' : ''}`)
   }
   if (before.length && after.length) lines.push(`${name} drawn after it: ${said(after)}`)
   const kinds = new Map()
@@ -188,6 +192,13 @@ export function describeParts(name, parts, length) {
     // The scenery is some twenty stages, most of them nothing on most worlds: those are counted, not named.
     const long = parts.terrain.filter(t => t.ms >= 2), short = parts.terrain.filter(t => t.ms < 2)
     lines.push(`${name} ground (${parts.terrain.filter(t => t.name === 'collider').length} rebuilt): ${long.map(t => `${t.name} ${ms(t.ms)} at ${ms(Math.max(0, t.at))}`).join(', ')}${short.length ? `; ${short.length} more under 2 ms each, ${ms(sum(short.map(t => t.ms)))} in all` : ''}`)
+  }
+  for (const f of (parts.traced ?? []).filter(f => f.ms >= 100).slice(0, 8)) {
+    // Spans lie inside one another: all updates and the systems in them, a draw and what was made in it.
+    const spans = [...f.spans].sort((a, b) => b.ms - a.ms).slice(0, 12).filter(s => s.ms >= 4)
+    // What the browser itself saw run in it, for what lies outside the loop.
+    const scripts = f.browser.flatMap(e => e.scripts).filter(s => s.durationMs >= 20).sort((a, b) => b.durationMs - a.durationMs).slice(0, 4)
+    lines.push(`${name} frame ${ms(f.ms)} from ${ms(f.at)}, ${ms(f.loop)} of it in the game's loop: ${spans.map(s => `${s.name.replace(/^System: /, '')} ${ms(s.ms)}${s.calls > 1 ? ` in ${s.calls}` : ''}`).join(', ') || 'nothing named'}${scripts.length ? `; the browser's own list: ${scripts.map(s => `${s.name} ${ms(s.durationMs)}`).join(', ')}` : ''}`)
   }
   const joined = parts.room.find(r => r.connected)
   lines.push(`${name} room: ${joined ? `welcomed at ${ms(joined.at)}` : 'no welcome seen'}`)

@@ -27,6 +27,9 @@
  * with its slowest settings, the longest draws, each stage of the ground's rebuild, and the room. The
  * KEY line gives a hash of the settings the heights were paid for with and of those the rebuild was
  * built from, and names every setting that differs: they were used only if the two are one.
+ * The driver's page runs with the game's own trace of its long frames (?hitchTrace=1), which costs it a little:
+ * the HOLD-PART frame lines name what was in each. $ARCH_TRACE=0 leaves it out.
+ *
  * $ARCH_PROFILE=1 also records the page's own work from 8 m out to the end of the hold
  * (hold.cpuprofile, and the busiest functions on PROFILE lines); it slows the run.
  *
@@ -113,6 +116,7 @@ const driveOn = process.argv.includes('--drive-on')
 // A driver who looks aside and down a second before the plane, and has not let the view swing back by the far side.
 const lookAside = process.argv.includes('--look') ? { at: 16, round: 50, up: -14 } : null
 const holdFrames = !clip && !driveOn && process.env.ARCH_HOLD_FRAMES === '1'
+const traced = process.env.ARCH_TRACE !== '0'
 const profiled = !clip && process.env.ARCH_PROFILE === '1'
 const speedLimit = Number(process.env.ARCH_SPEED) || 16
 // A clip, or a fast crossing, needs a run-up. The furthest place the vehicle rests on the line is used.
@@ -129,7 +133,7 @@ if (clip && witnessed) throw new Error('the film capture runs only alone in its 
 // The recipes' order (shared/recipes.ts RECIPE_IDS, which never reorders): a private room reached
 // by the arch is named with one character for the home world and one for the world it holds.
 const RECIPES = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp', 'ares']
-const query = `planet=${from}&seed=${process.env.ARCH_SEED ?? '1'}&room=${room}&vehicle=buggy&autoplay=1${clip ? '&capture=1' : ''}`
+const query = `planet=${from}&seed=${process.env.ARCH_SEED ?? '1'}&room=${room}&vehicle=buggy&autoplay=1${clip ? '&capture=1' : traced ? '&hitchTrace=1' : ''}`
 
 const server = nexusUrl ? null : spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] })
 const serverPid = server?.pid
