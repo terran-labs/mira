@@ -17,6 +17,8 @@ it('makes the same ground in the worker as on the page, and faces an arrival the
   asked.mockRestore()
 
   await import('../../src/world/terrain/ProceduralTerrain')
+  // A player's own sliders, off their defaults: the ground may not follow them.
+  for (const [id, value] of [['world.curve', 0], ['arrival.wallAngle', 3], ['world.lavaAltitude', 5]] as const) params.set(id, value)
   const { HeightSampler } = await import('../../src/world/terrain/sampler')
   const { materializationPointOf } = await import('../../src/world/terrain/spawn')
   for (const planet of ['ice', 'volcanic'] as const) {
