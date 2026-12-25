@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { applyPlanet } from '../../src/world/planets'
 import { params, worldLavaAltitude } from '../../shared/params'
+import { faunaRange } from '../../shared/faunaParams'
 import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -483,6 +484,14 @@ describe('the mounted family', () => {
       expect(found['weddell-seals']).toBe(plan.seals.length)
       expect(found['arctic-foxes']).toBe(2 * plan.foxes.length)
       expect(found.narwhals).toBeUndefined()
+      const reach = faunaRange.value
+      try {
+        params.set(faunaRange.def.id, 0)
+        fauna.update(seconds)
+        const hidden: string[] = []
+        forEachWildlife((_x, _y, _z, _radius, _buffer, id) => { if (id && found[id]) hidden.push(id) })
+        expect(hidden).toEqual([])
+      } finally { params.set(faunaRange.def.id, reach) }
       // Budgets for the whole family at each level, from each model's own limit (creatures-model-ice):
       // 43 penguins (27 on the slopes at most, 2 lead files of 8), 4 narwhals, 4 seals, 2 foxes.
       const PENGUIN = [2500, 1000, 300], NARWHAL = [9000, 4000, 1200], SEAL = [8000, 3500, 1200], FOX = [6000, 2500, 400]

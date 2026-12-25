@@ -255,7 +255,6 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     for (const a of narwhals) hide(a)
     for (const a of seals) hide(a)
     for (const a of foxes) hide(a)
-    placedPlan = p
     smoothBatch.sync(); furBatch.sync()
   }
 
@@ -441,6 +440,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!paused) syncField(a, FOX_FIELD, a.body.y + 0.3, dt, last, vehicles, true)
       a.model.pose(a.pose, shown)
     }
+    placedPlan = p
     smoothBatch.sync(); furBatch.sync()
   }
 
