@@ -258,17 +258,20 @@ export const rustTumbler: TumblerBuilder = (ctx, root) => {
       // Draw the nape back before the chin comes under. The skull
       // passes between the hands while the feet are still planted.
       const nest = smooth(c, .44, .94)
-      neck.position.set(.041 - .123 * tuck + .036 * nest, -.053 + .065 * tuck - .023 * nest, 0)
+      // The last fold brings the brow and tail inside the flatter
+      // chords of the distant shell before the ball starts rolling.
+      const close = smooth(c, .83, .98)
+      neck.position.set(.041 - .123 * tuck + .036 * nest, -.053 + .065 * tuck - .023 * nest - .017 * close, 0)
       neck.rotation.z = .18 - .02 * tuck - .22 * stand
       const angle = -.2 - 2.28 * fold + p.pitch * (1 - tuck)
       face.rotation.set(0, -p.yaw * (1 - tuck), angle - tilt + 2.5 * turn - neck.rotation.z, 'ZYX')
       gaze.position.x = .072 - .019 * p.blink
       gaze.scale.set(1, 1 - .98 * p.blink, 1 - .19 * p.blink)
-      tail.position.set(-.096 + .17 * tuck, -.018 + .052 * tuck, 0)
+      tail.position.set(-.096 + .17 * tuck, -.018 + .052 * tuck - .017 * close, 0)
       tail.rotation.z = .035 - 1.07 * stand - .135 * tuck
       // After the feet lift, fold the elbows and knees together under
       // the shell. Even the distant plates must cover the outsides.
-      const hipWidth = .124 - .056 * smooth(c, .83, .98)
+      const hipWidth = .124 - .056 * close
       for (const { hip, knee, wrist, sign, side } of feet) {
         hip.position.z = side * hipWidth
         const arm = sign > 0 ? stand : 0
