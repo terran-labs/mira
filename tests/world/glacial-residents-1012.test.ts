@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
-import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
+import { createGlacialResidents, GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
+import { createWorldFauna } from '../../src/world/creatures/worldFauna'
 import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
 import { levelsForProfile } from '../../src/core/quality'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -225,8 +226,9 @@ describe('Glacial residents (#1012)', () => {
     let family: ReturnType<typeof createGlacialResidents> | undefined
     setDayClock(() => clock)
     try {
-      family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
-        data, sampler, liquidHeightAt: () => 0 })
+      family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE]) as GlacialResidentsHandle
+      expect(game.scene.getObjectByName('Yeti camp')?.visible).toBe(true)
       const mouth = new THREE.Vector3()
       const speaker = family.speech
       expect(speaker).toEqual(yetiSpeechAt(seed, clock + phase, turn))
@@ -245,6 +247,7 @@ describe('Glacial residents (#1012)', () => {
       family?.dispose()
       setDayClock(roomSeconds)
     }
+    expect(game.scene.getObjectByName('Yeti camp')).toBeUndefined()
   })
 
   it('uses both coats in front and never changes a visible coat as the camera turns and returns', () => {

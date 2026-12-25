@@ -24,6 +24,7 @@ import { nearestImage } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { createYetiCamp } from '../../yetiCamp'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
@@ -771,5 +772,15 @@ function holeGeometry(random: () => number): THREE.BufferGeometry {
 export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
   id: 'glacial-residents',
   matches: data => isGlacialWorld(data),
-  create: ctx => createGlacialResidents(ctx),
+  create(ctx) {
+    const family = createGlacialResidents(ctx)
+    if (!family.plans.gathering) return family
+    const camp = createYetiCamp(ctx, family)
+    // Keep the original handle and its live getters. The family poses before
+    // the camp reads its mouths, and gets its materials back before disposal.
+    const { update, dispose } = family
+    family.update = seconds => { update(seconds); camp.update(seconds) }
+    family.dispose = () => { camp.dispose(); dispose() }
+    return family
+  },
 }

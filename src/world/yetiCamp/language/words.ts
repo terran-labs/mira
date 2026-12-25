@@ -1,4 +1,5 @@
 import { hash2 } from '../../terrain/noise'
+import { VISITOR_SIGN } from '../../visitorSign'
 
 export const YETI_MEANINGS = ['welcome', 'child', 'fire', 'sky', 'visitor'] as const
 export type YetiMeaning = typeof YETI_MEANINGS[number]
@@ -20,10 +21,7 @@ const roots = {
   sky: { stem: 'sil', lines: [
     [[.1,.48],[.28,.76],[.5,.86],[.72,.76],[.9,.48]], [[.37,.44],[.5,.26],[.63,.44]],
   ] },
-  visitor: { stem: 'wan', lines: [
-    [[.16,.84],[.12,.64],[.17,.45],[.31,.31],[.5,.26],[.69,.31],[.83,.45],[.88,.64],[.84,.84]],
-    [[.5,.92],[.5,.52]],
-  ] },
+  visitor: { stem: 'wan', lines: VISITOR_SIGN },
 } as const
 
 // Three vocal tract resonances, then excitation from the throat and from air.
@@ -66,11 +64,15 @@ export const YETI_SPEECH = {
   second: { stress: .71, stressRange: .16, lift: .98, liftRange: .13, replyFinish: .83, callFinish: 1.09 },
   onset: {
     attack: .18, kSeconds: .016, maxSeconds: .05, startPitch: .92,
+    // The rounded lips of a w last long enough to hear, or "wanu" passes for "malu" (a listener,
+    // 24 December 2026). A small body holds them longer: its voice is higher and its words
+    // shorter, and a phone speaker kept only the ending. The share guards the shortest words.
+    wAttack: .42, wSeconds: .089, wSmallSeconds: .016,
     peak: .45, peakPitch: .98, endForce: .8, endPitch: 1.03,
     closureSeconds: .012, closure: .04,
   },
   vowel: {
-    transitionSeconds: .033, transition: .15, force: .67, pitch: 1.04,
+    transitionSeconds: .033, transition: .15, force: .67, pitch: 1.04, swellSeconds: .01,
     shoulder: .63, shoulderForce: .85, shoulderPitchWeight: .48,
     tail: .84, tailForce: .54, releasePitch: .94,
   },
@@ -91,5 +93,6 @@ export function yetiWord(meaning: YetiMeaning | 'one', seed: number): string {
 /** Normalized polylines, y up. Make once when laying out the textile. */
 export function yetiGlyph(meaning: YetiMeaning, seed: number): Glyph {
   const rise = .05 * (accent(seed) - 1)
+  if (meaning === 'visitor') return [...VISITOR_SIGN, [[.05,.075 - rise],[.35,.075 + rise]]]
   return [...roots[meaning].lines, [[.35,.1 - rise],[.65,.1 + rise]]]
 }
