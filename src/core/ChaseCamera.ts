@@ -973,6 +973,8 @@ export class ChaseCamera implements System {
   private readonly linkPoseTurn = new THREE.Euler(0, 0, 0, 'YXZ')
   private readonly linkPoseAt = new THREE.Vector3()
   private readonly linkPoseQuat = new THREE.Quaternion()
+  /** A shot that began at a link's lens (the climb to the lobby): how low over the ground it may stand, metres. From the lens's own height, a hand beside a small animal, to the camera's clearance. */
+  private shotLow: number | undefined
   private speed = 0
   private elapsed = 0
   private lastManual = -Infinity
@@ -1677,7 +1679,7 @@ export class ChaseCamera implements System {
    * (the lobby's descent does). With 0, as before, the chase pose is taken at once.
    */
   clearCinematicPose(blendSeconds = 0): void {
-    this.cinematic = null; this.previousTarget = null
+    this.cinematic = null; this.previousTarget = null; this.shotLow = undefined
     this.cinematicImage.x = this.cinematicImage.z = 0
     const camera = this.game.camera
     this.blend = blendSeconds > 0 ? { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: blendSeconds, own: null } : null
@@ -1802,6 +1804,7 @@ export class ChaseCamera implements System {
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
     // A shot begins from what is on screen, so the climb out of a world leaves from the lens and not from behind the vehicle.
     else if (stood && !this.cinematic) { camera.position.copy(stood.position); camera.quaternion.copy(stood.turn); camera.fov = stood.fov }
+    else if (stood) this.shotLow = Math.max(0, camera.position.y - surfaceHeight(this.terrain, camera.position.x, camera.position.z))
     this.follow(safeDt)
     const input = this.game?.input
     const drivingView = this.target != null && this.target === this.vehicle?.object && !this.cinematic && !this.blend &&
@@ -1877,7 +1880,14 @@ export class ChaseCamera implements System {
       // Keep the shot above the ground even if the script asks for a point inside a hill.
       const y = Math.max(c.position.y, surfaceHeight(this.terrain, c.position.x, c.position.z) + camClearance.value + 1)
       camera.position.lerp(this.desired.set(c.position.x, y, c.position.z), k)
-      camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + camClearance.value)
+      if (this.shotLow === undefined) camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + camClearance.value)
+      else {
+        this.shotLow = THREE.MathUtils.lerp(this.shotLow, camClearance.value, k)
+        const ground = surfaceHeight(this.terrain, camera.position.x, camera.position.z)
+        camera.position.y = Math.max(camera.position.y, ground + Math.min(this.shotLow, camClearance.value))
+        // The lens's near plane is a few centimetres off, too near to tell roads from the ground they lie on from high up: it goes out as the shot rises.
+        camera.near = Math.max(camera.near, Math.min(0.5, camClearance.value / 2, (camera.position.y - ground) * .1)); this.lastProjNear = Number.NaN
+      }
       c.look.lerp(c.target, k)
       // A far subject is drawn round the curve of the planet, below and nearer than its flat
       // position: aim at where it appears. No effect on a flat world or on close shots.

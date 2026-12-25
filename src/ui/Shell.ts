@@ -2391,7 +2391,8 @@ export class Shell implements System {
   /**
    * The descent's camera path over where the player is now: t from 0 (520 m up, looking down
    * at the spawn point) to 1 (where the follow camera sits: behind the vehicle by its arm,
-   * raised by its height ratio, looking level along the vehicle's heading). It falls fast at
+   * raised by its height ratio, looking level along the vehicle's heading; or a link's lens,
+   * while one is held). It falls fast at
    * first, carrying on the dive's speed, and slows into place.
    */
   private descentPose(): (t: number) => void {

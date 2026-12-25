@@ -23,7 +23,7 @@ const FAMILY = { x: 1.8, y: 2.3, z: -4.6, yaw: .24, pitch: -.1, near: .1 }
 interface Shot { at: THREE.Vector3; turn: THREE.Quaternion }
 
 /** A vehicle at rest that faces -Z on open ground, in a world that repeats every `wrap` metres (0: it does not). */
-function visit(link: boolean, wrap = 0) {
+function visit(link: boolean, wrap = 0, family = FAMILY) {
   const lens = new THREE.PerspectiveCamera(65, 16 / 9, .5, 2000), object = new THREE.Object3D()
   const terrain = { size: 2048, wrapSize: wrap || undefined, heightAt: () => 0 } as unknown as Terrain
   const chase = new ChaseCamera({ camera: lens, canvas: new EventTarget(), input: { state: emptyInput(), suspended: false } } as unknown as Game, terrain)
@@ -33,7 +33,7 @@ function visit(link: boolean, wrap = 0) {
   chase.update(DT)
   const hold = linkCameraHold(chase, () => wrap, { ground: () => 0 })
   // Planned in the next copy of a world that repeats, as a start near its edge is.
-  if (link) hold.take({ heading: 0, pose: { ...FAMILY, x: FAMILY.x + wrap }, animal: { x: wrap, y: 0, z: -9 } }, 0)
+  if (link) hold.take({ heading: 0, pose: { ...family, x: family.x + wrap }, animal: { x: wrap, y: 0, z: -9 } }, 0)
   const shell = { arrivalVehicle: () => ({ x: 0, z: 0, heading: 0, altitude: .6 }), ground: terrain, cinematic: chase, telemetry: { altitude: .6 } } as unknown as { descentTop?: THREE.Vector3 }
   const path = (Shell.prototype as unknown as { descentPose(this: unknown): (t: number) => void }).descentPose
   const frame = (touched = false): Shot => {
@@ -104,13 +104,17 @@ describe('the fall into a world by a link to an animal', () => {
     end()
   })
 
-  it('leaves for the lobby from the picture on screen', () => {
-    const { path, lens, frame, end } = visit(true)
+  // The Yetis' lens, and one a hand above the ground beside a tree frog.
+  it.each([FAMILY.y, .09])('leaves for the lobby from the picture on screen, with its lens at %s m', y => {
+    const { path, lens, frame, end } = visit(true, 0, { ...FAMILY, y })
     frame()
     const was = lens.position.clone()
     // The climb is the fall's path from its end.
     path()(1)
     expect(frame().at.distanceTo(was)).toBeLessThan(.5)
+    // High up it sees as far apart as any other shot: with the lens's own near plane, roads flicker on the ground.
+    for (let i = 60; i >= 0; i--) { path()(i / 60); frame() }
+    expect(lens.near).toBeCloseTo(.5)
     end()
   })
 })
