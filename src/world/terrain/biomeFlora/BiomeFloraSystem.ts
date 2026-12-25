@@ -1,3 +1,4 @@
+import { timberSite } from '../timber'
 import * as T from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { effectiveSubsystemCeiling } from '../../../core/captureLimits'
@@ -245,15 +246,10 @@ export class BiomeFloraSystem implements System {
     for (let i = 0; i < this.currentLayout.sites.length; i++) {
       const s = this.currentLayout.sites[i]
       if (s.species === 'Sunvault') {
-        trunks.push({
-          x: s.x,
-          y: s.y,
-          z: s.z,
-          radius: 0.72 * s.girth,
-          height: 5.5 * s.height,
-        })
+        trunks.push(timberSite(s, forest.wood(s.species), s.girth, s.height))
       } else if (s.species === 'Ember Harp' && emberShape) {
         springs.push({
+          wood: forest.wood(s.species),
           x: s.x,
           y: s.y,
           z: s.z,

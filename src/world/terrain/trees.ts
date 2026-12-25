@@ -1,3 +1,4 @@
+import { stems, FOOT_SINK, barkRadius, leanAtBumper, flare } from './forestWood'
 import { SpringFlora, instanceTilt, shrubShapes } from './springFlora'
 import { clearLandChainPatch, landChainKey, landChainPatch, landChainPosition, setLandChainLean, stationaryHistory } from './chainSlots'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
@@ -19,7 +20,7 @@ import { attribute, vertexColor } from 'three/tsl'
 import type { FootLayers } from './material'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { rootInGround, usePlantIrradiance, useRoughEnvironment } from './vegBlend'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, TIMBER_GROUPS, groups } from '../../core/physics'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { drain, type SliceStep } from '../../core/sliced'
@@ -166,24 +167,6 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
 const C = (hex: number) => new THREE.Color(hex)
 const UP = (y0: number, y1: number) => [V(0, y0, 0), V(0, y1, 0)] as const
 
-/** Stem dimensions in unscaled mesh space. Lean is the tip offset along local X. */
-const stems: Record<number, { height: number; radius: number; tip: number; lean: number }> = {
-  [SPECIES.conifer]: SceneryCatalog.conifer.stem,
-  [SPECIES.alpineFir]: SceneryCatalog.alpineFir.stem,
-  [SPECIES.alpineHemlock]: SceneryCatalog.alpineHemlock.stem,
-  [SPECIES.alpineKrum]: SceneryCatalog.alpineKrum.stem,
-  [SPECIES.broadleaf]: SceneryCatalog.broadleaf.stem,
-  [SPECIES.cactus]: SceneryCatalog.cactus.stem,
-  [SPECIES.palm]: SceneryCatalog.palm.stem,
-  [SPECIES.snag]: SceneryCatalog.snag.stem,
-  [SPECIES.redwood]: SceneryCatalog.redwood.stem,
-  [SPECIES.redwoodYoung]: SceneryCatalog.redwoodYoung.stem,
-  [SPECIES.alpinePine]: SceneryCatalog.alpinePine.stem,
-  [SPECIES.aspen]: SceneryCatalog.aspen.stem,
-  [SPECIES.cottonwood]: SceneryCatalog.cottonwood.stem,
-  [SPECIES.willow]: SceneryCatalog.willow.stem,
-}
-
 /** The solid foot round a stem's flare, in unscaled mesh space: a giant redwood's (#1044). */
 const feet: Record<number, { height: number; radius: number }> = {
   [SPECIES.redwood]: SceneryCatalog.redwood.foot,
@@ -196,7 +179,7 @@ const PLANTED_KIND: Record<number, ConiferKind | 'sierraPine' | 'redwood' | 'red
 }
 
 /**
- * How a vehicle meets a planted species at a scale (issue 533): a solid capsule up its stem, a
+ * How a vehicle meets a planted species at a scale (issue 533): a solid post at its stem, a
  * spring that bends it and pushes back (SpringFlora, with world.scenerySpringPhysics on), or
  * nothing. The one rule `rebuild` plants colliders and springs by.
  */
@@ -253,13 +236,14 @@ export function treeSolidsOf(
   }
   const stem = stems[species]
   if (!stem) return 0
-  // A standing stem: a capsule up its lean, as thick as the drawn trunk's middle.
+  // The same bark and lean the driver sees at bumper height, with vertical sides.
   const hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
   const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * (1 / 255)))
   const angle = species === SPECIES.alpineKrum ? 2 * krumHalfYaw(hash, sierraWorld) : (hash & 255) * ((Math.PI * 2) / 255)
-  const lx = stem.lean * girth * Math.cos(angle), ly = stem.height * scale, lz = -stem.lean * girth * Math.sin(angle)
-  const length = Math.sqrt(lx * lx + ly * ly + lz * lz), inv = 1 / (length || 1), radius = (stem.radius + stem.tip) * 0.5 * girth
-  setSolid(out[0], 'capsule', x + lx * 0.5, ground - FOOT_SINK[species] * scale + ly * 0.5, z + lz * 0.5, lx * inv, ly * inv, lz * inv, length / 2 - radius, radius)
+  const lean = leanAtBumper(species, scale, girth)
+  const top = (stem.height - FOOT_SINK[species]) * scale
+  setSolid(out[0], 'cylinder', x + lean * Math.cos(angle), ground + (top - 1) / 2, z - lean * Math.sin(angle),
+    0, 1, 0, (top + 1) / 2, barkRadius(species, scale, girth))
   // A giant redwood's foot: an upright cylinder round its flare, from under the ground to the foot's top.
   const foot = feet[species]
   if (!foot) return 1
@@ -333,7 +317,7 @@ function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
   function vertex(y: number, side: number, expY: number) {
     const a = side * (Math.PI / 6)
     const ca = Math.cos(a), sa = Math.sin(a)
-    const root = radius * 0.65 * (1 + 0.45 * Math.cos(3 * a)) * expY
+    const root = flare(radius, Math.cos(3 * a), expY)
     const r = radius + (tip - radius) * y * invHeight + root
     const dr = drBase - 2 * root
     const da = -radius * 0.65 * 1.35 * Math.sin(3 * a) * expY
@@ -577,16 +561,6 @@ const GEOMETRY: Record<number, () => THREE.BufferGeometry> = {
   [SPECIES.palm]: palm,
   [SPECIES.snag]: snag,
   [SPECIES.crystal]: crystal,
-}
-
-/** Metres each species' foot sinks below the ground, so plants on slopes do not hover. */
-const FOOT_SINK: Record<number, number> = {
-  [SPECIES.alpineFir]: 0.4, [SPECIES.alpineHemlock]: 0.4, [SPECIES.alpineKrum]: 0.4,
-  [SPECIES.conifer]: 0.4, [SPECIES.broadleaf]: 0.4, [SPECIES.bush]: 0.1, [SPECIES.cactus]: 0.3,
-  [SPECIES.palm]: 0.3, [SPECIES.snag]: 0.2, [SPECIES.crystal]: 0.1,
-  [SPECIES.redwood]: 0.4, [SPECIES.redwoodYoung]: 0.4, [SPECIES.alpinePine]: 0.4,
-  [SPECIES.aspen]: 0.4, [SPECIES.cottonwood]: 0.4, [SPECIES.willow]: 0.4,
-  [SPECIES.redwoodLog]: REDWOOD_LOG.sink, [SPECIES.redwoodStump]: REDWOOD_STUMP.sink,
 }
 
 interface CanopyPatch {
@@ -1258,8 +1232,8 @@ export class Trees implements System {
             if (count > 1) existing.foot?.setTranslation(solids[1])
           } else {
             this.capsules.set(i, {
-              collider: this.world.createCollider(this.solidShape(solids[0])),
-              foot: count > 1 ? this.world.createCollider(this.solidShape(solids[1])) : undefined, wx: x, wz: z,
+              collider: this.world.createCollider(this.solidShape(solids[0], !!stems[species])),
+              foot: count > 1 ? this.world.createCollider(this.solidShape(solids[1], !!stems[species])) : undefined, wx: x, wz: z,
             })
           }
         }
@@ -1268,12 +1242,12 @@ export class Trees implements System {
   }
 
   /** The collider a tree's solid is in the physics world. */
-  private solidShape(solid: Readonly<TreeSolid>): RAPIER.ColliderDesc {
+  private solidShape(solid: Readonly<TreeSolid>, standing: boolean): RAPIER.ColliderDesc {
     const shape = solid.shape === 'capsule'
       ? RAPIER.ColliderDesc.capsule(solid.half, solid.radius)
         .setRotation(this.capsuleQuat.setFromUnitVectors(this.capsuleUp, this.capsuleAxis.set(solid.ax, solid.ay, solid.az)))
       : solid.shape === 'cylinder' ? RAPIER.ColliderDesc.cylinder(solid.half, solid.radius) : RAPIER.ColliderDesc.ball(solid.radius)
-    return shape.setTranslation(solid.x, solid.y, solid.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+    return shape.setTranslation(solid.x, solid.y, solid.z).setFriction(standing ? 0.05 : 0.25).setCollisionGroups(standing ? TIMBER_GROUPS : groups(GROUP_TERRAIN, GROUP_ALL))
   }
 
   /** Conifer slots waiting for the tree prep worker (rebuild). */

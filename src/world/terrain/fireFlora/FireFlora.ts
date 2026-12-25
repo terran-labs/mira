@@ -1,3 +1,4 @@
+import { timberSite, timberOf, growTimber } from '../timber'
 import * as T from 'three/webgpu'
 import { attribute } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
@@ -51,15 +52,10 @@ export function buildFireFloraPhysics(
     const p = entry.p
     const baseY = p.y - 0.08 * p.scale
     if (p.kind === 'araucaria') {
-      trunks.push({
-        x: p.x,
-        y: baseY,
-        z: p.z,
-        radius: 0.44 * p.scale,
-        height: 9.5 * p.scale,
-      })
+      trunks.push(timberSite({ ...p, y: baseY }, timberOf(grow, p.kind), p.scale))
     } else if (p.kind === 'fern') {
       springs.push({
+        wood: timberOf(grow, p.kind),
         x: p.x,
         y: baseY,
         z: p.z,
@@ -131,7 +127,7 @@ export function createFireFlora(
   const tiers = species.map((kind) => {
     const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
     return levels.map((lod) => {
-      const geometry = grow(kind, lod, 802)
+      const geometry = lod === 0 ? growTimber(grow, kind) : grow(kind, lod, 802)
       const mesh = new T.InstancedMesh(geometry, surface.material, [18, 64, 60][lod])
       mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
       mesh.name = 'Fire ' + kind + ' ' + ['hero', 'mid', 'far'][lod]

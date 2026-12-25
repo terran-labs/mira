@@ -24,12 +24,38 @@ export const GROUP_TERRAIN = 0x0001
 export const GROUP_VEHICLE = 0x0002
 export const GROUP_LIQUID = 0x0004
 export const GROUP_PROJECTILE = 0x0008
+/** A wheel, track, skirt or landing gear feeling for ground to stand on. Only ever a probe: no collider is one. */
+export const GROUP_WHEEL = 0x0010
 export const GROUP_ALL = 0xffff
 
 /** Pack Rapier interaction groups: what I am, and what I interact with. */
 export function groups(membership: number, filter: number): number {
   return ((membership & 0xffff) << 16) | (filter & 0xffff)
 }
+
+/**
+ * Standing timber: a tree's trunk and its roots (issue 1011). Solid to every body and to every
+ * other ray, and never ground to a wheel.
+ *
+ * A prop root leans from the trunk to the ground like a ramp. While a wheel took it for ground, a
+ * Buggy holding its throttle against a mangrove drove up the root and stood on its tail. So a
+ * ground probe (`WHEEL_GROUND_GROUPS` and its kin below) does not see timber, and the hull still
+ * hits it: a root is a wall to the body and nothing to the tyres.
+ *
+ * Only what is created with this is skipped. Ground, rock, logs, decks, build pieces, mushrooms
+ * and other vehicles accept every probe, as they always did.
+ */
+export const TIMBER_GROUPS = groups(GROUP_TERRAIN, GROUP_ALL & ~GROUP_WHEEL)
+
+/**
+ * What a wheel, track, hover skirt or landing gear casts to find the ground under it. Every
+ * vehicle's ground probe uses one of these three, so a new vehicle skips timber without knowing.
+ */
+export const WHEEL_GROUND_GROUPS = groups(GROUP_WHEEL, GROUP_TERRAIN)
+/** As `WHEEL_GROUND_GROUPS`, for tracks that also bite walls and other vehicles to climb them. */
+export const WHEEL_CLIMB_GROUPS = groups(GROUP_WHEEL, GROUP_TERRAIN | GROUP_VEHICLE)
+/** As `WHEEL_GROUND_GROUPS`, for a track that stands on anything solid at all. */
+export const WHEEL_ANY_GROUPS = groups(GROUP_WHEEL, GROUP_ALL)
 
 /** Unity local vector to our local frame. */
 export function unityVec(x: number, y: number, z: number): { x: number; y: number; z: number } {

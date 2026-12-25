@@ -6,22 +6,7 @@ import { hash2 } from './noise'
 import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
 import { SceneryCatalog } from './sceneryCatalog'
 
-const STEMS: Readonly<Record<number, { height: number; radius: number; tip: number; lean: number }>> = {
-  [SPECIES.conifer]: SceneryCatalog.conifer.stem,
-  [SPECIES.alpineFir]: SceneryCatalog.alpineFir.stem,
-  [SPECIES.alpineHemlock]: SceneryCatalog.alpineHemlock.stem,
-  [SPECIES.alpineKrum]: SceneryCatalog.alpineKrum.stem,
-  [SPECIES.broadleaf]: SceneryCatalog.broadleaf.stem,
-  [SPECIES.cactus]: SceneryCatalog.cactus.stem,
-  [SPECIES.palm]: SceneryCatalog.palm.stem,
-  [SPECIES.snag]: SceneryCatalog.snag.stem,
-  [SPECIES.redwood]: SceneryCatalog.redwood.stem,
-  [SPECIES.redwoodYoung]: SceneryCatalog.redwoodYoung.stem,
-  [SPECIES.alpinePine]: SceneryCatalog.alpinePine.stem,
-  [SPECIES.aspen]: SceneryCatalog.aspen.stem,
-  [SPECIES.cottonwood]: SceneryCatalog.cottonwood.stem,
-  [SPECIES.willow]: SceneryCatalog.willow.stem,
-}
+import { stems, barkRadius, leanAtBumper } from './forestWood'
 
 const INV_255 = 1 / 255
 /** A fallen log for steering, at scale 1: circles along its axis as [metres from its middle, radius], the root plate first. */
@@ -31,18 +16,17 @@ const LOG_CIRCLES: readonly (readonly [number, number])[] = [
 
 /**
  * Ground-level solid collision radius for a planted tree stem, matching `trees.ts`
- * `treeContact` and capsule collider girth rules. Returns 0 for non-solid shrubs,
+ * `treeContact` and the bark at bumper height. Returns 0 for non-solid shrubs,
  * crystals, and springy small cacti so bots drive right through soft flora.
  */
 export function solidTreeStemRadius(species: number, scale: number, hash: number, springs: boolean): number {
   if (springs && (species === SPECIES.bush || (species === SPECIES.cactus && scale < 1))) return 0
-  const stem = STEMS[species]
+  const stem = stems[species]
   if (!stem) return 0
   const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * INV_255))
   // A giant redwood is as wide as the foot round its flare (trees.ts plants that cylinder too).
   if (species === SPECIES.redwood) return SceneryCatalog.redwood.foot.radius * girth
-  const leanExtra = stem.lean > 0 ? Math.min(0.45, stem.lean * 0.25 * girth) : 0
-  return Math.max(0.25, stem.radius * girth + leanExtra)
+  return barkRadius(species, scale, girth) + leanAtBumper(species, scale, girth)
 }
 
 /**

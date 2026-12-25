@@ -1,3 +1,4 @@
+import { growTimber, timberOf } from '../timber'
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
@@ -16,7 +17,7 @@ export interface DesertVariant {
 export function buildDesertVariant(name: (typeof species)[number]): DesertVariant {
   return {
     species: name,
-    hero: grow(name, 0, 802),
+    hero: growTimber(grow, name),
     mid: grow(name, 1, 802),
     far: grow(name, 2, 802),
   }
@@ -93,6 +94,8 @@ export class BiomeFloraForest {
   }
 
   /** Access the mid-tier geometry for a species (index aligned to `species`). */
+  wood(name: typeof species[number]) { return timberOf(grow, name) }
+
   speciesGeometry(index: number): T.BufferGeometry | undefined {
     return this.batches[index]?.[1]?.mesh.geometry
   }

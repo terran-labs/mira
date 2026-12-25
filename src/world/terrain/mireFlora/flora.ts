@@ -70,11 +70,16 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
     })
     if (tier < 2) for (let i = 0; i < 8; i++) {
       const a = tau * i / 8, reach = 1.55 + random() * .72
+      const rib = (v: number, s: number) => {
+        const crest = 1 - s * s
+        return polar(a + .77 * (1 - v), .15 + reach * v ** 1.6 + .23 * crest,
+          .55 * crest * sin(v * PI) - .24, s * (.19 + .23 * sin(v * PI))).add(axis(.42 * (1 - v) ** 2))
+      }
+      measure?.record('root', v => rib(v, 0), v => .19 + .23 * sin(v * PI))
       patch(pick(8, 4, 0), pick(10, 5, 0), (u, v) => {
         const s = u * 2 - 1, crest = 1 - s * s
         return {
-          p: polar(a + .77 * (1 - v), .15 + reach * v ** 1.6 + .23 * crest,
-            .55 * crest * sin(v * PI) - .24, s * (.19 + .23 * sin(v * PI))).add(axis(.42 * (1 - v) ** 2)),
+          p: rib(v, s),
           tint: color(0x1c132f).lerp(color(0x39806d), crest * .79), vein: -.55,
         }
       })
