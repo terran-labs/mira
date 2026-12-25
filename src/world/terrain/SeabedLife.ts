@@ -3591,6 +3591,7 @@ export class SeabedLife implements System {
       if (data.settings.dry > 0 || hasMarsOceans(data.settings) || (worldSeaKind.value as number) !== 1 || seaFrozen()) return
       // Chimneys share cobbleMat and exact stone vertex attributes with seabed-cobbles.
       yield this.chimneys.mesh
+      yield this.chimneys.nearMesh
       for (const mesh of this.ensureWarmMeshes()) yield mesh
       if (thermalVents.value > 0 && hasMarineEcosystem(data)) {
         for (const mesh of this.ventFauna.precompileMeshes()) yield mesh
@@ -3599,6 +3600,7 @@ export class SeabedLife implements System {
     }
     if (this.sites.length > 0) {
       yield this.chimneys.mesh
+      yield this.chimneys.nearMesh
       if (thermalVents.value > 0) {
         for (const mesh of this.ventFauna.precompileMeshes()) yield mesh
       }

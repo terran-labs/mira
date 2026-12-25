@@ -165,9 +165,9 @@ const CHIMNEY_EXIT_DIST_SQ = CHIMNEY_EXIT_DIST * CHIMNEY_EXIT_DIST
 
 /** A hollow mineral lip and fluted walls, continuous from the foot into the dark throat. */
 export class Chimneys {
-  readonly mesh: T.InstancedMesh<T.LatheGeometry, T.MeshStandardNodeMaterial>
-  private readonly fineCount: number
-  private fine = false
+  readonly mesh: T.InstancedMesh<T.BufferGeometry, T.MeshStandardNodeMaterial>
+  readonly nearMesh: T.InstancedMesh<T.LatheGeometry, T.MeshStandardNodeMaterial>
+  private nearSite = -1
   private lastSites?: readonly ThermalVent[]
   private lastEnabled = false
   private lastEye = new T.Vector3(Infinity, Infinity, Infinity)
@@ -176,7 +176,7 @@ export class Chimneys {
   private uploads = 0
   private readonly endPrepassSkip: () => void
   constructor(scene: T.Scene, stone: T.MeshStandardNodeMaterial) {
-    const profile = [[1.35, -0.25], [1.2, 0.02], [0.77, 0.16], [0.62, 0.36], [0.7, 0.48], [0.57, 0.56], [0.49, 0.79], [0.53, 0.95], [0.47, 1], [0.32, 0.985], [0.26, 0.87], [0.21, 0.65]]
+    const profile = [[1.35, -0.25], [1.2, 0.02], [0.77, 0.16], [0.62, 0.34], [0.665, 0.46], [0.59, 0.58], [0.49, 0.79], [0.53, 0.95], [0.47, 1], [0.32, 0.985], [0.26, 0.87], [0.21, 0.65]]
     // Keep every coarse vertex. Add a curved midpoint on each meridian,
     // ring and diagonal for close views of the flutes and mineral lip.
     const curve = new T.SplineCurve(profile.map(([r, h]) => new T.Vector2(r, h)))
@@ -232,22 +232,29 @@ export class Chimneys {
       normals.setXYZ(i, joined.x, joined.y, joined.z)
       normals.setXYZ(last, joined.x, joined.y, joined.z)
     }
-    // Both ranges upload together under cover and use the same smooth normals.
-    this.fineCount = g.index!.count
-    g.setIndex([...g.index!.array, ...coarse])
-    g.setDrawRange(this.fineCount, coarse.length)
     // Stone material is purely procedural (world-space); drop LatheGeometry's unused uv so
     // hydrothermal chimneys share seabed-cobbles' RenderObject shader build instead of compiling a twin.
     g.deleteAttribute('uv')
-    this.mesh = new T.InstancedMesh(g, stone, THERMAL_VENT_CAPACITY * CHIMNEY_PIPES.length)
+    // Only the indices and instance transforms differ. Both meshes live
+    // for the whole world and share the same vertices and smooth normals.
+    const distant = new T.BufferGeometry()
+    for (const [name, attr] of Object.entries(g.attributes)) distant.setAttribute(name, attr)
+    distant.setIndex(coarse)
+    this.mesh = new T.InstancedMesh(distant, stone, THERMAL_VENT_CAPACITY * CHIMNEY_PIPES.length)
+    this.nearMesh = new T.InstancedMesh(g, stone, CHIMNEY_PIPES.length)
     this.mesh.name = 'hydrothermal chimneys'
-    this.mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
-    this.mesh.frustumCulled = false
-    this.mesh.setColorAt(0, new T.Color(1, 1, 1))
-    this.mesh.count = 1
-    this.mesh.visible = false
-    this.endPrepassSkip = registerPrePassSkip(scene, this.mesh)
-    scene.add(this.mesh)
+    this.nearMesh.name = 'hydrothermal chimneys near'
+    for (const mesh of [this.mesh, this.nearMesh]) {
+      mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
+      mesh.frustumCulled = false
+      mesh.setColorAt(0, new T.Color(1, 1, 1))
+      mesh.count = 1
+      mesh.visible = false
+      scene.add(mesh)
+    }
+    const endFar = registerPrePassSkip(scene, this.mesh)
+    const endNear = registerPrePassSkip(scene, this.nearMesh)
+    this.endPrepassSkip = () => { endFar(); endNear() }
   }
 
   /** Number of GPU matrix uploads performed (diagnostic for #704 stability tests). */
@@ -258,11 +265,28 @@ export class Chimneys {
   update(sites: readonly ThermalVent[], eye: { x: number; y?: number; z: number }, sampler: HeightSampler, enabled: boolean) {
     if (!Number.isFinite(eye.x) || !Number.isFinite(eye.z)) return
     const sitesChanged = sites !== this.lastSites
+    const size = sampler.data.size
+    // The three metre visibility cache must not hide a change of nearest
+    // site between neighbours. Only a 3D observer can request close rock.
+    let near = -1
+    if (enabled && eye.y !== undefined) {
+      let best = !sitesChanged && this.nearSite >= 0 ? 16 ** 2 : 12 ** 2
+      for (let i = 0; i < sites.length; i++) {
+        const site = sites[i]
+        const dy = eye.y - (site.y + site.height * .6)
+        if (dy * dy >= best) continue
+        let dx = site.x - eye.x, dz = site.z - eye.z
+        dx -= size * Math.round(dx / size)
+        dz -= size * Math.round(dz / size)
+        const distance = dx * dx + dy * dy + dz * dz
+        if (distance < best) { near = i; best = distance }
+      }
+    }
     if (!sitesChanged && enabled === this.lastEnabled) {
       if (!enabled) return
       const edx = eye.x - this.lastEye.x, edz = eye.z - this.lastEye.z
       const edy = (eye.y ?? 0) - this.lastEye.y
-      if (edx * edx + edy * edy + edz * edz < 9) return
+      if (near === this.nearSite && edx * edx + edy * edy + edz * edz < 9) return
     }
     if (sitesChanged) {
       this.activeSites.clear()
@@ -270,23 +294,21 @@ export class Chimneys {
     }
     this.lastSites = sites
     this.lastEnabled = enabled
+    this.nearSite = near
     this.lastEye.set(eye.x, eye.y ?? 0, eye.z)
 
     if (!enabled || sites.length === 0) {
       this.activeSites.clear()
       this.lastSignature = ''
-      this.mesh.count = 1
-      if (this.mesh.visible) this.mesh.visible = false
+      this.mesh.count = this.nearMesh.count = 1
+      this.mesh.visible = this.nearMesh.visible = false
       return
     }
 
-    const size = sampler.data.size
     const halfSize = size * 0.5
     const invSize = 1 / size
     const chosen: { site: ThermalVent; index: number; wx: number; wz: number; sx: number; sz: number }[] = []
-    const fineRangeSq = this.fine ? 16 ** 2 : 12 ** 2
-    let fine = false
-    let sig = ''
+    let sig = near + '|'
     for (let si = 0; si < sites.length; si++) {
       const site = sites[si]
       let dx = site.x - eye.x, dz = site.z - eye.z
@@ -303,31 +325,24 @@ export class Chimneys {
       const limit = wasActive ? CHIMNEY_EXIT_DIST : CHIMNEY_ENTER_DIST
       const limitSq = wasActive ? CHIMNEY_EXIT_DIST_SQ : CHIMNEY_ENTER_DIST_SQ
       if (dx > limit || dx < -limit || dz > limit || dz < -limit || dx * dx + dz * dz > limitSq) continue
-      const dy = eye.y === undefined ? 0 : eye.y - (site.y + site.height * .6)
-      if (dx * dx + dy * dy + dz * dz < fineRangeSq) fine = true
       chosen.push({ site, index: si, wx: eye.x + dx, wz: eye.z + dz, sx, sz })
       sig += `${si}:${sx}:${sz},`
     }
 
-    if (this.fine !== fine) {
-      this.fine = fine
-      const g = this.mesh.geometry
-      g.setDrawRange(fine ? 0 : this.fineCount, fine ? this.fineCount : g.index!.count - this.fineCount)
-    }
     // Skip rebuilding and re-uploading matrices when the active chimney set and wrap images are unchanged (#704).
     if (!sitesChanged && sig === this.lastSignature) return
     this.activeSites.clear()
     for (let i = 0; i < chosen.length; i++) this.activeSites.add(chosen[i].index)
     this.lastSignature = sig
 
-    let count = 0
-    const matArr = this.mesh.instanceMatrix.array as Float32Array
-    const maxCap = THERMAL_VENT_CAPACITY * CHIMNEY_PIPES.length
-    for (let ci = 0; ci < chosen.length; ci++) {
-      const { site, wx: x, wz: z } = chosen[ci]
+    this.mesh.count = this.nearMesh.count = 0
+    for (let ci = 0; ci < chosen.length && ci < THERMAL_VENT_CAPACITY; ci++) {
+      const { site, index, wx: x, wz: z } = chosen[ci]
+      const mesh = index === near ? this.nearMesh : this.mesh
+      const matArr = mesh.instanceMatrix.array as Float32Array
       const angle = site.height * 3
       const cosA = Math.cos(angle), sinA = Math.sin(angle)
-      for (let pi = 0; pi < CHIMNEY_PIPES.length && count < maxCap; pi++) {
+      for (let pi = 0; pi < CHIMNEY_PIPES.length; pi++) {
         const spec = CHIMNEY_PIPES[pi]
         const px = x + cosA * spec.offsetX - sinA * spec.offsetZ
         const pz = z + sinA * spec.offsetX + cosA * spec.offsetZ
@@ -338,27 +353,33 @@ export class Chimneys {
         const moC = PIPE_COS[pi], moS = PIPE_SIN[pi]
         const cy = (cosA * moC - sinA * moS) * radius
         const sya = (sinA * moC + cosA * moS) * radius
-        const o = (count++) * 16
+        const o = mesh.count++ * 16
         matArr[o] = cy; matArr[o + 1] = 0; matArr[o + 2] = -sya; matArr[o + 3] = 0
         matArr[o + 4] = 0; matArr[o + 5] = sy; matArr[o + 6] = 0; matArr[o + 7] = 0
         matArr[o + 8] = sya; matArr[o + 9] = 0; matArr[o + 10] = cy; matArr[o + 11] = 0
         matArr[o + 12] = px; matArr[o + 13] = py; matArr[o + 14] = pz; matArr[o + 15] = 1
       }
     }
-    this.mesh.count = count > 1 ? count : 1
-    const vis = count > 0
-    if (this.mesh.visible !== vis) this.mesh.visible = vis
-    if (count) {
-      this.mesh.instanceMatrix.clearUpdateRanges()
-      this.mesh.instanceMatrix.addUpdateRange(0, count * 16)
-      this.mesh.instanceMatrix.needsUpdate = true
-      this.uploads++
-    }
+    this.upload(this.mesh)
+    this.upload(this.nearMesh)
   }
+
+  private upload(mesh: T.InstancedMesh) {
+    mesh.visible = mesh.count > 0
+    if (mesh.visible) {
+      mesh.instanceMatrix.clearUpdateRanges()
+      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16)
+      mesh.instanceMatrix.needsUpdate = true
+      this.uploads++
+    } else mesh.count = 1 // The entry prepass needs a drawable instance even when hidden.
+  }
+
   dispose() {
-    this.mesh.removeFromParent()
-    this.mesh.geometry.dispose()
     this.endPrepassSkip()
-    this.mesh.dispose()
+    for (const mesh of [this.mesh, this.nearMesh]) {
+      mesh.removeFromParent()
+      mesh.geometry.dispose()
+      mesh.dispose()
+    }
   }
 }

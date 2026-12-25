@@ -3,7 +3,7 @@ import { MeshStandardNodeMaterial, Scene, Vector3 } from 'three/webgpu'
 import { chooseVentDetail, ventField, ventVisitors, type FieldSite } from '../../src/world/terrain/ventField'
 import { lanternMinnow, ventShrimp, ventWorm } from '../../src/world/terrain/ventShapes'
 import { stageVent, buildVentEcosystemLayout } from '../../src/world/terrain/ventFauna'
-import { Chimneys } from '../../src/world/terrain/thermalVents'
+import { CHIMNEY_PIPES, Chimneys } from '../../src/world/terrain/thermalVents'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
 import { expectSteadyColour } from './projectedAnimalColour'
 
@@ -19,33 +19,55 @@ describe('life on the smokers', () => {
     }
   })
 
-  it('switches the chimney outline during a vertical dive without moving the rock or rebuilding its buffers', () => {
+  it('keeps all pipes in place and draws fine rock only at the nearest vent during a dive', () => {
     const sampler = { data: { size: 2048 }, heightAt: () => -60 } as unknown as HeightSampler
-    const sites = [{ x: 0, y: -60, z: 0, height: 4 }]
+    const sites = [{ x: 0, y: -60, z: 0, height: 4 }, { x: 10, y: -60, z: 0, height: 4 }]
     const stone = new MeshStandardNodeMaterial()
-    const pipes = new Chimneys(new Scene(), stone)
-    const geometry = pipes.mesh.geometry
-    const buffer = geometry.index!
-    const at = (y: number) => {
-      pipes.update(sites, { x: 0, y, z: 0 }, sampler, true)
-      expect(pipes.mesh.visible).toBe(true)
-      expect(geometry.index).toBe(buffer)
-      const { start, count } = geometry.drawRange
-      expect(count).toBeGreaterThan(0)
-      expect(start + count).toBeLessThanOrEqual(buffer.count)
-      return count
+    const scene = new Scene(), pipes = new Chimneys(scene, stone)
+    const { mesh, nearMesh } = pipes
+    const closeIndex = nearMesh.geometry.index!, farIndex = mesh.geometry.index!
+    const group = CHIMNEY_PIPES.length
+    const matrices = (draw: typeof mesh) => Array.from(draw.instanceMatrix.array.slice(0, draw.count * 16))
+    const at = (x: number, y: number) => {
+      pipes.update(sites, { x, y, z: 0 }, sampler, true)
+      expect(mesh.visible).toBe(true)
+      expect(mesh.geometry.index).toBe(farIndex)
+      expect(nearMesh.geometry.index).toBe(closeIndex)
+      expect(mesh.count + (nearMesh.visible ? nearMesh.count : 0)).toBe(2 * group)
+      if (nearMesh.visible) expect(nearMesh.count).toBe(group)
+      return nearMesh.visible
     }
     try {
-      const distant = at(-10)
+      expect(nearMesh.material).toBe(mesh.material)
+      expect(nearMesh.geometry.attributes.position).toBe(mesh.geometry.attributes.position)
+      expect(closeIndex.count).toBeGreaterThan(farIndex.count)
+      expect(at(0,-10)).toBe(false)
+      const all = matrices(mesh)
+      expect(at(4.9,-58)).toBe(true)
+      expect([...matrices(nearMesh), ...matrices(mesh)]).toEqual(all)
       const uploads = pipes.uploadCount
-      const close = at(-58)
-      expect(close).toBeGreaterThan(distant)
-      expect(at(-10)).toBe(distant)
+      expect(at(1,-58)).toBe(true)
       expect(pipes.uploadCount).toBe(uploads)
+      expect(at(4.9,-58)).toBe(true)
+      expect(at(5.1,-58)).toBe(true)
+      expect([...matrices(mesh), ...matrices(nearMesh)]).toEqual(all)
+      // Passing back through the same height keeps the previous choice inside the dead band.
+      expect(at(10,-44)).toBe(true)
+      expect(at(10,-40)).toBe(false)
+      expect(at(10,-44)).toBe(false)
+      expect(matrices(mesh)).toEqual(all)
+      expect(at(2048,-58)).toBe(true)
+      expect(nearMesh.instanceMatrix.array[12]).toBe(2048)
+      pipes.update([sites[0]], { x: 0, y: -58, z: 0 }, sampler, true)
+      expect(nearMesh.visible && !mesh.visible).toBe(true)
+      expect(matrices(nearMesh)).toEqual(all.slice(0, 16 * group))
+      pipes.update(sites, { x: 0, y: -58, z: 0 }, sampler, false)
+      expect(mesh.visible || nearMesh.visible).toBe(false)
     } finally {
       pipes.dispose()
       stone.dispose()
     }
+    expect(scene.children).toHaveLength(0)
   })
 
   it('lets the gills reopen beside a parked visitor and keeps them still on a paused clock', () => {
