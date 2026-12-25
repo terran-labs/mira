@@ -54,11 +54,13 @@ export interface BubbleRide {
   walks: boolean; strides: number; hisX: number; hisZ: number; bends: number
   /** The free footing it is on its way to, in the world. */
   spot?: { x: number; z: number }
+  /** Where it goes to make way, or stands for it, off its place. No number while it does neither. */
+  goalX: number; goalZ: number
   hooves: Hoof[]
 }
 export const newBubbleRide = (): BubbleRide => ({
   x: 0, z: 0, lift: 0, y: 0, side: 1, hx: 1, hz: 0, round: false, carried: false, idle: 0, rest: 0, turn: 0, aim: 0, px: NaN, pz: NaN, vx: 0, vz: 0, spin: 0, holds: Infinity,
-  lead: 0, walks: false, strides: 0, hisX: NaN, hisZ: NaN, bends: 0,
+  lead: 0, walks: false, strides: 0, hisX: NaN, hisZ: NaN, bends: 0, goalX: NaN, goalZ: NaN,
   hooves: Array.from({ length: 4 }, () => ({ x: 0, z: 0, step: 1, px: NaN, pz: NaN, toX: 0, toZ: 0, offX: 0, offZ: 0, free: false, fromX: 0, fromZ: 0, late: 0, since: 0, over: 0 })),
 })
 
@@ -81,7 +83,7 @@ export interface Rider {
   band?: readonly Companion[]; self?: number
   /** Whether no trunk, boulder or cliff stands within `r` metres of a place in the world. Without it, none does anywhere. */
   clear?: (x: number, z: number, r: number) => boolean
-  /** The same step aside for one vehicle as reckoned from what that told the room, alike on every screen: it says on which side. */
+  /** The same step aside for one vehicle as reckoned from what that told the room, alike on every screen: it says where to, and whether its bubble has it. */
   agreed?: (id: number) => BubbleRide | undefined
 }
 export interface Companion {
@@ -384,6 +386,8 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     // is never at quite the same place.
     const shared = goat.agreed?.(v.id), told = shared?.id === v.id && shared.rest < LATELY && shared.round === round && shared.hx * hx + shared.hz * hz > 0 ? shared.side : undefined
     const near = told ?? (beside < 0 ? -1 : 1)
+    // And where to: worked out from that alone, she stood metres further out on one of them.
+    const led = told !== undefined && !parked && !Number.isNaN(shared!.goalX) ? { x: shared!.goalX, z: shared!.goalZ, push: Math.hypot(shared!.goalX - ride.x, shared!.goalZ - ride.z) } : undefined
     // One that its bubble has is set down well out of the way, as far as there is ground for it: its driver steers after it, and
     // would be on it again at once. For everybody alike, or it would stand further out on one screen than on another.
     if (mine && !parked && speed < CHASES && (told === undefined ? ride.carried : shared!.carried)) for (const more of [OUTSIDE, OUTSIDE / 2]) {
@@ -394,7 +398,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     }
     const time = stopped ? .5 : meets ? meets.time : Math.max(0, along - long) / speed
     const easy = meets ? slant(at.speed) : pace, best = meets ? easy : brisk
-    if (Math.abs(beside) > wide - .02) {
+    if (Math.abs(beside) > wide - .02 && !(led && led.push > .02)) {
       // Clear. It does not walk back into the way of one it has made room for until that has gone.
       if (mine && Math.abs(beside) < 2 * wide) { if (meets) hold(); else wait ||= round || time <= goat.ahead }
       continue
@@ -402,7 +406,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     // As late as will do at an easy walk: the further it has to go, the sooner it starts. Once begun it goes on.
     const need = to(told === undefined && (meets || speed < CREEP) && poor(near) && !poor(-near) ? -near : near).push
     if (nudged && poor(near)) nudged = false
-    if (!begun && !nudged && time > Math.max(goat.ahead, .4 + 1.2 * need / (meets ? Math.min(easy, slant(speed)) : pace)) + (meets ? TURNS : 0) || time >= soonest) continue
+    if (!begun && !led && !nudged && time > Math.max(goat.ahead, .4 + 1.2 * need / (meets ? Math.min(easy, slant(speed)) : pace)) + (meets ? TURNS : 0) || time >= soonest) continue
     soonest = time
     // One already on its way keeps to that until it is well over on the other: with a driver swinging after it, it would turn round at every swing.
     const across = Math.abs(beside) < (begun && !parked ? KEEPS : .15) * wide || to(-near).push <= easy * time
@@ -413,7 +417,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
       const here = to(side), there = to(-side)
       if (!poor(-side) || rise(there.x, there.z) > rise(here.x, here.z) + .5) side = -side
     }
-    const spot = to(side)
+    const spot = led ?? to(side)
     tx = spot.x; tz = spot.z; moving = !stopped
     const by = meets ? skirt(tx, tz) : undefined
     if (by) {
@@ -441,14 +445,14 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const left = meets ? meets.t : Math.max(0, along - Math.max(FLANK * v.hull - HAND, v.long ?? 0) - goat.scale * (BODY.side * athwart + (gx * px + gz * pz < 0 ? BODY.ahead : BODY.behind) * level)) / speed
     const nowhere = poorFooting(tx, tz)
     due = stopped ? Infinity : time
-    late = goat.field && moving && short > 0 && ((!slow || left < LAST) && short > 1.1 * best * (slow ? Math.max(.1, left) : left) || nowhere)
+    late = goat.field && moving && ((short > 0 && ((!slow || left < LAST) && short > 1.1 * best * (slow ? Math.max(.1, left) : left) || nowhere)) || (led !== undefined && shared!.carried && led.push > .3))
     // Between a parked one and this it goes where there is room beside the parked one, over it in its bubble if it must: never into it.
     if (!parked && taken(tx, tz)) {
       const free = outside((x, z) => Math.abs(place(delta(v.x, at.x) + x, delta(v.z, at.z) + z)[1]) < flank - SNUG)
       if (free) { tx = free.x; tz = free.z; going = best; late = goat.field && free.far > .1 && (free.over || free.far > 1.1 * best * left) }
     }
     // One the vehicle would clear as it is stays where it is, on its feet or in its bubble, sooner than go over ground that will not hold it.
-    if (nowhere && short <= 0 && !seeks) { tx = ride.x; tz = ride.z }
+    if (nowhere && short <= 0 && !seeks && !led) { tx = ride.x; tz = ride.z }
     rush = parked ? Infinity : Math.max(0, short)
     // From one that drives not gently: its driver swings the nose round about as fast.
     top = !slow ? OUT : round ? GENTLY : CLEARS
@@ -462,6 +466,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   // One that is on its way somewhere goes back to its own line as soon as it is past: that was chosen for its footing.
   const staying = !pushed && (wait || ride.rest < (ride.round && at.speed > STROLL ? 0 : LINGER))
   if (staying) { tx = ride.x; tz = ride.z }
+  ride.goalX = pushed || staying ? tx : NaN; ride.goalZ = pushed || staying ? tz : NaN
   // Nor does its bubble take it home into a vehicle that has stopped there: it is set down on the nearest free footing.
   let leaving = false
   if (!pushed && !staying && ride.carried && taken(0, 0)) {
