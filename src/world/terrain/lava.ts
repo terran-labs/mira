@@ -41,6 +41,7 @@ import { TURN_GENTLE, distanceToPolylineCapped, normalize2, sq, steer, visitNear
 import { type Road, type RoadFord, rimRoadRadius } from './roads'
 import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { FORD_ROAD_GRADE, FORD_STRETCH, fordsTested } from './roadFords'
+import { KEPT_WATER_CLEAR, nearKeptGround } from './keptGround'
 import { HeightSampler } from './sampler'
 import { buildWatershedContext, hasSpringHeadwaterSupport, registerWatershedRiver, routeWatershed } from './hydrology'
 
@@ -1542,6 +1543,7 @@ export const lavaPass: TerrainPass = {
         if (Math.max(Math.abs(x), Math.abs(z)) + radius + rimOuter >= data.size / 2) continue
         const surface = ringMin(s, x, z, radius) - 0.4
         if (surface < 8 || s.heightAt(x, z) - surface > radius * 0.65) continue
+        if (nearKeptGround(data, x, z, radius + KEPT_WATER_CLEAR)) continue
         if (Math.hypot(x - lake.x, z - lake.z) < lake.radius + radius) continue
         if (data.roads.some(r => withinPolyline(r.points, r.closed, x, z, radius + ROAD_CLEARANCE))) continue
         if (rivers.some(r => withinPolyline(r.points, false, x, z, radius + CHANNEL_HALF * 2))) continue

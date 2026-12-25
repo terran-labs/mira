@@ -15,6 +15,7 @@
  * and each other, so no road, pad or other lake is drowned.
  */
 import type { TerrainData, TerrainPass } from './generate'
+import { KEPT_WATER_CLEAR, nearKeptGround } from './keptGround'
 import { HeightSampler } from './sampler'
 import { hash2, subSeed } from './noise'
 import { wrapDelta } from '../../../shared/wrap'
@@ -122,6 +123,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
     for (const p of road.points) roadBuckets[bucketOf(p.z) * buckets + bucketOf(p.x)].push({ x: p.x, z: p.z, r })
   }
   const nearRoad = (x: number, z: number, radius: number, roadClear = ROAD_CLEAR): boolean => {
+    if (nearKeptGround(data, x, z, radius + KEPT_WATER_CLEAR)) return true
     const clearDelta = ROAD_CLEAR - roadClear
     const reach = Math.max(0, roadReach - clearDelta)
     const span = Math.ceil((radius + reach) / BUCKET)

@@ -487,14 +487,17 @@ function keptSurvey(data: TerrainData, s: HeightSampler, foot: Road): { index: n
 }
 
 /**
- * Keep the ground of the planet's base before the outer roads are laid (keptGround.ts). `trunk` is what is laid already.
+ * Keep the ground of the planet's base before the outer roads are laid (keptGround.ts). `trunk` is what is laid already,
+ * and `ends` the places its open ends will turn round at.
  * Alpine alone, on purpose: of 104 worlds of the other planets none had lost its base to the roads, and keeping a place
  * there would have moved the bases of 64 for nothing.
  */
-function keptForBase(data: TerrainData, trunk: readonly Road[]): (x: number, z: number) => boolean {
+function keptForBase(data: TerrainData, trunk: readonly Road[], ends: readonly { x: number; y: number; z: number }[] = []): (x: number, z: number) => boolean {
   if (data.settings.spaceBases !== 2 || data.settings.look !== LOOK_ALPINE) return () => false
-  const trial: TerrainData = { ...data, heights: data.heights.slice(), roadDist: data.roadDist.slice(), roads: [...trunk] }
+  const trial: TerrainData = { ...data, heights: data.heights.slice(), roadDist: data.roadDist.slice(), roads: [...trunk],
+    roadTurnouts: [...(data.roadTurnouts ?? []), ...ends.map(p => ({ x: p.x, y: p.y, z: p.z, radius: TURNOUT_RADIUS }))] }
   flattenRoads(trial, trial.roads)
+  gradeTurnouts(trial)
   const site = keepBaseSite(trial)
   planLap(data, 'base site')
   if (!site) return () => false
@@ -1784,7 +1787,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
   planLap(data, 'trunk roads')
   const survey = keptSurvey(data, s, foot)
-  const kept = keptForBase(data, [main, ...(rim ? [rim] : []), foot, ...(survey ? [survey.road] : [])])
+  const kept = keptForBase(data, [main, ...(rim ? [rim] : []), foot, ...(survey ? [survey.road] : [])], arc ? [foot.points[0], foot.points[foot.points.length - 1]] : [])
   const laid = arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance || kept(x, z), survey)
   const approaches = laid.filter((road): road is Road => !!road)
   if (arc) {

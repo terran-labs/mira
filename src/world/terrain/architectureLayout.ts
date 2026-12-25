@@ -904,7 +904,7 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
 export function monumentRoadGround(data: TerrainData): (x: number, z: number) => boolean {
   const liquidGrid = buildLiquidGrid(data)
   const pads = data.layout.spawns, clear = sq(SPAWN_BLEND_RADIUS + 18)
-  return (x, z) => liquidClear(data, x, z, ROAD_FLAT_HALF, liquidGrid) &&
+  return (x, z) => !onKeptGround(data, x, z) && liquidClear(data, x, z, ROAD_FLAT_HALF, liquidGrid) &&
     !pads.some(pad => sq(x - pad.x) + sq(z - pad.z) < clear)
 }
 
