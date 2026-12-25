@@ -20,7 +20,7 @@ import type { HeightSampler } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_OBSIDIAN, obsidianCountry } from '../regionalGeology'
-import { WELL_INSIDE, glassPlantShare, glassRichness, hasGlassCountry } from './country'
+import { WELL_INSIDE, glassRichness, hasGlassCountry } from './country'
 
 export const OBSIDIAN_KINDS = ['spire', 'globe', 'reed', 'fern', 'moss'] as const
 export type ObsidianKind = typeof OBSIDIAN_KINDS[number]
@@ -45,6 +45,8 @@ export interface ObsidianSite {
   /** The stem a vehicle would meet, for whatever makes plants solid. 0 for a soft plant. */
   trunkRadius: number
   trunkHeight: number
+  /** The turn of its group, 0 to 1: a world whose `flora.obsidianDensity` is not above this leaves the group out. */
+  turn: number
 }
 
 /** Reach and height in metres at scale 1. tests/world/obsidian-flora-864.test.ts holds the drawn shapes inside them. */
@@ -92,13 +94,13 @@ export function arrivalForward(heading: number): { x: number; z: number } {
   return { x: x / l, z: z / l }
 }
 
+/** Every plant of the world, in full. How many of them stand is a filter on `turn`, so that setting moves nothing and plans nothing. */
 export function obsidianPlantSites(
   data: TerrainData, sampler: HeightSampler, grottos: readonly { x: number; z: number }[] = NONE,
   standing: readonly Standing[] = NOTHING, sprouting?: (x: number, z: number, radius: number) => boolean,
 ): ObsidianSite[] {
   const sites: ObsidianSite[] = []
-  const share = glassPlantShare(data)
-  if (!(share > 0) || !hasGlassCountry(data)) return sites
+  if (!hasGlassCountry(data)) return sites
   const look = Math.round(data.settings.look)
   const { size, layout, lava } = data
   const start = materializationPointOf(sampler)
@@ -143,10 +145,8 @@ export function obsidianPlantSites(
   let random = rng(stream)
   const draws = (group: number, n: number) => { random = rng(hash2(group, n, stream)) }
   const normal = { x: 0, y: 1, z: 0 }
-  // Every world is planted in full, and a thinner one then leaves out the groups whose turn is past its share. So
-  // the setting moves nothing. The arrival's own groups have the first turn: they stay until there are no plants at all.
+  // The arrival's own groups have the first turn: they stay until there are no plants at all.
   let turn = 0
-  const turns: number[] = []
 
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   /** How far the ground here lies below the ground ten metres off, on average. */
@@ -189,9 +189,9 @@ export function obsidianPlantSites(
     const site: ObsidianSite = {
       x, y, z, kind, scale, tall, yaw, radius, leanX, leanZ, tint,
       trunkRadius: kind === 'spire' ? 0.075 * scale : 0, trunkHeight: kind === 'spire' ? shape.height * scale * tall : 0,
+      turn,
     }
     sites.push(site)
-    turns.push(turn)
     planted.register({ x, z, radius, category: kind, clearance: 0 })
     return site
   }
@@ -355,11 +355,10 @@ export function obsidianPlantSites(
     // About one silver globe in twenty has flowered.
     clump(x, z, kind, big, kind === 'globes' && random() < 0.27)
   }
-  const kept = share < 1 ? sites.filter((_, i) => turns[i] < share) : sites
-  if (look === LOOK_OBSIDIAN) return kept
+  if (look === LOOK_OBSIDIAN) return sites
   // Fire's ember sprouts keep their ground: a cushion that would lie over one stays small, or is left out.
   // Done last, so that no other plant moves for it.
-  return kept.filter(site => {
+  return sites.filter(site => {
     if (site.kind !== 'moss') return true
     const spread = [SPREAD, 1].find(s => !sprouting?.(site.x, site.z, site.scale * s * MOSS_COVERS + BLADE))
     site.scale *= spread ?? 1

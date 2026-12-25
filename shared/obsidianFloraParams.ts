@@ -9,6 +9,7 @@ import { defineParam } from './params'
 /**
  * How many of those plants the world has. World scoped, so every player in a room has the same ones.
  * Less leaves out whole groups and moves none of the rest, so the ground opens between them. 0 grows none.
+ * Not one of the terrain's settings: a change there makes the whole world again and ends a race.
  */
 export const obsidianFloraDensity = defineParam<number>({
   id: 'flora.obsidianDensity', label: 'Obsidian country plants: how many', group: 'World', scope: 'world',

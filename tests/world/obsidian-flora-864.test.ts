@@ -25,7 +25,7 @@ import {
 import { obsidianCountry } from '../../src/world/terrain/regionalGeology'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
@@ -228,26 +228,44 @@ describe('two friends in one world', () => {
 })
 
 describe('the setting', () => {
-  it('at 0, and on a world with no obsidian country, grows nothing and loads nothing', async () => {
-    for (const [share, planet] of [[0, 'obsidian'], [0, 'volcanic'], [1, 'alpine']] as const) {
-      const sampler = world(1, share, planet), scene = new T.Scene()
-      expect(obsidianPlantSites(sampler.data, sampler)).toEqual([])
-      const flora = new ObsidianFlora(scene, sampler, new T.PerspectiveCamera(), () => true, () => [])
-      flora.rebuild()
-      flora.update(1 / 60)
-      await flora.warmCpuDuringBatch(async () => {})
-      expect([...flora.precompileMeshes()].length).toBe(0)
-      expect(scene.children.length).toBe(0)
-      flora.dispose()
-    }
+  it('loads nothing on a world with no obsidian country', async () => {
+    const sampler = world(1, 1, 'alpine'), scene = new T.Scene()
+    expect(obsidianPlantSites(sampler.data, sampler)).toEqual([])
+    const flora = new ObsidianFlora(scene, sampler, new T.PerspectiveCamera(), () => true, () => [])
+    flora.rebuild()
+    flora.update(1 / 60)
+    await flora.warmCpuDuringBatch(async () => {})
+    expect([...flora.precompileMeshes()].length).toBe(0)
+    expect(scene.children.length).toBe(0)
+    flora.dispose()
   })
 
-  it('leaves whole groups out of a thinner world and moves none of the rest', () => {
-    const grown = (share: number) => { const s = world(7, share, 'volcanic'); return obsidianPlantSites(s.data, s).map(p => JSON.stringify(p)) }
-    const full = new Set(grown(1)), half = grown(0.5)
-    expect(half.filter(p => !full.has(p)), 'moved').toEqual([])
+  // As a setting of the terrain it made the whole world again for everybody at each step, seated them anew and ended their race.
+  it('takes plants away and brings them back in play, with the same ground and nothing built', () => {
+    expect(TERRAIN_PARAM_IDS.has(obsidianFloraDensity.def.id)).toBe(false)
+    const sampler = world(7, 0, 'volcanic'), grove = createObsidianGrove(new T.Scene(), sampler, [], fireGround(sampler))!, { size } = sampler.data
+    const goes = grove.sites.find(s => s.turn >= 0.5 && grove.sites.some(o => o.turn < 0.5 && wrapDistance(s.x, s.z, o.x, o.z, size) < 40))!
+    const camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 3000), matrix = new T.Matrix4(), parts = [...grove.group.children]
+    camera.position.set(goes.x, goes.y + 12, goes.z)
+    camera.lookAt(goes.x, goes.y, goes.z)
+    camera.updateMatrixWorld()
+    const drawn = (share: number) => {
+      params.set(obsidianFloraDensity.def.id, share)
+      grove.update(1 / 60, camera)
+      return (parts as T.InstancedMesh[]).flatMap(mesh => Array.from({ length: mesh.count }, (_, i) => {
+        mesh.getMatrixAt(i, matrix)
+        const [x, z] = [matrix.elements[12], matrix.elements[14]]
+        return grove.sites.find(s => Math.abs(wrapDelta(s.x, x, size)) < 0.01 && Math.abs(wrapDelta(s.z, z, size)) < 0.01)!
+      }))
+    }
+    expect(drawn(0)).toEqual([])
+    const full = drawn(1), half = drawn(0.5)
+    expect(full).toContain(goes)
     expect(half.length).toBeGreaterThan(0)
-    expect(half.length).toBeLessThan(full.size)
+    expect(half.filter(s => !(s.turn < 0.5)), 'left standing').toEqual([])
+    expect(drawn(1)).toEqual(full)
+    expect(grove.group.children).toEqual(parts)
+    grove.dispose()
   })
 })
 

@@ -8,7 +8,6 @@ import {
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { floraLivingArrival } from '../../../shared/livingArrivalParams'
-import { obsidianFloraDensity } from '../../../shared/obsidianFloraParams'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
 
@@ -269,8 +268,6 @@ export interface TerrainSettings {
    * settings, never from the registry: the terrain worker plants the forest and sees only these.
    */
   livingArrival?: number
-  /** 0 to 1: how many of the obsidian country's own plants the world has (#1093). */
-  obsidianPlants?: number
 }
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
@@ -317,7 +314,6 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   spaceBases: worldSpaceBases,
   arrivalCourt: worldArrivalCourt,
   livingArrival: floraLivingArrival,
-  obsidianPlants: obsidianFloraDensity,
 }
 
 /** An older saved generator request may omit the preview selector. */
@@ -399,7 +395,6 @@ export function defaultTerrainSettings(): TerrainSettings {
     spaceBases: worldSpaceBases.def.default,
     arrivalCourt: worldArrivalCourt.def.default,
     livingArrival: floraLivingArrival.def.default,
-    obsidianPlants: obsidianFloraDensity.def.default,
   }
 }
 
@@ -448,6 +443,5 @@ export function currentTerrainSettings(): TerrainSettings {
     spaceBases: worldSpaceBases.value,
     arrivalCourt: worldArrivalCourt.value,
     livingArrival: floraLivingArrival.value,
-    obsidianPlants: obsidianFloraDensity.value,
   }
 }

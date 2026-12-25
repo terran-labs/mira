@@ -1,7 +1,7 @@
 /** The native plants of Fire's obsidian country as drawn (issues #864, #1093): five shapes, three levels of detail each, all instanced. */
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
-import { obsidianFloraBudget, obsidianFloraReach } from '../../../../shared/obsidianFloraParams'
+import { obsidianFloraBudget, obsidianFloraDensity, obsidianFloraReach } from '../../../../shared/obsidianFloraParams'
 import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
 import { seaLevel } from '../../seaLevel'
@@ -31,7 +31,7 @@ const RANGE: Record<ObsidianKind, { reach: number; near: number; middle: number 
 /** These cast the sun's shadow, in their near and middle shapes. Ferns and moss lie too low to need one. */
 const CASTS: Record<ObsidianKind, boolean> = { spire: true, globe: true, reed: true, fern: false, moss: false }
 const CELL = 32
-/** The nearby list is made again each time the camera has moved this far. */
+/** The nearby list is made again each time the camera has moved this far, and when the world gets more or fewer plants. */
 const RELIST = 4
 
 interface Item { site: ObsidianSite; matrix: T.Matrix4; tint: T.Color; kind: number; far: number }
@@ -116,15 +116,16 @@ export function createObsidianGrove(
   }
 
   const near: Near[] = []
-  const listed = { x: NaN, z: NaN, reach: -1 }
-  const relist = (eye: T.Vector3, reach: number) => {
-    listed.x = eye.x; listed.z = eye.z; listed.reach = reach
+  const listed = { x: NaN, z: NaN, reach: -1, share: -1 }
+  const relist = (eye: T.Vector3, reach: number, share: number) => {
+    listed.x = eye.x; listed.z = eye.z; listed.reach = reach; listed.share = share
     near.length = 0
     const furthest = reach * 1.5 + RELIST, span = Math.ceil(furthest / cell), whole = span * 2 + 1 >= across
     const cx = whole ? 0 : Math.floor((eye.x + half) / cell) - span, cz = whole ? 0 : Math.floor((eye.z + half) / cell) - span
     const n = whole ? across : span * 2 + 1
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       for (const item of cells[wrapCell(cz + j) * across + wrapCell(cx + i)]) {
+        if (item.site.turn >= share) continue
         const x = nearestImage(item.site.x, eye.x, size), z = nearestImage(item.site.z, eye.z, size)
         const d = Math.sqrt((x - eye.x) ** 2 + (z - eye.z) ** 2)
         if (d < reach * item.far + RELIST) near.push({ item, x, z, d })
@@ -167,8 +168,8 @@ export function createObsidianGrove(
         skin.windPhase.value = (skin.windPhase.value + dt * (0.8 + 0.9 * strength)) % (Math.PI * 2)
         skin.night.value = 1 - smooth(-0.08, 0.16, terminatorLive.sun[1])
       }
-      const eye = camera.position, reach = obsidianFloraReach.value, sea = seaLevel()
-      if (reach !== listed.reach || !((eye.x - listed.x) ** 2 + (eye.z - listed.z) ** 2 < RELIST * RELIST)) relist(eye, reach)
+      const eye = camera.position, reach = obsidianFloraReach.value, share = obsidianFloraDensity.value, sea = seaLevel()
+      if (reach !== listed.reach || share !== listed.share || !((eye.x - listed.x) ** 2 + (eye.z - listed.z) ** 2 < RELIST * RELIST)) relist(eye, reach, share)
 
       // Leave out what lies outside the view, judged on the level so the planet's curve cannot hide a
       // plant that is in it. Looking well up or down, nothing is left out.

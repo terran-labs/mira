@@ -2,13 +2,13 @@ import type { Camera, Mesh, PerspectiveCamera, Scene } from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import type { TerrainData } from '../generate'
 import type { HeightSampler } from '../sampler'
-import { glassPlantShare, hasGlassCountry } from './country'
+import { hasGlassCountry } from './country'
 import type { FireGround, createObsidianGrove } from './grove'
 
 /**
  * The native plants of Fire's obsidian country (issues #864, #1093). Only this lifecycle loads at boot.
- * The plants themselves are fetched only where a world has such country (country.ts), and only while
- * `flora.obsidianDensity` leaves any.
+ * The plants themselves are fetched only where a world has such country (country.ts). They are made
+ * ready before play whatever `flora.obsidianDensity` says, so a host who turns it up in play freezes nobody.
  *
  * It notices a new world by its terrain data. `rebuild` says the new world's grottos are laid out,
  * so the plants can keep clear of them.
@@ -57,7 +57,7 @@ export class ObsidianFlora implements System {
     const data = this.sampler.data
     if (this.built && this.built !== data) this.clear()
     if (this.built === data || this.laid !== data) return this.loading
-    if (!(glassPlantShare(data) > 0) || !this.glassy(data)) return undefined
+    if (!this.glassy(data)) return undefined
     if (!this.entered() || performance.now() < this.retryAt) return undefined
     this.built = data
     const revision = this.revision
