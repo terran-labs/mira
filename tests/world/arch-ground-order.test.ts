@@ -31,7 +31,7 @@ import { sharedTerrain } from './sharedTerrain'
 type Ground = Pick<ProceduralTerrain, 'worldArchSite'> & {
   data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
-  reseatWorldArch(): void; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
+  reseatWorldArch(): Promise<void>; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
 }
 
 const previous = params.snapshot('world')
@@ -192,10 +192,14 @@ describe('world arch ground (#993)', () => {
     let rebuilds = 0
     page.regenerate = () => { rebuilds++; page.rebuildSteps(0).next() }
 
-    params.set(worldLavaAltitude.def.id, level, 'preset')
-    params.set('world.seaFrozen', frozen, 'preset')
-    snapSeaLevel()
-    page.reseatWorldArch()
+    // The host's hand passes over another level on the way: the search that began there must not have the last word.
+    const looks = [level + 3, level].map(at => {
+      params.set(worldLavaAltitude.def.id, at, 'preset')
+      params.set('world.seaFrozen', frozen, 'preset')
+      snapSeaLevel()
+      return page.reseatWorldArch()
+    })
+    await Promise.all(looks)
     await Promise.resolve()
 
     const later = ground(seed, fresh)
