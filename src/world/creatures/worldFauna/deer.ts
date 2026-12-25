@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import type { Coat, Paint } from './sculpt'
-import type { LegSpec } from '../plan'
+import type { Gaze } from '../gaze'
+import type { GaitSpec, LegSpec } from '../plan'
 import type { CreatureRig, LegJoints } from '../rig'
 import { Sculpt, joint, sides, color, mix, smooth } from './sculpt'
 
@@ -82,10 +83,11 @@ function deerHead(ctx: Coat, neck: THREE.Group, coat: THREE.Color, buck: boolean
   return {head,earPivots,eyes}
 }
 
-function splitHoof(body: Sculpt) {
+/** Two toes under a fetlock. A goat's are blacker and spread further apart than a deer's. */
+export function splitHoof(body: Sculpt, shade = 0x372c23, spread = 1) {
   for (const toe of sides) {
-    body.loft([[-.018,.028,toe*.011,.015,.012],[.011,.03,toe*.013,.032,.016],
-      [.054,.016,toe*.015,.017,.013],[.065,.009,toe*.017,.007,.004]],0x372c23,{rings:8,steps:2})
+    body.loft([[-.018,.028,toe*.011*spread,.015,.012],[.011,.03,toe*.013*spread,.032,.016],
+      [.054,.016,toe*.015*spread,.017,.013],[.065,.009,toe*.017*spread,.007,.004]],shade,{rings:8,steps:2})
   }
 }
 
@@ -130,6 +132,8 @@ export interface DeerLook {
   alert: number
   /** Where the alert head turns, radians from straight ahead. */
   turn: number
+  /** The same turn as the eyes, head, neck and chest each get to it, eased, with no flip when a visitor passes behind. `turn` is the head's. */
+  gaze?: Gaze
   /** Standing easy with the head carried low, 0 to 1. */
   rest: number
   /** How fast it is going against its cruise, 0 to 1, and strides taken. */
@@ -137,6 +141,14 @@ export interface DeerLook {
   stride: number
   /** Playful curiosity while greeting a patient visitor (head tilt, wag, eager spring), 0 to 1. */
   play?: number
+  /** The gait it is moving in, when it moves. */
+  gait?: GaitSpec
+  /**
+   * Seconds since it arrived where it stands and until it steps off, by the room clock. Both are 0 while it walks
+   * and all through a visit; while it turns round to leave, `until` is 0.
+   */
+  since?: number
+  until?: number
 }
 
 /** A deer built to be driven by `creatures/rig.ts`. `root` is posed by the rig, never frozen. */
