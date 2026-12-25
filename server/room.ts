@@ -754,6 +754,11 @@ export class Room {
       this.voice.leave(player)
       return
     }
+    // Nor asking to join voice, which is always answered and has a limit of its own (server/voice.ts join).
+    if (msg.type === 'voice-join') {
+      this.voice.join(peer, player, msg.listen)
+      return
+    }
     // Nor saying that a microphone closed (server/voice.ts setMic gathers what it sends on).
     if (msg.type === 'voice-mic') {
       this.voice.setMic(player, msg.open)
@@ -887,9 +892,6 @@ export class Room {
         break
       case 'tune':
         this.onTune(player, msg.e)
-        break
-      case 'voice-join':
-        this.voice.join(peer, player, msg.listen)
         break
       case 'voice-publish':
         this.voice.publish(player, msg.gen, msg.sdp, msg.mid)

@@ -92,6 +92,12 @@ export const VOICE_RENEW_COVER_MS = 8_000
  * connection renews (a leave and a join within a second or two) does not blink out and back.
  */
 export const VOICE_ROSTER_GRACE_MS = 3_000
+/**
+ * A browser waits this long for the room to answer voice-join before it gives the join up and
+ * tries again (#977). The room itself waits up to 10 s for the voice provider (server/
+ * voiceProvider.ts), so this is longer: a slow answer still counts.
+ */
+export const VOICE_JOIN_ANSWER_MS = 13_000
 /** Message types allowed the larger budget above. */
 export const VOICE_SDP_MESSAGES: ReadonlySet<string> = new Set(['voice-publish', 'voice-answer', 'voice-offer'])
 /** TURN credential lifetime the room asks for, seconds. Refreshed before expiry while in voice. */

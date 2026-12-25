@@ -18,7 +18,7 @@
 import { beginMicrophoneSession } from '../audio/audioSession'
 import { failureName, type CaptureFailure } from './captureFailure'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
-import { VOICE_TURN_REFRESH, type VoiceEndReason, type VoiceIceServer } from '../../shared/voice'
+import { VOICE_JOIN_ANSWER_MS, VOICE_TURN_REFRESH, type VoiceEndReason, type VoiceIceServer } from '../../shared/voice'
 
 export interface VoiceState {
   readonly status: 'off' | 'requesting' | 'live' | 'error'
@@ -26,6 +26,8 @@ export interface VoiceState {
   readonly ended?: VoiceEndReason
   readonly muted: boolean
   readonly speaking: boolean
+  /** Live here, but the room has not answered the join yet: nobody hears this player (#977). */
+  readonly waiting?: boolean
 }
 
 export type VoiceServerMessage = Extract<ServerMessage, { type: 'voice-session' | 'voice-answer' | 'voice-offer' | 'voice-drop' | 'voice-ice' | 'voice-end' }>
@@ -103,11 +105,12 @@ export class VoiceSession {
   private readonly mids = new Map<string, number>()
   private readonly playing = new Set<number>()
   private refresh?: ReturnType<typeof setTimeout>
+  private answerDue?: ReturnType<typeof setTimeout>
   private releaseAudioSession?: () => void
   private stopMeter?: () => void
   /** The publication's sender, kept so the microphone can be swapped without renegotiating (#855). */
   private sender?: RTCRtpSender
-  private inputRms = 0
+  private inputRms: number | undefined = 0
   private readonly counts = { offers: 0, answers: 0, drops: 0, refreshes: 0, failures: 0 }
   private answerSize = 0
   /** Size of the last answer sent to the room, in characters (SDP is ASCII): it grows with every subscription the room re-adds (#937). */
@@ -149,8 +152,12 @@ export class VoiceSession {
     return undefined
   }
 
-  /** The microphone's level right now, RMS 0 to 1, for the meter in the Voice tab. Zero while muted. */
-  get level(): number { return this.current.muted ? 0 : this.inputRms }
+  /**
+   * The microphone's level right now, RMS 0 to 1, for the meter in the Voice tab. Zero while muted.
+   * Undefined when it cannot be read: it is measured on the game's audio clock, which stops while
+   * the game's own sound is muted (#980). The microphone goes on working then.
+   */
+  get level(): number | undefined { return this.current.muted ? 0 : this.inputRms }
 
   /** The id of the microphone in use, where the browser reports one. */
   get inputId(): string | undefined {
@@ -341,8 +348,11 @@ export class VoiceSession {
       if (this.gen) return Promise.resolve()
       this.gen = msg.gen
       this.takesRange = msg.earshot === true
+      clearTimeout(this.answerDue)
+      this.answerDue = undefined
     } else if (msg.gen !== this.gen) return Promise.resolve()
     const generation = this.generation
+    this.update({ waiting: false }) // the room has answered the join
     this.queue = this.queue.then(async () => {
       if (generation !== this.generation) return
       await this.step(msg)
@@ -494,8 +504,13 @@ export class VoiceSession {
     if (generation !== this.generation) return false
     this.pending = undefined
     this.joined = true
-    this.update({ status: 'live', failure: undefined, ended: undefined })
+    this.update({ status: 'live', failure: undefined, ended: undefined, waiting: true })
     this.options.send({ type: 'voice-join', ...(this.options.listenOnly ? { listen: true } : {}) })
+    // A join that is never answered must not leave the player talking to nobody (#977).
+    this.answerDue = setTimeout(() => {
+      this.options.send({ type: 'voice-leave' })
+      this.reset('error', undefined, 'timeout')
+    }, VOICE_JOIN_ANSWER_MS)
     return true
   }
 
@@ -518,6 +533,8 @@ export class VoiceSession {
     this.queue = Promise.resolve()
     clearTimeout(this.refresh)
     this.refresh = undefined
+    clearTimeout(this.answerDue)
+    this.answerDue = undefined
     const stream = this.stream
     this.stream = undefined
     for (const track of stream?.getTracks() ?? []) track.stop()
@@ -538,7 +555,7 @@ export class VoiceSession {
     this.mids.clear()
     for (const id of this.playing) this.options.onRemoteAudio(id, null)
     this.playing.clear()
-    this.update({ status, failure, ended, speaking: false })
+    this.update({ status, failure, ended, speaking: false, waiting: false })
   }
 
   private startMeter(stream: MediaStream): void {
@@ -552,6 +569,7 @@ export class VoiceSession {
       // Leave the analyser disconnected from the speakers. This is only a local indicator.
       source.connect(analyser)
       if (!shared && context.state === 'suspended') void context.resume().catch(() => {})
+      const clock = context
       const samples = new Float32Array(analyser.fftSize)
       const speechEnergyThreshold = 0.025 * 0.025 * samples.length
       let lastSpeech = -Infinity
@@ -559,6 +577,13 @@ export class VoiceSession {
         if (this.current.muted) {
           lastSpeech = -Infinity
           this.inputRms = 0
+          return
+        }
+        // A stopped analyser keeps handing back its last block, which would freeze the mark on or off.
+        if (clock.state !== 'running') {
+          lastSpeech = -Infinity
+          this.inputRms = undefined
+          if (this.current.speaking) this.update({ speaking: false })
           return
         }
         analyser.getFloatTimeDomainData(samples)
@@ -587,7 +612,8 @@ export class VoiceSession {
   private update(patch: Partial<VoiceState>): void {
     const next = { ...this.current, ...patch }
     if (next.status === this.current.status && next.muted === this.current.muted &&
-        next.speaking === this.current.speaking && next.failure === this.current.failure && next.ended === this.current.ended) return
+        next.speaking === this.current.speaking && next.failure === this.current.failure && next.ended === this.current.ended &&
+        !next.waiting === !this.current.waiting) return
     this.current = next
     this.options.onState(next)
   }
