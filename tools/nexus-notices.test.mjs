@@ -27,7 +27,7 @@ function world(work) {
     git('init', '-q', '-b', 'main'); git('add', 'tools'); git('commit', '-qm', 'tools')
     // Prints what the queue would, and keeps the cursor it was asked with.
     const queue = (jobs, cursor, tail = '') => { writeFileSync(join(dir, 'answer'), [...jobs, { cursor }].map((r) => JSON.stringify(r)).join('\n') + '\n' + tail); fake('ssh', `echo "$*" >> ${dir}/asked; cat ${dir}/answer`) }
-    const SEND = `n=$(ls ${sent} | wc -l | tr -d ' '); printf '%s\\n%s\\n%s\\n%s' "$PASEO_AGENT_ID" "$2" "$4" "$8" > ${sent}/$(printf '%03d' $n)`
+    const SEND = `n=$(ls ${sent} | wc -l | tr -d ' '); printf '%s\\n%s\\n%s\\n%s' "$PASEO_AGENT_ID" "$2" "$4" "$7" > ${sent}/$(printf '%03d' $n)`
     const vorteo = (send = SEND) => fake('paseo', `case "$1" in provider) cat ${dir}/providers ;; send) ${send} ;; esac`)
     const providers = (list) => writeFileSync(join(dir, 'providers'), JSON.stringify(list))
     providers([{ provider: 'open', status: 'available', enabled: 'Enabled' }, { provider: 'off', status: 'unavailable', enabled: 'Disabled' }])
@@ -60,7 +60,7 @@ test('a job is told once, to the thread that queued it, and what a log says stay
   queue([job(2, id(1), { line: nasty, rc: 1 }), job(3, id(2), { type: 'capture', host: 'm5' }), job(4, id(1), { doubt: ' Tests  1 failed | 7 passed (8)' })], 13)
   const said = turn(), [first, second, ...more] = messages()
   assert.deepEqual([more, first.from, first.to, first.behavior, second.from, second.to], [[], ME, id(1), 'steer', ME, id(2)])
-  assert.match(said, new RegExp(`Told ${id(1)} about 1224-2-run-aaaaaaaaa, 1224-4-run-aaaaaaaaa, \\d+ s after`))
+  assert.match(said, new RegExp(`Handed to Vorteo for ${id(1)}: 1224-2-run-aaaaaaaaa, 1224-4-run-aaaaaaaaa, \\d+ s after`))
   assert.equal(first.text[0], FIRST); assert.equal(second.text[0], FIRST)
   assert.match(first.text[2], /^Job 1224-2-run-aaaaaaaaa \(run x-2\) on commit aaaaaaaaa ended with exit code 1 at Dec 24, 3:45 PM\.$/)
   assert.equal(first.text[3], 'Output on Nexus: /Volumes/q/results/2.log')
@@ -71,6 +71,10 @@ test('a job is told once, to the thread that queued it, and what a log says stay
   assert.match(readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n').at(-1), /nexus-queue\.py ended --since 10$/)
   assert.equal(record().cursor, 13)
   queue([], 13); assert.equal(turn(), ''); assert.equal(messages().length, 2)
+  // The queue repeats itself: a record written a second time, one job on two lines, and one that was skipped before.
+  queue([job(2, id(1)), job(5, id(2)), job(5, id(2)), job(6, id(2), { rc: 'dropped' })], 17)
+  assert.match(turn(), /Skipped 1224-2-run-aaaaaaaaa, 1224-5-run-aaaaaaaaa: the queue has given it before/); assert.deepEqual(messages().slice(2).map((m) => [m.to, m.text.filter((l) => l.startsWith('Job')).length]), [[id(2), 1]])
+  queue([job(6, id(2)), job(5, id(2))], 19); turn(); assert.equal(messages().length, 3)
 }))
 
 test('words of an ending are words of this tool, and fields that are not what they should be are left out', () => {
@@ -94,10 +98,10 @@ test('a turn that is killed never makes a thread hear of a job twice, and the lo
   assert.deepEqual(messages().map((m) => m.to), [id(1), id(2)]); assert.equal(turn(), '')
   // Killed after the queue was read and before anything was sent: nothing is lost, and nothing is asked for again.
   queue([job(3, id(1))], 13); vorteo(''); writeFileSync(join(dir, 'bin/paseo'), '#!/bin/sh\nkill -9 $PPID\n', { mode: 0o755 }); assert.equal(tool('run', '--sender', ME).signal, 'SIGKILL')
-  queue([], 13); vorteo(); assert.match(turn(), /^Told/); assert.equal(messages().length, 3)
+  queue([], 13); vorteo(); assert.match(turn(), /^Handed/); assert.equal(messages().length, 3)
   // Vorteo refused or did not say: not sent again, and the rest waits a minute instead of being lost with it.
-  queue([job(4, id(1)), job(5, id(2))], 15); vorteo('echo refused >&2; exit 1')
-  assert.match(turn(), new RegExp(`^MAYBE LOST: Vorteo did not confirm the message to ${id(1)} about 1224-4-run-aaaaaaaaa: refused\\n$`))
+  queue([job(4, id(1)), job(5, id(2))], 15); vorteo('printf "Error: refused\\nfor a reason\\n" >&2; exit 1')
+  assert.match(turn(), new RegExp(`^MAYBE LOST: Vorteo did not confirm the message to ${id(1)} about 1224-4-run-aaaaaaaaa: "Error: refused for a reason"\\n$`))
   queue([], 15); vorteo(); turn(); assert.deepEqual(messages().slice(3).map((m) => m.to), [id(2)])
 }))
 
@@ -112,10 +116,11 @@ test('when Nexus or Vorteo does not answer, nothing is sent and nothing is lost'
   queue([], 11); vorteo(); turn(); assert.equal(messages().length, 1)
 }))
 
-test('a job without a thread, an archived thread and an account that is out are logged and skipped, a closed thread is told', () => world(({ state, queue, thread, providers, turn, messages, start }) => {
+test('a job without a thread, an archived thread and an account that is out are logged and skipped, a closed thread is told', () => world(({ out, state, record, queue, thread, providers, turn, messages, start }) => {
   thread(1, { archivedAt: '2026-12-24T00:00:00Z' }); thread(2, { provider: 'off' }); thread(3, { provider: 'spent' }); thread(4, {}, 'two'); thread(5, { provider: 'spent', config: { model: 'm-small' } }); thread(6, { provider: 'new' })
   const list = [{ provider: 'open', status: 'available', enabled: 'Enabled' }, { provider: 'spent', status: 'available', enabled: 'Enabled' }, { provider: 'off', status: 'unavailable', enabled: 'Disabled' }]
-  providers([...list, { provider: 'new', status: 'loading', enabled: 'Enabled' }])
+  const late = (status) => providers([...list, { provider: 'new', status, enabled: 'Enabled' }])
+  late('loading')
   writeFileSync(join(state, 'provider-usage-history.json'), JSON.stringify({ series: { 'spent\0weekly': [[Date.now(), 60]], 'spent\0weekly_model_large': [[Date.now(), 100]] } }))
   start()
   queue([job(1, null), job(2, id(1)), job(3, id(2)), job(4, id(3)), job(5, id(4)), job(6, id(5)), job(7, id(77)), job(8, id(6)), job(9, id(4), { rc: 'replaced' }), job(10, id(4), { rc: 'dropped', ended_by: id(4) }), job(11, id(4), { rc: 'dropped', ended_by: id(1) })], 21)
@@ -123,19 +128,23 @@ test('a job without a thread, an archived thread and an account that is out are 
   for (const [n, why] of [[1, 'the queue was not told which thread'], [2, 'its thread is archived'], [3, 'account is not available'], [4, 'large allowance is used up'], [7, 'no such thread'], [9, 'replaced, and'], [10, 'dropped, and']]) assert.match(said, new RegExp(`Skipped 1224-${n}-run-aaaaaaaaa: .*${why}`))
   assert.deepEqual(messages().map((m) => m.to), [id(4), id(5)])
   assert.deepEqual(messages()[0].text.filter((l) => l.startsWith('Job')).map((l) => l.replace(/ at Dec.*/, '')), ['Job 1224-5-run-aaaaaaaaa (run x-5) on commit aaaaaaaaa ended with exit code 0', 'Job 1224-11-run-aaaaaaaaa (run x-11) on commit aaaaaaaaa was withdrawn by another thread'])
-  assert.match(said, /1224-8-run-aaaaaaaaa waits: its account is still loading/)
-  queue([], 21); providers([...list, { provider: 'new', status: 'available', enabled: 'Enabled' }]); turn()
+  assert.match(said, /1224-8-run-aaaaaaaaa waits: Vorteo reads its account as "loading"/)
+  // Bug this guards: an account that Vorteo could not read in time was taken for one that is gone, and its thread slept on.
+  queue([], 21); late('error'); assert.equal(turn(), '', 'said once'); late('available'); turn()
   assert.equal(messages().at(-1).to, id(6)); assert.equal(messages().length, 3)
+  queue([job(12, id(6))], 22); late('error'); turn()
+  writeFileSync(join(out, 'state.json'), JSON.stringify({ ...record(), waiting: record().waiting.map((j) => ({ ...j, since: j.since - 3_700_000 })) }))
+  queue([], 22); assert.match(turn(), /Skipped 1224-12-run-aaaaaaaaa: Vorteo reads its account as "error", for an hour now/); assert.deepEqual([record().waiting, messages().length], [[], 3])
 }))
 
-test('at most 30 messages leave in a minute and 12 jobs in a message, and the rest follow', () => world(({ out, queue, thread, turn, messages, record, start }) => {
-  for (let n = 1; n <= 33; n++) thread(n)
-  start(); queue([...Array.from({ length: 33 }, (_, i) => job(i + 1, id(i + 1))), ...Array.from({ length: 14 }, (_, i) => job(100 + i, id(1)))], 60)
+test('at most 10 messages leave in a minute and 12 jobs in a message, and the rest follow', () => world(({ out, queue, thread, turn, messages, record, start }) => {
+  for (let n = 1; n <= 13; n++) thread(n)
+  start(); queue([...Array.from({ length: 13 }, (_, i) => job(i + 1, id(i + 1))), ...Array.from({ length: 14 }, (_, i) => job(100 + i, id(1)))], 60)
   assert.match(turn(), /jobs wait for the next turn/)
-  assert.deepEqual([messages().length, messages()[0].text.filter((l) => l.startsWith('Job')).length], [30, 12])
-  queue([], 60); turn(); assert.equal(messages().length, 30, 'the minute is not over')
+  assert.deepEqual([messages().length, messages()[0].text.filter((l) => l.startsWith('Job')).length], [10, 12])
+  queue([], 60); turn(); assert.equal(messages().length, 10, 'the minute is not over')
   writeFileSync(join(out, 'state.json'), JSON.stringify({ ...record(), sentAt: record().sentAt.map((at) => at - 61_000) }))
-  turn(); assert.equal(messages().length, 34); assert.deepEqual(record().waiting, [])
+  turn(); assert.equal(messages().length, 14); assert.deepEqual(record().waiting, [])
 }))
 
 test('while a release holds this Mac it does nothing, and what ended meanwhile is told afterwards', () => world(({ dir, queue, thread, turn, called, messages, start }) => {
@@ -143,7 +152,7 @@ test('while a release holds this Mac it does nothing, and what ended meanwhile i
   const hold = join(dir, 'hold'), gate = (pid) => writeFileSync(hold, `${pid}\ngate\n`)
   gate(process.pid); assert.equal(turn(), 'WAITS: a release holds this Mac\n'); assert.equal(turn(), ''); assert.deepEqual(called(), [])
   gate(spawnSync('true').pid) // the release is gone, its file is not
-  assert.match(turn(), /^The release held this for 1 min\.\nTold/); assert.equal(messages().length, 1)
+  assert.match(turn(), /^The release held this for 1 min\.\nHanded/); assert.equal(messages().length, 1)
   gate(process.pid); utimesSync(hold, Date.now() / 1000 - 4 * 3600, Date.now() / 1000 - 4 * 3600)
   queue([job(2, id(1))], 12); turn(); assert.equal(messages().length, 2)
 }))

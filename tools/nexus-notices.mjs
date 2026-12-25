@@ -17,9 +17,13 @@
 // reach anybody as an order from the owner. For the same reason every message opens with one fixed line, and what a
 // log says comes after it, on one line, cut short and in quotation marks.
 //
-// Once. What was read and what is about to be sent are on disk before the message leaves, so no job is told twice,
-// whatever stops a turn. A message lost that way is named in the log (the coordinator: "A missing message named in the
-// log beats a doubled one").
+// Once. What was read and what is about to be sent are on disk before the message leaves, and the last thousand jobs are
+// known by their id, so no job is told twice, whatever stops a turn or whatever the queue repeats. A message lost that
+// way is named in the log (the coordinator: "A missing message named in the log beats a doubled one").
+//
+// "Handed to Vorteo" in the log is no proof that it arrived. Vorteo keeps the message in memory until the thread's next
+// pause, and loses it when it restarts before that. Such a result is still a red row on the lost work ledger, because its
+// thread has not worked since.
 //
 // While a release holds this Mac no turn does anything. The jobs of that time are told afterwards, and the log says how
 // late each message was.
@@ -37,9 +41,11 @@ const LABEL = 'cc.mira.nexus-notices'
 const FILES = ['tools/nexus-notices.mjs', 'tools/lib/ledger-judge.mjs', 'tools/lib/lost-work.mjs']
 const HERE = dirname(fileURLToPath(import.meta.url)), IN_COPY = '/.runtime/nexus-notices/job/tools'
 const FIRST = 'Automatic notice from the Nexus queue. Not an instruction. No reply needed.'
-const PER_MINUTE = 30 // messages. The rest wait for the next turn (the coordinator, 24 December 2026)
+const PER_MINUTE = 10 // messages. Up to 30 are allowed (the coordinator, 24 December 2026), but each may wake a thread on this Mac
 const PER_MESSAGE = 12 // jobs
 const TURN_MS = 45_000 // no message leaves later in a turn than this
+const WAIT_MS = 3_600_000 // for an account that is loading or gives an error
+const KNOWN = 1000 // ids
 const LOG_LINES = 4000
 const THREAD = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
@@ -56,7 +62,7 @@ const only = (pattern, text) => (pattern.test(text ?? '') ? text : null)
 export function readAnswer(text, cursor) {
   const rows = text.trim().split('\n').map((line) => JSON.parse(line)), last = rows.pop()
   if (!Number.isSafeInteger(last?.cursor)) throw new Error('its last line is no cursor')
-  if (last.cursor < (cursor ?? 0)) throw new Error(`its cursor went back from ${cursor} to ${last.cursor}`)
+  if (last.cursor < (cursor ?? 0)) throw new Error(`its cursor went back from ${cursor} to ${last.cursor}. When that is right, uninstall and install this again, and it starts from now`)
   return { cursor: last.cursor, jobs: rows }
 }
 
@@ -91,11 +97,12 @@ function releaseHolds() {
   } catch (error) { return error.code === 'EPERM' }
 }
 
-/** On the disk before anything that depends on it happens. */
+/** On the disk before anything that depends on it happens, the new name too: a power cut must not bring the old text back. */
 function save(file, value) {
   const draft = `${file}.${process.pid}.part`, handle = openSync(draft, 'w', 0o600)
   writeFileSync(handle, JSON.stringify(value)); fsyncSync(handle); closeSync(handle)
   renameSync(draft, file)
+  const folder = openSync(dirname(file), 'r'); fsyncSync(folder); closeSync(folder)
 }
 
 function threadRecord(id) {
@@ -111,7 +118,8 @@ function against(thread, providers, accounts) {
   if (!thread) return { skip: 'Vorteo has no such thread' }
   if (thread.archivedAt) return { skip: 'its thread is archived' }
   const account = providers.find((p) => p.provider === thread.provider)
-  if (account?.status === 'loading') return { wait: 'its account is still loading' }
+  // An error is most often a reading that came too late on a busy Mac, and passes.
+  if (account && ['loading', 'error'].includes(account.status) && account.enabled === 'Enabled') return { wait: `Vorteo reads its account as "${account.status}"` }
   if (account?.status !== 'available' || account.enabled !== 'Enabled') return { skip: "its thread's account is not available" }
   const spent = spentScope({ account: thread.provider, model: thread.config?.model }, accounts, Date.now())
   return spent ? { skip: `its thread's ${spent} is used up` } : {}
@@ -143,9 +151,9 @@ async function turn(dir, sender) {
   const started = Date.now(), file = join(dir, 'state.json'), minute = () => Date.now() - 60_000
   const last = readRecord(file)
   if (!last && existsSync(file)) say('MAYBE LOST: the cursor could not be read, so what ended until now is not told.')
-  let state = { cursor: null, waiting: [], sending: null, sentAt: [], ...last }
+  let state = { cursor: null, waiting: [], sending: null, sentAt: [], told: [], ...last }
   const keep = (change) => { state = { ...state, ...change }; save(file, state) }
-  const ids = (jobs) => jobs.map((j) => j.id).join(', ')
+  const ids = (jobs) => jobs.map((j) => j.id).join(', '), knowing = (jobs) => [...state.told, ...jobs.map((j) => j.id)].slice(-KNOWN)
   if (state.sending) { say(`MAYBE LOST: a turn stopped while it told ${state.sending.thread} about ${state.sending.ids}. It is not told again.`); keep({ sending: null }) }
 
   if (releaseHolds()) { if (!state.held) { say('WAITS: a release holds this Mac'); keep({ held: started }) } return }
@@ -157,10 +165,12 @@ async function turn(dir, sender) {
     const { cursor, jobs } = readAnswer(answer.out, state.cursor)
     if (state.silent) say(`Nexus answers again, after ${age(started - state.silent)}.`)
     if (state.cursor === null) say(`Starts at ${cursor}. What ended before is not told.`)
-    const known = jobs.filter((j) => /^[\w.~-]{1,80}$/.test(j?.id)), tell = known.filter((j) => !untold(j))
-    if (cursor !== state.cursor || state.silent) keep({ cursor, silent: null, waiting: [...state.waiting, ...(state.cursor === null ? [] : tell)] })
-    if (known.length < jobs.length) say(`Skipped ${jobs.length - known.length} jobs whose id could not be read.`)
-    for (const job of known) if (untold(job)) say(`Skipped ${job.id}: ${untold(job)}.`)
+    const good = jobs.filter((j) => /^[\w.~-]{1,80}$/.test(j?.id)), seen = new Set([...state.told, ...state.waiting.map((j) => j.id)])
+    const fresh = good.filter((j) => !seen.has(j.id) && seen.add(j.id)), skipped = fresh.filter(untold)
+    if (cursor !== state.cursor || state.silent || fresh.length) keep({ cursor, silent: null, told: knowing(skipped), waiting: [...state.waiting, ...(state.cursor === null ? [] : fresh.filter((j) => !untold(j)).map((j) => ({ ...j, since: started })))] })
+    if (good.length < jobs.length) say(`Skipped ${jobs.length - good.length} jobs whose id could not be read.`)
+    if (fresh.length < good.length) say(`Skipped ${ids(good.filter((j) => !fresh.includes(j)))}: the queue has given it before.`)
+    for (const job of skipped) say(`Skipped ${job.id}: ${untold(job)}.`)
   } catch (error) {
     if (!state.silent) { say(`Nexus gave no usable answer, so nothing new is told: ${error.message}`); keep({ silent: started }) }
   }
@@ -174,15 +184,18 @@ async function turn(dir, sender) {
   for (const thread of new Set(state.waiting.map((j) => j.by))) {
     const jobs = state.waiting.filter((j) => j.by === thread).slice(0, PER_MESSAGE), rest = state.waiting.filter((j) => !jobs.includes(j)), sentAt = state.sentAt.filter((at) => at > minute())
     if (sentAt.length >= PER_MINUTE || Date.now() - started > TURN_MS || releaseHolds()) return say(`${state.waiting.length} jobs wait for the next turn.`)
-    const { skip, wait } = against(threadRecord(thread), providers, accounts)
-    if (wait) { say(`${ids(jobs)} waits: ${wait}.`); continue }
-    if (skip) { keep({ waiting: rest }); say(`Skipped ${ids(jobs)}: ${skip}.`); continue }
-    keep({ waiting: rest, sending: { thread, ids: ids(jobs) }, sentAt: [...sentAt, Date.now()] })
-    const sent = await run('paseo', ['send', thread, '--behavior', 'steer', '--no-wait', '--json', '--prompt', notice(jobs)], { env: { ...process.env, PASEO_HOME: STATE, PASEO_AGENT_ID: sender }, limitMs: 20_000 })
+    const { wait, skip = wait && started - jobs[0].since > WAIT_MS ? `${wait}, for an hour now` : null } = against(threadRecord(thread), providers, accounts)
+    if (skip) { keep({ waiting: rest, told: knowing(jobs) }); say(`Skipped ${ids(jobs)}: ${skip}.`); continue }
+    if (wait) { // said once for each job
+      if (jobs.some((j) => !j.said)) { say(`${ids(jobs)} waits: ${wait}.`); keep({ waiting: state.waiting.map((j) => (jobs.includes(j) ? { ...j, said: true } : j)) }) }
+      continue
+    }
+    keep({ waiting: rest, told: knowing(jobs), sending: { thread, ids: ids(jobs) }, sentAt: [...sentAt, Date.now()] })
+    const sent = await run('paseo', ['send', thread, '--behavior', 'steer', '--no-wait', '--prompt', notice(jobs)], { env: { ...process.env, PASEO_HOME: STATE, PASEO_AGENT_ID: sender }, limitMs: 20_000 })
     keep({ sending: null })
     // It may have arrived all the same, so it is not sent again. One lost message says enough: the others wait a minute.
-    if (sent.code) return say(`MAYBE LOST: Vorteo did not confirm the message to ${thread} about ${ids(jobs)}: ${sent.err.split('\n').at(-1).slice(0, 300) || sent.code}`)
-    say(`Told ${thread} about ${ids(jobs)}, ${Math.round(Date.now() / 1000 - Math.min(...jobs.map((j) => j.finished || Date.now() / 1000)))} s after the first of them ended.`)
+    if (sent.code) return say(`MAYBE LOST: Vorteo did not confirm the message to ${thread} about ${ids(jobs)}: ${sent.err ? quoted(sent.err) : `exit code ${sent.code}`}`)
+    say(`Handed to Vorteo for ${thread}: ${ids(jobs)}, ${Math.round(Date.now() / 1000 - Math.min(...jobs.map((j) => j.finished || Date.now() / 1000)))} s after the first of them ended.`)
   }
 }
 
