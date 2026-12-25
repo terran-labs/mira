@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Friday 25 December (about 10:00 AM PST): pitch moonshots before connected quota runs out
+
+**Decided** by the owner, in a note on the question card about the atmosphere and cloud moonshots: "Add a long-standing directive and encode it in our agents files when you notice connected accounts that are expiring within 3 days and/or have resets expiring in 3 days that we need to be using. You should proactively reach out to me with Moonshot ideas to implement". The note names three kinds: "This caliber of new performance visual features", "Delightful Easter eggs" and "Other functionality".
+
+**Why.** The owner wants full use of every subscription connected here.
+
+**What it changes.** Adds "Proactive quota utilization and moonshots" to `AGENTS.md`, with the full rule in `ops/PROTOCOL.md` section 1. The coordinator added two conditions: each pitch follows a quick read-only audit, and no moonshot branch starts before the owner says yes. "Resets expiring" is read as both a weekly window that resets and a saved reset that lapses. Review added one card for each ending, and that five-hour windows do not count. To stay under its 12 KiB limit, `AGENTS.md` lost only wording that `ops/PROTOCOL.md`, `src/world/AGENTS.md`, `tools/build-size-check.mjs` and the release notes guide already carry.
+
 ## Thursday 24 December (about 11:46 PM PST): the shared preview and the hourly betas are one flow (`#761`)
 
 **Decided** by the owner: the shared local preview, opened through its Tailscale link, and the hourly public betas on `beta.mira.cc` are one unified flow. They are never separate branches that drift apart. In the owner's words, at 11:44 PM: "I was hoping that you would simply push each new feature as it landed into the local preview and you would incorporate all new local preview features into each successive beta release by the hour." At 11:46 PM the owner answered the question card that followed with "Unified staging preview (Recommended)".
@@ -86,6 +94,14 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 
 **Decided** by the owner, asked whether another player's portal should be able to carry your vehicle: "Keep: any gateway carries anyone". The choice reads in full: "Playful, matches the grapple. Add it to the rule's list of exceptions."
 **What it changes.** `AGENTS.md` section 3 names the portal gun beside the grapple and the tow cord, as something that may move a player. It holds for a player who does not have the portal gun, which is not open to every player yet (`#1075`).
+
+## Wednesday 23 December: a ground pack for every biome, limited per download instead of in total (`#926`)
+
+**Decided** by the owner on `#926`, asked how the other biomes should reach Alpine's ground quality: "Raise the cap. Note: I trust you. Do this right. It could make sense to eliminate the cap entirely, just ensure that we're optimizing textures as much as possible and being smart, but also going for AAA quality visuals. We should be able to lazy load texture packages for each world on entry and cache them intelligently, correct?"
+
+**Why.** The 20 December limits (`<= 600 KiB` mobile, `<= 1.5 MiB` desktop, `<= 2.5 MiB` for all packs together) left room for Alpine's pack and no other, so every other biome painted its ground from generated patterns alone. No player downloads every pack: a world entry fetches one file for its tier, and its address carries a hash of its contents, so a browser keeps it until the file changes.
+
+**What it changes.** `tools/build-size-check.mjs` keeps the two per-download ceilings (`<= 600 KiB` mobile, `<= 1.5 MiB` desktop, per pack) and drops the ceiling on all packs together, printing their total on a `TERRAIN PACKS` line in every size report instead. The two build ceilings keep the numbers of 24 December (`#1000`) and now measure everything except biome ground packs, so a new biome needs no raise. The registry (`src/world/terrain/pbrTerrainPackRegistry.ts`) holds one pack per biome that earns it, chosen from the world by data; one pack is in graphics memory at a time (`pbrPackResidency.ts`); the packer is checked in as `tools/terrain-pack-build.mjs`; and Tropic, Mars, Desert, Volcanic and the Mire follow Alpine. Generated ground remains the fallback when a pack is off (`?pbrRocks=0`) or fails to load. Sources stay public domain, kept outside the repository with their origin records.
 
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 

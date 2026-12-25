@@ -11,10 +11,11 @@
  * is ignored.
  *
  * Subscriptions are the room's choice: every other member's published track, less the ones
- * this listener has muted. One negotiation at a time per member (busy), so a browser never
- * has two offers in flight; a pump runs again whenever membership, publication or mutes
- * change. Leaving, a dropped socket, a host turning room voice off, or any provider failure
- * ends that member's voice: its subscribers drop its track and its own tracks are closed.
+ * this listener has muted and the Nearby speakers out of their earshot (#856). One negotiation
+ * at a time per member (busy), so a browser never has two offers in flight; a pump runs again
+ * whenever membership, publication, mutes, channel or range change, and as players move.
+ * Leaving, a dropped socket, a host turning room voice off, or any provider failure ends that
+ * member's voice: its subscribers drop its track and its own tracks are closed.
  *
  * Logs carry the room tag, small player ids, stable reasons and provider status codes only:
  * never an SDP, a credential, a session id or an address.
@@ -24,6 +25,7 @@ import { type ServerMessage } from '../shared/protocol'
 import {
   cleanIds, cleanMid, cleanPublishSdp, cleanSdp, DEFAULT_VOICE_CHANNEL, isVoiceChannel, isVoiceGen, MAX_VOICE_JSON_BYTES,
   type VoiceChannel, type VoiceEndReason, VOICE_PARTICIPANTS, VOICE_TURN_TTL_S,
+  cleanVoiceRange, VOICE_EARSHOT_ADD_M, VOICE_EARSHOT_DROP_M, VOICE_EARSHOT_LINGER_MS, VOICE_EARSHOT_SWEEP_MS,
 } from '../shared/voice'
 import type { Peer } from './room'
 import { logEvent } from './log'
@@ -74,11 +76,13 @@ interface Member {
   pubMid: string | null
   /** Takes subscription offers: published, or a listener with a session. */
   ready: boolean
-  /** Subscriptions, by speaker id: the mid on this session and the speaker's generation. */
-  subs: Map<number, { mid: string; gen: number }>
+  /** Subscriptions, by speaker id: the mid on this session, the speaker's generation, and since when they have been out of earshot (#856). */
+  subs: Map<number, { mid: string; gen: number; farSince?: number }>
   busy: boolean
   awaiting: { resolve(sdp: string): void; reject(error: Error): void } | null
   mutes: Set<number>
+  /** How far this listener hears Nearby speakers, metres (#856): no limit until the browser says. */
+  range: number
   misses: Map<number, { gen: number; count: number }>
   retry: ReturnType<typeof setTimeout> | null
   pubTimer: ReturnType<typeof setTimeout> | null
@@ -109,7 +113,10 @@ export class RoomVoice {
     private readonly track: (p: Promise<unknown>) => void = p => { void p },
     /** Send to everyone in the room, in voice or not. */
     private readonly tellRoom: (message: ServerMessage) => void = () => {},
+    /** Metres between two players the short way round the world, or null when either position is unknown (#856). Absent: no earshot rule. */
+    private readonly distance: ((a: VoicePlayer, b: VoicePlayer) => number | null) | null = null,
   ) {}
+  private sweptAt = -Infinity
 
   /** Voice is configured on this server (the welcome's `voice`). */
   get configured(): boolean { return this.provider !== null }
@@ -137,7 +144,7 @@ export class RoomVoice {
     if (this.members.size >= VOICE_PARTICIPANTS) { sendTo(peer, { type: 'voice-end', reason: 'full' }); return }
     const member: Member = {
       peer, player, gen: this.nextGen++, listen: listen === true, joinedAt: this.now(), sessionId: null, turnUsers: [], iceAt: this.now(),
-      pubMid: null, ready: false, subs: new Map(), busy: true, awaiting: null, mutes: new Set(), misses: new Map(), retry: null, pubTimer: null, micOpen: null,
+      pubMid: null, ready: false, subs: new Map(), busy: true, awaiting: null, mutes: new Set(), range: Infinity, misses: new Map(), retry: null, pubTimer: null, micOpen: null,
     }
     this.members.set(player, member)
     player.voiceChannel = DEFAULT_VOICE_CHANNEL
@@ -157,7 +164,7 @@ export class RoomVoice {
     m.sessionId = sessionRes.value
     if (!this.current(m)) { this.release(m); return }
     m.busy = false
-    if (!sendTo(m.peer, { type: 'voice-session', gen: m.gen, iceServers: ice.iceServers, ttl: VOICE_TURN_TTL_S })) {
+    if (!sendTo(m.peer, { type: 'voice-session', gen: m.gen, iceServers: ice.iceServers, ttl: VOICE_TURN_TTL_S, ...(this.distance ? { earshot: true as const } : {}) })) {
       this.fail(m, new VoiceProviderError('session', 200, 'size'))
       return
     }
@@ -242,11 +249,56 @@ export class RoomVoice {
     const m = this.members.get(player)
     const list = cleanIds(ids)
     if (!m || !list) { this.rejected++; return }
-    if (!this.takeBudget(player)) return
     const next = new Set(list)
+    // The browser repeats its list (VOICE_REPEAT_MS): one the room already holds costs nothing.
+    if (next.size === m.mutes.size && list.every(id => m.mutes.has(id))) return
+    if (!this.takeBudget(player)) return
     for (const id of m.mutes) if (!next.has(id)) m.misses.delete(id)
     m.mutes = next
     this.pump(m)
+  }
+
+  /** The listener's own voice range: the room stops sending Nearby speakers beyond it (#856). */
+  setRange(player: VoicePlayer, metres: unknown): void {
+    const m = this.members.get(player)
+    const range = cleanVoiceRange(metres)
+    if (!m || range === null) { this.rejected++; return }
+    // A repeat of the range the room already holds costs nothing, so resending it is always safe.
+    if (range === m.range) return
+    if (!this.takeBudget(player)) return
+    m.range = range
+    this.pump(m)
+  }
+
+  /** A player moved: look again at who is in earshot, at most once per sweep interval. Costs nothing with nobody in voice. */
+  moved(): void {
+    if (!this.distance || this.members.size < 2) return
+    const now = this.now()
+    if (now - this.sweptAt < VOICE_EARSHOT_SWEEP_MS) return
+    this.sweptAt = now
+    for (const m of this.members.values()) this.pump(m)
+  }
+
+  /**
+   * Whether the room forwards this speaker to this listener by distance. Everyone reaches
+   * everyone, and an unknown position is in earshot, so missing data never silences anyone. A
+   * speaker already forwarded stays until they have been well past the edge for
+   * VOICE_EARSHOT_LINGER_MS without a break; one who is not is added as soon as they are near.
+   *
+   * The distance is the straight line between the two vehicles, height included, the short way
+   * round the world. The listener's browser fades the voice from its camera instead, and sends
+   * a range that reaches from the vehicle past the camera (voiceReach in shared/voice.ts).
+   */
+  private inEarshot(m: Member, speaker: Member): boolean {
+    const held = m.subs.get(speaker.player.info.id)
+    const metres = this.distance && speaker.player.voiceChannel === 'spatial' ? this.distance(m.player, speaker.player) : null
+    if (metres === null || metres <= m.range + (held ? VOICE_EARSHOT_DROP_M : VOICE_EARSHOT_ADD_M)) {
+      if (held) held.farSince = undefined
+      return true
+    }
+    if (!held) return false
+    held.farSince ??= this.now()
+    return this.now() - held.farSince < VOICE_EARSHOT_LINGER_MS
   }
 
   muteChanged(player: VoicePlayer): void {
@@ -264,6 +316,8 @@ export class RoomVoice {
     for (const other of this.members.values()) {
       if (other === m || other.sessionId !== null) sendTo(other.peer, { type: 'voice-channel', from: player.info.id, channel })
     }
+    // Everyone reaches listeners out of earshot too; back on Nearby they fall away again.
+    if (this.distance) for (const other of this.members.values()) if (other !== m) this.pump(other)
   }
 
   /**
@@ -357,6 +411,8 @@ export class RoomVoice {
     for (const other of this.members.values()) {
       if (other === m || other.pubMid === null || other.sessionId === null || other.player.heldUntil || other.player.info.muted) continue
       if (m.mutes.has(other.player.info.id)) continue
+      // Out of earshot also forgets failed attempts, so someone who comes back is tried afresh.
+      if (!this.inEarshot(m, other)) { m.misses.delete(other.player.info.id); continue }
       speakers.set(other.player.info.id, other)
     }
     const drop: string[] = []
@@ -373,7 +429,14 @@ export class RoomVoice {
       }))
       return
     }
-    const want = [...speakers.values()].filter(s => !m.subs.has(s.player.info.id) && this.missCount(m, s) < VOICE_RETRIES)
+    // Someone the relay had nothing from yet is still connecting, and only the retry timer asks for
+    // them again. A pump for any other reason must not: the earshot sweep alone pumps every second,
+    // and would spend their few tries before they could connect, leaving them silent here (#856).
+    const want = [...speakers.values()].filter(s => {
+      if (m.subs.has(s.player.info.id)) return false
+      const misses = this.missCount(m, s)
+      return misses === 0 || (!m.retry && misses < VOICE_RETRIES)
+    })
     if (want.length) this.track(this.subscribe(m, want))
   }
 

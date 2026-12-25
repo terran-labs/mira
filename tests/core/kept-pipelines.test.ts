@@ -96,6 +96,18 @@ describe('a second visit', () => {
     expect((await enter(visit(async () => backend(table)), 'alpine', WORLD.slice(0, 2))).report).toMatchObject({ handed: 2, wasted: [] })
   })
 
+  it('learns nothing from a visit whose shaders the next one will not ask for', async () => {
+    const table: Table = new Map(), late = WORLD.map(([n, b]): [string, string] => [n, n === 'terrain' ? 'let ground = generated;' : b])
+    await enter(visit(async () => backend(table)))
+    const v = visit(async () => backend(table)), report = v.kept.tap('2-0', 'alpine', '7')
+    await v.settle()
+    await Promise.all(late.map(([name, body]) => v.ask(name, body)))
+    v.kept.entered('2-0', 'alpine', '7', false)
+    await v.settle()
+    expect(report).toMatchObject({ handed: 3, used: 2, wasted: ['terrain'] })
+    expect((await enter(visit(async () => backend(table)), 'alpine', WORLD, '2-0', '8')).report).toMatchObject({ handed: 3, wasted: [] })
+  })
+
   it('keeps each graphics level apart', async () => {
     const table: Table = new Map()
     await enter(visit(async () => backend(table)))

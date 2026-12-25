@@ -587,7 +587,7 @@ export function createEnvironment(
     const [levelCascades, levelSize] = table[Math.max(1, Math.round(quality))]
     // ?shadowCascades=1 and ?shadowMap= (core/flashSwitches.ts) override the level for the visit.
     // Within what the device grants per fragment shader (#772, core/textureBudget.ts): a device held
-    // to 16 draws Ultra with three cascades, as Cinematic, so the lit ground never exceeds its limit.
+    // to 16 draws Ultra with three cascades, as Cinematic (a phone its own two), so the lit ground never exceeds its limit.
     const cascades = flashSwitches.shadowCascades ?? sunCascadesWithin(levelCascades), size = flashSwitches.shadowMap ?? levelSize
     const setMap = (shadow: THREE.DirectionalLightShadow, active = true) => {
       const on = enabled && active

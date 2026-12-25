@@ -14,6 +14,7 @@ import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
+import type { TerrainSettings } from './terrain/settings'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
@@ -163,6 +164,18 @@ export interface Terrain {
    * real holes (the #705 trial, caves/realHoles.ts), where a tunnel's floor under its roof counts.
    */
   supportBelow?(x: number, y: number, z: number): number
+  /**
+   * The cave a lamp at (x, y, z) is in, or whose mouth it is by or faces along (dirX, dirZ) within `reach` metres
+   * (caves/lampCave.ts, #1227): the floor its light falls on, which `heightAt` cannot name under a whole
+   * hill. Null for every other lamp. Reused: good until the next call.
+   */
+  lampCave?(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): import('./terrain/caves/lampCave').LampCave | null
+  /**
+   * The ice of a frozen sea for a lamp at (x, y, z) that is under it or has an edge of it within `reach` metres
+   * (terrain/lampIce.ts, #1233): what its light falls on and where that ends at open water. Null for every other
+   * lamp. Reused: good until the next call.
+   */
+  lampIce?(x: number, y: number, z: number, reach: number): import('./terrain/lampIce').LampIce | null
   /** True inside a roofed cavern, including where the hillside wraps across a world seam. */
   isInsideCavernAt?(x: number, y: number, z: number): boolean
   /** The water at (x, z) and what it can hold (#563 water/waterProperties.ts), written into `out`; null where none or not yet known. */
@@ -274,6 +287,16 @@ export interface Terrain {
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
+  /**
+   * A player has asked to enter the world these settings describe (without them, the one in the
+   * parameters), built or not: downloads kept out of the lobby start now, alongside the build.
+   */
+  beginEntry?(settings?: TerrainSettings): void
+  /**
+   * Resolves when nothing more will change the ground in view. The entry's cover asks last, once the
+   * world is built and the room has answered: a file still on its way gets a moment more, not a minute.
+   */
+  entryGround?(): Promise<void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are
    * replaced on regeneration, so read them again in an `onRegenerate` listener.

@@ -156,13 +156,16 @@ export function applyMarsDustGlow(src: Readonly<RGB>, out: RGB): RGB {
   return out
 }
 
+/** How Mars counts the beds painted on its walls: so many to a metre, waved by the ground's broad noise, then made uneven. */
+export const MARS_BEDS = { perMetre: 0.48, big: 3.6, mid: 1.15, uneven: { k: 1.7, p: 0.5, a: 0.28 } } as const
+
 /**
  * Pure CPU mirror of the stepped Martian sedimentary bed relief in `[0, 1]` for cliff strata.
  * Asymmetric resistant caprock step with a sharp undercut parting shadow beneath each ledge.
  */
 export function marsStrataStep(phase: number): number {
   if (!Number.isFinite(phase)) return 0.5
-  const uneven = phase + Math.sin(phase * 1.7 + 0.5) * 0.28
+  const uneven = phase + Math.sin(phase * MARS_BEDS.uneven.k + MARS_BEDS.uneven.p) * MARS_BEDS.uneven.a
   const frac = uneven - Math.floor(uneven)
   const x = frac * 2 - 1
   const x2 = x * x

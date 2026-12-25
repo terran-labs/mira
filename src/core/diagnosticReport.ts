@@ -1,6 +1,7 @@
 import { systemReportLines, type DiagnosticRenderSize } from './diagnosticSystem'
 import { shaderReportLines } from './diagnosticShaders'
 import { startupReportLines } from './diagnostics'
+import { groundReportLine } from './groundReport'
 import { longFrames } from './longFrames'
 import type { PerformanceSnapshot } from './performance'
 import type { VehicleKind } from '../vehicles'
@@ -32,7 +33,7 @@ export function diagnosticReport(snapshot: PerformanceSnapshot, vehicle: Vehicle
     ...systemReportLines(snapshot, renderSize),
     'Automatic transitions in recent level history: ' + (levels || 'none'),
     '', ...startupReportLines(), '', ...shaderReportLines(),
-    '', `World: ${world}, biome ${biome}`, `Play: ${vehicle}, ${bots.length} bots${fleet.length ? ' (' + fleet.join(', ') + ')' : ''}`, ...longFrames.playReportLines(),
+    '', `World: ${world}, biome ${biome}`, groundReportLine(), `Play: ${vehicle}, ${bots.length} bots${fleet.length ? ' (' + fleet.join(', ') + ')' : ''}`, ...longFrames.playReportLines(),
     '', network ?? 'Room connection: not joined, drops 0, rejoins 0, RTT unavailable',
     ...(music ? [music] : []),
   ].join('\n')

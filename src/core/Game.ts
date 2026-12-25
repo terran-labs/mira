@@ -11,6 +11,7 @@ import { FrameCanary } from './frameCanary'
 import { FrameProbe } from './frameProbe'
 import { refractionState } from '../world/water/refraction'
 import { curveParam } from '../world/curve'
+import { groundGeneratedForVisit } from '../world/terrain/pbrTerrainPacks'
 import { installLongFrameRenderer } from './longFrameRenderer'
 import { installShaderModuleCache } from './shaderModuleCache'
 import { installRenderPipelineCache } from './renderPipelineCache'
@@ -1824,9 +1825,12 @@ export class Game {
   coverTapPipelines(): void { this.kept?.cover() }
   /** The way in is over, however it ended: nothing more is handed over in view. */
   stopTapPipelines(): void { this.kept?.stop() }
-  /** The entry's pipelines are all built. Keep its requests for the next one, unless it was cut short or changed level. */
+  /**
+   * The entry's pipelines are all built. Keep its requests for the next one, unless it was cut short or changed level,
+   * or drew the generated ground only because the photographs did not come this time (#926).
+   */
   keepEntryPipelines(planet: string, seed: number): void {
-    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed))
+    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed), !groundGeneratedForVisit())
   }
 
   /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */

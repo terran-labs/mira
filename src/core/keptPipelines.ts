@@ -346,8 +346,11 @@ export class KeptPipelines {
 
   private saving: { report: KeptReport; texts: Text[] } | null = null
 
-  /** The covered entry is done: count what was used, and keep what it asked for. Never called on a failed one. */
-  entered(level: string, planet: string, seed: string): void {
+  /**
+   * The covered entry is done: count what was used, and keep what it asked for. Never called on a failed one.
+   * `normal` false: this visit draws shaders the next one will not ask for, so what was kept before it stays.
+   */
+  entered(level: string, planet: string, seed: string, normal = true): void {
     const { entry } = this
     this.stop()
     if (!entry) return
@@ -362,7 +365,7 @@ export class KeptPipelines {
     for (const row of this.rows.values()) if (row.handed) { report.handed++; if (wanted.has(row)) report.used++; else report.wasted.push(row.label.replace(/^renderPipeline_|_\d+$/g, '')) }
     // Not where the room changed the planet after the tap: that says nothing about either ground.
     const missed = report.planet === planet && [...this.rows.values()].some(row => row.handed && isGround(row) && !wanted.has(row))
-    if (this.worker) this.keep(level, planet, seed, missed, [...wanted], report)
+    if (this.worker && normal) this.keep(level, planet, seed, missed, [...wanted], report)
   }
 
   /** Send the new texts a short slice at a time, then the list. One text a slice took minutes on a phone that is never idle. */
