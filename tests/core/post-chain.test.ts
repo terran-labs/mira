@@ -26,7 +26,7 @@ describe('post chain hook', () => {
     const pipeline = new THREE.RenderPipeline(renderer, material.fragmentNode!)
     pipeline.outputColorTransform = false
     const draw = vi.spyOn(renderer, 'render').mockImplementation(() => {
-      expect(renderer.outputColorSpace).toBe(THREE.LinearSRGBColorSpace)
+      expect.soft(renderer.outputColorSpace).toBe(THREE.LinearSRGBColorSpace)
       const builder = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
         camera: THREE.Camera
         scene: THREE.Scene
@@ -36,7 +36,7 @@ describe('post chain hook', () => {
       builder.camera = new THREE.PerspectiveCamera()
       builder.scene = new THREE.Scene()
       builder.build()
-      expect(builder.fragmentShader).toContain('12.92')
+      expect.soft(builder.fragmentShader).toContain('12.92')
     })
     try {
       pipeline.render()
@@ -102,7 +102,7 @@ describe('covered post graphs', () => {
       try {
         if (object === scene) seen.push(contexts.get(renderer.getRenderTarget(), renderer.getMRT(), depth, view).id)
         else {
-          expect(object).toBeInstanceOf(THREE.QuadMesh)
+          expect.soft(object).toBeInstanceOf(THREE.QuadMesh)
           for (const node of chain['built']!.disposables) {
             if (node instanceof THREE.PassNode) node.updateBefore(frame)
           }
@@ -154,7 +154,7 @@ describe('covered post graphs', () => {
       const live = chain['built']!
       const targets: (THREE.RenderTarget | null)[] = []
       vi.spyOn(renderer, 'render').mockImplementation(() => {
-        expect(froxelBeams()).toBe(0)
+        expect.soft(froxelBeams()).toBe(0)
         targets.push(renderer.getRenderTarget())
       })
       const base: PostGraphPreset = { level: 2, tier: 'lite', shed: true, value: () => undefined }
