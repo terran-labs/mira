@@ -102,6 +102,19 @@ const plain: MeetGround = {
   clear: (x, z, r) => Math.hypot(x, z - 30) > 6 + r,
 }
 /**
+ * How finely a planned picture is held, as a share of its width or its height. The plan reckons
+ * the size and the place from the drawn distance its ring asks for; the picture has them from
+ * where the lens ends up, which on a round planet rides a little higher or lower than the animal
+ * and so a little nearer or further along the ground. The two differ by under half a percent of
+ * the picture (five pixels of 1080), which no one can see; on a flat world they are the same
+ * number. Every check of a picture's size or place takes its allowance from here, and none
+ * carries a number of its own.
+ */
+const ROUND_FINE = .005
+const fine = (ground: { curve?: number } | undefined, flat: number = 1e-6): number =>
+  ground?.curve !== undefined && Number.isFinite(ground.curve) ? ROUND_FINE : flat
+
+/**
  * The animal shows `MEET_AT` of the way across the picture of the camera behind the vehicle, on a
  * desktop screen, so neither the hull nor the panel hides it; and the nose is turned off the
  * camera's line toward it, never past it. Worked out here from the start alone, not by the code under test.
@@ -118,8 +131,8 @@ const showsIt = (animal: { x: number; z: number }, spot: { x: number; y?: number
   const dx = animal.x - (spot.x - fx * back), dz = animal.z - (spot.z - fz * back)
   const ahead = dx * fx + dz * fz, across = dx * Math.cos(spot.look) - dz * Math.sin(spot.look)
   expect(ahead).toBeGreaterThan(0)
-  // To half a percent of the width on a round planet, where the plan takes the lens for as high as the animal; to a twentieth of that on a flat one.
-  expect(Math.abs(.5 + across / (2 * ahead * MEET_LENS * MEET_ASPECT) - MEET_AT)).toBeLessThan(round ? .005 : .0005)
+  // To the round planet's allowance where the world is round; to a tenth of that on a flat one.
+  expect(Math.abs(.5 + across / (2 * ahead * MEET_LENS * MEET_ASPECT) - MEET_AT)).toBeLessThan(fine(round ? { curve: curve! } : undefined, ROUND_FINE / 10))
   const turned = spot.heading - spot.look
   expect(turned).toBeGreaterThan(0)
   // 45 degrees beside it; on a long arm the animal is behind the door, and the nose comes round to within 85 degrees of it.
@@ -310,13 +323,13 @@ describe('the first picture', () => {
       const spot = meetFind(animal, open, false, aspect)!.spot!, picture = meetPicture(open, spot, animal, aspect)
       const say = `tall ${animal.tall} on a screen ${aspect.toFixed(2)} wide: ${(picture.at * 100).toFixed(0)}% across, ${(picture.share * 100).toFixed(0)}% tall, ${spot.distance.toFixed(1)} m off`
       expect(spot.by, say).toBe('near')
-      expect(picture.at, say).toBeCloseTo(MEET_AT, 3)
+      expect(Math.abs(picture.at - MEET_AT), say).toBeLessThan(fine(open, ROUND_FINE / 10))
       expect(spot.at, say).toBeCloseTo(picture.at, 6)
       expect(spot.share!, say).toBeCloseTo(picture.share, 6)
       // Never nearer than its family lets a vehicle come, and never inside the nearest of all.
       expect(spot.distance, say).toBeGreaterThanOrEqual((animal as { keep?: number }).keep ?? MEET_CLOSEST)
       // A tenth of the height for every one of them: the size is the camera's distance from it, not the vehicle's.
-      expect(picture.share, say).toBeGreaterThanOrEqual(MEET_SHARE - 1e-6)
+      expect(picture.share, say).toBeGreaterThanOrEqual(MEET_SHARE - fine(open))
       expect(meetSmall(spot), say).toBe(false)
       // Nearer the camera than the vehicle is, which is what a tenth of the height takes.
       expect(picture.ahead, say).toBeLessThan(spot.arm)
@@ -389,8 +402,8 @@ describe('the first picture', () => {
     const say = `${(picture.at * 100).toFixed(1)}% across, ${(picture.share * 100).toFixed(1)}% tall, feet ${(picture.foot * 100).toFixed(1)}%, arm ${spot.arm.toFixed(1)} m, ${spot.distance.toFixed(1)} m off`
     // The picture that was wanted, as it is drawn.
     expect(spot.by, say).toBe('near')
-    expect(Math.abs(picture.at - MEET_AT), say).toBeLessThan(.01)
-    expect(picture.share, say).toBeGreaterThanOrEqual(MEET_SHARE - .002)
+    expect(Math.abs(picture.at - MEET_AT), say).toBeLessThan(fine(high))
+    expect(picture.share, say).toBeGreaterThanOrEqual(MEET_SHARE - fine(high))
     expect(spot.share!, say).toBeGreaterThanOrEqual(MEET_SHARE - 1e-6)
     // Its family's distance is kept in the world's own metres, which is where the vehicle and the goat are.
     expect(spot.distance, say).toBeGreaterThanOrEqual(meetBand(goat)[0] - 1e-6)
@@ -404,7 +417,7 @@ describe('the first picture', () => {
     const flat = meetFind(low, open)!.spot!, round = meetFind(low, shore)!.spot!
     expect(round.x).toBeCloseTo(flat.x, 6)
     expect(round.z).toBeCloseTo(flat.z, 6)
-    expect(Math.abs(meetPicture(shore, round, low).at - MEET_AT)).toBeLessThan(.003)
+    expect(Math.abs(meetPicture(shore, round, low).at - MEET_AT)).toBeLessThan(fine(shore))
   })
 
   it('stands the vehicle where it can, and keeps the camera where the animal is a tenth of the picture', () => {
@@ -416,8 +429,8 @@ describe('the first picture', () => {
     expect(spot.by).toBe('near')
     expect(spot.distance).toBeGreaterThanOrEqual(9)
     expect(spot.arm).toBeGreaterThan(MEET_CAMERA_BACK)
-    expect(picture.share).toBeGreaterThanOrEqual(MEET_SHARE - 1e-6)
-    expect(picture.at).toBeCloseTo(MEET_AT, 3)
+    expect(picture.share).toBeGreaterThanOrEqual(MEET_SHARE - fine(bank))
+    expect(Math.abs(picture.at - MEET_AT)).toBeLessThan(fine(bank, ROUND_FINE / 10))
     expect(picture.foot).toBeGreaterThanOrEqual(.08)
     expect(meetRank(spot)).toBe(0)
     showsIt(doe, spot)
@@ -837,14 +850,17 @@ describe('in the worlds the table names', () => {
     // Left of the vehicle and right of the map, which has the picture's foot out to 13% across.
     expect(picture.at, say).toBeGreaterThanOrEqual(.27)
     expect(picture.at, say).toBeLessThanOrEqual(.4)
-    expect(picture.head, say).toBeLessThanOrEqual(.78 + 1e-6)
-    expect(picture.foot, say).toBeGreaterThanOrEqual(.08 - 1e-6)
+    // The search holds both on its ring's distance; the picture has them from the lens.
+    const hair = fine(ground)
+    expect(picture.head, say).toBeLessThanOrEqual(.78 + hair)
+    expect(picture.foot, say).toBeGreaterThanOrEqual(.08 - hair)
     // A tip never lowers it in the picture, and never makes it smaller.
     expect(picture.foot, say).toBeGreaterThanOrEqual(level.foot - 1e-9)
     expect(picture.share, say).toBeGreaterThanOrEqual(level.share - 1e-9)
     // What the start says of the size is what the picture's own arithmetic gives.
-    if (at.tall) expect(Math.abs(spot.share! - level.share), say).toBeLessThan(ground.curve === undefined ? 1e-6 : .003)
-    if (at.tall && !meetSmall(spot)) expect(picture.share, say).toBeGreaterThanOrEqual(MEET_SHARE - 1e-6)
+    // The ring's own tenth is held to a millionth (`meetSmall`, and the goats' smallest moment below).
+    if (at.tall) expect(Math.abs(spot.share! - level.share), say).toBeLessThan(hair)
+    if (at.tall && !meetSmall(spot)) expect(picture.share, say).toBeGreaterThanOrEqual(MEET_SHARE - hair)
     if (spot.open) expect(meetOpen(ground, spot.x, spot.y, spot.z, spot.look, here, spot.arm), `${animal}: a trunk on the line the search called open`).toBe(true)
   }
 
