@@ -8,7 +8,7 @@ import { attribute, diffuseColor, float, normalView, positionViewDirection, vec3
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
 import { outdoorMinimum } from '../../src/world/terrain/alpineCliffs/surface'
-import { BarkMaterial, barkForm, fillBarkToGround, groundTones } from '../../src/world/terrain/barkGround'
+import { BarkMaterial, barkForm, fillBarkToGround, groundTones, lightBarkAtNight } from '../../src/world/terrain/barkGround'
 import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
 import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
@@ -227,8 +227,12 @@ describe('trunks rooted in the ground (#1067)', () => {
     let bark = 0
     const lit = vi.spyOn(base, 'setupLighting').mockImplementation(() => {
       if (!(material instanceof BarkMaterial)) return standing()
-      const directDiffuse = standing().toVar(), indirectDiffuse = vec3(0).toVar()
-      fillBarkToGround({ material, context: { reflectedLight: { directDiffuse, indirectDiffuse } } } as unknown as THREE.NodeBuilder, float(1), barkForm)
+      // Bark's own two: the night's one light carried round to its far side, and its fill.
+      const directDiffuse = standing().toVar(), indirectDiffuse = vec3(0).toVar(), reflectedLight = { directDiffuse, indirectDiffuse }
+      const builder = { material, context: { reflectedLight } } as unknown as THREE.NodeBuilder
+      const lightColor = vec3(key * Math.PI).mul(dimGainHere(N)), lightDirection = vec3(skyAccessLight.keyDir)
+      lightBarkAtNight({ lightNode: { light: { isDirectionalLight: true } }, lightDirection, lightColor, reflectedLight }, float(1), builder)
+      fillBarkToGround(builder, float(1), barkForm)
       return directDiffuse.add(indirectDiffuse)
     })
     const painted = vi.spyOn(base, 'setupDiffuseColor').mockImplementation(() => { diffuseColor.assign(vec4(bark, bark, bark, 1)) })
