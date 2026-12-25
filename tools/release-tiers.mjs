@@ -208,14 +208,15 @@ export function parseGlErrorProbe(output, exitCode) {
 }
 
 /**
- * One line for the same probe at Ultra, where it drops the post effects and brings them back (#915).
+ * One line for the same probe at Ultra, where it drops the post effects and brings them back (#915)
+ * and then enters a second world without a reload (#1090).
  * A report beside the check: it never fails a release.
  */
 export function describeUltraProbe(output, exitCode) {
   const clean = stripAnsi(output)
   const built = /^webgpu: built in play (\d+) (\{.*\})\s*$/m.exec(clean)
   if (!built) return `Ultra, report only: did not finish (exit ${exitCode})`
-  const notes = [...clean.matchAll(/^webgpu: (effects .* did not happen .*)$/gm)].map((m) => m[1])
+  const notes = [...clean.matchAll(/^webgpu: ((?:effects|second world) .*did not happen .*)$/gm)].map((m) => m[1])
   if (Number(built[1]) > 0) {
     const phases = Object.entries(JSON.parse(built[2])).map(([phase, what]) => `${phase} ${what.length}`)
     notes.unshift(`${built[1]} built in play (${phases.join(', ')})`)
@@ -915,7 +916,7 @@ async function runProductionTier(opts) {
         const res = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir])
         ok = record(name, parseGlErrorProbe(res.output, res.exitCode), res.durationS, res.output)
         const ultra = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
-          env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1' },
+          env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1', MIRA_PROBE_SECOND: 'archipelago' },
         })
         const auto = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], { env: { MIRA_PROBE_AUTO: '1' } })
         const report = `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s)`

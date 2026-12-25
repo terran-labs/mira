@@ -18,7 +18,7 @@ shared heavy slots, not the unit suite, were what made releases slow.
 - **Beta:** typecheck, the unit suite, a short works-at-all check on the beta address (loads,
   enter a world, drive, two players), and the new feature's own checks.
 - **Production:** all of that plus the core browser checks (`ops/browser-core.json`, run by
-  `node tools/browser-checks.mjs`), the nothing-built-in-play probe (and two reports from the same probe: at Ultra, about two minutes, and what Auto builds when it changes level in play on a phone, about one minute), the GL error probe on WebGL 2, the per-frame
+  `node tools/browser-checks.mjs`), the nothing-built-in-play probe (and two reports from the same probe: at Ultra with a second world, about three minutes, and what Auto builds when it changes level in play on a phone, about one minute), the GL error probe on WebGL 2, the per-frame
   cost probe, the latency smoke, the runtime assets check and the reconnect check. Run once,
   on the exact beta build. When those pass it also runs the cave drive sweep
   (`npx tsx tools/cave-drive-report.ts`: every wheeled vehicle into every cave mouth on 14

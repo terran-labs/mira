@@ -495,8 +495,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
   after entry, through play, a quality change down and back up, four bots arriving and a
   vehicle switch, and fails on any. The production tier then runs it once more at Ultra on WebGPU,
-  dropping the post effects and bringing them back as automatic quality does on a slow machine, and
-  reports what was built without failing the release (`#915`, 23 December 2026). A last run enters
+  dropping the post effects and bringing them back as automatic quality does on a slow machine, then
+  going through the lobby into a second world and driving there, and
+  reports what was built without failing the release (`#915`, 23 December 2026; the second world `#1090`, 24 December 2026). A last run enters
   as a phone with Auto on, forces each step Auto can take in play across a level edge and back, and
   reports the same way (`#961`, 23 December 2026). With `gfx.lobbyVehiclePreload` enabled
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
