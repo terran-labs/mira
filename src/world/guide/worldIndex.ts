@@ -12,6 +12,7 @@
  */
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { Terrain, TerrainLandmark } from '../Terrain'
+import { LEAD_KIND } from '../terrain/seaLeads'
 import type { WildlifeSource } from '../wildlifeRegistry'
 import type { GeographyKind } from './geography'
 
@@ -148,7 +149,10 @@ const GEOGRAPHY: Record<GeographyKind, readonly [string, FindGroup, string]> = {
   lavafall: ['Lavafall', 'landmark', 'waterfall cascade river lava'],
 }
 
-export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint'>>
+/** Everyday words players type when looking for Glacial's floating ice sheets and floe basins (#1277). */
+const ICE_SHEET_WORDS = 'sheet ice sheet floe ice floe glacier ice slab slab sea ice floating pack drift iceberg frozen lead crack basin'
+
+export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint' | 'seaLeads'>>
 
 /** The fixed places of a world. Call again when the terrain regenerates. */
 export function placeFinds(terrain: FindTerrain): WorldFind[] {
@@ -167,6 +171,54 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
     } else [name, group, words, radius] = LANDMARKS[l.kind ?? 'monument']
     out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, words, x: l.x, y, z: l.z, radius })
+  }
+  // Glacial's floating ice sheets and floe basins (#1277, #1019): read straight from the frozen sea's lead plan.
+  const leads = terrain.seaLeads?.()
+  if (leads && leads.count > 0 && Number.isFinite(leads.sea)) {
+    const size = terrain.wrapSize ?? terrain.size
+    const shapeCount = Math.max(0, leads.shapes.length - 1)
+    let addedSheets = 0
+    const addLeadShape = (s: number, name: string, kind: string, tag: string) => {
+      const a = leads.shapes[s], b = leads.shapes[s + 1]
+      if (!(b > a)) return
+      const x0 = leads.caps[a * 5], z0 = leads.caps[a * 5 + 1]
+      let sx = 0, sz = 0
+      for (let c = a; c < b; c++) {
+        const k = c * 5
+        sx += wrapDelta(x0, leads.caps[k], size) + wrapDelta(x0, leads.caps[k + 2], size)
+        sz += wrapDelta(z0, leads.caps[k + 1], size) + wrapDelta(z0, leads.caps[k + 3], size)
+      }
+      const cx = wrapCoord(x0 + sx / (2 * (b - a)), size)
+      const cz = wrapCoord(z0 + sz / (2 * (b - a)), size)
+      let r = 0
+      for (let c = a; c < b; c++) {
+        const k = c * 5
+        r = Math.max(
+          r,
+          Math.hypot(wrapDelta(cx, leads.caps[k], size), wrapDelta(cz, leads.caps[k + 1], size)) + leads.caps[k + 4],
+          Math.hypot(wrapDelta(cx, leads.caps[k + 2], size), wrapDelta(cz, leads.caps[k + 3], size)) + leads.caps[k + 4],
+        )
+      }
+      if (!Number.isFinite(cx + cz + r)) return
+      out.push({
+        id: `ice-sheet:${tag}:${Math.round(cx)}:${Math.round(cz)}`,
+        name,
+        kind,
+        group: 'water',
+        words: ICE_SHEET_WORDS,
+        x: cx,
+        y: leads.sea,
+        z: cz,
+        radius: Math.max(25, Math.min(80, r * 0.45)),
+        over: true,
+      })
+      addedSheets++
+    }
+    for (let s = 0; s < shapeCount; s++) {
+      if (leads.kinds[s] === LEAD_KIND.basin) addLeadShape(s, 'Floating ice sheet', 'Ice floe basin', 'basin')
+      else if (leads.kinds[s] === LEAD_KIND.great) addLeadShape(s, 'Glacier ice lead', 'Sea ice crack', 'lead')
+    }
+    if (addedSheets === 0 && shapeCount > 0) addLeadShape(0, 'Floating ice sheet', 'Ice floe basin', 'sea')
   }
   // Where everyone arrives in this world, and the nearest thing it has to a home.
   const pad = terrain.materializationPoint?.().position

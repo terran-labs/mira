@@ -11,6 +11,7 @@ import {
   type FindTerrain, type WorldFind,
 } from '../../src/world/guide/worldIndex'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { emptyLeadPlan, planLeads } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import type { TerrainLandmark } from '../../src/world/Terrain'
 import { mapPlayers, mapShow } from '../../shared/mapParams'
@@ -170,6 +171,31 @@ describe('the words a player types', () => {
     const pad = (x: number) => placeFinds({ ...flat(), materializationPoint: () => ({ position: { x, y: 5, z: 5 }, heading: 0 }) as unknown as ReturnType<NonNullable<FindTerrain['materializationPoint']>> })[0].id
     expect(pad(100)).toBe(pad(100)); expect(pad(100)).not.toBe(pad(340))
   })
+  it('finds Glacial floating ice sheets and floe basins by sheet, ice sheet, floe, glacier, ice slab, and sea ice (#1277)', () => {
+    applyPlanet('ice', 526290)
+    const data = sharedTerrain(526290, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const leads = planLeads(data, 0, {
+      leads: 7, pools: 6, width: 18, length: 240, shelf: 10,
+      great: 2, greatLength: 1100, greatWidth: 58, basins: 3, basinSize: 420, ragged: 1,
+    })
+    const glacialTerrain: FindTerrain = {
+      size: data.size,
+      wrapSize: data.size,
+      heightAt: (x, z) => sampler.heightAt(x, z),
+      seaLeads: () => leads,
+    }
+    const finds = placeFinds(glacialTerrain)
+    expect(finds.some(f => f.name === 'Floating ice sheet')).toBe(true)
+    for (const query of ['sheet', 'sheets', 'ice sheet', 'floe', 'ice floe', 'glacier', 'ice slab', 'sea ice', 'floating ice']) {
+      const hits = searchFinds(finds, query, HERE, data.size)
+      expect(hits.length, `query "${query}" should resolve on Glacial`).toBeGreaterThan(0)
+      expect(Number.isFinite(hits[0].x + hits[0].y + hits[0].z), query).toBe(true)
+    }
+    // Non-Glacial worlds with empty lead plans emit zero floating ice sheet entries.
+    const empty = placeFinds(flat({ seaLeads: () => emptyLeadPlan(SIZE, -1e6, 10) }))
+    expect(searchFinds(empty, 'ice sheet', HERE, SIZE)).toEqual([])
+  }, 120_000)
   it('knows a word for an animal when none is here, and not a setting that starts like one', () => {
     for (const word of ['yeti', 'yetis', 'animals', 'npc', 'polar bear', 'wolves', 'jellyfish', 'octopus', 'walrus', 'prairie dog', 'prairie dogs']) expect(asksCreature(word), word).toBe(true)
     for (const word of ['bearing', 'volume', 'sea level', 'owlish', '']) expect(asksCreature(word), word).toBe(false)
