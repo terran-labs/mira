@@ -330,12 +330,41 @@ it('can bend the fry without a separate lighting mesh', () => {
   console.info('Fry',totals)
 })
 
-it.each([false,true])('keeps the drifter feelers with the retracting hood (mobile %s)',mobile => {
-  const ctx = sample(mobile)
-  const j = shellDrifterJoints(new THREE.Group())
-  expect(j.tentacles.parent).toBe(j.hood)
-  check('Shell drifter',ctx.batch,j,shellDrifterSkin(ctx,j),['shell','hood','tentacles'],[5000,1400,400])
-  ctx.palette.dispose()
+it.each([false,true])('draws the feelers in behind the hood without shrinking the shell (mobile %s)',async mobile => {
+  const { flexDrifter } = await import('../../src/world/creatures/seaFauna/models/shellDrifter')
+  const top = new THREE.Group(), root = new THREE.Group()
+  top.add(root)
+  const batch = new FaunaBatch(), palette = materials(mobile)
+  const j = shellDrifterJoints(root)
+  shellDrifterSkin({batch,palette,mobile,random:randomStream(1)},j)
+  batch.build(top,palette.fur,palette.polished,false)
+  try {
+    batch.triangles.forEach((n,i) => expect(n).toBeLessThanOrEqual([5000,1400,400][i]))
+    for (let level=0;level<3;level++) {
+      root.userData.level = level
+      batch.sync()
+      for (const mesh of top.children) if (mesh instanceof THREE.SkinnedMesh && mesh.visible) {
+        inspect(mesh.geometry,'Shell drifter')
+      }
+      const bounds = (phase: number) => {
+        flexDrifter(j,phase,0)
+        top.updateMatrixWorld(true)
+        const box = new THREE.Box3(), v = new THREE.Vector3()
+        for (const mesh of top.children) if (mesh instanceof THREE.SkinnedMesh && mesh.visible) {
+          const p = mesh.geometry.attributes.position
+          for (let i=0;i<p.count;i++) box.expandByPoint(mesh.applyBoneTransform(i,v.fromBufferAttribute(p,i)))
+        }
+        return box
+      }
+      const inside = bounds(0), outside = bounds(4*Math.PI)
+      expect(inside.min.x).toBeCloseTo(outside.min.x,5)
+      expect(inside.max.x).toBeLessThan(outside.max.x)
+      expect(inside.max.y).toBeCloseTo(outside.max.y,5)
+    }
+  } finally {
+    batch.dispose()
+    palette.dispose()
+  }
 })
 
 it.each([false, true])('keeps the turtle skinned, smooth and within budget (mobile %s)', mobile => {
