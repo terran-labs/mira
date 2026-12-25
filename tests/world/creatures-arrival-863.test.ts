@@ -124,8 +124,8 @@ describe.each([['desert', SEED], ['desert', 100028], ['badlands', SEED], ['swamp
 })
 
 // On v26.12.2504 a phone at Medium drew nobody on arrival in three of these worlds: the family stood past its draw distance (25 December 2026).
-describe.each([['volcanic', 107947, /^Basalt tortoise/], ['volcanic', SEED, /^Basalt tortoise/], ['desert', SEED, /^(Fennec|Jerboa)/],
-  ['badlands', SEED, /^(Prairie dog|Burrowing owl)/], ['swamp', SEED, /^Capybara/]] as const)('the family ahead on %s, seed %i, on a phone', (id, seed, kin) => {
+describe.each([['volcanic', 107947, /^Basalt tortoise \d$/], ['volcanic', SEED, /^Basalt tortoise \d$/], ['desert', SEED, /^(Fennec fox|Jerboa)$/],
+  ['badlands', SEED, /^(Prairie dog (sentinel|west|east)|Burrowing owl)$/], ['swamp', SEED, /^Capybara( calf| with a passenger)?$/]] as const)('the family ahead on %s, seed %i, on a phone', (id, seed, kin) => {
   it('is drawn from the chase camera on arrival at every graphics level that draws animals, and not when animals are off', () => {
     params.set(qualityProfile.def.id, 1)
     const ctx = world(id, seed), cast = createCast(ctx)!, { arrival } = cast, { camera, scene } = ctx.game, { taken } = arrival
@@ -136,7 +136,7 @@ describe.each([['volcanic', 107947, /^Basalt tortoise/], ['volcanic', SEED, /^Ba
     camera.updateMatrixWorld()
     const at = new THREE.Vector3(), family: THREE.Object3D[] = []
     scene.traverse(o => {
-      if ((o as THREE.Mesh).isMesh || !o.userData.shieldBounds || !kin.test(o.name)) return
+      if ((o as THREE.Mesh).isMesh || !kin.test(o.name)) return
       o.getWorldPosition(at)
       if (Math.hypot(wrapDelta(taken!.x, at.x, ctx.data.size), wrapDelta(taken!.z, at.z, ctx.data.size)) <= taken!.room + 1) family.push(o)
     })
