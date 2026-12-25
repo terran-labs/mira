@@ -1179,7 +1179,8 @@ export class Game {
    * for a world the tap was about to replace.
    */
   private worldAsleep(): boolean {
-    return !!this.isPreEntry?.() && (this.holdDraws || (this.view() === 'covered' && !lobbyWorldPreload.value))
+    // Asleep is always coveredIdle too, which the systems ask. Only the preloading lobby is idle and awake.
+    return !!this.isPreEntry?.() && (this.holdDraws || !lobbyWorldPreload.value) && this.coveredIdle
   }
 
   /**
