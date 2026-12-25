@@ -2,47 +2,24 @@ import { MathUtils, Vector3 } from 'three/webgpu'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import type { GrottoPlant, GrottoSite } from '../../terrain/Grottos'
-import { buildGrottoShroom, GROTTO_BUILD, GROTTO_HEIGHT } from '../../terrain/grottoShapes'
+import { buildGrottoShroom } from '../../terrain/grottoShapes'
 import { grottoSpeciesFor } from '../../terrain/grottoSpecies'
 import { creatureStep } from '../makeWay'
 import { legDistance, legOn, type CreatureGroup, type GaitSpec } from '../plan'
 import { seatOnPath } from '../pose'
 import { asideTarget } from '../visit'
-import { workingCap } from './cap'
-import { REST_HEIGHT, WORK_HEIGHT } from './rig'
+import { domeHeight, workingCap } from './cap'
+import { chooseGarden, type Clear } from './site'
+import { breathRate, gardenerPhase, HEM_RADIUS, RELEASE, REST_HEIGHT, STROKE_RATE, WORK_HEIGHT } from './rig'
 
 const { sin, cos, hypot, atan2 } = Math
 const { smoothstep, euclideanModulo, lerp } = MathUtils
 const drift: GaitSpec = { phases: [], duty: 0, stride: 1, speed: .61, lift: 0, bob: 0, bobRate: 0, rock: 0, ramp: 2.3 }
 const species = { walk: drift, fast: drift, legs: [], radius: .9, turnRadius: 0, hurryOver: Infinity }
 const linger = 18
+export const COMPANION = 0x71ad
+const releaseAngle = Math.acos(-RELEASE)
 type Height = (x: number, z: number) => number
-
-/** Choose a pair with open air between them, favouring low caps a driver
- * can look across. This never alters the layout or the deal of species. */
-function choose(sites: readonly GrottoSite[], look: number) {
-  let best = Infinity
-  let pair: { site: GrottoSite; plants: GrottoPlant[] } | undefined
-  for (const site of sites) {
-    const kind = grottoSpeciesFor(site.species, look)
-    for (const [i, a] of site.plants.entries()) for (const b of site.plants.slice(i + 1)) {
-      const dx = b.x - a.x, dz = b.z - a.z, d = hypot(dx, dz)
-      if (d < 2.5 || d > 13) continue
-      const height = (p: GrottoPlant) => p.y + GROTTO_HEIGHT * p.scale * kind.tall
-      const high = Math.max(height(a), height(b))
-      let score = (a.scale + b.scale) * 3 + Math.abs(height(a) - height(b)) + Math.abs(d - 5) * .45
-      for (const p of site.plants) {
-        if (p === a || p === b) continue
-        const u = MathUtils.clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / (d * d), 0, 1)
-        const away = hypot(p.x - a.x - u * dx, p.z - a.z - u * dz)
-        const radius = GROTTO_BUILD[site.style].cap * p.scale * kind.girth * 1.22
-        if (away < radius + 2 && height(p) > high - .5) score += 10 + radius - away
-      }
-      if (score < best) { best = score; pair = { site, plants: [a, b] } }
-    }
-  }
-  return pair
-}
 
 /** Read the summit of the generated dome, including its lean and the
  * species' proportions. The same target is used at every draw distance. */
@@ -54,10 +31,10 @@ function capAt(seed: number, look: number, site: GrottoSite, p: GrottoPlant) {
   return cap
 }
 
-export function planGarden(seed: number, look: number, sites: readonly GrottoSite[], ground: Height, water: Height) {
-  const pair = choose(sites, look)
+export function planGarden(seed: number, look: number, sites: readonly GrottoSite[], ground: Height, water: Height, clear?: Clear) {
+  const pair = chooseGarden(seed, look, sites, ground, water, clear)
   if (!pair) return
-  const { site, plants } = pair
+  const { site, plants, eye, entry, neighbours } = pair
   const domes = plants.map(p => capAt(seed, look, site, p))
   const caps = domes.map(d => d.summit)
   const [a, b] = caps
@@ -70,6 +47,22 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       hx: two(hx), hz: two(hz), u: two(0) }, drift, 1, drift.speed, 1 - i)
   })
   const interval = linger + legs[0].move
+  const phases = [gardenerPhase(seed), gardenerPhase(seed ^ COMPANION)]
+  const heading = atan2(hx, hz)
+  // A leaning summit can put the back of the bell near the next stem.
+  // Choose the smallest turn round each cap that leaves room to bow.
+  const margin = HEM_RADIUS + .06
+  const workTurn = caps.map(cap => {
+    let best = -Infinity, turn = 0
+    for (const angle of [0, .18, -.18, .36, -.36, .54, -.54, .72, -.72]) {
+      const x = cap.x - .8 * sin(heading + angle), z = cap.z - .8 * cos(heading + angle)
+      let room = Infinity
+      for (const { p, radius } of neighbours) room = Math.min(room, hypot(x - p.x, z - p.z) - radius)
+      if (room > best) { best = room; turn = angle }
+      if (room > margin + .4) break
+    }
+    return turn
+  })
   legs.forEach((leg, i) => { leg.start = i * interval + linger; leg.pre = leg.post = 0 })
   const group: CreatureGroup = {
     id: seed, stops: caps.map(({ x, z }) => ({ x, z, activity: 'look' })),
@@ -82,13 +75,42 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   const arc = Math.min(1.72, .56 * hypot(far[0] - a.x, far[1] - a.z))
   const pairPose = domes.map(dome => ({
     position: new Vector3(), cap: new Vector3(), dome: dome.grid, yaw: 0, tending: 0,
-    look: 0, turn: 0, descent: 0, listen: 0, greeting: 0,
+    patch: new Vector3(), warmth: 0, waiting: 0,
+    look: 0, turn: 0, descent: 0, dripAge: 0, dripSide: 0, approach: 0, turnLag: 0, greeting: 0,
   }))
-  const kind = grottoSpeciesFor(site.species, look)
-  const neighbours = site.plants.filter(p => !plants.includes(p)).map(p => ({
-    p, top: p.y + p.scale * kind.tall * GROTTO_HEIGHT,
-    radius: GROTTO_BUILD[site.style].cap * p.scale * kind.girth * 1.22,
-  }))
+
+  // Slow to a shared pause, then pass hem to hem. Sample the same
+  // turn half a second earlier for the drag on the trailing edge.
+  function progress(distance: number) {
+    const offset = distance / length - .5
+    return .5 + offset * smoothstep(Math.abs(offset), .035, .24)
+  }
+  const approach = (u: number) => 1 - smoothstep(Math.abs(u - .5), .1, .5)
+
+  // Reconstruct the last brush on this cap, including on first arrival
+  // in a room. Before the first stroke the previous gardener left it.
+  // Neither the frame rate nor a local vehicle writes history into it.
+  function trace(index: number, seconds: number, elapsed: number, stop: number) {
+    const pose = pairPose[index]
+    let age = Math.max(0, elapsed - (linger - 4)), angle = 0
+    for (let pass = 0; pass < 2; pass++) {
+      const phase = phases[index ^ pass], rate = breathRate(phase)
+      angle = euclideanModulo(((seconds - age) * rate + phase) * STROKE_RATE + Math.PI, 2 * Math.PI) - Math.PI
+      if (Math.abs(angle) > releaseAngle) {
+        age += euclideanModulo(angle - releaseAngle, 2 * Math.PI) / (rate * STROKE_RATE)
+        angle = releaseAngle
+      }
+      if (pass || elapsed - age >= 4) break
+      age = elapsed + interval - (linger - 4)
+    }
+    const dx = .195 + .105 * sin(angle), dz = .064 + .016 * cos(angle)
+    const yaw = lerp(heading + workTurn[stop], pose.yaw, (1 - smoothstep(age, 0, 1)) * pose.tending)
+    pose.patch.set(dx * cos(yaw) + dz * sin(yaw), domeHeight(pose.dome, dx, dz, yaw),
+      dz * cos(yaw) - dx * sin(yaw)).add(caps[stop])
+    // The bright touch dies away first. The much fainter trace takes
+    // three minutes to disappear if the cap is left alone.
+    pose.warmth = .16 * (1 - smoothstep(age, 0, 180)) + .38 * Math.exp(-age / 2.4)
+  }
 
   function sample(index: number, seconds: number, visitors: readonly WorldPerson[], size: number) {
     const result = pairPose[index], { position, cap } = result
@@ -96,22 +118,18 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     const clock = euclideanModulo(t + group.phase, group.cycle)
     const stop = clock < interval ? 0 : 1, elapsed = clock - interval * stop
     const step = creatureStep(group, 0, undefined, t, seat)
-    let u = 0
+    let u = 0, prior = 0
     if (step) {
-      const distance = legDistance(step.leg, step.into)
-      // Slow to a shared pause, then pass left hem to left hem. Both
-      // traverse the same leg, half a round apart, so nobody has to
-      // remember whether the other has arrived.
-      const offset = distance / length - .5
-      u = .5 + offset * smoothstep(Math.abs(offset), .035, .24)
+      u = progress(legDistance(step.leg, step.into))
+      prior = progress(legDistance(step.leg, step.into - .5))
       seatOnPath(step.leg.path, length * u, seat)
     }
     const tending = smoothstep(elapsed, 0, 4) * (1 - smoothstep(elapsed, linger - 4, linger))
     const summit = lerp(caps[stop].y, caps[1 - stop].y, u)
     const sign = stop ? -1 : 1
-    const cross = 1 - smoothstep(Math.abs(u - .5), .1, .5)
+    const cross = approach(u)
     const greeting = 1 - smoothstep(Math.abs(u - .5), 0, .14)
-    let back = .72 + .28 * sin(Math.PI * u)
+    let back = .72 + .28 * sin(Math.PI * u) - .065 * tending
     const x = seat.x - back * hx, z = seat.z - back * hz
     let aside = 0, withdraw = 0, total = 0, attention = 0
     for (const v of visitors) {
@@ -131,33 +149,57 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       attention += weight * MathUtils.clamp(lateral / Math.max(1, distance), -1, 1)
       total += weight
     }
-    const shift = aside / Math.max(1, total)
-    const heading = atan2(hx, hz)
-    const yaw = heading + shift * (1 - cross) + sign * cross * Math.PI / 2
-    withdraw /= Math.max(1, total)
+    // At the caps they can step around the work. Keep the passing
+    // lanes intact in between, where there is room to rise instead.
+    const freedom = smoothstep(elapsed, 0, 2) * (1 - smoothstep(elapsed, linger - 2, linger))
+    const shift = freedom * (workTurn[stop] + aside / Math.max(1, total))
+    // Turn side by side first. Their eyes meet before the petals do
+    // and stay turned as the two bells drift apart.
+    const yaw = heading + shift * (1 - cross) + cross * Math.PI / 2
+    withdraw *= freedom / Math.max(1, total)
     back += .14 * withdraw
     // While passing, let the pair give way together. The separation
     // follows the rolled edge at the widest point of the petal.
-    const lane = sign * .841 * cross
+    const lane = sign * HEM_RADIUS * cross
     const px = seat.x - back * sin(heading + shift) - lane * hx
     const pz = seat.z - back * cos(heading + shift) - lane * hz
     const wet = water(px, pz)
-    let floor = Math.max(ground(px, pz), Number.isFinite(wet) ? wet : -Infinity) + REST_HEIGHT
+    const floor = Math.max(ground(px, pz), Number.isFinite(wet) ? wet : -Infinity) + REST_HEIGHT
+    const height = lerp(REST_HEIGHT, WORK_HEIGHT - .1 * withdraw, tending)
+    const hover = Math.max(floor, summit + height + .038 * sin(t * .84 + group.phase))
+    let base = hover
     for (const { p, top, radius } of neighbours) {
       const clear = hypot(p.x - px, p.z - pz) - radius
-      if (clear < 3) floor = Math.max(floor, top + REST_HEIGHT - 12 * smoothstep(clear, 1, 3))
+      // A tall cap beside a worker used to lift the hand metres off
+      // its work. Only rise if the rim itself is passing over the cap.
+      const start = margin + .25 + .95 * cross
+      if (clear < start) base = Math.max(base, lerp(top + REST_HEIGHT, hover, smoothstep(clear, margin, start)))
     }
-    const height = lerp(REST_HEIGHT, WORK_HEIGHT - .1 * withdraw, tending)
-    position.set(px, Math.max(floor, summit + height + .038 * sin(t * .84 + group.phase)), pz)
+    position.set(px, base, pz)
+    result.waiting = 0
+    for (const v of visitors) {
+      const radius = Math.max(v.hull ?? 0, v.radius ?? 1.5)
+      const gap = hypot(wrapDelta(px, v.x, size), wrapDelta(pz, v.z, size)) - radius
+      if (gap > 3.5 || v.y - radius > base + 2) continue
+      const lift = v.y + radius + REST_HEIGHT - base
+      if (lift <= 0) continue
+      const weight = 1 - smoothstep(gap, 1.1, 3.5)
+      result.waiting = Math.max(result.waiting, weight * smoothstep(lift, 0, .55))
+      position.y = Math.max(position.y, base + weight * lift)
+    }
     cap.set(0, summit - position.y, back)
     result.dome = domes[stop].grid
     result.yaw = yaw
     result.tending = tending
     result.descent = elapsed
-    result.listen = smoothstep(elapsed, linger - 4, linger - 1) * (1 - smoothstep(elapsed, linger, linger + 2))
+    result.dripAge = elapsed - (linger - 4)
+    result.dripSide = sign * (1 - cross)
+    result.approach = cross
+    result.turnLag = cross - approach(prior)
     result.greeting = greeting
     result.turn = 1.3
-    result.look = lerp(sign * .31 * result.listen, -.54, cross) + .36 * attention / Math.max(total, 1)
+    result.look = -sign * .54 * cross + .36 * attention / Math.max(total, 1)
+    trace(index, seconds, elapsed, stop)
   }
 
   function pairAt(t: number, visitors: readonly WorldPerson[], size: number) {
@@ -177,5 +219,5 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   function at(t: number, visitors: readonly WorldPerson[], size: number) {
     return pairAt(t, visitors, size)[0]
   }
-  return { site, plants, caps, group, at, pairAt, meeting: linger + legs[0].move / 2 }
+  return { site, plants, caps, eye, entry, group, at, pairAt, meeting: linger + legs[0].move / 2 }
 }

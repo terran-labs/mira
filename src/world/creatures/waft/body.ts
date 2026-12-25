@@ -1,5 +1,6 @@
 import { MeshStandardNodeMaterial, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { atan, attribute, dot, float, normalView, positionGeometry, positionViewDirection, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
 import { nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -22,6 +23,10 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   const tissue = new MeshStandardNodeMaterial({ transparent: true, depthWrite: false, roughness: .62 })
   flesh.name = 'Waft eyes and hands'
   tissue.name = 'Waft folded mantle'
+  // Keep the pupils and the dark folds between petals out of the
+  // headlight boost for roads. The wet glint and the inner light remain.
+  lampsAsPainted(flesh)
+  lampsAsPainted(tissue)
   // The glint stays small. Thin tissue transmits more near the middle of
   // the bell and less where we look through it along the edge.
   flesh.emissiveNode = light.mul(uv().x)
@@ -35,13 +40,18 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   const fibre = path.mul(6).add(sin(path.mul(2).sub(p.y.mul(5))).mul(.75))
   const clarity = smoothstep(.65, 2.6, fibre.fwidth()).oneMinus()
   const rib = smoothstep(.37, .99, sin(fibre)).mul(clarity)
+  // A faint midrib follows each of the four petals down from the
+  // gathered crown, curving between the finer parallel fibres.
+  const stem = angle.mul(4).sub(1.31).add(sin(p.y.mul(4).add(angle)).mul(.27))
+  const vein = smoothstep(.978, 1, sin(stem)).mul(smoothstep(.05, .36, p.y))
+    .mul(smoothstep(.08, .4, stem.fwidth()).oneMinus())
   const edge = smoothstep(.59, .76, p.xz.length()).mul(smoothstep(.1, .3, p.y).oneMinus())
   const down = edge.mul(rim).mul(sin(fibre.mul(3)).mul(clarity).mul(.23).add(.77))
   const grain = sin(p.y.mul(64).add(sin(angle.mul(19)).mul(3)))
   const pore = smoothstep(.9, .998, grain.mul(sin(fibre.mul(1.5)))).mul(clarity)
     .mul(smoothstep(1.25, 2.4, uv().x))
   const damp = smoothstep(-.25, .9, sin(path.add(p.y.mul(6)))).mul(edge.oneMinus())
-  const tone = attribute('color', 'vec3').mul(rib.mul(-.24).add(1))
+  const tone = attribute('color', 'vec3').mul(rib.mul(-.24).add(vein.mul(.19)).add(1))
   tissue.colorNode = tone.add(vec3(1, .88, .54).mul(down.mul(.22).add(pore.mul(.18)))).add(rim.mul(.04))
   tissue.roughnessNode = damp.mul(-.29).add(.69).add(rib.mul(.08)).add(down.mul(.12))
   tissue.opacityNode = uv().y.mul(rim.mul(.28).add(1)).sub(down.mul(.12)).min(.975)
@@ -58,9 +68,13 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   registerAcrossWater(mantle, 'above')
   const task: Task = { cap: new Vector3(), tending: 0, look: 0, turn: 0 }
 
-  function pose(seconds: number, level = 0, night = 0) {
+  function setLevel(level: number) {
+    root.userData.level = level
     inner.geometry = shapes[level].inner
     mantle.geometry = shapes[level].mantle
+  }
+  function pose(seconds: number, level = 0, night = 0) {
+    setLevel(level)
     dusk.value = night
     pulse.value = rig.pose(seconds, task)
     return pulse.value
@@ -73,5 +87,5 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
     flesh.dispose()
     tissue.dispose()
   }
-  return { root, rig, inner, mantle, shapes, light, task, pose, dispose }
+  return { root, rig, inner, mantle, shapes, light, task, pose, setLevel, dispose }
 }

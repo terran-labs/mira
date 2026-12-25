@@ -1,16 +1,104 @@
-import { describe, expect, it } from 'vitest'
-import { PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { describe, expect, it, vi } from 'vitest'
+import { GLSLNodeBuilder, NodeBuilder, PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3, WGSLNodeBuilder } from 'three/webgpu'
+import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
+import { LAMP_DARK_GAIN_MAX } from '../../src/vehicles/effects/lampDarkGround'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { createWaftStudy } from '../../src/world/creatures/waft'
 import { createBody } from '../../src/world/creatures/waft/body'
+import { domeHeight } from '../../src/world/creatures/waft/cap'
 import { planGarden } from '../../src/world/creatures/waft/route'
 import { createGardener } from '../../src/world/creatures/waft/garden'
+import * as sky from '../../src/world/sky/dayCycle'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { LOOK_MIRE } from '../../src/world/terrain/SucculentGroves'
 
 const sites = [{ x: 0, z: 0, style: 0, species: 1, plants: [-3, 3].map((x, i) => ({
   x, y: .2, z: 0, scale: .49, tone: .5, variant: i, yaw: .9,
 })) }]
+
+it('leaves an inaccessible grotto empty and admits a Buggy from the open side', () => {
+  const ground = () => .2, water = () => -.2
+  const blocked = (x: number, z: number, r: number) => Math.abs(z) + r < 6
+  expect(planGarden(42, LOOK_MIRE, sites, ground, water, blocked)).toBeUndefined()
+  expect(planGarden(42, LOOK_MIRE, sites, ground, (x, z) => Math.abs(z) > 7 ? .5 : -.2)).toBeUndefined()
+  const crag = (x: number, z: number, r: number) => Math.hypot(x, z) > 1 + r
+  expect(planGarden(42, LOOK_MIRE, sites, ground, water, crag)).toBeUndefined()
+  const oneSide = (_x: number, z: number, r: number) => z + r < 5
+  const plan = planGarden(42, LOOK_MIRE, sites, ground, water, oneSide)!
+  expect(plan.entry.z).toBeLessThan(plan.eye.z)
+  for (let t = 0; t < 1; t += .1) {
+    expect(oneSide(plan.eye.x, plan.eye.z + (plan.entry.z - plan.eye.z) * t, 1.5)).toBe(true)
+  }
+})
+
+it('admits a Buggy between trees when neither straight approach is open', () => {
+  const clear = (x: number, z: number, radius: number) => Math.hypot(x, Math.abs(z) - 12) > 1 + radius
+  const plan = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2, clear)!
+  const { entry, eye } = plan
+  for (let i = 0; i <= 20; i++) {
+    const x = entry.x + (eye.x - entry.x) * i / 20, z = entry.z + (eye.z - entry.z) * i / 20
+    expect(clear(x, z, 1.5)).toBe(true)
+  }
+})
+
+it('finds the glade behind two close caps between tall mushrooms', () => {
+  const plants = [-5.4, -1.61, 1.61, 5.4].map(x => ({
+    ...sites[0].plants[0], x, scale: Math.abs(x) > 3 ? 1.75 : .86,
+  }))
+  const site = { ...sites[0], style: 1, plants }
+  const plan = planGarden(42, LOOK_MIRE, [site], () => .2, () => -.2)!
+  expect(new Set(plan.plants)).toEqual(new Set([plants[1], plants[2]]))
+  const [a, b] = plan.pairAt(plan.meeting - plan.group.phase, [], 1024)
+  expect(a.position.distanceTo(b.position)).toBeGreaterThan(1.6)
+})
+
+it('keeps both gardeners within reach of their work beside a taller mushroom', () => {
+  const low = sites[0].plants.map(p => ({ ...p, scale: .82 }))
+  const plants = [...low, { ...low[0], x: -6.35, z: -.7, scale: 1.95 }]
+  const plan = planGarden(90210, LOOK_MIRE, [{ ...sites[0], style: 1, plants }], () => .2, () => -.2)!
+  const body = createBody(90210, ['near'])
+  try {
+    for (let t = 4; t <= 14; t += .5) {
+      for (const pose of plan.pairAt(t - plan.group.phase, [], 1024)) {
+        body.rig.pose(t - plan.group.phase, pose)
+        const pad = body.rig.arms[0].chain.end
+        const surface = pose.cap.y + domeHeight(pose.dome, pad.x, pad.z - pose.cap.z, pose.yaw)
+        expect(Math.abs(pad.y - surface)).toBeLessThan(.035)
+      }
+    }
+  } finally { body.dispose() }
+})
+
+it('keeps a fading trace on the same cap across a handover and a late join', () => {
+  const make = () => planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
+  const plan = make(), start = -plan.group.phase
+  const leaving = plan.at(start + 16, [], 1024).warmth
+  const arrival = start + plan.group.cycle / 2
+  const before = plan.at(arrival - .01, [], 1024).patch.clone()
+  const later = plan.pairAt(arrival + 1, [], 1024)[1]
+  expect(later.warmth).toBeGreaterThan(0)
+  expect(later.warmth).toBeLessThan(leaving)
+  expect(later.patch.distanceTo(before)).toBeLessThan(.001)
+  expect(later).toEqual(make().pairAt(arrival + 1, [], 1024)[1])
+})
+
+it('waits above a vehicle parked across the round and rejoins the room clock', () => {
+  const route = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
+  const start = -route.group.phase, home = route.at(start + 8, [], 1024).position.clone()
+  const parked = { id: 1, x: home.x, y: .74, z: home.z, hull: 1.95 }
+  for (let t = start; t < start + route.group.cycle; t += .13) {
+    const pair = route.pairAt(t, [parked], 1024)
+    expect(pair[0].position.distanceTo(pair[1].position)).toBeGreaterThan(1.6)
+    for (const { position: p } of pair) {
+      if (Math.hypot(p.x - parked.x, p.z - parked.z) < parked.hull + 1) {
+        expect(p.y - 1.35).toBeGreaterThan(parked.y + parked.hull)
+      }
+    }
+  }
+  expect(route.at(start + 8, [parked], 1024).waiting).toBe(1)
+  expect(route.at(start + 8, [], 1024).position).toEqual(home)
+})
 
 it('follows the same two caps for a late joiner and gives room without missing a visit', () => {
   const plan = () => planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
@@ -79,7 +167,7 @@ it('meets at the hems, then exchanges caps without the bells passing through one
       body.dispose()
       return edge.add(pose.position)
     })
-    expect(rims[0].distanceTo(rims[1])).toBeLessThan(.04)
+    expect(rims[0].distanceTo(rims[1])).toBeLessThan(.005)
   }
 })
 
@@ -92,33 +180,102 @@ it('holds the pose and light through a pause, then removes the gardener with the
   } as unknown as WorldFaunaContext
   const resident = createGardener(ctx)
   const bodies = ['Waft', 'Waft companion'].map(name => scene.getObjectByName(name)!)
-  const saved = bodies.map(body => body.position.clone())
-  game.isPaused = true
-  resident.update(220)
-  expect(bodies.map(body => body.position)).toEqual(saved)
-  expect(lights).toEqual(saved)
-  resident.dispose()
+  const mantles = bodies.map(body => body.getObjectByName('Waft folded mantle') as SkinnedMesh)
+  function snapshot() {
+    scene.updateMatrixWorld(true)
+    return {
+      joints: mantles.flatMap(m => m.skeleton.bones.map(b => b.matrixWorld.toArray())),
+      patches: lights.map(point => point.toArray()),
+    }
+  }
+  const clock = vi.spyOn(sky, 'dayNow')
+  try {
+    for (const [range, time] of [[45, 220], [400, 280]]) {
+      game.camera.position.set(0, 2, range)
+      clock.mockReturnValue(time)
+      resident.update(time)
+      const before = snapshot()
+      const distant = mantles.map(m => m.geometry)
+      expect(mantles.every(m => m.visible)).toBe(range === 45)
+
+      // The room runs on while this player brings the camera close.
+      game.isPaused = true
+      clock.mockReturnValue(time + 5)
+      game.camera.position.z = 2
+      resident.update(time)
+      const paused = snapshot()
+      const close = mantles.map(m => m.geometry)
+      expect(mantles.every(m => m.visible)).toBe(true)
+      if (range === 45) {
+        expect(paused).toEqual(before)
+        expect(close[0]).not.toBe(distant[0])
+      }
+      for (const patch of lights) {
+        expect(sites[0].plants.some(p => Math.hypot(p.x - patch.x, p.z - patch.z) < .8)).toBe(true)
+      }
+      // Replaying the paused instant in play must give the same joints
+      // and detail, even if the last minute was entirely out of sight.
+      game.isPaused = false
+      clock.mockReturnValue(time)
+      resident.update(time + .001)
+      expect(snapshot()).toEqual(paused)
+      for (const [i, mantle] of mantles.entries()) expect(mantle.geometry).toBe(close[i])
+    }
+  } finally {
+    clock.mockRestore()
+    resident.dispose()
+  }
   expect(scene.children).toHaveLength(0)
+})
+
+it('draws the eyes and translucent petals in headlights without turning the pupils grey', () => {
+  const body = createBody(51, ['near'])
+  // The offline builder has no device to ask how many joint matrices fit.
+  const builder = NodeBuilder.prototype as NodeBuilder & { getUniformBufferLimit(): number }
+  const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
+  try {
+    const groundBoost = new RegExp('1\\.0, ' + LAMP_DARK_GAIN_MAX + '\\.0 \\)')
+    for (const [name, Builder] of [['wgsl', WGSLNodeBuilder], ['glsl', GLSLNodeBuilder]] as const) {
+      for (const mesh of [body.inner, body.mantle]) {
+        const { vertex, fragment } = buildStages(mesh, Builder, [new HeadlightSpot(0xffffff, 1, 50)])
+        expect(shaderScopeErrors(vertex, fragment, name), mesh.name).toEqual([])
+        if (name === 'wgsl') expect(fragment).not.toMatch(groundBoost)
+      }
+    }
+  } finally {
+    limit.mockRestore()
+    body.dispose()
+  }
 })
 
 describe('the Waft on the stand', () => {
   it('keeps the steadying fingertip on the drawn cap while the other hand brushes', () => {
     const study = createWaftStudy(51, 'near')
     const cap = study.root.getObjectByName('Mushroom')!
-    const pad = study.root.getObjectByName('Left hand')!.children[0]
+    const steady = study.root.getObjectByName('Left hand')!.children[0]
+    const brush = study.root.getObjectByName('Right hand')!.children[0]
     const ray = new Raycaster()
     ray.ray.direction.set(0, -1, 0)
     try {
-      for (let t = 9; t <= 17; t += .5) {
-        study.update(t)
-        study.root.updateMatrixWorld(true)
+      const gap = (pad: typeof steady) => {
         pad.getWorldPosition(ray.ray.origin)
         ray.ray.origin.y += .5
         const [hit] = ray.intersectObject(cap)
         expect(hit).toBeDefined()
-        // A gap or penetration wider than the fingertip reads as a missed touch.
-        expect(Math.abs(hit.distance - .5)).toBeLessThan(.035)
+        return hit.distance - .5
       }
+      let touches = false, clears = false
+      for (let t = 9; t <= 17; t += .25) {
+        study.update(t)
+        study.root.updateMatrixWorld(true)
+        // A gap or penetration wider than the fingertip reads as a missed touch.
+        expect(Math.abs(gap(steady))).toBeLessThan(.035)
+        const distance = gap(brush)
+        expect(distance).toBeGreaterThan(-.035)
+        if (distance < .035) touches = true
+        if (distance > .035) clears = true
+      }
+      expect(touches && clears).toBe(true)
     } finally { study.dispose() }
   })
 

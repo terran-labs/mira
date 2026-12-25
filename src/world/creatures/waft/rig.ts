@@ -7,7 +7,13 @@ const { sin, cos, PI } = Math
 const V = Vector3
 export const SIDES = [-1, 1] as const
 export const SLEEVE_SCALE = .8
+/** Radius at the two sides of the rolled hem where gardeners greet. */
+export const HEM_RADIUS = .841
 export const REST_HEIGHT = 1.45, WORK_HEIGHT = .73
+export const gardenerPhase = (seed: number) => ((Math.imul(seed, 73856093) >>> 0) / 4294967296) * 2 * PI
+export const breathRate = (phase: number) => .63 + .04 * cos(phase)
+export const STROKE_RATE = 1.64
+export const RELEASE = .12
 
 /** Rest centres in the gardener's frame. The sleeves emerge under the hem.
  * The hand has its own joint inside the cuff. */
@@ -26,11 +32,23 @@ export interface Task {
   tending: number
   look: number
   turn: number
+  lookUp?: number
   /** Local time since the last descent began, and its duration in seconds. */
   descent?: number
   duration?: number
-  listen?: number
+  /** Seconds since the drip. Each part follows on the same clock. */
+  dripAge?: number
+  dripSide?: number
+  approach?: number
+  turnLag?: number
   greeting?: number
+  /** Fold the arms clear of a vehicle without changing the round or the glow. */
+  waiting?: number
+}
+
+function listenAt(age: number, delay: number, rise = 1.55) {
+  const t = age - delay
+  return MathUtils.smoothstep(t, 0, rise) * (1 - MathUtils.smoothstep(t, 3.15, 4.9))
 }
 
 export function createRig(seed: number) {
@@ -69,28 +87,36 @@ export function createRig(seed: number) {
     const chain = new Chain(run, tip, [.61, .78, .82, .86, .86, .9, .92, .52], [.16, .18, .18, .15, .13, .1, .07, .03])
     // The middle pad stays on the solver target. The other two open
     // from the palm independently, just before the hand arrives.
-    const fingers = SIDES.map(f => bone(parent, parent.name + ' finger ' + f, new V(f * .037, -.015, .006)))
-    return { run, side, chain, tip, fingers }
+    const fingers = [-1, 0, 1].map(f => bone(parent, parent.name + ' finger ' + f, new V(f * .04, -.046, .006)))
+    const pad = tip.position.clone().sub(fingers[1].position)
+    return { run, side, chain, tip, fingers, pad }
   })
   root.updateMatrixWorld(true)
   const skeleton = new Skeleton(bones)
-  const phase = ((Math.imul(seed, 73856093) >>> 0) / 4294967296) * 2 * PI
+  const phase = gardenerPhase(seed)
   const reach = new V(), rest = new V()
   const gaze = followGaze(undefined, 0, .55, 0)
 
   // Replay the short turn from its start. A jump in the stand's clock has
   // exactly the same effect as watching that moment arrive in real time.
   function pose(t: number, task: Task) {
-    const { tending, cap, listen = 0, greeting = 0 } = task
-    const time = t * (.63 + .04 * cos(phase)) + phase
+    const { cap, dripAge = -1, dripSide = 1, approach = 0, greeting = 0 } = task
+    const tending = task.tending * (1 - (task.waiting ?? 0))
+    const time = t * breathRate(phase) + phase
     const breathe = sin(time)
-    const bow = .065 + tending * .24 - .27 * listen + .11 * greeting
+    // The eyes find the drip while the last stroke finishes. The hood
+    // catches up, followed by the bell, crown and loose petal edges.
+    const listen = listenAt(dripAge, .42)
+    const lead = listenAt(dripAge, 0, .71) - listen
+    const lookUp = task.lookUp ?? 0
+    const bow = .065 + tending * .24 + .11 * greeting - .49 * lookUp
     gaze.eyes = gaze.head = gaze.neck = gaze.chest = 0
-    followGaze(gaze, task.look, .57, task.turn)
-    face.rotation.set(.61 * bow + .022 * sin(time), gaze.head * .59, .025 * sin(time * .6) + .19 * listen - .07 * greeting)
-    pod.rotation.set(.54 * bow + .041 * sin(time - .65), gaze.neck * .24, .021 * sin(time - .8))
+    followGaze(gaze, task.look + .31 * dripSide * listen, .57, task.turn)
+    face.rotation.set(.61 * (bow - .27 * listen) + .022 * sin(time), gaze.head * (.59 + .5 * greeting),
+      .025 * sin(time * .6) + .19 * listen - .15 * gaze.head * greeting)
+    pod.rotation.set(.54 * (bow - .27 * listenAt(dripAge, .78)) + .041 * sin(time - .65), gaze.neck * .24, .021 * sin(time - .8))
     pod.scale.set(1 + breathe * .032, 1 - breathe * .018, 1 + breathe * .032)
-    crown.rotation.set(.47 * bow + .074 * sin(time - 1.2), gaze.chest * .15, .06 * cos(time - 1.4))
+    crown.rotation.set(.47 * (bow - .27 * listenAt(dripAge, 1.07)) + .074 * sin(time - 1.2), gaze.chest * .15, .06 * cos(time - 1.4))
     crown.scale.set(1 + .13 * sin(time - .85), 1 + .04 * breathe, 1 + .13 * sin(time - .85))
     const descent = task.descent ?? -1
     const duration = task.duration ?? 4
@@ -101,18 +127,32 @@ export function createRig(seed: number) {
       const u = MathUtils.clamp((descent - lag) / duration, 0, 1)
       const lift = 4 * u * (1 - u)
       const drift = .044 * sin(time - lag * 2) + .023 * sin(1.37 * time - i)
-      const bank = gaze.head * tangent.z * .14
-      joint.quaternion.setFromAxisAngle(tangent, (drift + .155 * lift + bank) * (1 - greeting))
+      const bank = tangent.z * (.14 * gaze.head + .27 * (task.turnLag ?? 0))
+      const trail = (listen - listenAt(dripAge, .8 + lag)) * (.11 + .075 * tangent.x)
+      joint.quaternion.setFromAxisAngle(tangent, (drift + .155 * lift + bank + trail) * (1 - greeting))
     })
     const blink = MathUtils.smoothstep(cos(t * .79 + phase), .994, 1)
     eyes.forEach((eye, i) => {
       // Turn around the face first so looking down never scissors the lids.
-      eye.rotation.set(.045 + .105 * tending, SIDES[i] * .40 + gaze.eyes * .36, -SIDES[i] * .125, 'YXZ')
+      eye.rotation.set(.045 + .105 * tending - .33 * lead - .12 * lookUp,
+        SIDES[i] * .40 + gaze.eyes * .36 + .23 * dripSide * lead, -SIDES[i] * .125, 'YXZ')
       eye.scale.y = 1 - .94 * blink
     })
-    for (const { chain, side, run, fingers } of arms) {
+    for (const { chain, side, run, fingers, pad, tip } of arms) {
       // The last joint slides out of the sleeve only as the fingers unfold.
       run[7].position.y = (-.165 + .10 * (1 - tending)) * SLEEVE_SCALE
+      const stroke = time * STROKE_RATE
+      const lift = side > 0 ? MathUtils.smoothstep(-cos(stroke), RELEASE, .86) : 0
+      const open = MathUtils.smoothstep(tending, .24, .89)
+      const spread = -.045 + (.245 - .16 * lift) * open
+      // The tips arrive curled and unroll onto the pads. Curl in again
+      // on the return, leading with the outer finger. Give the solver
+      // the actual middle fingertip so it stays on the dome as it bends.
+      for (const [i, finger] of fingers.entries()) {
+        const curl = side > 0 ? MathUtils.smoothstep(-cos(stroke + .12 * (i - 1)), -.34, .68) : 0
+        finger.rotation.set(curl * open * .58, 0, (i - 1) * spread)
+      }
+      tip.position.copy(pad).applyQuaternion(fingers[1].quaternion).add(fingers[1].position)
       chain.trail(time + side, .26, (a, e) => {
         e.x = -.48 + .21 * sin(a)
         e.z = side * (-.57 + .19 * cos(a * .71))
@@ -120,27 +160,30 @@ export function createRig(seed: number) {
       })
       // Gather the cuffs in front between caps. Both poses reach from the
       // same rest curve, so seeking in either direction never snaps a joint.
-      const restX = side * (.16 + .035 * sin(time * .82))
-      const restY = -.44 + .052 * cos(time + side)
-      const restZ = .56 + side * .095 + .031 * sin(time * .76) - .11 * greeting
+      const restX = side * MathUtils.lerp(.16 + .035 * sin(time * .82), .069, listen)
+      const restY = MathUtils.lerp(-.44 + .052 * cos(time + side), -.365 + side * .012, listen)
+      const restZ = .56 + side * (.095 - .07 * listen) + .031 * sin(time * .76)
+      // Fold one palm just ahead of the other under the lip while
+      // approaching. Let the hands open again after the rims part.
+      rest.set(restX, restY, restZ)
+      if (approach) rest.lerp(reach.set(side * .048, -.205 + side * .036, .399 + side * .056), approach)
+      // Brush outwards against the dome. Lift for the return only, then
+      // set the pad down before starting the next stroke. The other palm
+      // keeps its place as the bell moves above it.
       if (tending > 0) {
-        const brush = side > 0 ? .105 * sin(time * 1.64) : .024 * cos(time)
         reach.copy(cap)
-        const x = side * .195 + brush, z = side * .075
+        const x = side > 0 ? .195 + .105 * sin(stroke) : -.195
+        const z = side > 0 ? .064 + .016 * cos(stroke) : -.075
         reach.x += x
         reach.z += z
         if (task.dome) reach.y += domeHeight(task.dome, x, z, task.yaw ?? 0)
-        reach.y += .004 + (side > 0 ? .21 * (.5 + .5 * cos(time * 1.64)) : 0)
-        reach.lerp(rest.set(restX, restY, restZ), 1 - tending)
-      } else reach.set(restX, restY, restZ)
+        reach.y += .002 + .285 * lift
+        reach.lerp(rest, 1 - tending)
+      } else reach.copy(rest)
       chain.reach(reach)
-      const open = MathUtils.smoothstep(tending, .24, .89)
-      const spread = -.045 + .245 * open + (side > 0 ? .037 * open * cos(time * 1.64) : 0)
-      fingers[0].rotation.z = -spread
-      fingers[1].rotation.z = spread
     }
     const swell = (.5 + .5 * breathe) * (.5 + .5 * sin(.47 * time + phase))
-    return .46 + .28 * swell * swell + .24 * tending
+    return .46 + .28 * swell * swell + .24 * task.tending
   }
   return { root, skeleton, hem, face, pod, crown, eyes, petals, arms, pose }
 }
