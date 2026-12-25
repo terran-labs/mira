@@ -26,7 +26,7 @@ import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three
 import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
-import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
+import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyPlanetMapsDrawn, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
 import {
   Break, Fn, If, Loop, abs, acos, add, asin, atan, cameraPosition, clamp, context, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, uniformArray, vec2, vec3, vec4, wgslFn,
@@ -129,7 +129,7 @@ const hash3 = Fn(([q]: [N]) => {
 }, { q: 'vec3', return: 'vec3' }) as (q: N) => N
 
 /** Pure leaf helper computing rotating equirectangular atlas UV on a hit celestial sphere (#545). */
-const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) => {
+export const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) => {
   const along = dot(direction, disk.xyz).toVar()
   const tanSq = max(0.0, float(1.0).sub(along.mul(along))).toVar()
   const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
@@ -362,7 +362,8 @@ const bodyTerminatorValue = new Vector2(0, 0)
 const bodyTerminatorU = uniform(bodyTerminatorValue).setGroup(renderGroup).onRenderUpdate(() =>
   bodyTerminatorValue.set(0.135 * Math.max(0, skyBodyTerminatorSoftness.value - 1), Math.max(0, skyBodyNightLift.value)))
 
-const callCelestialBodyDisc = (
+/** One sky body's disc over `curCol`. The opening of a world arch draws its sky's planets with it too (arch/farPlanets.ts). */
+export const callCelestialBodyDisc = (
   curCol: N, direction: N, disk: N, color: N, light: N, phase: N, Fex: N, bg: N, flags: N, vis: N, bodyMeta: N, texSample: N,
 ): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
@@ -931,9 +932,7 @@ export class AlienSkyMesh extends Mesh {
   syncCelestialMeta(slotIndex: number, id: string | undefined, spin: number, budget: { remaining: number }): void {
     const slot = this.bodies[slotIndex]
     if (!slot) return
-    const leanMobile = resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
-    const active = !leanMobile && skyTexturedPlanetsActive()
-    const atlasSlot = this.skyPlanetAtlas.syncSlot(slotIndex, id, active, budget)
+    const atlasSlot = this.skyPlanetAtlas.syncSlot(slotIndex, id, skyPlanetMapsDrawn(), budget)
     const style = skyBodyStyleForId(id)
     slot.meta.value.set(spin, atlasSlot, style.style, style.nightGlow)
   }

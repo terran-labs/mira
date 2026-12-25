@@ -29,6 +29,7 @@ import type { TerrainData } from './terrain/generate'
 import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
+import { lendPlanetMaps } from './sky/skyPlanetAtlas'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
@@ -536,6 +537,7 @@ export function createEnvironment(
   }
   const sky = new AlienSkyMesh()
   sky.skyPlanetAtlas.worker = () => _terrain.terrainWorker?.() ?? null
+  lendPlanetMaps(sky.skyPlanetAtlas)
   // Manual Settings level picks pin the governor level while leaving gfx.auto true; diagnostic
   // sweeps leave pinned=false and gfx.auto=true so Auto-drop latching still runs during sweeps (#408).
   const qInit = game.quality?.getQualityState?.()

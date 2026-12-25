@@ -71,6 +71,31 @@ for (const [how, ids, answers] of covered) {
   })
 }
 
+// The opening of a world arch shows the next world's planets while this sky shows its own, out of the same store.
+it('a second view gets each planet\'s one map, plain until it is painted, and takes none from the sky over the player', () => {
+  const painted = new SkyPlanetAtlas(), atlas = new SkyPlanetAtlas(), all = ['ice', 'moon', 'desert', 'volcanic', 'swamp', 'badlands', 'obsidian', 'archipelago'], own = all.slice(0, 4)
+  all.forEach((id, slot) => painted.syncSlot(slot, id, true, { remaining: 1 }))
+  const maps = all.map(id => buildSkyPlanetTile(id)), sky = (ids: string[]) => { expect(ids.map((id, slot) => atlas.syncSlot(slot, id, true, none()))).toEqual(ids.map((_, slot) => slot)); atlas.paintAhead() }
+  const holds = (slot: number, id: string) => expect(tileAt(atlas, slot), id).toEqual(maps[all.indexOf(id)])
+  for (let frame = 0; frame < 5; frame++) {
+    sky(own)
+    // One of them this sky has as well, one has no map yet, and small moons never have one.
+    const [shared, a, b, unpainted, moonlet] = ['desert', 'swamp', 'archipelago', 'nowhere', 'ares:moonlet1'].map(id => atlas.guestSlot(id, true))
+    expect([shared, unpainted, moonlet]).toEqual([2, -1, -1])
+    holds(a, 'swamp'); holds(b, 'archipelago'); own.forEach((id, slot) => holds(slot, id))
+    expect(atlas.guestSlot('swamp', false)).toBe(-1)
+  }
+  // More than there is room for: the last goes without, and this sky keeps all of its own.
+  sky(own); sky(own)
+  const five = ['swamp', 'badlands', 'obsidian', 'archipelago', 'desert'].map(id => atlas.guestSlot(id, true))
+  expect(five).toEqual([4, 5, 6, 7, 2])
+  sky([...own, 'swamp']); expect(atlas.guestSlot('badlands', true)).toBe(5)
+  // Through the arch: the planets of the view are the sky's own from the first frame.
+  const next = ['archipelago', 'swamp', 'desert']
+  sky(next); next.forEach((id, slot) => holds(slot, id))
+  painted.dispose(); atlas.dispose()
+})
+
 it('the next world has every planet of its sky in its first frame', () => {
   const desk = new Desk(), atlas = new SkyPlanetAtlas(), sky = (ids: string[]) => ids.map((id, slot) => atlas.syncSlot(slot, id, true, none()))
   atlas.worker = () => desk
