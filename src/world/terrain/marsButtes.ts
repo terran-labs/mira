@@ -254,7 +254,12 @@ export function refreshMarsGround(outcrops: TerrainOutcroppings, ground: THREE.M
       for (let i = 0; i < normal.count; i++) {
         const atlas = 1 - Math.max(bed.getY(i), bed.getZ(i), bed.getW(i))
         const ao = Math.round(bed.getX(i) * 255)
-        frame.setXYZW(i, normal.getX(i), normal.getY(i), normal.getZ(i), 2 * ao + atlas)
+        // The ground shader uses this normal to classify bare rock. At
+        // the angle of repose it cuts a contour across the sand. Keep
+        // the dust response on the fan and the exact ground at its toe.
+        const sand = bed.getY(i) === 0 && bed.getW(i) === 0 ? bed.getZ(i) : 0
+        const slope = 1 - 0.65 * sand
+        frame.setXYZW(i, normal.getX(i) * slope, normal.getY(i), normal.getZ(i) * slope, 2 * ao + atlas)
       }
       mesh.geometry.setAttribute('insetFrame', frame)
     }

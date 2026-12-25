@@ -211,6 +211,9 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     const bevel = Math.min(0.01, 0.16 / height)
     const localX = (x: number, z: number) => (x + shear * z) * height / site.sx
     const localZ = (z: number) => z * height / site.sz
+    // Record only the broad faces. Cut into their triangles after all
+    // rings are stitched so the small scars need no full extra course.
+    const scars: number[] = []
     function wall(path: Corner[], last: number, detached: boolean) {
       const edges = path.map(({ x, z }, i) => {
         const end = path[(i + 1) % path.length]
@@ -227,14 +230,19 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         turn: length * (rand(i, 8) - 0.5) * 0.13,
       }))
       const shoulder = unit(74) < 0.5 ? 1 : -1
+      let previousHeight = 0
       const ring = (bed: number, h: number, erosion: number, light: number, cap = false) => {
         const start = vertices.length / 3
         const setback = edges.map((_, i) => {
-          const lost = rand(i, 100 + bed) ** 4
+          // Neighbouring courses shear in opposite directions. At a
+          // broken corner a single missing slab goes farther back.
+          const sign = (i + bed) % 2 ? 1 : -1
+          const slip = sign * Math.min(0.024, (0.055 + 0.24 * rand(i, 100 + bed)) / height)
+          const lost = bed === 2 + Math.floor(rand(i, 10) * 5) && rand(i, 11) < 0.28
           const across = Math.min(edges[(i + 1) % edges.length].length, edges[(i + edges.length - 1) % edges.length].length)
           const pinch = smoothstep(0.18, 0.8, rand(i, 40 + bed))
           const lean = (Math.max(h, 0.25) - 0.59) * block[i].lean
-          return THREE.MathUtils.clamp(0.014 + lean + 0.038 * lost + erosion * pinch, -0.033, across * 0.27)
+          return THREE.MathUtils.clamp(0.02 + lean + slip + (lost ? 0.062 : 0) + erosion * pinch, -0.033, across * 0.31)
         })
         for (const [i, edge] of edges.entries()) {
           const { x, z, dx, dz, length } = edge
@@ -242,7 +250,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
           const turn = prev.dx * dz - prev.dz * dx
           const open = !turn && rand(i, 7) < 0.37
           const width = Math.min(prev.length, length)
-          const radius = Math.min(0.15 * width, bevel * (0.6 + rand(i, 1)) + erosion * 0.24)
+          const radius = Math.min(0.13 * width, bevel * (0.22 + rand(i, 12 + bed)) + erosion * 0.22)
           const sx = x - dz * setback[i] - (turn ? prev.dz * setback[before] : 0)
           const sz = z + dx * setback[i] + (turn ? prev.dx * setback[before] : 0)
           // A joint displaces the whole sequence. Above the upper
@@ -263,12 +271,13 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
             if (cap || !h) rim.push(new THREE.Vector2(px, pz))
           }
           if (turn && lod < 2) {
-            emit(sx - prev.dx * radius, sz - prev.dz * radius, 1)
-            emit(sx + dx * radius, sz + dz * radius, 1)
+            const nick = turn < 0 ? 0 : radius * 2.8 * rand(i, 61 + bed) ** 4
+            emit(sx - prev.dx * (radius + nick), sz - prev.dz * (radius + nick), 1)
+            emit(sx + dx * radius, sz + dz * radius, 0.96)
           } else if (open && lod < 2) {
-            const depth = Math.min(0.08, width * 0.24) * (0.54 + rand(i, bed + 20) * 0.46)
+            const depth = Math.min(0.08, width * 0.28) * (0.48 + rand(i, bed + 20) * 0.52)
             emit(x - prev.dz * setback[before] - dx * radius, z + prev.dx * setback[before] - dz * radius, 1)
-            emit(sx - dz * depth, sz + dx * depth, 0.46)
+            emit(sx - dz * depth, sz + dx * depth, 0.31)
             emit(sx + dx * radius, sz + dz * radius, 1)
           } else emit(sx, sz, 1)
           if (lod === 0 && length > 0.22) {
@@ -298,8 +307,14 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         }
         if (start > first) for (let i = 0; i < n; i++) {
           const a = start + i, b = start + (i + 1) % n
+          if (!lod && bed > 1 && h - previousHeight > 0.045 && rand(i, 71 + bed) < 0.46) {
+            const width = Math.hypot((vertices[a * 3] - vertices[b * 3]) * site.sx,
+              (vertices[a * 3 + 2] - vertices[b * 3 + 2]) * site.sz)
+            if (width > 0.85) scars.push(indices.length + (rand(i, 81 + bed) < 0.5 ? 0 : 3))
+          }
           indices.push(a - n, a, b - n, b - n, a, b)
         }
+        previousHeight = h
       }
       ring(1, 0, 0, 0.5)
       for (let k = 1; k <= last; k++) {
@@ -317,6 +332,37 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     }
     wall(outline, 6, false)
     wall(tower, unit(66) < 0.5 ? 4 : 5, true)
+    // A narrow fracture or a small triangular pit entirely inside the
+    // original face. The lips share the old plane and the floor is sunk
+    // in metres along its inward normal, including on overhangs.
+    const scale = new THREE.Vector3(site.sx, site.sy, site.sz)
+    for (const offset of scars.slice(0, 90)) {
+      const [a, b, c] = indices.slice(offset, offset + 3)
+      const at = (i: number) => new THREE.Vector3().fromArray(vertices, 3 * i).multiply(scale)
+      const A = at(a), B = at(b), C = at(c)
+      const rand = (j: number) => hash2(offset, j, seed) / 0x100000000
+      const pit = rand(1) < 0.45
+      const centre = A.clone().lerp(B, 0.28 + rand(2) * 0.44).lerp(C, 0.18 + rand(3) * 0.36)
+      const sink = C.clone().sub(A).cross(B.clone().sub(A)).setLength(0.025 + rand(4) * 0.066)
+      const push = (v: THREE.Vector3, light: number) =>
+        point(v.x / site.sx, v.y / site.sy, v.z / site.sz, light, 1)
+      const lip = vertices.length / 3
+      const reach = pit ? 0.11 : 0.48 + rand(5) * 0.36
+      const left = centre.clone().lerp(A, reach), right = centre.clone().lerp(B, reach)
+      const pointOnLip = left.clone().lerp(right, 0.22 + rand(6) * 0.56)
+      const tip = pointOnLip.clone().lerp(C, pit ? 0.12 : 0.024)
+      push(left, 0.95)
+      push(right, 0.94)
+      push(tip, 0.86)
+      push(pointOnLip.lerp(tip, 0.42).add(sink), 0.24)
+      for (let i = 0; i < 3; i++) {
+        const j = (i + 1) % 3, p = lip + i, q = lip + j
+        const u = [a, b, c][i], v = [a, b, c][j]
+        if (!i) indices.splice(offset, 3, u, v, p)
+        else indices.push(u, v, p)
+        indices.push(v, q, p, p, q, lip + 3)
+      }
+    }
 
     // The transverse section of each fall grades from a 34 degree
     // slope to a tangent contact with the sand. Take their upper envelope
@@ -390,7 +436,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       const b = (w - (1 - f) * high) / (high - 1)
       return y(j) * (1 - f) + y(i + segments) * (f - b) + y(j + segments) * b
     }
-    const count = [82, 16, 6, 0][lod]
+    const count = [124, 16, 6, 0][lod]
     for (let i = 0; i < count; i++) {
       const rand = (key: number) => hash2(i, 800 + key, seed) / 0x100000000
       const { x, z, direction, width } = falls[i % falls.length]
@@ -407,30 +453,35 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       const base = anchor - thickness * (0.36 + 0.16 * rand(5))
       const yaw = (rand(6) - 0.5) * 1.65
       const c = Math.cos(yaw), s = Math.sin(yaw)
-      const lean = rank === 1 ? 0.47 : (rand(7) - 0.5) * 0.45
-      const corners = lod > 1 || rank > 4 ? 4 : 8
+      // Each slab tapers downhill. The two halves of the first fall
+      // share a split line but settle at different angles. Use a single
+      // triangular rim and two tips for the many smaller fragments.
+      const slab = rank < 3 && lod < 2
+      const corners = slab ? 5 : 3
       const split = i === 0 && lod < 2
-      const levels = lod === 0 && rank < 3 ? [0, 0.19, 0.93, 1] : [0, 0.92]
+      const lean = (rand(7) - 0.5) * 0.54
+      const drag = direction * (0.34 + rand(9) * 0.36)
       for (const half of split ? [-1, 1] : [0]) {
         const start = vertices.length / 3
-        const centre = half * radius * 0.49
-        const tilt = lean + half * 0.14
-        for (const h of levels) {
+        const centre = half * radius * 0.48
+        const tilt = lean + half * 0.19
+        for (const h of slab ? [0, 1] : [0.48]) {
           for (let k = 0; k < corners; k++) {
-            const face = Math.floor(k * 4 / corners)
-            const q = corners === 4 ? 0 : k % 2 ? 0.89 + 0.09 * rand(k + 10) : 0.03 + 0.11 * rand(k + 10)
-            const reach = radius * (0.88 + 0.14 * rand(20 + k) - (h === 1 ? 0.06 : 0))
-            const a = ([q, 1, 1 - q, 0][face] * 2 - 1) * reach * (half ? 0.45 : 1)
-            const b = ([0, q, 1, 1 - q][face] * 2 - 1) * reach * (0.48 + 0.32 * rand(8))
+            const angle = tau * (k + 0.37 * rand(10 + k)) / corners
+            const reach = radius * (0.69 + rand(20 + k) * 0.42) * (1 - h * rand(40 + k) * 0.34)
+            const a = reach * Math.cos(angle) * (half ? 0.46 : 1)
+            const b = reach * Math.sin(angle) * (0.47 + 0.32 * rand(8))
             const dx = c * (a + centre) - s * b, dz = s * (a + centre) + c * b
-            const y = base + thickness * (h + 0.07 * (rand(30 + k) - 0.5)) + (a * tilt - dz * direction * 0.45) * summit
-            point(px + dx * height / site.sx, y, pz + localZ(dz), 0.58 + 0.41 * h, 1, 0, 0.65 * h)
+            const chip = (rand(30 + k) - 0.5) * (slab ? 0.23 : 0.67)
+            const y = base + thickness * (h + chip - h * 0.31 * direction * b / radius)
+            point(px + dx * height / site.sx, y + (a * tilt - dz * drag) * summit,
+              pz + localZ(dz), 0.52 + 0.42 * h, 1, 0, 0.48 * h)
           }
         }
         const cx = px + c * centre * height / site.sx, cz = pz + localZ(s * centre)
         const footY = Math.max(ground(cx, cz), seat(u + c * centre, v + s * centre))
         point(cx, Math.min(base, footY) - thickness * 0.12, cz, 0.5, 1)
-        point(cx, base + thickness * 1.01 - s * centre * direction * 0.45 * summit, cz, 1, 0.65, 0, 0.48)
+        point(cx, base + thickness * 1.08 - s * centre * drag * summit, cz, 1, 0.65, 0, 0.48)
         close(start, corners)
       }
     }
