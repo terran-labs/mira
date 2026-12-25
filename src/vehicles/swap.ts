@@ -25,6 +25,7 @@ import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
 import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
 import { seabedFloor } from './effects/Materialize'
+import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
 
 export { seabedFloor }
 
@@ -158,6 +159,12 @@ export interface VehicleSwapper {
    * kind and configuration.
    */
   cached(kind: VehicleKind, config?: number): Vehicle | undefined
+  /**
+   * Build the vehicle parked and start its body on its way. Null when a switch to it can show the
+   * finished vehicle now; otherwise a promise that settles when it can (or when waiting longer
+   * would not help). The caller switches after it, so the player never drives a stand-in (#1025).
+   */
+  prepare(kind: VehicleKind, config?: number): Promise<void> | null
   swap(kind: VehicleKind, config?: number, pose?: PlayerSwapPose, presentation?: SwapPresentation): Vehicle
   /** Release cached vehicles and effects. The active vehicle stays with the game. */
   dispose(): void
@@ -197,8 +204,10 @@ export function createVehicleSwapper(
   const entryWarmEntries = (): { kind: VehicleKind; config: number }[] => {
     // Warm the active morph first, and only config 0 per kind (plus the player's own active config
     // if non-zero). Alternate in-game configs (Baja/Behemoth/Leviathan) reuse config 0's exact
-    // GPU shaders and materials, so skipping their 3 MB of extra GLBs during covered entry avoids
-    // multi-second mobile boot stalls with zero shader hitch on swap.
+    // GPU shaders and materials, so no parked copy of each is built and drawn here. A body that
+    // arrives from a file (an Omega alternate is about 87 KiB) is still awaited under this cover
+    // for every vehicle already in the room (unseenBodiesSettled below), and a later switch or
+    // newcomer waits for its body out of sight (prepare, net/arrivals.ts, #1025).
     const kinds = entryWarmKinds()
     const activeKind = canonicalVehicleKind(slot.current.kind)
     const order = activeKind === 'hovercraft' && kinds.includes('hovercraft')
@@ -278,14 +287,33 @@ export function createVehicleSwapper(
           console.warn('Covered vehicle warm draw failed', kind, config, error)
         }
       }
+      // Every body in the room, remote players' alternates included, mounts under this cover.
+      // Only while covered: in play a held body waits for its own unseen moment, not for this.
+      if (!disposed && unseenBodiesPending() > 0 && (game as { worldInView?: boolean }).worldInView !== true) {
+        warmStats.current = 'room bodies'
+        const bodies = unseenBodiesSettled()
+        await (warm.wait ? warm.wait(bodies) : bodies)
+      }
     } finally {
       warmStats.current = null
       warmStats.pending = false
     }
   }
+  /** Vehicles whose body wait has ended, mounted or not, so a failed body never defers a switch twice. */
+  const bodyWaited = new WeakSet<Vehicle>()
 
   const swapper: VehicleSwapper = {
     cached: (kind, config = 0) => cache.get(cacheKey(kind, config)),
+    prepare(kind, config = 0) {
+      if (disposed) return null
+      const cfg = resolveVehicleConfig(canonicalVehicleKind(kind), config)
+      const vehicle = ensureParkedVehicle(kind, cfg)
+      if (!vehicle || vehicle === slot.current || !vehicle.mountsUnseen || vehicle.bodyReady || bodyWaited.has(vehicle)) return null
+      // No time limit here, unlike an arrival: the player keeps the truck they have until the new
+      // one is whole. A failed load settles at once and the switch goes ahead with the stand-in.
+      const done = () => { bodyWaited.add(vehicle) }
+      return vehicle.waitForCoveredBody().then(done, done)
+    },
     swap(kind, config = 0, pose, presentation) {
       if (disposed) throw new Error('Vehicle swapper disposed')
       const previous = slot.current

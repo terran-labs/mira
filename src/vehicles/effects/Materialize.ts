@@ -57,11 +57,11 @@ import type {CoveredWarm,Game,System} from '../../core/Game'
 import {RAPIER} from '../../core/physics'
 import type {Terrain} from '../../world/Terrain'
 import {REST_HEIGHT,VehicleHidden,type Vehicle} from '../Vehicle'
-import {graphicsLevel,legacyTier,levelNumber,type QualityLevel} from '../../core/quality'
+import {presetCell,type QualityLevel} from '../../core/quality'
 import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
 import {additiveFxPoolMeta,type PooledSpriteMeta,type Sprite} from './sprites'
-import {WORLD_ENTRY_HOVER_SHARE,materializeArcs,materializeBrightness,materializeCloudSize,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed,materializeScanIn,materializeXray,solidifyProgress,worldEntryHover} from './materializeParams'
+import {WORLD_ENTRY_HOVER_SHARE,materializeArcs,materializeBrightness,materializeCloudSize,materializeDetail,materializeGroundFlash,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed,materializeScanIn,materializeXray,solidifyProgress,worldEntryHover} from './materializeParams'
 export {WORLD_ENTRY_HOVER_SHARE,worldEntryHover}
 import {fxLuminousEnergy} from '../../../shared/previewParams'
 import {ArrivalLook, ArrivalMaterials} from './arrivalLook'
@@ -169,15 +169,21 @@ export const DEPART_SECONDS=1
 /** Arrivals that get the full look at once; more at the same moment get only particles. */
 const LOOKS=4
 /**
- * The arrival's own level: the three-step graphics level, but at most the middle one on a touch
- * device (the original ground decal and lighter volume). A phone at High measured 2.2 ms a frame more with
- * the full arrival under 4x CPU throttling; the owner's budget is about half a millisecond.
+ * The arrival's own level, 0 to 2: `materialize.detail`, which each quality level sets from its
+ * profile's row of the preset table. The phone profile's row stops at 1 (the lighter volume): a phone
+ * at High measured 2.2 ms a frame more with the full arrival under 4x CPU throttling, against the
+ * owner's budget of about half a millisecond. It was a test for a touch screen until #1029.
  */
-const touchDevice=typeof navigator!=='undefined'&&(navigator.maxTouchPoints>0||(typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches))
-export function arrivalLevel(touch=touchDevice, graphicsTier=Number(graphicsLevel.value)):number {
-  const level=Math.min(2,levelNumber(graphicsTier))
-  return touch?Math.min(1,level):level
+export function arrivalLevel(detail:number=Number(materializeDetail.value)):number {
+  return Math.min(2,Math.max(0,Math.round(Number.isFinite(detail)?detail:0)))
 }
+/** The level a quality level's preset gives the arrival on this profile, or the level now. */
+function presetArrivalLevel(destination:QualityLevel):number {
+  const cell=presetCell('materialize.detail',destination)
+  return arrivalLevel(typeof cell==='number'?cell:Number(materializeDetail.def.default))
+}
+/** True when the arrival throws its light on the ground (`materialize.groundFlash`). */
+const groundFlashOn=():boolean=>Number(materializeGroundFlash.value)>.5
 const reducedMotion=()=>{try{return typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches}catch{return false}}
 const bodyTint=new T.Color(),accentTint=new T.Color()
 /** Seconds over which the cloud's inherited motion follows its vehicle's. */
@@ -257,6 +263,8 @@ export class Materialize implements System {
   /** The cloud's particles. Rebuilt only when the graphics level changes. */
   cloud!:ParticleBatch
   private level=-1
+  /** Whether the looks draw their ground light, as last built. */
+  private flash=false
   private clock=0
   /** Clock time after which no cloud particle is alive. */
   private aliveUntil=0
@@ -276,9 +284,16 @@ export class Materialize implements System {
 
   /** Make the cloud's batch for the current graphics level. */
   private build():void {
-    const level=arrivalLevel()
-    if(level===this.level)return
+    const level=arrivalLevel(),flash=groundFlashOn()
+    if(level===this.level&&flash===this.flash)return
+    if(level===this.level){
+      // Only the ground light changed: the cloud's batch and its shaders stay as they are.
+      this.flash=flash
+      for(const look of this.looks)look.setLevel(level,flash)
+      return
+    }
     this.level=level
+    this.flash=flash
     if (this.cloud) this.cloud.resetCapacity(CLOUD_SLOTS[level], level===0?1:2)
     else {
       this.cloud=new ParticleBatch(CLOUD_SLOTS[level],cloudSprite,true,level===0?1:2)
@@ -287,10 +302,10 @@ export class Materialize implements System {
     this.cloud.clock.value=this.clock
     this.cloud.mesh.visible=this.clock<this.aliveUntil
     if(this.looks.length){
-      for(const look of this.looks)look.setLevel(level)
+      for(const look of this.looks)look.setLevel(level,flash)
     }else{
       this.lookMaterials=new ArrivalMaterials()
-      this.looks=Array.from({length:LOOKS},()=>new ArrivalLook(level,this.terrain,this.lookMaterials))
+      this.looks=Array.from({length:LOOKS},()=>new ArrivalLook(level,this.terrain,this.lookMaterials,flash))
       // All pooled looks share one ArrivalMaterials set: looks[0] pins the full post-target
       // pipelines while looks[LOOKS - 1] pins the shed/quality post-target pipelines so final
       // full-target entry redraws never evict shed-target arrival-ghost shaders (#408).
@@ -331,8 +346,8 @@ export class Materialize implements System {
         }
       }
       // A shed post graph at the same quality still draws the actual live volumes.
-      // Only a change of quality can select another shader, including the touch cap.
-      const level = destination === undefined ? this.level : arrivalLevel(touchDevice, legacyTier(destination))
+      // Only a change of quality can select another shader, including the phone profile's cap.
+      const level = destination === undefined ? this.level : presetArrivalLevel(destination)
       if (level === this.level) return draw()
       const primary = this.looks[0]
       const qualityLook = this.looks.length > 1 ? this.looks[this.looks.length - 1] : undefined
@@ -543,7 +558,7 @@ export class Materialize implements System {
 
   /** Feed the cloud round every vehicle materializing. Allocates nothing. */
   update(dt:number):void {
-    if(arrivalLevel()!==this.level)this.build()
+    if(arrivalLevel()!==this.level||groundFlashOn()!==this.flash)this.build()
     const hasHolds=this.holds.length>0
     let hasActiveLook=false
     for(let i=0;i<this.looks.length;i++){if(this.looks[i].active){hasActiveLook=true;break}}
@@ -641,7 +656,7 @@ export class Materialize implements System {
       const surface=this.surfaceAt(c.x,c.y,c.z)
       const eye=this.game.camera?.position
       const distance=eye?eye.distanceTo(c):0
-      look.update(Math.max(0,dt),this.progress.get(look)??1,surface,size,intensity,distance,eye)
+      look.update(Math.max(0,dt),this.progress.get(look)??1,surface,size,intensity,distance,eye,this.game.camera?.aspect)
     }
   }
 

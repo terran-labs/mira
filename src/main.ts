@@ -967,6 +967,7 @@ async function main(): Promise<void> {
   game.add({ dispose: offShareLocation }, 'Share location preference')
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
+  ;(shell as unknown as { setVehiclePrepare?: (prepare: (kind: VehicleKind, config?: number) => Promise<void> | null) => void }).setVehiclePrepare?.((kind, config) => swapper.prepare(kind, config))
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()

@@ -28,7 +28,7 @@ Never substitute `renderOrder >= WATER_RENDER_ORDER`. Enforced by `waterSortOf`,
 
 Ice slabs (#1019, `src/world/terrain/floes/`) drift on by the room's clock while a player's game stands still. A vehicle resting on one therefore comes back to the same spot on the same slab, with the same heading and speed over the ice: after a pause or hidden tab, on first joining a room's clock, and from the pose saved for a reload.
 
-- One step, once, never a rescue (`AGENTS.md`, section 3): nothing in the water, on the shore or in the air is moved, and if that slab is gone the vehicle stays put and physics takes over. Held by `tests/vehicles2/no-reset.test.ts`.
+- One step, once, never a rescue (`AGENTS.md`, section 3): nothing in the water, on the shore or in the air is moved, and if that slab is gone the vehicle stays put and physics takes over. A reload whose slab is gone resumes on top of ground that has risen over the spot, else in the pose as saved. Held by `tests/vehicles2/no-reset.test.ts`.
 - The Factory coordinator accepted this as within the rule that only physics moves a player; the owner may overrule it.
 
 ## Art style, creatures, and performance
