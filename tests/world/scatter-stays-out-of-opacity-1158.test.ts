@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { float, texture, uv } from 'three/tsl'
 import { ditherThreshold, impostorGeometry, impostorMaterial, type ImpostorAtlas } from '../../src/world/terrain/conifers/coniferImpostor'
 import { coniferMaterial } from '../../src/world/terrain/conifers/coniferMaterial'
+import { createTropicLagoonMaterial, createTropicLandMaterial } from '../../src/world/terrain/tropicFlora/tropicMaterial'
 import { readsInPatternBranch } from '../lib/patternBranch'
 import { buildStages } from '../lib/shaderScope'
 
@@ -17,6 +18,7 @@ const reach = { near: { value: 40 }, band: { value: 20 }, worldSize: { value: 0 
 
 function treeGeometry(): THREE.BufferGeometry {
   const g = new THREE.PlaneGeometry(1, 1), n = g.getAttribute('position').count
+  g.setAttribute('botanics', new THREE.BufferAttribute(new Float32Array(n * 2).fill(1), 2))
   g.setAttribute('leaf', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1))
   g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3))
   return g
@@ -27,6 +29,10 @@ describe('a tree stays solid while it changes to its distant picture (#1158)', (
   const cases: Record<string, () => string> = {
     'tree model': () => fragment(treeGeometry(), coniferMaterial(map, { fade: true })),
     'plain tree model': () => fragment(treeGeometry(), coniferMaterial(map)),
+    'Tropic tree': () => fragment(treeGeometry(), createTropicLandMaterial(map, false)),
+    'Tropic tree on a phone': () => fragment(treeGeometry(), createTropicLandMaterial(map, true)),
+    'Tropic lagoon plant': () => fragment(treeGeometry(), createTropicLagoonMaterial(map, false)),
+    'Tropic lagoon plant on a phone': () => fragment(treeGeometry(), createTropicLagoonMaterial(map, true)),
     'distant picture': () => buildStages(new THREE.Mesh(impostorGeometry(2), impostorMaterial(atlas, reach)), THREE.WGSLNodeBuilder).fragment,
   }
   for (const [name, build] of Object.entries(cases)) it(`${name}: no texture is read inside a branch on the scatter`, () => {

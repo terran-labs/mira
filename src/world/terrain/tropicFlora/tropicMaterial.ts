@@ -208,7 +208,9 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   const coverage = texture(atlas, uv()).bias(float(0.1)).a
   const dist = length(positionWorld.sub(cameraPosition))
   const fade = dist.sub(TROPIC_UNIFORMS.near).div(TROPIC_UNIFORMS.band).clamp()
-  material.opacityNode = fade.greaterThan(ditherThreshold()).select(float(0), coverage)
+  // The scatter goes in the mask: chosen by it, the opacity's leaf read gets no defined mip (ditherThreshold, #1158).
+  material.opacityNode = coverage
+  material.maskNode = fade.lessThanEqual(ditherThreshold())
 
   const fromEye = length(positionWorld.sub(TROPIC_UNIFORMS.eye))
   const shadowOut = fromEye
@@ -272,7 +274,9 @@ export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean
     .sub(TROPIC_UNIFORMS.lagoonFar.sub(TROPIC_UNIFORMS.lagoonBand))
     .div(TROPIC_UNIFORMS.lagoonBand)
     .clamp()
-  material.opacityNode = farFade.greaterThan(ditherThreshold()).select(float(0), coverage)
+  // In the mask, as on land. A shadow map would use it too and measure from the light; no lagoon plant casts a shadow.
+  material.opacityNode = coverage
+  material.maskNode = farFade.lessThanEqual(ditherThreshold())
 
   // Warm golden heart radiance on lotus receptacles & stamens
   material.emissiveNode = Fn(() => {
