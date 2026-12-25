@@ -37,7 +37,7 @@ async function due() {
   const shell = Object.assign(Object.create(Shell.prototype), {
     started: true, leftWorld: false, exitAsking: true, game, setExitAsking() {}, ascent: async () => {}, sessionNet: () => undefined,
     element: { querySelector: () => null, classList }, ground: { staged: false }, overlay: { style: { removeProperty() {} } }, abort: new AbortController(),
-    audio: { holdLoadingAudio: () => () => {}, roomArrival: (reveal: () => void) => reveal() }, showHelp() {}, closeMenu() { note('play') },
+    audio: { holdLoadingAudio: () => () => {}, roomArrival: (reveal: () => void) => reveal() }, showHelp() {}, releaseCursor() {}, closeMenu() { note('play') },
     galaxy: { descend: async () => { note('dive'); return true }, setSurfaceWorld() {}, home() {} },
     descentPose: () => () => {}, waitForEntryWorld: async () => {}, warmEntryGraphics: async () => { note('shaders') },
   }) as { hasLeftWorld: boolean; galaxy: { descend(): Promise<boolean> }; answerExit(leave: boolean): void
