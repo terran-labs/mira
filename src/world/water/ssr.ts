@@ -142,7 +142,7 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
     // From under the water's height to over it in one step: the foot of what stands there is between.
     If(low.greaterThan(0.5).and(under(now).not()), () => {
       const below = previous.toVar(), above = t.toVar(), foot = vec4(-1, 0, -1, 0).toVar(), at = float(0).toVar()
-      Loop({ start: 0, end: SSR_FOOT, name: 'halving' }, () => {
+      Loop({ start: 0, end: SSR_FOOT, name: 'halving' } as never, () => {
         const mid = below.add(above).mul(0.5).toVar()
         const seen = lookAt(mid)
         If(under(seen), () => { below.assign(mid) }).Else(() => {
