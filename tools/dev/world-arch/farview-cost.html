@@ -20,16 +20,24 @@ no picture between, and the low rate and live pictures following a camera that t
 are while the car drives on. The one with no picture is drawn in its packed colours, which look wrong and cost the
 same. The car is left out.
 
+With part=phone, none of that: only what a phone pays for the arch, as cool as it can be kept. Held upright, into
+Desert and then into the Moon, at 60, 25 and 8 m: the opening not drawn, painted with arch.shimmer at 0, and at 1, in
+that order and then in that order again. A BLOCK line for each as it is timed, with how long the page has been
+measuring, then a PHONE line for the distance: what the painted picture adds, and what the surface on it adds, in
+each round. A phone runs its GPU slower while it has time to spare, and faster when it has not: where the frame
+rates of two blocks differ, so may their clocks. About four minutes.
+
 Nothing has to be touched. About five minutes after the world is up the lines are on the page, with a button
 to copy them; a script reads window.farCost ({ done, failed, lines, cases, ground, drive, spreads, pieces, paints }).
 
-Address options: near=alpine far=desert level=3 at=60,25,8 samples=24 (timed frames a block), part=ring or
-part=drive for one half alone.
+Address options: near=alpine far=desert level=3 at=60,25,8 samples=24 (timed frames a block; 40 with part=phone),
+part=ring or part=drive for one half alone, part=phone for the phone's own, where far=desert,moon is a list.
 
 GPU time is the span from the first pass's start to the last one's end, read by timestamp in every fifth
 frame of the running game. The browser's own compositing is not in it. Chrome rounds a timestamp to 0.1 ms
 unless its WebGPU developer features are on (the runner turns them on; on a phone it is a flag). A phone-sized window on a computer
-is not a phone: the WHERE line says which profile, which GPU and what size was measured.
+is not a phone: the WHERE line says which profile, which GPU and what size was measured. The CLOCK line says how
+coarsely this browser gives its GPU times.
 -->
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>Far view cost</title>
 <style>
@@ -43,13 +51,17 @@ is not a phone: the WHERE line says which profile, which GPU and what size was m
 <body><button>Copy the lines</button><div id="report"></div>
 <script type="module">
 const q = new URLSearchParams(location.search)
-const opt = { near: q.get('near') ?? 'alpine', far: q.get('far') ?? 'desert', level: Number(q.get('level') ?? 3), at: (q.get('at') ?? '60,25,8').split(',').map(Number), samples: Number(q.get('samples') ?? 24), part: q.get('part') ?? 'both' }
-const report = window.farCost = { done: false, failed: null, lines: [], cases: [], ground: [], drive: [], spreads: [], opt }
+const part = q.get('part') ?? 'both', fars = (q.get('far') ?? (part === 'phone' ? 'desert,moon' : 'desert')).split(',')
+const opt = { near: q.get('near') ?? 'alpine', far: fars[0], fars, level: Number(q.get('level') ?? 3), at: (q.get('at') ?? '60,25,8').split(',').map(Number), samples: Number(q.get('samples') ?? (part === 'phone' ? 40 : 24)), part }
+const report = window.farCost = { done: false, failed: null, lines: [], cases: [], ground: [], drive: [], spreads: [], phone: [], clockStep: null, opt }
 const say = line => { report.lines.push(line); console.log(line) }
 const CASES = [
   { name: 'off', tier: -1 }, { name: 'painted', tier: 0 }, { name: 'low rate', tier: 1 }, { name: 'low rate at 512', tier: 1, wide: 512 },
   { name: 'live', tier: 2 }, { name: 'live, without the shade of its hills', tier: 2, open: true }, { name: 'live, its ground in one flat colour', tier: 2, flat: true },
 ], EVERY = 5, EYE_OVER_SILL = 2, PAINTS = 4, SPREADS = 10
+const ON_PHONE = [{ name: 'off' }, { name: 'painted, no surface', shimmer: 0 }, { name: 'painted, with the surface', shimmer: 1 }], ROUNDS = 2
+/** The mean of the middle half: finer than the middle one where the clock is coarse, and as deaf to a stray frame. */
+const steady = list => { const s = [...list].sort((a, b) => a - b).slice(Math.floor(list.length / 4), Math.ceil(list.length * 3 / 4)); return s.reduce((n, v) => n + v, 0) / s.length }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const middle = (list, share = 0.5) => { const s = [...list].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * share))] : NaN }
 const ms = v => (Number.isFinite(v) ? v.toFixed(2) : 'n/a'), mb = bytes => `${(bytes / 1e6).toFixed(1)} MB`
@@ -87,9 +99,12 @@ async function run() {
   params.set('sun.dayLength', 0)
   params.set('world.arch', true)
   await until(() => s.terrain.ready !== false && s.terrain.worldArchSite?.() && s.worldArch.view, 60000, 'the arch')
-  const arch = s.worldArch, view = arch.view
-  for (let i = 0; i < 12 && arch.destination()?.recipe !== opt.far; i++) { arch.step(1); await sleep(400) }
-  if (arch.destination()?.recipe !== opt.far) throw new Error(`the arch does not offer ${opt.far}`)
+  const arch = s.worldArch, view = arch.view, phone = opt.part === 'phone'
+  const show = async far => {
+    for (let i = 0; i < 12 && arch.destination()?.recipe !== far; i++) { arch.step(1); await sleep(400) }
+    if (arch.destination()?.recipe !== far) throw new Error(`the arch does not offer ${far}`)
+  }
+  await show(opt.far)
 
   const { ARCH_OPENING_HEIGHT } = await import('/src/world/arch/contract.ts')
   const { p, n } = s.terrain.worldArchSite().pose, sill = p[1] - ARCH_OPENING_HEIGHT / 2, V = game.camera.position.constructor, fov = game.camera.fov
@@ -104,17 +119,19 @@ async function run() {
     stood = { x, y, z }
   }
   stand(opt.at[0])
-  params.set('arch.farView', 2)
+  // A phone's own form is the only one it is ever asked for there: another would build what it never draws.
+  params.set('arch.farView', phone ? 0 : 2)
   await until(() => arch.pictureSite?.() && view.phase === 'idle', 90000, 'the far world')
   // Both suns up, so both worlds are drawn as by day.
   const lit = async (set, height) => { for (const hour of [15, 10, 13, 7, 18, 21, 4, 1]) { await set(hour); await sleep(700); if (height() > 0.3) return hour } return null }
   const nearHour = await lit(h => params.set('sun.timeOfDay', h), () => g.__miraTerminator?.sun?.[1] ?? 1)
   // The far sky, light and haze change together some frames after a sun is handed in: wait until the day for this one is on show, and none on its way.
-  const farHour = await lit(async h => {
+  const lightFar = () => lit(async h => {
     const before = view.sun
     arch.options.hour = () => h; arch.farSun = null; arch.sunLook = 0
     await until(() => { const sun = view.sun, on = view.uSun.value; return sun && sun !== before && view.settled && (sun[0] * on.x + sun[1] * on.y + sun[2] * on.z) / Math.hypot(...sun) > 1 - 1e-9 }, 30000, `the far day at ${h} h`)
   }, () => view.uSun.value.y)
+  const farHour = await lightFar()
 
   // The clock: a timestamp at both ends of every pass, in every fifth frame, while the game runs on as it does.
   if (!device?.features.has('timestamp-query')) throw new Error('this browser gives no GPU timestamps: nothing here can be timed')
@@ -122,6 +139,8 @@ async function run() {
   const resolved = device.createBuffer({ size: most * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
   const read = device.createBuffer({ size: most * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
   const untimed = backend.initTimestampQuery, tick = game.frame, draw = renderer.render, info = renderer.info.render
+  // The step this browser's clock goes in, nanoseconds: the largest number that divides every time it gave.
+  let clockStep = 0n
   let timing = false, busy = false, slots = 0, inFar = false, farPasses = [], count = 0, sink = null, wantAll = false, far = { draws: 0, triangles: 0 }
   backend.initTimestampQuery = function (type, uid, descriptor) {
     if (!timing) return untimed.call(this, type, uid, descriptor)
@@ -149,6 +168,7 @@ async function run() {
       device.queue.submit([encoder.finish()])
       await read.mapAsync(GPUMapMode.READ, 0, used * 8)
       const t = [...new BigUint64Array(read.getMappedRange(0, used * 8))]
+      for (const v of t) { let a = v, b = clockStep; while (b) [a, b] = [b, a % b]; clockStep = a }
       read.unmap()
       const span = from => {
         let first = null, last = null
@@ -173,14 +193,20 @@ async function run() {
   }
   const quiet = () => until(() => !busy, 5000, 'a timing to come back')
 
-  const size = renderer.domElement, state = game.quality.getQualityState(), gpu = device.adapterInfo ?? {}
-  say(`WHERE ${opt.near} into ${opt.far}, ${state.name} (${params.get('arch.farPaint')?.value >= 0.5 ? 'four sample' : 'light'} paint), ${size.width}x${size.height} at pixel ratio ${renderer.getPixelRatio().toFixed(2)}, GPU ${[gpu.vendor, gpu.architecture, gpu.description].filter(Boolean).join(' ') || 'not named'}, ${navigator.userAgent}`)
+  // Asked of the game's own copy of the module: this page's would answer for itself.
+  const size = renderer.domElement, state = game.quality.getQualityState(), gpu = device.adapterInfo ?? {}, profile = (await g.eval("import('/src/core/quality.ts')")).resolvedQualityProfile()
+  say(`WHERE ${opt.near} into ${opt.far}, ${state.name} of the ${profile} profile (${params.get('arch.farPaint')?.value >= 0.5 ? 'four sample' : 'light'} paint), ${size.width}x${size.height} at pixel ratio ${renderer.getPixelRatio().toFixed(2)}, GPU ${[gpu.vendor, gpu.architecture, gpu.description].filter(Boolean).join(' ') || 'not named'}, ${navigator.userAgent}`)
   say(`WHERE this world at ${nearHour ?? 'no lit'} h, the far one at ${farHour ?? 'no lit'} h, both clocks stopped; no other drivers; frame cap off`)
 
-  const off = on => { if (on) view.update = () => { view.apertureMesh.visible = false }; else delete view.update }
+  // As when there is nowhere to show: it draws nothing, and says so to the glow, which then reads no marks for it.
+  const off = on => { if (on) view.update = function (...args) { const { dest } = view; view.dest = null; try { Object.getPrototypeOf(view).update.apply(view, args) } finally { view.dest = dest } }; else delete view.update }
   const pictureOf = () => (view.plane
     ? { size: `${view.stats.drawnWide}x${view.stats.drawnHigh} of ${view.plane.width}x${view.plane.height}`, bytes: view.plane.width * view.plane.height * (4 + (view.plane.samples > 1 ? view.plane.samples * 8 : 4)) }
     : { size: `${view.layers.width}x${view.layers.height} of layers`, bytes: view.targetBytes })
+  const sayClock = () => {
+    const step = report.clockStep = Number(clockStep) / 1e6
+    say(step >= 0.01 ? `CLOCK this browser ROUNDS its GPU times, to steps of ${step.toFixed(3)} ms: no single frame is finer than that, and a difference smaller than it is not to be trusted. Chrome gives them whole with chrome://flags/#enable-webgpu-developer-features on` : `CLOCK this browser gives its GPU times whole, in steps of ${(step * 1000).toFixed(3)} microseconds`)
+  }
   /** Change to a case with `ready` its test, let it settle, and time a block of frames. */
   const time = async (change, ready, what, still) => {
     change()
@@ -237,6 +263,53 @@ async function run() {
   }
   const fpsOf = list => list.reduce((n, x) => n + x.passed, 0) / list.reduce((n, x) => n + x.lasted, 0) * 1000
   const tail = (c, list) => `${c.samples} frames, 10% to 90% ${ms(c.low)} to ${ms(c.high)}, first and last block ${c.ends.map(ms).join(' and ')}, ${fpsOf(list).toFixed(0)} fps`
+
+  if (phone) {
+    if (profile !== 'mobile') throw new Error(`part=phone is for a phone, and this page got the ${profile} profile`)
+    const upright = () => size.height > size.width, began = performance.now(), level = params.get('arch.farView').value
+    if (level !== 0 || view.tier !== 0) throw new Error(`the painted picture is not on: arch.farView ${level}, drawn as ${view.tier}`)
+    if (!upright()) {
+      // Over the game, which covers this page.
+      const sign = document.body.appendChild(document.createElement('div'))
+      sign.textContent = 'Turn the phone upright'
+      sign.style.cssText = 'position: fixed; inset: 40% 0 auto; text-align: center; font-size: 22px; padding: 16px; background: #05070a'
+      try { await until(upright, 120000, 'the phone to be held upright') } finally { sign.remove() }
+    }
+    for (const far of opt.fars) {
+      if (far !== opt.fars[0]) {
+        off(false)
+        stand(opt.at[0])
+        await show(far)
+        await until(() => arch.pictureSite?.() && view.phase === 'idle' && view.settled, 90000, `${far} in the opening`)
+        say(`WHERE into ${far}, there at ${await lightFar() ?? 'no lit'} h`)
+      }
+      await until(() => view.settled, 30000, 'the painted picture')
+      for (const distance of opt.at) {
+        stand(distance)
+        await sleep(2500)
+        const rounds = []
+        for (let r = 0; r < ROUNDS; r++) for (const [i, one] of ON_PHONE.entries()) {
+          const drawn = one.shimmer !== undefined, at = (performance.now() - began) / 1000
+          const b = await time(
+            () => { off(!drawn); if (drawn) params.set('arch.shimmer', one.shimmer) },
+            // The surface is whole once the eye has stood still for a while.
+            () => (drawn ? view.apertureMesh.visible && view.settled && Math.abs(view.pool.mirror - one.shimmer) < 1e-3 : !view.apertureMesh.visible),
+            `the case "${one.name}"`, r === 0 ? `phone-${far}-${distance}m-${i}` : null,
+          )
+          const gpu = b.got.map(f => f.gpu), row = { far, distance, round: r + 1, name: one.name, at, gpu: steady(gpu), low: middle(gpu, 0.1), high: middle(gpu, 0.9), cpu: middle(b.got.map(f => f.cpu)), fps: fpsOf([b]), draws: b.draws, triangles: b.triangles, paints: b.paints, stars: view.uStars.value.x > 0 }
+          ;(rounds[r] ??= []).push(row)
+          report.phone.push(row)
+          say(`BLOCK ${far} ${distance} m, ${rounds.flat().length} of ${ROUNDS * ON_PHONE.length}, ${one.name}: GPU ${ms(row.gpu)} ms a frame (10% to 90% ${ms(row.low)} to ${ms(row.high)}, ${gpu.length} frames), script ${ms(row.cpu)} ms, ${row.fps.toFixed(0)} fps, ${row.draws} draws; ${at.toFixed(0)} s after the first${row.paints ? `; ${row.paints} REPAINTS fell in it` : ''}`)
+        }
+        const more = (a, b) => rounds.map(r => `${r[b].gpu >= r[a].gpu ? '+' : ''}${ms(r[b].gpu - r[a].gpu)}`).join(' and '), mean = i => rounds.reduce((n, r) => n + r[i].gpu, 0) / rounds.length
+        say(`PHONE ${far} ${distance} m${rounds[0][1].stars ? ', stars in its sky' : ''}: GPU ${ms(mean(0))} ms a frame without the opening; the painted picture ${more(0, 1)} ms, the surface on it ${more(1, 2)} ms, by round`)
+      }
+    }
+    params.set('arch.shimmer', 1)
+    off(false)
+    sayClock()
+    return
+  }
 
   if (opt.part !== 'drive') for (const distance of opt.at) {
     stand(distance)
@@ -410,6 +483,7 @@ async function run() {
   } else say('PAINT not timed: no repaint was caught in a timed frame')
   report.paints = paints
 
+  sayClock()
   // Held whichever form is showing.
   let vertices = 0
   for (const mesh of [view.ground, view.fine, view.deck, view.standing, view.sheet]) { const geo = mesh.geometry; for (const a of [geo.index, ...Object.values(geo.attributes)]) vertices += a?.array?.byteLength ?? 0 }

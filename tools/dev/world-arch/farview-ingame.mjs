@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface] [--clip] [--parked 40,25,10] [--strengths 0,0.5,1,2] [--shade]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface] [--clip] [--parked 40,25,10] [--strengths 0,0.5,1,2] [--shade] [--solid] [--motion]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -65,6 +65,21 @@
  *    off, and as it is once more, which says how far to trust the rest. shade-<state>.png. A LIGHT line for each gives
  *    the mean light on the screen, linear, of the flattest open patch of ground on the left, in the middle and on the
  *    right, the same places every time, and what the game itself says each of the three is at.
+ *  - with --solid, and nothing else: the opening as a solid thing beside the see-through one it was. Its material is
+ *    switched in the page, so both are the same place, the same light and the same waves: solid-<place>-now, -before,
+ *    and -again, which is the first once more and says how far to trust the rest. A DIFF line for each place gives how
+ *    many pixels differ, in the opening and round it. The places: clear-25m on Alpine, the driver's own view; mist-40m
+ *    on Mire in its own air, and mist-thick-40m with the most mist the settings allow, which must lie over the opening as it
+ *    does over its stone; sea on the islands, from where there is water both before the ring and behind it. Then
+ *    solid-range-<distance>m, 415 to 365 m off through a long lens, where the opening grows in (a GROWN line each).
+ *    Last, past it at an angle at 15 m/s, for the pictures the frame before is mixed into: solid-pass-<now|before>.mp4, 60 frames
+ *    a second, and solid-pass-<now|before>-moving and -standing, the same place under way and at rest, with no waves and
+ *    no motion blur. The SHARP line says how much of the fine detail is left under way, in the opening and round it.
+ *    Live, or painted with --phone.
+ *  - with --motion, and nothing else: that last pass by alone, on a level whose temporal antialiasing is told how each
+ *    pixel moved (Cinematic, and a phone's Ultra). Once as the opening is (-now), which tells it how what is seen
+ *    through it moved, and once telling how its own sheet did, as before (-sheet). Judge by the two SHARP lines: with
+ *    its own motion the opening should keep about as much of its detail as what is round it.
  *
  * For each take it prints where this world draws its sill, and where the picture puts the far sill,
  * the far deck's far edge and level far ground's horizon, as rows of the frame down its middle. The
@@ -96,8 +111,25 @@ const SHADE = has('--shade') ? {
   states: [['as-it-is', []], ['hills-off', ['hills']], ['clouds-off', ['clouds']], ['hills-clouds-off', ['hills', 'clouds']], ['hollows-off', ['hollows']], ['all-off', ['hills', 'clouds', 'hollows']], ['as-it-is-again', []]],
 } : null
 const SHADES = { hills: 'light.landShadow', clouds: 'weather.cloudShadows', hollows: 'terrain.cavityAO' }
+/** The solid opening's places: which world, by its public seed, or the seeds to try until one has an arch by the sea. */
+const MOTION = has('--motion')
+const SOLID = has('--solid') || MOTION ? {
+  // The level to hold, or the one the page chose; and the two ways to draw the opening as it is passed.
+  level: MOTION ? (has('--phone') ? 5 : 4) : null, ways: MOTION ? ['now', 'sheet'] : ['now', 'before'],
+  scenes: MOTION ? [{ near: 'alpine', seeds: [seedOf('alpine')], far: 'desert', does: ['pass'] }] : [
+    { near: 'alpine', seeds: [seedOf('alpine')], far: 'desert', does: ['clear', 'range', 'pass'] },
+    { near: 'swamp', seeds: [seedOf('swamp')], far: 'desert', does: ['mist'] },
+    { near: 'archipelago', seeds: [seedOf('archipelago'), '1', '3'], far: 'desert', does: ['sea'] },
+  ],
+  // From high enough to look over the trees, which the ground's height knows nothing of.
+  range: [415, 405, 395, 385, 365], lens: 8, over: { ups: [30, 40, 55, 75], clear: 6 },
+  // Across the opening and out from it, metres, from one end of the way to the other.
+  pass: { fps: 60, speed: 15, from: [-15, 27], to: [13, 15], up: 2.5, lead: 0.7, epoch: Date.UTC(2026, 11, 24, 20), sea: 100 },
+} : null
+/** The public worlds' own seeds (shared/publicWorldIdentity.ts). */
+function seedOf(world) { return { alpine: '373048', swamp: '562949', archipelago: '8526' }[world] }
 /** `--only` takes any two worlds, as near-into-far by recipe name, not only the usual three. */
-const PAIRS = SHADE ? [] : only?.map(name => USUAL.find(p => name === nameOf(p)) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1].replace(/-night$/, ''), night: name.endsWith('-night') }) ?? USUAL
+const PAIRS = SHADE || SOLID ? [] : only?.map(name => USUAL.find(p => name === nameOf(p)) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1].replace(/-night$/, ''), night: name.endsWith('-night') }) ?? USUAL
 /** How high the sun may stand at an arch, degrees: well up and not overhead by day, well under by night. And the hours tried, best first. */
 const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 19, 5, 20, 4, 21, 3, 22, 2, 23, 1, 0] }
 const NIGHT = { up: [-90, -25], hours: [0, 23, 1, 22, 2, 21, 3, 20, 4, 19, 5, 18, 6, 17, 7, 16, 8, 15, 9, 14, 10, 13, 11, 12] }
@@ -142,7 +174,7 @@ let openingHeight = 0
 const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 60000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000, FAR_SUN_LIMIT_MS = 30000
 // A phone frame is a phone page: src/core/device.ts tells a phone by its user agent, not its size.
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
-const PAGE = PHONE ? { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : { viewport: SURFACE || CLIP ? { width: 1440, height: 900 } : { width: 1280, height: 800 } }
+const PAGE = PHONE ? { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : { viewport: SURFACE || CLIP || SOLID ? { width: 1440, height: 900 } : { width: 1280, height: 800 } }
 /** The takes the game's own frame of the far world is laid beside: which form, from how far. */
 const BESIDE = PHONE ? { label: 'painted', at: [60, 25] } : { label: 'live', at: [25] }
 const seed = process.env.ARCH_SEED ?? '1'
@@ -196,7 +228,7 @@ async function enter(ctx, planet, row, worldSeed, bases) {
   const page = await ctx.newPage()
   page.on('pageerror', e => row.errors.push(`pageerror: ${e.message}`))
   page.on('console', m => { if (m.type() === 'error') row.errors.push(`console: ${m.text()}`) })
-  await page.goto(`${base}/?planet=${planet}&seed=${worldSeed}&room=archview${planet}${Date.now().toString(36)}&vehicle=buggy&autoplay=1&daydream=0${CLIP ? '&capture=1' : ''}`, { timeout: 60000 })
+  await page.goto(`${base}/?planet=${planet}&seed=${worldSeed}&room=archview${planet}${Date.now().toString(36)}&vehicle=buggy&autoplay=1&daydream=0${CLIP || SOLID ? '&capture=1' : ''}`, { timeout: 60000 })
   await page.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning && !!window.mira.worldArch && !!window.mira.player, null, { timeout: ENTER_LIMIT_MS })
   const resolved = await page.evaluate(({ bases }) => {
     const mira = window.mira, net = window.miraChat?.net
@@ -339,6 +371,18 @@ const sunAsAtArch = (page, eye, site) => page.evaluate(async ({ eye, site }) => 
   return (there.longitude - here.longitude) * 12 / Math.PI
 }, { eye, site })
 
+/** Step the arch on until it shows `far`. What it shows. */
+async function lookInto(page, far) {
+  let shown = null
+  for (let i = 0; i < 12; i++) {
+    shown = await page.evaluate(() => window.mira.worldArch.destination?.() ?? null)
+    if (shown?.recipe === far) return shown
+    await page.evaluate(() => window.mira.worldArch.step(1))
+    await sleep(400)
+  }
+  throw new Error(`the arch does not offer ${far}: it shows ${JSON.stringify(shown)}`)
+}
+
 async function setTier(page, tier) {
   const set = await page.evaluate(tier => { window.mira.params.set('arch.farView', tier); return window.mira.params.get('arch.farView')?.value ?? null }, tier)
   if (set !== tier) throw new Error(`arch.farView did not take ${tier}: it reads ${set}`)
@@ -470,13 +514,16 @@ const installFilm = (page, settings) => page.evaluate(({ height, fps, up, epoch,
   }
   // The film camera follows its pose at two a second (ChaseCamera): a pose this many seconds ahead has the eye where it is wanted.
   const keep = Math.exp(-2 / fps), ahead = keep / (1 - keep) / fps
-  const pose = (way, seconds) => { const eye = eyeAt(way.from - way.speed * (seconds + ahead)); camera.setCinematicPose(eye, lookFrom(eye, way.pitch), 62); return eye }
+  // A way is along the approach, or a straight line past the opening at one height, or one place; the eye looks one way all along the last two.
+  const along = (way, seconds) => (way.line ? new V(...way.line.start).addScaledVector(new V(...way.line.step), seconds) : eyeAt(way.from - way.speed * seconds))
+  const look = (way, eye) => (way.line ? eye.clone().addScaledVector(new V(...way.line.look), 2) : lookFrom(eye, way.pitch))
+  const pose = (way, seconds) => { const eye = along(way, seconds + ahead); camera.setCinematicPose(eye, look(way, eye), 62); return eye }
   let last = null
   window.archFilm = {
     stand(way, seconds) {
       camera.clearCinematicPose()
-      const asked = pose(way, seconds), eye = eyeAt(way.from - way.speed * seconds), c = camera.cinematic, copy = c.position.clone().sub(asked).setY(0)
-      c.look.copy(lookFrom(eye, way.pitch)).add(copy)
+      const asked = pose(way, seconds), eye = along(way, seconds), c = camera.cinematic, copy = c.position.clone().sub(asked).setY(0)
+      c.look.copy(look(way, eye)).add(copy)
       game.camera.position.copy(eye).add(copy); game.camera.fov = 62
       last = null
     },
@@ -489,17 +536,17 @@ const installFilm = (page, settings) => page.evaluate(({ height, fps, up, epoch,
     },
     async frame(way, seconds, grab) {
       pose(way, seconds)
-      const drawn = capture.step(1000 / fps, { grab }), { view } = s.worldArch, { pool } = view, eye = game.camera.position
+      const drawn = capture.step(1000 / fps, { grab: !!grab }), { view } = s.worldArch, { pool } = view, eye = game.camera.position
       const off = (eye.x - p[0]) * n[0] + (eye.z - p[2]) * n[2], body = s.player.body.linvel()
       const row = {
         drawn, off, speed: last ? Math.hypot(eye.x - last.x, eye.z - last.z) * fps : null, rise: last ? (eye.y - last.y) * fps : null, whole: view.settled, shown: view.apertureMesh.visible,
-        strength: s.params.get('arch.shimmer').value, mirror: pool.mirror, lean: pool.lean * 180 / Math.PI, beat: [...pool.beat], coming: view.crossingIn, car: Math.hypot(body.x, body.y, body.z), jpg: null,
+        strength: s.params.get('arch.shimmer').value, mirror: pool.mirror, lean: pool.lean * 180 / Math.PI, beat: [...pool.beat], coming: view.crossingIn, car: Math.hypot(body.x, body.y, body.z), at: [eye.x, eye.y, eye.z], jpg: null,
       }
       last = eye.clone()
       if (grab && drawn) {
         const picture = await capture.frame('rgba'), sheet = new OffscreenCanvas(picture.width, picture.height)
         sheet.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(picture.pixels), picture.width, picture.height), 0, 0)
-        const bytes = new Uint8Array(await (await sheet.convertToBlob({ type: 'image/jpeg', quality: 0.95 })).arrayBuffer())
+        const bytes = new Uint8Array(await (await sheet.convertToBlob(grab === 'png' ? { type: 'image/png' } : { type: 'image/jpeg', quality: 0.95 })).arrayBuffer())
         let text = ''
         for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
         row.jpg = btoa(text)
@@ -599,9 +646,221 @@ const lightOf = page => page.evaluate(async () => {
   return { png: btoa(text), camera: [p.x, p.y, p.z], exposure: game.renderer.toneMappingExposure, sun: [...window.__miraTerminator.sun], light: spots.map((spot, i) => ({ name: spot.name, box: spot.box, points: sums[i][3], rgb: sums[i].slice(0, 3).map(v => v / Math.max(1, sums[i][3])) })) }
 })
 
-const FFMPEG = CLIP ? [process.env.FFMPEG, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', 'ffmpeg'].find(f => f && spawnSync(f, ['-version'], { timeout: 10000 }).status === 0) : null
+/**
+ * Draw the opening as it is, or see-through and sorted against the water as it was before it was made solid (it had a
+ * dissolve too, at the end of its range alone), or solid with its sheet's motion in place of its picture's. What the page then says of it.
+ */
+const drawOpening = (page, how) => page.evaluate(async how => {
+  const { registerAcrossWater, unregisterAcrossWater } = await import('/src/world/water/acrossSurface.ts')
+  const mesh = window.mira.worldArch.view.apertureMesh, m = mesh.material, before = how === 'before'
+  // Its own motion hangs on a `setup` of its own. Without that the material is built as any other, and it is a new program.
+  const own = (m.userData.ownSetup ??= Object.hasOwn(m, 'setup') ? m.setup : null)
+  if (how === 'sheet') { if (!own) throw new Error('this build gives the opening no motion of its own'); delete m.setup } else if (own) m.setup = own
+  // three's own numbers: NoBlending 0, CustomBlending 5, ZeroFactor 200, OneFactor 201.
+  if (!before && (m.userData.wasSolid ??= !m.transparent) !== true) throw new Error('this build has no solid opening')
+  unregisterAcrossWater(mesh); mesh.renderOrder = 0
+  m.transparent = before; m.blending = before ? 5 : 0; m.blendSrc = before ? 201 : 204; m.blendDst = before ? 200 : 205
+  m.needsUpdate = true
+  if (before) registerAcrossWater(mesh, 'auto')
+  for (let i = 0; i < 90; i++) await new Promise(r => requestAnimationFrame(r))
+  if (mesh.material !== m || m.transparent !== before) throw new Error('the opening was given another material meanwhile')
+  return { transparent: m.transparent, order: mesh.renderOrder }
+}, how)
+/** Hold the waves at one point of their beat, or let them go. */
+const holdWaves = (page, on) => page.evaluate(({ on, beat }) => { const { pool } = window.mira.worldArch.view; pool.beat = on ? new Proxy([...beat], { set: () => true }) : [...beat]; pool.level = 1; pool.wake = 0 }, { on, beat: BEAT })
+/** Where the opening's ring is on the screen: its middle, and a radius across and up, in shares of the frame. */
+const ringOnScreen = page => page.evaluate(async height => {
+  const { ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS } = await import('/src/world/arch/contract.ts'), { terrain, game } = window.mira, { p, n } = terrain.worldArchSite().pose, V = game.camera.position.constructor
+  const on = (x, y) => { const v = new V(p[0] + n[2] * x, p[1] + y, p[2] - n[0] * x).project(game.camera); return [(v.x + 1) / 2, (1 - v.y) / 2] }
+  const c = on(0, ARCH_RING_CENTRE_Y), a = on(ARCH_RING_RADIUS, ARCH_RING_CENTRE_Y), b = on(0, ARCH_RING_CENTRE_Y + ARCH_RING_RADIUS)
+  return { c, a: [a[0] - c[0], a[1] - c[1]], b: [b[0] - c[0], b[1] - c[1]], sill: on(0, -height / 2)[1] }
+}, openingHeight)
+/** For each pixel of a frame: 1 in the opening, 2 round it, 0 on the ring's stone, which neither counts. */
+function maskOf({ c, a, b, sill }, w, h) {
+  const mask = new Uint8Array(w * h), det = a[0] * b[1] - a[1] * b[0]
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const dx = (x + 0.5) / w - c[0], dy = (y + 0.5) / h - c[1], u = (dx * b[1] - dy * b[0]) / det, v = (a[0] * dy - a[1] * dx) / det, r = Math.hypot(u, v)
+    mask[y * w + x] = r < 0.93 && (y + 0.5) / h < sill - 0.01 ? 1 : r > 1.35 ? 2 : 0
+  }
+  return mask
+}
+const pixelsOf = async file => { const { default: sharp } = await import('sharp'), { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true }); return { data, w: info.width, h: info.height } }
+/** How two frames differ in the opening and round it: the share of pixels over 8 of 255 apart in any colour, and the mean difference. */
+function differ(one, two, mask) {
+  const sums = [0, 1, 2].map(() => ({ n: 0, over: 0, sum: 0 }))
+  for (let i = 0; i < mask.length; i++) {
+    const d = Math.max(...[0, 1, 2].map(k => Math.abs(one.data[i * 3 + k] - two.data[i * 3 + k]))), s = sums[mask[i]]
+    s.n++; s.sum += d; if (d > 8) s.over++
+  }
+  return [1, 2].map(k => ({ over: 100 * sums[k].over / Math.max(1, sums[k].n), mean: sums[k].sum / Math.max(1, sums[k].n) }))
+}
+const sayDiff = ([inside, round]) => `${inside.over.toFixed(2)}% of the opening's pixels by over 8 of 255 (mean ${inside.mean.toFixed(2)}), ${round.over.toFixed(2)}% round it (${round.mean.toFixed(2)})`
+/** How much fine detail a frame has in the opening and round it: the mean of how far each pixel's lightness is from its four neighbours'. */
+function detail({ data, w, h }, mask) {
+  const sums = [0, 0, 0], counts = [0, 0, 0], l = i => 0.2126 * data[i * 3] + 0.7152 * data[i * 3 + 1] + 0.0722 * data[i * 3 + 2]
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x, k = mask[i]; sums[k] += Math.abs(4 * l(i) - l(i - 1) - l(i + 1) - l(i - w) - l(i + w)); counts[k]++ }
+  return [1, 2].map(k => sums[k] / Math.max(1, counts[k]))
+}
+
+/**
+ * The eye alone, looking at the middle of the opening from `radius` metres off, `angle` degrees round from its front,
+ * at the least of the heights `ups` from which the land leaves it free, by `clear` metres. Null where none does.
+ */
+const standOff = (page, way) => page.evaluate(({ radius, angle, ups, clear, fov, height }) => {
+  const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor, { p, n } = t.worldArchSite().pose, rad = angle * Math.PI / 180, c = Math.cos(rad), k = Math.sin(rad)
+  const x = p[0] + (n[0] * c + n[2] * k) * radius, z = p[2] + (n[2] * c - n[0] * k) * radius, top = (x, z) => Math.max(t.heightAt(x, z), t.liquidHeightAt?.(x, z) ?? -Infinity), ground = top(x, z)
+  for (const up of ups) {
+    const y = ground + up, foot = p[1] - height / 2 + 1 + clear
+    let free = true
+    for (let i = 1; i < 60 && free; i++) { const at = i / 60, r = radius * (1 - at); if (r > 22) free = y + (foot - y) * at - top(x + (p[0] - x) * at, z + (p[2] - z) * at) > Math.min(clear, up * 0.8) }
+    if (!free) continue
+    const long = Math.hypot(p[0] - x, p[1] - y, p[2] - z) / 2
+    s.camera.setCinematicPose(new V(x, y, z), new V(x + (p[0] - x) / long, y + (p[1] - y) / long, z + (p[2] - z) / long), fov)
+    return { up, ground, eye: [x, y, z], away: long * 2 }
+  }
+  return null
+}, { ups: [2.5, 4, 6, 9, 13, 18, 25], clear: 1, fov: 62, height: openingHeight, ...way })
+/** Where round the ring there is water both between the eye and it and beyond it: the best of all ways, and how much of each. */
+const findSea = page => page.evaluate(() => {
+  const t = window.mira.terrain, { p, n } = t.worldArchSite().pose, wet = (x, z) => (t.liquidHeightAt?.(x, z) ?? -Infinity) > t.heightAt(x, z) + 0.3
+  let best = null
+  for (const radius of [45, 60, 80, 105]) for (let angle = -70; angle <= 70; angle += 5) {
+    const rad = angle * Math.PI / 180, c = Math.cos(rad), k = Math.sin(rad), ux = n[0] * c + n[2] * k, uz = n[2] * c - n[0] * k
+    let before = 0, behind = 0
+    for (let d = 18; d < radius - 4; d += 3) before += wet(p[0] + ux * d, p[2] + uz * d) ? 3 : 0
+    for (let d = 18; d < 220; d += 3) behind += wet(p[0] - ux * d, p[2] - uz * d) ? 3 : 0
+    const score = Math.min(before, 30) + Math.min(behind, 60) / 2
+    if (before >= 9 && behind >= 24 && (!best || score > best.score)) best = { radius, angle, before, behind, score }
+  }
+  return best
+})
+
+/** The solid opening's takes on one page. `shoot(name)` saves a frame and returns its file. */
+async function solidTakes(page, scene, row, take) {
+  const tier = PHONE ? 0 : 2, whole = () => page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null && window.mira.worldArch.view.settled && !window.mira.game.quality.isLoading, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
+  /** One place drawn solid, as before, and solid again. */
+  const compare = async (stem, more = {}) => {
+    const files = [], ring = await ringOnScreen(page)
+    await holdWaves(page, true)
+    try {
+      for (const how of ['now', 'before', 'again']) {
+        const is = await drawOpening(page, how)
+        await sleep(1200)
+        const file = path.join(out, `${stem}-${how}.png`)
+        await page.screenshot({ path: file })
+        files.push(file)
+        console.log(`FRAME ${stem}-${how}: ${is.transparent ? `see-through, at order ${is.order}` : 'solid'} (${clock()})`)
+      }
+    } finally { await drawOpening(page, 'now').catch(() => {}); await holdWaves(page, false) }
+    const [now, before, again] = await Promise.all(files.map(pixelsOf)), mask = maskOf(ring, now.w, now.h), changed = differ(now, before, mask), noise = differ(now, again, mask)
+    console.log(`DIFF ${stem}: solid against see-through ${sayDiff(changed)}; solid against itself ${sayDiff(noise)}`)
+    return { files, changed, noise, ...more }
+  }
+  for (const what of scene.does) {
+    if (what === 'clear') await take('solid-clear-25m', async () => { const placed = await seat(page, 25, 1); await whole(); await sleep(3500); return compare('solid-clear-25m', { placed }) })
+    if (what === 'mist') for (const [stem, thick] of [['solid-mist-40m', false], ['solid-mist-thick-40m', true]]) await take(stem, async () => {
+      const id = 'post.volumetricFogDensity', was = await page.evaluate(({ id, thick }) => { const { params } = window.mira, p = params.get(id), was = p.value; if (thick) params.set(id, p.def.max); return { was, now: params.get(id).value, banks: params.get('weather.fogBanks')?.value ?? null } }, { id, thick })
+      try {
+        const placed = await seat(page, 40, 1)
+        await whole(); await sleep(4000)
+        console.log(`MIST ${stem}: ${id} at ${was.now}, the world's own fog banks at ${was.banks}`)
+        return await compare(stem, { placed, mist: was })
+      } finally { await page.evaluate(({ id, was }) => window.mira.params.set(id, was), { id, was: was.was }) }
+    })
+    if (what === 'sea') await take('solid-sea', async () => {
+      const at = scene.sea
+      const stood = await standOff(page, { radius: at.radius, angle: at.angle })
+      if (!stood) throw new Error('the land hides the opening from there')
+      console.log(`SEA solid-sea: ${at.before} m of water between the eye and the ring and ${at.behind} m behind it, ${at.radius} m off, ${at.angle} deg round, the eye ${stood.up} m up`)
+      // The eye follows its pose at two a second: from the car's place it is there to the millimetre after seven.
+      await whole(); await sleep(7000)
+      return compare('solid-sea', { at, stood })
+    })
+    if (what === 'range') {
+      let from = null
+      for (const angle of [0, 10, -10, 20, -20, 35, -35, 50, -50]) { const stood = await standOff(page, { radius: Math.min(...SOLID.range), angle, ...SOLID.over }); if (stood && (!from || stood.up < from.up)) from = { angle, up: stood.up } }
+      for (const radius of SOLID.range) await take(`solid-range-${radius}m`, async () => {
+        if (!from) throw new Error('the land hides the opening from everywhere tried')
+        const stood = await standOff(page, { radius, angle: from.angle, ...SOLID.over, fov: SOLID.lens })
+        if (!stood) throw new Error('the land hides the opening from there')
+        await sleep(radius === SOLID.range[0] ? 6000 : 2500)
+        const is = await page.evaluate(() => { const { view } = window.mira.worldArch, m = view.apertureMesh; return { shown: m.visible, scale: m.matrixWorld.getMaxScaleOnAxis(), solid: !m.material.transparent } }), ring = await ringOnScreen(page), file = path.join(out, `solid-range-${radius}m.png`)
+        await page.screenshot({ path: file })
+        const wide = Math.hypot(ring.a[0] * PAGE.viewport.width, ring.a[1] * PAGE.viewport.height) * 2 * Math.tan(SOLID.lens * Math.PI / 360) / Math.tan(62 * Math.PI / 360)
+        console.log(`GROWN solid-range-${radius}m: ${is.shown ? `at ${(is.scale * 100).toFixed(1)}% of its size` : 'not drawn'}, the eye ${stood.away.toFixed(0)} m from it, ${stood.up} m up and ${from.angle} deg round; its whole width would be ${wide.toFixed(0)} pixels of the game's own view (${clock()})`)
+        return { file, ...is, stood }
+      })
+    }
+    if (what === 'pass') await passBy(page, take)
+  }
+  await page.evaluate(() => { window.mira.camera.clearCinematicPose?.() })
+
+  async function passBy(page, take) {
+    const { fps, speed, from, to, up, lead, epoch, sea } = SOLID.pass
+    await setTier(page, tier)
+    await seat(page, 100, 1)
+    await installFilm(page, { fps, up, epoch, sea })
+    const line = await page.evaluate(({ from, to, up, speed, lead }) => {
+      const { terrain: t } = window.mira, { p, n } = t.worldArchSite().pose, at = ([side, off]) => [p[0] + n[2] * side + n[0] * off, p[2] - n[0] * side + n[2] * off], a = at(from), b = at(to), long = Math.hypot(b[0] - a[0], b[1] - a[1])
+      let top = -Infinity
+      for (let d = -speed * lead - 8; d <= long + 8; d += 0.5) top = Math.max(top, t.heightAt(a[0] + (b[0] - a[0]) * d / long, a[1] + (b[1] - a[1]) * d / long))
+      const y = top + up, mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], look = [p[0] - mid[0], p[1] - y, p[2] - mid[1]], far = Math.hypot(...look)
+      return { start: [a[0], y, a[1]], step: [(b[0] - a[0]) / long * speed, 0, (b[1] - a[1]) / long * speed], look: look.map(v => v / far), seconds: long / speed }
+    }, { from, to, up, speed, lead })
+    const before = Math.round(lead * fps), count = Math.floor(line.seconds * fps), half = count >> 1
+    /** Film `way`: every frame to `frames`, or only the last of `count`. */
+    const film = async (way, count, frames) => {
+      await page.evaluate(({ way, lead }) => window.archFilm.stand(way, -lead), { way, lead })
+      await sleep(2500)
+      await page.waitForFunction(() => window.mira.worldArch.view.settled && window.mira.terrain.ready !== false && !window.mira.game.quality.isLoading, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
+      let got = null
+      try {
+        await page.evaluate(({ way, at }) => window.archFilm.begin(way, at), { way, at: -(before + 1) / fps })
+        for (let i = -before; i < count; i++) {
+          const last = i === count - 1, at = await page.evaluate(({ way, seconds, grab }) => window.archFilm.frame(way, seconds, grab), { way, seconds: i / fps, grab: frames ? i >= 0 : last ? 'png' : false })
+          if (frames && i >= 0) { if (!at.jpg) throw new Error(`frame ${i} was not drawn`); await writeFile(path.join(frames, `${String(i).padStart(5, '0')}.jpg`), Buffer.from(at.jpg, 'base64')) }
+          if (last) got = at
+        }
+        return { ...got, ring: await ringOnScreen(page) }
+      } finally { await page.evaluate(() => window.mira.capture.end()).catch(() => {}) }
+    }
+    const keeps = await page.evaluate(() => window.mira.game.postChain?.built?.hasVelocityMrt === true)
+    if (MOTION && !keeps) throw new Error('the pass keeps no motion on this level: there is nothing to compare')
+    for (const how of SOLID.ways) {
+      await take(`solid-pass-${how}`, async () => {
+        const stem = `solid-pass-${how}`, frames = path.join(out, stem), file = path.join(out, `${stem}.mp4`)
+        await rm(frames, { recursive: true, force: true }); await mkdir(frames, { recursive: true })
+        await setStrength(page, 1)
+        await drawOpening(page, how)
+        const end = await film({ line }, count, frames), made = FFMPEG ? spawnSync(FFMPEG, encodeWith(frames, file, fps), { timeout: 300000 }) : null
+        if (made?.status === 0) await rm(frames, { recursive: true })
+        else console.log(`NOT ENCODED, the frames are kept. To encode: ffmpeg ${encodeWith(stem, `${stem}.mp4`, fps).join(' ')}`)
+        console.log(`CLIP ${stem}: ${(count / fps).toFixed(1)} s, ${count} frames, past at ${speed} m/s (the last frame at ${end.speed?.toFixed(1)}), ${from[1]} to ${to[1]} m off (${clock()})`)
+        return { file: made?.status === 0 ? file : frames }
+      })
+      await take(`solid-pass-${how}-sharp`, async () => {
+        const stem = `solid-pass-${how}`, blur = await page.evaluate(() => { const { params } = window.mira, was = params.get('post.motionBlur')?.value ?? null; if (was !== null) params.set('post.motionBlur', 0); return was })
+        try {
+          await setStrength(page, 0)
+          await sleep(1500)
+          await drawOpening(page, how)
+          const moving = await film({ line }, half, null)
+          // The same place at rest: what the frame looks like when the frames before it were all alike.
+          const standing = await film({ line: { start: moving.at, step: [0, 0, 0], look: line.look } }, half, null)
+          const files = []
+          for (const [name, got] of [['moving', moving], ['standing', standing]]) { const file = path.join(out, `${stem}-${name}.png`); await writeFile(file, Buffer.from(got.jpg, 'base64')); files.push(file) }
+          const [a, b] = await Promise.all(files.map(pixelsOf)), mask = maskOf(standing.ring, b.w, b.h), [inA, roundA] = detail(a, mask), [inB, roundB] = detail(b, mask), apart = Math.hypot(...moving.at.map((v, i) => v - standing.at[i]))
+          console.log(`SHARP ${stem}: under way at ${moving.speed.toFixed(1)} m/s the opening keeps ${(100 * inA / inB).toFixed(0)}% of its fine detail at rest, what is round it ${(100 * roundA / roundB).toFixed(0)}%; the two eyes ${(apart * 100).toFixed(1)} cm apart, motion ${keeps ? 'told by each pixel' : 'worked out from depth'} (${clock()})`)
+          return { files, inside: inA / inB, round: roundA / roundB, apart }
+        } finally { if (blur !== null) await page.evaluate(v => window.mira.params.set('post.motionBlur', v), blur); await setStrength(page, 1); await drawOpening(page, 'now').catch(() => {}) }
+      })
+    }
+  }
+}
+
+const FFMPEG = CLIP || SOLID ? [process.env.FFMPEG, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', 'ffmpeg'].find(f => f && spawnSync(f, ['-version'], { timeout: 10000 }).status === 0) : null
 /** What turns a folder of frames into a clip: the picture's colours said outright, or a player guesses them from its size. */
-const encodeWith = (frames, film) => ['-y', '-loglevel', 'error', '-framerate', String(CLIP.fps), '-i', path.join(frames, '%05d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709', '-c:v', 'libx264', '-crf', '17', '-movflags', '+faststart', film]
+const encodeWith = (frames, film, fps = CLIP.fps) => ['-y', '-loglevel', 'error', '-framerate', String(fps), '-i', path.join(frames, '%05d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709', '-c:v', 'libx264', '-crf', '17', '-movflags', '+faststart', film]
 /** Frames stepped by the film so far and the seconds they took, and how many the whole run has. */
 const pace = { frames: 0, seconds: 0, all: 0 }
 if (CLIP) pace.all = STRENGTHS.length * PAIRS.flatMap((_, index) => clipTakes(index)).reduce((sum, { seconds }) => sum + Math.round((seconds + CLIP.lead) * CLIP.fps), 0)
@@ -656,6 +915,38 @@ try {
     for (const text of new Set(row.errors)) console.log(`PAGE ${row.name}: ${text.slice(0, 300)}`)
   }
 
+  for (const scene of SOLID?.scenes ?? []) {
+    const row = { name: `solid-${scene.near}`, takes: [], errors: [] }
+    results.pairs.push(row)
+    const take = async (name, body) => {
+      const entry = { name, ok: false }
+      row.takes.push(entry)
+      try { Object.assign(entry, await body(), { ok: true }); passed() } catch (e) { entry.error = String(e); failed(name, e) }
+    }
+    let page = null
+    try {
+      for (const seed of scene.seeds) {
+        ({ page } = await enter(ctx, scene.near, row, seed, false))
+        if (!scene.does.includes('sea')) break
+        scene.sea = await findSea(page)
+        if (scene.sea) break
+        console.log(`NOTE ${row.name}: seed ${seed} has no water both before its ring and behind it`)
+        await page.close(); page = null
+      }
+      if (!page) throw new Error(`no arch by the sea in seeds ${scene.seeds.join(', ')}`)
+      row.destination = await lookInto(page, scene.far)
+      await setTier(page, PHONE ? 0 : 2)
+      await seat(page, 25, 1)
+      await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
+      const hours = row.hours = { near: await setHour(page, false, DAY), far: await setHour(page, true, DAY) }, q = row.quality = await holdQuality(page, SOLID.level)
+      console.log(`HOURS ${row.name}: ${sayHour(scene.near, hours.near)}; ${sayHour(scene.far, hours.far)}; quality held at level ${q.level}, scale ${q.ratio.toFixed(2)}, canvas ${q.canvas.join(' x ')} (${clock()})`)
+      await setStrength(page, 1)
+      await hideInterface(page)
+      await solidTakes(page, scene, row, take)
+    } catch (e) { if (e instanceof Stop) throw e; row.error = String(e); failed(row.name, e) } finally { await page?.close().catch(() => {}) }
+    for (const text of new Set(row.errors.slice(0, 30))) console.log(`PAGE ${row.name}: ${text.slice(0, 300)}`)
+  }
+
   let near = null, farWorld = null
   for (const [index, pair] of PAIRS.entries()) {
     const name = nameOf(pair)
@@ -682,15 +973,7 @@ try {
         near = { planet: pair.near, ...(await enter(ctx, pair.near, row, seed, false)) }
       }
       const { page } = near
-      let shown = null
-      for (let i = 0; i < 12; i++) {
-        shown = await page.evaluate(() => window.mira.worldArch.destination?.() ?? null)
-        if (shown?.recipe === pair.far) break
-        await page.evaluate(() => window.mira.worldArch.step(1))
-        await sleep(400)
-      }
-      if (shown?.recipe !== pair.far) throw new Error(`the arch does not offer ${pair.far}: it shows ${JSON.stringify(shown)}`)
-      row.destination = shown
+      const shown = row.destination = await lookInto(page, pair.far)
 
       // The picture's ground first, with nothing else loading beside it: a wait that runs out here is the picture's own fault.
       const asked = Date.now()

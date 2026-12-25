@@ -45,12 +45,13 @@ import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
 import { liquidsAhead } from './liquidsAhead'
 import { waterSceneCopy } from './refraction'
+import { caveAccessAt } from '../sky/terminatorNodes'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { fogLayersOf, fogSource, materialAir, scaleSourceFog, type FogLayerValues } from '../weather/fog'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { waterField } from '../weather/waterLevelMap'
 import { resetWaterSight, waterSight } from './sight'
-import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
+import { CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, CAUSTIC_SKY_FROM, CAUSTIC_SKY_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 import { type WaterBody, primaryWaterBody, waterBodyAt } from './waterBody'
 import type { TerrainData } from '../terrain/generate'
 
@@ -222,10 +223,12 @@ fn causticPatternF16(proj : vec2<f32>, sunDisp : vec2<f32>, tNow : f32) -> vec3<
 }
 `)
 
+const FACE_FROM_SQ = (CAUSTIC_FACE_FROM * CAUSTIC_FACE_FROM).toFixed(6), FACE_TO_SQ = (CAUSTIC_FACE_TO * CAUSTIC_FACE_TO).toFixed(6)
+
 const applyCausticF16 = wgslFn(`
 fn applyCausticF16(
-  pXZ : vec2<f32>, dpx : vec3<f32>, dpy : vec3<f32>,
-  below : f32, distSq : f32, here : f32,
+  pXZ : vec2<f32>, dpx : vec3<f32>, dpy : vec3<f32>, toLens : vec3<f32>,
+  below : f32, distSq : f32, here : f32, reach : f32,
   causticDepth : vec2<f32>, causticGain : f32,
   sunShift : vec2<f32>, sunDisp : vec2<f32>, tNow : f32
 ) -> vec3<f32> {
@@ -234,15 +237,20 @@ fn applyCausticF16(
   if (distSq > 1600.0) {
     near *= 1.0h - f16(smoothstep(40.0, 160.0, sqrt(distSq)));
   }
-  let nearGain = near * f16(causticGain);
+  let nearGain = near * f16(causticGain * reach);
   if (nearGain <= 0.002h) { return vec3<f32>(1.0); }
   let flatN = cross(dpx, dpy);
+  // The face that is drawn looks at the lens. Its normal's height, signed: a ceiling or the underside
+  // of anything afloat points down, away from the light, and takes none (#1085).
+  var ny = flatN.y;
+  if (dot(flatN, toLens) < 0.0) { ny = -ny; }
+  if (ny <= 0.0) { return vec3<f32>(1.0); }
   let nLen2 = max(dot(flatN, flatN), 1e-10);
-  let ny2 = flatN.y * flatN.y;
-  if (ny2 <= nLen2 * 0.0144) { return vec3<f32>(1.0); }
+  let ny2 = ny * ny;
+  if (ny2 <= nLen2 * ${FACE_FROM_SQ}) { return vec3<f32>(1.0); }
   var upFace : f16 = 1.0h;
-  if (ny2 < nLen2 * 0.3025) {
-    upFace = f16(smoothstep(0.12, 0.55, abs(flatN.y) * inverseSqrt(nLen2)));
+  if (ny2 < nLen2 * ${FACE_TO_SQ}) {
+    upFace = f16(smoothstep(${CAUSTIC_FACE_FROM}, ${CAUSTIC_FACE_TO}, ny * inverseSqrt(nLen2)));
   }
   let proj = pXZ - sunShift * below;
   let delta = causticPatternF16(proj, sunDisp, tNow);
@@ -595,6 +603,10 @@ export class Underwater {
         && !mat.isSpriteNodeMaterial && !mat.isMeshBasicNodeMaterial && !mat.isPointsNodeMaterial
         && mat.blending !== T.AdditiveBlending
       if (includeWater && receivesBedLight) {
+        // How far the sun reaches into a cave (#1085): the sky access the lit shader already holds
+        // (terminatorNodes.ts, one lookup a shader), 1 in open water and fading a few metres past a
+        // mouth. Read here, outside the branches below, so its value is declared for all of them.
+        const reach = smoothstep(CAUSTIC_SKY_FROM, CAUSTIC_SKY_TO, caveAccessAt(p)).toVar()
         // Uniform guard skips all caustic derivative and trig work on lava worlds and at night.
         If(causticGain.greaterThan(0.002), () => {
           // Keep derivatives in uniform control flow so shaders compile cleanly on WebGPU and WebGL 2.
@@ -606,7 +618,7 @@ export class Underwater {
             if (useShaderF16(builder)) {
               enableF16(builder)
               lit.mulAssign(applyCausticF16({
-                pXZ: p.xz, dpx, dpy, below, distSq, here,
+                pXZ: p.xz, dpx, dpy, toLens: cameraPosition.sub(p), below, distSq, here, reach,
                 causticDepth, causticGain, sunShift: causticSunShift, sunDisp: causticSunDisp, tNow: time,
               }) as N)
               return
@@ -620,17 +632,20 @@ export class Underwater {
             If(distSq.greaterThan(1600), () => {
               near.mulAssign(float(1).sub(smoothstep(40, 160, distSq.sqrt())))
             })
-            const nearGain = near.mul(causticGain).toVar()
+            const nearGain = near.mul(causticGain).mul(reach).toVar()
             If(nearGain.greaterThan(0.002), () => {
               const flatN = dpx.cross(dpy).toVar()
               const nLen2 = max(flatN.dot(flatN), 1e-10).toVar()
-              const ny2 = flatN.y.mul(flatN.y).toVar()
-              // ny <= 0.12 (ny^2 <= 0.0144 * nLen2): vertical wall skips inverseSqrt, smoothstep, and all 10 caustic sin()s.
-              // ny >= 0.55 (ny^2 >= 0.3025 * nLen2, >75% of seabed floors): upFace == 1, skipping inverseSqrt.
-              If(ny2.greaterThan(nLen2.mul(0.0144)), () => {
+              // The face that is drawn looks at the lens. Its normal's height, signed: a ceiling or the
+              // underside of anything afloat points down, away from the light, and takes none (#1085).
+              const ny = flatN.y.mul(select(flatN.dot(cameraPosition.sub(p)).lessThan(0), float(-1), float(1))).toVar()
+              const ny2 = ny.mul(ny).toVar()
+              // ny <= FROM: a wall or anything facing down skips inverseSqrt, smoothstep, and all 10 caustic sin()s.
+              // ny >= TO (>75% of seabed floors): upFace == 1, skipping inverseSqrt.
+              If(ny.greaterThan(0).and(ny2.greaterThan(nLen2.mul(CAUSTIC_FACE_FROM * CAUSTIC_FACE_FROM))), () => {
                 const upFace = float(1).toVar()
-                If(ny2.lessThan(nLen2.mul(0.3025)), () => {
-                  upFace.assign(smoothstep(0.12, 0.55, flatN.y.abs().mul(inverseSqrt(nLen2))))
+                If(ny2.lessThan(nLen2.mul(CAUSTIC_FACE_TO * CAUSTIC_FACE_TO)), () => {
+                  upFace.assign(smoothstep(CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, ny.mul(inverseSqrt(nLen2))))
                 })
                 const proj = p.xz.sub(causticSunShift.mul(below))
                 const delta = callCausticPattern(proj, causticSunDisp, time)

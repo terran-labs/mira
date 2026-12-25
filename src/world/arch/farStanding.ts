@@ -20,6 +20,8 @@ import type {
   ArchMaterialRole, ArchPalette, DeckSpec, DomeSpec, MinaretSpireSpec, OgeeArchSpec, OnionDomeSpec, RoomSpec, SpaceBasePlan, SpireSpec, SweepingArchSpec,
 } from '../architecture/grammar'
 import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from '../architecture/roadLanding'
+import { emitSail } from '../architecture/sail'
+import { emitShard } from '../architecture/shardMesh'
 import { gardenDesign } from '../architecture/spaceBaseGardens'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
 
@@ -228,6 +230,8 @@ export function addFarBase(m: FarStandingBuilder, plan: SpaceBasePlan, ground: G
     case 'onion-dome': addOnionDome(m, p); break
     case 'ogee-arch': addOgeeArch(m, p, foot); break
     case 'minaret': addMinaret(m, p, foot); break
+    case 'shard': emitShard(m, p, 3, ground); break
+    case 'sail': emitSail(m, p, 3, foot(p.x, p.z, -6)); break
     case 'oasis-pool': m.disc('glass', p.x, p.y + 0.1, p.z, p.radius, p.sides); break
     // Laid flat on the ground: nothing of them stands.
     case 'avenue': case 'girih-rosette': break

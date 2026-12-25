@@ -83,18 +83,18 @@ export function archClearingDiscs(site: ArchSite): { x: number; z: number; radiu
  * list (`stride` numbers a plant: x, y, z, ...), `slots` each plant's generated slot where the
  * terrain already tracks one. Returns null when nothing stands in the clearing, so the caller
  * keeps its arrays untouched. Each kept plant keeps its slot, which gives it its look (trees.ts).
+ * `spread` is how far a plant of a species, the fifth number of each, reaches from its place (forest.ts).
  */
 export function withoutArchPlants(
   site: ArchSite, trees: Float32Array, slots: Uint16Array | undefined, stride: number, size: number,
-  wrap: (v: number, size: number) => number,
+  wrap: (v: number, size: number) => number, spread: (species: number) => number,
 ): { trees: Float32Array; slots: Uint16Array<ArrayBuffer> | undefined } | null {
   const count = Math.floor(trees.length / stride)
   const px = site.pose.p[0], pz = site.pose.p[2]
   const keep: number[] = []
   for (let i = 0; i < count; i++) {
     const dx = wrap(trees[i * stride] - px, size), dz = wrap(trees[i * stride + 2] - pz, size)
-    // Three metres of margin for the plant's own spread.
-    if (!inArchClearing(site, dx, dz, 3)) keep.push(i)
+    if (!inArchClearing(site, dx, dz, spread(trees[i * stride + 4]))) keep.push(i)
   }
   if (keep.length === count) return null
   const kept = new Float32Array(keep.length * stride)

@@ -158,7 +158,7 @@ describe('a reload into a room with another world', () => {
     })
     const player = {
       kind: 'buggy', colors: saved.colors, input: {}, setColors() {}, postPhysics() {}, getState: () => saved,
-      teleport: () => events.push('restored'), body: { setRotation() {}, setLinvel() {}, setAngvel() {} },
+      teleport: () => events.push('restored'), body: { setRotation() {}, setLinvel() {}, setAngvel() {}, numColliders: () => 0 },
     }
     const session = new ResumeSession({
       game: { input: { state: {} } }, terrain, player, room: 'friends', saved, toast() {},

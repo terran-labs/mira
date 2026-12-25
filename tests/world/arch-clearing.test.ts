@@ -19,7 +19,8 @@ import type { ArchSite } from '../../src/world/arch/contract'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { SPECIES, TREE_STRIDE, plantSpread } from '../../src/world/terrain/forest'
+import { blankSolid, treeSolidsOf, type TreeSolid } from '../../src/world/terrain/trees'
 import { mireSites } from '../../src/world/terrain/mireFlora/grove'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
@@ -48,11 +49,11 @@ describe('world arch clearing (#993)', () => {
     const [nx, , nz] = site.pose.n
 
     // The forest: what is left has nothing in the clearing, and nothing outside it was taken.
-    const cleared = withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord)
+    const cleared = withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord, plantSpread)
     const trees = cleared?.trees ?? data.trees
     let inside = 0, outsideBefore = 0
     for (let i = 0; i + TREE_STRIDE <= data.trees.length; i += TREE_STRIDE) {
-      if (!inArchClearing(site, wrapCoord(data.trees[i] - px, data.size), wrapCoord(data.trees[i + 2] - pz, data.size), 3)) outsideBefore++
+      if (!inArchClearing(site, wrapCoord(data.trees[i] - px, data.size), wrapCoord(data.trees[i + 2] - pz, data.size), plantSpread(data.trees[i + 4]))) outsideBefore++
     }
     for (let i = 0; i + TREE_STRIDE <= trees.length; i += TREE_STRIDE) {
       if (inArchClearing(site, wrapCoord(trees[i] - px, data.size), wrapCoord(trees[i + 2] - pz, data.size))) inside++
@@ -62,6 +63,18 @@ describe('world arch clearing (#993)', () => {
     expect(inside).toBe(0)
     expect(trees.length / TREE_STRIDE).toBe(outsideBefore)
     if (cleared?.slots) expect(cleared.slots.length).toBe(trees.length / TREE_STRIDE)
+
+    // A fallen redwood lies across its place: laid anywhere round the arch, none that stays reaches into the way through.
+    const laid: number[] = []
+    for (let x = -90; x <= 90; x += 2.5) for (let z = -90; z <= 90; z += 2.5) laid.push(px + x, 0, pz + z, 1.1, SPECIES.redwoodLog)
+    const logs = withoutArchPlants(site, Float32Array.from(laid), undefined, TREE_STRIDE, data.size, wrapCoord, plantSpread)!
+    let across = 0
+    for (let i = 0; i * TREE_STRIDE < logs.trees.length; i++) {
+      const at = [logs.trees[i * TREE_STRIDE] - px, logs.trees[i * TREE_STRIDE + 2] - pz]
+      const solids: [TreeSolid, TreeSolid] = [blankSolid(), blankSolid()], count = treeSolidsOf({ trees: logs.trees, seed }, i, at[0], at[1], true, solids)
+      for (const s of solids.slice(0, count)) for (const end of [-s.half, 0, s.half]) if (inArchClearing(site, s.x + s.ax * end, s.z + s.az * end, s.radius)) across++
+    }
+    expect(across, 'fallen trunks in the way through').toBe(0)
 
     // Rocks, boulders and plants: every place in the clearing is reserved once the site is on the data.
     const withArch = structuralOccupancy({ ...data, worldArch: site })

@@ -475,6 +475,15 @@ export class Minimap {
     'M-1.6 -.5 Q-3.8 -2.8 -6.4 -4.8 Q-8.2 -6.2 -9.2 -8.4 M-4.4 -3.2 L-3.4 -6.8 M-6.4 -4.8 L-6.2 -8.8')
   private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
+  // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
+  private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
+  private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
+    'Q-2.4 7.4 -4.2 5.4 Q-6.6 4.2 -6.2 1.6 Q-7.6 -.4 -5.9 -2.2 Q-5.6 -5.6 -2.6 -6.6 Q-1.2 -6.9 0 -8.2Z')
+  private readonly yetiFace = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -3.4 Q3.6 -3.6 3.8 -.2 Q3.6 3.6 0 4.0 Q-3.6 3.6 -3.8 -.2 Q-3.6 -3.6 0 -3.4Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -1415,6 +1424,35 @@ export class Minimap {
         ctx.stroke(this.bearHead)
         ctx.fillStyle = '#e8b982'
         ctx.fill(this.bearHead)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'yeti') {
+      if (this.yetiHead && this.yetiFace) {
+        const scale = .95 * m
+        ctx.scale(scale, scale)
+        // Pale fur with a dark outline that holds against snow, and the bare slate face inside it.
+        ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
+        ctx.lineWidth = 2.4
+        ctx.stroke(this.yetiHead)
+        ctx.fillStyle = '#f4f1e8'
+        ctx.fill(this.yetiHead)
+        ctx.fillStyle = '#56657a'
+        ctx.fill(this.yetiFace)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'capybara') {
+      if (this.capybara) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(34, 22, 12, .86)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.capybara)
+        ctx.fillStyle = '#d9b48a'
+        ctx.fill(this.capybara)
       }
       ctx.restore()
       return

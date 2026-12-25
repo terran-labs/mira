@@ -13,7 +13,7 @@
  */
 import { wrapDelta } from '../../../shared/wrap'
 import { sierraForestActive, SIERRA_CROWN_HEIGHT } from '../terrain/forestLayout'
-import { SPECIES, TREE_STRIDE } from '../terrain/forest'
+import { SPECIES, TREE_STRIDE, plantSpread } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
 import { hash2 } from '../terrain/noise'
 import { inArchClearing } from './archClearing'
@@ -73,7 +73,7 @@ export function addFarPlants(m: FarStandingBuilder, data: Pick<TerrainData, 'tre
     const at = i * TREE_STRIDE, species = trees[at + 4]
     if (desert && (species === SPECIES.cactus || species === SPECIES.palm)) continue
     const x = wrapDelta(px, trees[at], size), z = wrapDelta(pz, trees[at + 2], size), far = Math.hypot(x, z)
-    if (far > REACH || inArchClearing(site, x, z, 3) || !shows(x, z, trees[at + 1] + (TALL[species] ?? 20) * trees[at + 3])) continue
+    if (far > REACH || inArchClearing(site, x, z, plantSpread(species)) || !shows(x, z, trees[at + 1] + (TALL[species] ?? 20) * trees[at + 3])) continue
     // The view is out of one face or the other: what stands off to the side is seen last.
     picked.push({ i, x, z, rank: far * 2 - Math.abs(x * nx + z * nz) })
   }

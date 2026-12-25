@@ -187,6 +187,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // scaled by the level, and the shade under each planted hoof is drawn from High.
   'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
   'fauna.detail': [0, 0, 0, 1, 1, 1],
+  // Glacial's Yeti family and polar bears (issue 1012, src/world/creatures/glacialFauna/): every one is
+  // always drawn, because the family is the same for everyone in a room. A level decides only how close
+  // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
+  'fauna.residentNear': [0, 0, 8, 16, 20, 26],
+  'fauna.residentMid': [14, 20, 32, 55, 70, 90],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
@@ -195,6 +200,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
+  // A base's landing lights, beacon and warm glass after dusk (issue 542): emissive work in the
+  // base materials it already draws, behind one uniform. The lowest level keeps dark bases.
+  'bases.nightLights': [0, D, D, D, D, D],
   // Wet lens droplets (src/world/water/waterline.ts): off by default across every level for now.
   'water.lensDrops': [0, 0, 0, 0, 0, 0],
   'water.surfacingDetail': [0, 0, 0.55, 0.75, 1, 1],
@@ -361,7 +369,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'arch.farView': [0, 0, 1, 1, 2, 2],
   // The widest the redrawn picture is made, pixels (half of it at the low rate). No more of it is drawn than the opening covers on screen.
   'arch.farPixels': [512, 512, 512, 512, 512, 512],
-  // How the painted far view is painted: through four samples a pixel (28 MB held while painting, then freed).
+  // How the painted far view is painted: through four samples a pixel (6 MB held while painting, then freed).
   'arch.farPaint': [1, 1, 1, 1, 1, 1],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
@@ -384,6 +392,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
+  'fauna.residentNear': [0, 0, 0, 8, 12, 16],
+  'fauna.residentMid': [10, 14, 20, 30, 42, 55],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
@@ -477,7 +487,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
   // World arch far view: painted once on every phone level; a phone never redraws a second world each frame.
   'arch.farView': [0, 0, 0, 0, 0, 0],
-  // And paints it the light way: one sample in a larger picture, 12 MB while painting, under a phone's 16 MB.
+  // And paints it the light way: one sample in a larger picture, 2.6 MB while painting, under a phone's 16 MB.
   'arch.farPaint': [0, 0, 0, 0, 0, 0],
 }
 function legacyTerrainPreset(id: string): boolean {

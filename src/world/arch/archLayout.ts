@@ -260,7 +260,8 @@ function partSpan(p: ArchPrimitive, x: number, z: number, y: number | undefined)
     case 'dome': return [-Infinity, p.y + Math.sqrt(Math.max(0, sq(p.radius) - sq(x - p.x) - sq(z - p.z)))]
     case 'onion-dome': return [-Infinity, p.y + p.drumHeight + p.domeHeight]
     case 'room': return [-Infinity, p.y + p.ceilingHeight + p.wallThickness]
-    case 'spire': case 'minaret': return [-Infinity, p.y + p.height]
+    // A sail takes ground only at its mast, which stands on it.
+    case 'spire': case 'minaret': case 'shard': case 'sail': return [-Infinity, p.y + p.height]
     case 'girih-rosette': return p.orientation === 'vertical' ? [p.y - p.radius, p.y + p.radius] : null
   }
 }

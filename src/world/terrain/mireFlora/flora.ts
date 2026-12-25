@@ -17,11 +17,18 @@ interface Sample {
   vein?: number
   uv?: number[]
   bulb?: number
+  /** At night, 0 where not given: above 0 what it keeps of its own light, below 0 how brightly its veins are lit. */
+  night?: number
+  /** How much of its plant's heart shines on it at night. */
+  spill?: number
 }
 
 // Distances in metres. Each specimen becomes a single indexed instancing source.
 export function grow(kind: Kind, tier: Tier, seed: number) {
   const pick = (hero: number, mid: number, far: number) => [hero, mid, far][tier]
+  /** Light in a petal's veins that comes and goes along them, so no vein is lit from end to end. The far petals are too coarse to hold that: theirs is even, and as much. */
+  const broken = (s: number, t: number, i: number) =>
+    (tier === 2 ? .38 : Math.max(0, sin(t * 9 + i * 2.4 + 2 * abs(s)) * cos(s * 2.6 + i * 1.7)) ** .7) * sin(PI * Math.min(1, t * 1.15)) ** .5 * (1 - s ** 6)
   const random = rng(seed)
   const pos: number[] = [], pigment: number[] = [], glow: number[] = [], tissue: number[] = [], index: number[] = []
   function patch(nx: number, ny: number, point: (u: number, v: number) => Sample) {
@@ -29,8 +36,8 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
       const u = i / nx, v = j / ny, k = pos.length / 3
       const s = point(u, v)
       pos.push(s.p.x, s.p.y, s.p.z)
-      pigment.push(...s.tint.toArray())
-      glow.push(...(s.light?.toArray() ?? [0, 0, 0]))
+      pigment.push(...s.tint.toArray(), s.spill ?? 0)
+      glow.push(...(s.light?.toArray() ?? [0, 0, 0]), s.night ?? 0)
       tissue.push(...(s.uv ?? [u, v]), s.vein ?? 0, s.bulb ?? 0)
       if (i && j) index.push(k - nx - 2, k - nx - 1, k, k - nx - 2, k, k - 1)
     }
@@ -38,7 +45,7 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
   function pearl(center: T.Vector3, r: number, hue: number, shine: number) {
     patch(pick(6, 4, 3), pick(4, 3, 2), (u, t) => ({
       p: polar(u * tau, r * sin(t * PI), r * 1.35 * cos(t * PI)).add(center),
-      tint: color(hue), light: color(hue, shine),
+      tint: color(hue), light: color(hue, shine), night: 1,
     }))
   }
 
@@ -53,6 +60,9 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
         p: polar(tau * u + 2 * v, r * (.92 + .27 * rib), 0).add(axis(v)),
         tint: color(0x20132c).lerp(color(0x337665), rib * .84 + .15 * v),
         light: color(0x15eeb6, .19 * rib ** 4 * v ** 2), vein: -.8,
+        // Lit in lengths along each rib, no two ribs at the same height. A smaller mesh draws its ribs wider, so
+        // they are dimmer there: the light is the same.
+        night: pick(2.6, 1.9, 1.7) * Math.max(0, sin(v * 13 + Math.floor(u * 8 + .5) * 2.4)),
       }
     })
     if (tier < 2) for (let i = 0; i < 8; i++) {
@@ -96,6 +106,9 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
           p, tint: tint.multiplyScalar(.62 + .34 * t + .19 * flesh + .13 * cos(PI * s * 3)),
           light: color(plum ? 0xff439e : 0x11f6d4, .24 * keel * hump + .41 * t ** 7 + .1 * edge ** 6),
           vein: .38 + .56 * t, uv: [s * .5 + .5, .76 * t],
+          // From the ground the lowest petals show their rims, where veins crowd into a bright scribble: few are lit there.
+          night: f > .4 || i % 3 === 0 ? -broken(s, t, i) * (f > .4 ? 1 : Math.max(0, flesh)) : 0,
+          spill: Math.max(0, f - .55) / .45 * (1 - t) ** 2,
         }
       })
     }
@@ -103,6 +116,7 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
     patch(pick(32, 16, 8), pick(8, 5, 3), (u, t) => ({
       p: polar(u * tau, (.52 + .14 * cos(tau * u * 7)) * sin(t * PI), t * 3.05).add(axis(1)),
       tint: color(0xcc466d), light: color(0xff9644, .7 + t), vein: .84,
+      night: 1.7 * (1 - t) ** .8,
     }))
     if (tier < 2) for (let i = 0; i < 9; i++)
       pearl(polar(tau * i / 9, .49, 2.06 + .26 * sin(i * 4)).add(axis(1)), .092, 0xffca51, 2)
@@ -141,14 +155,14 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
           p: polar(u * tau + .28 * v, r * (.93 + .07 * rib), -size * v * 1.51).add(tip),
           tint: color(0x301134).lerp(color(hue), .54 * v),
           light: color(hue, (.24 + .39 * rib + .3 * v) * sin(v * PI) ** .56),
-          vein: .91, uv: [1 - abs((u * 8) % 2 - 1), v], bulb: 1,
+          vein: .91, uv: [1 - abs((u * 8) % 2 - 1), v], bulb: 1, night: 1,
         }
       })
       if (tier < 2) {
         for (let k = 0; k < 6; k++) patch(pick(4, 2, 0), pick(9, 4, 0), (u, t) => ({
           p: polar(k * tau / 6 + .64 * t, size * (.04 + .44 * t + .09 * sin(t * PI)),
             -.66 * size * t + .09 * (1 - t) ** 2, .14 * (2 * u - 1) * sin(t * PI) ** .65).add(tip),
-          tint: color(0x0e2731).lerp(color(0x39c59a), t), vein: .4,
+          tint: color(0x0e2731).lerp(color(0x39c59a), t), vein: .4, spill: .5 * t ** 2,
         }))
         pearl(tip.clone().add(new T.Vector3(0, -size * 1.52, 0)), .067, hue, 3)
       }
@@ -163,6 +177,7 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
           .022 + .035 * t + (.09 + .12 * lip) * t ** 8 + .045 * abs(2 * u - 1) * t),
         tint: color(0x082235).lerp(color(0x117563), .37 + .42 * t + .21 * lip),
         vein: .59 * t, light: color(0x54ffc1, .14 * t ** 14), bulb: -1,
+        night: i % 4 ? 0 : -broken(2 * u - 1, t, i),
       }
     })
     if (kind === 'lotus') {
@@ -176,6 +191,8 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
               .12 + (.19 + .82 * f) * t + .23 * sin(t * PI) + .19 * t ** 8 + w * (.45 * s * s + .15 * cos(PI * s * 3)), w * s),
             tint: color(f < .38 ? 0x37216c : 0x90104c).lerp(color(f < .38 ? 0x46eeff : 0xffa49a), t ** 2),
             light: color(f < .38 ? 0x669aff : 0xff5a8e, .07 + .55 * t ** 3), vein: .79,
+            night: i % 4 ? 0 : -broken(s, t, i),
+            spill: f * (1 - t) ** 2,
           }
         })
       }
@@ -183,7 +200,7 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
         const a = i * 2.4, h = 1.18 + random() * .37
         const filament = (t: number) => polar(a + .41 * t, .065 + .26 * t ** 3, .33 + (h - .33) * t)
         patch(3, pick(7, 3, 0), (u, t) => ({
-          p: polar(u * tau, .012, 0).add(filament(t)), tint: color(0xff9327), light: color(0xffb326, 1.3),
+          p: polar(u * tau, .012, 0).add(filament(t)), tint: color(0xff9327), light: color(0xffb326, 1.3), night: .5 * (1 - t),
         }))
         pearl(filament(1), .047, 0xffc531, 3.6)
       }
@@ -192,7 +209,7 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
   const geo = new T.BufferGeometry()
   geo.setIndex(index)
   for (const [name, data] of Object.entries({ position: pos, pigment, glow, tissue }))
-    geo.setAttribute(name, new T.Float32BufferAttribute(data, name === 'tissue' ? 4 : 3))
+    geo.setAttribute(name, new T.Float32BufferAttribute(data, name === 'position' ? 3 : 4))
   geo.computeVertexNormals()
   geo.computeBoundingBox()
   return geo

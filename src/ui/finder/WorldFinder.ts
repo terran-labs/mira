@@ -3,8 +3,9 @@
  * the field and the settings it filters. With the field empty and focused it offers categories,
  * laid over the cards so nothing under it moves. Picking a row guides the player there.
  */
-import { FIND_CHIPS, asksWayOut, compassPoint, offsetTo, toGo, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
+import { FIND_CHIPS, asksCreature, asksWayOut, compassPoint, offsetTo, toGo, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
 import { setLiveText } from '../liveText'
+import { botMark } from '../playerMarks'
 import { distanceText } from '../units'
 import './world-finder.css'
 
@@ -23,7 +24,8 @@ export interface FinderSource {
   follow(find: WorldFind): void
 }
 
-const ICONS: Record<FindGroup, string> = {
+/** A bot takes the mark it has everywhere else (playerMarks.ts). */
+const ICONS: Record<Exclude<FindGroup, 'driver'>, string> = {
   creature: 'M12 12c-2.600 0-4.700 2.400-4.700 4.500 0 1.500 1.100 2.500 2.500 2.500.9 0 1.400-.4 2.200-.4s1.300.4 2.200.4c1.400 0 2.500-1 2.500-2.500 0-2.100-2.100-4.500-4.700-4.500ZM4.500 10a1.300 1.700 0 1 0 2.600 0 1.300 1.700 0 1 0-2.600 0ZM8.200 6.500a1.300 1.700 0 1 0 2.600 0 1.300 1.700 0 1 0-2.600 0ZM13.200 6.500a1.300 1.700 0 1 0 2.600 0 1.300 1.700 0 1 0-2.600 0ZM16.900 10a1.300 1.700 0 1 0 2.600 0 1.300 1.700 0 1 0-2.600 0Z',
   cave: 'M3 19c0-9 4-14 9-14s9 5 9 14h-5c0-5-1.500-8-4-8s-4 3-4 8Z',
   peak: 'M2.500 19 9 7l3.500 6L15 9l6.500 10ZM7 11l2 1.500 2-1.500',
@@ -144,7 +146,8 @@ export class WorldFinder {
       if (button.dataset.chip === 'exit') button.hidden = !this.wayOutShown
     }
     const note = chip && !finds.length ? `No ${chip.label.toLowerCase()} here right now.`
-      : this.query && !this.wayOutShown && asksWayOut(this.query) ? 'You are out in the open already.' : ''
+      : this.query && !this.wayOutShown && asksWayOut(this.query) ? 'You are out in the open already.'
+        : !finds.length && asksCreature(this.query) ? 'None of those here right now.' : ''
     // Nothing here by that name: the settings below may still answer, so the card steps aside.
     this.show(open && (!this.query || finds.length > 0 || note !== ''))
     this.note.hidden = !note; setLiveText(this.note, note)
@@ -157,7 +160,8 @@ export class WorldFinder {
     const held = this.rows.find(row => row.button === document.activeElement)?.find.id
     this.rows = finds.map(find => {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'finder-row'
-      button.innerHTML = `${glyph(ICONS[find.group], 'finder-icon')}<span class="finder-name"></span><span class="finder-where"></span>${glyph(GUIDE_DART, 'finder-dart')}`
+      button.innerHTML = `${find.group === 'driver' ? '' : glyph(ICONS[find.group], 'finder-icon')}<span class="finder-name"></span><span class="finder-where"></span>${glyph(GUIDE_DART, 'finder-dart')}`
+      if (find.group === 'driver') { const mark = botMark(); mark.classList.add('finder-icon'); button.prepend(mark) }
       const name = button.querySelector<HTMLElement>('.finder-name')!
       name.textContent = find.name
       if (find.kind !== find.name && find.group !== 'creature') { const kind = document.createElement('small'); kind.textContent = find.kind; name.append(kind) }
