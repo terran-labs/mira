@@ -49,7 +49,7 @@ export function interiorVillageSolids(
 
   // Perimeter Yeti huts: smooth circular footprint collars so vehicles glide gently past walls.
   for (const hut of huts) {
-    addCylinder(hut.worldX, hut.worldY, hut.worldZ, 1.55 * hut.scale, hut.radius * 0.92)
+    addCylinder(hut.worldX, hut.worldY, hut.worldZ, 1.55 * hut.scale + hut.ledge / 2, hut.radius * (hut.ledge ? 1 : .92))
   }
 
   // Flanking carved entrance & plaza totem lantern posts.

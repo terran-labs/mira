@@ -89,6 +89,11 @@ export function createChimneyPlume(
     addQuad(Math.cos(a) * 0.55, shaftHeight - 1.4 + i * 0.7, Math.sin(a) * 0.55, KIND_THROAT_GLOW, i / glowCount, 0.9 + rand() * 0.25, 0.65 + rand() * 0.2)
   }
 
+  // Layer soft discs in the same batch to catch pale daylight between wisps.
+  for (let i = 0; i < 12; i++) {
+    const f = (i + .5) / 12
+    addQuad(0, 2 + f * (shaftHeight - 3), 0, 4, f, chimneyRadius * (1.4 - f * .55), 0)
+  }
   const geo = new THREE.BufferGeometry()
   geo.name = 'Yeti chimney convection plume'
   geo.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3))
@@ -96,7 +101,7 @@ export function createChimneyPlume(
   geo.setAttribute('plume', new THREE.Float32BufferAttribute(traits, 4))
   geo.setIndex(indices)
   // Encompass the entire interior shaft + tall exterior ridge smoke column for frustum culling.
-  const totalTop = shaftHeight + 30
+  const totalTop = shaftHeight + 42
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, totalTop * 0.5, 0), totalTop * 0.65 + 10)
 
   const material = new THREE.MeshBasicNodeMaterial({
@@ -124,16 +129,16 @@ export function createChimneyPlume(
     If(kind.lessThan(0.5), () => {
       // Interior convective shaft smoke rising smoothly straight up the rocky flue.
       const lift = age.mul(shaftH.sub(1.0))
-      const wobble = age.mul(0.52)
+      const wobble = float(1).sub(age).mul(.95)
       at.addAssign(vec3(sin(swirl).mul(wobble), lift, cos(swirl.mul(0.85)).mul(wobble)))
       radius.assign(size.mul(age.mul(0.92).add(0.42)))
     }).ElseIf(kind.lessThan(1.5), () => {
       // Tall exterior ridge smoke plume rising +26 m above the snowy ridge and curling downwind.
-      const lift = age.mul(27.0)
+      const lift = age.mul(36.0)
       const driftX = age.mul(age).mul(9.5).add(sin(swirl.mul(0.7)).mul(age).mul(1.8))
       const driftZ = age.mul(age).mul(4.2).add(cos(swirl.mul(0.6)).mul(age).mul(1.6))
       at.addAssign(vec3(driftX, lift, driftZ))
-      radius.assign(size.mul(age.mul(3.1).add(1.15)))
+      radius.assign(size.mul(age.mul(4.3).add(1.65)))
     }).ElseIf(kind.lessThan(2.5), () => {
       // Spiraling warm glowing embers rising through the rock chimney draft to the open sky!
       const lift = age.mul(shaftH.add(5.0))
@@ -144,7 +149,7 @@ export function createChimneyPlume(
       // Soft convective firelight mist inside the rocky exterior chimney mouth.
       const bob = sin(swirl).mul(0.35)
       at.addAssign(vec3(0, bob, 0))
-      radius.assign(ventR.mul(size).mul(1.05))
+      radius.assign(kind.greaterThan(3.5).select(size, ventR.mul(size).mul(1.05)))
     })
     const bill = view.mul(vec4(u, v.mul(2).sub(1), 0, 0)).xyz.mul(radius)
     at.addAssign(bill)
@@ -157,7 +162,10 @@ export function createChimneyPlume(
     const r2 = q.dot(q)
     const radialLin = float(1).sub(smoothstep(0.0, 0.94, r2))
     const radial = radialLin.mul(radialLin)
-    If(kind.greaterThan(2.5), () => {
+    If(kind.greaterThan(3.5), () => {
+      const beam = radial.mul(float(1).sub(nightU)).mul(.042)
+      rgba.assign(vec4(vec3(.64, .85, 1).mul(beam), beam.mul(.15)))
+    }).ElseIf(kind.greaterThan(2.5), () => {
       // Warm amber glow breathing gently out of the rocky chimney mouth (stronger at dusk/night).
       const pulse = sin(swirl.mul(1.7)).mul(0.14).add(0.86)
       const boost = mix(float(0.18), float(0.36), nightU)
@@ -177,9 +185,9 @@ export function createChimneyPlume(
       const n2 = fastNoise3(positionLocal.mul(1.65).add(vec3(phase.mul(7), clock.mul(0.35), 0)))
       const wisp = smoothstep(-0.18, 0.56, n1.mul(0.72).add(n2.mul(0.28)))
       const life = smoothstep(0.0, 0.16, age).mul(float(1).sub(smoothstep(0.54, 1.0, age)))
-      const density = isRidge.select(float(0.26), float(0.12))
+      const density = isRidge.select(float(0.43), float(0.12))
       const alpha = radial.mul(wisp).mul(life).mul(density)
-      const daySmoke = vec3(0.76, 0.77, 0.80)
+      const daySmoke = vec3(0.51, 0.57, 0.62)
       const nightSmoke = vec3(0.24, 0.22, 0.28)
       const warmUnder = vec3(0.95, 0.48, 0.18).mul(float(1).sub(smoothstep(0.0, 0.48, age))).mul(isRidge.select(float(0.36), float(0.65)))
       const col = mix(daySmoke, nightSmoke, nightU).add(warmUnder)

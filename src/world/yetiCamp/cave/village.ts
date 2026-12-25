@@ -1,17 +1,5 @@
-/**
- * Thriving, intricately decorated interior Yeti cavern village (#1272).
- *
- * Builds 5 cute handcrafted interior Yeti huts (round timber-and-wool domes + stone-base craft
- * A-frames), woven hearth rugs, carved hearth benches, firewood stacks, storage baskets, woven
- * cultural wall tapestries stitched with Yeti glyphs, carved entrance/plaza totem posts, and
- * overhead braided cord garlands strung with glowing carved-ice lanterns & pennants.
- *
- * Ultra-lean GPU budget for Pixel 11 Pro 60 fps:
- *  - ZERO bitmaps or prebuilt models (100% procedural geometry & TSL shaders)
- *  - ZERO extra scene lights or shadow passes
- *  - ZERO extra fragment texture samplers
- *  - Entire village merges into just 3 draw calls per LOD (timber/stone, woven wool, lantern glow)
- */
+/** Three meshes per detail level. Each household shares the same materials
+ * and adds no lights or texture samplers. */
 import * as THREE from 'three/webgpu'
 import { attribute, float, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
@@ -25,7 +13,7 @@ import { yetiGlyph } from '../language'
 import { ash, bark, Camp, cord, cos, fleece, path, PI, sin as mSin, V } from '../objects/surface'
 
 export interface InteriorHutPlan {
-  /** Index 0..4 */
+  /** Household number, stable across detail levels. */
   index: number
   kind: 'dome' | 'aframe'
   /** Position in cavern-local (s, t) metres. */
@@ -43,6 +31,7 @@ export interface InteriorHutPlan {
   /** Yaw in hearth-local frame so doorway faces inward toward the central hearth. */
   yaw: number
   scale: number
+  ledge: number
 }
 
 export interface InteriorPostPlan {
@@ -81,7 +70,7 @@ export function cavernOffsetToHearthLocal(ds: number, dt: number): { lx: number;
 }
 
 /**
- * Deterministically plan the 5 perimeter huts and 6 carved lantern/totem posts inside the grand
+ * Deterministically plan the perimeter huts and carved lantern/totem posts inside the grand
  * Yeti home cavern hall, guaranteeing every hut sits strictly inside the carved hall floor and
  * cleanly outside both the Cyber Leviathan clear lane and the central hearth plaza.
  */
@@ -116,8 +105,7 @@ export function planInteriorVillage(cavern: CavernPlacement): InteriorVillagePla
     return fitsHall(ps, pt, rad)
   }
 
-  // 5 varied village hut archetypes encircling the grand vaulted hall (3 on the deep hearth flank,
-  // 2 across the drive plaza on the opposite flank so both sides of the cavern glow with village life!).
+  // Smaller homes occupy gaps along the curved ends.
   const hutTemplates: readonly {
     kind: 'dome' | 'aframe'
     /** Normalized offsets relative to hall radii, or directional anchor from hearth. */
@@ -137,9 +125,15 @@ export function planInteriorVillage(cavern: CavernPlacement): InteriorVillagePla
     { kind: 'aframe', ang: -0.52, radialFrac: 0.72, scale: 1.0, radius: 2.35, flank: 'opposite' },
     // 4: Carver's Stone-Base Timber Hut across the drive lane (rear)
     { kind: 'aframe', ang: 0.56, radialFrac: 0.72, scale: 0.95, radius: 2.25, flank: 'opposite' },
+    ...[-1, 1].flatMap(sign => [
+      { kind: 'aframe' as const, ang: sign * 1.17, radialFrac: .93, scale: .67, radius: 1.63, flank: 'hearth' as const },
+      { kind: 'dome' as const, ang: sign * .97, radialFrac: .95, scale: .68, radius: 1.7, flank: 'opposite' as const },
+    ]),
+    { kind: 'dome', ang: 0, radialFrac: .92, scale: .71, radius: 1.78, flank: 'opposite' },
   ]
 
   for (let i = 0; i < hutTemplates.length; i++) {
+    if (huts.length >= 9) break
     const tpl = hutTemplates[i]
     const fSide = tpl.flank === 'hearth' ? side : (-side as 1 | -1)
     let placed: { ps: number; pt: number } | null = null
@@ -176,6 +170,7 @@ export function planInteriorVillage(cavern: CavernPlacement): InteriorVillagePla
       radius: tpl.radius,
       yaw,
       scale: tpl.scale,
+      ledge: i < 5 ? 0 : .38 + (i % 2) * .18,
     })
   }
 
@@ -295,7 +290,7 @@ const windowGold = new THREE.Color(1.0, 0.64, 0.22)
 function hutLocal(hut: InteriorHutPlan, ground: Ground) {
   const cy = cos(hut.yaw), sy = mSin(hut.yaw)
   const sc = hut.scale
-  const base = ground(hut.lx, hut.lz)
+  const base = ground(hut.lx, hut.lz) + hut.ledge
   return (x: number, y: number, z: number) => {
     const wx = hut.lx + (x * cy + z * sy) * sc
     const wz = hut.lz + (-x * sy + z * cy) * sc
@@ -714,7 +709,7 @@ function buildOverheadGarlands(c: Camp, glow: GlowSurface, plan: InteriorVillage
   }
   // Also drape cozy garlands from each hut peak ONLY to a nearby post on the same side (never crossing the central hearth/driveway!).
   for (const hut of plan.huts) {
-    const peakH = (hut.kind === 'dome' ? 3.0 : 3.05) * hut.scale
+    const peakH = hut.ledge + (hut.kind === 'dome' ? 3.0 : 3.05) * hut.scale
     const peak = new V(hut.lx, c.ground(hut.lx, hut.lz) + peakH, hut.lz)
     let best: THREE.Vector3 | null = null, bestD = 12
     for (const a of anchors) {
@@ -1009,6 +1004,24 @@ export function createInteriorVillageObjects(
     const c = new Camp(ground, detail, mobile, phase)
     const glow = new GlowSurface()
     for (const hut of plan.huts) {
+      if (hut.ledge) {
+        const y = ground(hut.lx, hut.lz)
+        c.frame.panel(12, 3, (u, v) => {
+          const a = 2 * PI * u
+          const r = hut.radius * (1.07 + .045 * cos(5 * a)) * (v === 1 ? 0 : 1 - .12 * v)
+          const x = hut.lx + r * cos(a), z = hut.lz + r * mSin(a)
+          return new V(x, v === 0 ? ground(x, z) - .15 : y + hut.ledge * Math.min(1, 1.5 * v), z)
+        }, (_u, v) => v < .5 ? ash : stoneFrost)
+      }
+      if (hut.kind === 'aframe' && detail > 0) {
+        const pt = hutLocal(hut, ground)
+        for (const x of [-1.85, -.65]) c.rod([pt(x, 0, 1.87), pt(x, 1.66, 1.87)], .046, bark)
+        c.rod([pt(-1.95, 1.56, 1.87), pt(-.55, 1.56, 1.87)], .055, pineWarm)
+        for (let i = 0; i < 3; i++) {
+          c.wool.panel(3, 4, (u, v) => pt(-1.78 + i * .36 + u * .31,
+            1.61 - v * (.8 + .14 * (i % 2)), 1.93 + .09 * mSin(PI * v) + .04 * cos(2 * PI * u)))
+        }
+      }
       if (hut.kind === 'dome') buildDomeHut(c, glow, hut, phase + hut.index * 1.13)
       else buildAFrameHut(c, glow, hut, phase + hut.index * 1.37, glyphLines)
     }

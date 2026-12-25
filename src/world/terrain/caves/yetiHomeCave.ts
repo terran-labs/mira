@@ -32,7 +32,7 @@ export const YETI_HALL_MIN_HEIGHT = 12.0
 /** Natural rock convection chimney throat radius (m) above the interior hearth. */
 export const YETI_CHIMNEY_RADIUS = 5.1
 /** Distance kept between the Yeti home cavern mouth and the arrival pad (m). */
-const MIN_PAD_DIST = 140
+const MIN_PAD_DIST = 155
 
 const RING8_COS = new Float64Array(8)
 const RING8_SIN = new Float64Array(8)
@@ -289,8 +289,8 @@ function gradeWelcomeTerrace(
   c: CavernPlacement,
 ): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
-  const flatR = 16.5
-  const blendR = 31.0
+  const flatR = 19
+  const blendR = flatR + 14.5
   // Extend the gentle snowy bench along the visitor approach lane (0..58 m along +out) so the
   // outdoor hearth, seats, parking stop, and camera lookback all sit smoothly under tan(7 deg).
   const laneLen = 58
@@ -312,7 +312,7 @@ function gradeWelcomeTerrace(
       const along = Math.max(0, Math.min(laneLen, vx * outX + vz * outZ))
       const px = tx + along * outX, pz = tz + along * outZ
       const dist = Math.hypot(wx - px, wz - pz)
-      const localFlat = along > 2 ? 9.5 + (flatR - 9.5) * (1 - smoothstep(2, 10, along)) : flatR
+      const localFlat = along > 2 ? 14 + (flatR - 14) * (1 - smoothstep(2, 10, along)) : flatR
       const localBlend = localFlat + 14.5
       if (dist >= localBlend) continue
       // Never disturb the hillside rock roof over the cave portal or chimney.
@@ -334,7 +334,7 @@ function gradeWelcomeTerrace(
 }
 
 /**
- * Upgrade the largest reachable dry Glacial cave opening into the grand Yeti home cavern with a
+ * Upgrade the best dry Glacial cave and meadow pair into the grand Yeti home cavern with a
  * vaulted interior village hall, a natural rock convection chimney directly above the interior
  * campfire hearth, and a snow-covered welcome terrace right outside the grand cave mouth.
  *
@@ -357,7 +357,7 @@ export function upgradeGlacialYetiHomeCave(
   const dry = placed.filter(isDryGlacialHomeCandidate).flatMap(c => {
     const terrace = bestWelcomeMeadow(data, sampler, c)
     if (!terrace || Math.hypot(wrapDelta(terrace.x, pad.x, data.size), wrapDelta(terrace.z, pad.z, data.size)) < MIN_PAD_DIST) return []
-    return [{ c, terrace, score: terrace.score + (isReachable(terrace.x, terrace.z) ? 5 : 0) }]
+    return [{ c, terrace, score: terrace.score + (isReachable(terrace.x, terrace.z) ? 0 : -200) }]
   }).sort((a, b) => b.score - a.score)
 
   if (dry.length === 0) return null

@@ -263,6 +263,11 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
       add(wrapCoord(terraceX + side * 30 * outZ + 16 * outX, size), wrapCoord(terraceZ - side * 30 * outX + 16 * outZ, size), 'cave', 102)
       add(wrapCoord(terraceX - side * 30 * outZ + 16 * outX, size), wrapCoord(terraceZ + side * 30 * outX + 16 * outZ, size), 'cave', 101)
       add(wrapCoord(terraceX, size), wrapCoord(terraceZ, size), 'cave', 100)
+      // On a narrow bench, keep trying along the graded lane before an unrelated valley.
+      for (const d of [20, 36, 12]) for (const lateral of [0, 9, -9]) {
+        add(wrapCoord(terraceX + d * outX + lateral * outZ, size),
+          wrapCoord(terraceZ + d * outZ - lateral * outX, size), 'cave', 90)
+      }
     }
     // Out in front of the mouth, clear of its cut.
     const out = c.apron + 20

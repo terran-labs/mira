@@ -8,7 +8,7 @@
  */
 import { afterAll, beforeEach, expect, it } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
-import { currentLinkVersion } from '../../shared/worldLinkVersion'
+import { ALPINE_RIVER_BANKS_VERSION } from '../../shared/worldLinkVersion'
 import { applyPlanet, applyWorldLink, currentPlanet, encodeWorld } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
@@ -43,11 +43,25 @@ it('gives the river banks setting to a fresh Alpine world and its link, and neve
   applyPlanet('alpine', 894493, { fresh: true, nameSeed: 0, source: 'preset' })
   expect(currentTerrainSettings().alpineRiverBanks).toBe(1)
   const fresh = encodeWorld()
-  expect(fresh).toContain(`v=${currentLinkVersion()}`)
+  expect(fresh).toContain(`v=${ALPINE_RIVER_BANKS_VERSION}`)
   // Opened straight after the fresh world, the older link still turns the banks off, and stays unmarked when shared on.
   applyWorldLink(SHARED[0])
   expect(currentTerrainSettings().alpineRiverBanks).toBe(0)
   expect(encodeWorld()).toBe(SHARED[0])
   applyWorldLink(fresh)
   expect(currentTerrainSettings().alpineRiverBanks).toBe(1)
+})
+
+it('keeps the old Glacial ground after visiting and sharing a new cave village', () => {
+  applyPlanet('ice', 526290, { fresh: true, nameSeed: 0, source: 'preset' })
+  expect(currentTerrainSettings().yetiCavern).toBe(1)
+  const fresh = encodeWorld()
+  for (const old of ['ice.526290', 'ice.526290~v=1']) {
+    applyWorldLink(old)
+    const settings = currentTerrainSettings()
+    expect(settings.yetiCavern).toBe(0)
+    expect(encodeWorld()).toBe('ice.526290')
+    applyWorldLink(fresh)
+    expect(currentTerrainSettings().yetiCavern).toBe(1)
+  }
 })

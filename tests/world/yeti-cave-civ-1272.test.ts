@@ -7,7 +7,7 @@
  *     an unobstructed Cyber Leviathan clear lane straight through the hall.
  *  3. A natural rock convection chimney opens cleanly through the rock ceiling and exterior snow
  *     ridge directly above the interior central hearth, admitting real sky light (`skyAccessAt`).
- *  4. The interior Yeti village places 4-5 grounded huts + carved lantern posts clear of the drive
+ *  4. The interior Yeti village places grounded huts + carved lantern posts clear of the drive
  *     lane and central hearth, within a strict 3-draw-call / 0-extra-light / 0-texture GPU budget.
  *  5. Active indoor Yeti residents inhabit the cavern hall with grounded, finite poses alongside
  *     the outdoor welcome camp.
@@ -52,7 +52,7 @@ function buildGlacial(seed: number) {
 }
 
 describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
-  it.each([526290, 1, 7, 44, 58, 200])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
+  it.each([526290, 1, 7, 44, 58, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
     const { data, sampler } = buildGlacial(seed)
     const yc = findYetiHomeCavern(data)
     expect(yc, `seed ${seed} upgraded Yeti home cavern`).toBeDefined()
@@ -151,7 +151,7 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
 
     const plan = planInteriorVillage(yc)!
     expect(plan).not.toBeNull()
-    expect(plan.huts.length).toBeGreaterThanOrEqual(4)
+    expect(plan.huts.length).toBeGreaterThanOrEqual(8)
     expect(plan.huts.some(h => h.kind === 'dome')).toBe(true)
     expect(plan.huts.some(h => h.kind === 'aframe')).toBe(true)
     expect(plan.posts.length).toBeGreaterThanOrEqual(4)
