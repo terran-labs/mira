@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BOT_ID_BASE } from '../../shared/protocol'
-import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { decodeCreatureEvent, encodeCreatureEvent, VISIT_FAR, type CreatureEvent } from '../../shared/creatureEvents'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { GLSLNodeBuilder, NodeBuilder, PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3, WGSLNodeBuilder } from 'three/webgpu'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX } from '../../src/vehicles/effects/lampDarkGround'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
-import { forEachWildlifeNear, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { forEachWildlife, forEachWildlifeNear, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { createWaftStudy } from '../../src/world/creatures/waft'
 import { createBody } from '../../src/world/creatures/waft/body'
 import { domeHeight } from '../../src/world/creatures/waft/cap'
@@ -284,6 +284,11 @@ it('keeps the live pair on the wildlife list across the seam while out of sight 
   }
   try {
     const route = planGarden(data.seed, LOOK_MIRE, sites, () => .2, () => -.2)!
+    const ranges: (number | undefined)[] = []
+    forEachWildlife((_x, _y, _z, _radius, _buffer, id, _label, _admirable, notices?: number) => {
+      if (id === 'waft') ranges.push(notices)
+    })
+    expect(ranges).toEqual([VISIT_FAR, VISIT_FAR])
     for (const t of [4, route.meeting, 4 + route.group.cycle / 2]) {
       const time = t - route.group.phase
       clock.mockReturnValue(time)

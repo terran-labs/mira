@@ -1,6 +1,6 @@
 import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, Vector3 } from 'three/webgpu'
 import { uniform, vertexColor } from 'three/tsl'
-import type { CreatureEvent } from '../../../../shared/creatureEvents'
+import { VISIT_FAR, type CreatureEvent } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -15,6 +15,11 @@ import { shadeGeometry } from '../groundShade'
 import type { WorldFaunaContext } from '../worldFauna'
 import { createBody } from './body'
 import { COMPANION, planGarden } from './route'
+
+// This branch predates the ninth wildlife argument. Declare what the
+// source sends so older visitors can ignore the extra distance.
+type GardenVisitor = (x: number, y: number, z: number, radius: number, buffer: undefined,
+  id: string, label: string, admirable: boolean, notices: number) => void
 
 /** The two gardeners share the same geometry and a path. The botanical
  * layout and the mushrooms' physics belong to Grottos. */
@@ -136,7 +141,7 @@ export function createGardener(ctx: WorldFaunaContext) {
   // A bot can reach the garden while the camera is across the world.
   // Sample the round once for nearby queries without posing either skin
   // or letting a query propose a visit on a driver's behalf.
-  const unregister = registerWildlifeSource((emit, x, z, range, wrap) => {
+  const unregister = registerWildlifeSource((emit: GardenVisitor, x, z, range, wrap) => {
     if (!route || !(faunaRange.value > 0)) return
     // Allow for the stand, the drift beyond its caps and the wildlife buffer.
     if (x != null && z != null && range != null &&
@@ -146,7 +151,7 @@ export function createGardener(ctx: WorldFaunaContext) {
       for (let i = 0; i < residents.length; i++) residents[i].point.copy(poses[i].position)
       located = true
     }
-    for (const { point } of residents) emit(point.x, point.y, point.z, route.radius, undefined, 'waft', 'Waft gardeners', true)
+    for (const { point } of residents) emit(point.x, point.y, point.z, route.radius, undefined, 'waft', 'Waft gardeners', true, VISIT_FAR)
   })
   function dispose() {
     unregister()
