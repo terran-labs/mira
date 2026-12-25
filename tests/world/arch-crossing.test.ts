@@ -4,7 +4,8 @@
  * A player would hit each of these as a bug: a vehicle that drives at the opening from either side
  * and is not taken, one taken for hitting the ring, one that comes out going back the way it came, an
  * arrival with a non-finite pose, a changed speed or a place under the far ground or in the ring, a vehicle
- * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go
+ * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go or put
+ * on a pad because its driver paused or looked at another tab in the middle of a crossing, one let go
  * into a page still frozen on the new world's shaders or on ground a friend's room is about to change,
  * a picture left over the screen of a world that is gone, a rock that stops a driver before it is seen
  * or turns solid round them, one nobody can see where a room switched its arches off, a footing seen
@@ -581,6 +582,31 @@ describe('the sequence', () => {
       expect(state.padSeats).toBe(swapped ? 0 : 1)
       if (swapped) expect(state.lin.length()).toBeCloseTo(24, 6)
     }
+  })
+
+  it('goes on holding after a pause or a hidden page, for as long as was left, and neither lets go nor seats at the pad', () => {
+    const { state, transit, step } = rig()
+    step(); step()
+    // Away for longer than any limit, twice: before the far ground is there, and while its room has not answered.
+    state.now += ARCH_HOLD_LIMIT_MS * 2.5
+    step()
+    expect([transit.arriving, state.type, state.padSeats]).toEqual([true, HELD, 0])
+    state.swapped = true
+    transit.onGround()
+    state.groundReady = true
+    step()
+    state.now += ARCH_HOLD_LIMIT_MS * 2.5
+    step()
+    expect([transit.arriving, state.type, state.padSeats]).toEqual([true, HELD, 0])
+    // Back for good, a room that stays silent is waited for no longer than ever.
+    for (let t = 0; t < ARCH_ROOM_WAIT_MS + 200 && transit.arriving; t += 1000 / 60) step()
+    expect([transit.arriving, transit.lastHold?.how]).toEqual([false, 'arch'])
+    // And a hold in which nothing comes ends at its limit, counted in time with frames.
+    const other = rig()
+    other.step(); other.step()
+    other.state.now += ARCH_HOLD_LIMIT_MS * 2.5
+    for (let t = 0; t < ARCH_HOLD_LIMIT_MS + 500 && other.transit.arriving; t += 100) other.step(0.1)
+    expect([other.transit.arriving, other.transit.lastHold?.how, other.state.padSeats]).toEqual([false, 'limit', 1])
   })
 
   describe('with a picture that can follow the driver', () => {
