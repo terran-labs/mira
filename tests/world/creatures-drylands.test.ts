@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
+import { drain } from '../../src/core/sliced'
 import type { Game } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
 import { DRYLANDS_CAST } from '../../src/world/creatures/drylandFauna'
@@ -131,7 +132,7 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
         camera.position.set(profile*123,profile*4,profile*84)
         const systems = new Set<{ precompileMeshes(): Iterable<T.Mesh> }>()
         const game = { scene, camera, isPaused: false, add: systems.add.bind(systems), remove: systems.delete.bind(systems) }
-        const handle = DRYLANDS_CAST.create({ data,sampler,game: game as unknown as Game,liquidHeightAt: () => 0 })
+        const handle = drain(DRYLANDS_CAST.create({ data,sampler,game: game as unknown as Game,liquidHeightAt: () => 0 }))
         function bones() {
           const matrices: number[] = []
           for (const a of handle.animals) a.root.traverse(o => {
