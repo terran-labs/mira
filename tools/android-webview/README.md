@@ -54,6 +54,10 @@ Then give GitHub Actions the four values:
 
 It checks that the store opens with its password and sets `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` and `ANDROID_KEYSTORE_BASE64`, each read from its file. It refuses if the repository already has a key.
 
+`make-signing-key.sh` has not run yet, so two things are unproven: that the Mac's LibreSSL 3.3.6 takes AES-256-CBC for both `-keypbe` and `-certpbe` (if it does not, the script stops and keeps no key), and that Java 21 on the runner opens the store it writes. The second shows only in the first signed run, a manual one for the beta channel made before anybody installs an app signed with the key, so a key that does not open can still be made again then.
+
+To start over in that one case, correct the script's encryption options, remove the four secrets by hand (`gh secret delete NAME --repo terran-labs/mira`), because the upload script rightly refuses to replace them, and make the new key in a new folder. Take this note out once the run has passed.
+
 Publishing a GitHub Release with a Mira version tag builds both flavors, verifies their signatures and uploads both APKs to that release. Manual runs take a version and channel and store the signed APKs as workflow artifacts. CI requires the distribution key. If a release's app build fails, the workflow adds a line with the build log to that release's page, and removes it when a rerun succeeds. The release itself is already public and is not affected.
 
 ## Validation
