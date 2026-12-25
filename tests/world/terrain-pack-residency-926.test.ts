@@ -3,7 +3,8 @@
  *
  * The bug this catches: a player who visits several worlds in one session keeps every world's
  * ground textures in graphics memory (about 10.7 MB each on desktop), or a slow download for a
- * world they already left lands on the next world's ground.
+ * world they already left lands on the next world's ground. Or the lobby fetches a megabyte for the
+ * world built behind it, before the player has chosen one.
  */
 import { describe, expect, it } from 'vitest'
 import { createPackResidency } from '../../src/world/terrain/pbrPackResidency'
@@ -94,6 +95,29 @@ describe('ground pack residency (#926)', () => {
     residency.settle(residency.begin('alpine')!, { name: 'alpine-1k' })
     expect(discarded).toEqual(['alpine-512'])
     expect(residency.held()).toEqual(['alpine'])
+  })
+
+  it('loads nothing for the world built behind the lobby until a player enters it', () => {
+    const { residency } = rig()
+    residency.hold()
+    residency.enter('volcanic')
+    expect(residency.admits('volcanic')).toBe(false)
+    expect(residency.begin('volcanic')).toBeNull()
+
+    expect(residency.open()).toBe('volcanic')
+    expect(residency.admits('volcanic')).toBe(true)
+    expect(residency.begin('volcanic')).not.toBeNull()
+    // Every later entry finds nothing waiting.
+    expect(residency.open()).toBeNull()
+  })
+
+  it('a player who picks another world never waits for, or fetches, the one behind the lobby', () => {
+    const { residency } = rig()
+    residency.hold()
+    residency.enter('volcanic')
+    residency.enter('tropic')
+    expect(residency.open()).toBe('tropic')
+    expect(residency.admits('volcanic')).toBe(false)
   })
 
   it('before any world entry the first pack asked for becomes the resident', () => {

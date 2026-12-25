@@ -2072,6 +2072,8 @@ export class Shell implements System {
     recordEntryStep('required frame')
     while (this.ground?.ready === false) await this.ground.whenReady?.()
     recordEntryStep('ground wait')
+    // Only now is the ground the entered world's: any sooner fetches files for the one left behind.
+    this.ground?.beginEntry?.()
   }
 
   private async warmEntryGraphics() {
@@ -5001,7 +5003,11 @@ export class Shell implements System {
     const targetSeed = exactSeed ?? world.seed
     if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
     const targetId = galaxyId.split('~')[0]
-    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) return
+    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) {
+      // The world is already built behind the lobby, so its own files can come during the dive.
+      this.ground?.beginEntry?.()
+      return
+    }
     const recipe = planetById(targetId)
     if (!recipe) return
     const leavingAlpine = hasAlpineWorldSettings()

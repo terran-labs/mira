@@ -5,7 +5,10 @@
 import type { Game } from '../core/Game'
 import type { Terrain } from './Terrain'
 import { ProceduralTerrain } from './terrain/ProceduralTerrain'
+import { holdTerrainPbrPacks } from './terrain/pbrTerrainPacks'
 
-export function createTerrain(game: Game, seed: number): Terrain {
+/** `behindLobby`: nobody has chosen this world yet, so its ground pack waits for `beginEntry` (#926). */
+export function createTerrain(game: Game, seed: number, behindLobby = false): Terrain {
+  if (behindLobby) holdTerrainPbrPacks()
   return new ProceduralTerrain(game, seed)
 }

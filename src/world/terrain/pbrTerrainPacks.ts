@@ -244,6 +244,18 @@ export function setResidentTerrainPbrPack(packId: TerrainPbrPackId | null, withh
   if (packId && pbrRocksActive(packId)) void ensureTerrainPbrPackLoaded(packId)
 }
 
+/**
+ * The game builds a world behind the lobby before anyone has chosen one (main.ts). Its pack is over a
+ * megabyte and the player may well pick another world, so it is held until openTerrainPbrPacks.
+ */
+export function holdTerrainPbrPacks(): void { residency.hold() }
+
+/** A player is entering the world as it is now built: fetch the pack it was kept waiting for. */
+export function openTerrainPbrPacks(): void {
+  const packId = residency.open()
+  if (packId && pbrRocksActive(packId)) void ensureTerrainPbrPackLoaded(packId)
+}
+
 let entered: { packId: TerrainPbrPackId | null; withheld: TerrainPbrPackId | null } | null = null
 
 /** Which ground the entered world is wearing and why, for the copied Diagnostics report. */
@@ -297,7 +309,7 @@ export function attachTerrainPbrRenderer(renderer: THREE.WebGPURenderer | null |
  */
 export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'): Promise<void> {
   if (typeof window === 'undefined' || !pbrRocksActive(packId)) return Promise.resolve()
-  // A pack that is not the entered world's never loads (#926).
+  // A pack that is not the entered world's never loads, and none does in the lobby (#926).
   if (!residency.admits(packId)) return Promise.resolve()
   if (!activeRenderer) {
     pendingPackIds.add(packId)

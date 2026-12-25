@@ -1018,6 +1018,19 @@ it('kicks off prefetchEntryFleet when Play enters waitForEntryWorld', async () =
   await waiting
 })
 
+it('tells the ground it is being entered only once the entered world is built (#926)', async () => {
+  const { shell } = flight()
+  let built!: () => void
+  const ground = { ready: false, beginEntry: vi.fn(), whenReady: () => new Promise<void>(resolve => { built = () => { ground.ready = true; resolve() } }) }
+  Object.assign(shell, { sessionNet: () => null, ground })
+  const waiting = Shell.prototype['waitForEntryWorld'].call(shell)
+  await vi.runAllTimersAsync()
+  expect(ground.beginEntry).not.toHaveBeenCalled()
+  built()
+  await waiting
+  expect(ground.beginEntry).toHaveBeenCalledOnce()
+})
+
 it('starts prefetchEntryFleet at descent start and hands straight to clearCinematicPose(0.9) without a 1.2 s settle stall (#151)', async () => {
   const { shell, galaxy } = flight()
   const prefetchEntryFleet = vi.fn()
