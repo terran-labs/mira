@@ -256,6 +256,8 @@ describe('Terrain shader compilation for Kalraith and Badlands (#690)', () => {
       { name: 'Kalraith', look: 0, lavaSea: true, lavaLake: true, banks: true },
       { name: 'Badlands', look: 6, lavaSea: false, lavaLake: false, banks: false },
     ] as const
+    // The test tool prints 0.57 as .57, or as it stands in the file: read it either way.
+    const driven = kalraithObsidianGeology.toString().replace(/(?<![\w.])\.(?=\d)/g, '0.')
     const profiles = [
       { name: 'desktop', profile: 2, quality: 3 },
       { name: 'mobile', profile: 1, quality: 3 },
@@ -285,7 +287,7 @@ describe('Terrain shader compilation for Kalraith and Badlands (#690)', () => {
                 // same edges: the vein, its side veins and the band those follow.
                 for (const edge of ['0.57, 0.75', '0.68, 0.94', '0.26, 0.72']) {
                   expect(f16.vertex, `${tag} drawn edge`).toContain(edge)
-                  expect(kalraithObsidianGeology.toString(), 'driven edge').toContain(edge)
+                  expect(driven, 'driven edge').toContain(edge)
                 }
               }
 
