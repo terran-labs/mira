@@ -73,7 +73,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const { outline, split, tips } = plum
     const axis: [number, number, number] = [-side, 0, 0]
     const stations = [.035, elbowAt, wristAt, split]
-    const cuts = tier === 2 ? [1, 1, 1] : tier ? [2, 3, 3] : [5, 6, 6]
+    // The pointed wing has no separated fingers. Spend those distant
+    // triangles on the long curve from the wrist to its single tip.
+    const far = tips.length ? [1,1,1] : [1,2,3]
+    const cuts = tier === 2 ? far : tier ? [2,3,3] : [5,6,6]
     const rows: number[][] = [], centers: number[] = []
     for (let i = 0; i < 3; i++) {
       const [a,b] = outline[i], [c,d] = outline[i+1]
