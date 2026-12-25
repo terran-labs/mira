@@ -259,10 +259,10 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
     // into a narrow, flexible wrist above the broad thumb pad.
     body.limb(shoulders[i], [[x,u-.029,z,.081,.071],
       [x-.023,u-.113,z,.073,.064],[x-.038,u-.271,z,.061,.053],
-      [x-.027,u-a+.121,z,.047,.04],[x-.021,u-a+.061,z,.057,.052],
-      [x-.014,u-a,z,.064,.059],[x+.003,u-a-.062,z,.067,.055],
-      [x+.022,u-a-.113,z,.078,.063],[x+.049,u-a-.226,z,.098,.06],
-      [x+.036,wrist+.218,z,.061,.044],[x,wrist+.073,z,.032,.028],
+      [x-.006,u-a+.121,z,.052,.044],[x-.004,u-a+.061,z,.056,.051],
+      [x,u-a,z,.063,.055],[x+.003,u-a-.062,z,.058,.051],
+      [x+.013,u-a-.113,z,.062,.05],[x+.026,u-a-.226,z,.068,.047],
+      [x+.017,wrist+.218,z,.05,.037],[x,wrist+.073,z,.032,.028],
       [x,wrist,z,.039,.033],[x,wrist-.054,z,.056,.031]],
       (_, top, _side, t) => mix(basalt, plum, .4 + .38*top + .19*Math.sin(t*12)), {rings:10})
     body.over(fixed(root,foot))

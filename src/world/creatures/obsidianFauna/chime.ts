@@ -164,6 +164,7 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
   const blowing = blow ? swell(2.18,2.71,3.03,4.08) : 0
   b.work.bubble = blow ? smooth(seconds,2.63,4.23) : 0
   const pulse = bell * Math.sin(4*seconds)
+  const bob = walk ? Math.cos(2*turn-.41) : 0
   hip.position.set(.028*weight + .09*dip, f.hip - .064 - .322*dip + (walk ? -.019 * Math.cos(2 * turn) : -.033*weight),
     walk ? .062 * Math.sin(turn) : .109*weight)
   hip.rotation.x = walk ? -.036*Math.sin(turn) : -.048*weight
@@ -175,11 +176,12 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
     blow ? -.07-.54*dip : sing ? .095*fill + .034*voice : .013*breath*(1-held) - .078*weight)
   b.breast.position.x = .31 + .018*breath*(1-held) + .042*held + .052*fill + .032*blowing
   b.throat.position.x = .086 + .007*breath*(1-held) + .053*voice + .022*blowing
-  const arch = blow ? .12-1.03*dip : sing ? .098*voice + .042*pulse : walk ? -.064+.036*Math.cos(2*turn-.36) : -.052
+  const arch = blow ? .12-1.03*dip : sing ? .098*voice + .042*pulse : walk ? -.064+.061*bob : -.052
   neck.rotation.set(.137*reach, -.066*reach, arch*.31 - .169*reach)
   bend.rotation.set(.087*attend(.15), -.125*attend(.15), arch*.35 - .059*attend(.15))
   nape.rotation.set(.032*pulse, -.093*attend(.37), arch*.34 + .099*weight)
-  const nod = blow ? -.275-1.085*dip : sing ? -.035 + .267*voice + .131*bell + .041*pulse : -.022 - .145*tilt
+  const nod = blow ? -.275-1.085*dip : sing ? -.035 + .267*voice + .131*bell + .041*pulse
+    : walk ? -.081+.064*Math.cos(2*turn-.9) : -.022 - .145*tilt
   head.rotation.set(listen ? .187*tilt : .03*pulse, -.18*tilt,
     nod - neck.rotation.z - bend.rotation.z - nape.rotation.z - ribs.rotation.z)
   b.jaw.rotation.z = blow ? -.063 : 0
@@ -198,19 +200,31 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
       at.set(f.chest + .5 - .082*weight, f.hip + f.ribs - .135 + s*.015 + .082*weight,
         s*.087 + .164*weight)
       wrist.setFromEuler(new THREE.Euler(s*.25, s*.235, 2.07))
+    } else if (walk) {
+      // Carry the hands together below the keel. The neck, rather than
+      // opposite arm swings, balances the stride.
+      at.set(f.chest + .62 - .024*bob, hip.position.y + f.ribs - .347 + .029*bob + s*.022,
+        s*.144 + hip.position.z*.74)
+      wrist.setFromEuler(new THREE.Euler(s*.17,s*.25,1.59+.057*bob))
     } else {
-      const swing = walk ? -s * .33 * Math.cos(turn) : -.145 * s * voice
-      at.set(f.chest + (sing ? .49+.225*voice : .45) + swing, f.hip + f.ribs - (sing ? .318-.178*voice : .59) + s * .095,
-        s * (f.span + (sing ? .12+.24*voice : .18)))
-      wrist.setFromEuler(new THREE.Euler(-s * .54, s * .39, sing ? 2.32 : .84))
+      at.set(f.chest + .49 + (.225 - .145*s)*voice, f.hip + f.ribs - .318 + .178*voice + s*.095,
+        s*(f.span + .12 + .24*voice))
+      wrist.setFromEuler(new THREE.Euler(-s*.54, s*.39, 2.32))
     }
-    arm.fingers.rotation.x = s * (blow ? 1.08 : listen ? -.095 + .115*tilt : .24)
+    arm.fingers.rotation.x = s * (blow ? 1.08 : listen ? -.095 + .115*tilt : walk ? .07 : .24)
     arm.thumb.rotation.x = s * (blow ? -.24 : .14*tilt)
     miss = Math.max(miss, solveLimb(arm, root, { fore: true, upper: f.arm, lower: f.arm },
       { at, turn: wrist, pad: new V(0, -.117, blow ? -s * .062 : 0), pole: listen ? new V(-.94, -.83, s*.84) : new V(-.43, -1, s*.38) }))
     // At a folded elbow the upper and lower rotations nearly cancel.
     // Keep a round section through the bend on their angular bisector.
-    arm.fold.quaternion.identity().slerp(arm.lower.quaternion, .5)
+    const { fold } = arm
+    fold.quaternion.identity().slerp(arm.lower.quaternion, .5)
+    // The inside skin gathers in the crook. Widen its central ring
+    // towards the wrist, keeping the point of the elbow in place.
+    const pleat = .057*smooth(Math.abs(fold.quaternion.z),.35,.637)
+    fold.position.set(pleat,0,0).applyQuaternion(fold.quaternion)
+    fold.position.y -= f.arm
+    fold.scale.x = 1 + pleat/.063
   }
   return miss
 }

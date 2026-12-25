@@ -1,9 +1,59 @@
-import { Matrix4, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { Matrix4, Quaternion, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
-import { createChime } from '../../src/world/creatures/obsidianFauna/chime'
+import { createChime, type ChimeBones } from '../../src/world/creatures/obsidianFauna/chime'
+
+// Slice the projected skin along the inside bisector of a folded elbow.
+// A patch of sky enclosed by the two halves of the arm gives two disjoint
+// intervals instead of one. Restrict the projection to this arm.
+function checkElbow(mesh: SkinnedMesh, arm: ChimeBones['hands'][number]) {
+  const { upper, lower, fold } = arm
+  const into = new Matrix4().compose(lower.getWorldPosition(new Vector3()),
+    fold.getWorldQuaternion(new Quaternion()), new Vector3(1,1,1)).invert()
+  const at = skinPlacer(mesh, into)
+  const { skinIndex, skinWeight } = mesh.geometry.attributes
+  const own = mesh.skeleton.bones.map(b => b.uuid === upper.uuid || b.uuid === lower.uuid || b.uuid === fold.uuid)
+  if (!own.some(Boolean)) return false
+  const points: Vector3[] = []
+  for (let i = 0; i < skinIndex.count; i++) {
+    if (own[skinIndex.getX(i)] && skinWeight.getX(i) > 0) points[i] = at(i,new Vector3())
+  }
+  const spans: number[][] = [], idx = mesh.geometry.index!
+  for (let i = 0; i < idx.count; i += 3) {
+    const a = points[idx.getX(i)], b = points[idx.getX(i+1)], c = points[idx.getX(i+2)]
+    if (!a || !b || !c || Math.min(a.y,b.y,c.y)>0 || Math.max(a.y,b.y,c.y)<0) continue
+    const span: number[] = []
+    for (const [p,q] of [[a,b],[b,c],[c,a]]) {
+      if ((p.y > 0) !== (q.y > 0)) span.push(p.x + (q.x-p.x)*p.y/(p.y-q.y))
+    }
+    if (span.length) spans.push(span.sort((a,b)=>a-b))
+  }
+  if (!spans.length) return false // The separate polished surface has no arms.
+  let end = -Infinity
+  for (const [a,b] of spans.sort((a,b)=>a[0]-b[0])) {
+    if (Number.isFinite(end) && a > end+.001) throw Error(`Gap of ${a-end} m inside the folded elbow`)
+    end = Math.max(end,b)
+  }
+  expect(end).toBeGreaterThan(0)
+  return true
+}
 
 describe('Chime', () => {
+  it('shows no holes through either elbow as the forearms fold', () => {
+    const c = createChime()
+    try {
+      for (const name of ['listen','sing','walk','blow'] as const) {
+        for (let i = 0; i <= 18; i++) {
+          c.pose(name, i%3, i*.215)
+          for (const arm of c.bones.hands) {
+            const found = c.object.children.some(node => node.visible && node instanceof SkinnedMesh && checkElbow(node,arm))
+            expect(found).toBe(true)
+          }
+        }
+      }
+    } finally { c.dispose() }
+  })
+
   it.each([false, true])('keeps both grips and planted soles through detail changes (mobile %s)', mobile => {
     const c = createChime(mobile)
     const { hands, legs, mouth } = c.bones
