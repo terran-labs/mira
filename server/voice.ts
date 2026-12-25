@@ -36,8 +36,8 @@ const VOICE_BURST = 24
 const VOICE_REFILL_S = 0.25
 const VOICE_JOIN_BURST = 3
 const VOICE_JOIN_REFILL_S = 4
-/** A join over the limit is answered at most this often. A browser asks again no sooner than after 1.5 s. */
-const VOICE_REFUSE_MS = 1_000
+/** A join over the limit is answered at most this often: sooner than anyone can tap voice off and on again. */
+const VOICE_REFUSE_MS = 250
 /** A browser has this long to publish its mic track after receiving voice-session. */
 export const VOICE_PUBLISH_MS = 15_000
 /** A browser has this long to answer an SFU offer. */
@@ -128,7 +128,7 @@ export class RoomVoice {
   inVoice(player: VoicePlayer): boolean { return this.members.has(player) }
 
   join(peer: Peer, player: VoicePlayer, listen: unknown): void {
-    // Every join is answered, or the browser would wait for a voice that never comes (#977).
+    // Every join a person can make is answered, or the browser would wait for a voice that never comes (#977).
     // A second join means the browser started over without a leave: so does the room.
     if (this.members.has(player)) this.leave(player)
     // Over the limit the answer is an error, which the browser retries after a wait.
