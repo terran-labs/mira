@@ -10,8 +10,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { Room } from '../../server/room'
+import { params } from '../../shared/params'
 import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
-import { PIECE_KINDS, PlacementCache, pieceRadius, serializeSave, type BuildPiece } from '../../src/build/playerBase'
+import { PIECE_KINDS, PlacementCache, pieceRadius, seabedDome, serializeSave, type BuildPiece } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { archClearingDiscs } from '../../src/world/arch/archClearing'
@@ -60,6 +61,7 @@ let page: { store: Map<string, string>; frames: (() => void)[] }
 /** What stands in a world, as it is drawn and driven into. Made before the page, which has no canvas. */
 interface Stands { scene: THREE.Scene; system: SpaceBaseSystem }
 let worlds: Stands[] = []
+let modes: BuildMode[] = []
 
 function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => ArchSite | null = () => null) {
   const own = { store: new Map<string, string>(), frames: [] as (() => void)[] }
@@ -77,6 +79,7 @@ function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => Arc
     solo: () => !net, vehicle: () => now.vehicle, worldSize: () => SIZE, arch: () => now.arch(),
   }
   const mode = on(() => new BuildMode(host)), inside = mode as unknown as Inside
+  modes.push(mode)
   const frame = () => on(() => { net?.pump(); for (const run of own.frames.splice(0)) run() })
   const group = mine.scene.getObjectByName('space-bases')!
   /** The ids of these pieces that a look, or a wheel, from straight above comes down on. */
@@ -124,7 +127,12 @@ beforeEach(() => {
   const wait = setTimeout
   vi.stubGlobal('setTimeout', (run: () => void, ms: number) => { const own = page; return wait(() => { const was = page; page = own; try { run() } finally { page = was } }, ms) })
 })
-afterEach(() => { for (const w of worlds) w.system.dispose(); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => {
+  for (const mode of modes.splice(0)) mode.dispose()
+  for (const w of worlds) w.system.dispose()
+  vi.useRealTimers(); vi.unstubAllGlobals()
+  params.set(seabedDome.def.id, seabedDome.def.default)
+})
 
 describe('what a player built where the way through the arch is', () => {
   it('with no arch, is the very list they built, placed as it always was', () => {
@@ -203,6 +211,8 @@ describe('which pieces are in the way', () => {
   const inWay = (piece: BuildPiece, arch = ARCH) => pieceInArchWay(arch, piece, WORLD, SIZE)
 
   it('every kind there is, standing in the opening', () => {
+    // A seabed dome stands nowhere while its switch is off.
+    params.set(seabedDome.def.id, true)
     for (const kind of PIECE_KINDS) {
       const span = kind.form === 'span' ? { x2: AX, y2: GROUND, z2: AZ + 30, g2: 1 as const } : {}
       expect(inWay({ ...pad(1, AX, AZ), k: kind.id, seed: 7, ...span }), kind.id).toBe(true)
