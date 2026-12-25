@@ -1105,6 +1105,9 @@ async function main(): Promise<void> {
     // The far view fills the screen at the crossing and hands back to the real world on release.
     fillView: (on, destination, front, atOnce) => {
       worldArchSystem.fill(on, destination, front, atOnce)
+      // Over the picture the vehicle keeps the light it came with until it is at the far ring. With no picture the far world is on show at once, in its own.
+      if (!on) environment.holdLight(false)
+      else if (worldArchSystem.covers) environment.holdLight(true)
       // A driver held to the end meets the others as they come, as ever.
       unseenCars.cover(on && worldArchSystem.letDriveOn)
       if (on) return
@@ -1123,6 +1126,7 @@ async function main(): Promise<void> {
     holdCamera: on => camera.hold(on),
     onCarry: (turn, exit) => {
       camera.carry(turn, exit)
+      environment.holdLight(false, turn)
       // Behind the far view the next frame is the last one again, in the new world's coordinates. With none over the screen it is a cut.
       if (worldArchSystem.covers) game.carryPostHistory(turn)
       else game.invalidatePostHistory()
