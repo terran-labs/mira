@@ -1409,10 +1409,14 @@ export class Game {
     }
     metrics.draws = this.draws
     metrics.paced = pacing
-    // A pipeline request's frame drew nothing of the world (texture generators may have run): the
-    // load finishes, and the first frame is timed, at the first real draw.
-    metrics.drawCalls = requested ? 0 : this.renderer.info.render.drawCalls
-    metrics.triangles = this.renderer.info.render.triangles
+    // The renderer empties its counts at the start of every refresh. One skipped on purpose (the frame
+    // cap, ?presentHold=1) leaves the last drawn frame's in place, as it does the frame rate above (#1090).
+    if (!capped && !held) {
+      // A pipeline request's frame drew nothing of the world (texture generators may have run): the
+      // load finishes, and the first frame is timed, at the first real draw.
+      metrics.drawCalls = requested ? 0 : this.renderer.info.render.drawCalls
+      metrics.triangles = this.renderer.info.render.triangles
+    }
     // Read-only look at the renderer's own pipeline cache, as recordStartupFrame does once.
     const pipelines = this.pipelineCounter.scan((this.renderer as unknown as { _pipelines?: { caches?: Map<unknown, object> } })._pipelines?.caches)
     metrics.pipelinesLive = pipelines?.live ?? null
