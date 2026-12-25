@@ -1,5 +1,6 @@
 import { glacialGroves } from '../../../../shared/previewParams'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { nearCavern } from '../caves/cavernLayout'
 import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { archPierPositions } from '../archLayout'
@@ -106,8 +107,15 @@ export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
  * Returns an empty list immediately on any non-Glacial world.
  */
 export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
+  return drain(glacialFloraPlanSteps(sampler))
+}
+
+/** `planGlacialFlora`, a few rows at a time (#866). */
+export function* glacialFloraPlanSteps(sampler: HeightSampler): Generator<SliceStep, PlacedGlacialPlant[]> {
   const data = sampler.data
   if (!isGlacialWorld(data)) return []
+  // Read once: a room's setting may arrive between two pieces, and half a plan of each is neither.
+  const groves = glacialGroves.value >= 0.5
 
   const size = data.size
   const half = size * 0.5
@@ -229,6 +237,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const treeSpacing = 12
   const treeCells = Math.floor(size / treeSpacing)
   for (let cz = 0; cz < treeCells; cz++) {
+    if ((cz & 15) === 15) yield
     for (let cx = 0; cx < treeCells; cx++) {
       const h = hash2(cx, cz, seed)
       const x = -half + (cx + 0.16 + 0.68 * unit(h)) * treeSpacing
@@ -280,6 +289,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const flowerSpacing = 11
   const flowerCells = Math.floor(size / flowerSpacing)
   for (let cz = 0; cz < flowerCells; cz++) {
+    if ((cz & 15) === 15) yield
     for (let cx = 0; cx < flowerCells; cx++) {
       const h = hash2(cx, cz, seed ^ 0x4c4f5455) // 'LOTU'
       const x = -half + (cx + 0.15 + 0.7 * unit(h)) * flowerSpacing
@@ -340,7 +350,8 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   }
   // Groves (#1056). The grid plan above is today's, and its total is the budget: the same plants,
   // gathered. Nothing below can plant more than `budget`, whatever GLACIAL_GROVE is tuned to.
-  if (glacialGroves.value >= 0.5) {
+  if (groves) {
+    yield
     const G = GLACIAL_GROVE
     const budget = out.length
     out.length = 0
@@ -446,6 +457,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     // Each grove's share of the budget follows its ground and its area. The shares never sum past it.
     const quotas = groveQuotas(sites, Math.floor(budget * G.fill))
     for (let g = 0; g < sites.length; g++) {
+      if ((g & 7) === 0) yield
       const quota = quotas[g]
       if (quota <= 0) continue
       // Most places end as nothing: they fall outside a lobe, lose to the thinning rim, find bad
@@ -466,6 +478,6 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   }
   const plants = out.concat(yard.slice(0, GLACIAL_MAX_PLANTS - out.length))
   // Where a root shows its underside no ice tree stands (#1056). Taken out of the finished layout, so nothing else moves.
-  return glacialGroves.value < 0.5 ? plants
+  return !groves ? plants
     : plants.filter((p) => p.kind !== 'bristlecone' || rootSlope(sampler, p.x, p.z, ROOT_SPREAD * p.girth) < TREE_STEEP)
 }

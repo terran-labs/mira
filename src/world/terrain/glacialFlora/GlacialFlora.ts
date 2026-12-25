@@ -5,6 +5,7 @@ import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
+import type { SliceStep } from '../../../core/sliced'
 import { applyCurve } from '../../curve'
 import { shadowQuality } from '../../sky/skyParams'
 import {
@@ -21,7 +22,7 @@ import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
 import { applyGlacialLight, createGlacialFloraMaterial, glacialFoot } from './glacialMaterial'
-import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
+import { glacialFloraPlanSteps, isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { BRISTLECONE_TRUNK } from './plantFootprints'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
@@ -271,6 +272,20 @@ export class GlacialFlora implements System {
     this.planned = undefined
     if (this.stats.active) this.restart()
     return true
+  }
+
+  /** `plan`, made a few rows at a time (#866). It is laid out by the switch as it stood at the start, and remembers
+   * that: a room's own setting that comes between two pieces is then a change like any other (`layoutChanged`). */
+  *planSteps(): Generator<SliceStep, readonly PlacedGlacialPlant[]> {
+    if (this.planned) return this.planned
+    const groves = glacialGroves.value
+    const plants = yield* glacialFloraPlanSteps(this.sampler)
+    // Somebody who needed them at once has them already, and holds that list.
+    if (!this.planned) {
+      this.plannedGroves = groves
+      this.planned = plants
+    }
+    return this.planned
   }
 
   get sharedMaterial(): THREE.MeshStandardNodeMaterial | null {
