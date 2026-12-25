@@ -9,6 +9,8 @@ import type { Terrain } from '../world/Terrain'
 import { currentHour } from '../world/sky/dayCycle'
 import { normalizeCameraMode } from './cameraModes'
 import { headingOf, reseatPosition } from './worldEntry'
+import { isIcePlace, type IcePlace } from '../world/terrain/floes/place'
+import { clearOfRocks } from '../world/terrain/rockClearance'
 import { clearOfTrees } from '../world/terrain/treeClearance'
 
 export const RESUME_KEY = 'mira.resume.v1'
@@ -21,6 +23,8 @@ export interface ResumeSnapshot {
   world: Record<string, ParamValue>
   kind: VehicleKind; colors: { body: string; accent: string; trim?: string }
   p: number[]; q: number[]; v: number[]; w: number[]
+  /** Where on a drifting ice slab the vehicle rested (#1019): by the time it is back, `p` may be open water. */
+  ice?: IcePlace
   wingsOpen: boolean; special: boolean; zorbed?: boolean; cameraMode: number; timeOfDay: number
 }
 import { canonicalRoom, isDefaultRoom, roomFromQuery } from './roomAddress'
@@ -45,6 +49,7 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
     // The trim (issue 529) is optional: a snapshot from before it, or a malformed one, keeps gloss black.
     if (s.colors.trim !== undefined && !color(s.colors.trim)) delete s.colors.trim
     if (!vector(s.p, 3, 1e6) || !vector(s.q, 4, 1) || Math.abs(Math.sqrt(s.q[0] * s.q[0] + s.q[1] * s.q[1] + s.q[2] * s.q[2] + s.q[3] * s.q[3]) - 1) > 0.01 || !vector(s.v, 3, 500) || !vector(s.w, 3, 100)) return null
+    if (s.ice !== undefined && !isIcePlace(s.ice)) delete s.ice
     if (typeof s.wasHost !== 'boolean' || typeof s.wingsOpen !== 'boolean' || typeof s.special !== 'boolean') return null
     if (s.zorbed !== undefined && typeof s.zorbed !== 'boolean') return null
     if (!finite(s.cameraMode) || s.cameraMode < 0 || s.cameraMode > 4 || !finite(s.timeOfDay) || s.timeOfDay < 0 || s.timeOfDay > 24) return null
@@ -140,6 +145,10 @@ export function safeResumePosition(saved: ResumeSnapshot, terrain: ResumeGround)
 export function groundRoseOver(saved: ResumeSnapshot, terrain: ResumeGround): boolean {
   return saved.p[1] < savedGround(saved, terrain) + 0.2
 }
+/** The pose to resume in: where the slab it rested on has taken it, if that slab is in this world, else the pose as saved. */
+export function resumePose(saved: ResumeSnapshot, terrain: Pick<Terrain, 'icePose'>): Pick<ResumeSnapshot, 'p' | 'q' | 'v' | 'w'> {
+  return (saved.ice && terrain.icePose?.(saved.ice)) || saved
+}
 interface ResumeNetwork { connected: boolean; isHost: boolean; lastKnownHost?: boolean; setProfile?(profile: { colors: { body: string; accent: string; trim?: string } }): void }
 interface ResumeOptions {
   game: Game; terrain: Terrain; player: Vehicle; room: string; saved: ResumeSnapshot | null
@@ -182,7 +191,7 @@ export class ResumeSession implements System {
   canRestore(): boolean {
     const o = this.options
     const saved = o.saved
-    return !this.settled && resumesHere(saved, this.currentRoom(), o.player.kind) && safeResumePosition(saved, o.terrain)
+    return !this.settled && resumesHere(saved, this.currentRoom(), o.player.kind) && safeResumePosition({ ...saved, ...resumePose(saved, o.terrain) }, o.terrain)
   }
   private snapshotInitialWorld(): void {
     const o = this.options
@@ -203,21 +212,27 @@ export class ResumeSession implements System {
     this.snapshotInitialWorld()
     const s = o.saved
     if (s && restore) {
-      const q = new Quaternion(...s.q).normalize()
+      const at = resumePose(s, o.terrain)
+      const q = new Quaternion(...at.q).normalize()
       const heading = headingOf(q), seat = (x: number, z: number) => reseatPosition({ x, y: s.p[1], z }, o.terrain, o.player.restHeight())
+      // Its ice slab first (#1019): what now stands on the saved spot is not where that slab has drifted to.
+      const ashore = at === s
       // The same spot on the new surface, upright, still and facing the same way, as after a rebuild in play.
-      const raised = groundRoseOver(s, o.terrain) ? seat(s.p[0], s.p[2]) : null
+      const raised = ashore && groundRoseOver(s, o.terrain) ? seat(s.p[0], s.p[2]) : null
       // A tree planted on the spot since (#1044): the shortest way out of it, set down the same way.
       // Null for a spot clear of trees, which then comes back exactly as it was saved.
-      const beside = clearOfTrees(o.player.body, o.terrain, raised ?? { x: s.p[0], y: s.p[1], z: s.p[2] }, raised ? uprightAt(heading) : q, heading, seat)
-      const stood = beside ?? raised
+      const beside = ashore ? clearOfTrees(o.player.body, o.terrain, raised ?? { x: s.p[0], y: s.p[1], z: s.p[2] }, raised ? uprightAt(heading) : q, heading, seat) : null
+      // A meadow rock grown over the spot (#1239): beside it, on the open ground. Null outside every rock.
+      const aside = ashore ? clearOfRocks(o.player.body, o.terrain, beside ?? raised ?? { x: s.p[0], y: s.p[1], z: s.p[2] }, heading,
+        (x, z) => reseatPosition({ x, z }, o.terrain, o.player.restHeight())) : null
+      const stood = aside ?? beside ?? raised
       if (stood) {
         o.player.teleport(new Vector3(stood.x, stood.y, stood.z), heading)
       } else {
-        o.player.teleport(new Vector3(...s.p))
+        o.player.teleport(new Vector3(...at.p))
         o.player.body.setRotation(q, true)
-        o.player.body.setLinvel(new Vector3(...s.v), true)
-        o.player.body.setAngvel(new Vector3(...s.w), true)
+        o.player.body.setLinvel(new Vector3(...at.v), true)
+        o.player.body.setAngvel(new Vector3(...at.w), true)
       }
       // Reset both interpolation endpoints to the restored pose.
       o.player.postPhysics(0); o.player.postPhysics(0)
@@ -281,7 +296,7 @@ export class ResumeSession implements System {
       version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
       entrySeed,
       wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: this.world,
-      kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w,
+      kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w, ice: o.terrain.icePlace?.(o.player) ?? undefined,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),
       cameraMode: normalizeCameraMode(Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
     }

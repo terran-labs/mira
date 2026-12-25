@@ -97,7 +97,7 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
 export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST): Generator<SliceStep, CastHandle | undefined> {
   const suited = cast.filter(family => family.matches(ctx.data))
   if (!suited.length) return undefined
-  const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear)
+  const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear, ctx.plants)
   let here: WorldFaunaContext = { ...ctx, arrival }
   const mounted = new Map<CastFamily, CastMember>()
   let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined, goats: MountainGoatsHandle | undefined, whole = false

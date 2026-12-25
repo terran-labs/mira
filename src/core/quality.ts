@@ -194,15 +194,24 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'fauna.residentMid': [14, 20, 32, 55, 70, 90],
   // Mountain goats of the nearest band (issue 820): fewer goats at the lowest levels, never plainer ones.
   'fauna.goatsDrawn': [2, 3, 4, 4, 4, 4],
+  // The Badlands' plants (#864, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
+  'flora.badlandsTriangles': [12000, 18000, 45000, 85000, 130000, 180000],
+  'flora.badlandsReach': [0.5, 0.6, 0.8, 1, 1.15, 1.3],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
+  // Ice floes (src/world/terrain/floes, issue 1019): every floe is drawn at every level, because a
+  // vehicle can hit it; these choose which of its three builds. Minimal and Low never draw the near one.
+  'water.floeNear': [0, 0, 60, 120, 200, 300],
+  'water.floeMid': [120, 160, 240, 400, 600, 900],
   'water.whaleSharkFar': [220, 220, 260, 320, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0.34, 1, 1, 1],
-  // The whales' sky floor (issue 1089, src/world/seabed/skyFloor/): none at Minimal; the horizon
-  // ring alone at Low, the whole coral chart from Medium. Three opaque instanced draws at most.
+  // The whales' sky floor (issue 1089, src/world/seabed/skyFloor/): the centre stone alone at Minimal;
+  // the horizon ring as well at Low, the whole coral chart from Medium. Five draws at most, and one
+  // for the lights that rise from the centre stone, which lead there at every level.
   'water.skyFloor': [0, 1, 1, 1, 1, 1],
   'water.skyFloorDetail': [0, 0, 1, 1, 1, 1],
+  'water.skyFloorLights': [100, 140, 180, D, D, D],
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
@@ -376,9 +385,18 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
   'terrain.marsPebbleShare': [0, 0, 0.5, 0.7, 1, 1],
   'terrain.marsPebbleBudget': [0, 0, 600, 1200, 2400, 3600],
+  // The native plants of Fire's obsidian country (issue 864, src/world/terrain/obsidianFlora/): how far and how many triangles.
+  'flora.obsidianReach': [60, 80, 110, 140, 170, 200],
+  'flora.obsidianBudget': [12000, 25000, 45000, 90000, 130000, 180000],
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
+  // Cave glow worms (issue 1003, src/world/terrain/caves/glowWorms/): the share of a colony's lights
+  // drawn, the share of their silk drawn, and whether still water reflects them.
+  // Counts and visibility only: a change of level builds nothing.
+  'gfx.glowWormShare': [0.25, 0.35, 0.6, 0.8, D, D],
+  'gfx.glowWormSilk': [0, 0, 0.6, D, D, D],
+  'gfx.glowWormMirror': [0, 0, D, D, D, D],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
@@ -388,6 +406,10 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * and introduces volumetric raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
+  // as on a desktop (half the picture is in the water), with less silk.
+  'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],
+  'gfx.glowWormSilk': [0, 0, 0.6, 0.6, 0.8, D],
   // The full arrival cost a phone at High 2.2 ms a frame under 4x CPU throttling; its light on the
   // ground is one added quad, so a phone's arrival no longer stands in an unlit patch (#1029).
   'materialize.detail': [0, 1, 1, 1, 1, 1],
@@ -402,13 +424,18 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
   'fauna.residentNear': [0, 0, 0, 8, 12, 16],
   'fauna.residentMid': [10, 14, 20, 30, 42, 55],
+  'flora.badlandsTriangles': [8000, 14000, 24000, 36000, 60000, 90000],
+  'flora.badlandsReach': [0.45, 0.5, 0.6, 0.75, 0.9, 1],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
+  'water.floeNear': [0, 0, 0, 60, 120, 200],
+  'water.floeMid': [100, 120, 160, 240, 400, 600],
   'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
   'water.skyFloor': [0, 0, 1, 1, 1, 1],
   'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
+  'water.skyFloorLights': [80, 110, 140, 180, D, D],
   // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
   // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
   'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
@@ -497,6 +524,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
+  'flora.obsidianReach': [50, 60, 80, 110, 140, 170],
+  'flora.obsidianBudget': [8000, 14000, 25000, 40000, 70000, 110000],
 }
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)

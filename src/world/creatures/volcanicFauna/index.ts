@@ -20,7 +20,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
-import { planVolcanic, TORTOISE_SIZE } from './plan'
+import { planVolcanicSteps, TORTOISE_SIZE } from './plan'
 import { newFamilyPose, volcanicPose, type FamilyPose, type Visitor } from './pose'
 
 const cosmetic = { scope: 'client' as const, group: 'World: Animals', default: 1, step: .05 }
@@ -69,7 +69,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const { game, sampler, data } = ctx
   const { scene, camera } = game
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plan = planVolcanic(data, land, worldLavaAltitude.value, ctx.clear, ctx.arrival, ctx.plants)
+  const plan = yield* planVolcanicSteps(data, land, worldLavaAltitude.value, ctx.clear, ctx.arrival, ctx.plants)
   if (!plan) return { update() {}, dispose() {} }
   yield
   const group = plan.groups[0], home = group.stops[0], firstSight = ctx.arrival?.firstSight('basalt tortoises') ?? 0
