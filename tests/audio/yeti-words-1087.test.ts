@@ -139,10 +139,10 @@ it('articulates distinct words even at identical timing and pitch, with a separa
 })
 
 it('never steps back in time inside a word, however short, so no sound jumps', () => {
-  for (const meaning of [...YETI_MEANINGS, 'one']) for (const kind of ['call', 'reply'] as const) for (const duration of [.5, .67, .86]) {
-    const voice = graph({ meaning, kind, duration })
+  for (const meaning of [...YETI_MEANINGS, 'one']) for (const kind of ['call', 'reply'] as const) for (const duration of [.5, .67, .86]) for (const size of [0, .44, 1.2]) {
+    const voice = graph({ meaning, kind, duration, size })
     const times = voice.schedule.filter((_, i) => i % 2 === 1)
-    expect(times.every((time, i) => i === 0 || time >= times[i - 1]), `${meaning} ${kind} ${duration}`).toBe(true)
+    expect(times.every((time, i) => i === 0 || time >= times[i - 1]), `${meaning} ${kind} ${duration} ${size}`).toBe(true)
     voice.stop()
   }
 })
