@@ -45,17 +45,19 @@ const unit = (h: number) => (h >>> 0) / 4294967296
  */
 export const GLACIAL_GROVE = {
   /** One grove at most in each cell of this side, metres. */
-  spacing: 110,
+  spacing: 49,
   /** The share of cells that may hold a grove. The rest are open ice. */
-  share: 0.7,
-  minRadius: 22,
-  maxRadius: 60,
+  share: 0.84,
+  minRadius: 8,
+  maxRadius: 15,
+  /** Leave open snow around even the most sheltered patch. */
+  maxPlants: 6,
   /** Places a cell tries for its heart. */
-  tries: 6,
+  tries: 2,
   /** The least ground a grove settles for (see `suit` below). */
-  floor: 0.1,
+  floor: 0.14,
   /** The share of today's total the groves take, and the share left for plants that stand alone. */
-  fill: 0.82,
+  fill: 0.86,
   lonerFill: 0.04,
   /** The most places one grove tries, however large its share. */
   mostTries: 900,
@@ -384,8 +386,8 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     }
     // How much the ground invites a grove's heart: a lee side, a hollow, a bench under a ridge,
     // a bank, the glacier's edge. Level open ice with none of them scores under the floor.
+    // Dry shelves beyond the central island can hold camps and foraging grounds too.
     const suit = (x: number, z: number): number => {
-      if (x * x + z * z > reachSq) return 0
       const y = sampler.heightAt(x, z)
       if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + 0.6 || y > flowerCeiling) return 0
       groundHabitat(heightAt, x, z, 14, windX, windZ, habitat)
@@ -398,7 +400,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     const spacing = new GroveSpacing(size)
     const tree = (x: number, z: number, scale: number, roll: number): boolean => {
       const y = sampler.heightAt(x, z)
-      if (x * x + z * z > reachSq || y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + 0.6 || y > bristleCeiling) return false
+      if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + 0.6 || y > bristleCeiling) return false
       // Room first: it is the cheapest test and, in a grove's heart, the commonest refusal.
       const girth = scale * lerp(0.88, 1.14, unit(hash2(roll, 12, groveSeed)))
       if (!spacing.fits(x, z, 2.4 * girth)) return false
@@ -412,7 +414,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     }
     const flower = (x: number, z: number, roll: number): boolean => {
       const y = sampler.heightAt(x, z)
-      if (x * x + z * z > reachSq || y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling) return false
+      if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling) return false
       const bell = unit(hash2(roll, 21, groveSeed)) < 0.42
       const grown = unit(hash2(roll, 23, groveSeed))
       const scale = bell ? 0.73 + 0.47 * grown : lerp(0.8, 1.38, grown)
@@ -430,6 +432,8 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     }
     const plant = (p: GrovePoint): boolean => {
       const pick = unit(hash2(p.roll, 31, groveSeed))
+      // A gentle snow shelf gets a low flowering patch, keeping the horizon open.
+      if (sampleGlacialField(p.x, p.z, size, phases) > .9 && sampler.normalAt(p.x, p.z, n).y > .99) return flower(p.x, p.z, p.roll)
       // The heart: the grove's old trees, the largest nearest the middle.
       if (p.rim < G.heart) return tree(p.x, p.z, lerp(1.34, 1.02, p.rim / G.heart) * lerp(0.94, 1.04, unit(hash2(p.roll, 32, groveSeed))), p.roll)
       // Most of a grove stands inside six tenths of its radius: the rim is reached by then.
@@ -446,7 +450,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     // Each grove's share of the budget follows its ground and its area. The shares never sum past it.
     const quotas = groveQuotas(sites, Math.floor(budget * G.fill))
     for (let g = 0; g < sites.length; g++) {
-      const quota = quotas[g]
+      const quota = Math.min(G.maxPlants, quotas[g])
       if (quota <= 0) continue
       // Most places end as nothing: they fall outside a lobe, lose to the thinning rim, find bad
       // ground or, in the crowded heart, stand too close to a plant already there.
