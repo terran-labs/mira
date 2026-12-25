@@ -10,6 +10,7 @@
  * All motion is pure, deterministic on the shared room clock (`dayNow`), calm, and non-violent:
  * zero fear, flinch, or teleport states.
  */
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { FaunaFrame } from './species'
 import type { Ground } from './sculpt'
 
@@ -69,6 +70,91 @@ export interface FreshwaterHabitatAnchors {
   readonly underwaterCaves?: readonly Vec3XYZ[]
 }
 
+interface ShoreSurvey {
+  seed: number
+  clear(x: number, z: number, r: number): boolean
+  bare(x: number, z: number, r: number): boolean
+  grassy(x: number, z: number): boolean
+}
+
+interface OtterHome extends Vec2XZ {
+  radius: number
+  bank?: OtterBank
+}
+
+interface OtterBank extends Vec3XYZ {
+  /** Heading along the crest. Turn over the shoulder into the water on the way down. */
+  yaw: number
+  roll: number
+}
+
+/** Find firm ground once per pair. Search from the existing log, so a deep lake
+ * without a gentle shore within swimming distance keeps the whole water routine. */
+function* findOtterBank(home: Vec2XZ, water: number, land: Ground, survey: ShoreSurvey,
+  lodges: readonly BeaverLodgeAnchor[], perch?: Vec2XZ): Generator<SliceStep, OtterBank | undefined> {
+  const start = (survey.seed * .61803398875 % 1) * TAU
+  let shelf: OtterBank | undefined
+  // Keep the original dry-shore search first. If nothing fits, a second
+  // pass between rays can find a narrow shelf on the next terrain face.
+  for (let ray = 0; ray < 96; ray++) {
+    if (ray >= 48 && shelf) break
+    if (ray % 4 === 0) yield
+    const angle = start + (ray % 48 + (ray >= 48 ? .5 : 0)) * TAU / 48
+    const dx = Math.cos(angle), dz = Math.sin(angle)
+    for (let d = 3; d <= 18;) {
+      const x = home.x + dx * d, z = home.z + dz * d
+      const y = land(x, z)
+      if (!Number.isFinite(y) || y > water + .28) break
+      // Cross deep water cheaply. Only a narrow strip of shore has room
+      // for the feet and belly to rest on the same ground triangle.
+      d += y < water - .62 ? 1.05 : y < water - .15 ? .15 : .09
+      const wet = y < water
+      if (wet) {
+        // Revised Alpine turf can run to the very edge. A shallow ledge
+        // with dry land immediately behind it lets the pair brace there.
+        if (shelf || y < water - .1 || y > water - .06) continue
+      } else if (y < water + .065) continue
+      const gx = (land(x + .25, z) - land(x - .25, z)) * 2
+      const gz = (land(x, z + .25) - land(x, z - .25)) * 2
+      const grade = Math.hypot(gx, gz)
+      if (!(grade <= .3 && dx * gx + dz * gz > .045)) continue
+      const ux = gz / grade, uz = -gx / grade
+      if (wet && !(land(x - uz * .7, z + ux * .7) > water)) continue
+      if (perch && Math.hypot(x - perch.x, z - perch.z) < 2) continue
+      if (lodges.some(l => Math.hypot(x - l.lodgeCenter.x, z - l.lodgeCenter.z) < l.lodgeRadius + 3)) continue
+      if (!survey.clear(x, z, 1.1) || !survey.bare(x, z, 1.1)) continue
+      // The arc offsets the animal along the contour. Measuring across the
+      // line to the log instead can look uphill into grass it never reaches.
+      let usable = true
+      for (let k = 0; k <= 6 && usable; ++k) {
+        const u = x - dx * k * .5, v = z - dz * k * .5
+        const h = land(u, v)
+        if (!(h <= y + .03 && h >= y - .23 * k) || (k === 6 && h > water - .2)
+          || !survey.bare(u, v, 1.35) || !survey.clear(u, v, 1.35)) usable = false
+        for (let j = -2; j <= 2 && usable; ++j) {
+          if (survey.grassy(u + ux * j * .5, v + uz * j * .5)) usable = false
+        }
+      }
+      if (!usable) continue
+      // Local X points along the shore, local Z uphill. Reject ridges and
+      // hollows under the paws rather than balancing on one foot.
+      for (let i = -8; i <= 5 && usable; i++) {
+        for (let j = -2; j <= 2; j++) {
+          const a = i * .1, b = j * .09
+          const h = land(x + ux * a - uz * b, z + uz * a + ux * b)
+          if (!(Math.abs(h - y - b * grade) < (i < -4 ? .018 : .0016))) usable = false
+        }
+      }
+      if (usable) {
+        const bank = { x, y, z, yaw: Math.atan2(-uz, ux), roll: -Math.atan(grade) }
+        if (!wet) return bank
+        shelf = bank
+      }
+    }
+  }
+  return shelf
+}
+
 /** Resolved habitat used internally by worldFauna after filling deterministic defaults if needed. */
 export interface ResolvedFreshwaterHabitat {
   readonly waterY: number
@@ -76,7 +162,7 @@ export interface ResolvedFreshwaterHabitat {
   readonly beaverLodges: readonly BeaverLodgeAnchor[]
   readonly lodgeInterior?: Vec3XYZ
   readonly sunkenLogs: readonly SunkenLogAnchor[]
-  readonly otterHome?: { x: number; z: number; radius: number }
+  readonly otterHome?: OtterHome
   readonly turtleBask?: { x: number; y: number; z: number; yaw: number; waterDirX: number; waterDirZ: number }
   readonly turtleGlide?: { x: number; z: number; radius: number }
   readonly loonHome?: { x: number; z: number; radius: number }
@@ -223,12 +309,17 @@ function validLodge(l: BeaverLodgeAnchor | undefined): l is BeaverLodgeAnchor {
  * Resolve freshwater habitat anchors from optional scenery-provided anchors, falling back
  * deterministically to basin-frame lake sites so every Alpine world is richly inhabited.
  */
-export function resolveFreshwaterHabitat(
+export function resolveFreshwaterHabitat(...args: Parameters<typeof freshwaterHabitatSteps>): ResolvedFreshwaterHabitat {
+  return drain(freshwaterHabitatSteps(...args))
+}
+
+export function* freshwaterHabitatSteps(
   land: Ground,
   frame: FaunaFrame,
   swimCenter: Vec2XZ | undefined,
   supplied?: FreshwaterHabitatAnchors,
-): ResolvedFreshwaterHabitat {
+  shore?: ShoreSurvey,
+): Generator<SliceStep, ResolvedFreshwaterHabitat> {
   const frameWaterY = frame.waterY ?? (frame.lake as { waterY?: number }).waterY
   const waterY = supplied?.waterY !== undefined && Number.isFinite(supplied.waterY)
     ? supplied.waterY
@@ -270,7 +361,7 @@ export function resolveFreshwaterHabitat(
 
   // River otter play zone: wide open deep water around a sunken log or deep lake pocket
   // (6.8 m clearance radius keeps corkscrew figure-8 loops cleanly off steep underwater banks).
-  let otterHome: { x: number; z: number; radius: number } | undefined
+  let otterHome: OtterHome | undefined
   const deepLog = logs.find(l => (l.start.y + l.end.y) * 0.5 < waterY - 0.9)
   if (deepLog) {
     const mx = (deepLog.start.x + deepLog.end.x) * 0.5
@@ -360,6 +451,12 @@ export function resolveFreshwaterHabitat(
   )
   const loonHome = loonSpot ? { x: loonSpot.x, z: loonSpot.z, radius: frame.lake.radius < 60 ? 5.5 : 9.0 } : undefined
 
+  // This optional outing never competes with lake residents for their homes.
+  if (otterHome && shore) {
+    const bank = yield* findOtterBank(otterHome, waterY, land, shore, beaverLodges, turtleBask)
+    if (bank) otterHome = { ...otterHome, bank }
+  }
+
   return {
     waterY,
     beaverLodge: rawLodge,
@@ -386,8 +483,10 @@ export interface AquaticPose {
   pace: number
   /** 0..1 calm basking or back-floating rest posture. */
   rest: number
-  /** 0..1 playful barrel-roll / back-float / peering highlight. */
+  /** 0..1 barrel roll, back float, basking stretch or peering. */
   play: number
+  /** Otter only. Seconds from the push off the bank, zero on ordinary circuits. */
+  slideTime?: number
   /** False when calmly tucked out of sight inside the beaver lodge tunnel. */
   visible: boolean
 }
@@ -498,6 +597,70 @@ export interface CuriousUnderwaterGuest {
   readonly share?: number
 }
 
+const angleNear = (axis: number, yaw: number) => yaw + TAU * Math.round((axis - yaw) / TAU)
+
+/** On every third circuit, follow a single curved track out of the lake,
+ * stop across the slope, then follow its tangent down into the water again.
+ * Only the room clock drives this. A visitor can turn the head, never start a slide. */
+function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, scale: number,
+  swimAxis: number, pose: AquaticPose) {
+  const approach = local < 20
+  const sincePush = local - 25
+  const distance = approach ? (20 - local) / 19 : sincePush / 18
+  const u = clamp(distance, 0, 1)
+  const p = (approach ? -1 : 1) * u * smooth01(u * 9)
+  const across = Math.cos(bank.yaw), along = -Math.sin(bank.yaw)
+  const dx = home.x - bank.x, dz = home.z - bank.z
+  // The sideways stroke carries the animal through the turn. It brakes on
+  // its forepaws before the pause, and comes down the other side head first.
+  // The peak offset of this cubic is 96 cm, inside the surveyed metre.
+  const arc = 2.5 * p * (1 - p * p)
+  const tangent = 2.5 * (1 - 3 * p * p)
+  const x = bank.x + p * p * dx + arc * across
+  const z = bank.z + p * p * dz + arc * along
+  const vx = 2 * p * dx + tangent * across
+  const vz = 2 * p * dz + tangent * along
+  const yaw = Math.atan2(-vz, vx)
+  const blend = 1 - smooth01((u - .72) / .28)
+  if (!blend) return
+  pose.x = lerp(pose.x, x, blend)
+  pose.z = lerp(pose.z, z, blend)
+  // A shortest turn chosen afresh each frame reverses when the two paths
+  // point opposite ways. Unwrap each tangent about its own fixed axis.
+  // The figure eight never heads directly away from its cross-log axis,
+  // and each half of the bank arc stays on one side of the contour.
+  const shoreAxis = angleNear(swimAxis, bank.yaw + (approach ? -.5 : .5) * Math.PI)
+  pose.yaw = lerp(angleNear(swimAxis, pose.yaw), angleNear(shoreAxis, yaw), blend)
+
+  const bed = land(pose.x, pose.z)
+  const lift = (.096 * scale + .002) / Math.cos(bank.roll)
+  const afloat = smooth01((bank.y - bed - .18) / .54)
+  const brace = (1 - afloat) * blend
+  const reach = Math.abs(p)
+  const forward = Math.cos(pose.yaw), side = -Math.sin(pose.yaw)
+  const heading = pose.yaw - bank.yaw
+  const slope = -Math.tan(bank.roll)
+  const pitch = Math.atan(slope * -Math.sin(heading) * Math.cos(bank.roll))
+  const roll = Math.atan(-slope * Math.cos(heading))
+  // Support the whole length on the way up and over a convex lip.
+  const front = land(pose.x + .36 * forward, pose.z + .36 * side)
+  const tail = land(pose.x - .73 * forward, pose.z - .73 * side)
+  const rise = Math.tan(pitch) / Math.cos(roll)
+  const floor = Math.max(bed, front - .36 * rise, tail + .73 * rise - .045)
+  const running = smooth01(reach * 10)
+  const clearance = lift + running * .017 + afloat * .30
+  // Ease out the extra tail clearance with the rest of the visit. The
+  // swimming loop has its own bed clearance at either end of the curve.
+  const supported = floor + clearance
+  pose.y = lerp(pose.y, supported, pose.y < supported ? blend : brace)
+  pose.pitch = lerp(pose.pitch, pitch, brace)
+  pose.roll = lerp(pose.roll, roll, brace)
+  pose.pace = lerp(pose.pace, .65 * running, blend)
+  pose.play = lerp(pose.play, approach ? running : 0, blend)
+  pose.slideTime = Math.max(0, sincePush)
+  pose.submerged = 1 - brace
+}
+
 /**
  * Evaluate a river otter's deterministic aquatic dance:
  * - Sinuous underwater corkscrew figure-8 around sunken logs / deep water (`roll` barrel rolls)
@@ -505,7 +668,7 @@ export interface CuriousUnderwaterGuest {
  * - Gentle curious underwater curve toward a patient diving player (`guest`)
  */
 export function evaluateRiverOtterPose(
-  home: { x: number; z: number; radius: number },
+  home: OtterHome,
   log: SunkenLogAnchor | undefined,
   land: Ground,
   surface: Ground,
@@ -521,7 +684,9 @@ export function evaluateRiverOtterPose(
   const cycleLen = 44
   const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
   // Back-floating calm spell from 25 s to 37 s; sinuous underwater corkscrew swim otherwise.
-  const backFloat = smooth01((localT - 25) / 2.4) * (1 - smooth01((localT - 35.5) / 2.2))
+  const round = Math.floor((safeT + safePhase) / cycleLen) % 3
+  const bank = round === 1 ? home.bank : undefined
+  const backFloat = bank ? 0 : smooth01((localT - 25) / 2.4) * (1 - smooth01((localT - 35.5) / 2.2))
 
   // Lemniscate / figure-8 loop aligned with the sunken log axis when present.
   let ax = 1, az = 0
@@ -559,15 +724,18 @@ export function evaluateRiverOtterPose(
   const safeSwimY = Math.max(fY + 0.38, Math.min(sY - 0.42, sY - swimDepth))
   const floatY = sY - 0.06
   let y = lerp(safeSwimY, floatY, backFloat)
-  let dy = Math.cos(theta * 2.0 + 0.8) * 0.55 * 0.48 * (1 - backFloat)
+  const dy = -Math.cos(theta * 2.0 + 0.8) * 0.55 * 0.48 * (1 - backFloat)
 
   // Curious underwater visit: if a patient player is underwater nearby, curve smoothly past them!
   let curiousBlend = 0
-  if (guest && Number.isFinite(guest.x + guest.y + guest.z) && backFloat < 0.25) {
+  if (!bank && guest && Number.isFinite(guest.x + guest.y + guest.z) && backFloat < 0.25) {
     const gx = guest.x - x, gz = guest.z - z
     const gd = Math.hypot(gx, gz)
     if (gd > 2.2 && gd < 14) {
-      curiousBlend = (guest.share ?? 1) * smooth01((14 - gd) / 5) * smooth01((gd - 2.2) / 1.8) * (1 - backFloat * 4)
+      // A visitor can draw the swimmer several metres off its loop. Give
+      // it time to rejoin before the shore trip and peel away afterwards.
+      const freedom = home.bank ? smooth01((round === 0 ? cycleLen - localT : localT) / 4) : 1
+      curiousBlend = freedom * (guest.share ?? 1) * smooth01((14 - gd) / 5) * smooth01((gd - 2.2) / 1.8) * (1 - backFloat * 4)
       // Orbit calmly at 2.9 m beside the diving vehicle's canopy.
       const orbitA = safeT * 0.48 + safePhase
       const targetX = guest.x + Math.cos(orbitA) * 2.9
@@ -589,9 +757,8 @@ export function evaluateRiverOtterPose(
   // Sinuous corkscrew barrel roll during mid-dive stretches (two playful rolls per 44 s cycle).
   const rollWindowA = smooth01((localT - 5.5) / 0.8) * (1 - smooth01((localT - 10.5) / 0.8))
   const rollWindowB = smooth01((localT - 16.0) / 0.8) * (1 - smooth01((localT - 21.0) / 0.8))
-  const corkscrew = Math.max(rollWindowA, rollWindowB) * (1 - backFloat)
-  // The lean of its round fades as a barrel roll begins and comes back as it ends. A whole turn more or less is the same.
-  const rollAngle = Math.sin(theta * 2) * 0.35 * (1 - backFloat) * (1 - corkscrew)
+  const corkscrew = bank ? 0 : Math.max(rollWindowA, rollWindowB) * (1 - backFloat)
+  const rollAngle = Math.sin(theta * 2) * .35 * (1 - corkscrew)
     + (corkscrew ? TAU * smooth01((localT < 13 ? localT - 5.5 : localT - 16.0) / 5.0) : 0)
 
   out.x = x
@@ -604,7 +771,9 @@ export function evaluateRiverOtterPose(
   out.pace = clamp(aSpeed / 0.24 * (0.75 + 0.25 * (1 - backFloat)), 0.12, 1)
   out.rest = backFloat
   out.play = Math.max(corkscrew, backFloat * 0.85, curiousBlend)
+  out.slideTime = 0
   out.visible = true
+  if (bank) visitBank(bank, home, land, localT, safeScale, Math.atan2(ax, az), out)
   return out
 }
 

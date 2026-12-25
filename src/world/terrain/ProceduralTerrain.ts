@@ -9,7 +9,7 @@ import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
 import { publishLandHulls } from './landParting'
 import * as THREE from 'three/webgpu'
-import { params, worldSeed } from '../../../shared/params'
+import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { meetReply, type MeetGround, type MeetReply } from '../creatures/meet'
@@ -130,6 +130,7 @@ import { castSteps, hasCast, type CastHandle } from '../creatures/cast'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import type { WorldPlant } from '../creatures/plantClearance'
 import { hasGlacialBasin } from './worldTraits'
+import { faunaGround } from './faunaGround'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
@@ -406,6 +407,8 @@ export class ProceduralTerrain implements Terrain {
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: !reserved.length ? clear : (x, z, r) => clear(x, z, r) &&
         reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2),
+      bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
+      ...faunaGround(this.sampler, worldLavaAltitude.value),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       garden: this.grottos,
