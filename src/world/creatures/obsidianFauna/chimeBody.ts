@@ -105,6 +105,64 @@ function fitBeads(g: THREE.BufferGeometry, center: THREE.Vector3, beads: THREE.V
 
 function beadRadius(i: number) { return .036 + .005 * Math.cos(Math.PI * 2 * i / 9) }
 
+// Cut the back diagonally from nape to tail. On each section find the
+// lowest arch that clears every triangle, including the outside of the
+// thighs. The same pattern is fitted once for all three detail levels.
+function ashCloth(h: number, w: number, start: number) {
+  const sections = 19
+  const rows = Array.from({ length: sections }, (_, i) => {
+    const t = i / (sections - 1)
+    const span = .087 + w * (.9*smooth(t,0,.39) - .39*smooth(t,.64,1))
+    return [start - (start + .52)*t, 0, 0, .003, span]
+  })
+  const lift = rows.map(() => -Infinity)
+  const bend = (z: number) => .55*z*z/w
+  function fit(g: THREE.BufferGeometry) {
+    const { position } = g.attributes, index = g.index!
+    // Every edge occurs in both directions. Use the descending one.
+    for (let i = 0; i < index.count; ++i) {
+      const a = index.getX(i), b = index.getX(i%3 === 2 ? i-2 : i+1)
+      const x = position.getX(a), z = position.getZ(a)
+      const dx = position.getX(b)-x, dz = position.getZ(b)-z
+      const from = x + position.getY(a)-h, to = x + dx + position.getY(b)-h
+      if (to >= from || to > start || from < -.52) continue
+      for (let k = 0; k < sections; k++) {
+        const d = rows[k][0], span = rows[k][4]
+        if (d > from || d < to) continue
+        const t = (from-d)/(from-to), side = z + t*dz
+        if (Math.abs(side) <= span+.015) lift[k] = Math.max(lift[k], d - 2*(x+t*dx) + bend(side))
+      }
+    }
+  }
+  function drape(mantle: Sculpt) {
+    const dust = color(0xd5ccd1)
+    const profile = lift.map((v,i) => {
+      if (!Number.isFinite(v)) throw Error('Missing section under the ash cloth')
+      const mean = ((lift[i-1] ?? v) + 2*v + (lift[i+1] ?? v))*.25
+      return Math.max(v-.006, mean)
+    })
+    mantle.loft(rows, (p, top, side, t) => {
+      const i = Math.round(t*(sections-1))
+      const d = p.x, pleat = Math.cos(11*side + .53*Math.sin(5*t))
+      const hem = smooth(t,.924,1)
+      const thickness = .004 * (1-hem) * smooth(t,0,.06)
+      const height = profile[i] + .039 - bend(p.z) + .01*pleat - thickness*top
+      p.set((d-height)*.5, h+(d+height)*.5, p.z)
+      const shade = mix(basalt, ash, .74 + .1*pleat - .055*top)
+      return mix(shade, dust, .46*hem + .16*smooth(-pleat,.47,1))
+    }, { rings:30, steps:1 })
+    mantle.finish(true, (g, level) => {
+      // Both faces meet at the hem. A fan across the folded edge would
+      // fill the pleats. Keep just the strips between consecutive rows.
+      const count = level === 2 ? (sections+1)/2 : sections
+      const sides = g.attributes.position.count / count - 1
+      g.setIndex(new THREE.BufferAttribute(g.index!.array.slice(0, 6*sides*(count-1)), 1))
+      weave(g)
+    })
+  }
+  return { fit, drape }
+}
+
 export function chimeBody(ctx: Coat, b: ChimeBones) {
   const { root, f, hip, ribs, neck, head, tail, heel, thigh } = b
   const h = f.hip, y = h + f.ribs, w = f.span, a = f.arm, x = f.chest
@@ -130,10 +188,14 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
       return mix(mix(basalt, plum, Math.abs(flank)**2 + face*.6*rise),
         ash, (1-.27*face)*smooth(-rise, .35, .93))
     }, { rings:18, steps:3 })
+  const cloth = ashCloth(h, w, x+f.ribs-.07)
   const necklace: THREE.Vector3[] = []
   body.finish(true, (g, level) => {
     throat(g)
-    if (!level) fitBeads(g, new V(x, y+.155, 0), necklace)
+    if (!level) {
+      fitBeads(g, new V(x, y+.155, 0), necklace)
+      cloth.fit(g)
+    }
   })
   const limbs = new Sculpt(ctx, root, 'Tail and limbs', false, back)
   limbs.over(strand(root,hip,[{ bone:tail, at:new V(-.17, h, 0), way:new V(-1,0,0), soft:.125 }]))
@@ -190,7 +252,10 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
     }
   }
 
-  limbs.finish(true, scales)
+  limbs.finish(true, (g,level) => {
+    scales(g)
+    if (!level) cloth.fit(g)
+  })
 
   // The large drops settle on the breast. Smaller ones follow the neck over
   // the nape. The centres trace a continuous loop even on the broad build.
@@ -204,21 +269,6 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
   collar.tube([...loop, loop[0]], basalt, 5, 1)
   collar.finish(true, plain)
 
-  // The loose pleats lie over the back, with the inner ends carried on
-  // the neck. The sheet thins to a light, wavy edge over the hips.
-  const mantle = new Sculpt(ctx, root, 'Pleated ash cloth', true, back)
-  for (const s of [-1,1]) {
-    mantle.loft([[x-.096,y+.098,s*w*.23,.018,w*.21],[x*.58,y+.011,s*w*.53,.028,w*.49],
-      [x*.12,h+.317,s*w*.67,.026,w*.635],[-.159,h+.182,s*w*.74,.018,w*.583],
-      [-.323,h+.052,s*w*.747,.013,w*.536],[-.422,h-.063,s*w*.744,.007,w*.446],
-      [-.46,h-.123,s*w*.71,.002,w*.387]],(p, top, side, t) => {
-      const across = s*side, fold = Math.cos(6.8*across + t*1.6)
-      const dip = (.018*fold - .085*across - .046*across**2) * smooth(t,0,.4)
-      p.y += dip
-      p.x -= dip*.49 + .019*t*fold
-      return mix(basalt, ash, .67 + .064*fold + .21*t - .07*top)
-    }, {rings:18, steps:2})
-  }
-  mantle.finish(true, weave)
+  cloth.drape(new Sculpt(ctx, root, 'Pleated ash cloth', true, back))
   skull(ctx,b)
 }
