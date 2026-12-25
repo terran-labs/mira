@@ -100,7 +100,9 @@ for c in 'node "$HOME"/mira-queue/pairs.mjs' 'H=$HOME; node $H/mira-queue/pairs.
   add run $C 9-look -- "$c" > "$H/a.txt"; ok "nor when nobody has read it: $c" 'none && grep -q "Nothing was added" "$H/a.txt"'; no_jobs
 done
 mkdir -p "$H/lists/deep"; echo 'untar("~/mira-queue/results/" + id)' > "$H/lists/deep/any.sh"
-for c in 'bash "$HOME"/lists/deep/any.sh' "bash '$H'/lists/deep/any.sh" 'cd ~/lists/deep && bash any.sh' 'cd "$HOME/lists" && bash deep/any.sh'; do
+echo '. "$(dirname "$0")/deep/any.sh"' > "$H/lists/beside.sh"; echo 'cd "$(dirname "$0")" && bash deep/any.sh' > "$H/lists/inside.sh"
+for c in 'bash "$HOME"/lists/deep/any.sh' "bash '$H'/lists/deep/any.sh" 'cd ~/lists/deep && bash any.sh' 'cd "$HOME/lists" && bash deep/any.sh' 'cd ~ && bash lists/deep/any.sh' 'cd "$HOME" && bash lists/deep/any.sh' \
+  "cd '$H/lists' && bash deep/any.sh" 'bash ~/lists/beside.sh' 'bash ~/lists/inside.sh'; do
   add run $C 9-look -- "$c" > "$H/a.txt"; ok "nor when a script elsewhere at home does: $c" 'none && grep -q "Nothing was added" "$H/a.txt"'; no_jobs
 done
 for c in 'node ~/mira-queue/shots.mjs' 'node ~/mira-queue/not-there-yet.mjs'; do job 9-any "$c"; tidy --look > "$H/any.txt"; grep -q '9-any may need any' "$H/any.txt"; echo $? >> "$H/anys.txt"; no_jobs; done

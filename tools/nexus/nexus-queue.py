@@ -466,12 +466,14 @@ def reads(job):
     """The command, the scripts and lists that it names, at home, sent along or in its commit, and what those of our home folder name in turn. And
     which scripts right in the queue's folder are among them."""
     commit, seen, texts, opened = job['args'][0], set(), [], set()
-    todo = [(' '.join(map(str, job['args'][1:])), 0)]
+    todo = [(' '.join(map(str, job['args'][1:])), 0, '')]
     while todo and len(seen) < 60:
-        text, deep = todo.pop(0)
+        text, deep, folder = todo.pop(0)
         texts.append(text)
         bare = re.sub(r'["\'`]', '', text)  # "$HOME"/lists/a.sh is the same file
-        beside = [f'{HOME}/{f}' for f in re.findall(r'\bcd\s+(?:~|\$HOME|\$\{HOME\})/([\w./-]+)', bare)]
+        if folder:  # a script that looks beside itself
+            bare = re.sub(r'(?:\$\()?dirname (?:-- )?\$(?:0|\{0\}|BASH_SOURCE|\{BASH_SOURCE(?:\[0\])?\})\)?|\$\{0%/\*\}', lambda _: folder, bare)
+        beside = [re.sub(r'^(~|\$HOME|\$\{HOME\})', lambda _: str(HOME), f).rstrip('/') for f in re.findall(r'\bcd\s+((?:(?:~|\$HOME|\$\{HOME\})(?![\w-])|/)[\w./-]*)', bare)]
         names = re.findall(r'(?:~|\$HOME|\$\{HOME\})?[\w./-]+\.(?:sh|[mc]?js|m?ts|py|jsonl?|txt|list|[ct]sv)\b', bare) if deep < FOLLOWS else []
         for name in dict.fromkeys(n for name in names for n in [name, *(f'{f}/{name}' for f in beside if name[0] not in '~$/')]):
             path = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', str(HOME), name)
@@ -481,14 +483,14 @@ def reads(job):
             seen.add(path)
             try:
                 if not path.startswith('/'):
-                    todo.append((git('show', f'{commit}:{os.path.normpath(path)}'), FOLLOWS))
+                    todo.append((git('show', f'{commit}:{os.path.normpath(path)}'), FOLLOWS, ''))
                 elif os.path.isfile(path) and os.path.getsize(path) < 4 << 20:
-                    todo.append((Path(path).read_text(errors='replace'), deep + 1))
+                    todo.append((Path(path).read_text(errors='replace'), deep + 1, os.path.dirname(path)))
                     if path.startswith(f'{ROOT}/'):
                         opened.add(path[len(f'{ROOT}/'):])
             except (OSError, ValueError):
                 pass
-    return '\n'.join([*texts, *(text for text, _ in todo)]), opened
+    return '\n'.join([*texts, *(text for text, *_ in todo)]), opened
 
 
 def needs_of(job, said):

@@ -33,3 +33,4 @@ ok 'a wait without a connection is never refused' '[ "$(cat "$H/plain.rc")" = 0 
 ok 'something that is not an id is refused' '[ "$(cat "$H/odd.rc")" = 1 ] && grep -q "not the id of a job" "$H/odd.txt"'
 [ "$F" -eq 0 ] && echo "WAITS TEST PASS $N/$N" || echo "WAITS TEST FAIL $((N - F))/$N"
 export HOME="$REAL_HOME"
+[ "$F" -eq 0 ]

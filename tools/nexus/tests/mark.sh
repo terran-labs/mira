@@ -37,5 +37,5 @@ ok 'a release branch in a bundle makes no release' '[ "$fake" = None ] && grep -
 ok 'nor does its name on the list `urgent`' '[ "$(branch "$loud")" = fix/13-work ] && grep -q "$loud  [0-9]*. in turn" "$H/fake.txt"'
 ok 'an older commit is not called stale by the name of a branch in a bundle' '[ "$(branch "$before")" = feat/8 ] && grep -q "^base? *$before" "$H/stale.txt"'
 [ "$F" -eq 0 ] && echo "MARK TEST PASS $K/$K" || echo "MARK TEST FAIL $((K - F))/$K"
-export HOME="$REAL_HOME"; [ "$F" -eq 0 ] && rm -rf "$H" || echo "kept: $H"
+export HOME="$REAL_HOME"
 exit "$F"

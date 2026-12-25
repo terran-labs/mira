@@ -11,6 +11,7 @@ says v2 'waiting +old1 +1\. release '; says v2 'cost-[0-9a-f]+ +4\. release, alo
 says orphan 'done-suite ended rc=0'; says orphan 'done-capture ended rc=3'; says orphan 'cut-twice ended rc=interrupted'; says orphan ' cut was cut off with its worker and waits again'; says orphan '^running +alive( |$)'
 n=0; for j in 'release-1 +1\. release' 'cost-1 +2\. release, alone' 'near-2 +3\. next, marked' 'cost-60 +4\. to accept, alone' 'later-35 +5\. to accept' 'accepted-20 +6\. to accept' 'later-45 +7\. in turn' 'accepted-10 +8\. to accept' 'later-5 +9\. in turn'; do says order "^waiting +$j"; done
 for j in first-capture old-suite young-capture young-run run-b run-c; do says held " $j ended rc=0"; done
+T=$((T + 1)); ! grep -E 'started.* beside [1-9]' "$TOP/held.out" || { F=$((F + 1)); echo 'FAIL held starts a job beside another although the cores are busy'; }
 says quiet 'cost-1 was cut off for beta-suite and waits again'; for j in old-suite beta-suite cost-1 cost-2; do says quiet " $j ended rc=0"; done; says quiet '^no quiet time is set, and none can be'
 [ "${SIX%refuse}" = "$SIX" ] || { says refuse '^suite with extra: rc=1'; says refuse '^suite: rc=0'; says refuse '^0$'; says refuse '^good: rc=0'; }
 [ "$F" = 0 ] && echo "ALL TEST PASS $T/$T" || { echo "ALL TEST FAIL $((T - F))/$T"; for t in $SIX; do echo "== $t"; cut -c1-200 "$TOP/$t.out"; done; exit 1; }

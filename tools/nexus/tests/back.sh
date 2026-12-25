@@ -54,4 +54,5 @@ checks = {
 for k, ok in checks.items():
     print('ok  ' if ok else 'FAIL', k)
 print('BACK TEST', 'PASS' if all(checks.values()) else 'FAIL', f'{sum(checks.values())}/{len(checks)}')
+sys.exit(not all(checks.values()))
 PY

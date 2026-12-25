@@ -105,5 +105,7 @@ checks = {
 for name, ok in checks.items():
     print('ok  ' if ok else 'FAIL', name)
 print('DIRECT TEST', 'PASS' if all(checks.values()) else 'FAIL', f'{sum(checks.values())}/{len(checks)}')
+sys.exit(not all(checks.values()))
 PY
-export HOME="$REAL_HOME"
+RC=$?; export HOME="$REAL_HOME"
+exit $RC

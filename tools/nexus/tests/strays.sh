@@ -20,3 +20,4 @@ ok "the same loop in another folder still runs" 'kill -0 $B 2>/dev/null'
 ok "another command in its own folder still runs" 'kill -0 $C 2>/dev/null'
 kill $B $C 2>/dev/null; wait 2>/dev/null
 echo "STRAYS TEST $([ $BAD = 0 ] && echo PASS || echo FAIL)"
+[ $BAD = 0 ]

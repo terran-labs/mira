@@ -91,9 +91,9 @@ ends one (the coordinator, 25 December 2026). Four things keep one whole:
   release writes into `suites` is no reach for old results,
 - a commit that is on no branch here, because then nobody could make them again.
 
-Four ways to read an old result are not seen, so say `--needs` yourself: a script of the commit that another script of the commit imports or
+Five ways to read an old result are not seen, so say `--needs` yourself: a script of the commit that another script of the commit imports or
 starts, a script of our home folder that is not there yet or that stands more than five scripts deep, one behind a variable, such as
-`$D/any.sh`, and a path that is put together without the words `mira-queue`.
+`$D/any.sh`, one after a second `cd` that starts from the first, and a path that is put together without the words `mira-queue`.
 
 Post or copy the pictures that somebody has to judge while they are there. Held by `tests/thin.sh`.
 
@@ -509,7 +509,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
     bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 49/49
     bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 87/87
-    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 85/85
+    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 90/90
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 18/18
     bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 9/9
@@ -519,7 +519,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS
-    bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # ends ALL TEST PASS 45/45 on Nexus, 39/39 elsewhere; its six refuse to run alone
+    bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # ends ALL TEST PASS 45/45 on Nexus, 40/40 elsewhere; its six refuse to run alone
 
 Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` there) and install it:
 

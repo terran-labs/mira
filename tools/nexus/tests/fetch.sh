@@ -20,3 +20,4 @@ check 'it prints the ref with the hash the repository now has' "$(echo "$OUT1" |
 check 'a fetch that fails twice fails, and says so' "$([ $RC2 = 1 ] && grep -q 'NEXUS FETCH FAILED twice' "$H/err2" && [ -z "$OUT2" ] && echo yes)"
 echo "FETCH TEST $([ $ok = $n ] && echo PASS || echo FAIL) $ok/$n"
 export HOME="$REAL_HOME"
+[ $ok = $n ]

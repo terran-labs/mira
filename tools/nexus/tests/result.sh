@@ -63,3 +63,4 @@ ok "a report for another commit reads LOOK and is not counted" '[[ "$CAVE_OTHER"
 ok "a report with drives that stopped short reads LOOK" '[[ "$CAVE_BAD" == "LOOK  cave-drive-report"*"3 stopped short"* ]]'
 echo "RESULT TEST $([ $FAILED = 0 ] && echo PASS || echo FAIL)"
 export HOME="$REAL_HOME"
+[ $FAILED = 0 ]
