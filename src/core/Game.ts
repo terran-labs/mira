@@ -512,7 +512,7 @@ export class Game {
     installShaderModuleCache(this.renderer)
     installRenderPipelineCache(this.renderer)
     // Over the two caches: a request handed over at the tap and the entry's own are then one (#904).
-    if (flashSwitches.tapPipes ?? entryTapPipelines.value) {
+    if (flashSwitches.tapPipes === null ? entryTapPipelines.value : flashSwitches.tapPipes > 0) {
       this.kept = KeptPipelines.install(this.renderer, keptBuild(), () => typeof Worker === 'undefined' ? null
         : new Worker(new URL('./keptPipelines.worker.ts', import.meta.url), { type: 'module' }) as unknown as KeptWorker)
       // After the lobby has settled, so its first seconds share the processor with nothing new.
@@ -2124,8 +2124,8 @@ export class Game {
   private tapped = false
   /** The pipelines writeGroundText asked for, for the entry to wait on. */
   private groundAsked: Promise<boolean> | null = null
-  /** Nothing is kept for this planet at this level: the ground's text is worth writing before the flight. */
-  groundTextDue(planet: string): boolean { return this.tapped && !!this.kept && !this.kept.has(this.keptLevel(), planet) }
+  /** ?tapPipes=2, and nothing is kept for this planet at this level: write the ground's text before the flight. */
+  groundTextDue(planet: string): boolean { return flashSwitches.tapPipes === 2 && this.tapped && !!this.kept && !this.kept.has(this.keptLevel(), planet) }
   /**
    * The first entry to a planet: write the shader text of its ground, the largest there is, and ask for
    * its pipeline, in one piece before the flight starts (#904). The ground is drawn alone in discovery,

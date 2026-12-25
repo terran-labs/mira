@@ -52,7 +52,7 @@ export interface KeptReport {
   level: string
   /** The main thread piece that wrote the ground's text at the tap, where nothing was kept, in milliseconds. */
   textMs?: number
-  /** Where the requests came from: this planet's own last entry, ones every visited planet shares, or none kept. */
+  /** Where the requests came from: this planet's own last entry, or none kept. */
   from: KeptFrom | 'waiting'
   /** Handed to the browser, how many the entry then asked for, and the ones it did not (their materials). */
   handed: number

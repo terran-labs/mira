@@ -186,14 +186,12 @@ describe('the store', () => {
   }
   const names = async (store: KeptStore, level: string, planet: string) => { const out: string[] = []; const { from } = await store.load(level, planet, (r: KeptRow, _: KeptText[]) => out.push(r.label.split('_')[1])); return { from, out: out.sort() } }
 
-  it('lends a planet not entered yet only what every visited one asked for, never a ground', async () => {
+  it('gives a planet or a level not entered yet nothing', async () => {
     const store = await KeptStore.open(backend(new Map()), 'b', 'd')
-    await world(store, '2', 'ice', { terrain: 'same ground', sky: 'sky', snow: 'snow' })
-    await world(store, '2', 'moon', { terrain: 'same ground', sky: 'sky', dust: 'dust' })
+    await world(store, '2', 'ice', { terrain: 'ground', sky: 'sky' })
+    expect(await names(store, '2', 'ice')).toEqual({ from: 'own', out: ['sky', 'terrain'] })
     expect(await names(store, '2', 'alpine')).toEqual({ from: 'none', out: [] })
-    await world(store, '2', 'swamp', { terrain: 'same ground', sky: 'sky', dust: 'dust' })
-    expect(await names(store, '2', 'alpine')).toEqual({ from: 'shared', out: ['sky'] })
-    expect(await names(store, '3', 'alpine')).toEqual({ from: 'none', out: [] })
+    expect(await names(store, '3', 'ice')).toEqual({ from: 'none', out: [] })
   })
 
   it('stays under its cap: the planet entered longest ago goes, with the texts only it used', async () => {

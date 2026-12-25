@@ -4,7 +4,8 @@
  *
  * What is kept: for each planet at each graphics level, the list of render pipelines its last entry
  * asked for, and the shader texts they use, each text once however many pipelines share it. Nothing
- * about the player or their world is in it.
+ * about the player or their world is in it. A planet not entered yet gets nothing: what the visited
+ * ones have in common still wasted up to 36 requests on the Moon after five planets (24 December 2026).
  *
  * It never matters whether the store is there. A blocked or full store, a cut or changed record, or
  * one from another build ends in fewer requests handed over, and the entry builds the rest as always.
@@ -17,8 +18,6 @@ import { canonicalizeWgsl } from './shaderModuleCache'
 
 /** The packed size of everything kept. Ten planets at one level are about 3 MB (24 December 2026). */
 export const KEPT_CAP_BYTES = 8 * 1024 * 1024
-/** A planet not entered yet borrows what every visited one asked for, once this many agree. */
-export const SHARED_AFTER_PLANETS = 3
 
 /** One render pipeline request. `layouts` and `state` are JSON, so a row crosses to the worker cheaply. */
 export interface KeptRow {
@@ -32,7 +31,7 @@ export interface KeptRow {
   ms: number
 }
 export interface KeptText { hash: string; code: string; canon: string }
-export type KeptFrom = 'own' | 'shared' | 'none'
+export type KeptFrom = 'own' | 'none'
 
 export type KeptRequest =
   | { type: 'open'; build: string; device: string }
@@ -91,11 +90,6 @@ export class KeptStore {
   private setKey(level: string, planet: string): string { return `${this.scope}set/${level}/${planet}` }
   private textKey(sum: string): string { return `${this.scope}text/${sum}` }
 
-  private async index(): Promise<{ level: string; planet: string }[]> {
-    const at = `${this.scope}set/`
-    return (await this.db.keys()).filter(k => k.startsWith(at)).map(k => { const [level, planet] = k.slice(at.length).split('/'); return { level, planet } })
-  }
-
   private async rows(record: unknown): Promise<KeptRow[]> {
     const r = record as SetRecord | undefined
     const text = r && typeof r.sum === 'string' ? await intact(r.data, r.sum) : null
@@ -104,21 +98,9 @@ export class KeptStore {
     return Array.isArray(rows) ? rows.filter(isRow) : []
   }
 
-  /** What every visited planet at this level asked for. The ground is each planet's own. */
-  private async shared(level: string): Promise<KeptRow[]> {
-    const planets = (await this.index()).filter(s => s.level === level).map(s => this.setKey(level, s.planet))
-    if (planets.length < SHARED_AFTER_PLANETS) return []
-    const sets: KeptRow[][] = []
-    for (const record of await this.db.get(planets)) sets.push(await this.rows(record))
-    const seen = sets.slice(1).map(rows => new Set(rows.map(sameRequest)))
-    return sets[0].filter(row => !isGround(row) && seen.every(s => s.has(sameRequest(row))))
-  }
-
   /** Give out what is kept for a planet: the ground first, then the slowest first, each text once. */
   async load(level: string, planet: string, give: (row: KeptRow, texts: KeptText[]) => void): Promise<{ from: KeptFrom; rows: number }> {
-    let from: KeptFrom = 'own'
-    let rows = await this.rows((await this.db.get([this.setKey(level, planet)]))[0])
-    if (!rows.length) { from = 'shared'; rows = await this.shared(level) }
+    const rows = await this.rows((await this.db.get([this.setKey(level, planet)]))[0])
     if (!rows.length) return { from: 'none', rows: 0 }
     rows.sort((a, b) => Number(isGround(b)) - Number(isGround(a)) || b.ms - a.ms)
     const sums = [...new Set(rows.flatMap(r => r.fs ? [r.vs, r.fs] : [r.vs]))]
@@ -137,7 +119,7 @@ export class KeptStore {
       give(row, texts)
       given++
     }
-    return { from: given ? from : 'none', rows: given }
+    return { from: given ? 'own' : 'none', rows: given }
   }
 
   /** Replace a planet's set. `codes` holds the texts this visit wrote itself, by hash. */

@@ -655,7 +655,8 @@ export const lobbyVehiclePreload = defineParam<boolean>({
  * #904. Keep each planet's pipeline requests on the device, and hand them to the browser at the
  * next tap on it, so they are built during the dive instead of after the world is (keptPipelines.ts).
  * Nothing is drawn and the entry still waits for every pipeline. Read once at start; ?tapPipes=1 and
- * ?tapPipes=0 decide it for a visit. Off on both channels while it is measured.
+ * ?tapPipes=0 decide it for a visit, and ?tapPipes=2 also writes the ground's text at the tap on a
+ * first entry (Game.writeGroundText), which only that link does. Off on both channels while it is measured.
  */
 export const entryTapPipelines = defineParam<boolean>({
   id: 'gfx.entryTapPipelines', label: 'Start building a world\'s shaders at the tap (after a reload)', group: 'Graphics',
