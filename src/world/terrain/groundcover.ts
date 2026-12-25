@@ -52,12 +52,15 @@ import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTin
 import { lavaSurfaceAt, riverStripAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
-import { KIND_VOLCANIC } from './settings'
+import { KIND_VOLCANIC, worldSeaKind } from './settings'
 import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
-import type { GroundNode, TerrainMaterial } from './material'
+import { inlandWaterFor, terrainBlendWidth, type GroundNode, type TerrainMaterial } from './material'
+import { pbrRocksActive } from './pbrTerrainPacks'
+import { ROCK_THRESHOLD, ROCK_THIN_BAND, terrainRockField, type RockField } from './rockCover'
+import { seamShift } from './seamShift'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
-import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
+import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneTalusAmount, zoneTint, zoneWindScour } from './elevationZonesShader'
 import { evalTerrainSnowCover, shaderNoise3, zoneSnowCover, type TerrainSnowQuery } from './snowCover'
 import { terrainSnowHeight } from './alpineIce'
 import { outdoorMinimum } from './alpineCliffs/surface'
@@ -86,7 +89,7 @@ import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, trackF
 import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { retire } from '../../core/retire'
 import { deviceClassSync } from '../../core/device'
-import { fireflyGlades, hoverJumpGrassRadius, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
+import { terrainCavityAO, fireflyGlades, hoverJumpGrassRadius, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
   CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
   puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
@@ -461,6 +464,15 @@ const detailEnd = uniform(grassDetailEnd(LOD_NEAR)).setGroup(renderGroup)
 export const coverDensity = defineParam({ id: 'cover.density', label: 'Grass density', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 export const coverReach = defineParam({ id: 'cover.reach', label: 'Plant draw distance', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 export const coverDetail = defineParam({ id: 'cover.detail', label: 'Full plant shapes out to, metres', group: 'Graphics', scope: 'client', default: 24, min: 0, max: 60, step: 1 })
+/** Where plants stop at drawn rock and how gradually (#1035). The same on every level, device and channel. */
+export const coverRockThreshold = defineParam({
+  id: 'cover.rockThreshold', label: 'Rock share where plants stop', group: 'Graphics', scope: 'client',
+  default: ROCK_THRESHOLD, min: 0.05, max: 1, step: 0.01,
+})
+export const coverRockBand = defineParam({
+  id: 'cover.rockBand', label: 'Rock share over which plants thin', group: 'Graphics', scope: 'client',
+  default: ROCK_THIN_BAND, min: 0, max: 1, step: 0.01,
+})
 export const coverFlowers = defineParam({ id: 'cover.flowers', label: 'Flower density', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 export const coverBend = defineParam({ id: 'cover.bend', label: 'Grass bends under vehicles', group: 'Graphics', scope: 'client', default: true })
 export const coverNightLife = defineParam({ id: 'cover.nightLife', label: 'Fireflies and spores', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
@@ -1224,6 +1236,7 @@ class Layer {
     frame?: SierraBasinFrame,
     /** The coverage map's offset against world cells, shared by every layer (#784). */
     private readonly coverOff: CoverOffset = { x: 0, z: 0 },
+    private readonly rockAt?: RockField,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const glacial = isFreshwaterWorld(sampler.data)
@@ -2199,6 +2212,20 @@ class Layer {
       if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return false
       roadScale = Math.min(roadScale, 0.55 + 0.45 * t)
     }
+    // Nothing grows out of ground drawn as rock (#1035): plants thin and shorten toward its edge and
+    // stop there. A steep lake bank keeps its turf wherever the shader paints turf (rockCover.ts).
+    let rockScale = 1
+    if (this.rockAt) {
+      const rock = this.rockAt(x, y, z, sea)
+      const stop = coverRockThreshold.value
+      if (rock >= stop) return false
+      const start = Math.max(0, stop - coverRockBand.value)
+      if (rock > start) {
+        const keep = 1 - smoothstep(start, stop, rock)
+        if (unit(phash2(cx, cz, this.seed + 29, cells), 7) >= keep) return false
+        rockScale = 0.5 + 0.5 * keep
+      }
+    }
     const iz = ((wz + this.halfSize) * this.invCell + 0.5) | 0
     const ix = ((wx + this.halfSize) * this.invCell + 0.5) | 0
     const gi = (iz < this.maxIdx ? iz : this.maxIdx) * data.resolution + (ix < this.maxIdx ? ix : this.maxIdx)
@@ -2221,7 +2248,7 @@ class Layer {
     else this.spec.grow(g, h, p)
     if (!(p.scale > 0)) return Math.round(rootCover)
     if (apron) p.scale = Math.min(p.scale, 0.44)
-    p.scale *= roadScale
+    p.scale *= roadScale * rockScale
     const batch = this.batches[p.shape] ?? this.batches[0]
     this.slotShape[s] = batch === this.batches[p.shape] ? p.shape : 0
     // Write slot origin, yaw, LOD multiplier, and params only for surviving active cells.
@@ -3552,6 +3579,20 @@ export class GroundCover implements System {
     // Revision 0 keeps its plants exactly; revised worlds thin the cover by height zone.
     const zoneFloor = glacial && alpineRevision(data.settings) >= 1 ? zoneFloorField(data, this.heightAtBound, this.snowF16(), (x, z, n) => this.sampler.heightAndNormalAt(x, z, n)) : null
     const zone: ZoneFloor = { share: 1, tundra: 0, scour: 0, lee: 0, snowFree: 1 }
+    this.plantedRockThreshold = coverRockThreshold.value
+    this.plantedRockBand = coverRockBand.value
+    this.plantedTalus = zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value)
+    this.plantedBlend = terrainBlendWidth.value
+    this.plantedPbr = pbrRocksActive()
+    this.plantedCavity = terrainCavityAO.value > 0.5
+    this.plantedF16 = this.snowF16()
+    const rockOptions = {
+      pbr: this.plantedPbr, blend: this.plantedBlend, cavityOn: this.plantedCavity,
+      useF16: this.plantedF16, shift: seamShift.value, lakes: inlandWaterFor(data, seaLevel(), worldSeaKind.value),
+      ignoreBelow: Math.max(0, this.plantedRockThreshold - this.plantedRockBand), talus: this.plantedTalus,
+    }
+    const rockAt = specs.length ? terrainRockField(data, rockOptions) : undefined
+    const cliffAt = specs.some(spec => spec.ownRockRule) ? terrainRockField(data, { ...rockOptions, basalt: false }) : undefined
     const stoneSnowHeight = terrainSnowHeight(data)
     const stoneSnowCavity = stoneSnowHeight < 10000 && data.settings.look === 2 && ascent && ((data.settings.alpineRelief ?? 0) === 4 || (data.settings.alpineRelief ?? 0) === 3)
       ? cachedCavity(data)
@@ -3993,7 +4034,7 @@ export class GroundCover implements System {
           spec.grow(ground, hash, plant)
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff)
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
@@ -4085,6 +4126,13 @@ export class GroundCover implements System {
   /** The sliders that decide what is planted, as one value to compare. */
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
+  private plantedRockThreshold = 0
+  private plantedRockBand = 0
+  private plantedTalus = 0
+  private plantedBlend = 0
+  private plantedPbr = false
+  private plantedCavity = false
+  private plantedF16 = false
   private plantedCaptureReach = 0
   private plantedSierraSea?: number
   private plantedUndergrowth = 1
@@ -4096,6 +4144,13 @@ export class GroundCover implements System {
 
   private slidersChanged(): boolean {
     return groundCover.value !== this.plantedCover
+      || coverRockThreshold.value !== this.plantedRockThreshold
+      || coverRockBand.value !== this.plantedRockBand
+      || zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value) !== this.plantedTalus
+      || terrainBlendWidth.value !== this.plantedBlend
+      || pbrRocksActive() !== this.plantedPbr
+      || (terrainCavityAO.value > 0.5) !== this.plantedCavity
+      || this.snowF16() !== this.plantedF16
       || terrainRoadStyle.value !== this.plantedRoad
       || terrainFlowers.value !== this.plantedFlowers
       || terrainNightLife.value !== this.plantedNight

@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { GRUS, HIGH_ROCK, PBR_ROCK, TALUS } from './rockCover'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
   Fn, If, cameraPosition, color, dot, float, int, max, mix, pow, select, smoothstep, texture, uniform, vec2, vec3, vec4,
@@ -431,11 +432,12 @@ export function pbrAlpineSurface(
   // multi-scale fracture seam noise so granite ribs emerge crisply out of mossy hillsides.
   const on = float(zoned)
   const top = mix(float(summit), float(zoneTop), on).toVar()
-  const alpineBand = smoothstep(top.mul(0.43), top.mul(0.69), y.add(float(broad).mul(36)))
-    .mul(mix(float(1), smoothstep(0.06, 0.16, slope), on)).toVar()
-  const seamBreak = float(broad).mul(0.045).add(float(mid).mul(0.046)).add(float(fine).mul(0.022)).add(hollow.mul(0.035))
-  const cliffExposure = smoothstep(0.085, 0.195, slope.add(seamBreak)).mul(float(bareGround)).toVar()
-  const rockMask = max(cliffExposure, alpineBand.mul(0.82)).clamp(0, 1).toVar()
+  const alpineBand = smoothstep(top.mul(HIGH_ROCK.lo), top.mul(HIGH_ROCK.hi), y.add(float(broad).mul(HIGH_ROCK.wander)))
+    .mul(mix(float(1), smoothstep(HIGH_ROCK.slopeLo, HIGH_ROCK.slopeHi, slope), on)).toVar()
+  const seamBreak = float(broad).mul(PBR_ROCK.broad).add(float(mid).mul(PBR_ROCK.mid))
+    .add(float(fine).mul(PBR_ROCK.fine)).add(hollow.mul(PBR_ROCK.hollow))
+  const cliffExposure = smoothstep(PBR_ROCK.lo, PBR_ROCK.hi, slope.add(seamBreak)).mul(float(bareGround)).toVar()
+  const rockMask = max(cliffExposure, alpineBand.mul(PBR_ROCK.high)).clamp(0, 1).toVar()
 
   // Subtle domain warp from shared low-frequency fields so large faces never show tiled repeats.
   const warp2 = vec2(float(broad).mul(0.18).add(float(mid).mul(0.06)), float(mid).mul(0.14).sub(float(broad).mul(0.08))).toVar()
@@ -445,13 +447,14 @@ export function pbrAlpineSurface(
   const turfDyB = vec2(dxzY.x.mul(0.39).sub(dxzY.y.mul(0.16)), dxzY.x.mul(0.16).add(dxzY.y.mul(0.39)))
 
   // Shared talus & bank masks (computed once for both albedo and normal/roughness passes).
-  const screeSlope = smoothstep(0.10, 0.22, slope).mul(float(1).sub(smoothstep(0.36, 0.52, slope)))
-  const highBand = smoothstep(top.mul(0.24), top.mul(0.48), y.add(float(broad).mul(24)))
+  // The numbers are rockCover.ts's, which keeps plants off this stone (#1035).
+  const screeSlope = smoothstep(TALUS.slopeLo, TALUS.slopeHi, slope).mul(float(1).sub(smoothstep(TALUS.steepLo, TALUS.steepHi, slope)))
+  const highBand = smoothstep(top.mul(TALUS.bandLo), top.mul(TALUS.bandHi), y.add(float(broad).mul(TALUS.wander)))
   const windScour = zoneSnowCover ? vec4(zoneSnowCover).z : float(0)
   const talusAmt = max(
-    screeSlope.mul(highBand).mul(float(1).add(hollow.mul(0.25))),
-    alpineBand.mul(float(1).sub(smoothstep(0.10, 0.22, slope))).mul(max(windScour, smoothstep(top.mul(0.55), top.mul(0.72), y))),
-  ).mul(float(talusSetting)).mul(float(zoneTintSetting).mul(0.5).add(0.5)).mul(float(bareGround)).mul(float(1).sub(cliffExposure.mul(0.35))).clamp(0, 0.92).toVar()
+    screeSlope.mul(highBand).mul(float(1).add(hollow.mul(TALUS.hollow))),
+    alpineBand.mul(float(1).sub(smoothstep(TALUS.slopeLo, TALUS.slopeHi, slope))).mul(max(windScour, smoothstep(top.mul(TALUS.fellLo), top.mul(TALUS.fellHi), y))),
+  ).mul(float(talusSetting)).mul(float(zoneTintSetting).mul(0.5).add(0.5)).mul(float(bareGround)).mul(float(1).sub(cliffExposure.mul(TALUS.cliff))).clamp(0, TALUS.max).toVar()
   const bankPebble = smoothstep(0.12, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5)))
     .mul(float(0.26).add(slope.mul(1.3)).add(float(1).sub(smoothstep(0.0, 2.2, yW)).mul(0.45))).clamp(0, 0.72).toVar()
 
@@ -546,8 +549,8 @@ export function pbrAlpineSurface(
     // a skirt round the foot of every face, so walls rise out of their own debris instead of out
     // of lawn. Strongest where the skirt is dry and sunny, mossier in shaded hollows. Colour only,
     // from the turf texture's own luma for grain.
-    const apron = smoothstep(0.0, 0.2, rockMask).mul(float(1).sub(smoothstep(0.55, 0.9, rockMask)))
-      .mul(float(0.55).add(float(sunward).mul(0.3)).sub(hollow.mul(0.4))).clamp(0, 0.75).toVar()
+    const apron = smoothstep(0.0, GRUS.hi, rockMask).mul(float(1).sub(smoothstep(GRUS.offLo, GRUS.offHi, rockMask)))
+      .mul(float(GRUS.base).add(float(sunward).mul(GRUS.sun)).sub(hollow.mul(GRUS.hollow))).clamp(0, GRUS.max).toVar()
     If(apron.greaterThan(0.004), () => {
       const grit = smoothstep(0.03, 0.25, turfLuma)
       const grus = mix(vec3(0.24, 0.22, 0.19), vec3(0.42, 0.39, 0.34), grit.mul(0.7).add(smoothstep(-0.4, 0.5, float(fine)).mul(0.3)))

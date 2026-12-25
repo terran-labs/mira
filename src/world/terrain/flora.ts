@@ -102,6 +102,14 @@ export interface LayerSpec {
   grow(c: Ground, h: number, out: Plant): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
+  /** Lies on rock as well as soil (loose stones, fallen litter). Every other layer keeps to drawn soil and turf (rockCover.ts, #1035). */
+  growsOnRock?: boolean
+  /**
+   * Places itself by the dark rock round lava and on the massifs (Ground.rock), so that rock never keeps it
+   * off and only a drawn cliff does (#1035). The plants lava feeds stand thickest on it, and Desert's
+   * rosettes shelter at its margin.
+   */
+  ownRockRule?: boolean
   /** Alpine floor forms with their own placement under a canopy or along a bank. */
   forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward' | 'bankSward' | 'edge'
   /**
@@ -1571,14 +1579,14 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
     }, {
-      n: 64, spacing: 1.6, geometry: sierraLitter(), forestFloor: 'litter' as const, undergrowth: true,
+      n: 64, spacing: 1.6, geometry: sierraLitter(), forestFloor: 'litter' as const, growsOnRock: true, undergrowth: true,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
     }] : []),
     {
       // Stones, scattered and in small fields, more of them toward the heights.
       n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(),
-      forestFloor: 'stone', clumps: false, region: false, flow: false, maxRoll22: 0.64,
+      forestFloor: 'stone', growsOnRock: true, clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)
         if (roll > 0.64) return
@@ -1630,7 +1638,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
     sparseOpen ? {
       // Succulent rosettes where a succulent finds shelter: in little colonies on stony ground and along
       // the runoff by water, and only a rare one out on the open sand (#763).
-      n: 80, spacing: 1.6, geometry: rosette(), clumps: false, flow: true,
+      n: 80, spacing: 1.6, geometry: rosette(), ownRockRule: true, clumps: false, flow: true,
       grow(c, h, out) {
         const roll = unit(h, 22)
         // Shelter where stone meets sand: the rock mask's margin, not its uniform core, since on Desert
@@ -1648,7 +1656,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
       },
     } : {
       // Succulent rosettes, alone or in little colonies on firmer, rockier ground.
-      n: 80, spacing: 1.6, geometry: rosette(), clumps: false, flow: false,
+      n: 80, spacing: 1.6, geometry: rosette(), ownRockRule: true, clumps: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.15 * c.rock
@@ -1671,7 +1679,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
     },
     {
       // Pebbles on the stony ground.
-      n: 48, spacing: 3.2, geometry: stone(), clumps: false, region: false, flow: false,
+      n: 48, spacing: 3.2, geometry: stone(), growsOnRock: true, clumps: false, region: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.4 * c.rock
@@ -1698,7 +1706,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
   return [
     {
       // Dark blades with ember tips, in clumps, curling over. Thickest near the lava.
-      n: 176, spacing: 0.8, shade: true, region: false, ...grass(6, 0.5, 0x1a0e10, 0xd0402a, { glow: 0.45, curl: 0.25, width: 0.036 }),
+      n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, ...grass(6, 0.5, 0x1a0e10, 0xd0402a, { glow: 0.45, curl: 0.25, width: 0.036 }),
       grow(c, h, out) {
         if (c.rock > 0.85 && c.flow < 0.3) return
         const roll = unit(h, 2)
@@ -1715,7 +1723,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
     },
     {
       // Anemones, in groves that share a colour, densest along the lava.
-      n: 48, spacing: 3.2, geometry: anemone(), clumps: false,
+      n: 48, spacing: 3.2, geometry: anemone(), ownRockRule: true, clumps: false,
       grow(c, h, out) {
         // Bare rock grows nothing, unless lava runs close by and feeds it.
         if (c.rock > 0.9 && c.flow < 0.3) return
@@ -1729,7 +1737,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
     },
     {
       // Tube clumps, where the anemones are not, and in rings round the pools.
-      n: 64, spacing: 3.2, geometry: tubes(), clumps: false,
+      n: 64, spacing: 3.2, geometry: tubes(), ownRockRule: true, clumps: false,
       grow(c, h, out) {
         // Bare rock grows nothing, unless lava runs close by and feeds it.
         if (c.rock > 0.9 && c.flow < 0.3) return
