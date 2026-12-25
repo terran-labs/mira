@@ -252,6 +252,8 @@ interface Player {
   cordOn: boolean
   /** The vehicle that cord is tied to, or null for a ground anchor, so it can be let go when that vehicle goes. */
   cordTo: number | null
+  /** Room clock ms since when the owner of a cord on someone else has been paused or quiet; see CORD_AWAY_MS. */
+  cordAwaySince?: number
   /** Server ms of this player's last accepted rename (profile `name`); see RENAME_INTERVAL_MS. */
   renamedAt?: number
   /** The vehicle this player is carrying with Yoink, and since when (server ms). */
@@ -356,6 +358,13 @@ const BOT_EXPIRY_MS = 5000
  * the new host before they expire.
  */
 const HOST_AWAY_MS = 3000
+/**
+ * A cord tied to someone else's vehicle is let go once its owner has been paused or quiet for
+ * this long. Everything that ends a cord otherwise (its time limit, its stretch snap, the button)
+ * runs on the owner's own screen, which a pause or a hidden page stops (#986). Long enough that
+ * a stall or a tap of pause does not cost them their catch.
+ */
+const CORD_AWAY_MS = 3000
 /**
  * The same for a host stopped by its own pause (FLAG_USER_PAUSE): long enough to take a
  * screenshot or answer the door without losing the room's lock, settings and mode. Its bots
@@ -578,6 +587,7 @@ export class Room {
     // rather than leave them to each client's copy of the setting.
     if (!this.paramBool(bungeeAllowed.def)) for (const p of [...this.players.values(), ...this.bots.values()]) this.dropCord(p)
     if (!this.paramBool(portalAllowed.def)) this.clearAllPortals(true)
+    this.tickCords(this.now())
     this.tickYoink(this.now())
     this.tickHeld(this.now())
     this.tickHorns(this.now())
@@ -2456,6 +2466,20 @@ export class Room {
     if (!carry) return
     holder.carry = null
     this.broadcast({ type: 'yoink', from: holder.info.id, y: { s: 'drop', to: carry.to } }, except)
+  }
+
+  /**
+   * Let go of vehicles held by the cord of someone who is not there (CORD_AWAY_MS). A cord to the
+   * ground holds only its owner and stays, as does a host's on its own bot, which stops with it.
+   * Bots' own cords are ended in tick().
+   */
+  private tickCords(now: number): void {
+    for (const owner of this.players.values()) {
+      const st = owner.lastState
+      const holds = owner.cordOn && owner.cordTo !== null && !(isBotId(owner.cordTo) && owner.info.id === this.host)
+      if (!holds || (st && !st.paused && now - owner.lastStateAt <= RESPONDING_MS)) owner.cordAwaySince = undefined
+      else if (now - (owner.cordAwaySince ??= now) >= CORD_AWAY_MS) this.dropCord(owner)
+    }
   }
 
   /** Carries that have run their time, lost their holder or stretched out of reach are ended. */

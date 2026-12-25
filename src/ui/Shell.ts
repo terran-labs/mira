@@ -2620,12 +2620,15 @@ export class Shell implements System {
   /** The room line in the bottom stack (a full room, a parallel universe): see showRoomNotice. */
   private roomNotice?: HTMLElement
   private roomNoticeTimer?: ReturnType<typeof setTimeout>
+  /** Waiting for a sign that the player is there to read the notice (showRoomNotice, untilSeen). */
+  private roomNoticeSeen?: AbortController
   /**
    * One calm line about where the player is, with round pills, in the bottom stack (bottom-stack.css,
    * order 0: the top of the column, so nothing already there moves). It fades in, stays 20 seconds
-   * and goes; the Players card keeps the same actions (setUniverse).
+   * and goes; the Players card keeps the same actions (setUniverse). With `untilSeen` the 20 seconds
+   * start at the player's next move, press or key, so someone away from the screen still reads it (#988).
    */
-  showRoomNotice(text: string, actions: { label: string; run(): void }[]): void {
+  showRoomNotice(text: string, actions: { label: string; run(): void }[], untilSeen = false): void {
     const notice = this.roomNotice ??= document.createElement('aside')
     notice.className = 'room-notice'
     notice.setAttribute('role', 'status')
@@ -2641,8 +2644,15 @@ export class Shell implements System {
     }
     if (notice.parentElement !== this.bottomStack) this.bottomStack.append(notice)
     notice.hidden = false
-    clearTimeout(this.roomNoticeTimer)
-    this.roomNoticeTimer = setTimeout(() => { notice.hidden = true }, 20000)
+    // The lobby's player count steps aside while the notice stands over it (room-notice.css).
+    this.element.classList.add('has-room-notice')
+    clearTimeout(this.roomNoticeTimer); this.roomNoticeSeen?.abort()
+    const expire = () => { this.roomNoticeTimer = setTimeout(() => { notice.hidden = true; this.element.classList.remove('has-room-notice') }, 20000) }
+    if (!untilSeen) { expire(); return }
+    const seen = this.roomNoticeSeen = new AbortController()
+    for (const type of ['pointermove', 'pointerdown', 'keydown']) {
+      window.addEventListener(type, () => { seen.abort(); expire() }, { capture: true, passive: true, signal: seen.signal })
+    }
   }
   /**
    * The Players card's room block. In the public room: Enter a parallel universe and
@@ -5805,8 +5815,10 @@ export class Shell implements System {
       : seconds === null ? 'You cannot return to it.'
       : `You can return in ${seconds >= 3600 ? `${formatInt(Math.round(seconds / 3600))} hours` : `${formatInt(Math.max(1, Math.round(seconds / 60)))} minutes`}.`
     this.playerPanel?.close(false)
-    this.showRoomNotice(`You were ejected from this world by ${by}. ${when}`, [])
+    this.showRoomNotice(`You were ejected from this world by ${by}. ${when}`, [], true)
     if (this.started) {
+      // As in answerExit: the pause ends first, or the lobby opens under the pause veil (#988).
+      if (this.userPaused) { if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null) }
       this.leftWorld = true
       clearMushroomTrips()
       this.onLeaveWorld?.()
@@ -6167,7 +6179,7 @@ export class Shell implements System {
     this.pauseFade?.cancel()
     this.whisper(false)
     this.biomeEntryPending?.abort(); this.biomeEntryPending = undefined
-    clearTimeout(this.roomNoticeTimer); clearTimeout(this.shotTimer); clearTimeout(this.tipsFade); clearTimeout(this.livePhotoStatusTimer)
+    clearTimeout(this.roomNoticeTimer); this.roomNoticeSeen?.abort(); clearTimeout(this.shotTimer); clearTimeout(this.tipsFade); clearTimeout(this.livePhotoStatusTimer)
     this.livePhotoSession?.abort(); this.livePhotoSession = undefined
     if (this.twinChooser?.open) this.closeTwinChooser(false)
     if (this.vehicleSwitcher?.open) this.vehicleSwitcher.close()

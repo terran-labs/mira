@@ -26,7 +26,8 @@
 #   MIRA_GATE_HOLD_S     120   ...for this long without a break
 #   MIRA_GATE_TIMEOUT_S  3600  give up (no release) if the gate has not passed by then
 #   MIRA_GATE_POLL_S     10    how often to read the load
-#   MIRA_SHIP_DRY        1     0 skips the dry run; a beta decides by what changed (tools/ship-dry.mjs)
+#   MIRA_SHIP_DRY        1     0 skips the dry run; a beta decides by what changed (tools/ship-dry.mjs);
+#                              a promotion has no dry run and is refused when this asks for one
 #   MIRA_SHIP_RELEASE    tools/release.sh, MIRA_SHIP_OUT /tmp, MIRA_SHIP_STABLE ../Syn3h-stable: for tests
 . "$(dirname "$0")/lib/legacy-env.sh" # legacy environment names, see docs/NAMES.md
 set -u
@@ -62,7 +63,9 @@ trap 'exit 143' TERM
 # when it starts, in case midnight passes during the gap or the gate).
 if [ "$MODE" = "--promote" ]; then
   # A promotion ships the beta's frozen copy: its version is fixed, and it was proven when it
-  # shipped as a beta, so there is no dry run (no build either).
+  # shipped as a beta, so there is no dry run (no build either). Asked for one, it stops here: this
+  # script used to set the request to 0 and ship to production (#1103).
+  case "${MIRA_SHIP_DRY:-0}" in 0) ;; *) finish "MIRA_SHIP_DRY=$MIRA_SHIP_DRY is refused on a promotion: there is no dry promotion, and this would ship to production; nothing released. To check a promotion without making one, run the read-only check: node tools/release-tiers.mjs production --frozen <copy> --fingerprint <fingerprint> --receipt <receipt> --require-receipt (ops/RELEASE.md)" ;; esac
   VERSION="$(node -e 'try{process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version||"")}catch{}' "$STABLE/${2:-none}/dist/build.json")"
   [ -n "$VERSION" ] || finish "no frozen copy $STABLE/${2:-} to promote"
   MIRA_SHIP_DRY=0
