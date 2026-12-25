@@ -40,6 +40,12 @@ export class CurvedVelocity extends VelocityNode {
    * in the second view is not remembered as where it stood.
    */
   sideView = false
+  /**
+   * For a second view: the move that takes an object from where the frame last drew it to where
+   * this view draws it, for the one that is drawn in both places (a vehicle half way through a
+   * portal). Null for none. Everything else is where the frame has it.
+   */
+  sideTurn: Matrix4 | null = null
 
   override updateAfter(frame: NodeFrame): undefined {
     if (!this.sideView) super.updateAfter(frame)
@@ -48,7 +54,10 @@ export class CurvedVelocity extends VelocityNode {
 
   override update(frame: NodeFrame): undefined {
     super.update(frame)
-    if (this.sideView) return undefined
+    if (this.sideView) {
+      if (this.sideTurn && frame.object) this.followed(frame.object.matrixWorld, this.sideTurn)
+      return undefined
+    }
     if (this.frame !== frame.frameId) {
       this.previousState.copy(this.currentState)
       copyCurveState(this.currentState)
@@ -66,14 +75,18 @@ export class CurvedVelocity extends VelocityNode {
     if (this.carryFrame === frame.frameId && frame.object) {
       // Carried with the camera, or part of the world that stayed? Whichever leaves it nearer to
       // where it is now. The world's own objects have not moved at all.
-      const last = this.previousModelWorldMatrix.value as Matrix4, was = last.elements, now = frame.object.matrixWorld.elements
-      const stayed = (now[12] - was[12]) ** 2 + (now[13] - was[13]) ** 2 + (now[14] - was[14]) ** 2
-      if (stayed > 1e-6) {
-        const moved = this.carryPoint.set(was[12], was[13], was[14]).applyMatrix4(this.carryTurn)
-        if ((now[12] - moved.x) ** 2 + (now[13] - moved.y) ** 2 + (now[14] - moved.z) ** 2 < stayed) last.premultiply(this.carryTurn)
-      }
+      this.followed(frame.object.matrixWorld, this.carryTurn)
     }
     return undefined
+  }
+
+  /** Take an object's last place through `turn` if that leaves it nearer to where it is now. */
+  private followed(at: Matrix4, turn: Matrix4): void {
+    const last = this.previousModelWorldMatrix.value as Matrix4, was = last.elements, now = at.elements
+    const stayed = (now[12] - was[12]) ** 2 + (now[13] - was[13]) ** 2 + (now[14] - was[14]) ** 2
+    if (!(stayed > 1e-6)) return
+    const moved = this.carryPoint.set(was[12], was[13], was[14]).applyMatrix4(turn)
+    if ((now[12] - moved.x) ** 2 + (now[13] - moved.y) ** 2 + (now[14] - moved.z) ** 2 < stayed) last.premultiply(turn)
   }
 
   override setup(builder: NodeBuilder): any {

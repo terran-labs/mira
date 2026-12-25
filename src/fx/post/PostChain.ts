@@ -1827,17 +1827,24 @@ export class PostChain {
       const u = this.u
       const prevAo = u.aoActive.value, prevContact = u.contactActive.value, prevGi = u.giActive.value
       const prevAoTex = this.sharedAoTexNode.value, prevContactTex = this.sharedContactTexNode.value
+      const sky = this.sky, domeClouds = sky?.cloudLayerVisible
       try {
+        // The cloud volume is marched for the player's camera alone: this sky shows the dome's own layer.
+        if (sky) sky.cloudLayerVisible = true
         u.aoActive.value = 0
         u.contactActive.value = 0
         u.giActive.value = 0
         this.sharedAoTexNode.value = SHED_AO_WHITE_TEX
         this.sharedContactTexNode.value = SHED_CONTACT_WHITE_TEX
         this.sharedVelocity.sideView = true
+        this.sharedVelocity.sideTurn = request.moved ?? null
         this.sceneViewOpen = source
-        source.sceneViewDrawn(this.sceneViewPass.draw(renderer, scene, request, built.scenePass as never))
+        const { picture, motion } = this.sceneViewPass.draw(renderer, scene, request, built.scenePass as never)
+        source.sceneViewDrawn(picture, motion)
       } finally {
         this.sharedVelocity.sideView = false
+        this.sharedVelocity.sideTurn = null
+        if (sky) sky.cloudLayerVisible = domeClouds!
         u.aoActive.value = prevAo
         u.contactActive.value = prevContact
         u.giActive.value = prevGi

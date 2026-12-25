@@ -11,18 +11,19 @@
  * (`uView` 0: the level draws none, the portal is far off, or seen from behind) it is all gas.
  *
  * Design invariants:
- *  - 0 render passes of its own, 1 sampled texture (the far side's picture; #772 counted none
- *    before there was one), 0 DynamicDrawUsage, 0 binary assets.
+ *  - 0 render passes of its own, 2 sampled textures (the far side's picture and the motion in it;
+ *    #772 counted none before there was one), 0 DynamicDrawUsage, 0 binary assets.
  *  - 1 draw call per portal (2 per active A/B pair), 0 draw calls when no portals exist.
  *  - Unified scene fog/air enabled (`fog: true`, #743/#771).
  *  - Zero unnamed nested TSL loops (#775); pause-freeze safe (`uTime` advances only when dt > 0, #796).
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, cos, dot, float, max, mix, modelWorldMatrixInverse, normalWorld, normalize,
+  Fn, If, abs, attribute, cameraPosition, cos, dot, float, ivec2, max, mix, modelWorldMatrixInverse, mrt, normalWorld, normalize,
   positionLocal, positionWorld, sin, smoothstep, step, texture, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { stampSwappableTexture } from '../../core/textureLifecycle'
+import { REJECT_HISTORY_VELOCITY } from '../../fx/post/CurvedVelocity'
 import { fastFractal3 } from '../../vehicles/effects/fastFractal'
 import { fastNoise3 } from '../../core/shaderF16'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
@@ -163,10 +164,19 @@ export interface PortalMaterialRig {
   readonly uWindow: { value: THREE.Vector4 }
   /** The far side's picture (a second view of the scene, fx/post/sceneView.ts). */
   readonly picture: { value: THREE.Texture }
+  /** The motion of what is in the picture, since the picture before (SceneViewSource.sceneViewDrawn). */
+  readonly motion: { value: THREE.Texture }
+  /** 1 while the picture before was this opening's too, so that motion can be read. */
+  readonly uMoving: { value: number }
+  /** `uWindow` for the picture before. */
+  readonly uWindowWas: { value: THREE.Vector4 }
+  /** The disc's own -1..1 plane to the frame's clip space, now and in the frame before. */
+  readonly uNow: { value: THREE.Matrix4 }
+  readonly uWas: { value: THREE.Matrix4 }
 }
 
 /**
- * Create a procedural TSL swirling portal material with one sampled texture (the far side's picture) and zero nested loops.
+ * Create a procedural TSL swirling portal material with two sampled textures (the far side's picture and its motion) and zero nested loops.
  * Each slot (or active portal) binds its own uniforms while sharing the same compiled program cache.
  */
 export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
@@ -178,6 +188,11 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
   const uView = uniform(0.0)
   const uWindow = uniform(new THREE.Vector4(0.5, 0.5, 0.5, 0.5))
   const picture: N = texture(blankPicture())
+  const motion: N = texture(blankPicture())
+  const uMoving = uniform(0.0)
+  const uWindowWas = uniform(new THREE.Vector4(0.5, 0.5, 0.5, 0.5))
+  const uNow: N = uniform(new THREE.Matrix4())
+  const uWas: N = uniform(new THREE.Matrix4())
 
   const aRing: N = attribute('aRing', 'float')
   const pUv: N = uv()
@@ -272,5 +287,40 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
   material.opacityNode = finalAlpha
   material.name = slot === 0 ? 'portal-vortex-a' : 'portal-vortex-b'
 
-  return { material, uTime, uColor, uDestTint, uLinked, uOpen, uView, uWindow, picture }
+  /**
+   * The motion the frame is told of (motion blur and temporal anti-aliasing read it). Where the
+   * far side shows, it is that of what is seen there and not of the disc: a point of the picture
+   * was somewhere in the picture before, so somewhere on the opening as it stood then. The disc's
+   * own motion, as the eye closes on it, smeared the far side to nothing just before the crossing.
+   */
+  const motionOver = (own: N): N => Fn(() => {
+    const out = vec2(own).toVar()
+    If(aRing.lessThan(0.5).and(uView.mul(portalViewGate).greaterThan(0.5)).and(eye.z.greaterThan(0)).and(pUv.dot(pUv).lessThan(0.8)), () => {
+      const at = pUv.mul(uWindow.xy).add(uWindow.zw).toVar()
+      const texel = vec2(at.x, float(1).sub(at.y)).clamp(0.001, 0.999).mul(vec2(motion.size()))
+      const moved = motion.load(ivec2(texel)).xy.toVar()
+      out.assign(vec2(0))
+      If(uMoving.greaterThan(0.5), () => {
+        // Grass and spray have no motion of their own to give: said as the frame's own grass says it.
+        If(max(abs(moved.x), abs(moved.y)).greaterThan(2.5), () => { out.assign(vec2(REJECT_HISTORY_VELOCITY)) }).Else(() => {
+          const was = at.sub(moved.mul(0.5)).sub(uWindowWas.zw).div(uWindowWas.xy)
+          const here = uNow.mul(vec4(pUv, 0, 1)).toVar(), there = uWas.mul(vec4(was, 0, 1)).toVar()
+          out.assign(here.xy.div(here.w).sub(there.xy.div(there.w)))
+        })
+      })
+    })
+    return out
+  })()
+  // Decided as the material is built for a pass, from that pass's own targets (as keepVelocity.ts).
+  const setup = material.setup.bind(material)
+  let over: { own: N; node: THREE.MRTNode } | null = null
+  material.setup = (builder: THREE.NodeBuilder) => {
+    const pass = (builder.renderer as unknown as { getMRT(): { outputNodes: Record<string, N> } | null }).getMRT()
+    const own = pass?.outputNodes.velocity
+    if (own && over?.own !== own) over = { own, node: mrt({ velocity: motionOver(own) }) as unknown as THREE.MRTNode }
+    material.mrtNode = own ? over!.node : null
+    return setup(builder)
+  }
+
+  return { material, uTime, uColor, uDestTint, uLinked, uOpen, uView, uWindow, picture, motion, uMoving, uWindowWas, uNow, uWas }
 }

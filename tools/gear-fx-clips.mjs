@@ -348,7 +348,8 @@ try {
         // What the take was drawn as. A phone-sized take is a phone's only with a phone's user agent and
         // the phone quality profile resolved from it; otherwise it shows the layout and nothing more.
         const device = await page.evaluate(() => {
-          const q = window.mira.game.quality
+          // What the game itself resolved (QualityController), not what this tool asked for.
+          const q = window.mira.game.quality.governor
           return { userAgent: navigator.userAgent, profile: q?.mobile === true ? 'mobile' : q?.mobile === false ? 'desktop' : 'unknown', level: q?.level, portalView: window.mira.params.get('portal.viewSize')?.value }
         })
         const layoutOnly = sizeName === 'phone' && !(/Android/.test(device.userAgent) && device.profile === 'mobile')

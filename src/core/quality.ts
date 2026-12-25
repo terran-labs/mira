@@ -352,7 +352,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // The far side of a portal seen through it (src/gear/portal/PortalView.ts, issue 1075): one more
   // draw of the scene, this many pixels each way, while a linked portal is in view. None through
   // Medium, where the portal stays gas. Unmeasured: set by what a second scene draw is, not by a number.
-  'portal.viewSize': [0, 0, 0, 384, 640, 1024],
+  'portal.viewSize': [0, 0, 0, 640, 1024, 1536],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
@@ -364,7 +364,7 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // A second scene draw is draw calls as well as pixels, and phone High is already over its
   // budget: none through High until it is measured on the reference phone (issue 1075).
-  'portal.viewSize': [0, 0, 0, 0, 256, 384],
+  'portal.viewSize': [0, 0, 0, 0, 512, 768],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 2],
   'gfx.vehicleShading': [0, 0, 2, 2, 2, 3],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],

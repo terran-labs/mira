@@ -10,9 +10,13 @@
  * One picture a frame and one picture deep: the other openings stay gas, and so does any portal
  * seen inside a picture. A pair that faces itself is never a hall of mirrors.
  *
- * Cost: one more draw of the scene at `portal.viewSize` pixels each way while an opening is on
- * screen and larger than MIN_SHARE of its height, and nothing otherwise. The size is the quality
- * level's (PRESET_TABLE); 0 draws none.
+ * Cost: one more draw of the scene while an opening is on screen and larger than MIN_SHARE of its
+ * height, and nothing otherwise. The picture has the screen's shape, `portal.viewSize` pixels along
+ * its longer side, so an opening of any size on screen, and one that fills it, are as sharp as each
+ * other for it. The size is the quality level's (PRESET_TABLE); 0 draws none.
+ *
+ * What is seen moves by the far side's own motion, not the disc's: the disc is told where each
+ * part of the picture stood on the opening a frame ago (portalMesh.motionOver).
  *
  * A vehicle half way through an opening is drawn on both sides of it. Before its middle has
  * crossed, the picture also draws it where the pair's turn puts it, so its nose is seen coming
@@ -94,6 +98,7 @@ const carried = new THREE.Matrix4()
 const spin = new THREE.Quaternion()
 const offBy = new THREE.Vector3()
 const setAt = new THREE.Vector3()
+const discScale = new THREE.Vector3()
 
 /** An end's own frame (x right, y up, z out of its front, metres) to the world as it is drawn over the curve. */
 function drawnFrame(end: PortalViewEnd, out: THREE.Matrix4, by: THREE.Vector3 | null = null): THREE.Matrix4 {
@@ -129,6 +134,12 @@ export class PortalView implements SceneViewSource {
   /** The discs that read the picture. None may while it is drawn into: the GPU refuses a pass that reads what it writes. */
   private readonly holding = new Set<PortalMaterialRig>()
   private readonly request: SceneViewRequest
+  /** The screen's width over its height, for the picture's. */
+  private aspect = 1
+  /** The opening the picture before was of, its window, and the disc's plane to that frame's clip space. */
+  private last: PortalViewEnd | null = null
+  private readonly lastWindow = new THREE.Vector4()
+  private readonly lastClip = new THREE.Matrix4()
   /** A crossing the frame is still drawn from before: the two ends, the turn it used and the vehicle. */
   private passage: { entry: PortalViewEnd; exit: PortalViewEnd; turn: THREE.Matrix4; hull: THREE.Object3D } | null = null
   /** The vehicle and the move that puts it on the far side for the picture, or on the near side for the frame. */
@@ -136,6 +147,7 @@ export class PortalView implements SceneViewSource {
   private readonly beyondBy = new THREE.Matrix4()
   private ghost: THREE.Object3D | null = null
   private readonly ghostBy = new THREE.Matrix4()
+  private readonly unghostBy = new THREE.Matrix4()
   /** The vehicle's true place while it is drawn at another. */
   private moved: THREE.Object3D | null = null
   private readonly trueAt = new THREE.Vector3()
@@ -147,12 +159,14 @@ export class PortalView implements SceneViewSource {
     const self = this
     this.request = {
       camera,
-      get size() { return portalViewSize.value },
+      get width() { return portalViewSize.value * Math.min(1, self.aspect) },
+      get height() { return portalViewSize.value / Math.max(1, self.aspect) },
+      get moved() { return self.beyond ? self.beyondBy : self.ghost ? self.unghostBy : null },
       before() {
         // A portal inside the picture is gas, and the far end's own ring is the frame of the picture already.
         portalViewGate.value = 0
         // Every disc reads the blank picture for this draw; the one asked for gets the new one back (sceneViewDrawn).
-        for (const rig of self.holding) rig.picture.value = blankPicture()
+        for (const rig of self.holding) { rig.picture.value = blankPicture(); rig.motion.value = blankPicture() }
         self.holding.clear()
         if (self.hidden) self.hidden.visible = false
         if (self.beyond) self.move(self.beyond, self.beyondBy)
@@ -202,10 +216,28 @@ export class PortalView implements SceneViewSource {
   }
 
   sceneView(main: THREE.PerspectiveCamera): SceneViewRequest | null {
+    const last = this.last
+    this.last = null
     const request = this.choose(main)
+    if (request && this.asked) this.follow(main, this.asked, last)
     // A frame drawn from before a crossing, and no far side to show through the opening: it is a cut after all.
     if (!request && this.passage) this.lose()
     return request
+  }
+
+  /** Tell the disc where its plane and its window stood a frame ago, and keep this frame's for the next. */
+  private follow(main: THREE.PerspectiveCamera, end: PortalViewEnd, last: PortalViewEnd | null): void {
+    const { uNow, uWas, uWindow, uWindowWas, uMoving } = end.rig
+    const radius = PORTAL_RADIUS * end.mesh.scale.x
+    // `nearFrame` is this opening's, from `choose`.
+    uNow.value.multiplyMatrices(main.projectionMatrix, main.matrixWorldInverse).multiply(nearFrame).scale(discScale.set(radius, radius, 1))
+    const held = last === end
+    uMoving.value = held ? 1 : 0
+    uWas.value.copy(held ? this.lastClip : uNow.value)
+    uWindowWas.value.copy(held ? this.lastWindow : uWindow.value)
+    this.last = end
+    this.lastClip.copy(uNow.value)
+    this.lastWindow.copy(uWindow.value)
   }
 
   private lose(): void {
@@ -224,6 +256,9 @@ export class PortalView implements SceneViewSource {
     if (!(portalViewSize.value > 0) || cameraInWater.value || cameraInLava.value) return null
     copyCurveState(bend)
     main.updateMatrixWorld()
+    // From the projection itself: a view with an offset has another shape than its `aspect`.
+    const shape = main.projectionMatrix.elements[5] / main.projectionMatrix.elements[0]
+    this.aspect = Number.isFinite(shape) && shape > 0 ? shape : 1
     let best: PortalViewEnd | null = null, bestFar: PortalViewEnd | null = null, bestShare = 0, bestScore = 0
     // The opening the frame is being drawn through has the picture, whatever else is in view.
     if (passage) { best = passage.entry; bestFar = passage.exit; bestShare = 1 }
@@ -263,6 +298,7 @@ export class PortalView implements SceneViewSource {
       carried.compose(best.mesh.position, best.mesh.quaternion, ONE).premultiply(passage.turn).premultiply(rigidCurveMatrix(bend, bestFar.mesh.position, rigid))
       this.ghost = passage.hull
       this.ghostBy.copy(before)
+      this.unghostBy.copy(before).invert()
     } else {
       // By the move a crossing would make now, its lead out of the exit and its lift included.
       carriedFrame(drawnFrame(bestFar, farFrame, this.hooks.beyond?.(best, bestFar, offBy) ?? null), carried)
@@ -284,10 +320,12 @@ export class PortalView implements SceneViewSource {
     return this.request
   }
 
-  sceneViewDrawn(picture: THREE.Texture): void {
+  sceneViewDrawn(picture: THREE.Texture, motion: THREE.Texture | null = null): void {
     const asked = this.asked
     if (!asked) return
     if (asked.rig.picture.value !== picture) asked.rig.picture.value = picture
+    asked.rig.motion.value = motion ?? blankPicture()
+    if (!motion) asked.rig.uMoving.value = 0
     this.holding.add(asked.rig)
     if (this.live !== asked) {
       // The picture is now another opening's: the one that had it is gas again at once.
@@ -317,7 +355,10 @@ export class PortalView implements SceneViewSource {
   forget(end: PortalViewEnd): void {
     end.rig.uView.value = 0
     end.rig.picture.value = blankPicture()
+    end.rig.motion.value = blankPicture()
+    end.rig.uMoving.value = 0
     this.holding.delete(end.rig)
+    if (this.last === end) this.last = null
     if (this.live === end) this.live = null
     if (this.asked === end) this.asked = null
     if (this.passage && (this.passage.entry === end || this.passage.exit === end)) this.lose()

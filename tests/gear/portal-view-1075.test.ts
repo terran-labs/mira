@@ -28,6 +28,20 @@ function seenAt(camera: WindowCamera, eye: { x: number; y: number; z: number }, 
   return new THREE.Vector2(ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5)
 }
 
+/** One end of a pair at `x`, with the parts of a disc's material the view sets. */
+function endAt(x: number): PortalViewEnd {
+  const mesh = new THREE.Mesh()
+  mesh.position.set(x, 0, 0)
+  mesh.updateMatrixWorld()
+  const rig = {
+    picture: { value: blankPicture() as THREE.Texture }, motion: { value: blankPicture() as THREE.Texture },
+    uView: { value: 0 }, uMoving: { value: 0 },
+    uWindow: { value: new THREE.Vector4() }, uWindowWas: { value: new THREE.Vector4() },
+    uNow: { value: new THREE.Matrix4() }, uWas: { value: new THREE.Matrix4() },
+  }
+  return { mesh, rig: rig as unknown as PortalMaterialRig }
+}
+
 describe('seeing through a portal (#1075)', () => {
   const eyes = [
     { x: 0, y: 0, z: 9 },
@@ -80,37 +94,81 @@ describe('seeing through a portal (#1075)', () => {
     // The bug: the disc that showed the far side went on reading the picture during the picture's
     // own draw. A GPU refuses a draw that reads what it writes, so the far side stayed black in
     // the first browser capture, with an error every frame.
-    const end = (x: number): PortalViewEnd => {
-      const mesh = new THREE.Mesh()
-      mesh.position.set(x, 0, 0)
-      mesh.updateMatrixWorld()
-      // The parts of a disc's material the view sets.
-      const rig = { picture: { value: blankPicture() as THREE.Texture }, uView: { value: 0 }, uWindow: { value: new THREE.Vector4() } }
-      return { mesh, rig: rig as unknown as PortalMaterialRig }
-    }
-    const near = end(0), far = end(500)
+    const near = endAt(0), far = endAt(500)
     const view = new PortalView({ ends: () => [[near, far], [far, near]] })
     const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000)
     camera.position.set(0, 0, 10)
     camera.lookAt(0, 0, 0)
     camera.updateMatrixWorld()
-    const picture = new THREE.Texture()
+    const picture = new THREE.Texture(), motion = new THREE.Texture()
     for (let frame = 0; frame < 3; frame++) {
       const request = view.sceneView(camera)
       expect(request, 'the opening looked at asks for its far side').not.toBeNull()
       request!.before?.()
       expect(near.rig.picture.value).not.toBe(picture)
       expect(far.rig.picture.value).not.toBe(picture)
+      expect(near.rig.motion.value).not.toBe(motion)
       request!.after?.()
-      view.sceneViewDrawn(picture)
+      view.sceneViewDrawn(picture, motion)
       // For the frame's own draw, the opening looked at shows it.
       expect(near.rig.picture.value).toBe(picture)
+      expect(near.rig.motion.value).toBe(motion)
       view.sceneViewEnd()
       view.update(1 / 60)
     }
     // An opening that is closed holds no picture.
     view.forget(near)
     expect(near.rig.picture.value).not.toBe(picture)
+    view.dispose()
+  })
+
+  it('gives what is seen through an opening its own motion, not the motion of the disc it is laid on', () => {
+    // The bug: the frame was told the disc's motion for everything seen in it. As the eye closed on
+    // the opening that motion grew without end, and the motion blur smeared the far side, and the
+    // vehicle in the middle of it, to nothing just before the crossing.
+    const near = endAt(0), far = endAt(500)
+    const view = new PortalView({ ends: () => [[near, far]] })
+    const main = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000)
+    // Something standing still beyond the far end, and where it seems to stand beyond the near one.
+    const seems = new THREE.Vector3(1.1, -0.7, -14)
+    const stands = new THREE.Vector3(500 - seems.x, seems.y, -seems.z)
+    const place = (p: THREE.Vector3, camera: THREE.Camera) => p.clone().applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix)
+    let before: { onScreen: THREE.Vector3; inPicture: THREE.Vector3 } | null = null
+    // The last of these steps is a passage at speed: the eye is nearly in the opening's plane.
+    for (const [x, z] of [[0.6, 6], [0.5, 4.2], [0.4, 2.4], [0.3, 0.6]]) {
+      main.position.set(x, 0.4, z)
+      main.lookAt(0.2, 0, -20)
+      main.updateMatrixWorld()
+      const request = view.sceneView(main)!
+      const now = { onScreen: place(seems, main), inPicture: place(stands, request.camera) }
+      const { uNow, uWas, uWindow, uWindowWas, uMoving } = near.rig
+      expect(uMoving.value).toBe(before ? 1 : 0)
+      if (before) {
+        // As portalMesh.motionOver has it, at the point of the disc this is seen at.
+        const picture = new THREE.Vector2(now.inPicture.x, now.inPicture.y).multiplyScalar(0.5).addScalar(0.5)
+        const moved = new THREE.Vector2(now.inPicture.x - before.inPicture.x, now.inPicture.y - before.inPicture.y)
+        const on = (at: THREE.Vector2, box: THREE.Vector4, clip: THREE.Matrix4) => new THREE.Vector3((at.x - box.z) / box.x, (at.y - box.w) / box.y, 0).applyMatrix4(clip)
+        const here = on(picture, uWindow.value, uNow.value), there = on(picture.clone().addScaledVector(moved, -0.5), uWindowWas.value, uWas.value)
+        expect(here.x).toBeCloseTo(now.onScreen.x, 4)
+        expect(here.y).toBeCloseTo(now.onScreen.y, 4)
+        expect(here.x - there.x).toBeCloseTo(now.onScreen.x - before.onScreen.x, 4)
+        expect(here.y - there.y).toBeCloseTo(now.onScreen.y - before.onScreen.y, 4)
+      }
+      request.before?.(); request.after?.()
+      view.sceneViewDrawn(new THREE.Texture(), new THREE.Texture())
+      view.sceneViewEnd()
+      view.update(1 / 60)
+      before = now
+    }
+    // Looked away from and back: what the picture before was is no longer known.
+    main.position.set(0, 0, 9)
+    main.lookAt(0, 0, 100)
+    main.updateMatrixWorld()
+    expect(view.sceneView(main)).toBeNull()
+    main.lookAt(0, 0, -20)
+    main.updateMatrixWorld()
+    expect(view.sceneView(main)).not.toBeNull()
+    expect(near.rig.uMoving.value).toBe(0)
     view.dispose()
   })
 })

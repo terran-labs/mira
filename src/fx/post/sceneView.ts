@@ -13,8 +13,13 @@
  * with the rest of the frame.
  *
  * What a second view does not have: the frame's screen-space passes belong to the player's own
- * camera. A second view has no ambient occlusion, contact shadows, volumetric clouds or mist of
- * its own, and its sun shadows are the ones fitted round the player's camera.
+ * camera. A second view has no ambient occlusion, contact shadows or mist of its own, its clouds
+ * are the sky dome's own layer and not the volume, and its sun shadows are the ones fitted round
+ * the player's camera.
+ *
+ * Where the frame keeps the motion of what it draws, so does the picture, against its own camera
+ * a frame ago. Whatever shows the picture needs it: the motion of the surface it is laid on is
+ * not the motion of what is seen in it.
  */
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
@@ -24,8 +29,11 @@ import type { RideHullMatchPass } from './rideHullOverlay'
 export interface SceneViewRequest {
   /** Where to draw the scene from. Its layers are set to the player's camera's. */
   readonly camera: THREE.PerspectiveCamera
-  /** Pixels each way. */
-  readonly size: number
+  /** The picture's size, pixels. The same from frame to frame but for a changed screen or setting: a new size is a new target. */
+  readonly width: number
+  readonly height: number
+  /** The move from where the frame last drew an object to where this view draws it, for one drawn in both places; null for none. */
+  readonly moved?: THREE.Matrix4 | null
   /** Called just before the scene is drawn from `camera`, and just after: for what only this view shows or hides. */
   before?(): void
   after?(): void
@@ -38,8 +46,11 @@ export interface SceneViewSource {
    * `main` is the player's camera as this frame draws it. Null for no picture this frame.
    */
   sceneView(main: THREE.PerspectiveCamera): SceneViewRequest | null
-  /** The picture just drawn for the last request. It stays good until the next one is drawn. */
-  sceneViewDrawn(picture: THREE.Texture): void
+  /**
+   * The picture just drawn for the last request, and the motion of what is in it (NDC since the
+   * picture before, CurvedVelocity) where the frame keeps motion. Good until the next is drawn.
+   */
+  sceneViewDrawn(picture: THREE.Texture, motion: THREE.Texture | null): void
   /** After the frame's own scene has been drawn, on a frame this source had a picture drawn for: to undo what it set for that draw. */
   sceneViewEnd?(): void
 }
@@ -52,7 +63,7 @@ export class SceneViewPass {
   /** Pictures drawn so far, for tools and tests. */
   draws = 0
 
-  private ensure(match: RideHullMatchPass, size: number): THREE.RenderTarget {
+  private ensure(match: RideHullMatchPass, width: number, height: number): THREE.RenderTarget {
     const like = match.renderTarget
     const count = match.getMRT() ? Math.max(1, like.textures.length) : 1
     const depthType = like.depthTexture?.type ?? THREE.UnsignedIntType
@@ -63,7 +74,7 @@ export class SceneViewPass {
       this.target = null
     }
     if (!this.target) {
-      const target = new THREE.RenderTarget(size, size, {
+      const target = new THREE.RenderTarget(width, height, {
         type: like.texture.type,
         format: like.texture.format as THREE.PixelFormat,
         generateMipmaps: false,
@@ -83,28 +94,29 @@ export class SceneViewPass {
         to.type = from.type
         to.format = from.format
       }
-      const depth = new THREE.DepthTexture(size, size)
+      const depth = new THREE.DepthTexture(width, height)
       depth.name = 'scene-view-depth'
       depth.type = depthType
       depth.isRenderTargetTexture = true
-      stampSwappableTexture(target.texture, false)
+      for (const made of target.textures) stampSwappableTexture(made, false)
       stampSwappableTexture(depth, false)
       target.depthTexture = depth
       this.target = target
       this.layout = layout
-    } else if (this.target.width !== size || this.target.height !== size) {
-      this.target.setSize(size, size)
+    } else if (this.target.width !== width || this.target.height !== height) {
+      this.target.setSize(width, height)
     }
     return this.target
   }
 
   /**
    * Draw `scene` for `request` as `match` (the frame's scene pass) would draw it. Returns the
-   * picture. The caller has already switched off whatever reads the player's own screen.
+   * picture and the motion in it, if the frame keeps motion. The caller has already switched off
+   * whatever reads the player's own screen.
    */
-  draw(renderer: THREE.WebGPURenderer, scene: THREE.Scene, request: SceneViewRequest, match: RideHullMatchPass): THREE.Texture {
-    const size = Math.max(16, Math.min(4096, Math.round(request.size)))
-    const target = this.ensure(match, size)
+  draw(renderer: THREE.WebGPURenderer, scene: THREE.Scene, request: SceneViewRequest, match: RideHullMatchPass): { picture: THREE.Texture; motion: THREE.Texture | null } {
+    const side = (pixels: number) => Math.max(16, Math.min(4096, Math.round(pixels) || 0))
+    const target = this.ensure(match, side(request.width), side(request.height))
     const prevTarget = renderer.getRenderTarget(), prevFace = renderer.getActiveCubeFace(), prevMip = renderer.getActiveMipmapLevel()
     const prevMRT = renderer.getMRT()
     const prevContext = renderer.contextNode
@@ -138,7 +150,7 @@ export class SceneViewPass {
       renderer.autoClearDepth = prevAutoClearDepth
       request.after?.()
     }
-    return target.texture
+    return { picture: target.texture, motion: target.textures.find((made) => made.name === 'velocity') ?? null }
   }
 
   dispose(): void {
