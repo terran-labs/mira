@@ -3,7 +3,7 @@ import { synthYetiVoice } from '../../src/audio/YetiVoice'
 import { onYetiPhrase, type YetiPhrase } from '../../src/world/yetiSpeech'
 import {
   createYetiSpeechCue, createYetiSpeechEmitter, YETI_MEANINGS, yetiGlyph, yetiSpeechAt, yetiWord,
-  YETI_TRACT, YETI_VOWELS,
+  setYetiSpeechWindow, YETI_TRACT, YETI_VOWELS,
 } from '../../src/world/yetiCamp/language'
 
 const seed = 526290
@@ -76,6 +76,47 @@ describe('speech by the hearth', () => {
       for (const kind of ['call', 'reply', 'murmur']) expect(heard.some(p => p.kind === kind)).toBe(true)
       expect(new Set(heard.map(p => p.meaning))).toEqual(new Set(YETI_MEANINGS))
     } finally { off() }
+  })
+
+  it('fits the whole lesson between verses and gives late arrivals the same turn', () => {
+    const reused = createYetiSpeechCue()
+    const sample = (t: number) => yetiSpeechAt(seed, t, reused)
+    let length = 6
+    const previous = setYetiSpeechWindow((tribe, t, out) => {
+      expect(tribe).toBe(seed)
+      out.slot = Math.floor((t - length) / 30) + 1
+      out.start = out.slot * 30
+      out.length = length
+    })
+    try {
+      const heard = new Set<string>()
+      for (let slot = 0; slot < YETI_MEANINGS.length; slot++) {
+        const start = slot * 30
+        const call = start + at(start).untilCall
+        expect(sample(start + .29).speaker).toBe(-1)
+        expect(sample(call - .2)).toMatchObject({ slot, speaker: 0, voiceOpen: 0 })
+        const elder = at(call + .14)
+        expect(elder.voiceOpen).toBeGreaterThan(0)
+        heard.add(elder.meaning)
+        const reply = call + elder.replyDelay + .14
+        expect(sample(reply)).toMatchObject({ slot, speaker: 3, meaning: elder.meaning })
+        expect(reused.voiceOpen).toBeGreaterThan(0)
+        expect(sample(start + length)).toMatchObject({ speaker: -1, voiceOpen: 0 })
+        expect(sample(start + 12)).toMatchObject({ speaker: -1, voiceOpen: 0 })
+        expect(sample(reply)).toEqual(at(reply))
+      }
+      expect(heard).toEqual(new Set(YETI_MEANINGS))
+
+      // The words fit but the elder would still be watching as the next verse starts.
+      const { untilCall, replyDelay } = at(0)
+      length = untilCall + replyDelay + 2.2
+      for (const t of [untilCall - .2, untilCall + .14, untilCall + replyDelay + .14]) {
+        expect(sample(t)).toMatchObject({ skipped: true, speaker: -1, voiceOpen: 0, duration: 0 })
+      }
+      setYetiSpeechWindow((_, __, out) => { out.start = Infinity; out.length = 0; out.slot = 0 })
+      expect(sample(1)).toEqual(at(1))
+      expect(reused).toMatchObject({ skipped: true, speaker: -1, voiceOpen: 0 })
+    } finally { setYetiSpeechWindow(previous) }
   })
 
   it('cancels an upcoming word on cull without replaying it on re-entry', () => {

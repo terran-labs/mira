@@ -113,6 +113,8 @@ import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
 import { SongVoice } from './song/SongVoice'
 import { songStage } from './song/stage'
+// Seats the camp's family round its song as soon as this loads, whether or not sound is on.
+import './song/yetiCircle'
 import { dayNow } from '../world/sky/dayCycle'
 import { BaseHumVoice } from './BaseHum'
 import { newBaseHumSample, type BaseHumSample } from '../world/architecture/baseHum'
@@ -249,7 +251,7 @@ export class GameAudio implements System {
   /** The space bases' machine hum (BaseHum.ts) and where it was last sampled. */
   private baseHum?: BaseHumVoice
   private baseHumSample?: BaseHumSample
-  /** The Yetis' song at their fire (song/SongVoice.ts, #1087), built the first time a world has a circle. */
+  /** The Yetis' song at their fire (song/SongVoice.ts, #1087), built the first time a family gathers to sing. */
   private song?: SongVoice
   private score?: Score
   /** Lowpass on the whole mix, closed while the camera is under a liquid surface. */
@@ -1975,9 +1977,9 @@ export class GameAudio implements System {
     worldExtras.ascent = ascent?.active ? ascent : undefined
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
-    // Its voices are about 150 nodes, so a world with no Yetis never builds them. The room's clock
+    // Its voices are about 150 nodes, so nobody builds them who only comes by day. The room's clock
     // keeps every player on the same note; singing stops while the listener is under water.
-    if(!this.song&&songStage.circles.length&&this.context&&this.worldOut)this.song=new SongVoice(this.context,this.worldOut,this.engine?.noise)
+    if(!this.song&&songStage.circles.some(c=>c.burning)&&this.context&&this.worldOut)this.song=new SongVoice(this.context,this.worldOut,this.engine?.noise)
     this.song?.update(songStage.circles,this.position,this.enabled&&submerged<=0,now,dayNow(),worldVolume.value,transmission,this.worldSize())
     if(this.baseHumSample)this.baseHum?.update(this.baseHumSample,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion
