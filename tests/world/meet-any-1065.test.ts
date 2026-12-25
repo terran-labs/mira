@@ -15,6 +15,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunWhere } from '../../src/world/sky/sunWhere'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { chimeObstacles } from '../../src/world/chime/sites'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
@@ -37,7 +38,11 @@ function worldOf(planet: RecipeId) {
   setDayClock(() => T)
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
   snapSeaLevel()
-  const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
+  // The seam sealed, the caves open and Fire without the trees its plants replaced, as the game makes them ready.
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
+  if (data.settings.look === 0) { data.trees = new Float32Array(0); delete data.treePlan }
+  applyRealHoleOpenings(data)
+  const sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
   // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
   // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
