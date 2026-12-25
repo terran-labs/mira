@@ -27,6 +27,7 @@ import {
   hashFrozenCopy,
   describeContentDifference,
   receiptTools,
+  TIER_FILES,
   parseCaveDriveReport,
   finishProductionTier,
   formatReportRow,
@@ -710,6 +711,25 @@ test('a frozen copy is hashed from its own files, and a receipt from unknown too
     writeFileSync(join(repo, 'tools/check.mjs'), 'stricter\n')
     git('commit', '-q', '-am', 'the check changed')
     assert.match(receiptTools({ ranBy: { toolsCommit: made } }, repo).look, new RegExp(`LOOK  receipt tools\\s+made by the tools at ${made.slice(0, 9)}; 1 file that make the checks differ from this checkout: tools/check\\.mjs`))
+    // What the checks ARE refuses: the core list, a file it names, one of the tier's own files.
+    mkdirSync(join(repo, 'ops'))
+    mkdirSync(join(repo, 'tests/ui'), { recursive: true })
+    writeFileSync(join(repo, 'ops/browser-core.json'), '["galaxy"]\n')
+    writeFileSync(join(repo, 'tests/ui/galaxy.mjs'), 'one\n')
+    writeFileSync(join(repo, 'tests/ui/other.mjs'), 'one\n')
+    writeFileSync(join(repo, 'tools/gl-error-probe.mjs'), 'one\n')
+    git('add', 'ops/browser-core.json', 'tests/ui/galaxy.mjs', 'tests/ui/other.mjs', 'tools/gl-error-probe.mjs')
+    git('commit', '-q', '-m', 'checks')
+    const withChecks = git('rev-parse', 'HEAD').stdout.trim()
+    const after = (file, text) => { writeFileSync(join(repo, file), text); git('commit', '-q', '-am', file); return receiptTools({ ranBy: { toolsCommit: withChecks } }, repo) }
+    const helper = after('tests/ui/other.mjs', 'two\n')
+    assert.equal(helper.ok, true, 'a tests/ui file the list does not name is a LOOK')
+    assert.match(helper.look, /tests\/ui\/other\.mjs/)
+    const namedFile = after('tests/ui/galaxy.mjs', 'two\n')
+    assert.deepEqual([namedFile.ok, namedFile.reason], [false, `it was made at ${withChecks.slice(0, 9)} for other checks than this checkout's: tests/ui/galaxy.mjs changed since`])
+    assert.match(after('tools/gl-error-probe.mjs', 'two\n').reason, /tests\/ui\/galaxy\.mjs, tools\/gl-error-probe\.mjs changed since/)
+    assert.match(after('ops/browser-core.json', '["galaxy","other"]\n').reason, /ops\/browser-core\.json/)
+    assert.equal(TIER_FILES.includes('tools/release-tiers.mjs'), true)
     const unknown = receiptTools({ ranBy: { toolsCommit: '0123456789abcdef0123456789abcdef01234567' } }, repo)
     assert.deepEqual([unknown.ok, unknown.reason], [false, 'the tools that made it are at 012345678, which this repository does not have'])
     assert.equal(receiptTools({ ranBy: {} }, repo).ok, false)

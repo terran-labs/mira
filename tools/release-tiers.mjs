@@ -510,11 +510,27 @@ export function describeContentDifference(was, now) {
   return `${where.join(', ') || 'the hashes differ'}; ${was?.files ?? '?'} files then, ${now?.files ?? '?'} here`
 }
 
+/** The tier's own files and the scripts it runs as checks: with the core list and the files it names, what the checks ARE. */
+export const TIER_FILES = Object.freeze([
+  'tools/release-tiers.mjs',
+  'tools/lib/browser-build.mjs',
+  'tools/serve-stable.mjs',
+  'tools/browser-checks.mjs',
+  'tools/gl-error-probe.mjs',
+  'tools/quality-frame-cost.mjs',
+  'tools/vehicle-switch-cost.mjs',
+  'tools/net-smoke.mjs',
+  'tools/runtime-assets-check.mjs',
+  'tools/reconnect-check.mjs',
+])
+
 /**
  * What to say about the tools that made a receipt, read in the checkout that is about to trust it
- * (#1103, review): a receipt from a checkout this repository has never seen is refused, and one
- * whose check-making files (tools/, tests/ui, ops/browser-core.json) differ from this checkout's
- * gets a LOOK line that names the commit and the files.
+ * (#1103, review; the coordinator's ruling of 24 December 2026).
+ *   Refused: a receipt from a commit this repository has never seen, and one made when what the
+ *   checks ARE was different: ops/browser-core.json, a tests/ui file that list names, or one of
+ *   TIER_FILES. A receipt for a different set of checks is not a receipt for these.
+ *   LOOK: any other change under tools/ or tests/ui since then, naming the commit and the files.
  */
 export function receiptTools(receipt, dir = REPO_ROOT) {
   const commit = String(receipt?.ranBy?.toolsCommit ?? '')
@@ -525,6 +541,13 @@ export function receiptTools(receipt, dir = REPO_ROOT) {
   const diff = git('diff', '--name-only', commit, 'HEAD', '--', 'tools', 'tests/ui', 'ops/browser-core.json')
   const changed = diff.status === 0 ? diff.stdout.split('\n').filter(Boolean) : ['(could not be compared)']
   if (!changed.length) return { ok: true, look: '' }
+  let named = []
+  try { named = readBrowserCore(dir).map((name) => `tests/ui/${name}.mjs`) } catch { named = [] }
+  const are = new Set(['ops/browser-core.json', '(could not be compared)', ...named, ...TIER_FILES])
+  const decisive = changed.filter((file) => are.has(file))
+  if (decisive.length) {
+    return { ok: false, reason: `it was made at ${commit.slice(0, 9)} for other checks than this checkout's: ${decisive.slice(0, 5).join(', ')}${decisive.length > 5 ? ', ...' : ''} changed since` }
+  }
   return { ok: true, look: `  LOOK  receipt tools          made by the tools at ${commit.slice(0, 9)}; ${changed.length} file${changed.length > 1 ? 's' : ''} that make the checks differ from this checkout: ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ', ...' : ''}` }
 }
 

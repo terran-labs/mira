@@ -91,23 +91,28 @@ first, straight after the fingerprint is compared with the beta's and before
 `../Syn3h-stable/current` is moved, so a promotion that stops for a missing receipt leaves
 nothing changed, and prints these lines. `MIRA_PRODUCTION_TIER_ON_MAC=<reason>` runs the tier on
 the release machine instead, prints the reason, and needs the coordinator's word each time. A
-direct release (`MIRA_DIRECT_RELEASE`) freezes a new build in the same run, so no receipt from
-the M5 can exist for it: it is refused at the start without the same named reason.
+direct release (`MIRA_DIRECT_RELEASE`) is always an override: it freezes a new build in the same
+run, so no receipt from the M5 can exist for it, and it is refused at the start without the same
+named reason, which needs the coordinator's word each time.
 `MIRA_TIER_FORCE=1` on a promotion that reads a receipt is refused in words: a new receipt is
 made on the M5.
 
 **A receipt describes bytes, not a claim.** The fingerprint is given to the tier on the command
-line, and it cannot be recomputed on the M5: it bundles the Worker with the release checkout's
-`node_modules`. So the tier hashes what it tests, one sha256 over every file of the frozen copy
+line. The M5 cannot recompute it: the fingerprint bundles the Worker with the release
+checkout's `node_modules`, which a frozen copy only links to, so on another machine it fails or
+differs for no fault. Do not replace the content hash with it. So the tier hashes what it tests, one sha256 over every file of the frozen copy
 outside `node_modules` and dot folders, before the first check and again before the receipt,
 and writes it into the receipt and the progress file. The promotion hashes the copy it is about
 to ship the same way and refuses a receipt made on other bytes, saying which top-level part
 differs or is missing. A copy with one changed byte gets no promotion.
 
-**The tools that made a receipt.** A receipt made by tools at a commit the release checkout does
-not have is refused. When files that make the checks (`tools/`, `tests/ui`,
-`ops/browser-core.json`) differ between that commit and the release checkout, the promotion
-prints a `LOOK` line naming the commit and the files; it does not refuse.
+**The tools that made a receipt** (the coordinator, 24 December 2026). A receipt made by tools at
+a commit the release checkout does not have is refused. So is one made when what the checks are
+was different from the release checkout: `ops/browser-core.json`, a `tests/ui` file that list
+names, or one of the tier's own files (`TIER_FILES` in `tools/release-tiers.mjs`: the tier and
+the scripts it runs as checks). A receipt for a different set of checks is not a receipt for
+these. Any other change under `tools/` or `tests/ui` since that commit prints a `LOOK` line
+naming the commit and the changed files, and the promotion goes on.
 
 `tools/release-tiers.mjs` runs these tiers directly and fails on any short result-line count.
 `tools/release.sh --beta` runs the beta tier before freezing and summarizes live staging/beta
