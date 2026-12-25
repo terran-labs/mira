@@ -130,6 +130,8 @@ export class FroxelFogNode extends Node {
   private readonly lampLightU: N = uniformArray(this.lampLight, 'vec4')
   /** 1 while there is light in the volume to look up. */
   readonly active = uniform(0)
+  /** Probe only (#890): the neighbour rule, adjustable. */
+  readonly edgeRule: N = uniform(new Vector4(4, 1, 0, 0))
   /** For tools and checks: lamps lit this frame, draws made so far, and the first lamp's place and light. */
   readonly stats = { lamps: 0, draws: 0, first: [0, 0, 0, 0, 0, 0, 0] }
 
@@ -482,7 +484,7 @@ export class FroxelFogNode extends Node {
             const cellGlow = this.glowNode.load(ivec2(px, py)).level(0).xy.toVar()
             If(cellGlow.y.greaterThan(0), () => {
               const around = ring.map(off => this.glowNode.sample(this.atlasAt(view.add(off), float(i))).level(float(0)).y).reduce((a: N, b: N) => a.add(b))
-              cellGlow.y.assign(min(cellGlow.y, around.mul(4 / ring.length).sub(cellGlow.y).max(0)))
+              cellGlow.y.assign(min(cellGlow.y, around.mul(this.edgeRule.x.div(ring.length)).sub(cellGlow.y.mul(this.edgeRule.y)).max(0)))
             })
             this.sun!.gather(glow, cellGlow.mul(seen).toVar())
             through.mulAssign(transmit)
