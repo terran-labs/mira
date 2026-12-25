@@ -3,8 +3,8 @@
  * picture (#863). It reports and never judges: nothing here blocks a release. On 25 December 2026 it was 28 of 40 on Fire, which
  * is exactly what was asked for, so a change to Fire's plants or its base can take it under without anybody noticing.
  *
- *   npx tsx tools/near-homes-report.ts             the two public worlds and forty more of each
- *   npx tsx tools/near-homes-report.ts --rows      and a line for every world
+ *   node tools/with-vite.mjs tools/near-homes-report.ts             the two public worlds and forty more of each
+ *   node tools/with-vite.mjs tools/near-homes-report.ts --rows      and a line for every world
  *
  * Run it after a change to plants, bases, roads or the ground of either world. That the public worlds keep their home, and that
  * no home stands where it must not, is held by tests/world/creatures-arrival-863.test.ts.
