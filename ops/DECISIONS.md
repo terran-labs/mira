@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December: the production receipt says what ran the checks, and those checks run on the M5 (`#1103`)
+
+**Decided** by the owner on the test audit of `#1103`, in four approved changes to the production release checks: a stopped promotion resumes from the check it stopped in; the frame cost timings leave the verdict; the ten core browser checks run when the beta is cut and the promotion reads their result; and the receipt says what ran the checks and is refused from a checkout with changed tracked files. The same day, on where they run: "Production checks always run on your M5."
+
+**Why.** A promotion stopped in its sixth check started again at the first and lost 45 minutes. A run with patched check files and a substituted browser left the same receipt as a clean one. WebKit crashes on Nexus, and nothing heavy runs on the release Mac (`#1050`).
+
+**What it changes.** Heavy checks (suites, typechecks, builds, browsers) run directly on Nexus through its queue. The rare job that must run on the release Mac goes through `tools/heavy.sh`. No bespoke wrappers or receipt harnesses go around a test that finishes in seconds. The release's own receipt is not such a harness: it records what ran the production checks (the checkout, the machine, each browser and its build, and a hash of the frozen copy they ran on), and a promotion reads it and runs none of them on the release Mac. `AGENTS.md` says this in one short line because the file is held under 12 KiB; the full rules are in `ops/RELEASE.md`. Rulings made the same day by the coordinator, not the owner, are marked as such there: an error in the frame cost tool still fails the tier, `MIRA_SKIP_TIER` is refused on anything that reaches production, and the long sweeps are queued by the operator after each beta.
+
 ## Thursday 24 December (about 11:47 AM PST): the art guide is approved, and loading a prepared mesh becomes a question to test (`#1065`)
 
 **Decided** by the owner after reading the art guide for modeling agents, in three parts:
