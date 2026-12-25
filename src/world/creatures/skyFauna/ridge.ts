@@ -3,7 +3,7 @@ import type { TerrainData } from '../../terrain/generate'
 import { ROAD_WIDTH } from '../../terrain/roadConstants'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { sampleGrid } from '../../terrain/surface'
-import { surveyAirSteps, type FlightHome, type FlightSpec, type FlightWorld, type Perch, type Top } from '../flight/plan'
+import { mateSeats, surveyAirSteps, type FlightHome, type FlightSpec, type FlightWorld, type Perch, type Top } from '../flight/plan'
 
 /** Look up from a driver's seat thirty metres downhill. A clear view
  * needs both an open foreground and sky or bare stone beyond each bird. */
@@ -59,11 +59,13 @@ export function* alpineAirSteps(world: FlightWorld, home: FlightHome, data: Terr
     for (const style of ['eagle', 'raven', 'eagle', 'raven'] as const) {
       if (seated.has(style)) continue
       const group = specs.filter(s => s.style === style && s.follows?.seat)
+      const room = specs.find(s => s.style === style && s.follows?.wingRoom)?.follows?.wingRoom
       for (const p of free) {
         const { x, y, z } = p, ridge = p.over >= 3
         if (!ridge && style === 'eagle') continue
         if (chosen.some(q => (q.x - x) ** 2 + (q.z - z) ** 2 < spacing * spacing)) continue
         yield
+        const mates = room ? mateSeats(world, p, room) : undefined
         let best: Perch['watch'], score = Infinity
         for (const [fx, fz] of directions) {
           const ex = x + fx * 30, ez = z + fz * 30, h = world.ground(ex, ez)
@@ -78,7 +80,12 @@ export function* alpineAirSteps(world: FlightWorld, home: FlightHome, data: Terr
             const { side, ahead } = s.follows!.seat!
             return visible(x - fz * side + fx * ahead, z + fx * side + fz * ahead, ex, h + 1.63, ez)
           })) continue
-          best = { fx, fz, ridge, style }
+          // The car may face across the glide. Check the mate's own feet
+          // on both sides before giving up an otherwise good lookout.
+          const mate = mates?.find(q => (!world.water || world.water(q.x, q.z) < world.ground(q.x, q.z))
+            && visible(q.x, q.z, ex, h + 1.63, ez))
+          if (mates && !mate) continue
+          best = { fx, fz, ridge, style, mate }
           score = cost
         }
         if (best) { chosen.push({ ...p, watch: best }); break }

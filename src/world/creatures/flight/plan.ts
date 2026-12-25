@@ -47,7 +47,7 @@ export interface Thermal { x: number; z: number; radius: number; floor: number; 
 export interface Perch {
   x: number; y: number; z: number
   /** A clear approach from which a visitor can see this bird. */
-  watch?: { fx: number; fz: number; ridge: boolean; style: FlightStyle }
+  watch?: { fx: number; fz: number; ridge: boolean; style: FlightStyle; mate?: { x: number; z: number } }
 }
 
 export interface Knot {
@@ -108,7 +108,13 @@ export interface FlightSpec {
   /** Radius of its thermal circle, metres. */
   circle: number
   /** A companion flies the same circuit beside the bird before it: metres to the side, metres below, seconds behind. */
-  follows?: { side: number; below: number; behind: number; seat?: { ahead: number; side: number; yaw: number } }
+  follows?: {
+    side: number; below: number; behind: number
+    /** A group facing a visitor spaces itself along the lookout. */
+    seat?: { ahead: number; side: number; yaw: number }
+    /** A pair with broad wings needs this much room across the approach, in metres. */
+    wingRoom?: number
+  }
 }
 
 export interface FlightHome { x: number; z: number; range: number }
@@ -487,7 +493,7 @@ class Circuit {
     const dt = 6.2831853 * radius / 8 / speed
     const high = Math.max(this.y, floor) - floor
     const eighths = Math.max(2, Math.min(48, Math.ceil(high / (sink * dt))))
-    this.circle({ x: perch.x, z: perch.z, radius: 1, floor, ceiling: floor }, radius, eighths, speed, -sink, 1, MODE_GLIDE, this.lowSide(perch), true)
+    this.circle({ x: perch.x, z: perch.z, radius: 1, floor, ceiling: floor }, radius, eighths, speed, -sink, 1, MODE_GLIDE, lowSide(this.world, perch), true)
     this.land(perch, speed)
   }
 
@@ -499,17 +505,27 @@ class Circuit {
   }
 
   ground(x: number, z: number) { return surface(this.world, x, z) }
+}
 
-  /** The ring direction (an even one) with the lowest ground a short flight out from a perch. */
-  lowSide(perch: Perch): number {
-    let best = 0, low = Infinity
-    for (let k = 0; k < 16; k += 2) {
-      // The first metres count double: ground that rises before it falls would have the bird climb off its seat.
-      const g = this.ground(perch.x + RING[k][0] * 14, perch.z + RING[k][1] * 14) * 2 + this.ground(perch.x + RING[k][0] * 48, perch.z + RING[k][1] * 48) + this.ground(perch.x + RING[k][0] * 110, perch.z + RING[k][1] * 110)
-      if (g < low) { low = g; best = k }
-    }
-    return best
+/** The ring direction with the lowest ground a short flight out from a perch. */
+function lowSide(world: FlightWorld, perch: Perch): number {
+  let best = 0, low = Infinity
+  for (let k = 0; k < 16; k += 2) {
+    const [dx, dz] = RING[k]
+    // The first metres count double so the bird need not climb off its seat.
+    const g = surface(world, perch.x + dx * 14, perch.z + dz * 14) * 2
+      + surface(world, perch.x + dx * 48, perch.z + dz * 48)
+      + surface(world, perch.x + dx * 110, perch.z + dz * 110)
+    if (g < low) { low = g; best = k }
   }
+  return best
+}
+
+/** The final glide and the first downstroke share the same downhill corridor.
+ * Try the incoming mate's side first, then the other side of the ridge. */
+export function mateSeats(world: FlightWorld, perch: Perch, room: number) {
+  const [dx, dz] = RING[lowSide(world, perch)]
+  return [room, -room].map(side => ({ x: perch.x + dz * side, z: perch.z - dx * side }))
 }
 
 function nearestFirst<T extends { x: number; z: number }>(list: readonly T[], x: number, z: number): T[] {
@@ -541,7 +557,7 @@ function layOut(world: FlightWorld, spec: FlightSpec, thermals: Thermal[], perch
     c.sit(from, 18 + random() * 40)
     const a = lifts[0]
     // Off the downhill side, as a bird does: the climb toward the lift comes after.
-    const off = c.lowSide(from)
+    const off = lowSide(world, from)
     // A watcher at the perch can still see the first roll on the climb.
     c.launch(RING[off][0], RING[off][1], v, spec.style === 'raven' ? MODE_ROLL : MODE_FLAP)
     if (spec.style === 'eagle') {
@@ -824,9 +840,10 @@ const MAX_LOOKS = 256
 /** A companion's circuit: the same knots, a little to one side, a little lower, a little later. */
 function beside(world: FlightWorld, lead: Circuit, follows: NonNullable<FlightSpec['follows']>): Circuit {
   const c = new Circuit(world)
-  // Only a lookout has a fixed approach. Elsewhere keep the existing formation.
+  const room = follows.wingRoom
   const lookout = lead.used.some(p => p.watch)
-  if (!lookout) c.used.push(...lead.used)
+  const mates = room ? lead.used.map(p => p.watch?.mate ?? mateSeats(world, p, room)[0]) : []
+  if (!lookout && !room) c.used.push(...lead.used)
   const n = lead.knots.length
   for (let i = 0; i < n; i++) {
     const k = lead.knots[i]
@@ -839,10 +856,12 @@ function beside(world: FlightWorld, lead: Circuit, follows: NonNullable<FlightSp
     const seat = seated && lookout ? follows.seat : undefined
     const side = seat?.side ?? (seated ? close : close + (Math.abs(follows.side) - close) * open) * sign
     const ahead = seat?.ahead ?? 0
-    const x = k.x - k.fz * side + k.fx * ahead, z = k.z + k.fx * side + k.fz * ahead
+    const mate = seated && room ? mates[lead.used.findIndex(p => p.x === k.x && p.z === k.z)] : undefined
+    const x = mate?.x ?? k.x - k.fz * side + k.fx * ahead
+    const z = mate?.z ?? k.z + k.fx * side + k.fz * ahead
     const y = seated ? world.ground(x, z) : k.y - follows.below * open
     c.knots.push({ ...k, x, y, z })
-    if (seated && lookout && !c.used.some(p => p.x === x && p.z === z)) c.used.push({ x, y, z })
+    if (seated && (lookout || mate) && !c.used.some(p => p.x === x && p.z === z)) c.used.push({ x, y, z })
   }
   return c
 }
