@@ -29,11 +29,11 @@ const part = (x: number, z: number) => ({ x, z, radius: 6.6, topY: 9, groundOnly
 /** The clock of the first gathering of a world. */
 const DUE = 40
 
-/** Two bots 10 m apart round (0, z), invited to the cave. */
-function invited(z: number, parts: ReturnType<typeof part>[] = [], height: HeightFn = () => 1) {
+/** Two bots 10 m apart round (0, z), and the caves they may be asked to. */
+function company(z: number, parts: ReturnType<typeof part>[] = [], height: HeightFn = () => 1, caverns = [cavern]) {
   const w = testWorld(height, 400, 2)
   ;(w.game as unknown as { input: Input }).input = new Input(new EventTarget() as unknown as Window)
-  Object.assign(w.terrain, { staticObstacles: () => parts, data: { caverns: [cavern] } })
+  Object.assign(w.terrain, { staticObstacles: () => parts, data: { caverns } })
   const terrain = w.terrain as unknown as BotTerrain, navigator = createNavigator(w.terrain)
   const player = new MiraBuggy(w.game, w.terrain, new Vector3(150, 2, 150), 0)
   const all = () => bots.map(b => b.bot)
@@ -47,13 +47,13 @@ function invited(z: number, parts: ReturnType<typeof part>[] = [], height: Heigh
   })
   player.isLocal = true
   for (const { brain, bot } of bots) brain.setPeers(all().filter(other => other !== bot))
-  const hangout = new CavernHangout('drive'), brains = bots.map(b => b.brain)
-  const meet = (now: number) => hangout.update(now, terrain, brains, [], true, () => {})
-  meet(DUE)
-  expect(hangout.current?.bots.length, 'bots invited').toBe(2)
+  const hangout = new CavernHangout('drive'), brains = bots.map(b => b.brain), said: string[] = []
+  const meet = (now: number, of = hangout) => of.update(now, terrain, brains, [], true, (_bot, words) => said.push(words))
   let step = 0
   return {
-    bots, hangout, meet, navigator,
+    bots, hangout, meet, navigator, said,
+    /** The bots stand still for the ten seconds in which they think about an outing. */
+    think(of = hangout) { for (let t = 0; t < 10; t += .25) meet(DUE + t, of) },
     /** Drive for so many seconds, or until `each` says it has seen enough. */
     run(seconds: number, each: (time: number) => boolean = () => false): void {
       for (let i = 0; i < seconds / FIXED_DT; i++) {
@@ -70,7 +70,18 @@ function invited(z: number, parts: ReturnType<typeof part>[] = [], height: Heigh
     free() { navigator.dispose(); w.free() },
   }
 }
+/** The same, invited to the cave. */
+function invited(...of: Parameters<typeof company>) {
+  const c = company(...of)
+  c.meet(DUE)
+  expect(c.hangout.current, 'asked along before each has looked for a road').toBeNull()
+  c.meet(DUE + .25)
+  expect(c.hangout.current?.bots.length, 'bots invited').toBe(2)
+  return c
+}
 const FREE = { trip: false, holds: false }
+/** Parts all round the cave, shoulder to shoulder. */
+const RING = Array.from({ length: 64 }, (_, i) => part(85 * Math.sin(i * Math.PI / 32), -110 + 85 * Math.cos(i * Math.PI / 32)))
 
 describe('a gathering in a cave', () => {
   it('is reached round a base that stands between', () => {
@@ -105,11 +116,49 @@ describe('a gathering in a cave', () => {
     } finally { c.free() }
   }, 60_000)
 
-  it('is given up when no way leads there', () => {
-    const ring = Array.from({ length: 64 }, (_, i) => part(85 * Math.sin(i * Math.PI / 32), -110 + 85 * Math.cos(i * Math.PI / 32))), c = invited(60, ring)
+  it('is given up when the way there closes', () => {
+    const parts: typeof RING = [], c = invited(60, parts)
     try {
+      parts.push(...RING)
+      c.navigator.invalidate()
       c.run(20, () => c.told().every(t => !t.trip))
       expect(c.told()).toEqual([FREE, FREE])
+    } finally { c.free() }
+  }, 60_000)
+
+  // The bug this catches: "come to the cave", said by a bot that turned round again the moment after, because nobody can drive there.
+  it('is not called where no road leads', () => {
+    const c = company(60, [...RING])
+    try {
+      c.think()
+      expect(c.said).toEqual([])
+      expect(c.told()).toEqual([FREE, FREE])
+    } finally { c.free() }
+  }, 60_000)
+
+  it('is called at the cave they can drive to', () => {
+    const open = { ...cavern, x: 120, centreX: 120, seed: 99 }, c = company(60, [...RING], undefined, [cavern, open])
+    try {
+      // Whichever of the two comes to mind first.
+      for (const seed of ['a', 'b', 'c', 'd', 'e']) {
+        const outing = new CavernHangout(seed)
+        c.think(outing)
+        expect(outing.current?.cavern, seed).toBe(open)
+        outing.clear()
+      }
+    } finally { c.free() }
+  }, 60_000)
+
+  // The bug this catches: a bot that had stopped in water was sent to the shore, waited there and forgot the party.
+  it('is still on after a stop at the shore', () => {
+    const c = invited(60)
+    try {
+      c.run(2)
+      const { brain, bot } = c.bots[0], at = bot.body.translation()
+      brain.mind!.hold({ x: at.x + 8, y: at.y, z: at.z }, 3, 3)
+      let there = false
+      c.run(45, () => there ||= c.atMouth(bot))
+      expect(there, 'at the mouth in the end').toBe(true)
     } finally { c.free() }
   }, 60_000)
 

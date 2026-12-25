@@ -40,6 +40,12 @@ export interface Activity {
 }
 
 /** True when `v` is a Cyber Leviathan capable of deploying the 3x3 solar array (#695). */
+/** Whether a route that falls short still ends within 25 m of `to`. */
+function endsNear({ points }: Route, to: NavPoint): boolean {
+  const end = points[points.length - 1]
+  return !!end && (end.x - to.x) * (end.x - to.x) + (end.z - to.z) * (end.z - to.z) <= 625
+}
+
 export function isSolarCapableCyber(v: Vehicle): boolean {
   if (v.kind !== 'cyber' || !v.body.isValid() || v.zorbed) return false
   const cfg = (v as Vehicle & { config?: number }).config
@@ -1028,6 +1034,14 @@ export class Mind {
     return target
   }
 
+  /** Whether the planner can deliver the drive to `target`. It is a whole search: ask for one bot at a time. */
+  hasRoadTo(target: NavPoint): boolean {
+    const { navigator } = this.options
+    if (!navigator) return true
+    const route = navigator.route(this.vehicle.body.translation(), target, this.pilot.profile)
+    return !!route && (route.reached || endsNear(route, target))
+  }
+
   /** Refresh the look ahead point: along a planned route, else along the roads, else direct. */
   private aimFor(here: { x: number; y: number; z: number }, target: NavPoint, speed: number, dt: number): void {
     // Look further ahead the faster it goes, as a driver does: a near aim point at speed
@@ -1045,8 +1059,7 @@ export class Mind {
         this.routeTime = this.activity.kind === 'follow' ? (this.route?.reached === false ? 3.5 : 1.5) : 4
         // The planner says there is no way there: do not spend a minute proving it by driving.
         if (this.route && !this.route.reached && this.activity.kind !== 'follow' && this.activity.kind !== 'retreat') {
-          const end = this.route.points[this.route.points.length - 1]
-          if (!end || (end.x - routeTarget.x) * (end.x - routeTarget.x) + (end.z - routeTarget.z) * (end.z - routeTarget.z) > 625) { this.abandoned++; this.activity.until = 0 }
+          if (!endsNear(this.route, routeTarget)) { this.abandoned++; this.activity.until = 0 }
         }
       }
       const points = this.route?.points
