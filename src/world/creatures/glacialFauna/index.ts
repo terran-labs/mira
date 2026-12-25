@@ -81,6 +81,8 @@ interface Body {
   shield: { offsetX: number; offsetY: number; rx: number; ry: number; rz: number; radius: number }
   /** Share of the greeting carried from the previous frame. */
   warmth: number
+  tiltWeight: number
+  campWeight?: number
   yeti?: Yeti & { look: YetiLook; age: YetiAge | 'baby'; carries: boolean }
   bear?: ReturnType<typeof polarBear> & { look: BearLook; kind: string; slideAt: (time: number) => number }
 }
@@ -171,7 +173,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     root.add(patch)
     registerAcrossWater(patch, 'above')
     const made: Body = {
-      name, root, member, home, warmth: 0, shade: patch, phase: poses() * 36, pose: newCreaturePose(member.spec.species.legs.length),
+      name, root, member, home, warmth: 0, tiltWeight: 0, shade: patch, phase: poses() * 36, pose: newCreaturePose(member.spec.species.legs.length),
       rig: undefined as unknown as CreatureRig, shieldState: createCreatureShieldState(),
       shield: { offsetX: 0, offsetY: 1.2 * member.spec.scale, rx: 1, ry: 1.4, rz: 1, radius: 1 },
     }
@@ -345,6 +347,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const target = pose.moving ? 0 : guestOf(b, people, seated ? 8 : 40, guest)
     const warmth = greet(b, target, dt)
     let alert = Math.max(.6 * pose.look * (1 - sit), warmth * (1 - .5 * huddle)), turn = target > .02 ? turnTo(b, guest.x, guest.z) : 0, tilt = 0, wave = 0
+    let tiltAtVisitor = false
     if (one.visiting >= 0 && one.trip) {
       const person = people.find(p => p.id === one.visitor)
       if (person) turn = turnTo(b, person.x, person.z)
@@ -353,9 +356,13 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       // A grown one, the nearest to a vehicle that has stopped a while, raises an arm to it.
       // The young tip their heads at it instead.
       const parked = residents.parkedFor(guest.id, now) > WAVE_AFTER && Math.hypot(guest.x - pose.x, guest.z - pose.z) < WAVE_NEAR
-      if (age === 'young' || age === 'adolescent') tilt = parked ? .8 * Math.sin(t * .55 + b.phase) : 0
+      if (age === 'young' || age === 'adolescent') tiltAtVisitor = parked
       else if (parked && dt > 0 && waver < 0 && now > waveSince + 14) { waver = bodies.indexOf(b); waveSince = now }
     }
+    // A driver can start or stop in one frame. Let the youngster finish
+    // the tilt on the same slow rhythm as it began.
+    b.tiltWeight += THREE.MathUtils.clamp(Number(tiltAtVisitor) - b.tiltWeight, -dt, dt)
+    tilt += b.tiltWeight * (1 - one.play) * .8 * Math.sin(t * .55 + b.phase)
     if (waver === bodies.indexOf(b)) {
       const into = now - waveSince
       wave = smooth(into, 0, 1.2) * (1 - smooth(into, 5, 6.4))
@@ -373,11 +380,16 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     if (look.cue) {
       context.carrying = y.carries && down < 1
-      context.steppingAside = !!one.trip
-      context.visiting = one.visiting >= 0
       const ready = y.carries ? 8 : 1.6
-      context.settled = seated ? smooth(Math.min(pose.since, pose.until), ready, ready + 2.8)
+      // A detour can be booked while both hands are still at the fire.
+      // Ease the whole gesture from its current weight, including the lean
+      // and gaze, so a change of plan also works halfway through the rise.
+      const settled = seated && !one.trip && one.visiting < 0 ? smooth(Math.min(pose.since, pose.until), ready, ready + 2.8)
         * (1 - look.wave) * (1 - warmth) * (1 - look.huddle) : 0
+      const weight = b.campWeight ?? settled
+      const step = dt / .75
+      b.campWeight = weight + THREE.MathUtils.clamp(settled - weight, -step, step)
+      context.settled = b.campWeight
       const cue = cueFor(one.index, shown, look.cue, context)
       if (cue.sit > 0) {
         look.sit = Math.max(look.sit, cue.sit)
