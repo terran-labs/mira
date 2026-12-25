@@ -294,7 +294,6 @@ export function compassPoint(dx: number, dz: number): string {
   return POINTS[(Math.round(Math.atan2(dx, -dz) / (Math.PI / 4)) + 8) % 8]
 }
 
-/** Metres to go: along the ground to what is reached at any height, straight to anything else. */
 /** -1 far more down than along to it, 1 far more up, else 0. */
 export type Steep = -1 | 0 | 1
 /**
@@ -309,6 +308,7 @@ export function steepTo(find: Pick<WorldFind, 'over'>, flat: number, rise: numbe
 /** The compass point toward an offset, or "below" and "above". */
 export const whereWord = (steep: Steep, x: number, z: number): string => steep ? steep < 0 ? 'below' : 'above' : compassPoint(x, z)
 
+/** Metres to go: along the ground to what is reached at any height, straight to anything else. */
 export function toGo(find: Pick<WorldFind, 'over'>, flat: number, rise: number): number {
   return find.over ? flat : Math.hypot(flat, rise)
 }
