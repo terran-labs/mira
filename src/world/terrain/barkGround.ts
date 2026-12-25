@@ -23,13 +23,12 @@
  */
 import * as T from 'three/webgpu'
 import { Fn, If, diffuseColor, diffuseContribution, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
-import { defineParam, params } from '../../../shared/params'
-import { mireWetland } from '../../../shared/previewParams'
+import { defineParam } from '../../../shared/params'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { seaLevel } from '../seaLevel'
 import { mireGroundRun } from './mireZones'
 import { LOOK_MIRE, paletteFor } from './palettes'
-import { currentFootGround } from './vegBlend'
+import { currentFootGround, followMireShore } from './vegBlend'
 
 /** How far bark takes the colour of its ground. */
 export const barkGroundBlend = defineParam<number>({
@@ -198,17 +197,7 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
    */
   bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP, fade = BARK_FADE }: { upright?: N; top?: number; fade?: N } = {}): void {
     if (look !== LOOK_MIRE) this.mireShore = false
-    else if (this.mireShore === undefined) {
-      this.mireShore = mireWetland.value > 0
-      // The ground builds its shader anew when the shore is turned on or off, and so does what stands on it.
-      const stop = params.onChange((id) => {
-        if (id !== mireWetland.def.id || this.mireShore === mireWetland.value > 0) return
-        this.mireShore = mireWetland.value > 0
-        this.bark(wood, look, dusk, { upright, top, fade })
-        this.needsUpdate = true
-      })
-      this.addEventListener('dispose', stop)
-    }
+    else if (this.mireShore === undefined) followMireShore(this, () => this.bark(wood, look, dusk, { upright, top, fade }))
     // Where there is no terrain there is no shore either.
     const shore = this.mireShore ? currentFootGround() : null
     const { soil, sand, run } = groundTones(look, !!shore)

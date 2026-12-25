@@ -873,13 +873,31 @@ export const bedShareNode = (height: N, band: number): N => Fn(() => {
 // ---------------------------------------------------------------------------------------
 
 /** What a foot asks for the ground: where it is and how it leans, and what it is painted there. */
-export interface FootGround { reader: GroundReader; look: Pick<TerrainMaterial, 'footGround' | 'mireRun'> }
+export interface FootGround { reader: GroundReader; look: Pick<TerrainMaterial, 'footGround' | 'mireRun' | 'mireShore' | 'onMireShore'> }
 
 let footGround: FootGround | null = null
 
 /** The terrain whose ground plants take from here on. Set before its plants are made; labs and tests have none. */
 export function setFootGround(ground: FootGround | null): void { footGround = ground }
 export function currentFootGround(): FootGround | null { return footGround }
+
+/**
+ * Keep `material.mireShore` as the ground has it: true while the ground is the Mire's with its wetland shore on (#919).
+ * A plant builds the shore into its shader only then, so on every other world it is the shader it would be without one.
+ * When the ground's shore comes or goes, `changed` runs and the plant's shader is built anew, as the ground's is.
+ * An own property, so it is in the shader's key. With no terrain, as in a lab, there is no shore and nothing to follow.
+ */
+export function followMireShore(material: THREE.Material & { mireShore?: boolean }, changed?: () => void): void {
+  const look = footGround?.look
+  if (!look) return
+  material.mireShore = look.mireShore
+  const stop = look.onMireShore(() => {
+    material.mireShore = look.mireShore
+    changed?.()
+    material.needsUpdate = true
+  })
+  material.addEventListener('dispose', stop)
+}
 
 /** x: 1 while plants blend into the ground, y: how high its colour reaches up a trunk (metres), z: how dark the join is, nothing by night. */
 const footState = new THREE.Vector3(1, 0.25, 0)
@@ -954,6 +972,8 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const { layers, reach = 1, wood, trunk } = options
   // An own property, so two materials that differ only here never share a compiled shader.
   m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}`
+  // Bark with a colour of its own for the shore follows it already, or never stands on it (`BarkMaterial`).
+  if (layers.shore && m.mireShore === undefined) followMireShore(m)
   /** The ground's colour, and 1 where a vertex found it (0 elsewhere), the colour weighted by it. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
@@ -978,7 +998,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
       const lift = at.y.sub(floor)
       up.assign((trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb))
-      If(up.lessThan(1 + FOOT_RIBS), () => { seen.assign(vec4(from.look.footGround(vec3(at.x, floor, at.z), ground, m.mireShore === undefined ? layers : { ...layers, mire: m.mireShore }), 1)) })
+      If(up.lessThan(1 + FOOT_RIBS), () => { seen.assign(vec4(from.look.footGround(vec3(at.x, floor, at.z), ground, m.mireShore ? { ...layers, mire: true } : layers), 1)) })
     })
     return local
   }

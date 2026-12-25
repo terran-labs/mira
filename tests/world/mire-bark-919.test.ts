@@ -3,24 +3,26 @@
  *
  * The bugs this catches: the shore is painted anew and the trunks keep the old soil's colour, so every tree on
  * the pale crust stands in a green-brown sleeve; turning the shore on or off in play leaves the plants in the
- * other one's colours; and a plant that no longer draws, because its shader took one input too many.
+ * other one's colours; a plant that no longer draws, because its shader took one input too many; and a phone in
+ * Alpine that compiles, for every conifer, a shore it can never see.
  *
  * Both colours are worked out from the shaders' own nodes: the ground's as the foot of a trunk reads it, and the
  * bark's. The noise that wanders the zones' edges is held at its mean, so each height is one plain place.
  */
 import * as THREE from 'three/webgpu'
-import { float, vec3 } from 'three/tsl'
+import { attribute, float, vec3 } from 'three/tsl'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { mireWetland } from '../../shared/previewParams'
 import { seaLevel } from '../../src/world/seaLevel'
 import { groundTones, runColour } from '../../src/world/terrain/barkGround'
 import { ClipmapField, GroundReader, type GroundReading } from '../../src/world/terrain/clipmapField'
+import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
 import { createTerrainMaterial, type TerrainMaterial } from '../../src/world/terrain/material'
 import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
 import { LOOK_MIRE } from '../../src/world/terrain/palettes'
 import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
-import { setFootGround } from '../../src/world/terrain/vegBlend'
+import { rootInGround, setFootGround } from '../../src/world/terrain/vegBlend'
 import { pixelInputs } from '../lib/pixelInputs'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { runShader } from '../lib/shaderSum'
@@ -37,7 +39,7 @@ const atlas = () => new THREE.DataTexture(new Uint8Array([90, 80, 128, 255]), 1,
 function planted(material: THREE.MeshStandardNodeMaterial, instanced: Record<string, number> = {}): THREE.InstancedMesh {
   const geometry = new THREE.CylinderGeometry(0.4, 0.5, 6, 6, 2).translate(0, 3, 0)
   const n = geometry.getAttribute('position').count
-  for (const [name, size] of Object.entries({ tissue: 4, pigment: 4, glow: 4, night: 2, openPosition: 3, openNormal: 3, motion: 4, vein: 3, bloomLight: 3 }))
+  for (const [name, size] of Object.entries({ color: 3, leaf: 1, tissue: 4, pigment: 4, glow: 4, night: 2, openPosition: 3, openNormal: 3, motion: 4, vein: 3, bloomLight: 3 }))
     geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * size).fill(0.4), size))
   for (const [name, size] of Object.entries(instanced)) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(size), size))
   const mesh = new THREE.InstancedMesh(geometry, material, 1)
@@ -112,6 +114,51 @@ describe("the Mire's trunks on its wetland shore (#919)", () => {
       expect(back.vertex).toBe(off.vertex)
       expect(back.fragment).toBe(off.fragment)
     } finally { mesh.geometry.dispose(); material.dispose() }
+  })
+
+  // Conifers stand on Alpine and may be asked for on any world; succulents are the Mire's own, in one plain material.
+  const shared = {
+    conifer: () => {
+      const m = coniferMaterial(atlas(), { fade: true })
+      rootInGround(m, { layers: { alpine: true, badlands: true, shore: true }, wood: attribute<'float'>('leaf', 'float').oneMinus(), trunk: trunkFoot })
+      return m
+    },
+    succulent: () => {
+      const m = new THREE.MeshStandardNodeMaterial()
+      rootInGround(m, { layers: { shore: true }, reach: 0.3 })
+      return m
+    },
+  }
+  const worlds = { Archipelago: 0, Fire: 1, Alpine: 2, Tropic: 3, Glacial: 4, Mars: 9 }
+  it.each(Object.entries(shared))('%s: has the shore in its shader on the Mire alone, and only while it is on', (_name, make) => {
+    const go = (world: number) => look.setLook(world, world === 1, false, world === 2 ? 50 : 1e6, false, world === 2, world === 2 ? 4 : 0)
+    const material = make(), mesh = planted(material)
+    const seen = () => ({ ...buildStages(mesh, THREE.WGSLNodeBuilder), version: material.version })
+    try {
+      wear(false)
+      const plain = seen()
+      wear(true)
+      const shore = seen()
+      expect(shore.vertex.length).toBeGreaterThan(plain.vertex.length)
+      expect(shaderScopeErrors(shore.vertex, shore.fragment, 'wgsl')).toEqual([])
+      let last = shore.version
+      for (const [world, index] of Object.entries(worlds)) {
+        go(index)
+        const there = seen()
+        // Compared as flags: a failure should name the world, not print two shaders.
+        expect(there.vertex === plain.vertex && there.fragment === plain.fragment, `${world}, with the Mire's shore on`).toBe(true)
+        expect(there.version, `drawn anew on ${world}`).toBeGreaterThan(last)
+        go(LOOK_MIRE)
+        const back = seen()
+        expect(back.vertex === shore.vertex && back.fragment === shore.fragment, `the Mire after ${world}`).toBe(true)
+        last = back.version
+      }
+      // Between two other worlds nothing is built anew for the shore's sake.
+      go(worlds.Alpine)
+      const alpine = seen().version
+      go(worlds.Tropic)
+      expect(seen().version).toBe(alpine)
+    } finally { go(LOOK_MIRE); mesh.geometry.dispose(); material.dispose() }
   })
 
   for (const [name, plant] of Object.entries(plants)) for (const backend of ['webgpu', 'webgl2'] as const) {

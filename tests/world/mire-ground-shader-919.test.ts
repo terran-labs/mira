@@ -3,7 +3,8 @@
  *
  * The bugs this catches: a phone that enters Alpine, the Tropics or Mars waits on, and then pays for,
  * mud it can never see; a player who travels from the Mire takes the mud along, or comes back to a
- * shore without it; and turning the look off leaves its cost behind.
+ * shore without it; and turning the look off leaves its cost behind. The grass, whose roots take the ground's
+ * colour, is held to the same: no other world's grass carries a word of the Mire's shore.
  *
  * The ground is built as texture-budget-772.test.ts builds it, in the real lit scene, and its fragment
  * shader is read as text. The mud's two loops name their counters, so its text can be told by name.
@@ -21,6 +22,11 @@ import { BASELINE_SAMPLED_TEXTURES, noteGrantedSampledTextures } from '../../src
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createEnvironment } from '../../src/world/Environment'
+import { GroundCover } from '../../src/world/terrain/groundcover'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { sharedTerrain } from './sharedTerrain'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 
@@ -100,4 +106,47 @@ describe('the Mire mud surface in the ground shader (#919)', () => {
       g.dispose()
     } finally { geo.dispose(); env.dispose?.() }
   }, 60_000) // One real shader build per stop, about a quarter second each on a quiet machine.
+
+  it('is in the grass on the Mire with its look on, and in no other grass', () => {
+    const data = sharedTerrain(1, currentTerrainSettings(), { resolution: 33 }), sampler = new HeightSampler(data)
+    const grass = (g: Ground) => {
+      const cover = new GroundCover(new T.Scene(), sampler, new T.PerspectiveCamera(), () => 1, g)
+      const layers = (cover as unknown as { layers: { kind: string; allBatches: { mesh: T.Mesh }[] }[] }).layers
+      const { mesh } = layers.find((l) => l.kind !== 'motes')!.allBatches[0], material = mesh.material as T.Material
+      const read = () => ({ ...buildStages(mesh, T.WGSLNodeBuilder), key: material.customProgramCacheKey(), version: material.version })
+      return { read, dispose: () => cover.dispose() }
+    }
+    const fresh = (w: World, look: 0 | 1) => {
+      params.set(mireWetland.def.id, look)
+      const g = createTerrainMaterial()
+      go(g, w)
+      const cover = grass(g)
+      try { return cover.read() } finally { cover.dispose(); g.dispose() }
+    }
+    const same = (a: ReturnType<typeof fresh>, b: ReturnType<typeof fresh>) => a.vertex === b.vertex && a.fragment === b.fragment && a.key === b.key
+    const on = fresh(MIRE, 1), off = fresh(MIRE, 0)
+    expect(on.vertex.length).toBeGreaterThan(off.vertex.length)
+    expect(on.key).not.toBe(off.key)
+    expect(shaderScopeErrors(on.vertex, on.fragment, 'wgsl')).toEqual([])
+    params.set(mireWetland.def.id, 1)
+    const g = createTerrainMaterial()
+    go(g, MIRE)
+    const cover = grass(g)
+    try {
+      expect(same(cover.read(), on), 'the Mire at the start').toBe(true)
+      for (const w of OTHERS) {
+        const plain = fresh(w, 0)
+        expect(same(fresh(w, 1), plain), `${w.name} has the same grass with the Mire's look on and off`).toBe(true)
+        params.set(mireWetland.def.id, 1)
+        const before = cover.read().version
+        go(g, w)
+        expect(same(cover.read(), plain), `${w.name} after the Mire`).toBe(true)
+        expect(cover.read().version, `${w.name}'s grass is drawn anew`).toBeGreaterThan(before)
+        go(g, MIRE)
+        expect(same(cover.read(), on), `the Mire after ${w.name}`).toBe(true)
+      }
+      params.set(mireWetland.def.id, 0)
+      expect(same(cover.read(), off), 'the look turned off on the Mire').toBe(true)
+    } finally { cover.dispose(); g.dispose() }
+  }, 60_000)
 })

@@ -657,7 +657,7 @@ export interface TerrainMaterial {
     at: GroundNode,
     normalY: GroundNode,
     rockMask: GroundNode,
-    opts?: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean },
+    opts?: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean; readonly mire?: boolean },
   ): { col: GroundNode; roughness: GroundNode }
   /**
    * The ground a plant's foot stands in (#1067), at a point that is not one of the terrain's own pixels:
@@ -685,17 +685,25 @@ export interface TerrainMaterial {
   /** Active biome flags for ground helpers (`''`, `'-snow'`, `'-alpine'`, `'-lava'`). */
   readonly groundBiomeKey: string
   /** Active ground-helper biome flags for subscribing consumers (GroundCover, cave-rock). */
-  readonly activeGroundBiomes: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean }
+  readonly activeGroundBiomes: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean; readonly mire: boolean }
   /** Subscribe to biome snow flag transitions (for dependent materials such as cave-rock). */
   onSnowChange(listener: () => void): () => void
   /** Subscribe to ground-helper biome flag transitions (snow, alpine, lava). */
   onGroundBiomeChange(listener: () => void): () => void
+  /** Whether the ground has the Mire's wetland shore built in (#919): on the Mire, with terrain.mireWetland on. */
+  readonly mireShore: boolean
+  /**
+   * Called when that changes, with the new ground already in place. A material that draws the shore builds it in or
+   * leaves it out by `mireShore` and builds itself anew here: no other world's shader has a word of it.
+   */
+  onMireShore(listener: () => void): () => void
   dispose(): void
 }
 
 /**
  * The world layers a plant can stand in, compiled into its shader only where it can meet them. Each is
- * also gated by a uniform, so a plant that grows on several worlds keeps one shader across them all.
+ * also gated by a uniform, so a plant that grows on several worlds keeps one shader across them all. The Mire's
+ * shore alone is not (`mire`): its plants build it in, and no other world's plant has it.
  */
 export interface FootLayers {
   /** Alpine: tundra, snow, and the granitic valley's turf, stone, scree and damp banks. */
@@ -708,7 +716,7 @@ export interface FootLayers {
   readonly glacial?: boolean
   /** The wet band along a water shore. */
   readonly shore?: boolean
-  /** The Mire's mud, crust and turf (#919): built in or left out. Not given, a plant that can stand on a shore asks a uniform. */
+  /** The Mire's mud, crust and turf (#919). `rootInGround` adds it while the ground itself has them (`mireShore`). */
   readonly mire?: boolean
 }
 
@@ -1134,13 +1142,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     darkRockA: U(0), darkRockB: U(0), shore: U(0), roadDark: U(0), roadLight: U(0), roadLine: U(0),
   }
   const glow = uniform(1)
-  /**
-   * The Mire's wetland ground (#919): 1 on the Mire with terrain.mireWetland on, 0 everywhere else. Read only by the
-   * shared ground colour of plants and stones, whose one shader serves every world. The terrain's own shader has the
-   * mud built in or left out (biomeMire).
-   */
-  const mireOn = uniform(0)
-  /** The colour of each of its zones (MIRE_WETLAND, palettes.ts). */
+  /** The Mire's wetland ground (#919): the colour of each of its zones (MIRE_WETLAND, palettes.ts). */
   const mirePal: Record<'crust' | 'mud' | 'turf', GroundNode> = { crust: U(MIRE_WETLAND.crust), mud: U(MIRE_WETLAND.mud), turf: U(MIRE_WETLAND.turf) }
   /** terrain.mireSurface: how much of the mud's close detail is drawn. */
   const uMireSurface = uniform(terrainMireSurface.value)
@@ -1456,28 +1458,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
     // The Mire's shore (#919, terrain.mireWetland): one colour to each zone of mireZones.ts, from
     // the water up to where the flats give way to the hills. The mud drowns in the bed's own dark
-    // silt. The terrain's own ground has it only on the Mire with the look on (`opts.mire`); the shared
-    // colour of plants and stones, one shader for every world, asks a uniform.
-    const mire = opts.mire ?? 'uniform'
-    if (rockOnly !== true && mire) {
+    // silt. Built in only on the Mire with the look on, for the ground and for what grows on it (`mireShore`).
+    if (rockOnly !== true && opts.mire) {
       const preMire = col
       col = Fn(() => {
         const out = vec3(preMire).toVar()
-        const lay = () => {
-          const h = aboveWaterAt(at).toVar()
-          If(h.lessThan(uBlendHi.y).and(h.greaterThan(-MIRE_MUD_DROWNED)), () => {
-            const zones = (at === p ? vec4(mireZones) : vec4(mireGroundZones(atN, h, slope, mid))).toVar()
-            const laid = vec3(mirePal.crust).mul(zones.x)
-              .add(vec3(mirePal.mud).mul(zones.y))
-              .add(vec3(mirePal.turf).mul(zones.w))
-              .mul(mid.mul(0.2).add(1))
-            const flats = mireFlats(h, big, mid)
-            const dry = smoothstep(-MIRE_MUD_DROWNED, 0, h)
-            out.assign(mix(out, laid, flats.mul(dry).mul(float(1).sub(cliff))))
-          })
-        }
-        if (mire === 'uniform') If(mireOn.greaterThan(0.5), lay)
-        else lay()
+        const h = aboveWaterAt(at).toVar()
+        If(h.lessThan(uBlendHi.y).and(h.greaterThan(-MIRE_MUD_DROWNED)), () => {
+          const zones = (at === p ? vec4(mireZones) : vec4(mireGroundZones(atN, h, slope, mid))).toVar()
+          const laid = vec3(mirePal.crust).mul(zones.x)
+            .add(vec3(mirePal.mud).mul(zones.y))
+            .add(vec3(mirePal.turf).mul(zones.w))
+            .mul(mid.mul(0.2).add(1))
+          const flats = mireFlats(h, big, mid)
+          const dry = smoothstep(-MIRE_MUD_DROWNED, 0, h)
+          out.assign(mix(out, laid, flats.mul(dry).mul(float(1).sub(cliff))))
+        })
         return out
       })().toVar()
     }
@@ -2473,6 +2469,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeSnow = false
   const snowListeners = new Set<() => void>()
   const groundBiomeListeners = new Set<() => void>()
+  const mireShoreListeners = new Set<() => void>()
   let biomeLava = false
   let biomeSeam = false
   let biomeAlpine = false
@@ -4142,7 +4139,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const wantMire = () => mireLook && mireWetland.value > 0
   const applyMireWetland = () => {
     const on = wantMire()
-    mireOn.value = on ? 1 : 0
     if (!mireLook) return
     const from = on ? MIRE_WETLAND : paletteFor(LOOK_MIRE)
     pal.groundDark.value.setHex(from.groundDark)
@@ -4153,7 +4149,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const stopMireWetland = params.onChange((id) => {
     if (id !== mireWetland.def.id) return
     applyMireWetland()
-    if (wantMire() !== biomeMire) { biomeMire = !biomeMire; rebuild() }
+    if (wantMire() === biomeMire) return
+    biomeMire = !biomeMire
+    rebuild()
+    for (const fn of mireShoreListeners) fn()
   })
 
   let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN, lastDaylight = NaN
@@ -4278,11 +4277,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       biomeAccent = nextAccent
       biomeVolcanicBands = nextVolcanicBands
       biomeWetShore = nextWetShore
+      const mireChanged = wantMire() !== biomeMire
       biomeMire = wantMire()
       if (surfaceKey() === before) return
       rebuild()
       if (snowChanged) for (const fn of snowListeners) fn()
       if (groundBiomeChanged) for (const fn of groundBiomeListeners) fn()
+      if (mireChanged) for (const fn of mireShoreListeners) fn()
     },
     setRoads(roads, worldSize, spawns = []) {
       const sz = Math.max(256, worldSize)
@@ -4488,8 +4489,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     },
     footGround(at, reading, layers) {
       const n = vec3(reading.normal), rock = float(reading.rock).toVar()
-      const mire = layers.mire ?? (layers.shore ? undefined : false)
-      const g = ground(at, n.y, rock, false, { alpine: !!layers.alpine, snow: !!layers.alpine, lava: !!layers.fire, volcanicBands: false, mire })
+      const g = ground(at, n.y, rock, false, { alpine: !!layers.alpine, snow: !!layers.alpine, lava: !!layers.fire, volcanicBands: false, mire: layers.mire })
       const atN = shadeAt(at).toVar()
       const cliff = float(g.cliff).toVar(), big = float(g.big).toVar(), mid = float(g.mid).toVar(), fine = float(g.grit).toVar()
       const above = aboveWaterAt(at).toVar()
@@ -4532,13 +4532,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (layers.shore) {
         // The granitic valley's natural bank darkens toward its water by itself, as buildColour has it.
         // The Mire's mud is wet by itself (#919).
-        const soaked = mire === false ? null : Fn(() => {
-          const soak = float(0).toVar()
-          const mud = () => { soak.assign(mireSoak(vec4(mireGroundZones(atN, above, float(1).sub(n.y), mid)))) }
-          if (mire) mud()
-          else If(mireOn.greaterThan(0.5), mud)
-          return soak
-        })()
+        const soaked = layers.mire ? mireSoak(vec4(mireGroundZones(atN, above, float(1).sub(n.y), mid)).toVar()) : null
         const wet = shoreWetAt(above, atN, big, mid, soaked).mul(select(uGranitic.greaterThan(0.5), float(0), float(1))).toVar()
         If(wet.greaterThan(0.001), () => {
           out.assign(wetGround(out, wet))
@@ -4665,7 +4659,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return `${biomeSnow ? '-snow' : ''}${biomeAlpine ? '-alpine' : ''}${biomeLava ? '-lava' : ''}`
     },
     get activeGroundBiomes() {
-      return { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava }
+      return { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava, mire: biomeMire }
+    },
+    get mireShore() { return biomeMire },
+    onMireShore(listener) {
+      mireShoreListeners.add(listener)
+      return () => { mireShoreListeners.delete(listener) }
     },
     onSnowChange(listener) {
       snowListeners.add(listener)
@@ -4684,6 +4683,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       stopMicroEnable?.()
       snowListeners.clear()
       groundBiomeListeners.clear()
+      mireShoreListeners.clear()
       surfaces.clear()
       if (!sharedRoadField) roadField.dispose()
       material.dispose()
