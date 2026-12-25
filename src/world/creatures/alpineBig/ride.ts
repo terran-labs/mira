@@ -91,11 +91,15 @@ const stood = print(), flank = print(), grip = print(), rump = print(), drag = p
 
 /** A print on her coat. */
 function onCoat(along: number, side: number, out: Required<Print>): void {
-  const d = .012, y = coatAt(along, side)
-  pointOf(her, along, y - PIVOT, side, out.at)
+  pointOf(her, along, coatAt(along, side) - PIVOT, side, out.at)
+  coatFace(her, along, side, out.face)
+}
+
+function coatFace(frame: Trunk, along: number, side: number, face: Point): void {
+  const d = .012
   const a = (coatAt(along + d, side) - coatAt(along - d, side)) / (2 * d), s = (coatAt(along, side + d) - coatAt(along, side - d)) / (2 * d)
   const long = Math.sqrt(1 + a * a + s * s)
-  wayOf(her, -a / long, 1 / long, -s / long, out.face)
+  wayOf(frame, -a / long, 1 / long, -s / long, face)
 }
 
 /**
@@ -112,7 +116,8 @@ export function rideMother(plan: ValleyPlan, t: number, r: number, land: Creatur
   const on = r < 5 ? smooth((r - .72) / .58) : 1 - smooth((r - 8) / .7)
   const along = trunkAt(r, 1), up = trunkAt(r, 2) + .005 * Math.sin(2.1 * r) * smooth((r - 3.6) / .8) * smooth(7 - r)
   const ahead = along + RIDE.from
-  onLand.x = body.x + ahead * body.hx; onLand.y = body.y + up; onLand.z = body.z + ahead * body.hz
+  // On the ground the keys give the change from his standing height.
+  onLand.x = body.x + ahead * body.hx; onLand.y = body.y + hips + (up - TRUNK[0][2]); onLand.z = body.z + ahead * body.hz
   mix(onLand, pointOf(her, along, up - PIVOT, 0, onHer), on, him)
   // He wriggles as he goes over the edge.
   const wriggle = .1 * Math.sin(11 * r) * smooth((r - 7.2) / .3) * smooth((8.6 - r) / .4)
@@ -138,7 +143,7 @@ export function rideMother(plan: ValleyPlan, t: number, r: number, land: Creatur
         const off = .045 * Math.sin(Math.PI * w), way = to.face ?? from.face
         held.x += off * (way?.x ?? 0); held.y += off * (way?.y ?? 1); held.z += off * (way?.z ?? 0)
       }
-      foot.x = held.x; foot.y = held.y; foot.z = held.z; foot.stance = 0; foot.swing = Math.min(.999, Math.max(.001, w))
+      foot.x = held.x; foot.y = held.y; foot.z = held.z; foot.stance = 0; foot.swing = w
       foot.lift = .045 * Math.sin(Math.PI * w)
       const lies = w < .5 ? from.face : to.face
       foot.face = lies && Object.assign(face, lies)
@@ -151,14 +156,16 @@ export function rideMother(plan: ValleyPlan, t: number, r: number, land: Creatur
     onCoat(-.1 + (fore ? .195 : -.202), side * .094, stood)
     if (r < lands) { step(start, stood, between(leaves, lands), fore ? [.155, -.175, .075] : [-.12, -.175, .085]); continue }
     if (r < down) { plant(stood); continue }
-    onCoat(-.1 + (fore ? .15 : -.2), side * .2, flank)
-    if (r < down + .3) { step(stood, flank, between(down, down + .3)); continue }
-    if (r < RIDE.slides) { plant(flank); continue }
-    // Down he goes: his paws slip along her coat with him. Each lies on her as it did when he set off.
-    const low = coatAt(-.1 + (fore ? .15 : -.2), .2) - 1.166
-    pointOf(him, fore ? .15 : -.2, low, side * .2, drag.at)
-    const a = Math.sqrt(1 + 1.33 ** 2)
-    wayOf(him, 0, 1 / a, side * 1.33 / a, drag.face)
+    const reach = fore ? .15 : -.2, x = -.1 + reach, z = side * .2
+    if (r < RIDE.slides) {
+      onCoat(x, z, flank)
+      if (r < down + .3) step(stood, flank, between(down, down + .3))
+      else plant(flank)
+      continue
+    }
+    // Each paw keeps the slope of its own print as he starts to slide.
+    pointOf(him, reach, coatAt(x, z) - 1.166, z, drag.at)
+    coatFace(him, x, z, drag.face)
     if (r < (fore ? 7.72 : 7.6)) { plant(drag); foot.stance = 0; continue }
     if (fore) {
       onCoat(-.47, side * .13, grip)

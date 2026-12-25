@@ -7,6 +7,7 @@ import * as quality from '../../src/core/quality'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
 import { planValley } from '../../src/world/creatures/alpineBig/plan'
 import { bearPose, elkPose, herdClock, newFrame } from '../../src/world/creatures/alpineBig/pose'
+import { RIDE } from '../../src/world/creatures/alpineBig/ride'
 import * as people from '../../src/world/people'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -115,6 +116,23 @@ for (const seed of [373048, 1, 4242, 90210]) {
     expect(stood).toBeGreaterThan(100)
   })
 }
+
+it('keeps each cub paw on the same slope as it starts to slide off the mother', () => {
+  const ctx = habitat(373048), v = planValley(ctx), group = v.plan.groups[v.bears]
+  const land = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  for (const i of [1, 2]) {
+    const leg = group.members[i].legs[2]
+    const t = leg.start + leg.pre + leg.move + leg.post + RIDE.waits + RIDE.slides - group.phase
+    const before = newFrame(), after = newFrame()
+    bearPose(v, i, t - 1e-6, land, before)
+    bearPose(v, i, t + 1e-6, land, after)
+    for (const [j, a] of before.body.feet.entries()) {
+      const b = after.body.feet[j]
+      expect(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)).toBeLessThan(1e-5)
+      expect(Math.hypot(a.face!.x - b.face!.x, a.face!.y - b.face!.y, a.face!.z - b.face!.z)).toBeLessThan(1e-5)
+    }
+  }
+})
 
 function gameAt(x: number) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
