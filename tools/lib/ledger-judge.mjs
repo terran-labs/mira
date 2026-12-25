@@ -154,7 +154,7 @@ export const NEVER_PUSHED = /^(main|master|HEAD)$|^release\//
 export function droppedLines(comments) {
   return linesOf('Dropped', comments).flatMap((line) => {
     const said = /^([^<>]{10,}?)\s*[;,]\s*bundle\s+`?(\w[\w.-]*\.bundle)`?$/.exec(line.why)
-    const branch = line.branch.replace(/^refs\/(heads|remotes)\//, '').replace(/^origin\//, '')
+    const branch = line.branch.replace(/^(?:refs\/)?(?:heads|remotes)\//, '').replace(/^origin\//, '')
     return said && !NEVER_PUSHED.test(branch) ? [{ ...line, branch, why: said[1], file: said[2] }] : []
   })
 }

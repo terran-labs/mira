@@ -175,9 +175,9 @@ test('done: work somebody dropped, by a line that names the bundle, once its bra
   assert.deepEqual([read(handed).length, read(handed.replace('<why>', 'the merged version replaced it'))[0].file], [0, '155444-ccccccccc.bundle'])
   // This repository is public: a stranger's line, a release branch, and a file that is more than a name settle nothing.
   const said = (branch, file) => `Dropped: \`ccccccccc\` on \`${branch}\` (the merged version replaced it; bundle \`${file}\`)`
-  assert.deepEqual([read(said('fix/11-thing', 'a.bundle'), 'NONE'), read(said('release/beta-3547', 'a.bundle')), read(said('main', 'a.bundle')), read(said('origin/main', 'a.bundle')), read(said('origin/release/beta-1', 'a.bundle')), read(said('refs/remotes/origin/release/beta-1', 'a.bundle')), read(said('fix/11-thing', '../a.bundle')), read(said('fix/11-thing', '*.bundle')), read(said('fix/11-thing', '$(id).bundle'))].flat(), [])
+  assert.deepEqual([read(said('fix/11-thing', 'a.bundle'), 'NONE'), read(said('release/beta-3547', 'a.bundle')), read(said('main', 'a.bundle')), read(said('origin/main', 'a.bundle')), read(said('origin/release/beta-1', 'a.bundle')), read(said('refs/remotes/origin/release/beta-1', 'a.bundle')), read(said('remotes/origin/release/beta-1', 'a.bundle')), read(said('fix/11-thing', '../a.bundle')), read(said('fix/11-thing', '*.bundle')), read(said('fix/11-thing', '$(id).bundle'))].flat(), [])
   // Bug: a name as `git branch -r` prints it is on no list of GitHub's, so it passed for a branch that is gone.
-  assert.deepEqual(['origin/', 'refs/heads/', 'refs/remotes/origin/'].map((front) => read(said(`${front}fix/11-thing`, 'a.bundle'))[0].branch), Array(3).fill('fix/11-thing'))
+  assert.deepEqual(['origin/', 'refs/heads/', 'refs/remotes/origin/', 'remotes/origin/'].map((front) => read(said(`${front}fix/11-thing`, 'a.bundle'))[0].branch), Array(4).fill('fix/11-thing'))
 })
 
 test('the local rescue file counts once it has worked, and an edit after the copy is not backed up', () => {
