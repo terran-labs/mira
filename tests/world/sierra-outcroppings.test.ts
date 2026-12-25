@@ -19,6 +19,7 @@ import { qualityProfile } from '../../src/core/quality'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
+import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
@@ -157,6 +158,16 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
           const sight = segmentDist2D(it.x, it.z, frame.view.eye.x, frame.view.eye.z, c.x, c.z, data.size)
           expect(sight, 'shelter sightline').toBeGreaterThanOrEqual(it.radius + 20)
         }
+      }
+
+      // As drawn, a hillside shelf (archetype 2) is a knob: seated as a wall it is the sunk lump of
+      // #1033. A cliff slab never is. The taller hillside kind is a knob only where it stands alone.
+      const pieces = composeBands(sampler, items)
+      expect(pieces.some(p => p.variant === 1)).toBe(true)
+      for (const p of pieces) {
+        const where = `(${p.x.toFixed(0)}, ${p.z.toFixed(0)})`
+        if (p.archetype < 2) expect(p.variant, `wall at ${where}`).toBeUndefined()
+        if (p.archetype === 2) expect(p.variant, `knob at ${where}`).toBe(1)
       }
 
       // The whole planet has them: every quadrant, and the far side from the lake.
