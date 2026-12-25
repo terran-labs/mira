@@ -663,16 +663,18 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     const apart = crowd && meetFind(seen, ground, aspect, its, crowd)
     let spot = apart ?? meetFind(seen, ground, aspect, its), row: { x: number; z: number }[] | undefined
     // With no place clear of the others, friends who may be sent to another animal share a picture instead: parked in a row, where the
-    // room calls a place free (terrain/spawn.ts), and only a picture that shows no vehicle, theirs or their own.
+    // room calls a place free (terrain/spawn.ts), and only a picture that shows no vehicle, theirs or their own, while the lens goes
+    // with the animal too.
     const alone = !!crowd && !apart && names.length > 1, pose = spot?.pose
     if (spot && pose && alone) {
-      const hidden = (car: Place) => off(car, pose) > HULL + HULL_ROOM / 2 && !showsHull(pose, car, aspect ?? MEET_ASPECT, ground.size)
+      const eyes = seen.looks!.filter((_, i) => i % JUDGED === 0).map(at => ({ ...pose, x: pose.x + near(at.x - met.x), z: pose.z + near(at.z - met.z) }))
+      const hidden = (car: Place) => eyes.every(eye => off(car, eye) > HULL + HULL_ROOM / 2 && !showsHull(eye, car, aspect ?? MEET_ASPECT, ground.size))
       row = crowd.cars.every(hidden) ? besideStart(spot, met, here.keep ?? MEET_BIG, ground, its).filter(p => crowd.cars.every(car => off(car, p) >= APART - .5) && hidden({ ...p, y: ground.heightAt(p.x, p.z) })) : []
-      if (row.length) spot = { ...spot, x: row[0].x, y: ground.heightAt(row[0].x, row[0].z), z: row[0].z }
+      if (row.length) spot = { ...spot, x: row[0].x, y: ground.heightAt(row[0].x, row[0].z), z: row[0].z, distance: off(row[0], met) }
     }
     // A lens at all, then the company in it: nothing else is asked of one that is to be met in another's place.
     const worth = !spot ? -1 : !spot.pose ? 0 : row ? row.length ? SHARED : .4 : 1 + companyIn(ground, spot.pose, { ...seen, x: near(met.x), z: near(met.z) }, aspect)
-    return { name, met, spot, worth, its, row: row?.length ? row : undefined }
+    return { name, met, spot, worth, its, row: row?.length ? row.slice(1) : undefined }
   }
   const first = ask(now + MEET_LATER) ?? here, names = [animal, ...first.instead ?? []]
   const joined = others.length && names.length > 1 ? names.filter(name => {
