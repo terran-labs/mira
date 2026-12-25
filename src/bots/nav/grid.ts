@@ -415,12 +415,12 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   }
 
   /**
-   * Whether `from` stands on or in something solid itself, a deck or a plaza, and (x, z) is no deeper in. Without this
-   * it had nowhere to go. Straight on is still closed: a wall may stand there.
+   * Whether `from` stands on or in something solid itself, a deck or a plaza, and (x, z) lies outwards from there. Without
+   * this it had nowhere to go. Straight on and along the side stay closed: a wall may stand there.
    */
   function onTheWayOut(from: { x: number; z: number }, x: number, z: number): boolean {
     const here = depthAt(from.x, from.z)
-    return here > 0 && depthAt(x, z) <= here
+    return here > 0 && depthAt(x, z) <= here - 0.5 * Math.hypot(wrapDelta(x, from.x, terrain.size), wrapDelta(z, from.z, terrain.size))
   }
 
   function blockedByObstacle(x: number, z: number): boolean {
@@ -654,7 +654,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
 
   /**
    * The open cell to leave by, for a start on a deck or among walls: the one that makes the whole way shortest, among
-   * those it can get to without going deeper in. The nearest open cell can lie on the side away from the goal, and the
+   * those it gets to by going outwards. The nearest open cell can lie on the side away from the goal, and the
    * way then led all round the deck.
    */
   function wayOff(from: NavPoint, to: NavPoint, L: Limits): number {
