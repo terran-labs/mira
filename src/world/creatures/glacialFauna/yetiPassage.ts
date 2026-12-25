@@ -29,7 +29,8 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   }
   const { species, scale } = member.spec
   const leg = legOn(path, species.walk, scale, species.walk.speed * scale, 0)
-  const spare = pathSeat(path, true, { ...seat })
+  const spare = { ...seat }
+  pathSeat(path, true, spare)
   return { leg, seat, spare, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
     side, near: false, atSeat: false, arrived: false, until: 0, deadline: 0, detour: 0 }
 }
@@ -251,6 +252,12 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
         pose.rest = Math.min(sit, pose.rest)
         // Preserve the actual heading in the pause either side of a turn.
         bendPose(p, one)
+        // A standing host leaves the song. A seated one keeps the same part
+        // at the new position, without changing the planned way home.
+        if (p.detour === 1 && pose.rest > 0) {
+          p.spare.y = pose.y
+          one.spareSeat = p.spare
+        }
       } else {
         pose.look = pose.graze = pose.drink = pose.rest = 0
         walkPose(member, p.leg, (p.time - RISE) * p.duration / duration, p.seat, ground, pose)

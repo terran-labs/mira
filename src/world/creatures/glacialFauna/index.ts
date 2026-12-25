@@ -352,7 +352,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
 
   function driveYeti(b: Body, t: number, people: readonly WorldPerson[], now: number, huddle: number, dt: number) {
     const one = b.one!, y = b.yeti!, pose = b.pose, look = y.look, age = y.age
-    const seated = !pose.moving && atFire(gathering, one.index, pose.x, pose.z)
+    const seated = !pose.moving && atFire(gathering, one.index, pose.x, pose.z, one.spareSeat)
     const at = Math.max(pose.graze, pose.look, pose.rest, pose.drink)
     const bit = (one.member.seed >>> 3) & 1
     // What it does at a place. The old ones sit whenever the family stops. Grown ones sit to rest

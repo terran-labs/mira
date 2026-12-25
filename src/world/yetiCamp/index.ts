@@ -137,7 +137,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     }
     const one = family.residents.yeti[cue.speaker]
     const talking = one && !one.trip && !one.pose.moving &&
-      atFire(plan, cue.speaker, one.pose.x, one.pose.z) && family.mouth(cue.speaker, mouth)
+      atFire(plan, cue.speaker, one.pose.x, one.pose.z, one.spareSeat) && family.mouth(cue.speaker, mouth)
     emit(cue, talking ? mouth : null, weight)
   }
 

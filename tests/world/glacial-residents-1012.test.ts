@@ -590,7 +590,7 @@ describe('Glacial residents (#1012)', () => {
       family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
         data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE]) as GlacialResidentsHandle
       const heard = new Set<number>()
-      for (let i = 1; i <= 600 && heard.size < 2; i++) {
+      for (let i = 1; i <= 600 && (!heard.has(0) || heard.size < 2); i++) {
         clock += STEP
         family.update(i * STEP)
         const { pose } = family.residents.yeti[0]
@@ -600,6 +600,11 @@ describe('Glacial residents (#1012)', () => {
         }
       }
       expect(heard.size).toBeGreaterThanOrEqual(2)
+      expect(heard.has(0)).toBe(true)
+      const elder = family.residents.yeti[0].pose
+      const singer = songStage.circles.find(c => c.id === gathering.seed)!.singers[0]
+      expect(singer.seated).toBe(true)
+      expect(apart(singer.x, singer.z, elder.x, elder.z)).toBeLessThan(.01)
     } finally {
       family?.dispose()
       setDayClock(roomSeconds)

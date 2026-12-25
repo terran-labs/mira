@@ -28,7 +28,7 @@ import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome } from './habitat'
 import { campRound, localRound } from './yetiRound'
 import { campPassage } from './yetiPassage'
-import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
+import { atFire, gatheringSites, nearbySites, type YetiGathering, type YetiPoint } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
 import { campClearing } from '../../yetiCamp/life/site'
 
@@ -147,6 +147,8 @@ export interface Resident extends CreatureTripState {
   free: boolean
   /** A late driver must wait for this walk through the shelter entrance. */
   crossingMouth?: boolean
+  /** Where this walker is seated while a vehicle occupies the usual place. */
+  spareSeat?: YetiPoint
 }
 
 /** How fast each vehicle is going and how long it has been unhurried, by id. */
@@ -212,6 +214,7 @@ export class Residents {
   advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
     const { plan, planKey, group, index, pose, ground } = one
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
+    one.spareSeat = undefined
     const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
     if (one.kind === 'yeti') this.passage?.approach(one, byFire, frozen)
     if (byFire && !one.member.legs.length) {
