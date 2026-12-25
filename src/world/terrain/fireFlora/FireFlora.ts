@@ -1,14 +1,13 @@
 import * as T from 'three/webgpu'
 import { attribute } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
-import { defineParam } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve, curveDrop } from '../../curve'
 import { LOD_FADE_SHOWN, lodDitherKeep, lodFadeValue } from '../../lod/lodFadeNode'
 import { lodLevelMesh, putLod, uploadLod } from '../../lod/lodInstances'
-import { lodEdge, LodField, lodHysteresis, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
+import { fireFarDots, lodEdge, LodField, lodHysteresis, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
 import {
   AstraFloraPhysics,
   cachedAstraChainShape,
@@ -39,14 +38,6 @@ export const FIRE_LOD = registerLodKind({
   reaches: () => [(view.small ? 14 : 45) * view.detail, (view.small ? 40 : 105) * view.detail],
 })
 
-/**
- * Texels across the baked picture of each tall plant. A phone changes to it at 32 m, where it stands about
- * 210 pixels tall. Read when the plants are baked: with the world, and when the quality profile changes.
- */
-export const fireFarDots = defineParam({
-  id: 'fire.farDots', label: "Detail of Fire's distant plants, dots across", group: 'Graphics', scope: 'client',
-  default: 80, min: 48, max: 80, step: 32, choices: [48, 80], deferred: true,
-})
 /**
  * The gain on each picture's coverage, in the order of `species`, that holds its area at the middle shape's
  * where the two change over. Worked out from both shapes at 48 and at 80 texels (issue 1015): with no gain the
