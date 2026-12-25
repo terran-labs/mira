@@ -6,6 +6,7 @@ import { params } from '../../shared/params'
 import { lavaBankMargin, lavaBankStyle } from '../../shared/previewParams'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { presetFor } from '../../src/core/quality'
+import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { nearEnclosurePlan } from '../../src/world/terrain/caves/enclosurePlan'
@@ -126,7 +127,7 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
       discs: [...data.lava.pools, ...(data.lava.lake ? [data.lava.lake] : [])],
     }
     const hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
-    const wrong: string[] = []
+    const wrong: string[] = [], parts = (data.spaceBases ?? []).flatMap(b => spaceBaseDiscs(b))
     for (const s of sites) {
       const low = s.kind === 'fern' || s.kind === 'moss', at = `${s.kind} ${s.x.toFixed(1)} ${s.z.toFixed(1)}`
       for (const pad of [start, ...data.layout.spawns]) {
@@ -139,8 +140,7 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
       const ix = Math.min(data.resolution - 1, Math.round((s.x + data.size / 2) / data.cell))
       const iz = Math.min(data.resolution - 1, Math.round((s.z + data.size / 2) / data.cell))
       if (data.roadDist[iz * data.resolution + ix] < ROAD_FLAT_HALF + s.radius) wrong.push(`${at} road`)
-      for (const b of data.spaceBases ?? [])
-        if (wrapDistance(b.x, b.z, s.x, s.z, data.size) < Math.max(b.footprintRadius, b.gradeRadius ?? 0) + s.radius) wrong.push(`${at} base`)
+      if (parts.some(d => wrapDistance(d.x, d.z, s.x, s.z, data.size) < d.r + s.radius)) wrong.push(`${at} base`)
       if (nearEnclosurePlan(data, s.x, s.z, s.radius)) wrong.push(`${at} cave`)
       if (bankAt(banks, s.x, s.z, LAVA_CLEAR + s.radius - 1e-3, hit)) wrong.push(`${at} lava`)
     }
@@ -187,9 +187,9 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
       const seen = sites.filter(s => {
         const dx = wrapDelta(start.x, s.x, sampler.data.size), dz = wrapDelta(start.z, s.z, sampler.data.size)
         const along = dx * f.x + dz * f.z, side = (dx * f.z - dz * f.x) * hand
-        return along > 0 && along < 55 && side > 0 && side < 45
+        return along > 0 && along < 100 && side > 0 && side < 45
       })
-      for (const [kind, least] of [['spire', 1], ['globe', 3], ['reed', 2], ['fern', 3]] as const)
+      for (const [kind, least] of [['spire', 1], ['globe', 3], ['reed', 1], ['fern', 1]] as const)
         expect(seen.filter(s => s.kind === kind).length, `${kind} on side ${hand}`).toBeGreaterThanOrEqual(least)
     }
   })

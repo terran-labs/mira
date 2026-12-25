@@ -10,6 +10,7 @@
  * ferns. Cushion moss fills in round all three and leans toward the lower ground.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { forestOccupancy } from '../forest'
 import { SEA_LEVEL, type TerrainData } from '../generate'
@@ -105,7 +106,8 @@ export function obsidianPlantSites(
   const reserve = (p: { x: number; z: number }, radius: number) =>
     occupied.register({ x: p.x, z: p.z, radius, category: 'Obsidian flora', clearance: 0 })
   for (const base of data.spaceBases ?? []) {
-    reserve(base, Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius) + 12)
+    // Only the ground the base stands on, as Fire's own plants keep it: worlds open at a base's landing now (#1119).
+    for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 8)
     if (base.featured) reserve(base.featured, 38)
   }
   for (const cave of data.caves ?? []) reserve(cave, cave.clearRadius + 4)
@@ -289,7 +291,8 @@ export function obsidianPlantSites(
     return null
   }
   for (const hand of [1, -1]) {
-    const main = anchor('spire', 17, 40, 1, 1.14, hand, 6)
+    // Close by where there is room. A base's landing takes the first forty metres (#1119).
+    const main = anchor('spire', 17, 80, 1, 1.14, hand, 6)
     if (main) {
       // Behind the globes, away from the lane; if a road or a slope is in the way, further along.
       for (let i = 0, reeds = 0; i < 6 && reeds < 4; i++)
