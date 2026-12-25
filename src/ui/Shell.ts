@@ -86,7 +86,7 @@ import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
-import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
+import { DEFAULT_TRIM, isBotId, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode } from './inspector/params'
 import { confirmedMapAdmin, mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
@@ -1788,6 +1788,15 @@ export class Shell implements System {
       ? resolveVehicleConfig(canonical, requestedConfig)
       : carryOverVehicleConfig(this.activeVehicleKind, this.activeVehicleConfig, canonical, savedTarget)
     if (sameKind && config === this.activeVehicleConfig) return
+    // A vehicle whose body is still on its way is built parked first, and the switch follows once
+    // the body has mounted out of sight: the player never drives a stand-in that then changes
+    // (#1025). The latest choice wins; an earlier one still waiting is dropped.
+    const turn = ++this.vehiclePrepareTurn
+    const body = this.vehicleSwap ? this.vehiclePrepare?.(kind, config) : null
+    if (body) {
+      void body.then(() => { if (turn === this.vehiclePrepareTurn) this.switchVehicle(kind, requestedConfig) })
+      return
+    }
     const nextConfigs = { ...(this.choice.vehicleConfigs ?? {}) }
     if (config > 0) nextConfigs[kind] = config; else delete nextConfigs[kind]
     const savedConfigs = Object.keys(nextConfigs).length ? nextConfigs : undefined
@@ -1842,6 +1851,10 @@ export class Shell implements System {
   private vehicleSwap?: (kind: VehicleKind, config?: number) => Vehicle | null
   /** main.ts hands over the in-place vehicle swap. Without it the selector reloads the page. */
   setVehicleSwap(swap: (kind: VehicleKind, config?: number) => Vehicle | null): void { this.vehicleSwap = swap }
+  private vehiclePrepare?: (kind: VehicleKind, config?: number) => Promise<void> | null
+  private vehiclePrepareTurn = 0
+  /** How the game readies a vehicle before a switch: null when it can be shown now (VehicleSwapper.prepare). */
+  setVehiclePrepare(prepare: (kind: VehicleKind, config?: number) => Promise<void> | null): void { this.vehiclePrepare = prepare }
   setLoadingMessages(messages: string[]): void { bootLoading?.setMessages(messages) }
   setParamPanel(panel: ParamPanel): void { this.paramPanel = panel }
   showPanel(id: string): void {
@@ -1899,6 +1912,7 @@ export class Shell implements System {
     if (this.dropping) return
     this.stopAttract()
     if (this.started) {
+      if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
       if (this.leftWorld && descend && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         void this.descent(galaxyId)
       } else this.closeMenu()
@@ -1999,6 +2013,15 @@ export class Shell implements System {
   /** True from a drop's tap until the player is on the ground. */
   private dropping = false
   private leftWorld = false
+  /**
+   * The player-made public planet this player was the last to leave. The room service retires it then, so
+   * there is nothing to return to: the lobby offers the standing planet of that kind instead (#974).
+   */
+  private retiredRoom?: string
+  private get returnIsGone(): boolean {
+    return this.leftWorld && this.retiredRoom !== undefined && this.sessionNet()?.room === this.retiredRoom
+      && this.canSwitchPublicPlanet(currentPlanet().id)
+  }
   /** True while a descent into a world or an ascent out of one is running. */
   get transitioning(): boolean { return this.dropping || this.savedEntering }
   /** A saved world is being entered (enterSavedWorld): it opens in a private room of its own. */
@@ -2010,6 +2033,8 @@ export class Shell implements System {
     this.closeAbout()
     this.lobbyAddress?.showLobby()
     if (this.exitAsking) this.setExitAsking(false)
+    const enter = this.element.querySelector<HTMLButtonElement>('.shell-play')
+    if (enter) enter.textContent = this.returnIsGone ? 'Enter World ›' : 'Return to Game ›'
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     setNativeGameState(false, 'none')
     this.releaseCursor()
@@ -2413,6 +2438,7 @@ export class Shell implements System {
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
     this.lobbySpotlight?.close(false)
+    if (this.returnIsGone) { this.tapWorld(currentPlanet().id); return }
     if (this.leftWorld) { void this.enterWithoutFlight(undefined, false, { arrivalCue: false }); return }
     recordInvitedPlay()
     // A welcome may have replaced the proposed recipe. Only replace the previous
@@ -2655,7 +2681,10 @@ export class Shell implements System {
       this.leftWorld = true
       clearMushroomTrips()
       this.onLeaveWorld?.()
-      this.sessionNet()?.leaveWorld()
+      const net = this.sessionNet()
+      // Bots do not keep a planet: with no other person here, leaving retires one a player made.
+      this.retiredRoom = net && createdPublicRoom(net.room) && [...net.players.keys()].every(id => id === net.id || isBotId(id)) ? net.room : undefined
+      net?.leaveWorld()
       void this.ascent()
     }
     else this.element.querySelector<HTMLButtonElement>(this.userPaused ? '.pause-exit' : '.exit-world')?.focus({ preventScroll: true })
@@ -4706,11 +4735,7 @@ export class Shell implements System {
         const world = worlds.find(w => w.id === id)
         return world && !world.forming ? world.recipe ?? world.id : undefined
       },
-      nameOf: id => {
-        if (this.planetCardEntry?.id === id) return this.planetCardEntry.name
-        const world = worlds.find(w => w.id === id)
-        return world && !world.forming ? planetLabelText(world).name : undefined
-      },
+      pinnedNameOf: id => this.planetCardEntry?.id === id ? this.planetCardEntry.name : undefined,
       onShown: shownId => {
         for (const [key, chip] of chips) chip.classList.toggle('is-card-open', key === shownId)
       },
