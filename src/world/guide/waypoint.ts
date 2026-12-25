@@ -60,6 +60,8 @@ export class Waypoint {
   private dwell = 0
   private best = Infinity
   private size = 0
+  /** Current world wrap size in metres (0 until first update/toggle with a world). */
+  get worldSize(): number { return this.size }
   private readonly found: GuidePoint = { x: 0, y: 0, z: 0 }
   private readonly look = (x: number, y: number, z: number): void => {
     if (!Number.isFinite(x + y + z)) return
