@@ -1,14 +1,24 @@
 import * as THREE from 'three/webgpu'
-import { Sculpt, color, joint, mix, sides, type Coat, type Paint } from '../../worldFauna/sculpt'
-import type { LegSpec } from '../../plan'
-import type { CreatureRig } from '../../rig'
+import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint, type Socket } from '../../worldFauna/sculpt'
+import { standLeg, type CreatureRig } from '../../rig'
+import { strand, fixed } from '../../worldFauna/skin'
+import { groom } from '../../worldFauna/groom'
+import { fan, type Plume } from './emberFans'
 import type { EmberlingBuilder } from './types'
 
 const { lerp } = THREE.MathUtils
 const charcoal = color(0x28242e), iris = color(0x494553), smoke = color(0x514c50)
 const rose = color(0xe0409a), coal = color(0x19171e), flame = color(0xff7a2a), honey = color(0xffb347)
-const plumage: Paint = (_, h, flank, t) =>
-  mix(mix(charcoal, iris, h), smoke, -h * .8 + .13 * Math.cos(12 * flank + 19 * t))
+const pearl = color(0x85808a), silver = color(0x6e6b78)
+const v = (x: number,y = 0,z = 0) => new THREE.Vector3(x,y,z)
+
+// Slate along the back, smoky pearl below. A faint double scallop on
+// the outer vanes picks up the blue of the glass without lighting up.
+const plumage: Paint = (p,h,f,t) => {
+  const sheen = .5+.5*Math.cos(21*p.x+9*h+3*Math.abs(f)+12*t)
+  const mantle = mix(charcoal,iris,.22+.57*sheen+.16*h)
+  return mix(mantle,pearl,smooth(-h,.21,.99)*(.33+.49*smooth(p.x,-.14,.16)))
+}
 
 // Sculpt's automatic width cutoffs would drop narrow feather fans and retain
 // every toe in the middle mesh. Give each bone three deliberate profiles.
@@ -34,160 +44,161 @@ export function sculptPart(ctx: Coat, parent: THREE.Group, name: string,
   return anchor
 }
 
-function leg(ctx: Coat, root: THREE.Group, spec: LegSpec) {
-  const { upper: u, lower: l, cannon: c } = spec
-  const upper = joint(root, 'Haunch'), lower = joint(root, 'Shin')
-  const cannon = joint(root, 'Metatarsus'), foot = joint(root, 'Foot')
-  const scales: Paint = (_, h, f, t) => h > .95 && Math.abs(f) < .2 && t > .2 && t < .9
-    ? flame : mix(iris, charcoal, .35 + .3 * Math.cos(40 * t))
-  sculptPart(ctx, upper, 'Feather trousers', (s, d) => {
-    s.loft(d === 2 ? [[0,.036,0,.035],[0,-.046,0,.059],[0,-u-.013,0,.022]] : [
-      [0,.046,0,.017],[0,.005,0,.064,.044],[-.006,-.059,0,.063,.042],
-      [0,-u+.007,0,.039,.028],[0,-u-.022,0,.016]],
-    plumage, { rings: [8,6,4][d], steps: d ? 1 : 2, coat: d ? 0 : .009, direction: 1 })
-  })
-  sculptPart(ctx, lower, 'Tibia', (s, d) => {
-    s.tube(d === 2 ? [[0,.01,0,.023],[0,-l*.5,0,.019],[0,-l-.01,0,.014]] :
-      [[0,.019,0,.019],[0,-.038,0,.025],[-.003,-l*.74,0,.012],[0,-l-.012,0,.015]],
-    scales, [7,5,3][d], d ? 1 : 2)
-  })
-  sculptPart(ctx, cannon, 'Hock scales', (s, d) => {
-    s.tube(d === 2 ? [[0,.013,0,.014],[0,-c*.5,0,.012],[0,-c-.01,0,.012]] :
-      [[0,.012,0,.012],[0,-.009,0,.015],[0,-c*.66,0,.01],[0,-c-.012,0,.014]],
-    scales, [7,5,3][d], d ? 1 : 2)
-  })
-  sculptPart(ctx, foot, 'Splayed toes', (s, d) => {
-    s.loft([[-.026,.013,0,.008],[.009,.021,0,.019,.025],[d ? .079 : .041,.011,0,.009,.018]],
-      iris, { rings: [9,6,3][d], steps: d ? 1 : 2 })
-    if (d) return
-    for (const i of [-1,0,1]) {
-      const x = .094 - .02 * Math.abs(i), z = i * .039
-      s.loft([[.012,.022,i*.013,.012],[.043,.013,z*.62,.012],[x-.009,.009,z,.009],[x,.008,z,.004]],
-        (_p,h,_f,t) => mix(charcoal, smoke, t + h*.17), { rings: 6, steps: 1 })
-    }
-    s.tube([[-.006,.018,0,.011],[-.032,.009,0,.009],[-.046,.007,0,.004]], smoke)
-  })
-  return { upper, lower, cannon, foot }
-}
-
 export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant) => {
-  const trunk = joint(root, 'Emberling trunk', 0, hipHeight)
-  const torso = joint(trunk, 'Torso', 0, -hipHeight)
-  const rig: CreatureRig = { root, trunk, legs: legs.map(spec => leg(ctx, root, spec)), fold: [.8,.67] }
-  const breast = joint(torso, 'Breast', 0, .39)
-  sculptPart(ctx, breast, 'Mantle and bib', (s,d) => {
-    const profile = [[-.159,.02,0,.026],[-.109,.013,0,.076,.061],[-.02,0,0,.095,.08],
-      [.078,-.004,0,.098,.083],[.145,.018,0,.065,.061],[.167,.029,0,.021]]
-    s.loft(d === 2 ? profile.filter((_,i) => i !== 1) : profile, plumage,
-      { rings:[13,9,4][d], steps:d ? 1 : 2, coat:d ? 0 : .009 })
-    if (!d) for (const side of sides) for (let i = 0; i < 3; i++) {
-      const y = .068 - .022*i, z = side*(.051 + .01*i)
-      s.loft([[-.139,y-.028,z*.68,.002],[-.085,y,z,.011,.007],[.014,y+.001,z,.016,.008],
-        [.05,y,z*.73,.005]], plumage, { rings: 5, steps: 1 })
-    }
-  })
-
+  const trunk = joint(root,'Emberling trunk',0,hipHeight)
+  const torso = joint(trunk,'Torso',0,-hipHeight)
+  const breast = joint(torso,'Breast',0,.39)
   const tail: THREE.Group[] = []
-  for (let i = 0; i < 4; i++) {
-    const pivot = joint(tail[i-1] ?? torso, 'Tail ' + (i+1), -.13, i ? 0 : .41)
-    tail.push(pivot)
-    sculptPart(ctx,pivot,i === 3 ? 'Tail fan' : 'Tail coverts',(s,d) => {
-      if (i < 3) {
-        const r = .043 - .009*i
-        s.tube(d === 2 ? [[.012,0,0,r],[-.144,0,0,r-.009]] :
-          [[.014,0,0,r],[0,0,0,r+.002],[-.094,0,0,r-.006],[-.144,0,0,r-.01]],
-        plumage, [9,6,4][d], d ? 1 : 2)
-        return
-      }
-      const tip = variant === 1 ? rose : flame
-      if (d) {
-        s.loft([[.018,0,0,.014,.016],[-.058,.002,0,.015,.046],[-.086,.004,0,.015,.061],[-.131,.01,0,.006,.037]],
-          (_,h,f,t) => t > .6 ? tip : iris, { rings:d === 2 ? 4 : 8, steps:1 })
-        return
-      }
-      for (let j = -3; j <= 3; j++) {
-        const x = -.135 + .004*j*j, z = .019*j
-        s.loft([[.02,0,0,.005,.008],[-.04,.002,z*.48,.009,.019],[x+.023,.007,z,.006,.016],
-          [x,.013,z*1.04,.002,.004]], (_,h,f,t) => t > .65 ? mix(tip, variant === 1 ? rose : honey, .55*t)
-            : mix(charcoal, iris, 1-Math.abs(f)), {rings:5,steps:1})
-      }
-    })
+  for (let i=0;i<4;i++) {
+    tail.push(joint(tail[i-1] ?? torso,i===3 ? 'Tail fan' : 'Tail '+(i+1),-.13,i ? 0 : .41))
   }
-
-  const arms = sides.map(side => {
-    const arm = joint(torso, 'Wrist', .09,.39,side*.05)
-    sculptPart(ctx,arm,'Folded primaries',(s,d) => {
-      const base = [[.018,.019,0,.021],[-.058,0,side*.036,.046,.022],[-.17,-.028,side*.034,.014]]
-      s.loft(base, (_,h,f,t) => d && t === 1 && h > .1 ? flame : plumage(_,h,f,t),
-        {rings:[8,7,4][d],steps:d ? 1 : 2})
-      if (!d) for (let i = 0; i < 4; i++) {
-        const y = .024 - i*.018, z = side*(.05 - .002*i)
-        s.loft([[-.017,.003,z*.75,.012,.006],[-.072,y,z,.018,.01],
-          [-.148+.012*i,y-.024,z,.014,.007],[-.192+.014*i,y-.033,z*.92,.003]],
-        (p,h,f,t) => t > .8 ? flame : plumage(p,h,f,t), {rings:5,steps:1})
-      }
-    })
-    return arm
-  })
-
-  // Two independent neck links carry the head without feeding neck rotation
-  // into the gaze. Aim local +X along each chord and stretch only that axis.
-  const neck = [0,1].map(i => {
-    const link = joint(torso,'Neck ' + (i+1))
-    sculptPart(ctx,link,'Hackles',(s,d) => {
-      const main = [[-.013,0,0,.042],[.113,0,0,.043]]
-      if (d < 2) main.splice(1,0,[.05,i ? -.01 : .009,0,.046,.043])
-      s.loft(main,(p,h,f,t) => i && h < -.72 && t >= .42 && t < .8 ? rose : plumage(p,h,f,t),
-        {rings:[11,7,4][d],steps:d ? 1 : 3})
-    })
-    return link
-  })
-  const head = joint(torso,'Skull')
+  const neck = [joint(torso,'Neck 1',.12,.44),joint(torso,'Neck 2',.22,.44)]
+  const head = joint(torso,'Skull',.32,.44)
   const eyes = joint(head,'Eyes',.021,.009)
+  const lids = joint(head,'Lids',.021,.009)
   const jaw = joint(head,'Chirp',.033,-.023)
   const nose = joint(head,'Snout',.095,-.014)
   const crest = joint(head,'Crest',-.004,.046)
-  sculptPart(ctx,head,'Cheeks and bill',(s,d) => {
-    const skull = [[-.068,.006,0,.012],[-.046,.006,0,.047,.05],[-.002,0,0,.061,.063],
-      [.035,-.002,0,.05,.053],[.056,-.009,0,.029,.032],[.086,-.012,0,.016,.022],[.095,-.014,0,.006,.011]]
-    s.loft(d === 2 ? [skull[0],skull[2],skull[3],skull[4],skull[6]] : skull,
-      (p,h,f,t) => p.x > .053 ? mix(smoke,coal,-h) : mix(plumage(p,h,f,t),smoke,-h),
-      {rings:[15,9,4][d],steps:d ? 1 : 2})
-    if (!d) for (const side of sides) {
-      s.oval([.073,-.002,side*.019],[.006,.003,.002],coal,.1,6)
-      s.tube([[-.048,-.004,side*.044,.005],[-.02,-.016,side*.057,.008],
-        [.012,-.022,side*.055,.004]], smoke,6)
+  const arms = sides.map(side=>joint(torso,'Wrist',.09,.39,side*.05))
+  const rig: CreatureRig = {root,trunk,fold:[.8,.67],legs:legs.map(spec=>{
+    const upper = joint(root,'Haunch'), lower = joint(root,'Shin')
+    const cannon = joint(root,'Metatarsus'), foot = joint(root,'Foot')
+    const leg = {upper,lower,cannon,foot}
+    standLeg(leg,spec)
+    return leg
+  })}
+
+  // A single set of rings from the brush of the tail to the upper bill.
+  // The head can look back over a shoulder while the throat follows.
+  const x = v(1)
+  const feathers = new Sculpt(ctx,root,'Mantle',false,strand(root,tail[3],[
+    {bone:tail[2],at:v(-.52),way:x,soft:.049},
+    {bone:tail[1],at:v(-.39),way:x,soft:.064},
+    {bone:tail[0],at:v(-.26),way:x,soft:.064},
+    {bone:breast,at:v(-.13),way:x,soft:.073},
+    {bone:neck[0],at:v(.126),way:x,soft:.064},
+    {bone:neck[1],at:v(.215),way:x,soft:.063},
+    {bone:head,at:v(.274),way:x,soft:.036},
+  ]))
+  const hips: Socket[] = legs.map(l=>({at:v(l.hipX,.343,l.hipZ),way:v(.27,-1,Math.sign(l.hipZ)*.83),along:.054,across:.04}))
+  const shoulders: Socket[] = sides.map(s=>({at:v(.086,.406,s*.074),way:v(0,.16,s),along:.032,across:.031}))
+  feathers.loft([
+    [-.552,.41,0,.011,.022],[-.514,.41,0,.017,.024],[-.456,.41,0,.021,.026],
+    [-.39,.41,0,.023,.028],[-.33,.41,0,.025,.033],[-.26,.41,0,.03,.038],
+    [-.19,.408,0,.038,.043],[-.131,.404,0,.059,.055],[-.077,.397,0,.084,.073],
+    [-.017,.39,0,.094,.082],[.053,.39,0,.094,.083],[.097,.399,0,.085,.075],
+    [.132,.417,0,.066,.06],[.167,.437,0,.047,.046],[.205,.444,0,.041,.04],
+    [.239,.439,0,.041,.04],[.27,.44,0,.048,.048],[.302,.444,0,.061,.063],
+    [.329,.443,0,.06,.065],[.353,.437,0,.052,.056],[.377,.431,0,.028,.035],
+    [.396,.43,0,.017,.022],[.41,.427,0,.009,.013],[.415,.426,0,.005,.008],
+  ],(p,h,f,t)=>{
+    if (p.x>.374) return mix(coal,smoke,.5+.39*h)
+    const mask = smooth(p.x,.26,.32)*smooth(Math.abs(f),.49,.94)
+    return mix(plumage(p,h,f,t),coal,mask*.61)
+  },{rings:10,nearRings:15,steps:2,grain:2,fixedUp:[0,1,0],sockets:[...hips,...shoulders]})
+
+  // The ankle follows the long shin. The toes stay on the planted foot
+  // while the first few rows of the thigh disappear into the breeches.
+  const down = v(0,-1)
+  for (const [i,{upper,lower,cannon,foot}] of rig.legs.entries()) {
+    const {hipX,hipZ,footX:x,footZ:z} = legs[i]
+    const knee = lower.position, heel = cannon.position
+    feathers.over(strand(root,upper,[
+      {bone:lower,at:knee,way:down,soft:.032},
+      {bone:cannon,at:heel,way:down,soft:.029},
+      {bone:foot,at:v(x,.033),way:down,soft:.017},
+    ]))
+    feathers.limb(hips[i],[
+      [hipX+.015,.346,hipZ*1.13,.054,.039],[(hipX+knee.x)*.5,.332,z,.055,.043],
+      [knee.x,knee.y,z,.032,.029],[.68*knee.x+.32*heel.x,.66*knee.y+.34*heel.y,z,.022],
+      [heel.x,heel.y,z,.016],[heel.x*.71,.109,z,.012],[x,.032,z,.016,.019],
+      [x+.024,.016,z,.013,.024],[x+.066,.009,z,.008,.016],
+    ],(p,h,f,t)=>t<.3 ? plumage(p,h,f,t) : mix(charcoal,silver,.26+.16*h+.13*Math.cos(42*t)),
+    {rings:7,nearRings:9,steps:2,grain:2})
+    feathers.over(fixed(root,foot))
+    for (const j of [-1,0,1]) {
+      const end = x+.099-.017*Math.abs(j)
+      feathers.loft([[x+.012,.021,z+j*.012,.012],[x+.05,.011,z+j*.023,.01],
+        [end-.011,.008,z+j*.036,.007],[end,.006,z+j*.038,.003]],
+      (_p,h,_f,t)=>mix(charcoal,silver,.28+.3*h+.31*t),{rings:6,steps:1,near:'only'})
     }
-  })
-  sculptPart(ctx,eyes,'Bright eyes',(s,d) => {
-    for (const side of sides) {
-      const z = side*.053
-      if (!d) s.oval([0,0,z],[.026,.026,.012],rose,0,7)
-      s.oval([.001,0,z*1.076],[.023,.023,.014],0x100f15,0,d ? 6 : 11)
-      if (!d) {
-        s.oval([.004,.002,z*1.19],[.016,.017,.009],0x08070a,0,9)
-        s.oval([.012,.011,z*1.297],[.005,.005,.004],0xfffaff,0,6)
-        s.oval([-.006,-.009,z*1.32],[.002,.002,.002],0xc4bfc8,0,5)
-      }
-    }
-  },true,1)
-  sculptPart(ctx,jaw,'Lower bill',(s,d) => {
-    s.loft([[0,0,0,.011,.024],[.033,-.006,0,.011,.026],[.059,.003,0,.005,.013]],
-      charcoal, {rings:d ? 6 : 10,steps:d ? 1 : 2})
-  },false,1)
-  sculptPart(ctx,crest,'Crown feathers',(s,d) => {
-    const n = d ? 0 : 2
-    for (let i = -n; i <= n; i++) {
-      const x = -.099 + .009*i*i - .003*variant, z = .021*i
-      const rows = [[.016,0,z*.34,.009,.013],[-.052,.016,z*.83,.013,d ? .038 : .016],
-        [x,.025-.006*Math.abs(i),z,.004,d ? .014 : .006]]
-      if (!d) rows.splice(2,0,[x+.016,.021,z,.011,.014])
-      s.loft(rows,(p,h,f,t) => (variant === 2 && d !== 2) || t > .59 ? mix(flame,honey,t*t) : plumage(p,h,f,t),
-        {rings:d ? 4 : 5,steps:1})
-    }
-  })
+    feathers.loft([[x,.019,z,.011],[x-.023,.009,z,.008],[x-.043,.006,z,.004]],
+      smoke,{rings:6,steps:1,near:'only'})
+  }
+  for (const [i,arm] of arms.entries()) {
+    const s = sides[i]
+    feathers.over(fixed(root,arm))
+    feathers.limb(shoulders[i],[
+      [.089,.405,s*.079,.028,.018],[.045,.396,s*.088,.045,.022],
+      [-.027,.38,s*.087,.038,.019],[-.084,.364,s*.078,.011,.011],
+    ],plumage,{rings:7,nearRings:10,steps:2,fixedUp:[0,1,0]})
+  }
+  feathers.finish(false,groom(ctx,{
+    hairs:[620,220,36,0],length:.018,root:.97,tip:1.15,
+    thick:p=>p.x>.355 || p.y<.28 ? 0 : p.x<-.2 ? .35 : 1,
+    lie(p,n,random,along,hair) {
+      along.set(-1,-.24+.18*random(),-.09*n.z)
+      if (p.y<.35) along.y = -1.1
+      along.addScaledVector(n,-along.dot(n)).normalize()
+      hair.spread = 2.2
+      hair.lift = .57
+      return p.x>.25 ? .007 : .014+.009*random()
+    },
+  }))
+
+  const brush: Plume[] = [], crown: Plume[] = []
+  for (let j=-3;j<=3;j++) {
+    const z = .019*j
+    brush.push({base:[.018,.002,z*.16],end:[-.135+.004*j*j,.014-.002*j*j,z],
+      width:.017,tip:variant===1 ? rose : j===0 ? honey : flame})
+  }
+  for (let j=-2;j<=2;j++) {
+    const z = .021*j
+    crown.push({base:[.018,0,z*.34],end:[-.099+.009*j*j-.003*variant,.027-.005*Math.abs(j),z],
+      width:.017,tip:variant===2 || !j ? honey : flame})
+  }
+  fan(ctx,root,tail[3],brush)
+  fan(ctx,root,crest,crown)
+  for (const [i,arm] of arms.entries()) {
+    const primaries: Plume[] = [], s = sides[i]
+    for (let j=0;j<4;j++) primaries.push({
+      base:[-.021,.012-.006*j,s*.044],end:[-.193+.016*j,-.009-.017*j,s*(.038+.004*j)],
+      width:.019,tip:flame,
+    })
+    fan(ctx,root,arm,primaries,s)
+  }
+
+  const skull = fixed(root,head)
+  const face = new Sculpt(ctx,head,'Cheeks and lids',false,skull)
+  const glass = new Sculpt(ctx,eyes,'Fire agate eyes',true,fixed(root,eyes))
+  const agate = color(0x8e635f), ink = color(0x100e14)
+  for (const s of sides) {
+    face.over(skull)
+    face.oval([.073,-.002,s*.019],[.004,.003,.002],coal,.1,5,'only')
+    face.loft([[-.047,-.008,s*.046,.003],[-.018,-.018,s*.058,.006],
+      [.012,-.022,s*.057,.004],[.039,-.018,s*.048,.002]],silver,{rings:6,steps:1,near:true})
+    face.loft([[.04,-.021,s*.035,.002],[.063,-.021,s*.026,.002],
+      [.087,-.019,s*.014,.001]],coal,{rings:5,steps:1,near:'only'})
+    face.over(fixed(root,lids))
+    face.loft([[-.009,.011,s*.061,.005,.006],[.006,.018,s*.061,.016,.01],
+      [.023,.019,s*.059,.017,.012],[.042,.016,s*.051,.013,.012],[.049,.011,s*.042,.004]],
+    (_p,h)=>mix(coal,silver,.33+.24*h),{rings:7,nearRings:8,steps:2,near:true,fixedUp:[0,1,0]})
+    glass.loft([[-.026,0,s*.058,.003],[-.016,0,s*.062,.018,.009],
+      [0,0,s*.061,.023,.013],[.014,0,s*.058,.02,.012],[.025,0,s*.049,.005]],
+    (_p,h)=>mix(ink,agate,.18+.74*smooth(-h,.45,.95)),{rings:11,nearRings:14,steps:2,near:true,fixedUp:[0,1,0]})
+    glass.oval([.004,.001,s*.07],[.016,.017,.007],ink,0,10,true)
+    glass.oval([.011,.01,s*.075],[.004,.004,.002],0xfffcfa,0,5,'only')
+    glass.oval([-.005,-.009,s*.075],[.0016,.0016,.001],0xc4bfc8,0,5,'only')
+  }
+  face.over(fixed(root,jaw))
+  face.loft([[.033,-.023,0,.01,.025],[.066,-.029,0,.011,.025],[.092,-.02,0,.004,.012]],
+    (_p,h)=>mix(coal,smoke,.45-.34*h),{rings:8,steps:2,near:true})
+  face.finish()
+  glass.finish()
   const a = new THREE.Vector3(.12,.44,0), b = new THREE.Vector3(), delta = new THREE.Vector3()
   const forward = new THREE.Vector3(1,0,0)
+  // Turn each tail segment by the difference between these headings.
+  // The last fan then lies across the bill in the curled pose.
   const wrapAngles = [.64,2.21,3.13,3.49]
   return {
     rig, nose, eyes, length: 1.035,
@@ -195,6 +206,7 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
       const { curl, dip, fluff } = p
       const puff = 1 + .1*fluff
       breast.scale.set(1,1 + .06*fluff + .009*Math.sin(t*4 + variant),puff)
+      breast.rotation.set(.043*p.armFlap*(1-curl),-.085*p.tailYaw*(1-curl),-.12*dip+.034*p.neck*(1-curl))
       for (const leg of rig.legs) leg.upper.scale.set(puff,1,puff)
       for (let i = 0; i < tail.length; i++) {
         const factor = (i ? .6 : 1)*(1-.32*p.pace)
@@ -209,6 +221,8 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
       head.rotation.set(p.tilt*(1-curl),-lerp(p.headYaw,2.36,curl),-pitch,'YZX')
       head.position.set(lerp(lerp(.293-.066*p.neck+.029*p.pace,.32,dip)+p.thrust,.116,curl),
         lerp(lerp(.445+.184*p.neck-.023*p.pace,.095,dip),.423,curl),.106*curl)
+      // Keep the gaze independent of the two neck chords. A walking
+      // thrust advances the eyes without adding pitch or roll.
       b.set(lerp(.165+.043*dip,.132,curl),
         lerp(lerp(.448+.096*p.neck,.258,dip),.431,curl),.048*curl)
       for (let i = 0; i < 2; i++) {
@@ -221,7 +235,10 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
       crest.rotation.set(variant === 4 ? .29 : 0,0,-(.075 + .99*p.crest)*(1-curl))
       jaw.rotation.z = -.48*p.jaw
       const blink = THREE.MathUtils.smoothstep(Math.sin(2.31*t+variant),.988,1)
-      eyes.scale.y = Math.max(.018,1-Math.max(blink,p.sleep))
+      const closed = Math.max(blink,p.sleep)
+      lids.position.y = .009-.016*closed
+      eyes.position.y = .009-.009*closed
+      eyes.scale.y = Math.max(.018,1-closed)
     },
   }
 }
