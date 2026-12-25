@@ -129,6 +129,8 @@ async function main(): Promise<void> {
       planet: currentPlanet().id,
       others,
     })
+    // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
+    if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) return undefined
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
       ground: (x, z) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),

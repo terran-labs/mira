@@ -306,6 +306,9 @@ describe('a link to an animal', () => {
           const friend = meetReply('chime', ask, now + 60, ground, shape, [car]), who = `${say}, a friend at ${shape.toFixed(1)}`, by = ask(now + 60)!
           expect(friend?.position && friend.pose, `${who}: no picture of it`).toBeDefined()
           const { x, z } = friend!.position!
+          // Nor with so many there that no place in its hearing is free.
+          const ring = Array.from({ length: 12 }, (_, k) => ({ x: by.x + 12 * Math.cos(k * Math.PI / 6), y: by.y, z: by.z + 12 * Math.sin(k * Math.PI / 6) }))
+          expect(meetReply('chime', ask, now + 60, ground, shape, ring)?.position, `${who}: sent where it keeps silent`).toBeUndefined()
           expect(wrapDistance(x, z, by.x, by.z, size), `${who}: out of its hearing`).toBeLessThan(VISIT_FAR)
           expect(wrapDistance(x, z, car.x, car.z, size), `${who}: on the first one's place`).toBeGreaterThan(6.5)
         }

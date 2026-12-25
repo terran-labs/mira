@@ -621,7 +621,7 @@ export type MeetReply = MeetStart | (MeetAnswer & { position?: undefined })
  * none lives. A family at its fire is met as a family, and one with a place to be looked at from is met there; else the one asked
  * for, where it will be as the arrival's cover lifts.
  * `others` are the people who stand there already: a link is shared, and the next to open it is not put before their lens, nor
- * given one that stands at their vehicle.
+ * given one that stands at their vehicle. Of an animal that answers only near, they get no start where it does not hear them.
  *
  * One of a herd may have a neighbour standing before its face, and the lens, which looks through nobody, shows its back (nine of 64
  * capybara starts, 25 December 2026). Then the neighbour is met, if its own face is free, and else the one asked for all the same.
@@ -664,7 +664,7 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       return meetWatch(ground, { ...car, look: Math.atan2(dx, dz) - asideAt(Math.hypot(dx, dz), shape) }, at, shape)
     })
     const clear = crowd && meetFind(at, ground, aspect, about, crowd), spot = clear ?? meetFind(at, ground, aspect, about)
-    return { name, met, spot, clear: !crowd || !!clear, off: spot?.pose ? worstOff(Math.atan2(near(spot.pose.x - near(at.x)), near(spot.pose.z - near(at.z))), at) : Infinity }
+    return { name, met, spot, crowd, clear: !crowd || !!clear, off: spot?.pose ? worstOff(Math.atan2(near(spot.pose.x - near(at.x)), near(spot.pose.z - near(at.z))), at) : Infinity }
   }
   let best = find(animal, first)
   if (best.spot?.pose && best.off > BACK) for (const [i, one] of (first.herd ?? []).entries()) {
@@ -675,7 +675,9 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     // Nor is a neighbour met at somebody's vehicle when the one asked for has a place clear of them.
     if (tried?.spot && (tried.clear || !best.clear) && tried.off <= BACK && tried.off < best.off) best = tried
   }
-  const { met, spot } = best
-  if (!spot) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
+  const { met, spot, crowd, clear } = best
+  // One that answers only a near visitor would keep silent for a friend sent further off: they get the start everybody has.
+  const silent = crowd && met.within !== undefined && (!clear || !!spot && spot.distance > met.within)
+  if (!spot || silent) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
   return reply(met, spot, `${spot.distance.toFixed(0)} m from it${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : ', met in place of its neighbour'}`, best.name)
 }
