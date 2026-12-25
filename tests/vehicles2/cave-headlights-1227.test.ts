@@ -13,13 +13,13 @@ import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
-import { FLOOR_LIFT, centreline, floorAt, toWorld, type CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
+import { FLOOR_LIFT, centreline, floorAt, toLocal, toWorld, type CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import { applyRealHoleOpenings, surfaceField, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
 import { LampCaves } from '../../src/world/terrain/caves/lampCave'
 import { LAMP_POSES, groundHit } from '../../src/vehicles/effects/lamps'
 import { GroundPools } from '../../src/vehicles/effects/pools'
 
-const pose = LAMP_POSES.buggy, w = { x: 0, z: 0 }
+const pose = LAMP_POSES.buggy, w = { x: 0, z: 0 }, local = { s: 0, t: 0 }
 let data: TerrainData, tunnel: CavernPlacement, lamps: LampCaves
 const hill = (x: number, z: number) => terrainSurfaceAt(data, x, z)
 
@@ -56,15 +56,19 @@ describe('headlights in a cave', () => {
       object.rotation.y = Math.atan2(-tunnel.dirX * dir, -tunnel.dirZ * dir)
       pools.update([{ object, pose, size: 1, strength: 1 }], object.position, hill, (_x, _z, out) => { out.r = out.g = out.b = 0.3 }, data.cell, -data.size / 2, hill,
         (x, y, z, dx, dz, reach) => lamps.find(x, y, z, dx, dz, reach))
-      // The corner of the patch nearest the road the lamps are aimed at.
-      const ahead = spot(along + dir * (2.4 + pose.landing)), at = pools.mesh.geometry.getAttribute('position'), light = pools.mesh.geometry.getAttribute('poolStrength')
-      let near = Infinity, height = NaN, strength = 0
+      // The nearest lit corner lying on the floor to the road the lamps are aimed at, if that is still in the passage.
+      const aim = along + dir * (2.4 + pose.landing)
+      if (aim < tunnel.portal || aim > exit) continue
+      const ahead = spot(aim), at = pools.mesh.geometry.getAttribute('position'), light = pools.mesh.geometry.getAttribute('poolStrength')
+      let near = Infinity, strength = 0
       for (let k = 0; k < pools.mesh.geometry.drawRange.count; k++) {
         const i = pools.mesh.geometry.index!.getX(k), away = Math.hypot(at.getX(i) - ahead.x, at.getZ(i) - ahead.z)
-        if (light.getX(i) > 0 && Math.abs(at.getY(i) - ahead.y) < 1 && away < near) { near = away; height = at.getY(i); strength = light.getX(i) }
+        if (!(light.getX(i) > 0) || away >= near) continue
+        // Over the floor under this very corner: the passage slopes. Under it, the rock would hide the light.
+        const over = at.getY(i) - floorAt(tunnel, toLocal(tunnel, at.getX(i), at.getZ(i), local).s) - FLOOR_LIFT
+        if (over > 0 && over < 0.2) { near = away; strength = light.getX(i) }
       }
       expect(near, `lit floor ahead, ${along.toFixed(0)} m in, way ${dir}`).toBeLessThan(data.cell)
-      expect(height).toBeGreaterThan(ahead.y - 0.1)
       expect(strength).toBe(1)
     }
     pools.dispose()
