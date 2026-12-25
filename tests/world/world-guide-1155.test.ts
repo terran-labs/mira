@@ -13,6 +13,9 @@ import {
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import type { TerrainLandmark } from '../../src/world/Terrain'
+import { mapPlayers, mapShow } from '../../shared/mapParams'
+import { BOT_ID_BASE } from '../../shared/protocol'
+import { NetClient } from '../../src/net'
 import { registerWildlifeSource, type WildlifeSource } from '../../src/world/wildlifeRegistry'
 import { CREATURE_SOURCES } from '../../src/world/guide/creatures'
 import { applyPlanet } from '../../src/world/planets'
@@ -146,9 +149,29 @@ describe('the words a player types', () => {
     // A place of the same name comes first, however near the bot is.
     expect(names([...finds, find({ name: 'Pippo Peak', group: 'peak', x: 900 })], 'pippo')).toEqual(['Pippo Peak', 'Pippo'])
     expect(names(finds, 'creature')).toEqual([])
+    // Nor before an animal that only answers to it; and "dr" is on the way to a setting.
+    const shark = creatureFinds([herd('Whale shark', 'whale-shark', [[800, 0, 0]])], HERE, SIZE)
+    expect(names([...shark, ...botFinds(visit => visit(202, 'Fish', 10, 0, 0))], 'fish')).toEqual(['Whale shark', 'Fish'])
+    expect(names(finds, 'dr')).toEqual([])
+  })
+  it('lists no bot when the host keeps players off the map, or has no map at all', () => {
+    const net = { mapLayersScratch: undefined, wrapSize: SIZE, shown: () => true, displayName: () => 'Pippo', bots: null,
+      remotes: new Map([1, BOT_ID_BASE].map(id => [id, { vehicle: { object: { position: { x: 1030, y: 2, z: 3 } } } }])) }
+    const seen = () => { const out: number[][] = []; NetClient.prototype.eachBot.call(net as unknown as NetClient, (id, _name, x, y, z) => out.push([id, x, y, z])); return out }
+    const was = [mapShow.value, mapPlayers.value] as const
+    try {
+      mapShow.value = true; mapPlayers.value = true
+      expect(seen(), 'the bot and never the person').toEqual([[BOT_ID_BASE, -1018, 2, 3]])
+      mapPlayers.value = false; expect(seen()).toEqual([])
+      mapPlayers.value = true; mapShow.value = false; expect(seen()).toEqual([])
+    } finally { [mapShow.value, mapPlayers.value] = was }
+  })
+  it('knows the arrival pad of one world from that of another, so its marker does not outlive the world', () => {
+    const pad = (x: number) => placeFinds({ ...flat(), materializationPoint: () => ({ position: { x, y: 5, z: 5 }, heading: 0 }) as unknown as ReturnType<NonNullable<FindTerrain['materializationPoint']>> })[0].id
+    expect(pad(100)).toBe(pad(100)); expect(pad(100)).not.toBe(pad(340))
   })
   it('knows a word for an animal when none is here, and not a setting that starts like one', () => {
-    for (const word of ['yeti', 'yetis', 'animals', 'npc', 'polar bear', 'wolves', 'jellyfish']) expect(asksCreature(word), word).toBe(true)
+    for (const word of ['yeti', 'yetis', 'animals', 'npc', 'polar bear', 'wolves', 'jellyfish', 'octopus', 'walrus', 'prairie dog', 'prairie dogs']) expect(asksCreature(word), word).toBe(true)
     for (const word of ['bearing', 'volume', 'sea level', 'owlish', '']) expect(asksCreature(word), word).toBe(false)
   })
 })
@@ -202,6 +225,14 @@ describe('the guide marker', () => {
     expect(w.target).not.toBeNull(); expect(w.at.x).toBeCloseTo(300, 0)
     seen = [-500, 0]; run(w, 3)
     expect(w.at.x).toBeCloseTo(-500, 0)
+  })
+  it('lets go of a bot that has left', () => {
+    let here = true
+    const w = new Waypoint((_kind, visit) => { if (here) visit(300, 0, 0) })
+    w.toggle(find({ group: 'driver', live: 'bot:200', leaves: true, x: 300 }), SIZE)
+    run(w, LOST_AFTER * 2); expect(w.target).not.toBeNull()
+    here = false; run(w, 1); expect(w.target, 'it may only be changing hands').not.toBeNull()
+    run(w, LOST_AFTER); expect(w.target).toBeNull()
   })
   it('ends by itself once reached, but not for a flyover', () => {
     const why: string[] = [], w = new Waypoint()

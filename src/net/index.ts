@@ -1674,9 +1674,10 @@ export class NetClient implements System {
     list.length = n
   }
 
-  /** Each bot in the world, for Search (#1155). None while the world's settings keep players off the map. */
+  /** Each bot in the world, for Search (#1155). None while the world's settings keep them off the map. */
   eachBot(visit: (id: number, name: string, x: number, y: number, z: number) => void): void {
-    if (!effectiveMapLayers(hasCreatorAccess(), this.mapLayersScratch).players) return
+    const layers = effectiveMapLayers(hasCreatorAccess(), this.mapLayersScratch)
+    if (!layers.show || !layers.players) return
     const size = this.wrapSize
     const add = (id: number, vehicle: Vehicle): void => {
       const p = vehicle.object.position

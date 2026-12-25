@@ -35,6 +35,8 @@ export interface WorldFind {
   over?: boolean
   /** What to follow live: an animal's registry id, or one bot (`botKey`). */
   live?: string
+  /** It can go for good, as a bot does: the marker lets go of it then, and does not wait. */
+  leaves?: boolean
 }
 
 /** The quick filters under an empty Search. */
@@ -116,7 +118,7 @@ export function botFinds(source: BotSource): WorldFind[] {
   const out: WorldFind[] = []
   source((id, name, x, y, z) => {
     if (!name || !Number.isFinite(x + y + z)) return
-    out.push({ id: botKey(id), name, kind: 'Driver', group: 'driver', words: 'npc bot robot computer ai character racer racing', x, y, z, radius: 20, live: botKey(id) })
+    out.push({ id: botKey(id), name, kind: 'Driver', group: 'driver', words: 'driver npc bot robot computer ai character racer racing', x, y, z, radius: 20, live: botKey(id), leaves: true })
   })
   return out
 }
@@ -168,7 +170,7 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
   }
   // Where everyone arrives in this world, and the nearest thing it has to a home.
   const pad = terrain.materializationPoint?.().position
-  if (pad && Number.isFinite(pad.x + pad.y + pad.z)) out.push({ id: 'arrival-pad', name: 'Arrival pad', kind: 'Arrival pad', group: 'landmark', words: 'spawn home start landing launchpad materialization', x: pad.x, y: pad.y, z: pad.z, radius: 12 })
+  if (pad && Number.isFinite(pad.x + pad.y + pad.z)) out.push({ id: `pad:${Math.round(pad.x)}:${Math.round(pad.z)}`, name: 'Arrival pad', kind: 'Arrival pad', group: 'landmark', words: 'spawn home start landing launchpad materialization', x: pad.x, y: pad.y, z: pad.z, radius: 12 })
   return out
 }
 
@@ -234,14 +236,15 @@ const says = (text: readonly string[], word: string, prefix: number) => {
 const ASIDE_LETTERS = 4
 
 /** 0 exact name, 1 name begins with it, 2 in the name or kind, 3 a word it also answers to, -1 no match. */
-export function findRank(find: Pick<WorldFind, 'name' | 'kind' | 'words'>, query: string): number {
+export function findRank(find: Pick<WorldFind, 'name' | 'kind' | 'words'> & Partial<Pick<WorldFind, 'group'>>, query: string): number {
   const words = tokens(query)
   if (!words.length) return -1
   const name = fold(find.name), typed = words.join(' ')
   if (singular(name) === singular(typed)) return 0
   if (name.startsWith(singular(typed))) return 1
   // Every word must begin a word of the find, so "base" is not "Basement" nor "ray" an "array".
-  const title = tokens(`${name} ${find.kind}`)
+  // A bot's kind is not part of its name: "dr" is on the way to a setting more often than to a driver.
+  const title = tokens(find.group === 'driver' ? name : `${name} ${find.kind}`)
   if (words.every(w => says(title, w, 1))) return 2
   const also = tokens(find.words)
   return words.every(w => says(title, w, 1) || says(also, w, ASIDE_LETTERS)) ? 3 : -1
@@ -255,9 +258,10 @@ const NEAR_ENOUGH: Partial<Record<FindGroup, string>> = {
 
 /** Is this an animal, or the word for one? Answered in words when this world has none. */
 export function asksCreature(query: string): boolean {
-  const words = tokens(query).map(singular)
-  // The whole word: a "bearing" among the settings is not a bear.
-  return words.some(w => ['creature', 'animal', 'wildlife', 'fauna', 'critter', 'npc', 'whale', 'shark', 'fish'].includes(w) || ALSO.some(([test]) => test.exec(w)?.[0] === w))
+  const words = tokens(query), typed = words.join(' ')
+  // The whole word: a "bearing" among the settings is not a bear. As typed too: an octopus is one already.
+  return [typed, singular(typed), ...words, ...words.map(singular)].some(w => w !== ''
+    && (['creature', 'animal', 'wildlife', 'fauna', 'critter', 'npc', 'whale', 'shark', 'fish'].includes(w) || ALSO.some(([test]) => test.exec(w)?.[0] === w)))
 }
 
 export function nearestFirst<T extends { x: number; z: number }>(finds: readonly T[], from: { x: number; z: number }, size: number): T[] {
@@ -269,7 +273,7 @@ export function nearestFirst<T extends { x: number; z: number }>(finds: readonly
  * The finds a query names, nearest first. A find that merely answers to the word comes after those
  * named by it, unless it is the same sort of place: "spire" leads with a spire and not with a base
  * that has one, while "cave" lists a burrow among the caves by how near it is. A bot's name is
- * made up, so it never comes before a place or an animal of that name.
+ * made up, so one found by its name comes after anything else that answers to the word.
  */
 export function searchFinds(finds: readonly WorldFind[], query: string, from: { x: number; z: number }, size: number, limit = 12): WorldFind[] {
   const all = nearestFirst(finds, from, size), near = all.map(find => ({ find, rank: findRank(find, query) })).filter(e => e.rank >= 0)
@@ -277,8 +281,8 @@ export function searchFinds(finds: readonly WorldFind[], query: string, from: { 
     const words = tokens(query)
     return !words.length ? [] : all.filter(find => { const also = tokens(NEAR_ENOUGH[find.group] ?? ''); return words.every(w => says(also, w, ASIDE_LETTERS)) }).slice(0, limit)
   }
-  const named = new Set(near.filter(e => e.rank < 3).map(e => e.find.group))
-  const aside = (e: typeof near[number]) => Number(e.find.group === 'driver' ? named.size > Number(named.has('driver')) : e.rank === 3 && named.size > 0 && !named.has(e.find.group))
+  const named = new Set(near.filter(e => e.rank < 3 && e.find.group !== 'driver').map(e => e.find.group))
+  const aside = (e: typeof near[number]) => Number(e.rank === 3 ? named.size > 0 && !named.has(e.find.group) : e.find.group === 'driver')
   return near.sort((a, b) => aside(a) - aside(b)).slice(0, limit).map(e => e.find)
 }
 
