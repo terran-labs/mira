@@ -301,7 +301,8 @@ describe('rebuilds', () => {
     const first = count()
     const cavernCount = data.caverns?.length ?? 0
     expect(cavernCount).toBeGreaterThanOrEqual(1)
-    expect(first.colliders).toBe(before + cavernCount)
+    // Each cave's surface is in tiles (#1130).
+    expect(first.colliders).toBeGreaterThanOrEqual(before + cavernCount)
     expect(caverns.stats).toMatchObject({ count: cavernCount })
     expect(caveLevelMeshes(caverns)).toHaveLength(cavernCount * 4)
     for (let i = 0; i < 3; i++) caverns.rebuild()
