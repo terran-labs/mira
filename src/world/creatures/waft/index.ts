@@ -54,6 +54,9 @@ export function createWaftStudy(seed: number, detail: Detail) {
     task.dripSide = 1 - watch
     task.tending = work
     task.look = toward * watch + .085 * Math.sin(seconds * .72)
+    // Lift the eyes and hood together when the visitor is above the stand.
+    const elevation = visitor ? Math.atan2(visitor.y - body.position.y, Math.hypot(visitor.x, visitor.z)) : .45
+    task.lookUp = watch * MathUtils.smoothstep(elevation, -.2, .5)
     task.turn = 1.3
     task.cap.subVectors(cap, body.position)
     gardener.pose(seconds, 0, night)

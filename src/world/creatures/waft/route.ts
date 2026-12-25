@@ -49,6 +49,20 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   const interval = linger + legs[0].move
   const phases = [gardenerPhase(seed), gardenerPhase(seed ^ COMPANION)]
   const heading = atan2(hx, hz)
+  // A leaning summit can put the back of the bell near the next stem.
+  // Choose the smallest turn round each cap that leaves room to bow.
+  const margin = HEM_RADIUS + .06
+  const workTurn = caps.map(cap => {
+    let best = -Infinity, turn = 0
+    for (const angle of [0, .18, -.18, .36, -.36, .54, -.54, .72, -.72]) {
+      const x = cap.x - .8 * sin(heading + angle), z = cap.z - .8 * cos(heading + angle)
+      let room = Infinity
+      for (const { p, radius } of neighbours) room = Math.min(room, hypot(x - p.x, z - p.z) - radius)
+      if (room > best) { best = room; turn = angle }
+      if (room > margin + .4) break
+    }
+    return turn
+  })
   legs.forEach((leg, i) => { leg.start = i * interval + linger; leg.pre = leg.post = 0 })
   const group: CreatureGroup = {
     id: seed, stops: caps.map(({ x, z }) => ({ x, z, activity: 'look' })),
@@ -90,7 +104,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       age = elapsed + interval - (linger - 4)
     }
     const dx = .195 + .105 * sin(angle), dz = .064 + .016 * cos(angle)
-    const yaw = lerp(heading, pose.yaw, (1 - smoothstep(age, 0, 1)) * pose.tending)
+    const yaw = lerp(heading + workTurn[stop], pose.yaw, (1 - smoothstep(age, 0, 1)) * pose.tending)
     pose.patch.set(dx * cos(yaw) + dz * sin(yaw), domeHeight(pose.dome, dx, dz, yaw),
       dz * cos(yaw) - dx * sin(yaw)).add(caps[stop])
     // The bright touch dies away first. The much fainter trace takes
@@ -115,7 +129,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     const sign = stop ? -1 : 1
     const cross = approach(u)
     const greeting = 1 - smoothstep(Math.abs(u - .5), 0, .14)
-    let back = .72 + .28 * sin(Math.PI * u)
+    let back = .72 + .28 * sin(Math.PI * u) - .065 * tending
     const x = seat.x - back * hx, z = seat.z - back * hz
     let aside = 0, withdraw = 0, total = 0, attention = 0
     for (const v of visitors) {
@@ -138,7 +152,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     // At the caps they can step around the work. Keep the passing
     // lanes intact in between, where there is room to rise instead.
     const freedom = smoothstep(elapsed, 0, 2) * (1 - smoothstep(elapsed, linger - 2, linger))
-    const shift = freedom * aside / Math.max(1, total)
+    const shift = freedom * (workTurn[stop] + aside / Math.max(1, total))
     // Turn side by side first. Their eyes meet before the petals do
     // and stay turned as the two bells drift apart.
     const yaw = heading + shift * (1 - cross) + cross * Math.PI / 2
@@ -150,14 +164,18 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     const px = seat.x - back * sin(heading + shift) - lane * hx
     const pz = seat.z - back * cos(heading + shift) - lane * hz
     const wet = water(px, pz)
-    let floor = Math.max(ground(px, pz), Number.isFinite(wet) ? wet : -Infinity) + REST_HEIGHT
+    const floor = Math.max(ground(px, pz), Number.isFinite(wet) ? wet : -Infinity) + REST_HEIGHT
+    const height = lerp(REST_HEIGHT, WORK_HEIGHT - .1 * withdraw, tending)
+    const hover = Math.max(floor, summit + height + .038 * sin(t * .84 + group.phase))
+    let base = hover
     for (const { p, top, radius } of neighbours) {
       const clear = hypot(p.x - px, p.z - pz) - radius
-      if (clear < 3) floor = Math.max(floor, top + REST_HEIGHT - 12 * smoothstep(clear, 1, 3))
+      // A tall cap beside a worker used to lift the hand metres off
+      // its work. Only rise if the rim itself is passing over the cap.
+      const start = margin + .25 + .95 * cross
+      if (clear < start) base = Math.max(base, lerp(top + REST_HEIGHT, hover, smoothstep(clear, margin, start)))
     }
-    const height = lerp(REST_HEIGHT, WORK_HEIGHT - .1 * withdraw, tending)
-    position.set(px, Math.max(floor, summit + height + .038 * sin(t * .84 + group.phase)), pz)
-    const base = position.y
+    position.set(px, base, pz)
     result.waiting = 0
     for (const v of visitors) {
       const radius = Math.max(v.hull ?? 0, v.radius ?? 1.5)

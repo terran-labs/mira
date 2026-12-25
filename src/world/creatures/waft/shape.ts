@@ -85,17 +85,20 @@ const overlap = [
 export function waftShape(rig: WaftRig, detail: Detail) {
   const d = resolution[detail]
   const skin = new Skin(rig), shell = new Skin(rig)
-  // The underside rolls out from the open throat. The two sleeve sockets
+  // The underside rolls out from the luminous throat. The two sleeve sockets
   // share their edge vertices with this lining, under the lip of the bell.
   const n = d.inner, span = Math.max(1, Math.round(n / 14))
   const centres = [3 * n / 4, n / 4]
   const lines: number[][] = []
   for (const [r, y] of [[.145, .19], [.20, .155], [.318, .11], [.439, .061]]) {
-    const line = ring(n, a => bodyPoint(shell, new V(r * sin(a), y, .913 * r * cos(a)), wax, 2.08, .77))
+    const line = ring(n, a => bodyPoint(shell, new V(r * sin(a), y, .913 * r * cos(a)), wax, 2.08, r < .2 ? .94 : .77))
     const j = lines.length
     if (j) shell.join(lines[j - 1], line, i => j >= 2 && centres.some(c => i >= c - span && i < c + span))
     lines.push(line)
   }
+  // From the floor the driver sees the light through a shallow membrane.
+  // Share its rim with the lining so a bow cannot open a hole to the sky.
+  shell.join([bodyPoint(shell, new V(0, .212, 0), wax, 2.24, 1)], lines[0])
   // Both sleeves sit behind the lip. Draw them first on the same
   // transparent surface so the lining cannot show through the face.
   for (const [k, side] of SIDES.entries()) {
@@ -234,6 +237,10 @@ export function waftShape(rig: WaftRig, detail: Detail) {
       const cheek = smooth(cos(a), -.09, .76) * smooth(y, .085, .28) * (1 - smooth(y, .435, .95))
       const p = new V(sin(a) * MathUtils.lerp(r, .493, cheek) - .058 * t * t,
         y, cos(a) * MathUtils.lerp(r * .913, .369, cheek))
+      // Lift the tips of the two front petals beneath the eyes, fading
+      // back to the unaltered side arcs where the two gardeners meet.
+      const corner = smooth(Math.abs(sin(a)), .19, .64) * smooth(cos(a), .42, .66)
+      p.y += .108 * corner * smooth(t, 0, .15) * (1 - smooth(t, .245, .41))
       // The rest of the bell can lean, but the two touching arcs need
       // the same radius and height at every mesh resolution.
       const side = smooth(Math.abs(sin(a)), .9, 1) * (1 - smooth(Math.abs(t - rim), .037, .095))

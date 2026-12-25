@@ -68,9 +68,13 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   registerAcrossWater(mantle, 'above')
   const task: Task = { cap: new Vector3(), tending: 0, look: 0, turn: 0 }
 
-  function pose(seconds: number, level = 0, night = 0) {
+  function setLevel(level: number) {
+    root.userData.level = level
     inner.geometry = shapes[level].inner
     mantle.geometry = shapes[level].mantle
+  }
+  function pose(seconds: number, level = 0, night = 0) {
+    setLevel(level)
     dusk.value = night
     pulse.value = rig.pose(seconds, task)
     return pulse.value
@@ -83,5 +87,5 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
     flesh.dispose()
     tissue.dispose()
   }
-  return { root, rig, inner, mantle, shapes, light, task, pose, dispose }
+  return { root, rig, inner, mantle, shapes, light, task, pose, setLevel, dispose }
 }

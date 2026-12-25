@@ -32,6 +32,7 @@ export interface Task {
   tending: number
   look: number
   turn: number
+  lookUp?: number
   /** Local time since the last descent began, and its duration in seconds. */
   descent?: number
   duration?: number
@@ -107,7 +108,8 @@ export function createRig(seed: number) {
     // catches up, followed by the bell, crown and loose petal edges.
     const listen = listenAt(dripAge, .42)
     const lead = listenAt(dripAge, 0, .71) - listen
-    const bow = .065 + tending * .24 + .11 * greeting
+    const lookUp = task.lookUp ?? 0
+    const bow = .065 + tending * .24 + .11 * greeting - .49 * lookUp
     gaze.eyes = gaze.head = gaze.neck = gaze.chest = 0
     followGaze(gaze, task.look + .31 * dripSide * listen, .57, task.turn)
     face.rotation.set(.61 * (bow - .27 * listen) + .022 * sin(time), gaze.head * (.59 + .5 * greeting),
@@ -132,7 +134,7 @@ export function createRig(seed: number) {
     const blink = MathUtils.smoothstep(cos(t * .79 + phase), .994, 1)
     eyes.forEach((eye, i) => {
       // Turn around the face first so looking down never scissors the lids.
-      eye.rotation.set(.045 + .105 * tending - .33 * lead,
+      eye.rotation.set(.045 + .105 * tending - .33 * lead - .12 * lookUp,
         SIDES[i] * .40 + gaze.eyes * .36 + .23 * dripSide * lead, -SIDES[i] * .125, 'YXZ')
       eye.scale.y = 1 - .94 * blink
     })

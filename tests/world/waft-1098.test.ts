@@ -6,8 +6,10 @@ import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { createWaftStudy } from '../../src/world/creatures/waft'
 import { createBody } from '../../src/world/creatures/waft/body'
+import { domeHeight } from '../../src/world/creatures/waft/cap'
 import { planGarden } from '../../src/world/creatures/waft/route'
 import { createGardener } from '../../src/world/creatures/waft/garden'
+import * as sky from '../../src/world/sky/dayCycle'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { LOOK_MIRE } from '../../src/world/terrain/SucculentGroves'
 
@@ -38,6 +40,34 @@ it('admits a Buggy between trees when neither straight approach is open', () => 
     const x = entry.x + (eye.x - entry.x) * i / 20, z = entry.z + (eye.z - entry.z) * i / 20
     expect(clear(x, z, 1.5)).toBe(true)
   }
+})
+
+it('finds the glade behind two close caps between tall mushrooms', () => {
+  const plants = [-5.4, -1.61, 1.61, 5.4].map(x => ({
+    ...sites[0].plants[0], x, scale: Math.abs(x) > 3 ? 1.75 : .86,
+  }))
+  const site = { ...sites[0], style: 1, plants }
+  const plan = planGarden(42, LOOK_MIRE, [site], () => .2, () => -.2)!
+  expect(new Set(plan.plants)).toEqual(new Set([plants[1], plants[2]]))
+  const [a, b] = plan.pairAt(plan.meeting - plan.group.phase, [], 1024)
+  expect(a.position.distanceTo(b.position)).toBeGreaterThan(1.6)
+})
+
+it('keeps both gardeners within reach of their work beside a taller mushroom', () => {
+  const low = sites[0].plants.map(p => ({ ...p, scale: .82 }))
+  const plants = [...low, { ...low[0], x: -6.35, z: -.7, scale: 1.95 }]
+  const plan = planGarden(90210, LOOK_MIRE, [{ ...sites[0], style: 1, plants }], () => .2, () => -.2)!
+  const body = createBody(90210, ['near'])
+  try {
+    for (let t = 4; t <= 14; t += .5) {
+      for (const pose of plan.pairAt(t - plan.group.phase, [], 1024)) {
+        body.rig.pose(t - plan.group.phase, pose)
+        const pad = body.rig.arms[0].chain.end
+        const surface = pose.cap.y + domeHeight(pose.dome, pad.x, pad.z - pose.cap.z, pose.yaw)
+        expect(Math.abs(pad.y - surface)).toBeLessThan(.035)
+      }
+    }
+  } finally { body.dispose() }
 })
 
 it('keeps a fading trace on the same cap across a handover and a late join', () => {
@@ -150,16 +180,51 @@ it('holds the pose and light through a pause, then removes the gardener with the
   } as unknown as WorldFaunaContext
   const resident = createGardener(ctx)
   const bodies = ['Waft', 'Waft companion'].map(name => scene.getObjectByName(name)!)
-  const saved = bodies.map(body => body.position.clone())
-  const patches = lights.map(light => light.clone())
-  for (const patch of patches) {
-    expect(sites[0].plants.some(p => Math.hypot(p.x - patch.x, p.z - patch.z) < .8)).toBe(true)
+  const mantles = bodies.map(body => body.getObjectByName('Waft folded mantle') as SkinnedMesh)
+  function snapshot() {
+    scene.updateMatrixWorld(true)
+    return {
+      joints: mantles.flatMap(m => m.skeleton.bones.map(b => b.matrixWorld.toArray())),
+      patches: lights.map(point => point.toArray()),
+    }
   }
-  game.isPaused = true
-  resident.update(220)
-  expect(bodies.map(body => body.position)).toEqual(saved)
-  expect(lights).toEqual(patches)
-  resident.dispose()
+  const clock = vi.spyOn(sky, 'dayNow')
+  try {
+    for (const [range, time] of [[45, 220], [400, 280]]) {
+      game.camera.position.set(0, 2, range)
+      clock.mockReturnValue(time)
+      resident.update(time)
+      const before = snapshot()
+      const distant = mantles.map(m => m.geometry)
+      expect(mantles.every(m => m.visible)).toBe(range === 45)
+
+      // The room runs on while this player brings the camera close.
+      game.isPaused = true
+      clock.mockReturnValue(time + 5)
+      game.camera.position.z = 2
+      resident.update(time)
+      const paused = snapshot()
+      const close = mantles.map(m => m.geometry)
+      expect(mantles.every(m => m.visible)).toBe(true)
+      if (range === 45) {
+        expect(paused).toEqual(before)
+        expect(close[0]).not.toBe(distant[0])
+      }
+      for (const patch of lights) {
+        expect(sites[0].plants.some(p => Math.hypot(p.x - patch.x, p.z - patch.z) < .8)).toBe(true)
+      }
+      // Replaying the paused instant in play must give the same joints
+      // and detail, even if the last minute was entirely out of sight.
+      game.isPaused = false
+      clock.mockReturnValue(time)
+      resident.update(time + .001)
+      expect(snapshot()).toEqual(paused)
+      for (const [i, mantle] of mantles.entries()) expect(mantle.geometry).toBe(close[i])
+    }
+  } finally {
+    clock.mockRestore()
+    resident.dispose()
+  }
   expect(scene.children).toHaveLength(0)
 })
 

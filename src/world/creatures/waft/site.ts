@@ -51,7 +51,11 @@ export function chooseGarden(seed: number, look: number, sites: readonly GrottoS
   // Draw the order of the grottos once. A rejected site cannot change
   // another one's plants, species or order of preference.
   const order = sites.map(site => ({ site, rank: hash2(Math.round(site.x), Math.round(site.z), seed) }))
-  for (const { site } of order.sort((a, b) => a.rank - b.rank)) {
+  order.sort((a, b) => a.rank - b.rank)
+  // Prefer the broad clearings. In a dense ring look for a glade
+  // immediately behind two neighbours instead. The driver needs the
+  // same room in both cases. No mushroom moves or changes species.
+  for (const glade of [false, true]) for (const { site } of order) {
     const kind = grottoSpeciesFor(site.species, look)
     const stems = site.plants.map(p => ({
       p, top: p.y + GROTTO_HEIGHT * p.scale * kind.tall,
@@ -60,10 +64,10 @@ export function chooseGarden(seed: number, look: number, sites: readonly GrottoS
     const pairs = []
     for (const [i, a] of stems.entries()) for (const b of stems.slice(i + 1)) {
       const length = hypot(b.p.x - a.p.x, b.p.z - a.p.z)
-      if (length < 3.5 || length > 9 || abs(a.top - b.top) > .85) continue
-      if (Math.max(a.top - a.p.y, b.top - b.p.y) > 3.6) continue
+      if (length < (glade ? 2.9 : 3.5) || length > 9 || abs(a.top - b.top) > (glade ? 1.35 : .85)) continue
+      if (Math.max(a.top - a.p.y, b.top - b.p.y) > (glade ? 4.1 : 3.6)) continue
       const neighbours = stems.filter(s => s !== a && s !== b)
-      if (neighbours.some(s => distance(s.p, a.p, b.p) < s.radius + 1.5)) continue
+      if (neighbours.some(s => distance(s.p, a.p, b.p) < s.radius + (glade ? .95 : 1.5))) continue
       const score = (a.p.scale + b.p.scale) * 3 + abs(a.top - b.top) + abs(length - 5) * .45
       pairs.push({ a, b, neighbours, length, score })
     }
@@ -71,6 +75,11 @@ export function chooseGarden(seed: number, look: number, sites: readonly GrottoS
       const cx = (a.p.x + b.p.x) / 2, cz = (a.p.z + b.p.z) / 2
       for (const sign of [1, -1]) {
         const hx = sign * (a.p.z - b.p.z) / length, hz = sign * (b.p.x - a.p.x) / length
+        if (glade) {
+          const left = { x: a.p.x - .72 * hx, z: a.p.z - .72 * hz }
+          const right = { x: b.p.x - .72 * hx, z: b.p.z - .72 * hz }
+          if (neighbours.some(s => distance(s.p, left, right) < s.radius + 1.15)) continue
+        }
         // Check the whole strip swept by both bells, including their passing side.
         let safe = true
         for (let i = 0; safe && i <= Math.ceil(length); i++) {
@@ -89,7 +98,7 @@ export function chooseGarden(seed: number, look: number, sites: readonly GrottoS
           const entry = at(16)
           for (const range of [6 + .3 * length, 5.5, 4.5]) {
             const stop = at(range), nose = at(range - halfLength)
-            if (hypot(stop.x - site.x, stop.z - site.z) > 12) continue
+            if (hypot(stop.x - site.x, stop.z - site.z) > (glade ? 14 : 12)) continue
             if (stems.some(s => distance(s.p, nose, entry) < s.radius + halfBeam)) continue
             if (neighbours.some(s => distance(s.p, stop, a.p) < s.radius || distance(s.p, stop, b.p) < s.radius)) continue
 
