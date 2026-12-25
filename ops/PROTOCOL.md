@@ -33,6 +33,19 @@ When unpaused and open backlog exists, keep Factory builder capacity continuousl
   4. `factory:ready` and tooling debt.
 - **Idle-Capacity Check (Mode 2 / hourly wake):** if fewer than 2 Factory backlog builders are active and no owner pause is in effect, never silently return to sleep after an empty beta check; immediately pull from the 4-tier order above to restore 2 to 3 active builders (or file a scoping Question Card if a large item needs owner input).
 
+### Proactive quota utilization and moonshots
+
+The owner's standing directive of 25 December 2026 (`ops/DECISIONS.md`): every connected subscription earns its keep.
+
+- **When.** Whenever the coordinator or the factory reads the connected accounts (`get_account_usage`) and an account expires, or a quota window resets, within **3 days** with meaningful capacity unused.
+- **What to do.** Reach out to the owner without being asked, on a global Question Card (`update_questions`, `audience: "owner"`), with realistic, high-leverage moonshot ideas that use the capacity before the window ends.
+- **What to pitch.** The owner welcomes three kinds:
+  1. High-caliber performance and visual breakthroughs, for example real-time atmospheric GI, volumetric cloud stability, and shader or GPU wins.
+  2. Delightful Easter eggs and world-building surprises.
+  3. Other high-leverage functionality or tooling that fits in the time left.
+- **Ground every pitch first.** Make a quick read-only audit of the codebase. State the real budgets and honest odds, and show that the work does not interfere with active release trains.
+- **Wait for the yes.** Launch no moonshot branch before the owner authorizes it on the card.
+
 ## 2. Tell the development story on GitHub
 
 Applies to every coordinator, builder, and reviewer across every issue, pull request, and comment. Reference quality bars: [the four original space bases](https://github.com/terran-labs/mira/issues/542#issuecomment-7605034622) and [the ramp cross section](https://github.com/terran-labs/mira/issues/552#issuecomment-7602967199).

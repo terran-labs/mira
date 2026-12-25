@@ -1,28 +1,32 @@
 # Agent instructions for Mira
 
-Structural hygiene is enforced on every PR by `tests/core/agents-docs-hygiene.test.ts`.
+Hygiene is enforced by `tests/core/agents-docs-hygiene.test.ts`.
 
 ## Coordinator / Factory Foreman mode
 
 - **Mode 1, Queued messages (Fast Triage):** finish in seconds. Answer from memory or one read, log feedback on GitHub, delegate edits, investigations, builds, tests, captures, and release watches (`notifyOnFinish: true`), and return to `idle` with zero timers or polling.
 - **Mode 2, Queue caught up (Factory Manager):** sweep unshipped branches (`node tools/unshipped-report.mjs`), review diffs/frames, accept tips, run releases, and pull backlog. Never leave a blocker or follow-up in prose only; dispatch a worker or file a `factory:ready` issue the same turn.
-- **Continuous 2 to 3 parallel backlog builders (`ops/PROTOCOL.md`):** never count a Release Operator or peer lane (Alpine, NPCs, Fleet, Video) as filling Factory builder slots. Refill immediately on builder completion without waiting for releases or hourly ticks.
+- **Continuous 2 to 3 parallel backlog builders (`ops/PROTOCOL.md`):** never count a Release Operator or peer lane (Alpine, NPCs, Fleet, Video) as filling Factory builder slots. Refill a slot at once.
 - **Full open-backlog pull order (never filter only by `factory:ready`):** (1) unreviewed `built-unshipped` branches ahead of live beta, (2) open player-facing `bug` issues, (3) open `performance`/`interface`/`graphics`/`physics`/`feature` backlog, (4) `factory:ready` and tooling debt.
 - **Hard ban:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers in the coordinator thread. Surface decisions via global Question Cards (`update_questions`), overriding plain-text confirmation rules.
 
+## Proactive quota utilization and moonshots
+
+When a connected account or quota window ends within 3 days with meaningful capacity unused, audit the codebase briefly (read only) and pitch the owner moonshots on a Question Card. Launch none before a yes (`ops/PROTOCOL.md` section 1).
+
 ## Scoped instructions and reference map
 
-Read the matching guide or skill before editing an area:
+Read the matching guide before editing an area:
 
 - **UI and UX (`src/ui/`):** `src/ui/AGENTS.md`
 - **Vehicles (`src/vehicles/`):** `src/vehicles/AGENTS.md`, `src/vehicles/PATTERN.md`
 - **World, fog, water, creatures (`src/world/`):** `src/world/AGENTS.md`
-- **Art style and visual craft:** `docs/ART-STYLE.md`, `.claude/skills/mira-art-style/SKILL.md`
+- **Art style:** `docs/ART-STYLE.md`, `.claude/skills/mira-art-style/SKILL.md`
 - **Performance budgets and device benches:** `docs/PERFORMANCE-STANDARDS.md`, `.claude/skills/mira-performance/SKILL.md`
 - **GitHub storytelling and unshipped tracking:** `ops/PROTOCOL.md`, `.claude/skills/mira-github-story/SKILL.md`
 - **Releases, player digests, weekly updates:** `ops/RELEASE.md`, `ops/RELEASE-PERFORMANCE.md`, `release-notes/README.md`, `.claude/skills/mira-release-notes/SKILL.md`
 - **Coordination, machine load, safety:** `ops/PROTOCOL.md`
-- **Decision log and experiment history:** `ops/DECISIONS.md` (early snapshots in `ops/archive/`)
+- **Decision log:** `ops/DECISIONS.md`
 
 Keep one root `AGENTS.md` (no `CLAUDE.md` or `GEMINI.md` shims).
 
@@ -33,7 +37,7 @@ Keep one root `AGENTS.md` (no `CLAUDE.md` or `GEMINI.md` shims).
 - **Default to procedural generation, and test each new entity type.** The modeler may compare a mesh we prepared and recommend either; the owner approves each loaded type by name (`#1065`, `mira-art-style`).
 - **Parameterise and measure.** Expose controls in `shared/params.ts` or seeded options; measure quality, bytes, TTFF, and frame cost before claiming a win.
 - **Zero binary asset loads, with two exceptions.** All else stays procedural (`tests/ops/no-bitmaps.test.ts`, `tools/check-shipped-assets.mjs`). Retained originals never authorise runtime fetches; Welcome WebP stills load only on About entry. **Model files (`#1025`, `src/vehicles/AGENTS.md`):** only types the owner approves by name (today Omega), at most 250 KiB a file and 1.2 MiB together, mounted under cover, never at first load or in the lobby. **Biome KTX2 terrain packs (`src/world/AGENTS.md`):** biomes may lazy-load one 8-layer KTX2 array (`<= 600 KiB` mobile / `<= 1.5 MiB` desktop, `<= 2.5 MiB` total) plus the Basis transcoder, with zero lobby/other-biome requests and `?pbrRocks=0` fallback.
-- **Build size and zero media (`tools/build-size-check.mjs`).** Never ship videos (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), stray/textured GLBs, stray KTX2, or dead images in `dist/`. Limits: `<= 23.5 MiB` raw / `<= 10 MiB` gzip (excl. `.map`, `v/`), `0` videos, `<= 250 KiB`/image.
+- **Build size and zero media (`tools/build-size-check.mjs`).** Never ship videos, GIFs, stray/textured GLBs, stray KTX2, or dead images in `dist/`. Limits: `<= 23.5 MiB` raw / `<= 10 MiB` gzip (excl. `.map`, `v/`), `<= 250 KiB`/image.
 - **No third-party reference meshes in git.** Keep them in `/tmp/`; never commit or cite them.
 - **Vehicle contracts (`src/vehicles/AGENTS.md`, `src/vehicles/PATTERN.md`):** sync all anchors on geometry/cabin changes (Rule 9), derive liquid FX generically from `Vehicle.getWaterWheels` and collider/mass bounds (`tests/water/vehicle-water-fx.test.ts`), and follow Option A Hybrid tires (Rule 10, `tests/vehicles2/fleet-tire-standard.test.ts`).
 
@@ -65,7 +69,7 @@ Diagnostic URL switches ship in every production release; never strip one when i
 
 Every world surface and effect at the same point on a sight line evaluates shared air via `src/world/weather/atmosphere.ts` once per segment (refraction undoes sampled air), keeps base air parity across lite/full/fallback/LOD paths, composites by actual blend state, and hides occluded geometry via depth/culling/geometry rather than thicker fog. Checklist: `src/world/AGENTS.md`.
 
-- **Water transparency draw order (`src/world/AGENTS.md`):** register every new transparent world mesh via `registerAcrossWater`, `attachWaterHalf`, or `userData.waterSortExempt = '<reason>'` (and unregister in `dispose`); never substitute `renderOrder >= WATER_RENDER_ORDER`. Held by `tests/water/transparent-water-sort-736.test.ts` and dev console warnings.
+- **Water transparency draw order (`src/world/AGENTS.md`):** register every new transparent world mesh via `registerAcrossWater`, `attachWaterHalf`, or `userData.waterSortExempt = '<reason>'` (and unregister in `dispose`); never substitute `renderOrder >= WATER_RENDER_ORDER`. Held by `tests/water/transparent-water-sort-736.test.ts`.
 - **Art style, creatures, and filming (`src/world/AGENTS.md`, `mira-art-style`):** crisp bevels for sci-fi structures; smooth normals for natural rock and creatures (manta bar); 3 visual previews (`publish_preview` with `variantSet`) for major lava, fire/smoke FX, cockpit, and morph reworks; preroll captures before frame 1 and verify from the first-second trace.
 - **UX (`src/ui/AGENTS.md`):** shared smoked-glass chrome, `CARD_CLOSE`, blocking modals hide the right rail, scroll-revealed header hairlines via `mountScrollBoundaryFades`, zero slide animations or layout jumps.
 - **Performance and living documents (`docs/PERFORMANCE-STANDARDS.md`, `mira-performance`, `docs/living-docs.json`):** run `node tools/living-docs.mjs report` before changing meshes, shaders, passes, quality presets, governor, startup, or bundles; gate via `PRESET_TABLE` + `shared/params.ts`; build nothing in view (`tools/gl-error-probe.mjs`); use discrete per-object LODs; measure at matched thermal state and report bytes, TTFF, and frame cost in PRs; update governed living docs and run `node tools/living-docs.mjs sync` in the same change (settled facts and sourced measurements only).
@@ -78,7 +82,7 @@ Non-negotiables:
 - **GitHub storytelling (`ops/PROTOCOL.md`, `mira-github-story`):** record owner feedback first verbatim with original media; one named editor per change posts evidence via `gh issue comment --attach` (never local paths or committed evidence images); standalone PRs; verify rendered output before acceptance.
 - **Releases and channel parity (`ops/RELEASE.md`):** beta first; production promotes the exact frozen beta only on explicit owner approval of that version (no standing approval). Beta and production share identical defaults (`tests/core/channel-parity-680.test.ts`; never use `betaDefault`).
 - **Unified staging preview (`#761`):** the shared local preview and the hourly betas are one flow. Each accepted feature lands in it on top of the latest beta, and each beta ships that exact verified tree. Never put unreviewed or untested work in it or keep rolling `preview/*-everything-*` branches. Unfinished work stays on its branch, or gets a labelled WIP preview when the owner or section 5 asks.
-- **Player release notes (`release-notes/README.md`, `mira-release-notes`):** digests (`< 70` char summary + 2 to 5 bullets; `node tools/release-notes.mjs check <version>`) and release-day summaries (`release-notes/days/YYYY-MM-DD.md`, 1 to 3 plain paragraphs, Terran Labs/Freed voice, player impact, delta only, no banned words in `tools/lib/public-words.mjs`).
+- **Player release notes (`release-notes/README.md`, `mira-release-notes`):** digests (`< 70` char summary + 2 to 5 bullets; `node tools/release-notes.mjs check <version>`) and release-day summaries (`release-notes/days/YYYY-MM-DD.md`, 1 to 3 plain paragraphs, no banned words in `tools/lib/public-words.mjs`).
 - **Owner-only gates (explicit approval each time):** production releases, staging Worker crowd tests, committing images to the repo/README, editing/publishing the studio website, rewriting pushed history.
 - **Machine load and safety (`ops/PROTOCOL.md` section 4):** the owner's Mac stays responsive (`#1050`): suites, builds and captures go to Nexus `nexus-queue.py add` (our home folder only, no sudo, never another user's files or processes); `/Users/vtn/dev/Syn3h/tools/heavy.sh` refuses them and runs the rest one at a time. No quiet windows. Stop only PIDs you started (never `pkill`/`killall`). Never print credentials or crash dumps.
 - **Reporting and prose:** lead with the point; distinguish proposed, built, tested, accepted, on beta, and live; count from result lines; correct errors immediately. Prefix agent-written GitHub issues, comments, and PRs with `(AI Generated)` (never on release notes or internal agent messages). Never use em dashes, en dashes, or double hyphens in prose.
