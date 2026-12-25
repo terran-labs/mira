@@ -36,10 +36,13 @@ export class SolidAvoidBuffer {
   private margin = 1.95
   private readonly aheadOut: AheadObstacle = { dist: 0, side: 0 }
 
-  private readonly visit = (ox: number, oz: number, radius: number): void => {
+  private readonly visit = (ox: number, oz: number, radius: number, core?: number): void => {
     const px = ox - this.refX
     const pz = oz - this.refZ
-    const r = radius + this.margin
+    // A flare can use the outer 40 cm of steering room. Keep at least the full
+    // chassis width plus clearance around the measured bark, even for giant feet.
+    const r = core === undefined ? radius + this.margin
+      : Math.max(core + this.margin, radius + (this.margin - 0.4))
     const idx = this.count++
     let slot = this.pool[idx]
     if (!slot) {

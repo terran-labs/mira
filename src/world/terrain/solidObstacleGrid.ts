@@ -52,6 +52,7 @@ export class SolidObstacleGrid {
     zs: Float32Array,
     radii: Float32Array,
     count: number,
+    private readonly cores?: Float32Array,
   ) {
     this.count = count
     this.xs = xs
@@ -99,7 +100,7 @@ export class SolidObstacleGrid {
     x: number,
     z: number,
     queryRadius: number,
-    visit: (ox: number, oz: number, radius: number) => void,
+    visit: (ox: number, oz: number, radius: number, core?: number) => void,
   ): void {
     if (this.count === 0) return
     const cells = this.cells
@@ -141,7 +142,7 @@ export class SolidObstacleGrid {
           if (dz > half || dz < -half) dz = wrapDelta(z, zs[i], size)
           if (dz > reach || dz < -reach) continue
           if (dx * dx + dz * dz <= reach * reach) {
-            visit(x + dx, z + dz, r)
+            visit(x + dx, z + dz, r, this.cores?.[i] || undefined)
           }
         }
       }
@@ -174,6 +175,7 @@ export function buildSolidObstacleGrid(
   const xs = new Float32Array(maxCap)
   const zs = new Float32Array(maxCap)
   const radii = new Float32Array(maxCap)
+  const cores = new Float32Array(maxCap)
   let n = 0
 
   for (let i = 0; i < treeCount; i++) {
@@ -203,6 +205,12 @@ export function buildSolidObstacleGrid(
     xs[n] = trees[k]
     zs[n] = trees[k + 2]
     radii[n] = r
+    // The bot allows for the trunk leaning into its path and for a flared foot.
+    // Pass the core separately so steering can avoid counting the flare twice.
+    const stem = stems[species]
+    const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * INV_255))
+    const lean = Math.min(0.45, stem.lean * 0.25 * girth)
+    cores[n] = Math.max(0.25, stem.radius * girth + lean)
     n++
   }
 
@@ -219,5 +227,5 @@ export function buildSolidObstacleGrid(
     }
   }
 
-  return new SolidObstacleGrid(data.size, xs, zs, radii, n)
+  return new SolidObstacleGrid(data.size, xs, zs, radii, n, cores)
 }

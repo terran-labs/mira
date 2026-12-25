@@ -170,11 +170,11 @@ export class AstraFloraPhysics {
     this.worldSize = worldSize
     // A woody plant still senses a brush and sways. Only the wood blocks the hull.
     const standing: SolidTrunkSite[] = []
+    const woody = new Set<SpringPlantSite>()
     for (const p of springPlants) {
       if (p.wood && p.wood.height * p.scale >= 2 && p.wood.struts.some(s => s.role === 'trunk')) {
         standing.push(timberSite(p, p.wood, p.girth, p.scale))
-        p.soft = true
-        p.softBend = 0.08
+        woody.add(p)
       }
     }
     trunks = trunks.concat(standing)
@@ -203,7 +203,10 @@ export class AstraFloraPhysics {
     for (let i = 0; i < springPlants.length; i++) {
       const s = springPlants[i]
       const chain = plantChain(s.shape, s.girth, s.scale, s.yaw)
-      if (s.soft) {
+      if (woody.has(s)) {
+        chain.soft = true
+        chain.bend = Math.min(chain.bend, 0.08)
+      } else if (s.soft) {
         chain.soft = true
         if (s.softBend !== undefined) chain.bend = s.softBend
         else chain.bend = Math.max(chain.bend, 0.55)
