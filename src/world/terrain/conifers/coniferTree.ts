@@ -386,8 +386,11 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   const sectors = 3
   const perSector = sides / sectors
   const foot = -0.6
-  const barkRepeat = 1.3
+  // With the deeper pine foot, 1.3 m lands on exactly four phone texels
+  // or five desktop texels. Break that alignment to avoid bands on the bark.
+  const barkRepeat = sierra ? 1.34 : 1.3
   const ringSet = new Set<number>()
+  if (sierra) ringSet.add(-1.2) // Close the downhill side without moving the bark seams.
   for (let y = foot; y < H - 0.05; y += y < 1.2 ? 0.3 : 1.1) ringSet.add(+y.toFixed(3))
   // A ring on every tile edge, so no segment spans two tiles.
   for (let y = foot + barkRepeat; y < H - 0.05; y += barkRepeat) ringSet.add(+y.toFixed(3))
@@ -395,14 +398,18 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   ringYs.push(H)
   const ringPoints = (y: number) => {
     const c = axis(y)
-    const flare = y < 1.5 ? (sierra ? 0.24 : 0.55) * Math.exp(-Math.max(0, y) * 2.6) : 0
+    // The planter sinks this stem by 0.4 m. Carry the buttresses above
+    // that line, then tuck them in below the slope instead of cutting flat.
+    const flare = sierra ? 0.52 * (1 - smooth(0.05, 1.65, y)) * smooth(-1.2, 0, y)
+      : y < 1.5 ? 0.55 * Math.exp(-Math.max(0, y) * 2.6) : 0
     const r = y >= H ? 0 : stemRadius(y) * (1 + flare)
     const pts: { p: Vec; n: Vec }[] = []
     for (let j = 0; j <= sides; j++) {
       const a = (j % sides) / sides * Math.PI * 2
       const buttress = flare * 0.5 * Math.cos(3 * a + 0.4) + flare * 0.25 * Math.cos(5 * a - 1)
       const rr = r * (1 + buttress)
-      const n = v3(Math.cos(a), 0.12, Math.sin(a))
+      const rise = sierra && y > 0 ? 0.12 + flare * (0.8 + buttress) : 0.12
+      const n = v3(Math.cos(a), rise, Math.sin(a))
       pts.push({ p: v3(c.x + Math.cos(a) * rr, y, c.z + Math.sin(a) * rr), n: norm(n) })
     }
     return pts
@@ -454,6 +461,14 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     for (let i = 0; i + 1 < pts.length; i++) for (let j = 0; j < n; j++) {
       const a = start + i * n + j, b = start + i * n + (j + 1) % n
       out.quad(a, a + n, b + n, b)
+    }
+  }
+  if (baseOn && sierra) {
+    // Four crooked ribs dive back into the hill. Start inside the stem
+    // and finish below grade even on its exposed side.
+    for (const [angle, reach, bend] of [[0.06, 1.48, 0.13], [1.43, 1.16, -0.17], [2.27, 1.39, 0.21], [4.17, 1.54, -0.1]]) {
+      const point = (r: number, y: number, turn = 0) => v3(r * Math.cos(angle + turn), y, r * Math.sin(angle + turn))
+      limb([point(0.25, 1.18), point(0.7, 0.63), point(reach * 0.84, 0.31, bend), point(reach, -1.14, bend)], 0.24, 0.04, 5)
     }
   }
   if (detailOn) for (const stub of sierra ? tree.stubs.slice(-2) : tree.stubs) {
@@ -553,8 +568,12 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
           }
           out.quad(first, first + 2, first + 3, first + 1)
         }
-        const end = add(from, dir, length)
-        if (baseOn) brush(from, end, spin, length * 0.48)
+        // Open fans cover about two thirds as much of a card. Spread the same
+        // shoots both ways along the twig, leaving the leader's bake height alone.
+        const spread = 1 - smooth(0.76, 0.96, b.t)
+        const start = add(from, dir, -0.1 * spread * length)
+        const end = add(from, dir, length * (1 + 0.12 * spread))
+        if (baseOn) brush(start, end, spin, length * (0.48 + 0.13 * spread))
         if (detailOn) {
           brush(from, end, spin + Math.PI / 2, length * 0.43)
           if (hand === 1) {

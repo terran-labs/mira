@@ -312,7 +312,8 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     if (species === SPECIES.redwoodLog || species === SPECIES.redwoodStump) continue
     const radius = data.trees[i + 3] * (species === SPECIES.redwood ? REDWOOD_CROWN_RADIUS : species === SPECIES.redwoodYoung ? REDWOOD_YOUNG_CROWN_RADIUS
       : species >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
-    trees.register({ x: data.trees[i], z: data.trees[i + 2], radius, clearance: 10, category: 'crown' })
+    trees.register({ x: data.trees[i], z: data.trees[i + 2], radius, clearance: 10,
+      category: species === SPECIES.alpinePine ? 'pine' : 'crown' })
   }
   const cells = Math.max(1, Math.round(data.size / 8))
   const spacing = data.size / cells
@@ -346,7 +347,20 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     return result
   }
 
-  return (x: number, z: number, out: AlpineForestFloor): void => {
+  // The eight metre shade grid misses the skirt of a solitary pine.
+  // Only the litter layer needs the exact distance to the planted trunk.
+  function pineLitter(x: number, z: number): number {
+    let weight = 0
+    for (const crown of trees.candidates(x, z)) {
+      if (crown.category !== 'pine') continue
+      const dx = wrapDelta(x, crown.x, data.size), dz = wrapDelta(z, crown.z, data.size)
+      const r = crown.radius / ALPINE_CROWN_RADIUS
+      weight = Math.max(weight, smoothstep(3.3 * r, 1.6 * r, Math.hypot(dx, dz)))
+    }
+    return weight
+  }
+
+  function sample(x: number, z: number, out: AlpineForestFloor): void {
     if (!Number.isFinite(x) || !Number.isFinite(z)) {
       out.shelter = 0; out.root = 0; out.dry = 0; out.meadow = 0; out.soil = 0; out.grove = 0
       return
@@ -363,6 +377,7 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     out.soil = lerp(lerp(a.soil, b.soil, dx), lerp(c.soil, d.soil, dx), dz)
     out.grove = lerp(lerp(a.grove, b.grove, dx), lerp(c.grove, d.grove, dx), dz)
   }
+  return Object.assign(sample, { pineLitter })
 }
 
 /** Lowest plants must stand at least this far above the sea surface. */
