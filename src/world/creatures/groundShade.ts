@@ -14,6 +14,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, float, uniform, vec3, vertexColor } from 'three/tsl'
 import { faunaShade } from '../../../shared/faunaParams'
 import { retire } from '../../core/retire'
+import { skyAccessLight } from '../terrain/caves/skyAccessNodes'
 import { scenery, type Ground } from './worldFauna/sculpt'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -109,8 +110,10 @@ export class GroundShade {
       name: 'Animal ground shade', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
     }), mobile)
     const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
+    // The shade is painted. Dim its colour with the snow at night, as for the polar bears.
+    const light: N = uniform(1).onFrameUpdate(() => 1 - .95 * skyAccessLight.night)
     const skin: N = vertexColor()
-    material.colorNode = vec3(skin.rgb)
+    material.colorNode = vec3(skin.rgb).mul(light)
     material.opacityNode = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1)
     this.mesh = new THREE.InstancedMesh(geometry, material, n)
     this.mesh.name = 'Animal ground shade'
