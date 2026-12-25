@@ -495,6 +495,8 @@ interface GraphSpec {
   froxelSun: boolean
   /** Who draws the added mist (weather/mistLayer.ts): 0 the volume, as shipped. */
   froxelMist: MistMatch
+  /** Headlight beams summed exactly in place of the volume's own (beamSum.ts, #860). */
+  beamSum: boolean
   temporalOn: boolean
   aaMode: number
   velocityMrt: boolean
@@ -588,7 +590,7 @@ export class PostChain {
     glassOnly: false, key: '', tier: 'off', glowOn: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
     aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
     debug: 0, giOn: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, paintedDeck: 0,
-    cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudBeforeTaau: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, froxelMist: 0, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
+    cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudBeforeTaau: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, froxelMist: 0, beamSum: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
   }
   private scope: GraphScope | null = null
@@ -1476,6 +1478,7 @@ export class PostChain {
     const froxelSlices = effects && Number(vFroxelFog) > 0 ? froxelGrid(Number(vFroxelSlices))?.slices ?? 0 : 0
     const froxelSun = froxelSlices > 0 && postValue(P.postFroxelSun, preset) > 0
     const froxelMist = froxelSun ? mistMatch(Number(postValue(P.postMistMatch, preset))) : 0
+    const beamSum = froxelSun && Number(postValue(P.postBeamSum, preset)) > 0
     // A level without a froxel atlas still uses its configured legacy march.
     const fog = !froxelSun && effects && Number(vPostVolumetricFog) > 0 && Number(vPostVolumetricFogSteps) > 0
       ? volumetricFogSpec(Number(vPostVolumetricFog), Number(vPostVolumetricFogSteps), Number(vPostVolumetricFogScale))
@@ -1512,7 +1515,7 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}${beamSum ? 'b' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
     const paintedDeck = paintedDeckBuildId()
     if (!preset) {
       const s = this.liveSpec
@@ -1520,7 +1523,7 @@ export class PostChain {
       s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.aoScale = aoScale; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
       s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudBeforeTaau = cloudBeforeTaau
-      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.froxelMist = froxelMist; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
+      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.froxelMist = froxelMist; s.beamSum = beamSum; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn; s.paintedDeck = paintedDeck
       if (this.canReuseLatchedDrop(s, activeLevel, flatGlass, renderer.outputColorSpace)) {
         const latched = this.latchedDropSpec!
@@ -1534,7 +1537,7 @@ export class PostChain {
       }
       return s
     }
-    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
+    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
   }
 
   /**
@@ -1594,7 +1597,7 @@ export class PostChain {
     if (raw.paintedDeck !== latched.paintedDeck) return false
     if (raw.fogSteps > latched.fogSteps || (raw.fogSteps > 0 && raw.fogScale > latched.fogScale + 1e-4)) return false
     if (raw.froxelSlices > latched.froxelSlices || (raw.froxelSun && !latched.froxelSun)) return false
-    if (raw.froxelSun && raw.froxelMist !== latched.froxelMist) return false
+    if (raw.froxelSun && (raw.froxelMist !== latched.froxelMist || raw.beamSum !== latched.beamSum)) return false
     if (raw.temporalOn && !latched.temporalOn) return false
     if (raw.aaMode === 2 && latched.aaMode !== 2) return false
     if (raw.velocityMrt && !latched.velocityMrt) return false
@@ -2096,7 +2099,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
     if (aoOn && !giOn) this.aoStubEverOn = true
     if (light) this.contactStubEverOn = true
     if (velocityMrt) this.velocityMrtEverOn = true
@@ -2767,7 +2770,7 @@ export class PostChain {
       cloudVisibility: cloudShade,
       covered: () => this.covered || !!this.warmPreset,
       mistMatch: froxelMist,
-    } : undefined) : undefined
+    } : undefined, beamSum) : undefined
     if (froxelFog) {
       const origFroxelUpdate = froxelFog.updateBefore.bind(froxelFog)
       froxelFog.updateBefore = (frame: N) => {
@@ -2787,7 +2790,10 @@ export class PostChain {
           const dist = length(view).toVar()
           const ray = u.camWorld.mul(vec4(view.div(dist.max(1e-5)), 0)).xyz.toVar()
           const stop = min(min(dist, seaShieldDistanceNode(u.camPos.y, ray.y)), inlandAirStop(u.camPos, ray, dist)).toVar()
-          if (froxelSun) return froxelFog.lookupVolume(at, stop).mul(u.fog)
+          if (froxelSun) {
+            const mist = froxelFog.lookupVolume(at, stop), beams = froxelFog.beamLight(ray, stop)
+            return (beams ? mist.add(vec4(beams, 0)) : mist).mul(u.fog)
+          }
           const shafts = froxelFog.lookup(at, stop)
           const legacy = legacyMist?.(at, view).toVar()
           return legacy ? vec4(legacy.rgb.add(shafts), legacy.a) : vec4(shafts, 0)
@@ -2812,6 +2818,8 @@ export class PostChain {
             const transmit = mistOpacity.oneMinus().toVar()
             out.assign(inHdr.mul(transmit).add(mist.rgb.mul(weight)))
             if (opacity) opacity.assign(opacity.mul(transmit).add(mistOpacity))
+            const beams = froxelFog.beamLight(ctx.ray, distance)
+            if (beams) out.addAssign(beams.mul(weight))
           } else {
             out.addAssign(froxelFog.lookup(ctx.p, distance).mul(dry))
           }

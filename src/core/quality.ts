@@ -2232,8 +2232,8 @@ export class QualityController implements QualitySource {
       }
       if (id === qualityLevel.def.id) this.setLevel(Number(value))
       else if (id === autoQuality.def.id) this.applyAutoChange(Boolean(value))
-      // No level writes this one, but it picks which fog volume is built (#954).
-      else if (source === 'local' && id === 'post.mistMatch') {
+      // No level writes these, but they pick which fog volume (#954) and which beams (#860) are built.
+      else if (source === 'local' && (id === 'post.mistMatch' || id === 'post.beamSum')) {
         if (this.needsPostWarm()) this.preparePostChange('Updating post effects', () => {})
       }
       else if (source === 'local' && PRESET_TABLE[id]) {

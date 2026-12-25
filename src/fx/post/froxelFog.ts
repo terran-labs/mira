@@ -49,11 +49,12 @@ import {
   FROXEL_LAMP_EYE_FADE_FAR, FROXEL_LAMP_EYE_FADE_NEAR, FROXEL_NEAR, FROXEL_NO_WATER_CEIL, LAMP_ROOT, LAMP_SPREAD_KEEP,
   type FroxelGrid,
 } from './froxelGrid'
+import { BeamSum } from './beamSum'
 import { froxelLampsNow } from './froxelLamps'
 import { FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
 import type { MistMatch } from '../../world/weather/mistLayer'
 export type { FroxelSunInputs } from './froxelSun'
-import { postFroxelLampGain, postFroxelLampForward } from './params'
+import { postBeamSum, postFroxelLampGain, postFroxelLampForward } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -132,12 +133,15 @@ export class FroxelFogNode extends Node {
   private readonly prevView = new Matrix4()
   private readonly prevProj = new Matrix4()
   private readonly sun?: FroxelSun
+  /** The lamps' beams summed exactly in the picture (post.beamSum, #860); the cells then hold no lamp light. */
+  private readonly beams?: BeamSum
   /** Who draws the added mist (world/weather/mistLayer.ts). Fixed for the life of the node: it shapes the shaders. */
   private get mistMatch(): MistMatch { return this.sun?.inputs.mistMatch ?? 0 }
 
-  constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs) {
+  constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs, beamSum = false) {
     super('float')
     if (sunlight) this.sun = new FroxelSun(sunlight)
+    if (beamSum) this.beams = new BeamSum()
     const opts = { depthBuffer: false, generateMipmaps: false, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping }
     const a = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts), b = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
     this.gathered = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
@@ -504,12 +508,13 @@ export class FroxelFogNode extends Node {
       this.lampAim[i].set(on ? l.dx : 0, on ? l.dy : 0, on ? l.dz : 1, on ? l.slope : 0)
       this.lampLight[i].set(on ? l.r : 0, on ? l.g : 0, on ? l.b : 0, on ? (l.waterY ?? FROXEL_NO_WATER_CEIL) : FROXEL_NO_WATER_CEIL)
     }
-    u.lampCount.value = lit ? count : 0
+    u.lampCount.value = lit && !this.beams ? count : 0
     u.gain.value = gain
     u.forward.value = Math.min(0.95, Math.max(0, postFroxelLampForward.value))
     ;(u.projInv.value as Matrix4).copy(camera.projectionMatrixInverse)
     ;(u.camWorld.value as Matrix4).copy(camera.matrixWorld)
     const camPos = (u.camPos.value as Vector3).setFromMatrixPosition(camera.matrixWorld)
+    this.beams?.update(camPos, lamps, gain > 0 ? count : 0, air, postBeamSum.value)
     let maxLampDist = 0
     if (lit && count > 0) {
       for (let i = 0; i < count && i < FROXEL_LAMPS; i++) {
@@ -620,6 +625,17 @@ export class FroxelFogNode extends Node {
         const t = clamp(d.sub(FROXEL_FAR * (1 - FROXEL_HANDOFF)).mul(1 / (FROXEL_FAR * FROXEL_HANDOFF)), 0, 1).toVar()
         out.assign(mix(near, far, f).mul(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2))))).mul(this as N))
       })
+      return out
+    })()
+  }
+
+  /** The beams' light from the eye to `distance` metres along the unit `ray` (post.beamSum, #860). Nothing is built without them. */
+  beamLight(ray: N, distance: N): N | undefined {
+    const beams = this.beams
+    if (!beams) return undefined
+    return Fn(() => {
+      const out = vec3(0).toVar()
+      If(this.active.greaterThan(0.5).and(beams.count.greaterThan(0.5)), () => { out.assign(beams.light(ray, distance)) })
       return out
     })()
   }
