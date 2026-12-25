@@ -325,9 +325,8 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     wall(tower, unit(66) < 0.5 ? 4 : 5, true)
     wallEnd = indices.length
 
-    // The transverse section of each fall grades from a 34 degree
-    // slope to a tangent contact with the sand. Take their upper envelope
-    // so fans merge below the alcoves, including on sloping ground.
+    // Feed the apron from inside the wall, including the backs of alcoves.
+    // A crest in front of the rock leaves an exposed pyramid on the fan.
     const falls = Array.from(absent, cell => {
       const i = cell % 4, j = Math.floor(cell / 4)
       const x = (xs[i] + xs[i + 1]) / 2, z = (zs[j] + zs[j + 1]) / 2
@@ -335,25 +334,28 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     })
     const fans = outline.map(({ x, z }, i) => {
       const b = outline[(i + 1) % outline.length]
-      const u = x + shear * z, v = z
-      const dx = b.x + shear * b.z - u, dz = b.z - v
-      return { u, v, dx, dz, rise: 0.24 + unit(130 + i) * 0.11 }
+      const dx = b.x - x + shear * (b.z - z), dz = b.z - z
+      const inset = 0.095 / Math.hypot(dx, dz)
+      const u = x + shear * z - dz * inset, v = z + dx * inset
+      const h = ground((u + dx / 2) * height / site.sx, localZ(v + dz / 2)) / summit
+      const rise = Math.min(3.6 / height, 0.25) * (0.79 + 0.21 * unit(130 + i))
+      return { u, v, dx, dz, peak: h + rise }
     })
     const foot = vertices.length / 3
-    const segments = [44, 22, 12, 10][lod], rows = [14, 8, 5, 4][lod]
+    // Reuse the near shell's 616 samples. Spend fewer beneath the rock
+    // and beyond the toe, with more around each visible contour.
+    const segments = [56, 22, 12, 10][lod], rows = [11, 8, 5, 4][lod]
+    const radii = lod === 0 ? [2, 1.5, 1.31, 1.16, 1.03, 0.91, 0.8, 0.69, 0.58, 0.46, 0.31, 0]
+      : Array.from({ length: rows + 1 }, (_, i) => 2 * (1 - i / rows))
     const apron = (x: number, z: number, perimeter: boolean) => {
-      let relief = -1
-      for (const { u, v, dx, dz, rise } of fans) {
+      let relief = -Infinity
+      for (const { u, v, dx, dz, peak } of fans) {
         const t = THREE.MathUtils.clamp(((x - u) * dx + (z - v) * dz) / (dx * dx + dz * dz), 0, 1)
-        const run = Math.hypot(x - u - t * dx, z - v - t * dz)
-        relief = Math.max(relief, rise - 0.68 * run)
-      }
-      for (const fall of falls) {
-        const run = (z - fall.z) * fall.direction
-        const across = Math.abs(x - fall.x - run * shear)
-        const margin = Math.max(0, across - 0.55 * Math.max(0, run) - 0.13 * fall.width)
-        const slope = 0.68 * Math.hypot(run, across) + 0.84 * margin
-        relief = Math.max(relief, 0.48 - slope)
+        const a = x - u - t * dx, b = z - v - t * dz
+        const fan = peak - 0.56 * Math.sqrt(a * a + b * b + 0.05 ** 2)
+        // Round the valley between adjoining slopes without steepening either.
+        const overlap = Math.max(0, 0.09 - Math.abs(fan - relief))
+        relief = Math.max(relief, fan) + overlap * overlap / 0.36
       }
       const px = x * height / site.sx, pz = localZ(z)
       const land = ground(px, pz)
@@ -368,7 +370,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       point(px, y, pz, 1 - 0.07 * blend, 0, blend)
     }
     for (let row = 0; row < rows; row++) {
-      const r = 2 * (1 - row / rows)
+      const r = radii[row]
       for (let j = 0; j < segments; j++) {
         const a = tau * j / segments
         apron(r * Math.cos(a), r * Math.sin(a), !row)
@@ -388,13 +390,15 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       // weights within the same diagonal used by close().
       const step = tau / segments, theta = (angle - i) * step
       const radial = Math.hypot(x, z) * Math.cos(theta - step / 2) / Math.cos(step / 2)
-      const level = THREE.MathUtils.clamp(rows * (1 - radial / 2), 0, rows - 1.001)
-      const row = Math.floor(level), f = level - row
-      const w = Math.sin(theta) / (Math.sin(theta) + Math.sin(step - theta)) * (rows - level)
+      let row = 0
+      while (row < rows - 1 && radial < radii[row + 1]) row++
+      const high = radii[row], low = radii[row + 1]
+      const f = THREE.MathUtils.clamp((high - radial) / (high - low), 0, 1)
+      const w = Math.sin(theta) / (Math.sin(theta) + Math.sin(step - theta)) * (high + (low - high) * f)
       const y = (k: number) => vertices[(foot + row * segments + k) * 3 + 1]
-      const high = rows - row
+      if (!low) return y(i) * (1 - f - w / high) + y(j) * (w / high) + y(segments + 1) * f
       if (w <= (1 - f) * high) return y(i) * (1 - f - w / high) + y(j) * (w / high) + y(i + segments) * f
-      const b = (w - (1 - f) * high) / (high - 1)
+      const b = (w - (1 - f) * high) / low
       return y(j) * (1 - f) + y(i + segments) * (f - b) + y(j + segments) * b
     }
     // Each alcove feeds one or two narrow runs. Four thick slabs lead
