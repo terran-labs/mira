@@ -17,11 +17,9 @@
  * back toward the camera, and toward the end of the march.
  *
  * A step is several metres long where a low bank stands, and a rising ray could pass over the bank
- * between two of them. So a step first looks where the ray comes to the depth of the last thing it
- * saw, which is the hit itself on a wall or a steep bank; a gap between needles does not make it
- * forget the tree. And where one step sees only what lies under the water and the next is over it
- * already, the bank's foot is between the two: two halvings find it, and the ray looks there. Only
- * what is found by a step's own length is closed in on by four halvings.
+ * between two of them. So a step first looks where the ray comes to the depth of the thing it saw
+ * from the step before, which is the hit itself on a wall or a steep bank. Only what is found by a
+ * step's own length is closed in on by four halvings.
  *
  * Every pixel takes the same steps. They once began at a phase of their own in each pixel, to hide
  * bands where rays passed over the bank; that broke the edge of every reflection into single pixels,
@@ -29,7 +27,7 @@
  */
 import {
   Break, If, Loop, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, float, getScreenPosition,
-  getViewPosition, min, pow, select, smoothstep, vec4,
+  getViewPosition, min, pow, smoothstep, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 
@@ -49,8 +47,6 @@ const SSR_END = 600
 const SSR_GROWTH = Math.pow(SSR_END / SSR_START, 1 / (SSR_STEPS - 1))
 /** Halvings of the first bracket that holds a hit. */
 const SSR_REFINE = 4
-/** Halvings to the foot of a bank that one step passed on the screen. */
-const SSR_FOOT = 2
 /** Depth 1 is the far plane: the sky behind everything, never a hit. */
 const SKY_DEPTH = 1
 /** Share of a step the ray goes past the depth of the thing it saw, so that it is behind it and not level with it. */
@@ -104,66 +100,35 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
   // Loops, not unrolled steps: each step's projection and depth test is emitted once (the first,
   // unrolled version added 37 KB to the desktop water shader).
   const previous = float(0).toVar()
-  // The last thing seen over the water, and whether the step before saw only what lies under it.
   const last = vec4(-1, 0, -1, 0).toVar()
-  const low = float(1).toVar()
   const hit = vec4(0).toVar()
-  const over = (seen: N) => seen.w.greaterThan(0).and(seen.z.greaterThan(0))
-  const under = (seen: N) => seen.w.greaterThan(0).and(seen.z.lessThanEqual(0))
-  // Is the thing seen the hit itself, where the ray at t comes to its depth?
-  const strike = (seen: N, t: N, slack: N, struck: () => void) => If(isHit(seen, slack), () => {
-    found.assign(1)
-    hit.assign(seen)
-    near.assign(t)
-    far.assign(t)
-    struck()
-  })
   Loop(SSR_STEPS, ({ i }: { i: N }) => {
     const t = float(SSR_START).mul(pow(float(SSR_GROWTH), float(i))).toVar()
-    // The last thing seen, still ahead of the ray: does the ray come to it on this step?
+    // The thing seen from the step before, above the water and still ahead of the ray: does the ray come to it on this step?
     If(last.x.lessThan(0).and(last.z.greaterThan(0)), () => {
       const level = last.y.sub(origin.z).div(dir.z.min(-1e-4)).toVar()
       If(level.greaterThan(previous).and(level.lessThan(t)), () => {
         const past = t.sub(previous).mul(SSR_PAST).toVar()
         const there = level.add(past).min(t).toVar()
         last.assign(lookAt(there))
-        strike(last, there, past, () => { Break() })
+        If(isHit(last, past), () => {
+          found.assign(1)
+          hit.assign(last)
+          near.assign(there)
+          far.assign(there)
+          Break()
+        })
         previous.assign(there)
       })
     })
-    const now = lookAt(t)
-    If(isHit(now, t.sub(previous)), () => {
+    last.assign(lookAt(t))
+    If(isHit(last, t.sub(previous)), () => {
       found.assign(1)
-      hit.assign(now)
+      hit.assign(last)
       near.assign(previous)
       far.assign(t)
       Break()
     })
-    // From under the water's height to over it in one step: the foot of what stands there is between.
-    If(low.greaterThan(0.5).and(under(now).not()), () => {
-      const below = previous.toVar(), above = t.toVar(), foot = vec4(-1, 0, -1, 0).toVar(), at = float(0).toVar()
-      Loop({ start: 0, end: SSR_FOOT, name: 'halving' } as never, () => {
-        const mid = below.add(above).mul(0.5).toVar()
-        const seen = lookAt(mid)
-        If(under(seen), () => { below.assign(mid) }).Else(() => {
-          above.assign(mid)
-          If(over(seen), () => { foot.assign(seen); at.assign(mid) })
-        })
-      })
-      If(over(foot), () => {
-        const slack = t.sub(previous).toVar()
-        strike(foot, at, slack, () => { Break() })
-        const level = foot.y.sub(origin.z).div(dir.z.min(-1e-4)).toVar()
-        If(foot.x.lessThan(0).and(level.lessThan(t)), () => {
-          const past = slack.mul(SSR_PAST).toVar()
-          const there = level.add(past).min(t).toVar()
-          const seen = lookAt(there)
-          strike(seen, there, past, () => { Break() })
-        }).ElseIf(over(now).not(), () => { now.assign(foot) })
-      })
-    })
-    low.assign(select(under(now), float(1), float(0)))
-    If(over(now), () => { last.assign(now) })
     previous.assign(t)
   })
   If(found.greaterThan(0.5), () => {
