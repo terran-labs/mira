@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, expect, it } from 'vitest'
-import { worldLavaAltitude } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
@@ -19,7 +19,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
-import { Grottos } from '../../src/world/terrain/Grottos'
+import { Grottos, worldGrottoSeed } from '../../src/world/terrain/Grottos'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import type { WaterIn } from '../../src/world/terrain/madeGround'
 import { mireLaid, mireSites } from '../../src/world/terrain/mireFlora/grove'
@@ -48,29 +48,42 @@ async function marsh(seed: number) {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
   const grottos = new Grottos(game.scene, world, sampler, game.camera, water, (x, z, of) => groundOf(of).heightAt(x, z) <= water(x, z, of), true)
   done.push(() => { grottos.dispose(); world.free() })
+  let ground: HeightSampler
   const context = (): WorldFaunaContext => {
-    const { data } = sampler, ground = new HeightSampler(data), forest = forestOccupancy(data), laid = grottos.laid()
+    const { data } = sampler, forest = forestOccupancy(data), laid = grottos.laid()
+    ground = new HeightSampler(data)
     return {
       data, game, sampler: ground, clear: (x, z, r) => !forest.overlaps(x, z, r), liquidHeightAt: (x, z) => water(x, z, data), garden: grottos,
       grove: { waterAt: water, grottos: laid, plants: mireSites(ground, water, laid) }, asMade: { grove: { waterAt: water, grottos: laid, plants: mireLaid(ground, water, laid) } },
     }
   }
   /** One stroke, or none: true when the animals live on, false when they are made afresh. */
-  let cast = createCast(context())!
+  let cast = createCast(context())!, planned = ground!
   done.push(() => cast.dispose())
   const shape = (how: GenerateOptions): boolean => {
-    sampler.data = make(how)
+    // The ground the animals were made on follows the world (ProceduralTerrain.faunaPlan).
+    sampler.data = planned.data = make(how)
     grottos.rebuild()
     const now = context()
     if (cast.stays(now)) return true
     cast.dispose()
-    cast = createCast(now)!
+    cast = createCast(now)!; planned = ground
     return false
   }
   const stands = (caps: readonly { x: number; z: number }[]) => caps.filter(p => grottos.footprints?.overlaps(p.x, p.z, .1)).length
   // As the cast asks: with a first view. Without one there is no bed by the start, and the answer is a wild grove they do not work in.
   const home = () => { const now = context(); return homeOf({ ...now, arrival: new Arrival(now.data, now.sampler, now.clear) }, WAFT_HOME) }
-  return { size, sampler, context, shape, stands, home, waft: () => cast.whereabouts('waft', 1_800_000_000) }
+  /** The slider that lays every grove anew, as a player drags it, and the pause after it. */
+  const lay = async (to: number) => {
+    params.set(worldGrottoSeed.def.id, to)
+    grottos.rebuild()
+    waft()
+    await new Promise(end => setTimeout(end, 260))
+  }
+  const waft = () => cast.whereabouts('waft', 1_800_000_000)
+  /** Where somebody who joins now finds them. */
+  const joined = () => { const other = createCast(context())!, at = other.whereabouts('waft', 1_800_000_000); other.dispose(); return at }
+  return { size, sampler, grottos, make, shape, stands, home, lay, joined, stays: () => cast.stays(context()), waft }
 }
 
 const stroke = (t: number, x: number, z: number, r: number, a: number, size: number) => ({ sculpt: [{ t, x: wrapCoord(x, size), z: wrapCoord(z, size), r, a }] }) as unknown as GenerateOptions
@@ -108,3 +121,46 @@ it.each([7, 90210, 373048])('keeps their bed through a stroke elsewhere, and fin
   expect(stands(site.plants)).toBe(count)
   expect(waft()).toMatchObject({ x: at!.x, z: at!.z })
 }, 60_000)
+
+/**
+ * The bug this catches: the gardeners remembered the world they were mounted on. After a stroke somewhere else, a slider
+ * that lays the groves anew sent them to a home on ground that was no longer there, and a later stroke left them in it.
+ */
+it.each([7, 90210, 373048])('finds them a home on the ground as it now is when the groves are laid anew, on marsh %i', async seed => {
+  const { size, sampler, make, shape, home, lay, joined, stays, waft } = await marsh(seed), first = worldGrottoSeed.value, { plan } = home()
+  // Where they would go if the groves were laid anew, away from where they are.
+  let to = 0, next = plan
+  for (let k = 1; k < 9 && !to; k++) {
+    await lay(first + k)
+    next = home().plan
+    if (next && Math.hypot(wrapDelta(plan!.site.x, next.site.x, size), wrapDelta(plan!.site.z, next.site.z, size)) > 70) to = first + k
+  }
+  await lay(first)
+  if (!to || !next) return
+  // That place is dug away, which is nothing to them where they are.
+  const { x, z } = next.site, was = sampler.heightAt(x, z)
+  shape(stroke(SCULPT.carve, x, z, 20, 9, size))
+  if (sampler.heightAt(x, z) === was) return
+  expect(home().plan).toEqual(plan)
+  await lay(to)
+  const at = waft()
+  expect(at).toEqual(joined())
+  if (!at) return
+  expect(at.y).toBe(sampler.heightAt(at.x, at.z))
+  // And the next stroke on the ground they moved to is one they hear of.
+  const there = home().plan!.site, stood = sampler.heightAt(there.x, there.z)
+  sampler.data = make(stroke(SCULPT.carve, there.x, there.z, 20, 9, size))
+  if (sampler.heightAt(there.x, there.z) !== stood) expect(stays()).toBe(false)
+}, 60_000)
+
+/** The bug this catches: the sea came up over the gardeners' parking place, every grove came out the same, and they stayed. */
+it('lays the groves anew when the sea moves, though every one of them comes out the same', async () => {
+  const { grottos } = await marsh(7), before = grottos.laid()
+  grottos.rebuild()
+  expect(grottos.laid(), 'after a stroke').toBe(before)
+  params.set(worldLavaAltitude.def.id, worldLavaAltitude.value + .5)
+  snapSeaLevel()
+  grottos.rebuild()
+  expect(grottos.laid()).toEqual(before)
+  expect(grottos.laid()).not.toBe(before)
+}, 30_000)

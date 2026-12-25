@@ -25,8 +25,8 @@ export interface CastMember {
   dispose(): void
   /** Where one of its animals is at room time `t`, for a family a `?meet=` link can open beside (meet.ts). */
   whereabouts?(animal: string, t: number): Whereabouts | undefined
-  /** After somebody shaped the world: true when it lives on as it does, undefined when only the ground it planned from can tell (home.ts). */
-  stays?(ctx: WorldFaunaContext): true | undefined
+  /** After somebody shaped the world: true when it lives on as it does, false when it must be made afresh, undefined when only the ground it planned from can tell (home.ts). */
+  stays?(ctx: WorldFaunaContext): boolean | undefined
 }
 
 export interface CastFamily {
@@ -53,7 +53,7 @@ export interface CastHandle extends CastMember {
   /** The first view, and which family lives in it (#863), for tools and tests. */
   readonly arrival: Arrival
   whereabouts(animal: string, t: number): Whereabouts | undefined
-  stays(ctx: WorldFaunaContext): true | undefined
+  stays(ctx: WorldFaunaContext): boolean | undefined
 }
 
 /** True when any family suits this world. */
@@ -89,7 +89,11 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
   if (!members.length) return undefined
   return {
     ids, alpine, glacial, arrival,
-    stays: now => members.every(member => member.stays?.({ ...now, arrival })) || undefined,
+    stays(now) {
+      // All of them are asked: each may keep the world it is shown.
+      const says = members.map(member => member.stays?.({ ...now, arrival }))
+      return says.includes(false) ? false : says.every(Boolean) || undefined
+    },
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
     dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
     whereabouts(animal, t) {

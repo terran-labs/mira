@@ -76,7 +76,9 @@ export function createGardener(ctx: WorldFaunaContext) {
   const second = createBody(data.seed ^ COMPANION, levels, false, first.shapes)
   second.root.name = 'Waft companion'
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
-  const water = (x: number, z: number) => ctx.grove ? ctx.grove.waterAt(x, z, data) : ctx.liquidHeightAt(x, z)
+  // The world as it was at the last stroke. The groves may be laid anew long after they were mounted, and then they choose on this one.
+  let now = ctx, moved = false
+  const water = (x: number, z: number) => now.grove ? now.grove.waterAt(x, z, now.data) : now.liquidHeightAt(x, z)
   // The groves as they were laid. A brush stroke changes which of them stand, and is no change of layout (`stays` answers for it).
   const laid = () => garden.laid?.() ?? garden.layout()
   let living = homeOf(ctx, WAFT_HOME)
@@ -105,8 +107,9 @@ export function createGardener(ctx: WorldFaunaContext) {
         // unclaimed arrival. Keep the mounted capybaras on their own plan.
       }
       if (sites) {
-        const grove = ctx.grove && { waterAt: ctx.grove.waterAt, grottos: layout }
-        living = homeOf({ ...ctx, grove, asMade: ctx.asMade && { grove }, arrival: new Arrival(data, sampler, ctx.clear) }, WAFT_HOME)
+        const grove = now.grove && { waterAt: now.grove.waterAt, grottos: layout }
+        living = homeOf({ ...now, grove, asMade: now.asMade && { grove }, arrival: new Arrival(now.data, now.sampler, now.clear) }, WAFT_HOME)
+        moved = true
       }
       settling = undefined
       sites = layout
@@ -252,6 +255,10 @@ export function createGardener(ctx: WorldFaunaContext) {
       body.dispose()
     }
   }
-  const stays = (now: WorldFaunaContext) => staysHome(now, WAFT_HOME, living)
+  // Whoever noted what the first plan read knows nothing of a home chosen since: a stroke on that ground has them made afresh.
+  const stays = (next: WorldFaunaContext) => {
+    now = next
+    return staysHome(next, WAFT_HOME, living) ?? (moved ? false : undefined)
+  }
   return { update, dispose, whereabouts, stays, root: first.root, get route() { return currentRoute() } }
 }

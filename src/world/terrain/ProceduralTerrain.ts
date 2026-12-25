@@ -378,8 +378,8 @@ export class ProceduralTerrain implements Terrain {
         patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
       },
     }
-    const plan = this.faunaPlan
-    if (changed && this.fauna && plan && (this.fauna.stays(context) || (sameValue(plan.data.lava, data.lava, true) && sameValue(plan.data.caves, data.caves, true)
+    const plan = this.faunaPlan, stays = changed ? this.fauna?.stays(context) : undefined
+    if (changed && this.fauna && plan && stays !== false && (stays || (sameValue(plan.data.lava, data.lava, true) && sameValue(plan.data.caves, data.caves, true)
       && sameValue(plan.habitat, habitat) && !changed.meets(plan.ground.asked)
       && !movedThings(plan.trees, trees, TREE_STRIDE, data.size).meets(plan.ground.asked)
       && !movedThings(plan.rocks, rocks, 3, data.size).meets(plan.ground.asked)
