@@ -273,7 +273,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
   }
   const pack = ctx.carries ? makePack(b, g, ctx.mobile, detail) : undefined
   const fit = {
-    pack, detail, chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
+    pack, detail, arm, chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
     wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g, forest: !!forest,
   }
   const groom = ctx.shorn ? undefined : combYeti(ctx, fit)

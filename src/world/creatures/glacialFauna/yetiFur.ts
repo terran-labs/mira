@@ -9,6 +9,7 @@ const fir = new THREE.Vector3(.134, .139, .045)
 
 interface YetiFur {
   forest: boolean
+  arm: number
   pack?: YetiPack
   detail: number
   chest: number
@@ -40,9 +41,14 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   // the elbow. The shoulder below the band keeps shorter, overlapping fur.
   const arm = (p: THREE.Vector3) => fit.pack && !brow ? smooth(Math.abs(p.z) / girth, .55, .73)
     * smooth(p.y, wrist + .25, wrist + .56) * (1 - smooth(p.y, shoulder - .29, shoulder + .075)) : 0
-  // The inner edge of a thumb sits much closer to the centre than the wrist.
-  // Include that edge in the taper so the comb never plants a leg lock on a finger.
-  const hand = (z: number) => smooth(Math.abs(z) / girth, .255, .33)
+  // The thumb reaches over the shin in the rest pose. Follow its short diagonal
+  // instead of continuing the inner edge of the palm all the way to the ankle.
+  const hand = (x: number, y: number, z: number) => {
+    const inset = (.62 * girth - Math.abs(z)) / fit.arm
+    const below = (wrist - y) / fit.arm
+    const thumb = below > .029 && below < .251 && x > .012 * fit.arm && inset < .18
+    return thumb || (below < .41 && inset < .135)
+  }
   const mantle = (p: THREE.Vector3) => brow ? 0 : smooth(Math.abs(p.z) / girth, .16, .4)
     * smooth(p.y, shoulder - .34, shoulder - .045) * (1 - smooth(p.y, shoulder + .14, head.y + .14))
   // No hair below the wrists, on the soles, or reaching across the eyes.
@@ -80,7 +86,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       const handBack = (1 - smooth(x, -.061, .015)) * sleeve
       const wristFade = smooth(y + .25 * edge, wrist + .035 - .15 * handBack, wrist + .245 - .18 * handBack)
       const heel = smooth(y + edge - .16 * x, .135, .405)
-      return heel * (1 - hand(z) * (1 - wristFade)) * (1 - face) *
+      return heel * (hand(x,y,z) ? wristFade : 1) * (1 - face) *
         (.94 + .24 * back + .29 * collar + .28 * drape + front * (.47 + .62 * apron))
     }
     return base * (1 - pressure(x, y, z)) * (mane + drape + hem)
@@ -139,20 +145,21 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         // Taper over the heels and finger joints. A lock on a downward
         // facing patch still hangs down instead of projecting off the edge.
         const cape = mantle(p)
-        const limit = brow ? .31 : hand(p.z) > .5 ? p.y - wrist + .168 : p.y - .087
+        const limit = brow ? .31 : hand(p.x,p.y,p.z) ? p.y - wrist + .168 : p.y - .087
         // On the convex shoulder, follow the tangent outward before falling.
         // Pointing down immediately buries the whole lock inside the arm.
-        along.y = Math.min(along.y, -.69 * (1 - cape))
-        along.z += .61 * cape * Math.sign(p.z)
+        along.y = Math.min(along.y, -.69 + .32 * cape)
+        along.z += .22 * cape * Math.sign(p.z)
         if (beard) along.x = -.11
         along.normalize()
-        hair.lift = beard ? .43 : .86 + .27 * cape
+        hair.lift = beard ? .43 : .86 + .12 * cape
         hair.flare = -.08 * crown * (1 - cape)
         hair.spread *= needle ? .22 : 1.045 + .48 * cape
         hair.shade.multiplyScalar(.69 + .49 * mat)
         if (moss) hair.shade.lerp(fir, needle ? .96 : .62)
         hair.tip = 1.37 + .63 * shoulderSun + .22 * mat
-        return Math.max(.005, Math.min(limit, len * (.71 + .41 * mat)))
+        const shin = !brow && Math.abs(p.z) < .45 * girth ? smooth(p.x, -.085, .2) * (1 - smooth(p.y, .42, .96)) : 0
+        return Math.max(.005, Math.min(limit, len * (.71 + .41 * mat) * (1 - .22 * cape - .32 * shin)))
       }
       const guard = leg(p) + .7 * arm(p)
       const cap = fit.pack && !brow ? smooth(Math.abs(p.z) / girth, .56, .75) * smooth(p.y, shoulder - .32, shoulder) : 0
