@@ -142,13 +142,14 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     residents.length = actors.length = 0
   }
   update(0)
-  // The first bear and the first elk on the plan at the asked time, the bear on the room's clock and the
+  // The `nth` bear and the `nth` elk on the plan at the asked time, the grown ones first: a link that cannot show one tries the next
+  // (the bears live at a large fir, and the mother is under its boughs for part of every round). The bear is on the room's clock and the
   // elk on its herd's, as a frame poses them (`meet.ts`): before the first frame the drawn pose is the
   // moment the world was built. The plan gives each its height, and a big animal keeps a vehicle off.
-  const whereabouts = (animal: string, t: number) => {
+  const whereabouts = (animal: string, t: number, nth = 0) => {
     const herd = plan.groups.findIndex((_, i) => i !== valley.bears)
-    const at = animal === 'black-bear' ? planWhereabouts(plan, valley.bears, 0, t, ground)
-      : animal === 'elk' && herd >= 0 ? planWhereabouts(plan, herd, 0, herdClock(t, hourWhere(valley.sites.elk?.x ?? 0, data.size, t), effectiveDayLength()), ground)
+    const at = animal === 'black-bear' ? planWhereabouts(plan, valley.bears, nth, t, ground)
+      : animal === 'elk' && herd >= 0 ? planWhereabouts(plan, herd, nth, herdClock(t, hourWhere(valley.sites.elk?.x ?? 0, data.size, t), effectiveDayLength()), ground)
         : undefined
     return at && { ...at, keep: MEET_BIG }
   }

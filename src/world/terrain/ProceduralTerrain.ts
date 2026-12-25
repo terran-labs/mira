@@ -107,6 +107,7 @@ import type { createFireFlora } from './fireFlora/FireFlora'
 import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
 import { coniferDeepCrowns } from './conifers/coniferForest'
+import { crownsOf } from './canopyCover'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
@@ -2117,7 +2118,7 @@ export class ProceduralTerrain implements Terrain {
       ? spot.low === false ? 'met a little further off, so its feet stand over the drag ring' : `no place beside it shows it a tenth of the height${why ? `: ${why}` : ''}` : undefined
       : `${spot.by === 'easy' ? 'no bench under 12 degrees beside it, so ground under 20' : spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
         : 'nothing within 130 m that a braked vehicle holds on, so the least steep footing: it may roll'}${why ? `: ${why}` : ''}`
-    const sight = !spot.seen ? 'no place in reach has it in view, so the ground may hide it' : spot.open ? undefined : 'a trunk or a rock may stand before it'
+    const sight = !spot.seen ? 'no place in reach has it in view, so the ground may hide it' : spot.crowned ? 'the lens stands among boughs, or looks through them' : spot.open ? undefined : 'a trunk or a rock may stand before it'
     const shade = spot.shaded ? 'it stands in shade' : undefined, feet = spot.low ? 'its feet show under the drag ring' : undefined
     const walk = spot.leaves ? 'it is on the move and may leave the picture' : undefined
     const lit = [shade, feet, walk].filter(Boolean).join('; ') || undefined
@@ -2172,6 +2173,7 @@ export class ProceduralTerrain implements Terrain {
       lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava',
       upAt: (x, z) => this.normalAt(x, z, up).y,
       clear: this.startClear,
+      crowns: crownsOf(this.data),
       size: this.wrapSize,
       // By the sun over the place at this moment of the room's clock: a link that sets the hour asks again once it has.
       sunAt: (x, z) => sunWhere(x, z, this.wrapSize),

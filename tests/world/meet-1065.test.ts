@@ -17,7 +17,7 @@ import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
   MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_FOOT_TALL, MEET_FOOT_WIDE, MEET_LOOK_UP, MEET_RIDE, MEET_ARM_CLEAR, meetArmClear, meetCameraUp, meetFlat, meetFloor, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_STAY, MEET_PASS, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
-  meetCameraRoom, meetCrowned, MEET_CROWN, MEET_PORTRAIT_GIRTH, meetThrough, meetTall, meetWatch, meetWatches, MEET_WATCH_WITHIN, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
+  meetBoughs, meetCameraRoom, meetCrowned, MEET_CROWN, MEET_PORTRAIT_GIRTH, meetThrough, meetTall, meetWatch, meetWatches, MEET_WATCH_WITHIN, meetFind, meetLow, meetOpen, meetPicture, meetRank, meetShaded, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
@@ -39,6 +39,8 @@ import type { MeetPose, MeetStart } from '../../src/world/Terrain'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { planValley } from '../../src/world/creatures/alpineBig/plan'
+import { crownsOf } from '../../src/world/terrain/canopyCover'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { BADLANDS, DESERT } from '../../src/world/creatures/drylandFauna/plan'
 import { multiLakeFaunaFrame, planDeerFamily, type FaunaFrame } from '../../src/world/creatures/worldFauna/species'
@@ -416,6 +418,33 @@ describe('the room an animal is given', () => {
       expect(spot.by).toBe('near')
       expect(spot.open).toBe(true)
       expect(Math.hypot(now.x - tx, now.z - tz)).toBeGreaterThanOrEqual(MEET_CROWN + .3 - .01)
+    }
+  })
+
+  // The bug it catches: preview round 22's black bear, whose lens stood the 3.5 m of the test above from a trunk and deep inside a
+  // fir whose boughs reach over 8 m. And an animal that rests under its own tree is looked at from its own side of the trunk.
+  it('keeps the lens out of a large tree by how far its boughs reach, and never looks through one', () => {
+    const doe = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: 1.07 }, reach = 8
+    const lens = (spot: MeetSpot) => ({ x: spot.x + Math.sin(spot.look) * spot.arm, z: spot.z + Math.cos(spot.look) * spot.arm })
+    for (const aspect of [MEET_ASPECT, .46]) {
+      const plain = meetFind(doe, open, false, aspect)!.spot!, stood = lens(plain), far = Math.hypot(stood.x, stood.z)
+      const trees = [{ x: stood.x * (far + 6) / far, z: stood.z * (far + 6) / far }, { x: -2, z: 0 }]
+      for (const tree of trees) {
+        const wood: MeetGround = { ...open, crowns: (x, z, r, visit) => { if (Math.hypot(x - tree.x, z - tree.z) < r + reach) visit(tree.x, tree.z, reach) } }
+        const spot = meetFind(doe, wood, false, aspect)!.spot!, now = lens(spot), own = tree === trees[1]
+        expect(spot.by).toBe('near')
+        expect(spot.crowned).toBeUndefined()
+        expect(meetBoughs(wood, now, doe)).toBe(false)
+        expect(Math.hypot(now.x - tree.x, now.z - tree.z)).toBeGreaterThan(reach)
+        // Its own tree is behind it, not before it.
+        if (own) expect(now.x).toBeGreaterThan(0)
+        else expect(meetCrowned(wood, plain.x, plain.y, plain.z, plain.look, doe, plain.arm)).toBe(true)
+      }
+      // Walled in on every side: still met, and told apart from a clean picture of the next of its kind, a small one too.
+      const walled: MeetGround = { ...open, crowns: (x, z, _r, visit) => visit(x, z, 40) }
+      const spot = meetFind(doe, walled, false, aspect)!.spot!
+      expect(spot.crowned).toBe(true)
+      expect(meetRank(spot)).toBeGreaterThan(meetRank({ ...plain, share: MEET_SHARE / 2 }))
     }
   })
 
@@ -1017,6 +1046,8 @@ describe('in the worlds the table names', () => {
   const goats: { seed: number; home: Home }[] = []
   /** The mule deer of the same Alpine worlds, planned as the game plans them: the one herd, on the shore of the lake beside the pad. */
   const deer: { seed: number; homes: Home[] }[] = []
+  /** The black bears of the world the table names, the mother first: they live at a large fir. */
+  const bears: Home[] = []
   let pod: { plan: PodPlan; sea: SwimSea } | undefined
   beforeAll(initPhysics)
   beforeAll(() => {
@@ -1033,7 +1064,7 @@ describe('in the worlds the table names', () => {
       // The sampler's ground alone: the game's liquid answers are the terrain's, and the plain above holds the water rules.
       const ground: MeetGround = {
         heightAt: (x, z) => sampler.heightAt(x, z), liquidHeightAt: () => -Infinity, lavaAt: () => false,
-        upAt: (x, z) => sampler.normalAt(x, z, up).y, clear, size: data.size,
+        upAt: (x, z) => sampler.normalAt(x, z, up).y, clear, crowns: crownsOf(data), size: data.size,
         // Round, as the game draws it and its camera stands on it (ProceduralTerrain `meetGround`).
         curve: curveRadius(data.size, curveParam.value),
       }
@@ -1043,6 +1074,13 @@ describe('in the worlds the table names', () => {
       if (goats.length >= WANTED_GOAT_WORLDS) break
       const alpine = world('alpine', seed)
       // The frame the Alpine recipe gives its animals (ALPINE_FAUNA_RECIPE), and the level of its lake.
+      if (seed === MEET['black-bear'].seed) {
+        const valley = planValley(alpine), kin = valley.bears < 0 ? [] : valley.plan.groups[valley.bears].members
+        kin.forEach((_, nth) => bears.push({ ground: alpine.ground, at: t => {
+          const here = planWhereabouts(valley.plan, valley.bears, nth, t, alpine.ground.heightAt)
+          return here && { ...here, keep: MEET_BIG }
+        } }))
+      }
       const frame: FaunaFrame = usesGlacialBasinPasses(alpine.data) ? sierraBasinFrame(alpine.data) : multiLakeFaunaFrame(alpine.data, alpine.sampler)
       const level = frame.waterY ?? (frame.lake as { waterY?: number }).waterY ?? 0
       const herds = planDeerFamily(seed, frame, alpine.ground.heightAt, Number.isFinite(level) ? level : 0, alpine.clear, alpine.data.size)
@@ -1235,6 +1273,24 @@ describe('in the worlds the table names', () => {
     expect(deer.some(d => d.seed === MEET.deer.seed), 'deer in the world the table names').toBe(true)
     // The rule (the lane lead, 24 December 2026): a tenth of the height, for the animal asked for, at every moment.
     expect(held, `smaller than a tenth of the height at ${held.length} moments`).toEqual([])
+  })
+
+  // The bug it catches: the black bear link of preview rounds 21 and 22, whose first picture was a fir's needles.
+  it('meets the black bears with no boughs between the lens and the bear, at every moment, on a desktop and on a phone', () => {
+    expect(bears.length, 'bears in the world the table names').toBeGreaterThan(1)
+    const walled: string[] = [], met = [0, 0, 0], { ground } = bears[0]
+    for (const aspect of [MEET_ASPECT, .46]) for (const t of clocks) {
+      let best: { nth: number; spot: MeetSpot } | undefined
+      bears.forEach((bear, nth) => {
+        const at = bear.at(t), spot = at && meetFind(at, ground, false, aspect)?.spot
+        if (spot && (!best || meetRank(spot) < meetRank(best.spot))) best = { nth, spot }
+      })
+      if (!best) { walled.push(`${t}: nobody met`); continue }
+      met[best.nth]++
+      if (best.spot.crowned) walled.push(`${t} at ${aspect.toFixed(2)}: bear ${best.nth}, ${best.spot.by}, arm ${best.spot.arm.toFixed(1)} m`)
+    }
+    console.info(`[meet test] black bears: met as mother ${met[0]}, cubs ${met[1]} and ${met[2]}; boughs before the lens at ${walled.length}`)
+    expect(walled).toEqual([])
   })
 
   it('shows the animal clear of the map on the real camera, from the first frame to six seconds on, through a landing', () => {

@@ -7,6 +7,7 @@
  * no new texture and no new sample. A treeless world gets null and the channel's fraction stays 0.
  * Worker-safe: plain arrays, no three.js.
  */
+import { wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from './generate'
 import { SPECIES, TREE_STRIDE } from './forest'
 
@@ -18,6 +19,39 @@ const CROWN_RADIUS: Partial<Record<number, number>> = {
   [SPECIES.broadleaf]: 3.8,
   [SPECIES.alpineKrum]: 2.2,
   [SPECIES.bush]: 1.2,
+}
+
+/**
+ * How far a drawn tree's boughs reach from its trunk at unit scale, metres: the widest of each kind's forms
+ * (conifers/coniferTree.ts `coniferSpec`), as drawn at the widest girth. A large fir's reach 8 m and more, from near the ground up.
+ */
+const BOUGH_REACH: Partial<Record<number, number>> = {
+  [SPECIES.alpineFir]: 5, [SPECIES.alpineHemlock]: 5, [SPECIES.alpineKrum]: 4.6, [SPECIES.conifer]: 5, [SPECIES.broadleaf]: 3.8,
+}
+
+/** Every tree crown that reaches within `r` of a place, told as where its trunk stands and how far its boughs reach. */
+export type CrownsNear = (x: number, z: number, r: number, visit: (tx: number, tz: number, reach: number) => void) => void
+
+/** The crowns of a world by place (`BOUGH_REACH`), for a lens that must not stand in one. Built once when asked for: a link asks, play never does. */
+export function crownsOf(data: Pick<TerrainData, 'trees' | 'size'>): CrownsNear {
+  const { trees, size } = data, cells = Math.max(1, Math.floor(size / 16)), cell = size / cells, half = size / 2
+  const grid = new Map<number, number[]>(), wrap = (i: number) => ((i % cells) + cells) % cells
+  let most = 0
+  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+    const reach = (BOUGH_REACH[trees[i + 4]] ?? 0) * trees[i + 3]
+    if (!(reach > 0)) continue
+    most = Math.max(most, reach)
+    const key = wrap(Math.floor((trees[i + 2] + half) / cell)) * cells + wrap(Math.floor((trees[i] + half) / cell)), list = grid.get(key)
+    if (list) list.push(i); else grid.set(key, [i])
+  }
+  return (x, z, r, visit) => {
+    const far = r + most, x0 = Math.floor((x - far + half) / cell), z0 = Math.floor((z - far + half) / cell)
+    const x1 = Math.min(x0 + cells - 1, Math.floor((x + far + half) / cell)), z1 = Math.min(z0 + cells - 1, Math.floor((z + far + half) / cell))
+    for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) for (const i of grid.get(wrap(iz) * cells + wrap(ix)) ?? []) {
+      const reach = BOUGH_REACH[trees[i + 4]]! * trees[i + 3]
+      if (Math.hypot(wrapDelta(x, trees[i], size), wrapDelta(z, trees[i + 2], size)) < r + reach) visit(trees[i], trees[i + 2], reach)
+    }
+  }
 }
 
 type CanopyWorld = Pick<TerrainData, 'settings' | 'trees' | 'resolution' | 'cell' | 'size'>

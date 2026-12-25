@@ -13,6 +13,7 @@
  * room time" from the plan it already follows (`CastMember.whereabouts`), so the answer is the
  * same for everyone in the room and moves with the animal.
  */
+import type { CrownsNear } from '../terrain/canopyCover'
 import { canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { wrapCoord } from '../../../shared/wrap'
 import type { MeetPose } from '../Terrain'
@@ -233,6 +234,8 @@ export interface MeetSpot {
   share?: number
   /** False when a trunk or a rock stands on the line from the camera to the animal, and no place of this search was free of one. */
   open: boolean
+  /** True when the lens stands among a tree's boughs or looks through them, and no place of these searches was free of that. */
+  crowned?: boolean
   /** Metres from the animal, and the search that found the place. */
   distance: number
   by: MeetSearch
@@ -264,6 +267,8 @@ export interface MeetGround {
   upAt(x: number, z: number): number
   /** False where a trunk or a rock fills the disc. */
   clear?(x: number, z: number, radius: number): boolean
+  /** Every tree crown that reaches within `radius`, with how far its boughs reach: a trunk's girth (`clear`) says nothing of those. */
+  crowns?: CrownsNear
   /** The width of a world that repeats. Every place is brought inside it, and no start is outside it. */
   size?: number
   /** Which way the sun is from that place now. Undefined when it is down, or too near overhead to light one flank more than the other. */
@@ -617,6 +622,31 @@ export function meetOpen(ground: MeetGround, x: number, y: number, z: number, he
  * fir's needles were the left half of the picture, at the first frame and six seconds on.
  */
 export const MEET_CROWN = 3.5
+/** Room between the lens and the nearest bough, metres; and how much of a crown's reach is thick enough to hide an animal behind it. */
+const BOUGH_ROOM = .5, BOUGH_THICK = .85
+/**
+ * Whether the lens stands among boughs or a tree's crown is between it and the animal, by the crowns' real size
+ * (`MeetGround.crowns`). Preview round 22 (24 December 2026): the black bears live at a large fir, whose boughs reach over 8 m, and
+ * a lens the 3.5 m of `MEET_CROWN` from its trunk stood deep inside it. An animal may rest under its own tree: that crown is in the
+ * way only of a lens that does not look in from the side the animal is on.
+ */
+export function meetBoughs(ground: MeetGround, lens: { x: number; z: number }, animal: { x: number; z: number }): boolean {
+  if (!ground.crowns) return false
+  const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
+  const dx = near(animal.x - lens.x), dz = near(animal.z - lens.z), long = Math.hypot(dx, dz)
+  let blocked = false
+  ground.crowns(near(lens.x + dx / 2), near(lens.z + dz / 2), long / 2 + BOUGH_ROOM, (tx, tz, reach) => {
+    if (blocked) return
+    const x = near(tx - lens.x), z = near(tz - lens.z), ax = dx - x, az = dz - z, own = Math.hypot(ax, az)
+    if (Math.hypot(x, z) < reach + BOUGH_ROOM) blocked = true
+    else if (own < reach) blocked = own > .5 && -(ax * dx + az * dz) < .3 * own * long
+    else {
+      const k = long > 0 ? Math.min(1, Math.max(0, (x * dx + z * dz) / (long * long))) : 0
+      blocked = Math.hypot(x - dx * k, z - dz * k) < reach * BOUGH_THICK
+    }
+  })
+  return blocked
+}
 const CROWN_AHEAD = 7, CROWN_BESIDE = 2
 
 /**
@@ -740,6 +770,7 @@ export function meetWatch(ground: MeetGround, spot: { x: number; y: number; z: n
       for (const { way } of sides) {
         const ox = Math.sin(way) * back, oz = Math.cos(way) * back, x = near(animal.x + ox), z = near(animal.z + oz), under = ground.heightAt(x, z)
         if (!Number.isFinite(under) || ground.liquidHeightAt(x, z) > under || ground.lavaAt(x, z) || ground.clear?.(x, z, girth) === false) continue
+        if (!small && meetBoughs(ground, { x, z }, animal)) continue
         const up = small ? Math.max(tall * PORTRAIT_UP, Math.min(PORTRAIT_UP_LEAST, back * .6)) : Math.max(WATCH_UP, tall * .85), y = Math.max(animal.y, under) + up
         // Nothing between: the ground under the line to its feet, and no trunk or rock short of the animal, which may stand at one.
         let blocked = false
@@ -787,8 +818,9 @@ export function meetThrough(pose: MeetPose, x: number, y: number, z: number, asp
 /** Whether the lens of that camera stands under a tree's boughs, or looks through one within a few metres on its way to the animal. */
 export function meetCrowned(ground: MeetGround, x: number, y: number, z: number, heading: number, animal: { x: number; z: number },
   arm: number = MEET_CAMERA_BACK): boolean {
-  if (!ground.clear) return false
   const eye = meetEye(ground, x, y, z, heading, arm), size = ground.size
+  if (meetBoughs(ground, eye, animal)) return true
+  if (!ground.clear) return false
   if (ground.clear(eye.x, eye.z, MEET_CROWN) === false) return true
   const dx = size ? wrapCoord(animal.x - eye.x, size) : animal.x - eye.x, dz = size ? wrapCoord(animal.z - eye.z, size) : animal.z - eye.z
   const length = Math.hypot(dx, dz)
@@ -1159,24 +1191,34 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
     }
     return look(rings, 'near', false, wanted, false, false, lens) ?? look(rings, 'easy', false, wanted, false, false, lens)
   }
+  // The first that is free of boughs; where none is, the first of all.
+  const clean = (...searches: (() => MeetSpot | undefined)[]): MeetSpot | undefined => {
+    let least: MeetSpot | undefined
+    for (const one of searches) {
+      const got = one()
+      if (got && !got.crowned) return got
+      least ??= got
+    }
+    return least
+  }
   // A phone held upright: the largest picture that has its feet over the drag ring, on a bench and then on a bank (`WHOLE`).
   const upright = (): MeetSpot | undefined => {
     if (want === undefined || !(aspect < 1) || onWater) return undefined
+    let least: MeetSpot | undefined
     for (const share of WHOLE) {
       const ahead = want * share
       if (ahead < MEET_AHEAD_LEAST) continue
       const rings = clear(armsFor(ahead, side, from).map(arm => ({ ahead, apart: apartAt(ahead, side, arm), arm })))
-      const got = look(rings, 'near', false, wanted, true, true) ?? look(rings, 'easy', false, wanted, true, true)
-      if (got) return got
+      const got = clean(() => look(rings, 'near', false, wanted, true, true), () => look(rings, 'easy', false, wanted, true, true))
+      if (got && !got.crowned) return got
+      least ??= got
     }
-    return undefined
+    return least
   }
   const spot = (onWater ? look(near, 'near', true, wanted) ?? look(wide, 'wide', true, wanted) : undefined)
     ?? portrait()
-    ?? upright()
     // A tenth of the height first, on a bench and then on a bank a vehicle holds on, before any smaller picture.
-    ?? look(framed, 'near', false, onWater ? undefined : wanted)
-    ?? look(framed, 'easy', false, onWater ? undefined : wanted)
+    ?? clean(upright, () => look(framed, 'near', false, onWater ? undefined : wanted), () => look(framed, 'easy', false, onWater ? undefined : wanted))
     ?? look(near, 'near', false, onWater ? undefined : wanted)
     // Beside it still, on the ground the wider search takes, before going further off for a bench.
     ?? look(near, 'easy', false, onWater ? undefined : wanted)
@@ -1213,6 +1255,8 @@ export function meetRank(spot: MeetSpot | undefined): number {
   if (!spot) return 99
   return (spot.by === 'near' ? 0 : spot.by === 'easy' ? 4 : spot.by === 'wide' ? 8 : spot.by === 'flattest' ? 12 : 16)
     + (meetSmall(spot) ? spot.low === false ? 5 : 6 : 0) + (spot.low ? 10 : 0) + (spot.seen ? 0 : 2) + (spot.open ? 0 : 1) + (spot.shaded ? 1 : 0)
+    // Behind a clean picture of any other of its kind beside the vehicle, a small one too: boughs before the lens are no picture of it.
+    + (spot.crowned ? 7 : 0)
     // One that walks out of the picture is behind one on a bank that stays in it, and before one too small to see.
     + (spot.leaves ? 4.5 : 0)
 }
@@ -1298,7 +1342,7 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
       // Met by a lens of its own: no place for the lens, no start here.
       const pose = lens?.(x, y, z, look, arm)
       if (lens && !pose) { refuse(tally, 'no room for the camera'); continue }
-      let alone = 0, hidden = 0, gone = 0
+      let alone = 0, hidden = 0, gone = 0, crowned = false
       if (inView) {
         // Room behind for the chase camera, or the animal is out of the picture however well the place sees it.
         if (!meetCameraRoom(ground, x, y, z, look, arm)) { refuse(tally, 'no room for the camera'); continue }
@@ -1327,7 +1371,7 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
           if (whole && meetLow(ground, { x, y, z, look, arm, seen: true }, animal, aspect)) { refuse(tally, 'its feet under the controls'); continue }
           if (!meetSeesHerd(ground, x, y, z, look, animal, arm)) alone = ALONE
           if (!meetOpen(ground, x, y, z, look, animal, arm)) hidden = HIDDEN
-          if (meetCrowned(ground, x, y, z, look, animal, arm)) hidden = CROWNED
+          if (meetCrowned(ground, x, y, z, look, animal, arm)) { hidden = CROWNED; crowned = true }
         }
       }
       // From the animal to the lens along the ground is `right` along the camera's right less `ahead` along its line: the flank
@@ -1347,7 +1391,7 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
       least = cost
       // Both headings are taken from the way out, which holds across the world's seam too.
       best = { x, y, z, heading: look + nose, look, arm, tip: 0, at: across, distance: radius * flat, by, seen: inView || pose !== undefined, open: hidden === 0,
-        ...(animal.tall ? { share: animal.tall / (2 * (pose ? meetPortraitBack(animal.tall) : ahead) * MEET_LENS) } : {}), ...(gone ? { leaves: true } : {}),
+        ...(animal.tall ? { share: animal.tall / (2 * (pose ? meetPortraitBack(animal.tall) : ahead) * MEET_LENS) } : {}), ...(gone ? { leaves: true } : {}), ...(crowned ? { crowned: true } : {}),
         ...(pose ? { pose } : {}) }
     }
   }
