@@ -14,6 +14,7 @@ import { worldSeed } from '../../../../shared/params'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { CREATURE_SOUND_HOOVES, emitCreatureSound } from '../../creatureSounds'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
@@ -41,7 +42,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { VISIT_FAR, VISIT_NEAR, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { FaunaBatch, type ShieldEllipsoid } from './batch'
 import type { DeerLook } from './deer'
-import { GOAT_MEMBERS, goatLedgesOf, highLedgesOf, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
+import { GOAT_MEMBERS, goatLedgesOf, goatPlanSteps, highLedgesOf, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from './index'
 import { mountainGoat } from './mountainGoat'
 import { joint, materials, randomStream, type Ground } from './sculpt'
@@ -114,6 +115,15 @@ function attention(goat: Goat, seconds: number, gentle: boolean, distance: numbe
 }
 
 export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle {
+  return drain(mountainGoatSteps(ctx))
+}
+
+/** `createMountainGoats`, a piece at a time (#866). Closed early, it takes back the goats it had made. */
+export function mountainGoatSteps(ctx: WorldFaunaContext): Generator<SliceStep, MountainGoatsHandle> {
+  return orTakenBack(made => buildMountainGoats(made, ctx))
+}
+
+function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, MountainGoatsHandle> {
   const { game, data, sampler } = ctx, { scene, camera } = game, { size } = data
   const land: Ground = (x, z) => sampler.heightAt(x, z)
   const clear = ctx.open ?? ctx.clear
@@ -125,7 +135,8 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
   const mobile = resolvedQualityProfile() === 'mobile', seed = worldSeed.value
 
   const tuning: GoatTuning = { bands: goatBands.value, scurry: goatScurry.value, linger: goatLinger.value, pace: goatPace.value }
-  let bands = planGoats(data, sampler, tuning, clear)
+  let bands = yield* goatPlanSteps(data, sampler, tuning, clear)
+  yield
   /** The band the bodies stand in for, and the image of the world it is seen in. */
   let band = -1, offX = 0, offZ = 0
 
@@ -135,9 +146,17 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
   const palette = materials(mobile, true), batch = new FaunaBatch()
   const shade = shadeGeometry()
   const shadeMaterial = footShade(mobile)
+  const flock: Goat[] = []
+  made.drop = () => {
+    top.removeFromParent()
+    batch.dispose()
+    top.traverse(node => { if (node instanceof THREE.Mesh) { unregisterAcrossWater(node); node.geometry.dispose() } })
+    shade.dispose(); palette.dispose(); shadeMaterial.dispose()
+    top.clear()
+  }
   // Built even in a world whose hills hold no band yet: a setting may ask for one in play, and
   // nothing may be sculpted or compiled then.
-  const flock: Goat[] = GOAT_MEMBERS.map((spec, i) => {
+  for (const [i, spec] of GOAT_MEMBERS.entries()) {
     const [name, kind, salt] = GOATS[i], { species, scale } = spec
     const member: CreatureMember = bands.plan.groups[0]?.members[i] ?? { spec, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: salt }
     const root = joint(top, name)
@@ -153,16 +172,18 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
       registerAcrossWater(contact, 'above')
       return contact
     })
-    return {
+    flock.push({
       member, root, rig, animate, hooves, pose: root.userData.stance = newCreaturePose(species.legs.length),
       phase: (i * 9.7 + (seed >>> 0) % 36) % 36, ride: newFieldLift(), lastPulse: 0,
       shieldState: createCreatureShieldState(),
       // Fitted to the sculpt below.
       shield: { offsetX: 0, offsetY: .6 * scale, rx: .9 * scale, ry: .7 * scale, rz: .5 * scale, radius: .8 * scale },
-    }
-  })
-  batch.build(top, palette.fur, palette.polished, !mobile, land)
+    })
+    yield
+  }
+  yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, land)
   markStaticCurveTree(top)
+  yield
 
   const shieldPool = [new CreatureShieldVisual(scene)]
   shieldPool[0].resetForPool()
@@ -566,6 +587,8 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
     top.clear()
   }
 
+  made.drop = dispose
+  yield
   // Fit each one's field to its whole posed outline, standing square at the origin: where its band is does not matter here.
   const still: DeerLook = { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }
   for (const goat of flock) {
@@ -585,6 +608,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
     }))
     if (fitted) goat.root.userData.shieldBounds = goat.shield = fitted
     goat.root.position.copy(at)
+    yield
   }
   update(0)
   return { update, dispose, bands: () => bands, whereabouts }
@@ -594,5 +618,5 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
 export const MOUNTAIN_GOATS_CAST: CastFamily = {
   id: 'alpine-goats',
   matches: data => ALPINE_FAUNA_RECIPE.matches(data),
-  create: createMountainGoats,
+  create: mountainGoatSteps,
 }

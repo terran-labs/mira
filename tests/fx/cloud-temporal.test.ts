@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
-import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
+import { cloudHistorySurvivesResize, CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
 import { cloudMarchFraction, cloudMarchStride } from '../../src/fx/post/cloudStrata'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
@@ -174,4 +174,14 @@ it('adapts cloud march stride to clipped rays and gathers samples strictly insid
     }
     if (gather > 0) expect(frac(0.5, gather)).toBeLessThan(0.5)
   }
+})
+
+it('never reads a cloud history that does not exist, and keeps one across a change of size (#824)', () => {
+  // The first sizing, and a graph back from being parked, have no history: reading it would show whatever the target holds.
+  expect(cloudHistorySurvivesResize(1, 1, 640, 360, false, 1)).toBe(false)
+  // A step of the render scale keeps it, so the sky does not blink each time the governor moves.
+  expect(cloudHistorySurvivesResize(640, 360, 576, 324, true, 1)).toBe(true)
+  // The setting at 0 is the behaviour before this change.
+  expect(cloudHistorySurvivesResize(640, 360, 576, 324, true, 0)).toBe(false)
+  expect(cloudHistorySurvivesResize(640, 360, 640, 360, true, 0)).toBe(true)
 })

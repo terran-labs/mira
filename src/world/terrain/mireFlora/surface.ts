@@ -4,6 +4,7 @@ import {
   sin, smoothstep, texture, uniform, varying, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../curve'
+import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { MIRE_LOOK } from '../../water/mireGlow'
 import { BarkMaterial } from '../barkGround'
@@ -120,6 +121,7 @@ export function surface(atlas: T.Texture) {
   const glow = lamp.xyz.mul(core.mul(2.6).add(lamp.w)).add(vec3(1, .77, .42).mul(core.pow(2).mul(daylight.mul(-.6).add(1))))
     .add(vein.mul(pearl.mul(daylight.mul(.25)).add(petal.xyz.mul(petal.w)))).add(vec3(.37, 1, .84).mul(edge.mul(daylight.mul(.69))))
   material.emissiveNode = glow.mul(pulse).add(scatter)
+  rootInGround(material, { layers: { shore: true }, wood })
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }

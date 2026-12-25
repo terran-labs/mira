@@ -14,6 +14,7 @@
  */
 import { ASIDE_NEAR, ASIDE_SPEED, BEAR_GROUPS, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT, VISIT_FAR, VISIT_NEAR, YETI_WALKERS } from '../../../../shared/creatureEvents'
 import { wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { buildGrid, type CreatureActivity, type CreatureGroup, type CreatureMember, type CreaturePlan, type GroupSpec } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
@@ -24,10 +25,12 @@ import { planGlacialFlora } from '../../terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
-import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome } from './habitat'
-import { campRound, localRound } from './yetiRound'
-import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
+import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidents, yetiHomeSteps, type ResidentHome, type ResidentSurvey } from './habitat'
+import { campRoundSteps, localRound } from './yetiRound'
+import { campPassage } from './yetiPassage'
+import { atFire, gatheringSites, nearbySites, type YetiGathering, type YetiPoint } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
 import { campClearing } from '../../yetiCamp/life/site'
 
@@ -40,6 +43,8 @@ export interface ResidentPlans {
   campRest?: { arrive: number; leave: number }
   syncCamp?: () => void
   bears: (ResidentHome | undefined)[]
+  /** The shores the bears were tried at (`leadsMoveBears`). */
+  shores: ResidentSurvey['shores']
   /** One plan per room record key. A group with no home is present and empty, so indices hold. */
   yetiPlan: CreaturePlan
   bearPlan: CreaturePlan
@@ -51,16 +56,25 @@ const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], me
 
 /** Plan everyone. Pure: the same world and settings give the same residents on every client. */
 export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
+  clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear, plants?: readonly WorldPlant[], leads?: LeadPlan | null): ResidentPlans {
+  return drain(residentPlanSteps(data, sampler, linger, clear, bare, plants, leads))
+}
+
+/** `planResidents`, a piece at a time (#866). */
+export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
-  plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint)): ResidentPlans {
-  const survey = surveyResidents(data, sampler, clear, plants)
-  const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
-  const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
+  plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint), leads?: LeadPlan | null): Generator<SliceStep, ResidentPlans> {
+  const survey = surveyResidents(data, sampler, clear, plants, leads)
+  yield
+  const yeti = yield* yetiHomeSteps(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
+  yield
+  const bears = yield* bearHomeSteps(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
+  yield
   const world = survey.worldAt(false)
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
-  let gathering: YetiGathering | undefined, round: ReturnType<typeof campRound>
+  let gathering: YetiGathering | undefined, round: ReturnType<typeof localRound> | undefined
   if (yeti) {
-    const clearSite = campClearing(data.size, plants)
+    const clearSite = campClearing(data.size, plants, survey.trunks)
     const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
     let local: YetiGathering | undefined, original = true
     // If a plant displaces the old camp, every alternative must pass
@@ -71,9 +85,10 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       return false
     }
     for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
+      yield
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
-      round = campRound(yeti, site, data.size, undefined, original ? undefined : world.ground)
+      round = yield* campRoundSteps(yeti, site, data.size, undefined, original ? undefined : world.ground)
       if (round) { gathering = site; break }
       if (reachableByCar) local = site
       original = false
@@ -82,16 +97,18 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       let attempts = 0
       // A route search plans ten walkers. Bound the extra work at entry.
       for (const { site, clearRound } of nearbySites(data.seed, yeti, world, data)) {
+        yield
         if (!clearSite(site) || !accessible(site)) continue
         local ??= site
         if (!clearRound) continue
-        round = campRound(yeti, site, data.size, undefined, world.ground)
+        round = yield* campRoundSteps(yeti, site, data.size, undefined, world.ground)
         if (round) { gathering = site; break }
         if (++attempts === 2) break
       }
       if (!round && !local) {
         const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
         for (const { site } of nearbySites(data.seed, yeti, world, data, 'outer')) {
+          yield
           const { x, z } = site.hearth
           if (!clearSite(site) || !accessible(site) || !reachable(survey.reach, data.size, x, z)) continue
           if (survey.apart(x, z, pad.x, pad.z) <= RESIDENT_PAD_CLEAR ||
@@ -114,7 +131,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
     }
   }
   return {
-    yeti, bears, gathering, campRest: round?.rest, syncCamp: round?.sync,
+    yeti, bears, shores: survey.shores, gathering, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),
@@ -144,6 +161,10 @@ export interface Resident extends CreatureTripState {
   aside?: number
   /** Set by whoever draws it: false while it may not leave its seat (a carrier whose child is down). */
   free: boolean
+  /** A late driver must wait for this walk through the shelter entrance. */
+  crossingMouth?: boolean
+  /** Where this walker is seated while a vehicle occupies the usual place. */
+  spareSeat?: YetiPoint
 }
 
 /** How fast each vehicle is going and how long it has been unhurried, by id. */
@@ -154,6 +175,7 @@ export class Residents {
   readonly yeti: Resident[] = []
   readonly bears: Resident[] = []
   private readonly calm = new Map<number, Calm>()
+  private readonly passage?: ReturnType<typeof campPassage>
   private readonly standing = { x: 0, z: 0, hx: 1, hz: 0 }
 
   constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0) {
@@ -171,6 +193,7 @@ export class Residents {
     }
     // The child who walks fourth in the file is the curious one; among the bears, the first cub.
     add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 3)
+    if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
     if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {
       throw new Error('Glacial residents outnumber their room record shape')
@@ -187,6 +210,7 @@ export class Residents {
 
   /** Note where every vehicle is this frame. `now` is any clock in seconds that only moves forward. */
   watch(vehicles: readonly WorldPerson[], now: number, dt: number): void {
+    this.passage?.watch(vehicles, dt)
     for (const person of vehicles) {
       if (!Number.isFinite(person.x + person.z)) continue
       const was = this.calm.get(person.id)
@@ -206,7 +230,9 @@ export class Residents {
   advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
     const { plan, planKey, group, index, pose, ground } = one
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
+    one.spareSeat = undefined
     const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
+    if (one.kind === 'yeti') this.passage?.approach(one, byFire, frozen)
     if (byFire && !one.member.legs.length) {
       one.activity = 'rest'
       pose.since = pose.until = 60
@@ -224,6 +250,7 @@ export class Residents {
       pose.since = shown - returned
       pose[one.activity] *= Math.min(1, pose.since / 1.6)
     }
+    if (byFire && !one.trip && !pose.moving && this.passage?.yieldSeat(one, frozen)) return
     if (one.trip) {
       const { start, out } = one.trip
       const seated = pose[one.activity]

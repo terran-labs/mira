@@ -10,15 +10,19 @@
  * Families draw and animate only. Where each animal is comes from the world seed and the room
  * clock inside the family, the same for every player.
  */
+import { wrapDelta } from '../../../shared/wrap'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from '../terrain/generate'
 import { Arrival } from './arrival'
 import { DRYLANDS_CAST } from './drylandFauna'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
+import { ICE_FAMILY } from './iceFauna'
 import type { Whereabouts } from './meet'
 import { MIRE_CAST } from './mireFauna'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
+import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { VOLCANIC_CAST } from './volcanicFauna'
-import { createGardener } from './waft/garden'
+import { gardenerSteps } from './waft/garden'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 import { MOUNTAIN_GOATS_CAST, type MountainGoatsHandle } from './worldFauna/goats'
 
@@ -32,16 +36,19 @@ export interface CastMember {
 export interface CastFamily {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
-  create(ctx: WorldFaunaContext): CastMember
+  /** A family that takes long is made in pieces (#866). Closed early, it takes back what it had made. */
+  create(ctx: WorldFaunaContext): CastMember | Generator<SliceStep, CastMember>
   /** For a family that can live in sight of the start (arrival.ts): the length or height of its largest animal, metres. */
   readonly arrival?: number
 }
 
-/** Every family, in mount order. A new family adds its import above and one entry here. */
+/** Every family, in mount order. A new family adds its import above and one entry here. The ice animals come after the Yeti
+ * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, MOUNTAIN_GOATS_CAST, GLACIAL_RESIDENTS_RECIPE, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
+  ALPINE_FAUNA_RECIPE, MOUNTAIN_GOATS_CAST, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
   CHIME_CAST,
-  { id: 'waft', matches: MIRE_CAST.matches, create: createGardener },
+  { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps },
+  TROPIC_SEA_FAMILY,
 ]
 
 export interface CastHandle extends CastMember {
@@ -64,29 +71,53 @@ export function hasCast(data: Pick<TerrainData, 'settings'>, cast: readonly Cast
   return false
 }
 
+/** The world as the families after the Yeti and the bears are given it: the ground those two live on, camp and all, is taken. */
+export function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialResidentsHandle): WorldFaunaContext {
+  const homes = [plans.yeti, ...plans.bears], { size } = ctx.data
+  return {
+    ...ctx,
+    clear: (x, z, r) => (ctx.clear?.(x, z, r) ?? true)
+      && !homes.some(home => home && Math.hypot(wrapDelta(x, home.x, size), wrapDelta(z, home.z, size)) < home.spec.home.radius + r),
+  }
+}
+
 /**
  * Mount every family that suits the world. One family failing to build must not cost the world
  * its other animals, so a throw is logged and that family is skipped.
  *
  * One of them lives in sight of the start (arrival.ts). Those that could are built first, the largest
- * animal leading, since it is the one seen best from there. The rest follow in mount order.
+ * animal leading, since it is the one seen best from there. The rest follow in mount order. The Yeti and the
+ * bears come before them all: whoever else lives in Glacial is told what ground is theirs.
  */
 export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST): CastHandle | undefined {
+  return drain(castSteps(ctx, cast))
+}
+
+/** `createCast`, a piece at a time (#866). Closed early, it takes back the families it had mounted. */
+export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST): Generator<SliceStep, CastHandle | undefined> {
   const suited = cast.filter(family => family.matches(ctx.data))
   if (!suited.length) return undefined
-  const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear), here = { ...ctx, arrival }
+  const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear)
+  let here: WorldFaunaContext = { ...ctx, arrival }
   const mounted = new Map<CastFamily, CastMember>()
-  let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined, goats: MountainGoatsHandle | undefined
-  for (const family of suited.slice().sort((a, b) => (b.arrival ?? 0) - (a.arrival ?? 0))) {
-    try {
-      const member = family.create(here)
-      mounted.set(family, member)
-      if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
-      if (family === GLACIAL_RESIDENTS_RECIPE) glacial = member as GlacialResidentsHandle
-      if (family === MOUNTAIN_GOATS_CAST) goats = member as MountainGoatsHandle
-    } catch (error) {
-      console.error(`[cast] ${family.id} failed to mount`, error)
+  let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined, goats: MountainGoatsHandle | undefined, whole = false
+  const turn = (family: CastFamily) => family === GLACIAL_RESIDENTS_RECIPE ? 1e9 : family.arrival ?? 0
+  try {
+    for (const family of suited.slice().sort((a, b) => turn(b) - turn(a))) {
+      yield
+      try {
+        const made = family.create(here), member = Symbol.iterator in made ? yield* made : made
+        mounted.set(family, member)
+        if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
+        if (family === MOUNTAIN_GOATS_CAST) goats = member as MountainGoatsHandle
+        if (family === GLACIAL_RESIDENTS_RECIPE) here = besideResidents(here, glacial = member as GlacialResidentsHandle)
+      } catch (error) {
+        console.error(`[cast] ${family.id} failed to mount`, error)
+      }
     }
+    whole = true
+  } finally {
+    if (!whole) for (const member of mounted.values()) member.dispose()
   }
   const living = suited.filter(family => mounted.has(family)), ids = living.map(family => family.id), members = living.map(family => mounted.get(family)!)
   if (!members.length) return undefined

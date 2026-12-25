@@ -1,0 +1,676 @@
+/**
+ * Glacial cast (issue #863): the family, mounted.
+ *
+ * `ICE_FAMILY` is what the cast list mounts on the Glacial world: penguin files that waddle up a
+ * slope off the frozen sea, dither at the brow and toboggan down in a cascade; Weddell seals lounging
+ * on the ice; and a pair of arctic foxes on a playful round near the shore (plan.ts).
+ *
+ * Draws: two FaunaBatches. The penguins and seals wear the ice skin (skin.ts: the land coat with no
+ * hair texture), the foxes the land animals' fur coat; both share one polished material for eyes. So
+ * the family adds one material, the skin. The narwhals' breath is one more draw, only while one of
+ * them breathes out in range (`WhaleBreath`, shared with the great whales). Everything is built and
+ * added under the loading cover.
+ *
+ * Time: every pose is read at `shown`, which follows the room clock (`dayNow()`) and stops with the
+ * game. While the game is paused or an Ultra Shot is capturing nothing moves (#796).
+ *
+ * Contact: the seals and foxes wear the shared tight invisible force field (`creatures/shield.ts`). The
+ * penguins are too small to stop a hull and wear it too, so a fast pass is turned aside off the file.
+ *
+ * People: someone who comes up slowly and stops is looked at. A milling penguin turns and gives the
+ * head-up display, a seal lifts its head for a long look and a yawn, a fox pricks its ears and tilts
+ * its head. Nothing here has a way to show fear: the only things a person can cause are an approach
+ * and a look.
+ */
+import * as THREE from 'three/webgpu'
+import { sunSpatialScale, worldLavaAltitude } from '../../../../shared/params'
+import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import { resolvedQualityProfile } from '../../../core/quality'
+import type { Game } from '../../../core/Game'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { markStaticCurveTree, overHorizon } from '../../curve'
+import { currentPlanet } from '../../planets'
+import { dayNow } from '../../sky/dayCycle'
+import { surfaceSky } from '../../sky/ephemeris'
+import { hourWhere } from '../../sky/hourWhere'
+import { solarCoordinates, type Vec3 } from '../../sky/skyMath'
+import { sunAzimuth, sunTilt } from '../../sky/skyParams'
+import { LOOK_GLACIAL } from '../../terrain/glacialFields'
+import { SEA_ICE } from '../../terrain/palettes'
+import type { TerrainData } from '../../terrain/generate'
+import { subSeed } from '../../terrain/noise'
+import type { HeightSampler } from '../../terrain/sampler'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type CreatureShieldState, type ShieldActor } from '../shield'
+import { BREATH_BURST, breathLife, WhaleBreath } from '../seaFauna/whaleBreath'
+import { CreatureShieldVisual } from '../shieldVisual'
+import { FaunaBatch } from '../worldFauna/batch'
+import { Sculpt, color, materials, mix, randomStream, type Coat } from '../worldFauna/sculpt'
+import { approach, forget, glance, newAttention, type Attention } from './attention'
+import { iceSkin } from './skin'
+import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
+import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
+import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
+import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
+import { seaLevel } from '../../seaLevel'
+import { MEET_BIG, type Whereabouts } from '../meet'
+import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
+import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
+import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
+
+export interface IceFaunaContext {
+  data: TerrainData
+  game: Game
+  sampler: Pick<HeightSampler, 'heightAt'>
+  clear?: (x: number, z: number, radius: number) => boolean
+}
+
+export interface IceFaunaHandle {
+  update(seconds: number): void
+  dispose(): void
+  /** The plan as it stands, for tools, the lab and tests. */
+  plan(): IcePlan
+  /** Where the first penguin, seal or fox is at room time `t`, and where the narwhals next show themselves (`cast.ts`). */
+  whereabouts(animal: string, t: number): Whereabouts | undefined
+  /** Where and when the pod next crosses tusks, even outside the camera's draw range. */
+  nextNarwhalMeeting(now: number): ReturnType<typeof nextNarwhalMeeting>
+  /** Triangles in the batched animals at the near, middle and far levels. */
+  triangles(): readonly number[]
+  /** Every animal as last drawn: name, what it is doing, where, and whether it is shown. For tools and capture scripts. */
+  animals(): { name: string; act: string; x: number; y: number; z: number; shown: boolean }[]
+}
+
+/** Distances (metres, before fauna.range) each kind is drawn near, middle and at all. */
+export const PENGUIN_LEVELS = [9, 30, 150] as const
+export const SEAL_LEVELS = [14, 46, 220] as const
+export const FOX_LEVELS = [9, 30, 140] as const
+export const NARWHAL_LEVELS = [16, 50, 240] as const
+/** Room round an animal's middle, sideways and up, before the planet's curve is taken to hide it, metres: more than any of them measures. */
+const HORIZON_ROOM = 3
+/** How close and how slow a person must be before an animal takes an interest. */
+const CURIOUS_RANGE = 14
+const CURIOUS_SPEED = 1.6
+
+const SEAL_FIELD = { radius: 1.1, rx: 1.6, ry: 0.5, rz: 0.6 } as const
+const FOX_FIELD = { radius: 0.45, rx: 0.55, ry: 0.32, rz: 0.22 } as const
+const PENGUIN_FIELD = { radius: 0.3, rx: 0.25, ry: 0.42, rz: 0.24 } as const
+const NARWHAL_FIELD = { radius: 1.4, rx: 2.4, ry: 0.65, rz: 0.75 } as const
+const MAX_POOLED_FIELDS = 2
+/** The nearest a visit may start to a penguin or a fox, metres: nearer than to a seal or a bear. */
+const SMALL_KEEP = 5
+/**
+ * For `whereabouts`, metres at size 1, measured on the drawn animals (25 December 2026): how tall a penguin stands and a seal
+ * lies, and the seal from its nose to the tips of its hind flippers.
+ */
+const PENGUIN_TALL = .7, SEAL_TALL = .76, SEAL_LONG = 2.85
+/** How long a parked visitor is kept off the way the penguins walk, seconds, and how often that way is asked. */
+const FILE_WAY = 60, FILE_WAY_STEP = 2
+/**
+ * For `whereabouts`: a tusk crossing this near in time, seconds, is where the narwhals are met; how
+ * long the tusks stay crossed; and how far into a breath the blow is, and the blowhole opens (`narwhalAt`, narwhals.ts).
+ */
+const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_BLOW = 3.5, NARWHAL_OPEN = 2.78
+/**
+ * A narwhal's breath, metres high at scale 1: the great whales' cloud (`WhaleBreath`) at a narwhal's size. And where its
+ * one blowhole is on the body, metres at scale 1.
+ */
+const PUFF_HEIGHT = 1.8, PUFF_MOST = 3, BLOWHOLE = new THREE.Vector3(1.12, .37, 0)
+
+/** The Glacial world. */
+export function isGlacial(data: Pick<TerrainData, 'settings'>): boolean {
+  return Math.round(data.settings.look) === LOOK_GLACIAL
+}
+
+/** The world the plan reads: the land, or the frozen sea's top, whichever is higher. */
+export function iceWorldOf(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt'>, ice: number,
+  clear?: (x: number, z: number, r: number) => boolean, leads: LeadPlan | null = null): IceWorld {
+  // In an open lead (#892) the ground is the bed under the water; everywhere else, the ice or the land.
+  const ground = leads && leads.count
+    ? (x: number, z: number) => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), ice)
+    : (x: number, z: number) => Math.max(sampler.heightAt(x, z), ice)
+  return { seed: data.seed, size: data.size, ice, clear, ground, leads, cell: data.cell }
+}
+
+interface Animal<P> {
+  root: THREE.Group
+  model: IceModel<P>
+  pose: P
+  body: IceBody
+  shield: CreatureShieldState
+  field?: CreatureShieldVisual
+  pulse: number
+  /** Where it was last drawn (the image nearest the camera). */
+  x: number
+  z: number
+  /** Its notice of a nearby slow visitor (attention.ts). */
+  notice: Attention
+}
+
+export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
+  return drain(iceFaunaSteps(ctx))
+}
+
+/** `createIceFauna`, an animal at a time (#866). Closed early, it takes back what it had made. */
+const iceFaunaSteps = (ctx: IceFaunaContext): Generator<SliceStep, IceFaunaHandle> => orTakenBack(made => build(made, ctx))
+
+function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<SliceStep, IceFaunaHandle> {
+  const { game, data } = ctx
+  const { scene, camera } = game
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const group = new THREE.Group()
+  group.name = 'Glacial fauna'
+  scene.add(group)
+  made.drop = () => { scene.remove(group) }
+
+  // The ice top follows the settled sea level: a changed level replans once.
+  let plan!: IcePlan
+  let world!: IceWorld
+  let key = NaN, leadKey = -1
+  let crossings: LeadCrossing[] = []
+  let pod: NarwhalPod | null = null
+  let leadsNow: LeadPlan | null = null
+  const current = (): IcePlan => {
+    const ice = currentSeaLeads()?.sea ?? worldLavaAltitude.value
+    const rev = seaLeadRevision()
+    if (ice !== key || rev !== leadKey) {
+      key = ice; leadKey = rev
+      const leads = currentSeaLeads()
+      world = iceWorldOf(data, ctx.sampler, ice, ctx.clear, leads)
+      // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
+      crossings = planLeadCrossings(world, leads)
+      plan = planIce(world, crossings)
+      // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
+      pod = planNarwhals(world, leads, data.cell)
+      leadsNow = leads
+    }
+    return plan
+  }
+  current()
+  yield
+
+  // Two batches: the smooth animals on the ice skin (skin.ts), the foxes on the fur coat. Both share
+  // the skin palette's polished material for eyes, so the family adds exactly one material (the
+  // skin) to what the land animals use; both are built here, under the loading cover.
+  const skin = iceSkin(mobile)
+  const fur = materials(mobile, true)
+  const smoothBatch = new FaunaBatch(), furBatch = new FaunaBatch()
+  made.drop = () => { smoothBatch.dispose(); furBatch.dispose(); skin.dispose(); fur.dispose(); scene.remove(group) }
+  const random = randomStream(data.seed ^ 0x1ce)
+  const smooth: Coat = { mobile, batch: smoothBatch, palette: skin, random }
+  const furred: Coat = { mobile, batch: furBatch, palette: fur, random }
+  // `shared` for a colony of one shape at several sizes. A fox's fur is its own, and a seal reads its own hide to lie on the ice.
+  const make = <P>(build: (c: Coat, s: number) => { model: IceModel<P>; root: THREE.Group }, scale: number, name: string, pose: P, shared = false, coat: Coat = smooth): Animal<P> => {
+    const { model, root } = shared ? smoothBatch.alike(build, () => build(coat, scale)) : build(coat, scale)
+    const holder = new THREE.Group()
+    holder.name = name
+    holder.visible = false
+    holder.add(root)
+    group.add(holder)
+    return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, notice: newAttention() }
+  }
+  const each = function* <T>(count: number, one: (i: number) => T): Generator<SliceStep, T[]> {
+    const all: T[] = []
+    for (let i = 0; i < count; i++) { all.push(one(i)); yield }
+    return all
+  }
+  // Built once for the most the plan can hold, so a replanned world never builds in view.
+  // Built for the most a crossing can hold, so leads planned anew never build in view.
+  const crossers: Animal<PenguinPose>[][] = yield* each(LEAD_FILES, i =>
+    Array.from({ length: 8 }, (_, k) => make(buildPenguin, crossings[i]?.members[k]?.scale ?? 1, `Lead penguin ${i}.${k}`, newPenguinPose(), true)))
+  // The narwhal pod: three adults and a calf, on the ice skin.
+  const narwhals: Animal<WhalePose>[] = yield* each(4, m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose(), true))
+  // The slope files, seals and foxes likewise: a lead that opens or closes, or a settled sea, can
+  // replan more of them than the first plan held (#1019). Sizes come from the first plan where it
+  // has the animal; a later plan's own sizes do not rebuild anything. The budget test counts the maximum.
+  const penguins: Animal<PenguinPose>[][] = yield* each(PENGUIN_FILES, i =>
+    Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose(), true)))
+  const seals = yield* each(SEALS, i => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
+  for (const seal of seals) seal.root.userData.bellyShade = true
+  const foxes = yield* each(FOXES * 2, k => { const i = k >> 1, w = k & 1; return make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred) })
+  for (const { root } of foxes) root.userData.onLegs = true
+  // A seal's belly polishes a shallow track through the snow. It stays
+  // on the ice during the hitch, and uses the coat's warmed draw path.
+  const track = new THREE.Group()
+  track.name = 'Seal trail'
+  track.visible = false
+  track.userData.afloat = true
+  group.add(track)
+  const trail = new Sculpt(smooth, track, 'Scoured ice')
+  const worn = color(SEA_ICE.scour), snow = color(SEA_ICE.floe)
+  trail.loft([
+    [-5.4,0,0,.009,.04], [-4.7,0,.04,.014,.37], [-3.4,0,.07,.011,.43],
+    [-2.2,0,.04,.013,.36], [-.7,0,-.03,.012,.41], [.5,0,0,.014,.43],
+    [1.8,0,.04,.01,.34], [3.4,0,-.02,.012,.36], [4,0,0,.008,.12],
+  ], (_p, _top, side) => mix(worn, snow, .2 + .8*side*side),
+  { rings: 10, nearRings: 12, steps: 1, near: true, fixedUp: [0,1,0] })
+  trail.finish()
+  const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
+  yield
+  yield* smoothBatch.buildSteps(group, skin.fur, skin.polished, !mobile, footing)
+  yield* furBatch.buildSteps(group, fur.fur, skin.polished, !mobile, footing)
+  yield
+  // The pod swims under the ice, where the sun's shadows never fall: none of it is drawn into them (#1019).
+  for (const part of group.children) if (part.name.startsWith('Narwhal') || part.name.startsWith(track.name)) part.castShadow = false
+  markStaticCurveTree(group)
+  // The great whales' own breath, one copy of it for both seas.
+  const mist = new WhaleBreath(group, mobile, subSeed(data.seed, 0x1019b))
+  mist.mesh.name = 'Narwhal breath'
+  const vent = new THREE.Vector3(), glide = new THREE.Vector3(), blowTurn = new THREE.Quaternion(), blowAngles = new THREE.Euler(0, 0, 0, 'YZX')
+  const blew = { body: newBody(), pose: newWhalePose() }, sun: Vec3 = [0, 1, 0], sunPlace = { latitude: 0, longitude: 0 }
+  /** The sun over a place on the sea, by the room's clock. */
+  const sunOver = (x: number, z: number): Vec3 => {
+    solarCoordinates(x, z, data.size, sunSpatialScale.value, sunTilt.value, sunPlace)
+    surfaceSky(currentPlanet().id, shown, hourWhere(x, data.size, shown), sunPlace.latitude * 180 / Math.PI, sunAzimuth.value, sun)
+    return sun
+  }
+
+  // Force fields, as the other families keep them.
+  const fieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
+  fieldPool[0].resetForPool()
+  let fieldWarming = false
+  let disposed = false
+  const releaseField = (a: Animal<unknown>): void => {
+    if (!a.field) return
+    if (fieldPool.length < MAX_POOLED_FIELDS) { a.field.resetForPool(); fieldPool.push(a.field) }
+    else a.field.dispose()
+    a.field = undefined
+  }
+  const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
+  const bounce = createShieldBounce()
+  const cooldowns = new Map<number, number>()
+  const syncField = (a: Animal<unknown>, fit: { radius: number; rx: number; ry: number; rz: number }, y: number,
+    dt: number, now: number, vehicles: readonly WorldPerson[], cheap: boolean): void => {
+    if (!(faunaShield.value > 0)) { releaseField(a); return }
+    actor.x = a.x; actor.y = y; actor.z = a.z; actor.radius = fit.radius
+    if (stepCreatureShield(a.shield, actor, vehicles, now, faunaShieldBounce.value, bounce, undefined, cooldowns, data.size)) {
+      deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
+    }
+    const fresh = a.shield.pulseSeq > a.pulse
+    if (!fresh && !a.field) return
+    if (fresh) a.pulse = a.shield.pulseSeq
+    if (!a.field) {
+      const pooled = fieldPool.pop()
+      if (pooled) pooled.activateFromPool()
+      a.field = pooled ?? new CreatureShieldVisual(scene)
+    }
+    a.field.update(dt, now, a.shield, a.x, y, a.z, fit.rx, fit.ry, fit.rz, a.body.yaw, cheap)
+    if (!a.field.mesh.visible) releaseField(a)
+  }
+  const warmMeshes = function* (): Iterable<THREE.Mesh> {
+    if (disposed) return
+    yield* smoothBatch.warmMeshes(camera)
+    yield* furBatch.warmMeshes(camera)
+    yield mist.mesh
+    const field = fieldPool[0]
+    if (field) { field.prepareForWarm(camera); fieldWarming = true; yield field.mesh }
+  }
+  // Removed with the family (#1019): one left behind per world build would pile up in the game.
+  const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
+  if (typeof game.add === 'function') game.add(warmUp, 'Glacial fauna warm-up')
+
+  const eye = new THREE.Vector3()
+  let shown = Number.NaN
+  /** The plan every animal was last placed by, or none while they are switched off. */
+  let placedPlan: IcePlan | undefined
+  let last = Number.NaN
+
+  const hide = (a: Animal<unknown>): void => { a.root.visible = false; releaseField(a); forget(a.notice) }
+  const hideAll = (): void => {
+    placedPlan = undefined
+    track.visible = false
+    for (const file of [...penguins, ...crossers]) for (const a of file) hide(a)
+    for (const a of narwhals) hide(a)
+    for (const a of seals) hide(a)
+    for (const a of foxes) hide(a)
+    smoothBatch.sync(); furBatch.sync()
+  }
+
+  /** The nearest slow person within range of (x, z): their position, or undefined. */
+  const slowVisitor = (people: readonly WorldPerson[], x: number, z: number): WorldPerson | undefined => {
+    let best: WorldPerson | undefined, bestD = CURIOUS_RANGE * CURIOUS_RANGE
+    for (const p of people) {
+      const sp = (p.vx ?? 0) ** 2 + (p.vz ?? 0) ** 2
+      if (sp > CURIOUS_SPEED * CURIOUS_SPEED) continue
+      const dx = p.x - x, dz = p.z - z, d = dx * dx + dz * dz
+      if (d < bestD) { bestD = d; best = p }
+    }
+    return best
+  }
+  /** Who the pod is looking at this frame, on the pod's own image of the world. */
+  const lookAt = { x: 0, z: 0 }
+  const airHole = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
+  /** Deep enough for a narwhal to come over to. */
+  const deepWater = (x: number, z: number): boolean => leadsNow !== null && leadDepthAt(leadsNow, world, x, z, data.cell) > 3.5
+  /** Head yaw that turns an animal at `yaw` toward (tx, tz), within its neck's reach. */
+  const lookYaw = (a: Animal<unknown>, tx: number, tz: number, reach: number): number => {
+    const want = Math.atan2(-(tz - a.z), tx - a.x)
+    const d = Math.atan2(Math.sin(want - a.body.yaw), Math.cos(want - a.body.yaw))
+    return Math.max(-reach, Math.min(reach, -d)) // + is to the animal's right
+  }
+
+  /** Metres the ice stands above the level the plan was made for: 0 except while the sea glides (leadKeeper.ts). */
+  let lift = 0
+  /** Place, level and show one animal; false when it is out of range. */
+  const place = (a: Animal<unknown>, levels: readonly number[], reach: number, size: number): boolean => {
+    const b = a.body
+    // While the sea glides the animals on the ice and in the leads go with it; those on land stay on the land.
+    if (lift !== 0) {
+      const land = ctx.sampler.heightAt(b.x, b.z)
+      b.y += Math.max(land, world.ice + lift) - Math.max(land, world.ice)
+    }
+    a.x = b.x + Math.round((eye.x - b.x) / size) * size
+    a.z = b.z + Math.round((eye.z - b.z) / size) * size
+    const dx = a.x - eye.x, dy = b.y - eye.y, dz = a.z - eye.z
+    const d2 = dx * dx + dy * dy + dz * dz
+    // Out of range, or down behind the planet's curve: from a driver's seat that hides the seals and narwhals past
+    // about 170 m. Penguins and foxes are out of range before that.
+    a.root.visible = d2 < (levels[2] * reach) ** 2 && !overHorizon(a.x, a.z, HORIZON_ROOM, b.y + HORIZON_ROOM)
+    if (!a.root.visible) { releaseField(a); forget(a.notice); return false }
+    a.root.userData.level = d2 > (levels[1] * reach) ** 2 ? 2 : d2 > (levels[0] * reach) ** 2 ? 1 : 0
+    const stand = a.model.stand * a.root.children[0].scale.x
+    a.root.position.set(a.x, b.y + stand, a.z)
+    // Keep the heading in rotation.y for the ground shade, even halfway through a roll.
+    a.root.rotation.set(b.roll, b.yaw, b.pitch, 'YZX')
+    return true
+  }
+
+  const update = (seconds: number): void => {
+    const p = current()
+    lift = seaLevel() - world.ice
+    camera.getWorldPosition(eye)
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    if (fieldWarming) { fieldWarming = false; for (const field of fieldPool) field.resetForPool() }
+    const initialized = Number.isFinite(shown)
+    const rawDt = seconds - last
+    const paused = Boolean(game.isPaused)
+    // Pause and Ultra Shot redraws come with no time passing: hold every pose (#796).
+    const frozen = initialized && (paused || !(rawDt > 0))
+    const dt = frozen ? 0 : Number.isFinite(rawDt) ? rawDt : 0
+    if (!frozen) {
+      last = seconds
+      const room = dayNow()
+      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < 0.6)) shown = room
+      else shown += dt * (1 + Math.max(-0.5, Math.min(0.5, (room - shown - dt) * 0.5)))
+    }
+    const reach = faunaRange.value
+    mist.clear()
+    if (!(reach > 0)) { hideAll(); return }
+    const size = data.size
+    const vehicles = worldVehicles()
+    const people = worldPeople()
+
+    // Penguins: one slow visitor near a milling or dithering file gets looked at; one of the milling
+    // birds gives the head-up display.
+    for (let f = 0; f < penguins.length; f++) {
+      const file = p.files[f]
+      for (let m = 0; m < penguins[f].length; m++) {
+        const a = penguins[f][m]
+        if (!file || !file.members[m]) { hide(a); continue }
+        penguinAt(file, m, world, shown, a.body, a.pose)
+        if (!place(a, PENGUIN_LEVELS, reach, size)) continue
+        const calm = a.body.act === 'mill' || a.body.act === 'dither' || a.body.act === 'wait'
+        const who = calm ? slowVisitor(people, a.x, a.z) : undefined
+        glance(a.notice, who && lookYaw(a, who.x, who.z, 1.2), dt)
+        const interest = a.notice.interest
+        a.pose.headYaw += (a.notice.yaw - a.pose.headYaw) * interest
+        // The bird nearest the front of the group greets with the display, the others just look.
+        if (m === 0) a.pose.display = Math.max(a.pose.display, 0.8 * interest * Math.max(0, Math.sin(shown * 0.7)))
+        if (!paused) syncField(a, PENGUIN_FIELD, a.body.y + 0.35, dt, last, vehicles, true)
+        a.model.pose(a.pose, shown)
+      }
+    }
+    // Narwhals (#1019): the pod's round, and one adult that turns to look at someone waiting quietly
+    // nearby, stops short and holds, and eases back into the round when they go.
+    let looker = -1, lookD = Infinity
+    if (pod && leadsNow) for (let m = 0; m < narwhals.length; m++) {
+      if (!pod.members[m]) continue
+      const a = narwhals[m]
+      narwhalAt(pod, m, leadsNow, world, data.cell, shown, a.body, a.pose)
+      if (m > 2) continue // the calf keeps to its mother
+      // People are near the camera, which may be on another image of the wrapped world.
+      const ox = Math.round((eye.x - a.body.x) / size) * size, oz = Math.round((eye.z - a.body.z) / size) * size
+      const who = slowVisitor(people, a.body.x + ox, a.body.z + oz)
+      if (!who) continue
+      const x = who.x - ox, z = who.z - oz, d = (x - a.body.x) ** 2 + (z - a.body.z) ** 2
+      if (d < lookD) { lookD = d; looker = m; lookAt.x = x; lookAt.z = z }
+    }
+    let puffs = 0
+    for (let m = 0; m < narwhals.length; m++) {
+      const a = narwhals[m]
+      if (!pod || !leadsNow || !pod.members[m]) { hide(a); continue }
+      const n = a.notice, planX = a.body.x, planZ = a.body.z
+      approach(n, a.body.x, a.body.z, a.body.yaw, m === looker ? lookAt : undefined, deepWater, dt)
+      if (n.interest > 0) {
+        a.body.x += (n.x - a.body.x) * n.lean; a.body.z += (n.z - a.body.z) * n.lean
+        a.body.y += (pod.sea - 1.1 - a.body.y) * n.interest
+        a.body.yaw += n.turn
+        a.body.pitch *= 1 - n.interest
+        a.pose.stroke *= 1 - 0.8 * n.interest
+        if (n.interest > 0.5) a.body.act = 'look'
+      }
+      if (!place(a, NARWHAL_LEVELS, reach, size)) continue
+      if (!paused) syncField(a, NARWHAL_FIELD, a.body.y, dt, last, vehicles, mobile)
+      a.model.pose(a.pose, shown)
+      const { scale, breathPhase, breathEvery } = pod.members[m], high = scale * PUFF_HEIGHT
+      const since = (((shown + breathPhase) % breathEvery) + breathEvery) % breathEvery - NARWHAL_OPEN
+      if (since > 0 && since < breathLife(high) && puffs < PUFF_MOST) {
+        // The cloud stays where it was breathed, while the narwhal swims on: its place half way through the exhale.
+        const half = BREATH_BURST * breathLife(high) / 2, { body, pose } = blew
+        narwhalAt(pod, m, leadsNow, world, data.cell, shown - since + half, body, pose)
+        blowTurn.setFromEuler(blowAngles.set(body.roll, body.yaw, body.pitch, 'YZX'))
+        const { x, y, z } = a.root.position
+        vent.copy(BLOWHOLE).multiplyScalar(scale).applyQuaternion(blowTurn)
+        vent.x += x + body.x - planX; vent.y += y + body.y - a.body.y + lift; vent.z += z + body.z - planZ
+        glide.set(NARWHAL_SPEED, 0, 0).applyQuaternion(blowTurn)
+        if (!puffs) sunOver(a.body.x, a.body.z)
+        mist.add(vent, eye, blowTurn, sun, since, pose.blowhole, high, 1, glide)
+        puffs++
+      }
+    }
+    mist.draw()
+    // Penguins crossing the leads (#1019): to the edge, queue, in, across, out.
+    for (let f = 0; f < crossers.length; f++) {
+      const cr = crossings[f]
+      for (let m = 0; m < crossers[f].length; m++) {
+        const a = crossers[f][m]
+        if (!cr || !cr.members[m]) { hide(a); continue }
+        crossingPenguinAt(cr, m, world, shown, a.body, a.pose)
+        if (!place(a, PENGUIN_LEVELS, reach, size)) continue
+        if (!paused) syncField(a, PENGUIN_FIELD, a.body.y + 0.35, dt, last, vehicles, true)
+        a.model.pose(a.pose, shown)
+      }
+    }
+    // Seals: watch penguins sliding past, and a slow visitor for longer.
+    track.visible = false
+    for (let i = 0; i < seals.length; i++) {
+      const a = seals[i], member = p.seals[i]
+      if (!member) { hide(a); continue }
+      sealAt(member, i, world, shown, a.body, a.pose)
+      if (!place(a, SEAL_LEVELS, reach, size)) continue
+      if (member.haulOut && a.root.userData.level < 2) {
+        track.visible = true
+        track.userData.level = a.root.userData.level
+        track.position.set(member.a[0] + (a.x - a.body.x), world.ice + lift, member.a[1] + (a.z - a.body.z))
+        track.rotation.y = Math.atan2(-member.ha[1], member.ha[0])
+      }
+      let tx = NaN, tz = NaN
+      if (a.body.act !== 'roll' && a.body.act !== 'hitch') {
+        const who = slowVisitor(people, a.x, a.z)
+        if (who) { tx = who.x; tz = who.z }
+        else {
+          // Any penguin sliding by within twenty metres is worth lifting a head for.
+          for (const file of penguins) for (const pg of file) {
+            if (pg.body.act === 'slide' && (pg.x - a.x) ** 2 + (pg.z - a.z) ** 2 < 400) { tx = pg.x; tz = pg.z }
+          }
+          // During the stretch, look towards open water if no visitor or passing bird has caught the eye.
+          if (!Number.isFinite(tx) && a.body.act === 'arch' && leadsNow && nearestLead(leadsNow, a.x, a.z, 20, airHole)
+            && leadDepthAt(leadsNow, world, airHole.x, airHole.z, data.cell) > 0) {
+            tx = airHole.x
+            tz = airHole.z
+          }
+        }
+      }
+      glance(a.notice, Number.isFinite(tx) ? lookYaw(a, tx, tz, 0.9) : undefined, dt)
+      a.pose.headYaw += (a.notice.yaw - a.pose.headYaw) * a.notice.interest
+      a.pose.headPitch -= 0.35 * a.notice.interest
+      a.pose.blink *= 1 - a.notice.interest
+      if (!paused) syncField(a, SEAL_FIELD, a.body.y + 0.4, dt, last, vehicles, mobile)
+      a.model.pose(a.pose, shown)
+    }
+    // Foxes: ears up and a head tilt at a slow visitor, between their games.
+    for (let i = 0; i < foxes.length; i++) {
+      const a = foxes[i], round = p.foxes[i >> 1]
+      if (!round) { hide(a); continue }
+      foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, shown, a.body, a.pose)
+      if (!place(a, FOX_LEVELS, reach, size)) continue
+      const calm = a.body.act === 'rest' || a.body.act === 'shake' || a.body.act === 'listen' || a.body.act === 'trail'
+      const who = calm ? slowVisitor(people, a.x, a.z) : undefined
+      glance(a.notice, who && lookYaw(a, who.x, who.z, 1.1), dt)
+      const interest = a.notice.interest
+      a.pose.headYaw += (a.notice.yaw - a.pose.headYaw) * interest
+      a.pose.ears = Math.max(a.pose.ears, interest)
+      a.pose.headRoll += 0.3 * interest * Math.sin(shown * 1.3)
+      if (!paused) syncField(a, FOX_FIELD, a.body.y + 0.3, dt, last, vehicles, true)
+      a.model.pose(a.pose, shown)
+    }
+    placedPlan = p
+    smoothBatch.sync(); furBatch.sync()
+  }
+
+  // Search and the arrow need every member of the plan, even beyond the
+  // horizon. The update already places them before culling. Only a query
+  // before the first frame of a new plan needs to read the routes here.
+  const unregisterWildlife = registerWildlifeSource(visit => {
+    if (!(faunaRange.value > 0)) return
+    const p = current(), ready = placedPlan === p, t = Number.isFinite(shown) ? shown : dayNow()
+    for (let f = 0; f < p.files.length; f++) for (let m = 0; m < p.files[f].members.length; m++) {
+      const a = penguins[f][m]
+      if (!ready) penguinAt(p.files[f], m, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 0.3, 2.5, 'penguins', 'penguins', true, CURIOUS_RANGE)
+    }
+    for (let f = 0; f < crossings.length; f++) for (let m = 0; m < crossings[f].members.length; m++) {
+      const a = crossers[f][m]
+      if (!ready) crossingPenguinAt(crossings[f], m, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 0.3, 2.5, 'penguins', 'penguins', true, CURIOUS_RANGE)
+    }
+    for (let i = 0; i < p.seals.length; i++) {
+      const a = seals[i]
+      if (!ready) sealAt(p.seals[i], i, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 1.4, 4, 'weddell-seals', 'a Weddell seal', true, CURIOUS_RANGE)
+    }
+    for (let i = 0; i < p.foxes.length * 2; i++) {
+      const a = foxes[i], round = p.foxes[i >> 1]
+      if (!ready) foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true, CURIOUS_RANGE)
+    }
+    if (pod && leadsNow) for (let m = 0; m < pod.members.length; m++) {
+      const a = narwhals[m]
+      if (!ready) narwhalAt(pod, m, leadsNow, world, data.cell, t, a.body, a.pose)
+      visit(a.body.x, a.body.y, a.body.z, 2.1, 5, 'narwhals', 'a narwhal', true, CURIOUS_RANGE)
+    }
+  })
+  // The seals on the minimap, where they were last drawn or, out of range, where the plan has them.
+  const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'seal', groupId: 0x1ce }
+  const markBody = newBody(), markPose = newSealPose()
+  const unregisterMarks = registerWildlifeMarkSource(emit => {
+    if (!(faunaRange.value > 0)) return
+    const p = current(), t = Number.isFinite(shown) ? shown : dayNow()
+    for (let i = 0; i < seals.length && i < p.seals.length; i++) {
+      const a = seals[i]
+      if (a.root.visible) { mark.x = a.x; mark.z = a.z; mark.heading = a.body.yaw }
+      else { sealAt(p.seals[i], i, world, t, markBody, markPose); mark.x = markBody.x; mark.z = markBody.z; mark.heading = markBody.yaw }
+      emit(mark)
+    }
+  })
+
+  const handle: IceFaunaHandle = {
+    update,
+    plan: current,
+    // The first of each kind, placed by the same pose functions that draw it, at any room time.
+    whereabouts(animal, t) {
+      const p = current(), body = newBody(), file = p.files[0]
+      // `penguin` is the leader, and `penguin:1` the next in its file: a link may meet one that stands before another.
+      const bird = animal === 'penguin' ? 0 : animal.startsWith('penguin:') ? Number(animal.slice(8)) : -1
+      if (file?.members[bird]) {
+        const pose = newPenguinPose(), place = (m: number, at: number) => {
+          penguinAt(file, m, world, at, body, pose)
+          return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw) }
+        }
+        const here = place(bird, t), birds = file.members.map((_, m) => m)
+        if (!Number.isFinite(here.x + here.y + here.z)) return undefined
+        return {
+          ...here, keep: SMALL_KEEP, tall: PENGUIN_TALL * file.members[bird].scale, herd: birds.filter(m => m !== bird).map(m => place(m, t)),
+          about: () => ({ home: here.x, way: birds.flatMap(m => Array.from({ length: FILE_WAY / FILE_WAY_STEP + 1 }, (_, i) => place(m, t + i * FILE_WAY_STEP))) }),
+        }
+      }
+      // The seal that rests beside open water, where there is one.
+      const which = Math.max(0, p.seals.findIndex(one => one.haulOut)), seal = p.seals[which]
+      if (animal === 'seal' && seal) {
+        sealAt(seal, which, world, t, body, newSealPose())
+        const { x, y, z, yaw } = body, { a, b, scale } = seal
+        if (!Number.isFinite(x + y + z)) return undefined
+        // It hitches from one of its two places to the other.
+        const way = [0, .5, 1].map(k => ({ x: a[0] + (b[0] - a[0]) * k, z: a[1] + (b[1] - a[1]) * k }))
+        return { x, y, z, hx: Math.cos(yaw), hz: -Math.sin(yaw), keep: MEET_BIG, tall: SEAL_TALL * scale, long: SEAL_LONG * scale, about: () => ({ home: x, way }) }
+      }
+      if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
+      else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
+        // A pod cruises three metres down and shows itself for seconds in many minutes: when its two adults cross tusks at the
+        // far end of their loop, and when one comes up to breathe. So they are met at the crossing when that is on or near in
+        // time, and at the lead's next breath when it is not. Nothing is moved: these are the plan's own places.
+        const meeting = nextNarwhalMeeting(pod, data.size, t), wait = meeting ? meeting.t - t : Infinity
+        // From the ice across the pod, never along it: a start is looked for first on the side these point to, the pod's own shore.
+        if (meeting && (wait <= NARWHAL_SOON || pod.period - wait < NARWHAL_CROSSING / 2)) return { x: meeting.x, y: meeting.y, z: meeting.z, hx: -meeting.hz * pod.hand, hz: meeting.hx * pod.hand }
+        const lead = pod.members[0], rise = NARWHAL_BLOW - (t + lead.breathPhase)
+        const blow = t + ((rise % lead.breathEvery) + lead.breathEvery) % lead.breathEvery
+        narwhalAt(pod, 0, leadsNow, world, data.cell, blow, body, newWhalePose())
+        if (Number.isFinite(body.x + body.y + body.z)) return { x: body.x, y: body.y, z: body.z, ...narwhalShoreward(pod, blow) }
+      } else return undefined
+      if (!Number.isFinite(body.x + body.y + body.z)) return undefined
+      // rotation.y turns local +X onto the heading, as for every animal here.
+      return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), ...(animal === 'arctic-fox' ? { keep: SMALL_KEEP } : {}) }
+    },
+    nextNarwhalMeeting(now) {
+      current()
+      return nextNarwhalMeeting(pod, data.size, now)
+    },
+    triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
+    // The stand needs a separate name for sleep. In the world both sitting and sleeping are rest.
+    animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...seals, ...foxes].map(a => ({
+      name: a.root.name, act: 'curl' in a.pose && a.pose.curl > 0.95 ? 'curl' : a.body.act,
+      x: a.x, y: a.body.y, z: a.z, shown: a.root.visible,
+    })),
+    dispose(): void {
+      if (active === handle) active = null
+      disposed = true
+      unregisterWildlife()
+      unregisterMarks()
+      if (typeof game.remove === 'function') game.remove(warmUp, false)
+      for (const file of [...penguins, ...crossers]) for (const a of file) { a.field?.dispose(); a.field = undefined }
+      for (const a of [...seals, ...foxes, ...narwhals]) { a.field?.dispose(); a.field = undefined }
+      for (const field of fieldPool) field.dispose()
+      fieldPool.length = 0
+      mist.dispose()
+      smoothBatch.dispose()
+      furBatch.dispose()
+      skin.dispose()
+      fur.dispose()
+      scene.remove(group)
+    },
+  }
+  active = handle
+  return handle
+}
+
+let active: IceFaunaHandle | null = null
+/** The Glacial family of the world in play, or null: for tools and capture scripts. */
+export function activeIceFauna(): IceFaunaHandle | null { return active }
+
+/** The Glacial family, for the cast list (`creatures/cast.ts`). */
+export const ICE_FAMILY = {
+  id: 'glacial-ice',
+  matches: (data: Pick<TerrainData, 'settings'>): boolean => isGlacial(data),
+  create: iceFaunaSteps,
+} as const

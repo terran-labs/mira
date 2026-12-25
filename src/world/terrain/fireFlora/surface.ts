@@ -13,6 +13,7 @@ import {
   texture,
   uniform,
   uv,
+  vec2,
   vec3,
 } from 'three/tsl'
 
@@ -205,8 +206,9 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     alphaToCoverage: true,
   })
   material.userData.foliage = true
-  const leaf = attribute('leaf', 'float'),
-    warmth = attribute('warmth', 'float')
+  // One pixel input for the two: a browser allows 16, and apart they were the last (#1067).
+  const carried = vec2(attribute('leaf', 'float'), attribute('warmth', 'float')).toVarying('vLeafAndWarmth')
+  const leaf = carried.x, warmth = carried.y
   const tex = texture(map, uv())
   const toEye = cameraPosition.sub(positionWorld)
   const view = toEye.normalize()

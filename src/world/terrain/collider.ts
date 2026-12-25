@@ -12,6 +12,7 @@
  * game moves it back into the tile; the margin is the same surface `heightAt` reports there.
  */
 import { longFrames } from '../../core/longFrames'
+import { drain, type SliceStep } from '../../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { realHoleState } from './caves/realHoles'
 import type { TerrainData } from './generate'
@@ -30,11 +31,11 @@ function buildHeightfieldDesc(
   shiftX: number,
   shiftZ: number,
   reuseBuffer: boolean,
+  src: Float32Array = data.heights,
 ): RAPIER.ColliderDesc {
   const n = data.resolution
   const period = n - 1 // the last sample is the image of the first
   const m = Math.min(margin, period)
-  const src = data.heights
   const N = period + 2 * m + 1
   const total = N * N
   let cols: Float32Array
@@ -119,6 +120,25 @@ export function createTerrainCollider(
   } finally {
     longFrames.end('terrain.collider.create', spanStart)
   }
+}
+
+/**
+ * A second heightfield on the terrain's own grid and window, over other heights: the frozen sea's
+ * ice top with its open leads (seaLeads.ts, #892). Same layout, margin and triangles as the
+ * terrain's, so a query interpolating `heights` the way `HeightSampler.heightAt` does matches it.
+ */
+export function createGridCollider(
+  world: RAPIER.World, data: TerrainData, heights: Float32Array, centreX: number, centreZ: number, friction: number,
+): RAPIER.Collider {
+  const cx = Number.isFinite(centreX) ? centreX : 0
+  const cz = Number.isFinite(centreZ) ? centreZ : 0
+  const sx = Math.round(cx / data.cell)
+  const sz = Math.round(cz / data.cell)
+  const collider = world.createCollider(
+    buildHeightfieldDesc(data, COLLIDER_MARGIN, sx, sz, false, heights).setTranslation(sx * data.cell, 0, sz * data.cell).setFriction(friction),
+  )
+  collider.clearShapeCache()
+  return collider
 }
 
 /** Cells per side of one canonical collider chunk when real terrain openings are active (caves/realHoles.ts). */
@@ -276,6 +296,16 @@ function syncChunkWindow(
   centreX: number,
   centreZ: number,
 ): void {
+  drain(chunkWindowSteps(world, colliders, meta, centreX, centreZ))
+}
+
+function* chunkWindowSteps(
+  world: RAPIER.World,
+  colliders: RAPIER.Collider[],
+  meta: ChunkGridMeta,
+  centreX: number,
+  centreZ: number,
+): Generator<SliceStep, void> {
   if (!Number.isFinite(centreX) || !Number.isFinite(centreZ)) return
   const { data, specs, active } = meta
   const period = data.resolution - 1
@@ -291,6 +321,7 @@ function syncChunkWindow(
   const neededTz: number[] = []
 
   for (let s = 0; s < specs.length; s++) {
+    if ((s & 15) === 15) yield
     const spec = specs[s]
     const map = active[s]
     const kMinX = Math.floor((minX - spec.halfX - spec.baseX) / size) + 1
@@ -366,21 +397,34 @@ function syncChunkWindow(
 export function createTerrainColliders(world: RAPIER.World, data: TerrainData, centreX = 0, centreZ = 0): RAPIER.Collider[] {
   const cx = Number.isFinite(centreX) ? centreX : 0
   const cz = Number.isFinite(centreZ) ? centreZ : 0
-  const state = realHoleState(data)
-  if (!state) return [createTerrainCollider(world, data, cx, cz)]
+  if (!realHoleState(data)) return [createTerrainCollider(world, data, cx, cz)]
   const spanStart = longFrames.start()
   try {
     longFrames.event('terrain.collider.create')
-    const specs = getChunkSpecs(data, state)
-    const active = specs.map(() => new Map<number, RAPIER.Collider>())
-    const out: RAPIER.Collider[] = []
-    const meta: ChunkGridMeta = { data, specs, active }
-    syncChunkWindow(world, out, meta, cx, cz)
-    chunkMetaCache.set(out, meta)
-    return out
+    return drain(terrainColliderSteps(world, data, cx, cz))
   } finally {
     longFrames.end('terrain.collider.create', spanStart)
   }
+}
+
+/** `createTerrainColliders`, a piece at a time. Closed early, it takes back the colliders it had made. */
+export function* terrainColliderSteps(world: RAPIER.World, data: TerrainData, cx = 0, cz = 0): Generator<SliceStep, RAPIER.Collider[]> {
+  const state = realHoleState(data)
+  if (!state) return [createTerrainCollider(world, data, cx, cz)]
+  const specs = getChunkSpecs(data, state)
+  yield
+  const active = specs.map(() => new Map<number, RAPIER.Collider>())
+  const out: RAPIER.Collider[] = []
+  const meta: ChunkGridMeta = { data, specs, active }
+  let whole = false
+  try {
+    yield* chunkWindowSteps(world, out, meta, cx, cz)
+    whole = true
+  } finally {
+    if (!whole) for (const map of active) for (const collider of map.values()) world.removeCollider(collider, false)
+  }
+  chunkMetaCache.set(out, meta)
+  return out
 }
 
 /**

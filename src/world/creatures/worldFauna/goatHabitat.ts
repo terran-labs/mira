@@ -23,7 +23,8 @@
  */
 import { GOATS_PER_BAND, GOAT_BANDS_MAX } from '../../../../shared/creatureEvents'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
-import { planCreatures, type CreatureActivity, type CreatureGroup, type CreaturePlan, type CreatureWorld, type GaitSpec, type GroupSpec, type SpeciesSpec } from '../plan'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { planCreatureSteps, type CreatureActivity, type CreatureGroup, type CreaturePlan, type CreatureWorld, type GaitSpec, type GroupSpec, type SpeciesSpec } from '../plan'
 import { ALPINE_CROWN_RADIUS } from '../../terrain/alpineCanopy'
 import { SPECIES, TREE_STRIDE, plannedTrees } from '../../terrain/forest'
 import { REDWOOD_CROWN_RADIUS } from '../../terrain/forestKinds'
@@ -181,6 +182,11 @@ export function crownOf(species: number): number {
 
 /** Plan every band this world holds. Pure: the same world and tuning give the same bands. */
 export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: GoatTuning, clear?: Clear): GoatBands {
+  return drain(goatPlanSteps(data, sampler, tuning, clear))
+}
+
+/** `planGoats`, a piece at a time (#866). */
+export function* goatPlanSteps(data: TerrainData, sampler: HeightSampler, tuning: GoatTuning, clear?: Clear): Generator<SliceStep, GoatBands> {
   const groups: CreatureGroup[] = [], homes: GroupSpec['home'][] = []
   const wanted = Math.min(GOAT_BANDS_MAX, Math.max(0, Math.round(tuning.bands)))
   if (!(wanted > 0)) return { plan: { groups }, homes, sight: [] }
@@ -282,6 +288,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
   const grassy = (x: number, z: number, h: number) => alps.some(alp => Math.abs(h - alp.y) < 3 && within(x, z, alp, .5 * Math.sqrt(alp.area)))
   // Benches the mountain has of its own, read off the height grid: the best of each patch of eight cells by
   // eight, asked only for room enough for a band, not for a hillside a goat could walk all over.
+  yield
   const n = data.resolution, { heights, cell } = data, wide = 8
   const rise = (k: number) => {
     const dx = heights[k + 1] - heights[k - 1], dz = heights[k + n] - heights[k - n]
@@ -302,6 +309,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     if (!grassy(x, z, heights[at])) add(x, z, best / 25 + .5 * luck(at, 4))
   }
   spots.sort((a, b) => b.score - a.score || a.order - b.order)
+  yield
 
   // Best first, each a proper distance from the last. A bench that will not hold a round (cut up by
   // cliffs, or grown over) is passed by; a bounded number of tries keeps loading quick.
@@ -324,7 +332,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     let band: CreatureGroup | undefined
     for (const members of spot.narrow ? [IN_FILE, GOAT_MEMBERS] : [GOAT_MEMBERS]) for (const draw of spot.made ? [0, 100, 200] : [0]) {
       if (band) break
-      const drawn = planCreatures(near, [{ ...spec, id: 40 + groups.length + draw, members }]).groups[0]
+      const drawn = (yield* planCreatureSteps(near, [{ ...spec, id: 40 + groups.length + draw, members }])).groups[0]
       if (roams(drawn)) band = drawn
     }
     if (!band) continue

@@ -26,6 +26,7 @@ import '../shared/mapParams'
 import '../shared/faunaParams'
 import '../shared/omegaParams'
 import '../shared/whaleSharkParams'
+import '../shared/seaLeadParams'
 import '../shared/skyFloorParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
@@ -570,7 +571,8 @@ export class Room {
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
     this.trackTask = opts.track
-    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track, msg => this.broadcast(msg))
+    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track, msg => this.broadcast(msg),
+      (a, b) => this.voiceDistance(a as Player, b as Player))
     this.reportSender = opts.reportPlayer ?? null
     this.reportRoomBucket = new ChatBucket(REPORT_ROOM_BURST, REPORT_ROOM_REFILL_S, this.now())
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
@@ -789,6 +791,16 @@ export class Room {
       this.voice.setMic(player, msg.open)
       return
     }
+    // Nor whom this player wants to hear: a lost unmute or a lost wider range would keep someone
+    // silent. Voice has its own limit on changes, and a repeat changes nothing.
+    if (msg.type === 'voice-mutes') {
+      this.voice.setMutes(player, msg.ids)
+      return
+    }
+    if (msg.type === 'voice-range') {
+      this.voice.setRange(player, msg.m)
+      return
+    }
     if (!this.budget(player, 'json')) return
     switch (msg.type) {
       case 'ping':
@@ -920,9 +932,6 @@ export class Room {
         break
       case 'voice-ice':
         this.voice.refreshIce(player, msg.gen)
-        break
-      case 'voice-mutes':
-        this.voice.setMutes(player, msg.ids)
         break
       case 'voice-channel':
         this.voice.setChannel(peer, player, msg.channel)
@@ -1773,6 +1782,7 @@ export class Room {
     const wasPaused = this.isPaused(player)
     player.lastState = state
     player.lastStateAt = this.now()
+    this.voice.moved()
     // Pausing or resuming is kept with the room's roster, so a rebuilt room counts this player
     // right before their next state (see pausedOf); written lazily, see PAUSE_PERSIST_MS.
     if (Boolean(state.paused) !== wasPaused && player.token && this.rejoinOn()) this.pauseUnsaved = true
@@ -2837,6 +2847,14 @@ export class Room {
    */
   private wrapSize(): number {
     return tileSize(this.values.get('terrain.planetSize') ?? 1)
+  }
+
+  /** Metres between two players for voice earshot (server/voice.ts), or null when either has sent no usable position yet. */
+  private voiceDistance(a: Player, b: Player): number | null {
+    const pa = a.lastState?.p, pb = b.lastState?.p
+    if (!pa || !pb) return null
+    const metres = this.dist(pa, pb)
+    return Number.isFinite(metres) ? metres : null
   }
 
   /** Distance between two positions, the short way round on a wrapping world. */
