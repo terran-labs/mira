@@ -5,10 +5,12 @@ import { lobbyCelestial } from '../../../../shared/previewParams'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { currentPlanet } from '../../planets'
-import { currentHour } from '../../sky/dayCycle'
 import { surfaceSky } from '../../sky/ephemeris'
-import { solarCoordinates, wrapHour } from '../../sky/skyMath'
+import { hourWhere } from '../../sky/hourWhere'
+import { solarCoordinates } from '../../sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../../sky/skyParams'
+import { liquidWaveOffset } from '../../water/liquidWaves'
+import { SEA_BODY } from '../../water/localSurface'
 import { Facing } from '../swim/behave'
 import { smooth } from '../worldFauna/sculpt'
 import { strokePhase } from './swimBody'
@@ -31,7 +33,7 @@ export class WhaleSky {
     if (t < this.next && t >= this.next - .25) return this.sky
     this.next = t + .25
     solarCoordinates(site.x, site.z, size, sunSpatialScale.value, sunTilt.value, this.observer)
-    const hour = wrapHour(currentHour(t) + this.observer.longitude * 12 / PI)
+    const hour = hourWhere(site.x, size, t)
     const lights = surfaceSky(currentPlanet().id, t, hour, this.observer.latitude * 180 / PI, sunAzimuth.value, this.sun)
     this.sky.dark = 1 - smooth(this.sun[1], -.18, -.02)
     const light = lobbyCelestial.value && lights.find(body => body.direction[1] > .07 && body.phase > .03)
@@ -57,6 +59,8 @@ export class WhaleWatch {
   private pitch = 0
   private roll = 0
   private dive = 0
+  private swell = 0
+  private readonly blocked: number[] = []
   readonly turn = new THREE.Quaternion()
   private readonly angles = new THREE.Euler(0, 0, 0, 'YZX')
   lift = 0
@@ -128,7 +132,11 @@ export class WhaleWatch {
     this.turn.setFromEuler(this.angles.set(this.roll, yaw, this.pitch, 'YZX'))
     this.lift = clamp((this.pitch - .07) / 1.17, 0, 1)
     const depth = lerp(lerp(7.4, 1.65, air * (1 - smooth(this.lift, 0, .5))), 7.9, this.lift)
-    p.y = sea - s * depth
+    // The chest follows the long swell while the short waves run up the
+    // cheek. Even a deep trough leaves room for the flukes on a full dive.
+    const wave = liquidWaveOffset(SEA_BODY, p.x, p.z, site.depth)
+    this.swell = lerp(this.swell, clamp(wave, -s, s), first ? 1 : 1 - Math.exp(-dt / 1.6))
+    p.y = sea - s * depth + this.swell * max(air, high)
     this.giveWay(size, hulls, dt, s, first)
     const aim = this.look
     const point = guest && visit > 0
@@ -143,7 +151,9 @@ export class WhaleWatch {
   // to start the descent, then retain the exact clearance for this frame.
   private giveWay(size: number, hulls: readonly WorldPerson[], dt: number, s: number, first: boolean) {
     const p = this.position
-    let now = 0, soon = 0
+    const blocked = this.blocked
+    blocked.length = 0
+    let soon = 0
     for (const v of hulls) {
       const dx = wrapDelta(p.x, v.x, size), dz = wrapDelta(p.z, v.z, size)
       const vx = v.vx ?? 0, vz = v.vz ?? 0
@@ -155,8 +165,11 @@ export class WhaleWatch {
         const radius = r * s + hull + .5
         const ahead = clamp(-(a * vx + b * vz) / (vx * vx + vz * vz + .01), 0, 5)
         const d = hypot(a, b), close = hypot(a + vx * ahead, b + vz * ahead)
-        if (gap < -radius - this.dive && (v.vy ?? 0) <= 0) continue
-        if (d < radius) now = max(now, Math.sqrt(radius * radius - d * d) - gap)
+        if (d < radius) {
+          const span = Math.sqrt(radius * radius - d * d)
+          blocked.push(-gap - span, -gap + span)
+        }
+        if (gap + this.dive < -radius) continue
         if (close < radius + 4) {
           const leave = radius - gap - min(0, (v.vy ?? 0) * ahead)
           soon = max(soon, leave * (1 - smooth(close, radius - 1, radius + 4)) * (1 - smooth(ahead, 1, 5)))
@@ -165,8 +178,21 @@ export class WhaleWatch {
     }
     const maxDive = 15 * s
     const approach = first ? 1 : 1 - Math.exp(-dt / (soon > this.dive ? 1.2 : 4))
-    this.dive = min(maxDive, max(now, lerp(this.dive, min(maxDive, soon), approach)))
-    this.clear = now <= maxDive
+    const desired = lerp(this.dive, min(maxDive, soon), approach)
+    // A second hull can be underneath the first. Project to both ends of
+    // the union of forbidden depths, including any overlapping intervals.
+    let up = desired, down = desired
+    for (let pass = 0; pass < blocked.length; pass += 2) {
+      const beforeUp = up, beforeDown = down
+      for (let i = 0; i < blocked.length; i += 2) {
+        const lo = blocked[i], hi = blocked[i + 1]
+        if (lo < up && up < hi) up = lo
+        if (lo < down && down < hi) down = hi
+      }
+      if (up === beforeUp && down === beforeDown) break
+    }
+    this.clear = up >= 0 || down <= maxDive
+    if (this.clear) this.dive = up >= 0 && (down > maxDive || desired - up < down - desired) ? up : down
     p.y -= this.dive
   }
   private readonly offset = new THREE.Vector3()

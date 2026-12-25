@@ -48,6 +48,26 @@ it('rises, holds and sinks inside the surveyed water and holds still on a paused
   expect(adults[0].position).toEqual(before)
 })
 
+it('does not lower the flukes onto a submerged visitor to clear a surface boat', () => {
+  const site = { x: 0, z: 0, bearing: 0, scale: 1, depth: WHALE_DEPTH }
+  const free = new WhaleWatch(0)
+  free.update(site, data.size, 0, 36, 0, night, undefined, [])
+  const point = (watch: WhaleWatch, x: number) =>
+    new THREE.Vector3(x, 0, 0).applyQuaternion(watch.turn).add(watch.position)
+  const head = point(free, 10), tail = point(free, -12)
+  const boat = { id: 1, x: head.x + 3, y: 0, z: head.z, radius: 2 }
+  const crossing = new WhaleWatch(0)
+  crossing.update(site, data.size, 0, 36, 0, night, undefined, [boat])
+  const sub = { id: 2, x: tail.x, y: point(crossing, -12).y - 10.1, z: tail.z, radius: 2 }
+  for (const hulls of [[boat, sub], [sub, boat]]) {
+    const w = new WhaleWatch(0)
+    w.update(site, data.size, 0, 36, 0, night, undefined, hulls)
+    expect(w.clear).toBe(true)
+    expect(point(w, -12).y - sub.y).toBeGreaterThanOrEqual(10.49)
+    expect(point(w, 10).distanceTo(new THREE.Vector3(boat.x, boat.y, boat.z))).toBeGreaterThan(7.79)
+  }
+})
+
 it('keeps opaque skin under a crossing hull and opens the breath only in air', () => {
   const group = new THREE.Group(), family = new GreatWhales(data, group, true, sea)
   const site = family.site!, eye = new THREE.Vector3(site.x, 1, site.z)
