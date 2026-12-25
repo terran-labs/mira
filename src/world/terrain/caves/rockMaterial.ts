@@ -29,10 +29,14 @@ import { CAVE_MIN_EDGE, caveFillFollowsAccess } from './skyAccessParams'
 import { caveMinimumRadiance, doorwayInside, ownRockGlow } from './skyAccessNodes'
 import { POOL_SUN } from './sunReach'
 import { CAVE_LIGHT_HUE, caveAccessAt, caveOwnRockAt, caveThresholdAt } from '../../sky/terminatorNodes'
+import { type Reading, noiseInTurn } from './noiseInTurn'
 import { mouthBlendAt, mouthDamp, mouthEarthColour, mouthFieldNear, mouthSkyShare, mouthSurface, setMouthStoneProfile } from './mouthBlend'
 
 /** Skin weight where the clipmap takes over the entire surface. */
 export const OUTER_ROCK_ISO = 0.14
+
+/** What moves a cave wall's beds off level, and what breaks its joints, by (along the beds, up, across them). */
+const BED_NOISE: readonly Reading[] = [{ scale: [0.8, 0.55, 0.8] }, { scale: [0.44, 0.23, 0.51] }]
 
 /** Procedural cave-rock biome profile (#805). */
 export interface CaveRockBiomeProfile {
@@ -246,13 +250,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside)).toVar()
       // Procedural rock stratification, canyon banding, damp moss, mineral veins, and glacial frost (#805).
       If(inside.greaterThan(0.001), () => {
-        const weather = mx_noise_float(vec3(strike.mul(0.8), bedY.mul(0.55), cross.mul(0.8))).toVar()
+        const [weather, shear] = noiseInTurn(vec3(strike, bedY, cross), BED_NOISE, mx_noise_float)
         const chip = stoneGain.g.sub(0.92).toVar()
         const strataCoord = bedY.add(weather.mul(0.74)).add(chip.mul(0.51)).toVar()
         const bandBroad = sin(strataCoord.mul(1.8)).mul(0.5).add(0.5)
         const bandFine = sin(strataCoord.mul(7.1).add(weather.mul(3))).mul(0.5).add(0.5)
         // Mineral partings break off at crossing joints and healed patches.
-        const shear = mx_noise_float(vec3(strike.mul(0.44), cross.mul(0.51), bedY.mul(0.23))).toVar()
         const fracture = shear.mul(0.63).add(weather.mul(0.21)).add(chip.mul(0.15))
         const joint = abs(fract(strike.mul(0.28).add(bedY.mul(0.062)).add(fracture)).sub(0.5))
         const split = abs(fract(cross.mul(0.32).sub(bedY.mul(0.09)).sub(fracture)).sub(0.5))
