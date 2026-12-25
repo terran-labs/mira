@@ -191,8 +191,8 @@ export class ReefSchools {
           const at = level.at.array as Float32Array, ps = level.pose.array as Float32Array
           at[k] = this.spot.x; at[k + 1] = this.spot.y; at[k + 2] = this.spot.z; at[k + 3] = fish.scale
           ps[k] = pose.hx; ps[k + 1] = pose.hz; ps[k + 2] = Math.tan(pose.pitch)
-          // Tail beat: quicker for a fish that is moving faster, each on its own phase.
-          const beat = fish.phase + t * (2.2 + 1.6 * Math.min(1.5, pose.speed))
+          // Tail beat: quicker in a faster school, each on its own phase. Not by the fish's own speed: on a clock that counts from 1970 any change of rate throws the beat anywhere.
+          const beat = fish.phase + t * (2.2 + 1.6 * Math.min(1.5, school.speed))
           ps[k + 3] = beat - Math.floor(beat)
         }
       }

@@ -425,7 +425,7 @@ export class ReefDwellers {
       f.root.rotation.set(0.12 * wriggle, Math.atan2(-hz, hx) + 0.22 * wriggle, -0.2 * here.working, 'YZX')
       const j = f.joints
       j.body.scale.setScalar(1 + 0.02 * Math.sin(t * 1.9 + d.seed))
-      j.tail.rotation.set(0, (0.35 + 0.3 * here.working) * Math.sin(t * (7 + 6 * here.working) + d.seed), 0)
+      j.tail.rotation.set(0, 0.35 * (1 - here.working) * Math.sin(t * 7 + d.seed) + 0.65 * here.working * Math.sin(t * 13 + d.seed), 0)
       const flutter = (0.35 + 0.45 * here.working) * Math.sin(t * 19 + d.seed)
       j.finL.rotation.set(-flutter, 0.3, 0)
       j.finR.rotation.set(flutter, -0.3, 0)
@@ -523,7 +523,6 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
   const breath = Math.sin(t * 1.5 + d.seed)
   joints.mantle.scale.set(1 + 0.05 * breath, 1 + 0.07 * breath, 1 + 0.07 * breath)
   joints.mantle.rotation.set(0, 0, 0.2 * tuck)
-  const stride = 0.6 + 1.6 * Math.min(1, pose.speed / 0.35)
   // The arm that lifts: one at a time, a different one each slot, only while at home.
   const slot = Math.floor(t / 13), inSlot = (t - slot * 13) / 5
   const lifted = Math.floor(draw(d.seed, slot, 77) * 8)
@@ -532,7 +531,7 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
   const open = 1 - tuck
   for (let k = 0; k < 8; k++) {
     const theta = (k + 0.5) * Math.PI / 4
-    const phase = t * stride + k * 0.8 + d.seed
+    const phase = t * 1.9 + k * 0.8 + d.seed
     const up = k === lifted ? lift : 0
     // Neighbouring arms curl opposite ways, so the eight lie like a rosette, not like spokes.
     const side = k % 2 ? 1 : -1
