@@ -46,6 +46,7 @@ export const MEET = {
   chime: { planet: 'volcanic', lives: 'A Chime stands' },
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
   waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
+  goat: { planet: 'alpine', lives: 'Mountain goats live' },
 } as const satisfies Record<string, MeetEntry>
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]

@@ -24,6 +24,7 @@ import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { VOLCANIC_CAST } from './volcanicFauna'
 import { gardenerSteps } from './waft/garden'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
+import { MOUNTAIN_GOATS_CAST, type MountainGoatsHandle } from './worldFauna/goats'
 
 export interface CastMember {
   update(seconds: number): void
@@ -44,7 +45,7 @@ export interface CastFamily {
 /** Every family, in mount order. A new family adds its import above and one entry here. The ice animals come after the Yeti
  * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
+  ALPINE_FAUNA_RECIPE, MOUNTAIN_GOATS_CAST, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
   CHIME_CAST,
   { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps },
   TROPIC_SEA_FAMILY,
@@ -57,6 +58,8 @@ export interface CastHandle extends CastMember {
   readonly alpine?: WorldFaunaHandle
   /** Glacial's Yeti family and polar bears when they are mounted (#1012), for tools. */
   readonly glacial?: GlacialResidentsHandle
+  /** Alpine's mountain goats when they are mounted (#820): their bands wear the trails on the hillside. */
+  readonly goats?: MountainGoatsHandle
   /** The first view, and which family lives in it (#863), for tools and tests. */
   readonly arrival: Arrival
   whereabouts(animal: string, t: number): Whereabouts | undefined
@@ -97,7 +100,7 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
   const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear, ctx.plants)
   let here: WorldFaunaContext = { ...ctx, arrival }
   const mounted = new Map<CastFamily, CastMember>()
-  let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined, whole = false
+  let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined, goats: MountainGoatsHandle | undefined, whole = false
   const turn = (family: CastFamily) => family === GLACIAL_RESIDENTS_RECIPE ? 1e9 : family.arrival ?? 0
   try {
     for (const family of suited.slice().sort((a, b) => turn(b) - turn(a))) {
@@ -106,6 +109,7 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
         const made = family.create(here), member = Symbol.iterator in made ? yield* made : made
         mounted.set(family, member)
         if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
+        if (family === MOUNTAIN_GOATS_CAST) goats = member as MountainGoatsHandle
         if (family === GLACIAL_RESIDENTS_RECIPE) here = besideResidents(here, glacial = member as GlacialResidentsHandle)
       } catch (error) {
         console.error(`[cast] ${family.id} failed to mount`, error)
@@ -118,7 +122,7 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
   const living = suited.filter(family => mounted.has(family)), ids = living.map(family => family.id), members = living.map(family => mounted.get(family)!)
   if (!members.length) return undefined
   return {
-    ids, alpine, glacial, arrival,
+    ids, alpine, glacial, goats, arrival,
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
     dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
     whereabouts(animal, t) {

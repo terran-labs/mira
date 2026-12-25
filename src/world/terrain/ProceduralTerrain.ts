@@ -20,7 +20,7 @@ import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
 import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
-import type { RAPIER } from '../../core/physics'
+import { FIXED_DT, type RAPIER } from '../../core/physics'
 import { glacialGroves, scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField, GroundReader } from './clipmapField'
@@ -124,6 +124,8 @@ import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
 import { FIRE_BANK_MARGIN, fireSiteSteps } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
+import { GoatTrails } from './goatTrails/GoatTrails'
+import { openGround } from './openGround'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
 import { plantedSolidWithin } from './plantedSolids'
@@ -276,6 +278,7 @@ export class ProceduralTerrain implements Terrain {
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    look.setBenchGround(this.data)
     this.syncFireHistory()
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
@@ -312,6 +315,9 @@ export class ProceduralTerrain implements Terrain {
   private lodSystem!: System
   private wasRound = false
   private cameraLed = false
+  /** How much of the next physics step has passed in this picture, 0 to 1, and the time the animals have in it, seconds. */
+  private share = 0
+  private animalsAt = -Infinity
   private followCamera: () => void = () => {}
   private skyMesh: AlienSkyMesh | null = null
   private sunLight: THREE.DirectionalLight | null = null
@@ -323,12 +329,19 @@ export class ProceduralTerrain implements Terrain {
    * Call once per frame after the camera has moved (register a system after the camera's).
    * The round planet, levels of detail and horizon culling are all measured from the
    * camera, so doing them before it moves would draw the world one frame behind it.
+   * `share` is how much of the next physics step has passed: the game's time stands still between two of those, and an animal that goes by that alone
+   * stops in every sixth picture at 60 a second, beside vehicles that do not (#820). A picture drawn again, for a capture, keeps what it had.
    */
-  afterCamera(): void {
+  afterCamera(share = this.share): void {
     this.cameraLed = true
+    this.share = share
     this.followCamera()
     this.volcanics.afterCamera()
-    this.fauna?.update(this.game.time)
+    // After a pause or a stall the game drops what it had of a step: the animals wait for it then, and never go back by that little.
+    const at = this.game.time + share * FIXED_DT
+    if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
+    this.fauna?.update(this.animalsAt)
+    this.goatTrails.update(this.fauna?.goats?.bands(), this.game.camera)
   }
   private fauna?: CastHandle
   /**
@@ -417,6 +430,7 @@ export class ProceduralTerrain implements Terrain {
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: this.faunaGround,
+      open: openGround(this.data, [this.marsRocks, this.outcroppings, this.lakeFloor]),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       garden: this.grottos,
@@ -433,7 +447,11 @@ export class ProceduralTerrain implements Terrain {
     // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
     const shores = this.fauna?.glacial?.plans.shores
     if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.faunaSteps()
+    // Before the cover replants, so the grass leaves the new trails bare in one pass.
+    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera)
   }
+  /** Worn paths where the mountain goats walk (#820): a look, and bare ground for the cover. */
+  private goatTrails!: GoatTrails
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private volcanics!: Volcanics
   private trees!: Trees
@@ -579,6 +597,7 @@ export class ProceduralTerrain implements Terrain {
     this.lightLake()
     yield
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setBenchGround(this.data)
     this.syncFireHistory()
     yield
     this.meshes = yield* this.meshSteps(true)
@@ -895,12 +914,16 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
     yield
+    this.goatTrails = new GoatTrails(game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
+    this.goatTrails.update(this.fauna?.goats?.bands(), game.camera)
+    yield
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),
       this.look,
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
+      () => this.goatTrails.map,
     ), 'Ground cover')
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = () => {
@@ -952,6 +975,7 @@ export class ProceduralTerrain implements Terrain {
         this.ensureWaterLevelMap()
         this.tropicFlora.rebuild()
       }
+      if (id.startsWith('zones.')) this.goatTrails.snowMoved()
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       this.queueRebuild()
@@ -1406,6 +1430,13 @@ export class ProceduralTerrain implements Terrain {
     return classifySurface(q)
   }
 
+  /** The share of snow drawn at (x, z), 0 to 1, by the rules surfaceAt reads. */
+  private snowAt(x: number, z: number): number {
+    this.surfaceQuery.snowCover = 0
+    this.surfaceAt(x, z)
+    return this.surfaceQuery.snowCover ?? 0
+  }
+
   /**
    * While true, a change of world rebuilds in slices across frames instead of in one go, with
    * the heights generated off the main thread. The shell sets it while the galaxy covers the
@@ -1655,6 +1686,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setBenchGround(this.data)
     this.syncFireHistory()
     if (this.clip) {
       const nextMask = realHoleState(this.data) ? this.clip.holeMask : null
@@ -1695,6 +1727,7 @@ export class ProceduralTerrain implements Terrain {
       this.clip?.look.setSummit(this.summitHeight())
       this.clip?.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
       this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+      this.clip?.look.setBenchGround(this.data)
       for (const _ of this.meshes.updateSteps(this.data)) { yield; if (superseded()) return }
     } else {
       const spanStart = longFrames.start()
@@ -2999,6 +3032,7 @@ export class ProceduralTerrain implements Terrain {
     this.fireFlora?.dispose()
     this.fauna?.dispose()
     this.fauna = undefined
+    this.goatTrails?.dispose()
     this.unsubscribe?.()
     this.unsubscribeSeaLevel?.()
     releaseFireHistory(this)

@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
+  alpineAscent, alpineGeomorph, alpineGranite, alpineShelves, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { floraLivingArrival } from '../../../shared/livingArrivalParams'
@@ -206,6 +206,8 @@ export interface TerrainSettings {
   alpineRevision?: number
   /** 1: stream-power and glacial geomorphology over the Alpine mountains (#807, alpineGeomorph.ts). */
   alpineGeomorph?: number
+  /** 1: drivable granite shelves on the ordinary hillsides (#820, alpineGeo/shelves.ts). */
+  alpineShelves?: number
   /** 1: steep river reaches cut into the rock, with shoulders (#816, carveRiverChannelV2 in lava.ts). */
   alpineRiverBanks?: number
   macroShapes: number
@@ -279,6 +281,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   alpineRelief,
   alpineRevision: alpineRevisionParam,
   alpineGeomorph,
+  alpineShelves,
   alpineRiverBanks,
   macroShapes,
   riverSeating,
@@ -360,6 +363,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     alpineRelief: alpineRelief.def.default,
     alpineRevision: alpineRevisionParam.def.default,
     alpineGeomorph: alpineGeomorph.def.default,
+    alpineShelves: alpineShelves.def.default,
     alpineRiverBanks: alpineRiverBanks.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
@@ -408,6 +412,7 @@ export function currentTerrainSettings(): TerrainSettings {
     alpineRelief: alpineRelief.value,
     alpineRevision: alpineRevisionParam.value,
     alpineGeomorph: alpineGeomorph.value,
+    alpineShelves: alpineShelves.value,
     alpineRiverBanks: alpineRiverBanks.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,

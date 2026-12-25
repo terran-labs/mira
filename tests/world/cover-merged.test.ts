@@ -8,6 +8,7 @@ import { COVER_LEVELS, GroundCover, MergedCover } from '../../src/world/terrain/
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { terrainBenchGround } from '../../shared/previewParams'
 
 interface BatchView { shown: boolean; drawn: number; room: number; originArr: Float32Array; paramArr: Float32Array; tintArr: Float32Array; groundArr: Float32Array; mesh: THREE.Mesh }
 interface LayerView { kind: string; allBatches: BatchView[]; visible: boolean }
@@ -83,6 +84,36 @@ describe('merged ground cover draw', () => {
         } finally { fresh.dispose() }
       }
     } finally { cover.dispose() }
+  }, 30_000)
+
+  // #820: the shelf ground setting made the grass again with a new material, so its shader was built in view.
+  it('follows the shelf ground setting with the mesh and material it has, and ends as a fresh start would', () => {
+    const x = pad.x - pad.dirZ * 45, z = pad.z + pad.dirX * 45, y = sampler.heightAt(x, z)
+    const path = new Float32Array([x - 30, z, y, 8, x, z, y, 8, x + 30, z, y, 8])
+    const onLedge = new HeightSampler({ ...data, goatLedges: [{ x, z, y, length: 60, width: 16, approachWidth: 0, path, approachStart: 3 }] })
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(x, 0, z)
+    const make = () => {
+      const cover = new GroundCover(new THREE.Scene(), onLedge, camera, () => 1, null, undefined, true)
+      cover.setLevel(2)
+      cover.sliceMs = Infinity
+      cover.update()
+      return cover
+    }
+    const plants = (cover: GroundCover) => plantsOf((cover as unknown as { layers: LayerView[] }).layers.filter((l) => l.kind !== 'motes').flatMap((l) => l.allBatches))
+    const was = terrainBenchGround.value, cover = make()
+    try {
+      const mesh = cover.mergedDraw!.mesh, material = mesh.material, painted = plants(cover)
+      for (const value of [0.95, 0, 1]) {
+        terrainBenchGround.value = value
+        cover.update()
+        expect(cover.mergedDraw!.mesh).toBe(mesh)
+        expect(mesh.material).toBe(material)
+        const fresh = make()
+        try { expect(plants(cover)).toEqual(plants(fresh)) } finally { fresh.dispose() }
+        if (value === 0) expect(plants(cover)).not.toEqual(painted)
+      }
+    } finally { terrainBenchGround.value = was; cover.dispose() }
   }, 30_000)
 
   // Behind the Applying cover it is all planted there: spread out, it thickened in view once the

@@ -29,6 +29,7 @@ import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
+import { footShade, shadeGeometry } from '../groundShade'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
@@ -165,29 +166,6 @@ const SMALL = [
   [['Beaver on the bank','beaver',0x19f27,.59]],
 ] as const
 
-// A soft patch of shade that travels under a walking animal.
-function shadeGeometry() {
-  const points: number[] = [], colors: number[] = [], indices: number[] = []
-  const rings = 4, segments = 16
-  for (let i = 0; i <= rings; i++) {
-    const r = i/rings
-    for (let j = 0; j < segments; j++) {
-      const a = j*Math.PI*2/segments
-      points.push(r*Math.cos(a),0,r*Math.sin(a))
-      colors.push(.037,.023,.013,.3*(1-r*r)**2)
-      if (i) {
-        const n = segments*i+j, next = segments*i+(j+1)%segments
-        indices.push(n-segments,next,n,next,n-segments,next-segments)
-      }
-    }
-  }
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
-  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
-  geometry.setIndex(indices)
-  return geometry
-}
-
 /** How near a small animal of this group has to have a quiet visitor to walk over to them, metres: the cottontails, then the rest. */
 const smallFar = (group: number) => group === 0 ? 9.5 : 7.5
 
@@ -266,6 +244,8 @@ export interface WorldFaunaContext {
   sampler: HeightSampler
   liquidHeightAt: Ground
   clear?: (x: number, z: number, radius: number) => boolean
+  /** `clear`, and off the whole of every cliff rather than the circle in its middle that bots steer round (terrain/openGround.ts): for animals that live among them. */
+  open?: (x: number, z: number, radius: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
   /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */
@@ -355,9 +335,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
-  const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
-    vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
-  }),mobile)
+  const shadeMaterial = footShade(mobile)
   const herd: Deer[] = [], small: Small[] = [], ripples: THREE.Mesh[] = []
   partial.drop = () => {
     group.removeFromParent()

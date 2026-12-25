@@ -42,7 +42,7 @@ describe('the link', () => {
     ({ terrain: { size: 2048, wrapSize: 2048, meetStart }, opens, setHour: hour => hours.push(hour) })
 
   it('does nothing when it names nobody it knows, and says so quietly', () => {
-    for (const query of ['planet=ice', 'planet=ice&meet=goat', 'meet=']) {
+    for (const query of ['planet=ice', 'planet=ice&meet=nobody', 'meet=']) {
       const lines: string[] = [], hours: number[] = [], saved = vi.fn(() => true), ask = vi.fn(() => start)
       const link = readLinkStart(new URLSearchParams(query), line => lines.push(line))
       expect(link.asks).toBe(false)
@@ -51,9 +51,10 @@ describe('the link', () => {
       expect(link.take(world(ask, hours))).toBeUndefined()
       expect(ask).not.toHaveBeenCalled()
       expect(hours).toEqual([])
-      expect(lines.length).toBe(query.includes('goat') ? 1 : 0)
+      expect(lines.length).toBe(query.includes('nobody') ? 1 : 0)
     }
-    expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => undefined))).toBeUndefined()
+    // An animal it does know, in a world where none lives: the pad, as if nobody had been named.
+    for (const query of ['meet=yeti', 'planet=ice&meet=goat', 'planet=alpine&meet=yeti']) expect(readLinkStart(new URLSearchParams(query), () => {}).take(world(() => undefined)), query).toBeUndefined()
   })
 
   it('opens beside them on a first visit, and a reload stands where the player drove to with the ordinary camera', () => {

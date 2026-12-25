@@ -37,6 +37,8 @@ export const CREATURE_PLANS = {
   mireWaft: 6,
   fireChime: 8,
 } as const
+/** The most goat bands a world can hold, and the goats in each (worldFauna/goatHabitat.ts). */
+export const GOAT_BANDS_MAX = 8, GOATS_PER_BAND = 4
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
 export const BEAR_GROUPS: readonly number[] = [3, 1]
@@ -49,7 +51,9 @@ export const BEAR_GROUPS: readonly number[] = [3, 1]
 export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> = {
   // The Sierra's mule deer: one family, a doe, her fawn and a buck.
   [CREATURE_PLANS.sierraDeer]: [3],
-  // The mountain goats (#820) have their key and no shape yet: no world has any, so their records are refused.
+  // Mountain goats (#820): as many bands as a world may ask for. One with fewer ignores a record
+  // for a band it does not have, as it does any trip it cannot build.
+  [CREATURE_PLANS.alpineGoats]: Array.from({ length: GOAT_BANDS_MAX }, () => GOATS_PER_BAND),
   // Glacial's Yeti family (#1012): ten walk in file; the smallest rides and has no round of its own.
   [CREATURE_PLANS.glacialYeti]: [YETI_WALKERS],
   // Glacial's polar bears (#1012): a mother with two cubs, and a lone bear.
@@ -79,6 +83,14 @@ export const GOAT_TRIP_MAX = 90
  * another: this many trips may follow one another, for this many seconds in all.
  */
 export const CREATURE_CHAIN_MOST = 6, CREATURE_CHAIN_SECONDS = 180
+/**
+ * Whether a trip may follow those that led to it, oldest first. The room answers by this, and a client asks it before it
+ * offers one: the room refuses in silence, and a goat that stood on for a refused one would stand on that screen alone.
+ */
+export const creatureFollows = (chain: readonly Pick<CreatureEvent, 'start' | 'end'>[], e: Pick<CreatureEvent, 'start' | 'end' | 'after'>): boolean => {
+  const last = chain[chain.length - 1]
+  return last !== undefined && e.after === last.start && e.start < last.end && chain.length < CREATURE_CHAIN_MOST && e.end - chain[0].start <= CREATURE_CHAIN_SECONDS
+}
 /**
  * Live trips one person or bot may hold at once. More than one because a vehicle passing a
  * family close and fast makes each of them step aside (three deer in the Sierra, and up to six of

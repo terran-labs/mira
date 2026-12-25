@@ -192,6 +192,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
   'fauna.residentNear': [0, 0, 8, 16, 20, 26],
   'fauna.residentMid': [14, 20, 32, 55, 70, 90],
+  // Mountain goats of the nearest band (issue 820): fewer goats at the lowest levels, never plainer ones.
+  'fauna.goatsDrawn': [2, 3, 4, 4, 4, 4],
   // The Badlands' plants (#864, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
   'flora.badlandsTriangles': [12000, 18000, 45000, 85000, 130000, 180000],
   'flora.badlandsReach': [0.5, 0.6, 0.8, 1, 1.15, 1.3],
@@ -344,6 +346,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
   // level builds nothing.
   'terrain.sierraShoreStones': [0.3, 0.5, 0.75, D, D, D],
+  // Bench ground on granite shelves and goat ledges (#820, src/world/terrain/alpineGeo/benchGround.ts):
+  // one texture read and a few noise lookups on Alpine ground near a bench. Off at Minimal and Low;
+  // a uniform, so a change of level builds nothing.
+  'terrain.benchGround': [0, 0, D, D, D, D],
   'terrain.sierraShoreNear': [15, 25, 40, D, D, D],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
