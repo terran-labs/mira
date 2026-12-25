@@ -231,6 +231,13 @@ export class Arrival {
     return { near, far: Math.max(near + SMALL_SPAN, Math.min(FURTHEST, MADE_OUT * size, drawn - BEHIND)) }
   }
 
+  /** How many points long something of `long` metres would be there in the first picture if nothing hid it, or 0 outside the picture. Costs next to nothing: ask it before `points`. */
+  framed(x: number, z: number, long: number): number {
+    const { data, hx, hz } = this
+    const dx = wrapDelta(this.x - hx * BEHIND, x, data.size), dz = wrapDelta(this.z - hz * BEHIND, z, data.size), ahead = dx * hx + dz * hz, side = dz * hx - dx * hz
+    return ahead < BEHIND || (side < 0 ? -side : side) > UPRIGHT * ahead ? 0 : POINTS * long / ahead
+  }
+
   /**
    * How many points long something of `long` metres is in the first picture of a phone held upright, `up` metres over the ground at a
    * point, or 0 where the edge of the picture, the vehicle, anything built or grown, or the ground hides it.

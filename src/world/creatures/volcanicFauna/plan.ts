@@ -1,3 +1,4 @@
+import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
@@ -33,7 +34,8 @@ const ABREAST = 3.55
  */
 const NEAR_BANKS = [HALF_BANK, 4, 2.5], NEAR_ROOM = 3.6
 /** The furthest from the start such a bank may be, metres, and how long one of them has to look in that picture, points. */
-const NEAR_FAR = 38, NEAR_POINTS = 20
+export const NEAR_FAR = 38
+const NEAR_POINTS = 20
 /** Where the three of them walk, from the middle of the herd: ahead, to the side, and how large each is. */
 const HERD = [[1.95, 0, 1], [-1.1, -2.16, .91], [-.86, 2.22, .83]] as const
 
@@ -55,17 +57,21 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
     }
     return !clear || clear(p.x, p.z, room)
   }
+  // The same for the first picture. Of a world's 1500 plants only these can touch a walk there, and a leg asks each one it is given.
+  const nearby = arrival && plantClearance(size, plants.filter(p => square(wrapDelta(arrival.x, p.x, size)) + square(wrapDelta(arrival.z, p.z, size))
+    < square(NEAR_FAR + HALF_BANK + NEAR_ROOM + 1 + p.reach)), 'reach')
   const dry = (x: number, z: number, y: number) => y > lavaSurfaceAt(data.lava, x, z, sea) + .75
   const safe = (a: Point, b: Point, offRoad?: number, inView = false, room = margin) => {
     const length = Math.sqrt(distance2(a, b)), hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
-    if (!growing.leg(a.x, a.z, b.x, b.z, room)) return false
+    // So much free round every point of the walk is room enough past its ends. The older homes keep as much again there, and stay where they are.
+    const close = room < margin, at = (on: number) => allowed({ x: a.x + hx * on, z: a.z + hz * on }, offRoad, inView, room)
+    if (close && !(at(0) && at(length))) return false
+    if (!(close ? nearby! : growing).leg(a.x, a.z, b.x, b.z, room)) return false
     // Every metre along the bank, and as near as makes no difference across it.
     const rows = Math.ceil(2 * room), apart = 2 * room / rows, previous = new Float64Array(rows + 1)
     for (let i = -room; i <= length + room; i++) {
       const x = a.x + hx * i, z = a.z + hz * i
-      // So much free round every point of the walk is room enough past its ends. The older homes keep as much again there, and stay where they are.
-      const on = room < margin ? Math.max(0, Math.min(length, i)) : i
-      if (!allowed({ x: a.x + hx * on, z: a.z + hz * on }, offRoad, inView, room)) return false
+      if (!(close && (i <= 0 || i >= length)) && !at(i)) return false
       let last = 0
       for (let row = 0; row <= rows; row++) {
         const j = row * apart - room, px = x - hz * j, pz = z + hx * j, y = land(px, pz)
@@ -86,17 +92,20 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
     }
   }
   // One of them at least is seen from the start at both ends of the walk, where they rest longest, and somewhere between.
-  const watched = (a: Point, b: Point) => {
+  const seen = (a: Point, b: Point, k: number, inSight: boolean) => {
     const long = Math.sqrt(distance2(a, b)), hx = (b.x - a.x) / long, hz = (b.z - a.z) / long
-    const seen = (k: number) => HERD.some(([along, side, scale]) => arrival!.points(
-      a.x + hx * (long * k / 4 + along) - hz * side, a.z + hz * (long * k / 4 + along) + hx * side, TORTOISE_SIZE * scale, .6 * scale) >= NEAR_POINTS)
-    return seen(0) && seen(4) && (seen(2) || seen(1) || seen(3))
+    return HERD.some(([along, side, scale]) => {
+      const x = a.x + hx * (long * k / 4 + along) - hz * side, z = a.z + hz * (long * k / 4 + along) + hx * side
+      return arrival!.framed(x, z, TORTOISE_SIZE * scale) >= NEAR_POINTS && (!inSight || arrival!.points(x, z, TORTOISE_SIZE * scale, .6 * scale) > 0)
+    })
   }
   for (const half of NEAR_BANKS) {
     const near = arrival?.beside('basalt tortoises', { far: NEAR_FAR, room: half + 3, pace: 1.5 }, (x, z) => {
       for (const [dx, dz] of compass.slice(0, 4)) {
         const a = { x: x - dx * half, z: z - dz * half }, b = { x: x + dx * half, z: z + dz * half }
-        if (safe(a, b, offRoad, true, NEAR_ROOM) && watched(a, b)) return [a, b] as [Point, Point]
+        // The cheap question first: large enough in the picture at both ends, whatever may stand in front.
+        if (!seen(a, b, 0, false) || !seen(a, b, 4, false) || !safe(a, b, offRoad, true, NEAR_ROOM)) continue
+        if (seen(a, b, 0, true) && seen(a, b, 4, true) && [2, 1, 3].some(k => seen(a, b, k, true))) return [a, b] as [Point, Point]
       }
     })
     if (near) return near
