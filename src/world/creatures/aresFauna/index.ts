@@ -101,15 +101,15 @@ function firstPlan(data: TerrainData, world: AresWorld, arrival: Arrival, clear:
     }
     return room
   }
-  const ask = { size: SKIMMER_SIZE, room: ARES_SMALL, drawn: 90, clear: 28, tries: 110 }, name = 'tumblers and skimmers'
-  // The best so far first, and the nearer of two alike.
+  const ask = { size: SKIMMER_SIZE, room: ARES_SMALL, drawn: 90, clear: 28, tries: 180 }, name = 'tumblers and skimmers'
+  // The best so far first: of two alike the nearer, or the wider where the circles are drawn in much.
   const found: { place: ArrivalPlace; plan: AresPlan; rank: number }[] = []
   const whole = arrival.settle(name, ask, place => {
-    const site = smallSite(ground, sky, place.x, place.z, room(place.x, place.z)), plan = site && planAres(world, arrival, site)
+    const site = smallSite(ground, sky, place.x, place.z, room), plan = site && planAres(world, arrival, site)
     if (!plan) return
     const full = plan.wide === SMALL_WIDE
     if (plan.dune && full) return plan
-    const rank = plan.dune && plan.wide >= .85 * SMALL_WIDE ? 3 : full ? 2 : plan.dune ? 1 : 0
+    const share = plan.wide / SMALL_WIDE, rank = plan.dune && share >= .85 ? 3 : full ? 2 : (plan.dune ? 1 : 0) + Math.min(.99, share)
     if (!found.length || rank > found[0].rank) found.unshift({ place, plan, rank })
   })
   return whole ?? (found.length ? arrival.settle(name, ask, () => found[0].plan, [found[0].place]) : undefined)
