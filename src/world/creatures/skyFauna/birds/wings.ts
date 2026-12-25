@@ -6,7 +6,7 @@ import type { BirdPose } from './types'
 
 const V = (x: number, y: number, z = 0) => new Vector3(x, y, z)
 const shoulder = .076, height = .032
-const elbowAt = .235, wristAt = .52
+const rootAt = .035, elbowAt = .235, wristAt = .52
 const quill = color(0x190f18)
 
 /** The bones carry the leading edge. The secondaries lie across the fold,
@@ -78,6 +78,14 @@ export function wing(body: Group, side: number, plum: Plumage) {
     hand.scale.set((1 - .948 * pack - .2 * bend) * (1 - .32 * recovery + .08 * press), 1 - .85 * pack, length)
   }
 
+  // A single curve crosses both joints. The three detail levels
+  // sample it at different densities, including the same endpoints.
+  function edge(t: number, k: 0 | 1) {
+    const u = (t-rootAt) / (plum.split-rootAt), v = 1-u
+    const [a,b,c,d] = plum.outline
+    return v*v*v*a[k] + 3*u*v*v*b[k] + 3*u*u*v*c[k] + u*u*u*d[k]
+  }
+
   // The web and the inner flight feathers ride on the upper arm. They
   // bridge the narrow socket from the front of the breast to the rump.
   function tertials(ctx: Coat) {
@@ -90,9 +98,13 @@ export function wing(body: Group, side: number, plum: Plumage) {
       const far = [[back,.035,0,.012,.197],[front,.038,0,.015,.19]]
       s.loft(tier === 2 ? far : rows, (v,top,f) => {
         v.z += side*.176
-        v.y += .012*(1-side*f)
+        const t = Math.max(rootAt, (side*v.z-shoulder)/reach)
         const chord = (front-v.x)/(front-back)
-        return plum.wing((side*v.z-shoulder)/reach,chord,top).multiplyScalar(1-.13*chord)
+        // Follow the same two curves out to the first secondaries.
+        // The flat ends of a rectangular web leave a step on both edges.
+        v.x = edge(t,0)*(1-chord) + edge(t,1)*chord
+        v.y += .012*(1-side*f)
+        return plum.wing(t,chord,top).multiplyScalar(1-.13*chord)
       },{ rings: [10,6,3][tier], steps: 1, fixedUp: [0,1,0] })
     })
   }
@@ -100,19 +112,12 @@ export function wing(body: Group, side: number, plum: Plumage) {
   function draw(s: Sculpt, tier: Tier) {
     const { outline, split, tips } = plum
     const axis: [number, number, number] = [-side, 0, 0]
-    const stations = [.035, elbowAt, wristAt, split]
+    const stations = [rootAt, elbowAt, wristAt, split]
     // The pointed wing has no separated fingers. Spend those distant
     // triangles on the long curve from the wrist to its single tip.
     const far = tips.length ? [1,1,1] : [1,2,3]
     const cuts = tier === 2 ? far : tier ? [2,3,3] : [5,6,6]
     const rows: number[][] = [], centers: number[] = []
-    // A single curve crosses both joints. The three detail levels
-    // sample it at different densities, including the same endpoints.
-    function edge(t: number, k: 0 | 1) {
-      const u = (t-stations[0]) / (split-stations[0]), v = 1-u
-      const [a,b,c,d] = outline
-      return v*v*v*a[k] + 3*u*v*v*b[k] + 3*u*u*v*c[k] + u*u*u*d[k]
-    }
     for (let i = 0; i < 3; i++) {
       for (let j = i ? 1 : 0; j <= cuts[i]; j++) {
         const u = j / cuts[i], t = stations[i] + (stations[i+1] - stations[i]) * u

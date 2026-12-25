@@ -62,12 +62,12 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
     // Tuck the toes into the flank. Carry them with the breast while
     // they are up, then reach for the perch as the tail brakes.
     const tucked = 1 - down
-    goal.at.set(-.14*tucked + .113*reach + .048*step,
-      -.25 + (.214 + body.position.y)*tucked + .012*reach + .027*Math.max(0,step), z*(1-.22*tucked))
+    goal.at.set(-.134*tucked + .113*reach + .048*step,
+      -.25 + (.226 + body.position.y)*tucked + .012*reach + .027*Math.max(0,step), z*(1-.25*tucked))
     goal.turn.setFromAxisAngle(across, -3.17*tucked - .12*reach)
     goal.pole.set(-down, 1-down, 0)
     solveLimb(limb, root, spec, goal)
-    foot.scale.set(.63 + .37*down - .26*p.grip, .58 + .42*p.grip, .75 + .25*down)
+    foot.scale.set(.51 + .49*down - .26*p.grip, .58 + .42*p.grip, .69 + .31*down)
   }
   return { hold, socket, draw, move }
 }
