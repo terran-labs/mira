@@ -84,8 +84,9 @@ export function aresKeepOut(data: TerrainData, extra?: (x: number, z: number, ra
 
 /**
  * The small playground in the first view, or nothing where none fits. The ground is asked for what the animals use: the tumblers' disc
- * open to roll on, and the skimmers' reach round it off every pad's level ground, every verge and the way ahead. The nearest place that
- * holds the skimmers' full circles is taken, with a dune if there is one; only a start without such a place has them drawn in.
+ * open to roll on, and the skimmers' reach round it off every pad's level ground, every verge and the way ahead. The pile at the foot
+ * of a dune is worth more than a little width of flight (the lane lead, 24 December 2026), so the order is: a dune with full circles, a
+ * dune with circles drawn in by up to 15 percent, full circles without a dune, and then whatever holds them drawn in further.
  */
 function firstPlan(data: TerrainData, world: AresWorld, arrival: Arrival, clear: (x: number, z: number, radius: number) => boolean = () => true): AresPlan | undefined {
   const ground = { ...world, clear: (x: number, z: number, r: number) => arrival.open(x, z, r) && clear(x, z, r) }, sky = { ...world, clear }
@@ -101,13 +102,14 @@ function firstPlan(data: TerrainData, world: AresWorld, arrival: Arrival, clear:
     return room
   }
   const ask = { size: SKIMMER_SIZE, room: ARES_SMALL, drawn: 90, clear: 28, tries: 110 }, name = 'tumblers and skimmers'
-  // The best so far first: whole circles before a dune, and the nearer of two alike.
+  // The best so far first, and the nearer of two alike.
   const found: { place: ArrivalPlace; plan: AresPlan; rank: number }[] = []
   const whole = arrival.settle(name, ask, place => {
     const site = smallSite(ground, sky, place.x, place.z, room(place.x, place.z)), plan = site && planAres(world, arrival, site)
     if (!plan) return
-    const rank = (plan.wide === SMALL_WIDE ? 2 : 0) + (plan.dune ? 1 : 0)
-    if (rank === 3) return plan
+    const full = plan.wide === SMALL_WIDE
+    if (plan.dune && full) return plan
+    const rank = plan.dune && plan.wide >= .85 * SMALL_WIDE ? 3 : full ? 2 : plan.dune ? 1 : 0
     if (!found.length || rank > found[0].rank) found.unshift({ place, plan, rank })
   })
   return whole ?? (found.length ? arrival.settle(name, ask, () => found[0].plan, [found[0].place]) : undefined)
