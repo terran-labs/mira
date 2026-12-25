@@ -16,8 +16,8 @@ export function capeColor(body: string): T.Color {
 // Tuck the open ends inside the ceramic neck ring, above the moving socket.
 const COLLAR = { y: .465, z: .005, radiusX: .106, radiusZ: .102, halfArc: 2.13 }
 const DETAIL = [
-  { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10, sleeveRadius: .102 },
-  { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6, sleeveRadius: .116 },
+  { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10, sleeveRadius: .102, frontZ: -.080 },
+  { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6, sleeveRadius: .116, frontZ: -.145 },
 ] as const
 
 // Only the broad upper half of the sleeve can lift the yoke. Work in the
@@ -238,7 +238,7 @@ export class ReyDrape {
   }
 
   private writeCape(speed: number, gather: number, follow?: ReyStopMotion): void {
-    const { width, shoulder, drop, sleeveRadius } = this.detail
+    const { width, shoulder, drop, sleeveRadius, frontZ } = this.detail
     upperSleeve(this.leftSleeve, this.rig.leftArm)
     upperSleeve(this.rightSleeve, this.rig.rightArm)
     const columns = width + 1
@@ -272,6 +272,9 @@ export class ReyDrape {
       const shoulderX = 0.30 * u
       const shoulderY = 0.37 - 0.026 * edge - .026 * fallOverArm
       const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow - .048 * fallOverArm
+      // With only three strips the straight edge cuts across the curve.
+      // Carry that edge farther forward while keeping the clasp tucked in.
+      const turnZ = lerp(shoulderZ - .055, frontZ, wrap)
       for (let row = 0; row <= shoulder; row++) {
         const index = row * columns + col
         const t = row / shoulder
@@ -291,7 +294,7 @@ export class ReyDrape {
           cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t) + .019 * u * lip + .016 * u * over,
           cubic(COLLAR.y, .481 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat
             + (.022 - .012 * amount) * ridge - .014 * lip - .047 * over,
-          cubic(rootZ, lerp(rootZ + .045, -.112, wrap), lerp(shoulderZ - .055, -.080, wrap), shoulderZ, t)
+          cubic(rootZ, lerp(rootZ + .045, -.112, wrap), turnZ, shoulderZ, t)
             + pleat * (1 - 1.45 * wrap * roll))
         // Protect the whole shoulder panel. The wider triangles at middle
         // detail need extra room where the cloth spans the curve.
