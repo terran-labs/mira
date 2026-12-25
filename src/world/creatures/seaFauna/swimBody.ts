@@ -115,8 +115,12 @@ function section(rows: number[][], at: number) {
 
 type Detail = [around: number, steps: number, spans: number]
 interface SwimOptions {
+  /** Broad coat tones when the patterned skin is out of range. */
+  farPaint?: Paint
   /** Local coordinates for detail on the near skin. */
   nearUV?: (x: number, y: number, z: number) => [number, number]
+  /** Keep these coordinates where the largest markings still span several pixels. */
+  middleUV?: boolean
   /** Tilt cross sections to follow a curved centreline, e.g. the grazer's lower lip. */
   pitch?: (x: number, y: number) => number
   flank?: (x: number) => number
@@ -137,6 +141,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
   if (options.flex) bones.push(options.flex.bone)
   for (const fin of fins) if (fin.arm && fin.tip) bones.push(fin.arm, fin.tip)
   const build = (around: number, steps: number, spans: number, level: number) => {
+    const coat = level === 2 && options.farPaint ? options.farPaint : paint
     const positions: number[] = [], colors: number[] = [], slots: number[] = [], weights: number[] = [], indices: number[] = []
     const shares: Shares = new Map(), p = new THREE.Vector3()
     function point(x: number, y: number, z: number, shade: THREE.Color, fin?: Fin, reach = 0) {
@@ -196,7 +201,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
       const pitch = options.pitch?.(x,y) ?? 0
       p.set(x - Math.sin(pitch)*h*top,y + Math.cos(pitch)*h*top,w*side)
       options.contour?.(p, top, side, level)
-      return ids[k] = point(p.x,p.y,p.z,paint(p,top,side,i/count))
+      return ids[k] = point(p.x,p.y,p.z,coat(p,top,side,i/count))
     }
     const holes = fins.map(fin => {
       const centre = Math.round(fin.angle * around / (2*Math.PI))
@@ -209,7 +214,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
       quad(vertex(i,j),vertex(i,j+1),vertex(i+1,j+1),vertex(i+1,j))
     }
     for (const i of [0,count]) {
-      const [x,y] = rows[i], pole = point(x,y,0,paint(p.set(x,y,0),0,0,i/count))
+      const [x,y] = rows[i], pole = point(x,y,0,coat(p.set(x,y,0),0,0,i/count))
       for (let j = 0; j < around; j++)
         indices.push(pole,vertex(i,j),vertex(i,j+(i ? 1 : -1)))
     }
@@ -259,7 +264,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
     g.setAttribute('position', new THREE.Float32BufferAttribute(positions,3))
     g.setAttribute('color', new THREE.Float32BufferAttribute(colors,3))
     const uv = new THREE.BufferAttribute(new Float32Array(positions.length/3*2),2)
-    if (level === 0 && options.nearUV) {
+    if (options.nearUV && (level === 0 || (level === 1 && options.middleUV))) {
       for (let i=0;i<uv.count;i++) uv.setXY(i,...options.nearUV(positions[i*3],positions[i*3+1],positions[i*3+2]))
     }
     g.setAttribute('uv',uv)
