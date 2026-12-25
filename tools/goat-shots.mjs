@@ -465,7 +465,18 @@ try {
       const { page, errors } = await open(size, 'planet=alpine&meet=goat', hour)
       await ticks(page, 90)
       await page.evaluate(() => { const canvas = window.mira.game.renderer.domElement; for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden' })
-      const seen = await page.evaluate(() => { const { game, terrain } = window.mira, c = game.camera.position; return { seed: terrain.data.seed, eye: [c.x, c.y, c.z], backend: game.backend } })
+      // How large each goat stands in this first view, in the page's own pixels, and whether the ground hides it.
+      const seen = await page.evaluate(() => {
+        const { game, terrain } = window.mira, { camera, scene } = game, c = camera.position, V = c.constructor, tall = 2 * Math.tan(camera.fov * Math.PI / 360)
+        const herd = ['nanny', 'kid', 'yearling', 'billy'].map(n => `Mountain goat ${n}`).map(name => scene.getObjectByName(name)).filter(Boolean).map(o => {
+          const p = o.getWorldPosition(new V()), dist = p.distanceTo(c), on = p.clone().project(camera)
+          let clear = Infinity
+          for (let f = .04; f < .97; f += .04) clear = Math.min(clear, c.y + (p.y + .6 - c.y) * f - terrain.heightAt(c.x + (p.x - c.x) * f, c.z + (p.z - c.z) * f))
+          return { name: o.name, visible: o.visible, dist: +dist.toFixed(1), pixels: +(o.scale.y / dist / tall * innerHeight).toFixed(1),
+            x: Math.round((on.x + 1) / 2 * innerWidth), y: Math.round((1 - on.y) / 2 * innerHeight), inFront: on.z < 1, clear: +clear.toFixed(2) }
+        })
+        return { seed: terrain.data.seed, eye: [c.x, c.y, c.z], fov: camera.fov, backend: game.backend, herd }
+      })
       await shot(page, `${out}/${size}-start${HOURS.length > 1 ? `-${hour}h` : ''}.png`)
       report.push({ size, name: 'start', level: LEVEL, hour, seen, errors })
       console.log(JSON.stringify(report.at(-1)))
