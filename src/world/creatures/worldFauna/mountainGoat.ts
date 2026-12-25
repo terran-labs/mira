@@ -170,7 +170,7 @@ function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], 
       // pull off the ribs and give it back gradually down the inside of the leg.
       if (limb.forearm) {
         const arm = shares.get(limb.forearm) ?? 0
-        const ribs = (1 - smooth(p.x, .225, .4)) * (own ? smooth(p.y, .27, .47) : 1)
+        const ribs = (1 - smooth(p.x, .14, .275)) * (own ? smooth(p.y, .27, .47) : 1)
         if (arm && ribs) {
           shares.set(limb.forearm, arm * (1 - ribs))
           shares.set(b.chest, (shares.get(b.chest) ?? 0) + arm * ribs)
