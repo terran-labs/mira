@@ -11,7 +11,7 @@ import { join } from 'node:path'
 const release = readFileSync(new URL('./release.sh', import.meta.url), 'utf8')
 const recorded = release.indexOf('>> release-notes/betas.tsv\n')
 const start = release.indexOf('    # Room voice through the real relay')
-const end = release.indexOf('    exit 0\n', start)
+const end = release.indexOf('    FINISHED=1; exit 0\n', start)
 assert.ok(recorded > 0 && start > recorded && end > start, 'the voice check must follow the beta record: update this test if it moved')
 
 /** Runs the block to the end of the beta, with the smoke test printing `lines` and ending with `code`. */
