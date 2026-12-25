@@ -67,7 +67,7 @@ def kept():
 
 def may_read_any(text):
     """Whether a text may reach a result that it does not name in full: `results/$i.tgz`, `results/*`, `cd ~/mira-queue`, `nexus-queue.py ended`."""
-    return bool(re.search(r'mira-queue|nexus-(?:queue|result)\.py', re.sub(r'mira-queue/+results/+' + RESULT + r'(?![0-9a-z~])', '', text)))
+    return bool(re.search(r'mira-queue|nexus-(?:queue|result)\.py', re.sub(r'mira-queue/+results/+' + RESULT + r'(?![0-9a-z~*?$\[{])', '', text)))
 
 
 def place(name):

@@ -25,13 +25,13 @@ ROOT = HOME / 'mira-queue'
 SETTINGS = HOME / 'mira-runner/limits.json'  # each machine its own; install-runner.sh leaves it alone
 SIZES = ROOT / 'space.json'  # what our home folder held when nexus-tidy.py last measured it
 TOLD = ROOT / 'space-told'  # what `news` said last
-OPEN = ROOT / 'open.json'  # when jobs could start: [[from, to], ...]
+OPEN = ROOT / 'open.json'  # when the queue went on: [[from, to], ...]
 LIMITS = {'free_gib': 30, 'free_percent': 15, 'home_gib': 140, 'builds_gib': 8, 'builds_most': 10, 'builds_hours': 2, 'folder_minutes': 10, 'pictures_hours': 12}
 # GiB that a job may write before it ends: its checkout, its folder, the archive of that, a browser's own files. Set high and not measured.
 WRITES = {'suite': 1, 'capture': 1, 'film': 4, 'run': 1, 'fast': 1, 'rest': 1, 'cost': 1}
 AGAIN_GIB = 2  # so much better than the limit it has to be before jobs start again, or they would stop and start by turns
 LOW_GIB = 10  # and so far above the limit the one who is told hears it for the first time
-OPEN_EVERY_S = 60  # how often it is written down that jobs can start
+OPEN_EVERY_S = 60  # how often it is written down that the queue goes on
 KNOWN_S = 4 * 3600  # a measurement is good for so long: it is made every half hour, but not beside a frame cost run
 MEASURE_S = float(os.environ.get('NEXUS_MEASURE_S') or 600)  # and so long a worker that has just begun may take for its first one
 
@@ -117,14 +117,16 @@ def news(why, running, waiting, send):
     TOLD.write_text(now)
 
 
-said_last = ''  # what the worker said of the line in its last round: 'open', 'held', or nothing yet
+said_last = ''  # what the worker said in its last round: 'open', 'held', or nothing yet
 
 
 def stays_open(held=False):
-    """Said by the worker in every round: it writes down when jobs can start, once a minute. Only that time counts against a picture. The time in
-    which the line is held does not, and neither does a gap of more than five minutes, in which no worker ran. A disk stop is no such hold: the
-    cleaning is what ends it, and it would wait for a clock that stands still (the coordinator, 24 December 2026). A full disk does not end the
-    worker: what is not written down does not count. A damaged file is begun anew, and so are the 12 hours of every picture."""
+    """Said by the worker in every round: it writes down that the queue goes on, once a minute. Only that time counts against a picture. The time in
+    which a measurement has the machine alone or the line waits for one (`held`) does not, and neither does a gap of more than five minutes, in which
+    no worker ran. Busy cores are no such hold: on 24 December 2026 they held the line for 21 of 39 minutes, and twelve hours would have been a whole
+    day. A disk stop is none either: the cleaning is what ends it, and it would wait for a clock that stands still (the coordinator, 25 December
+    2026). A full disk does not end the worker: what is not written down does not count. A damaged file is begun anew, and so are the 12 hours of
+    every picture."""
     global said_last
     before, said_last = said_last, 'held' if held else 'open'
     if held and before != 'open':
@@ -152,7 +154,7 @@ def stays_open(held=False):
 
 
 def open_since(then):
-    """For how many seconds since then jobs could start. An error when nobody can say."""
+    """For how many seconds since then the queue went on. An error when nobody can say."""
     return sum(max(0, end - max(begin, then)) for begin, end in json.loads(OPEN.read_text()))
 
 
