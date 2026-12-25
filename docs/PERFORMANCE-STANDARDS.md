@@ -536,7 +536,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   23 December 2026; the second world `#1090`, 24 December 2026). The trip has a page of its
   own because a second world at the end of the longer run found nothing on v26.12.2405, where
   this one found 12 builds in one run and 15 in another (Nexus, headless Chrome, 24 December
-  2026). With `gfx.lobbyVehiclePreload` enabled
+  2026). A last run enters as a phone with Auto on, forces each step Auto can take in play across
+  a level edge and back, and reports the same way (`#961`, 23 December 2026). With
+  `gfx.lobbyVehiclePreload` enabled
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
   player vehicles, bot reserve looks, Zorb shields and gear one cold mesh per available
   frame, then confirms the complete look.

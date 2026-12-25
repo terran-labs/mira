@@ -104,7 +104,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?post=off` | `off` | No post chain: the scene is drawn straight to the canvas, with Flat interface glass. | at once |
 | `?lowrest=1` | `1` | Hold the remaining Medium differences at their Low values: water ripple size, fog bank samples, ground cover and tyre mark life. | at once |
 | `?gfx=N` | `0` to `5` | Pin the quality level for this visit, as choosing it by hand does: 0 Minimal, 1 Low, 2 Medium, 3 High, 4 Cinematic, 5 Ultra. Nothing is saved unless you change a setting. In play the card's level picker does the same. | after a reload |
-| `?meet=ANIMAL` | `yeti`, `polar-bear`, `tortoise`, `chime` or `capybara` | Start this visit beside that animal on its own world, in place of the pad: Yetis and polar bears on Glacial, tortoises and the Chime on Fire, capybaras on Mire. The Yeti family is met together at its fire where it sits at one, and the Chime near enough for it to answer. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to daylight where they live; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so. | after a reload |
+| `?meet=ANIMAL` | `yeti`, `polar-bear`, `tortoise`, `chime`, `capybara` or `waft` | Start this visit beside that animal on its own world, in place of the pad: Yetis and polar bears on Glacial, tortoises and the Chime on Fire, capybaras and the Waft garden on Mire. The Yeti family is met together at its fire where it sits at one, the Chime near enough for it to answer, and the garden from the start of the way in to it. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to daylight where they live; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so. | after a reload |
 | `?shadowCascades=1` | `1` | One sun shadow cascade instead of the level's two or three. | after a reload |
 | `?shadowMap=512` | `512` | Shadow map size: Every sun shadow cascade 512 pixels square, whatever the level. | after a reload |
 | `?shadowMap=1024` | `1024` | Shadow map size: Every sun shadow cascade 1024 pixels square, whatever the level. | after a reload |
@@ -164,7 +164,7 @@ Where to start and what to drive, used by invite links and automated checks:
 | `?world=CODE` | a world code, such as `mire.7` | Open that exact world. The lobby treats it as an invitation. |
 | `?planet=ID` and `?seed=N` | a planet recipe and a number | Build a world from that recipe and seed. |
 | `?room=NAME` | up to 64 characters | Join that multiplayer room instead of the public one. |
-| `?vehicle=KIND` | `buggy`, `jet`, `hovercraft` and the other kinds | Start in that vehicle. |
+| `?vehicle=KIND` | `buggy`, `jet`, `hovercraft` and the other kinds | Start in that vehicle. Change to another, and a reload keeps the one you are in. |
 | `?name=NAME` | up to 24 characters | Your name in the room. |
 | `?autoplay=1` | present | Skip the lobby and land at once. |
 | `?tap=0`, `?tap=1` | `0` or `1` | Skip, or require, the wait for a tap that lets sound start. |

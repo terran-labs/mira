@@ -19,6 +19,7 @@ import { sunWhere } from '../../src/world/sky/sunWhere'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { chimeObstacles } from '../../src/world/chime/sites'
+import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -51,7 +52,11 @@ function worldOf(planet: RecipeId) {
   // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
   const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
   const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
-  const fauna = createCast({ game, data, sampler, liquidHeightAt, clear } as unknown as WorldFaunaContext)
+  // The Waft tend the tall mushrooms, so theirs is the one family that asks for them.
+  const height = (x: number, z: number) => sampler.heightAt(x, z), grottos = planet === 'swamp' ? buildGrottoLayout(data, height, (x, z) => 1 - sampler.normalAt(x, z, up).y,
+    liquidHeightAt, (x, z) => height(x, z) <= liquidHeightAt(x, z), worldGrottos.value, worldGrottoSeed.value, worldGrottoDensity.value) : undefined
+  const garden = grottos && { grove: { waterAt: liquidHeightAt, grottos }, garden: { layout: () => grottos, tend() {}, lantern() {}, plantGarden: () => true } }
+  const fauna = createCast({ game, data, sampler, liquidHeightAt, clear, ...garden } as unknown as WorldFaunaContext)
   const ground: MeetGround = {
     heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
     upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
@@ -79,8 +84,8 @@ it('keeps a vehicle company beside every animal that notices one, on each world,
         .find(p => all.every(a => Math.hypot(wrapDelta(a.x, p.x, size), wrapDelta(a.z, p.z, size)) >= 60))
       expect(alone, `${planet}: no open ground`).toBeDefined()
       expect(wildlifeCompanyAt(alone!.x, alone!.z, size), planet).toBe(false)
-      // And whoever opens a link to one is parked near enough to be left there.
-      for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) {
+      // And whoever opens a link to one is parked near enough to be left there. The garden is met from the start of its way in.
+      for (const name of MEET_ANIMALS) if (MEET[name].planet === planet && name !== 'waft') {
         const start = meetReply(name, (t, who = name) => fauna!.whereabouts(who, t), T - MEET_LATER, ground)
         expect(start?.position && wildlifeCompanyAt(start.position.x, start.position.z, size), `a link to ${name}`).toBe(true)
       }
@@ -225,6 +230,27 @@ describe('a link to an animal', () => {
       }
     }
   })
+  it('shows both gardeners of the Waft from the way in to their garden, with the vehicle behind the lens', () => {
+    const { fauna, ground, size } = worldOf('swamp')
+    try {
+      for (const aspect of [1.6, 390 / 844, 844 / 390]) for (let i = 0; i < 6; i++) {
+        const now = T + i * 11, ask = (t: number) => fauna!.whereabouts('waft', t), start = meetReply('waft', ask, now, ground, aspect), say = `${aspect.toFixed(1)}, ${i}`
+        const view = ask(now)!.about!().view!, pose = start?.position && start.pose, follow = start?.position && start.follow
+        expect(pose, `${say}: no picture of them`).toBeDefined()
+        expect(wrapDistance(start!.position!.x, start!.position!.z, view.entry.x, view.entry.z, size), `${say}: not where the way in begins`).toBeLessThan(.01)
+        expect(follow, `${say}: the lens would go after one of them`).toBeUndefined()
+        for (let later = 0; later <= MEET_LATER + MEET_STAY; later++) {
+          const one = ask(now + later)!
+          for (const at of [one, one.herd![0]]) {
+            const shown = meetThrough(pose!, at.x, view.aim.y, at.z, aspect, size)
+            expect(shown.ahead > 1 && shown.at > .02 && shown.at < .98 && shown.up > .335 && shown.up < .7, `${say}, ${later} s: a gardener is out of the picture`).toBe(true)
+          }
+        }
+        const { x, y, z } = start!.position!, car = meetThrough(pose!, x, y + 1, z, aspect, size)
+        expect(car.ahead > .1 && car.at > 0 && car.at < 1, `${say}: the vehicle is in the picture`).toBe(false)
+      }
+    } finally { fauna?.dispose() }
+  }, 60_000)
 
   // Nine of 64 capybara starts showed a back, each because a second one stood before the face (25 December 2026).
   it('meets the neighbour that stands before the face of the one asked for, and else the one asked for', () => {

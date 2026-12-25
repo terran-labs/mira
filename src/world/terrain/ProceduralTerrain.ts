@@ -350,6 +350,7 @@ export class ProceduralTerrain implements Terrain {
         reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      garden: this.grottos,
       plants: this.data.settings.look === 0 ? this.firePlants() : this.glacialFlora.plan.map(glacialFootprint),
       look: this.look,
       drawnGround: {
