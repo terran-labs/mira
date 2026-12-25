@@ -29,7 +29,7 @@ import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retell
 import { followGaze, type Gaze } from '../gaze'
 import { footShade, shadeGeometry } from '../groundShade'
 import { heedVehicle } from '../makeWay'
-import { planWay, planWhereabouts, type Whereabouts } from '../meet'
+import { memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreatureMember } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
@@ -41,7 +41,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { VISIT_FAR, VISIT_NEAR, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { FaunaBatch, type ShieldEllipsoid } from './batch'
 import type { DeerLook } from './deer'
-import { GOAT_MEMBERS, goatLedgesOf, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
+import { GOAT_MEMBERS, goatLedgesOf, highLedgesOf, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from './index'
 import { mountainGoat } from './mountainGoat'
 import { joint, materials, randomStream, type Ground } from './sculpt'
@@ -546,13 +546,23 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
       }
     }
   })
-  /** For `?meet=goat`: the nanny of the best band whose home a vehicle can reach, else of the best band there is. */
+  /**
+   * For `?meet=goat`: the nanny of the best band on a shelf or ledge carved for them, else of the best band there is. On a narrow ledge
+   * the family's own way may leave no room beside her, so others are named to be met in her place (creatures/meet.ts): the grown ones
+   * of her band, then the other bands on ledges, then the rest. The kid is met beside one of them, never by itself. A name says the
+   * same goat for as long as the bands are these.
+   */
+  let met: { bands: GoatBands; order: number[]; names: string[] } | undefined
   const whereabouts = (animal: string, t: number): Whereabouts | undefined => {
-    if (disposed || animal !== 'goat') return undefined
-    const drivable = [...goatLedgesOf(data), ...(data.benchPatches ?? []).filter(bench => bench.drivable && !bench.alp)]
-    const g = Math.max(0, bands.homes.findIndex(home => drivable.some(at => at.x === home.x && at.z === home.z)))
-    const at = planWhereabouts(bands.plan, g, 0, t, land)
-    return at && { ...at, about: () => ({ home: at.x, way: planWay(bands.plan, g, t, land) }) }
+    const which = disposed ? undefined : memberOf(animal, 'goat')
+    if (which === undefined) return undefined
+    if (met?.bands !== bands) {
+      const carved = [...goatLedgesOf(data), ...highLedgesOf(data)], onOne = bands.homes.map(home => carved.some(at => at.x === home.x && at.z === home.z))
+      const all = bands.homes.map((_, g) => g), order = [...all.filter(g => onOne[g]), ...all.filter(g => !onOne[g])], grown = GOAT_MEMBERS.map((_, i) => i).filter(i => i !== CURIOUS)
+      met = { bands, order, names: order.flatMap((_, k) => grown.map(i => `goat:${k * GOATS_PER_BAND + i}`)).slice(1) }
+    }
+    const g = met.order[Math.floor(which / GOATS_PER_BAND)], at = g === undefined ? undefined : planWhereabouts(bands.plan, g, which % GOATS_PER_BAND, t, land)
+    return at && { ...at, company: 1, instead: which ? undefined : met.names, about: () => ({ home: at.x, way: planWay(bands.plan, g, t, land) }) }
   }
 
   function dispose() {

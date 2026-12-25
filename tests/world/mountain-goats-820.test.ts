@@ -22,6 +22,7 @@ import { creatureTrip, planHold, resetCreatureEvents, setCreatureRoom } from '..
 import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/creatures/makeWay'
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
 import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/world/creatures/plan'
+import { MEET_LATER, MEET_LEAST, MEET_LENS, meetReply, meetThrough, type MeetGround } from '../../src/world/creatures/meet'
 import { applyBubbleRide, CLIMB, newBubbleRide, RAISE, stepBubbleRide, turnRate, wayAhead, type Heading } from '../../src/world/creatures/bubbleRide'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
 import { visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
@@ -1553,3 +1554,30 @@ it('are heard to step off only where they are drawn', () => {
   expect(heard[0], 'times a kid that is drawn was heard').toBeGreaterThan(0)
   expect(heard[1], 'times one that is not').toBe(0)
 }, 60_000)
+
+// The visitor's arrival beam stood in the middle of the picture with the family 20 pixels tall behind it (25 December 2026).
+it('a link to the goats opens on the family from a lens of its own, never past the visitor\'s car', () => {
+  let starts = 0, together = 0
+  for (const seed of SEEDS) {
+    const { data, sampler, clear, ground } = worlds.get(seed)!, size = data.size, up = { x: 0, y: 1, z: 0 }
+    const fauna = createMountainGoats({ data, game: { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game, sampler, liquidHeightAt: () => -80, clear })
+    const land: MeetGround = { heightAt: ground, liquidHeightAt: () => -Infinity, lavaAt: () => false, upAt: (x, z) => sampler.normalAt(x, z, up).y, clear, size }
+    try {
+      for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < 8; i++) {
+        const now = 1_800_000_000 + i * 97, ask = (t: number, name = 'goat') => fauna.whereabouts!(name, t), start = meetReply('goat', ask, now, land, aspect)
+        const pose = start?.position && start.pose, say = `${seed}, ${aspect.toFixed(1)}, ${i}`
+        expect(pose, `${say}: seen from behind the car`).toBeDefined()
+        const met = ask(now + MEET_LATER, start!.position && start!.follow)!, feet = meetThrough(pose!, met.x, met.y, met.z, aspect, size)
+        expect(met.tall! / (2 * MEET_LENS * feet.ahead), `${say}: a speck`).toBeGreaterThan(MEET_LEAST * .9)
+        const shown = [met, ...met.herd!].filter(({ x, y = 0, z, hx = 0, hz = 0 }) => [-.6, .6].every(end => {
+          const { at, ahead } = meetThrough(pose!, x + hx * end, y + .4, z + hz * end, aspect, size)
+          return ahead > 0 && at > 0 && at < 1
+        }))
+        starts++
+        if (shown.length > 1) together++
+      }
+      expect(fauna.whereabouts!('goat:9999', 1_800_000_000)).toBeUndefined()
+    } finally { fauna.dispose() }
+  }
+  expect(together, `with two goats in the picture, of ${starts} starts`).toBeGreaterThan(starts * .8)
+})
