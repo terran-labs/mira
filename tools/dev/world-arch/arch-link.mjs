@@ -15,6 +15,8 @@
  *   must stay as it is for both, and the console must say the link did nothing.
  * - shared: `planet=alpine&arch=1`, the planet's shared world. The same.
  *
+ * The ring's own file must be asked for by the first page and by none of the others.
+ *
  * It prints one PASS or FAIL line for each and exits non-zero on a failure. Every wait has a limit.
  */
 import { chromium } from 'playwright-core'
@@ -70,7 +72,8 @@ const browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.en
 
 /** Open `query` in a browser profile of its own and wait until the player has control. */
 async function enter(name, query) {
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage(), said = []
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage(), said = [], files = []
+  page.on('request', r => { if (/\/assets\/[^/?]*WorldArch[^/?]*\.js/.test(r.url())) files.push(r.url().split('/').pop()) })
   page.on('pageerror', e => result.errors.push(`${name}: ${e.message}`))
   page.on('console', m => { if (m.text().includes('?arch=1')) said.push(m.text()); if (m.text().startsWith('world arch: the entry waited')) console.log(`WAIT ${name}: ${m.text()}`); if (m.text().startsWith('world arch: the entry built')) console.log(`BUILT ${name}: ${m.text()}`); if (m.type() === 'error') result.errors.push(`${name}: ${m.text()}`) })
   await page.addInitScript({ content: `(${watchEntry})(${installShots})` })
@@ -80,7 +83,7 @@ async function enter(name, query) {
   } catch { throw new Error(`NOT IN PLAY ${ENTER_LIMIT_MS / 1000} s after ${name} opened`) }
   const joined = await page.evaluate(() => ({ room: window.miraChat?.net?.room ?? null, connected: window.miraChat?.net?.connected === true, host: window.miraChat?.net?.isHost ?? null }))
   console.log(`JOINED ${name}: ${JSON.stringify(joined)}`)
-  return { page, said, joined }
+  return { page, said, joined, files }
 }
 async function save(page) {
   const count = await page.evaluate(() => window.__archShots?.pictures.length ?? 0)
@@ -95,13 +98,14 @@ const archOf = page => page.evaluate(() => ({ arch: window.mira.params.get('worl
 
 try {
   {
-    const { page, said, joined } = await enter('own', own)
+    const { page, said, joined, files } = await enter('own', own)
     await sleep(WATCH_MS)
     const seen = result.pages.own = { joined, said, ...await page.evaluate(() => window.__archEntry) }
     const { first } = seen, after = seen.rebuilds.filter(at => at > first.at), before = seen.rebuilds.length - after.length
     console.log(`FIRST in play ${(first.at / 1000).toFixed(1)} s after the page opened, load ${result.load.toFixed(0)}: ${JSON.stringify(first)}`)
     console.log(`REBUILDS of the ground once the page was running: ${before} before that frame, ${after.length} after it`)
     check(first.stands, 'the arch stands in the first frame drawn in play')
+    check(files.length > 0, `its own file was downloaded: ${files.join(' ') || 'none'}`)
     check(first.ready && first.clear, 'the picture of the next world is whole in that frame')
     check(after.length === 0 && !seen.broken, `nothing is built again or taken away in the ${WATCH_MS / 1000} s after it${seen.broken ? `: ${JSON.stringify(seen.broken)}` : ''}`)
     check(said.length === 0, `the console does not say the link did nothing${said.length ? `: ${said.join(' ')}` : ''}`)
@@ -125,14 +129,16 @@ try {
     result.pages.open = { had, host, guest, said: second.said }
     check(second.joined.host === false && !host.arch && !guest.arch && !guest.stands && guest.seed === had.seed, `a room that is already open keeps its world: ${JSON.stringify({ had, host, guest })}`)
     check(second.said.length === 1, `the console says so once: ${second.said.join(' ') || 'nothing said'}`)
+    check(first.files.length + second.files.length === 0, `nobody there downloads the ring: ${[...first.files, ...second.files].join(' ') || 'none'}`)
     await second.page.context().close()
     await first.page.context().close()
   }
   {
-    const { page, said, joined } = await enter('shared', 'planet=alpine&arch=1'), now = await archOf(page)
+    const { page, said, joined, files } = await enter('shared', 'planet=alpine&arch=1'), now = await archOf(page)
     result.pages.shared = { joined, now, said }
     check(!now.arch && !now.stands, `a planet's shared world stays as it is: ${JSON.stringify(now)}`)
     check(said.length === 1, `the console says so once: ${said.join(' ') || 'nothing said'}`)
+    check(files.length === 0, `nor is the ring downloaded there: ${files.join(' ') || 'none'}`)
     await page.context().close()
   }
 } catch (error) { check(false, String(error?.message ?? error)) } finally {
