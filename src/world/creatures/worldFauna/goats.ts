@@ -23,7 +23,7 @@ import { freezeMatrix } from '../../staticMatrix'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
-import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, wayAhead, type BubbleRide, type Companion, type Heading, type Place, type Rammer, type Rider } from '../bubbleRide'
+import { applyBubbleRide, FURTHEST, newBubbleRide, stayPut, stepBubbleRide, turnRate, wayAhead, type BubbleRide, type Companion, type Heading, type Place, type Rammer, type Rider } from '../bubbleRide'
 import type { CastFamily, CastMember } from '../cast'
 import { creatureKept, creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retellCreatureEvents, type CreatureTripState } from '../events'
 import { followGaze, type Gaze } from '../gaze'
@@ -213,7 +213,7 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
   /** The vehicles as a goat's bubble needs them, and where the band stands, as last drawn. */
   let rammers: Rammer[] = [], headings = new Map<number, Heading>(), companions: Companion[] = []
   /** What the vehicles have told the room since the last frame; and for each, by id, the last of it, how the band makes way for that vehicle by it (`agree`), and who does not go by that. */
-  const heard: VehicleState[] = [], told = new Map<number, { t: number; heading: Heading; rides: BubbleRide[]; alone: boolean[] }>()
+  const heard: VehicleState[] = [], told = new Map<number, { t: number; heard: number; heading: Heading; rides: BubbleRide[]; alone: boolean[] }>()
   const unheard = onVehicleState(state => { if (top.visible && heard.push(state) > 600) heard.shift() })
   const agreed = GOAT_MEMBERS.map((_, index) => (id: number) => { const said = told.get(id); return said && !said.alone[index] && shown - said.t < STALE ? said.rides[index] : undefined })
   const seats = GOAT_MEMBERS.map(() => newCreaturePose(4))
@@ -292,19 +292,20 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
    * time and against the goat's planned place then. A friend hears that later, and comes to the same. The goat that is drawn makes
    * way for the vehicle as it is seen, without waiting for any of this, and only takes the side from here.
    *
-   * After a break in what a vehicle says the reckoning begins afresh, and may come to the other side of it than a goat has already gone
-   * to. That goat sees to itself until the vehicle has gone by: better on two sides than under the wheels.
+   * After a break in what a vehicle says the reckoning begins afresh, or catches up all at once, and may come to the other side of it
+   * than a goat has already gone to. That goat sees to itself until the vehicle has gone by: better on two sides than under the wheels.
    */
   function agree() {
     for (const { id, t, p: [x, y, z], v: [vx, , vz] } of heard.splice(0)) {
       const vehicle = rammers.find(v => v.id === id), said = told.get(id), dt = said ? t - said.t : 0
       if (!vehicle || (said && dt <= 0 && dt > -STALE)) continue
-      if (!said || dt <= 0 || dt > BREAK) { told.set(id, { t, heading: turnRate(undefined, vx, vz, 0), rides: flock.map(newBubbleRide), alone: flock.map(({ ride }) => ride.id === id) }); continue }
-      const { rides, heading, alone } = said
-      for (const [i, { ride }] of flock.entries()) alone[i] &&= ride.id === id
-      said.t = t; said.heading = turnRate(heading, vx, vz, dt)
+      const afresh = !said || dt <= 0 || dt > BREAK, broke = afresh || shown - said.heard > BREAK
+      const alone = flock.map(({ ride }, i) => ride.id === id && (broke || said!.alone[i]))
+      if (afresh) { told.set(id, { t, heard: shown, heading: turnRate(undefined, vx, vz, 0), rides: flock.map(newBubbleRide), alone }); continue }
+      const { rides, heading } = said
+      said.t = t; said.heard = shown; said.alone = alone; said.heading = turnRate(heading, vx, vz, dt)
       // Too far off to be in anybody's way: whatever they did for it is long over.
-      if (!flock.some(({ pose }) => apart(pose.x, pose.z, x, z) < 1.5 * FURTHEST)) { if (rides.some(ride => ride.id !== undefined)) said.rides = flock.map(newBubbleRide); continue }
+      if (!flock.some(({ pose }) => apart(pose.x, pose.z, x, z) < 1.5 * FURTHEST)) { if (rides.some(ride => ride.id !== undefined || ride.x !== 0 || ride.z !== 0)) said.rides = flock.map(newBubbleRide); continue }
       // A trip that has begun here has forgotten what it broke off.
       for (const [i, seat] of seats.entries()) { const { trip } = flock[i]; planned(i, trip && shown >= trip.start ? Math.max(t, trip.start) : t, seat) }
       const band = seats.map((seat, i) => ({ x: seat.x + rides[i].x, z: seat.z + rides[i].z, ownX: seat.x, ownZ: seat.z, radius: flock[i].member.spec.species.radius * flock[i].member.spec.scale }))
@@ -415,9 +416,15 @@ export function createMountainGoats(ctx: WorldFaunaContext): MountainGoatsHandle
     let planning = false
     if (!frozen) agree()
     for (const [index, goat] of flock.entries()) {
-      const { member, root, pose, phase, ride } = goat, unseen = index >= goatsDrawn.value
+      const { member, root, pose, phase, ride, trip: was } = goat, unseen = index >= goatsDrawn.value
       creaturePose(plan, band, index, shown, land, pose)
       if (!frozen) followCreatureTrip(plan, key, band, index, shown, goat)
+      // Word of one that has begun already: with somebody's line stalled it comes seconds late, and the goat has gone on meanwhile.
+      if (goat.trip && goat.trip !== was && shown > goat.trip.start && !Number.isNaN(ride.px)) {
+        if (!was || visitPose(group, was, shown, land, soon) < 0) creaturePose(plan, band, index, shown, land, soon)
+        visitPose(group, goat.trip, shown, land, pose)
+        if (apart(soon.x, soon.z, pose.x, pose.z) > .02) for (const its of [ride, ...[...told.values()].map(({ rides }) => rides[index])]) stayPut(its, soon, pose, dx)
+      }
       let visiting = -1
       if (goat.trip) {
         visiting = visitPose(group, goat.trip, shown, land, pose)

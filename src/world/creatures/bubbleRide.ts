@@ -212,6 +212,24 @@ const raised = (hoof: Hoof, foot: { swing: number; lift: number }) =>
   hoof.since > 0 ? foot.lift * Math.min(1, Math.sin(Math.PI * onward(foot.swing, hoof.since)) / Math.max(1e-6, Math.sin(Math.PI * foot.swing))) : foot.lift
 
 /**
+ * A goat's place is all at once another than `was`, where it had it until now: word of a trip came after that had begun. A goat does
+ * not leap there. It stays as it is seen, hoof for hoof, and walks over as one that has made way walks back.
+ */
+export function stayPut(ride: BubbleRide, was: CreaturePose, at: CreaturePose, delta: (from: number, to: number) => number): void {
+  const x = delta(at.x, was.x), z = delta(at.z, was.z)
+  ride.x += x; ride.z += z; ride.px -= x; ride.pz -= z
+  const turn = ride.turn + Math.atan2(at.hx * was.hz - at.hz * was.hx, at.hx * was.hx + at.hz * was.hz)
+  ride.turn = Math.atan2(Math.sin(turn), Math.cos(turn))
+  ride.hisX = at.hx; ride.hisZ = at.hz
+  if (ride.lift > 0) ride.y += was.y - at.y
+  for (const [i, hoof] of ride.hooves.entries()) {
+    const hx = delta(at.feet[i].x, was.feet[i].x), hz = delta(at.feet[i].z, was.feet[i].z)
+    hoof.x += hx; hoof.z += hz; hoof.fromX += hx; hoof.fromZ += hz
+    if (!hoof.free) { hoof.toX += hx; hoof.toZ += hz }
+  }
+}
+
+/**
  * Move a goat on by `dt` seconds. `delta(from, to)` is the short way round the world, `rise` the ground
  * that far from the goat's place, above it. Returns whether it is off its place at all.
  */
