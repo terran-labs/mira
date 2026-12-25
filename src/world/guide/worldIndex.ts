@@ -135,6 +135,8 @@ const LANDMARKS: Record<Exclude<NonNullable<TerrainLandmark['kind']>, 'cavern'>,
   base: ['Space base', 'base', 'spacebase station outpost colony spire dome city building pad launchpad', 45],
   sanctuary: ['Desert sanctuary', 'base', 'base temple oasis palace dome minaret spire', 45],
   shipwreck: ['Sunken wreck', 'landmark', 'shipwreck ship boat starship spaceship wreckage ruin crash underwater', 25],
+  // The Tropic whales' chart of the sky (#1089). It answers to "whales", but no word a player reads may say they are there.
+  skyfloor: ['Sky floor', 'landmark', 'star map chart whales seabed constellation stones underwater', 14],
   monument: ['Monument', 'landmark', 'monolith spire obelisk tower ruin statue landmark', 25],
   grove: ['Elder grove', 'landmark', 'mushroom forest trees woods', 25],
   spring: ['Hot spring', 'water', 'water pool geothermal bath', 18],
@@ -293,6 +295,18 @@ const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const
 export function compassPoint(dx: number, dz: number): string {
   return POINTS[(Math.round(Math.atan2(dx, -dz) / (Math.PI / 4)) + 8) % 8]
 }
+
+/**
+ * Whether a place is below rather than off to a side: a boat over a dive (#1089). The word and every
+ * arrow ask this, so none can point another way. `was`, the last answer, holds on a little longer than
+ * it takes to begin, so nothing flips back and forth at the edge. A place overhead keeps its bearing:
+ * a driver at the foot of a cliff cannot go up, and has to find the way round.
+ */
+export function isBelow(find: Pick<WorldFind, 'over'>, flat: number, rise: number, was = false): boolean {
+  return !find.over && -rise > (was ? 7 : 8) && -rise > (was ? 1.2 : 1.5) * flat
+}
+/** The compass point toward an offset, or "below". */
+export const whereWord = (below: boolean, x: number, z: number): string => below ? 'below' : compassPoint(x, z)
 
 /** Metres to go: along the ground to what is reached at any height, straight to anything else. */
 export function toGo(find: Pick<WorldFind, 'over'>, flat: number, rise: number): number {
