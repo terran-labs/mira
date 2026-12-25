@@ -37,8 +37,9 @@ export function buildArrivalCourtPlan(
       { angle: -Math.PI * 0.5, halfArc: 0.44 }, // North ramp down to world
     ],
   })
-  // Both glasshouses stand in the middle of their decks. Off centre, each left a gap to the rail that held a truck (#1115).
-  const domeR = 7.0
+  // Both glasshouses stand in the middle of their decks. Off centre each left a gap that held a truck, and a larger one
+  // leaves a lane a truck can turn across, nose on the glass and tail on the rail, and never drive out of (#1115).
+  const domeR = 5.8
   primitives.push({
     kind: 'dome',
     x: eastX, y: eastDeckY + 0.08, z: eastZ,
@@ -67,7 +68,7 @@ export function buildArrivalCourtPlan(
   primitives.push({
     kind: 'dome',
     x: seX, y: eastDeckY + 0.08, z: seZ,
-    radius: 5.0, subdivisions: 2, haloRing: true,
+    radius: 4.2, subdivisions: 2, haloRing: true,
     biosphere: {
       seed: (seed ^ 0x5672) >>> 0,
       terraces: 2, ferns: 8, succulents: 7, blossoms: 6, butterflies: 14,
