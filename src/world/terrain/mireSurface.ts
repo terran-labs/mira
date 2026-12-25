@@ -16,7 +16,7 @@
  * placed by noise the ground already has.
  *
  * Cost on the bare shore near the camera: one loop over nine cells for the plates and pits, one loop
- * of three turns for the stems (one hash a turn), and fourteen sines or cosines. Beyond
+ * of three turns for the stems (one hash a turn), and twenty sines or cosines. Beyond
  * `MIRE_SURFACE.reach`, or where plates are finer than a pixel: neither loop. On every other world:
  * the caller's uniform test.
  *
@@ -244,28 +244,50 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
         const dry = smoothstep(0.5, 1.3, h.add(fine.mul(0.2)).add(mid.mul(0.25))).mul(float(1).sub(z.y)).toVar()
         const soft = float(1).sub(dry).toVar()
 
-        // A film of water in the hollows of the 0.7 a metre noise: most hollows by the water,
-        // only the deepest a metre up the bank, none on a slope. Past where a pool is a pixel
-        // wide it is the same share of an even sheen.
-        const lowBank = float(1).sub(smoothstep(0.05, 1.45, h)).toVar()
-        const pool = smoothstep(0.4, 0.47, fine.mul(-0.5).add(lowBank.mul(0.6)))
-        const even = smoothstep(0.3, 0.9, lowBank).mul(0.55)
+        // The mud's own lie, too small for the ground's mesh: the 0.7 a metre noise, lobes half a
+        // metre wide and, close up, a crinkle of a hand's width. Each is gone before it is finer
+        // than a pixel. Water stands where this is low, so a pool has bays and spits, never a
+        // round edge.
+        const lobes = float(1).sub(smoothstep(0.08, 0.2, foot))
+        const crinkle = float(1).sub(smoothstep(0.012, 0.035, foot)).mul(o.amount)
+        const micro: GroundNode = fine.mul(0.5)
+          .add(sin(q.x.mul(11.3).add(fine.mul(5)).add(sin(q.y.mul(6.1).add(mid.mul(9))).mul(1.4)))
+            .mul(sin(q.y.mul(9.7).sub(mid.mul(6)).add(sin(q.x.mul(7.3).sub(fine.mul(3))).mul(1.4)))).mul(0.16).mul(lobes))
+          .add(sin(q.x.mul(47).add(q.y.mul(21)).add(fine.mul(9))).mul(sin(q.y.mul(53).sub(q.x.mul(17)).add(mid.mul(13)))).mul(0.04).mul(crinkle))
+          .toVar()
+
+        // A film of water where the mud lies under the level the water stands at: over half of
+        // it at the water's edge, a fifth 30 cm up, none a metre up, none on a slope. `depth` is
+        // how far under that level this point lies. Past where a pool is a pixel wide it is the
+        // same share of an even sheen.
+        const level: GroundNode = mix(0.06, -0.46, smoothstep(0, 1.2, h).sqrt()).toVar()
+        const depth: GroundNode = level.sub(micro).toVar()
+        const pool = smoothstep(-0.02, 0.06, depth)
+        const even = smoothstep(-0.34, 0.34, level).mul(0.8)
         const pools = float(1).sub(smoothstep(0.3, 0.9, foot.mul(1.1)))
         const film = mix(even, pool, pools).mul(flat).mul(bare).toVar()
 
-        // The lines the water leaves, level with it: scum at its edge, a faint one 30 cm up.
-        const edgeLine = smoothstep(-0.04, 0.004, h).mul(float(1).sub(smoothstep(0.028, 0.075, h.add(fine.mul(0.02)))))
-        const oldLine = smoothstep(0.25, 0.29, h.add(mid.mul(0.06))).mul(float(1).sub(smoothstep(0.3, 0.36, h.add(mid.mul(0.06))))).mul(0.4)
-        const scum = max(edgeLine, oldLine).mul(smoothstep(-0.55, 0.1, fine.add(mid))).toVar()
+        // The scum the water leaves. Close up it is a thin line: round the pools that join the
+        // water, along the water's own edge, and fainter where the water stood 30 cm higher. A
+        // line is a hand wide on the ground however gently the bank lies, so its width in height
+        // comes from the slope. Far off, where a line is finer than a pixel, it is a faint band.
+        const lineWide: GroundNode = max(float(o.slope), 0).mul(2).sqrt().mul(0.09).clamp(0.005, 0.035).toVar()
+        const lineSeen = float(1).sub(smoothstep(0.02, 0.07, foot))
+        const hw: GroundNode = h.add(micro.mul(0.05)).toVar()
+        const lineAt = (height: GroundNode): GroundNode => smoothstep(lineWide.negate(), 0, height).mul(float(1).sub(smoothstep(0, lineWide, height)))
+        const rim = smoothstep(-0.05, -0.015, depth).mul(float(1).sub(smoothstep(-0.005, 0.02, depth))).mul(float(1).sub(smoothstep(0.1, 0.45, h)))
+        const lines = max(rim, max(lineAt(hw), lineAt(hw.add(mid.mul(0.06)).sub(0.3)).mul(0.45)))
+        const band = smoothstep(-0.04, 0.004, h).mul(float(1).sub(smoothstep(0.028, 0.075, h))).mul(0.25)
+        const scum = mix(band, lines, lineSeen).mul(smoothstep(-0.5, 0.15, mid.add(fine.mul(0.4)))).toVar()
 
         // The drift line: stems lie thick in a band at high water and thin out above it.
         const hd = h.add(mid.mul(0.16)).add(fine.mul(0.05)).toVar()
-        const band = smoothstep(S.drift[0] - 0.09, S.drift[0], hd).mul(float(1).sub(smoothstep(S.drift[1], S.drift[1] + 0.16, hd))).toVar()
-        const strewn = max(band, smoothstep(S.drift[1], S.drift[1] + 0.5, hd).mul(0.22).mul(float(1).sub(smoothstep(2.2, 3.2, hd)))).toVar()
+        const driftBand = smoothstep(S.drift[0] - 0.09, S.drift[0], hd).mul(float(1).sub(smoothstep(S.drift[1], S.drift[1] + 0.16, hd))).toVar()
+        const strewn = max(driftBand,smoothstep(S.drift[1], S.drift[1] + 0.5, hd).mul(0.22).mul(float(1).sub(smoothstep(2.2, 3.2, hd)))).toVar()
 
         const height = float(0).toVar()
-        // Damp crust is darker than dry, and the hollows darker again.
-        const tone = dry.sub(0.55).mul(0.3).mul(z.x).sub(smoothstep(0.1, 0.6, fine.negate()).mul(soft).mul(0.14)).toVar()
+        // Damp crust is darker than dry, and the soaked margin of a pool darker again.
+        const tone = dry.sub(0.55).mul(0.3).mul(z.x).sub(smoothstep(-0.24, -0.02, depth).mul(soft).mul(0.14)).toVar()
         // What the near detail adds to the tone: none of it shows through a film of water.
         const marks = float(0).toVar()
         // From far off the drift line is a pale, patchy band of chaff.
@@ -326,9 +348,9 @@ export function mireSurfaceNode(o: MireSurfaceInputs): GroundNode {
           height.addAssign(curl.add(rim.mul(0.7)).mul(S.curl).sub(crack.mul(open.mul(0.6).add(0.4)).mul(reliefSeen).mul(S.crackDepth)).sub(pit.mul(S.pitDepth)).add(lip.mul(S.pitDepth * 0.15)).mul(plates))
           marks.addAssign(curl.mul(0.2).add(rim.mul(0.1)).sub(crack.mul(0.62)).sub(pit.mul(0.42)).add(own.sub(0.5).mul(0.14).mul(cracked)).mul(plates))
 
-          // Ripples on the high spots of the wet mud (the hollows hold the film): two trains of
-          // them a few degrees apart, so they fork and die out, and both meander.
-          const rippled = float(1).sub(smoothstep(0.25, 0.75, foot.mul(S.ripple * 1.6))).mul(near).mul(soft).mul(smoothstep(0.1, 0.5, fine)).toVar()
+          // Ripples on the high spots of the wet mud, clear of the pools: two trains of them a few
+          // degrees apart, so they fork and die out, and both meander.
+          const rippled = float(1).sub(smoothstep(0.25, 0.75, foot.mul(S.ripple * 1.6))).mul(near).mul(soft).mul(smoothstep(0.1, 0.5, fine)).mul(smoothstep(0.05, 0.2, depth.negate())).toVar()
           const wobble = nearest.mul(3).add(sin(flat2.y.mul(1.3).add(flat2.x.mul(0.7))).mul(2.2)).add(sin(flat2.x.mul(2.1).sub(flat2.y.mul(1.7))).mul(1.3)).toVar()
           const wave = sin(q.x.mul(S.ripple * 5.1).add(q.y.mul(S.ripple * 3.6)).add(fine.mul(6.5)).add(mid.mul(21)).add(wobble))
             .add(sin(q.x.mul(S.ripple * 6.6).add(q.y.mul(S.ripple * 2.3)).sub(fine.mul(4)).add(mid.mul(9)).sub(wobble.mul(0.6)))).mul(0.5).toVar()
