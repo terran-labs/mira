@@ -192,6 +192,7 @@ async function dive() {
   const { page, first } = await open('desktop', 'hovercraft')
   const { x, z, y } = first.site, sea = first.sea
   const { night, day } = await findHours(page, first.radius)
+  const hz = await page.evaluate(async () => (await import('/src/core/physics.ts')).FIXED_HZ)
   const craft = () => page.evaluate(() => { const s = window.mira, p = s.player.object.position, v = s.player.body.linvel(); return { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), sub: s.player.wingsOpen === true, time: s.game.tick } })
   for (const [label, hour] of [['day', day.hour], ['night', night.hour]]) {
     await setParam(page, 'sun.timeOfDay', hour)
@@ -209,7 +210,7 @@ async function dive() {
     for (let i = 0; i < 240; i++) {
       await ticks(page, 30)
       const now = await craft()
-      path.push({ t: +((now.time - from) / 60).toFixed(1), y: now.y, speed: now.speed })
+      path.push({ t: +((now.time - from) / hz).toFixed(1), y: now.y, speed: now.speed })
       if (!half && now.y < y + 26) { half = true; await shoot(page, 'desktop', label, 'dive-26m-up') }
       if (now.y < y + 4 || (last && now.y < y + 12 && Math.abs(now.y - last.y) < 0.05)) break
       last = now
