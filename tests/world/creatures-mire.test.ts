@@ -6,6 +6,7 @@ import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { MIRE_CAST, type MireFamily } from '../../src/world/creatures/mireFauna'
 import { planMire } from '../../src/world/creatures/mireFauna/bank'
+import { loafShift } from '../../src/world/creatures/mireFauna/models/capybara'
 import { ROUND } from '../../src/world/creatures/mireFauna/motion'
 import { disturbanceListeners } from '../../src/world/disturbance'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -179,6 +180,9 @@ it.each([373048,7])('grazes the mother and calf on even ground near the start, t
     const pair = [mother,calf], last = pair.map(() => new T.Vector3()), turn = pair.map(() => new T.Quaternion())
     const legs = pair.map(root => ['fore L','fore R','hind L','hind R'].map(name => root.getObjectByName(name+' foot')!))
     const prints = pair.map(() => legs[0].map(() => new T.Vector3())), paw = new T.Vector3(), quiet = [0,0]
+    // As she lies down and gets up all four paws tuck along the turf, 4.5 cm eased over two and a half seconds. The fastest eighth of a
+    // second of that, and a tenth more for a slope, is the most a paw that carries her may move. A walking step moves it many times as far.
+    const tuck = 1.1*loafShift(true,1)*1.5/2.5/8
     for (let j=0;j<=ROUND*8;j++) {
       now = 1800000000+j/8
       camera.position.copy(mother.position)
@@ -193,7 +197,7 @@ it.each([373048,7])('grazes the mother and calf on even ground near the start, t
           expect(gap,root.name+' paw under the turf at '+j/8).toBeGreaterThan(-.01)
           expect(gap,root.name+' paw in the air at '+j/8).toBeLessThan(.1)
           if (gap < .01) down++
-          if (j && prints[i][k].distanceTo(paw) < .003) still++
+          if (j && prints[i][k].distanceTo(paw) < tuck) still++
           prints[i][k].copy(paw)
         })
         // A walk lifts two paws at most, and whatever carries the body stays on its print: no paw slides over the turf.
