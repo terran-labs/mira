@@ -1,6 +1,7 @@
 /** The Chime of Fire (#1095). Metres, +X forward, with soles and hand contacts solved in the same frame. */
 import * as THREE from 'three/webgpu'
 import { padTurn, solveLimb } from '../rig'
+import { useAnimalLight } from '../worldFauna/coatLight'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream, sides, smooth, type Ground } from '../worldFauna/sculpt'
 import { restOf } from '../worldFauna/skin'
@@ -41,6 +42,7 @@ function skeleton(root: THREE.Group) {
   const thigh = (f.hip - heel) * .57, shin = (f.hip - heel) * .595
   const sole = f.hip - thigh - shin - heel
   const air = new V()
+  const work = { bubble:0 }
   const legs = sides.map(s => {
     const upper = joint(hip, 'Thigh', 0, 0, s * f.span * .66)
     const lower = joint(upper, 'Knee', 0, -thigh)
@@ -49,7 +51,7 @@ function skeleton(root: THREE.Group) {
     const goal = { at:new V(), turn:new THREE.Quaternion(), pole:new V(1,0,.095*s) }
     return { s, upper, lower, foot, toes, goal, normal:new THREE.Quaternion(), sample:new V() }
   })
-  return { root, f, air, hip, tail, tailTip, ribs, breast, neck, bend, nape, throat, head, jaw, crest, mouth, hands, legs, heel, thigh, shin, sole }
+  return { root, f, air, work, hip, tail, tailTip, ribs, breast, neck, bend, nape, throat, head, jaw, crest, mouth, hands, legs, heel, thigh, shin, sole }
 }
 export type ChimeBones = ReturnType<typeof skeleton>
 
@@ -69,8 +71,18 @@ function gather(mouth: THREE.Group) {
     color: 0xff8647, emissive: 0xff7824, emissiveIntensity: 1.46, roughness: .18,
   }))
   bulb.rotation.z = stem.rotation.z
+  useAnimalLight(stem.material)
+  useAnimalLight(bulb.material)
   mouth.add(stem, bulb)
   return {
+    bulb,
+    inflate(amount: number) {
+      // The lathe axis points along the stem after the quarter turn.
+      // Keep the throat of the gather fixed on the end of the pipe.
+      const length = .62 + .38*amount, radius = .52 + .48*amount
+      bulb.scale.set(radius,length,radius)
+      bulb.position.x = .854*(1-length)
+    },
     triangles: (stem.geometry.index!.count + bulb.geometry.index!.count) / 3,
     dispose() {
       for (const m of [stem, bulb]) { m.geometry.dispose(); m.material.dispose() }
@@ -148,29 +160,32 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
   const voice = sing ? swell(.83,1.53,2.09,3.45) : 0
   const bell = sing ? swell(1.37,2.09,2.74,4.1) : 0
   b.air.set(fill, voice, bell)
+  const dip = blow ? 1 - smooth(seconds,.46,2.54) : 0
+  const blowing = blow ? swell(2.18,2.71,3.03,4.08) : 0
+  b.work.bubble = blow ? smooth(seconds,2.63,4.23) : 0
   const pulse = bell * Math.sin(4*seconds)
-  hip.position.set(.028*weight, f.hip - .064 + (walk ? -.019 * Math.cos(2 * turn) : -.033*weight),
+  hip.position.set(.028*weight + .09*dip, f.hip - .064 - .322*dip + (walk ? -.019 * Math.cos(2 * turn) : -.033*weight),
     walk ? .062 * Math.sin(turn) : .109*weight)
   hip.rotation.x = walk ? -.036*Math.sin(turn) : -.048*weight
   let miss = plant(b, walk, seconds / f.beat, ground)
 
-  tail.rotation.set(0, walk ? .13*Math.sin(turn) : .04 - .37*attend(.32), blow ? -.09 : .04-.087*weight)
+  tail.rotation.set(0, walk ? .13*Math.sin(turn) : .04 - .37*attend(.32), blow ? -.09-.245*dip : .04-.087*weight)
   tailTip.rotation.set(0, walk ? .12*Math.sin(turn-.83) : -.34*attend(.75), .11*(weight-attend(.84)))
   ribs.rotation.set(.097*weight, walk ? .068*Math.sin(turn) : -.101*weight,
-    blow ? -.07 : sing ? .095*fill + .034*voice : .013*breath*(1-held) - .078*weight)
-  b.breast.position.x = .31 + .018*breath*(1-held) + .042*held + .052*fill
-  b.throat.position.x = .086 + .007*breath*(1-held) + .053*voice
-  const arch = blow ? .12 : sing ? .098*voice + .042*pulse : walk ? -.064+.036*Math.cos(2*turn-.36) : -.052
+    blow ? -.07-.54*dip : sing ? .095*fill + .034*voice : .013*breath*(1-held) - .078*weight)
+  b.breast.position.x = .31 + .018*breath*(1-held) + .042*held + .052*fill + .032*blowing
+  b.throat.position.x = .086 + .007*breath*(1-held) + .053*voice + .022*blowing
+  const arch = blow ? .12-1.03*dip : sing ? .098*voice + .042*pulse : walk ? -.064+.036*Math.cos(2*turn-.36) : -.052
   neck.rotation.set(.137*reach, -.066*reach, arch*.31 - .169*reach)
   bend.rotation.set(.087*attend(.15), -.125*attend(.15), arch*.35 - .059*attend(.15))
   nape.rotation.set(.032*pulse, -.093*attend(.37), arch*.34 + .099*weight)
-  const nod = blow ? -.275 : sing ? -.035 + .267*voice + .131*bell + .041*pulse : -.022 - .145*tilt
+  const nod = blow ? -.275-1.085*dip : sing ? -.035 + .267*voice + .131*bell + .041*pulse : -.022 - .145*tilt
   head.rotation.set(listen ? .187*tilt : .03*pulse, -.18*tilt,
     nod - neck.rotation.z - bend.rotation.z - nape.rotation.z - ribs.rotation.z)
   b.jaw.rotation.z = blow ? -.063 : 0
   b.crest.rotation.z = .018*(attend(.78) - tilt) + .013*pulse - .033*bell
   mouth.visible = blow
-  mouth.rotation.z = -.23
+  mouth.rotation.set(blow ? .23*Math.sin(2.7*seconds) : 0, 0, -.23, 'ZXY')
   const stem = restOf(mouth, root)
   for (const arm of b.hands) {
     const s = arm.s
@@ -211,12 +226,13 @@ export function createChime(mobile = false) {
   function pose(name: ChimePose, level = 0, seconds = 0, ground: Ground = levelGlass) {
     root.userData.level = level
     const miss = moveChime(bones, name, seconds, ground)
+    glass.inflate(bones.work.bubble)
     surface.breath(bones.air.x, bones.air.y, bones.air.z)
     object.updateMatrixWorld(true)
     batch.sync()
     return miss
   }
   pose('listen')
-  return { object, pose, bones, response: surface.response, boneCount: batch.bones, triangles: batch.triangles.map(n => n + glass.triangles),
+  return { object, pose, bones, bulb: glass.bulb, response: surface.response, boneCount: batch.bones, triangles: batch.triangles.map(n => n + glass.triangles),
     dispose() { glass.dispose(); batch.dispose(); surface.dispose() } }
 }

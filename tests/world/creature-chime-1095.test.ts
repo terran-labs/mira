@@ -47,19 +47,33 @@ describe('Chime', () => {
             expect(toes.localToWorld(p.set(.2, 0, 0)).y).toBeCloseTo(0, 5)
             expect(foot.localToWorld(p.set(0, c.bones.heel, 0)).y).toBeGreaterThan(0)
           }
-          if (pose === 'blow') for (const { foot, s } of hands) {
-            // A hand holding air is visible even from the far bank.
-            mouth.worldToLocal(foot.localToWorld(p.set(0, -.117, -s * .062)))
-            expect(Math.hypot(p.y, p.z)).toBeLessThan(.001)
-            expect(p.x).toBeGreaterThan(0)
-            expect(p.x).toBeLessThan(.92)
-          }
         }
       }
       const feet = legs.map(l => l.toes.localToWorld(new Vector3(.21,0,0)))
       for (let i = 0; i <= 48; i++) {
         expect(c.pose('listen', i%3, i/10)).toBeLessThan(.001)
         legs.forEach((l,j) => expect(l.toes.localToWorld(p.set(.21,0,0)).distanceTo(feet[j])).toBeLessThan(.001))
+      }
+      // Follow the real lathe from its first touch on the melt through
+      // inflation. Neither hand may leave the cold length of the pipe.
+      let firstRadius = 0
+      for (let i = 0; i <= 44; i++) {
+        expect(c.pose('blow',i%3,i/10), 'holding the pipe').toBeLessThan(.001)
+        const end = c.bulb.localToWorld(p.set(0,1.183,0))
+        if (i === 0) {
+          firstRadius = c.bulb.scale.x
+          expect(end.y).toBeLessThanOrEqual(0)
+        }
+        if (i === 44) {
+          expect(end.y).toBeGreaterThan(0)
+          expect(c.bulb.scale.x).toBeGreaterThan(firstRadius)
+        }
+        for (const { foot, s } of hands) {
+          mouth.worldToLocal(foot.localToWorld(p.set(0, -.117, -s*.062)))
+          expect(Math.hypot(p.y,p.z)).toBeLessThan(.001)
+          expect(p.x).toBeGreaterThan(0)
+          expect(p.x).toBeLessThan(.92)
+        }
       }
       // The glow must not jump from the breast to the bell at a level change.
       // The instrument, unlike the pipe, sounds with a closed jaw.
