@@ -6,6 +6,7 @@ import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
+import { RETIRE_FRAMES, freeRetired } from '../../src/core/retire'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import type { Terrain } from '../../src/world/Terrain'
@@ -293,6 +294,8 @@ describe('Live Desert procedural vegetation (#802)', () => {
     }
     sampler.data = volcData
     sys.rebuild()
+    // A mesh goes a few drawn frames later, once its replacement holds the shader.
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     expect(disposed).toHaveBeenCalledTimes(owned.length)
     expect(sys.group.children).toHaveLength(0)
     expect(sys.atlasInfo).toBeNull()
@@ -334,8 +337,15 @@ describe('Live Desert procedural vegetation (#802)', () => {
     const plants = sys.plantCount, material = sys.materialHandle!, disposed = vi.fn()
     expect(plants).toBeGreaterThan(80)
     material.addEventListener('dispose', disposed)
+    const gone = vi.fn(), old = sys.group.children as THREE.InstancedMesh[]
+    for (const mesh of old) mesh.addEventListener('dispose', gone)
+    const count = old.length
     sys.rebuild()
     sys.update(1)
+    // The compiled shader goes with the last mesh that uses it, so the old ones outlive the first frame of the new.
+    expect(gone, 'an old plant freed before the new ones have drawn').not.toHaveBeenCalled()
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
+    expect(gone, 'old plants freed after that').toHaveBeenCalledTimes(count)
     expect(sys.plantCount).toBe(plants)
     expect(sys.materialHandle, 'a new material compiles in view').toBe(material)
     expect(disposed, 'the skin was thrown away').not.toHaveBeenCalled()

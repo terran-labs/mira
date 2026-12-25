@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import type { System } from '../../../core/Game'
+import { retire } from '../../../core/retire'
 import { effectiveSubsystemCeiling } from '../../../core/captureLimits'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { RAPIER } from '../../../core/physics'
@@ -180,7 +181,7 @@ export class BiomeFloraSystem implements System {
   private clearWarmMeshes(): void {
     for (const mesh of this.warmMeshes) {
       mesh.removeFromParent()
-      mesh.dispose()
+      retire(mesh)
     }
     this.warmMeshes.length = 0
     this.warmGeometry?.dispose()

@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { retire } from '../../../core/retire'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
@@ -283,12 +284,12 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       physics.dispose()
       if (warmMesh) {
         warmMesh.removeFromParent()
-        warmMesh.dispose()
+        retire(warmMesh)
         warmMesh = null
       }
       for (const { mesh } of all) {
         mesh.removeFromParent()
-        mesh.dispose()
+        retire(mesh)
         mesh.geometry.dispose()
       }
       if (!kept) own.free()
