@@ -16,10 +16,9 @@ import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { kalraithObsidianZone } from '../terrain/regionalGeology'
 import { HeightSampler } from '../terrain/sampler'
-import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../terrain/spawn'
 import { classifySurface, sampleGrid } from '../terrain/surface'
-import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, singerSearch, type SingerPlace } from './singer'
+import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, chimeOccupancy, singerSearch, type SingerPlace } from './singer'
 
 /** The Fire world's look index (regionalGeology.ts LOOK_KALRAITH). */
 const LOOK_FIRE = 0
@@ -114,7 +113,7 @@ export function singerClearings(data: TerrainData) {
  * the terrain empties it on Fire, whose own plants give way to the plates instead (clearOfPlates).
  */
 function taken(data: TerrainData, arrival: { x: number; z: number }): (x: number, z: number) => boolean {
-  const occupied = structuralOccupancy(data)
+  const occupied = chimeOccupancy(data)
   const reserve = (p: { x: number; z: number }, radius: number): void =>
     occupied.register({ x: p.x, z: p.z, radius, category: 'Chime clearance', clearance: 0 })
   reserve(arrival, 38)

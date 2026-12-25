@@ -14,10 +14,22 @@ export const CHIME_STRIDES = 3
 export const CHIME_RADIUS = 1.15
 export interface SingerPlace { x: number; y: number; z: number; yaw: number; site: number }
 
+/** Scenery can grow between a base's buildings. Keep the whole word
+ * and both walks beyond its grounds, with the same six metres of room
+ * the buildings themselves get. */
+export function chimeOccupancy(data: TerrainData) {
+  const occupied = structuralOccupancy(data)
+  for (const base of data.spaceBases ?? []) {
+    const radius = Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius)
+    occupied.register({ x: base.x, z: base.z, radius, category: 'Chime clearance', clearance: 6 })
+  }
+  return occupied
+}
+
 /** Test whole walking lanes once per candidate word, on the generated
  * ground. Plants will leave these paths clear after the choice. */
 export function singerSearch(data: TerrainData, sampler: HeightSampler) {
-  const occupied = structuralOccupancy(data)
+  const occupied = chimeOccupancy(data)
   const normal = { x: 0, y: 1, z: 0 }
   function dry(x: number, z: number, floor: number) {
     const height = sampler.heightAndNormalAt(x,z,normal)

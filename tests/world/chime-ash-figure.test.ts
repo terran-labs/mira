@@ -12,7 +12,7 @@ import { params } from '../../shared/params'
 import { wrapDistance } from '../../shared/wrap'
 import { HOME_STRIDE, MAX_NOTES, REST_STRIDE, energyAt, figureFor, grainHomes, pitchOf, plateTuning, settleGrains, type PlateNote } from '../../src/world/chime/figure'
 import { CHIME_RADIUS } from '../../src/world/chime/singer'
-import { PLATE_HALF, chimeSites, singerPlace } from '../../src/world/chime/sites'
+import { PLATE_HALF, chimeSites, singerClearings, singerPlace } from '../../src/world/chime/sites'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
@@ -74,12 +74,20 @@ describe('Chime ash figure', () => {
         const sampler = new HeightSampler(data), occupied = structuralOccupancy(data)
         const liquid = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, 0)
         const plants = fireSites(sampler, liquid, { worldSize: data.size, discs: [], strips: [] })
+        // A clear gap between buildings on seed 4 was still inside the base.
+        const glass = sites.flatMap(s => s.plates)
+        for (const base of data.spaceBases ?? []) {
+          const grounds = Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius)
+          const gap = (p: { x: number; z: number }) => wrapDistance(p.x, p.z, base.x, base.z, data.size) - grounds
+          for (const plate of glass) expect(gap(plate)).toBeGreaterThanOrEqual(PLATE_HALF)
+          for (const path of singerClearings(data)) expect(gap(path)).toBeGreaterThanOrEqual(path.radius)
+        }
         if (home) {
           expect(sites[home.site]?.plates.length).toBeGreaterThan(0)
           expect(home.y).toBeGreaterThan(liquid(home.x, home.z))
           expect(occupied.overlaps(home.x, home.z, CHIME_RADIUS)).toBe(false)
         }
-        for (const { x, y, z } of sites.flatMap(s => s.plates)) {
+        for (const { x, y, z } of glass) {
           plates++
           expect(y).toBeGreaterThan(liquid(x, z))
           expect(occupied.overlaps(x, z, PLATE_HALF)).toBe(false)
