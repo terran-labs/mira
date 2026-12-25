@@ -12,7 +12,7 @@ import { color, joint, materials, randomStream, smooth, type Coat } from './worl
 
 const walnut: BipedPalette = {
   fur: color(0x503a30), pale: color(0xa57c5c), under: color(0x352621), mantle: color(0x513c31),
-  skin: color(0x49332b), skinLight: color(0x946e51), face: color(0x62493c), faceLight: color(0xb59473),
+  skin: color(0x49332b), skinLight: color(0x946e51), face: color(0x36241e), faceLight: color(0x936348),
   mantled: .66, ruff: .91, round: 1,
 }
 

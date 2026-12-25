@@ -385,7 +385,6 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
   })
   const ruff = new Sculpt(ctx, skull, 'Hood', false, back)
   const hood = mix(frost, look.fur, .22)
-  const browCoat = forest ? mix(hood, look.faceLight, .35) : hood
   if (forest) {
     skin.tube([[.309,-.172,-.093,.004],[.318,-.193,-.048,.008],[.32,-.197,0,.009],
       [.318,-.193,.048,.008],[.309,-.172,.093,.004]],0x30191a,8,2)
@@ -416,14 +415,15 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
     const z = s*.143, lift = e-.079 + brow * .29
     ruff.loft([[.222, .112+lift, 0, .075+brow, .045], [.24, .13+lift, s*.093, .083+brow, .053+brow*.48],
       [.214, .115+lift, s*.196, .092+brow, .062+brow*.33], [.153, .057, s*.283, .085, .066], [.079, -.06, s*.327, .04, .04]],
-    (p, h) => mix(browCoat, look.under, .57*(1-smooth(p.y, .031, .13))), { rings: 9, nearRings: ctx.mobile ? 12 : 16, steps: 2, axis:[1, 0, 0] })
+    (p, h) => mix(hood, look.under, .57*(1-smooth(p.y, .031, .13))), { rings: 9, nearRings: ctx.mobile ? 12 : 16, steps: 2, axis:[1, 0, 0] })
     glass.loft([[-.061, 0, z, .38*e], [-.034, 0, z, .9*e], [-.005, 0, z, e, e*1.03],
       [.019, 0, z, .92*e], [.034, 0, z, .76*e], [.041, 0, z, .64*e], [.049, 0, z, .14*e]],
     (p, h, f, t) => {
       const ring = smooth(t, .26, .56) * (1 - smooth(t, .7, .86))
       const shade = mix(pupil, iris, ring * (.7 - .28 * h))
       // The pale upper sky reflected across the cornea, under the sun glint.
-      if ((ctx.mobile || forest) && t > .8 && Math.hypot(p.y / e - .55, (p.z-z) / e - .29) < .165) return sky
+      const glint = forest ? .22 : .165
+      if ((ctx.mobile || forest) && t > .8 && Math.hypot(p.y / e - .55, (p.z-z) / e - .29) < glint) return sky
       const light = Math.hypot((p.y / e - .31), ((p.z - z) / e - .23))
       return mix(shade, sky, smooth(t, .78, .91) * (1 - smooth(light, .035, .18)))
     },
