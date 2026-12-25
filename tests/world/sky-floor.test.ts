@@ -6,13 +6,14 @@
  * floor is for. Every body surfaceSky draws for the Tropic must have a stone lying in that body's
  * compass direction, at its angle from straight up laid along the floor's radius.
  */
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { isMergedWorld } from '../../shared/recipes'
-import { params } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { skyFloorDrawn, skyFloorRadius } from '../../shared/skyFloorParams'
 import type { Game } from '../../src/core/Game'
 import { placeFinds, searchFinds, type FindTerrain } from '../../src/world/guide/worldIndex'
+import { DRAG_WAIT } from '../../src/core/dragWait'
 import { LIGHTS_END } from '../../src/world/seabed/skyFloor/lights'
 import { mountSkyFloor } from '../../src/world/seabed/skyFloor/mount'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
@@ -173,6 +174,46 @@ it.each([3, 7, 17])('Tropic seed %i: the lights, the map and Search lead to the 
     floor?.dispose!()
     skyFloorDrawn.value = drawn
     params.set(worldSeaKind.def.id, kind)
+    applyPlanet('volcanic', 1)
+    snapSeaLevel()
+  }
+})
+
+/**
+ * The bugs it catches: a hitch at every step while somebody drags the sea level, for everybody in the
+ * room; and a floor left where the sea was when the drag began.
+ */
+it('a dragged sea moves the floor once, when the drag has ended', () => {
+  const sea = worldLavaAltitude.value
+  let ms = 1000
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => ms)
+  const mounted: ReturnType<typeof mountSkyFloor>[] = []
+  try {
+    applyPlanet('archipelago', 7)
+    snapSeaLevel()
+    const data = sharedTerrain(7, currentTerrainSettings())
+    const mount = () => {
+      const floor = mountSkyFloor({ scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera() } as unknown as Game, { data: () => data })
+      mounted.push(floor)
+      floor.renderUpdate!(0, 0)
+      return floor
+    }
+    const floor = mount(), before = floor.site()
+    expect(before).not.toBeNull()
+    for (let i = 0; i < 20; i++) {
+      ms += 50
+      worldLavaAltitude.value += 0.25
+      floor.renderUpdate!(0, 0)
+      expect(floor.site()).toBe(before) // The very object: no search has run.
+    }
+    ms += DRAG_WAIT * 1000 + 50
+    floor.renderUpdate!(0, 0)
+    expect(floor.site()).not.toBe(before)
+    expect(floor.site()).toEqual(mount().site()) // Where a player who arrives now finds it.
+  } finally {
+    for (const floor of mounted) floor.dispose!()
+    clock.mockRestore()
+    worldLavaAltitude.value = sea
     applyPlanet('volcanic', 1)
     snapSeaLevel()
   }

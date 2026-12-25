@@ -7,12 +7,14 @@
  * expecting you." This is the seabed laid out to match it: pale stones on the deep bed, one for
  * each world, each lying under its light and moved as the worlds move.
  *
- * The site is found again when the world or its settled sea changes, or the floor's radius does.
+ * The site is found again when the world or its settled sea changes, or the floor's radius does: once
+ * after a drag of a slider, and at once for a new world or another kind of sea.
  * Every input is the room's (seed, terrain, settings, clock), so every client sees the same floor.
  */
 import type { Mesh } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { skyFloorRadius } from '../../../../shared/skyFloorParams'
+import { DragWait } from '../../../core/dragWait'
 import type { Game, System } from '../../../core/Game'
 import { currentPlanet } from '../../planets'
 import { seaLevel } from '../../seaLevel'
@@ -47,7 +49,8 @@ const sameWorld = (a: TerrainData | null, b: TerrainData): boolean => a === b ||
 export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { readonly floor: SkyFloor | null; site(): SkyFloorSite | null; readonly searchMs: number } {
   /** Built when a world first wants one: every other world makes no shape and no material. */
   let floor: SkyFloor | null = null
-  let key = ''
+  let key = '', seaWas = ''
+  const drag = new DragWait()
   let lastData: TerrainData | null = null
   let lastMade: TerrainData | null = null
   let site: SkyFloorSite | null = null
@@ -59,14 +62,15 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
    */
   const wanted = (data: TerrainData | null): data is TerrainData =>
     data !== null && hasSkyFloor(madeWorld(data), worldLavaAltitude.value, worldSeaKind.value, seaFrozen())
-  const settle = (): void => {
+  const settle = (covered = false): void => {
     const data = hooks.data()
     if (!data) return
     // The settled sea (the target of its glide), so a rising sea lays the floor once, not every frame.
     const sea = worldLavaAltitude.value, seaKind = worldSeaKind.value, frozen = seaFrozen()
     const radius = skyFloorRadius.value
-    const k = `${sea}|${seaKind}|${frozen}|${radius}|${sunSpatialScale.value}`
-    if (data === lastData && k === key) return
+    const seaNow = `${seaKind}|${frozen}`, dials = `${sea}|${radius}|${sunSpatialScale.value}`, k = `${seaNow}|${dials}`
+    const moving = drag.moving(dials)
+    if (data === lastData && (k === key || (moving && !covered && seaNow === seaWas))) return
     const made = madeWorld(data)
     if (k !== key || !sameWorld(lastMade, made)) {
       site = null
@@ -80,6 +84,7 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     lastData = data
     lastMade = made
     key = k
+    seaWas = seaNow
     if (!site) { floor?.place(null, null, radius); return }
     const sampler = new HeightSampler(data)
     floor ??= new SkyFloor(game.scene)
@@ -99,7 +104,7 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     // the reef, wreck and cave layouts the whale shark planner reads.
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
       if (wanted(hooks.data())) await yieldFrame('sky floor')
-      settle() // In a world without a floor too: the last world's must not stay on the map.
+      settle(true) // In a world without a floor too: the last world's must not stay on the map.
     },
     renderUpdate: () => {
       settle()

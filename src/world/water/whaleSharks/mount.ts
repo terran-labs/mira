@@ -3,12 +3,14 @@
  * it, and the grapple's view of it.
  *
  * The plan is rebuilt when the world or its settled sea changes, or a world-scoped shark
- * setting does. Every input to it is the room's (seed, terrain, settings), so every client
+ * setting does: once after a drag of a slider, and at once for a new world or another kind of sea.
+ * Every input to it is the room's (seed, terrain, settings), so every client
  * plans the same families.
  */
 import * as THREE from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { isBotId } from '../../../../shared/protocol'
+import { DragWait } from '../../../core/dragWait'
 import type { Game, System } from '../../../core/Game'
 import type { TerrainData } from '../../terrain/generate'
 import { seaFrozen } from '../../terrain/seaIce'
@@ -34,25 +36,28 @@ export interface WhaleSharkGameHooks {
 
 export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System & { sharks: WhaleSharks } {
   let plan: WhaleSharkPlan = emptyPlan({ seed: 0, size: 2048, sea: 0 })
-  let key = ''
+  let key = '', seaWas = ''
+  const drag = new DragWait()
   let lastData: TerrainData | null = null
   const people: { id: number; x: number; y: number; z: number }[] = []
   const at = new THREE.Vector3()
-  const current = (): WhaleSharkPlan => {
+  const current = (covered = false): WhaleSharkPlan => {
     const data = hooks.data()
     const o = whaleSharkOptions()
     // The settled sea (the target of its glide), so a rising sea replans once, not every frame.
     const sea = { sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() }
-    const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${JSON.stringify(o)}`
-    if (data && (data !== lastData || k !== key)) {
+    const seaNow = `${sea.seaKind}|${sea.frozen}`, dials = `${sea.sea}|${JSON.stringify(o)}`, k = `${seaNow}|${dials}`
+    const moving = drag.moving(dials)
+    if (data && (data !== lastData || (k !== key && (!moving || covered || seaNow !== seaWas)))) {
       lastData = data
       key = k
+      seaWas = seaNow
       plan = planWorldWhaleSharks(data, sea, o)
     }
     return plan
   }
   const sharks = new WhaleSharks(game.scene, {
-    plan: current,
+    plan: () => current(),
     roomTime: () => waterTime(),
     eye: out => hooks.vehicle(out),
     view: out => out.copy(game.camera.position),
@@ -75,7 +80,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     // loaded shared desktop, 15 December 2026, alpine and archipelago seed 7).
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
       await yieldFrame('whale sharks')
-      current()
+      current(true)
     },
     fixedUpdate: (dt: number) => { if (!game.isPaused) sharks.fixedUpdate(dt) },
     renderUpdate: (dt: number) => { if (!game.isPaused) sharks.update(dt) },
