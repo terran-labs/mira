@@ -219,7 +219,7 @@ export function cloudShade(world: N = positionWorld): N {
 }
 
 /** The uniforms, for tests and tools. */
-export const cloudShadowUniforms = u
+export const cloudShadowUniforms = { ...u, turnRate: uSpeedRate }
 
 export interface CloudShadowFrame extends CloudShadowState {
   light: { x: number; y: number; z: number }
@@ -233,6 +233,8 @@ export interface CloudShadowFrame extends CloudShadowState {
   driftZ: number
   /** clouds.speed. */
   speed: number
+  /** With weather.shared: how far the room's clock has turned the noise over (weatherState.ts). Absent, the page's own clock turns it. */
+  turn?: number
   planetCover: number
   /** post.cloudWeather. */
   weatherAmount: number
@@ -284,9 +286,11 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
   u.tileScale.value = tileScale
   const perCell = tiles / Math.max(1, safeCells)
   ;(u.drift.value as Vector2).set(safeDriftX * perCell, safeDriftZ * perCell)
-  u.slice.value = safeThickness * SHADOW_DECK_SHARE * tileScale
+  // Which clock is a matter of numbers here and never of another shader: this one is in the sun's light, and so
+  // in every lit material and the water.
+  u.slice.value = safeThickness * SHADOW_DECK_SHARE * tileScale + (f.turn ?? 0) * 0.004
   u.speed.value = safeSpeed
-  uSpeedRate.value = safeSpeed * (300 * 0.004)
+  uSpeedRate.value = f.turn === undefined ? safeSpeed * (300 * 0.004) : 0
   const weatherAmount = Number.isFinite(f.weatherAmount) ? Math.max(0, Math.min(1, f.weatherAmount)) : 1
   u.cover.value = safeCover
   u.planetCover.value = safePlanetCover

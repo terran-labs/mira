@@ -22,6 +22,7 @@ import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
+import { BEACON_KEY, BEACON_MIN_HEIGHT, basesNightLights, nightLevel } from './baseNight'
 import { ARRIVAL_COURT_RADIUS, buildArrivalCourtPlan } from './arrivalCourt'
 import {
   buildBiosphereButterflyGeometry,
@@ -123,6 +124,9 @@ export class SpaceBaseSystem implements System {
   private readonly clock = uniform(0).setGroup(renderGroup)
   private readonly glowGain = uniform(0.85).setGroup(renderGroup)
   private readonly glassTint = uniform(new THREE.Color(0x72d8ff)).setGroup(renderGroup)
+  // Night lighting (baseNight.ts): 0 by day or with the setting off.
+  private readonly night = uniform(0).setGroup(renderGroup)
+  private nightSky = 0
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
@@ -158,8 +162,8 @@ export class SpaceBaseSystem implements System {
     private readonly streamColliders = false,
   ) {
     this.group.name = 'space-bases'
-    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain)
-    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock)
+    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, this.night)
+    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, this.night)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
     this.scene.add(this.group)
@@ -211,6 +215,8 @@ export class SpaceBaseSystem implements System {
   setDaylight(daylight: number): void {
     const d = Math.max(0, Math.min(1, Number.isFinite(daylight) ? daylight : 0.5))
     this.glowGain.value = 1.45 - d * 0.83
+    this.nightSky = nightLevel(d)
+    this.night.value = this.nightSky * basesNightLights.value
   }
 
   /** Total active draw calls emitted by currently active space bases (at most 4 per station). */
@@ -498,6 +504,15 @@ export class SpaceBaseSystem implements System {
         registerAcrossWater(butterflyMesh, acrossMode)
         freezeMatrix(butterflyMesh)
         root.add(butterflyMesh)
+      }
+
+      // The beacon stands on the base's tallest point, read from its lightest mesh.
+      const outline = solidList[3]!.geometry.getAttribute('position')
+      let peak = 0
+      for (let v = 1; v < outline.count; v++) if (outline.getY(v) > outline.getY(peak)) peak = v
+      if (outline.count > 0 && outline.getY(peak) >= BEACON_MIN_HEIGHT) {
+        const reach = Math.max(40, (p.plan?.footprintRadius ?? p.footprintRadius) * 1.2)
+        root.userData[BEACON_KEY] = new THREE.Vector4(outline.getX(peak), outline.getY(peak), outline.getZ(peak), reach)
       }
 
       root.updateMatrix()
@@ -814,6 +829,7 @@ export class SpaceBaseSystem implements System {
   update(dt: number): void {
     if (this.entries.length === 0) return
     if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
+    this.night.value = this.nightSky * basesNightLights.value
     this.place()
   }
 

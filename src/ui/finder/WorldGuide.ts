@@ -4,8 +4,8 @@
  */
 import { CREATURE_SOURCES, surveyDeepSea, trackCreature } from '../../world/guide/creatures'
 import { guideColor, guideHue } from '../../world/guide/params'
-import { Waypoint, followFind } from '../../world/guide/waypoint'
-import { creatureFinds, nearestFirst, nearestSea, placeFinds, searchFinds, wayOut, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
+import { Waypoint, followFind, type CreatureTracker } from '../../world/guide/waypoint'
+import { botFinds, botKey, creatureFinds, nearestFirst, nearestSea, placeFinds, searchFinds, wayOut, type BotSource, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
 import type { Terrain } from '../../world/Terrain'
 import { GuideChip } from './GuideChip'
 import { WorldFinder } from './WorldFinder'
@@ -18,7 +18,13 @@ const CATEGORY_MOST = 24
 type Place = { x: number; y?: number; z: number }
 
 export class WorldGuide {
-  readonly waypoint = new Waypoint(trackCreature)
+  /** The bots driving in this world (main.ts, once there is a room or an offline game). */
+  bots: BotSource = () => {}
+  private readonly track: CreatureTracker = (key, visit) => {
+    if (key.startsWith('bot:')) this.bots((id, _name, x, y, z) => { if (botKey(id) === key) visit(x, y, z) })
+    else trackCreature(key, visit)
+  }
+  readonly waypoint = new Waypoint(this.track)
   readonly finder: WorldFinder
   readonly chip: GuideChip
   private terrain: Terrain | null = null
@@ -40,7 +46,7 @@ export class WorldGuide {
       pinned: () => { const w = this.waypoint; return w.target && !w.arrived ? { ...w.target, x: w.at.x, y: w.at.y, z: w.at.z } : null },
       isPinned: find => this.waypoint.isPinned(find),
       pick: find => this.pick(find),
-      follow: find => followFind(find, trackCreature, this.size),
+      follow: find => followFind(find, this.track, this.size),
     }, signal)
     this.chip = new GuideChip(() => { this.waypoint.clear(); this.finder.refresh() }, signal)
     signal.addEventListener('abort', () => this.unregenerate?.(), { once: true })
@@ -68,7 +74,7 @@ export class WorldGuide {
     if (!groups || groups.includes('creature')) all.push(...creatureFinds(CREATURE_SOURCES, at, size))
     if (!groups || groups.includes('exit')) { const exit = wayOut(terrain, places, at); if (exit) all.push(exit) }
     if (!groups || groups.includes('water')) { const sea = nearestSea(terrain, at); if (sea) all.push(sea) }
-    if (!groups) return searchFinds(all, query, at, size)
+    if (!groups) return searchFinds([...all, ...botFinds(this.bots)], query, at, size)
     return nearestFirst(all.filter(find => groups.includes(find.group)), at, size).slice(0, CATEGORY_MOST)
   }
 

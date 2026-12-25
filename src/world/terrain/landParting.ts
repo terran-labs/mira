@@ -14,13 +14,19 @@
  * Uniforms only (slice 1 review: no further read of the instance matrix, no vertex input): up to 8
  * hulls near the camera as capsules, and up to 32 plants near a hull with their roots, keyed by their
  * mesh's patch and instance. A plant without a slot is drawn as placed.
+ *
+ * A grove's large ferns (#1044) take the third mode, 'lean': a metre tall, they tore into ribbons
+ * when only the vertices a hull covered were pressed down, so each leans or lies down as one plant.
+ * What a plant does is worked out here once a frame from its root and the hulls (fernLean.ts) and
+ * published beside its root; its vertices only turn about the root.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, abs, clamp, float, instanceIndex, max, modelPosition, positionLocal, positionPrevious, renderGroup, sign, smoothstep, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
+import { Fn, If, Loop, abs, atan, clamp, cos, float, instanceIndex, length, max, min, modelPosition, positionLocal, positionPrevious, renderGroup, sign, sin, smoothstep, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { nearestImage } from '../../../shared/wrap'
 import { defineParam } from '../../../shared/params'
 import { hullOf } from './seaShaft'
+import { FERN_LEAN, plantLean, standing, type LeanHull } from './fernLean'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -42,9 +48,16 @@ const hullA = Array.from({ length: LAND_HULLS }, () => new THREE.Vector4(0, 0, 0
 const hullB = Array.from({ length: LAND_HULLS }, () => new THREE.Vector4(0, 1, 0, 0))
 /** (root x, root z world metres, key, root y); key -1 when free. */
 const plants = Array.from({ length: LAND_PART_PLANTS }, () => new THREE.Vector4(0, 0, -1, 0))
+/**
+ * What the plant in the same slot does as a whole, for 'lean' (fernLean.ts): the level direction away
+ * from the hull, as long as its lean in radians, then the hull's heading, as long as the share of
+ * its angle from that heading that it gives up lying down. All zero standing as placed.
+ */
+const plantsLean = Array.from({ length: LAND_PART_PLANTS }, () => new THREE.Vector4(0, 0, 0, 0))
 const hullAU = (uniformArray(hullA, 'vec4') as N).setGroup(renderGroup)
 const hullBU = (uniformArray(hullB, 'vec4') as N).setGroup(renderGroup)
 const plantsU = (uniformArray(plants, 'vec4') as N).setGroup(renderGroup)
+const plantsLeanU = (uniformArray(plantsLean, 'vec4') as N).setGroup(renderGroup)
 const gapU = uniform(0.6).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, landPartGap.value))
 let hullCount = 0
 
@@ -62,6 +75,8 @@ export function addPartingPlants(list: () => readonly PartingPlant[]): () => voi
 }
 
 const turn = { x: 0, y: 0, z: 0, w: 1 }
+const leanHull: LeanHull = { x: 0, y: 0, z: 0, halfHeight: 0, fx: 0, fz: 1, halfLength: 0, halfWidth: 0 }
+const leanOne = standing()
 /**
  * Publish the hulls of `bodies` (the player's first) and the plants within reach of them, for this
  * frame. `size` is the world's, for its wrap.
@@ -83,6 +98,7 @@ export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: numb
     hullCount++
   }
   for (let i = hullCount; i < LAND_HULLS; i++) hullA[i].w = -1
+  const gap = Math.max(0, landPartGap.value)
   let n = 0
   for (const source of sources) {
     for (const plant of source()) {
@@ -93,7 +109,22 @@ export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: numb
         const z = size > 0 ? nearestImage(plant.z, a.z, size) : plant.z
         const near = plant.reach + Math.max(b.z, b.w) + 1
         if ((x - a.x) ** 2 + (z - a.z) ** 2 > near * near) continue
-        plants[n++].set(x, z, plant.key, plant.y)
+        plants[n].set(x, z, plant.key, plant.y)
+        // What the plant does as a whole: the most that any one hull asks of it. Lying under one
+        // counts for more than leaning from another.
+        const lean = plantsLean[n].set(0, 0, 0, 0)
+        let most = 0
+        for (let g = 0; g < hullCount; g++) {
+          const ga = hullA[g], gb = hullB[g]
+          // Each hull as it stands nearest the root published above.
+          leanHull.x = size > 0 ? nearestImage(ga.x, x, size) : ga.x; leanHull.y = ga.y
+          leanHull.z = size > 0 ? nearestImage(ga.z, z, size) : ga.z; leanHull.halfHeight = ga.w
+          leanHull.fx = gb.x; leanHull.fz = gb.y; leanHull.halfLength = gb.z; leanHull.halfWidth = gb.w
+          plantLean(leanHull, x, plant.y, z, plant.reach, gap, leanOne)
+          const asked = leanOne.angle + 4 * (1 - leanOne.keep)
+          if (asked > most) { most = asked; lean.set(leanOne.x * leanOne.angle, leanOne.z * leanOne.angle, leanOne.fx * (1 - leanOne.keep), leanOne.fz * (1 - leanOne.keep)) }
+        }
+        n++
         break
       }
     }
@@ -108,6 +139,20 @@ export function clearLandHulls(): void {
   hullCount = 0
 }
 
+/**
+ * fernLean.ts's comb as nodes: `d` metres from the root, turned toward the level direction `u`.
+ */
+function comb(d: N, u: N, keep: N, turn: N, least: N): N {
+  const a: N = d.xz.dot(u), up: N = max(d.y, 0)
+  const r: N = length(vec2(a, up))
+  // atan(0, 0) is not defined on every GPU.
+  const angle: N = atan(up, r.greaterThan(1e-6).select(a, 1))
+  const to: N = max(angle.mul(keep).sub(turn), angle.mul(min(keep, least)))
+  const out: N = r.mul(cos(to)).sub(a)
+  const y: N = r.mul(sin(to)).add(min(d.y, 0))
+  return vec3(d.x.add(u.x.mul(out)), y, d.z.add(u.y.mul(out)))
+}
+
 /** For tests: how many hulls are published. */
 export const landHullCount = (): number => hullCount
 
@@ -115,19 +160,38 @@ export const landHullCount = (): number => hullCount
  * The parted position of a leaf vertex of a material whose meshes carry `userData.partPatch`. Pair
  * with `stationaryPositionHistory` as chainSlots.ts's `stationaryHistory`.
  */
-export function landPartingPosition(mode: 'part' | 'press' = 'part'): N {
+export function landPartingPosition(mode: 'part' | 'press' | 'lean' = 'part'): N {
   const patch = (uniform(-1) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.partPatch as number | undefined) ?? -1)
   return Fn((_: unknown[], builder: N) => {
     const p = positionLocal.toVar()
     If(patch.greaterThanEqual(0).and(gapU.greaterThan(0)), () => {
       const key = patch.mul(4096).add(float(instanceIndex)).toVar()
       const root = vec2(0).toVar(), rootY = float(0).toVar(), found = float(0).toVar()
+      const lean = vec4(0).toVar()
       Loop(LAND_PART_PLANTS, ({ i }: { i: N }) => {
         const s = plantsU.element(i)
-        If(s.z.equal(key), () => { root.assign(s.xy); rootY.assign(s.w); found.assign(1) })
+        If(s.z.equal(key), () => {
+          root.assign(s.xy); rootY.assign(s.w); found.assign(1)
+          if (mode === 'lean') lean.assign(plantsLeanU.element(i))
+        })
       })
       If(found.greaterThan(0.5), () => {
         const wp = p.add(modelPosition).toVar()
+        if (mode === 'lean') {
+          // A large fern moves as one plant: every vertex turns about the root, by what
+          // publishLandHulls worked out for the plant. This is fernLean.ts's leanVertex.
+          const from = vec3(wp.x.sub(root.x), wp.y.sub(rootY), wp.z.sub(root.y)).toVar()
+          const d = from.toVar()
+          // A root published across the world's seam from where its fern is drawn is no guide.
+          If(from.xz.length().lessThan(8), () => {
+            // Lying down the way the hull points, then leaning away from it: fernLean.ts's comb, twice.
+            const lay: N = length(lean.zw), angle: N = length(lean.xy)
+            If(lay.greaterThan(1e-4), () => { d.assign(comb(d, lean.zw.div(lay), float(1).sub(lay), float(0), float(1))) })
+            If(angle.greaterThan(1e-4), () => { d.assign(comb(d, lean.xy.div(angle), float(1), angle, float(FERN_LEAN.ground))) })
+            p.assign(p.add(d.sub(from)))
+          })
+          return
+        }
         Loop(LAND_HULLS, ({ i }: { i: N }) => {
           const a = hullAU.element(i), b = hullBU.element(i)
           If(a.w.greaterThan(0), () => {

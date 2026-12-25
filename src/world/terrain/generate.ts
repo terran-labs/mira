@@ -375,7 +375,8 @@ export interface TerrainData {
 
 export interface TerrainPass {
   name: string
-  run(data: TerrainData): void
+  /** `working` may be called during a long pass: it counts as word from the worker, as the end of a pass does. */
+  run(data: TerrainData, working?: () => void): void
 }
 
 export interface GenerateOptions {
@@ -383,7 +384,7 @@ export interface GenerateOptions {
   resolution?: number
   /** Replace the pass list (tests, future features). Defaults to defaultPasses(). */
   passes?: TerrainPass[]
-  /** Called as each pass finishes, with its name: the terrain worker reports it is still at work (#840). */
+  /** Called as each pass finishes, and during a long one, with its name: the terrain worker reports it is still at work (#840). */
   onPass?: (name: string) => void
 }
 
@@ -1579,7 +1580,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const passes = options.passes ?? passesForWorld(data)
   for (const pass of passes) {
     t = now()
-    pass.run(data)
+    pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
     timings[pass.name] = now() - t
     options.onPass?.(pass.name)
   }

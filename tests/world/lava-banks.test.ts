@@ -8,7 +8,8 @@ import {
   BANK_FAR_REACH, BANK_LOOKS, BANK_NEAR_CELL, BANK_NEAR_REACH, type BankHit, type BankSources, LavaBankField,
   bankAllowsPlant, bankAt, bankLookNow, bankMarginNow, bankSample, bankStyleNow,
 } from '../../src/world/terrain/lavaBanks'
-import { type BankGround, bankContact, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
+import { type BankGround, LavaBankRocks, bankContact, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
+import { KEPT_SWEEP_FRAMES, RETIRE_FRAMES, type RetireRenderer, clearRetired, freeRetired } from '../../src/core/retire'
 import { EMBER_MAX, LavaBankEmbers, emberAt, emberShareNow, emberSites } from '../../src/world/terrain/LavaBankEmbers'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { createLavaMaterial } from '../../src/fx/material'
@@ -328,6 +329,31 @@ describe('lobes and clinker', () => {
     expect(rockShareNow()).toBeCloseTo(0.5, 6)
     params.set(lavaBankRocks.def.id, 0)
     expect(rockShareNow()).toBe(0)
+  })
+
+  // The covered preparation plants a few stand-in stones so the shader is built early, then plants the world's own.
+  // Freed in the swap, the stand-ins took the shader with them, and the first stone the player saw built it again
+  // in play (#1058).
+  it('keeps the stand-in stones until the real ones hold their shader', () => {
+    const rocks = new LavaBankRocks(new Object3D())
+    rocks.rebuild({ strips: [], discs: [{ x: 0, z: 0, radius: 2, surface: 1 }], worldSize: 64 }, { size: 64, heightAt: () => 0, roadDistanceAt: () => 1e6 }, 1)
+    const [standIn] = rocks.precompileMeshes()
+    let freed = false
+    standIn.addEventListener('dispose' as never, () => { freed = true })
+    const shader = { usedTimes: 1 }, drawn = { object: standIn }
+    const renderer: RetireRenderer = {
+      _objects: { _renderObjects: new Set([drawn]) },
+      _nodes: { has: o => o === drawn, get: () => ({ nodeBuilderState: shader }), nodeBuilderCache: new Map([['stones', shader]]) },
+    }
+    rocks.rebuild({ strips: sources.strips, discs: [], worldSize: 0 }, channel, 7)
+    expect(rocks.planted).toBeGreaterThan(60)
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired(renderer)
+    expect(freed).toBe(false)
+    shader.usedTimes = 2 // a real stone has drawn with it
+    for (let i = 0; i < KEPT_SWEEP_FRAMES; i++) freeRetired(renderer)
+    expect(freed).toBe(true)
+    rocks.dispose()
+    clearRetired()
   })
 })
 

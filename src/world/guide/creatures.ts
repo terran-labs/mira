@@ -14,11 +14,11 @@ const whaleSharks: WildlifeSource = visit => {
   if (!sharks || !whaleSharksOn.value || !Number.isFinite(sharks.clock.t)) return
   const { families, size } = sharks.currentPlan()
   for (let fi = 0; fi < families.length; fi++) {
-    for (const p of sharks.mapPositions(fi)) visit(wrapCoord(p.x, size), p.y, wrapCoord(p.z, size), 6, 0, 'whale-shark', 'Whale shark')
+    for (const p of sharks.mapPositions(fi)) visit(wrapCoord(p.x, size), p.y, wrapCoord(p.z, size), 6, 0, 'whale-shark', 'Whale shark', undefined, 0)
   }
 }
 const deepSea: WildlifeSource = visit => activeAbyssalFauna?.visitHomes((kind, x, y, z, radius) =>
-  visit(x, y, z, radius, 0, `abyssal-${kind}`, kind === 'manta' ? 'Manta ray' : 'Jellyfish'))
+  visit(x, y, z, radius, 0, `abyssal-${kind}`, kind === 'manta' ? 'Manta ray' : 'Jellyfish', undefined, 0))
 
 export const CREATURE_SOURCES: readonly WildlifeSource[] = [forEachWildlife, whaleSharks, deepSea]
 

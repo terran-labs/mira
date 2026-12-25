@@ -35,12 +35,15 @@ import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
 import { FROXEL_NO_WATER_CEIL, LAMP_REACH_SCALE } from '../../fx/post/froxelGrid'
 
 /**
- * True while the froxel volume draws the dry-air beams (effects/index.ts): each cone then carries
- * only the share of its lamp the volume does not, so a submerged lamp still throws its beam
- * (#732: at Cinematic and Ultra every beam under water was lost between the two).
+ * How much of each dry-air beam the froxel volume draws, 0 to 1 (effects/index.ts): each cone then
+ * carries only the share of its lamp the volume does not, so a submerged lamp still throws its beam
+ * (#732: at Cinematic and Ultra every beam under water was lost between the two), and a beam crosses
+ * between the two while the volume fades (#954).
  */
-let coneHandoff = false
-export function setConeHandoff(on: boolean): void { coneHandoff = on }
+let coneHandoff = 0
+/** The most a cone keeps where the volume has its beam, seen square from the side (post.froxelBeamKeep, #860). */
+let coneKeep = 0
+export function setConeHandoff(share: number, keep = 0): void { coneHandoff = share; coneKeep = keep }
 
 /** Share of a lamp's beam injected into the dry-air froxel volume: 1 in air, smoothly 0 once >= 0.35 m under water (#508). */
 export function froxelLampDryShare(depth: number): number {
@@ -412,8 +415,10 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     let fade = 1
     if (camera) fade = insideFadeOrthogonal(se, camera, radius, length)
     // While the froxel volume draws the dry-air beams, this cone carries only what the volume
-    // does not: none of a lamp in the air, all of one under water, a blend in its first 0.35 m.
-    if (coneHandoff) fade *= 1 - froxelLampDryShare(depth)
+    // does not: none of a lamp in the air, all of one under water, a blend in its first 0.35 m,
+    // and the rest of each while the volume is fading.
+    // A cone seen from the side keeps some of what the volume has (#860): none of it at a setting of 0.
+    if (coneHandoff > 0) fade *= 1 - froxelLampDryShare(depth) * coneHandoff * (1 - (camera && coneKeep > 0 ? keptShare(radius, length) : 0))
     lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
     if (lampWater) {
       const sea = water?.[k * 2 + 1] ?? 0
@@ -492,6 +497,17 @@ function insideFadeOrthogonal(e: ArrayLike<number>, camera: T.Vector3, radius: n
     c2Sq > 0 ? (dx * e[8] + dy * e[9] + dz * e[10]) / c2Sq : 0,
   )
   return insideFadeLocal(radius, length)
+}
+
+/**
+ * The part of its light a cone keeps where the volume draws the same beam (#860): the squared sine of the
+ * angle between the beam and the line from the lamp to the eye, so all of `coneKeep` square from the side
+ * and almost none head on or behind. Reads `local`, the eye as insideFadeOrthogonal has just left it.
+ */
+function keptShare(radius: number, length: number): number {
+  const x = local.x * radius, y = local.y * radius, z = local.z * length
+  const across = x * x + y * y, all = across + z * z
+  return all > 0 ? coneKeep * (across / all) : 0
 }
 
 /**

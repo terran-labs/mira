@@ -1,6 +1,8 @@
+import * as THREE from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { CREATURE_ACTIVITIES, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
+import { applyCreaturePose, type CreatureRig } from '../../src/world/creatures/rig'
 import { lookout, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { worldFaunaCover } from '../../src/world/creatures/worldFauna/cover'
 import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
@@ -161,4 +163,33 @@ it.each(SIERRA_WORLDS)('swims the beaver round its lake loop on Sierra seed %i, 
   }
   expect(stood, 'the swimmer pauses').toBe(true)
   expect(walked, 'the swimmer travels').toBeGreaterThan(4 * species.radius)
+})
+
+// Seen while the Yetis were brought to the beta (24 December 2026): a rule made for bodies that bend turned the elbows of
+// a cottontail, a chipmunk and a beaver round, by up to 19 cm, whenever they sat up with their paws above their shoulders.
+it("bends the small animals' elbows back and their knees forward, also as they sit up with their paws lifted", () => {
+  const { ground, frame, world } = sierraWorld(...SIERRA_WORLDS[0])
+  const plan = planCreatures(world, smallGroupsIn(frame)), way = new THREE.Vector3(), knee = new THREE.Vector3()
+  let lifted = 0
+  for (const [g, group] of plan.groups.entries()) for (const [m, member] of group.members.entries()) {
+    const { legs } = member.spec.species, pose = newCreaturePose(legs.length), root = new THREE.Group()
+    const bone = () => { const node = new THREE.Object3D(); root.add(node); return node }
+    const rig: CreatureRig = { root, trunk: bone(), fold: [.6, .3], legs: legs.map(() => ({ upper: bone(), lower: bone(), cannon: bone(), foot: bone() })) }
+    for (let t = 0; t < group.cycle; t += 1 / 20) {
+      creaturePose(plan, g, m, 1_800_000_000 + t, ground, pose)
+      // Up and down again and again while it stands, as far as the cottontail goes (small.ts).
+      const up = pose.moving ? 0 : .5 - .5 * Math.cos(1.3 * t)
+      sitUp(pose, member, .85 * up, up, [1.1 * legs[0].footX, 1.25 * legs[0].hipY])
+      applyCreaturePose(rig, member, pose)
+      for (const [i, { upper, lower, cannon }] of rig.legs.entries()) {
+        way.subVectors(cannon.position, upper.position)
+        if (way.y > 0) lifted++
+        way.normalize()
+        knee.subVectors(lower.position, upper.position).addScaledVector(way, -knee.dot(way))
+        const back = legs[i].fore ? -knee.x : knee.x
+        if (back < -1e-6) throw Error(`leg ${i} of member ${m}, group ${g}, bends ${(-back * 100).toFixed(2)} cm the wrong way at ${t.toFixed(2)} s`)
+      }
+    }
+  }
+  expect(lifted, 'some paw was lifted above its shoulder').toBeGreaterThan(0)
 })

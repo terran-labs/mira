@@ -9,6 +9,7 @@ import type { Terrain } from '../world/Terrain'
 import { currentHour } from '../world/sky/dayCycle'
 import { normalizeCameraMode } from './cameraModes'
 import { headingOf, reseatPosition } from './worldEntry'
+import { clearOfTrees } from '../world/terrain/treeClearance'
 
 export const RESUME_KEY = 'mira.resume.v1'
 export const RESUME_MAX_AGE = 10 * 60 * 1000
@@ -82,7 +83,12 @@ export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'ge
     if (params.get(id)?.def.scope === 'world') params.set(id, value, 'preset')
   }
   params.set('world.seed', saved.seed, 'preset')
-  if (saved.wasHost) params.set('sun.timeOfDay', saved.timeOfDay, 'preset')
+  if (saved.wasHost) {
+    // The hour as it was at the save, so its day starts again now (bindDayClock anchors a 0): from the old anchor the time
+    // already spent here would count twice.
+    params.set('sun.timeOfDay', saved.timeOfDay, 'preset')
+    params.set('sun.dayEpoch', 0, 'preset')
+  }
   params.set('camera.mode', normalizeCameraMode(saved.cameraMode))
   return saved
 }
@@ -147,6 +153,9 @@ interface ResumeOptions {
   toast?: (message: string) => void
 }
 
+const UP = new Vector3(0, 1, 0)
+/** The turn `Vehicle.teleport` gives a vehicle facing `heading`. */
+const uprightAt = (heading: number) => new Quaternion().setFromAxisAngle(UP, heading)
 /** Install after startNetworking in the Play callback, not while sitting in the lobby. */
 export class ResumeSession implements System {
   private settled = false
@@ -195,9 +204,15 @@ export class ResumeSession implements System {
     const s = o.saved
     if (s && restore) {
       const q = new Quaternion(...s.q).normalize()
-      if (groundRoseOver(s, o.terrain)) {
-        // The same spot on the new surface, upright, still and facing the same way, as after a rebuild in play.
-        o.player.teleport(reseatPosition({ x: s.p[0], y: s.p[1], z: s.p[2] }, o.terrain, o.player.restHeight()), headingOf(q))
+      const heading = headingOf(q), seat = (x: number, z: number) => reseatPosition({ x, y: s.p[1], z }, o.terrain, o.player.restHeight())
+      // The same spot on the new surface, upright, still and facing the same way, as after a rebuild in play.
+      const raised = groundRoseOver(s, o.terrain) ? seat(s.p[0], s.p[2]) : null
+      // A tree planted on the spot since (#1044): the shortest way out of it, set down the same way.
+      // Null for a spot clear of trees, which then comes back exactly as it was saved.
+      const beside = clearOfTrees(o.player.body, o.terrain, raised ?? { x: s.p[0], y: s.p[1], z: s.p[2] }, raised ? uprightAt(heading) : q, heading, seat)
+      const stood = beside ?? raised
+      if (stood) {
+        o.player.teleport(new Vector3(stood.x, stood.y, stood.z), heading)
       } else {
         o.player.teleport(new Vector3(...s.p))
         o.player.body.setRotation(q, true)

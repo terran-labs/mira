@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
+import { buildSeabedLifeLayout } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { WHALE_SHARK_MOODS, DEFAULT_PLAN_OPTIONS, type WhaleSharkPlan } from '../../src/world/water/whaleSharks/plan'
 import {
@@ -113,6 +114,16 @@ describe('whale sharks are the same for every player and never go non-finite', (
     const b = planWorldWhaleSharks(data, sea, DEFAULT_PLAN_OPTIONS)
     expect(JSON.stringify(b, (_, v) => ArrayBuffer.isView(v) ? Array.from(v as Float64Array) : v))
       .toBe(JSON.stringify(a, (_, v) => ArrayBuffer.isView(v) ? Array.from(v as Float64Array) : v))
+  })
+
+  it('plans the same families whether or not this client planted the seabed first', () => {
+    // The kelp and vents come from the planted sea when there is one (#1113). A client that plans before
+    // planting must not send its sharks another way. Copies, so that neither finds what the other kept.
+    const { data, sea } = worldFor('archipelago', 7), planted = { ...data }, unplanted = { ...data }
+    const layout = buildSeabedLifeLayout(planted, sea.sea, sea.seaKind, sea.frozen, true)
+    expect(layout.kelp.length).toBeGreaterThan(0)
+    expect(whaleSharkWorldOf(planted, sea).sites).toEqual(whaleSharkWorldOf(unplanted, sea).sites)
+    expect(planWorldWhaleSharks(planted, sea, DEFAULT_PLAN_OPTIONS)).toEqual(planFor('archipelago', 7))
   })
 
   it('gives the same pose for the same room time, whatever was evaluated before', () => {

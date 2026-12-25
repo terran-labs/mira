@@ -211,3 +211,31 @@ export function causticDepthFade(below: number): number {
 export function causticDepthRange(beachDepth: number) {
   return { above: Math.max(0.6, beachDepth), submerged: 0.6 }
 }
+
+/**
+ * Which faces the caustic network lands on (#1085). It is sunlight coming down through the surface,
+ * so it lights what faces up and nothing that faces down: not the underside of ice or of anything
+ * afloat, not the ceiling of a cave, an overhang or an arch. `normalY` is the height of the unit
+ * normal of the face as it is seen (the side toward the lens). Every upward lean the bed had light
+ * on before keeps exactly that light, whichever way it leans; walls steeper than CAUSTIC_FACE_FROM
+ * and all that faces below the horizontal take none, with no step between.
+ */
+export const CAUSTIC_FACE_FROM = 0.12, CAUSTIC_FACE_TO = 0.55
+export function causticFacing(normalY: number): number {
+  if (!(normalY > CAUSTIC_FACE_FROM)) return 0
+  const t = Math.min(1, (normalY - CAUSTIC_FACE_FROM) / (CAUSTIC_FACE_TO - CAUSTIC_FACE_FROM))
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * How far into a cave the network reaches (#1085), from the cave's sky access (caves/skyAccess.ts:
+ * 1 in open water, falling with the distance walked in from the nearest opening). All of it at the
+ * mouth, fading smoothly, and none once the access is down to CAUSTIC_SKY_FROM: about 7 m in at the
+ * default cave darkness, roughly as far as a slanting sun gets under a 7 m roof.
+ */
+export const CAUSTIC_SKY_FROM = 0.55, CAUSTIC_SKY_TO = 0.92
+export function causticSkyReach(access: number): number {
+  if (!(access > CAUSTIC_SKY_FROM)) return 0
+  const t = Math.min(1, (access - CAUSTIC_SKY_FROM) / (CAUSTIC_SKY_TO - CAUSTIC_SKY_FROM))
+  return t * t * (3 - 2 * t)
+}

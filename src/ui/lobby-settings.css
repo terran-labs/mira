@@ -86,9 +86,10 @@ html[data-gfx="0"] .lobby-gear .lobby-control-icon,
 .mira-shell.exploration-ui .lobby-version-dock .lobby-community > .lobby-row-top { padding-block: 20px 4px; }
 .mira-shell.exploration-ui .lobby-version-dock .lobby-community > .lobby-row-bottom { padding-block: 4px 20px; }
 
-/* Put the update dot after the version so the two text starts stay aligned. */
+/* Put the update dot after the version so the two text starts stay aligned. It names its display:
+   exploration.css hides ::before on every plain button, which had kept this dot from ever showing. */
 .mira-shell.exploration-ui .lobby-version-dock .lobby-version.has-update::before {
-  content: ''; order: 1; flex: none;
+  content: ''; display: block; order: 1; flex: none;
   width: 6px; height: 6px; border-radius: 50%; background: var(--s3-accent-2, #f7f7f7); box-shadow: 0 0 6px rgb(255 255 255 / .8);
 }
 

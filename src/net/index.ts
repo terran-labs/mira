@@ -150,6 +150,7 @@ export interface NetAudio {
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
   onLoadingAudioChange?: GameAudio['onLoadingAudioChange']
+  setSpeechPresence?: GameAudio['setSpeechPresence']
   play(sound: 'laserShot' | 'laserHit' | 'materialize', position?: { x: number; y: number; z: number }, options?: { level?: number }): void
   impact(strength: number, position?: { x: number; y: number; z: number }): void
   /**
@@ -242,6 +243,14 @@ export interface NetContext {
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
+  /**
+   * A start that takes the pad's place for this arrival, when the visit asked for one (`?meet=`).
+   * The same safe start search runs round it, over the places it names `beside` it where somebody is there already.
+   * Undefined, as it nearly always is, means the pad. `others` are the people already there. `again`: more of them have been heard
+   * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer, and null takes
+   * it back for the pad.
+   */
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -341,6 +350,8 @@ const SHOVE_REACH = 15
 const RAM_REPEAT = 0.5
 /** Heartbeat interval for a hidden tab, ms. Browsers allow about one timer a second there. */
 const HEARTBEAT_MS = 1000
+/** How long a new arrival waits to hear where the others stand, and the most one frame can count towards it (padWaitOver). */
+const PAD_WAIT_MS = 250, PAD_WAIT_STEP_MS = 50
 /** A gap this long since our last frame means our main thread, not the network, was slow. */
 const LOCAL_STALL_MS = 250
 
@@ -458,6 +469,7 @@ export class NetClient implements System {
           get voiceContext() { return audio.voiceContext },
           unlock: audio.unlock.bind(audio), attachSpeech: audio.attachSpeech.bind(audio),
           onLoadingAudioChange: audio.onLoadingAudioChange?.bind(audio),
+          setSpeechPresence: audio.setSpeechPresence?.bind(audio),
         },
         send: msg => this.send(msg), isHost: () => this.isHost,
         muted: peer => this.chat.muted.has(peer),
@@ -520,7 +532,9 @@ export class NetClient implements System {
     expected: Set<number>
     seen: Set<number>
     occupants: MaterializationOccupant[]
-    deadline: number
+    /** Milliseconds waited so far, and when that was last counted (padWaitOver). */
+    waited: number
+    counted: number
   } | null = null
   /**
    * World settings changed here while the connection was down, newest value each: the socket
@@ -1044,7 +1058,9 @@ export class NetClient implements System {
         this.arrivalSpawnNeeded = false
         if (!this.ctx.restoreArrivalPose?.(true)) {
           this.ctx.onFreshArrival?.()
-          seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
+          const start = this.askedStart([])
+          if (start) this.placePlayerAtMaterialization(start, [])
+          else seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
         }
       }
     }
@@ -1548,7 +1564,7 @@ export class NetClient implements System {
       this.placeArrivalAfterWelcome()
     }
     if (this.pendingPadStack) {
-      if (performance.now() >= this.pendingPadStack.deadline) {
+      if (this.padWaitOver()) {
         this.finishPadStack()
       } else {
         this.ctx.player.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
@@ -1567,7 +1583,7 @@ export class NetClient implements System {
   }
 
   update(dt: number): void {
-    if (this.pendingPadStack && performance.now() >= this.pendingPadStack.deadline) this.finishPadStack()
+    if (this.pendingPadStack && this.padWaitOver()) this.finishPadStack()
     this.arrivals?.update()
     this.raceBridge.update()
     // Exit world opens the lobby over a still running game: let go of everything on the way out.
@@ -1672,6 +1688,21 @@ export class NetClient implements System {
       if (!this.remotes.has(id)) add(id, vehicle)
     }
     list.length = n
+  }
+
+  /** Each bot in the world, for Search (#1155). None while the world's settings keep them off the map. */
+  eachBot(visit: (id: number, name: string, x: number, y: number, z: number) => void): void {
+    const layers = effectiveMapLayers(hasCreatorAccess(), this.mapLayersScratch)
+    if (!layers.show || !layers.players) return
+    const size = this.wrapSize
+    const add = (id: number, vehicle: Vehicle): void => {
+      const p = vehicle.object.position
+      visit(id, this.displayName(id), size > 0 ? wrapCoord(p.x, size) : p.x, p.y, size > 0 ? wrapCoord(p.z, size) : p.z)
+    }
+    for (const [id, r] of this.remotes) if (isBotId(id) && this.shown(id)) add(id, r.vehicle)
+    if (this.bots && !this.bots.remote) {
+      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (!this.remotes.has(id)) add(id, bot)
+    }
   }
 
   private mapMarkers(): MapMarker[] {
@@ -1863,7 +1894,8 @@ export class NetClient implements System {
     const on = this.bungee.hookedBy().length > 0
     if (on && !this.cordOnUs && this.cordHints < 2 && this.mode === MODE_EXPLORE) {
       this.cordHints++
-      const touch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0
+      // What the player's hands are on now: a laptop with a touchscreen has no BRAKE button under its keys (#972, ui/TouchControls.ts).
+      const touch = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-touch-in-use')
       this.event(touch ? 'A cord is on you: double tap BRAKE to break free' : 'A cord is on you: double tap Shift (brake) to break free')
     }
     this.cordOnUs = on
@@ -2308,7 +2340,6 @@ export class NetClient implements System {
   private readonly botKinds = new Map<number, string>()
   private lastPlayerTeleportSeq = 0
   private lastBotTeleportSeq?: WeakMap<Vehicle, number>
-  private forcedBotTeleport?: WeakSet<Vehicle>
 
   private vehicleState(vehicle: Vehicle) {
     // One spare state bit, read by kind: the hovercraft's submarine mode, a rider's wave (#889).
@@ -2358,7 +2389,7 @@ export class NetClient implements System {
     const seq = bot.teleportSeq ?? 0
     const seqMap = this.lastBotTeleportSeq ??= new WeakMap()
     const prevSeq = seqMap.get(bot)
-    const teleported = Boolean(this.forcedBotTeleport?.delete(bot)) || (prevSeq !== undefined && seq !== prevSeq)
+    const teleported = prevSeq !== undefined && seq !== prevSeq
     seqMap.set(bot, seq)
     if (bot.state) {
       const m = this.botWireOf(id, t, bot)
@@ -2410,7 +2441,8 @@ export class NetClient implements System {
         // The pads the bot manager itself uses (BotBrain): one past the bot's index.
         const s = this.ctx.terrain.spawnPoint(id - BOT_ID_BASE + 1)
         bot.teleport(s.position, s.heading)
-        ;(this.forcedBotTeleport ??= new WeakSet()).add(bot)
+        // Marked for guests, and any cord or tow on it lets go (#1201).
+        bot.teleportSeq++
       }
     }
   }
@@ -2863,7 +2895,8 @@ export class NetClient implements System {
   private sendHeartbeat(): void {
     if (!this.connected || this.arrivalSpawnNeeded) return
     if (this.pendingPadStack) {
-      if (performance.now() < this.pendingPadStack.deadline) return
+      // A hidden page draws no frames, so nothing blocks it: one heartbeat, a second apart, is the whole wait.
+      if (performance.now() - this.pendingPadStack.counted < PAD_WAIT_MS) return
       this.finishPadStack()
       return
     }
@@ -2888,6 +2921,14 @@ export class NetClient implements System {
     return { surfaceY, baseY: surfaceY + this.ctx.player.restHeight() }
   }
 
+  /** The places round a start the visit asked for: the pad's own are across the world from it. */
+  private besideStart?: readonly { x: number; z: number }[]
+  private askedStart(occupants: readonly MaterializationOccupant[], again = false) {
+    const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
+    if (start !== undefined || !again) this.besideStart = start ? start.beside ?? [] : undefined
+    return start === null ? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0) : start
+  }
+
   private placePlayerAtMaterialization(
     pad: { position: THREE.Vector3; heading: number },
     occupants: readonly MaterializationOccupant[],
@@ -2900,7 +2941,7 @@ export class NetClient implements System {
       allowStackAboveBots: false,
       wrapSize: wrap,
       slot: this.slot,
-      places: this.ctx.terrain.arrivalPlaces?.(),
+      places: this.besideStart ?? this.ctx.terrain.arrivalPlaces?.(),
     })
     if (resolved) {
       const pos = new THREE.Vector3(resolved.x, resolved.y, resolved.z)
@@ -2925,11 +2966,11 @@ export class NetClient implements System {
     this.arrivalSpawnNeeded = false
     if (this.ctx.restoreArrivalPose?.(false)) return
     this.ctx.onFreshArrival?.()
-    const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
-      if (!this.shown(id)) continue
-      const p = r.vehicle.body.translation()
+      // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
+      const heard = this.shown(id) ? undefined : r.buffer.newest?.p
+      const p = heard ? { x: heard[0], y: heard[1], z: heard[2] } : r.vehicle.body.translation()
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
       occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
     }
@@ -2939,6 +2980,7 @@ export class NetClient implements System {
         occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
       }
     }
+    const pad = this.askedStart(occupants) ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const expected = new Set<number>()
     for (const p of this.players.values()) {
       if (p.id !== this.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
@@ -2951,16 +2993,31 @@ export class NetClient implements System {
         expected,
         seen: new Set(),
         occupants,
-        deadline: performance.now() + 250,
+        waited: 0,
+        counted: performance.now(),
       }
     } else this.ctx.audio?.play('materialize', placed)
+  }
+
+  /**
+   * Whether an arrival has waited long enough to hear where the others stand. A new page is often blocked for longer than the
+   * whole wait while it makes the world, with their news queued behind it. That time counts for little: by the clock alone the
+   * wait was over before the first of it was read, and the newcomer landed on the player already there (#1197).
+   */
+  private padWaitOver(): boolean {
+    const p = this.pendingPadStack!, now = performance.now()
+    p.waited += Math.min(now - p.counted, PAD_WAIT_STEP_MS)
+    p.counted = now
+    return p.waited >= PAD_WAIT_MS
   }
 
   private finishPadStack(): void {
     const pending = this.pendingPadStack
     if (!pending) return
     this.pendingPadStack = null
-    const placed = this.placePlayerAtMaterialization({ position: pending.pad, heading: pending.heading }, pending.occupants)
+    // Whoever opened the same link before is mostly heard from only now, and a link's start keeps clear of them, its lens too.
+    const again = this.besideStart && pending.occupants.some(o => o.human) ? this.askedStart(pending.occupants, true) : undefined
+    const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
@@ -3004,7 +3061,7 @@ export class NetClient implements System {
           this.pendingPadStack.occupants.push({ x: s.p[0], y: s.p[1], z: s.p[2], human: !s.bot })
         }
       }
-      if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || performance.now() >= this.pendingPadStack.deadline) {
+      if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || this.padWaitOver()) {
         this.finishPadStack()
       }
     }
@@ -3606,7 +3663,7 @@ export class NetClient implements System {
 
   private onDisconnect(retrying = true): void {
     this.leaveVoiceRoom()
-    this.chat?.clearPendingEcho()
+    if (retrying) this.chat?.connectionLost(); else this.chat?.clearPendingEcho()
     this.pendingPadStack = null
     if (this.welcomed && retrying) this.sessionDrops++
     this.hostThroughDrop = retrying && this.wasHost

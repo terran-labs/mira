@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PlayHints, ZORB_CUE_SECONDS, liftOffHint, wingsHint, type HintState } from '../../src/ui/PlayHints'
 import { helpParts, quickHelp, touchHelp, vehicleHelp } from '../../src/ui/VehicleHelp'
 
-const parked: HintState = { kind: 'jet', touch: false, altitude: 0.8, speed: 0, steer: 0, pitch: 1, throttle: 0, hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true }
+const parked: HintState = { kind: 'jet', touch: false, altitude: 0.8, speed: 0, steer: 0, pitch: 1, throttle: 0, hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true, x: 0, z: 0, drives: true }
 const run = (hints: PlayHints, seconds: number, state: HintState) => { const out = []; for (let t = 0; t < seconds; t += 0.1) { const h = hints.update(0.1, state); if (h) out.push(h.text) } return out }
 
 describe('jet lift-off', () => {
@@ -39,7 +39,7 @@ describe('jet lift-off', () => {
 // Bug it catches: a sunk buggy told to open its wings (outdated), nagged over and over, or told
 // to use the Zorb in a world that has it off.
 describe('out of lava or water', () => {
-  const sunk: HintState = { kind: 'buggy', touch: false, altitude: 0, speed: 1, steer: 0, pitch: 1, throttle: 0, hoverMode: true, canLiftOut: true, zorbed: false, zorbAvailable: true }
+  const sunk: HintState = { kind: 'buggy', touch: false, altitude: 0, speed: 1, steer: 0, pitch: 1, throttle: 0, hoverMode: true, canLiftOut: true, zorbed: false, zorbAvailable: true, x: 0, z: 0, drives: true }
   it('points at the Zorb, once per sinking, after a splash has passed', () => {
     expect(run(new PlayHints(), 0.5, sunk)).toEqual([])
     const hints = new PlayHints()
@@ -83,6 +83,31 @@ describe('out of lava or water', () => {
   })
 })
 
+// #1115. Bug it catches: a wedged driver left to guess, or one who is only slow, braked, towing or parked told to leave.
+describe('driven and going nowhere', () => {
+  const held: HintState = { kind: 'omega', touch: false, altitude: 0, speed: 0.1, steer: 0, pitch: 1, throttle: 0, hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true, x: 500, z: -40, drives: true }
+  const after = (seconds: number, then: Partial<HintState> = {}, more = 0.2) => { const h = new PlayHints(); run(h, 0.1, held); run(h, seconds, held); run(h, more, { ...held, ...then }); return h }
+  it('points at the Zorb after some seconds of trying, rocking to and fro included', () => {
+    expect(after(2).wedged).toBe(false)
+    expect(after(5)).toMatchObject({ wedged: true, zorbCue: true })
+    const hints = new PlayHints()
+    for (let i = 0; i < 6; i++) { run(hints, 1, { ...held, pitch: i % 2 ? 1 : -1, x: 500 + 0.6 * (i % 2) }); run(hints, 0.3, { ...held, pitch: 0 }) }
+    expect(hints.wedged).toBe(true)
+  })
+  it('stops once it moves, the ball is out, or the player lets go for good', () => {
+    expect(after(5, { x: 504 }).wedged).toBe(false)
+    expect(after(5, { zorbed: true }).wedged).toBe(false)
+    expect(after(5, { pitch: 0 }, 1).wedged).toBe(true)
+    expect(after(5, { pitch: 0 }, 5).wedged).toBe(false)
+    expect(after(30)).toMatchObject({ wedged: true, zorbCue: false })
+  })
+  it('says nothing to one who crawls, brakes, tows, rests, walks, flies, or has no Zorb', () => {
+    const crawl = new PlayHints(); for (let i = 0; i < 100; i++) crawl.update(0.1, { ...held, x: 500 + 0.05 * i }); expect(crawl.wedged).toBe(false)
+    for (const quiet of [{ drives: false }, { pitch: 0 }, { kind: 'rey' }, { kind: 'jet' }, { zorbAvailable: false }] as Partial<HintState>[]) {
+      const h = new PlayHints(); run(h, 20, { ...held, ...quiet }); expect(h.wedged, JSON.stringify(quiet)).toBe(false)
+    }
+  })
+})
 
 describe('help lines mark what to press', () => {
   it('keys become key glyphs; gear and mode names stay text', () => {

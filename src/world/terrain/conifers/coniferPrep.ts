@@ -7,7 +7,7 @@
 import type { AtlasLevels } from './coniferAtlas'
 import type { RawMesh } from './coniferTree'
 
-type Variants = { base: RawMesh; detail: RawMesh | null }[]
+type Variants = { base: RawMesh; detail: RawMesh | null; far?: RawMesh | null; picture?: RawMesh }[]
 interface Result { deep: boolean; levels: AtlasLevels; variants: Variants; paintMs: number; growMs: number }
 
 let job: { deep: boolean; done: Promise<void>; result?: Result; settled?: boolean } | undefined

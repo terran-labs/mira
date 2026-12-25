@@ -247,7 +247,7 @@ describe('voice comes back by itself', () => {
   /** Another player whose voice this listener hears, loud while `heard.level` is 1. */
   const speaker = (vc: unknown) => {
     const heard = { level: 1 }
-    ;(vc as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, position() {}, dispose() {} })
+    ;(vc as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, presence: () => 1, position() {}, dispose() {} })
     return heard
   }
 
@@ -518,7 +518,7 @@ describe('voice through a pause, with the game loop stopped', () => {
   it('clears a talking mark when the speaker stops, and shows one who starts', async () => {
     const c = await turnedOn()
     const heard = { level: 1 }
-    ;(c.vc as unknown as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, position() {}, dispose() {} })
+    ;(c.vc as unknown as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, presence: () => 1, position() {}, dispose() {} })
     await c.frame(true, 200)
     expect(c.vc.isSpeaking(2)).toBe(true)
     heard.level = 0
@@ -629,6 +629,24 @@ describe('the mic chip through a pause', () => {
     await c.frame(true, 5_000)
     expect(c.live()).toBe(1)
     expect(chip(c)).toMatchObject({ hidden: false, disabled: false, textContent: openText })
+  })
+})
+
+// Chrome lists the system's own choice as well as the microphone it stands for (#855). The bug:
+// with one microphone, a picker came up with nothing to choose.
+describe('the microphone picker', () => {
+  it.each([
+    ['hides for one microphone', ['builtin'], true],
+    ['hides for one microphone that Chrome lists again', ['default', 'communications', 'builtin'], true],
+    ['shows for two', ['default', 'builtin', 'headset'], false],
+  ])('%s', async (_, ids, hidden) => {
+    const c = await turnedOn()
+    Object.assign(made.at(-1)!, { inputs: () => Promise.resolve(ids.map(id => ({ id, label: id }))) })
+    const inner = c.vc as unknown as { inputPick: { hidden: boolean }; inputRow: { hidden: boolean }; onDevices(): void }
+    inner.onDevices()
+    await c.settle()
+    expect(inner.inputPick.hidden).toBe(hidden)
+    expect(inner.inputRow.hidden).toBe(false) // the level meter stays either way
   })
 })
 
