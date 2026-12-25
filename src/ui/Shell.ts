@@ -156,7 +156,7 @@ import { clearMushroomTrips } from '../world/terrain/sanctuaryVisit'
 import { arrivalLeadDue, materializeArrivalLead } from '../vehicles/effects/materializeParams'
 import { headlightsEnabled } from '../vehicles/effects/headlights'
 import { carryOverVehicleConfig } from './vehicleLoadoutCarryover'
-import { ToastStack, cameraModeToastText, headlightsToastText, vehicleSwitchToastText, type ToastOptions } from './ToastStack'
+import { DEFAULT_DURATION_MS, ToastStack, cameraModeToastText, headlightsToastText, vehicleSwitchToastText, type ToastOptions } from './ToastStack'
 import './shell.css'
 import './exploration.css'
 import './theme-halo.css'
@@ -187,6 +187,7 @@ import { keycap } from './keycap'
 import { nearestImage, wrapDelta } from '../../shared/wrap'
 import { controlTips, disableContextTips } from './help/params'
 import './help/help.css'
+import { FirstLook } from './firstLook'
 import { startHudReveal } from './hudReveal'
 /** Set a property only when it differs: see the lobby block in Shell.update. */
 function assign<T extends object, K extends keyof T>(target: T, key: K, value: T[K]): void { if (target[key] !== value) target[key] = value }
@@ -682,7 +683,7 @@ export class Shell implements System {
     this.game.input.onHorn = down => { if (down) this.audio.hornDown(); else this.audio.hornUp() }
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
     // The world's composition, named once as its music comes in (#848). Keyed, so a change of world replaces it.
-    this.audio.onNowPlaying = title => this.toast(`Now playing: ${title}`, { key: 'music', durationMs: 5000 })
+    this.audio.onNowPlaying = title => this.firstLook.tell([`Now playing: ${title}`, { key: 'music', durationMs: 5000 }])
     // Unified gameplay action toasts for camera mode (C) and headlights toggles (#540).
     this.toastParamUnsub = params.onChange((id, _value, source) => {
       if (!this.started || this.transitioning || source === 'preset') return
@@ -702,7 +703,7 @@ export class Shell implements System {
     })
     // The lobby's Multiplayer panel, which drew this board, is gone (the in-play board is the
     // Players card's). The board stays, detached, for its join and leave messages.
-    this.board = new Scoreboard(document.createElement('div'), text => {this.toast(text);if(/joined/i.test(text))audio.cue('join');else if(/left/i.test(text))audio.cue('leave');else if(/tagged| is it/i.test(text))audio.cue('tag')})
+    this.board = new Scoreboard(document.createElement('div'), text => {this.firstLook.tell([text],DEFAULT_DURATION_MS/1000);if(/joined/i.test(text))audio.cue('join');else if(/left/i.test(text))audio.cue('leave');else if(/tagged| is it/i.test(text))audio.cue('tag')})
     this.hudBoard = new Scoreboard(this.element.querySelector('.hud-scoreboard')!, () => {}, {
       pick: (id, button, keyboard) => this.playerPanel.pick(id, button, keyboard),
       hoverRow: (id, button) => this.playerPanel.hoverRow(id, button),
@@ -710,7 +711,7 @@ export class Shell implements System {
       openId: () => this.playerPanel?.openId ?? null,
     })
     this.abort.signal.addEventListener('abort', persistGatewayGun(), { once: true })
-    this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.available)
+    this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.layout)
     // TAG reads the gear in hand: Plasma Tag streams while held, other gear sends on the lift,
     // and Cancel drops a charge or carry the way the in-play guide does (src/ui/tagStick.ts).
     this.touch.tag = {
@@ -729,7 +730,9 @@ export class Shell implements System {
     // The gear drum at the centre-left edge, in both cursor states: the gear in hand, its
     // neighbours, and the controls that apply right now. On touch it adds buttons for the
     // gear's extra actions (the Grapple's Let out and Let go).
-    this.gearSelector = new GearSelector(this.element, () => this.gearSource(), { touch: this.touch.available, onSelect: () => this.audio.cue('click') })
+    this.gearSelector = new GearSelector(this.element, () => this.gearSource(), {
+      touch: this.touch.layout, thumbs: this.touch.available ? () => this.touch.inUse : undefined, onSelect: () => this.audio.cue('click'),
+    })
     // Under the drum, the driven vehicle's accessories (Zorb, wings, jet mode...), each with its
     // key and its state (src/vehicles/accessories.ts). Part of the left column, hud-column.css.
     this.accessories = new AccessoryControls(this.element, game.input, () => this.audio.cue('click'), this.abort.signal)
@@ -768,11 +771,11 @@ export class Shell implements System {
       onSaveWorld: () => this.saveWorld(),
       // Phones keep one card open at a time; the query matches the sidebar's phone layout
       // (inspector/motion.css). Which cards are open survives a reload.
-      oneOpen: () => this.touch.available || this.mqCompact.matches,
+      oneOpen: () => this.touch.layout || this.mqCompact.matches,
       // Single-panel view applies to touch screens and compact desktop windows; phone motion/close X stay touch-only.
       closePanels: () => this.returnToDriving(),
-      singlePanel: () => this.touch.available || this.mqCompact.matches,
-      phonePanels: () => this.touch.available,
+      singlePanel: () => this.touch.layout || this.mqCompact.matches,
+      phonePanels: () => this.touch.layout,
       rememberOpen: 'mira.sidebar.open',
       // Under the Control tips switch: bring every tip back, for a player who wants them again.
       groupActions: group => {
@@ -783,7 +786,7 @@ export class Shell implements System {
         row.append(again); return row
       },
       // A new player: Game open on a desktop; touch screens and compact desktops start from the list.
-      startOpen: this.touch.available || this.mqCoarse.matches || this.mqCompact.matches ? [] : ['game'],
+      startOpen: this.touch.layout || this.mqCoarse.matches || this.mqCompact.matches ? [] : ['game'],
       startClosed: true,
     })
     // The owner's rule, 15 November 2026: "Panels being open or closed should be a simple
@@ -1078,7 +1081,8 @@ export class Shell implements System {
     let outside: { id: number; x: number; y: number; at: number } | null = null
     // All touch screens (phones, foldables, tablets) show Close controls and allow tapping any
     // non-button area outside the open controls to close them and return to driving.
-    const panelsUp = () => this.touch.available && this.playing && this.inspector.open && !this.worldInUse()
+    // On a laptop's desktop layout a finger does the same; its mouse captures the cursor there instead (#972).
+    const panelsUp = () => (this.touch.layout || this.touch.inUse) && this.playing && this.inspector.open && !this.worldInUse()
     const beside = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Element)) return false
@@ -1183,9 +1187,10 @@ export class Shell implements System {
     this.focusHud = new FocusHud(this.element)
     this.raceHud = new RaceHud(this.element, { leave: () => this.onRaceLeave?.(), cancel: () => this.onRaceCancel?.() })
     noticeStack.prepend(this.raceHud.element)
-    // Touch has no cursor to capture, so one control switches between driving and the panels.
+    // Touch has no cursor to capture, so one control switches between driving and the panels. A mouse
+    // may have left one captured; showing the panels lets it go.
     const toggle = this.element.querySelector<HTMLButtonElement>('.inspector-toggle')!
-    toggle.addEventListener('click', () => { this.touchPanels = !this.touchPanels; this.syncPanels() }, { signal })
+    toggle.addEventListener('click', () => { if (this.inspector.open) { this.touchPanels = false; this.syncPanels() } else this.showPanels() }, { signal })
     command.querySelector('.rail-pause')!.addEventListener('click', () => { if (this.userPaused) this.requestResume(); else this.requestPause() }, { signal })
     const pauseVeil = this.element.querySelector<HTMLElement>('.pause-veil')!
     this.pauseOrbit = new PauseOrbitController({
@@ -1386,7 +1391,11 @@ export class Shell implements System {
       // cursor go again, which the browser does itself. That first click only captures.
       // (Networking also listens for clicks here, after this listener; stop it hearing this one.)
       if (this.userPaused) return
-      if (this.capturesCursor && document.pointerLockElement !== canvas) { void this.captureCursor(); event.stopImmediatePropagation(); return }
+      if (this.capturesCursor && document.pointerLockElement !== canvas) {
+        void this.captureCursor()
+        // A tablet's browser may refuse every time. Its mouse must still fire, as it did before it could ask (#972).
+        if (!this.cursorRefused || !this.touch.available) { event.stopImmediatePropagation(); return }
+      }
       this.game.input.mouseFire = true
       if (document.pointerLockElement !== canvas) canvas.setPointerCapture(event.pointerId)
     }, { signal })
@@ -1773,7 +1782,7 @@ export class Shell implements System {
     this.audio.cue('click')
     const field = this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!
     field.blur()
-    if (!pinned || !this.touch.available || !this.inspector.open) return
+    if (!pinned || !(this.touch.layout || this.touch.inUse) || !this.inspector.open) return
     if (field.value) { field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })) }
     this.returnToDriving()
   }
@@ -2854,21 +2863,30 @@ export class Shell implements System {
   /**
    * The driving view: the cursor is captured, or a desktop player chose the Driving or Hidden
    * interface (hud.mode). The one decision behind the panels and the focus display, so the
-   * chosen view is exactly the captured one.
+   * chosen view is exactly the captured one. Never under a finger, even if a mouse left the
+   * cursor captured: this view hides the Controls button and the tools (#972).
    */
   private get drivingView(): boolean {
-    return document.pointerLockElement === this.game.canvas
-      || (this.capturesCursor && (interfaceMode.value >= 1 || this.daydreamScenicUnlocked || performance.now() < this.daydreamLockGraceUntil))
+    return this.capturesCursor
+      && (document.pointerLockElement === this.game.canvas || interfaceMode.value >= 1 || this.daydreamScenicUnlocked || performance.now() < this.daydreamLockGraceUntil)
   }
   private readonly interfaceVeil = new InterfaceVeil()
-  /** Panels are wanted exactly when not in the driving view (or, on touch, when the menu state is on). */
+  /**
+   * Panels are wanted exactly when not in the driving view (or, on touch, when the menu state is on).
+   * The touch layout keeps to its menu state under keys and a mouse too: its browser may refuse the
+   * cursor, and the panels would then stand over the game for good (#972).
+   */
   private get panelsWanted(): boolean {
     if (!this.started || this.menuVisible || this._livePhotoOpen) return false
-    return this.capturesCursor ? !this.drivingView : this.touchPanels
+    if (!this.capturesCursor || this.touch.layout) return this.touchPanels && !this.drivingView
+    // While the cursor is being asked for, closed panels wait for the answer instead of flashing open.
+    return !this.drivingView && (this.inspector.open || this.touchPanels || !this.cursorPending)
   }
   private lastFocusLocked = false
   private syncPanels(): boolean {
     const wanted = this.panelsWanted
+    // A finger that takes over from the mouse finds the panels as the mouse left them (#972).
+    if (this.capturesCursor && !this.touch.layout) this.touchPanels = wanted
     if (this.inspector.open !== wanted) {
       this.inspector.hideTooltip(); this.inspector.open = wanted
       if (!wanted) this.playerPanel?.close(false)
@@ -2929,9 +2947,9 @@ export class Shell implements System {
     if (this.modeBeforeCard !== null) { setInterfaceMode(this.modeBeforeCard); this.modeBeforeCard = null }
   }
   /** Show the panels: on a desktop that is letting the cursor go. */
-  private showPanels(): void { this.daydreamScenicUnlocked = false; this.daydreamLockGraceUntil = 0; if (this.capturesCursor) this.releaseCursor(); else this.touchPanels = true; this.syncPanels() }
+  private showPanels(): void { this.daydreamScenicUnlocked = false; this.daydreamLockGraceUntil = 0; this.touchPanels = true; this.releaseCursor(); this.syncPanels() }
   /** Return to driving: on a desktop that is capturing the cursor, which needs a gesture. */
-  private drive(): void { if (this.capturesCursor) void this.captureCursor(); else this.touchPanels = false; this.syncPanels() }
+  private drive(): void { this.touchPanels = false; if (this.capturesCursor) void this.captureCursor(); this.syncPanels() }
 
   // Pause. One state shared with the page lifecycle (src/core/pause.ts, the integrator's):
   // 'user' is a second Escape or the Pause button, 'hidden' is a background tab. Audio fades
@@ -2982,7 +3000,7 @@ export class Shell implements System {
     if (!this.userPaused || this.shooting || this.aboutOpen || this.reportSheet?.isOpen) return
     if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null)
     // The click, tap or key that resumes is a gesture: go straight back to driving.
-    if (this.capturesCursor) void this.captureCursor(); else { this.touchPanels = false; this.syncPanels() }
+    this.drive()
   }
   /** Dismiss Pause and drop straight into scenic Daydream (works even when idle Daydream is off). */
   startDaydreamFromPause(): void {
@@ -3036,7 +3054,7 @@ export class Shell implements System {
     this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking || this.aboutOpen || this._livePhotoOpen
     if (user) {
       this.game.input.mouseFire = false
-      veil.querySelector('.pause-how')!.textContent = this.touch.available ? 'Tap to resume' : 'Click to resume'
+      veil.querySelector('.pause-how')!.textContent = this.touch.inUse ? 'Tap to resume' : 'Click to resume'
       veil.querySelector('small')!.hidden = this.playerCount < 2
       if (!this.aboutOpen) veil.focus({ preventScroll: true })
     }
@@ -3068,7 +3086,7 @@ export class Shell implements System {
   get livePhotoOpen(): boolean { return this._livePhotoOpen }
 
   private livePhotoDefaultHint(): string {
-    return this.touch.available
+    return this.touch.inUse
       ? 'Drag to look · Pinch to zoom · Two-finger drag to pan'
       : 'Drag to look · WASD / Arrows move · E / Q up & down · Scroll zoom · H hide UI · C capture · Esc exit'
   }
@@ -3591,6 +3609,8 @@ export class Shell implements System {
       else if (!event.shiftKey && (document.activeElement === last || !targets.includes(document.activeElement as HTMLElement))) { event.preventDefault(); first?.focus() }
     }
   }
+  /** The notices nobody asked for. They wait while a link's first picture stands (#1229). */
+  readonly firstLook = new FirstLook<[text: string, options?: ToastOptions]>(notice => this.toast(...notice))
   private toast(text: string, options?: ToastOptions): void {
     if (!this.toastStack) return
     // A bot named in the toast carries its mark, as everywhere else (playerMarks.ts).
@@ -5345,10 +5365,12 @@ export class Shell implements System {
       button.style.setProperty('--rim-angle', `${angle.toFixed(1)}deg`)
     }, { signal, passive: true })
   }
-  /** Desktop with a mouse only: phones and tablets have their thumb controls. */
-  private get capturesCursor(): boolean { return !this.touch.available && typeof this.game.canvas.requestPointerLock === 'function' }
+  /** With a mouse only: on a touchscreen the thumb controls steer the camera. */
+  private get capturesCursor(): boolean { return !this.touch.inUse && typeof this.game.canvas.requestPointerLock === 'function' }
   private cursorRequest = 0
   private cursorPending = false
+  /** The browser's last answer was no. */
+  private cursorRefused = false
   private async captureCursor(entering = false): Promise<void> {
     if (this.cursorPending || this.aboutOpen) return
     this.cursorPending = true
@@ -5363,7 +5385,8 @@ export class Shell implements System {
         // Some browsers reject raw motion. A denied fallback must not reject unhandled.
         if (active()) await this.game.canvas.requestPointerLock()
       }
-    } catch { /* A denied capture leaves the native cursor available. */ }
+      if (document.pointerLockElement === this.game.canvas) this.cursorRefused = false
+    } catch { this.cursorRefused = true /* A denied capture leaves the native cursor available. */ }
     finally {
       this.cursorPending = false
       if (!active() && document.pointerLockElement === this.game.canvas) document.exitPointerLock()
@@ -5503,7 +5526,7 @@ export class Shell implements System {
    * full list, which stays for its whole time because the player asked for it.
    */
   showHelp(full = true): void {
-    const hint = this.element.querySelector<HTMLElement>('.spawn-help')!, touch = this.touch.available
+    const hint = this.element.querySelector<HTMLElement>('.spawn-help')!, touch = this.touch.inUse
     // The first look is the control tips (updateTips), taught by use: keys on a keyboard, the
     // on-screen buttons' names on touch.
     // Entering or changing vehicle: the tips when they are on; otherwise no card at all, so the
@@ -5574,7 +5597,7 @@ export class Shell implements System {
     }
     // Touch: the contextual help's slot under the drum, and under the controls card when that
     // stands in the same corner (an upright phone with control tips on), so the two never cross.
-    if (this.touch.available) {
+    if (this.touch.layout) {
       let top = vars['--gear-bottom'] ?? 84
       const card = visible(this.element.querySelector('.spawn-help')!), left = document.documentElement.dataset.touchHand === 'left'
       if (card && (left ? card.right > innerWidth - 240 : card.left < 240) && card.top < top + 120 && card.bottom > top - 10) top = card.bottom
@@ -5603,7 +5626,7 @@ export class Shell implements System {
    * sheet (H) or a stuck hint holds it. On touch the lines name the on-screen buttons.
    */
   updateTips(dt: number, input: Omit<TipInput, 'touch' | 'tagAllowed'>): void {
-    const touch = this.touch.available
+    const touch = this.touch.inUse
     const card = this.tipsCard ??= this.element.querySelector<HTMLElement>('.spawn-help')!
     // Tips off (the default): nothing is drawn, measured or observed for them. A phone still keeps
     // its bands: its upright chat line is placed below the readouts (chat.css); that observer
@@ -5691,7 +5714,8 @@ export class Shell implements System {
   get towing(): boolean { return this.helpStateCache.grappleAttached }
   /**
    * Every frame: the contextual help's rows for what is driven and what is happening, placed
-   * under the column (desktop, cursor free) or under the gear drum (cursor captured, and touch).
+   * under the column (desktop, cursor free) or under the gear drum (cursor captured, and the touch
+   * layout). A finger on a laptop leaves the column's rows up, so the help stays under them (#972).
    */
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
@@ -5707,8 +5731,8 @@ export class Shell implements System {
   private cachedHelpEntries: ReturnType<typeof helpEntries> = []
   private hoverSubMode: 'dive' | 'sub' | null = null
   private updateContextHelp(dt: number, knownNow?: number): void {
-    const now = knownNow ?? performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
-    const locked = document.pointerLockElement === this.game.canvas
+    const now = knownNow ?? performance.now(), touch = this.touch.inUse, vehicle = this.drivenVehicle
+    const locked = !touch && document.pointerLockElement === this.game.canvas
     if (this.liftOffUntil && (now >= this.liftOffUntil || !vehicle || vehicle.kind !== 'jet' || vehicle.zorbed || this.game.input.state.special || this.telemetry.altitude >= 2.5)) {
       this.liftOffUntil = 0; this.touch.highlight(null)
     }
@@ -5751,7 +5775,7 @@ export class Shell implements System {
       this.learnedCount = performed.size
       this.cachedHelpEntries = helpEntries({ ...c, performed })
     }
-    this.help.update(this.cachedHelpEntries, touch || locked ? 'drum' : 'column', now)
+    this.help.update(this.cachedHelpEntries, this.touch.layout || locked ? 'drum' : 'column', now)
   }
   /** A tap or click on a help row: the same as the key or button it names. */
   private nearVehiclePad(): boolean {
@@ -5779,7 +5803,7 @@ export class Shell implements System {
     dialog.setAttribute('closedby', 'any')
     dialog.setAttribute('aria-labelledby', 'vehicle-switcher-title')
     dialog.innerHTML = `<header data-scroll-header-rule><h2 id="vehicle-switcher-title">Vehicle Switcher</h2><button type="button" class="card-close" aria-label="Close">${CARD_CLOSE}</button></header>
-      <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.available ? "You can also switch in the Game card." : "Press V to switch again."}</p>
+      <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.inUse ? "You can also switch in the Game card." : "Press V to switch again."}</p>
       <div class="wi-vehicle-picker" role="radiogroup" aria-label="Vehicle"></div></section>`
     dialog.querySelector('button')!.onclick = () => dialog.close()
     const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
@@ -5839,7 +5863,7 @@ export class Shell implements System {
    * column. The row fades while the cursor is captured; the help's Zorb prompt says it then.
    */
   private zorbControl(): HTMLElement | null {
-    return this.touch.available ? this.touch.element.querySelector<HTMLElement>('[data-action="zorb"]') : this.accessories.element.querySelector<HTMLElement>('.acc-row[data-id="zorb"]')
+    return this.touch.inUse ? this.touch.element.querySelector<HTMLElement>('[data-action="zorb"]') : this.accessories.element.querySelector<HTMLElement>('.acc-row[data-id="zorb"]')
   }
   private zorbCue: { on: boolean; el: HTMLElement | null } = { on: false, el: null }
   /**
@@ -6066,6 +6090,7 @@ export class Shell implements System {
   update(dt = 0): void {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (this.linkCard) this.openLinkCard()
+    if (this.firstLook.stands) this.firstLook.update(dt, this.playing && !this.transitioning && !/^(loading|ready)$/.test(document.documentElement.dataset.boot ?? ''))
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) {
       this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false, this.trimColor)
@@ -6095,7 +6120,7 @@ export class Shell implements System {
     // The camera has moved for this frame already (the chase camera updates before the shell).
     const inWorld = this.playing && !this.menuVisible && !this.transitioning
     if (!this.menuVisible) this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
-    this.guide.update(dt, this.self, this.viewHeading, inWorld, interfaceMode.value === 2 || (this.touch.available && this.inspector.open), this.inspector.open)
+    this.guide.update(dt, this.self, this.viewHeading, inWorld, interfaceMode.value === 2 || (this.touch.layout && this.inspector.open), this.inspector.open)
     if (this.minimap) {
       const mapVisible = showMinimap.value && effectiveMapShow(hasCreatorAccess())
       this.minimap.setVisible(mapVisible)
@@ -6453,7 +6478,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     // Only the player's own driving teaches: the arrival's descent sets the jet's throttle itself.
     let hint: Hint | null = null
     if (shell.playing && !shell.transitioning) {
-      hintInput.kind = activePlayer.kind; hintInput.touch = shell.touch.available; hintInput.altitude = clearance
+      hintInput.kind = activePlayer.kind; hintInput.touch = shell.touch.inUse; hintInput.altitude = clearance
       hintInput.speed = speed; hintInput.steer = input.x; hintInput.pitch = input.y; hintInput.throttle = input.z
       hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut; hintInput.canLift = activePlayer.canLift
       hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = zorbSpeed.value > 0

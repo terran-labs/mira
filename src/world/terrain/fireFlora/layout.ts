@@ -1,4 +1,5 @@
 import { wrapCoord } from '../../../../shared/wrap'
+import { clearOfPlates, singerClearings } from '../../chime/sites'
 import { nearCavern } from '../caves/cavernLayout'
 import { bankAt, bankMarginNow, type BankSources } from '../lavaBanks'
 import type { TerrainData } from '../generate'
@@ -8,6 +9,7 @@ import { ROAD_FLAT_HALF } from '../roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import type { HeightSampler } from '../sampler'
 import { materializationPointOf } from '../spawn'
+import { fireFootprint } from './plantFootprints'
 import type { Species } from './plants'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -152,5 +154,13 @@ function layFire(sampler: HeightSampler, liquid: (x: number, z: number) => numbe
       plant(p.x + r * Math.cos(angle), p.z + r * Math.sin(angle), kind)
     }
   }
-  return sites
+  // Last, and never inside plant(): a plant refused there would move every one after it (#1095).
+  const clear = clearOfPlates(data, sites, p => fireFootprint(p).reach)
+  const paths = singerClearings(data)
+  if (!paths.length) return clear
+  // The plates and both walking paths are well inside the world seam.
+  return clear.filter(p => {
+    const { reach } = fireFootprint(p)
+    return paths.every(c => (p.x-c.x)**2 + (p.z-c.z)**2 >= (c.radius+reach)**2)
+  })
 }

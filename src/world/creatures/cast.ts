@@ -21,6 +21,7 @@ import { ICE_FAMILY } from './iceFauna'
 import type { Keepsakes } from './keepsakes'
 import type { Whereabouts } from './meet'
 import { MIRE_CAST } from './mireFauna'
+import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { VOLCANIC_CAST } from './volcanicFauna'
 import { createGardener } from './waft/garden'
@@ -60,6 +61,7 @@ export interface CastFamily {
  * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
   ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
+  CHIME_CAST,
   { id: 'waft', matches: MIRE_CAST.matches, create: createGardener },
   TROPIC_SEA_FAMILY,
 ]

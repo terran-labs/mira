@@ -273,7 +273,7 @@ export interface AccessGrid {
   d: Float32Array
   /** The hill's height over each cell, relative to `baseY`. */
   roof: Float32Array
-  /** The spring vault's local crown and covered passage footprint, used only by terrain. */
+  /** Where the terrain runs inside as the floor, and the height it is inside under. Used only by terrain. */
   terrain?: { crown: Float32Array; passage: Uint8Array }
 }
 

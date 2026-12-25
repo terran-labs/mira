@@ -18,6 +18,7 @@ import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/termin
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds, postCloudUpsample } from './params'
+import { marchSetting } from './cloudHandover'
 import { cloudDepthUV, cloudVolumeStrata, type CloudSharedView } from './cloudStrata'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from './cloudOrbit'
 import { cloudCompositeHdr } from './sunGlare'
@@ -58,7 +59,7 @@ export function sampleCompositeCloud(
   sharedView?: CloudSharedView,
   reduced = false,
 ): N {
-  const smoothing = reduced ? uniform(0).onRenderUpdate(() => postCloudUpsample.value) : null
+  const smoothing = reduced ? uniform(0).onRenderUpdate(() => marchSetting(postCloudUpsample)) : null
   const build = () => {
     const p = uv()
     // Hardware bilinear sample of the premultiplied non-negative cloud target: because bilinear
@@ -199,7 +200,7 @@ export function cloudVolume(
     state.id = id
     const c = source.clouds
     state.cover = c.coverage
-    state.density = c.density * c.atmosphere * postClouds.value
+    state.density = c.density * c.atmosphere * marchSetting(postClouds)
     state.base = postCloudBase.value * (0.5 + c.elevation)
     state.thickness = postCloudDepth.value
     state.invThickness = 1 / Math.max(1e-6, state.thickness)

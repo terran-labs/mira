@@ -51,7 +51,7 @@ function makeShellHarness(options: { touch?: boolean; ultraCapturing?: boolean }
     _livePhotoOpen: true,
     shooting: false,
     qualityVeil: null,
-    touch: { available: Boolean(options.touch), enabled: false },
+    touch: { available: Boolean(options.touch), inUse: Boolean(options.touch), enabled: false },
     livePhotoInput: { reset: vi.fn() },
     cinematic: { exitLivePhoto: vi.fn() },
     syncPanels: vi.fn(),
