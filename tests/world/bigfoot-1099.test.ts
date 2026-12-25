@@ -76,7 +76,7 @@ describe('Alpine tree line', () => {
     }
     // The same viewer can follow a whole open stretch. A glimpse through
     // a hole in the trees, or only a clear view of the head, is not enough.
-    const eye = world.ground(car.x, car.z) + 2
+    const eye = world.ground(car.x, car.z) + 1.63
     for (let m = 0; m <= 60; m++) {
       creaturePose(plan, 0, 0, start + m/speed, world.ground, pose)
       const p = at(line, m - 30)
@@ -98,7 +98,7 @@ describe('Alpine tree line', () => {
     const driver = { ...p, id: 3, y: world.ground(p.x, p.z) }
     const actor = bigfootWalker(trail, data.size)
     const speed = member.spec.species.walk.speed
-    const middle = crossing - group.phase + 30/speed
+    const middle = crossing - group.phase + trail.half/speed
     let head = 0, chest = 0
     for (let i = -40; i <= 300; i++) {
       actor.advance(middle + i/20, [driver], [driver])

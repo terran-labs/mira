@@ -116,7 +116,8 @@ function* forestEdge(ctx: Habitat): Generator<void, Meadow | undefined> {
   // A whole shoulder must clear the nearest bough. Check down to the
   // ankles, including any convex rise between the vehicle and the walker.
   function visible(eye: Point, p: Point) {
-    const y = ground(eye.x, eye.z) + 2, ankle = ground(p.x, p.z) + .16
+    // The standard parked buggy rests at .69 m, its ride lens another .94 m up.
+    const y = ground(eye.x, eye.z) + 1.63, ankle = ground(p.x, p.z) + .16
     const n = Math.ceil(distance(eye, p))
     for (let j = 1; j <= n; j++) {
       const f = j/n, x = eye.x + f*(p.x - eye.x), z = eye.z + f*(p.z - eye.z)
