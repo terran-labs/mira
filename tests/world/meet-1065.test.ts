@@ -40,6 +40,7 @@ import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
+import { BADLANDS, DESERT } from '../../src/world/creatures/drylandFauna/plan'
 import { multiLakeFaunaFrame, planDeerFamily, type FaunaFrame } from '../../src/world/creatures/worldFauna/species'
 import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
@@ -1160,6 +1161,27 @@ describe('in the worlds the table names', () => {
     expect(wrong, `${wrong.length} wrong`).toEqual([])
     expect(proved, 'no deer or polar bear start on a long arm to prove the test on').toBeGreaterThan(0)
   }, 120_000)
+
+  it('names for every animal a world its family lives in, and for the burrow town the world it is dug in', () => {
+    // The bug this would catch: ?meet=prairie-dog opened the desert, where no town is dug, said "no prairie-dog lives in this
+    // world" and started at the pad (preview round 20's browser, 24 December 2026). The table was checked by hand until then.
+    try {
+      for (const [animal, row] of Object.entries(MEET) as [string, { family?: string; planet: string; seed: number }][]) {
+        if (!row.family) continue
+        const family = CAST.find(f => f.id === row.family)
+        expect(family, `${animal}: no family is called ${row.family}`).toBeDefined()
+        // As the worlds above are made: a new Alpine world has its valleys and its lakes.
+        applyPlanet(row.planet, row.seed, { nameSeed: 1, fresh: true })
+        expect(family!.matches({ settings: currentTerrainSettings() }), `${animal}: ${row.family} does not live on ${row.planet} ${row.seed}`).toBe(true)
+      }
+      // One family, two casts: the town on the Badlands, the fox and the jerboa on the sand.
+      const look = (animal: 'prairie-dog' | 'burrowing-owl' | 'fennec-fox' | 'jerboa') => { applyPlanet(MEET[animal].planet, MEET[animal].seed, { nameSeed: 1, fresh: true }); return currentTerrainSettings().look }
+      for (const animal of ['prairie-dog', 'burrowing-owl'] as const) expect(look(animal), animal).toBe(BADLANDS)
+      for (const animal of ['fennec-fox', 'jerboa'] as const) expect(look(animal), animal).toBe(DESERT)
+    } finally {
+      applyPlanet('volcanic', 1)
+    }
+  })
 
   it('opens at mid morning by the sun at the place, and in the dark there when the link asks for 22', () => {
     // The Glacial glowing plants stood in full daylight at planet hour 23:44: the sun is local.

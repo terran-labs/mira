@@ -85,8 +85,9 @@ export const MEET = {
   'cinder-moth': { family: 'volcanic-cast', planet: 'volcanic', seed: canonicalSeed('volcanic') },
   emberling: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian') },
   glasswing: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian') },
-  'prairie-dog': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
-  'burrowing-owl': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
+  // The burrow town is dug on the Badlands only (drylandFauna/plan.ts); the desert has the fox and the jerboa.
+  'prairie-dog': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands') },
+  'burrowing-owl': { family: 'drylands-cast', planet: 'badlands', seed: canonicalSeed('badlands') },
   'fennec-fox': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
   jerboa: { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
   capybara: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp') },
