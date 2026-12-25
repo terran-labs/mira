@@ -215,7 +215,8 @@ export function grow(kind: Species, lod: Level, seed: number) {
               length * t,
               length * (0.13 * sin(t * PI) - 0.34 * t * t),
             ).addScaledVector(slope, length * t * (0.25 + 0.24 * q))
-          p.feather(pinna, slope, 0.225 * (1 - 0.5 * q), 0.24, tile.fern, hero ? 4 : 2, hero ? 2 : 1, value)
+          // Leaflets leave the frond to both sides. Their width turns with them, so that each one faces the sky.
+          p.feather(pinna, slope.clone().multiplyScalar(-side), 0.225 * (1 - 0.5 * q), 0.24, tile.fern, hero ? 4 : 2, hero ? 2 : 1, value)
         }
         if (far) p.feather(frond, radial(a + PI / 2), 0.98, -0.36, tile.plume, 5, 1, 1)
       }
@@ -236,7 +237,7 @@ export function grow(kind: Species, lod: Level, seed: number) {
   } else if (kind === 'cycad') {
     const trunk = (t: number) => new V(0.08 * t, t * 1.39 - 0.09, 0)
     p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI), 8, tier(12, 7, 4))
-    // Overlapping leaf scars with a raised keel on each diamond.
+    // Overlapping leaf scars with a raised keel on each diamond, facing out from the trunk, as the cone's scales do.
     if (!far)
       for (let i = 0; i < 84; i++) {
         const a = i * golden,
@@ -251,7 +252,7 @@ export function grow(kind: Species, lod: Level, seed: number) {
               a,
               0.275 + 0.106 * sin(PI * f) + 0.106 * sin(t * PI) * (1 - 0.56 * Math.abs(u * 2 - 1)),
               (t - 0.5) * 0.45,
-            ).addScaledVector(radial(a + PI / 2), (u - 0.5) * 0.37 * sin(t * PI)),
+            ).addScaledVector(radial(a - PI / 2), (u - 0.5) * 0.37 * sin(t * PI)),
           (t) => 0.56 + 1.65 * t,
         )
       }
@@ -291,7 +292,7 @@ export function grow(kind: Species, lod: Level, seed: number) {
               a,
               radius(f) - 0.023 + 0.097 * sin(PI * t) * sin(PI * u),
               0.21 * (t - 0.5),
-            ).addScaledVector(radial(a + PI / 2), (u - 0.5) * 0.21 * sin(PI * t)),
+            ).addScaledVector(radial(a - PI / 2), (u - 0.5) * 0.21 * sin(PI * t)),
           (t) => 0.48 + t,
           0,
           (t, u) => 0.68 - 0.64 * sin(t * PI) * sin(u * PI),

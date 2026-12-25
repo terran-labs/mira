@@ -16,7 +16,7 @@ import { createFireFlora } from '../../src/world/terrain/fireFlora/FireFlora'
 import { grow, species } from '../../src/world/terrain/fireFlora/plants'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { fireLevels } from '../../src/world/terrain/fireFlora/mips'
-import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
+import { fireSurface, tile } from '../../src/world/terrain/fireFlora/surface'
 import { impostorGeometry, impostorMaterial, type ImpostorAtlas } from '../../src/world/terrain/conifers/coniferImpostor'
 import { lodDitherKeep } from '../../src/world/lod/lodFadeNode'
 import { lodLevelMesh } from '../../src/world/lod/lodInstances'
@@ -113,6 +113,30 @@ describe('Fire vegetation (#802)', () => {
   it('lights both sides of a leaf from the same side on a phone', () => {
     const { material } = fireSurface(new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1), true, new Vector3(0, 1, 0))
     expect(material.normalNode).toBe(normalViewGeometry)
+  })
+  // A face built the wrong way round is lit from the wrong side: half of every fern frond, and the sunny side of a
+  // cycad's trunk, stood in shade.
+  it.each([0, 1] as const)('turns every leaf to the sky and every scale out from its stem, shape %i', (lod) => {
+    for (const kind of species) {
+      const g = grow(kind, lod, 802), at = g.getAttribute('position'), leaf = g.getAttribute('leaf'), uv = g.getAttribute('uv'), index = g.index!
+      const area = { leaf: 0, leafWrong: 0, scale: 0, scaleWrong: 0 }
+      const [a, b, c] = [new Vector3(), new Vector3(), new Vector3()]
+      for (let i = 0; i < index.count; i += 3) {
+        const v = index.getX(i)
+        a.fromBufferAttribute(at, v); b.fromBufferAttribute(at, index.getX(i + 1)); c.fromBufferAttribute(at, index.getX(i + 2))
+        const middle = a.clone().add(b).add(c).divideScalar(3), face = b.sub(a).cross(c.sub(a)), size = face.length() / 2
+        if (leaf.getX(v) === 1) { area.leaf += size; if (face.y < 0) area.leafWrong += size; continue }
+        const cell = Math.floor(uv.getX(v) * 4) + 4 * Math.floor(uv.getY(v) * 2)
+        if (kind !== 'cycad' || (cell !== tile.bark && cell !== tile.scale)) continue
+        // The trunk leans by 8 cm over its height, and the cone stands on its top and leans on.
+        const up = Math.max(0, middle.y - 1.3) / 1.07, x = 0.08 * Math.min(1, (middle.y + 0.09) / 1.39) + 0.14 * up * Math.cos(1.1), z = 0.14 * up * Math.sin(1.1)
+        area.scale += size
+        if (face.x * (middle.x - x) + face.z * (middle.z - z) < 0) area.scaleWrong += size
+      }
+      if (area.leaf) expect(area.leafWrong / area.leaf, `${kind}, leaves facing down`).toBeLessThan(0.1)
+      if (area.scale) expect(area.scaleWrong / area.scale, `${kind}, scales facing in`).toBeLessThan(0.1)
+      g.dispose()
+    }
   })
   // A plant that binds a ninth vertex buffer, or whose shader does not build, is not drawn at all.
   it.each([false, true])('draws a plant and its impostor part way through a hand-over, phone %s', (phone) => {
