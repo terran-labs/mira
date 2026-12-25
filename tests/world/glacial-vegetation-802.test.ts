@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { qualityProfile } from '../../src/core/quality'
+import { RETIRE_FRAMES, freeRetired } from '../../src/core/retire'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -248,6 +249,8 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     const releases = assets.map((asset: { dispose(): void }) => vi.spyOn(asset, 'dispose'))
     gSampler.data = generateTerrain(canonicalSeed(moon.id), settingsForRecipe(moon), { resolution: 65 })
     flora.rebuild()
+    // A mesh goes a few drawn frames later, once its replacement holds the shader.
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     for (const release of releases) expect(release).toHaveBeenCalledOnce()
     expect(flora.group.children).toHaveLength(0)
     expect(flora.stats.drawCalls).toBe(0)

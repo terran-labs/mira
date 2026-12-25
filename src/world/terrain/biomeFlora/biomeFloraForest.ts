@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
+import { retire } from '../../../core/retire'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import type { DesertFloraSite } from './desertLayout'
 import { grow, species, type Tier } from './desertSpecies'
@@ -170,7 +171,8 @@ export class BiomeFloraForest {
   dispose() {
     for (const set of this.batches) for (const { mesh } of set) {
       mesh.removeFromParent()
-      mesh.dispose()
+      // Not disposed at once: the shader goes with its last mesh, and the plants of a stroke would compile it again in view (#542).
+      retire(mesh)
       mesh.geometry.dispose()
     }
   }

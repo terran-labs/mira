@@ -179,6 +179,9 @@ function shadeGeometry() {
   return geometry
 }
 
+/** How near a small animal of this group has to have a quiet visitor to walk over to them, metres: the cottontails, then the rest. */
+const smallFar = (group: number) => group === 0 ? 9.5 : 7.5
+
 /** Current look weight without mutating watcher state (used while paused / capturing, #796). */
 function attentionAt(actor: Watcher, seconds: number): number {
   const age = seconds - (actor.visit ?? -Infinity)
@@ -968,7 +971,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const margin = animal.group === 0 ? 2.2 : .5
         const spare = groupBusy ? 0 : creatureStanding(smallPlan, animal.group, animal.index, shown, standing) - margin
         if (spare > minSpare) {
-          const near = animal.group === 0 ? 2.6 : 1.8, far = animal.group === 0 ? 9.5 : 7.5
+          const near = animal.group === 0 ? 2.6 : 1.8, far = smallFar(animal.group)
           let guest: WorldPerson | undefined, best = far
           for (const person of people) {
             if (!Number.isFinite(person.x + person.z)) continue
@@ -983,8 +986,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
               smallPlan.groups[animal.group], animal.index, standing, Math.ceil(shown * 2) / 2,
               gx, gz, spare,
               animal.group === 0
-                ? { near: 2.6, far: 9.5, keeps: 2.2, maxWalk: 2.6, rest: 6.5, least: 2.2 }
-                : { near: 1.8, far: 7.5, keeps: 1.4, maxWalk: .9, rest: 2.2, least: .8 },
+                ? { near: 2.6, far, keeps: 2.2, maxWalk: 2.6, rest: 6.5, least: 2.2 }
+                : { near: 1.8, far, keeps: 1.4, maxWalk: .9, rest: 2.2, least: .8 },
             )
             animal.settled = animal.trip ? shown + spare : shown + 3
             animal.visitor = guest.id
@@ -1142,7 +1145,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const dx = wx - refX, dz = wz - refZ
         if (dx * dx + dz * dz > maxR * maxR) continue
       }
-      visit(px, py, pz, deer.shieldRadius, DEER_BUFFER, 'sierra-deer', 'mule deer', !deer.trip)
+      visit(px, py, pz, deer.shieldRadius, DEER_BUFFER, 'sierra-deer', 'mule deer', !deer.trip, VISIT_FAR)
     }
     for (let i = 0; i < small.length; i++) {
       const animal = small[i]
@@ -1168,7 +1171,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const dx = wx - refX, dz = wz - refZ
         if (dx * dx + dz * dz > maxR * maxR) continue
       }
-      visit(px, py, pz, animal.shieldRadius, buf, `sierra-small:${animal.group}`, SMALL_LABELS[animal.group] ?? 'wildlife', !animal.trip)
+      visit(px, py, pz, animal.shieldRadius, buf, `sierra-small:${animal.group}`, SMALL_LABELS[animal.group] ?? 'wildlife', !animal.trip, smallFar(animal.group))
     }
     for (let i = 0; i < actors.length; i++) {
       const actor = actors[i]
@@ -1193,7 +1196,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const dx = wx - refX, dz = wz - refZ
         if (dx * dx + dz * dz > maxR * maxR) continue
       }
-      visit(px, py, pz, actor.shieldRadius, buf, actor.wildlifeId, actor.wildlifeLabel, true)
+      visit(px, py, pz, actor.shieldRadius, buf, actor.wildlifeId, actor.wildlifeLabel, true, actor.radius)
     }
   })
   function dispose() {
