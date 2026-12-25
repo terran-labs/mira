@@ -417,8 +417,8 @@ export function squeezeLobbyPlaces(places: readonly OrbitPlace[], view: ReturnTy
 
 /** Room below a globe for its name and kind (two caption lines) when placing the open card. */
 const SCENE_LABEL_ROOM = 36
-/** The seated view's held reach (Galaxy.seatedReach): a heading every this many rad, and moments of a lap at each. */
-const SEAT_REACH_STEP = 0.06, SEAT_REACH_LAP = 12
+/** The seated view's held reach (Galaxy.seatedReach): a heading every this many rad, moments of a lap at each, and parts of a moon's month. */
+const SEAT_REACH_STEP = 0.06, SEAT_REACH_LAP = 12, SEAT_REACH_MONTH = 8
 /** Lap samples for the lowest edge of the scene under an open card (reportSceneBottom). */
 const SCENE_BOTTOM_SAMPLES = 96
 
@@ -5115,14 +5115,22 @@ export class Galaxy {
       const steps = Math.max(1, Math.ceil((high - low) / SEAT_REACH_STEP))
       // Each disc as its centre's height under the Sun and its limb, px at a frame scale of 1.
       const discs: [number, number][] = []
-      for (let i = 0; i <= steps; i++) for (let k = 0; k < SEAT_REACH_LAP; k++) for (let m = 0; m < 4; m++) {
+      // Where the worlds stand does not depend on the heading, so each moment's places are laid
+      // out once (the Moon at each part of its month) and only seen again from every heading.
+      const lap = Array.from({ length: SEAT_REACH_LAP }, (_, k) => {
         const clock = this.orbitClock + LOBBY_ORBIT_PERIOD * k / SEAT_REACH_LAP
+        return { clock, months: Array.from({ length: SEAT_REACH_MONTH }, (_, m) =>
+          placesAt(paths, clock, undefined, moons.map(moon => moon ? m * 2 * Math.PI / SEAT_REACH_MONTH : undefined))) }
+      })
+      for (let i = 0; i <= steps; i++) for (const { clock, months } of lap) {
         const view = poseView({ yaw: low + (high - low) * i / steps - LOBBY_FOLLOW_RATE * clock, pitch: pose.pitch, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
         const { project, sun } = overviewProjection(view, { width, height, frame: [0.5, 0.5, 1] })
-        for (const place of placesAt(paths, clock, undefined, moons.map(moon => moon ? m * Math.PI / 2 : undefined))) {
+        months.forEach((places, m) => places.forEach((place, body) => {
+          // Only a moon stands elsewhere at another part of its month.
+          if (m > 0 && !moons[body]) return
           const disc = project(place.position, place.radius)
           if (disc.visible) discs.push([disc.y - sun.y, disc.limb])
-        }
+        }))
       }
       // Only a disc that no other is both lower and larger than can be the lowest at some compression.
       const outer = (sign: number): [number, number][] => {
