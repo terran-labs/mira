@@ -41,9 +41,10 @@
  * clearing of 36 m or more round the pad of their own accord (the `reserve(pad, ...)` calls in
  * the flora and rock layouts).
  */
-import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
+import { defineParam, worldLavaAltitude } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import { laneDrives, type Standing } from '../architecture/siteFootprint'
+import { curveParam } from '../curveParam'
 import { archPierPositions } from './archLayout'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
@@ -157,7 +158,7 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   const waterNear = arrivalWaterNear.value, farReach = Math.max(arrivalFarReach.value, wallReach)
   const cone = Math.round(arrivalViewCone.value * DEG / (TAU / ARRIVAL_RING)), baseRoom = arrivalBaseRoom.value
   const sea = worldLavaAltitude.value
-  const curve = Number(params.get('world.curve')?.value ?? 0)
+  const curve = curveParam.value
   // 1 / (2 R) for the radius the world is drawn at (world/curve.ts planetRadius): ground d metres off is drawn d * d * bend lower.
   const bend = curve > 0 && size > 0 ? curve * Math.sqrt(Math.PI) / size : 0
   const eye = sampler.heightAt(x, z) + eyeUp
@@ -298,7 +299,7 @@ export function opensOnCountry(
   at: { x: number; z: number }, base: readonly Standing[], size: number,
 ): boolean {
   const step = TAU / ARRIVAL_RING, cone = Math.round(arrivalViewCone.def.default * DEG / step), reach = arrivalWallReach.def.default
-  const bend = Number(params.get('world.curve')?.def.default ?? 0) * Math.sqrt(Math.PI) / size
+  const bend = curveParam.def.default * Math.sqrt(Math.PI) / size
   const eye = height(at.x, at.z) + arrivalEyeHeight.def.default, steep = Math.tan(arrivalWallAngle.def.default * DEG)
   const shut = new Uint8Array(ARRIVAL_RING), index = (i: number) => (i % ARRIVAL_RING + ARRIVAL_RING) % ARRIVAL_RING
   for (const p of base) if (Math.hypot(p.x - at.x, p.z - at.z) <= reach) shut[index(Math.round(Math.atan2(at.x - p.x, at.z - p.z) / step))] = 1
@@ -330,7 +331,7 @@ export function bearingAt(view: ArrivalView, heading: number): ArrivalBearing {
  */
 export function skylineAlong(sampler: HeightSampler, x: number, eyeY: number, z: number, heading: number, from = MARCH_FROM): number {
   const size = sampler.data.size, reach = arrivalWallReach.value
-  const curve = Number(params.get('world.curve')?.value ?? 0)
+  const curve = curveParam.value
   const bend = curve > 0 && size > 0 ? curve * Math.sqrt(Math.PI) / size : 0
   const dx = -Math.sin(heading), dz = -Math.cos(heading)
   let wall = -90
@@ -345,7 +346,7 @@ const cache = new WeakMap<TerrainData, Map<string, ArrivalView>>()
 
 /** The arrival view for a pad at (x, z) whose designed bearing is `designed`, cached per world. `base` belongs to the world too. */
 export function arrivalView(sampler: HeightSampler, x: number, z: number, designed: number, base?: readonly Standing[]): ArrivalView {
-  let key = `${x},${z},${designed},${params.get('world.curve')?.value}`
+  let key = `${x},${z},${designed},${curveParam.value}`
   for (const p of TUNABLES) key += `,${p.value}`
   let views = cache.get(sampler.data)
   if (!views) cache.set(sampler.data, views = new Map())
