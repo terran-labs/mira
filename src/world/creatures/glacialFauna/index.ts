@@ -16,7 +16,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
-import { resolvedQualityProfile } from '../../../core/quality'
+import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { params, worldSeed } from '../../../../shared/params'
 import { bearLook, faunaRange, faunaShield, faunaShieldBounce, residentLinger, residentMid, residentNear, residentsOn, yetiDetail, yetiLockWidth, yetiLook } from '../../../../shared/faunaParams'
@@ -48,6 +48,7 @@ import { polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride } from './yetiCarry'
+import { coatSlots, yetiCoats } from './yetiCoats'
 import { foldKnees, restHands } from './yetiHands'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 
@@ -127,7 +128,8 @@ function layShade(patch: THREE.Mesh, pose: CreaturePose, ground: CreatureGround)
 export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidentsHandle {
   const { game, sampler, data } = ctx, { scene, camera } = game as Game
   const wrapSize = data.size > 0 && Number.isFinite(data.size) ? data.size : 0
-  const mobile = resolvedQualityProfile() === 'mobile'
+  const profile = resolvedQualityProfile()
+  const mobile = profile === 'mobile'
   const seed = worldSeed.value
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const plans = planResidents(data, sampler, residentLinger.value, ctx.clear)
@@ -173,6 +175,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
   // The smallest rides. It has a body and a pose of its own, and no round: it goes where its carrier does.
   const carrier = bodies.find(b => b.yeti?.carries)
+  const fullCoats = yetiCoats(bodies, carrier)
   let rider: Body | undefined
   if (carrier) {
     const member: CreatureMember = { spec: { species: YETI_RIDER.species, scale: YETI_RIDER.scale, lag: 0, side: 0 }, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: YETI_RIDER.salt }
@@ -429,25 +432,12 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const huddle = smooth(storm, .55, .8)
     const near2 = residentNear.value ** 2, mid2 = residentMid.value ** 2
     const t = shown % 3600
-    // Each current full coat scores 15% closer by squared distance to avoid
-    // flicker. The carrier and rider take both slots or neither.
-    let nearest: Body | undefined, second: Body | undefined
-    let firstD = Infinity, secondD = Infinity
     if (offset[0].near) for (const b of bodies) {
       if (!b.yeti || !b.one) continue
       b.pose = b.one.pose
       residents.advance(b.one, shown, now, people, vehicles, frozen)
-      const p = b.pose
-      const distance = (p.x + offset[0].x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (p.z + offset[0].z - eye.z) ** 2
-      if (distance > near2 || near2 <= 0) continue
-      const score = distance * (b.root.userData.level === 0 ? .85 : 1)
-      if (score < firstD) {
-        if (nearest !== carrier) { second = nearest; secondD = firstD }
-        firstD = score
-        nearest = b
-      } else if (b !== carrier && score < secondD) { secondD = score; second = b }
     }
-    if (nearest === carrier) second = undefined
+    const selected = offset[0].near ? fullCoats(camera, offset[0], near2, coatSlots(profile, qualityBudget(profile))) : undefined
     for (const b of bodies) {
       const o = offset[b.home], one = b.one
       if (!one || !o.near) { if (one) { b.root.visible = false; if (!frozen) hideShield(b) } continue }
@@ -457,7 +447,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
       b.root.visible = distance < drawn * drawn
       b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
-      if (b.yeti && b.root.userData.level === 0 && b !== nearest && b !== second) b.root.userData.level = 1
+      if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
       if (b.yeti) driveYeti(b, t + b.phase, people, now, huddle, frozen)
       else driveBear(b, t + b.phase, people)
