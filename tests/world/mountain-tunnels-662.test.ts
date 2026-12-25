@@ -285,7 +285,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       cam.position.set(grand.centreX, grand.y + 8, grand.centreZ)
       caverns.update()
       expect(caverns.stats.near).toBeGreaterThan(0)
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBe(1)
       const formations = caverns.wonderMeshes()
       expect(formations).toHaveLength(1)
       const dripstone = formations[0]
