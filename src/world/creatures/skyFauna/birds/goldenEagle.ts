@@ -1,5 +1,6 @@
 import { color, mix, smooth, type Paint } from '../../worldFauna/sculpt'
 import { bird } from './bird'
+import { covertFade, covertRows } from './plumage'
 
 const umber = color(0x382521), mantle = color(0x654336), sun = color(0xc48d50)
 const shaft = color(0x231e24), ash = color(0xb69d80)
@@ -19,18 +20,14 @@ export const goldenEagle = bird({
   face: (p, top, side, t) => mix(hackles(p, top, side, t), umber, smooth(p.x, -.043, .055)),
   tail: (p, top) => mix(shaft, ash, smooth(p.x, -.36, -.28) * (.28 + .2 * Math.cos(57 * p.x)) + .07 * top),
   fan: .215, wedge: .048, neck: 0,
-  outline: [[.15, -.135], [.132, -.214], [.207, -.145], [.127, -.171]],
+  outline: [[.127, -.152], [.134, -.378], [.237, -.105], [.145, -.166]],
   split: .785,
-  tips: [[.215, .913, .089], [.146, .974, .103], [.064, 1, .106],
+  tips: [[.174, .913, .089], [.128, .974, .103], [.064, 1, .106],
     [-.022, .992, .095], [-.109, .964, .076], [-.19, .908, .055]],
   wing: (z, chord, top) => {
-    // The three rows bow around the shafts. Let the colour of each
-    // overlapping edge dissolve into the plain shoulder.
-    const rows = smooth(z,.045,.21) * (1 - smooth(z,.51,.76))
-    const curl = .033*Math.cos(65*z + 7*chord)
-    const edge = .5 - .5*Math.cos(6*Math.PI*(chord + curl))
-    const shoulder = mix(umber, mantle, .62 + rows * (1.12*edge - .56))
-    const coverts = mix(shoulder, sun, smooth(top,0,1) * (.17*(1-z) + rows*(.28*edge-.13)))
+    const rows = covertRows(z,chord)
+    const shoulder = mix(umber, mantle, .62 + 1.12*rows)
+    const coverts = mix(shoulder, sun, smooth(top,0,1) * (.17*(1-z) + .28*rows + .01*covertFade(z)))
     // The inner feather roots disappear into brown scapulars. Keep the
     // dark border out on the hand where the primaries part.
     const upper = mix(coverts, shaft, smooth(chord,.62,.98) * smooth(z,.23,.48) + smooth(z,.56,.94))

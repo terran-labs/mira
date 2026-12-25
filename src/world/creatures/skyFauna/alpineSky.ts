@@ -82,11 +82,12 @@ export function planAlpineSky(world: FlightWorld, home: { x: number; z: number }
 
 /** Turn where a bird is in its circuit into how its model holds itself. */
 export function birdPoseFrom(flight: FlightPose, seconds: number, beat: number, dihedral: number, seed: number, out: BirdPose): BirdPose {
-  const stroke = Math.sin((seconds + seed) * beat * Math.PI * 2)
+  const phase = (seconds + seed) * beat * Math.PI * 2
   out.spread = flight.spread
   out.flex = flight.flex
   out.tuck = flight.tuck
-  out.flap = stroke * flight.flapping
+  out.flap = Math.sin(phase) * flight.flapping
+  out.strokeSpeed = Math.cos(phase) * flight.flapping
   out.dihedral = dihedral * (1 - flight.flapping)
   out.tail = flight.tail
   // The tail steers a little against the bank, and drops to brake as the legs come down.
@@ -105,7 +106,7 @@ export function birdPoseFrom(flight: FlightPose, seconds: number, beat: number, 
 }
 
 function newBirdPose(): BirdPose {
-  return { spread: 0, flex: 0, tuck: 0, flap: 0, dihedral: 0, tail: 0, tailTwist: 0, tailPitch: 0, headYaw: 0, headPitch: 0, legs: 1, grip: 1, level: 0, stride: 0, beak: 0 }
+  return { spread: 0, flex: 0, tuck: 0, flap: 0, strokeSpeed: 0, dihedral: 0, tail: 0, tailTwist: 0, tailPitch: 0, headYaw: 0, headPitch: 0, legs: 1, grip: 1, level: 0, stride: 0, beak: 0 }
 }
 
 interface Bird {
