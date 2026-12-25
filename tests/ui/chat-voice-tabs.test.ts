@@ -436,7 +436,7 @@ describe('ChatCard Messages / Voice tabs', () => {
       channel.receive({ type: 'chat', from, text, t: seq++ })
     }
 
-    return { doc, chat, card: cardEl, shell, input, summaryFn, setCardOpen, receive, sent, setConnected: (ok: boolean) => { isConnected = ok }, refits, showCalls, setPanels: (on: boolean) => { panelsShowing = on; notifyOpenChange() } }
+    return { doc, chat, channel, card: cardEl, shell, input, summaryFn, setCardOpen, receive, sent, setConnected: (ok: boolean) => { isConnected = ok }, refits, showCalls, setPanels: (on: boolean) => { panelsShowing = on; notifyOpenChange() } }
   }
 
   it('builds a non-nested header toggle + tablist, hides tabs without voice, and exposes search aliases', () => {
@@ -661,6 +661,34 @@ describe('ChatCard Messages / Voice tabs', () => {
       expect(field.value).toBe('hello again')
       chat.dispose()
     })
+  })
+
+  // Issue #989. Bug caught: the line came back to the box after a drop, the room came back too, and the Send
+  // button stayed grey. Pressing Enter during the drop left the box itself switched off for good.
+  it('turns Send and the box back on when the room is back after a drop (#989)', () => {
+    const { chat, channel, card, setCardOpen, sent, setConnected } = setup()
+    setCardOpen(true)
+    const field = card.querySelector('.chat-field')!, send = card.querySelector('.chat-send')!, form = card.querySelector('.chat-form')!
+    const drop = () => { setConnected(false); channel.connectionLost() }
+    const reconnect = () => { setConnected(true); vi.advanceTimersByTime(2000) }
+    const line = 'race you to the volcano'
+    field.value = line; field.dispatchEvent({ type: 'input' }); form.requestSubmit()
+
+    drop()
+    vi.advanceTimersByTime(2000)
+    expect(field.value).toBe(line); expect(send.disabled).toBe(true)
+    expect(field.disabled, 'someone typing through the drop keeps the box').toBe(false)
+    reconnect()
+    expect(send.disabled).toBe(false)
+
+    drop()
+    form.requestSubmit()
+    expect(field.disabled).toBe(true)
+    reconnect()
+    expect(field.disabled).toBe(false); expect(field.value).toBe(line)
+    form.requestSubmit()
+    expect(sent).toEqual([line, line])
+    chat.dispose()
   })
 
   it('keeps the Send button disabled until non-whitespace text is entered and resets after sending (#171)', () => {

@@ -322,7 +322,12 @@ export class ChatCard {
     chatLink.setOpener(() => this.openAndFocus())
     chatLink.setPersonMenu((id, anchor, name) => this.showMenu(id, anchor, name))
     chatLink.setEscape(() => this.escape())
-    this.stripTimer = setInterval(() => this.fadeStrip(), 1000)
+    this.stripTimer = setInterval(() => {
+      this.fadeStrip()
+      // Nothing else tells the card that the room is back after a drop (#989). Only ever turned on from
+      // here: turned off, the box would lose the caret under someone typing.
+      if (channel.canSend().ok) this.syncStatus()
+    }, 1000)
     this.syncHand()
     this.syncTabs()
     this.syncSend()
