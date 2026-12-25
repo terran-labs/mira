@@ -246,6 +246,8 @@ describe('covered post graphs', () => {
     let postTier: 'base' | 'off' = 'base'
     const chain = new LivePostChain({ quality: { get postTier() { return postTier } } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
     const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    // Minimal has no post graph: the chain draws straight through the renderer, which is never started here.
+    const direct = vi.spyOn(renderer, 'render').mockImplementation(() => {})
     const saved = P.postOn.value
     try {
       params.set(P.postOn.def.id, true)
@@ -254,6 +256,7 @@ describe('covered post graphs', () => {
       const graded = { ...liveGrade }
       postTier = 'off'
       chain.render(renderer, scene, camera)
+      expect(direct).toHaveBeenCalledWith(scene, camera)
       expect(liveTone.map).toBe(0)
       expect(liveGrade).toEqual({ gain: 1, lift: 0, contrast: 0 })
       postTier = 'base'
@@ -263,6 +266,7 @@ describe('covered post graphs', () => {
     } finally {
       chain.dispose()
       pipeline.mockRestore()
+      direct.mockRestore()
       params.set(P.postOn.def.id, saved)
     }
   })
