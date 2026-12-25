@@ -87,7 +87,7 @@ interface Body {
   tiltWeight: number
   campWeight?: number
   yeti?: Yeti & { look: YetiLook; age: YetiAge | 'baby'; carries: boolean }
-  bear?: ReturnType<typeof polarBear> & { look: BearLook; kind: string; slideAt: (time: number) => number }
+  bear?: ReturnType<typeof polarBear> & { look: BearLook & { gazeAt?: number }; kind: string; slideAt: (time: number) => number }
 }
 
 export interface GlacialResidentsHandle extends WorldFaunaHandle {
@@ -412,7 +412,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
 
   const glancePose = newCreaturePose(4)
-  function driveBear(b: Body, t: number, people: readonly WorldPerson[], dt = 0) {
+  const approach = (value: number, target: number, step: number) => THREE.MathUtils.clamp(target, value - step, value + step)
+  function driveBear(b: Body, t: number, people: readonly WorldPerson[], previousTime = Number.NaN) {
     const one = b.one!, bear = b.bear!, pose = b.pose, look = bear.look, cub = bear.kind === 'cub'
     const hole = plans.holes[one.group]
     // At the place furthest out on the ice the grown bear fishes, flat at the hole, and the cubs play.
@@ -420,27 +421,33 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const fishing = stop && !pose.moving && Math.hypot(pose.x - stop.x, pose.z - stop.z) < 9 ? Math.max(pose.graze, pose.look, pose.rest, pose.drink) : 0
     const bit = (one.member.seed >>> 3) & 1
     const target = pose.moving ? 0 : guestOf(b, people, 32, guest)
-    const warmth = greet(b, target, dt)
-    look.fish = cub ? 0 : fishing
+    // A step aside can interrupt any part of a stop, including a roll or a fishing dip.
+    // Only blend consecutive poses. The shield fit, a clock seek and a bear coming
+    // back into view all need the current pose immediately. A paused redraw holds it.
+    const walk = one.member.spec.species.walk
+    const elapsed = look.gazeAt === previousTime ? shown - previousTime : Infinity
+    const step = elapsed >= 0 && elapsed <= .6 ? elapsed * walk.speed / walk.stride : 1
+    b.warmth = approach(b.warmth, target, step)
+    const warmth = b.warmth
+    const fish = cub ? 0 : fishing
     const copy = cub && one.index === 2 ? smooth(pose.since, 2, 3.6) * smooth(pose.until, 1, 3) * pose.graze : 0
-    look.play = cub ? Math.max(pose.graze * (1 - copy), fishing, one.play) : 0
+    const play = cub ? Math.max(pose.graze * (1 - copy), fishing, one.play) : 0
     const delay = (one.member.seed & 7) * .23, since = pose.since - delay
     const pause = smooth(since, 3, 4.6) * (1 - smooth(since, 8, 10)) * smooth(pose.until, 1, 3)
-    look.inspect = bear.kind === 'lone' ? pause * (1 - fishing) * (1 - warmth) : 0
-    const free = (1 - fishing) * (1 - look.inspect)
+    const inspect = bear.kind === 'lone' ? pause * (1 - fishing) * (1 - warmth) : 0
+    const free = (1 - fishing) * (1 - inspect)
     // Smell the snow before settling into it. The straggler copies the first part a little late.
     const settle = smooth(pose.since, 4, 6)
-    look.sit = free * (cub ? pose.look : Math.max(pose.look, bit ? 0 : pose.graze * settle))
-    look.roll = free * (cub || !bit ? 0 : pose.graze * settle * smooth(Math.sin(t * .11 + b.phase), .2, .7))
-    look.rest = free * pose.rest
-    look.feed = free * (cub ? copy : pose.graze * (1 - look.roll) * (1 - look.sit))
+    const sit = free * (cub ? pose.look : Math.max(pose.look, bit ? 0 : pose.graze * settle))
+    const roll = free * (cub || !bit ? 0 : pose.graze * settle * smooth(Math.sin(t * .11 + b.phase), .2, .7))
+    const feed = free * (cub ? copy : pose.graze * (1 - roll) * (1 - sit))
     look.slide = pose.moving && !one.trip && waterSeaFrozen.value ? bear.slideAt(shown) : 0
-    look.alert = Math.max(one.visiting, warmth * (1 - look.fish) * (1 - look.roll))
+    let alert = Math.max(one.visiting, warmth * (1 - fish) * (1 - roll))
     let turn = target > .02 ? turnTo(b, guest.x, guest.z) : 0
     if (one.visiting >= 0) { const person = people.find(p => p.id === one.visitor); if (person) turn = turnTo(b, person.x, person.z) }
     if (bear.kind === 'mother' && pause > 0 && !one.trip && !fishing) {
       // Keep her head up when she turns from the straggler to the driver.
-      look.alert = Math.max(look.alert, pause)
+      alert = Math.max(alert, pause)
       const cub = target <= .02 && residents.bears.find(other => other.group === one.group && other.index === 2)
       if (cub) {
         // The mother is advanced first. Sample her straggler at this same room time.
@@ -448,8 +455,16 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
         turn = turnTo(b, glancePose.x, glancePose.z)
       }
     }
+    look.fish = approach(look.fish, fish, step)
+    look.play = approach(look.play, play, step)
+    look.inspect = approach(look.inspect ?? 0, inspect, step)
+    look.sit = approach(look.sit, sit, step)
+    look.roll = approach(look.roll, roll, step)
+    look.rest = approach(look.rest, free * pose.rest, step)
+    look.feed = approach(look.feed, feed, step)
+    look.alert = approach(look.alert, alert, step)
     attend(look, turn, 2.1)
-    const cruise = one.member.spec.species.walk.speed * one.member.spec.scale
+    const cruise = walk.speed * one.member.spec.scale
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
     bear.posture(pose, one.member, look, t, one.ground, hole)
     applyCreaturePose(b.rig, one.member, pose)
@@ -495,10 +510,13 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     for (const hole of holes) hole.visible = offset[hole.userData.home as number].near
     // The clock goes on with nobody near: whoever pauses and flies up sees them where they are now.
+    let previousTime = shown
     if (!frozen) {
       const room = dayNow()
-      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) shown = room
-      else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
+      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) {
+        previousTime = Number.NaN
+        shown = room
+      } else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
     if (!anyNear) {
       context.speech = undefined
@@ -548,7 +566,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
       if (b.yeti) driveYeti(b, t + b.phase, people, now, huddle, dt)
-      else driveBear(b, t + b.phase, people, dt)
+      else driveBear(b, t + b.phase, people, previousTime)
       b.root.position.x += o.x; b.root.position.z += o.z
       b.shade.visible = b.root.userData.level < 2
       if (b.shade.visible) layShade(b.shade, pose, one.ground)
