@@ -1,4 +1,5 @@
-import { defineParam, params, type LobbySettingsGroup } from '../../shared/params'
+import { defineParam, params, voiceVolume, type LobbySettingsGroup } from '../../shared/params'
+import { rememberSettings } from '../core/rememberedSettings'
 import { localStore } from '../core/safeStorage'
 import { deviceClassSync } from '../core/device'
 
@@ -77,8 +78,8 @@ export const panningModel = (): PanningModelType => hrtf.value ? 'HRTF' : 'equal
 export const playOnSilent = defineParam({ id: 'audio.playOnSilent', label: 'Play when the phone is on silent', group: 'Audio', scope: 'client', default: true })
 /** Name the world's composition once when its music comes in (#848). */
 export const nowPlayingTitle = defineParam({ id: 'audio.nowPlaying', label: 'Show the music\'s title', group: 'Audio', scope: 'client', default: true })
-/** The horn (#847): the least time between two from one vehicle, and its level against the other cues. Tuning, not shown in Settings. */
-export const hornGap = defineParam({ id: 'audio.hornGap', label: 'Horn: least gap (s)', group: 'Audio', scope: 'client', default: 0.6, min: 0.55, max: 3, step: 0.05, hidden: true })
+export { hornsPerMinute, hornSecondsPerMinute } from './hornLimits'
+/** The horn's level against the other cues (#847). Tuning, not shown in Settings. */
 export const hornLevel = defineParam({ id: 'audio.hornLevel', label: 'Horn level', group: 'Audio', scope: 'client', default: 1, min: 0, max: 1.5, step: 0.05, hidden: true })
 /**
  * Musical convoy (#869): each player's horn takes a different note of the chord the music is on,
@@ -86,6 +87,8 @@ export const hornLevel = defineParam({ id: 'audio.hornLevel', label: 'Horn level
  * 24 December 2026.
  */
 export const hornConvoy = defineParam({ id: 'audio.hornConvoy', label: 'Horns in a group play a chord', group: 'Audio', scope: 'client', default: true })
+/** Bots now and then play a short tune on their horns while they follow each other or fool about (issue 1023). Off, you hear none. */
+export const botTunes = defineParam({ id: 'audio.botTunes', label: 'Bots play tunes on their horns', group: 'Audio', scope: 'client', default: true })
 export const crossfade = defineParam({ id: 'audio.crossfade', label: 'Music fade in (s)', group: 'Audio', scope: 'client', default: 2, min: 0.1, max: 8, step: 0.1 })
 export const engineIdle = defineParam({ id: 'audio.engineIdle', label: 'Engine idle (Hz)', group: 'Audio', scope: 'client', default: 36, min: 20, max: 70, step: 1 })
 export const engineRange = defineParam({ id: 'audio.engineRange', label: 'Engine pitch range', group: 'Audio', scope: 'client', default: 95, min: 20, max: 180, step: 1 })
@@ -132,6 +135,8 @@ export const landmarkVolume = defineParam({ id: 'audio.landmark', label: 'Landma
 export const baseHumVolume = defineParam({ id: 'audio.baseHum', label: 'Space base hum volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 /** Deer hooves and the loon's call against their designed level (1). 0 silences them (#849). */
 export const wildlifeVolume = defineParam({ id: 'audio.wildlife', label: 'Wildlife sounds volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/** The Yetis' voices against their designed level (1). 0 silences them (#1087). */
+export const yetiVolume = defineParam({ id: 'audio.yetiVoice', label: 'Yeti voices volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 /** Metres from the landmark where its chord is first heard, faintly; it opens up from there in. */
 export const landmarkRange = defineParam({ id: 'audio.landmarkRange', label: 'Landmark heard from (m)', group: 'Audio', scope: 'client', default: 360, min: 80, max: 900, step: 10 })
 /** Echoes timed from a cave's own width, height and length (#870). On for everyone: the owner's choice by ear, 24 December 2026. */
@@ -141,3 +146,11 @@ export const caveShapeEcho = defineParam({ id: 'audio.caveShape', label: 'Caves 
  * overtone shimmer and the brightening of its inlay light (MonumentSystem.ts). 0 keeps it still.
  */
 export const landmarkAnswer = defineParam({ id: 'audio.landmarkAnswer', label: 'Landmark answer strength', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+
+// Mute music and every volume a player can move survive a reload (#975). A new volume joins this list.
+rememberSettings([
+  musicMuted, masterVolume, musicVolume, effectsVolume, engineVolume, dirtVolume, slipVolume, windVolume,
+  worldVolume, cuesVolume, remoteVolume, voiceVolume,
+  splashVolume, footstepVolume, impactVolume, scrapeVolume, landmarkVolume, baseHumVolume, wildlifeVolume, yetiVolume,
+  leadVolume, leadDaylight, leadLobby,
+])

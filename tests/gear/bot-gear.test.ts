@@ -135,6 +135,22 @@ describe('bot gear execution', () => {
     } finally { s.close() }
   })
 
+  // A player's client drops someone else's cord it has not heard of for a while (#986). A host's
+  // own bot is never relayed back to it. Bug caught: a rescue tow that lets go after eight seconds.
+  it('keeps a bot\'s tow of the host for as long as the bot holds it', () => {
+    params.set('bungee.allowed', true)
+    const s = setup()
+    try {
+      s.controller.act({ gear: 'bungee', target: s.target, phase: 'press' })
+      for (let i = 0; i < 100 && !s.controller.bungee.attached; i++) s.step()
+      expect(s.controller.bungee.attached).toBe(true)
+      s.controller.act({ gear: 'bungee', target: s.target, phase: 'hold', reel: false })
+      s.step(30 / 0.02)
+      expect(s.controller.bungee.attached).toBe(true)
+      expect(s.cords.filter(c => c.s === 'off')).toEqual([])
+    } finally { s.close() }
+  })
+
   it.each(['press', 'hold', 'release'] as const)('rejects %s against a removed target before aiming', phase => {
     params.set('pester.allowed', true)
     const s = setup()

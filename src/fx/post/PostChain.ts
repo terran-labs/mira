@@ -61,7 +61,7 @@ import {
   builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, positionView, reference, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
-import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
+import { liveGrade, liveTone } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunGlare, coveredSunKept, coveredSunStep, easedDiscSeen, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
@@ -393,7 +393,7 @@ export interface SunSource {
 }
 
 /** three's tone mapping constants for post.toneMap 0, 1, 2. */
-const TONE_MAPS = [THREE.ACESFilmicToneMapping, THREE.AgXToneMapping, THREE.NeutralToneMapping]
+const TONE_MAPS: readonly THREE.ToneMapping[] = [THREE.ACESFilmicToneMapping, THREE.AgXToneMapping, THREE.NeutralToneMapping]
 
 function postDisplayMappingNode(hdr: N, toneMap: THREE.ToneMapping, outputColorSpace: string, builder: N): N {
   const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && outputColorSpace === THREE.SRGBColorSpace
@@ -956,6 +956,7 @@ export class PostChain {
     const shaftShare = effects && P.postShafts.value > 0 ? fade * this.screenFade * smooth01(0.001, 0.05, sunVis) : 0
     this.updateBurst(camera, P.postShafts.value * (1 - shaftShare) * dry)
     if (tier === 'off') {
+      this.plainLook()
       this.glass?.release(level === 0 ? 'Minimal quality' : !P.postOn.value ? 'post effects off' : 'post budget shed')
       this.glassActive = false
       this.glassReleasedReason = null
@@ -1087,6 +1088,8 @@ export class PostChain {
       liveGrade.lift = 0.2126 * g.lift[0] + 0.7152 * g.lift[1] + 0.0722 * g.lift[2]
       liveGrade.contrast = g.contrast
     }
+    if (spec.glassOnly) this.plainLook()
+    else liveTone.map = Math.max(0, TONE_MAPS.indexOf(spec.toneMap))
     u.vignette.value = P.postVignette.value
     u.grain.value = P.postGrain.value
     u.seed.value = (u.seed.value + 61.7) % 4096
@@ -1365,6 +1368,7 @@ export class PostChain {
     const vPostAAMode = preset ? postValue(P.postAAMode, preset) : P.postAAMode.value
     const vPostTemporal = preset ? postValue(P.postTemporal, preset) : P.postTemporal.value
     const vPostTaauPreset = preset ? postValue(P.postTaauPreset, preset) : P.postTaauPreset.value
+    const vUpscaleAlone = preset ? postValue(P.postUpscaleAlone, preset) : P.postUpscaleAlone.value
     const vPostTaauScale = preset ? postValue(P.postTaauScale, preset) : P.postTaauScale.value
     const vPostSharpen = preset ? postValue(P.postSharpen, preset) : P.postSharpen.value
     const vPostMotionBlur = preset ? postValue(P.postMotionBlur, preset) : P.postMotionBlur.value
@@ -1430,7 +1434,7 @@ export class PostChain {
     // The upscaler is kept through a shed of the effects too (issue 445, gate.ts antialiasFor): it is the
     // level's anti-aliasing and its render scale. The same answer for the live frame and the shed graph
     // prepared under cover, as for the clouds above.
-    const aa = antialiasFor({ effects, shedOfEffects, debug, aaMode: Number(vPostAAMode), temporal: Boolean(vPostTemporal), taauPreset: Boolean(vPostTaauPreset), taauScale: Number(vPostTaauScale) })
+    const aa = antialiasFor({ effects, shedOfEffects, debug, aaMode: Number(vPostAAMode), temporal: Boolean(vPostTemporal), taauPreset: Boolean(vPostTaauPreset), taauScale: Number(vPostTaauScale), upscaleAlone: vPostOn && tier === 'base' && Boolean(vUpscaleAlone) })
     const rawAAMode = aa.aaMode === 3 ? 0 : aa.aaMode
     const aaMode = aa.aaMode, taauScale = aa.taauScale
     const sharpenOn = effects && debug === 0 && !(vPostTemporal && rawAAMode === 0) && Number(vPostSharpen) > 0
@@ -1494,7 +1498,8 @@ export class PostChain {
     if (!latched || this.latchedDropLevel < 0) return false
     if (resolvedQualityProfile() !== this.latchedDropProfile) return false
     if (this.built?.key !== latched.key && !this.standby.has(latched.key)) return false
-    if (activeLevel < 1 || activeLevel >= this.latchedDropLevel) return false
+    // A level without a post chain (desktop Minimal) never asks: it draws straight to the canvas.
+    if (activeLevel >= this.latchedDropLevel) return false
     if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap) return false
     if (colorSpace !== this.latchedDropColorSpace) return false
     if (flatGlass && !this.latchedDropFlatGlass) return false
@@ -1943,6 +1948,19 @@ export class PostChain {
     this.hasPrev = true
   }
 
+
+  /**
+   * No chain grades this frame: the renderer's own ACES curve is on screen. The night and cave minimums are
+   * sized for what is on screen (#1156), so a drop to Minimal must not leave them on the chain's darker curve.
+   */
+  private plainLook(): void {
+    liveTone.map = 0
+    liveGrade.gain = 1
+    liveGrade.lift = 0
+    liveGrade.contrast = 0
+    // The next graded frame writes its own grade again.
+    this.lastGradeLook = NaN
+  }
 
   /**
    * The burst's frame in the world: two axes square to the sun, so the streaks stay put as the

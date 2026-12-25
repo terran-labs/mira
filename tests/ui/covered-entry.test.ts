@@ -68,8 +68,8 @@ it('gives a deferred cinematic flight the first loading hold for its warp', asyn
   const releaseFlight = vi.fn()
   let flightReleased = false
   shell.audio.holdLoadingAudio.mockImplementation((options?: { descentSeconds?: number }) => {
-    expect(releasePending).toHaveBeenCalledOnce()
-    expect(options?.descentSeconds).toBeGreaterThan(0)
+    expect.soft(releasePending).toHaveBeenCalledOnce()
+    expect.soft(options?.descentSeconds).toBeGreaterThan(0)
     return () => {
       if (flightReleased) return
       flightReleased = true
@@ -100,11 +100,11 @@ it('releases the pending physics hold when the deferred callback throws before e
 it('keeps the galaxy pan free of world building and holds the cloud through the last warm draw, even on skip', async () => {
   const { shell, galaxy, input, page } = flight()
   const dive = vi.spyOn(galaxy, 'descend')
-  shell.onPrepareWorldArrival = vi.fn(() => expect(shell.audio.release).not.toHaveBeenCalled())
-  shell.onWorldArrival = vi.fn(() => expect(shell.audio.release).toHaveBeenCalledOnce())
+  shell.onPrepareWorldArrival = vi.fn(() => expect.soft(shell.audio.release).not.toHaveBeenCalled())
+  shell.onWorldArrival = vi.fn(() => expect.soft(shell.audio.release).toHaveBeenCalledOnce())
   let warmed!: () => void
   shell.warmEntryGraphics.mockImplementation(() => new Promise<void>(resolve => { warmed = resolve }))
-  const build = vi.fn(() => { shell.started = true; expect(shell.ground.staged).toBe(true) })
+  const build = vi.fn(() => { shell.started = true; expect.soft(shell.ground.staged).toBe(true) })
   const arriving = shell.descent('desert', build)
   await shell.descent('desert', build)
   expect(shell.audio.holdLoadingAudio).toHaveBeenCalledOnce()
@@ -181,7 +181,7 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
 it('uses the covered entry when returning after Exit World', () => {
   const { shell } = flight()
   const closeMenu = Shell.prototype.closeMenu.bind(shell)
-  Object.assign(shell, { started: true, leftWorld: true, enterWithoutFlight: vi.fn() })
+  Object.assign(shell, { started: true, leftWorld: true, sessionNet: () => undefined, enterWithoutFlight: vi.fn() })
   closeMenu()
   expect(shell.enterWithoutFlight).toHaveBeenCalledOnce()
 })
@@ -213,7 +213,36 @@ it('retires saved pose and marks leftWorld on ejection so returning spawns fresh
   expect(shell.leftWorld).toBe(true)
   expect(onLeaveWorld).toHaveBeenCalledOnce()
   expect(ascent).toHaveBeenCalledOnce()
-  expect(showRoomNotice).toHaveBeenCalledWith('You were ejected from this world by Host. You can go back in any time.', [])
+  expect(showRoomNotice).toHaveBeenCalledWith('You were ejected from this world by Host. You can go back in any time.', [], true)
+})
+
+// #988: a guest ejected while paused came back to the pause screen over the lobby, and a reason that had
+// been shown for 20 seconds while nobody was looking.
+it('ends the pause of an ejected player before the lobby opens', () => {
+  const { shell } = flight()
+  const order: string[] = []
+  Object.assign(shell, {
+    started: true, userPaused: true, pauseControl: { resume: (by: string) => order.push(`resume ${by}`) },
+    onLeaveWorld: vi.fn(), ascent: vi.fn(async () => { order.push('ascent') }), showRoomNotice: vi.fn(), playerPanel: { close: vi.fn() },
+  })
+  Shell.prototype.ejected.call(shell, 'Host', 'none', null)
+  expect(order).toEqual(['resume user', 'ascent'])
+})
+
+it('keeps the ejected notice up until the player is back to read it', () => {
+  vi.useFakeTimers()
+  const win = new EventTarget(), notice = { hidden: true, setAttribute() {}, replaceChildren() {}, append() {}, parentElement: null }
+  vi.stubGlobal('window', win)
+  vi.stubGlobal('document', { createElement: () => ({}) })
+  const shell = Object.assign(Object.create(Shell.prototype), { roomNotice: notice, bottomStack: { append() {} }, element: { classList: { add() {}, remove() {} } } }) as unknown as Shell
+  shell.showRoomNotice('You were ejected.', [], true)
+  vi.advanceTimersByTime(600_000)
+  expect(notice.hidden).toBe(false)
+  win.dispatchEvent(new Event('pointermove'))
+  vi.advanceTimersByTime(1000)
+  expect(notice.hidden).toBe(false)
+  vi.advanceTimersByTime(600_000)
+  expect(notice.hidden).toBe(true)
 })
 
 it('keeps the default Alpine row title after entering a generated room', () => {
@@ -242,7 +271,7 @@ it.each([false, true])('keeps deferred direct entry muted and only cues a manual
   const { shell } = flight()
   let holds = 0
   shell.audio.holdLoadingAudio = () => { holds++; return () => { holds-- } }
-  shell.audio.roomArrival.mockImplementation((reveal: () => void) => { expect(holds).toBe(0); reveal() })
+  shell.audio.roomArrival.mockImplementation((reveal: () => void) => { expect.soft(holds).toBe(0); reveal() })
   const sessionNet = vi.fn(() => ({ connected: true, arrivalPlacementPending: false, joinStatus: '' }))
   Object.assign(shell, {
     menuVisible: true, closeMenu: () => { shell.menuVisible = false },
@@ -252,8 +281,8 @@ it.each([false, true])('keeps deferred direct entry muted and only cues a manual
       expect(holds).toBe(2)
       expect(shell.game.holdDraws || shell.ground.staged).toBe(false)
     },
-    onPrepareWorldArrival: vi.fn(() => expect(holds).toBe(1)),
-    onWorldArrival: vi.fn(() => expect(holds).toBe(0)),
+    onPrepareWorldArrival: vi.fn(() => expect.soft(holds).toBe(1)),
+    onWorldArrival: vi.fn(() => expect.soft(holds).toBe(0)),
   })
   const releasePending = shell.audio.holdLoadingAudio()
   shell.resumeDeferredEntry(() => shell.play(false, automatic, undefined, 'desert'), releasePending)
@@ -290,10 +319,10 @@ it('holds input and stages a changed world until its destination draws are ready
     warmEntryGraphics: vi.fn(() => new Promise<void>(resolve => { warmed = resolve })),
   })
   const apply = vi.fn(() => {
-    expect(shell.audio.holdLoadingAudio).toHaveBeenCalledOnce()
-    expect(shell.audio.release).not.toHaveBeenCalled()
-    expect(ground.staged).toBe(true)
-    expect(shell.game.holdDraws && shell.overlay.inert).toBe(true)
+    expect.soft(shell.audio.holdLoadingAudio).toHaveBeenCalledOnce()
+    expect.soft(shell.audio.release).not.toHaveBeenCalled()
+    expect.soft(ground.staged).toBe(true)
+    expect.soft(shell.game.holdDraws && shell.overlay.inert).toBe(true)
   })
   const entering = shell.enterWithoutFlight(apply)
   await shell.enterWithoutFlight(apply)
@@ -303,13 +332,14 @@ it('holds input and stages a changed world until its destination draws are ready
   await Promise.resolve()
   expect(shell.warmEntryGraphics).toHaveBeenCalledOnce()
   expect(closeMenu).not.toHaveBeenCalled()
-  shell.onPrepareWorldArrival = vi.fn(() => expect(shell.audio.release).not.toHaveBeenCalled())
-  shell.onWorldArrival = vi.fn(() => expect(shell.audio.release).toHaveBeenCalledOnce())
+  shell.onPrepareWorldArrival = vi.fn(() => expect.soft(shell.audio.release).not.toHaveBeenCalled())
+  shell.onWorldArrival = vi.fn(() => expect.soft(shell.audio.release).toHaveBeenCalledOnce())
   warmed()
   await entering
   expect(ground.staged).toBe(false)
   expect(shell.game.holdDraws).toBe(false)
   expect(closeMenu).toHaveBeenCalledOnce()
+  expect(shell.onPrepareWorldArrival).toHaveBeenCalledOnce()
   expect(shell.onWorldArrival).toHaveBeenCalledOnce()
 })
 
@@ -347,6 +377,26 @@ it('opens play after preparation stalls and prevents a late system from drawing'
   await vi.advanceTimersByTimeAsync(5)
   expect(render).toHaveBeenCalledTimes(calls)
   expect(startupReportLines().join('\n')).toMatch(/Entry warm-up timed out/)
+})
+
+// Environment draws the sun's shadow maps in the dark for exactly these draws (night-lighting-pacing-808.test.ts).
+it.each(['finishes', 'stalls'] as const)('says every covered draw only prepares, and stops saying so when the entry %s (#1046)', async (end) => {
+  const preparing: boolean[] = []
+  const { shell, render, entering } = entry([{
+    prepareWorldDraw: () => { preparing.push(!!shell.game.preparingDraws) },
+    warmCovered(warm: CoveredWarm) {
+      warm.draw()
+      return end === 'stalls' ? new Promise<void>(() => {}) : Promise.resolve()
+    },
+  }], async () => {})
+  expect(!!shell.game.preparingDraws).toBe(false)
+  await vi.advanceTimersByTimeAsync(16_000)
+  await entering
+  expect(render).toHaveBeenCalled()
+  expect(preparing.length).toBeGreaterThan(0)
+  expect(preparing).not.toContain(false)
+  expect(!!shell.game.preparingDraws).toBe(false)
+  if (end === 'stalls') expect(startupReportLines().join('\n')).toMatch(/Entry warm-up timed out/)
 })
 
 it('draws distant waterfall mist through the main camera chain before a pinned entry can time out', async () => {
@@ -427,7 +477,7 @@ it('finishes progressing vehicle poses before starting the separate scenery budg
 it('establishes the world once before selected poses and keeps its scenery and screen effects out of each pose', async () => {
   const actor = new Mesh(), terrain = new Mesh(), calls: string[] = []
   let inPose = false
-  const worldWork = vi.fn(() => { expect(inPose).toBe(false) })
+  const worldWork = vi.fn(() => { expect.soft(inPose).toBe(false) })
   const { shell, entering } = entry([{
     prepareCoveredDraw: worldWork, prepareWorldDraw: worldWork,
   }, {
@@ -1303,7 +1353,7 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
 
   // Exactly ONE Compiling graphics pipelines barrier (single unified batch instead of 2 or 5 serial barriers).
   expect(labels.filter(l => l === 'Compiling graphics pipelines')).toHaveLength(1)
-  // Single discovery sweep + single confirmation pass (not 6 CLIMB_SHARES slices + 2 confirmation passes).
+  // Single discovery sweep + single confirmation pass (not 6 ENTRY_SHARES slices + 2 confirmation passes).
   expect(labels.filter(l => l === 'Preparing world')).toHaveLength(2)
   // Both shed and lower relief post targets pre-dispatched before nearFleet; farFleet discovered before cpuWarm/ready().
   const idxNear = events.indexOf('nearFleet')

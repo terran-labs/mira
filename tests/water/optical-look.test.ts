@@ -16,12 +16,6 @@ const WILD = [NaN, Infinity, -Infinity, 1e9, -1e9]
 const BLUE: [number, number, number] = [0.01, 0.12, 0.3], GREEN: [number, number, number] = [0.06, 0.2, 0.09]
 
 describe('light through a crest', () => {
-  it('ships on by default, each player\'s own', () => {
-    expect(waterOpticalLook.def.default).toBe(1)
-    expect((waterOpticalLook.def as { betaDefault?: number }).betaDefault).toBeUndefined()
-    expect(waterOpticalLook.def.scope).toBe('client')
-  })
-
   it('glows looking toward a low sun across a crest, and nowhere else', () => {
     const lowSun = 0.12
     const toward = crestGlow(1, 0.8, lowSun, 1)

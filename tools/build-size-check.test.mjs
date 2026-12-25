@@ -283,7 +283,7 @@ describe('build-size-check (#476)', () => {
 })
 
 // The bug this catches: an agent file or the standard states a limit the gate does not enforce, so a
-// reader plans to a number that is wrong. On 24 December 2026 the gate printed 23.50 and 10.50 MiB
+// reader plans to a number that is wrong. On 24 December 2026 the gate printed 23.50 and 10.50 MiB (10.00 since #1000)
 // while a copy of AGENTS.md still said 21.0 and 8.2.
 describe('the stated limits are the enforced ones', () => {
   const root = join(fileURLToPath(import.meta.url), '..', '..')

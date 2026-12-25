@@ -12,6 +12,7 @@ import { deviceFacts } from './deviceFacts'
 import { longFrames } from '../core/longFrames'
 import * as THREE from 'three/webgpu'
 import { joinedText } from '../ui/toastText'
+import { pausedNote } from '../ui/pausedNote'
 import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
@@ -75,6 +76,7 @@ import { BigRed } from '../gear/BigRed'
 import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { decodeHornTune, encodeHornTune, TUNE_LEAD } from '../../shared/botTune'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
 import { Pesters } from '../gear/pester/Pesters'
 import { PortalGun } from '../gear/portal/PortalGun'
@@ -91,7 +93,7 @@ import { botManagement, canModerate, type ModerationReason, type RoomKind } from
 import type { ReportReasonId, ReportResult, ReportStatus } from '../../shared/report'
 import { deviceLabelSync, deviceModel } from '../core/device'
 import { localStore } from '../core/safeStorage'
-import { CLOSE_EJECTED, cleanHornHz, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
+import { CLOSE_EJECTED, cleanHornHz, cleanHornMs, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
 import type { BotGearOption } from '../bots/gear'
 import { seededRandom } from '../bots/random'
 import { playWithMe } from '../bots/play/PlayDirector'
@@ -122,7 +124,7 @@ import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../shared/w
 import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
-import { RemoteArrivals } from './arrivals'
+import { RemoteArrivals, bodyWait } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
@@ -132,10 +134,16 @@ import { grappleGroundHeight } from '../gear/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
-  /** Set by networking: called when the local horn sounds, with its pitch (#847). */
-  onHornSounded?: (hz: number) => void
-  /** Another player's horn, heard from their vehicle (#847). Optional, like `cue`. */
+  /** Set by networking: called as the local horn starts, with its pitch, and as it is let go, with how long it was held in ms (#847, #1039). */
+  onHornDown?: (hz: number) => void
+  onHornUp?: (ms: number) => void
+  /** Another player's horn, heard from their vehicle (#847): one toot, from a game that cannot hold it. Optional, like `cue`. */
   remoteHorn?(position: { x: number; y: number; z: number }, hz: number, voice?: number): void
+  /** Bots play a tune on their horns (#1023), each heard from where `players` says it is, `wait` seconds from now. */
+  hornTune?(tune: number, players: readonly (() => { x: number; y: number; z: number } | undefined)[], wait: number): void
+  /** Player `from` holds their horn, wherever `at` says they are, until they let go (#1039). */
+  remoteHornDown?(from: number, at: () => { x: number; y: number; z: number } | undefined, hz: number, voice?: number): void
+  remoteHornUp?(from: number, ms: number): void
   /** The local player's place among the people in the room, which picks their horn's part in a musical convoy (#869). */
   hornVoice?: () => number
   voiceContext?: AudioContext
@@ -234,6 +242,13 @@ export interface NetContext {
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
+  /**
+   * A start that takes the pad's place for this arrival, when the visit asked for one (`?meet=`).
+   * The same safe start search runs round it, over the places it names `beside` it where somebody is there already.
+   * Undefined, as it nearly always is, means the pad. `others` are the people already there. `again`: more of them have been heard
+   * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer.
+   */
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -333,6 +348,8 @@ const SHOVE_REACH = 15
 const RAM_REPEAT = 0.5
 /** Heartbeat interval for a hidden tab, ms. Browsers allow about one timer a second there. */
 const HEARTBEAT_MS = 1000
+/** How long a new arrival waits to hear where the others stand, and the most one frame can count towards it (padWaitOver). */
+const PAD_WAIT_MS = 250, PAD_WAIT_STEP_MS = 50
 /** A gap this long since our last frame means our main thread, not the network, was slow. */
 const LOCAL_STALL_MS = 250
 
@@ -369,6 +386,8 @@ export class NetClient implements System {
   private assignedRoom: string | null = null
   /** Public room that just refused us as full, so the next assign skips it. */
   private refusedRoom: string | null = null
+  /** The room the chat log and this screen's mutes belong to, as it named itself. */
+  private chatRoom: string | null = null
   private overflowRetries = 0
   private busyRetries = 0
   private helloSent = false
@@ -392,6 +411,7 @@ export class NetClient implements System {
   private roomChargeAim = false
   /** The room relays horns (#847). An older room would log ours as a malformed message. */
   private roomHorn = false
+  private roomTunes = false
   /** This room agrees animals' trips (welcome `creatures`, shared/creatureEvents.ts). */
   private roomCreatures = false
   /** This room relays shared Portal Gun pairs (`portal`, #37). */
@@ -423,6 +443,10 @@ export class NetClient implements System {
   /** Chat lines, mutes and display rules (src/net/chat.ts). */
   readonly chat: ChatChannel
   private voice?: VoiceControl
+  /** Whose microphone is open to the room, true, or off, false, as the room last said (#966). */
+  private readonly mics = new Map<number, boolean>()
+  /** Counts the room's words about microphones, so the player list knows to look again. */
+  micsRevision = 0
   private voiceRoom = 0
   private readonly listenerAbort = new AbortController()
   private readonly offHooks: (() => void)[] = []
@@ -454,6 +478,7 @@ export class NetClient implements System {
         unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
         panelsOpen: this.ctx.voicePanelsOpen,
+        paused: () => this.pauseReason === 'user',
         isTyping: () => this.ctx.game.input.typing,
       })
     }
@@ -504,7 +529,9 @@ export class NetClient implements System {
     expected: Set<number>
     seen: Set<number>
     occupants: MaterializationOccupant[]
-    deadline: number
+    /** Milliseconds waited so far, and when that was last counted (padWaitOver). */
+    waited: number
+    counted: number
   } | null = null
   /**
    * World settings changed here while the connection was down, newest value each: the socket
@@ -568,7 +595,8 @@ export class NetClient implements System {
     const { game, player } = ctx
     // Our horn, told to a room that relays horns (#847). The audio paces it; we only pass it on.
     if (ctx.audio) {
-      ctx.audio.onHornSounded = hz => { if (this.connected && this.roomHorn) this.send({ type: 'horn', hz }) }
+      ctx.audio.onHornDown = hz => { if (this.connected && this.roomHorn) this.send({ type: 'horn', hz, hold: true }) }
+      ctx.audio.onHornUp = ms => { if (this.connected && this.roomHorn) this.send({ type: 'horn', end: ms }) }
       // With the room gone the list of people lingers, and a horn on its own is the plain one.
       ctx.audio.hornVoice = () => this.connected ? this.hornPlace(this.id) : 0
     }
@@ -994,7 +1022,11 @@ export class NetClient implements System {
     this.onDisconnect(false)
     this.players.clear()
     this.unsentWorld.clear()
+    // A closing page writes its saved spot after this (core/resume.ts), and what it saves is only
+    // brought back for a host: who was host stays readable until then (lastKnownHost, #1071).
+    const host = resetMode ? 0 : this.game.host
     this.resetLocalMatchState(resetMode)
+    this.game.host = host
   }
 
   returnToWorld(spawn = false): void {
@@ -1023,7 +1055,9 @@ export class NetClient implements System {
         this.arrivalSpawnNeeded = false
         if (!this.ctx.restoreArrivalPose?.(true)) {
           this.ctx.onFreshArrival?.()
-          seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
+          const start = this.askedStart([])
+          if (start) this.placePlayerAtMaterialization(start, [])
+          else seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
         }
       }
     }
@@ -1138,6 +1172,17 @@ export class NetClient implements System {
 
   get isHost(): boolean {
     return this.connected && this.lastKnownHost
+  }
+
+  /**
+   * Ask the room to have these bots of ours play a tune on their horns (#1023), first in line
+   * first. It sounds here once the room relays it back. False when there is no such room to ask.
+   */
+  playBotTune(tune: number, band: readonly Vehicle[]): boolean {
+    if (!this.isHost || !this.roomTunes || !this.bots) return false
+    const ids = band.flatMap(v => { const i = this.bots!.vehicles.indexOf(v); return i < 0 ? [] : [BOT_ID_BASE + i] })
+    if (ids.length) this.send({ type: 'tune', e: encodeHornTune({ tune, start: this.clock.now() + TUNE_LEAD, band: ids }) })
+    return true
   }
 
   /** The pagehide save can run after our deliberate departure has closed the socket. */
@@ -1401,6 +1446,7 @@ export class NetClient implements System {
         if (!bodyAlive(this.ctx.game.world, r.vehicle)) {
           r.releasePose()
           this.remotes.delete(id)
+          this.dropChange(id)
           this.struck?.delete(id)
           this.hitAt?.delete(id)
           this.botShotAt?.delete(id)
@@ -1515,7 +1561,7 @@ export class NetClient implements System {
       this.placeArrivalAfterWelcome()
     }
     if (this.pendingPadStack) {
-      if (performance.now() >= this.pendingPadStack.deadline) {
+      if (this.padWaitOver()) {
         this.finishPadStack()
       } else {
         this.ctx.player.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
@@ -1534,7 +1580,7 @@ export class NetClient implements System {
   }
 
   update(dt: number): void {
-    if (this.pendingPadStack && performance.now() >= this.pendingPadStack.deadline) this.finishPadStack()
+    if (this.pendingPadStack && this.padWaitOver()) this.finishPadStack()
     this.arrivals?.update()
     this.raceBridge.update()
     // Exit world opens the lobby over a still running game: let go of everything on the way out.
@@ -1634,11 +1680,26 @@ export class NetClient implements System {
       if (state) note = note ? `${note} · ${state}` : state
       tag.note = note
     }
-    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? 'PAUSED' : !r.responding ? 'NOT RESPONDING' : '')
+    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? pausedNote(this.mics.get(id)) : !r.responding ? 'NOT RESPONDING' : '')
     if (this.bots && !this.bots.remote) for (const [id, vehicle] of liveBots(this.bots.vehicles, this.ctx.game.world)) {
       if (!this.remotes.has(id)) add(id, vehicle)
     }
     list.length = n
+  }
+
+  /** Each bot in the world, for Search (#1155). None while the world's settings keep them off the map. */
+  eachBot(visit: (id: number, name: string, x: number, y: number, z: number) => void): void {
+    const layers = effectiveMapLayers(hasCreatorAccess(), this.mapLayersScratch)
+    if (!layers.show || !layers.players) return
+    const size = this.wrapSize
+    const add = (id: number, vehicle: Vehicle): void => {
+      const p = vehicle.object.position
+      visit(id, this.displayName(id), size > 0 ? wrapCoord(p.x, size) : p.x, p.y, size > 0 ? wrapCoord(p.z, size) : p.z)
+    }
+    for (const [id, r] of this.remotes) if (isBotId(id) && this.shown(id)) add(id, r.vehicle)
+    if (this.bots && !this.bots.remote) {
+      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (!this.remotes.has(id)) add(id, bot)
+    }
   }
 
   private mapMarkers(): MapMarker[] {
@@ -1731,7 +1792,7 @@ export class NetClient implements System {
 
   dispose(): void {
     this.pendingPadStack = null
-    if (this.ctx.audio) { this.ctx.audio.onHornSounded = undefined; this.ctx.audio.hornVoice = undefined }
+    if (this.ctx.audio) { this.ctx.audio.onHornDown = undefined; this.ctx.audio.onHornUp = undefined; this.ctx.audio.hornVoice = undefined }
     this.listenerAbort.abort()
     for (const off of this.offHooks.splice(0)) off()
     this.chat.dispose()
@@ -1839,6 +1900,8 @@ export class NetClient implements System {
   private readonly botRams = new BotRamReporter(RAM_REPEAT)
   /** Whether a remote person's game is paused (a hidden tab). */
   pausedOf(id: number): boolean { return this.remotes.get(id)?.paused ?? false }
+  /** Whether that player's microphone is open to the room; undefined when nobody can say (#966). */
+  micOpenOf(id: number): boolean | undefined { return this.mics.get(id) }
   /** Host: player `by` broke free of bot `bot`'s cord themselves. The play director counts these. */
   onBotUnhooked: (by: number, bot: number) => void = () => {}
   /** The last hit (accepted by the room) or Yoink grab or fling on each vehicle id: by whom, when in game seconds. */
@@ -2595,6 +2658,7 @@ export class NetClient implements System {
     const r = this.remotes.get(id)
     if (!r) return
     this.remotes.delete(id)
+    this.dropChange(id)
     this.struck?.delete(id)
     this.hitAt?.delete(id)
     this.botShotAt?.delete(id)
@@ -2670,7 +2734,22 @@ export class NetClient implements System {
     }
   }
 
-  /** Kind or colours changed: recolour, or rebuild the vehicle if the kind changed. */
+  /**
+   * Remotes whose next vehicle is built but whose body is still on its way, by id (#1092). The
+   * next vehicle is parked here, out of the scene and out of the game's systems, while `remotes`
+   * keeps the one they are seen in: a player has one vehicle in the world at every moment.
+   */
+  private readonly changing = new Map<number, Vehicle>()
+
+  /** Forget a change under way and let its parked vehicle go. Its body arriving later does nothing. */
+  private dropChange(id: number): void {
+    const vehicle = this.changing?.get(id)
+    if (!vehicle) return
+    this.changing.delete(id)
+    if (!this.retainReplica(id, vehicle)) vehicle.dispose()
+  }
+
+  /** Kind or colours changed: recolour, or change the vehicle if the kind or configuration did. */
   private applyProfile(info: PlayerInfo): void {
     const r = this.remotes.get(info.id)
     if (!r) return
@@ -2678,45 +2757,79 @@ export class NetClient implements System {
     r.vehicle.name = info.name
     const extras = r.vehicle as VehicleExtras
     if (r.owned && needsRebuild(extras.kind, info.kind, extras.config, info.vcfg)) {
+      const next = this.changing?.get(info.id) as VehicleExtras | undefined
+      // Already on its way: it takes the colours of the latest profile when it takes over.
+      if (next && !needsRebuild(next.kind, info.kind, next.config, info.vcfg)) return
+      this.dropChange(info.id)
       const t = r.vehicle.body.translation()
-      const q = r.vehicle.body.rotation()
-      r.releasePose()
-      r.disposeEffects()
-      if (isBotId(info.id)) this.ctx.cancelRemoteDeparture?.(r.vehicle)
-      if (this.retainReplica(info.id, r.vehicle)) this.ctx.game.remove(r.vehicle, false)
-      else this.ctx.game.remove(r.vehicle)
       const v = this.makeReplica(info, new THREE.Vector3(t.x, t.y, t.z))
-      v.body.setRotation(q, true)
-      this.ctx.game.add(v)
-      const next = new RemotePlayer(info, v)
-      next.wrapSize = this.wrapSize
-      next.groundAt = this.groundAt
-      if (extras.kind === info.kind) next.clearance = r.clearance
-      if (Number.isFinite(r.delay)) next.delay = r.delay
-      if (Number.isFinite(r.lastPushedAt)) next.lastPushedAt = r.lastPushedAt
-      if (Number.isFinite(r.lastContactAt)) next.lastContactAt = r.lastContactAt
-      if (Number.isFinite(r.lastRamSent)) next.lastRamSent = r.lastRamSent
-      if (typeof r.paused === 'boolean') next.paused = r.paused
-      if (typeof r.responding === 'boolean') next.responding = r.responding
-      next.disposeEffects = this.attachEffects(v)
-      for (const s of [...r.buffer.states].reverse()) next.buffer.push(s, s.t, netSendRate.value, false)
-      next.buffer.copyTimingFrom(r.buffer as never)
-      this.remoteTints?.delete(info.id)
-      this.remotes.set(info.id, next)
-      const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
-      ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
-      // Still waiting its turn to be shown: the new vehicle waits in its place, unseen.
-      if (this.arrivals?.replace(info.id, v)) return
-      try {
-        this.ctx.onRemoteVehicleChanged?.(v)
-      } catch (err) {
-        // A cosmetic effect must not interrupt profile or subsequent snapshot handling.
-        console.warn('remote arrival effect failed', err)
-      }
+      // Someone still waiting to be shown has no vehicle on screen to keep (arrivals.replace).
+      const body = this.arrivals?.isWaiting(info.id) ? null : bodyWait(v)
+      if (!body) { this.changeVehicle(r, v); return }
+      // They keep the vehicle they are seen in until the new one is whole, as the player's own
+      // switch does. The wait is bounded (vehicles.bodyWait): a body that fails or never answers
+      // hands over to the generated build, whose body then mounts only out of sight.
+      v.isLocal = false
+      v.setParked(true)
+      this.changing.set(info.id, v)
+      void body.then(() => {
+        if (this.changing.get(info.id) !== v) return
+        const now = this.remotes.get(info.id)
+        // Gone from the physics world: the next step forgets this remote (fixedUpdate).
+        if (!now || !bodyAlive(this.ctx.game.world, now.vehicle)) { this.dropChange(info.id); return }
+        this.changing.delete(info.id)
+        const at = now.vehicle.body.translation()
+        const place = new THREE.Vector3(at.x, at.y, at.z)
+        v.setParked(false)
+        v.teleport(place, 0)
+        v.snapPose(place, new THREE.Quaternion().copy(now.vehicle.body.rotation()))
+        this.changeVehicle(now, v)
+      })
       return
     }
+    // The vehicle they are seen in is the one announced: any change under way was taken back.
+    this.dropChange(info.id)
     // One profile per change; each client eases to it on its own, so a Randomize costs the room one message.
     if (!isBotId(info.id)) this.tintRemote(info.id, extras, info.colors, info.trim ?? DEFAULT_TRIM)
+  }
+
+  /** Put remote `r` in vehicle `v`, where its present one is, and retire that one. */
+  private changeVehicle(r: RemotePlayer, v: Vehicle): void {
+    const info = r.info
+    const extras = r.vehicle as VehicleExtras
+    const q = r.vehicle.body.rotation()
+    r.releasePose()
+    r.disposeEffects()
+    if (isBotId(info.id)) this.ctx.cancelRemoteDeparture?.(r.vehicle)
+    if (this.retainReplica(info.id, r.vehicle)) this.ctx.game.remove(r.vehicle, false)
+    else this.ctx.game.remove(r.vehicle)
+    v.body.setRotation(q, true)
+    this.ctx.game.add(v)
+    const next = new RemotePlayer(info, v)
+    next.wrapSize = this.wrapSize
+    next.groundAt = this.groundAt
+    if (extras.kind === info.kind) next.clearance = r.clearance
+    if (Number.isFinite(r.delay)) next.delay = r.delay
+    if (Number.isFinite(r.lastPushedAt)) next.lastPushedAt = r.lastPushedAt
+    if (Number.isFinite(r.lastContactAt)) next.lastContactAt = r.lastContactAt
+    if (Number.isFinite(r.lastRamSent)) next.lastRamSent = r.lastRamSent
+    if (typeof r.paused === 'boolean') next.paused = r.paused
+    if (typeof r.responding === 'boolean') next.responding = r.responding
+    next.disposeEffects = this.attachEffects(v)
+    for (const s of [...r.buffer.states].reverse()) next.buffer.push(s, s.t, netSendRate.value, false)
+    next.buffer.copyTimingFrom(r.buffer as never)
+    this.remoteTints?.delete(info.id)
+    this.remotes.set(info.id, next)
+    const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
+    ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
+    // Still waiting its turn to be shown: the new vehicle waits in its place, unseen.
+    if (this.arrivals?.replace(info.id, v)) return
+    try {
+      this.ctx.onRemoteVehicleChanged?.(v)
+    } catch (err) {
+      // A cosmetic effect must not interrupt profile or subsequent snapshot handling.
+      console.warn('remote arrival effect failed', err)
+    }
   }
 
   /** True on the rebuild that brings a different world (see core/worldEntry.ts). */
@@ -2778,7 +2891,8 @@ export class NetClient implements System {
   private sendHeartbeat(): void {
     if (!this.connected || this.arrivalSpawnNeeded) return
     if (this.pendingPadStack) {
-      if (performance.now() < this.pendingPadStack.deadline) return
+      // A hidden page draws no frames, so nothing blocks it: one heartbeat, a second apart, is the whole wait.
+      if (performance.now() - this.pendingPadStack.counted < PAD_WAIT_MS) return
       this.finishPadStack()
       return
     }
@@ -2803,6 +2917,14 @@ export class NetClient implements System {
     return { surfaceY, baseY: surfaceY + this.ctx.player.restHeight() }
   }
 
+  /** The places round a start the visit asked for: the pad's own are across the world from it. */
+  private besideStart?: readonly { x: number; z: number }[]
+  private askedStart(occupants: readonly MaterializationOccupant[], again = false) {
+    const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
+    if (start || !again) this.besideStart = start && (start.beside ?? [])
+    return start
+  }
+
   private placePlayerAtMaterialization(
     pad: { position: THREE.Vector3; heading: number },
     occupants: readonly MaterializationOccupant[],
@@ -2815,6 +2937,7 @@ export class NetClient implements System {
       allowStackAboveBots: false,
       wrapSize: wrap,
       slot: this.slot,
+      places: this.besideStart ?? this.ctx.terrain.arrivalPlaces?.(),
     })
     if (resolved) {
       const pos = new THREE.Vector3(resolved.x, resolved.y, resolved.z)
@@ -2839,11 +2962,11 @@ export class NetClient implements System {
     this.arrivalSpawnNeeded = false
     if (this.ctx.restoreArrivalPose?.(false)) return
     this.ctx.onFreshArrival?.()
-    const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
-      if (!this.shown(id)) continue
-      const p = r.vehicle.body.translation()
+      // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
+      const heard = this.shown(id) ? undefined : r.buffer.newest?.p
+      const p = heard ? { x: heard[0], y: heard[1], z: heard[2] } : r.vehicle.body.translation()
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
       occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
     }
@@ -2853,6 +2976,7 @@ export class NetClient implements System {
         occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
       }
     }
+    const pad = this.askedStart(occupants) ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const expected = new Set<number>()
     for (const p of this.players.values()) {
       if (p.id !== this.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
@@ -2865,16 +2989,31 @@ export class NetClient implements System {
         expected,
         seen: new Set(),
         occupants,
-        deadline: performance.now() + 250,
+        waited: 0,
+        counted: performance.now(),
       }
     } else this.ctx.audio?.play('materialize', placed)
+  }
+
+  /**
+   * Whether an arrival has waited long enough to hear where the others stand. A new page is often blocked for longer than the
+   * whole wait while it makes the world, with their news queued behind it. That time counts for little: by the clock alone the
+   * wait was over before the first of it was read, and the newcomer landed on the player already there (#1197).
+   */
+  private padWaitOver(): boolean {
+    const p = this.pendingPadStack!, now = performance.now()
+    p.waited += Math.min(now - p.counted, PAD_WAIT_STEP_MS)
+    p.counted = now
+    return p.waited >= PAD_WAIT_MS
   }
 
   private finishPadStack(): void {
     const pending = this.pendingPadStack
     if (!pending) return
     this.pendingPadStack = null
-    const placed = this.placePlayerAtMaterialization({ position: pending.pad, heading: pending.heading }, pending.occupants)
+    // Whoever opened the same link before is mostly heard from only now, and a link's start keeps clear of them, its lens too.
+    const again = this.besideStart && pending.occupants.some(o => o.human) ? this.askedStart(pending.occupants, true) : undefined
+    const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
@@ -2918,10 +3057,15 @@ export class NetClient implements System {
           this.pendingPadStack.occupants.push({ x: s.p[0], y: s.p[1], z: s.p[2], human: !s.bot })
         }
       }
-      if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || performance.now() >= this.pendingPadStack.deadline) {
+      if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || this.padWaitOver()) {
         this.finishPadStack()
       }
     }
+  }
+
+  /** Where another player's horn is now, or nothing once it can no longer be heard: they left, we lost the room, or they were muted here. */
+  private hornAt(id: number): { x: number; y: number; z: number } | undefined {
+    return this.connected && !this.chat.muted.has(id) ? this.remotes.get(id)?.vehicle.object.position : undefined
   }
 
   /**
@@ -2951,10 +3095,18 @@ export class NetClient implements System {
       case 'voice-channel':
         this.voice?.receive(msg)
         break
+      case 'voice-mics':
+        this.micsRevision++
+        this.mics.clear()
+        if (Array.isArray(msg.off)) for (const id of msg.off) this.mics.set(id, false)
+        if (Array.isArray(msg.open)) for (const id of msg.open) this.mics.set(id, true)
+        break
       case 'race':
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
+        this.micsRevision++
+        this.mics.clear() // the room says again, after this, if anyone is in voice
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
         if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
@@ -2977,6 +3129,7 @@ export class NetClient implements System {
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
         this.roomHorn = msg.horn === true
+        this.roomTunes = msg.tunes === true
         this.roomCreatures = Array.isArray(msg.creatures)
         resetCreatureEvents((msg.creatures ?? []).flatMap(raw => decodeCreatureEvent(raw) ?? []))
         this.roomCanReport = msg.canReport === true
@@ -2994,6 +3147,9 @@ export class NetClient implements System {
           this.assignedRoom = msg.room
           if (isDefaultRoom(this.ctx.room)) this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
         }
+        // Another world, or another copy of a full one: ids mean other people there.
+        if (this.chatRoom !== null && this.chatRoom !== msg.room) this.chat.newRoom()
+        this.chatRoom = msg.room
         this.id = msg.id
         this.slot = msg.slot
         // The vehicle's own fall and underground rescue puts it back at this slot.
@@ -3109,6 +3265,15 @@ export class NetClient implements System {
         if (e) receiveCreatureEvent(e)
         break
       }
+      case 'tune': {
+        const e = decodeHornTune(msg.e)
+        // A tune that began a while ago, held up by a hidden tab, is over for everyone else.
+        const wait = e ? e.start - this.clock.now() : 0
+        if (!e || wait < -3 || wait > 10) break
+        const players = e.band.map(id => () => this.chat.muted.has(id) ? undefined : this.vehicleOf(id)?.object.position)
+        try { this.ctx.audio?.hornTune?.(e.tune, players, wait) } catch { /* audio without a horn */ }
+        break
+      }
       case 'charge':
         // Our own bots' charges are drawn by their own gear here.
         if (msg.from !== this.id && this.players.has(msg.from) && !this.botGear.has(msg.from)) this.remoteCharges.apply(msg.from, msg.c)
@@ -3116,9 +3281,15 @@ export class NetClient implements System {
       case 'horn': {
         // Heard from where their vehicle is drawn here. One we cannot see is one we cannot hear,
         // and a player we muted is muted here too.
-        const at = msg.from !== this.id && !this.chat.muted.has(msg.from) ? this.remotes.get(msg.from)?.vehicle.object.position : undefined
-        const hz = cleanHornHz(msg.hz)
-        if (at && hz !== null) { try { this.ctx.audio?.remoteHorn?.(at, hz, this.hornPlace(msg.from)) } catch { /* audio without a horn */ } }
+        const { from } = msg, audio = this.ctx.audio
+        if (from === this.id) break
+        try {
+          if ('end' in msg) { audio?.remoteHornUp?.(from, cleanHornMs(msg.end) ?? 0); break }
+          const hz = cleanHornHz(msg.hz), at = this.hornAt(from)
+          if (!at || hz === null) break
+          if (msg.hold) audio?.remoteHornDown?.(from, () => this.hornAt(from), hz, this.hornPlace(from))
+          else audio?.remoteHorn?.(at, hz, this.hornPlace(from))
+        } catch { /* audio without a horn */ }
         break
       }
       case 'cord':
@@ -3130,6 +3301,9 @@ export class NetClient implements System {
         break
       case 'portal':
         if (msg.from !== this.id && this.players.has(msg.from)) this.portals?.applyRemote(msg.from, msg.portal)
+        break
+      case 'portal-refused':
+        this.portals?.refused(msg.slot, msg.p, msg.held)
         break
       case 'unhook':
         // The player our cord (or our bot's) is tied to asked to be let go. The room checked it.
@@ -3377,7 +3551,7 @@ export class NetClient implements System {
     }
     const a = msg.actor ? this.nameOf(msg.actor) : ''
     const b = msg.target ? this.nameOf(msg.target) : ''
-    const is = (name: string) => (name === 'You' ? 'are' : 'is')
+    const is = (name: string) => (name === 'You' ? 'are' : 'is'), was = (name: string) => (name === 'You' ? 'were' : 'was')
     switch (msg.event) {
       case 'ram': this.event(`${a} rammed ${b} and ${is(a)} it`); break
       case 'laser': this.event(`${a} tagged ${b} with a beam and ${is(a)} it`); break
@@ -3398,9 +3572,9 @@ export class NetClient implements System {
         if (msg.actor === this.id) this.applyHostBotOverrides()
         break
       }
-      case 'mute': this.event(msg.muted ? `${b} was muted for everyone` : `${b} can be heard again`); break
+      case 'mute': this.event(msg.muted ? `${b} ${was(b)} muted for everyone` : `${b} can be heard again`); break
       case 'eject':
-        this.event(`${b} was ejected from this world`)
+        this.event(`${b} ${was(b)} ejected from this world`)
         // The host's simulation drops that very bot (the room has already lowered the count).
         if (msg.target !== undefined && isBotId(msg.target) && this.isHost) this.bots?.ejectBot?.(msg.target - BOT_ID_BASE)
         break
@@ -3485,7 +3659,7 @@ export class NetClient implements System {
 
   private onDisconnect(retrying = true): void {
     this.leaveVoiceRoom()
-    this.chat?.clearPendingEcho()
+    if (retrying) this.chat?.connectionLost(); else this.chat?.clearPendingEcho()
     this.pendingPadStack = null
     if (this.welcomed && retrying) this.sessionDrops++
     this.hostThroughDrop = retrying && this.wasHost

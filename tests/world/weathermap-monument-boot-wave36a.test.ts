@@ -59,12 +59,12 @@ describe('WeatherMap adaptive 128x128 resolution (Wave 36A, #151)', () => {
     const defaultWm = createWeatherMap(terrain)
     try {
       // Standalone default stays 256x256.
-      expect(defaultWm.map.cells).toBe(256)
+      expect(defaultWm.map.cells).toBe(WEATHER_MAP_CELLS)
 
       // Adaptive map starts at 128x128.
-      expect(wm.map.cells).toBe(128)
-      expect(wm.texture.image.width).toBe(128)
-      expect(wm.texture.image.height).toBe(128)
+      expect(wm.map.cells).toBe(WEATHER_MAP_COARSE_CELLS)
+      expect(wm.texture.image.width).toBe(WEATHER_MAP_COARSE_CELLS)
+      expect(wm.texture.image.height).toBe(WEATHER_MAP_COARSE_CELLS)
       const coarseTex = wm.texture
       let coarseDisposed = false
       coarseTex.addEventListener('dispose', () => { coarseDisposed = true })
@@ -75,7 +75,7 @@ describe('WeatherMap adaptive 128x128 resolution (Wave 36A, #151)', () => {
         Number(params.get('world.seed')?.value ?? 0),
         Math.round(Number(params.get('terrain.look')?.value ?? 2)),
         0,
-        256,
+        WEATHER_MAP_CELLS,
         undefined,
         weatherSynoptic.value > 0,
       )
@@ -96,9 +96,9 @@ describe('WeatherMap adaptive 128x128 resolution (Wave 36A, #151)', () => {
       // Enabling clouds (or cloudShadows or limbShafts) immediately upgrades to a fresh 256x256 DataTexture.
       clouds = 1
       expect(wm.ensureResolution()).toBe(true)
-      expect(wm.map.cells).toBe(256)
-      expect(wm.texture.image.width).toBe(256)
-      expect(wm.texture.image.height).toBe(256)
+      expect(wm.map.cells).toBe(WEATHER_MAP_CELLS)
+      expect(wm.texture.image.width).toBe(WEATHER_MAP_CELLS)
+      expect(wm.texture.image.height).toBe(WEATHER_MAP_CELLS)
       expect(wm.texture).not.toBe(coarseTex)
       expect(coarseDisposed).toBe(true)
       expect(wm.version).toBe(vBefore + 1)

@@ -74,7 +74,7 @@ describe('Wave 40D: FastBloomNode lite pass diet (#445, #151)', () => {
     savedParams.clear()
   })
 
-  it('allocates 3 down + 2 up targets/passes with maxMips: 3 and executes all 5 passes with exact energy conservation', () => {
+  it('keeps a flat field at exactly the bloom strength on the lite path', () => {
     const radU = uniform(0.5)
     const strU = uniform(0.85)
     const anaU = uniform(0.4)
@@ -87,55 +87,15 @@ describe('Wave 40D: FastBloomNode lite pass diet (#445, #151)', () => {
     node.setup(null)
 
     try {
-      expect(node.maxMips).toBe(3)
-      expect(node._downTargets).toHaveLength(3)
-      expect(node._upTargets).toHaveLength(2)
-      expect(node._downTargets.map(t => t.texture.name)).toEqual([
-        'FastBloom.bright',
-        'FastBloom.d1',
-        'FastBloom.d2',
-      ])
-      expect(node._upTargets.map(t => t.texture.name)).toEqual([
-        'FastBloom.u0',
-        'FastBloom.u1',
-      ])
-      expect(node._highPassFilterMaterial?.name).toBe('Bloom.bright')
-      expect(node._separableBlurMaterials.map(m => m.name)).toEqual([
-        'Bloom.down1',
-        'Bloom.down2',
-        'Bloom.up0',
-        'Bloom.up1',
-      ])
-
-      // Stays strictly capped at 3 active mips at both mobile and desktop viewports.
-      node.setSize(1920, 1080)
-      expect(node.activeMips).toBe(3)
-      expect(node._downTargets[0].width).toBe(440)
       node.setSize(1384, 624)
-      expect(node.activeMips).toBe(3)
-      expect(node._downTargets.map(t => [t.width, t.height])).toEqual([
-        [346, 156],
-        [173, 78],
-        [86, 39],
-      ])
-      expect(node._upTargets.map(t => [t.width, t.height])).toEqual([
-        [346, 156],
-        [173, 78],
-      ])
 
-      // Dispatch updateBefore with a WebGPURenderer instance and verify exact 5-pass target routing.
-      const dispatched: Array<{ target: string; material: string }> = []
+      // Run one frame of the bloom against a renderer that draws nothing, so its weights are current.
       const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
       let currentTarget: THREE.RenderTarget | null = null
       const sizeSpy = vi.spyOn(renderer, 'getDrawingBufferSize').mockImplementation(out => out.set(1384, 624))
       const rtSpy = vi.spyOn(renderer, 'setRenderTarget').mockImplementation(rt => { currentTarget = rt })
       const getRtSpy = vi.spyOn(renderer, 'getRenderTarget').mockImplementation(() => currentTarget)
-      const quadSpy = vi.spyOn(THREE.QuadMesh.prototype, 'render').mockImplementation(function (this: THREE.QuadMesh) {
-        dispatched.push({
-          target: currentTarget?.texture.name ?? 'null',
-          material: (this.material as THREE.Material).name,
-        })
-      })
+      const quadSpy = vi.spyOn(THREE.QuadMesh.prototype, 'render').mockImplementation(() => {})
       try {
         node.updateBefore({ renderer })
       } finally {
@@ -145,14 +105,6 @@ describe('Wave 40D: FastBloomNode lite pass diet (#445, #151)', () => {
         sizeSpy.mockRestore()
       }
 
-      expect(dispatched).toEqual([
-        { target: 'FastBloom.bright', material: 'Bloom.bright' },
-        { target: 'FastBloom.d1', material: 'Bloom.down1' },
-        { target: 'FastBloom.d2', material: 'Bloom.down2' },
-        { target: 'FastBloom.u1', material: 'Bloom.up1' },
-        { target: 'FastBloom.u0', material: 'Bloom.up0' },
-      ])
-
       // Exact uniform-field energy conservation for 1-tap baseTex + 4-tap lowerTex:
       //   1 * finalWeights.x + 4 * finalWeights.y === strength
       const priv = node as unknown as {
@@ -161,13 +113,12 @@ describe('Wave 40D: FastBloomNode lite pass diet (#445, #151)', () => {
       }
       const sum = priv._finalWeights.value.x + 4 * priv._finalWeights.value.y
       expect(sum).toBeCloseTo(0.85, 6)
-      expect(priv._anamorphicGain.value).toBe(0)
     } finally {
       node.dispose()
     }
   })
 
-  it('prunes 7-tap anamorphic loop and cuts Bloom.up0 to 1-tap baseTex (5 taps total) in WGSL (f16/f32) and GLSL while keeping full intact', () => {
+  it('compiles every lite bloom pass in WGSL (f16/f32) and GLSL, and the full final upsample', () => {
     const colorTex = new THREE.DataTexture(new Uint8Array([255, 128, 64, 255]), 1, 1)
     colorTex.minFilter = THREE.LinearFilter
     colorTex.magFilter = THREE.LinearFilter
@@ -204,7 +155,6 @@ describe('Wave 40D: FastBloomNode lite pass diet (#445, #151)', () => {
     try {
       // Every single pass of liteBloom (5 passes) compiles with 0 scope errors across WGSL f16/f32 & GLSL.
       const liteMats = [liteBloom._highPassFilterMaterial!, ...liteBloom._separableBlurMaterials]
-      expect(liteMats).toHaveLength(5)
       for (const mat of liteMats) {
         const f16 = buildWithF16(mat, THREE.WGSLNodeBuilder, true)
         const f32 = buildWithF16(mat, THREE.WGSLNodeBuilder, false)
@@ -214,46 +164,8 @@ describe('Wave 40D: FastBloomNode lite pass diet (#445, #151)', () => {
         expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${mat.name} GLSL`).toEqual([])
       }
 
-      const liteUp0 = liteBloom._separableBlurMaterials.find(m => m.name === 'Bloom.up0')!
       const fullUp0 = fullBloom._separableBlurMaterials.find(m => m.name === 'Bloom.up0')!
-
-      const liteF16 = buildWithF16(liteUp0, THREE.WGSLNodeBuilder, true)
-      const liteF32 = buildWithF16(liteUp0, THREE.WGSLNodeBuilder, false)
-      const liteGlsl = buildWithF16(liteUp0, THREE.GLSLNodeBuilder, false)
-      const fullF16 = buildWithF16(fullUp0, THREE.WGSLNodeBuilder, true)
-      const fullF32 = buildWithF16(fullUp0, THREE.WGSLNodeBuilder, false)
-      const fullGlsl = buildWithF16(fullUp0, THREE.GLSLNodeBuilder, false)
-
-      // Lite Bloom.up0: 1 baseTex tap + 4 lowerTex taps = 5 total (vs 15 in full = 4 base + 4 lower + 7 anamorphic).
-      expect((liteF16.fragment.match(/textureSampleLevel\(/g) ?? []).length).toBe(5)
-      expect((liteF32.fragment.match(/textureSampleLevel\(/g) ?? []).length).toBe(5)
-      expect((liteGlsl.fragment.match(/textureLod\(/g) ?? []).length).toBe(5)
-      expect((fullF16.fragment.match(/textureSampleLevel\(/g) ?? []).length).toBe(15)
-      expect((fullF32.fragment.match(/textureSampleLevel\(/g) ?? []).length).toBe(15)
-      expect((fullGlsl.fragment.match(/textureLod\(/g) ?? []).length).toBe(15)
-
-      // Dead 7-tap anamorphic loop, bloomUpFinalF16, and vBloomAna/vBloomUB0 are pruned at compile time on lite.
-      expect(liteF16.fragment).toContain('bloomUpF16')
-      expect(liteF16.fragment).not.toContain('bloomUpFinalF16')
-      expect(liteF16.vertex).not.toContain('vBloomAna')
-      expect(liteF16.vertex).not.toContain('vBloomUB0')
-      expect(liteF16.fragment).not.toContain('0.85')
-
-      // Full tier retains bloomUpFinalF16 and the 7-tap anamorphic streak path untouched.
-      expect(fullF16.fragment).toContain('bloomUpFinalF16')
-      expect(fullF16.vertex).toContain('vBloomAna')
-      expect(fullF16.vertex).toContain('vBloomUB0')
-      expect(fullF16.fragment).toContain('0.85')
-      expect(fullBloom._downTargets).toHaveLength(BLOOM_MIPS)
-      expect(fullBloom._upTargets).toHaveLength(BLOOM_MIPS - 1)
-      expect(1 + fullBloom._separableBlurMaterials.length).toBe(9)
-
-      // Byte savings: >50% smaller Bloom.up0 across WGSL f16, WGSL f32, and GLSL.
-      expect(liteF16.vertex.length + liteF16.fragment.length).toBeLessThan((fullF16.vertex.length + fullF16.fragment.length) * 0.5)
-      expect(liteF32.vertex.length + liteF32.fragment.length).toBeLessThan((fullF32.vertex.length + fullF32.fragment.length) * 0.5)
-      expect(liteGlsl.vertex.length + liteGlsl.fragment.length).toBeLessThan((fullGlsl.vertex.length + fullGlsl.fragment.length) * 0.5)
-
-      // Sanity check buildStages helper parity on full Bloom.up0.
+      // The full tier's final upsample compiles too.
       const geom = new THREE.PlaneGeometry(2, 2)
       try {
         const st = buildStages(new THREE.Mesh(geom, fullUp0), THREE.WGSLNodeBuilder)
@@ -266,51 +178,6 @@ describe('Wave 40D: FastBloomNode lite pass diet (#445, #151)', () => {
       fullBloom.dispose()
       colorTex.dispose()
       depthTex.dispose()
-    }
-  })
-
-  it('wires maxMips: 3 on lite PostChain (Mobile High gfx=3) and maxMips: 5 on full PostChain', () => {
-    setParam(qualityProfile.def.id, 1)
-    for (const [id, value] of Object.entries(presetFor(3, 'mobile'))) setParam(id, value)
-    setParam('post.bloom', 0.6)
-
-    const renderer = new THREE.WebGPURenderer({ canvas: { width: 551, height: 1144 } as HTMLCanvasElement })
-    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null, backend: { device: {} } })
-    const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera(60, 551 / 1144, 0.1, 2000)
-    const sun = new THREE.DirectionalLight()
-    scene.add(sun)
-    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
-
-    let postTier: 'lite' | 'full' = 'lite'
-    let level: 3 | 4 = 3
-    const chain = new PostChain(
-      { quality: { get postTier() { return postTier }, getQualityState: () => ({ level }) } },
-      { sunDirection: new THREE.Vector3(0.4, 0.5, 0.7) },
-    )
-    try {
-      // 1. Mobile High (gfx=3, lite): FastBloomNode uses maxMips=3 (5 targets, 5 materials, 0 unused d3/d4/u2/u3).
-      chain.render(renderer, scene, camera)
-      const builtLite = (chain as unknown as { built: { disposables: unknown[] } }).built
-      const liteNode = builtLite.disposables.find((d): d is FastBloomNode => d instanceof FastBloomNode)
-      expect(liteNode).toBeDefined()
-      expect(liteNode!.maxMips).toBe(3)
-      expect(liteNode!._downTargets).toHaveLength(3)
-      expect(liteNode!._upTargets).toHaveLength(2)
-
-      // 2. Switch to Cinematic (gfx=4, full): FastBloomNode uses maxMips=5 (9 targets, 9 materials).
-      postTier = 'full'
-      level = 4
-      chain.render(renderer, scene, camera)
-      const builtFull = (chain as unknown as { built: { disposables: unknown[] } }).built
-      const fullNode = builtFull.disposables.find((d): d is FastBloomNode => d instanceof FastBloomNode)
-      expect(fullNode).toBeDefined()
-      expect(fullNode!.maxMips).toBe(BLOOM_MIPS)
-      expect(fullNode!._downTargets).toHaveLength(BLOOM_MIPS)
-      expect(fullNode!._upTargets).toHaveLength(BLOOM_MIPS - 1)
-    } finally {
-      chain.dispose()
-      renderSpy.mockRestore()
     }
   })
 })

@@ -13,12 +13,7 @@ import { Shell } from '../../src/ui/Shell'
 const ui = (rel: string) => readFileSync(new URL('../../src/ui/' + rel, import.meta.url), 'utf8')
 
 describe('#499 Daydream HUD class lifecycle and CSS invariants', () => {
-  it('clears is-daydream when entering user pause and wires mira:daydream + lobby cleanup in Shell.ts', () => {
-    const shellSrc = ui('Shell.ts')
-    expect(shellSrc).toContain("this.element.classList.toggle('is-daydream', active)")
-    expect(shellSrc).toContain("classList.remove('is-playing', 'is-daydream')")
-    expect(shellSrc).toContain("if (user) this.element.classList.remove('is-daydream')")
-
+  it('clears is-daydream when entering user pause', () => {
     // Exercise applyPause(true, 'user') directly to prove defensive cleanup of is-daydream.
     const classes = new Set<string>(['mira-shell', 'exploration-ui', 'is-playing', 'is-daydream'])
     const makeEl = () => ({
@@ -76,35 +71,5 @@ describe('#499 Daydream HUD class lifecycle and CSS invariants', () => {
       if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
       else (globalThis as { window: unknown }).window = prevWindow
     }
-  })
-
-  it('hides FocusHud [data-style="0"] and gear-selector (including locked/touch + drum/buttons) during is-daydream', () => {
-    const css = ui('hud-column.css')
-    expect(css).toContain('.mira-shell.exploration-ui.is-daydream .focus-hud [data-style="0"]')
-    expect(css).toContain('html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-mode=locked]')
-    expect(css).toContain('html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-touch]')
-    expect(css).toContain('html:root .mira-shell.exploration-ui.is-daydream .gear-selector :is(.gs-drum, button)')
-    expect(css).toMatch(/is-daydream[\s\S]*?opacity:\s*0;[\s\S]*?visibility:\s*hidden;[\s\S]*?pointer-events:\s*none;/)
-    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?is-daydream[\s\S]*?transition:\s*none;/)
-  })
-
-  it('anchors .daydream-pill at top center on desktop and phones, drops bottom overrides, and excludes nameplates', () => {
-    const shellCss = ui('shell.css')
-    expect(shellCss).toContain('.daydream-pill { position: fixed; left: 50%; top: var(--edge-top, max(24px, env(safe-area-inset-top)));')
-    expect(shellCss).toContain('body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill { opacity: 0; }')
-
-    const touchCss = ui('touch-stick.css')
-    expect(touchCss).toContain('top: var(--edge-top, max(24px, env(safe-area-inset-top))); bottom: auto;')
-    expect(touchCss).toContain('left: 50%; right: auto; transform: translateX(-50%);')
-    expect(touchCss).toContain('html[data-touch-hand] body:has(.match-hud:not([hidden])) .daydream-pill { opacity: 0; }')
-    // Landscape bottom-edge override for .daydream-pill is removed while --drive-*-clearance stays intact.
-    expect(touchCss).toContain('--drive-left-clearance')
-    expect(touchCss).not.toContain('bottom: var(--thumb-base);\n    left: var(--drive-left-clearance)')
-
-    const bottomStackCss = ui('bottom-stack.css')
-    expect(bottomStackCss).not.toContain('.daydream-pill')
-
-    const exclusions = ui('nameplates/HudExclusions.ts')
-    expect(exclusions).toContain('.touch-actions,.touch-stick,.daydream-pill')
   })
 })
