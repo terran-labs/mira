@@ -9,7 +9,7 @@ export const redTailedHawk = bird({
   name: 'Red-tailed hawk', length: .52, span: 1.25,
   bill: .046, tip: .103, billDepth: .78, eye: [.034,.014,.049], hook: .008, iris: 0x946335,
   cere: 0xd89e33, gape: 0xb38741, leg: 0xeaaa3b, throat: .021,
-  cant: .065, sweep: .78, wristLag: .23,
+  cant: .065, sweep: .78, wristLag: .23, wristLead: 1.73,
   breast: (p, top, side) => {
     // A broken band of short brown streaks below the cream chest.
     const band = 1 - smooth(Math.abs(p.x + .026),.022,.086)

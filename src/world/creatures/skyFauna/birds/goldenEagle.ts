@@ -25,7 +25,7 @@ export const goldenEagle = bird({
   tips: [[.174, .913, .089], [.128, .974, .103], [.064, 1, .106],
     [-.022, .992, .095], [-.109, .964, .076], [-.19, .908, .055]],
   wing: (z, chord, top) => {
-    const rows = covertRows(z,chord*1.6) * (1 - smooth(chord,.24,.51))
+    const rows = covertRows(z,chord)
     const shoulder = mix(umber, mantle, .62 + 1.12*rows)
     const coverts = mix(shoulder, sun, smooth(top,0,1) * (.17*(1-z) + .28*rows + .01*covertFade(z)))
     // The inner feather roots disappear into brown scapulars. Keep the

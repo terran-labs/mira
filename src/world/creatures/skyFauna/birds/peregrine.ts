@@ -10,7 +10,7 @@ export const peregrine = bird({
   name: 'Peregrine', span: 1.05, length: .42,
   bill: .044, tip: .099, billDepth: .75, eye: [.03,.012,.051], hook: .007, iris: 0xd19d3e,
   cere: 0xe8ad38, gape: 0xb58b37, leg: 0xf5b63c, throat: .012,
-  cant: .048, sweep: 1.17, wristLag: .16,
+  cant: .048, sweep: 1.17, wristLag: .16, wristLead: 1.92,
   breast: (p, top, side) => {
     const bar = bars(p.x * 58 + side * side * 3) * (1 - smooth(p.x, .045, .13))
     const breast = mix(throat, smoke, bar * .76)

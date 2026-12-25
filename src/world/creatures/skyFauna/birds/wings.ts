@@ -1,6 +1,6 @@
 import { Vector3, type Group } from 'three/webgpu'
 import { color, joint, mix, smooth, type Coat, type Sculpt, type Socket } from '../../worldFauna/sculpt'
-import { fixed, strand, type Hold } from '../../worldFauna/skin'
+import { strand, type Hold } from '../../worldFauna/skin'
 import { part, type Plumage, type Tier } from './plumage'
 import type { BirdPose } from './types'
 
@@ -14,7 +14,6 @@ const quill = color(0x190f18)
  * across the whole chord so the hand cannot shear through its own fan. */
 export function wing(body: Group, side: number, plum: Plumage) {
   const reach = plum.span / (2 * plum.length) - shoulder
-  const lead = plum.wristLead ?? 0
   const span = side * reach
   const arm = joint(body, 'Shoulder', 0, height, side * shoulder)
   const elbow = joint(arm, 'Elbow', 0, 0, span * elbowAt)
@@ -29,7 +28,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     root: body.parent!, bones: [coverts, inner, hand],
     weigh(p, amount, shares) {
       const u = (side * p.z - shoulder) / reach
-      const forearm = lead ? smooth(u,.105,.33) : smooth(u,.055,.21)
+      const forearm = smooth(u,.105,.33)
       const fingers = smooth(u, .36, .72)
       shares.set(coverts, amount * (1 - forearm))
       shares.set(inner, amount * forearm * (1 - fingers))
@@ -55,11 +54,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // one line in a glide. Sweep the outer hand back from the wrist.
     // The elbow goes behind the shoulder and the wrist comes forward.
     // Once the forearm is home, lay the hand along the tail.
-    const crook = lead * (4 * pack * (1 - pack))**2
+    const crook = plum.wristLead * (4 * pack * (1 - pack))**2
     const back = 1.46 * pack + close - .09 * bend + .12 * brake - .115 * crook
     const forward = 1.85 * pack - .12 * bend - .21 * brake - crook
-    const trail = lead ? press : 0
-    const sweep = 1.78 * pack + .76 * bend - .09 * brake + .28 * recovery + .08 * crook + .55*trail
+    const sweep = 1.78 * pack + .76 * bend - .09 * brake + .28 * recovery + .08 * crook + .55 * press
     const length = 1 + pack * (.562 / reach - 1)
     arm.position.set(.03 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
@@ -67,7 +65,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     elbow.rotation.set(side * (.14 * stroke - .17 * settle + .115 * speed), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
     const lag = plum.wristLag ?? .29
-    const wristTurn = lag * stroke - .08 * open * ripple + .2 * brake - .305 * settle + lag * speed - .24*trail
+    const wristTurn = lag * stroke - .08 * open * ripple + .2 * brake - .305 * settle + lag * speed - .24 * press
     wrist.rotation.set(side * wristTurn, side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
@@ -85,7 +83,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
     inner.scale.set(1 - .575 * pack, 1 - .37 * pack, length)
     // Primaries stack edgewise on recovery and part on the power stroke.
-    hand.scale.set((1 - .948 * pack - .2 * bend) * (1 - .32 * recovery + .08 * press + .12*trail), 1 - .85 * pack, length)
+    hand.scale.set((1 - .948 * pack - .2 * bend) * (1 - .32 * recovery + .2 * press), 1 - .85 * pack, length)
   }
 
   // A single curve crosses both joints. The three detail levels
@@ -99,19 +97,15 @@ export function wing(body: Group, side: number, plum: Plumage) {
   // The inner feathers and the wing share a pattern, including the
   // shadow cast by each feather on the one underneath.
   function scallop(u: number, chord: number) {
-    if (lead) return .5 + .5*Math.cos(2*Math.PI*(15.5*u + (.3-u*.47)*(1-chord)))
-    return .5 - .5*Math.cos(2*Math.PI*(u*21 - .3*chord))
+    return .5 + .5*Math.cos(2*Math.PI*(15.5*u + (.3-u*.47)*(1-chord)))
   }
 
   function shade(u: number, chord: number, top: number, rim: number) {
-    if (lead) {
-      const flight = smooth(chord,.32,.56)
-      const shaft = Math.pow(1-rim,4)
-      const hood = Math.cos(12*Math.PI*chord + 1.25*Math.cos(108*u + 9*chord))
-      const short = (1-flight)*smooth(top,-.1,.45)*smooth(u,0,.09)
-      return plum.wing(u,chord,top).multiplyScalar(.96 - .19*short*hood + flight*(.09*shaft - .14*rim - .34*rim*rim))
-    }
-    return plum.wing(u,chord,top).multiplyScalar(.98 - .18*rim)
+    const flight = smooth(chord,.32,.56)
+    const shaft = (1-rim)**4
+    const hood = Math.cos(12*Math.PI*chord + 1.25*Math.cos(108*u + 9*chord))
+    const short = (1-flight)*smooth(top,-.1,.45)*smooth(u,0,.09)
+    return plum.wing(u,chord,top).multiplyScalar(.96 - .19*short*hood + flight*(.09*shaft - .14*rim - .34*rim*rim))
   }
 
   // The web and the inner flight feathers ride on the upper arm. They
@@ -128,15 +122,14 @@ export function wing(body: Group, side: number, plum: Plumage) {
         shares.set(inner,amount*front)
       },
     }
-    part(ctx,body,'Inner flight feathers',lead ? web : fixed(body.parent!,coverts),(s,tier) => {
+    part(ctx,body,'Inner flight feathers',web,(s,tier) => {
       const [front,back] = plum.outline[0]
       const rows = [
         [back,.033,0,.006,.092],[back*.84,.035,0,.015,.143],
         [-.065,.044,0,.023,.16],[front*.63,.042,0,.021,.148],[front,.036,0,.009,.112],
       ]
       const far = [[back,.035,0,.012,.197],[front,.038,0,.015,.19]]
-      const detailed = plum.wristLead && tier === 0
-      if (detailed) {
+      if (!tier) {
         const x = (c: number) => front + (back-front)*c
         rows.splice(2,2,[x(.66),.044,0,.024,.149],[x(.46),.045,0,.026,.155],
           [x(.29),.044,0,.024,.15],[x(.16),.041,0,.02,.137],[x(.066),.038,0,.015,.122])
@@ -152,11 +145,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
         const chord = (front-v.x)/(front-back)
         const across = (side*v.z-inner)/(outer-inner)
         v.x += across*(lead*(1-chord) + trail*chord)
-        v.y += .012*(1-side*f)
-        if (plum.wristLead) v.y -= .012*across
+        v.y += .012*(1-side*f) - .012*across
         const u = Math.max(0,(side*v.z-shoulder)/reach)
         return shade(u,chord,top,scallop(u,chord) * smooth(u,0,.075))
-      },{ rings: detailed ? 8 : [10,6,3][tier], steps: 1, fixedUp: [0,1,0] })
+      },{ rings: [8,6,3][tier], steps: 1, fixedUp: [0,1,0] })
     })
   }
 
@@ -167,7 +159,8 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // The pointed wing has no separated fingers. Spend those distant
     // triangles on the long curve from the wrist to its single tip.
     const far = tips.length ? [1,1,1] : [1,2,3]
-    const cuts = tier === 2 ? far : lead ? (tier ? [3,4,4] : [8,12,14]) : tier ? [2,3,3] : [5,6,6]
+    const cuts = tier === 2 ? far : tier ? [3,4,4] : [8,12,14]
+    const lastSecondary = tips.length ? split : .7
     const rows: number[][] = [], centers: number[] = []
     for (let i = 0; i < 3; i++) {
       for (let j = i ? 1 : 0; j <= cuts[i]; j++) {
@@ -178,7 +171,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
         const front = edge(t,0)*(1-root) + .08*root
         // The aft point of the first ring needs clearance from the
         // breast as the elbow comes in on the last part of the fold.
-        const back = edge(t,1)*(1-root) + (lead ? .004 : -.004)*root
+        const back = edge(t,1)*(1-root) + .004*root
         centers.push((front + back) / 2)
         rows.push([0, height, side*shoulder + span*t, .043 - .039*t - .017*root, (front - back) / 2])
       }
@@ -189,7 +182,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
       let chord = .5 + .5 * side * flank
       const row = Math.round(along*(rows.length-1))
       v.x += centers[row]
-      if (lead && !tier && row) {
+      if (!tier && row) {
         // Sample the two small rows in front more closely than the
         // long shafts behind them, on the same elliptical section.
         const before = chord
@@ -201,27 +194,24 @@ export function wing(body: Group, side: number, plum: Plumage) {
       }
       const relief = smooth(rows[row][4],.01,.075)
       v.y += .018 * Math.sin(Math.PI*chord) * (1 - .7*u) * relief
-      const rim = lead && tier === 1 ? .5 - .5*Math.cos(Math.PI*row) : scallop(u,chord)
-      if (lead && tier !== 2) {
+      const rim = tier === 1 ? .5 - .5*Math.cos(Math.PI*row) : scallop(u,chord)
+      if (tier !== 2) {
         // Adjacent secondary tips overlap at the shoulder and round off
         // together just before the separated primaries.
-        const depth = smooth(u,.13,.22) * (1 - smooth(u,split-.075,split))
+        const depth = smooth(u,.13,.22) * (1 - smooth(u,lastSecondary-.075,lastSecondary))
         v.x += .021 * depth * rim * rim * smooth(chord,.68,1)
         v.y -= .005 * depth * rim * smooth(chord,.3,.95)
-        return shade(u,chord,top,rim)
+      } else {
+        const inset = row <= cuts[0] ? .009 : .005
+        v.x += inset * relief * rim * smooth(chord,.77,1)
       }
-      // Keep the shoulder's trailing corner forward of the breast as
-      // the wing closes. Soften the edge only beyond the elbow so the
-      // surface normals at the shoulder also keep the same direction.
-      const inset = row <= cuts[0] ? .009 : .005
-      v.x += inset * relief * rim * smooth(chord,.77,1)
       return shade(u,chord,top,rim)
-    }, { axis, rings: (lead ? [12,6,4] : [16,8,4])[tier], steps: 1, grain: 1.4 })
+    }, { axis, rings: [12,6,4][tier], steps: 1, grain: 1.4 })
 
     // The vanes start inside the continuous hand. At distance keep every
     // gap in the silhouette and just two cross sections per feather.
     const [front, back] = outline[3]
-    const profile = tier === 2 ? [0,1] : tier ? [0,.54,.92,1] : lead ? [0,.28,.53,.76,.92,1] : [0,.25,.46,.64,.81,.94,1]
+    const profile = tier === 2 ? [0,1] : tier ? [0,.54,.92,1] : [0,.28,.53,.76,.92,1]
     for (let i = 0; i < tips.length; i++) {
       const [x,z,up] = tips[i], k = (i + .5) / tips.length
       const base = front + (back - front)*k
@@ -231,16 +221,14 @@ export function wing(body: Group, side: number, plum: Plumage) {
         .013*(1-.92*u), width*(u === 1 ? (tier === 2 ? .34 : .12) : 1-.57*u*u)]),
       (v, top, flank, along) => {
         const u = profile[Math.round(along*(profile.length-1))]
-        if (lead) {
-          // Hide the root inside the curved trailing edge. The last
-          // primary continues that edge as it emerges from the hand.
-          const t = start+u*(z-start), join = smooth(t,start,split)
-          const at = Math.min(t,split), a = edge(at,0), b = edge(at,1)
-          v.x *= .36 + (i===tips.length-1 ? .36 : .64)*join
-          v.x += a + (b-a)*k + (x-base)*u*u
-        } else v.x += base + (x-base)*u*u + .009*Math.sin(Math.PI*u)
+        // Hide the root inside the curved trailing edge. The last
+        // primary continues that edge as it emerges from the hand.
+        const t = start+u*(z-start), join = smooth(t,start,split)
+        const at = Math.min(t,split), a = edge(at,0), b = edge(at,1)
+        v.x *= .36 + (i===tips.length-1 ? .36 : .64)*join
+        v.x += a + (b-a)*k + (x-base)*u*u
         v.y += up*u*u + .005
-        return plum.vane(start+u*(z-start), top, u).multiplyScalar(1 - .29*Math.abs(flank))
+        return plum.vane(t, top, u).multiplyScalar(1 - .29*Math.abs(flank))
       }, { axis, rings: [8,4,3][tier], steps: 1 })
     }
   }
