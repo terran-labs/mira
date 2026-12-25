@@ -93,7 +93,8 @@ def stops(running=(), stopped=False, up=0):
 
 def news(why, running, waiting, send):
     """Tell the thread named with `tell` once when the disk stops the jobs, when it soon may, and when they go on. `send` puts it among the ends
-    of the jobs, because that is what the program that tells threads reads."""
+    of the jobs, because that is what the program that tells threads reads. It looks once a minute and passes on 300 letters, so this is the news
+    of the stop and not what stops anything."""
     was = TOLD.read_text() if TOLD.exists() else 'clear'
     try:
         free, total = disk()
@@ -106,11 +107,10 @@ def news(why, running, waiting, send):
     if now == was:
         return
     if now != 'clear' or was == 'stop':
-        said = (f'NEXUS SPACE STOP: {why}, so no new job starts. {running} running finish and {waiting} wait. The cleaning has begun, and it never removes what it has a reason to keep. '
-                'If this stays so, clear something by hand or let one job through: nexus-queue.py space' if why
+        said = (f'NEXUS SPACE STOP: {why}. No new job starts, {running} running finish, {waiting} wait. If the cleaning is not enough: clear something, or `space pass <job id> <whose word>`' if why
                 else f'NEXUS SPACE CLEAR: jobs start again, {left}' if was == 'stop' else f'NEXUS SPACE LOW: {left}, and under {floor:.0f} no new job starts')
         send({'id': time.strftime('space-%m%d-%H%M%S'), 'type': 'space', 'name': f'disk-{now}', 'rc': now, 'by': tell, 'host': None,
-              'started': time.time(), 'finished': time.time(), 'commit': None, 'ended_by': None, 'line': f'{said}. In our home folder, in GiB: {by_size()}', 'doubt': None, 'log': str(SIZES), 'result': None})
+              'started': time.time(), 'finished': time.time(), 'commit': None, 'ended_by': None, 'line': f'{said}. Ours in GiB: {by_size()}'[:300], 'doubt': None, 'log': str(SIZES), 'result': None})
     TOLD.write_text(now)
 
 

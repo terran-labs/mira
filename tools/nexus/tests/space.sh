@@ -67,7 +67,7 @@ ok 'a little over the limit is not enough to begin again' 'grep -q beta.json "$H
 ok 'and with room all of them run' '[ "$(rc short) $(rc picture) $(rc beta) $(rc last)" = "0 0 0 0" ]'
 queue ended --since 0 | grep '"type": "space"' > "$H/told.txt"
 ok 'the thread that is named hears it when they stop, and when they go on' '[ "$(grep -o "\"rc\": \"[a-z]*\"" "$H/told.txt" | tr "\n" " ")" = "\"rc\": \"stop\" \"rc\": \"clear\" " ] && [ "$(grep -c "\"by\": \"thread-of-coordinator\"" "$H/told.txt")" = 2 ]'
-ok 'with what is free, what runs and waits, and the largest things in our home folder' 'head -1 "$H/told.txt" | grep -q "NEXUS SPACE STOP: 20.0 of 298 GiB are free, and 30 have to be, so no new job starts. 2 running finish and 0 wait.* In our home folder, in GiB: [a-z.-]* [0-9]"'
+ok 'with what is free, what runs and waits, and the largest things in our home folder' 'head -1 "$H/told.txt" | grep -q "NEXUS SPACE STOP: 20.0 of 298 GiB are free, and 30 have to be. No new job starts, 2 running finish, 0 wait. .*space pass.* Ours in GiB: [a-z.-]* [0-9]" && [ "$(python3 -I -c "import json, sys; print(max(len(json.loads(l)[\"line\"]) for l in open(sys.argv[1])))" "$H/told.txt" | tail -1)" -le 300 ]'
 ok 'the cleaning ran meanwhile and measured our home folder' 'grep -q "^our home folder holds 0.0 GiB: " "$H/work.log" && [ -e "$Q/space.json" ]'
 
 # Side by side: 32 GiB are free, each run counts for one until it ends, so two or three go together and never four.
