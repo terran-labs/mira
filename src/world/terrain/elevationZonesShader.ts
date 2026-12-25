@@ -286,7 +286,8 @@ const stoneCells = Fn(([at, size]: [GroundNode, GroundNode]) => {
   })
   const near: GroundNode = f1.sqrt().toVar()
   return vec3(near.mul(size) as GroundNode, f2.sqrt().sub(near).mul(size) as GroundNode, id)
-}, { at: 'vec2', size: 'float', return: 'vec3' })
+// Named, or three numbers it afresh (fn176, fn179, ...) and no two builds of the ground give the same shader text.
+}).setLayout({ name: 'stoneCells', type: 'vec3', inputs: [{ name: 'at', type: 'vec2' }, { name: 'size', type: 'float' }] })
 
 /**
  * Talus and scree (#762): broken granite below the walls and on the bare ground of the alpine band, readable at
