@@ -51,7 +51,8 @@ describe('a paused game', () => {
           game.isPaused = false
           frame(.001)
           expect(paused, `${name}, paused`).toEqual(seen())
-          if (far.shown && paused.shown) expect(after, `${name} moved`).toEqual(before)
+          // A tenth of a millimetre is let through: a seal lies on the lowest point of the shape that is drawn, and its shapes differ by less than that.
+          if (far.shown && paused.shown) expect(Math.max(...after.map((value, i) => Math.abs(value - before[i]))), `${name} moved, metres`).toBeLessThan(1e-4)
           if (paused.shape === 0 && far.shape !== 0) finer++
         }
         expect(finer, `${family.id}: animals the camera came up to`).toBeGreaterThan(0)
