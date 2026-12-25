@@ -4,7 +4,7 @@
  * Each test names the fault a player would see if it failed. None pins a tuned number.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraViewMatrix, diffuseColor, float, normalView, positionViewDirection, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraViewMatrix, diffuseColor, float, normalView, positionView, positionViewDirection, vec3, vec4 } from 'three/tsl'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
 import { outdoorMinimum } from '../../src/world/terrain/alpineCliffs/surface'
@@ -265,7 +265,9 @@ describe('trunks rooted in the ground (#1067)', () => {
     const faced = vi.spyOn(base, 'setupNormal').mockImplementation(() => vec3(0, 0, 1))
     try {
       const lean = runShader(() => vec3(footLean(vec3(lies[0], lies[1], lies[2]))), new Map() as Known)[0]
-      const pixel = (up = 0, normal = lies): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray().map((c) => c * HIDDEN), HIDDEN]], ['vFootUp', [up, lean * HIDDEN]], ['vBarkPlace', [0, 1, up, lean * HIDDEN]],
+      // Bark has the sky's share as its colour's weight, the others beside it.
+      const weight = material instanceof BarkMaterial ? HIDDEN : 1
+      const pixel = (up = 0, normal = lies): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray().map((c) => c * weight), weight]], ['vFootUp', [up, lean, HIDDEN]], ['vBarkPlace', [0, 1, up, lean * weight]], [positionView, [0, 0, -3]],
         [cameraViewMatrix, new THREE.Matrix4().toArray()], [normalView, normal], [positionViewDirection, [0, 0.25, Math.sqrt(1 - 0.25 ** 2)]]])
       const bright = (rgb: number[]) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
       const ground = bright(runShader(() => outdoorMinimum(normalView).floor.add(

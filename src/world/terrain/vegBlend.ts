@@ -28,7 +28,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, property, renderGroup, roughness, select, smoothstep, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
+  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionView, positionViewDirection, property, renderGroup, roughness, select, smoothstep, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -898,8 +898,13 @@ export const footLean = (normal: N): N => vec3(normal).dot(footTowardU).div(vec3
 
 /** The share of the climb that is all ground: some 5 cm on a trunk half a metre thick. */
 const FOOT_FULL = 0.2
-/** The ground is read this many climbs up, so a tall triangle that starts at the ground carries it past the foot. */
+/**
+ * A `BarkMaterial` has no input left for the share of the sky its ground gets, so that travels as the weight of the
+ * ground's colour. It is right only while every corner has a weight: the ground is read this many climbs up there, and
+ * between these distances the share gives way to all of the sky, for the far shapes have corners too far apart.
+ */
 const FOOT_READ = 5
+const FOOT_SKY_NEAR = 25, FOOT_SKY_FAR = 40
 /** How far a groove or a rib of the bark moves the climb, as a share of it: soil lies in the grooves and wears off the ribs. */
 const FOOT_RIBS = 0.1
 /** How much darker the ground's colour is right at the join by day, at `terrain.vegContactShade` 1. At night a dark rim is all it was. */
@@ -966,10 +971,12 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const { layers, reach = 1, wood, trunk } = options
   // An own property, so two materials that differ only here never share a compiled shader.
   m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}`
-  /** Last, the share of the sky's light the ground gets where a vertex found it (0 elsewhere), and first its colour, weighted by that. */
+  /** Bark that shares its inputs packs tighter (`FOOT_READ`). */
+  const packed = !!m.footUp
+  /** The ground's colour, and its weight: 1 where a vertex found it and 0 elsewhere, or packed, the share of the sky it gets. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
-  const place: N = m.footUp ? null : varyingProperty('vec2', 'vFootUp')
+  const place: N = packed ? null : varyingProperty('vec3', 'vFootUp')
   const up: N = m.footUp ?? place.x
   /** How far the ground leans towards the light (`footLean`), weighted as the colour is. */
   const lean: N = m.footSlope ?? place.y
@@ -981,6 +988,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     const at = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.toVar()
     seen.assign(vec4(0))
     lean.assign(0)
+    if (place) place.z.assign(0)
     const radius = positionGeometry.xz.length().toVar()
     // By the trunk's width, never the plant's height: 0.6 of the setting on a stem, 1.6 on a wide root flare.
     const thick = radius.mul(2).add(0.5).clamp(0.6, 1.6)
@@ -994,10 +1002,11 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
       const lift = at.y.sub(floor)
       up.assign((trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb))
-      If(up.lessThan(FOOT_READ), () => {
-        const sky = float(ground.occlusion).toVar()
-        seen.assign(vec4(vec3(from.look.footGround(vec3(at.x, floor, at.z), ground, layers)).mul(sky), sky))
-        lean.assign(footLean(ground.normal).mul(sky))
+      If(up.lessThan(packed ? FOOT_READ : 1 + FOOT_RIBS), () => {
+        const weight = packed ? float(ground.occlusion).toVar() : float(1)
+        seen.assign(vec4(vec3(from.look.footGround(vec3(at.x, floor, at.z), ground, layers)).mul(weight), weight))
+        lean.assign(footLean(ground.normal).mul(weight))
+        if (place) place.z.assign(ground.occlusion)
       })
     })
     return local
@@ -1058,7 +1067,8 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     })()
   }
   /** The sky's light the foot gets: its ground's, which a cliff beside it can halve. */
-  const open = (): N => select(seen.w.greaterThan(1e-4), mix(seen.w, float(1), turned()), float(1))
+  const share = (): N => packed ? mix(seen.w, float(1), smoothstep(FOOT_SKY_NEAR, FOOT_SKY_FAR, positionView.z.negate())) : place.z.div(seen.w.max(1e-4))
+  const open = (): N => select(seen.w.greaterThan(1e-4), mix(share(), float(1), turned()), float(1))
   m.aoNode = m.aoNode ? open().mul(m.aoNode) : open()
   m.roughnessNode = mix(FOOT_ROUGH, float(m.roughnessNode ?? materialRoughness), turned())
   if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(footGlow)
