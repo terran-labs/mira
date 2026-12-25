@@ -10,7 +10,7 @@ import { chimeSurface } from './chimeSurface'
 const V = THREE.Vector3
 export type ChimePose = 'listen' | 'sing' | 'blow' | 'walk'
 
-const f = { hip: 1.40, ribs: .56, chest: .40, span: .214, throat: .93, reach: .21, arm: .62, tail: .88, beat: 1.62 }
+const f = { hip: 1.40, ribs: .56, chest: .40, span: .248, throat: .93, reach: .21, arm: .62, tail: .88, beat: 1.62 }
 
 function skeleton(root: THREE.Group) {
   const hip = joint(root, 'Balance', 0, f.hip)
@@ -29,16 +29,18 @@ function skeleton(root: THREE.Group) {
   const hands = sides.map(s => {
     const upper = joint(ribs, 'Arm', f.chest * .6, .52 * f.ribs - .085, s * f.span)
     const lower = joint(upper, 'Elbow', 0, -f.arm)
+    const fold = joint(upper, 'Elbow fold', 0, -f.arm)
     const foot = joint(lower, 'Wrist', 0, -f.arm)
     const fingers = joint(foot, 'Fingers', 0, -.127)
     const thumb = joint(foot, 'Thumb', .026, -.061, -s * .012)
-    return { s, upper, lower, foot, fingers, thumb }
+    return { s, upper, lower, fold, foot, fingers, thumb }
   })
   // In the straight bind pose the pads sit below zero. Solving the knees
   // brings the pads onto the glass without changing either bone length.
   const heel = f.hip * .355
   const thigh = (f.hip - heel) * .57, shin = (f.hip - heel) * .595
   const sole = f.hip - thigh - shin - heel
+  const air = new V()
   const legs = sides.map(s => {
     const upper = joint(hip, 'Thigh', 0, 0, s * f.span * .66)
     const lower = joint(upper, 'Knee', 0, -thigh)
@@ -47,7 +49,7 @@ function skeleton(root: THREE.Group) {
     const goal = { at:new V(), turn:new THREE.Quaternion(), pole:new V(1,0,.095*s) }
     return { s, upper, lower, foot, toes, goal, normal:new THREE.Quaternion(), sample:new V() }
   })
-  return { root, f, hip, tail, tailTip, ribs, breast, neck, bend, nape, throat, head, jaw, crest, mouth, hands, legs, heel, thigh, shin, sole }
+  return { root, f, air, hip, tail, tailTip, ribs, breast, neck, bend, nape, throat, head, jaw, crest, mouth, hands, legs, heel, thigh, shin, sole }
 }
 export type ChimeBones = ReturnType<typeof skeleton>
 
@@ -104,8 +106,8 @@ function plant(b: ChimeBones, walking: boolean, cycle: number, ground: Ground) {
     const { s, goal, normal, sample } = leg
     const phase = THREE.MathUtils.euclideanModulo(cycle + (s > 0 ? 0 : .5),1)
     const t = walking ? THREE.MathUtils.clamp((phase-.54)/.46,0,1) : 0
-    const x = walking ? step * (.54 - 2*phase + 2*smooth(t,0,1)) : (.15 + .26*f.span)*s
-    const z = s*f.span*.88
+    const x = walking ? step * (.54 - 2*phase + 2*smooth(t,0,1)) : .206*s
+    const z = s*f.span*1.16
     const lift = .146*Math.sin(Math.PI*t)**2
     const y = footprint(travel+x+.078,z,ground,normal,sample) - root.position.y + lift
     const pitch = .42 + .18*x + lift
@@ -138,7 +140,15 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
   const reach = attend(0), weight = attend(.31), tilt = attend(.62)
   const breath = .5 + .5*Math.sin(seconds*1.73)
   const held = listen ? smooth(seconds,.12,1.24)*(1-smooth(seconds,2.96,4.18)) : 0
-  const pulse = sing ? Math.sin(4 * seconds) : 0
+  // An intake, a held breath and a slower release. The rise of the
+  // keel leads the throat, which in turn leads the bell.
+  const swell = (start: number, full: number, release: number, end: number) =>
+    smooth(seconds,start,full)*(1-smooth(seconds,release,end))
+  const fill = sing ? swell(0,.92,1.13,2.95) : 0
+  const voice = sing ? swell(.83,1.53,2.09,3.45) : 0
+  const bell = sing ? swell(1.37,2.09,2.74,4.1) : 0
+  b.air.set(fill, voice, bell)
+  const pulse = bell * Math.sin(4*seconds)
   hip.position.set(.028*weight, f.hip - .064 + (walk ? -.019 * Math.cos(2 * turn) : -.033*weight),
     walk ? .062 * Math.sin(turn) : .109*weight)
   hip.rotation.x = walk ? -.036*Math.sin(turn) : -.048*weight
@@ -147,18 +157,18 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
   tail.rotation.set(0, walk ? .13*Math.sin(turn) : .04 - .37*attend(.32), blow ? -.09 : .04-.087*weight)
   tailTip.rotation.set(0, walk ? .12*Math.sin(turn-.83) : -.34*attend(.75), .11*(weight-attend(.84)))
   ribs.rotation.set(.097*weight, walk ? .068*Math.sin(turn) : -.101*weight,
-    blow ? -.07 : sing ? .09 : .013*breath*(1-held) - .078*weight)
-  b.breast.position.x = .31 + .018*breath*(1-held) + .042*held
-  b.throat.position.x = .086 + .007*breath*(1-held)
-  const arch = blow ? .12 : sing ? .064 + .052*pulse : walk ? -.064+.036*Math.cos(2*turn-.36) : -.052
+    blow ? -.07 : sing ? .095*fill + .034*voice : .013*breath*(1-held) - .078*weight)
+  b.breast.position.x = .31 + .018*breath*(1-held) + .042*held + .052*fill
+  b.throat.position.x = .086 + .007*breath*(1-held) + .053*voice
+  const arch = blow ? .12 : sing ? .098*voice + .042*pulse : walk ? -.064+.036*Math.cos(2*turn-.36) : -.052
   neck.rotation.set(.137*reach, -.066*reach, arch*.31 - .169*reach)
   bend.rotation.set(.087*attend(.15), -.125*attend(.15), arch*.35 - .059*attend(.15))
   nape.rotation.set(.032*pulse, -.093*attend(.37), arch*.34 + .099*weight)
-  const nod = blow ? -.275 : sing ? .335 + .048*pulse : -.022 - .145*tilt
+  const nod = blow ? -.275 : sing ? -.035 + .267*voice + .131*bell + .041*pulse : -.022 - .145*tilt
   head.rotation.set(listen ? .187*tilt : .03*pulse, -.18*tilt,
     nod - neck.rotation.z - bend.rotation.z - nape.rotation.z - ribs.rotation.z)
   b.jaw.rotation.z = blow ? -.063 : 0
-  b.crest.rotation.z = .018*(attend(.78) - tilt) + .013*pulse
+  b.crest.rotation.z = .018*(attend(.78) - tilt) + .013*pulse - .033*bell
   mouth.visible = blow
   mouth.rotation.z = -.23
   const stem = restOf(mouth, root)
@@ -174,15 +184,18 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
         s*.087 + .164*weight)
       wrist.setFromEuler(new THREE.Euler(s*.25, s*.235, 2.07))
     } else {
-      const swing = walk ? -s * .33 * Math.cos(turn) : -.145 * s
-      at.set(f.chest + (sing ? .715 : .45) + swing, f.hip + f.ribs - (sing ? .14 : .59) + s * .095,
-        s * (f.span + (sing ? .36 : .18)))
+      const swing = walk ? -s * .33 * Math.cos(turn) : -.145 * s * voice
+      at.set(f.chest + (sing ? .49+.225*voice : .45) + swing, f.hip + f.ribs - (sing ? .318-.178*voice : .59) + s * .095,
+        s * (f.span + (sing ? .12+.24*voice : .18)))
       wrist.setFromEuler(new THREE.Euler(-s * .54, s * .39, sing ? 2.32 : .84))
     }
-    arm.fingers.rotation.x = s * (blow ? 1.08 : pose === 'listen' ? -.095 + .115*tilt : .24)
+    arm.fingers.rotation.x = s * (blow ? 1.08 : listen ? -.095 + .115*tilt : .24)
     arm.thumb.rotation.x = s * (blow ? -.24 : .14*tilt)
     miss = Math.max(miss, solveLimb(arm, root, { fore: true, upper: f.arm, lower: f.arm },
       { at, turn: wrist, pad: new V(0, -.117, blow ? -s * .062 : 0), pole: listen ? new V(-.94, -.83, s*.84) : new V(-.43, -1, s*.38) }))
+    // At a folded elbow the upper and lower rotations nearly cancel.
+    // Keep a round section through the bend on their angular bisector.
+    arm.fold.quaternion.identity().slerp(arm.lower.quaternion, .5)
   }
   return miss
 }
@@ -198,13 +211,12 @@ export function createChime(mobile = false) {
   function pose(name: ChimePose, level = 0, seconds = 0, ground: Ground = levelGlass) {
     root.userData.level = level
     const miss = moveChime(bones, name, seconds, ground)
-    // Let each note fade along the ribs while the muzzle stays shut.
-    surface.breath(name === 'sing' ? (.5 + .5 * Math.sin(seconds * 4)) ** 2 : 0)
+    surface.breath(bones.air.x, bones.air.y, bones.air.z)
     object.updateMatrixWorld(true)
     batch.sync()
     return miss
   }
   pose('listen')
-  return { object, pose, bones, boneCount: batch.bones, triangles: batch.triangles.map(n => n + glass.triangles),
+  return { object, pose, bones, response: surface.response, boneCount: batch.bones, triangles: batch.triangles.map(n => n + glass.triangles),
     dispose() { glass.dispose(); batch.dispose(); surface.dispose() } }
 }

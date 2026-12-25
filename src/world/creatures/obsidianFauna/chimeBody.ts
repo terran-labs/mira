@@ -198,17 +198,17 @@ function spine(b: ChimeBones): Hold {
 export function chimeBody(ctx: Coat, b: ChimeBones) {
   const { root, f, hip, ribs, thigh, sole } = b
   const heel = b.heel + sole
-  const h = f.hip, y = h + f.ribs, w = f.span, a = f.arm, x = f.chest
+  const h = f.hip, y = h + f.ribs, w = .214, span = f.span, a = f.arm, x = f.chest
   const skullX = x + f.reach, top = y + f.throat
   const back = spine(b)
   const body = new Sculpt(ctx, root, 'Tail to muzzle', false, back)
-  const hips = b.legs.map(({s}) => ({ at:new V(.004,h-.021,s*w*.69), way:new V(0,-1,s*.67), along:.128, across:.105 }))
-  const shoulders = b.hands.map(({s}) => ({ at:new V(x-.012,y-.099,s*w*.79), way:new V(0,-.44,s), along:.089, across:.082 }))
+  const hips = b.legs.map(({s}) => ({ at:new V(.004,h-.021,s*span*.69), way:new V(0,-1,s*.67), along:.128, across:.105 }))
+  const shoulders = b.hands.map(({s}) => ({ at:new V(x-.012,y-.099,s*span*.79), way:new V(0,-.44,s), along:.089, across:.082 }))
   body.loft([[-f.tail,h-.244,0,.011,.01],[-.96*f.tail,h-.247,0,.028,.025],
     [-.78*f.tail,h-.21,0,w*.265,w*.22],[-.57*f.tail,h-.127,0,w*.442,w*.34],
-    [-.32,h-.031,0,w*.65,w*.54],[-.134,h+.045,0,w*.93,w*.78],
-    [.026,h+.072,0,w*1.18,w],[x*.52,h+.22,0,w*1.27,w*1.055],
-    [x*.86,y-.145,0,w*1.19,w*.99],[x,y-.034,0,w*.88,w*.82],
+    [-.32,h-.031,0,w*.65,w*.54],[-.134,h+.045,0,w*.93,span*.78],
+    [.026,h+.072,0,w*1.18,span],[x*.52,h+.22,0,w*1.27,span*1.055],
+    [x*.86,y-.145,0,w*1.19,span*.99],[x,y-.034,0,w*.88,span*.82],
     [x+.013,y+.088,0,.094+w*.17,.065+w*.23],[x-.028,y+.214,0,.073+w*.16,.054+w*.19],
     [x-.088,y+f.throat*.48,0,.073+w*.11,.064+w*.1],
     [x-.079,y+f.throat*.69,0,.087,.078],
@@ -225,11 +225,11 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
       return mix(mix(basalt, plum, Math.abs(flank)**2 + face*.6*rise), ash,
         under * (1 - .52*face) * (.62 + .38*fade))
     }, { rings:18, steps:3, sockets:[...hips, ...shoulders] })
-  const cloth = ashCloth(h, w, x+f.ribs-.07)
+  const cloth = ashCloth(h, span, x+f.ribs-.07)
   const necklace: THREE.Vector3[] = []
 
   for (const [i,{ s, upper, lower, foot, toes }] of b.legs.entries()) {
-    const z = s*w*.66, k = h - thigh
+    const z = s*span*.66, k = h - thigh
     body.over(strand(root,hip,[link(upper,h,.099),link(lower,k,.134),link(foot,heel,.106),link(toes,sole+.071,.049)]))
     body.limb(hips[i], [[0,h-.049,z,w*.703,w*.512],
       [.003,h-.137,z,w*.697,w*.464],[.013,k+.124,z,.04+w*.18,.032+w*.15],
@@ -252,14 +252,15 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
         (_, top) => mix(soot, plum, .39+.26*top),8,1)
     }
   }
-  for (const [i,{ s, upper, lower, foot, fingers, thumb }] of b.hands.entries()) {
-    const z = s*w, u = y-.085, wrist = u-2*a
-    body.over(strand(root, ribs, [link(upper,u+.04,.078),link(lower,u-a,.095),link(foot,wrist,.066)]))
+  for (const [i,{ s, upper, lower, fold, foot, fingers, thumb }] of b.hands.entries()) {
+    const z = s*span, u = y-.085, wrist = u-2*a
+    body.over(strand(root, ribs, [link(upper,u+.04,.078),link(fold,u-a+.066,.061),link(lower,u-a-.066,.061),link(foot,wrist,.066)]))
     // A bowed outer ridge carries the weight of the gather. It tapers
     // into a narrow, flexible wrist above the broad thumb pad.
     body.limb(shoulders[i], [[x,u-.029,z,.081,.071],
       [x-.023,u-.113,z,.073,.064],[x-.038,u-.271,z,.061,.053],
-      [x-.034,u-a+.118,z,.044,.038],[x-.026,u-a,z,.073,.062],
+      [x-.027,u-a+.121,z,.047,.04],[x-.021,u-a+.061,z,.057,.052],
+      [x-.014,u-a,z,.064,.059],[x+.003,u-a-.062,z,.067,.055],
       [x+.022,u-a-.113,z,.078,.063],[x+.049,u-a-.226,z,.098,.06],
       [x+.036,wrist+.218,z,.061,.044],[x,wrist+.073,z,.032,.028],
       [x,wrist,z,.039,.033],[x,wrist-.054,z,.056,.031]],

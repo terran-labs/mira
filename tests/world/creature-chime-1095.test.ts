@@ -2,7 +2,20 @@ import { Matrix4, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { createChime } from '../../src/world/creatures/obsidianFauna/chime'
-
+      // The glow must not jump from the breast to the bell at a level change.
+      // The instrument, unlike the pipe, sounds with a closed jaw.
+      const onset = [Infinity,Infinity,Infinity]
+      for (let i = 0; i <= 45; i++) {
+        expect(c.pose('sing',i%3,i/10)).toBeLessThan(.001)
+        expect(c.bones.jaw.rotation.z).toBeCloseTo(0)
+        for (let k = 0; k < 3; k++) {
+          if (c.response.getComponent(k) > 0) onset[k] = Math.min(onset[k],i)
+        }
+      }
+      expect(onset[0]).toBeLessThan(onset[1])
+      expect(onset[1]).toBeLessThan(onset[2])
+      expect(Number.isFinite(onset[2])).toBe(true)
+      expect(c.response.length()).toBeCloseTo(0)
 describe('Chime', () => {
   it.each([false, true])('keeps both grips and planted soles through detail changes (mobile %s)', mobile => {
     const c = createChime(mobile)

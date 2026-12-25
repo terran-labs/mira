@@ -1,6 +1,8 @@
 /** One procedurally woven and scaled skin. The only light beneath it follows
  * the paired channels from the ribs to the hollow of the sounding crest. */
 import * as THREE from 'three/webgpu'
+import { mix, smoothstep, texture as sample, uniform, uv, vec3 } from 'three/tsl'
+import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { scenery, smooth } from '../worldFauna/sculpt'
 import { useAnimalLight } from '../worldFauna/coatLight'
@@ -115,21 +117,28 @@ function texture(buffer: Uint8Array) {
 export function chimeSurface(mobile: boolean) {
   pixels ??= atlas()
   const map = texture(pixels.skin), glow = texture(pixels.light)
-  const base = { vertexColors: true, map, emissive: 0xffffff, emissiveMap: glow }
+  // The far mesh combines both materials. Locate the resonating part in
+  // the atlas so a change of detail cannot change the timing of a breath.
+  const response = uniform(new THREE.Vector3())
+  const body = mix(response.x, response.y, smoothstep(.34,.53,uv().x))
+  const power = mix(body, response.z, smoothstep(.492,.51,uv().y))
+  const emission = skipInNormalsPrePass(sample(glow).rgb.mul(power), vec3(0))
+  const base = { vertexColors: true, map, emissiveMap: glow }
   const fur = scenery(new THREE.MeshStandardNodeMaterial({
     ...base, name: 'Ash and scales', roughness: .61, bumpMap: mobile ? null : map, bumpScale: .00043,
   }), mobile)
   const polished = scenery(new THREE.MeshStandardNodeMaterial({
     ...base, name: 'Blown glass and crest', roughness: .23, transparent: true,
   }), mobile)
+  fur.emissiveNode = polished.emissiveNode = emission
   useAnimalLight(fur)
   useAnimalLight(polished)
   const palette = { fur, polished, dispose() { fur.dispose(); polished.dispose() } }
   return {
     palette,
-    breath(strength: number) {
-      fur.emissiveIntensity = .048 + .79 * strength
-      polished.emissiveIntensity = .048 + 1.38 * strength
+    response: response.value,
+    breath(breast: number, throat: number, bell: number) {
+      response.value.set(.92*breast, 1.12*throat, 1.48*bell)
     },
     dispose() {
       deferTextureDispose(map)
