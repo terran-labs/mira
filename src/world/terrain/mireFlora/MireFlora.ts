@@ -2,7 +2,6 @@ import { Frustum, Matrix4, type Mesh, type PerspectiveCamera, type Scene } from 
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import type { HeightSampler } from '../sampler'
-import type { TerrainMaterial } from '../material'
 import type { FloraWheels } from '../springFlora'
 import { LOOK_MIRE } from '../SucculentGroves'
 import type { createGrove, Site, Water } from './grove'
@@ -23,7 +22,6 @@ export class MireFlora implements System {
     private entered: () => boolean, private grottos: () => readonly Site[],
     private level: Water, private waves: Water, private sun: () => number,
     private world?: RAPIER.World,
-    private ground?: TerrainMaterial,
   ) {}
 
   get floraSprings() {
@@ -75,7 +73,7 @@ export class MireFlora implements System {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
-      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world, this.ground)
+      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world)
     }).catch(err => {
       if (revision === this.revision) {
         this.ready = true

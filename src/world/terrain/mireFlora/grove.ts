@@ -20,7 +20,6 @@ import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { grow, species, type Kind } from './flora'
 import { paintVeins, surface } from './surface'
-import type { TerrainMaterial } from '../material'
 import type { FloraWheels } from '../springFlora'
 import { lobeSites } from './lobeSites'
 import { lobeSurface } from './lobeSurface'
@@ -119,7 +118,7 @@ export const MIRE_LOD = registerLodKind({
 })
 
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
-  waves: Water = level, world?: RAPIER.World, ground?: TerrainMaterial) {
+  waves: Water = level, world?: RAPIER.World) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
   const size = sampler.data.size, atlas = paintVeins(802)
@@ -173,7 +172,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     x, y, z, radius: (kind === 'ripple' ? .74 : 1.1) * scale,
     height: (kind === 'ripple' ? 1.6 : 5.7) * scale,
   })), springPlants)
-  const cups = lobes.length ? lobeGrove(scene, lobes, size, lobeSurface(atlas, skin, ground, masked), { field: new LodField(MIRE_LOD, lobes.length), masked }, physics.floraSprings) : null
+  const cups = lobes.length ? lobeGrove(scene, lobes, size, lobeSurface(atlas, skin, masked), { field: new LodField(MIRE_LOD, lobes.length), masked }, physics.floraSprings) : null
   const CELL = 32
   const cellsPerSide = Math.max(1, Math.round(size / CELL))
   const half = size * 0.5
