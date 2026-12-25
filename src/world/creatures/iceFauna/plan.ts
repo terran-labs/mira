@@ -448,7 +448,7 @@ function byBreathingHole(world: IceWorld, files: PenguinFile[], crossings: reado
       const a: [number, number] = [x + nx*4.5, z + nz*4.5]
       const b: [number, number] = [x + nx*9.5, z + nz*9.5]
       const free = (px: number, pz: number, gap: number) => {
-        const u = wrapDelta(px - a[0], size), v = wrapDelta(pz - a[1], size)
+        const u = wrapDelta(a[0], px, size), v = wrapDelta(a[1], pz, size)
         return u*u + v*v > gap*gap
       }
       // Reserve both the queue and the walk to either bank, and the

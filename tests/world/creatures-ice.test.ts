@@ -25,7 +25,7 @@ import { materials } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { buildPenguin, buildSeal, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
 import { iceSkin } from '../../src/world/creatures/iceFauna/skin'
-import { crossingPenguinAt, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
+import { crossingPenguinAt, planLeadCrossings, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, PENGUIN_WALK, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from '../../src/world/creatures/iceFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
@@ -240,6 +240,11 @@ describe('the Glacial cast belongs on Glacial', () => {
     }
     const blocked = planIce({ ...ice, clear: (_x, z) => Math.abs(z) > 15 })
     expect(blocked.seals.some(s => s.haulOut)).toBe(false)
+    const crossings = planLeadCrossings(ice, leads)
+    expect(crossings).toHaveLength(1)
+    // The penguins have the only crossing, including its image over the seam.
+    for (const crossing of crossings) crossing.mx += ice.size
+    expect(planIce(ice, crossings).seals.some(s => s.haulOut)).toBe(false)
   })
 
   it('keeps the gathering place dry when a crack misses the centreline and there is no scenery callback', () => {
