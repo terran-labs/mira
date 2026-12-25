@@ -1,6 +1,7 @@
 import { SpringFlora, mushroomShapes, type FloraWheels } from './springFlora'
 import { nearCavern } from './caves/cavernLayout'
 import { mushroomSpringUpgrade, scenerySpringPhysics } from '../../../shared/previewParams'
+import { smallMushroom } from './mushroomContact'
 import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
 import { mushroomBendNode } from './mushroomBendNode'
 import { forestOccupancy } from './forest'
@@ -51,6 +52,7 @@ import {
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { defineParam } from '../../../shared/params'
+import { wrapDelta } from '../../../shared/wrap'
 import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -62,7 +64,7 @@ import { solidGeometry } from './BenthicReef'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
-import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, type GrottoContactProfile } from './grottoShapes'
+import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, grottoStemRadius, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -341,6 +343,20 @@ fn grottoGillTermF16(outIn: f32, wavyIn: f32) -> f32 {
 }
 `)
 
+/** Whether the stem of a mushroom grown enough to stand against a car is within `r` metres of the place, level. */
+export function grottoWithin(sites: readonly GrottoSite[], world: { size: number; seed: number }, x: number, z: number, r: number): boolean {
+  for (const site of sites) {
+    const girth = GROTTO_SPECIES[site.species].girth
+    for (const plant of site.plants) {
+      if (smallMushroom(plant)) continue
+      // No build's stem is a metre wide at size 1, so most are out of reach without working theirs out.
+      const off = Math.hypot(wrapDelta(x, plant.x, world.size), wrapDelta(z, plant.z, world.size)), wide = plant.scale * girth
+      if (off < r + wide && off < r + wide * grottoStemRadius(site.style, plant.variant, world.seed)) return true
+    }
+  }
+  return false
+}
+
 export class Grottos implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.02 })
@@ -397,6 +413,8 @@ export class Grottos implements System {
   footprints?: SceneryOccupancy
   /** Placed grotto stand positions for minimap exploration markers (#557). */
   grottoSites(): readonly GrottoSite[] { return this.sites }
+  /** Whether a mushroom's stem stands within `r` metres of the place, level. A stand gets its colliders only when somebody is near it, so its plan is asked. */
+  solidWithin(x: number, z: number, r: number): boolean { return grottoWithin(this.sites, this.sampler.data, x, z, r) }
   private builtUpgrade = NaN
   private builtSpring = NaN
   private builtTreatment = NaN
