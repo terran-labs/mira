@@ -113,6 +113,13 @@ const origins = new WeakMap<object, readonly unknown[]>()
 /** The list one of these was made from: every rock the world was made with, for what is laid round them. */
 export const asLaid = <R>(rocks: readonly R[]): readonly R[] => (origins.get(rocks) as readonly R[] | undefined) ?? rocks
 
+/** Some of such a list, which still knows the rocks it was made from. */
+export function someOf<R>(rocks: readonly R[], which: (rock: R) => boolean): R[] {
+  const out = rocks.filter(which), laid = asLaid(rocks)
+  if (laid !== rocks) origins.set(out, laid.filter(which))
+  return out
+}
+
 /**
  * Rocks laid on the made world, as shaped ground now holds them. One rides up only where all of its
  * ground rose, and sinks once more than `bury` metres of its foot would show, so none ever hangs over

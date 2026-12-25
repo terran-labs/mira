@@ -689,9 +689,10 @@ export function* vetPlanSteps(plan: WhaleSharkPlan, step = 2): Generator<undefin
   const unsound = new Set<number>()
   for (let fi = 0; fi < plan.families.length; fi++) {
     const fam = plan.families[fi]
+    let sound = false
     for (let pass = 0; pass < 4; pass++) {
       const bad = yield* firstFaultSteps(plan, fi, step, pose)
-      if (!bad) break
+      if (!bad) { sound = true; break }
       if (bad.event) fam.events = fam.events.filter(e => e !== bad.event)
       else if (bad.leg) {
         bad.leg.ringR *= 0.6
@@ -702,7 +703,8 @@ export function* vetPlanSteps(plan: WhaleSharkPlan, step = 2): Generator<undefin
         }
       } else break
     }
-    if (yield* firstFaultSteps(plan, fi, step, pose)) unsound.add(fi)
+    // A sound one has just been followed through its whole cycle, and nothing has changed since (#1113).
+    if (!sound && (yield* firstFaultSteps(plan, fi, step, pose))) unsound.add(fi)
   }
   if (!unsound.size) return plan
   // A family that still leaves its water is not drawn at all: a shark is never shown over land.

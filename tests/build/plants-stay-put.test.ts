@@ -31,7 +31,9 @@ import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
 import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { plantKnobAprons } from '../../src/world/terrain/alpineCliffs/meadow'
 import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
+import { someOf } from '../../src/world/terrain/madeGround'
 import { buildLakeFloorLayout } from '../../src/world/terrain/LakeFloorScenery'
 import { plantBankStones } from '../../src/world/terrain/LavaBankRocks'
 import { waterRiverLines } from '../../src/world/water/falls'
@@ -81,7 +83,8 @@ function planted(data: TerrainData): Named {
     'space crabs': buildSpaceCrabLayout(data, sea, 1).map(c => ({ ...c, x: c.homeX, z: c.homeZ })),
     'mars rocks': plantMarsRocks(data, s),
     'glacial boulders': erratics,
-    outcrops, cliffs, talus: cliffs.length ? plantTalus(data, s, cliffs) : [],
+    outcrops, cliffs, talus: cliffs.length ? plantTalus(data, s, someOf(cliffs, c => !c.variant)) : [],
+    'knob scree': plantKnobAprons(data, s, someOf(cliffs, c => !!c.variant)),
     'shore stones': plantShoreBoulders(data, s, erratics),
     'lake logs': lake.logs.map(l => ({ x: l.start.x, y: l.start.y, z: l.start.z, yaw: l.roll, scale: l.length, kind: l.kind })),
     'beaver lodges': lake.lodges.map(l => ({ ...l.anchor.lodgeCenter, yaw: l.outX })), 'lake bubbles': lake.bubbles,
@@ -168,7 +171,7 @@ function waterside(d: TerrainData, all: Named): Work[] {
 }
 
 /** What the waterside case is there to watch: a world without them would pass by having nothing to turn over. */
-const WATCHED: Record<string, readonly string[]> = { alpine: ['lake logs', 'beaver lodges', 'cliffs', 'herd homes'], volcanic: ['lava stones'] }
+const WATCHED: Record<string, readonly string[]> = { alpine: ['lake logs', 'beaver lodges', 'cliffs', 'knob scree', 'herd homes'], volcanic: ['lava stones'] }
 
 describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
   // The world somebody starting one today gets: Alpine's lakes, cliffs and herds are in no older one.

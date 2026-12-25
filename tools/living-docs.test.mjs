@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { axisTable, fill, levelsTable, presetsTable, problems, PRODUCTION_CHECK_TOOLS, releaseChecksTable, testLimitsTable } from './living-docs.mjs'
-import { CAVE_REPORT_TIMEOUT_S, MIN_PRODUCTION_TIMEOUT_S, REQUIRED_BETA_CHECKS, REQUIRED_PRODUCTION_CHECKS, TIER_TIMEOUT_DEFAULTS } from './release-tiers.mjs'
+import { BROWSER_CORE_TIMEOUT_S, CAVE_REPORT_TIMEOUT_S, MIN_PRODUCTION_TIMEOUT_S, REQUIRED_BETA_CHECKS, REQUIRED_PRODUCTION_CHECKS, SWEEPS_TIMEOUT_S, TIER_TIMEOUT_DEFAULTS } from './release-tiers.mjs'
 
 // The tier runner's own source: the generators read it as text, the tests compare with its exports.
 const tiersSource = readFileSync(new URL('./release-tiers.mjs', import.meta.url), 'utf8')
@@ -68,7 +68,9 @@ test('the limits table reads the test timeout and the tier limits, and fails lou
   assert.match(table, new RegExp(`\\| Beta tier, whole job \\| ${TIER_TIMEOUT_DEFAULTS.beta} \\|`))
   assert.match(table, new RegExp(`\\| Production tier, whole job \\| ${TIER_TIMEOUT_DEFAULTS.production} \\|`))
   assert.match(table, new RegExp(`accepts \\| ${MIN_PRODUCTION_TIMEOUT_S} \\|`))
-  assert.match(table, new RegExp(`never a verdict\\) \\| ${CAVE_REPORT_TIMEOUT_S} \\|`))
+  assert.match(table, new RegExp(`at the beta cut \\| ${BROWSER_CORE_TIMEOUT_S} \\|`))
+  assert.match(table, new RegExp(`Long sweeps [^|]*\\| ${SWEEPS_TIMEOUT_S} \\|`))
+  assert.match(table, new RegExp(`Cave drive report \\(a report, never a verdict\\) \\| ${CAVE_REPORT_TIMEOUT_S} \\|`))
   assert.throws(() => testLimitsTable('export default {}', tiersSource), /testTimeout not found/)
   assert.throws(() => testLimitsTable(config, tiersSource.replace('MIN_PRODUCTION_TIMEOUT_S = ', 'MIN_PRODUCTION_TIMEOUT_S: number = Number(')), /MIN_PRODUCTION_TIMEOUT_S not found/)
 })
