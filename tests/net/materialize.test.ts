@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { BOT_ID_BASE } from '../../shared/protocol'
 import { NetClient } from '../../src/net'
 
 // Exercise the real network entry points without constructing a renderer or opening sockets.
@@ -57,6 +58,27 @@ describe('materialize hold in networking', () => {
     net.placeArrivalAfterWelcome()
     expect(order).toEqual(['fresh', 'place'])
     expect(net.arrivalPlacementPending).toBe(false)
+  })
+
+  it('lands clear of a player and a bot it has heard from but does not draw yet (#1197)', () => {
+    const { net } = fixture()
+    const pad = { x: 100, y: 2, z: 100 }, place = vi.fn(() => pad)
+    const heard = (p: number[]) => ({ buffer: { newest: { p } }, vehicle: { body: { translation: () => ({ x: 0, y: 0, z: 0 }) } } })
+    Object.assign(net, {
+      arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map(),
+      remotes: new Map([[2, heard([100, 2, 100])], [BOT_ID_BASE, heard([107, 2, 100])]]),
+      arrivals: { isWaiting: () => true },
+      ctx: {
+        ...net.ctx, terrain: { materializationPoint: () => ({ position: { ...pad, clone: () => pad }, heading: 0 }) },
+        restoreArrivalPose: () => false, onFreshArrival: () => {},
+      },
+      placePlayerAtMaterialization: place,
+    })
+    net.placeArrivalAfterWelcome()
+    expect(place).toHaveBeenCalledWith(expect.anything(), [
+      { x: 100, y: 2, z: 100, human: true },
+      { x: 107, y: 2, z: 100, human: false },
+    ])
   })
 
   it('honors offline reload pose in finishArrivalPlacement and falls back to fresh spawn otherwise', () => {

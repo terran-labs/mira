@@ -2943,8 +2943,9 @@ export class NetClient implements System {
     const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
-      if (!this.shown(id)) continue
-      const p = r.vehicle.body.translation()
+      // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
+      const heard = this.shown(id) ? undefined : r.buffer.newest?.p
+      const p = heard ? { x: heard[0], y: heard[1], z: heard[2] } : r.vehicle.body.translation()
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
       occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
     }
