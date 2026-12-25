@@ -12,6 +12,9 @@ import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { meetReply, type MeetGround, type MeetReply } from '../creatures/meet'
+import { dayNow } from '../sky/dayCycle'
+import { sunWhere } from '../sky/sunWhere'
 import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
@@ -21,8 +24,11 @@ import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
+import { MORPH_START } from './clipmapGrid'
+import { MICRO_FADE_START } from './clipmapMicro'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
+import { geographyOf, type GeographyPlace } from '../guide/geography'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
@@ -88,7 +94,7 @@ import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
-import { materializationPointOf, spawnPointAt } from './spawn'
+import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { GoatTrails } from './goatTrails/GoatTrails'
 import { JointSlots } from './goatTrails/JointSlots'
@@ -292,14 +298,18 @@ export class ProceduralTerrain implements Terrain {
     this.jointSlots.update(this.game.camera)
   }
   private fauna?: CastHandle
+  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
+  private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   private refreshFauna(): void {
     this.fauna?.dispose()
     if (!hasCast(this.data)) {
+      this.faunaClear = undefined
       this.fauna = undefined
       return
     }
     const clear = openGround(this.data, [this.marsRocks, this.outcroppings, this.lakeFloor])
+    this.faunaClear = clear
     this.fauna = createCast({
       data: this.data,
       game: this.game,
@@ -310,6 +320,34 @@ export class ProceduralTerrain implements Terrain {
       grassy: (x, z) => this.surfaceAt(x, z) === 'grass',
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      drawnGround: {
+        heightAt: (x, z) => this.renderHeightAt(x, z),
+        patchAt: (x, z, radius, out) => {
+          const field = this.clip?.field
+          out.morph = 0
+          out.relief = field?.microGain.value ?? 0
+          out.spacing = this.data.cell
+          if (!field) return
+          const eye = field.eye.value
+          const d = Math.max(Math.abs(x - eye.x), Math.abs(z - eye.y))
+          let step = field.finest.value
+          // The relief fades before vertices start moving. A zero spacing
+          // means the patch straddles that transition and must track the eye.
+          const band = field.morphBand.value
+          while (step > 0 && step <= field.maxMorphStep.value) {
+            const fade = step === field.finest.value && field.microGain.value > 0 ? MORPH_START - MICRO_FADE_START : 0
+            const near = (d - radius) / step, far = (d + radius) / step
+            if (far < band.x - fade - 2) break
+            if (near <= band.y + 3) {
+              out.spacing = 0
+              out.morph = smoothstep(band.x - 2, band.x - 1, far) * smoothstep(band.y + 3, band.y + 2, near)
+              return
+            }
+            step *= 2
+          }
+          out.spacing = step
+        },
+      },
     })
     // Before the cover replants, so the grass leaves the new trails bare in one pass.
     this.goatTrails?.update(this.fauna?.goats(), this.game.camera)
@@ -695,14 +733,7 @@ export class ProceduralTerrain implements Terrain {
       }
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
-      // A preset or a late-join snapshot sets several values at once: regenerate once.
-      if (this.pending) return
-      this.pending = true
-      queueMicrotask(() => {
-        this.pending = false
-        if (this.staged) this.regenerateStaged()
-        else this.regenerate()
-      })
+      this.queueRebuild()
     })
     this.unsubscribeSeaLevel = onSeaSettled(() => {
       this.waterLevelMapVersion = -1
@@ -1115,8 +1146,8 @@ export class ProceduralTerrain implements Terrain {
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
   private built: Promise<void> = Promise.resolve()
-  /** True when no staged rebuild is in progress. */
-  get ready(): boolean { return this.building === 0 }
+  /** True when the ground is the one in the parameters: no rebuild is queued or in progress. */
+  get ready(): boolean { return this.building === 0 && !this.pending }
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
   whenReady(): Promise<void> { return this.built }
 
@@ -1224,6 +1255,17 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     void runSliced(steps(), 3).catch(error => { console.warn('Sky access build failed', error) })
+  }
+
+  /** A preset or a late-join snapshot sets several values at once: regenerate once, when they are all in. */
+  private queueRebuild(): void {
+    if (this.pending) return
+    this.pending = true
+    queueMicrotask(() => {
+      this.pending = false
+      if (this.staged) this.regenerateStaged()
+      else this.regenerate()
+    })
   }
 
   regenerate(): void {
@@ -2054,9 +2096,44 @@ export class ProceduralTerrain implements Terrain {
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
   }
 
+  arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
+
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
+  }
+
+  /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
+  meetStart(animal: string, aspect?: number): MeetReply | undefined {
+    return meetReply(animal, t => this.fauna?.glacial?.whereabouts?.(animal, t), dayNow(), this.meetGround(), aspect)
+  }
+
+  /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */
+  meetWhere(animal: string): { x: number; y: number; z: number } | undefined { return this.fauna?.glacial?.whereabouts?.(animal, dayNow()) }
+
+  /**
+   * False where anything solid this terrain keeps a list of stands within `r` of the place: what the animals plan round, every
+   * colliding stem at the girth of its collider, and the piers of arches, caves and buildings. A start clear by the animals'
+   * list alone stood inside the flared foot of a Glacial ice tree, and the buggy was thrown out of it (24 December 2026).
+   */
+  meetClear(x: number, z: number, r: number): boolean {
+    if (this.faunaClear?.(x, z, r) === false) return false
+    const size = this.wrapSize
+    const within = (ox: number, oz: number, radius: number) =>
+      Math.hypot(size ? wrapDelta(x, ox, size) : ox - x, size ? wrapDelta(z, oz, size) : oz - z) < r + radius
+    let open = true
+    this.forEachSolidObstacleNear(x, z, r, (ox, oz, radius) => { if (open && within(ox, oz, radius)) open = false })
+    return open && !this.staticObstacles().some(o => !o.airOnly && within(o.x, o.z, o.radius))
+  }
+
+  /** What a link's start asks of this world: its own answers, nothing kept. */
+  private meetGround(): MeetGround {
+    const up = new THREE.Vector3()
+    return {
+      heightAt: (x, z) => this.heightAt(x, z), liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava', upAt: (x, z) => this.normalAt(x, z, up).y,
+      clear: (x, z, r) => this.meetClear(x, z, r), size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
+    }
   }
 
   thermalVentSites() { return this.seabed.sites }
@@ -2102,6 +2179,20 @@ export class ProceduralTerrain implements Terrain {
 
   mapSanctum(cave: CavernPlacement): { x: number; z: number } | null {
     return grottoEasterEggPlacement(cave)
+  }
+
+  private geographyCache: readonly GeographyPlace[] = []
+  private geographyKey = ''
+  geography(): readonly GeographyPlace[] {
+    // The sea decides which peaks are islands and which are drowned; whole metres are enough.
+    const wet = this.data.settings.dry <= 0
+    const key = `${this.version}:${wet ? Math.round(seaLevel()) : 'dry'}:${worldSeaKind.value}`
+    if (key !== this.geographyKey) {
+      this.geographyKey = key
+      const liquid = this.data.settings.kind === KIND_VOLCANIC || (wet && (worldSeaKind.value as number) === 0) ? 'lava' : wet || this.data.inlandLakes?.length ? 'water' : null
+      this.geographyCache = geographyOf({ data: this.data, heightAt: (x, z) => this.sampler.heightAt(x, z), sea: wet ? seaLevel() : -Infinity, liquid })
+    }
+    return this.geographyCache
   }
 
   landmarks(): readonly TerrainLandmark[] {

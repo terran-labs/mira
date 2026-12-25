@@ -449,6 +449,14 @@ describe('limbs that grow out of the body', () => {
     one.herd.dispose()
   })
 
+  it('keeps no point that no face uses', () => {
+    for (const mobile of [false, true]) {
+      const one = bare(mobile, true)
+      for (const { name, geometry } of one.meshes) expect(new Set(geometry.index!.array).size, name).toBe(geometry.attributes.position.count)
+      one.herd.dispose()
+    }
+  })
+
   it('closes a socket no limb was given', () => {
     const one = bare(false, false)
     for (const mesh of one.meshes) expect(open(mesh), mesh.name).toBe(0)
@@ -456,8 +464,14 @@ describe('limbs that grow out of the body', () => {
   })
 
   it('stands every section upright when asked, however the line turns', () => {
-    const one = bare(false, false, [0, 1, 0]), { position } = one.meshes[0].geometry.attributes
-    for (let ring = 0; ring < 20; ring++) for (let k = 1; k <= 22; k++) expect(position.getX(ring * 23 + k)).toBeCloseTo(position.getX(ring * 23), 5)
+    const one = bare(false, false, [0, 1, 0]), { position, uv } = one.meshes[0].geometry.attributes, rings = new Map<number, number>()
+    // Every point of a section has the same way along the coat.
+    for (let i = 0; i < position.count; i++) {
+      const way = uv.getX(i)
+      if (rings.has(way)) expect(position.getX(i)).toBeCloseTo(rings.get(way)!, 5)
+      else rings.set(way, position.getX(i))
+    }
+    expect(rings.size).toBe(21)
     one.herd.dispose()
   })
 })

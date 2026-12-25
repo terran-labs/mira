@@ -1,17 +1,27 @@
 import * as THREE from 'three/webgpu'
-import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
+import { createGlacialResidents, GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
+import { createWorldFauna } from '../../src/world/creatures/worldFauna'
 import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
 import { levelsForProfile } from '../../src/core/quality'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
+import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_ASIDE, type CreatureEvent, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { roomSeconds } from '../../src/core/clock'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { createYetiSpeechCue, yetiSpeechAt } from '../../src/world/yetiCamp/language/timing'
 import { wrapDelta } from '../../shared/wrap'
-import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { proposeCreatureTrip, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { reachable, surveyResidents, type ResidentSurvey } from '../../src/world/creatures/glacialFauna/habitat'
 import { planResidents, Residents, type Resident, type ResidentPlans } from '../../src/world/creatures/glacialFauna/residents'
+import { gatheringAt } from '../../src/world/creatures/glacialFauna/yetiLife'
+import { campRound } from '../../src/world/creatures/glacialFauna/yetiRound'
+import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
+import { planStepAside } from '../../src/world/creatures/visit'
 import type { WorldPerson } from '../../src/world/people'
+import { hourWhere } from '../../src/world/sky/hourWhere'
+import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
@@ -104,6 +114,144 @@ describe('Glacial residents (#1012)', () => {
     } finally { handle.dispose() }
   })
 
+  it('walks to the fire before dusk, keeps the parking space clear and sits together overnight', () => {
+    const { gathering, campRest: rest, yetiPlan: plan, yeti } = plans
+    if (!gathering || !rest || !yeti) {
+      const site = gatheringAt(data.seed, yeti, survey.worldAt(false), data)
+      if (!site || !yeti) throw Error('No safe camp site for the Glacial family')
+      campRound(yeti, site, data.size, reason => { throw Error(reason) })
+      throw Error('A camp site was found but the resident plan has no round')
+    }
+    const { hearth, parking: parked, seats } = gathering, group = plan.groups[0]
+    const ground = (x: number, z: number) => sampler.heightAt(x, z)
+    const time = group.cycle + (rest.arrive + rest.leave) / 2 - group.phase
+    const residents = new Residents(plans, sampler, data.size)
+    const buggy = { ...parked, y: ground(parked.x, parked.z), id: 8 }
+    residents.watch([buggy], time - 15, STEP)
+    const hour = hourWhere(yeti.x, data.size, time)
+    expect(hour >= 17 || hour <= 7).toBe(true)
+    let gap = Infinity, fire = Infinity
+    for (const one of residents.yeti) {
+      const { index, member, pose } = one, seat = seats[index]
+      const radius = member.spec.scale * member.spec.species.radius
+      for (const leg of member.legs) for (let i = 0; i < leg.path.n; i++) {
+        const x = leg.path.x[i], z = leg.path.z[i]
+        gap = Math.min(gap, apart(x, z, parked.x, parked.z) - radius)
+        fire = Math.min(fire, apart(x, z, hearth.x, hearth.z) - radius)
+      }
+      residents.advance(one, time, time, [buggy], [buggy])
+      expect(one.trip).toBeUndefined()
+      expect(pose.moving).toBe(false)
+      expect(apart(pose.x, pose.z, seat.x, seat.z)).toBeLessThan(.01)
+      expect(pose.hx * seat.hx + pose.hz * seat.hz).toBeGreaterThan(.99)
+      expect(member.legs.some(l => !l.still)).toBe(true)
+    }
+    console.info('Glacial family rest', { seed: data.seed, hour, time, cycle: group.cycle, phase: group.phase, rest, gap, fire })
+    expect(gap).toBeGreaterThanOrEqual(3.3)
+    expect(fire).toBeGreaterThanOrEqual(1.6)
+    residents.dispose()
+  })
+
+  it('holds the family at the fire on a stopped evening and resumes the round in daylight', () => {
+    const { gathering, yeti, syncCamp } = plans
+    if (!yeti || !gathering || !syncCamp) throw Error('The Glacial family has no route to camp')
+    const day = sunDayLength.value, hour = sunTimeOfDay.value
+    const residents = new Residents(plans, sampler, data.size)
+    try {
+      sunDayLength.value = 0
+      const shift = hourWhere(yeti.x, data.size, BASE) - hour
+      sunTimeOfDay.value = (19 - shift + 24) % 24
+      syncCamp()
+      for (const t of [BASE, BASE + 813]) for (const one of residents.yeti) {
+        residents.advance(one, t, t, [], [])
+        const seat = gathering.seats[one.index]
+        expect(apart(one.pose.x, one.pose.z, seat.x, seat.z)).toBeLessThan(.01)
+        expect(one.pose.rest).toBe(1)
+      }
+      sunTimeOfDay.value = (12 - shift + 24) % 24
+      syncCamp()
+      for (const one of residents.yeti) expect(one.member.legs.some(l => !l.still)).toBe(true)
+    } finally {
+      sunDayLength.value = day
+      sunTimeOfDay.value = hour
+      syncCamp()
+      residents.dispose()
+    }
+  })
+
+  it('locates the elder for a daylight link before the first frame after a stopped night', () => {
+    const { yeti, gathering } = plans
+    if (!yeti || !gathering) throw Error('The Glacial family has no route to camp')
+    const day = sunDayLength.value, hour = sunTimeOfDay.value
+    const camera = new THREE.PerspectiveCamera()
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: ReturnType<typeof createGlacialResidents> | undefined
+    setDayClock(() => BASE)
+    try {
+      sunDayLength.value = 0
+      const shift = hourWhere(yeti.x, data.size, BASE) - hour
+      sunTimeOfDay.value = (19 - shift + 24) % 24
+      family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 })
+      const seat = gathering.seats[0]
+      const night = family.whereabouts!('yeti', BASE)!
+      expect(apart(night.x, night.z, seat.x, seat.z)).toBeLessThan(.01)
+
+      // The link changes the sun and asks again before the family has drawn a single daylight frame.
+      sunTimeOfDay.value = (10 - shift + 24) % 24
+      const start = family.whereabouts!('yeti', BASE)!
+      camera.position.set(gathering.parking.x, gathering.hearth.y + 2, gathering.parking.z)
+      family.update(1)
+      const elder = family.residents.yeti[0].pose
+      expect(family.shownSeconds).toBe(BASE)
+      expect(apart(elder.x, elder.z, seat.x, seat.z)).toBeGreaterThan(.01)
+      expect(apart(start.x, start.z, elder.x, elder.z)).toBeLessThan(.01)
+    } finally {
+      family?.dispose()
+      sunDayLength.value = day
+      sunTimeOfDay.value = hour
+      setDayClock(roomSeconds)
+    }
+  })
+
+  it('keeps the speaker and the visible mouth together at the parked vehicle, even on a paused redraw', () => {
+    const { gathering, campRest, yeti } = plans
+    if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
+    const { seed, phase, parking, hearth } = gathering
+    const { group } = yeti
+    let clock = group.cycle + (campRest.arrive + campRest.leave) / 2 - group.phase
+    const turn = createYetiSpeechCue()
+    clock += yetiSpeechAt(seed, clock + phase, turn).untilCall + .14
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(parking.x, hearth.y + 2, parking.z)
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: ReturnType<typeof createGlacialResidents> | undefined
+    setDayClock(() => clock)
+    try {
+      family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE]) as GlacialResidentsHandle
+      expect(game.scene.getObjectByName('Yeti camp')?.visible).toBe(true)
+      const mouth = new THREE.Vector3()
+      const speaker = family.speech
+      expect(speaker).toEqual(yetiSpeechAt(seed, clock + phase, turn))
+      expect(speaker!.voiceOpen).toBeGreaterThan(0)
+      expect(family.mouth(speaker!.speaker, mouth)).toBe(true)
+      const seat = gathering.seats[speaker!.speaker]
+      expect(apart(mouth.x, mouth.z, seat.x, seat.z)).toBeLessThan(1.5)
+      const frozen = mouth.clone(), time = family.shownSeconds
+      game.isPaused = true
+      clock += 10
+      family.update(1)
+      expect(family.shownSeconds).toBe(time)
+      expect(family.mouth(speaker!.speaker, mouth)).toBe(true)
+      expect(mouth.distanceTo(frozen)).toBeLessThan(1e-5)
+    } finally {
+      family?.dispose()
+      setDayClock(roomSeconds)
+    }
+    expect(game.scene.getObjectByName('Yeti camp')).toBeUndefined()
+  })
+
   it('uses both coats in front and never changes a visible coat as the camera turns and returns', () => {
     const camera = new THREE.PerspectiveCamera(60, 1)
     camera.position.y = 1.15
@@ -152,12 +300,159 @@ describe('Glacial residents (#1012)', () => {
     expect([...near('Medium')]).toEqual([family[1]])
   })
 
+  it('keeps the hands and head continuous when a detour is booked or a driver parks', () => {
+    const { gathering, campRest, yeti } = plans
+    if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
+    const { group } = yeti, { hearth, seats } = gathering
+    const start = group.cycle + (campRest.arrive + campRest.leave) / 2 - group.phase
+    let clock = start
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(hearth.x, hearth.y + 2, hearth.z)
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: ReturnType<typeof createGlacialResidents> | undefined
+    setDayClock(() => clock)
+    try {
+      family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 })
+      const old = family.residents.yeti.at(-1)!
+      const hand = family.group.getObjectByName('Old Yeti')!.getObjectByName('Left fingers')!
+      // Detached coat and eye meshes share the root's name prefix. Match
+      // the roots themselves, including both adolescents named Young Yeti.
+      const children = YETI_FAMILY.filter(m => m.age === 'young' || m.age === 'adolescent')
+      const roots = family.group.children.filter(body => body instanceof THREE.Group && children.some(m => m.name === body.name))
+      expect(roots).toHaveLength(children.length)
+      const young = roots.map(body => {
+        const head = body.getObjectByName('Skull')
+        if (!head) throw Error(`Missing skull on ${body.name}`)
+        return { head, facing: head.getWorldQuaternion(new THREE.Quaternion()) }
+      })
+      expect(young.length).toBeGreaterThan(0)
+      const p = new THREE.Vector3(), q = new THREE.Quaternion()
+      const last = hand.getWorldPosition(p.clone())
+      // Book and withdraw a real detour before the first foot moves. The
+      // palms should lower from the fire and return without a single cut.
+      const seat = seats[old.index]
+      for (let i = 0; !old.trip && i < 12; i++) {
+        const angle = i * Math.PI / 6
+        old.trip = planStepAside(old.plan.groups[old.group], old.index, seat, start + .5,
+          seat.x + 5 * Math.cos(angle), seat.z + 5 * Math.sin(angle), 60)
+      }
+      expect(old.trip).toBeDefined()
+      let handStep = 0, headStep = 0
+      for (let frame = 1; frame <= 300; frame++) {
+        if (frame === 16) old.trip = undefined
+        clock = start + frame / 60
+        family.update(frame / 60)
+        hand.getWorldPosition(p)
+        handStep = Math.max(handStep, p.distanceTo(last))
+        last.copy(p)
+        for (const { head, facing } of young) {
+          head.getWorldQuaternion(q)
+          headStep = Math.max(headStep, q.angleTo(facing))
+          facing.copy(q)
+        }
+      }
+      expect.soft(handStep).toBeLessThan(.05)
+      expect.soft(headStep).toBeLessThan(.08)
+    } finally {
+      family?.dispose()
+      setDayClock(roomSeconds)
+    }
+  })
+
   it('plans the same residents twice', () => {
     // Two clients plan from the seed alone. If they differ, players side by side see different Yeti.
     const again = planResidents(data, new HeightSampler(data))
     expect(again.yeti && [again.yeti.x, again.yeti.z]).toEqual(plans.yeti && [plans.yeti.x, plans.yeti.z])
     expect(again.yetiPlan.groups[0].stops).toEqual(plans.yetiPlan.groups[0].stops)
     expect(again.bearPlan.groups.map(g => g.stops)).toEqual(plans.bearPlan.groups.map(g => g.stops))
+  })
+
+  // Use the whole camp. Some seats have no clear route in a given direction.
+  function seatedFamily() {
+    const family = new Residents(plans, sampler, data.size)
+    const group = plans.yetiPlan.groups[0], rest = plans.campRest!
+    const start = group.cycle + (rest.arrive + rest.leave) / 2 - group.phase
+    for (const one of family.yeti) family.advance(one, start, start, [], [])
+    return { family, start }
+  }
+
+  it.each(['a circling car', 'two cars 25 seconds apart'])('settles smoothly after stepping aside for %s', traffic => {
+    const { family, start } = seatedFamily()
+    const ids = traffic === 'a circling car' ? [1] : [1, 2]
+    const dt = 1 / 60, drive = 42
+    const returned: number[] = [], firstTrips: string[] = []
+    for (const one of family.yeti) {
+      const { x, y, z } = one.pose
+      const cars = ids.map(id => ({ id: 2 * one.index + id, x, y, z }))
+      let largest = 0, finish = drive, end: number | undefined
+      for (let frame = 0; frame * dt < finish; frame++) {
+        const t = frame * dt, now = start + t
+        if (cars.length === 1) {
+          const angle = t * 8 / 5.5
+          cars[0].x = x + 5.5 * Math.cos(angle)
+          cars[0].z = z + 5.5 * Math.sin(angle)
+        } else {
+          for (const [i, car] of cars.entries()) {
+            car.x = x + 12 * (t - 3 - i * 25)
+            car.z = z + 4
+          }
+        }
+        const before = one.pose.rest, vehicles = t < drive ? cars : []
+        family.watch(vehicles, now, dt)
+        family.advance(one, now, now, vehicles, vehicles)
+        largest = Math.max(largest, Math.abs(one.pose.rest - before))
+        // A late first step can still be on the way home when the driver leaves.
+        if (t < drive && one.trip && !one.trip.gaze) {
+          if (end === undefined) firstTrips.push(`${one.index} at ${(one.trip.start - start).toFixed(2)} to ${(one.trip.end - start).toFixed(2)} s`)
+          end = one.trip.end
+          finish = Math.max(finish, end - start + 2)
+        }
+      }
+      expect(largest, `Yeti ${one.index} snapped into or out of its seat`).toBeLessThan(.05)
+      if (end === undefined) continue
+      expect(one.tripEnd, `Yeti ${one.index} finished its last step aside`).toBe(end)
+      returned.push(one.index)
+    }
+    console.info('Yeti steps aside', { traffic, count: returned.length, firstTrips })
+    expect(returned.length, 'a Yeti stepped aside and returned').toBeGreaterThan(0)
+    family.dispose()
+  })
+
+  it.each([.2, .8, 1.4])('keeps the return pose when the room announces another trip %s seconds into a sit', delay => {
+    const { family, start } = seatedFamily()
+    const sent: CreatureEvent[] = []
+    setCreatureRoom({ active: () => true, speaksFor: () => true, send: e => sent.push(e) })
+    const accepted: number[] = [], alternate: number[] = []
+    for (const one of family.yeti) {
+      const { x, z } = one.pose
+      // Only a proposal that the room can relay can interrupt the return.
+      for (let i = 0; !sent.length && i < 12; i++) {
+        const angle = i * Math.PI / 6
+        proposeCreatureTrip(one.plan, one.planKey, one.group, one.index, CREATURE_ASIDE, start,
+          x + 5 * Math.cos(angle), z + 5 * Math.sin(angle), 2)
+        if (i && sent.length) alternate.push(one.index)
+      }
+      const next = sent.pop()
+      if (!next) continue
+      one.tripEnd = next.start - delay
+      const t = next.start - 1 / 60
+      family.advance(one, t, t, [], [])
+      const sitting = one.pose.rest
+      expect(sitting).toBeGreaterThan(0)
+      expect(sitting).toBeLessThan(1)
+      receiveCreatureEvent(next)
+      family.advance(one, t, t, [], [])
+      expect(one.trip?.start).toBe(next.start)
+      expect(one.pose.rest).toBeCloseTo(sitting)
+      family.advance(one, next.start, next.start, [], [])
+      expect(one.visiting).toBeGreaterThanOrEqual(0)
+      expect(Math.abs(one.pose.rest - sitting)).toBeLessThan(.05)
+      accepted.push(one.index)
+    }
+    console.info('Yeti room trips', { delay, count: accepted.length, accepted, alternate })
+    expect(accepted.length, 'a Yeti took the next step aside').toBeGreaterThan(0)
+    family.dispose()
   })
 
   it('a vehicle driven at each of them never makes one hurry, bolt or leave its ground', () => {
@@ -186,7 +481,7 @@ describe('Glacial residents (#1012)', () => {
         const car: WorldPerson = { id: 7, x: alone.x + Math.cos(bearing) * RUN_UP, y: 0, z: alone.z + Math.sin(bearing) * RUN_UP }
         const vehicles = [car]
         let hx = -Math.cos(bearing), hz = -Math.sin(bearing), through = false
-        let px = NaN, pz = NaN, py = NaN
+        let px = NaN, pz = NaN, py = NaN, lastSit = NaN
         charges++
         for (let t = 0; t < 24; t += STEP) {
           const shown = from + t
@@ -194,6 +489,13 @@ describe('Glacial residents (#1012)', () => {
           for (const each of group) residents.advance(each, shown, shown, [], vehicles)
           const { pose } = one
           expect(Number.isFinite(pose.x + pose.y + pose.z + pose.hx + pose.hz), 'a finite pose').toBe(true)
+          // An elder sits to graze or rest. Dropping either weight in one
+          // frame used to throw the whole body up when a vehicle passed.
+          if (one.kind === 'yeti') {
+            const sit = Math.max(pose.graze, pose.rest)
+            if (Math.abs(sit - lastSit) > .5) throw Error(`Yeti ${one.index} snapped out of or into a sit at ${shown}`)
+            lastSit = sit
+          }
           if (one.trip) asides++
           const y = one.ground(pose.x, pose.z)
           if (Number.isFinite(px)) {
@@ -255,9 +557,10 @@ describe('Glacial residents (#1012)', () => {
     for (const home of [plans.yeti, ...plans.bears]) {
       if (!home) continue
       const lead = home.group.members[0]
-      const leadPace = Math.max(...lead.legs.map(leg => leg.speed))
+      // A turn's path length counts heading samples, not metres walked.
+      const leadPace = Math.max(...lead.legs.filter(l => !l.still).map(leg => leg.speed))
       for (const member of home.group.members) {
-        for (const leg of member.legs) expect(leg.speed).toBeLessThanOrEqual(leadPace * 1.25 + .05)
+        for (const leg of member.legs) if (!leg.still) expect(leg.speed).toBeLessThanOrEqual(leadPace * 1.25 + .05)
       }
     }
   })

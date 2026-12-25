@@ -1,11 +1,12 @@
 import * as THREE from 'three/webgpu'
-import { placeOf } from '../chain'
+import { limitTurn, placeOf } from '../chain'
 import type { CreaturePose, CreatureGround } from '../pose'
 import { padTurn, solveLimb } from '../rig'
 import { smooth } from '../worldFauna/sculpt'
 import type { LegSpec } from '../plan'
 import type { YetiLook } from './yeti'
 import type { YetiSkeleton } from './yetiSkeleton'
+import type { YetiCue } from './yetiLife'
 
 const V = THREE.Vector3
 const at = new V(), fingers = new V(), palm = new V(), pole = new V()
@@ -17,22 +18,33 @@ export function palmPad(b: YetiSkeleton, out: THREE.Vector3) {
 }
 
 const pad = new V(), reached = new V(), allowed = new THREE.Quaternion()
+const roll = new THREE.Quaternion(), longAxis = new V(0, 1, 0)
+const wristLimit = 2.45
 type Arm = YetiSkeleton['arms'][number]
 
 /** Fade into the solve from the current gesture. Never move the joint at the top of the arm. */
 export function hold(b: YetiSkeleton, arm: Arm, goal: THREE.Vector3, facing: THREE.Quaternion,
-  elbow: THREE.Vector3, weight: number) {
+  elbow: THREE.Vector3, weight: number, pronation = 0) {
   const { upper, lower, foot } = arm
   if (weight < 1) {
     saved[0].copy(upper.quaternion)
     saved[1].copy(lower.quaternion)
     saved[2].copy(foot.quaternion)
   }
-  const target = { at: goal, turn: facing, pad: palmPad(b, pad), pole: elbow, limit: 2.45 }
+  const target = { at: goal, turn: facing, pad: palmPad(b, pad), pole: elbow, limit: pronation ? undefined : wristLimit }
   let missed = solveLimb(arm, b.root, b.spec, target)
+  if (pronation) {
+    // The elbow plane fixes the forearm's bend but leaves its long axis free.
+    // Roll it before limiting the wrist, or a palm warming by the fire can
+    // pass through a half turn and hit the opposite stop in one frame.
+    roll.setFromAxisAngle(longAxis, pronation)
+    lower.quaternion.multiply(roll)
+    foot.quaternion.premultiply(roll.invert())
+    limitTurn(foot.quaternion, wristLimit)
+  }
   // When the wrist hits its limit, use the angle it actually reached. Only
   // accept a correction within the width of the pad, never lengthen an arm.
-  if (missed > .0001 && missed < .1) {
+  if (!pronation && missed > .0001 && missed < .1) {
     placeOf(foot, b.root, reached, allowed)
     target.turn = allowed
     missed = solveLimb(arm, b.root, b.spec, target)
@@ -40,7 +52,13 @@ export function hold(b: YetiSkeleton, arm: Arm, goal: THREE.Vector3, facing: THR
   if (weight < 1) {
     upper.quaternion.slerp(saved[0], 1 - weight)
     lower.quaternion.slerp(saved[1], 1 - weight)
-    foot.quaternion.slerp(saved[2], 1 - weight)
+    if (pronation) {
+      // Both poses are inside the wrist stops. Interpolate on the side
+      // containing neutral, even if the shorter path would go through a stop.
+      const q = foot.quaternion, rest = saved[2], k = rest.w < 0 ? weight - 1 : 1 - weight
+      q.set(q.x * weight + rest.x * k, q.y * weight + rest.y * k,
+        q.z * weight + rest.z * k, q.w * weight + rest.w * k).normalize()
+    } else foot.quaternion.slerp(saved[2], 1 - weight)
   }
   return missed
 }
@@ -50,9 +68,38 @@ export function pressSnow(t: number, look: YetiLook) {
   return smooth(phase, 1, 2.4) * (1 - smooth(phase, 3.6, 4.8)) * smooth(look.sit, .86, 1) * (1 - look.huddle)
 }
 
+const shoulder = new V(), chest = new V(), frame = new THREE.Quaternion()
+
+/** Map an adult's palm displacement from the shoulder to each walker's
+ * own reach. The ordinary knee pose remains underneath a fading gesture. */
+export function campHands(b: YetiSkeleton, cue: YetiCue) {
+  if (!cue.left.weight && !cue.right.weight) return
+  placeOf(b.chest, b.root, chest, frame)
+  const reach = b.spec.upper / .64
+  for (const arm of b.arms) {
+    const { s } = arm, hand = s > 0 ? cue.right : cue.left
+    if (!(hand.weight > 0)) continue
+    placeOf(arm.upper, b.chest, shoulder)
+    at.set(hand.x, hand.y - .14, hand.z - s*.62).multiplyScalar(reach).add(shoulder)
+      .applyQuaternion(frame).add(chest)
+    palm.set(hand.palm.x, hand.palm.y, hand.palm.z).normalize()
+    // The fingers point up on the open sign, forward near the fire.
+    fingers.set(-.52, -1, s*.18)
+    fingers.addScaledVector(palm, -palm.dot(fingers))
+    padTurn(fingers, palm, turn).premultiply(frame)
+    pole.set(-.19, -.85, s*.92).applyQuaternion(frame)
+    hold(b, arm, at, turn, pole, Math.min(1, hand.weight), -s * Math.PI / 2)
+    arm.fingers.rotation.z *= 1 - .88 * hand.weight
+  }
+}
+
+const walked = [0, 1, 2, 3].map(() => ({ at: new V(), turn: new THREE.Quaternion() }))
+
 /** The footfall solver points the knee forward. Sitting brings the heel
  * almost straight ahead of the hip, so steer the knee up before it can turn
- * inward. Keep the exact heel position and angle from the walk. */
+ * inward. Keep the exact heel position and angle from the walk.
+ * A foot the walk still holds in the air has its heel tucked, and this solve
+ * stands the heel up. Such a leg eases from one to the other as it folds. */
 export function foldKnees(b: YetiSkeleton, legs: readonly LegSpec[], sit: number) {
   const fold = smooth(sit, .2, .82)
   if (!fold) return
@@ -60,7 +107,21 @@ export function foldKnees(b: YetiSkeleton, legs: readonly LegSpec[], sit: number
     const spec = legs[i]
     placeOf(limb.foot, b.root, at, turn)
     pole.set(1 - .8 * fold, 1.2 * fold, Math.sign(spec.hipZ) * .58 * fold)
+    const weight = fold / (fold + limb.aloft * (1 - fold))
+    if (weight === 1) {
+      solveLimb(limb, b.root, spec, { at, turn, pole })
+      continue
+    }
+    const bones = [limb.upper, limb.lower, limb.cannon, limb.foot]
+    for (const [j, bone] of bones.entries()) {
+      walked[j].at.copy(bone.position)
+      walked[j].turn.copy(bone.quaternion)
+    }
     solveLimb(limb, b.root, spec, { at, turn, pole })
+    for (const [j, bone] of bones.entries()) {
+      bone.position.lerp(walked[j].at, 1 - weight)
+      bone.quaternion.slerp(walked[j].turn, 1 - weight)
+    }
   }
 }
 

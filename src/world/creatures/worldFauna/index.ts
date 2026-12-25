@@ -44,6 +44,8 @@ import { mountainGoat } from './mountainGoat'
 import { GOAT_MEMBERS, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
+import type { Whereabouts } from '../meet'
+import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
 import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
@@ -300,6 +302,8 @@ export interface WorldFaunaHandle {
   smallCreatures: CreaturePlan
   /** The mountain goats' bands (#820), planned afresh when a goat setting changes. */
   goats(): GoatBands | undefined
+  /** Where one of its animals is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Resolved freshwater lake habitat anchors (lodge, sunken logs, otter/turtle/loon zones). */
   freshwater?: ResolvedFreshwaterHabitat
 }
@@ -318,6 +322,11 @@ export interface WorldFaunaContext {
   lakeHabitat?: FreshwaterHabitatAnchors
   /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
   grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
+  /** Small ground effects can follow the visible triangles instead of the collider. */
+  drawnGround?: {
+    heightAt: Ground
+    patchAt(x: number, z: number, radius: number, out: { spacing: number; relief: number; morph: number }): void
+  }
 }
 
 export interface WorldFaunaRecipe {

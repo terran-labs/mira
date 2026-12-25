@@ -7,8 +7,9 @@ export const STALE_CLOSED_LABELS = [
   "factory:running",
 ];
 
+// A list of numbers ends with its line. The next line can begin with the number of an issue that stays open (#1110).
 const EXPLICIT_CLOSE_RE =
-  /\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s*:?\s*(#\d+(?:(?:\s*,\s*|\s+and\s+|\s+)#\d+)*)/gi;
+  /\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \t]*:?[ \t]*(#\d+(?:(?:[ \t]*,[ \t]*|[ \t]+and[ \t]+|[ \t]+)#\d+)*)/gi;
 const MERGE_PARENS_RE = /^Merge\b[^(\n]*\((#\d+(?:[ ,]+#\d+)*)\)/i;
 const TRAILING_PARENS_RE = /\((#\d+(?:[ ,]+#\d+)*)\)\s*$/;
 const SKIP_SUBJECT_RE = /^(?:Revert\b|WIP\b)/i;

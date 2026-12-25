@@ -531,7 +531,7 @@ export class Sculpt {
       const surface = this.geometry(build)
       // A comb follows the finished normals, including the welded seam of each loft.
       groom?.(surface, level)
-      return surface
+      return trim(surface)
     }
     if (this.batch && this.hold) {
       const { root } = this.hold
@@ -553,6 +553,21 @@ export class Sculpt {
     this.parent.add(mesh)
     return mesh
   }
+}
+
+/** Leave out the points that no face uses: the skin a socket took away. Bones would move them in every frame, and nobody sees them. */
+function trim(geometry: THREE.BufferGeometry) {
+  const index = geometry.index!, count = geometry.attributes.position.count, to = new Int32Array(count).fill(-1)
+  let kept = 0
+  for (let i = 0; i < index.count; i++) to[index.getX(i)] = 0
+  for (let i = 0; i < count; i++) if (!to[i]) to[i] = kept++
+  if (kept === count) return geometry
+  for (const [name, { array, itemSize }] of Object.entries(geometry.attributes)) {
+    for (let i = 0; i < count; i++) if (to[i] >= 0) for (let k = 0; k < itemSize; k++) array[to[i] * itemSize + k] = array[i * itemSize + k]
+    geometry.setAttribute(name, new THREE.BufferAttribute(array.slice(0, kept * itemSize), itemSize))
+  }
+  for (let i = 0; i < index.count; i++) index.setX(i, to[index.getX(i)])
+  return geometry
 }
 
 class Build {

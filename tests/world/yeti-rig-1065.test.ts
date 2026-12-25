@@ -5,10 +5,12 @@ import { YETI_FAMILY, YETI_RIDER } from '../../src/world/creatures/glacialFauna/
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
-import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
+import { turnOnSpot } from '../../src/world/creatures/plan'
+import { newCreaturePose, settlePose, standPose, walkPose } from '../../src/world/creatures/pose'
 import { applyCreaturePose, applyCreatureLegs, trunkHeight } from '../../src/world/creatures/rig'
 import { carryPose, ride } from '../../src/world/creatures/glacialFauna/yetiCarry'
-import { foldKnees, palmPad, restHands } from '../../src/world/creatures/glacialFauna/yetiHands'
+import { campHands, foldKnees, palmPad, restHands } from '../../src/world/creatures/glacialFauna/yetiHands'
+import { cueFor, newYetiCue } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { followGaze } from '../../src/world/creatures/gaze'
 
 const baby = { ...YETI_RIDER, age: 'baby' as const, spec: { ...YETI_RIDER, side: 0, lag: 0 } }
@@ -28,6 +30,77 @@ function model(mobile = false, detail = 1, index = 1, variant = 0, shorn = false
 }
 
 describe('Yeti skin', () => {
+  it('rolls both palms toward the fire without snapping to the other wrist stop', () => {
+    const { y, member, top, dispose } = model(false, 1, 0)
+    const ground = () => 0, pose = newCreaturePose(2)
+    const b = y.bones, cue = newYetiCue()
+    const look = { ...yetiLookAtRest(), sit: 1, cue }
+    const previous = b.arms.map(() => new THREE.Quaternion())
+    const current = new THREE.Quaternion()
+    try {
+      standPose(member, member, ground, pose)
+      settlePose(member, ground, pose)
+      y.posture(pose, member, look, ground)
+      // Sweep the pad through both edges of a warming gesture. A small
+      // change of the requested normal used to turn a palm over 70 degrees.
+      for (let i = 0; i <= 160; i++) {
+        for (const side of [-1, 1]) {
+          const hand = side < 0 ? cue.left : cue.right
+          hand.x = .76
+          hand.y = -.24
+          hand.z = side * .28
+          hand.weight = .97
+          hand.palm.x = .86
+          hand.palm.y = -.5
+          hand.palm.z = side * (.96 * i / 160 - .68)
+        }
+        applyCreaturePose(y.rig, member, pose)
+        y.animate(0, look)
+        applyCreatureLegs(y.rig, member, pose)
+        foldKnees(b, member.spec.species.legs, 1)
+        restHands(b, look, pose, 0, ground)
+        campHands(b, cue)
+        top.updateMatrixWorld(true)
+        for (const [j, arm] of b.arms.entries()) {
+          arm.foot.getWorldQuaternion(current)
+          if (i) expect(current.angleTo(previous[j])).toBeLessThan(.1)
+          previous[j].copy(current)
+        }
+      }
+    } finally { dispose() }
+  })
+
+  it('articulates a sign from the chest at each age and releases it when the cue clears', () => {
+    const p = new THREE.Vector3()
+    for (const index of [0, 1, 3, 4]) {
+      const { y, top, dispose } = model(false, 1, index)
+      try {
+        const b = y.bones, arm = b.arms.find(a => a.s > 0)!
+        const look = { ...yetiLookAtRest(), sit: 1, cue: newYetiCue() }
+        const act = () => {
+          y.animate(1, look)
+          campHands(b, look.cue)
+          top.updateMatrixWorld(true)
+          return b.chest.worldToLocal(arm.foot.localToWorld(palmPad(b, p))).clone()
+        }
+        const rest = act(), shut = b.jaw.rotation.z
+        const hand = look.cue.right
+        hand.x = .68; hand.y = .29; hand.z = .53
+        hand.palm.x = hand.weight = look.cue.voiceOpen = 1
+        look.cue.lean = .1
+        const raised = act()
+        const target = b.chest.worldToLocal(arm.upper.getWorldPosition(p))
+          .addScaledVector(new THREE.Vector3(hand.x, hand.y - .14, hand.z - .62), b.spec.upper / .64)
+        expect(raised.distanceTo(target)).toBeLessThan(.015)
+        expect(b.jaw.rotation.z).toBeLessThan(shut)
+        // Reuse the same output on the next frame, away from the fire.
+        cueFor(index, 2, look.cue, { hour: 21, settled: 0 })
+        expect(act().distanceTo(rest)).toBeLessThan(1e-5)
+        expect(b.jaw.rotation.z).toBe(shut)
+      } finally { dispose() }
+    }
+  })
+
   it('keeps the surface attached to real bones through every distance switch', () => {
     for (const [i] of family.entries()) {
       const { meshes, y, batch, dispose } = model(i % 2 === 0, i % 3, i, i % 3)
@@ -436,6 +509,81 @@ describe('Yeti skin', () => {
     expect(Math.abs(a.y - ground(a.x, a.z))).toBeLessThan(.002)
     expect(a.distanceTo(b)).toBeLessThan(.002)
     dispose()
+  })
+
+  it('keeps the heel and toes continuous when a turn interrupts sitting down', () => {
+    const { y, member, dispose } = model()
+    const pose = newCreaturePose(2), look = yetiLookAtRest()
+    const ground = (x: number, z: number) => .12 * x - .08 * z
+    const turn = turnOnSpot(member.spec, 0, 0, 1, 0, 0, 1, 0)!
+    try {
+      for (const [side, leg] of y.bones.limbs.entries()) {
+        // Hold a real walking step in mid air. A second vehicle can ask for
+        // a turn at any point while the walker settles back into its seat.
+        let into = 0
+        for (; into < turn.move; into += .01) {
+          walkPose(member, turn, into, member, ground, pose)
+          if (pose.feet[side].swing >= .5) break
+        }
+        expect(pose.feet[side].lift).toBeGreaterThan(0)
+        const last = new THREE.Vector3(), p = new THREE.Vector3()
+        const previous = new THREE.Quaternion(), q = new THREE.Quaternion()
+        let distance = 0, angle = 0
+        for (let i = 0; i <= 1024; i++) {
+          walkPose(member, turn, into, member, ground, pose)
+          settlePose(member, ground, pose)
+          look.sit = 1 - Math.abs(i / 512 - 1)
+          y.posture(pose, member, look, ground)
+          applyCreaturePose(y.rig, member, pose)
+          y.animate(0, look)
+          applyCreatureLegs(y.rig, member, pose)
+          foldKnees(y.bones, member.spec.species.legs, look.sit)
+          leg.cannon.getWorldPosition(p)
+          leg.toes.getWorldQuaternion(q)
+          if (i) {
+            distance = Math.max(distance, last.distanceTo(p))
+            angle = Math.max(angle, previous.angleTo(q))
+          }
+          last.copy(p)
+          previous.copy(q)
+        }
+        expect(distance).toBeLessThan(.02)
+        expect(angle).toBeLessThan(.05)
+      }
+    } finally { dispose() }
+  })
+
+  it('lands the last step of a turn while it sits without a jump at the heel', () => {
+    const { y, member, dispose } = model()
+    const pose = newCreaturePose(2), look = yetiLookAtRest()
+    const ground = (x: number, z: number) => .12 * x - .08 * z
+    const turn = turnOnSpot(member.spec, 0, 0, 1, 0, 0, 1, 0)!
+    const whole = turn.pre + turn.move + turn.post, sitting = 1.6
+    try {
+      const heel = (side: number, begun: number, t: number) => {
+        walkPose(member, turn, Math.min(whole, t), member, ground, pose)
+        settlePose(member, ground, pose)
+        look.sit = Math.min(1, Math.max(0, (t - begun) / sitting))
+        y.posture(pose, member, look, ground)
+        applyCreaturePose(y.rig, member, pose)
+        y.animate(0, look)
+        applyCreatureLegs(y.rig, member, pose)
+        foldKnees(y.bones, member.spec.species.legs, look.sit)
+        return y.bones.limbs[side].cannon.getWorldPosition(new THREE.Vector3())
+      }
+      for (const side of [0, 1]) for (let k = -6; k < 12; k++) {
+        const begun = whole * k / 12
+        let longest = 0, from = 0
+        for (let t = 0; t < whole; t += 1 / 60) {
+          const step = heel(side, begun, t).distanceTo(heel(side, begun, t + 1 / 60))
+          if (step > longest) { longest = step; from = t }
+        }
+        // Real motion is shared among the parts of a frame. A jump stays whole in one of them.
+        let part = 0
+        for (let j = 0; j < 16; j++) part = Math.max(part, heel(side, begun, from + j / 960).distanceTo(heel(side, begun, from + (j + 1) / 960)))
+        expect(part, `foot ${side}, sitting from ${begun.toFixed(2)} s, ${from.toFixed(2)} s in`).toBeLessThan(.004 + longest / 4)
+      }
+    } finally { dispose() }
   })
 
   it.each([0, .13, -.2])('keeps each planted foot still through a sit on gradient %s', slope => {

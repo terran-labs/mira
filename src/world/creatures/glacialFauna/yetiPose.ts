@@ -19,13 +19,18 @@ function sitDown(pose: CreaturePose, scale: number, tall: number, sit: number, g
   for (const [i, foot] of pose.feet.entries()) {
     const progress = smooth(sit, .18 + .36*i, .54 + .36*i)
     if (!progress) continue
+    // A detour can start while this foot is still stepping into its seat.
+    // Lift and toe pitch follow the same arc on either side of mid swing.
+    // Blend that arc so the walking phase wrapping from 1 to 0 is harmless.
+    const arc = Math.min(foot.swing, 1 - foot.swing)
+    const clearance = ground && !foot.stance ? foot.y - ground(foot.x, foot.z) : foot.lift
     const step = .67 * scale * progress
     foot.x += pose.hx * step
     foot.z += pose.hz * step
-    foot.swing = progress === 1 ? 0 : progress
+    foot.swing = progress === 1 ? 0 : progress + arc * Math.max(0, 1 - 2 * progress)
     foot.stance = progress === 1 ? 1 : 0
-    foot.lift = 0
-    if (ground) foot.y = ground(foot.x, foot.z)
+    foot.y = ground ? ground(foot.x, foot.z) + clearance * (1 - progress) : foot.y - progress * foot.lift
+    foot.lift *= 1 - progress
   }
 }
 
@@ -36,6 +41,8 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
   function posture(pose: CreaturePose, member: CreatureMember, v: YetiLook, ground?: CreatureGround) {
     rig.tread = ground
     const scale = member.spec.scale
+    // Read before the sit adds its own step: `foldKnees` eases out of the walk by it.
+    for (const [i, limb] of b.limbs.entries()) limb.aloft = pose.feet[i].stance ? 0 : sin(PI * pose.feet[i].swing)
     if (v.sit > 0) sitDown(pose, scale, build.tall, v.sit, ground)
     // The walking rig points a lifted foot down. A Yeti has a long forefoot,
     // so let its toes unroll from the ball and clear the uphill edge as well.
@@ -67,6 +74,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     const lowerChild = v.lower ?? 0, glance = v.glance ?? 0
     const fold = 4 * sit * (1 - sit)
     const press = v.pat ? pressSnow(t, v) : 0
+    const cue = v.cue
     const idle = (1-v.alert)*(1-pace)*(1-huddle)*(1-press)
     const scan = (lag: number) => .39*Math.tanh(2.2*sin((t-lag)*.31+.49*sin(.43*(t-lag))))*idle
     const limit = forest ? 1.85 : .82
@@ -82,10 +90,11 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     b.pelvis.position.set(0, -.125*bounce-(forest ? .045 : .012)*pace, (forest ? .059 : .038)*sway)
     b.pelvis.rotation.set(.036*sway, .062*twist, 0)
     b.spine.spread(-.28*lowerChild-.14*twist+(forest ? .39 : .17)*look('chest', .33)+.48*play*sin(t*1.25),
-      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild, .052*sway+.27*press+.25*lowerChild)
+      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
+      .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0))
     b.chest.position.y = (.34 + .011 * breath) * build.tall
-    const pitch = -.04-.35*press+.46*glance-.17*fold-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)-.57*meet
-    const roll = .28*v.tilt+.11*glance+.11*play*sin(2.1*t)
+    const pitch = -.04-.35*press+.46*glance-.17*fold-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)-.57*meet - (cue?.nod ?? 0)
+    const roll = .28*v.tilt+.11*glance+.11*play*sin(2.1*t) + (cue?.tilt ?? 0)
     b.cervical.spread(.47*look('neck', .17), pitch-.12*huddle, -.05*sway+.3*roll)
     placeOf(b.chest, b.root, at, frame)
     wanted.setFromEuler(angles.set(roll, lerp(look('head', .065), -1.17*glance, Math.abs(glance)), pitch-.33*huddle,'YZX')).premultiply(frame.invert())
@@ -99,7 +108,8 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     b.lids.position.y = b.gaze.position.y
     b.lids.position.z = b.gaze.position.z
     b.lids.rotation.z = b.lidArc * (1 - blink) * (1 - .13 * huddle)
-    b.jaw.rotation.z = .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath)
+    const opening = clamp(cue?.voiceOpen ?? 0, 0, 1)
+    b.jaw.rotation.z = .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) - .22 * opening
     for (const [i, limb] of b.arms.entries()) {
       const { s, clavicle, upper, lower, foot, thumb, fingers } = limb
       const hello = s > 0 ? wave : 0
