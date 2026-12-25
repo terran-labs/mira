@@ -376,6 +376,46 @@ function describeExtraProbe(name, output, exitCode, second = false) {
   return `${name}, report only: ${notes.length ? `LOOK AT THIS: ${notes.join('; ')}` : '0 built in play'}${entered ? `; ${entered}` : ''}`
 }
 
+const LEVEL_NAMES = ['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra']
+
+/**
+ * The Auto pass of the same probe as a block the release notes can quote (#961): each step that built
+ * a shader in view or raised a cover, and how many did neither. The frame gaps stand apart, because
+ * they move with the machine's load. A report beside the check: it never fails a release.
+ */
+export function describeAutoProbe(output, exitCode) {
+  const clean = stripAnsi(output), found = /^auto steps (\{.*\})\s*$/m.exec(clean)
+  if (!found || !/^AUTO PASS: finished$/m.test(clean)) return `Auto in play on a phone, report only: LOOK AT THIS: did not finish (exit ${exitCode})`
+  const { start, steps, refused, errors, webgpuAtEnd } = JSON.parse(found[1])
+  // What the run did not do. The heat steps cross levels by themselves, so each forced step is asked for by name.
+  const took = (act, from, to) => steps.some((s) => s.act === act && s.from === from && s.to === to)
+  const undrawn = steps.filter((s) => !(s.frames > 0)).length
+  const missing = [
+    start.webgpu && webgpuAtEnd ? '' : 'the run fell back to WebGL 2',
+    start.mobile ? '' : 'the page did not run the phone profile',
+    start.auto && !start.pinned ? '' : 'Auto was off',
+    start.level === 4 ? '' : `it started at ${LEVEL_NAMES[start.level]}, not Cinematic`,
+    took('down', 4, 3) ? '' : 'Cinematic to High was never taken',
+    took('up', 3, 4) ? '' : `High to Cinematic was never taken${refused.includes(4) ? ', the game refused it' : ''}`,
+    ...['hot', 'very hot'].map((act) => steps.some((s) => s.act === act && s.to < s.from) ? '' : `the ${act} step changed no level`),
+    undrawn ? `${undrawn} of ${steps.length} steps drew no frame` : '',
+    errors.length ? `errors on the page: ${errors.join(' | ')}` : '',
+  ].filter(Boolean)
+  const name = (s) => {
+    const heat = s.act.includes('hot') ? `${s.act}: ` : ''
+    return heat + (s.from === s.to ? `${s.kind} ${s.act} inside ${LEVEL_NAMES[s.to]}` : `${LEVEL_NAMES[s.from]} to ${LEVEL_NAMES[s.to]}`)
+  }
+  const seen = steps.filter((s) => s.built.length || s.cover), quiet = steps.length - seen.length
+  const gaps = [...steps].sort((a, b) => b.gapMs - a.gapMs).slice(0, 3)
+  return [
+    ...(missing.length ? [`Auto in play on a phone, report only: LOOK AT THIS: the run is not complete, so what it did not build proves little: ${missing.join('; ')}`] : []),
+    `Auto in play on a phone, report only: ${seen.length ? `LOOK AT THIS: ${seen.length} of ${steps.length} steps built a shader in view or raised a cover` : `${steps.length} steps, nothing built in view, no cover`}`,
+    ...seen.map((s) => `  ${name(s)} | built ${s.built.join(', ') || 'nothing'} | cover ${s.cover ? 'yes' : 'no'}`),
+    ...(seen.length && quiet ? [`  ${quiet} other ${quiet === 1 ? 'step' : 'steps'} | built nothing | cover no`] : []),
+    ...(gaps.length ? [`  Longest frame gaps, which depend on machine load: ${gaps.map((s) => `${name(s)} ${s.gapMs} ms`).join(', ')}`] : []),
+  ].join('\n')
+}
+
 /**
  * Parse `tools/quality-frame-cost.mjs`: must emit all expected WebGPU + WebGL 2 rows with finite metrics.
  */
@@ -845,7 +885,7 @@ export function withinDeadline(timeoutS, env = process.env, nowS = Date.now() / 
 export function nonDefaultSettings(opts, env = process.env) {
   return [
     ...(String(opts.switchLevels || '3') !== '3' ? ['--switch-levels'] : []),
-    ...['MIRA_PROBE_GFX', 'MIRA_PROBE_PLANET', 'MIRA_PROBE_BACKENDS', 'MIRA_PROBE_DROP', 'MIRA_PROBE_SECOND', 'MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'].filter((name) => String(env[name] ?? '') !== ''),
+    ...['MIRA_PROBE_GFX', 'MIRA_PROBE_PLANET', 'MIRA_PROBE_BACKENDS', 'MIRA_PROBE_DROP', 'MIRA_PROBE_SECOND', 'MIRA_PROBE_AUTO', 'MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'].filter((name) => String(env[name] ?? '') !== ''),
   ]
 }
 
@@ -1624,8 +1664,14 @@ async function runProductionTier(opts) {
       const second = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
         env: { MIRA_PROBE_GFX: '4', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_SECOND: 'archipelago' },
       })
-      entry.report = `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s); ${describeSecondWorldProbe(second.output, second.exitCode)} (${second.durationS.toFixed(1)} s)`
-      console.log(`   ${entry.report}`)
+      const auto = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], { env: { MIRA_PROBE_AUTO: '1' } })
+      // One report a line, under the check's own line in the summary.
+      entry.report = [
+        `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s)`,
+        `${describeSecondWorldProbe(second.output, second.exitCode)} (${second.durationS.toFixed(1)} s)`,
+        `${describeAutoProbe(auto.output, auto.exitCode)}\n  Took ${auto.durationS.toFixed(1)} s`,
+      ].join('\n').replaceAll('\n', '\n        ')
+      console.log(`        ${entry.report}`)
       return entry
     }
     if (name === 'quality-frame-cost') {
