@@ -31,7 +31,7 @@ const settingsOf = (id: string) => {
       const key = name.replace(/^terrain\./, '') as keyof typeof s
       if (name.startsWith('terrain.') && key in s) s[key] = value
     }
-  }
+  } else s.treeCover = 0.6 // The other planets are bare until somebody raises their plant cover, a slider in the World panel.
   return s
 }
 type Tree = readonly [x: number, y: number, z: number, scale: number, species: number]
@@ -101,11 +101,11 @@ describe.each(worlds)('trees on %s, seed %i, after its shores are shaped', (id, 
       if (stirred(plain, shaped, x, z, 12) === 0) { expect(y, `tree ${slot} moved on ground nobody touched`).toBe(old[1]); continue }
       if (species !== SPECIES.redwoodLog) expect(y - now.heightAt(x, z), `tree ${slot} left its ground`).toBeCloseTo(old[1] - was.heightAt(x, z), 2)
       if (y !== old[1]) rode++
-      const water = lavaSurfaceAt({ ...shaped.lava, size: shaped.size }, x, z, id === 'alpine' ? -Infinity : 0)
-      expect(y - water, `tree ${slot} stands in water`).toBeGreaterThan(0)
+      // A lava crystal is planted at the very edge of its river: only liquid that has come since counts.
+      const over = (d: TerrainData, top: number) => top - lavaSurfaceAt({ ...d.lava, size: d.size }, x, z, id === 'alpine' ? -Infinity : 0)
+      if (over(plain, old[1]) > 0) expect(over(shaped, y), `tree ${slot} stands in water`).toBeGreaterThan(0)
       if (onCliffFace((px, pz) => now.heightAt(px, pz), x, y, z)) expect(onCliffFace((px, pz) => was.heightAt(px, pz), x, old[1], z), `tree ${slot} on a new cliff face`).toBe(true)
     }
-    // Volcanic's shores are bare: nothing there to ride.
     if (id === 'alpine') expect(rode, 'trees carried by the ground').toBeGreaterThan(0)
   }, 60_000)
 })
