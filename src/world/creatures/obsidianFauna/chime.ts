@@ -317,6 +317,12 @@ export function createChime(mobile = false, age: ChimeAge = 'adult') {
   pose('listen')
   return {
     object, pose, bones, bulb: glass.bulb, response: surface.response,
+    shieldBounds: () => batch.fitEllipsoid(root, [
+      () => pose('sing',0,2),
+      () => pose('walk',0,.25*bones.f.beat),
+      () => pose('listen',0,2),
+      () => pose('listen'),
+    ])!,
     warmMeshes: (camera: THREE.Camera) => batch.warmMeshes(camera),
     boneCount: batch.bones, triangles: batch.triangles.map(n => n + glass.triangles),
     dispose() { glass.dispose(); batch.dispose(); surface.dispose() } }

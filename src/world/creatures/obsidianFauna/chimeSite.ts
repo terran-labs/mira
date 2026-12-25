@@ -1,8 +1,10 @@
 /** One singer beside the last plate of one word (#1095). */
+import { Group, Vector3 } from 'three/webgpu'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, singerPlace, type SingerPlace } from '../../chime/singer'
+import { chimePlates } from '../../chime/params'
 import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
@@ -10,6 +12,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily } from '../cast'
 import type { Whereabouts } from '../meet'
+import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
 import { createChime } from './chime'
 import { CHIME_NOTICE, chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
@@ -19,6 +22,7 @@ import { CHIME_NOTICE, chimeEncounter, type ChimeCue, type ChimeVisitor } from '
  * visitorId to find the engine when the singer answers. */
 export interface SingerHooks {
   now?: () => number | undefined
+  liquidHeightAt?: WorldFaunaContext['liquidHeightAt']
   voice?: (site: number, cue: ChimeCue | undefined) => void
 }
 
@@ -28,7 +32,7 @@ export const CHIME_CAST: CastFamily = {
   create(ctx) {
     const place = singerPlace(ctx.data)
     if (!place) return { update() {}, dispose() {} }
-    return mountChime(ctx.game, ctx.sampler, ctx.data.size, place, { now: dayNow })
+    return mountChime(ctx.game, ctx.sampler, ctx.data.size, place, { now: dayNow, liquidHeightAt: ctx.liquidHeightAt })
   },
 }
 
@@ -48,7 +52,16 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   game.scene.add(object)
   markStaticCurveTree(object)
   registerAcrossWater(object,'above')
-  const warm = () => singer.warmMeshes(game.camera)
+  // Keep the field in world space even with the camera elsewhere and
+  // the skin asleep. Only the pulse is drawn on the camera's tile.
+  const field = new Group(), tile = new Vector3()
+  field.rotation.y = yaw
+  field.visible = false
+  const guard = guardBodies(game, [{ root: field, bounds: singer.shieldBounds() }], size, mobile)
+  function* warm() {
+    yield* singer.warmMeshes(game.camera)
+    yield* guard.warm()
+  }
   const precompile = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
   game.add(precompile, 'Chime warm-up')
   const respond = chimeEncounter(bones.f.beat,{x,z,yaw,size})
@@ -56,20 +69,26 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   // The bones move only when drawn. Bots and a stationary visitor still
   // need the live position when the camera is looking from elsewhere.
   let liveX = x, liveZ = z, floor = y
+  const dry = () => !hooks.liquidHeightAt || hooks.liquidHeightAt(liveX,liveZ) < floor
+  let aboveLava = dry()
+  const present = () => faunaRange.value > 0 && chimePlates.value && aboveLava
   // Search can find the planned place before the first draw. Once
   // walking, the same entry follows the singer even beyond sight.
   const unregister = registerWildlifeSource(visit => {
-    if (faunaRange.value > 0) visit(liveX,floor+1.5,liveZ,CHIME_RADIUS,5.4,'fire-chime','Chime',true,CHIME_NOTICE)
+    if (present()) visit(liveX,floor+1.5,liveZ,CHIME_RADIUS,5.4,'fire-chime','Chime',true,CHIME_NOTICE)
   })
   let last = NaN, room = NaN, disposed = false, audible = false
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
+    guard.finishWarm()
+    const dt = Number.isFinite(last) && !game.isPaused ? Math.max(0,seconds-last) : 0
+    const vehicles = worldVehicles()
     if (!Number.isFinite(last) || (!game.isPaused && seconds !== last)) {
       last = seconds
       room = hooks.now?.() ?? seconds
       visitors.length = 0
-      const vehicles = worldVehicles()
-      for (const v of vehicles.length ? vehicles : worldPeople()) {
+      aboveLava = dry()
+      if (present()) for (const v of vehicles.length ? vehicles : worldPeople()) {
         const dx = wrapDelta(x,v.x,size), dz = wrapDelta(z,v.z,size)
         if (Math.abs(y+1.5-v.y) > 5 || dx*dx+dz*dz > 55*55) continue
         const vx = v.vx ?? 0, vz = v.vz ?? 0
@@ -85,7 +104,12 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     liveZ = z + (motion.sideways ? c : -s)*travel
     floor = travel ? sampler.heightAt(liveX,liveZ) : y
     const distance = wrapDelta(liveX,eye.x,size)**2 + wrapDelta(liveZ,eye.z,size)**2 + (floor-eye.y)**2
-    const range = faunaRange.value
+    aboveLava = dry()
+    const range = present() ? faunaRange.value : 0
+    field.visible = range > 0
+    field.position.set(liveX,floor,liveZ)
+    tile.set(object.position.x-x,0,object.position.z-z)
+    if (dt > 0 || !field.visible) guard.update(dt,seconds,vehicles,tile)
     // Carry the cue beyond even the longest visual range, without
     // solving bones for a singer that only the listener can hear.
     if (hooks.voice) {
@@ -106,6 +130,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     disposed = true
     hooks.voice?.(site,undefined)
     unregister()
+    guard.dispose()
     game.remove(precompile)
     unregisterAcrossWater(object)
     object.removeFromParent()
@@ -114,7 +139,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   // The cast asks about the unvisited world when planning a first
   // encounter. Leave both walking lanes free of the visitor's vehicle.
   function whereabouts(animal: string): Whereabouts | undefined {
-    if (disposed || (animal !== 'chime' && animal !== 'fire-chime')) return
+    if (disposed || !present() || (animal !== 'chime' && animal !== 'fire-chime')) return
     return { x,y,z,hx:c,hz:-s,tall:3.218,about: () => {
       const way = [{x,z}]
       for (let i = 1; i <= 2*CHIME_STRIDES; i++) {

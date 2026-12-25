@@ -38,6 +38,7 @@ import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIc
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { chimePlates } from '../chime/params'
+import { singerClearings } from '../chime/singer'
 import { chimeObstacles } from '../chime/sites'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
@@ -330,6 +331,11 @@ export class ProceduralTerrain implements Terrain {
     }
     for (const o of this.lakeFloor?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
+    }
+    // The ash and both ways the singer can step are reserved even when
+    // the host hides the plates. Switching them on must not trap a herd.
+    for (const p of [...chimeObstacles(this.data, 'steer'), ...singerClearings(this.data)]) {
+      rocks.register({ x: p.x, z: p.z, radius: p.radius, clearance: 0, category: 'Chime' })
     }
     this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
     this.fauna = createCast({

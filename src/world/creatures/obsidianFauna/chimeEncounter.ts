@@ -131,7 +131,9 @@ export function chimeEncounter(beat: number, home: Home = {x:0,z:0,yaw:0,size:20
     return u < .5 ? u*u : u > CHIME_STRIDES ? CHIME_STRIDES-(beats-u)**2 : u-.25
   }
   return (now: number, visitors: readonly ChimeVisitor[]): ChimeMotion => {
-    if (last === now) return motion
+    // The next room ping can trim a few milliseconds off the clock.
+    // Hold this step and its agreed reply until the clock catches up.
+    if (now <= last && last-now <= 1) return motion
     if (now < last) {
       leave = -Infinity
       back = Infinity
