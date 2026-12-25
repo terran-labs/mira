@@ -38,7 +38,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
 
   function move(p: BirdPose, ripple: number, flare: number) {
     const open = (p.spread + (1-p.spread)*flare) * (1 - p.tuck), shut = 1 - open
-    const bend = open * p.flex, stroke = open * p.flap
+    const bend = open * p.flex * (plum.sweep ?? 1), stroke = open * p.flap
     const brake = Math.max(flare, p.legs * (1 - p.grip)) * open
     const lift = p.dihedral * open + .82 * stroke + .39 * brake
     const pack = smooth(shut, 0, 1)
@@ -55,7 +55,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     elbow.position.set(0, -.016 * pack, span * elbowAt * length * (1 - .09 * pack))
     elbow.rotation.set(side * (.14 * stroke - .17 * settle), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .305 * settle), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * ((plum.wristLag ?? .29) * stroke - .08 * open * ripple + .2 * brake - .305 * settle), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.38 * pack

@@ -179,7 +179,9 @@ export function bird(plum: Plumage): BirdBuilder {
         // normal bank takes the head with it, including a raven's full roll.
         const roll = Math.atan2(Math.sin(root.rotation.x), Math.cos(root.rotation.x))
         const bank = -roll * (1 - smooth(Math.abs(roll), .67, 1.62))
-        wanted.setFromEuler(angles.set(bank,-p.headYaw,-p.headPitch,'YZX'))
+        // Roll about the line of sight, so the bill stays on the subject.
+        const tilt = (plum.cant ?? 0) * rest * Math.sin(p.headYaw)
+        wanted.setFromEuler(angles.set(bank+tilt,-p.headYaw,-p.headPitch,'YZX'))
         wanted.premultiply(inverse.copy(body.quaternion).invert())
         carryHead(neck,head,origin,wanted,1.62)
         jaw.rotation.z = -.48*p.beak

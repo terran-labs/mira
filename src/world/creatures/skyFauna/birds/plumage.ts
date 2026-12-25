@@ -24,6 +24,13 @@ export interface Plumage {
   hackles?: boolean
   gape?: number
   throat: number
+  /** Extra feathers under the throat, carried by the neck. */
+  beard?: boolean
+  /** Small head roll when looking across the shoulder on a perch. */
+  cant?: number
+  /** How much the outer wing sweeps in and trails the stroke. */
+  sweep?: number
+  wristLag?: number
   /** Extra reach of the neck beyond the shoulders in flight. */
   neck: number
   /** Tail pivot to central feather tip. */
@@ -42,6 +49,13 @@ export interface Plumage {
   wedge: number
   /** Span station where separate fingers emerge, or 1 for a continuous point. */
   split: number
+}
+
+/** Three overlapping rows, with staggered edges and plain roots. */
+export function covertRows(z: number, chord: number) {
+  const bow = .033 * Math.cos(65*z + 7*chord)
+  const fade = smooth(z,.045,.21) * (1 - smooth(z,.51,.76))
+  return -.5 * Math.cos(6*Math.PI*(chord + bow)) * fade
 }
 
 /** A distant flight feather can be thinner than a nearby toe. Choose the
