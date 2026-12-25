@@ -1,13 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { runSliced, type SliceStep } from '../../src/core/sliced'
 import { UnseenSolids } from '../../src/world/arch/unseenSolids'
 import type { TerrainStaticObstacle } from '../../src/world/Terrain'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planets'
+import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { emptyLeadPlan, leadPlanOf } from '../../src/world/terrain/seaLeads'
+import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
@@ -187,6 +193,42 @@ describe('a staged terrain rebuild', () => {
     }
     expect(unseen.wake(null, 0)).toBe(true)
     expect([made, solid()]).toEqual([5, 5])
+  }, 60_000)
+
+  /**
+   * A rebuild leaves the cave nearest the pad for the caves' own update, in a frame after it. The picture over a
+   * crossing does not have that cave: a driver let go would drive into rock nobody can see.
+   */
+  it('has a cave made in the next update asleep too, until it is shown', async () => {
+    await initPhysics()
+    const settings = settingsForRecipe(PLANETS.find(p => p.id === 'archipelago')!), sampler = new HeightSampler(sharedTerrain(4, settings, { sealed: true }))
+    const world = createWorld(9.81), look = createTerrainMaterial(), rock = createCaveRock(look)
+    const caves = new SpringCaves(new THREE.Scene(), world, sampler, undefined, look, rock, true, true)
+    const count = () => {
+      let there = 0, solid = 0
+      world.forEachCollider(c => { there++; if (c.isEnabled()) solid++ })
+      return { there, solid }
+    }
+    try {
+      const t = page({ game: { world }, caves }), unseen = t.unseen = new UnseenSolids(world)
+      expect(count().there).toBe(0)
+      caves.update(0.02)
+      const { there, solid } = count()
+      expect(there).toBeGreaterThan(0)
+      expect(solid).toBe(0)
+      unseen.hiding = false
+      expect(unseen.wake(null, 0)).toBe(true)
+      expect(count()).toEqual({ there, solid: there })
+      // With no crossing a cave is solid as it is made.
+      t.unseen = null
+      caves.rebuild()
+      caves.update(0.02)
+      expect(count()).toEqual({ there, solid: there })
+    } finally {
+      caves.dispose()
+      rock.dispose()
+      look.dispose()
+    }
   }, 60_000)
 
   /**

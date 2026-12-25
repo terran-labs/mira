@@ -1016,7 +1016,21 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** From a crossing until its world is shown (#993): what its picture does not show is not solid. Null at any other time. */
-  unseen: UnseenSolids | null = null
+  get unseen(): UnseenSolids | null { return this.hides }
+  set unseen(unseen: UnseenSolids | null) {
+    this.hides = unseen
+    if (!unseen || this.hidesUpdates) return
+    this.hidesUpdates = true
+    // These make some of their solids in an update of their own: what a rebuild left for later, or what a sea that moved
+    // calls for. Theirs is wrapped at the first such crossing, so a game without one runs as it always has.
+    const makers: System[] = [this.volcanics, this.monument, this.benthic, this.seabed, this.sunken, this.caves, this.caverns, this.grottos]
+    for (const system of makers) {
+      const update = system.update
+      if (update) system.update = (dt, alpha) => this.unpictured(() => update.call(system, dt, alpha))
+    }
+  }
+  private hides: UnseenSolids | null = null
+  private hidesUpdates = false
   private unpictured(make: () => void): void {
     if (this.unseen) this.unseen.during(make)
     else make()
