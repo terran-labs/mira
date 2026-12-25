@@ -1,0 +1,130 @@
+import * as THREE from 'three/webgpu'
+import { float, materialColor, mix, positionWorld, smoothstep } from 'three/tsl'
+import { tropicWhaleLength } from '../../../../shared/faunaParams'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { skipInNormalsPrePass } from '../../../core/prePassSkip'
+import type { WorldPerson } from '../../people'
+import { seaSettled } from '../../seaLevel'
+import type { TerrainData } from '../../terrain/generate'
+import { subSeed } from '../../terrain/noise'
+import { liquidWaveOffset } from '../../water/liquidWaves'
+import { SEA_BODY } from '../../water/localSurface'
+import { surfaceOffsetNode } from '../../water/sideOfSurface'
+import type { SwimSea } from '../swim/plan'
+import { FaunaBatch, HORIZON_ROOM } from '../worldFauna/batch'
+import { randomStream, smooth } from '../worldFauna/sculpt'
+import { buildTropicWhale } from './models/tropicWhale'
+import { seaSkin, SEA_SKIN_ROUGHNESS } from './skin'
+import { findWhaleSite, WHALE_REACH, type WhaleSite } from './whaleSite'
+import { WhaleSky, WhaleWatch } from './whaleWatch'
+
+/** Borrowed until the next update. Coordinates are in the camera's world
+ * tile. Breath is the actual paired vent opening, zero under a wave. */
+export interface WhaleVoice {
+  seed: number
+  seconds: number
+  mouth: THREE.Vector3
+  vent: THREE.Vector3
+  breath: number
+}
+
+function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) {
+  const batch = new FaunaBatch(), palette = seaSkin(mobile)
+  const model = buildTropicWhale({ mobile, batch, palette, random: randomStream(seed) }, seed, index === 2 ? 'calf' : 'adult')
+  // The batch tests the horizon six metres above the root. Put its
+  // anchor high enough that a submerged chest cannot hide a raised head.
+  const root = new THREE.Group()
+  root.add(model.root)
+  root.name = index === 2 ? 'Tropic calf' : 'Tropic whale ' + index
+  top.add(root)
+
+  // Opaque skin writes depth before the water on either side. Only
+  // reflectance changes at the moving seam. No transparent second skin.
+  const height = surfaceOffsetNode(positionWorld).y
+  const wet = smoothstep(.04, .94, height).oneMinus()
+  palette.fur.roughnessNode = skipInNormalsPrePass(mix(float(SEA_SKIN_ROUGHNESS), float(.26), wet), float(1))
+  palette.fur.colorNode = materialColor.rgb.mul(mix(float(1), float(.82), wet))
+  batch.build(top, palette.fur, palette.polished, false)
+  root.visible = false
+  const voice: WhaleVoice = { ...model.landmarks(), seconds: 0, seed }
+  return { batch, palette, root, model, voice, watch: new WhaleWatch(index), aim: new THREE.Vector3() }
+}
+
+export class GreatWhales {
+  private readonly family: ReturnType<typeof animal>[]
+  private readonly sky = new WhaleSky()
+  private water?: SwimSea
+  private length = 0
+  site: WhaleSite | null = null
+
+  constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea) {
+    this.settle(water)
+    this.family = [0, 1, 2].map(i => animal(top, mobile, subSeed(data.seed, 10891 + i), i))
+  }
+
+  private settle(water: SwimSea) {
+    if (water === this.water && this.length === tropicWhaleLength.value) return
+    this.water = water
+    this.length = tropicWhaleLength.value
+    this.site = findWhaleSite(this.data, water, this.length)
+  }
+
+  *warmMeshes(camera: THREE.Camera) {
+    for (const a of this.family) yield* a.batch.warmMeshes(camera)
+  }
+
+  hide() {
+    for (const a of this.family) { a.root.visible = false; a.batch.sync() }
+  }
+
+  update(water: SwimSea, t: number, dt: number, eye: THREE.Vector3, range: number, vehicles: readonly WorldPerson[]) {
+    this.settle(water)
+    const site = this.site, size = this.data.size
+    if (!site || !seaSettled()) { this.hide(); return }
+    const sea = water.sea, sky = this.sky.at(site, size, t)
+    let guide = this.family[0].watch
+    let guest: WorldPerson | undefined, best = Infinity
+    for (const { watch } of this.family) {
+      if (watch.index === 2) continue
+      for (const v of vehicles) {
+        const d = Math.hypot(wrapDistance(watch.position.x, watch.position.z, v.x, v.z, size), v.y - sea)
+        if (d < best || (d === best && guest && v.id < guest.id)) { guest = v; best = d; guide = watch }
+      }
+    }
+    for (const { root, model, watch, batch, voice, aim } of this.family) {
+      const scale = site.scale * (watch.index === 2 ? .25 : 1)
+      watch.update(site, size, sea, t, dt, sky, watch === guide ? guest : undefined, vehicles)
+      const p = watch.position, pos = root.position
+      pos.set(nearestImage(p.x, eye.x, size), p.y, nearestImage(p.z, eye.z, size))
+      const distance = pos.distanceTo(eye)
+      const lift = Math.max(0, WHALE_REACH * scale - HORIZON_ROOM)
+      pos.y += lift
+      root.visible = watch.clear && distance < 360 * range
+      if (root.visible) {
+        model.root.position.y = -lift
+        model.root.scale.setScalar(scale)
+        model.root.quaternion.copy(watch.turn)
+        root.userData.level = distance < 21 * scale * range ? 0 : distance < 63 * scale * range ? 1 : 2
+        aim.copy(watch.look).sub(p)
+        aim.y -= lift
+        const bend = .39 * watch.lift
+        model.pose(t, aim, bend, 1 - sky.dark, 0)
+        const { vent } = model.landmarks()
+        const surface = sea + liquidWaveOffset(SEA_BODY, vent.x, vent.z, site.depth)
+        const breath = watch.breath * smooth(vent.y - surface, 0, .22)
+        if (breath > 0) model.pose(t, aim, bend, 1 - sky.dark, breath)
+        Object.assign(voice, model.landmarks())
+        voice.seconds = t
+      }
+      batch.sync()
+    }
+  }
+
+  voices(emit: (voice: WhaleVoice) => void) {
+    for (const a of this.family) if (a.root.visible) emit(a.voice)
+  }
+
+  dispose() {
+    for (const a of this.family) { a.batch.dispose(); a.palette.dispose() }
+  }
+}

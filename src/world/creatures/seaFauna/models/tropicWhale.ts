@@ -151,9 +151,19 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
   const look = whaleFace(ctx, root, body.spine[0], body.stations[0], forehead, offset, blink)
   const light = whaleLight(ctx.palette.fur, seed, age)
 
+  // Both landmarks follow the skull, including its independent turn and lift.
+  const skull = body.spine[0]
+  const mouth = new THREE.Vector3(), vent = new THREE.Vector3()
+  const cue = { mouth, vent, breath: 0 }
   return {
     root, length,
-    pose(seconds: number, visitor?: THREE.Vector3, rise = 0, daylight = liquidDaylight.value) {
+    landmarks() {
+      skull.updateWorldMatrix(true, false)
+      mouth.set(13.8 - body.stations[0], -.76, 0).applyMatrix4(skull.matrixWorld)
+      vent.set(CROWN - body.stations[0], forehead[1] + forehead[2], 0).applyMatrix4(skull.matrixWorld)
+      return cue
+    },
+    pose(seconds: number, visitor?: THREE.Vector3, rise = 0, daylight = liquidDaylight.value, air?: number) {
       light(seconds, daylight)
       const up = smooth(rise, 0, 1)
       const beat = strokePhase(seconds, 1 / 7.2, offset)
@@ -172,7 +182,8 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
       }
       // The same breath opens the vents and spreads the pleats. End the
       // expansion before the skull and the tail so neither grows with it.
-      const breath = smooth(cos(cycle), .937, .994)
+      const breath = air ?? smooth(cos(cycle), .937, .994)
+      cue.breath = breath
       const breadth = 1 + .036 * breath
       body.spine[body.shoulder].scale.z = breadth
       body.spine[2].scale.z = body.spine[8].scale.z = 1 / breadth

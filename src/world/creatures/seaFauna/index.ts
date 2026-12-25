@@ -45,6 +45,7 @@ import { newSwimPose, podCentreAt, podPassAt, podPose, type SwimBody, type SwimP
 import { FaunaBatch } from '../worldFauna/batch'
 import { Sculpt, color, mix, randomStream, type Coat } from '../worldFauna/sculpt'
 import { seaSkin } from './skin'
+import { GreatWhales } from './whales'
 import { REEF_FISH_LENGTH, dolphinJoints, dolphinSkin, reefFishGeometry, turtleJoints, turtleSkin, type DolphinJoints, type TurtleJoints } from './models'
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
@@ -58,6 +59,7 @@ export interface SeaFaunaContext {
 }
 
 export interface SeaFaunaHandle {
+  whales: GreatWhales
   update(seconds: number): void
   dispose(): void
   /** The lagoon's plan as it stands, for tools, the lab and tests. */
@@ -184,6 +186,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   // The animals of the bed are sculpted into the same batch, so they share its two pipelines.
   const dwellers = new ReefDwellers(group, coat, mobile)
   batch.build(group, palette.fur, palette.polished, !mobile)
+  const whales = new GreatWhales(data, group, mobile, plan.sea)
   // Only a near coat casts a shadow. Eyes, the middle and far levels and the strand do not: no
   // mesh here is culled by the view, so each one that casts is drawn again in every shadow
   // cascade, and a close pod came to 45 draws, two thirds of them shadows of things too small
@@ -240,6 +243,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   const warmMeshes = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
+    yield* whales.warmMeshes(camera)
     yield* schools.meshes
     yield* dwellers.meshes
     const field = fieldPool[0]
@@ -268,6 +272,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   let last = Number.NaN
 
   const hideAll = (): void => {
+    whales.hide()
     for (const d of dolphins) { d.root.visible = false; releaseField(d) }
     for (const turtle of turtles) { turtle.root.visible = false; releaseField(turtle) }
     strand.visible = false
@@ -309,6 +314,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     if (!(reach > 0)) { hideAll(); return }
     const sea = p.sea, size = data.size
     const vehicles = worldVehicles()
+    whales.update(sea, shown, dt, eye, reach, vehicles)
     bodies.length = 0
     for (const v of vehicles) bodies.push({ x: v.x, y: v.y, z: v.z, radius: v.radius ?? 2 })
 
@@ -471,6 +477,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   })
 
   const handle: SeaFaunaHandle = {
+    whales,
     update,
     plan: current,
     triangles: () => ({ animals: batch.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
@@ -485,6 +492,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       fieldPool.length = 0
       schools.dispose()
       dwellers.dispose()
+      whales.dispose()
       for (const model of models) for (const g of model.levels) g.dispose()
       fishMaterial.dispose()
       batch.dispose()

@@ -1,0 +1,97 @@
+import { expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { validateShaderMesh } from '../lib/shaderScope'
+import { wrapDistance } from '../../shared/wrap'
+import { findWhaleSite, whaleSiteAt, WHALE_DEPTH, WHALE_RADIUS } from '../../src/world/creatures/seaFauna/whaleSite'
+import { WhaleWatch } from '../../src/world/creatures/seaFauna/whaleWatch'
+import { GreatWhales } from '../../src/world/creatures/seaFauna/whales'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { setVehicleDeflector } from '../../src/world/people'
+import { liquidWaveOffset } from '../../src/world/water/liquidWaves'
+import { SEA_BODY } from '../../src/world/water/localSurface'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+
+const data = { seed: 1089, cell: 4, size: 2048, layout: { spawns: [{ x: 990, z: 30 }] } } as TerrainData
+const sea = { seed: data.seed, size: data.size, sea: 0, sites: [], oceanDepthAt: () => 62 }
+const night = { dark: 1, target: new THREE.Vector3(1, .4, 0).normalize() }
+
+it('rejects a shelf or base under a fluke even when the centre is deep', () => {
+  const a = findWhaleSite(data, sea, 28)!
+  expect(a).toEqual(findWhaleSite(data, sea, 28))
+  const reef = { ...sea, oceanDepthAt: (x: number, z: number) =>
+    wrapDistance(x, z, a.x + .82 * WHALE_RADIUS, a.z, data.size) < 6 ? 8 : 62 }
+  expect(whaleSiteAt(data, reef, 28, a.x, a.z)).toBeNull()
+  const base = { x: a.x + WHALE_RADIUS, z: a.z, footprintRadius: 10, plinthRadius: 6 }
+  expect(whaleSiteAt({ ...data, spaceBases: [base] } as TerrainData, sea, 28, a.x, a.z)).toBeNull()
+  expect(findWhaleSite(data, { ...sea, oceanDepthAt: () => 0 }, 28)).toBeNull()
+})
+
+it('rises, holds and sinks inside the surveyed water and holds still on a paused frame', () => {
+  const site = findWhaleSite(data, sea, 28)!
+  const adults = [new WhaleWatch(0), new WhaleWatch(1)]
+  const calf = new WhaleWatch(2)
+  const seen = [false, false], sank = [false, false]
+  for (let i = 0; i < 480; i++) {
+    const t = 1_800_000_000 + i * .5
+    for (const w of [...adults, calf]) {
+      w.update(site, data.size, 0, t, .5, night, undefined, [])
+      const p = w.position, s = w === calf ? .25 : 1
+      if (!(Math.hypot(p.x - site.x, p.z - site.z) + 18 * s <= WHALE_RADIUS && p.y - 18 * s > -WHALE_DEPTH)) throw Error('Outside deep water')
+      if (w.lift > .97) seen[w.index] = true
+      if (seen[w.index] && w.lift < .05) sank[w.index] = true
+    }
+  }
+  expect(seen).toEqual([true, true])
+  expect(sank).toEqual([true, true])
+  const before = adults[0].position.clone()
+  adults[0].update(site, data.size, 0, 1_800_000_239.5, 0, night, undefined, [])
+  expect(adults[0].position).toEqual(before)
+})
+
+it('keeps opaque skin under a crossing hull and opens the breath only in air', () => {
+  const group = new THREE.Group(), family = new GreatWhales(data, group, true, sea)
+  const site = family.site!, eye = new THREE.Vector3(site.x, 1, site.z)
+  const builder = THREE.NodeBuilder.prototype as THREE.NodeBuilder & { getUniformBufferLimit(): number }
+  const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
+  const bounce = vi.fn(() => true)
+  setVehicleDeflector(bounce)
+  try {
+    const meshes = group.children.filter((o): o is THREE.SkinnedMesh => o instanceof THREE.SkinnedMesh && o.name.startsWith('Tropic'))
+    expect(meshes.length).toBeGreaterThan(0)
+    for (const m of meshes) {
+      const material = m.material as THREE.Material
+      expect(material.transparent).toBe(false)
+      expect(material.depthWrite).toBe(true)
+    }
+    expect(validateShaderMesh(meshes.find(m => m.name.endsWith('near coat'))!)).toEqual([])
+    family.update(sea, 1, 0, eye, 1, [])
+    const whale = group.getObjectByName('Tropic whale 0')!
+    const boat = Object.freeze({ id: 7, x: whale.position.x - data.size, y: 0, z: whale.position.z, radius: 3 })
+    const point = new THREE.Vector3(), centre = new THREE.Vector3(whale.position.x, 0, boat.z)
+    let nearest = Infinity, count = 0
+    for (let i = 1; i <= 100; i++) {
+      family.update(sea, 1 + .25 * i, .25, eye, 1, [boat])
+      group.updateMatrixWorld(true)
+      if (!whale.visible) throw Error('Whale vanished under a surface boat')
+      for (const m of meshes) if (m.visible && m.name.startsWith(whale.name)) {
+        const sample = skinPlacer(m, new THREE.Matrix4())
+        for (let j = 0; j < m.geometry.attributes.position.count; j++) {
+          const v = sample(j, point)
+          if (v.y <= -site.depth) throw Error('Fluke in the floor')
+          nearest = Math.min(nearest, v.distanceTo(centre))
+          count++
+        }
+      }
+      family.voices(cue => {
+        if (cue.breath > 0 && cue.vent.y < sea.sea + liquidWaveOffset(SEA_BODY, cue.vent.x, cue.vent.z, site.depth)) throw Error('Submerged breath')
+      })
+    }
+    expect(count).toBeGreaterThan(0)
+    expect(nearest).toBeGreaterThan(boat.radius)
+    expect(bounce).not.toHaveBeenCalled()
+  } finally {
+    limit.mockRestore()
+    setVehicleDeflector(() => false)
+    family.dispose()
+  }
+})

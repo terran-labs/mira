@@ -68,6 +68,8 @@ On 6 December 2026 the owner rejected a volcano with uniform switchbacks on one 
 
 ## 4. Organic Creatures and Marine Life
 
+On the Tropic, the grown whales rise at night to study the sky. Each carries its own constellation of small gold lights, with dark water between the groups. A grown whale is about twice the length of a whale shark. The owner chose the astronomers and their star clusters on 24 December 2026 (#1089).
+
 - **Smooth articulated anatomy:** Fish schools (`SeabedLife.ts`), jellies, mantas (`AbyssalFauna.ts`), corals, and anemones (`reefShapes.ts`) must have smooth, sinuous biological forms, never coarse boxy polygons.
 - **Gold-standard visual exemplar (`AbyssalFauna.ts`):** Our glowing manta rays are the textbook benchmark for Mira art direction: fluid undulating form, restrained low-frequency bioluminescent rhythm, organic surface glow falloff, and seamless underwater shading.
 - **Staggered bioluminescent symphony:** Glowing marine life must rest at a calm, subtle baseline and swell only occasionally to peak brightness. Every creature, coral colony, crystal cluster, and plant must carry its own seeded low-frequency rhythm so dark waters play like an asynchronous chorus rather than synchronized scrolling stripes.
