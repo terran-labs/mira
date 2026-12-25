@@ -67,7 +67,17 @@ try {
       const deg = h => +(((h * 180 / Math.PI) % 360 + 360) % 360).toFixed(1)
       return {
         pad: { x: +pad.position.x.toFixed(1), z: +pad.position.z.toFixed(1), heading: deg(pad.heading) },
-        vehicle: { x: +p.x.toFixed(1), z: +p.z.toFixed(1), heading: deg(Math.atan2(-fx, -fz)) },
+        vehicle: { x: +p.x.toFixed(1), y: +p.y.toFixed(2), z: +p.z.toFixed(1), heading: deg(Math.atan2(-fx, -fz)) },
+        // Where the arrival camera stands, so the survey's camera eye rests on a measurement: its world position,
+        // the pad's ground height, and from those its height over the pad's ground and its distance behind the pad.
+        camera: (() => {
+          const c = game.camera.position, ground = typeof terrain.heightAt === 'function' ? terrain.heightAt(pad.position.x, pad.position.z) : null
+          return {
+            x: +c.x.toFixed(2), y: +c.y.toFixed(2), z: +c.z.toFixed(2), padGround: ground === null ? null : +ground.toFixed(2),
+            overPadGround: ground === null ? null : +(c.y - ground).toFixed(2), fromPad: +Math.hypot(c.x - pad.position.x, c.z - pad.position.z).toFixed(2),
+            overVehicle: +(c.y - p.y).toFixed(2),
+          }
+        })(),
         level: game.quality.governor.level, backend: game.backend,
         seed: params.get('world.seed').value, revision: params.get('terrain.alpineRevision')?.value,
       }
