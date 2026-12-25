@@ -155,7 +155,7 @@ const hip = -.145, limb = Math.hypot(.065,.31)
 export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
   const body = joint(root,'Glasswing')
   const neck = joint(body,'Ruff',.126,.018)
-  const head = joint(body,'Head',.374,.048)
+  const head = joint(neck,'Head',.248,.03)
   const eyes = joint(head,'Eyes',.032,.011)
   const nose = joint(head,'Beak tip',.412,-.019)
   const jaw = joint(head,'Mandible',.042,-.026)
@@ -249,7 +249,8 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
     })
   }
 
-  const forward = new THREE.Vector3(1,0,0), reach = new THREE.Vector3()
+  const rest = head.position.clone(), collar = Math.atan2(rest.y,rest.x)
+  const undoNeck = new THREE.Quaternion()
   return {
     span:3.2, length:1.35, eyes, nose, perch,
     pose(p,t) {
@@ -268,13 +269,19 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
         foot.scale.x = 1-.57*grip
       }
       for (const wing of wings) wing.pose(p)
-      const tuck = lerp(p.neck,1,hang)
-      head.position.set(.374-.112*tuck+.084*hang,lerp(.048+.13*tuck,-.14,hang),.056*hang)
-      reach.subVectors(head.position,neck.position)
-      neck.scale.x = reach.length()/.25
-      neck.quaternion.setFromUnitVectors(forward,reach.normalize())
-      // Look back alongside the breast, leaving the crest pointing down.
-      head.rotation.set(lerp(p.tilt,.09,hang),-lerp(p.headYaw,3.04,hang),-lerp(p.headPitch,0,hang),'YZX')
+      // Draw the neck in when standing. Shorten the link itself so the
+      // skull and crest keep their shape as the head turns on the ruff.
+      const x = rest.x-.112*p.neck, y = rest.y+.13*p.neck
+      head.position.copy(rest).multiplyScalar(lerp(Math.hypot(x,y)/rest.length(),1,hang))
+      // At the roost the bill still points down. The ruff starts the turn
+      // and the head adds just the remainder of the glance over the wing.
+      const glance = (1-p.sleep)*Math.sin(.63*t+variant)
+      const yaw = lerp(p.headYaw,.31+.048*glance-.09*p.sleep,hang)
+      const tilt = lerp(p.tilt,.4+.07*glance-.1*p.sleep,hang)
+      const share = .45*lerp(p.neck,1,hang)
+      neck.rotation.set(share*tilt,-share*yaw,lerp(Math.atan2(y,x)-collar,-.19,hang),'YZX')
+      head.rotation.set(tilt,-yaw,-lerp(p.headPitch,.15,hang),'YZX')
+      head.quaternion.premultiply(undoNeck.copy(neck.quaternion).invert())
       jaw.rotation.z = -.24*p.beak*(1-hang)
       const blink = THREE.MathUtils.smoothstep(Math.sin(1.57*t+variant),.991,1)
       eyes.scale.y = Math.max(.018,1-Math.max(p.sleep,blink))
