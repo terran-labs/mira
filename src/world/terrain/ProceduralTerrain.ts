@@ -47,6 +47,7 @@ import { SpaceBaseSystem, type BaseArrivalCue } from '../architecture/SpaceBaseS
 import { builtSolidAt } from '../../build/builtSolid'
 import { builtPassage, type Passage } from '../../build/builtPassage'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
+import { baseMap } from '../architecture/baseMap'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
@@ -2356,7 +2357,7 @@ export class ProceduralTerrain implements Terrain {
       for (const sb of this.data.spaceBases) {
         const isSanctuary = (DESERT_SANCTUARY_IDS as readonly string[]).includes(sb.archetype)
         const kind = isSanctuary ? 'sanctuary' : 'base'
-        out.push({ x: sb.x, z: sb.z, kind, color: LANDMARK_DEFAULT_COLORS[kind] })
+        out.push({ x: sb.x, z: sb.z, kind, color: LANDMARK_DEFAULT_COLORS[kind], ...(sb.plan && { base: baseMap(sb.plan, sb.yaw) }) })
       }
     }
     // Tier 2: Major exploration landmarks (monument, arches, sunken wrecks, elder groves, caverns, sea caves & spring caves).

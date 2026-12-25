@@ -47,6 +47,7 @@ import {
 import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { sierraBankThicketSites } from './glacialShore'
+import { spaceBaseDiscs } from '../architecture/baseFootprint'
 import {
   ASPEN_CROWN_RADIUS, CLONES_MOST, CLONE_LEAST_STEMS, CLONE_RADIUS_MOST, CLONE_SITE_STEMS, FOREST_RADIUS, GROVES_MOST, GROVE_LEAST_TREES, GROVE_SPREAD,
   FIR_PULL_MOST, FIR_WOODS, FIR_WOOD_RADIUS, FIR_WOOD_STAND, FOREST_LEAST_TREES, LOG_HEADINGS, REDWOOD_LOG, REDWOOD_LOG_SITE, logHeading, PAD_GROVE_LEAST_TREES,
@@ -56,7 +57,6 @@ import {
   type KindPatch, type PlannedTree,
 } from './forestKinds'
 import { plantedBankKind } from './conifers/riparianPlanting'
-import { spaceBaseDiscs } from '../architecture/baseFootprint'
 
 /** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
 export const SIERRA_BANK_WILLOW_HIDDEN = false
