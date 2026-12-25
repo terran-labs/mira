@@ -10,7 +10,6 @@
  * before the lens (`meetCamp`). At any other hour, and for a bear, it starts on open ground beside the one that is asked for,
  * and the lens stands on the vehicle's side of it, since both turn their heads to a visitor (`meetFind`).
  */
-import { canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { wrapCoord } from '../../../shared/wrap'
 import { Vector3 } from 'three/webgpu'
 import type { MeetAnswer, MeetPose, MeetStart } from '../Terrain'
@@ -20,8 +19,8 @@ import { creaturePose, newCreaturePose, type CreatureGround } from './pose'
 
 /** One name a link accepts. */
 export interface MeetEntry {
-  /** The planet it is met on, and the seed of that planet's world. */
-  planet: RecipeId; seed: number
+  /** The planet it is met on. The lobby offers it, and the animal lives in its public world: that is where a plain link goes. */
+  planet: RecipeId
   /** Who lives there, as its planet's card says it before "here" (`LinkStart.says`): "Polar bears live". */
   lives: string
 }
@@ -31,11 +30,12 @@ export interface MeetEntry {
  * To add one, in the change that brings its family: its line here, and its answer in the family's `whereabouts(animal, t)`
  * (WorldFaunaHandle), which is `planWhereabouts` for one that follows a creature plan. One under `MEET_SMALL` tall is given the
  * nearer lens, and says `keep`, since a vehicle may stand nearer to it than to a bear. meet-any-1065.test.ts then asks every
- * name here of its own world, and fails for one that nobody there answers to. Swimmers have no start yet: a start is on land.
+ * name here of its planet's public world, and fails for one that nobody there answers to. A link to an animal of another world
+ * names that world itself (`?planet=&seed=&meet=`), and needs the same two things. Swimmers have no start yet: a start is on land.
  */
 export const MEET = {
-  yeti: { planet: 'ice', seed: canonicalSeed('ice'), lives: 'A Yeti family lives' },
-  'polar-bear': { planet: 'ice', seed: canonicalSeed('ice'), lives: 'Polar bears live' },
+  yeti: { planet: 'ice', lives: 'A Yeti family lives' },
+  'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
 } as const satisfies Record<string, MeetEntry>
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]

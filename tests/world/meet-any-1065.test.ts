@@ -9,6 +9,7 @@ import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR } from '../../src/core/linkCamera'
 import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createWorldFauna, type WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -18,12 +19,15 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { sharedTerrain } from './sharedTerrain'
 
 const T = 1_800_000_000
 afterAll(() => setDayClock(roomSeconds))
 
-function worldOf(planet: Parameters<typeof applyPlanet>[0], seed: number) {
+/** A planet's public world. */
+function worldOf(planet: RecipeId) {
+  const seed = canonicalSeed(planet)
   setDayClock(() => T)
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
   snapSeaLevel()
@@ -40,12 +44,14 @@ function worldOf(planet: Parameters<typeof applyPlanet>[0], seed: number) {
 
 describe('a link to an animal', () => {
   it('is offered only for one that its own world answers for', () => {
-    for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) for (const seed of new Set(MEET_ANIMALS.filter(name => MEET[name].planet === planet).map(name => MEET[name].seed))) {
-      const { fauna } = worldOf(planet, seed)
+    for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
+      // The link opens its planet's card in the lobby, and leads to its public world.
+      expect(lobbyOrbitPlanets().map(p => cleanRecipeId(p.id)), `${planet} has no card in the lobby`).toContain(planet)
+      const { fauna } = worldOf(planet)
       try {
-        for (const name of MEET_ANIMALS) if (MEET[name].planet === planet && MEET[name].seed === seed) for (const t of [T, T + MEET_LATER]) {
+        for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) for (const t of [T, T + MEET_LATER]) {
           const at = fauna?.whereabouts?.(name, t)
-          expect(at && Number.isFinite(at.x + at.y + at.z), `${name}: nobody on ${planet} ${seed} answers to it`).toBe(true)
+          expect(at && Number.isFinite(at.x + at.y + at.z), `${name}: nobody in the public world of ${planet} answers to it`).toBe(true)
         }
         expect(fauna?.whereabouts?.('nobody', T)).toBeUndefined()
       } finally { fauna?.dispose() }
@@ -56,7 +62,7 @@ describe('a link to an animal', () => {
   it('stands between the speed line and the buttons of an upright phone, whoever it is', () => {
     const shown: Record<string, number> = {}
     for (const name of MEET_ANIMALS) {
-      const { fauna, ground, size } = worldOf(MEET[name].planet, MEET[name].seed)
+      const { fauna, ground, size } = worldOf(MEET[name].planet)
       try {
         // A Pixel 11 Pro in Chrome, and the narrower page the browser checks use.
         for (const aspect of [1080 / 2090, 390 / 844]) for (let i = 0; i < 4; i++) {
@@ -78,7 +84,7 @@ describe('a link to an animal', () => {
   }, 120_000)
 
   it('shows a small animal large and in the open, with the vehicle out of the picture', () => {
-    const { fauna, ground, size } = worldOf('alpine', canonicalSeed('alpine')), plan = fauna!.smallCreatures
+    const { fauna, ground, size } = worldOf('alpine'), plan = fauna!.smallCreatures
     let starts = 0, lenses = 0
     try {
       // The cottontails and the chipmunk, as they are any few minutes of their day.

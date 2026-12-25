@@ -118,7 +118,7 @@ describe('the link', () => {
 })
 
 describe('on Glacial', () => {
-  const SEEDS = [MEET.yeti.seed, 373048, 1]
+  const SEEDS = [canonicalSeed(MEET.yeti.planet), 373048, 1]
   type Family = ReturnType<typeof createGlacialResidents>
   const worlds: { seed: number; family: Family; ground: MeetGround; size: number }[] = []
   const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value
