@@ -3452,6 +3452,9 @@ export class Galaxy {
     this.finishDivePresentation(false)
     const targetWorld = this.options.worlds.find(w => w.id === id)
     if (!this.active || !this.live || !targetWorld) return Promise.resolve(false)
+    // Closing a biome card right before diving queues a return-to-overview ease; cancel it so the
+    // dive flies smoothly straight from the current view without stepReturn fighting the flight (#1275).
+    this.returnTo = null; this.pendingEase = undefined; this.selectionPose = undefined
     this.diveLook = this.lookOf(targetWorld)
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
     // One timed path from wherever the view is now, so a slow frame never makes it lurch:
@@ -3501,6 +3504,7 @@ export class Galaxy {
     this.finishAscend()
     const index = this.options.worlds.findIndex(world => world.id === id)
     if (!this.gl || index < 0 || index >= MAX) { this.home(); return { launch() {}, done: Promise.resolve() } }
+    this.returnTo = null; this.pendingEase = undefined; this.selectionPose = undefined
     this.departure = { ...surfaceObserver }
     this.roomPlanet = id
     this.spinClock = this.clock = dayNow()
