@@ -24,6 +24,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add --here capture ...` | Keeps a capture on Nexus; otherwise the M5 may make it |
 | `add --away capture ...` | Only the M5 may make it, and it waits for that however long it takes. For WebKit, which crashes on Nexus, and for a page Nexus cannot reach |
 | `add --night ...` | A long measurement: held until midnight. A cost run, a long film and a long sweep wait so without being told (see "The night") |
+| `add --replaces <id> --by <thread id> ...` | A new tip under another name: withdraws that waiting job and takes over the time it has waited (see "Pushed a new tip?") |
 | `list` | Every job in the order it will start, its state and its last line |
 | `wait <id>...` | Returns when that job is done, with its last lines. With several ids, when the first of them is done, and it names those still to come |
 | `drop [--by <thread id>] <id> [why]` | Withdraws a job that has not started. Its result says `NEXUS DROPPED` and why. With `--by` the thread that waited for it hears who did |
@@ -32,6 +33,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `first <id>` | Puts it with the release's. Only for a job added with `--by` a thread on the list `operator` |
 | `release <id>` | The release operator names the suite a release needs: it waits at the gate 15 minutes at most |
 | `urgent`, `accept`, `operator` | The coordinator's lists: branches that go with the release, issues that go before other work, and threads whose jobs may be marked `first` |
+| `closed` | The coordinator's list of other Macs that get no new job now, as in `closed add m5`. What they have still comes back |
 | `work [--hours H] [--memory GiB]` | Runs jobs for H hours, then finishes what is running |
 | `drain` | The worker starts nothing more and ends with its last job |
 
@@ -48,7 +50,17 @@ longer its branch's tip, or the same command twice on one commit. It only lists;
 with `drop`, and the worker skips the ones marked `stale` when they reach the front. Send it the host's `git ls-remote origin 'refs/heads/*'` output to check against the remote
 itself, since Nexus only knows the branches the bundles brought.
 
-A job's result is `~/mira-queue/results/<id>.txt`, and `<id>.tgz` holds everything it kept.
+A job's result is `~/mira-queue/results/<id>.txt`, and `<id>.tgz` holds everything it kept. Pull it under its own name, and
+put a speaking name in the folder, not in the file. The Mac's disk is cleared by comparing names with Nexus, and a renamed
+archive matches nothing there (#1063):
+
+    mkdir -p .runtime/nexus/<what it shows> && scp nexus:mira-queue/results/<id>.tgz .runtime/nexus/<what it shows>/
+
+**Pushed a new tip?** Add the job again under the same name and do not `drop` the old one: on the same branch the new one
+replaces it and keeps its place. Under another name use `--replaces <id>`: same thread, same issue, same kind. A place goes
+on once. The new job counts from when the one it replaced was itself added, never from what that one had taken over, and a
+mark does not go along. Held by `tests/place.sh`.
+
 Queue your own job and let `wait <id>` tell you when it ends. Nobody names a slot for you.
 
 **One ssh connection for each thread.** Wait for all your jobs in one command: `wait <id> <id> ...`. On 24 December 2026

@@ -19,6 +19,10 @@
         waits until midnight and starts before 7:00 (America/Los_Angeles), as long as its limit ends by then. Some wait
         so without being told, and `add` says it: a cost run, a film that asks for more than 20 minutes, and a capture
         or a run that asks for more and is a sweep or measures cost. A release operator's job never waits so
+        `add --replaces <id> --by <thread id> ...` withdraws a waiting job of the same thread, issue and kind and takes
+        over the time it has waited, for a new tip under another name. What that job had itself taken over it cannot
+        pass on, and a mark does not go along. Under the same name on the same branch none of this is needed: `add`
+        alone replaces the older one. Do not `drop` it first, or its place is gone
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
                         or the same command twice on one commit. It only lists; the worker skips a stale one when
@@ -41,6 +45,7 @@
   operator [add|remove <thread id>...]  the threads whose jobs may be marked first; the coordinator keeps the list
   accept [add|remove <issue or job id>...]   the issues, or single jobs, that go before other work
   away [add|remove <issue>...]      the issues whose captures another Mac takes first
+  closed [add|remove <machine>...]  the other Macs that get no new job now; what they have still comes back
                         The coordinator keeps these lists. Without add or remove they are only shown
   quiet off             removes a quiet time left by an older version. There are no quiet times any more:
                         a cost run has the box to itself only for as long as it runs
@@ -92,7 +97,10 @@ SCRIPT = {'suite': 'nexus-suite.sh', 'capture': 'nexus-capture.sh', 'film': 'nex
 # starts to lower its own quality, which would change what a capture shows. Four already fill the GPU.
 MOST = {'suite': 1, 'capture': 4, 'film': 1, 'run': 4, 'rest': 1, 'cost': 1}
 CORES = {'suite': 5, 'capture': 2, 'film': 3, 'run': 2, 'fast': 2, 'rest': 3, 'cost': 2}
-GIB = {'suite': 3.5, 'capture': 4.6, 'film': 4.6, 'run': 3, 'fast': 3, 'rest': 4, 'cost': 3.5}
+# A run, measured on 24 December 2026 from 15:36 to 16:11, the whole process tree every three seconds, at a load of 36
+# to 57: 29 in the fast lane held 2.2 GiB in the middle and 3.6 at most, leaving out one that starts several programs at
+# once and enters no more; 47 in the ordinary line 2.3 in the middle, nine in ten under 5.6 and 6.6 at most.
+GIB = {'suite': 3.5, 'capture': 4.6, 'film': 4.6, 'run': 4, 'fast': 4, 'rest': 4, 'cost': 3.5}
 # Measured over the 12 hours to 10:22 on 24 December 2026 (69 suites, 389 captures, 621 runs, 10 films, 11 rests,
 # 5 cost runs): medians 5.7, 1.7, 0.4, 1.3, 2.9 and 8.9 minutes, rounded up. The table before it said 10, 2.5,
 # 1.5, 6, 4 and 12: for the line of 10:20 that day `list` would say 187 minutes with it and 130 with this one.
@@ -370,7 +378,7 @@ def kind_of(kind, args):
     return 'film' if kind == 'capture' and re.search(r'cinema|clip|recordVideo', args[-1], re.I) else kind
 
 
-def add(kind, args, by=None, base=False, here=False, away=False, night=False):
+def add(kind, args, by=None, base=False, here=False, away=False, night=False, replaces=None):
     commits = 2 if kind == 'cost' else 1
     if kind not in SCRIPT or len(args) < commits:
         sys.exit(__doc__)
@@ -404,7 +412,16 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False):
     job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {}), **({'here': True} if here else {}), **({'away': True} if away else {}), **({'night': True} if night else {})})
     if away and (here or not may_be_lent(job)):
         sys.exit('--away is for one capture that another Mac can make, so nothing was added. It cannot go with --here, with something that measures time, or with a path that only this machine has')
+    if replaces:
+        old = waiting_job(replaces)
+        if not by or old.get('by') != by or old['type'] != kind or lane(old) != lane(job):
+            sys.exit(f"{replaces} is a {old['type']} of {lane(old)}, added {'by ' + old['by'] if old.get('by') else 'without --by'}. A job replaces only one of its own thread, issue and kind, so nothing was added")
+        # `own` is when a job that took over a place was itself added, and that is all it can pass on. So a tip that is
+        # pushed ten times is never older in the line than its last push but one.
+        job.update(added=old.get('own', old['added']), own=job['added'])
     for old in jobs(WAITING):
+        if old['id'] == replaces and old['args'] != args:
+            continue  # withdrawn below, once nothing can refuse the new one any more
         if old.get('type') != kind or not old.get('name', '') == job['name']:
             continue
         if old['args'] == args:
@@ -432,7 +449,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False):
             break
     # The cap. A short run does not count and is not refused: the fast lane takes it past the captures anyway.
     if (job['issues'] or job['branch']) and not may_be_fast(job) and rank(job, set())[1] != 'release':
-        same = [j for j in jobs(WAITING) if 'type' in j and lane(j) == lane(job) and not may_be_fast(j) and waits_for_night(j) == waits_for_night(job)]
+        same = [j for j in jobs(WAITING) if 'type' in j and lane(j) == lane(job) and j['id'] != replaces and not may_be_fast(j) and waits_for_night(j) == waits_for_night(job)]
         busy = [j for j in jobs(RUNNING) if 'type' in j and lane(j) == lane(job) and not may_be_fast(j)]
         mine = [j for j in same if j.get('by') == by]
         full = None
@@ -459,6 +476,14 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False):
         print(f'a long measurement, so it is held until midnight and starts before 7:00{why}. No mark lifts that. If the branch moves on before then it is skipped as stale: add it again, or add it with --base', file=sys.stderr)
     if away:
         print('this capture waits for another Mac and never starts here. ' + (' '.join(f"{h.upper()}: {note_of(h).get('say') or 'ready'}" for h in hosts() if time.time() - note_of(h).get('seen', 0) < 180) or 'None is taking jobs now'), file=sys.stderr)
+    if replaces:
+        old = waiting_job(replaces)
+        try:
+            os.rename(WAITING / f'{replaces}.json', RUNNING / f'{replaces}.json')
+        except FileNotFoundError:
+            sys.exit(f'{replaces} has just started, so nothing was added')
+        finish(old, None, 'replaced', f'NEXUS REPLACED {replaces} by {jid}', by)
+        print(f"replaces {replaces} and counts as waiting since {time.strftime('%H:%M', time.localtime(job['added']))}", file=sys.stderr)
     put(WAITING / f'{jid}.json', job)
     print(jid)
 
@@ -487,7 +512,7 @@ def show():
     for host in hosts():
         note, able, runs = note_of(host), sum(may_be_lent(j) and not waits_for_night(j) for j in order), sum(may_be_lent(j, 'run') for j in order)
         ago = time.time() - note.get('seen', 0)
-        print(f"{host.upper()}: " + (note.get('say') or 'ready' if ago < 180 else f'no word for {ago / 60:.0f} minutes') + f", {able} of the waiting captures and {runs} of the short runs could go there")
+        print(f"{host.upper()}: {'CLOSED, it gets no new job. ' if host in listed('closed') else ''}" + (note.get('say') or 'ready' if ago < 180 else f'no word for {ago / 60:.0f} minutes') + f", {able} of the waiting captures and {runs} of the short runs could go there")
     try:
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
@@ -625,6 +650,8 @@ def issues_away():
 def lend(host, kind):
     """Hand the first capture or short run that may go to the worker on another Mac and print it as JSON, or nothing."""
     beat(host)
+    if host in listed('closed'):
+        return
     its = note_of(host).get('lane') if note_of(host).get('lane') in issues_away() else None
     here = {lane(j) for j in jobs(RUNNING) + ended(SAME_PLACE_S) if j.get('type') == 'capture' and not j.get('host') and 'started' in j}
     can = [j for j in in_order()[0] if may_be_lent(j, kind) and not waits_for_night(j)]
@@ -1301,16 +1328,20 @@ if who:
 if what in ('wait', 'drop', 'first', 'next', 'release', 'returned', 'lend', 'lent', 'beat') and rest and not PLAIN.fullmatch(rest[0]):
     sys.exit(f'{rest[0]!r} is not the id of a job or the name of a machine')
 if what == 'add' and rest:
-    by, said = None, set()
-    while len(rest) > 2 and rest[0] in ('--by', '--base', '--here', '--away', '--night'):  # before the kind of job, so a job's own arguments are never read
+    by, said, replaces = None, set(), None
+    while len(rest) > 2 and rest[0] in ('--by', '--base', '--here', '--away', '--night', '--replaces'):  # before the kind of job, so a job's own arguments are never read
         if rest[0] == '--by':
             by, rest = rest[1], rest[2:]
+        elif rest[0] == '--replaces':
+            replaces, rest = rest[1], rest[2:]
+            if not PLAIN.fullmatch(replaces):
+                sys.exit(f'{replaces!r} is not the id of a job')
         else:
             said.add(rest[0])
             rest = rest[1:]
     if not by:
         print('no --by <thread id>: nobody can be told when this job ends', file=sys.stderr)
-    add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said, away='--away' in said, night='--night' in said)
+    add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said, away='--away' in said, night='--night' in said, replaces=replaces)
 elif what == 'list':
     show()
 elif what == 'ended' and (not rest or rest[0] == '--since' and len(rest) == 2 and rest[1].isdigit()):
@@ -1350,7 +1381,7 @@ elif what == 'release' and rest:
     if not change(rest[0], release=True):
         waiting_job(rest[0])  # it has just started, and this says so and ends
     print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
-elif what in ('accept', 'urgent', 'away', 'operator'):
+elif what in ('accept', 'urgent', 'away', 'operator', 'closed'):
     if rest:  # by name, so that nobody clears the coordinator's list while adding to it
         if rest[0] not in ('add', 'remove') or len(rest) < 2:
             sys.exit(f'the coordinator keeps this list: {what} add <...>, {what} remove <...>, or {what} alone to see it')
