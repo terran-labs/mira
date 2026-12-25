@@ -6,8 +6,8 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { roomSeconds } from '../../src/core/clock'
-import { LINK_POSE_CLEAR } from '../../src/core/linkCamera'
-import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
+import { LINK_POSE_CLEAR, LINK_POSE_FAR } from '../../src/core/linkCamera'
+import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, meetFind, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createWorldFauna, type WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
@@ -106,6 +106,9 @@ describe('a link to an animal', () => {
         expect(feet.at, say).toBeLessThan(.8)
         expect(pose.y - ground.heightAt(pose.x, pose.z), `${say}: the lens is in the ground`).toBeGreaterThan(LINK_POSE_CLEAR)
         expect(pose.near, say).toBeLessThan(feet.ahead / 2)
+        // The nearest ground in the picture, when the lens has followed the animal and stands as low as it may.
+        const nearest = LINK_POSE_CLEAR * Math.cos(Math.atan(MEET_LENS)) / Math.sin(Math.atan(MEET_LENS) - pose.pitch)
+        expect(pose.near, `${say}: the ground is cut away`).toBeLessThan(nearest)
         const { x, y, z } = start.position
         for (let k = 0; k < 8; k++) {
           const hull = meetThrough(pose, x + 2.5 * Math.cos(k * Math.PI / 4), y + 1, z + 2.5 * Math.sin(k * Math.PI / 4), aspect, size)
@@ -116,4 +119,23 @@ describe('a link to an animal', () => {
       expect(lenses, 'opened from behind the vehicle, as a speck').toBe(starts)
     } finally { fauna!.dispose() }
   }, 120_000)
+
+  const FLAT: MeetGround = { heightAt: () => 0, liquidHeightAt: () => -Infinity, lavaAt: () => false, upAt: () => 1 }
+  const hare = { x: 0, y: 0, z: 0, hx: 0, hz: 1, tall: .6, keep: 5 }
+
+  it('gives no lens to a start so far off that the hold would let it go at once', () => {
+    // Too steep to park on all round the animal, out to past where the hold keeps a lens.
+    const start = meetFind(hare, { ...FLAT, upAt: (x, z) => Math.hypot(x, z) < LINK_POSE_FAR + 4 ? .5 : 1 })
+    expect(start).toBeDefined()
+    expect(start!.pose).toBeUndefined()
+  })
+
+  it('has no trunk between the lens and a small animal', () => {
+    const open = meetFind(hare, FLAT)!.pose!, trunk = { x: open.x / 2, z: open.z / 2, r: .15 }
+    const pose = meetFind(hare, { ...FLAT, clear: (x, z, r) => Math.hypot(x - trunk.x, z - trunk.z) > r + trunk.r })!.pose!
+    expect(pose, 'no lens at all for one trunk').toBeDefined()
+    const long = Math.hypot(pose.x, pose.z), off = Math.abs(pose.x * trunk.z - pose.z * trunk.x) / long
+    const before = pose.x * trunk.x + pose.z * trunk.z > 0
+    expect(before && off < trunk.r, 'the trunk is before the animal').toBe(false)
+  })
 })

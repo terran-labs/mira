@@ -11,6 +11,7 @@
  * and the lens stands on the vehicle's side of it, since both turn their heads to a visitor (`meetFind`).
  */
 import { wrapCoord } from '../../../shared/wrap'
+import { LINK_POSE_CLEAR, LINK_POSE_FAR } from '../../core/linkCamera'
 import { Vector3 } from 'three/webgpu'
 import type { MeetAnswer, MeetPose, MeetStart } from '../Terrain'
 import type { RecipeId } from '../../../shared/recipes'
@@ -264,14 +265,22 @@ const LENS_CLEAR = 3.5
  * very low. It stands under the boughs, so a trunk is all it keeps clear of.
  */
 export const MEET_SMALL = .65
-const SMALL_SHARE = .15, SMALL_BACK = .3, SMALL_UP = 1.5, SMALL_LOW = .15, SMALL_CLEAR = .45
+const SMALL_SHARE = .15, SMALL_BACK = .3, SMALL_UP = 1.5, SMALL_LOW = .15, SMALL_CLEAR = .45, SMALL_GIRTH = .3
 /** How far from an animal so tall its lens stands for a share of the picture, metres. */
 const lensBack = (tall: number, share: number) => Math.max(SMALL_BACK, tall / (2 * MEET_LENS * share))
 const sharesOf = (tall: number): readonly number[] => tall < MEET_SMALL ? [SMALL_SHARE] : SHARES
-/** The way from a low lens to a small animal's feet stays over the ground, which `sight` asks of too few places on so short a way. */
-function lowSight(ground: MeetGround, eye: Place, to: Place, up: number): boolean {
+/**
+ * The way from a low lens to a small animal's feet stays over the ground and clear of trunks and rocks, which `sight` asks of too
+ * few places on so short a way. Not of a trunk within the animal's own height of it, which it may sit against.
+ */
+function lowSight(ground: MeetGround, eye: Place, to: Place, up: number, tall: number): boolean {
   const size = ground.size, dx = size ? wrapCoord(to.x - eye.x, size) : to.x - eye.x, dz = size ? wrapCoord(to.z - eye.z, size) : to.z - eye.z
-  for (const k of [.2, .4, .6, .8]) if (ground.heightAt(eye.x + dx * k, eye.z + dz * k) > eye.y + (to.y - eye.y) * k - up * (1 - k) * .4) return false
+  const length = Math.hypot(dx, dz)
+  for (const k of [.2, .4, .6, .8]) {
+    const x = eye.x + dx * k, z = eye.z + dz * k
+    if (ground.heightAt(x, z) > eye.y + (to.y - eye.y) * k - up * (1 - k) * .4) return false
+    if (length * (1 - k) > tall && ground.clear?.(x, z, SMALL_GIRTH) === false) return false
+  }
   return true
 }
 
@@ -298,7 +307,7 @@ export function meetWatch(ground: MeetGround, spot: Place & { look: number }, an
         const ox = Math.sin(way) * back, oz = Math.cos(way) * back, x = near(animal.x + ox), z = near(animal.z + oz), under = ground.heightAt(x, z)
         if (!Number.isFinite(under) || ground.liquidHeightAt(x, z) > under || ground.lavaAt(x, z) || ground.clear?.(x, z, small ? SMALL_CLEAR : LENS_CLEAR) === false) continue
         const up = small ? Math.max(tall * SMALL_UP, Math.min(SMALL_LOW, back * .6)) : Math.max(1.1, tall * .85), eye = { x, y: Math.max(animal.y, under) + up, z }
-        if (!(small ? lowSight(ground, eye, animal, up) : sight(ground, eye, animal, .25, .45))) continue
+        if (!(small ? lowSight(ground, eye, animal, up, tall) : sight(ground, eye, animal, .25, .45))) continue
         // Nor another of its family at the lens or before it, nor the vehicle, now or when the animal has walked on and the lens with it.
         let blocked = false
         for (const one of animal.herd ?? []) {
@@ -308,9 +317,10 @@ export function meetWatch(ground: MeetGround, spot: Place & { look: number }, an
         for (const step of [0, .5, 1]) if (Math.hypot(ox + mx * step - cx, oz + mz * step - cz) < HULL + HULL_ROOM / 2) blocked = true
         if (blocked) continue
         const pitch = Math.atan2(animal.y - eye.y, back * Math.cos(turned)) - Math.atan((footOf(aspect) - .5) * 2 * MEET_LENS)
-        // A low lens looks down at ground nearer than the near plane would reach: it stops short of it, so the ground is never cut.
-        const foot = up / Math.tan(Math.min(Math.PI * .49, Math.max(.05, Math.atan(MEET_LENS) - pitch)))
-        const pose: MeetPose = { ...eye, yaw: Math.atan2(ox, oz) - turned, pitch, near: small ? Math.min(NEAR, Math.max(.04, foot * .8)) : NEAR, still: Math.max(1, Math.min(1.25, off / (back * Math.cos(swing)))) }
+        // The ground at the bottom of a low lens's picture may be nearer than the near plane: it stops short of it, so the ground is
+        // never cut, nor when the lens goes with the animal and comes as near the ground as it may.
+        const low = Math.atan(MEET_LENS), foot = LINK_POSE_CLEAR * Math.cos(low) / Math.sin(Math.max(.05, low - pitch))
+        const pose: MeetPose = { ...eye, yaw: Math.atan2(ox, oz) - turned, pitch, near: small ? Math.min(NEAR, foot * .8) : NEAR, still: Math.max(1, Math.min(1.25, off / (back * Math.cos(swing)))) }
         if (!showsHull(pose, spot, aspect, size)) return pose
       }
     }
@@ -388,8 +398,9 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
     return best
   }
   const beside = PAST.map(more => least + more), wide = [...beside, ...WIDE.filter(d => d > least + 5)]
-  // From behind the vehicle a small one is a speck, so its own lens is tried from every distance first: the vehicle is not in that picture.
-  return look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide, EASY, true) : undefined) ?? look(wide, EASY, false) ?? look(wide, EASY, false, false)
+  // From behind the vehicle a small one is a speck, so its own lens is tried first from every distance the
+  // hold keeps a lens at (`LINK_POSE_FAR`): the vehicle is not in that picture.
+  return look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide.filter(d => d < LINK_POSE_FAR), EASY, true) : undefined) ?? look(wide, EASY, false) ?? look(wide, EASY, false, false)
 }
 
 /** Vehicles that arrive together stand this far apart, metres (terrain/spawn.ts). */
