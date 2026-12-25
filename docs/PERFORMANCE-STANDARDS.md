@@ -399,7 +399,11 @@ trees have a separate light mesh before that picture takes over.
 The ring stump (seed 29) draws 1,524 triangles and 1,309 vertices throughout
 its mesh range. Its separate far model (468 triangles and 451 vertices) is
 available in the lab. Fuller crowns keep the previous triangle counts but cover
-more pixels. Their frame cost has not been measured.
+more pixels. Pixel 11 Pro, Chrome, 25 December 2026, `tools/device-bench.mjs` alpine-grove,
+Medium at render scale 0.9, heat status 0: 10.81 to 11.53 ms of graphics time in the
+grove (`f33391309`, three blocks) against 11.08 to 11.86 on the open meadow at the same
+place (`b3df2228d`, three blocks), a tie within the spread. High and night have not been
+measured.
 
 **Terrain rings.** In the clipmap (`terrain.clipmap`, on by default), High-res distance controls the half-width of the
 central grid around the camera. Its displayed reach is the ring radius times the selected
