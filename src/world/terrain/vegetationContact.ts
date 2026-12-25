@@ -13,9 +13,10 @@
  *  - STANDING: solid and taller. It never gives way. It sways on the mushrooms' spring by at most
  *    `world.vegStandTilt`, less in proportion as it is thicker than `world.vegFlexGirth`.
  *
- * A trunk's colliders are capsules along its drawn centre line at the drawn radius, so a trunk that
- * wanders is followed. A root's are fins (`rootFins`): upright slabs standing where the root is
- * drawn, because a leaning root is a ramp and a real drive stood a Buggy on its tail on one.
+ * Whatever leans is a ramp to a hull, and real drives stood a Buggy on its tail on a root and then
+ * on a Sunscroll's trunk. So as high as a vehicle reaches, everything is upright: a trunk is posts
+ * (`trunkPosts`) and a root is fins (`rootFins`), standing where they are drawn. Above that a trunk
+ * is capsules along its drawn centre line at the drawn radius, so one that wanders is followed.
  */
 import { defineParam } from '../../../shared/params'
 import { type HardRole, type HardShape, type HardStrut, mainTrunk, strutRadiusAt } from './hardParts'
@@ -46,9 +47,9 @@ export const vegRootFloor = defineParam({
   id: 'world.vegRootFloor', label: 'Roots: thinnest collider (metres)', group: 'World', scope: 'world',
   default: 0.18, min: 0.05, max: 0.5, step: 0.01,
 })
-/** Metres above the ground up to which roots collide: above it no vehicle on the ground reaches them. */
+/** Metres above the ground up to which roots collide and trunks collide as upright posts: above it no vehicle on the ground reaches them. */
 export const vegRootReach = defineParam({
-  id: 'world.vegRootReach', label: 'Roots: collide up to this height (metres)', group: 'World', scope: 'world',
+  id: 'world.vegRootReach', label: 'Roots and trunk posts: collide up to this height (metres)', group: 'World', scope: 'world',
   default: 3.2, min: 1, max: 8, step: 0.1,
 })
 
@@ -90,15 +91,20 @@ export interface HardCapsule {
   radius: number
 }
 
+/** Capsules for the segments of `strut` that reach below `ceiling`, cut off at `from` metres at their lower end. */
 function pushStrut(out: HardCapsule[], strut: HardStrut, girth: number, scale: number, cos: number, sin: number,
-  bumperY: number, floor: number, ceiling: number): void {
+  bumperY: number, floor: number, ceiling: number, from = -Infinity): void {
   const p = strut.points, n = p.length / 4
   for (let i = 1; i < n; i++) {
     const a = (i - 1) * 4, b = i * 4
-    const y0 = p[a + 1] * scale, y1 = p[b + 1] * scale
-    if (Math.min(y0, y1) > ceiling) continue
+    let y0 = p[a + 1] * scale, y1 = p[b + 1] * scale
+    if (Math.min(y0, y1) > ceiling || Math.max(y0, y1) <= from) continue
     // As the instance matrix: scale, then turn about +y (plantChain.ts `posed`).
-    const x0 = p[a] * girth, z0 = p[a + 2] * girth, x1 = p[b] * girth, z1 = p[b + 2] * girth
+    let x0 = p[a] * girth, z0 = p[a + 2] * girth, x1 = p[b] * girth, z1 = p[b + 2] * girth, r0 = p[a + 3], r1 = p[b + 3]
+    if (Math.min(y0, y1) < from) {
+      const t = (from - y0) / (y1 - y0), x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, r = r0 + (r1 - r0) * t
+      if (y0 < y1) { y0 = from; x0 = x; z0 = z; r0 = r } else { y1 = from; x1 = x; z1 = z; r1 = r }
+    }
     const wx0 = x0 * cos + z0 * sin, wz0 = -x0 * sin + z0 * cos
     const wx1 = x1 * cos + z1 * sin, wz1 = -x1 * sin + z1 * cos
     const dx = wx1 - wx0, dy = y1 - y0, dz = wz1 - wz0
@@ -107,8 +113,8 @@ function pushStrut(out: HardCapsule[], strut: HardStrut, girth: number, scale: n
     // the radius a driver sees stop the car.
     const spansBumper = Math.min(y0, y1) <= bumperY && Math.max(y0, y1) >= bumperY && Math.abs(y1 - y0) > 1e-6
     const drawn = spansBumper
-      ? p[a + 3] + (p[b + 3] - p[a + 3]) * ((bumperY - y0) / (y1 - y0))
-      : (p[a + 3] + p[b + 3]) * 0.5
+      ? r0 + (r1 - r0) * ((bumperY - y0) / (y1 - y0))
+      : (r0 + r1) * 0.5
     const radius = Math.max(floor, drawn * girth)
     if (!(radius > 0) || !Number.isFinite(length + radius)) continue
     const inv = length > 1e-6 ? 1 / length : 0
@@ -122,19 +128,81 @@ function pushStrut(out: HardCapsule[], strut: HardStrut, girth: number, scale: n
 }
 
 /**
- * The capsules of a plant's hard parts of the given roles, in its own frame. `yaw` is radians about
- * +y as `Quaternion.setFromAxisAngle`. Trunks and stems are followed to their tops; roots only up
- * to `world.vegRootReach`, and never thinner than `world.vegRootFloor`.
+ * Metres up to which a trunk or stem stands as posts, 0 for one that has none: it starts above a
+ * bumper (a side arm, and a post under it would be a wall with nothing drawn there) or ends below one.
  */
-export function hardCapsules(shape: HardShape, girth: number, scale: number, yaw: number, roles: readonly HardRole[]): HardCapsule[] {
+function postTop(strut: HardStrut, scale: number): number {
+  if (strut.role === 'root') return 0
+  const p = strut.points, foot = p[1] * scale, own = p[p.length - 3] * scale
+  if (foot > vegBumperHeight.value || own <= vegBumperHeight.value) return 0
+  return own >= vegRootReach.value ? vegRootReach.value : Math.max(own, vegTallHeight.value)
+}
+
+/**
+ * The capsules of a plant's trunks and stems, in its own frame, followed to their tops. One that
+ * stands as posts (`trunkPosts`) has capsules only above them. `yaw` is radians about +y as
+ * `Quaternion.setFromAxisAngle`.
+ */
+export function trunkCapsules(shape: HardShape, girth: number, scale: number, yaw: number): HardCapsule[] {
   const out: HardCapsule[] = []
+  if (!(girth > 0 && scale > 0) || !Number.isFinite(yaw)) return out
+  const cos = Math.cos(yaw), sin = Math.sin(yaw)
+  for (const strut of shape.struts) {
+    if (strut.role === 'root') continue
+    pushStrut(out, strut, girth, scale, cos, sin, vegBumperHeight.value, 0, Infinity, postTop(strut, scale) || -Infinity)
+  }
+  return out
+}
+
+/** One upright post of a trunk as a vehicle meets it, in the plant's frame. */
+export interface TrunkPost {
+  /** Centre. */
+  x: number; y: number; z: number
+  halfHeight: number
+  radius: number
+}
+
+/**
+ * A plant's trunks and stems as upright posts, as high as a vehicle reaches (issue 1011). A post
+ * stands wherever the trunk is drawn between a bumper's height and `world.vegRootReach`, at the
+ * radius drawn there. One that stands inside another is dropped, so a straight trunk is one post
+ * as thick as it is at the bumper, and a trunk that wanders is a short row of them.
+ *
+ * Why not capsules along the drawn trunk: a trunk that leans, or thins as it rises, is a ramp, just
+ * as a root is. A real drive (24 December 2026) put a Buggy on its tail at 95 degrees on a
+ * Sunscroll at 16 m/s, and in the rig most tapering or leaning kinds could leave one standing there.
+ */
+export function trunkPosts(shape: HardShape, girth: number, scale: number, yaw: number): TrunkPost[] {
+  const out: TrunkPost[] = []
   if (!(girth > 0 && scale > 0) || !Number.isFinite(yaw)) return out
   const cos = Math.cos(yaw), sin = Math.sin(yaw)
   const bumperY = vegBumperHeight.value
   for (const strut of shape.struts) {
-    if (!roles.includes(strut.role)) continue
-    const root = strut.role === 'root'
-    pushStrut(out, strut, girth, scale, cos, sin, bumperY, root ? vegRootFloor.value : 0, root ? vegRootReach.value : Infinity)
+    const top = postTop(strut, scale)
+    if (!top) continue
+    const first = out.length, p = strut.points
+    const stand = (x: number, z: number, radius: number) => {
+      if (!(radius > 0) || !Number.isFinite(x + z + radius)) return
+      const wx = x * cos + z * sin, wz = -x * sin + z * cos
+      for (let k = first; k < out.length; k++) {
+        if (Math.hypot(out[k].x - wx, out[k].z - wz) + radius <= out[k].radius + 0.02) return
+      }
+      out.push({ x: wx, y: (top - FOOT) * 0.5, z: wz, halfHeight: (top + FOOT) * 0.5, radius })
+    }
+    for (let a = 0, b = 4; b < p.length; a += 4, b += 4) {
+      const y0 = p[a + 1] * scale, y1 = p[b + 1] * scale
+      if (Math.max(y0, y1) < bumperY || Math.min(y0, y1) > top) continue
+      // The stretch of this segment between the bumper and the posts' top, as shares of its length.
+      const at = (y: number) => y1 === y0 ? 0 : Math.min(1, Math.max(0, (y - y0) / (y1 - y0)))
+      const t0 = y1 === y0 ? 0 : at(y0 < y1 ? bumperY : top), t1 = y1 === y0 ? 1 : at(y0 < y1 ? top : bumperY)
+      // Close enough together that a hull finds no gap between two posts of one trunk.
+      const run = Math.hypot(p[b] - p[a], p[b + 2] - p[a + 2]) * girth * (t1 - t0)
+      const steps = Math.min(16, Math.max(1, Math.ceil(run / Math.max(0.1, Math.min(p[a + 3], p[b + 3]) * girth))))
+      for (let i = 0; i <= steps; i++) {
+        const t = t0 + (t1 - t0) * i / steps
+        stand((p[a] + (p[b] - p[a]) * t) * girth, (p[a + 2] + (p[b + 2] - p[a + 2]) * t) * girth, (p[a + 3] + (p[b + 3] - p[a + 3]) * t) * girth)
+      }
+    }
   }
   return out
 }
@@ -153,17 +221,17 @@ export interface RootFin {
 }
 
 /**
- * Metres a fin goes on below its plant's root: on a slope the ground under a downhill root is lower
- * than the root of the tree, and a fin that ended at the tree's own level would stand on air there.
+ * Metres a fin or a post goes on below its plant's root: on a slope the ground under a downhill root
+ * is lower than the root of the tree, and a fin that ended at the tree's own level would stand on air there.
  */
-const FIN_FOOT = 1
+const FOOT = 1
 
 /**
  * A plant's roots as fins (issue 1011). Each drawn segment of a root, from where it rises past
  * `world.vegBumperHeight`, is an upright slab as wide as the root is drawn and as tall as the root
  * itself, or `world.vegTallHeight` if that is more.
  *
- * Why not the capsules a trunk gets: a prop root leans, and a leaning capsule is a ramp. On the
+ * Why not capsules along the root: a prop root leans, and a leaning capsule is a ramp. On the
  * owner's "mangrove" the first real drive (24 December 2026) stopped a Buggy on the roots and then
  * stood it on its tail at 67 degrees, 88 with the wheel thrown about, because thrust pushed its hull
  * up the lean. Slabs only as tall as each segment are a staircase, and a hull moving fast mounts a
@@ -198,8 +266,8 @@ export function rootFins(shape: HardShape, girth: number, scale: number, yaw: nu
       }
       const mid = (t0 + t1) * 0.5, flat = Math.hypot(c.ax, c.az)
       out.push({
-        x: c.x + c.ax * mid, y: (top - FIN_FOOT) * 0.5, z: c.z + c.az * mid,
-        halfLength: (t1 - t0) * 0.5 * flat + c.radius, halfHeight: (top + FIN_FOOT) * 0.5, halfWidth: c.radius,
+        x: c.x + c.ax * mid, y: (top - FOOT) * 0.5, z: c.z + c.az * mid,
+        halfLength: (t1 - t0) * 0.5 * flat + c.radius, halfHeight: (top + FOOT) * 0.5, halfWidth: c.radius,
         yaw: flat > 1e-6 ? Math.atan2(-c.az, c.ax) : 0,
       })
     }
@@ -226,12 +294,14 @@ export function hardFootprint(shape: HardShape, girth: number, scale: number, wi
 }
 
 /**
- * A standing plant's body: the capsules of its trunk and stems, which lean together on one spring
- * along the mushrooms' curve, and its roots, which stay planted.
+ * A standing plant's body: the capsules of its trunk and stems above a vehicle's reach, which lean
+ * together on one spring along the mushrooms' curve, and its posts and roots, which stay planted.
  */
 export interface StandContact {
-  /** Trunk and stems, in the plant's frame at rest. */
+  /** Trunk and stems above their posts, in the plant's frame at rest. */
   capsules: HardCapsule[]
+  /** Trunk and stems as high as a vehicle reaches, as upright posts. Never posed: a post that leaned would be a ramp. */
+  posts: TrunkPost[]
   /** Roots, as fins in the plant's frame. Never posed. */
   roots: RootFin[]
   /** Metres from root to top as planted. */
@@ -254,7 +324,8 @@ export function standContact(shape: HardShape, girth: number, scale: number, yaw
   const resistance = Math.pow(Math.max(0.5, 2.5 * (contact.height / 3.6) ** 2
     * Math.min(1, Math.sqrt(volume / Math.max(0.1, contact.height)))), 0.85)
   return {
-    capsules: hardCapsules(shape, girth, scale, yaw, ['trunk', 'stem']),
+    capsules: trunkCapsules(shape, girth, scale, yaw),
+    posts: trunkPosts(shape, girth, scale, yaw),
     roots: rootFins(shape, girth, scale, yaw),
     height: contact.height, neck, sway: Math.max(1e-3, contact.sway), resistance,
   }

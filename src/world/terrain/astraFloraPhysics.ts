@@ -14,7 +14,7 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { SpringFlora } from './springFlora'
 import type { HardShape } from './hardParts'
-import { type HardCapsule, type RootFin, hardCapsules, hardFootprint, rootFins, standContact, vegetationContact } from './vegetationContact'
+import { type HardCapsule, type RootFin, type TrunkPost, hardFootprint, rootFins, standContact, trunkCapsules, trunkPosts, vegetationContact } from './vegetationContact'
 
 const TRUNK_CELL = 32
 const TRUNK_WAKE = 65
@@ -98,7 +98,6 @@ interface ActiveTrunk {
   wz: number
 }
 
-const TRUNK_ROLES = ['trunk', 'stem'] as const
 const _axis = new THREE.Vector3()
 const _capQ = new THREE.Quaternion()
 
@@ -326,8 +325,10 @@ export class AstraFloraPhysics {
         const hard = t.hard
         if (!existing) {
           const colliders: RAPIER.Collider[] = []
-          const capsules = hard ? hardCapsules(hard.shape, hard.girth, hard.scale, hard.yaw, TRUNK_ROLES) : []
-          for (const c of capsules) colliders.push(this.capsule(world, c, wx, t.y, wz))
+          if (hard) {
+            for (const c of trunkCapsules(hard.shape, hard.girth, hard.scale, hard.yaw)) colliders.push(this.capsule(world, c, wx, t.y, wz))
+            for (const p of trunkPosts(hard.shape, hard.girth, hard.scale, hard.yaw)) colliders.push(this.post(world, p, wx, t.y, wz))
+          }
           if (!colliders.length) {
             const halfH = Math.max(0.15, (t.height - t.radius * 2) * 0.5)
             colliders.push(world.createCollider(RAPIER.ColliderDesc.capsule(halfH, t.radius)
@@ -373,6 +374,15 @@ export class AstraFloraPhysics {
       // Timber: a wall to a hull, never ground to a wheel (physics.ts).
       .setCollisionGroups(TIMBER_GROUPS)
       // Slippery, as the trunks were: a hull against a trunk slides round it and backs off it freely.
+      .setFriction(0.15)
+      .setRestitution(0.15))
+  }
+
+  /** One upright post of a tree rooted at (wx, y, wz): its trunk as high as a vehicle reaches. */
+  private post(world: RAPIER.World, p: TrunkPost, wx: number, y: number, wz: number): RAPIER.Collider {
+    return world.createCollider(RAPIER.ColliderDesc.cylinder(p.halfHeight, p.radius)
+      .setTranslation(wx + p.x, y + p.y, wz + p.z)
+      .setCollisionGroups(TIMBER_GROUPS)
       .setFriction(0.15)
       .setRestitution(0.15))
   }

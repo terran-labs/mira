@@ -12,7 +12,7 @@ import {
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { bendChainColliders, chainColliders, plantChainSoftDrag, plantChainYield, type PlantChain } from './plantChain'
 import { sampleMushroomBend } from './mushroomBend'
-import type { HardCapsule, RootFin, StandContact } from './vegetationContact'
+import type { HardCapsule, RootFin, StandContact, TrunkPost } from './vegetationContact'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
 
@@ -908,10 +908,14 @@ const finDesc = (f: RootFin): RAPIER.ColliderDesc =>
   RAPIER.ColliderDesc.cuboid(f.halfLength, f.halfHeight, f.halfWidth).setTranslation(f.x, f.y, f.z)
     .setRotation(new THREE.Quaternion().setFromAxisAngle(standUp, f.yaw))
 
-/** A standing plant's colliders at rest: its trunk and stems, then its roots. */
+/** One upright post of a trunk (`trunkPosts`, vegetationContact.ts). */
+const postDesc = (p: TrunkPost): RAPIER.ColliderDesc => RAPIER.ColliderDesc.cylinder(p.halfHeight, p.radius).setTranslation(p.x, p.y, p.z)
+
+/** A standing plant's colliders at rest: its trunk and stems above their posts, then the posts, then its roots. */
 export function standColliders(s: StandContact): RAPIER.ColliderDesc[] {
   const shapes: RAPIER.ColliderDesc[] = []
   for (const c of s.capsules) shapes.push(capsuleDesc(c))
+  for (const p of s.posts) shapes.push(postDesc(p))
   for (const f of s.roots) shapes.push(finDesc(f))
   return shapes
 }
@@ -919,7 +923,7 @@ export function standColliders(s: StandContact): RAPIER.ColliderDesc[] {
 /**
  * Pose the trunk and stem colliders of `body` (made by `standColliders`, in that order) for a lean
  * of (x, z) radians: each capsule at the mushrooms' curve's point and tangent for its height, as a
- * chain's bands are (`bendChainColliders`). The roots after them are left where they are planted.
+ * chain's bands are (`bendChainColliders`). The posts and roots after them are left where they are planted.
  */
 export function bendStandColliders(body: RAPIER.RigidBody, s: StandContact, x: number, z: number, angle: number): void {
   if (!Number.isFinite(x + z + angle)) return
