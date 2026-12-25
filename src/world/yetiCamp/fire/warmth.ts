@@ -22,13 +22,13 @@ export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>
     const edge = 1 - smoothstep(2, reach, r)
     const scatter = .8 + .12 * gap + .18 * perlin(x, z, seed)
     const shade = (1 - smoothstep(.78, 1.57, r)) * .71
-    // Keep the light below the toes of the smallest seated child.
-    p.setY(i, ground(x, z) + .003)
+    // Allow for folds between the radial mesh and the rendered snow.
+    p.setY(i, ground(x, z) + .036)
     spill.push(.36 * edge * scatter / (.84 + r * r), shade)
   }
   g.setAttribute('spill', new THREE.Float32BufferAttribute(spill, 2))
   g.computeBoundingSphere()
-  const m = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -1 })
+  const m = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -2 })
   applyFireBlend(m)
   applyCurve(m)
   const pool = attribute('spill', 'vec2')
