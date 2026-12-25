@@ -21,7 +21,7 @@ import { createYetiCelebrationWardrobe, YETI_OUTFIT_RANGE, type YetiWardrobeTarg
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { trunkHeight } from '../../src/world/creatures/rig'
-import { createCampCelebration, FESTIVE_CAMP_LAYOUT } from '../../src/world/yetiCamp/celebration'
+import { activeFestiveStructures, createCampCelebration, FESTIVE_CAMP_LAYOUT, type FestiveSolidKind } from '../../src/world/yetiCamp/celebration'
 import { campSolids } from '../../src/world/yetiCamp/solids'
 import { harness } from '../vehicles2/harness'
 
@@ -299,11 +299,12 @@ describe('Live festive Glacial Yeti village camp & wardrobe invariants (#1264)',
       }
     }
 
-    // Visibility sync uses its own YETI_OUTFIT_RANGE (75 m) independent of residentMid (level === 2),
-    // so visitors arriving ~53 m away see dressed Yetis on Minimal/Low/Medium presets too.
+    // Visibility sync uses its own YETI_OUTFIT_RANGE (70 m) independent of residentMid (level === 2),
+    // so visitors arriving ~53 to 61 m away see dressed Yetis on Minimal/Low/Medium presets too.
+    expect(YETI_OUTFIT_RANGE).toBeGreaterThanOrEqual(65)
     targets[0].root.visible = true
     targets[0].root.userData.level = 2
-    targets[0].root.userData.dist2 = 53 * 53
+    targets[0].root.userData.dist2 = 61 * 61
     targets[1].root.visible = true
     targets[1].root.userData.level = 2
     targets[1].root.userData.dist2 = (YETI_OUTFIT_RANGE + 5) ** 2
@@ -411,31 +412,86 @@ describe('Live festive Glacial Yeti village camp & wardrobe invariants (#1264)',
     }
   })
 
-  it('draws every solid FESTIVE_CAMP_LAYOUT piece at all three details (0, 1, 2) for all 14 global holidays', () => {
-    const spots = Object.entries(FESTIVE_CAMP_LAYOUT) as [string, { x: number; z: number }][]
-    for (const cycle of CELEBRATION_CYCLES) {
-      const camp = createCampCelebration({ seed: 526290, mobile: true, ground: slopeGround, initialCycle: cycle })
-      try {
-        for (const detail of [0, 1, 2] as const) {
-          camp.update(10, .6, detail, cycle)
-          const hits = new Map<string, number>(spots.map(([k]) => [k, 0]))
-          camp.root.traverseVisible(node => {
-            if (!(node instanceof THREE.Mesh)) return
-            const pos = node.geometry.getAttribute('position')
-            for (let i = 0; i < pos.count; i++) {
-              const x = pos.getX(i), z = pos.getZ(i)
-              for (const [name, spot] of spots) {
-                if (Math.hypot(x - spot.x, z - spot.z) < 1.6) hits.set(name, (hits.get(name) ?? 0) + 1)
+  it('matches active Rapier colliders, bot obstacles, and visible festive structures 1-to-1 across all 14 holidays and all 3 LODs', () => {
+    const flat = () => 0
+    const site: YetiGathering = {
+      seed: 1, phase: 0, stop: 0, hearth: { x: 0, y: 0, z: 0 }, seats: [],
+      approach: { x: 0, z: 1 }, parking: { x: 0, z: 12 },
+    }
+    const upright = { x: 0, y: 0, z: 0, w: 1 }
+    const spots = Object.entries(FESTIVE_CAMP_LAYOUT) as [FestiveSolidKind, { x: number; z: number }][]
+    const { world } = harness(0, false)
+    try {
+      setCelebrationOverride('off')
+      const solids = campSolids(world, site, 1000, flat)
+      const car = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1, 12))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(.55, .55, .9), car)
+      solids.syncColliders(car, [])
+      const baseColliders = world.colliders.len()
+      const baseObstacles = solids.obstacles!.length
+
+      const hasColliderAt = (x: number, z: number) => {
+        let hit = false
+        world.forEachCollider(c => {
+          if (!c.parent() && c.isEnabled() && c.intersectsShape(new RAPIER.Ball(.15), { x, y: .7, z }, upright)) hit = true
+        })
+        return hit
+      }
+
+      for (const cycle of CELEBRATION_CYCLES) {
+        const expected = new Set(activeFestiveStructures(cycle))
+        // 1. Rapier colliders & bot obstacles match `activeFestiveStructures(cycle)` 1-to-1.
+        setCelebrationOverride(cycle.id)
+        solids.syncColliders(car, [])
+        expect(world.colliders.len(), `${cycle.id} collider count`).toBe(baseColliders + expected.size)
+        expect(solids.obstacles!.length, `${cycle.id} obstacle count`).toBe(baseObstacles + expected.size)
+        for (const [name, spot] of spots) {
+          const want = expected.has(name)
+          expect(hasColliderAt(spot.x, spot.z), `${cycle.id} collider for ${name}`).toBe(want)
+          expect(
+            solids.obstacles!.some(o => Math.hypot(o.x - spot.x, o.z - spot.z) < .001 && o.radius > .3),
+            `${cycle.id} bot obstacle for ${name}`,
+          ).toBe(want)
+        }
+
+        // 2. Visible geometry at ALL 3 LOD tiers (0, 1, 2) matches `activeFestiveStructures(cycle)` 1-to-1.
+        const camp = createCampCelebration({ seed: 526290, mobile: true, ground: slopeGround, initialCycle: cycle })
+        try {
+          for (const detail of [0, 1, 2] as const) {
+            camp.update(10, .6, detail, cycle)
+            const hits = new Map<FestiveSolidKind, number>(spots.map(([k]) => [k, 0]))
+            camp.root.traverseVisible(node => {
+              if (!(node instanceof THREE.Mesh)) return
+              const pos = node.geometry.getAttribute('position')
+              for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i), z = pos.getZ(i)
+                for (const [name, spot] of spots) {
+                  if (Math.hypot(x - spot.x, z - spot.z) < 1.35) hits.set(name, (hits.get(name) ?? 0) + 1)
+                }
+              }
+            })
+            for (const [name] of spots) {
+              if (expected.has(name)) {
+                expect(hits.get(name), `${cycle.id} detail=${detail} must draw ${name}`).toBeGreaterThan(10)
+              } else {
+                expect(hits.get(name), `${cycle.id} detail=${detail} must omit ${name}`).toBe(0)
               }
             }
-          })
-          for (const [name] of spots) {
-            expect(hits.get(name), `${cycle.id} detail=${detail} must draw ${name}`).toBeGreaterThan(10)
           }
+        } finally {
+          camp.dispose()
         }
-      } finally {
-        camp.dispose()
       }
+
+      // 3. Switching back to off removes all festive colliders & obstacles cleanly.
+      setCelebrationOverride('off')
+      solids.syncColliders(car, [])
+      expect(world.colliders.len()).toBe(baseColliders)
+      expect(solids.obstacles!.length).toBe(baseObstacles)
+      solids.dispose()
+      expect(world.colliders.len()).toBe(1)
+    } finally {
+      world.free()
     }
   })
 })

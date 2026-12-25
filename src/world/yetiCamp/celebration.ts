@@ -42,6 +42,20 @@ export const FESTIVE_CAMP_LAYOUT = {
   snowYeti: { x: 5.35, z: 1.85, facing: -2.15, radius: .42, height: 1.50 },
 } as const
 
+export type FestiveSolidKind = keyof typeof FESTIVE_CAMP_LAYOUT
+
+/**
+ * Exact set of solid festive camp structures present during `cycle`.
+ * Shared 1-to-1 by `createCampCelebration` (all 3 LODs) and `campSolids`
+ * (Rapier colliders + bot obstacles), so no holiday ever spawns an invisible collider.
+ */
+export function activeFestiveStructures(cycle: CelebrationCycle | null): readonly FestiveSolidKind[] {
+  if (!cycle) return []
+  return cycle.campProps.presents
+    ? ['presentHut', 'leftTent', 'rightTent', 'starTree', 'snowYeti']
+    : ['leftTent', 'rightTent', 'starTree', 'snowYeti']
+}
+
 export interface CampCelebrationOptions {
   seed: number
   mobile: boolean
@@ -758,18 +772,29 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
     const glow = new MergedBucket()
     const fine = detail === 2 && !mobile
 
-    // 1. All five solid FESTIVE_CAMP_LAYOUT structures are drawn at every detail (0, 1, 2)
-    // across all 14 holidays so no collider is ever invisible on Minimal/Low presets or distant arrival.
+    // 1. Draw every active solid structure from `activeFestiveStructures(cycle)` at ALL 3 details (0, 1, 2)
+    // so visuals and Rapier colliders match 1-to-1 on every holiday and every quality preset.
     const { presentHut, leftTent, rightTent, starTree, snowYeti } = FESTIVE_CAMP_LAYOUT
-    addCompactPresentHut(knit, frame, glow, ground, presentHut.x, presentHut.z, presentHut.angle, cycle, phase, detail, mobile)
+    const activeSet = new Set(activeFestiveStructures(cycle))
+    if (activeSet.has('presentHut')) {
+      addCompactPresentHut(knit, frame, glow, ground, presentHut.x, presentHut.z, presentHut.angle, cycle, phase, detail, mobile)
+    }
 
     // 2. Two cozy glowing Round Wool-Tuft Hearth Tents in the background semicircle.
-    addHearthTent(knit, frame, ground, leftTent.x, leftTent.z, leftTent.doorYaw, leftTent.radius, leftTent.height, cycle, phase + .7, fine)
-    addHearthTent(knit, frame, ground, rightTent.x, rightTent.z, rightTent.doorYaw, rightTent.radius, rightTent.height, cycle, phase + 1.9, fine)
+    if (activeSet.has('leftTent')) {
+      addHearthTent(knit, frame, ground, leftTent.x, leftTent.z, leftTent.doorYaw, leftTent.radius, leftTent.height, cycle, phase + .7, fine)
+    }
+    if (activeSet.has('rightTent')) {
+      addHearthTent(knit, frame, ground, rightTent.x, rightTent.z, rightTent.doorYaw, rightTent.radius, rightTent.height, cycle, phase + 1.9, fine)
+    }
 
     // 3. Easter Egg 1 & 2 (drawn at all 3 details in lean LOD0 form so their solid colliders always match visuals).
-    addSnowYetiEasterEgg(knit, frame, ground, snowYeti.x, snowYeti.z, snowYeti.facing, cycle, phase, detail)
-    addCelebrationTreeEasterEgg(knit, frame, glow, ground, starTree.x, starTree.z, cycle, phase, detail)
+    if (activeSet.has('snowYeti')) {
+      addSnowYetiEasterEgg(knit, frame, ground, snowYeti.x, snowYeti.z, snowYeti.facing, cycle, phase, detail)
+    }
+    if (activeSet.has('starTree')) {
+      addCelebrationTreeEasterEgg(knit, frame, glow, ground, starTree.x, starTree.z, cycle, phase, detail)
+    }
 
     // 4. Main bow shelter festive arch banner + cozy interior corner present stacks (detail > 0).
     if (detail > 0) {
@@ -825,7 +850,7 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
         ? [[-4.35, 5.25], [4.35, 5.25], [-3.15, -5.45], [3.15, -5.45]]
         : [
           [-4.35, 5.25], [4.35, 5.25],
-          [-4.40, 2.45], [-6.40, 4.40],
+          ...(activeSet.has('presentHut') ? [[-4.40, 2.45], [-6.40, 4.40]] as [number, number][] : []),
           [-3.15, -5.45], [3.15, -5.45],
           [4.85, 1.45], [-4.45, .65],
         ]

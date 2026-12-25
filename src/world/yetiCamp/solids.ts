@@ -5,7 +5,7 @@ import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
 import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
 import type { TerrainStaticObstacle } from '../Terrain'
-import { FESTIVE_CAMP_LAYOUT } from './celebration'
+import { activeFestiveStructures, FESTIVE_CAMP_LAYOUT } from './celebration'
 import { rackEnds, rackX, railX, railZ, shelterBack, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
 
 /** Local +Z points out of the arch toward the visitor. The planner reserves
@@ -19,7 +19,7 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
   const festiveObstacles: TerrainStaticObstacle[] = []
   const festivePieces: SolidPiece[] = []
   let combinedObstacles: TerrainStaticObstacle[] = baseObstacles
-  let activeCelebration = false
+  let activeFestiveKey = ''
   let x = hearth.x, z = hearth.z, pending = true
 
   function addTo(
@@ -66,30 +66,37 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
     festivePieces.length = 0
     festiveObstacles.length = 0
     combinedObstacles = baseObstacles
-    activeCelebration = false
+    activeFestiveKey = ''
   }
   function syncFestive(): boolean {
-    const want = Boolean(keystoneCelebrationFor('glacial-yeti'))
-    if (want === activeCelebration) return false
-    if (!want) {
-      clearFestive()
-      return true
-    }
+    const active = activeFestiveStructures(keystoneCelebrationFor('glacial-yeti'))
+    const key = active.join(',')
+    if (key === activeFestiveKey) return false
+    clearFestive()
+    if (!active.length) return true
     const { presentHut, leftTent, rightTent, starTree, snowYeti } = FESTIVE_CAMP_LAYOUT
-    // Snug solid colliders matching the active festive structures while keeping the
-    // campfire ring, Yeti seats, approach lane, and Leviathan perimeter road clear.
-    addFestive(RAPIER.ColliderDesc.cuboid(presentHut.halfW - .03, presentHut.height * .48, presentHut.halfD),
-      presentHut.x, presentHut.height * .46, presentHut.z, presentHut.angle)
-    for (const tent of [leftTent, rightTent]) {
-      addFestive(RAPIER.ColliderDesc.cylinder(tent.height * .45, tent.radius - .06),
-        tent.x, tent.height * .43, tent.z)
+    // Snug solid colliders gated 1-to-1 by `activeFestiveStructures(cycle)` so holidays without
+    // a present hut (Holi, Vesak, Midsummer, Obon, Dia de los Muertos) never spawn an invisible collider.
+    for (const kind of active) {
+      if (kind === 'presentHut') {
+        addFestive(RAPIER.ColliderDesc.cuboid(presentHut.halfW - .03, presentHut.height * .48, presentHut.halfD),
+          presentHut.x, presentHut.height * .46, presentHut.z, presentHut.angle)
+      } else if (kind === 'leftTent') {
+        addFestive(RAPIER.ColliderDesc.cylinder(leftTent.height * .45, leftTent.radius - .06),
+          leftTent.x, leftTent.height * .43, leftTent.z)
+      } else if (kind === 'rightTent') {
+        addFestive(RAPIER.ColliderDesc.cylinder(rightTent.height * .45, rightTent.radius - .06),
+          rightTent.x, rightTent.height * .43, rightTent.z)
+      } else if (kind === 'starTree') {
+        addFestive(RAPIER.ColliderDesc.cylinder(starTree.height * .48, starTree.radius),
+          starTree.x, starTree.height * .46, starTree.z)
+      } else if (kind === 'snowYeti') {
+        addFestive(RAPIER.ColliderDesc.cylinder(snowYeti.height * .48, snowYeti.radius),
+          snowYeti.x, snowYeti.height * .46, snowYeti.z)
+      }
     }
-    addFestive(RAPIER.ColliderDesc.cylinder(starTree.height * .48, starTree.radius),
-      starTree.x, starTree.height * .46, starTree.z)
-    addFestive(RAPIER.ColliderDesc.cylinder(snowYeti.height * .48, snowYeti.radius),
-      snowYeti.x, snowYeti.height * .46, snowYeti.z)
     combinedObstacles = [...baseObstacles, ...festiveObstacles]
-    activeCelebration = true
+    activeFestiveKey = key
     pending = true
     return true
   }

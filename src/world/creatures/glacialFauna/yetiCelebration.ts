@@ -30,10 +30,10 @@ const { sin, cos, PI } = Math
 
 /**
  * Festive outfit visibility range (metres), decoupled from `residentMid` so visitors
- * arriving ~44 m from the fire (camera ~53 m away, #1275) see the family dressed at
- * every mobile and desktop graphics preset rather than undressed until 20 m.
+ * arriving on `#1275`/`#1274`'s 44 to 52 m approach arc (+9 m camera = ~53 to 61 m
+ * from hearth) immediately see the family dressed across every mobile and desktop preset.
  */
-export const YETI_OUTFIT_RANGE = 75
+export const YETI_OUTFIT_RANGE = 70
 const YETI_OUTFIT_RANGE_SQ = YETI_OUTFIT_RANGE * YETI_OUTFIT_RANGE
 
 interface AgeProfile {
