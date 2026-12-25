@@ -53,11 +53,11 @@ import { applyCaptureLimits, CAPTURE_4K_PRESET, captureLimitsState, restoreCaptu
 import { setCutoutSubject } from './world/water/vehicleCutout'
 import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
-import { showStartFailure, startupTiming } from './core/diagnostics'
+import { BUTTON_STYLE, showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
-import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson } from './world/people'
+import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
 import type { TerrainData } from './world/terrain/generate'
@@ -65,6 +65,7 @@ import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
+import { HornBand } from './bots/HornBand'
 import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
@@ -144,6 +145,7 @@ async function main(): Promise<void> {
         const link = document.createElement('a')
         link.href = returnLobbyURL().href
         link.textContent = 'Return to the lobby'
+        link.style.cssText = `${BUTTON_STYLE};text-decoration:none`
         document.getElementById('fatal')?.append(link)
       }
       return
@@ -962,6 +964,7 @@ async function main(): Promise<void> {
   game.add({ dispose: offShareLocation }, 'Share location preference')
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
+  ;(shell as unknown as { setVehiclePrepare?: (prepare: (kind: VehicleKind, config?: number) => Promise<void> | null) => void }).setVehiclePrepare?.((kind, config) => swapper.prepare(kind, config))
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
@@ -1009,6 +1012,14 @@ async function main(): Promise<void> {
     }
     return landPeople
   })
+  // The bots this client drives now and then play a tune on their horns (#1023).
+  game.add(new HornBand({
+    brains: () => bots.remote ? [] : bots.brainList,
+    people: worldPeople,
+    ready: () => shell.playing && !shell.transitioning && net?.race?.phase !== 'countdown' && net?.race?.phase !== 'running',
+    wrap: () => terrain.wrapSize ?? 0,
+    play: (tune, band) => { if (!net?.playBotTune(tune, band)) audio.hornTune(tune, band.map(v => () => v.object.position)) },
+  }), 'Horn band')
   // Every vehicle, bots included: an animal makes room for anything that passes close and fast,
   // and planetary wildlife shields deflect fast oncoming vehicles in a comically bouncy way.
   const landVehicles: WorldPerson[] = []

@@ -60,4 +60,23 @@ describe('driving under Ctrl or Command', () => {
     down({ code: 'KeyW' })
     expect(input.poll().y).toBe(1)
   })
+
+  // #952. A Mac sends no keyup for a key lifted while Command is down (a system screenshot with W
+  // held), so the vehicle drove on by itself. Letting go of Command lets go of every held key, and
+  // tells the camera, which holds its own keys and the F scope, to do the same.
+  it('lets go of a drive key whose release Command swallowed, when Command is released', () => {
+    const { input, down, up } = make()
+    let cleared = 0
+    input.onClear(() => { cleared++ })
+    down({ code: 'KeyW' }); down({ code: 'KeyD' })
+    down({ code: 'MetaLeft', key: 'Meta', metaKey: true })
+    expect(input.poll().y).toBe(1)        // Command alone changes nothing while it is held
+    // macOS sends no keyup for W or D here.
+    up('MetaLeft')
+    expect(input.poll().y).toBe(0)
+    expect(input.poll().x).toBe(0)
+    expect(cleared).toBe(1)
+    down({ code: 'KeyW' })                // a fresh press drives again
+    expect(input.poll().y).toBe(1)
+  })
 })

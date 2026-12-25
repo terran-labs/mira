@@ -34,7 +34,7 @@
  */
 import { defineParam, params, type LobbySettingsGroup, type Param, type ParamValue } from '../../../shared/params'
 import type { RecipeId } from '../../../shared/recipes'
-import { Composer, levels, seeded, unit, type Mood, type Role, type WorldPhrase } from './Composer'
+import { Composer, levels, midiHz, seeded, unit, type Mood, type Role, type WorldPhrase } from './Composer'
 import { ScoreSynth, type Arc, type LobbyMix } from './ScoreSynth'
 import { deviceClassSync } from '../../core/device'
 import { OPENS, Travel, intensityCeiling, leadPresence, roleOpen, worldHour } from './arc'
@@ -230,6 +230,7 @@ export class Score {
   private reliefDirty = true
   private lastContourOn = false
   private offCapacity?: () => void
+  private offState?: () => void
   private readonly retiring = new Set<{ synth: ScoreSynth; timer: ReturnType<typeof setTimeout> }>()
 
   constructor(private readonly context: BaseAudioContext, private readonly output: AudioNode, seed: number,
@@ -240,6 +241,11 @@ export class Score {
     this.composer = this.compose(seed)
     const lite = this.setting(scoreLite)
     this.synth = new ScoreSynth(context, output, lite, lite || this.setting(scoreNetworkHall))
+    // Sound coming back after a mute, a pause or a hidden tab drops a few buffers of its own (a
+    // Pixel, 24 December 2026: one to three each time, #838). That says nothing about the score.
+    const onState = (): void => { if (context.state === 'running') this.settle() }
+    context.addEventListener?.('statechange', onState)
+    this.offState = () => context.removeEventListener?.('statechange', onState)
     // Where the browser can tell us how hard the audio thread is working, watch it. Two bad
     // readings in a row and the score steps down to its lighter instruments, for good.
     const capacity = (context as { renderCapacity?: { start(options: { updateInterval: number }): void; addEventListener(type: 'update', listener: (event: { averageLoad: number; underrunRatio: number }) => void): void; removeEventListener?(type: 'update', listener: (event: { averageLoad: number; underrunRatio: number }) => void): void } }).renderCapacity
@@ -289,6 +295,10 @@ export class Score {
     while (hz >= 523.3) hz /= 2
     return hz
   }
+  /** A scale degree of the key and mode now playing, in Hz, with the tonic in the octave from middle C (issue 1023), or null with no music. */
+  degreeHz(degree: number): number | null { return this.active ? midiHz(this.composer.degree60(degree)) : null }
+  /** Called with each sixteenth as it is scheduled: when it sounds, how long it is, and its place in the bar. For horns that keep the music's time. */
+  onStep?: (time: number, seconds: number, position: number) => void
   /** Whether the current chord is minor: the horn's upper note follows it. */
   get hornMinor(): boolean { return this.active && this.synth.minor }
   /** The Lab's last phrase boundary reached on the audio clock, excluding lookahead. */
@@ -371,6 +381,8 @@ export class Score {
     this.strain = this.active && bad ? this.strain + 1 : 0
     if (!this.settings && this.strain >= 2 && !this.setting(scoreLite)) { params.set(scoreLite.def.id, true); steppedDown = true }
   }
+  /** Start the count of strained readings again, from two seconds on. */
+  private settle(): void { this.strain = 0; this.underrunEvents = -1; this.nextPoll = this.context.currentTime + 2 }
   /** Chrome's other counter: output frames the device was left without. Polled every two seconds. */
   private pollUnderruns(now: number): void {
     const stats = (this.context as { playbackStats?: { underrunEvents?: number; fallbackFramesEvents?: number } }).playbackStats
@@ -598,6 +610,7 @@ export class Score {
     const duration = 15 / Math.max(20, Number.isFinite(this.bpm) ? this.bpm : 88)
     while (this.nextTime < now + LOOKAHEAD) {
       const step = this.composer.step(m)
+      this.onStep?.(this.nextTime, duration, this.composer.stepInBar)
       // One tag beam per sixteenth, each a chord tone higher than the last: rapid beams become a rising run.
       let tag: number | undefined
       if (this.tagHead < this.tags.length) {
@@ -629,6 +642,7 @@ export class Score {
   dispose(): void {
     this.active = false
     this.offCapacity?.(); this.offCapacity = undefined
+    this.offState?.(); this.offState = undefined
     for (const entry of this.retiring) { clearTimeout(entry.timer); entry.synth.dispose() }
     this.retiring.clear()
     this.synth.dispose()
