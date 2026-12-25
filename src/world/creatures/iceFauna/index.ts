@@ -7,7 +7,9 @@
  *
  * Draws: two FaunaBatches. The penguins and seals wear the ice skin (skin.ts: the land coat with no
  * hair texture), the foxes the land animals' fur coat; both share one polished material for eyes. So
- * the family adds one material, the skin. Everything is built and added under the loading cover.
+ * the family adds one material, the skin. The narwhals' breath is one more draw, only while one of
+ * them breathes out in range (`WhaleBreath`, shared with the great whales). Everything is built and
+ * added under the loading cover.
  *
  * Time: every pose is read at `shown`, which follows the room clock (`dayNow()`) and stops with the
  * game. While the game is paused or an Ultra Shot is capturing nothing moves (#796).
@@ -21,19 +23,26 @@
  * and a look.
  */
 import * as THREE from 'three/webgpu'
-import { worldLavaAltitude } from '../../../../shared/params'
+import { sunSpatialScale, worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree, overHorizon } from '../../curve'
+import { currentPlanet } from '../../planets'
 import { dayNow } from '../../sky/dayCycle'
+import { surfaceSky } from '../../sky/ephemeris'
+import { hourWhere } from '../../sky/hourWhere'
+import { solarCoordinates, type Vec3 } from '../../sky/skyMath'
+import { sunAzimuth, sunTilt } from '../../sky/skyParams'
 import { LOOK_GLACIAL } from '../../terrain/glacialFields'
 import type { TerrainData } from '../../terrain/generate'
+import { subSeed } from '../../terrain/noise'
 import type { HeightSampler } from '../../terrain/sampler'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type CreatureShieldState, type ShieldActor } from '../shield'
+import { WhaleBreath } from '../seaFauna/whaleBreath'
 import { CreatureShieldVisual } from '../shieldVisual'
 import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
@@ -94,6 +103,11 @@ const SMALL_KEEP = 5
  * long the tusks stay crossed; and how far into a breath the blow is (`narwhalAt`, narwhals.ts).
  */
 const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_BLOW = 3.5
+/**
+ * A narwhal's breath by the great whales' (28 m long, a breath of three seconds): one low puff about 1.5 m high from its one
+ * blowhole, gone in a second and a half. Where that hole is on the body, metres at scale 1.
+ */
+const PUFF_SCALE = .28, PUFF_PACE = 2.2, PUFF_MOST = 3, BLOWHOLE = new THREE.Vector3(1.12, .37, 0)
 
 /** The Glacial world. */
 export function isGlacial(data: Pick<TerrainData, 'settings'>): boolean {
@@ -198,6 +212,16 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   // The pod swims under the ice, where the sun's shadows never fall: none of it is drawn into them (#1019).
   for (const part of group.children) if (part.name.startsWith('Narwhal')) part.castShadow = false
   markStaticCurveTree(group)
+  // The great whales' own breath, one copy of it for both seas.
+  const mist = new WhaleBreath(group, mobile, subSeed(data.seed, 0x1019b))
+  mist.mesh.name = 'Narwhal breath'
+  const vent = new THREE.Vector3(), sun: Vec3 = [0, 1, 0], sunPlace = { latitude: 0, longitude: 0 }
+  /** The sun over a place on the sea, by the room's clock. */
+  const sunOver = (x: number, z: number): Vec3 => {
+    solarCoordinates(x, z, data.size, sunSpatialScale.value, sunTilt.value, sunPlace)
+    surfaceSky(currentPlanet().id, shown, hourWhere(x, data.size, shown), sunPlace.latitude * 180 / Math.PI, sunAzimuth.value, sun)
+    return sun
+  }
 
   // Force fields, as the other families keep them.
   const fieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
@@ -235,6 +259,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     if (disposed) return
     yield* smoothBatch.warmMeshes(camera)
     yield* furBatch.warmMeshes(camera)
+    yield mist.mesh
     const field = fieldPool[0]
     if (field) { field.prepareForWarm(camera); fieldWarming = true; yield field.mesh }
   }
@@ -326,6 +351,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       else shown += dt * (1 + Math.max(-0.5, Math.min(0.5, (room - shown - dt) * 0.5)))
     }
     const reach = faunaRange.value
+    mist.clear()
     if (!(reach > 0)) { hideAll(); return }
     const size = data.size
     const vehicles = worldVehicles()
@@ -366,6 +392,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       const x = who.x - ox, z = who.z - oz, d = (x - a.body.x) ** 2 + (z - a.body.z) ** 2
       if (d < lookD) { lookD = d; looker = m; lookAt.x = x; lookAt.z = z }
     }
+    let puffs = 0
     for (let m = 0; m < narwhals.length; m++) {
       const a = narwhals[m]
       if (!pod || !leadsNow || !pod.members[m]) { hide(a); continue }
@@ -382,7 +409,15 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!place(a, NARWHAL_LEVELS, reach, size)) continue
       if (!paused) syncField(a, NARWHAL_FIELD, a.body.y, dt, last, vehicles, mobile)
       a.model.pose(a.pose, shown)
+      if (a.pose.blowhole > 0 && puffs < PUFF_MOST) {
+        const { scale, breathPhase, breathEvery } = pod.members[m], b = (((shown + breathPhase) % breathEvery) + breathEvery) % breathEvery
+        vent.copy(BLOWHOLE).multiplyScalar(scale).applyQuaternion(a.root.quaternion).add(a.root.position)
+        if (!puffs) sunOver(a.body.x, a.body.z)
+        mist.add(vent, eye, a.root.quaternion, sun, (b - NARWHAL_BLOW + .2) * PUFF_PACE, a.pose.blowhole, scale * PUFF_SCALE, 1)
+        puffs++
+      }
     }
+    mist.draw()
     // Penguins crossing the leads (#1019): to the edge, queue, in, across, out.
     for (let f = 0; f < crossers.length; f++) {
       const cr = crossings[f]
@@ -536,6 +571,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       for (const a of [...seals, ...foxes, ...narwhals]) { a.field?.dispose(); a.field = undefined }
       for (const field of fieldPool) field.dispose()
       fieldPool.length = 0
+      mist.dispose()
       smoothBatch.dispose()
       furBatch.dispose()
       skin.dispose()
