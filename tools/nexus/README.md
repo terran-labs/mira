@@ -406,6 +406,10 @@ frames a second. In a capture and in `rest`, `nexus-chrome-exec` adds `--use-ang
 such a start. A script's own `--use-angle`, `--use-gl` or `--disable-gpu` stays. WebKit, Firefox, runs, cost runs and jobs added
 with `--alone` are left as they were.
 
+**This changes what a capture covers.** On 25 December 2026 a script that names no renderer drew the game with WebGL at Medium,
+aiming for 2 frames a second; with metal the same script got WebGPU at High. A check that is about WebGL asks for it with
+`?webgl=1`. A picture from before cannot be compared with one from after, unless the job says `NEXUS_METAL=0`.
+
 The log ends with what Chrome was asked for, such as `Chrome started 3 times, asked to draw with metal`. That is the request, and
 only the page can say what it got. For a pair whose first half was drawn on the processor: `-- 'NEXUS_METAL=0 node tools/shots.mjs'`.
 Held by `tests/metal.sh`.
