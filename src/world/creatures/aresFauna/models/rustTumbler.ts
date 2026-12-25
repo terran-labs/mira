@@ -14,16 +14,17 @@ const station = (i: number) => step * (i - 3.5)
 
 // Start with the exact rolling sphere. Undo the two neighbouring vertebrae's
 // blended turn at each point to find its place on the uncurled back. The
-// projecting lip and the thin edge beneath it share that turn at every pose.
+// lip favours its own vertebra, so it slides a little farther over the
+// thinner plate beneath as the back straightens.
 function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
   const plates = (tier: Tier) => {
     const skin = new Skin(), slots: number[] = [], weights: number[] = []
     const columns = tier === 2 ? 4 : tier ? 8 : ctx.mobile ? 12 : 16
     // Station relative to this bone, outside radius, amount of honey at the lip.
     const profile = tier === 2 ? [[-.5, .244, .7], [0, .25, 0], [.5, .244, .14]]
-      : tier ? [[-.55, .24, .48], [-.43, .25, .84], [-.12, .249, .06], [.33, .244, 0], [.54, .229, 0]]
+      : tier ? [[-.55, .24, .48], [-.43, .25, .84], [-.12, .249, .06], [.33, .238, 0], [.54, .229, 0]]
       : [[-.515, .236, .08], [-.563, .242, .65], [-.54, .248, 1], [-.45, .25, .65],
-        [-.29, .25, .06], [-.02, .249, 0], [.22, .247, .06], [.4, .24, 0], [.55, .228, 0]]
+        [-.29, .25, .06], [-.02, .249, 0], [.22, .247, .06], [.4, .235, 0], [.55, .228, 0]]
     const half = arc * .5, h = sin(half), k = cos(half)
     for (let i = 0; i < back.length; i++) {
       skin.patch(profile.length - 1, columns, true, (_u, v, row) => {
@@ -35,7 +36,9 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
         const edge = end && row === rim
         const t = end ? .5 * along / abs(profile[rim][0]) : along + .039 * tile
         const s = i + (tier === 2 ? along : t)
-        const a = max(0, min(6, Math.floor(s))), w = max(0, min(1, s - a))
+        const a = max(0, min(6, Math.floor(s)))
+        const slide = tier === 2 ? 0 : .09 * cos(latitude) ** 2
+        const w = max(0, min(1, s - a + slide * (i - s)))
         slots.push(a, a + 1, 0, 0)
         weights.push(1 - w, w, 0, 0)
         const d = (s - a - .5) * arc, b = (2 * w - 1) * h
