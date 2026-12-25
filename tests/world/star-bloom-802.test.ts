@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { wrapDistance } from '../../shared/wrap'
+import { RETIRE_FRAMES, freeRetired } from '../../src/core/retire'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -112,6 +113,8 @@ describe('Mire star-blooms', () => {
       .map(resource => vi.spyOn(resource, 'dispose'))
     blooms.dispose()
     expect(scene.children).toHaveLength(0)
+    // A mesh goes a few drawn frames later, once its replacement holds the shader.
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     for (const dispose of freed) expect(dispose).toHaveBeenCalledOnce()
   })
 
