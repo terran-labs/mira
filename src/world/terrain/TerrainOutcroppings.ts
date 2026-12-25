@@ -730,7 +730,6 @@ export class TerrainOutcroppings implements System {
     this.lastMoverCount = 0
     for (let i = 0; i < this.batches.length; i++) {
       this.group.remove(this.batches[i].mesh)
-      this.batches[i].mesh.dispose()
       retire(this.batches[i].mesh)
     }
     this.batches = []

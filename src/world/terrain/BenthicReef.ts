@@ -911,7 +911,6 @@ export class BenthicReef implements System {
     for (const mesh of this.warmMeshes) {
       this.group.remove(mesh)
       mesh.geometry.dispose()
-      mesh.dispose()
       retire(mesh)
     }
     this.warmMeshes = []
@@ -1037,7 +1036,6 @@ export class BenthicReef implements System {
     for (const p of this.patches) {
       if (p.family === 'crystal') unregisterAcrossWater(p.mesh)
       this.group.remove(p.mesh)
-      p.mesh.dispose()
       retire(p.mesh)
     }
     this.patches = []
