@@ -1,11 +1,11 @@
 import GTAONode from 'three/addons/tsl/display/GTAONode.js'
 import type { NodeBuilder } from 'three/webgpu'
 
-type SharedContext = Record<string, unknown>
+export type SharedContext = Record<string, unknown>
 
 // r187 NodeMaterial.setup and setupVertex replace these inherited fields before
-// the AO quad builds its fragment. The scene mesh that sampled AO owns them.
-function quadContext(builder: NodeBuilder): SharedContext {
+// the AO/SSGI quad builds its fragment. The scene mesh that sampled AO/GI owns them.
+export function prepareQuadContext(builder: NodeBuilder): SharedContext {
   const shared = (builder as NodeBuilder & { getSharedContext(): SharedContext }).getSharedContext()
   delete shared.setupNormal
   delete shared.setupPositionView
@@ -33,7 +33,7 @@ export class PreparedGTAONode extends GTAONode {
   }
 
   override setup(builder: NodeBuilder) {
-    const renderer = builder.renderer, shared = quadContext(builder), prior = this._prepared
+    const renderer = builder.renderer, shared = prepareQuadContext(builder), prior = this._prepared
     if (prior && prior.renderer === renderer && prior.reversedDepth === renderer.reversedDepthBuffer
       && prior.samples === this.samples.value && prior.depth === this.depthNode && prior.normal === this.normalNode) {
       const keys = Object.keys(shared)

@@ -6,7 +6,7 @@ import { midPassCopyProven } from './midPassCopy'
 import { androidGameMode, hasThermalHeadroom, onThermal, setNativeFrameRate, THERMAL_HEADROOM_CACHE_MS, thermalHeadroom, thermalStatus, type AndroidGameMode } from './thermal'
 import { deviceClassSync, type DeviceClass } from './device'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
-import { adaptiveTerrainDetail, autoTerrainDetail, defineParam, MAX_WORLD_BOTS, params, sanitize, terrainLodRadius, terrainLodMaxStep, type ParamValue } from '../../shared/params'
+import { adaptiveTerrainDetail, autoTerrainDetail, defineParam, MAX_WORLD_BOTS, params, postTemporalGI, sanitize, terrainLodRadius, terrainLodMaxStep, type ParamValue } from '../../shared/params'
 import { TERRAIN_LOD_RADII } from '../../shared/terrainLod'
 import { PerformanceHistory, RECOMMENDATION_IGNORE_KEY } from './performanceHistory'
 import type { PerformanceBots, PerformanceEnvironment, PerformanceSnapshot } from './performance'
@@ -488,6 +488,27 @@ export function presetCell(id: string, level: QualityLevel, profile: QualityProf
   return cell === D ? undefined : cell
 }
 /**
+ * Single-pass temporal SSGI + bent-normal GTAO tier budgets (Track C), applied only when
+ * `post.temporalGI` is explicitly enabled. Keeping `PRESET_TABLE` unchanged preserves today's
+ * exact shipped presets and shaders when `post.temporalGI` is off (the default).
+ */
+export function temporalGiPreset(
+  level: QualityLevel,
+  profile: QualityProfile = resolvedQualityProfile(),
+): { ao: number; gi: number; scale: number } {
+  if (profile === 'mobile') {
+    if (level === 3) return { ao: 0.75, gi: 0.7, scale: 0.25 }
+    if (level === 4) return { ao: 0.85, gi: 0.85, scale: 0.35 }
+    if (level === 5) return { ao: 1, gi: 1, scale: 0.5 }
+    return { ao: 0, gi: 0, scale: 0.25 }
+  }
+  if (level === 3) return { ao: 1, gi: 0.75, scale: 0.5 }
+  if (level === 4) return { ao: 1, gi: 0.9, scale: 0.5 }
+  if (level === 5) return { ao: 1, gi: 1, scale: 0.5 }
+  return { ao: 0, gi: 0, scale: 0.5 }
+}
+
+/**
  * The values a level sets, for the parameters registered so far. A module that loads later
  * registers its parameters later; the controller applies those when they appear.
  */
@@ -499,6 +520,11 @@ export function presetFor(level: QualityLevel, profile: QualityProfile = resolve
     if (!def || def.scope !== 'client') continue
     const cell = (mobile ? MOBILE_PRESET_OVERRIDES[id] ?? PRESET_TABLE[id] : PRESET_TABLE[id])[level]
     out[id] = cell === D || legacyTerrainPreset(id) ? def.default : cell
+  }
+  if (postTemporalGI.value) {
+    const tgi = temporalGiPreset(level, profile)
+    if (params.get('post.ao')) out['post.ao'] = tgi.ao
+    if (params.get('post.gi')) out['post.gi'] = tgi.gi
   }
   return out
 }

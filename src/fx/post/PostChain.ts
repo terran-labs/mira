@@ -67,6 +67,7 @@ import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, cover
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
+import { TemporalSSGINode } from './temporalSSGI'
 import { contactShadow, type ContactShadowNode } from './ContactShadowNode'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
@@ -103,7 +104,7 @@ import type { FogBanksInput, FogLayers } from '../../world/weather/fog'
 import { motionBlurred } from './motion'
 import { params, type Param, type ParamValue } from '../../../shared/params'
 import type { CoveredWarm } from '../../core/Game'
-import { autoQuality, resolvedQualityProfile, type QualityLevel, type QualityProfile } from '../../core/quality'
+import { autoQuality, resolvedQualityProfile, temporalGiPreset, type QualityLevel, type QualityProfile } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
 import { roomSeconds } from '../../core/clock'
@@ -472,6 +473,8 @@ interface GraphSpec {
   toneMap: THREE.ToneMapping
   debug: number
   giOn: boolean
+  /** Track C single-pass temporal reprojected SSGI + bent-normal GTAO (off by default). */
+  temporalGi: boolean
   /** Ultra's effects shed: its lit shaders keep their indirect light slot, bound to SHED_GI_TEX. */
   giStub: boolean
   cloudsOn: boolean
@@ -537,7 +540,7 @@ interface Built {
   fogMarched: N | null
   fogAveraged: N | null
   fogVolume: N | null
-  /** Ambient occlusion and contact shadow nodes, for their live settings. */
+  /** Ambient occlusion, contact shadow, and indirect light nodes, for their live settings. */
   aoNode: N | null
   aoFilterNode: BilateralAONode | null
   sssNode: N | null
@@ -587,7 +590,7 @@ export class PostChain {
   private readonly liveSpec: GraphSpec = {
     glassOnly: false, key: '', tier: 'off', glowOn: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
     aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
-    debug: 0, giOn: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, paintedDeck: 0,
+    debug: 0, giOn: false, temporalGi: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, paintedDeck: 0,
     cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudBeforeTaau: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, froxelMist: 0, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
   }
@@ -1182,8 +1185,7 @@ export class PostChain {
     if (b.giNode) {
       b.giNode.radius.value = P.postGIRadius.value
       b.giNode.giIntensity.value = P.postGI.value * fade
-      // SSGINode already computes hemisphere AO in the same raymarch pass; drive its aoIntensity
-      // directly instead of running a duplicate GTAONode pass on Ultra.
+      // TemporalSSGINode computes bent-normal multi-bounce GTAO + 1-bounce SSGI in one pass.
       b.giNode.aoIntensity.value = aoStrength
     }
     // Contact shadows fade in with the sun's height: at a low sun the long cascaded shadows
@@ -1192,7 +1194,9 @@ export class PostChain {
     const contactStrength = P.postContact.value * fade * sunUp
     u.aoActive.value = b.aoNode && aoStrength > 0.001 ? 1 : 0
     u.contactActive.value = b.sssNode && contactStrength > 0.001 ? 1 : 0
-    u.giActive.value = b.giNode ? 1 : 0
+    u.giActive.value = b.giNode instanceof TemporalSSGINode
+      ? (P.postGI.value * fade > 0.001 || aoStrength > 0.001 ? 1 : 0)
+      : (b.giNode ? 1 : 0)
     this.prePassWanted = Boolean(
       (b.aoNode && aoStrength > 0.001)
       || (b.sssNode && contactStrength > 0.001)
@@ -1418,6 +1422,8 @@ export class PostChain {
     const vPostUnderwaterFocusScale = preset ? postValue(P.postUnderwaterFocusScale, preset) : P.postUnderwaterFocusScale.value
     const vPostUnderwaterFocus = preset ? postValue(P.postUnderwaterFocus, preset) : P.postUnderwaterFocus.value
     const vPostGI = preset ? postValue(P.postGI, preset) : P.postGI.value
+    const vPostTemporalGI = preset ? postValue(P.postTemporalGI, preset) : P.postTemporalGI.value
+    const vPostGiScale = preset ? postValue(P.postGiScale, preset) : P.postGiScale.value
     const vPostClouds = preset ? postValue(P.postClouds, preset) : P.postClouds.value
     const vPostCloudScale = preset ? postValue(P.postCloudScale, preset) : P.postCloudScale.value
     const vPostCloudSteps = preset ? postValue(P.postCloudSteps, preset) : P.postCloudSteps.value
@@ -1450,6 +1456,8 @@ export class PostChain {
     const focusScale = Number(vPostUnderwaterFocusScale)
     const focusOn = effects && vPostUnderwaterFocus > 0
     const giOn = effects && vPostGI > 0
+    const temporalGi = giOn && Boolean(vPostTemporalGI)
+    const activeLevel = preset?.level ?? this.host.quality.getQualityState?.().level ?? 0
     const clouds = this.sun.clouds
     // The governor shedding every effect (tier 'base' on a level whose own tier draws effects) used to
     // take the cloud volume with it: the sky's flat layer came back in one frame, and since flying into a
@@ -1465,7 +1473,13 @@ export class PostChain {
     const cloudsOn = (effects || cloudsKept) && vPostClouds > 0 && !!clouds
     const baseCloudScale = cloudsOn ? (cloudsKept ? 0.25 : Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20))) : 0.5
     const cloudScale = cloudsOn && !cloudsKept && !preset ? effectiveCloudScale(baseCloudScale) : baseCloudScale
-    const aoScale = !preset && (aoOn || giOn) ? effectiveAoScale() : 0.5
+    let aoScale = !preset && (aoOn || giOn) ? effectiveAoScale() : 0.5
+    if (temporalGi && !(aoScale > 0.5)) {
+      const explicitGiScale = Number(vPostGiScale)
+      aoScale = explicitGiScale > 0
+        ? Math.max(0.25, Math.min(0.5, Math.round(explicitGiScale * 20) / 20))
+        : temporalGiPreset(activeLevel, resolvedQualityProfile()).scale
+    }
     const cloudSteps = cloudsOn ? (cloudsKept ? 12 : Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4))) : 24
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
     const cloudHighRes = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
@@ -1491,7 +1505,6 @@ export class PostChain {
     const giStub = !giOn && shedOfEffects && vPostGI > 0
     const aoStub = !aoOn && !giOn && ((shedOfEffects && vPostAO > 0) || this.aoStubEverOn)
     const contactStubLight = !light && ((shedOfEffects && vPostContact > 0) || this.contactStubEverOn) ? this.resolveSun(scene) : null
-    const activeLevel = preset?.level ?? this.host.quality.getQualityState?.().level ?? 0
     const webgpu = this.isWebGPU(renderer)
     const glassOnly = !vPostOn && !!this.glass && glassShaderSelected(webgpu, activeLevel)
     const flatGlass = !!this.glass && flatShaderSelected(webgpu, activeLevel)
@@ -1515,13 +1528,13 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}${temporalGi ? 't' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
     const paintedDeck = paintedDeckBuildId()
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
       s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.aoScale = aoScale; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
-      s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
+      s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.temporalGi = temporalGi; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudBeforeTaau = cloudBeforeTaau
       s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.froxelMist = froxelMist; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn; s.paintedDeck = paintedDeck
@@ -1537,7 +1550,7 @@ export class PostChain {
       }
       return s
     }
-    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
+    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, temporalGi, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
   }
 
   /**
@@ -1570,8 +1583,14 @@ export class PostChain {
     if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap) return false
     if (colorSpace !== this.latchedDropColorSpace) return false
     if (flatGlass && !this.latchedDropFlatGlass) return false
-    // Ultra -> Cinematic (giOn true -> false) rebuilds once so heavy SSGI/Denoise does not stay wired.
-    if (raw.giOn !== latched.giOn) return false
+    if (latched.temporalGi) {
+      // TemporalSSGINode sleeps cleanly with zero GPU draws when giIntensity/aoIntensity drop to 0,
+      // so downward drops (e.g. Ultra/Cinematic/High -> Medium/Low) reuse the compiled graph with 0 rebuilds.
+      if (raw.giOn && (!raw.temporalGi || raw.aoScale > latched.aoScale + 1e-4)) return false
+    } else {
+      // Shipped off-path: Ultra -> Cinematic (giOn true -> false) rebuilds once so SSGI/Denoise does not stay wired.
+      if (raw.giOn !== latched.giOn || raw.temporalGi) return false
+    }
     if (postTierRank(raw.tier) > postTierRank(latched.tier)) return false
     if (raw.glowOn && !latched.glowOn) return false
     if (raw.sunProbeOn && !latched.sunProbeOn) return false
@@ -1890,7 +1909,9 @@ export class PostChain {
     graph.froxelFog?.resetHistory()
     graph.cloudHistory?.resetHistory()
     graph.temporalNode?.resetHistory()
-    if (graph.froxelFog || graph.cloudHistory || graph.temporalNode) this.historyResets++
+    const hasTemporalGi = graph.giNode instanceof TemporalSSGINode
+    if (hasTemporalGi) graph.giNode.resetHistory()
+    if (graph.froxelFog || graph.cloudHistory || graph.temporalNode || hasTemporalGi) this.historyResets++
   }
 
   /** Whether this graph can draw the march at all: it has the passes and the world has cloud. */
@@ -2121,7 +2142,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, temporalGi, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
     if (aoOn && !giOn) this.aoStubEverOn = true
     if (light) this.contactStubEverOn = true
     if (velocityMrt) this.velocityMrtEverOn = true
@@ -2172,35 +2193,35 @@ export class PostChain {
     const hot: N = u.bloomThreshold.mul(HOT_CLAMP)
 
     // AO belongs in indirect lighting, before direct light, emissive and fog are added.
-    // Keep prepass lighting separate and disabled: otherwise the normals pass updates the
-    // sun's shadow maps before the beauty pass and can poison the nearest cascade.
+    // Keep prepass lighting separate and disabled whenever temporalGi is on (normals + depth only)
+    // or when giOn is off: TemporalSSGINode reprojects the previous frame's HDR scenePass radiance
+    // instead of running Ultra's duplicate full-lit opaque pass. With post.temporalGI off (default),
+    // Ultra keeps today's exact shipped SSGI/Denoise prepass and shaders unchanged.
+    const litPrePass = giOn && !temporalGi
     let aoNode: N = null
     let aoFilterNode: BilateralAONode | null = null
     let sssNode: N = null
     let giNode: N = null
+    let temporalGiNode: TemporalSSGINode | null = null
     let contactTex: N = null
     let prePass: ReturnType<typeof pass> | null = null
     if (aoOn || light || giOn) {
-      // Every consumer (GTAO, SSS contact shadows, SSGI) runs at half resolution.
-      // Rendering the opaque prepass at 0.5x cuts prepass fragment and MRT bandwidth by 75%.
+      // Every consumer (GTAO, SSS contact shadows, SSGI, TemporalSSGI) runs at sub-resolution.
       prePass = pass(scene, camera, { samples: 0 })
       prePass.setResolutionScale(aoScale)
-      prePass.name = giOn ? 'Indirect light source' : 'Occlusion normals and depth'
+      prePass.name = litPrePass ? 'Indirect light source' : 'Occlusion normals and depth'
       prePass.transparent = false
-      prePass.setMRT(giOn ? this.sharedGiMrt : this.sharedNormalsMrt)
+      prePass.setMRT(litPrePass ? this.sharedGiMrt : this.sharedNormalsMrt)
       // The source pass must never inherit the final pass's screen-space lighting:
       // that would feed its own GI/contact textures back into their input.
-      prePass.contextNode = context({ normalsOnly: !giOn, getAO: () => null, getGI: () => null, getShadow: ({ shadowColorNode }: N) => shadowColorNode })
+      prePass.contextNode = context({ normalsOnly: !litPrePass, getAO: () => null, getGI: () => null, getShadow: ({ shadowColorNode }: N) => shadowColorNode })
       // Always give prePass its own Lighting instance so Three allocates a dedicated
-      // RenderList for (scene, camera, prePass.lighting). Without this on Ultra (giOn),
-      // prePass shares scenePass's RenderList and hiding skipSet shrinks renderList.opaque
-      // mid-iteration inside scenePass._renderObjects.
+      // RenderList for (scene, camera, prePass.lighting).
       const prePassLighting = new THREE.Lighting()
-      if (!giOn) prePassLighting.enabled = false
+      if (!litPrePass) prePassLighting.enabled = false
       prePass.lighting = prePassLighting
       disposables.push(prePassLighting)
-      // Hide fine grass and underwater seabed flora during the half-res prepass so Cinematic/Ultra
-      // GTAO/SSS do not rasterize ~200k sub-pixel flora triangles into a 0.5x normal buffer.
+      // Hide fine grass and underwater seabed flora during the sub-res prepass.
       const prePassNode = prePass as N
       const origUpdateBefore = prePassNode.updateBefore.bind(prePassNode)
       const hiddenScratch: THREE.Object3D[] = []
@@ -2209,13 +2230,13 @@ export class PostChain {
         if (prePassWarmed && !this.covered && !this.warmPreset && !this.prePassWanted) return undefined
         prePassWarmed = true
         const skipSet = getPrePassSkip(scene)
-        const normalsSkipSet = !giOn ? getNormalsOnlyPrePassSkip(scene) : undefined
-        // When !giOn, prePass outputs only normalView + depth (Output colour is discarded by MRT).
+        const normalsSkipSet = !litPrePass ? getNormalsOnlyPrePassSkip(scene) : undefined
+        // When !litPrePass, prePass outputs only normalView + depth (Output colour is discarded by MRT).
         // Detach scene.fogNode and scene.environment during the prepass so opaque materials do not
-        // compile or execute dead fog/underwater/aerial/IBL shaders on every half-res frame.
-        const savedFog = !giOn ? (scene as N).fogNode : null
-        const savedEnv = !giOn ? scene.environment : null
-        if (!giOn) {
+        // compile or execute dead fog/underwater/aerial/IBL shaders on every sub-res frame.
+        const savedFog = !litPrePass ? (scene as N).fogNode : null
+        const savedEnv = !litPrePass ? scene.environment : null
+        if (!litPrePass) {
           ;(scene as N).fogNode = null
           scene.environment = null
         }
@@ -2239,7 +2260,7 @@ export class PostChain {
         try {
           return origUpdateBefore(frame)
         } finally {
-          if (!giOn) {
+          if (!litPrePass) {
             ;(scene as N).fogNode = savedFog
             scene.environment = savedEnv
           }
@@ -2249,16 +2270,27 @@ export class PostChain {
       }
       disposables.push(prePass as never)
     }
-    const normals: N = prePass?.getTextureNode(giOn ? 'normal' : 'output')
+    const normals: N = prePass?.getTextureNode(litPrePass ? 'normal' : 'output')
     let giFilteredRef: N = null
-    if (giOn) {
+    if (temporalGi) {
+      const sourceDepth: N = prePass!.getTextureNode('depth')
+      temporalGiNode = new TemporalSSGINode(
+        sourceDepth,
+        normals,
+        camera,
+        { projInv: u.projInv, prevClipFromView: u.prevClipFromView, camWorld: u.camWorld, ditherOffset: u.ditherOffset },
+        scenePass.getTexture('output'),
+        velocity ? scenePass.getTexture('velocity') : null,
+        aoScale,
+        () => this.covered,
+      )
+      temporalGiNode.useTemporalFiltering = true
+      giNode = temporalGiNode
+      giFilteredRef = temporalGiNode.getTextureNode()
+      disposables.push(temporalGiNode)
+    } else if (giOn) {
       const sourceDepth: N = prePass!.getTextureNode('depth')
       giNode = ssgi(prePass!.getTextureNode('output'), sourceDepth, normals, camera as THREE.PerspectiveCamera)
-      // Fixed sampling and a depth/normal-aware spatial filter work without temporal
-      // history. Only visible surfaces contribute; the existing sky/ground fill remains.
-      // SSGINode also outputs AO in the same half-res raymarch pass; pack denoised GI (.rgb)
-      // and SSGI AO (.a) into one half-res rgba16float RTT so scenePass samples both in a
-      // single fetch and never binds SSGI.AO directly (preventing a WebGPU read/write hazard).
       giNode.useTemporalFiltering = false
       giNode.resolutionScale = aoScale
       giNode.sliceCount.value = 2
@@ -2371,10 +2403,11 @@ export class PostChain {
         }
         return merged
       }
-      if (giFilteredRef || aoNode || sssNode) {
+      if (temporalGiNode || giFilteredRef || aoNode || sssNode) {
         const origSetup = (scenePass as N).setup.bind(scenePass)
         ;(scenePass as N).setup = (builder: N) => {
-          if (giFilteredRef) giFilteredRef.build(builder)
+          if (temporalGiNode) temporalGiNode.build(builder)
+          else if (giFilteredRef) giFilteredRef.build(builder)
           if (aoNode) aoNode.build(builder)
           if (aoFilterNode) aoFilterNode.build(builder)
           if (sssNode) sssNode.build(builder)
@@ -2389,8 +2422,14 @@ export class PostChain {
         this.sharedContactTexNode.value = u.contactActive.value > 0.001 && sssNode
           ? sssNode.getTextureNode().value
           : SHED_CONTACT_WHITE_TEX
-        this.sharedGiTexNode.value = giFilteredRef ? giFilteredRef.value : SHED_GI_TEX
-        return origSceneUpdate(frame)
+        this.sharedGiTexNode.value = temporalGiNode
+          ? (u.giActive.value > 0.5 ? giFilteredRef.value : SHED_GI_TEX)
+          : (giFilteredRef ? giFilteredRef.value : SHED_GI_TEX)
+        const res = origSceneUpdate(frame)
+        if (temporalGiNode && (this.covered || this.warmPreset || u.giActive.value > 0.5)) {
+          temporalGiNode.captureSceneRadiance(frame)
+        }
+        return res
       }
     }
 

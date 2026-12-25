@@ -17,8 +17,8 @@ import {
   UnsignedByteType, Vector2, type Camera, type NodeBuilder,
 } from 'three/webgpu'
 import {
-  Fn, If, abs, clamp, dot, exp, float, inverseSqrt, isBackgroundDepth, max, passTexture,
-  perspectiveDepthToViewZ, projectionDepth, reference, uv, vec2,
+  Fn, If, abs, clamp, dot, exp, float, inverseSqrt, isBackgroundDepth, max, min, passTexture,
+  perspectiveDepthToViewZ, projectionDepth, reference, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 
@@ -264,4 +264,152 @@ export class BilateralAONode extends Node {
     deferTextureDispose(this.target)
     this._material.dispose()
   }
+}
+
+/**
+ * Activision SIGGRAPH 2016 (Jimenez et al.) multi-bounce colored AO approximation, Eq. 11.
+ * Restores warm/colored interreflection inside crevices instead of crushing snow, sand, or bright
+ * paint to muddy grey-black. Strictly monotonic and >= single-bounce `ao` on `[0, 1]`.
+ */
+export function jimenezMultiBounceAoCpu(
+  ao: number,
+  albedo: readonly [number, number, number],
+): [number, number, number] {
+  const x = Number.isFinite(ao) ? clamp01(ao) : 1
+  const evalChannel = (rhoRaw: number): number => {
+    const rho = Number.isFinite(rhoRaw) ? clamp01(rhoRaw) : 0.5
+    const a = 2.0404 * rho - 0.3324
+    const b = -4.7951 * rho + 0.6417
+    const c = 2.7552 * rho + 0.6903
+    const mb = x * (x * (x * a + b) + c)
+    return clamp01(Math.max(x, mb))
+  }
+  return [evalChannel(albedo[0]), evalChannel(albedo[1]), evalChannel(albedo[2])]
+}
+
+/** TSL twin of `jimenezMultiBounceAoCpu` for RGB multi-bounce crevice tinting. */
+export function jimenezMultiBounceAo(ao: N, albedo: N): N {
+  return Fn(() => {
+    const x = clamp(ao, float(0), float(1)).toVar()
+    const rho = clamp(albedo, vec3(0), vec3(1)).toVar()
+    const a = rho.mul(2.0404).sub(0.3324)
+    const b = rho.mul(-4.7951).add(0.6417)
+    const c = rho.mul(2.7552).add(0.6903)
+    const mb = x.mul(x.mul(x.mul(a).add(b)).add(c))
+    return clamp(max(mb, vec3(x)), vec3(0), vec3(1))
+  })()
+}
+
+/**
+ * Near-field 3D overhang grounding from the bent normal relative to the geometric surface normal.
+ *
+ * Orthogonal to Track A's 2.5D terrain horizon bent-normal sky occlusion:
+ *  - Whenever the unoccluded bent cone points at or above the horizon (`bentDotUp >= 0`), this
+ *    never adds extra sky darkening (`>= 1.0`), avoiding any double darkening on open terrain valleys.
+ *  - Only downward-bent 3D cavities (`bentDotUp < 0`: under vehicle bellies, space-base overhangs,
+ *    cave ceilings) receive subtle extra sky grounding, faded smoothly out between 6 m and 18 m.
+ */
+export function bentNormalSkyFactorCpu(bentDotUp: number, normalDotUp: number, linearZ = 4): number {
+  if (!Number.isFinite(bentDotUp) || !Number.isFinite(normalDotUp)) return 1
+  const near = Number.isFinite(linearZ) ? 1 - smooth01(6, 18, linearZ) : 1
+  if (bentDotUp < 0) {
+    const overhang = Math.max(-0.35, Math.min(0, bentDotUp - Math.min(normalDotUp, 0.25)))
+    return Math.max(0.8, Math.min(1, 1 + overhang * 0.35 * near))
+  }
+  const lift = Math.max(0, Math.min(0.25, bentDotUp - normalDotUp))
+  return Math.min(1.1, 1 + lift * 0.25 * near)
+}
+
+/** TSL twin of `bentNormalSkyFactorCpu` (orthogonal to Track A terrain horizon occlusion). */
+export function bentNormalSkyFactor(bentNormal: N, viewNormal: N, viewUp: N, linearZ: N): N {
+  return Fn(() => {
+    const bentUp = dot(bentNormal, viewUp).toVar()
+    const normUp = dot(viewNormal, viewUp).toVar()
+    const near = float(1).sub(clamp(linearZ.sub(6).mul(1 / 12), float(0), float(1))).toVar()
+    const nearSmooth = near.mul(near).mul(float(3).sub(near.mul(2))).toVar()
+    const out = float(1).toVar()
+    If(bentUp.lessThan(0), () => {
+      const overhang = clamp(bentUp.sub(min(normUp, float(0.25))), float(-0.35), float(0))
+      out.assign(clamp(float(1).add(overhang.mul(0.35).mul(nearSmooth)), float(0.8), float(1)))
+    }).Else(() => {
+      const lift = clamp(bentUp.sub(normUp), float(0), float(0.25))
+      out.assign(min(float(1.1), float(1).add(lift.mul(0.25).mul(nearSmooth))))
+    })
+    return out
+  })()
+}
+
+export interface BilateralGiAoStats {
+  /** Depth- and normal-aware bilateral spatial filter of `(gi.rgb, ao)`. */
+  spatial: N
+  /** Weighted neighborhood mean (for variance-clamped temporal accumulation). */
+  mean: N
+  /** Weighted neighborhood second moment `E[x^2]`. */
+  secondMoment: N
+  /** Minimum across accepted depth/normal-compatible neighbors. */
+  nbMin: N
+  /** Maximum across accepted depth/normal-compatible neighbors. */
+  nbMax: N
+}
+
+/**
+ * Joint 9-tap depth- and normal-aware bilateral filter for half- or quarter-res RGBA `(gi.rgb, ao)`
+ * buffers. Returns both the spatially denoised value and neighborhood variance statistics so the
+ * temporal resolve pass avoids a second 3x3 texture tap loop while keeping 100% WGSL uniformity
+ * (`textureSampleLevel(..., 0)` everywhere).
+ */
+export function bilateralGiAoNeighborhood(
+  giAoTex: N,
+  depthTex: N,
+  normalTex: N,
+  p: N,
+  centerZ: N,
+  centerN: N,
+  hasNormal: N,
+  near: N,
+  far: N,
+  invTexSize: N,
+): BilateralGiAoStats {
+  const centerVal = giAoTex.sample(p).level(float(0)).toVar()
+  // 1.25 texels spans a smooth ~4.5x4.5 bilinear footprint at both 0.5x and 0.25x scales.
+  const step = invTexSize.mul(1.25).toVar()
+  const depthTol = max(centerZ.mul(0.08), float(0.22)).toVar()
+  const sum = vec4(centerVal).toVar()
+  const sumSq = centerVal.mul(centerVal).toVar()
+  const wSum = float(1).toVar()
+  const nbMin = vec4(centerVal).toVar()
+  const nbMax = vec4(centerVal).toVar()
+
+  for (const [ox, oy, wSpace] of BILATERAL_TAPS) {
+    const q = clamp(p.add(vec2(step.x.mul(ox), step.y.mul(oy))), vec2(0.001), vec2(0.999)).toVar()
+    const sRawD = projectionDepth(depthTex.sample(q).level(float(0)).r, near, far).toVar()
+    If(isBackgroundDepth(sRawD).not(), () => {
+      const sZ = perspectiveDepthToViewZ(sRawD, near, far).negate()
+      const dz = abs(sZ.sub(centerZ))
+      const wDepth = exp(max(dz.negate().div(depthTol), float(-12))).toVar()
+      const wNorm = float(1).toVar()
+      If(hasNormal, () => {
+        const sRawN = normalTex.sample(q).level(float(0)).rgb.toVar()
+        const sLenSq = dot(sRawN, sRawN)
+        const cosN = clamp(dot(centerN, sRawN).mul(inverseSqrt(max(sLenSq, float(1e-6)))), float(0), float(1)).toVar()
+        const n2 = cosN.mul(cosN).toVar()
+        wNorm.assign(n2.mul(n2))
+      })
+      const w = float(wSpace).mul(wDepth).mul(wNorm).toVar()
+      const sVal = giAoTex.sample(q).level(float(0)).toVar()
+      sum.addAssign(sVal.mul(w))
+      sumSq.addAssign(sVal.mul(sVal).mul(w))
+      wSum.addAssign(w)
+      If(w.greaterThan(0.08), () => {
+        nbMin.assign(min(nbMin, sVal))
+        nbMax.assign(max(nbMax, sVal))
+      })
+    })
+  }
+
+  const invW = float(1).div(max(wSum, float(1e-4))).toVar()
+  const mean = sum.mul(invW).toVar()
+  const secondMoment = sumSq.mul(invW).toVar()
+  const spatial = vec4(max(mean.rgb, vec3(0)), clamp(mean.a, float(0), float(1))).toVar()
+  return { spatial, mean, secondMoment, nbMin, nbMax }
 }

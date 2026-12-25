@@ -393,3 +393,21 @@ export const zorbMaglevBank = defineParam({
   id: 'zorb.maglevBank', label: 'Tethered Zorb turn bank', group: 'Zorb', scope: 'world',
   default: 0.45, min: 0, max: 1.2, step: 0.05,
 })
+
+/**
+ * Single-pass temporal reprojected SSGI + multi-bounce bent-normal GTAO (Track C).
+ * Defaults strictly OFF on both beta and production (#680) so the shipped path is 100% identical until enabled.
+ */
+export const postTemporalGI = defineParam<boolean>({
+  id: 'post.temporalGI', label: 'Temporal reprojected indirect light and bent-normal AO',
+  group: 'Post', scope: 'client', default: false, deferred: true,
+})
+/**
+ * Optional resolution-scale override for temporal SSGI + bent-normal GTAO (0 = automatic tier scale:
+ * 0.5x Desktop High/Cinematic/Ultra, 0.25x Mobile High, 0.35x Mobile Cinematic, 0.5x Mobile Ultra).
+ * Defaults strictly OFF (0) on both beta and production (#680).
+ */
+export const postGiScale = defineParam<number>({
+  id: 'post.giScale', label: 'Indirect light resolution scale (0 auto)',
+  group: 'Post', scope: 'client', default: 0, min: 0, max: 0.5, step: 0.05, deferred: true,
+})
