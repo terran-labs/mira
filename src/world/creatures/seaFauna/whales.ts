@@ -2,7 +2,9 @@ import * as THREE from 'three/webgpu'
 import { positionWorld, uniform } from 'three/tsl'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
-import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
+import type { Game } from '../../../core/Game'
+import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { markStaticCurveTree } from '../../curve'
 import type { WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
@@ -19,6 +21,7 @@ import { FaunaBatch, HORIZON_ROOM } from '../worldFauna/batch'
 import { randomStream, smooth } from '../worldFauna/sculpt'
 import { activeTropicWhales, setActiveTropicWhales } from './activeWhales'
 import { tropicWhaleSteps } from './models/tropicWhale'
+import { whaleLight } from './models/tropicWhaleLight'
 import { seaSkin } from './skin'
 import { findWhaleSite, findWhaleSiteSteps, WHALE_REACH, type WhaleSite } from './whaleSite'
 import { WhaleVisitor } from './whaleVisitor'
@@ -37,10 +40,22 @@ export interface WhaleVoice {
   breath: number
 }
 
-function* animal(top: THREE.Group, mobile: boolean, seed: number, index: number, sun: THREE.Node<'vec3'>,
-  batch: FaunaBatch, palette: ReturnType<typeof seaSkin>) {
-  const height = surfaceOffsetNode(positionWorld).y, runoff = uniform(0)
-  const model = yield* tropicWhaleSteps({ mobile, batch, palette, random: randomStream(seed) }, seed, index === 2 ? 'calf' : 'adult', { height, runoff, sun })
+/** The bones of a whale, adult or calf: the spine, the fins, the lids, the eyes and the vents. */
+export const WHALE_BONES = 28
+
+type WhaleSkin = ReturnType<typeof skinOf>
+
+/** One whale's skin, and the speck of it that is drawn under the cover. Her body is sculpted later. */
+function skinOf(top: THREE.Group, mobile: boolean, seed: number, index: number, sun: THREE.Node<'vec3'>) {
+  const batch = new FaunaBatch(), palette = seaSkin(mobile), age = index === 2 ? 'calf' : 'adult'
+  const runoff = uniform(0), water = { height: surfaceOffsetNode(positionWorld).y, runoff, sun }
+  const light = whaleLight(palette.fur, palette.polished, seed, age, water)
+  batch.standIn(top, palette.fur, palette.polished, false, WHALE_BONES)
+  return { batch, palette, seed, index, age, runoff, water, light } as const
+}
+
+function* animal(top: THREE.Group, mobile: boolean, { batch, palette, seed, index, age, runoff, water, light }: WhaleSkin) {
+  const model = yield* tropicWhaleSteps({ mobile, batch, palette, random: randomStream(seed) }, seed, age, water, light)
   // The batch tests the horizon six metres above the root. Put its
   // anchor high enough that a submerged chest cannot hide a raised head.
   const root = new THREE.Group()
@@ -58,8 +73,8 @@ function* animal(top: THREE.Group, mobile: boolean, seed: number, index: number,
     previousHeight: NaN, lastWash: -Infinity }
 }
 
-// Keep the incomplete family private. Cancelling a world during a fin or
-// a batch build must also release the mist and the unfinished skin.
+// Where they live, and their skins. Cancelling a world here must also
+// release the mist and the unfinished skin.
 function familySteps(data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea) {
   return orTakenBack(function* (taken) {
     const length = tropicWhaleLength.value
@@ -67,25 +82,27 @@ function familySteps(data: TerrainData, top: THREE.Group, mobile: boolean, water
     yield
     const sun = uniform(new THREE.Vector3())
     const mist = new WhaleBreath(top, mobile, subSeed(data.seed, 10894), true)
-    const skins: { batch: FaunaBatch; palette: ReturnType<typeof seaSkin> }[] = []
+    const skins: WhaleSkin[] = []
     taken.drop = () => {
       mist.dispose()
       for (const a of skins) { a.batch.dispose(); a.palette.dispose() }
     }
-    const family = []
     for (let i = 0; i < 3; i++) {
       yield
-      const batch = new FaunaBatch(), palette = seaSkin(mobile)
-      skins.push({ batch, palette })
-      family.push(yield* animal(top, mobile, subSeed(data.seed, 10891 + i), i, sun, batch, palette))
+      skins.push(skinOf(top, mobile, subSeed(data.seed, 10891 + i), i, sun))
     }
-    return { length, site, sun, mist, family }
+    return { length, site, sun, mist, skins }
   })
 }
 
+type Whale = ReturnType<typeof animal> extends Generator<SliceStep, infer T> ? T : never
+
 export class GreatWhales {
-  private readonly family
-  readonly triangles: readonly number[]
+  /** Empty until they are sculpted. */
+  private family: readonly Whale[] = []
+  private readonly skins
+  /** Their bodies. Sculpting three of them takes a phone a tenth of a second, so it is done while the entry's shaders compile (#1113). */
+  readonly bodies: LateJob
   private sky = new WhaleSky()
   private readonly sun
   private readonly mist: WhaleBreath
@@ -106,8 +123,23 @@ export class GreatWhales {
     this.site = built.site
     this.sun = built.sun
     this.mist = built.mist
-    this.family = built.family
-    this.triangles = [0, 1, 2].map(level => this.family.reduce((sum, a) => sum + a.batch.triangles[level], 0))
+    const { skins } = built
+    this.skins = skins
+    this.bodies = new LateJob((function* (whales: GreatWhales): Generator<SliceStep, void> {
+      const family: Whale[] = []
+      for (const skin of skins) {
+        family.push(yield* animal(top, mobile, skin))
+        yield
+      }
+      markStaticCurveTree(top)
+      whales.family = family
+    })(this))
+    // Nobody will open a cover for a family without a game.
+    if (typeof (game as Partial<Game> | undefined)?.add !== 'function') this.bodies.now()
+  }
+
+  get triangles(): readonly number[] {
+    return [0, 1, 2].map(level => this.skins.reduce((sum, a) => sum + a.batch.triangles[level], 0))
   }
 
   private settle(water: SwimSea) {
@@ -131,7 +163,7 @@ export class GreatWhales {
   }
 
   *warmMeshes(camera: THREE.Camera) {
-    for (const a of this.family) yield* a.batch.warmMeshes(camera)
+    for (const a of this.skins) yield* a.batch.warmMeshes(camera)
     yield this.mist.mesh
   }
 
@@ -143,6 +175,10 @@ export class GreatWhales {
 
   update(water: SwimSea, t: number, dt: number, eye: THREE.Vector3, range: number, vehicles: readonly WorldPerson[]) {
     this.settle(water)
+    if (!this.bodies.done) {
+      if ((this.game as Partial<Game> | undefined)?.worldInView) void this.bodies.sliced()
+      return
+    }
     const site = this.site, size = this.data.size
     if (!site || !seaSettled()) { this.hide(); return }
     const continuing = this.planned
@@ -265,8 +301,8 @@ export class GreatWhales {
     // the chest on the planet, independent of the camera's world tile.
     const size = this.data.size
     const t = this.planned ? 0 : dayNow()
-    for (const a of this.family) {
-      const watch = this.planned ? a.watch : this.forecast(a.watch.index, this.site, this.water.sea, t)
+    for (let i = 0; i < 3; i++) {
+      const watch = this.planned ? this.family[i].watch : this.forecast(i, this.site, this.water.sea, t)
       if (!watch.clear) continue
       const { x, y, z } = watch.position
       const calf = watch.index === 2
@@ -282,8 +318,9 @@ export class GreatWhales {
 
   dispose() {
     this.planned = false
+    this.bodies.drop()
     this.mist.dispose()
-    for (const a of this.family) { a.batch.dispose(); a.palette.dispose() }
+    for (const a of this.skins) { a.batch.dispose(); a.palette.dispose() }
   }
 }
 
@@ -302,6 +339,7 @@ export function* greatWhales(stage: SeaStage, plan: TropicSeaPlan): Generator<Sl
     visit: visit => family.wildlife(visit),
     whereabouts: (animal, t, current) => family.whereabouts(animal, t, current.sea),
     meshes: () => family.warmMeshes(stage.game.camera),
+    later: [family.bodies],
     hide: () => family.hide(),
     dispose() {
       if (activeTropicWhales() === family) setActiveTropicWhales(null)

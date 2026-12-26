@@ -128,7 +128,7 @@ export class GroundShade {
   private shown = 0
 
   /** `veiled`: the shade goes as the night's own lights come up, as under the octopuses. */
-  constructor(private readonly plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean, veiled = false) {
+  constructor(private plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean, veiled = false) {
     // The middle of the disc is hidden by the body itself. What is seen is the ground about its edge, three
     // quarters of the way out, so the shade is still a third as dark there.
     const geometry = shadeGeometry(r => DARKEST * (1 - r * r) ** 1.25), n = Math.max(1, Math.ceil(plans.length / ROOM)) * ROOM
@@ -146,7 +146,7 @@ export class GroundShade {
     const night: N = float(1).sub((nightVisNode as N).mul(uniform(veiled ? 1 : 0)))
     material.opacityNode = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1).mul(night)
     this.mesh = new THREE.InstancedMesh(geometry, material, n)
-    this.mesh.count = plans.length
+    this.mesh.count = Math.max(1, plans.length)
     this.mesh.name = 'Animal ground shade'
     this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, hidden)
@@ -156,6 +156,13 @@ export class GroundShade {
     this.mesh.matrixAutoUpdate = this.mesh.matrixWorldAutoUpdate = false
     this.mesh.visible = false
     this.laid = new Float64Array(n * LAID).fill(NaN)
+  }
+
+  /** The plans of animals sculpted after the shade was made. */
+  plant(plans: readonly (Footprint | undefined)[]): void {
+    if (plans.length * LAID > this.laid.length) throw new RangeError(`No room for ${plans.length} shades`)
+    this.plans = plans
+    this.mesh.count = Math.max(1, plans.length)
   }
 
   begin(): void { this.shown = 0 }

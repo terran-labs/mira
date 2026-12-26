@@ -5,7 +5,7 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
-import { drain, runSliced } from '../../../core/sliced'
+import { drain, LateJob, runSliced, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
 import { onSeaSettled, seaLevel } from '../../seaLevel'
@@ -22,6 +22,10 @@ import { materials, randomStream } from '../worldFauna/sculpt'
 import { gliders } from './flight'
 import { beside, dancer, glider, notices, tern, type Resident } from './motion'
 import { couples, findShore, type Shore } from './shore'
+
+/** The bones of the bird that has the most, for the shader all of them share. */
+export const BIRD_BONES = 23
+type Bird = ReturnType<typeof dancer | typeof tern | typeof glider>
 
 function create(ctx: WorldFaunaContext) {
   const { data, game, sampler } = ctx
@@ -77,6 +81,7 @@ function create(ctx: WorldFaunaContext) {
     return pending
   }
 
+  let placed: Shore | undefined
   const group = new Group(), batch = new FaunaBatch(), palette = materials(mobile, true)
   // The hair map mottles the white feathers and puts a blue cast on them.
   // Keep its colour and relief on the brown wings and the crown markings.
@@ -86,28 +91,13 @@ function create(ctx: WorldFaunaContext) {
   palette.fur.colorNode = mix(materialColor.rgb, vec3(1.18, 1.02, .94), white)
   if (palette.fur.bumpMap) palette.fur.normalNode = mix(materialNormal, normalViewGeometry, white).normalize()
   group.name = 'Tropic shore birds'
-  const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 1171) }
-  // One of each shape is sculpted. The others have joints of their own and wear its feathers.
-  const male = {}, female = {}, whiteTern = {}, sailor = {}
-  const birds = [
-    ...Array.from({ length: couples }, (_, i) => [
-      batch.alike(male, () => dancer(coat, false, i)), batch.alike(female, () => dancer(coat, true, i)),
-    ]).flat(),
-    batch.alike(whiteTern, () => tern(coat)),
-    ...Array.from({ length: gliders }, (_, i) => batch.alike(sailor, () => glider(coat, i))),
-  ]
-  const roots = birds.map(b => b.root)
-  group.add(...roots)
-  batch.build(group, palette.fur, palette.polished, !mobile, (x, z) => sampler.heightAt(x, z))
+  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  batch.standIn(group, palette.fur, palette.polished, !mobile, BIRD_BONES, ground)
   group.visible = false
   scene.add(group)
   markStaticCurveTree(group)
   const fields = new SeaFields(scene, size, mobile)
-  const fits = new Map<string, ShieldEllipsoid>()
-  const residents = birds.map((b, i) => {
-    const shape = i < 2 * couples ? `booby ${i % 2}` : i === 2 * couples ? 'tern' : 'glider'
-    const bounds = fits.get(shape) ?? batch.fitEllipsoid(b.root, b.fit, .025)!
-    fits.set(shape, bounds)
+  function resident(b: Bird, bounds: ShieldEllipsoid, sails: number) {
     b.root.userData.shieldBounds = bounds
     const { place, pose }: Resident = b
     return {
@@ -116,10 +106,44 @@ function create(ctx: WorldFaunaContext) {
       here: false,
       /** The room time its joints are at. */
       posed: NaN,
-      /** A large bird high in the sky must not blink out there: it is drawn until it is this wide, metres a point. */
-      sails: i > 2 * couples ? b.model.span / 8 : 0,
+      sails,
     }
-  })
+  }
+  let residents: ReturnType<typeof resident>[] = [], roots: Group[] = []
+  // Sculpted while the entry's shaders compile (#1113), a bird at a time.
+  const bodies = new LateJob((function* (): Generator<SliceStep, void> {
+    const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 1171) }
+    // One of each shape is sculpted. The others have joints of their own and wear its feathers.
+    const male = {}, female = {}, whiteTern = {}, sailor = {}
+    const birds: Bird[] = []
+    for (let i = 0; i < couples; i++) {
+      birds.push(batch.alike(male, () => dancer(coat, false, i)))
+      yield
+      birds.push(batch.alike(female, () => dancer(coat, true, i)))
+      yield
+    }
+    birds.push(batch.alike(whiteTern, () => tern(coat)))
+    yield
+    for (let i = 0; i < gliders; i++) {
+      birds.push(batch.alike(sailor, () => glider(coat, i)))
+      yield
+    }
+    group.add(...birds.map(b => b.root))
+    yield* batch.buildSteps(group, palette.fur, palette.polished, !mobile, ground)
+    const fits = new Map<string, ShieldEllipsoid>(), family: typeof residents = []
+    for (const [i, b] of birds.entries()) {
+      yield
+      const shape = i < 2 * couples ? `booby ${i % 2}` : i === 2 * couples ? 'tern' : 'glider'
+      const bounds = fits.get(shape) ?? batch.fitEllipsoid(b.root, b.fit, .025)!
+      fits.set(shape, bounds)
+      // A large bird high in the sky must not blink out there: it is drawn until it is this wide, metres a point.
+      family.push(resident(b, bounds, i > 2 * couples ? b.model.span / 8 : 0))
+    }
+    markStaticCurveTree(group)
+    residents = family
+    roots = birds.map(b => b.root)
+    placed = undefined
+  })())
   function* warm(): Iterable<Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
@@ -127,15 +151,19 @@ function create(ctx: WorldFaunaContext) {
   }
   const warmUp = {
     precompileMeshes: warm, precompileQualityMeshes: warm,
-    async warmCpuDuringBatch() { await prepare() },
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      await bodies.covered(yieldFrame, 'Building shore birds')
+      await prepare()
+    },
     dispose() {},
   }
   const registered = typeof game.add === 'function'
   if (registered) game.add(warmUp, 'Tropic shore birds warm-up')
+  // Nobody else will open a cover for them.
+  else bodies.now()
 
   const view = { x: 0, y: 0, z: 0, size, reach: 1 }
   const frame: SeaFrame = { t: dayNow(), dt: 0, now: NaN, view, people: [], vehicles: [], bodies: [] }
-  let placed: Shore | undefined
   function move(p: Shore | undefined) {
     placed = p
     if (!p) return
@@ -184,7 +212,8 @@ function create(ctx: WorldFaunaContext) {
     if (disposed || !Number.isFinite(seconds)) return
     fields.settle()
     if (game.worldInView && sea !== settled) prepare()
-    const p = plan()
+    if (!bodies.done && game.worldInView) void bodies.sliced()
+    const p = bodies.done ? plan() : undefined
     const first = !Number.isFinite(frame.now)
     frame.dt = !first && !game.isPaused && seconds > frame.now ? seconds - frame.now : 0
     if (first || frame.dt > 0) {
@@ -247,6 +276,7 @@ function create(ctx: WorldFaunaContext) {
   function dispose() {
     if (disposed) return
     disposed = true
+    bodies.drop()
     stop()
     unregister()
     if (registered) game.remove(warmUp)
@@ -272,7 +302,7 @@ function create(ctx: WorldFaunaContext) {
     const p = plan()
     return introduced && p ? beside(p, animal, size) : undefined
   }
-  return { roots, triangles: batch.triangles, plan, prepare, update, dispose, whereabouts }
+  return { get roots() { return roots }, triangles: batch.triangles, plan, prepare, update, dispose, whereabouts }
 }
 
 export const TROPIC_SHORE_BIRDS = { id: 'tropic-shore-birds', matches: isTropicSea, create } as const

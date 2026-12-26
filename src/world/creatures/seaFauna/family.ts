@@ -16,7 +16,7 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
-import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { drain, type LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
@@ -169,6 +169,8 @@ export interface SeaCast<P> {
    * so it must leave the pose alone that is drawn and reported.
    */
   whereabouts?(animal: string, t: number, plan: P): Whereabouts | undefined
+  /** What it still has to sculpt while the entry's shaders compile (#1113). Until then it draws nothing, and `meshes` stands in for it. */
+  later?: readonly LateJob[]
   /** Instanced meshes of its own, for the covered warm-up draw. */
   meshes?(): Iterable<THREE.Mesh>
   dispose(): void
@@ -265,7 +267,13 @@ function* mount<P>(
     if (cast.meshes) yield* cast.meshes()
     yield* fields.warm(camera)
   }
-  const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
+  const warmUp = {
+    precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      for (const job of cast.later ?? []) await job.covered(yieldFrame, 'Building sea animals')
+    },
+    dispose() {},
+  }
   const registered = typeof game.add === 'function'
   if (registered) game.add(warmUp, `${name} warm-up`)
 

@@ -134,6 +134,28 @@ function skeletonOf(parts: Part[]) {
   return { bones, inverses, slots }
 }
 
+/** The arrays of a coat, as every mesh of a batch has them: the pipeline is made for just these. */
+function coat(positions: Float32Array, normals: Float32Array, colors: Float32Array, uvs: Float32Array, bones: Uint16Array,
+  weights: Float32Array, indices: Uint16Array | Uint32Array): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(bones, 4))
+  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4))
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+  return geometry
+}
+
+/** One speck of skin on the first bone, for the covered draw of a batch that is sculpted later. */
+function speck(): THREE.BufferGeometry {
+  const weights = new Float32Array(12)
+  weights[0] = weights[4] = weights[8] = 1
+  return coat(Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1), new Float32Array(9).fill(.5),
+    new Float32Array(6), new Uint16Array(12), weights, Uint16Array.of(0, 1, 2))
+}
+
 const square = new THREE.Matrix3()
 
 function merge(parts: Part[], slots: number[][], glossy: boolean, level: number): THREE.BufferGeometry | undefined {
@@ -193,15 +215,7 @@ function merge(parts: Part[], slots: number[][], glossy: boolean, level: number)
     for (let i = 0; i < index.length; i++) indices[iOff++] = vBase + index[i]
     vBase += count
   }
-  const merged = new THREE.BufferGeometry()
-  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
-  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
-  merged.setAttribute('skinIndex', new THREE.BufferAttribute(bones, 4))
-  merged.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4))
-  merged.setIndex(new THREE.BufferAttribute(indices, 1))
-  return merged
+  return coat(positions, normals, colors, uvs, bones, weights, indices)
 }
 
 /**
@@ -282,6 +296,35 @@ export class FaunaBatch {
   get worn(): boolean { return this.mould?.sculpted ?? false }
 
   /**
+   * Before any animal is sculpted: what the covered draw needs of this batch, so its shaders compile while the
+   * animals are made (#1113). Then `build` with the same materials. `bones` is how many the largest of them has;
+   * three writes it into the shader, so an animal with more would be drawn by one that is first built in view.
+   */
+  standIn(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, bones: number, ground?: Ground): void {
+    this.top = top
+    this.bones = bones
+    top.add(this.warmBone)
+    const geometry = speck()
+    for (const material of [fur, gloss]) this.addWarm(top, geometry, material, shadows)
+    if (ground) top.add((this.shade = new GroundShade([], ground, !shadows)).mesh)
+  }
+
+  private addWarm(top: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[], shadows: boolean): void {
+    const bones = Array.from({ length: this.bones }, () => this.warmBone as unknown as THREE.Bone)
+    const mesh = new THREE.SkinnedMesh(geometry, material)
+    mesh.name = 'Wildlife warm-up'
+    mesh.bindMode = THREE.DetachedBindMode
+    mesh.bind(new THREE.Skeleton(bones, bones.map(() => IDENTITY.clone())), IDENTITY)
+    mesh.castShadow = mesh.receiveShadow = shadows
+    mesh.frustumCulled = false
+    mesh.matrixAutoUpdate = false
+    mesh.matrixWorldAutoUpdate = false
+    mesh.visible = false
+    top.add(mesh)
+    this.warm.push(mesh)
+  }
+
+  /**
    * Call once every animal is built. `top` holds the animals and sits unmoved at the world origin.
    * Given the `ground` they walk on, every animal standing on it gets a soft shade there (groundShade.ts).
    * `atLeast` pads the skeletons to another batch's bone count, so the two share its pipelines too.
@@ -305,9 +348,11 @@ export class FaunaBatch {
     // Pad every animal's skeleton (and the warm-up copy) to the same bone count so Three.js
     // WebGPU's SkinningNode (`array<mat4x4<f32>, skeleton.bones.length>`) compiles ONE shared
     // pipeline per material instead of one per species bone count (#762).
-    let maxBones = atLeast
+    const staged = this.warm.length > 0
+    let maxBones = Math.max(atLeast, this.bones)
     const skeletons = new Map([...byRoot].map(([root, parts]) => [root, skeletonOf(parts)]))
     for (const { bones } of skeletons.values()) if (bones.length > maxBones) maxBones = bones.length
+    if (staged && maxBones > this.bones) console.error(`[fauna] ${top.name}: ${maxBones} bones, and its shaders were built for ${this.bones}`)
     this.bones = maxBones
     for (const [root, parts] of byRoot) {
       root.updateMatrixWorld = shownMatrixWorld
@@ -349,31 +394,21 @@ export class FaunaBatch {
     // is put in front of the camera for the covered draw. An animal's own meshes are hidden
     // or far outside the shadow range at that moment, and a pipeline first built when an
     // animal walks into view is a freeze in play.
-    top.add(this.warmBone)
-    for (const glossy of [0, 1]) {
+    // A batch that stood in for itself has them already.
+    if (!staged) top.add(this.warmBone)
+    for (const glossy of staged ? [] : [0, 1]) {
       let pick: THREE.SkinnedMesh | undefined
       for (const animal of this.animals) for (const level of [2, 1, 0]) {
         const mesh = animal.meshes[level * 2 + glossy]
         if (mesh && (!pick || mesh.geometry.index!.count < pick.geometry.index!.count)) pick = mesh
       }
-      if (!pick) continue
-      const bones = Array.from({ length: maxBones }, () => this.warmBone as unknown as THREE.Bone)
-      const mesh = new THREE.SkinnedMesh(pick.geometry, pick.material)
-      mesh.name = 'Wildlife warm-up'
-      mesh.bindMode = THREE.DetachedBindMode
-      mesh.bind(new THREE.Skeleton(bones, bones.map(() => IDENTITY.clone())), IDENTITY)
-      mesh.castShadow = mesh.receiveShadow = shadows
-      mesh.frustumCulled = false
-      mesh.matrixAutoUpdate = false
-      mesh.matrixWorldAutoUpdate = false
-      mesh.visible = false
-      top.add(mesh)
-      this.warm.push(mesh)
+      if (pick) this.addWarm(top, pick.geometry, pick.material, shadows)
     }
     for (const part of this.parts) for (const geometry of part.levels) geometry?.dispose()
     if (ground && this.animals.length) {
-      this.shade = new GroundShade(this.animals.map(a => a.root.userData.afloat ? undefined : plan(a)), ground, !shadows)
-      top.add(this.shade.mesh)
+      const plans = this.animals.map(a => a.root.userData.afloat ? undefined : plan(a))
+      if (this.shade) this.shade.plant(plans)
+      else top.add((this.shade = new GroundShade(plans, ground, !shadows)).mesh)
     }
   }
 
@@ -525,6 +560,7 @@ export class FaunaBatch {
     const skeletons = new Set<THREE.Skeleton>()
     for (const mesh of this.warm) {
       mesh.removeFromParent()
+      mesh.geometry.dispose()
       skeletons.add(mesh.skeleton)
       retire(mesh)
     }

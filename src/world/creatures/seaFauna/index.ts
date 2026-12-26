@@ -26,6 +26,7 @@ export const TROPIC_SEA: readonly TropicSeaPart[] = [reef, greatWhales]
 /** Several parts as one cast. */
 function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPlan> {
   return {
+    later: parts.flatMap(part => part.later ?? []),
     *built() {
       for (const part of parts) {
         const finishing = part.built?.()
