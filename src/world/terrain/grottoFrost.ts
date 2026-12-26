@@ -1,4 +1,4 @@
-import { Fn, If, atan, float, instanceColor, max, mix, normalViewGeometry, positionGeometry, positionView, sin, smoothstep, vec3, vec4 } from 'three/tsl'
+import { Fn, If, atan, float, max, mix, normalViewGeometry, positionGeometry, positionView, sin, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 
 // TSL node expressions, as in Grottos.
@@ -45,7 +45,7 @@ function hoarfrost(bio: N, pattern: N, cloud: N): N {
 
 /** Use the same frost for pigment, roughness and relief. Evaluate derivatives
  * outside the zone branches so all four fragments in a quad participate. */
-export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N, mark: N) {
+export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N, mark: N, ground: N) {
   const zone = bio.x
   const cloud = fastNoise3(positionGeometry.mul(9).add(pattern.x)).toVar()
   const frost = hoarfrost(bio, pattern, cloud)
@@ -58,7 +58,7 @@ export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N,
       const fibre = fastNoise3(positionGeometry.mul(vec3(9, 0.85, 9))).toVar()
       const stalk = stem.mul(fibre.mul(0.19).add(0.27))
       // The foot sits in the cap's shade. Only the low drift catches white frost.
-      const snow = instanceColor.mul(0.54).add(mark.mul(drift.mul(0.062)))
+      const snow = ground.mul(0.54).add(mark.mul(drift.mul(0.062)))
       paint.assign(vec4(vec3(mix(snow, stalk, rise)), mix(0.9, 0.55, rise)))
     }).Else(() => {
       const edge = smoothstep(0.08, 0.8, zone.sub(3).abs()).oneMinus().toVar()
@@ -76,8 +76,7 @@ export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N,
   const t = sy.cross(n).toVar(), b = n.cross(sx)
   const det = sx.dot(t).toVar()
   const slope = t.mul(relief.dFdx()).add(b.mul(relief.dFdy())).mul(det.sign()).div(max(det.abs(), 1e-10))
-  // The standard material multiplies by the instance colour after colorNode.
-  return { color: surface.xyz.div(instanceColor.max(0.001)), roughness: surface.w, normal: n.sub(slope).normalize() }
+  return { color: surface.xyz, roughness: surface.w, normal: n.sub(slope).normalize() }
 }
 
 /** The warmer core is just where the gills meet the stem. Break the aqua

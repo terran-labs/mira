@@ -265,6 +265,7 @@ const GROTTO_MOVER_POLL_TICKS = 15
  * metre, ribs round the cap).
  */
 interface StandLook {
+  ground?: THREE.Color
   stem: THREE.Color; cap: THREE.Color; rim: THREE.Color; gill: THREE.Color; glow: THREE.Color; mark: THREE.Color
   marking: THREE.Vector4
   pattern: THREE.Vector4
@@ -274,7 +275,7 @@ interface StandLook {
 interface Stand {
   site: GrottoSite
   standLook: StandLook
-  ground?: THREE.Color[]
+  iceTints?: THREE.Color[]
   /** How much wider and taller its species stands than the shapes as modelled. */
   girth: number
   tall: number
@@ -685,7 +686,7 @@ export class Grottos implements System {
     // Select once under the world cover. Ice replaces the woodland paint and
     // lanterns so the phone never compiles both finishes into the same shader.
     this.setFinish = ice => {
-      const frost = ice ? iceSurface(bio, pattern, stemC, capC, rimC, gillC, markC) : null
+      const frost = ice ? iceSurface(bio, pattern, stemC, capC, rimC, gillC, markC, of(new THREE.Color(), l => l.ground!)) : null
       this.material.colorNode = skipInNormalsPrePass(frost?.color ?? grottoColor, vec3(0.5))
       this.material.emissiveNode = skipInNormalsPrePass(ice ? iceGills(bio, emberFor(true), nightScaleV) : woodlandLight, vec3(0))
       this.material.roughnessNode = frost?.roughness ?? null
@@ -902,14 +903,20 @@ export class Grottos implements System {
       // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
       pattern: new THREE.Vector4(unit(hash2(index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
     }
-    // As on the ice trees, carry the ground at each root in the existing
-    // instance colour. A stand can straddle the edge of the glacier.
-    const phases = this.icy ? glacialFieldPhases(data.seed) : null
-    const ground = phases ? site.plants.map(({ x, z }) => {
-      const cover = sampleGlacialField(x, z, data.size, phases)
-      const slope = 1 - this.sampler.normalAt(x, z, this.p).y
-      return tone(glacialGroundColour(cover, slope, [0, 0, 0]))
-    }) : undefined
+    // The standard material applies the instance tint once. At each foot,
+    // stand colour times local tint gives that root's own ground colour.
+    let iceTints: THREE.Color[] | undefined
+    if (this.icy) {
+      const phases = glacialFieldPhases(data.seed)
+      const groundAt = ({ x, z }: { x: number; z: number }) => glacialGroundColour(
+        sampleGlacialField(x, z, data.size, phases), 1 - this.sampler.normalAt(x, z, this.p).y, [0, 0, 0])
+      const centre = groundAt(site)
+      standLook.ground = tone(centre)
+      iceTints = site.plants.map(plant => {
+        const c = groundAt(plant)
+        return new THREE.Color(c[0] / centre[0], c[1] / centre[1], c[2] / centre[2])
+      })
+    }
     const variantRooms = new Array<number>(GROTTO_VARIANTS).fill(0)
     let youngTotal = 0
     const groundY = this.sampler.heightAt(site.x, site.z)
@@ -929,7 +936,7 @@ export class Grottos implements System {
     }
     const meshes: THREE.InstancedMesh[][] = Array.from({ length: GROTTO_VARIANTS }, () => [])
     this.stands.push({
-      site, standLook, ground, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
+      site, standLook, iceTints, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
       builtMaxLod: -1, physicsBuilt: false,
       level: new Int8Array(site.plants.length).fill(-1),
       x: site.x, z: site.z, groundY, minY, maxY, boundRadius, youngTotal,
@@ -1453,8 +1460,8 @@ export class Grottos implements System {
       if (this.springs) this.slots.set(pl, { mesh, slot, stand: s })
       this.matrix(pl, s)
       mesh.setMatrixAt(slot, this.m)
-      if (s.ground) {
-        mesh.setColorAt(slot, s.ground[i])
+      if (s.iceTints) {
+        mesh.setColorAt(slot, s.iceTints[i])
         continue
       }
       // Its age, from its size: the young pale and a little yellow, as fresh growth is; the
