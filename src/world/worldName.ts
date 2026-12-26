@@ -13,7 +13,6 @@
  * No renderer imports: the lobby, the server and tests all use this file.
  */
 import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
-import { WORLD_NAMES } from '../../shared/recipes'
 
 const OPEN = [
   'Al', 'Am', 'Ar', 'As', 'Bel', 'Bry', 'Cal', 'Cae', 'Cor', 'Dra', 'Del', 'El', 'Es', 'Fen', 'Gal', 'Hal', 'Ith', 'Ka',
@@ -59,14 +58,13 @@ const TRIPLE_CONS = /([^aeiouy])\1\1/g
 const SEED_NUMERALS = ['', '', '', ' II', ' III', ' IV', ' V', ' VII', ' IX'] as const
 
 /**
- * Worlds that have a name of their own, by name seed. The public Mars world (issue 449, #485) and
- * Kalraith (merged Volfana + Karaith volcanic world, #690) are named, not rolled: their seeds are
- * the ones every public world of each recipe gets (shared/publicWorldIdentity.ts), so the lobby,
- * the HUD, the server and a shared link all say the same. A player's own world keeps a rolled name.
+ * Worlds that have a name of their own, by name seed. Kalraith (merged Volfana + Karaith volcanic
+ * world, #690) is named, not rolled: its seed is the one every public world of that recipe gets
+ * (shared/publicWorldIdentity.ts), so the lobby, the HUD, the server and a shared link all say
+ * the same. Rift ('ares', #1097) rolls its own invented proper name like the other six worlds so
+ * its lobby label and card show the proper name with Rift as its kind.
  */
 const GIVEN_NAMES: ReadonlyMap<number, string> = new Map([
-  // The public Mars world is called what its world is called (shared/recipes.ts WORLD_NAMES).
-  [canonicalNameSeed('ares'), WORLD_NAMES.ares],
   [canonicalNameSeed('volcanic'), 'Kalraith'],
 ])
 

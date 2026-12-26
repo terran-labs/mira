@@ -11,8 +11,11 @@ export function recipeIdForLook(look: unknown): RecipeId | null {
 export function cleanRecipeId(id: unknown): RecipeId | null {
   if (typeof id !== 'string') return null
   if (RECIPE_IDS.includes(id as RecipeId)) return id as RecipeId
+  const lower = id.toLowerCase()
   // Kalraith merges Volfana (volcanic) and Karaith (obsidian) onto the unified volcanic world (#690).
-  if (id.toLowerCase() === 'kalraith') return 'volcanic'
+  if (lower === 'kalraith') return 'volcanic'
+  // Mars returned to the lobby as Rift (#1097); recipe id stays 'ares' so saves and links still open it.
+  if (lower === 'mars' || lower === 'rift') return 'ares'
   return null
 }
 /**
@@ -51,11 +54,12 @@ export function worldIdForLook(look: unknown): WorldId | null {
 export const WORLD_IDS: readonly WorldId[] = RECIPE_IDS.filter((id): id is WorldId => !isMergedWorld(id))
 /**
  * What players call each world. Owner's names: 'swamp', formerly "Methane swamp", is the Mire, a
- * warm wetland. 'ares' is Mars (issue 449, #485): the cold barren rust desert of a small,
- * thin-aired world. Renaming here renames it everywhere; ids and stored numbers never change.
+ * warm wetland. 'ares' is Rift (formerly Mars, issue 449, #485, #1097): the cold barren rust
+ * desert of a small, thin-aired world. Renaming here renames it everywhere; ids and stored numbers
+ * never change.
  */
 export const WORLD_NAMES: Readonly<Record<WorldId, string>> = {
-  volcanic: 'Fire', desert: 'Desert', alpine: 'Alpine', archipelago: 'Tropic', ice: 'Glacial', moon: 'Moon', swamp: 'Mire', ares: 'Mars',
+  volcanic: 'Fire', desert: 'Desert', alpine: 'Alpine', archipelago: 'Tropic', ice: 'Glacial', moon: 'Moon', swamp: 'Mire', ares: 'Rift',
 }
 /**
  * The world's name for each biome (`terrain.look`), by its stored number. The one list for every
