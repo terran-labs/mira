@@ -1,0 +1,177 @@
+/**
+ * What the Tropic leaves out of its start, or leaves for the wait on the shaders (#1113).
+ *
+ * Bugs these catch: an animal sculpted late whose coat differs from the speck that stood in for it, so its shader is
+ * built when it swims into view and the game freezes; whales that Search and links cannot find until they are sculpted;
+ * a sea without whales after an entry that ran out of time; a world left behind that goes on sculpting; ice that is built
+ * on a world without any, or in view when a host freezes the sea.
+ */
+import * as THREE from 'three/webgpu'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { worldLavaAltitude } from '../../shared/params'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import type { Game, System } from '../../src/core/Game'
+import { drain, LateJob } from '../../src/core/sliced'
+import { GroundShade } from '../../src/world/creatures/groundShade'
+import { createTropicSea } from '../../src/world/creatures/seaFauna'
+import { greatWhales } from '../../src/world/creatures/seaFauna/whales'
+import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { floeStartSteps, mountFloes } from '../../src/world/terrain/floes/mount'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { LEAD_KIND, emptyLeadPlan, type LeadPlan } from '../../src/world/terrain/seaLeads'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { sharedTerrain } from './sharedTerrain'
+
+afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
+
+function stage(worldInView = false) {
+  const seed = canonicalSeed('archipelago')
+  applyPlanet('archipelago', seed)
+  snapSeaLevel()
+  const systems = new Set<System>()
+  const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, worldInView,
+    add: (s: System) => systems.add(s), remove: (s: System) => systems.delete(s) }
+  const data = sharedTerrain(seed, currentTerrainSettings())
+  return { data, game, systems, prepare: async () => { for (const s of systems) await s.warmCpuDuringBatch?.(async () => {}) } }
+}
+const whalesOf = (s: ReturnType<typeof stage>) => createTropicSea({ data: s.data, game: s.game as unknown as Game }, [greatWhales])
+const birdsOf = (s: ReturnType<typeof stage>) => TROPIC_SHORE_BIRDS.create({
+  data: s.data, sampler: new HeightSampler(s.data), clear: () => true, game: s.game,
+} as unknown as WorldFaunaContext)
+
+/** What three makes a skinned mesh's shader and pipeline from. */
+const shader = (mesh: THREE.SkinnedMesh) => [(mesh.material as THREE.Material).uuid, mesh.skeleton.bones.length, mesh.castShadow, mesh.receiveShadow,
+  ...Object.entries(mesh.geometry.attributes).map(([name, a]) => `${name} ${a.array.constructor.name} ${a.itemSize} ${a.normalized}`)].join('|')
+const skins = (scene: THREE.Scene) => {
+  const speck = new Set<string>(), animals: THREE.SkinnedMesh[] = []
+  scene.traverse(o => {
+    if (!(o instanceof THREE.SkinnedMesh)) return
+    if (o.name === 'Wildlife warm-up') speck.add(shader(o))
+    else animals.push(o)
+  })
+  return { speck, animals }
+}
+
+describe('animals sculpted while the shaders compile', () => {
+  it.each([['great whales', whalesOf, 3], ['shore birds', birdsOf, 1]] as const)('gives the %s the very shaders that were prepared for them', async (_, make, kinds) => {
+    const s = stage(), said = vi.spyOn(console, 'error').mockImplementation(() => {}), family = make(s)
+    try {
+      const before = skins(s.game.scene)
+      expect(before.animals).toEqual([])
+      expect(before.speck.size, 'a coat and an eye for each skin').toBe(2 * kinds)
+      const shown = [...s.systems].flatMap(x => [...x.precompileMeshes?.() ?? []])
+      for (const mesh of shown) if (mesh instanceof THREE.SkinnedMesh) expect(before.speck).toContain(shader(mesh))
+      await s.prepare()
+      const { animals, speck } = skins(s.game.scene)
+      expect(animals.length).toBeGreaterThan(0)
+      for (const mesh of animals) expect(speck, mesh.name).toContain(shader(mesh))
+      expect(said).not.toHaveBeenCalled()
+    } finally { family.dispose(); said.mockRestore() }
+  }, 30_000)
+
+  it('knows where the whales are before they have bodies, and says the same afterwards', async () => {
+    const s = stage(), family = whalesOf(s)
+    try {
+      const ask = () => ['great-whales', 'great-whale-calf'].map(animal => { const { x, z, hx, hz } = family.whereabouts(animal, 5000)!; return [x, z, hx, hz] })
+      const found = () => { const out: string[] = []; forEachWildlife((_x, _y, _z, _r, _b, id) => { if (id.startsWith('great-whale')) out.push(id) }); return out }
+      const early = ask()
+      expect(found()).toEqual(['great-whales', 'great-whales', 'great-whale-calf'])
+      family.update(1)
+      expect(found()).toHaveLength(3)
+      await s.prepare()
+      expect(ask()).toEqual(early)
+      expect(found()).toHaveLength(3)
+    } finally { family.dispose() }
+  }, 30_000)
+
+  it.each([['great whales', whalesOf], ['shore birds', birdsOf]] as const)('still brings the %s when play opens without them', async (_, make) => {
+    const s = stage(true), family = make(s)
+    try {
+      family.update(1)
+      expect(skins(s.game.scene).animals).toEqual([])
+      await vi.waitFor(() => expect(skins(s.game.scene).animals.length).toBeGreaterThan(5), { timeout: 20_000 })
+      family.update(2)
+    } finally { family.dispose() }
+    expect(skins(s.game.scene).animals).toEqual([])
+  }, 30_000)
+
+  it('stops work on a world that is left, and does each piece once whoever asks', async () => {
+    const made: number[] = []
+    const job = (n: number) => new LateJob((function* () { for (let i = 0; i < n; i++) { made.push(i); yield } })())
+    const one = job(50), covered = one.covered(async () => { await Promise.resolve() }, 'x', 0)
+    one.now()
+    await covered
+    expect(one.done).toBe(true)
+    expect(made).toEqual(Array.from({ length: 50 }, (_, i) => i))
+    made.length = 0
+    const left = job(50), later = left.covered(async () => { await Promise.resolve() }, 'x', 0)
+    left.drop()
+    await later
+    expect(made.length).toBeLessThan(5)
+  })
+})
+
+it('shares one room between the shades of any few animals, planted early or late', () => {
+  const plan = { x: 0, z: 0, long: 1, wide: .5, low: 0, close: 1 }
+  const few = new GroundShade([plan, plan], () => 0, true), many = new GroundShade(Array(12).fill(plan), () => 0, true), late = new GroundShade([], () => 0, true)
+  late.plant(Array(12).fill(plan))
+  // three writes this number into the shader.
+  expect(new Set([few, many, late].map(s => s.mesh.instanceMatrix.count)).size).toBe(1)
+  expect([few, many, late].map(s => s.mesh.count)).toEqual([2, 12, 12])
+  for (const s of [few, many, late]) s.dispose()
+})
+
+describe('floating ice', () => {
+  const sea = Number(worldLavaAltitude.value)
+  const water = (): LeadPlan => ({ ...emptyLeadPlan(2048, sea, 6), shelf: 6, count: 1, caps: Float64Array.of(0, 0, 0, 0, 60), shapes: Int32Array.of(0, 1), kinds: Uint8Array.of(LEAD_KIND.pool) })
+  function mounted() {
+    let leads: LeadPlan | null = null
+    const veils: (() => void)[] = []
+    const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), world: null, isPaused: false, worldInView: true,
+      quality: { preparePostChange: (_: string, apply: () => void) => { veils.push(apply) } } }
+    const hooks = { leads: () => leads, seed: () => 14, data: () => undefined, riders: () => [] }
+    const start = drain(floeStartSteps(hooks)), system = mountFloes(game as unknown as Game, hooks, start)
+    const slabs = () => game.scene.children.filter(o => (o as THREE.Mesh).isMesh) as THREE.InstancedMesh[]
+    return { system, veils, slabs, freeze: () => { leads = water() }, drawn: () => slabs().reduce((n, m) => n + m.count, 0) }
+  }
+
+  it('makes and prepares no slab on a world without open water', () => {
+    const { system, slabs, veils } = mounted()
+    expect([...system.precompileMeshes!()]).toEqual([])
+    expect([...system.precompileQualityMeshes!()]).toEqual([])
+    system.renderUpdate!(0, 0)
+    expect(slabs()).toEqual([])
+    expect(veils).toEqual([])
+    system.dispose!()
+  })
+
+  it('prepares every slab under the cover of a world that has them', () => {
+    const { system, slabs, veils, freeze, drawn } = mounted()
+    system.precompileMeshes!()
+    freeze()
+    expect([...system.precompileMeshes!()]).toEqual(slabs())
+    expect(slabs().length).toBeGreaterThan(5)
+    system.renderUpdate!(0, 0)
+    expect(drawn()).toBeGreaterThan(0)
+    expect(veils).toEqual([])
+    system.dispose!()
+  })
+
+  it('waits for the settings veil when the sea freezes in play', () => {
+    const { system, veils, freeze, drawn } = mounted()
+    system.precompileMeshes!()
+    freeze()
+    for (let i = 0; i < 3; i++) system.renderUpdate!(0, 0)
+    expect(drawn()).toBe(0)
+    expect(veils).toHaveLength(1)
+    veils[0]()
+    system.renderUpdate!(0, 0)
+    expect(drawn()).toBeGreaterThan(0)
+    expect(veils).toHaveLength(1)
+    system.dispose!()
+  })
+})
