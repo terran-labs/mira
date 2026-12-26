@@ -69,17 +69,14 @@ export class GeckoConcert {
   private band?: GeckoBand
   private distance = Infinity
   private silentTime = 0
-  private vehicle?: Point
   constructor(private sites: readonly Point[], private size: number) {}
-  get target() { return this.vehicle }
   clock(dt: number) {
     const ctx = this.band?.context
     this.silentTime = ctx?.state === 'running' ? ctx.currentTime : this.silentTime + dt
     return { seconds: this.silentTime, cheering: !!this.band?.cheering(this.silentTime) }
   }
   honk() { if (this.distance < 42) this.band?.cheer() }
-  listen(ctx: AudioContext, music: GainNode, eye: Point, rightX: number, rightZ: number, driver?: Point, parked = false) {
-    this.vehicle = driver
+  listen(ctx: BaseAudioContext, music: GainNode, eye: Point, rightX: number, rightZ: number, parked = false) {
     let d = Infinity, pan = 0
     for (const p of this.sites) {
       const dx = nearestImage(p.x, eye.x, this.size) - eye.x
@@ -90,12 +87,13 @@ export class GeckoConcert {
         pan = .79 * (dx * rightX + dz * rightZ) / Math.max(8, r)
       }
     }
+    const wasNear = this.distance < 76
     this.distance = d
     const near = Math.max(0, Math.min(1, (76 - d) / 65)) ** 2
     if (this.band && this.band.context !== ctx) this.dispose()
     if (near && !this.band) this.band = new GeckoBand(ctx, music)
     if (parked && d < 18) this.band?.cheer(.4)
-    this.band?.mix(near, pan, ctx.currentTime + .17)
+    if (near || wasNear) this.band?.mix(near, pan, ctx.currentTime + .17)
     return near
   }
   dispose() { this.band?.dispose(); this.band = undefined }

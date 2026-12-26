@@ -1,7 +1,7 @@
 import { Vector3 } from 'three/webgpu'
 import { wrapDistance } from '../../../../shared/wrap'
 import { LOOK_MIRE } from '../SucculentGroves'
-import { centreline, chamberCentreS, floorAt, groundBefore, hasLiftedRockFloor, rockField, toLocal, toWorld } from '../caves/cavernShape'
+import { centreline, chamberCentreS, floorAt, groundBefore, hasChamber, hasLiftedRockFloor, rockField, toLocal, toWorld } from '../caves/cavernShape'
 import { isSubmergedCavern } from '../caves/seaCaveLayout'
 import type { HeightSampler } from '../sampler'
 import type { Plant, Water } from './grove'
@@ -21,7 +21,8 @@ export function circles(sampler: HeightSampler, water: Water, plants: readonly P
   const normal = new Vector3()
   for (const c of data.caverns ?? []) {
     if (isSubmergedCavern(c) || hasLiftedRockFloor(c)) continue
-    const s = chamberCentreS(c), middle = centreline(c, s)
+    const s = c.through && !hasChamber(c) ? c.length / 2 : chamberCentreS(c)
+    const middle = centreline(c, s)
     const side = Math.sign(c.bend || 1)
     const t = middle + side * Math.max(0, Math.min(6, c.chamberWide - 5))
     const { x, z } = toWorld(c, s, t, { x: 0, z: 0 })

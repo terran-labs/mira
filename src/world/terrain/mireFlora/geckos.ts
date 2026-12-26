@@ -58,11 +58,20 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
   mesh.setColorAt(0, color)
   mesh.instanceColor!.setUsage(T.StreamDrawUsage)
   scene.add(mesh)
+  // Quality switches can precompile while the real band is still on screen.
+  const warm = new T.InstancedMesh(mesh.geometry, mat, 1)
+  warm.name = 'Mire gecko warm-up'
+  warm.frustumCulled = warm.visible = false
+  warm.instanceMatrix.setUsage(T.StreamDrawUsage)
+  warm.setColorAt(0, color)
+  warm.instanceColor!.setUsage(T.StreamDrawUsage)
+  scene.add(warm)
 
   const root = new T.Matrix4(), local = new T.Matrix4(), head = new T.Matrix4(), m = new T.Matrix4()
   const pos = new T.Vector3(), scale = new T.Vector3(), q = new T.Quaternion(), angles = new T.Euler()
   const axis = new T.Vector3(), forward = new T.Vector3(), normal = new T.Vector3(), right = new T.Vector3()
   const base = new T.Vector3(), parent = new T.Matrix4(), gaze = new T.Vector3()
+  const bounds = new T.Sphere()
   let frame = root
   function bulb(x: number, y: number, z: number, rx: number, ry: number, rz: number, hex: number, gain = 1, pitch = 0, yaw = 0) {
     q.setFromEuler(angles.set(pitch, yaw, 0, 'YXZ'))
@@ -152,13 +161,11 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
   return {
     sites, stages, climbs, concert,
     warm(matrix: T.Matrix4) {
-      mesh.setMatrixAt(0, matrix)
-      mesh.instanceMatrix.needsUpdate = true
-      mesh.count = 1
-      mesh.visible = false
-      return mesh
+      warm.setMatrixAt(0, matrix)
+      warm.instanceMatrix.needsUpdate = true
+      return warm
     },
-    update(dt: number, eye: Vec3Like, small: boolean) {
+    update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
       mesh.count = 0
       const clock = concert.clock(dt)
       const { seconds, cheering } = clock
@@ -167,6 +174,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
         const x = nearestImage(site.x, eye.x, size), z = nearestImage(site.z, eye.z, size)
         const distance = Math.hypot(x - eye.x, z - eye.z, site.y - eye.y)
         if (distance > (small ? 47 : 69) || mesh.count > 1150) continue
+        if (frustum && !frustum.intersectsSphere(bounds.set(base.set(x, site.y, z), 3.6))) continue
         root.makeTranslation(x, site.y, z)
         for (const pad of pads) {
           const { x, y, z, a, radius: r, hue } = pad
@@ -195,13 +203,13 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
         const t = seconds + phase
         const dart = .5 + .5 * Math.tanh(9 * sin(t * .67))
         base.lerpVectors(perch.start, perch.end, dart).applyMatrix4(parent)
+        if (frustum && !frustum.intersectsSphere(bounds.set(base, 1.3))) continue
         forward.subVectors(perch.end, perch.start).transformDirection(parent)
         normal.copy(perch.normal).transformDirection(parent)
         right.crossVectors(normal, forward).normalize()
         normal.crossVectors(forward, right)
         const s = (host?.p.scale ?? 1) * .68
         root.makeBasis(right, normal, forward).scale(scale.setScalar(s)).setPosition(base)
-        const target = concert.target ?? eye
         gaze.set(nearestImage(target.x, base.x, size), target.y, nearestImage(target.z, base.z, size)).sub(base)
         const turn = gaze.lengthSq() < 225 ? .83 * gaze.normalize().dot(right) : .17 * sin(t)
         gecko(Math.floor(phase) % roles.length, beat, t, turn, true, d < 14)
@@ -214,6 +222,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
     },
     dispose() {
       concert.dispose()
+      warm.removeFromParent()
+      warm.dispose()
       mesh.removeFromParent()
       mesh.dispose()
       mesh.geometry.dispose()

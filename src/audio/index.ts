@@ -2111,8 +2111,7 @@ export class GameAudio implements System {
     const concert = this.terrain?.geckoConcert
     const mix = this.enabled && concert && this.music && !this.musicSilenced && !this.silenced
       ? concert.listen(this.context, this.music, this.position, 1 - 2 * (qy * qy + qz * qz),
-          2 * (qx * qz - qw * qy), localAlive ? this.local!.object.position : undefined,
-          localAlive && this.motion.speed < .7)
+          2 * (qx * qz - qw * qy), localAlive && this.motion.speed < .7)
       : 0
     if (mix !== this.geckoMix) {
       this.geckoMix = mix

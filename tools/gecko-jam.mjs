@@ -7,9 +7,22 @@ try {
   const page = await browser.newPage()
   await page.goto(process.env.NEXUS_URL + 'src/audio/GeckoBand.ts')
   const result = await page.evaluate(async () => {
-    const { GeckoBand } = await import('/src/audio/GeckoBand.ts')
+    const { GeckoBand, GeckoConcert } = await import('/src/audio/GeckoBand.ts')
     const { loop, step } = await import('/src/audio/geckoJam.ts')
     const hz = 48000
+    // Exercise the same distance, parking and horn path as the listener.
+    const test = new OfflineAudioContext(2, hz, hz)
+    const concert = new GeckoConcert([{ x: 0, y: 0, z: 0 }], 2048)
+    const music = test.createGain()
+    const approach = (x, parked = false) => concert.listen(test, music, { x, y: 0, z: 0 }, 1, 0, parked)
+    const far = approach(120), middle = approach(42), close = approach(5)
+    if (far !== 0 || !(middle > 0 && close > middle) || concert.clock(.2).cheering) throw Error('approach')
+    concert.honk()
+    if (!concert.clock(.2).cheering) throw Error('no reply to horn')
+    concert.dispose()
+    approach(4, true)
+    if (!concert.clock(0).cheering) throw Error('no parked fill')
+    concert.dispose()
     async function render(seconds, volume) {
       const ctx = new OfflineAudioContext(2, seconds * hz, hz)
       const bus = ctx.createGain()

@@ -1,7 +1,7 @@
 import { Frustum, Matrix4, type Mesh, type PerspectiveCamera, type Scene } from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
-import type { HeightSampler } from '../sampler'
+import type { HeightSampler, Vec3Like } from '../sampler'
 import { LOOK_MIRE } from '../SucculentGroves'
 import type { createGrove, Site, Water } from './grove'
 
@@ -21,6 +21,7 @@ export class MireFlora implements System {
     private entered: () => boolean, private grottos: () => readonly Site[],
     private level: Water, private sun: () => number,
     private world?: RAPIER.World,
+    private driver?: () => Vec3Like | undefined,
   ) {}
 
   get geckos() { return this.grove?.geckos }
@@ -109,7 +110,7 @@ export class MireFlora implements System {
     camera.updateMatrixWorld()
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth)
-    this.grove.update(dt, camera.position, this.sun(), camera.fov, frustum)
+    this.grove.update(dt, camera.position, this.sun(), camera.fov, frustum, this.driver?.())
   }
 
   dispose() { this.clear() }

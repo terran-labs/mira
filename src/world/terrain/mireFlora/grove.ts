@@ -270,7 +270,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       yield* warmMeshes
       yield geckos.warm(matrix)
     },
-    update(dt: number, eye: Vec3Like, sun: number, fov = LOD_REFERENCE_FOV, frustum?: T.Frustum) {
+    update(dt: number, eye: Vec3Like, sun: number, fov = LOD_REFERENCE_FOV, frustum?: T.Frustum, driver?: Vec3Like) {
       if (dt > 0) {
         skin.seconds.value += dt
         skin.daylight.value = T.MathUtils.clamp(sun * 5, 0, 1)
@@ -326,7 +326,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         placeLod(item.tiers, field, item.index, matrix, null)
       }
       for (const b of all) uploadLod(b)
-      geckos.update(dt, eye, small)
+      geckos.update(dt, eye, small, driver, frustum)
     },
     dispose() {
       geckos.dispose()
