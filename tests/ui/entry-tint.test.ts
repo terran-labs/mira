@@ -66,7 +66,8 @@ describe('entry tint', () => {
   })
 
   it('leaves the room and vehicle choice intact when there is no room to board', () => {
-    const { shell } = entry('rey', sanitizeVehicleChoice({ vehicleKind: 'rey' }))
+    // Rey is already active. The menu would filter Rey from a non-creator's saved choices.
+    const { shell } = entry('rey', { ...sanitizeVehicleChoice(null), vehicleKind: 'rey' })
     const toast = vi.fn()
     Object.assign(shell, { vehicleSwap: () => ({ kind: 'rey' }), toast })
     shell['switchVehicle']('omega', 0)
