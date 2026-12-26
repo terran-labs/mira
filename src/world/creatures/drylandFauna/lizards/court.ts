@@ -16,6 +16,34 @@ export function courtMaterials(mobile:boolean) {
   return {sand,stone,dispose(){ sand.dispose(); stone.dispose() }}
 }
 
+// Match the instance buffer lengths, colour attributes and shadows of the
+// real draws without carving a distant court during world entry.
+const boardCount=2, pebbleCount=64, rimCount=24
+export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<typeof courtMaterials>) {
+  const strip=new T.PlaneGeometry()
+  strip.setAttribute('color',new T.BufferAttribute(new Float32Array(16),4))
+  const grooves=new T.Mesh(strip,materials.sand)
+  grooves.receiveShadow=!mobile
+  const stones=[boardCount,pebbleCount,rimCount].map(count=>{
+    const mesh=new T.InstancedMesh(new T.PlaneGeometry(),materials.stone,count)
+    mesh.setColorAt(0,new T.Color())
+    mesh.castShadow=mesh.receiveShadow=count!==rimCount && !mobile
+    return mesh
+  })
+  const meshes=[grooves,...stones]
+  for (const mesh of meshes) {
+    mesh.visible=mesh.frustumCulled=false
+    top.add(mesh)
+  }
+  return {meshes,dispose(){
+    for (const mesh of meshes) {
+      mesh.removeFromParent()
+      mesh.geometry.dispose()
+      if (mesh instanceof T.InstancedMesh) mesh.dispose()
+    }
+  }}
+}
+
 /** The courts share three draws. A low ridge on each side of a
  * darker trench makes a scratch legible even in overhead sun. */
 export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materials:ReturnType<typeof courtMaterials>,drawn?:WorldFaunaContext['drawnGround']) {
@@ -76,7 +104,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
     points.setXYZ(i,x*k,y*k,z*k)
   }
   pebble.computeVertexNormals()
-  const pebbles=new T.InstancedMesh(pebble,stone,64)
+  const pebbles=new T.InstancedMesh(pebble,stone,pebbleCount)
   pebbles.name='Court pebbles'
   // Pierced, rounded sandstone slabs. The high ends face outwards.
   const slab=new T.Shape()
@@ -88,11 +116,11 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
   const hole=new T.Path()
   hole.absarc(0,0,.128,0,Math.PI*2,true)
   slab.holes.push(hole)
-  const boards=new T.InstancedMesh(new T.ExtrudeGeometry(slab,{depth:.057,bevelThickness:.013,bevelSize:.013,bevelSegments:2,curveSegments:10}).rotateX(-Math.PI/2),stone,2)
+  const boards=new T.InstancedMesh(new T.ExtrudeGeometry(slab,{depth:.057,bevelThickness:.013,bevelSize:.013,bevelSegments:2,curveSegments:10}).rotateX(-Math.PI/2),stone,boardCount)
   const obj=new T.Object3D(), point=new T.Vector3()
   // The shared wave field carries the wake. These tiny, broken rims
   // of froth stay legible even where a whole foot is below one texel.
-  const rims=new T.InstancedMesh(new T.TorusGeometry(1,.042,4,7,.83).rotateX(-Math.PI/2),stone,24)
+  const rims=new T.InstancedMesh(new T.TorusGeometry(1,.042,4,7,.83).rotateX(-Math.PI/2),stone,rimCount)
   const impacts=Array.from({length:12},()=>({x:0,y:0,z:0,time:-Infinity}))
   let cursor=0
   rims.setColorAt(0,tint.set(0x90bcc2))

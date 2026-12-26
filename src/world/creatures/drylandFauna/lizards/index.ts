@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../../core/quality'
-import { orTakenBack, type SliceStep } from '../../../../core/sliced'
+import { LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
 import { CREATURE_SOUND_SLAP, emitCreatureSound, onWildlifeHorn } from '../../../creatureSounds'
 import { markStaticCurveTree } from '../../../curve'
 import { lodHysteresis, lodViewFactor, wantedLevel } from '../../../lod/lodTransitions'
@@ -16,7 +16,7 @@ import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { clearance, footprints, gather, makeRoom, stride } from './traffic'
-import { court, courtMaterials } from './court'
+import { court, courtMaterials, courtStandIns } from './court'
 import { blend, chaseSeconds, courtStart, period, play, schedule, tagRound } from './games'
 import { desert, territories, world, type Site } from './habitat'
 import { basilisk, morphs, scales } from './model'
@@ -31,34 +31,55 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const ground=(x:number,z:number)=>sampler.heightAt(x,z)
   const drawn=ctx.drawnGround?.heightAt ?? ground
   const top=joint(game.scene,'Desert Lizards')
-  const batch=new FaunaBatch(), palette=scales(mobile)
-  const materials=courtMaterials(mobile)
-  const coat={batch,palette,mobile,random:randomStream(ctx.data.seed)}
+  let palette:ReturnType<typeof scales>
+  let materials:ReturnType<typeof courtMaterials>
+  let standIns:ReturnType<typeof courtStandIns>
   const drop:(()=>void)[]=[]
   let disposed=false
   function dispose() {
     if (disposed) return
     disposed=true
     for (const fn of drop) fn()
-    batch.dispose()
-    palette.dispose()
-    materials.dispose()
+    stage.drop()
     top.removeFromParent()
     top.clear()
   }
   made.drop=dispose
   function group(site:Site) {
-    const arena=court(top,site,drawn,mobile,materials,ctx.drawnGround)
-    drop.push(arena.dispose)
+    const batch=new FaunaBatch()
+    let arena:ReturnType<typeof court>
     const animals=Array.from({length:4},(_,i)=>{
       const root=joint(top,'Desert lizard '+i)
-      const morph=morphs[i%3]
-      const rig=batch.alike(morph,()=>basilisk(coat,root,morph))
-      const p=newPose()
-      rig.pose(p)
+      const rig=basilisk(root)
+      const p={...newPose(),x:site.x,y:site.y,z:site.z}
+      root.visible=false
       root.userData.onLegs=true
       return { root,rig,p, drawn:undefined as Move|undefined, from:undefined as Move|undefined }
     })
+    const bodies=new LateJob((function*():Generator<SliceStep,void>{
+      stage.now()
+      arena=court(top,site,drawn,mobile,materials,ctx.drawnGround)
+      arena.group.visible=false
+      drop.push(arena.dispose)
+      yield
+      const coat={batch,palette,mobile,random:randomStream(ctx.data.seed)}
+      for (const [i,a] of animals.entries()) {
+        const morph=morphs[i%3]
+        yield* batch.alikeSteps(morph,()=>a.rig.sculpt(coat,morph))
+        a.rig.pose(a.p)
+        yield
+      }
+      yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,drawn)
+      if (!bounds.radius) {
+        const first=animals[0]
+        Object.assign(bounds,batch.fitEllipsoid(first.root,[0,1,2,3].flatMap(q=>[true,false].map(wet=>()=>{
+          first.rig.pose({...newPose(),wet,run:1,pitch:wet ? 1.04 : .09,phase:q*Math.PI*.5})
+        })),.02))
+        for (const actor of guards.actors) actor.radius=bounds.radius
+      }
+      markStaticCurveTree(top)
+    })())
+    drop.push(()=>{ bodies.drop(); batch.dispose() })
     const games=schedule(site.seed)
     function height(move:Move) {
       const {x,z}=world(site,move.u,move.v)
@@ -160,27 +181,43 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       arena.foam(t)
       last=t
     }
-    return {site,animals,arena,update}
+    return {site,animals,batch,bodies,get arena(){return arena},update}
   }
   const groups:ReturnType<typeof group>[]=[]
+  // Only the shader inputs need to exist for the covered GPU draw.
+  const stage=new LateJob((function*():Generator<SliceStep,void>{
+    palette=scales(mobile)
+    materials=courtMaterials(mobile)
+    standIns=courtStandIns(top,mobile,materials)
+    drop.push(standIns.dispose,materials.dispose,palette.dispose)
+    for (const g of groups) g.batch.standIn(top,palette.fur,palette.polished,!mobile,32,drawn)
+    markStaticCurveTree(top)
+  })())
   for (const site of sites) { groups.push(group(site)); yield }
-  yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,drawn)
-  // Keep shot absorption. Animals yield to vehicles, never bounce them.
-  const first=groups[0].animals[0]
-  const bounds=batch.fitEllipsoid(first.root,[0,1,2,3].flatMap(q=>[true,false].map(wet=>()=>{
-    first.rig.pose({...newPose(),wet,run:1,pitch:wet ? 1.04 : .09,phase:q*Math.PI*.5})
-  })),.02)!
-  const residents=groups.flatMap(g=>g.animals.map(a=>({root:a.root,bounds})))
-  const guards=guardBodies(game,residents,size,mobile)
+  // All residents share a shape. Fit it once, before the first one is shown.
+  const bounds={offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}
+  const guards=guardBodies(game,groups.flatMap(g=>g.animals.map(a=>({root:a.root,bounds}))),size,mobile)
   drop.push(guards.dispose)
-  markStaticCurveTree(top)
   function* warm() {
     if (disposed) return
-    yield* batch.warmMeshes(game.camera)
-    for (const g of groups) yield* g.arena.warm()
+    stage.now()
+    for (const g of groups) yield* g.batch.warmMeshes(game.camera)
+    yield* standIns.meshes
     yield* guards.warm()
   }
-  const cover={precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){}}
+  const cover={
+    precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){},
+    async warmCpuDuringBatch(yieldFrame:(label:string)=>Promise<void>) {
+      if (disposed) return
+      const local=worldPeople()[0] ?? ctx.data.layout.spawns[0]
+      const eye=game.camera.position
+      for (const {site,bodies} of groups) {
+        if (wrapDistance(site.x,site.z,eye.x,eye.z,size)<200 ||
+            (local && wrapDistance(site.x,site.z,local.x,local.z,size)<200))
+          await bodies.covered(yieldFrame,'Building desert lizards',2)
+      }
+    },
+  }
   game.add?.(cover,'Desert lizards')
   drop.push(()=>game.remove?.(cover))
   let last=-Infinity, previous=-Infinity
@@ -190,11 +227,17 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const dt=Number.isFinite(previous) && !game.isPaused ? Math.min(.1,Math.max(0,seconds-previous)) : 0
     if (last===-Infinity || (!game.isPaused && seconds!==previous)) last=dayNow()
     previous=seconds
-    for (const g of groups) g.update(last)
-    batch.sync()
+    for (const g of groups) {
+      if (!g.bodies.done && game.worldInView) void g.bodies.sliced(2)
+      if (!g.bodies.done) continue
+      g.update(last)
+      g.batch.sync()
+    }
     guards.update(dt,seconds,[],top.position)
   }
-  top.userData.fauna={groups,batch}
+  top.userData.fauna={groups}
+  // Headless simulations have no cover or render loop.
+  if (!game.add) for (const g of groups) g.bodies.now()
   update(0)
   return {update,dispose}
 }

@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { initPhysics } from '../../src/core/physics'
-import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
+import { setVehicleDeflector, setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { harness } from '../vehicles2/harness'
@@ -14,7 +14,7 @@ import { qualityProfile } from '../../src/core/quality'
 import { wildlifeHorn } from '../../src/world/creatureSounds'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { drain } from '../../src/core/sliced'
-import type { Game } from '../../src/core/Game'
+import type { Game, System } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { square, matchbook, play, schedule, toss, winner } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -57,6 +57,41 @@ describe('Desert lizards',()=>{
     }
   })
 
+  it.each([0,1])('opens beside court %i with its players ready and distant work deferred',async index=>{
+    const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
+    const ctx={data,sampler,stillWater,liquidHeightAt:stillWater}
+    const site=drain(territories(ctx))[index]
+    const before=wildlifeSourceCount(), scene=new T.Scene(), camera=new T.PerspectiveCamera()
+    camera.position.set(site.x,site.y+1,site.z)
+    let cover!:System
+    const game={scene,camera,add:(system:System)=>{cover=system}} as unknown as Game
+    setWorldPeople(()=>[{id:1,...site}])
+    const system=drain(LIZARDS.create({...ctx,game}))
+    try {
+      const top=scene.getObjectByName('Desert Lizards')!
+      const {groups}=top.userData.fauna
+      expect(wildlifeSourceCount()).toBeGreaterThan(before)
+      expect(top.getObjectByName('hips')).toBeDefined()
+      expect(top.getObjectByName('Lizard Games')).toBeUndefined()
+      expect(top.getObjectByName('eyes')).toBeUndefined()
+      const warm=[...cover.precompileMeshes!()]
+      await cover.warmCpuDuringBatch!(async()=>{})
+      expect(groups[index].bodies.done).toBe(true)
+      expect(groups[1-index].bodies.done).toBe(false)
+      expect(groups[1-index].arena).toBeUndefined()
+      for (const mesh of groups[index].arena.warm())
+        expect(warm.some(m=>m.material===mesh.material)).toBe(true)
+      system.update(.1)
+      expect(groups[index].animals[0].root.visible).toBe(true)
+    } finally {
+      system.dispose()
+      setWorldPeople(()=>[])
+    }
+    expect(wildlifeSourceCount()).toBe(before)
+    expect(scene.getObjectByName('Desert Lizards')).toBeUndefined()
+  })
+
   it.each([1,2])('plans both habitats and keeps the feet and tail above water on profile %i',profile=>{
     const settings=settingsForRecipe(PLANETS.find(p=>p.id==='desert')!)
     const data=sharedTerrain(856324,settings), sampler=new HeightSampler(data)
@@ -81,7 +116,7 @@ describe('Desert lizards',()=>{
       expect(wildlifeSourceCount()).toBeGreaterThan(before)
       scene.updateMatrixWorld(true)
       const top=scene.getObjectByName('Desert Lizards')!
-      console.info('Triangles per lizard',top.userData.fauna.batch.triangles.map((n:number)=>n/8))
+      console.info('Triangles per lizard',top.userData.fauna.groups[0].batch.triangles.map((n:number)=>n/4))
       const courts=top.userData.fauna.groups.map((g:{arena:{warm:()=>Generator<T.Mesh>}})=>[...g.arena.warm()])
       for (const [index,mesh] of courts[0].entries()) {
         expect(mesh.material).toBe(courts[1][index].material)
