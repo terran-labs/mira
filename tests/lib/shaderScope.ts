@@ -312,6 +312,8 @@ export interface ValidateShaderOptions {
   readonly maxVertexBuffers?: number
   /** Backends to validate (default: both WGSL and GLSL). */
   readonly backends?: readonly ('wgsl' | 'glsl')[]
+  /** Device features to report on WGSL builds, for example `['shader-f16']`. */
+  readonly features?: readonly string[]
 }
 
 /**
@@ -323,6 +325,7 @@ export interface ValidateShaderOptions {
 export function validateShaderMesh(mesh: T.Mesh, opts: ValidateShaderOptions = {}): string[] {
   const maxBuffers = opts.maxVertexBuffers ?? WEBGPU_MAX_VERTEX_BUFFERS
   const backends = opts.backends ?? (['wgsl', 'glsl'] as const)
+  const wgslFeatures = opts.features ?? []
   const errors: string[] = []
 
   const vb = countVertexBuffers(mesh)
@@ -332,7 +335,7 @@ export function validateShaderMesh(mesh: T.Mesh, opts: ValidateShaderOptions = {
 
   for (const lang of backends) {
     const Builder = lang === 'wgsl' ? T.WGSLNodeBuilder : T.GLSLNodeBuilder
-    const { vertex, fragment } = buildStages(mesh, Builder)
+    const { vertex, fragment } = buildStages(mesh, Builder, [], lang === 'wgsl' ? wgslFeatures : [])
     for (const err of shaderScopeErrors(vertex, fragment, lang)) {
       errors.push(`[${lang}] ${err}`)
     }
