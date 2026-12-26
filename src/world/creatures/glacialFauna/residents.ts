@@ -157,6 +157,7 @@ export interface Resident extends CreatureTripState {
   crossingMouth?: boolean
   /** Where this walker is seated while a vehicle occupies the usual place. */
   spareSeat?: YetiPoint
+  yielding?: boolean
 }
 
 /** How fast each vehicle is going and how long it has been unhurried, by id. */
@@ -184,7 +185,7 @@ export class Residents {
         ;(kind === 'yeti' ? this.yeti : this.bears).push(one)
       }
     }
-    // The child who walks fourth in the file is the curious one; among the bears, the first cub.
+    // The first adolescent visits while the small children stay with the elder.
     add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 2)
     this.separate = yetiCrowd(this.yeti, plans.gathering)
     if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
@@ -230,6 +231,7 @@ export class Residents {
     const { plan, planKey, group, index, pose, ground } = one
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
     one.spareSeat = undefined
+    one.yielding = false
     const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
     if (one.kind === 'yeti') this.passage?.approach(one, byFire, frozen)
     if (byFire && !one.member.legs.length) {
@@ -249,7 +251,10 @@ export class Residents {
       pose.since = shown - returned
       pose[one.activity] *= Math.min(1, pose.since / 1.6)
     }
-    if (byFire && !one.trip && !pose.moving && this.passage?.yieldSeat(one, frozen)) return
+    if (byFire && !one.trip && !pose.moving && this.passage?.yieldSeat(one, frozen)) {
+      one.yielding = true
+      return
+    }
     if (one.trip) {
       const { start, out } = one.trip
       const seated = pose[one.activity]

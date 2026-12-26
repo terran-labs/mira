@@ -23,6 +23,13 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
     const plans = planResidents(data, sampler)
     const { seats } = plans.gathering!
     const group = plans.yeti!.group
+    // Check the whole timetable, including a local family that only turns.
+    // These three hosts never leave their places to forage.
+    for (const i of [0, 3, 5]) {
+      const m = group.members[i]
+      expect(Math.hypot(m.x - seats[i].x, m.z - seats[i].z)).toBeLessThan(.01)
+      expect(m.legs.every(leg => leg.still)).toBe(true)
+    }
     const dusk = group.cycle + plans.campRest!.arrive - group.phase
     for (const before of [130, 110, 120, 150, 140, 100, 90, 75, 60, 45, 30, 15]) {
       const family = new Residents(plans, sampler, data.size)

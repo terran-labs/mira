@@ -255,7 +255,9 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
     for (const obstacle of fixed) others.push(obstacle)
     for (const b of walkers) {
       if (b === w || (b.time !== shown && b.time !== previous)) continue
-      if (dt > 0) steer(w, b, shown - b.time)
+      // The spare tracks are synchronised. Steering on top of that arc
+      // sends the outside walker into the screen. Still clamp every pair.
+      if (dt > 0 && !one.yielding) steer(w, b, shown - b.time)
       others.push(b)
     }
     const back = yieldTrack(w, walkers, dt)
