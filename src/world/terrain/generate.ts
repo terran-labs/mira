@@ -24,7 +24,7 @@
  */
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
-import { forestKindsPlanted, forestPass, plantSurveyForest } from './forest'
+import { forestKindsPlanted, forestPass } from './forest'
 import { sierraBasinPass } from './glacialBasin'
 import { usesGlacialBasinPasses } from './worldTraits'
 import { cliffShelterPass, findMultiLakeCliffShelter } from './caves/cliffShelter'
@@ -1604,7 +1604,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
       }
       seaCavesPass.run(forestGround)
     }
-    if (pass === forestPass && forestGround) plantSurveyForest(data, forestGround)
+    if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
     else pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
     timings[pass.name] = now() - t
     options.onPass?.(pass.name)

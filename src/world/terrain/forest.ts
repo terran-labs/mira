@@ -24,7 +24,7 @@
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { CAVERN_REACH } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
-import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
+import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { archPierPositions } from './archLayout'
 import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -471,37 +471,20 @@ export function desertCactusShare(data: TerrainData, x: number, z: number, half:
 /** Nothing is planted over a cavern's carved pit: its ground there is the cavern's floor, under the hill. */
 const CAVERN_PLANT_CLEAR = 17
 
-/** Keep the plan that seeded wildlife and trunk sizes. Cull new openings
- * after planting and seat surviving trees on the finished landform. */
-export function plantSurveyForest(data: TerrainData, survey: TerrainData): void {
-  forestPass.run(survey)
-  const { trees, treeOriginalSlots } = survey
-  const sampler = new HeightSampler(data)
-  const slots = new Uint16Array(trees.length / TREE_STRIDE)
-  data.treePlan = survey.treePlan ?? trees.slice()
-  let kept = 0
-  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
-    const x = trees[i], z = trees[i + 2]
-    if (nearCavern(data, x, z, CAVERN_REACH)) continue
-    const at = kept * TREE_STRIDE
-    trees.copyWithin(at, i, i + TREE_STRIDE)
-    trees[at + 1] = sampler.heightAt(x, z)
-    slots[kept++] = treeOriginalSlots?.[i / TREE_STRIDE] ?? i / TREE_STRIDE
-  }
-  data.trees = trees.slice(0, kept * TREE_STRIDE)
-  data.treeOriginalSlots = slots.slice(0, kept)
-}
-
-export const forestPass: TerrainPass = {
+export const forestPass = {
   name: 'forest',
-  run(data) {
-    if (data.treeOriginalSlots) delete data.treeOriginalSlots
-    if (data.treePlan) delete data.treePlan
+  run(data: TerrainData) {
+    forestPass.plant(data)
+  },
+  /** Plan on the original survey, then clear new cave openings on the finished terrain. */
+  plant(data: TerrainData, target = data) {
+    if (target.treeOriginalSlots) delete target.treeOriginalSlots
+    if (target.treePlan) delete target.treePlan
     const cover = data.settings.treeCover
     const forestFamily = forestFamilyFor(resolveBiomeContext({ settings: data.settings }))
     const ascent = forestFamily === 'conifer' && alpineAscentActive(data)
     const sierra = forestFamily === 'conifer' && sierraForestActive(data)
-    if ((!ascent && alpineValleyActive(data)) || !(cover > 0) || forestFamily === 'none') { data.trees = new Float32Array(0); return }
+    if ((!ascent && alpineValleyActive(data)) || !(cover > 0) || forestFamily === 'none') { target.trees = new Float32Array(0); return }
     const L = data.layout
     // The Sierra pad has its own surveyed footprint. Preserve the normal clearances at any other pads.
     // The basin's frame (#762): identity at revision 0, seeded lake, pad and islets from revision 1.
@@ -1454,17 +1437,26 @@ export const forestPass: TerrainPass = {
     for (let i = 0; i < redwoods.length && out.length < MAX_TREES * TREE_STRIDE; i++) out.push(redwoods[i])
     for (let i = 0; i < logs.length && out.length < MAX_TREES * TREE_STRIDE; i++) out.push(logs[i])
     if (out.length && data.settings.alpineRelief === 2 && alpineLandscapeEnabled(data)) {
-      data.treeOriginalSlots = compactAlpineGroves(out, worldSize, L.islandRadius, seed)
+      target.treeOriginalSlots = compactAlpineGroves(out, worldSize, L.islandRadius, seed)
     }
     // #917: take trees off cliff faces after everything else is settled. Each tree's look and stem
     // come from a hash of its slot, and grove selection ranks by slot, so the survivors keep the
     // slot they had before the cull: every other tree stays exactly as it was.
-    const slots = data.treeOriginalSlots
+    const slots = target.treeOriginalSlots
+    const finished = target === data ? undefined : new HeightSampler(target)
     const planned = new Float32Array(out)
     let kept = 0
     const keptSlots = new Uint16Array(out.length / TREE_STRIDE)
     for (let i = 0, at = 0; at < out.length; i++, at += TREE_STRIDE) {
       if (onCliffFace(groundAt, out[at], out[at + 1], out[at + 2])) continue
+      if (finished) {
+        if (nearCavern(target, planned[at], planned[at + 2], CAVERN_REACH)) continue
+        // Sampling at rounded Float32 coordinates moves even trees on unchanged ground.
+        // Apply only the terrain change, preserving the original offset of fallen logs.
+        const x = out[at], z = out[at + 2]
+        out[at + 1] += finished.heightAt(x, z) - groundAt(x, z)
+        planned[at + 1] = out[at + 1]
+      }
       const to = kept * TREE_STRIDE
       if (to !== at) for (let k = 0; k < TREE_STRIDE; k++) out[to + k] = out[at + k]
       keptSlots[kept++] = slots ? slots[i] : i
@@ -1472,10 +1464,10 @@ export const forestPass: TerrainPass = {
     if (kept * TREE_STRIDE < out.length) {
       // Planners that keep rocks, boulders, caves and animals clear of trees read the plan, so
       // nothing solid moves on a world made before the cull (forestOccupancy, outcropRecipes).
-      data.treePlan = planned
+      target.treePlan = planned
       out.length = kept * TREE_STRIDE
-      data.treeOriginalSlots = keptSlots.slice(0, kept)
+      target.treeOriginalSlots = keptSlots.slice(0, kept)
     }
-    data.trees = new Float32Array(out)
+    target.trees = new Float32Array(out)
   },
 }
