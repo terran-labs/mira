@@ -129,7 +129,6 @@ function batch(kind: Kind, tier: Tier, capacity: number, material: T.Material) {
   mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
   mesh.frustumCulled = false
   mesh.receiveShadow = true
-  mesh.userData.floats = kind === 'lotus' || kind === 'pad'
   mesh.visible = false
   mesh.count = 0
   return { mesh, cost: geo.index!.count / 3, dirty: false }
@@ -140,11 +139,13 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
   const size = sampler.data.size, atlas = paintVeins(802), skin = surface(atlas)
+  // Pads and lotuses ride the drawn water, which the land plants' shader has no need to read.
+  const afloat = surface(atlas, skin), floats = (kind: Kind) => kind === 'lotus' || kind === 'pad'
   const batches = new Map<Kind, ReturnType<typeof batch>[]>()
   for (const kind of species) {
     const capacity = sites.filter(p => p.kind === kind).length
     if (!capacity) continue
-    const tiers = ([0, 1, 2] as const).map(i => batch(kind, i, capacity, skin.material))
+    const tiers = ([0, 1, 2] as const).map(i => batch(kind, i, capacity, (floats(kind) ? afloat : skin).material))
     batches.set(kind, tiers)
     for (const b of tiers) scene.add(b.mesh)
   }
@@ -205,10 +206,10 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   }
   const ordered: typeof items = []
   const matrix = new T.Matrix4(), scale = new T.Vector3()
-  let warmMesh: T.InstancedMesh | null = null
+  const warmMeshes: T.InstancedMesh[] = []
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
-    sites, skin,
+    sites, skin, afloat,
     get floraSprings() { return physics.floraSprings },
     get springPlantCount() { return physics.springPlantCount },
     colliderCount() { return physics.activeTrunkColliderCount },
@@ -220,19 +221,26 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     pads,
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
       if (!all.length) return
-      if (!warmMesh) {
-        warmMesh = new T.InstancedMesh(all[0].mesh.geometry, skin.material, 1)
+      // One for each material that has plants here.
+      if (!warmMeshes.length) for (const { material } of [skin, afloat]) {
+        const drawn = all.find(b => b.mesh.material === material)
+        if (!drawn) continue
+        const warmMesh = new T.InstancedMesh(drawn.mesh.geometry, material, 1)
         warmMesh.name = 'Mire flora warm-up'
         warmMesh.visible = false
         warmMesh.frustumCulled = false
         warmMesh.receiveShadow = true
         warmMesh.instanceMatrix.setUsage(T.StreamDrawUsage)
         scene.add(warmMesh)
+        warmMeshes.push(warmMesh)
       }
       camera.getWorldDirection(warmPos).multiplyScalar(4).add(camera.position)
-      warmMesh.setMatrixAt(0, matrix.compose(warmPos, warmQuat.identity(), warmScale))
-      warmMesh.instanceMatrix.needsUpdate = true
-      yield warmMesh
+      matrix.compose(warmPos, warmQuat.identity(), warmScale)
+      for (const warmMesh of warmMeshes) {
+        warmMesh.setMatrixAt(0, matrix)
+        warmMesh.instanceMatrix.needsUpdate = true
+      }
+      yield* warmMeshes
     },
     update(dt: number, eye: Vec3Like, sun: number) {
       if (dt > 0) {
@@ -302,10 +310,9 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     },
     dispose() {
       physics.dispose()
-      if (warmMesh) {
+      for (const warmMesh of warmMeshes.splice(0)) {
         warmMesh.removeFromParent()
         warmMesh.dispose()
-        warmMesh = null
       }
       for (const { mesh } of all) {
         mesh.removeFromParent()
@@ -313,6 +320,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         mesh.geometry.dispose()
       }
       skin.material.dispose()
+      afloat.material.dispose()
       deferTextureDispose(atlas)
     },
   }

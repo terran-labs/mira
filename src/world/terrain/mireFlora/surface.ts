@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import {
-  Fn, If, attribute, float, mix, modelWorldMatrix, normalViewGeometry, positionLocal, positionPrevious, positionWorld, positionViewDirection,
+  Fn, attribute, float, mix, modelWorldMatrix, normalViewGeometry, positionLocal, positionPrevious, positionWorld, positionViewDirection,
   sin, smoothstep, texture, uniform, varying, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../curve'
@@ -79,10 +79,12 @@ export function paintVeins(seed: number): T.Texture {
 
 // Wrap light around the thin margins and shade a luminous core behind the
 // vessels. Keeping depth writes avoids sorting overlapping transparent instances.
-export function surface(atlas: T.Texture) {
-  const seconds = uniform(0), daylight = uniform(1)
+// `land` is given for the pads and lotuses: a material of their own, on the land plants' clock and daylight, that rides
+// the water. Only they pay for reading it.
+export function surface(atlas: T.Texture, land?: { seconds: T.UniformNode<'float', number>; daylight: T.UniformNode<'float', number> }) {
+  const seconds = land?.seconds ?? uniform(0), daylight = land?.daylight ?? uniform(1)
   const material = new BarkMaterial({ side: T.DoubleSide })
-  material.name = 'Mire foliage'
+  material.name = land ? 'Mire floating foliage' : 'Mire foliage'
   material.userData.foliage = true
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
   const N = normalViewGeometry
@@ -122,17 +124,17 @@ export function surface(atlas: T.Texture) {
   const glow = lamp.xyz.mul(core.mul(2.6).add(lamp.w)).add(vec3(1, .77, .42).mul(core.pow(2).mul(daylight.mul(-.6).add(1))))
     .add(vein.mul(pearl.mul(daylight.mul(.25)).add(petal.xyz.mul(petal.w)))).add(vec3(.37, 1, .84).mul(edge.mul(daylight.mul(.69))))
   material.emissiveNode = glow.mul(pulse).add(scatter)
-  // A pad or lotus rides the water drawn under each point of it, wakes and chop included (#1011). One material for all
-  // the grove's plants, so one pipeline: the batch says whether it floats.
-  const floats = uniform(0).onObjectUpdate(({ object }) => object?.userData.floats ? 1 : 0)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  material.positionNode = Fn((_: unknown[], builder: any) => {
-    const p = positionLocal.toVar()
-    If(floats.greaterThan(.5), () => { p.y.addAssign(drawnWaterLift(modelWorldMatrix.mul(vec4(p, 1)).xz)) })
-    if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
-    return p
-  })()
-  rootInGround(material, { layers: { shore: true }, wood })
+  if (land) {
+    // A pad or lotus rides the water drawn under each point of it, wakes and chop included (#1011).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    material.positionNode = Fn((_: unknown[], builder: any) => {
+      const p = positionLocal.toVar()
+      p.y.addAssign(drawnWaterLift(modelWorldMatrix.mul(vec4(p, 1)).xz))
+      if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
+      return p
+    })()
+    // No foot in the ground: the bed is at least .35 m down (poolFits), and a leaf takes its colour from the lowest 3 cm.
+  } else rootInGround(material, { layers: { shore: true }, wood })
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }

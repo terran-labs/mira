@@ -78,9 +78,9 @@ it('bounds mobile submissions, holds the glow when paused and releases every bat
   const scene = new T.Scene(), sampler = world()
   const grove = createGrove(scene, sampler, level, [])!
   const meshes = scene.children as T.InstancedMesh[]
-  expect(validateShaderMesh(meshes[0])).toEqual([])
+  for (const { material } of [grove.skin, grove.afloat]) expect(validateShaderMesh(meshes.find(m => m.material === material)!)).toEqual([])
   const disposed = meshes.map(m => vi.spyOn(m.geometry, 'dispose'))
-  const material = vi.spyOn(grove.skin.material, 'dispose')
+  const materials = [grove.skin, grove.afloat].map(s => vi.spyOn(s.material, 'dispose'))
   const eye = new T.Vector3()
   let peak = 0
   for (const p of grove.sites) {
@@ -99,7 +99,7 @@ it('bounds mobile submissions, holds the glow when paused and releases every bat
   expect(grove.skin.daylight.value).toBe(1)
   grove.dispose()
   expect(scene.children).toHaveLength(0)
-  for (const dispose of [...disposed, material]) expect(dispose).toHaveBeenCalledOnce()
+  for (const dispose of [...disposed, ...materials]) expect(dispose).toHaveBeenCalledOnce()
 })
 
 it('warms Mire grove behind entry cover and yields a count=1 precompile mesh', async () => {
@@ -117,9 +117,14 @@ it('warms Mire grove behind entry cover and yields a count=1 precompile mesh', a
   await flora.warmCpuDuringBatch(async (label) => { yields.push(label) })
   expect(yields).toEqual(['Mire flora'])
   const warm = [...flora.precompileMeshes()] as T.InstancedMesh[]
-  expect(warm).toHaveLength(1)
-  expect(warm[0].count).toBe(1)
-  expect(warm[0].visible).toBe(false)
+  // Every material the grove draws with, so none is built in view.
+  const drawn = (scene.children as T.InstancedMesh[]).filter(m => !warm.includes(m)).map(m => m.material)
+  expect(new Set(warm.map(m => m.material))).toEqual(new Set(drawn))
+  expect(warm).toHaveLength(2)
+  for (const mesh of warm) {
+    expect(mesh.count).toBe(1)
+    expect(mesh.visible).toBe(false)
+  }
   flora.dispose()
   expect(scene.children).toHaveLength(0)
 })
