@@ -40,7 +40,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'world.sunkenGlow': 'Brightness of lost-fleet wreck lights, alien gate conduits, and underwater signal beams.',
   'flora.obsidianDensity': 'How many plants grow in the black glass country of the Fire world. Less leaves out whole groups, so more bare glass lies between them; 0 grows none.',
   'terrain.kind': 'What stands at the centre of the planet: a volcano, a great mesa or a horn peak. The colours come from the biome.',
-  'terrain.waterwaysV2': 'Seats every river cleanly inside raised natural terrain banks, enlarges spring caverns around a calm central pool with dry stone shore ledges, and routes rivers down true watersheds to the sea or broad natural lakes.',
+  'terrain.waterwaysV2': 'Cuts springs and riverbanks into the terrain and routes streams downhill to lakes or the sea.',
   'terrain.look': 'The biome: the colours of the ground, sea shore, snow and plants, and the planet\'s name. It does not change the shape of the land.',
   'world.curve': 'How round the planet is drawn. 1 is the true sphere with the same ground area as the world, lower is larger and flatter, 0 is flat. Only the picture bends: driving and physics stay the same.',
   'terrain.planetSize': 'How wide the world is before it wraps round, 1,024 to 4,096 m. Drawn round, it is a ball of the same ground area: about 289 m in radius at 1,024 m, 578 m at 2,048 m and 1,155 m at 4,096 m.',

@@ -130,7 +130,6 @@ function structureDiscs(data: TerrainData, besideBase: boolean): Disc[] {
   }
   for (const a of data.architectures ?? []) out.push({ x: a.x, z: a.z, radius: a.radius * 0.72, topY: a.y + 22 })
   for (const b of data.spaceBases?.slice(besideBase ? 1 : 0) ?? []) out.push({ x: b.x, z: b.z, radius: b.footprintRadius, topY: spaceBaseTop(b) })
-  for (const c of data.caves ?? []) out.push({ x: c.x, z: c.z, radius: c.halfWidth + c.wallThick, topY: c.y + Math.max(c.archHeight, c.chamberHeight) + c.roofThick })
   return out
 }
 

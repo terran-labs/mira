@@ -346,7 +346,7 @@ export interface TerrainData {
   treePlan?: Float32Array
   /** One seed-driven landmark placement for this world, if placed. See monument.ts. */
   monument?: MonumentPlacement | null
-  /** Seed-driven mountain spring caves placed at non-overflow river sources. See springCaves.ts. */
+  /** Open spring footprints for liquid queries and scatter clearance. Real outlets live in caverns. */
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]

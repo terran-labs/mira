@@ -5,10 +5,6 @@
  *  2. Seeded geological opening profiles (`arch`, `cleft`, `karst-ledge`, `terrace`, `catenary`,
  *     `burrow`) produce distinct, asymmetric cross-sections with exact `rockField`/`rockFieldColumn`
  *     parity and unobstructed vehicle drive corridors.
- *  3. Dome-like spring mouths are retired: steep-cliff springs carve directly via
- *     `planCarvedSpringOutlet()`, and gentle-slope springs use 4 non-dome geological hood styles
- *     (`cleft`, `karst-ledge`, `terrace`, `arch-fault`) with a slope-blended crown clamp
- *     (`outerCrown <= refHill + 1.8 m` over covered hillside chambers) and seamless `joinGap < 0`.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -28,14 +24,6 @@ import {
   type RockSample,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import {
-  MAX_SPRING_CROWN_ABOVE_SLOPE,
-  SPRING_MOUTH_STYLES,
-  buildSpringHood,
-  springCaveMouthStyle,
-  springCaveVaultSdf,
-} from '../../src/world/terrain/caves/hoodVolume'
-import type { SpringCavePlacement } from '../../src/world/terrain/springCaveLayout'
 
 afterEach(() => {
   applyPlanet('volcanic', 1)
@@ -159,114 +147,5 @@ describe('#705 Phase 1: geological opening profiles & cavernPass coexistence', (
         expect(maxDiff, `${OPENING_PROFILES[i]} vs ${OPENING_PROFILES[j]}`).toBeGreaterThan(0.25)
       }
     }
-  })
-})
-
-describe('#705 Phase 1: non-dome spring mouths and planet-wide carved cliff outlets', () => {
-  it('replaces uniform dome shells with 4 distinct non-dome styles clamped to slope + 1.8 m over covered chambers', () => {
-    // 1. All 4 non-dome mouth styles produce distinct vault silhouettes while keeping Leviathan drive clearance.
-    const baseCave: SpringCavePlacement = {
-      x: 0, y: 10, z: 0, surfaceY: 11.5, frontSurfaceY: 11.4,
-      dirX: 1, dirZ: 0, halfWidth: 6.2, archHeight: 7.4,
-      depthBack: 32, depthFront: 3.6, poolCenterBack: 18,
-      poolX: -18, poolZ: 0, chamberRadius: 14, chamberHeight: 11.4,
-      poolRadius: 7.2, outletHalfWidth: 2.8, wallThick: 4.8, roofThick: 2.6,
-      clearRadius: 34, hot: false, seed: 42,
-      preMouthHill: 8.5, preBackHill: 14.5, preSideSlope: 0.05,
-    }
-    const styleSigs = new Map<string, number[]>()
-    for (const style of SPRING_MOUTH_STYLES) {
-      const c: SpringCavePlacement = { ...baseCave, mouthStyle: style }
-      expect(springCaveMouthStyle(c)).toBe(style)
-      for (const lx of [-2.2, 0, 2.2]) {
-        for (const lz of [-c.poolCenterBack, 0, c.depthFront]) {
-          expect(springCaveVaultSdf(c, lx, lz, 3.5), `${style} drive lx=${lx} lz=${lz}`).toBeLessThan(-0.8)
-        }
-      }
-      const sig: number[] = []
-      for (const lx of [-4.6, -2.8, 0, 2.8, 4.6]) {
-        for (const y of [5.2, 6.8, 7.6]) sig.push(springCaveVaultSdf(c, lx, 0, y))
-      }
-      styleSigs.set(style, sig)
-    }
-    for (let i = 0; i < SPRING_MOUTH_STYLES.length; i++) {
-      for (let j = i + 1; j < SPRING_MOUTH_STYLES.length; j++) {
-        const a = styleSigs.get(SPRING_MOUTH_STYLES[i])!
-        const b = styleSigs.get(SPRING_MOUTH_STYLES[j])!
-        let maxDiff = 0
-        for (let k = 0; k < a.length; k++) maxDiff = Math.max(maxDiff, Math.abs(a[k] - b[k]))
-        expect(maxDiff, `${SPRING_MOUTH_STYLES[i]} vs ${SPRING_MOUTH_STYLES[j]}`).toBeGreaterThan(0.2)
-      }
-    }
-
-    // 2. Across real multi-biome worlds: steep springs carve directly into cliffs (kind='spring-outlet'),
-    // and gentle-slope springs carry non-dome styles, seamless joinGap < -0.05, and slope-clamped crowns
-    // (<= refHill + 1.8 m wherever pre-carve hillside covers the chamber).
-    const worlds: readonly (readonly [string, number])[] = [
-      ['alpine', 1],
-      ['alpine', 7],
-      ['archipelago', 8526],
-      ['volcanic', 1],
-      ['ice', 1],
-      ['swamp', 1],
-    ]
-    const observedStyles = new Set<string>()
-    let carvedOutlets = 0
-    let coveredCrownChecks = 0
-
-    for (const [planet, seed] of worlds) {
-      applyPlanet(planet, seed)
-      params.set(terrainCaves.def.id, 1)
-      const data = generateTerrain(seed, currentTerrainSettings())
-      sealSeam(data)
-      const sampler = new HeightSampler(data)
-
-      for (const cv of data.caverns ?? []) {
-        if (cv.kind === 'spring-outlet') {
-          carvedOutlets++
-          expect(OPENING_PROFILES).toContain(cv.profile)
-          expect(cv.profile).not.toBe('arch')
-        }
-      }
-
-      for (const c of data.caves ?? []) {
-        const style = springCaveMouthStyle(c)
-        observedStyles.add(style)
-        expect(c.preMouthHill).toBeDefined()
-        expect(c.preBackHill).toBeDefined()
-        const hood = buildSpringHood(data, sampler, c)
-        expect(hood.joinGap, `${planet} ${seed} joinGap`).toBeLessThan(-0.05)
-
-        // Over the interior chamber (where pre-carve hillside overburden covers vault + MIN_ROOF_COVER),
-        // outer rock vertices stay strictly within `refHill + MAX_SPRING_CROWN_ABOVE_SLOPE` (zero dome blister).
-        if ((c.preBackHill ?? 0) >= c.chamberHeight + 1.8) {
-          const slopeZ = ((c.preMouthHill ?? 0) - (c.preBackHill ?? 0)) / Math.max(4, c.poolCenterBack)
-          const sideSlope = c.preSideSlope ?? 0
-          let maxOverSlope = -Infinity
-          for (let i = 0; i < hood.positions.length; i += 3) {
-            const v = i / 3
-            if (hood.skin[v] > 0.5) continue
-            const dx = hood.positions[i], wy = hood.positions[i + 1], dz = hood.positions[i + 2]
-            const lx = dx * c.dirZ - dz * c.dirX
-            const lz = dx * c.dirX + dz * c.dirZ
-            if (lz > -c.poolCenterBack * 0.45) continue
-            const carved = sampler.heightAt(c.x + dx, c.z + dz) - c.y
-            const est = (c.preMouthHill ?? 0) + slopeZ * lz + sideSlope * lx
-            const refHill = Math.max(carved, est)
-            const over = (wy - c.y) - refHill
-            if (over > maxOverSlope) maxOverSlope = over
-          }
-          if (maxOverSlope > -Infinity) {
-            coveredCrownChecks++
-            expect(maxOverSlope, `${planet} ${seed} ${style} crown over pre-carve slope`).toBeLessThanOrEqual(
-              MAX_SPRING_CROWN_ABOVE_SLOPE,
-            )
-          }
-        }
-      }
-    }
-
-    expect(observedStyles.size).toBeGreaterThanOrEqual(2)
-    expect(carvedOutlets + coveredCrownChecks).toBeGreaterThan(0)
   })
 })
