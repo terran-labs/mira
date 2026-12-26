@@ -11,6 +11,7 @@ import type { ResidentHome } from './habitat'
 import type { YetiGathering } from './yetiLife'
 import { coatRadius } from './yetiCrowd'
 import { outsideTrack } from './yetiPassage'
+import { meadowTrails, misses, type Meadow } from './yetiForage'
 import { YETI_MAX_SLOPE } from './yetiSpecies'
 
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
@@ -53,109 +54,65 @@ function campGrid(group: CreatureGroup, site: YetiGathering) {
 type Point = { x: number; z: number }
 type Offset = [across: number, along: number]
 
-// Fill from the back. Each side has its own fan of waiting places beyond
-// the lanterns, facing away from the parking space. The two front seats
-// empty first at dawn, leaving the way clear for the rest of the family.
+// Fill from the back and empty the front seats first at dawn.
 const file = [1, 4, 2, 6, 7, 9, 8]
-const rows: Record<number, { angle: number; via: Offset[] }> = {
-  1: { angle: 93, via: [[2.86, -2.26], [3.085, -1.6], [3.51, -.68], [3.55, .3], [3.5, 2.1]] },
-  2: { angle: 62, via: [[3.63, 1.6]] },
-  7: { angle: 31, via: [[3.68, 3.14]] },
-  9: { angle: 0, via: [] },
-  4: { angle: 90, via: [[3.99, .65], [3.55, 1.86], [2.92, 2.61], [2.36, 3.1], [2.15, 3.74]] },
-  6: { angle: 45, via: [[3.33, 3.13]] },
-  8: { angle: 0, via: [] },
+const rows: Record<number, Offset[]> = {
+  1: [[2.86, -2.26], [3.085, -1.6], [3.51, -.68], [3.55, .3], [3.5, 2.1]],
+  2: [[3.63, 1.6]],
+  7: [[3.68, 3.14]],
+  9: [],
+  4: [[3.99, .65], [3.55, 1.86], [2.92, 2.61], [2.36, 3.1], [2.15, 3.74]],
+  6: [[3.33, 3.13]],
+  8: [],
 }
 
-// Round the corners, then resample by distance so legOn and the feet
-// agree on how far the body has walked even in the bend by the fire.
-function track(points: Point[]): CreaturePath {
-  for (let pass = 0; pass < 3; pass++) {
-    const curve = [points[0]]
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1], b = points[i]
-      for (const t of [.25, .75]) curve.push({ x: a.x + (b.x-a.x)*t, z: a.z + (b.z-a.z)*t })
-    }
-    curve.push(points[points.length - 1])
-    points = curve
-  }
-  const distance = [0]
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1], b = points[i]
-    distance.push(distance[i - 1] + Math.hypot(b.x-a.x, b.z-a.z))
-  }
-  const length = distance[distance.length - 1], n = 1 + Math.ceil(length / .05), ds = length / (n - 1)
-  const x = new Float64Array(n), z = new Float64Array(n), hx = new Float64Array(n), hz = new Float64Array(n)
-  for (let i = 0, k = 1; i < n; i++) {
-    const d = Math.min(length, i * ds)
-    while (distance[k] < d) k++
-    const a = points[k - 1], b = points[k], t = (d-distance[k-1])/(distance[k]-distance[k-1])
-    x[i] = a.x + (b.x-a.x)*t
-    z[i] = a.z + (b.z-a.z)*t
-  }
-  for (let i = 0; i < n; i++) {
-    const l = Math.max(0, i-2), r = Math.min(n-1, i+2)
-    const dx = x[r]-x[l], dz = z[r]-z[l], d = Math.hypot(dx, dz)
-    hx[i] = dx / d
-    hz[i] = dz / d
-  }
-  return { n, x, z, hx, hz, length, ds, u: new Float64Array(n) }
-}
-
-// The nearest point of every segment must clear the reserved disc.
-// Checking only the samples would miss a grazing contact between them.
-function misses(path: Pick<CreaturePath, 'x' | 'z'>, p: Point, r: number) {
-  const { x, z } = path
-  for (let k = 1; k < x.length; k++) {
-    const ax = x[k-1] - p.x, az = z[k-1] - p.z, dx = x[k]-x[k-1], dz = z[k]-z[k-1]
-    const t = Math.max(0, Math.min(1, -(ax*dx + az*dz) / (dx*dx + dz*dz || 1)))
-    if ((ax + dx*t)**2 + (az + dz*t)**2 < r*r) return false
-  }
-  return true
-}
-
-function walks(group: CreatureGroup, site: YetiGathering, ground?: (x: number, z: number) => number,
+function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: Meadow, allowPartial: boolean,
   report?: (reason: string) => void) {
   const grid = campGrid(group, site)
   if (!grid || group.members.some(m => !m.legs.length)) return
   const { hearth: h, approach: a, seats } = site
   const camp = group.stops.length
-  const routes = file.map(i => {
-    const { spec, seed } = group.members[i], seat = seats[i]
+  const choose = meadowTrails(h, size, meadow)
+  const { ground } = meadow
+  let blocked = false
+  const walks = file.flatMap(i => {
+    if (blocked && !allowPartial) return []
+    const { spec } = group.members[i], seat = seats[i]
     const { scale, species } = spec, gait = scale < .8 ? species.fast : species.walk
     const speed = Math.min(.84, gait.speed * scale)
     const leg = (path: CreaturePath, to: number) => legOn(path, gait, scale, speed, to)
     const sign = Math.sign((seat.x-h.x)*a.z - (seat.z-h.z)*a.x)
     const point = (u: number, v: number) => ({ x: h.x + sign*u*a.z + v*a.x, z: h.z + v*a.z - sign*u*a.x })
-    const { angle, via } = rows[i], radians = angle * Math.PI / 180
-    const ray = (d: number) => point(4.55 + d*Math.cos(radians), 8.55 + d*Math.sin(radians))
-    const wait = ray(6)
-    const path = track([seat, ...via.map(([u,v]) => point(u,v)), point(2.52, 4.35), point(2.4, 6.95), ray(0), wait])
-    const back = leg(path, site.stop), into = leg(reverse(path), camp)
-    const face = turnOnSpot(spec, seat.x, seat.z, -path.hx[0], -path.hz[0], seat.hx, seat.hz, camp)
-    back.turn = turnOnSpot(spec, seat.x, seat.z, seat.hx, seat.hz, path.hx[0], path.hz[0], site.stop)
+    const approach = [seat, ...rows[i].map(([u,v]) => point(u,v)), point(2.52, 4.35), point(2.4, 6.95), point(4.55, 8.55)]
     const body = species.radius * scale
     const safe = (p: CreaturePath) => {
       const { n, cell, corner, clearance, clearPath } = group.grid!
       if (clearPath && !clearPath(p, body)) return false
       for (let k = 0; k < p.n; k++) {
+        // Beyond the entrance keep the curve outside the lamps and the
+        // present hut even when the plant lies behind the camp.
+        const dx = p.x[k]-h.x, dz = p.z[k]-h.z
+        if (dx*dx+dz*dz < 12*12 && Math.abs(dx*a.z-dz*a.x) > 5 && dx*a.x+dz*a.z < 8) return false
         const x = Math.floor((p.x[k]-corner[0])/cell), z = Math.floor((p.z[k]-corner[1])/cell)
         if (x < 0 || z < 0 || x >= n || z >= n || clearance[z*n+x] < body) return false
-        if (ground && k && Math.abs(ground(p.x[k], p.z[k])-ground(p.x[k-1], p.z[k-1])) > YETI_MAX_SLOPE*p.ds) return false
+        if (k && Math.abs(ground(p.x[k], p.z[k])-ground(p.x[k-1], p.z[k-1])) > YETI_MAX_SLOPE*p.ds) return false
       }
-      return misses(p, site.parking, 3.3 + body)
+      return misses(p, point(4.98, 5.94), coatRadius(i) + .34) && misses(p, site.parking, 3.3 + body)
     }
+    const trail = choose(i, approach, species.turnRadius * scale, safe)
+    if (!trail) { blocked = true; report?.('Blocked approach for ' + i); return [] }
+    return [{ i, trail, leg, seat, spec }]
+  })
+  const routes = walks.map(({ i, trail, leg, seat, spec }) => {
+    const { back: path, forage: pick } = trail()
+    const wait = end(path)
+    const back = leg(path, site.stop), into = leg(reverse(path), camp)
+    const face = turnOnSpot(spec, seat.x, seat.z, -path.hx[0], -path.hz[0], seat.hx, seat.hz, camp)
+    back.turn = turnOnSpot(spec, seat.x, seat.z, seat.hx, seat.hz, path.hx[0], path.hz[0], site.stop)
     const outside = outsideTrack(site, group.members[i], i)
     const parked = outside ? outside(into.path) : into.path
-    // Beyond the wait, each trail continues out along its own ray.
-    // Distances to every other ray increase from here on. Stop short
-    // of a trunk, steep ground or the edge of the surveyed range.
-    let forage: CreatureLeg | undefined
-    for (let d = 14 + (seed >>> 0) % 7; d >= 10; d -= 3) {
-      const p = track([wait, ray(d)])
-      if (safe(p)) { forage = leg(p, (site.stop + 1) % camp); break }
-    }
-    return { i, back, into, face, wait, parked, forage, free: safe(path) }
+    const forage = pick && leg(pick, (site.stop + 1) % camp)
+    return { i, back, into, face, wait, parked, forage }
   })
 
   // The waiting places stay clear even when every one of them is occupied.
@@ -163,8 +120,8 @@ function walks(group: CreatureGroup, site: YetiGathering, ground?: (x: number, z
   // still seated on the way out. An unreachable seat stays occupied too.
   const home = new Set(group.members.map((_, i) => i))
   for (let k = routes.length - 1; k >= 0; k--) {
-    const { i, into, parked, free } = routes[k]
-    if (!free || !parked) { report?.('Blocked approach for ' + i); continue }
+    const { i, into, parked } = routes[k]
+    if (!parked) { report?.('Blocked approach for ' + i); continue }
     const clear = (p: Point, r: number) => misses(into.path, p, r) && misses(parked, p, r)
     if (!clear(h, 1.99 + coatRadius(i)) ||
       routes.some(b => b.i !== i && !clear(b.wait, coatRadius(i) + coatRadius(b.i))) ||
@@ -243,9 +200,9 @@ export function localRound(home: ResidentHome, site: YetiGathering, size: number
  * sit. All decisions land on the room clock. creaturePose interpolates
  * each leg analytically, so there is no frame history to replay on join. */
 export function campRound(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void,
-  ground?: (x: number, z: number) => number, allowPartial = false) {
+  meadow: Meadow = { plants: [], ground: () => 0, seed: site.seed }, allowPartial = false) {
   const { group } = home
-  const planned = walks(group, site, ground, report)
+  const planned = walks(group, site, size, meadow, allowPartial, report)
   if (!planned?.routes.length || (!allowPartial && planned.routes.length < file.length)) return
   const { routes, grid } = planned
   const cycle = group.cycle, phase = group.phase
@@ -257,9 +214,9 @@ export function campRound(home: ResidentHome, site: YetiGathering, size: number,
     tick(span(back) + Math.max(turnTime(back.turn), turnTime(face)) + 2.2)
   return campClock(home, size, (day, daylight, offset, frozenDay, rest) => {
     // Use twilight on shorter days, sharing the extra time evenly between
-    // dawn and dusk. Reserve at least two fifths of the day for rest.
+    // dawn and dusk. Keep a third of the day for rest even on long detours.
     const need = routes.reduce((sum, route) => sum + 2 * slot(route), 24)
-    const extra = Math.max(0, Math.min(day * .6, need) - daylight)
+    const extra = Math.max(0, Math.min(day * 2 / 3, need) - daylight)
     daylight += extra
     offset += extra / 2
     group.cycle = frozenDay ? cycle : day || cycle
