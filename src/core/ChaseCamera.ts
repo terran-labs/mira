@@ -1406,6 +1406,7 @@ export class ChaseCamera implements System {
   private readonly trialEnd = new THREE.Vector3()
   private readonly escapeRates = [0, 0, 0]
   private duck = 0
+  private tunnel = false
   private escapePitch = 0
   private escapeYaw = 0
   private aimPitch = 0
@@ -1415,6 +1416,22 @@ export class ChaseCamera implements System {
   private readonly best = { pitch: 0, yaw: 0, reach: 0, floor: 0, ahead: 0, score: 0 }
   private readonly lensPivot = new THREE.Vector3()
   private readonly lensHold: LensHold = { moved: false, near: 0.5 }
+  /** At a cut portal the scalar terrain surface may be the roof several
+   * metres above the open lane. Check both ends of the moving boom and the
+   * approach. The actual floor, walls and brow are all in the Rapier mesh. */
+  private crossesPortal(vehicle: CameraVehicle, distance: number): boolean {
+    const inside = this.terrain.isInsideEnclosureAt ?? this.terrain.isInsideCavernAt
+    if (!inside || !this.game.world) return false
+    const p = vehicle.object.position
+    const back = this.trialDir.set(0, 0, distance).applyQuaternion(this.rotation)
+    for (let i = 0; i <= 4; i++) {
+      const t = i * 0.25
+      if (inside.call(this.terrain, p.x + back.x * t, p.y, p.z + back.z * t)) return true
+      if (i && inside.call(this.terrain, p.x - back.x * t, p.y, p.z - back.z * t)) return true
+    }
+    return false
+  }
+
   /** A low brow can hit the pivot before the arm. Approach it from the vehicle's
    * open side. Looking up from above the brow would find the sky instead. */
   private lowerPivot(vehicle: CameraVehicle, distance: number, radius: number, dt: number, reset: boolean): void {
@@ -1463,8 +1480,8 @@ export class ChaseCamera implements System {
     clipCameraAgainstWorld(world, this.pivot, end, radius, this.worldClipOut, vehicle.body)
     const room = this.pivot.distanceTo(this.worldClipOut)
     if (room < min || room < radius) return
-    const test = constrainCamera(this.terrain, this.pivot, this.worldClipOut, radius, 0.12, this.trial, sub, underwater)
-    const reach = Math.min(room, test.sub(this.pivot).dot(dir))
+    const reach = this.tunnel ? room : Math.min(room, constrainCamera(this.terrain,
+      this.pivot, this.worldClipOut, radius, 0.12, this.trial, sub, underwater).sub(this.pivot).dot(dir))
     if (reach < min || reach < radius) return
     let ahead = reach
     if (forecast) {
@@ -2398,6 +2415,7 @@ export class ChaseCamera implements System {
       }
     }
     if (corridor) {
+      this.tunnel = this.crossesPortal(corridor, distance)
       // A spring lagging a fast climb can put its pivot underground.
       this.pivot.y = Math.max(this.pivot.y, target.position.y + radius)
       this.lowerPivot(corridor, distance, radius, dt, skipHistory)
@@ -2433,7 +2451,9 @@ export class ChaseCamera implements System {
     const from = 0.2 + 0.4 * close
     const horizon = 0.35 - 0.23 * close
     const steadySq = this.steady.lengthSq()
-    if (mode !== CAMERA_MODE.roam && !first) {
+    if (corridor && this.tunnel) {
+      this.lift = 0
+    } else if (mode !== CAMERA_MODE.roam && !first) {
       // Rise over what is in the way. Up quickly, because the ground will not wait; back
       // down slowly, so cresting a hill does not make the view bob.
       // Look where the arm will be in a third of a second as well as where it is: the lift
@@ -2567,7 +2587,9 @@ export class ChaseCamera implements System {
       const lookahead = corridor ? 0 : 0.25 * (1 - close)
       const { x, z } = camera.position
       const refY = unified ? camera.position.y : undefined
-      let floorSurface = ringHeight(this.terrain, x, z, 1.2 - close * 0.5, subLava, refY, allowUnderwater)
+      let floorSurface = corridor && this.tunnel
+        ? liquidHeightKnown(this.terrain, x, z, allowUnderwater, subLava)
+        : ringHeight(this.terrain, x, z, 1.2 - close * 0.5, subLava, refY, allowUnderwater)
       if ((this.steady.x * this.steady.x + this.steady.z * this.steady.z) * lookahead * lookahead > 1e-6) {
         const aheadSurface = surfaceHeight(this.terrain, x + this.steady.x * lookahead, z + this.steady.z * lookahead, refY, subLava, allowUnderwater)
         if (aheadSurface > floorSurface) floorSurface = aheadSurface
@@ -2627,7 +2649,7 @@ export class ChaseCamera implements System {
     if (reset) camera.fov = fov
     else if (camera.fov !== fov) camera.fov = THREE.MathUtils.lerp(camera.fov, fov, ease(dt, camFovSmoothing.value))
     camera.near = first ? 0.1 : Math.min(0.5, camClearance.value / 2)
-    if (close > 0) {
+    if (close > 0 && !(corridor && this.tunnel)) {
       // Sample the actual near plane after pitch, zoom and aspect have been applied.
       // Moving vertically translates every corner equally, so one correction suffices.
       if (camera.fov !== this.lastNearTanFov) {
