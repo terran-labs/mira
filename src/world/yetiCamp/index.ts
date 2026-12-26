@@ -13,6 +13,7 @@ import { dayNow } from '../sky/dayCycle'
 import { hourWhere } from '../sky/hourWhere'
 import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../sky/skyParams'
+import { addFootprints } from './footprints'
 import { createCampFire } from './fire'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
@@ -28,7 +29,8 @@ const fireLook = defineParam({
 type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
-export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
+export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
+  const { data, sampler, game, drawnGround } = ctx
   const home = family?.plans.yeti
   const plan = family?.plans.gathering
   if (!family || !home || !plan) return empty
@@ -63,6 +65,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
   fire.warm(objects.root, 13)
   fire.warm(celebration.root, 13)
   fire.warm(family.group)
+  const prints = addFootprints(camp, ctx, plan, game.backend === 'webgpu', fire.warmth)
   markStaticCurveTree(camp)
   game.scene.add(camp)
 
@@ -113,6 +116,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     }
     camp.visible = true
     fire.followSnow(x, z)
+    prints?.update(distance, eye)
 
     // The distant ember remains visible beyond the family's animation range.
     // Its clock must keep running even when the resident poses are culled.
@@ -166,6 +170,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
       game.remove?.(warm, false)
       camp.removeFromParent()
       retire(camp)
+      prints?.dispose()
       fire.dispose()
       celebration.dispose()
       objects.dispose()
