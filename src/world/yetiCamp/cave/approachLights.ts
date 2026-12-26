@@ -175,7 +175,9 @@ function pendant(c: Camp, pivot: THREE.Vector3, lamp: ApproachLamp, far: boolean
 function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Vector3, facing: number[]) {
   const radius = lamp.li === 2 ? 4.6 : 3.1
   const dx = (centre.x - base.x) / radius, dz = (centre.z - base.z) / radius
-  const rim = lamp.cairnRadius / radius
+  // The outer ring of the drift is buried. Its slope meets the snow
+  // about an eighth of the radius inside the collider on level ground.
+  const rim = .87 * lamp.cairnRadius / radius
   const projection = 1 / (rim * Math.hypot(dx, dz))
   c.frame.panel(20, 6, (u, v) => {
     const x = centre.x + cos(tau * u) * v * radius
@@ -285,7 +287,7 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   const patch = attribute('color', 'vec3')
   const r2 = patch.xy.dot(patch.xy)
   const fade = r2.oneMinus().clamp().div(r2.mul(12).add(1))
-  // Fade over 2 to 4 cm on the lit side. Only the lee of the stones
+  // Fade over a few centimetres on the lit side. Only the lee of the stones
   // casts a wider shadow. The unlit pool needs no surface normals.
   const surface = pools.frame.geometry()
   surface.deleteAttribute('normal')
