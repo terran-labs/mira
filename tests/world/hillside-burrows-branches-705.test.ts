@@ -9,7 +9,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { INSET_CARVE_ROAD_CLEAR } from '../../src/world/terrain/terrainInsets'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import {
-  isBurrow, toWorld,
+  floorAt, isBurrow, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
@@ -92,6 +92,29 @@ describe('Connected mountain caves', () => {
       }
     }
   }, 30000)
+
+  it('keeps the Ares drive-out open and joins both side chambers through solid rock', () => {
+    const { data } = buildWorld('ares', 4)
+    applyRealHoleOpenings(data)
+    const c = data.caverns!.find(c => Math.hypot(c.x - 817, c.z + 352) < c.tunnelHalf)!
+    expect(c.realHole).toBe(true)
+    expect(c.branches?.length).toBeGreaterThanOrEqual(2)
+    const loop = c.loops![0].points
+    const { vertices, indices } = buildCavernVolume(data, c, 1).collider
+    const point = { x: 0, z: 0 }
+    for (let i = 1; i < loop.length; i++) {
+      const a = loop[i - 1], b = loop[i]
+      const steps = Math.ceil(Math.hypot(b.s - a.s, b.t - a.t) / 2)
+      for (let j = 0; j <= steps; j++) {
+        const s = a.s + (b.s - a.s) * j / steps
+        toWorld(c, s, a.t + (b.t - a.t) * j / steps, point)
+        const x = point.x - c.centreX, z = point.z - c.centreZ, y = floorAt(c, s)
+        expect(segmentHitsCollider(vertices, indices, x, y - 1, y + 1, z)).toBe(true)
+        expect(segmentHitsCollider(vertices, indices, x, y + 1, y + 4, z)).toBe(false)
+        expect(segmentHitsCollider(vertices, indices, x, y + 4, y + 20, z)).toBe(true)
+      }
+    }
+  })
 
   it('keeps the Fire crossing and leaves the downhill road shoulder intact', () => {
     const { data } = buildWorld('volcanic', 805284)

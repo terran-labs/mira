@@ -100,8 +100,10 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
 /** `fireSites`, a grove at a time (#866). */
 export function* fireSiteSteps(sampler: HeightSampler, _liquid: (x: number, z: number) => number, banks: BankSources,
   margin: number, options: FireOptions = {}): Generator<SliceStep, FireSite[]> {
-  const { data } = sampler,
-    sites: FireSite[] = []
+  // Consume the original seeded sequence before clearing the new portals.
+  const actual = sampler.data
+  const data = actual.firePlantingSites ? { ...actual, caverns: actual.firePlantingSites } : actual
+  const sites: FireSite[] = []
   if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:fire-flora')) return sites
   const { size, layout, lava } = data
   // Plan every player's Fire forest against Fire's own base sea level (SEA_LEVEL = 0) so early
@@ -220,6 +222,7 @@ export function* fireSiteSteps(sampler: HeightSampler, _liquid: (x: number, z: n
   }
   // Last, and never inside plant(): a plant refused there would move every one after it (#1095).
   const clear = clearOfPlates(data, sites, p => fireFootprint(p).reach)
+    .filter(p => !nearCavern(actual, p.x, p.z, 8 + fireRadius(p.kind, p.scale)))
   const paths = singerClearings(data)
   function besidePaths(p: FireSite) {
     const { reach } = fireFootprint(p)
@@ -238,7 +241,7 @@ export function* fireSiteSteps(sampler: HeightSampler, _liquid: (x: number, z: n
     moved(site, x, z) {
       if (stems.overlaps(site, x, z)) return null
       const y = rooted(x, z, tallPlant(site.kind), fireRadius(site.kind, site.scale))
-      if (y === null) return null
+      if (y === null || nearCavern(actual, x, z, 8 + fireRadius(site.kind, site.scale))) return null
       const next = { ...site, x, y, z }
       if (!besidePaths(next) || !clearOfPlates(data, [next], p => fireFootprint(p).reach).length) return null
       return next

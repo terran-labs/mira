@@ -22,6 +22,7 @@
  * clear of roads, spawn pads, rivers, pools and the lake. `treeCover` scales how much grows.
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { CAVERN_REACH } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import { archPierPositions } from './archLayout'
@@ -469,6 +470,27 @@ export function desertCactusShare(data: TerrainData, x: number, z: number, half:
 
 /** Nothing is planted over a cavern's carved pit: its ground there is the cavern's floor, under the hill. */
 const CAVERN_PLANT_CLEAR = 17
+
+/** Keep the plan that seeded wildlife and trunk sizes. Cull new openings
+ * after planting and seat surviving trees on the finished landform. */
+export function plantSurveyForest(data: TerrainData, survey: TerrainData): void {
+  forestPass.run(survey)
+  const { trees, treeOriginalSlots } = survey
+  const sampler = new HeightSampler(data)
+  const slots = new Uint16Array(trees.length / TREE_STRIDE)
+  data.treePlan = survey.treePlan ?? trees.slice()
+  let kept = 0
+  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+    const x = trees[i], z = trees[i + 2]
+    if (nearCavern(data, x, z, CAVERN_REACH)) continue
+    const at = kept * TREE_STRIDE
+    trees.copyWithin(at, i, i + TREE_STRIDE)
+    trees[at + 1] = sampler.heightAt(x, z)
+    slots[kept++] = treeOriginalSlots?.[i / TREE_STRIDE] ?? i / TREE_STRIDE
+  }
+  data.trees = trees.slice(0, kept * TREE_STRIDE)
+  data.treeOriginalSlots = slots.slice(0, kept)
+}
 
 export const forestPass: TerrainPass = {
   name: 'forest',
