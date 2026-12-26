@@ -2419,6 +2419,18 @@ export class ProceduralTerrain implements Terrain {
     return this.data.settings.kind === KIND_VOLCANIC || (worldSeaKind.value as number) === 0
   }
 
+  ddgiSpaceBases() {
+    return this.spaceBases.ddgiProxies()
+  }
+
+  ddgiLook(): number {
+    return this.data.settings.look
+  }
+
+  ddgiLavaSea(): boolean {
+    return (worldSeaKind.value as number) === 0
+  }
+
   /**
    * What the liquid at (x, z) is, or null where the ground is dry. The sea and everything
    * that flows from the volcano are lava on this world.

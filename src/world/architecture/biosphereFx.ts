@@ -25,8 +25,10 @@ import {
   mix,
   normalLocal,
   normalView,
+  normalWorld,
   positionLocal,
   positionViewDirection,
+  positionWorld,
   pow,
   sin,
   smoothstep,
@@ -41,6 +43,9 @@ import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
 import { spaceBaseFinish } from './spaceBaseFinish'
 import { WINDOW_WARMTH, nightGlassWarmth, nightSolidGlow } from './baseNight'
+import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
+import { ddgiCompiledEnabled, gfxDdgi } from '../../fx/gi/ddgiParams'
+import { params } from '../../../shared/params'
 
 const _sampleFloatUniform = () => uniform(0)
 const _sampleColorUniform = () => uniform(new THREE.Color())
@@ -82,10 +87,23 @@ export function createSpaceBaseSolidMaterial(
   mat.colorNode = skipInNormalsPrePass(weathered, vec3(0.5))
   const roughness = surfAttr.x.sub(concrete.select(0.07, 0.0)).add(finish.y)
   mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, 0.24, 0.96), float(0.5))
-  mat.metalnessNode = skipInNormalsPrePass(clamp(surfAttr.y, 0.0, 0.92), float(0.0))
+  const metalness = clamp(surfAttr.y, 0.0, 0.92)
+  mat.metalnessNode = skipInNormalsPrePass(metalness, float(0.0))
   const own = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
+  const baseEmissive = night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z)) : own
+  // 2-cascade toroidal DDGI diffuse bounce & spatial overhang occlusion (#1339).
+  // Compile-time no-op when gfx.ddgi is off (Mobile Medium/Low/Minimal, ?ddgi=0) or on WebGL 2.
+  const ddgi = sampleDdgiNode(positionWorld, normalWorld).toVar()
+  const ddgiBounce = weathered.mul(float(1.0).sub(metalness)).mul(ddgi.xyz)
+  mat.aoNode = skipInNormalsPrePass(ddgi.w, float(1.0))
   // After dusk: landing lights along the glow inlays and the beacon (baseNight.ts). Nothing by day.
-  mat.emissiveNode = skipInNormalsPrePass(night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z)) : own, vec3(0.0))
+  mat.emissiveNode = skipInNormalsPrePass(baseEmissive.add(ddgiBounce), vec3(0.0))
+  mat.customProgramCacheKey = () => `space-base-solid:ddgi${ddgiCompiledEnabled() ? 1 : 0}`
+  const stopDdgi = params.onChange(id => {
+    if (id === gfxDdgi.def.id) mat.needsUpdate = true
+  })
+  const origDispose = mat.dispose.bind(mat)
+  mat.dispose = () => { stopDdgi(); origDispose() }
   return mat
 }
 

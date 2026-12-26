@@ -73,6 +73,8 @@ import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
+import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
+import { ddgiCompiledEnabled, gfxDdgi } from '../../fx/gi/ddgiParams'
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
@@ -2417,6 +2419,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeVolcanicBands = false
   const wantWetShore = (lava = biomeLava) => wetShoresActive(wetShoresSetting(), lava, waterSeaFrozen.value === true) && params.get('terrain.dry')?.value !== true
   let biomeWetShore = wantWetShore(false)
+  let biomeDdgi = ddgiCompiledEnabled()
 
   /**
    * Photorealistic Mars surface fields (issue 486, `marsRegolith.ts`): compiled ONLY when
@@ -3626,6 +3629,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.normalNode = shadedNormal
   material.roughnessNode = buildRoughness(shadedNormal, geologyOn)
   material.emissiveNode = buildBaseEmissive()
+  const applyDdgi = () => {
+    if (!biomeDdgi) return
+    const ddgi = sampleDdgiNode(p, surfaceNormal, true).toVar()
+    const baseAo = (material.aoNode ?? float(1)) as GroundNode
+    material.aoNode = skipInNormalsPrePass(baseAo.mul(ddgi.w), float(1))
+    const baseEm = (material.emissiveNode ?? vec3(0)) as GroundNode
+    const albedo = vec3(material.colorNode as GroundNode)
+    material.emissiveNode = baseEm.add(albedo.mul(ddgi.xyz))
+  }
+  applyDdgi()
   wrapPrePassOutputs()
   // The lava banks (lavaBanks.ts): laid over the finished colour and roughness, with their light
   // added to the emissive. Only compiled onto lava worlds (`biomeLava`): once a player visits a
@@ -3663,6 +3676,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.normalNode = mix(vec3(shadedNormal), up, glaze.mul(0.94)).normalize()
       }
       material.emissiveNode = buildBaseEmissive()
+      applyDdgi()
       wrapPrePassOutputs()
       return
     }
@@ -3676,6 +3690,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
     material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
+    applyDdgi()
     wrapPrePassOutputs()
   }
   /**
@@ -3687,7 +3702,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     rich, geologyOn, geoTier2, leanMobile, includeDecking, graniteGrainOn, banks && biomeLava, !!coverShade,
     biomeSnow, biomeLava, biomeSeam, biomeAlpine, biomeAscent, biomeSierra, biomeGranitic, biomePbrRocks && biomeGranitic,
     biomeRouteLook, biomeSparkle, biomeMars, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
-    biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile',
+    biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile', biomeDdgi,
   ]
   const surfaceKey = () => switches().map(Number).join('')
   /** Have three look at the material again, under the key of what it is built from now. */
@@ -3907,6 +3922,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       syncVolcanicAccent()
       const nextVolcBands = uVolcanicAccentBands.value > 0
       if (nextVolcBands !== biomeVolcanicBands) { biomeVolcanicBands = nextVolcBands; rebuild() }
+      return
+    }
+    if (id === gfxDdgi.def.id) {
+      const nextDdgi = ddgiCompiledEnabled()
+      if (nextDdgi !== biomeDdgi) { biomeDdgi = nextDdgi; rebuild() }
       return
     }
     if (id === terrainWetShores.def.id || id === waterSeaFrozen.def.id || id === 'terrain.dry') {

@@ -8,6 +8,7 @@ import { deviceClassSync, type DeviceClass } from './device'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
 import { adaptiveTerrainDetail, autoTerrainDetail, defineParam, MAX_WORLD_BOTS, params, sanitize, terrainLodRadius, terrainLodMaxStep, type ParamValue } from '../../shared/params'
 import { TERRAIN_LOD_RADII } from '../../shared/terrainLod'
+import '../fx/gi/ddgiParams'
 import { PerformanceHistory, RECOMMENDATION_IGNORE_KEY } from './performanceHistory'
 import type { PerformanceBots, PerformanceEnvironment, PerformanceSnapshot } from './performance'
 import type { WebGPURenderer } from 'three/webgpu'
@@ -150,6 +151,10 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
   'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
+  // 2-cascade toroidal DDGI outdoor global illumination (#1339): active on Desktop High/Cinematic/Ultra,
+  // off on Desktop Minimal/Low/Medium and across all Mobile levels (MOBILE_PRESET_OVERRIDES) so phones
+  // pay 0.0 ms and compile zero DDGI shader code.
+  'gfx.ddgi': [0, 0, 0, D, D, D],
   // Blur behind the interface glass while playing (src/ui/hudFrost.ts, issue 810): the owner, "disable it
   // on all layers below high". Read by the stylesheets and by the shader glass; a uniform there, so a
   // change of level builds nothing.
@@ -401,6 +406,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'materialize.groundFlash': [0, 0, 1, 1, 1, 1],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 2],
   'gfx.vehicleShading': [0, 0, 2, 2, 2, 3],
+  'gfx.ddgi': [0, 0, 0, 0, 0, 0],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],
   'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],

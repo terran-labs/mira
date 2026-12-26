@@ -100,7 +100,11 @@ import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
 import { dayNow, setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
-import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
+import { Vector3, type Color } from 'three/webgpu'
+import { restoreHeadlightPreferences, headlightBrightness, headlightsEnabled } from './vehicles/effects/headlights'
+import { headlightLevel } from './world/headlightDaylight'
+import { seaLevel } from './world/seaLevel'
+import { ToroidalDDGI, type DdgiHeadlightProxy, type DdgiVehicleProxy, type DdgiWorldSource } from './fx/gi/ToroidalDDGI'
 import { sessionStore } from './core/safeStorage'
 import { takeUfoVisit } from './world/ufo/motion/opalVisitSwitch'
 import { phoneHome } from './world/ufo/phoneHome'
@@ -375,6 +379,7 @@ async function main(): Promise<void> {
   let environment!: ReturnType<typeof createEnvironment>
   let player!: Vehicle
   let slot!: PlayerSlot
+  let ddgi!: ToroidalDDGI
   let swapper!: ReturnType<typeof createVehicleSwapper>
   let enteredWorld!: ReturnType<typeof createWorldEntry>
   let bots!: BotManager
@@ -453,6 +458,7 @@ async function main(): Promise<void> {
     enteredWorld = createWorldEntry()
     terrain.onRegenerate?.(() => {
       const entered = enteredWorld()
+      ddgi?.invalidateAll()
       // Any new heightfield invalidates a flight planned against the previous terrain.
       if (ufoSession && shell.playing) ufoSession.cancel()
       if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
@@ -492,6 +498,129 @@ async function main(): Promise<void> {
     // The round planet is drawn relative to the camera: place it after the camera has moved (including paused photo framing, #487).
     const afterCamera = () => (terrain as { afterCamera?: () => void }).afterCamera?.()
     game.add({ update: afterCamera, prepareWorldCapture: afterCamera }, 'Terrain after camera')
+
+    // 2-Cascade Toroidal DDGI outdoor global illumination (#1339): runs after camera & terrain updates,
+    // no-op when gfx.ddgi is 0 (Mobile Medium/Low/Minimal, Desktop <= Medium, or ?ddgi=0).
+    ddgi = game.add(new ToroidalDDGI(), 'Outdoor GI (DDGI)')
+    const ddgiVehicles: DdgiVehicleProxy[] = []
+    const ddgiHeadlights: DdgiHeadlightProxy[] = []
+    const ddgiFwd = new Vector3()
+    const ddgiSunDir: [number, number, number] = [0, 1, 0]
+    const ddgiSunCol: [number, number, number] = [1, 1, 1]
+    const ddgiSkyTop: [number, number, number] = [0.3, 0.4, 0.6]
+    const ddgiSkyHoriz: [number, number, number] = [0.5, 0.55, 0.65]
+    const ddgiSkyGnd: [number, number, number] = [0.18, 0.16, 0.14]
+    const ddgiSource: {
+      worldSize: number; look: number; hasLava: boolean; lavaSea: boolean; seaLevel: number; nightLevel: number
+      sunDir: readonly [number, number, number]; sunColor: readonly [number, number, number]
+      skyTop: readonly [number, number, number]; skyHorizon: readonly [number, number, number]; skyGround: readonly [number, number, number]
+      heightAt: (x: number, z: number) => number
+      liquidHeightAt?: (x: number, z: number) => number
+      liquidKindAt?: (x: number, z: number) => 'lava' | 'water' | null
+      spaceBases?: ReturnType<NonNullable<typeof terrain.ddgiSpaceBases>>
+      vehicles: readonly DdgiVehicleProxy[]
+      headlights: readonly DdgiHeadlightProxy[]
+    } = {
+      worldSize: terrain.size,
+      look: 0,
+      hasLava: false,
+      lavaSea: false,
+      seaLevel: 0,
+      nightLevel: 0,
+      sunDir: ddgiSunDir,
+      sunColor: ddgiSunCol,
+      skyTop: ddgiSkyTop,
+      skyHorizon: ddgiSkyHoriz,
+      skyGround: ddgiSkyGnd,
+      heightAt: (x, z) => terrain.heightAt(x, z),
+      liquidHeightAt: terrain.liquidHeightAt ? (x, z) => terrain.liquidHeightAt!(x, z) : undefined,
+      liquidKindAt: terrain.liquidKindAt ? (x, z) => terrain.liquidKindAt!(x, z) : undefined,
+      spaceBases: undefined,
+      vehicles: ddgiVehicles,
+      headlights: ddgiHeadlights,
+    }
+    const pushVehicleProxy = (v: Vehicle, camX: number, camZ: number) => {
+      const obj = v.object
+      if (!obj || !obj.visible) return
+      const p = obj.position
+      const dx = p.x - camX, dz = p.z - camZ
+      if (dx * dx + dz * dz > 48 * 48) return
+      ddgiFwd.set(0, 0, 1).applyQuaternion(obj.quaternion)
+      const yaw = Math.atan2(ddgiFwd.x, ddgiFwd.z)
+      const large = v.kind === 'omega' || v.kind === 'cyber'
+      const bodyCol = (obj.userData.vehicleColors as { body?: Color } | undefined)?.body
+      ddgiVehicles.push({
+        x: p.x,
+        y: p.y + (large ? 1.1 : 0.85),
+        z: p.z,
+        cosYaw: Math.cos(yaw),
+        sinYaw: Math.sin(yaw),
+        hx: large ? 1.45 : 1.15,
+        hy: large ? 0.95 : 0.72,
+        hz: large ? 2.85 : 2.15,
+        r: bodyCol ? bodyCol.r : 0.42,
+        g: bodyCol ? bodyCol.g : 0.46,
+        b: bodyCol ? bodyCol.b : 0.52,
+      })
+    }
+    ddgi.bind(() => game.camera.position, (): DdgiWorldSource => {
+      const camPos = game.camera.position
+      const ld = environment.lightDirection
+      const sc = environment.sunColor
+      const hs = environment.hemiSky
+      const hg = environment.hemiGround
+      const hc = environment.horizonColor
+      ddgiSunDir[0] = ld.x; ddgiSunDir[1] = ld.y; ddgiSunDir[2] = ld.z
+      ddgiSunCol[0] = sc.r; ddgiSunCol[1] = sc.g; ddgiSunCol[2] = sc.b
+      ddgiSkyTop[0] = hs.r; ddgiSkyTop[1] = hs.g; ddgiSkyTop[2] = hs.b
+      ddgiSkyHoriz[0] = hc.r; ddgiSkyHoriz[1] = hc.g; ddgiSkyHoriz[2] = hc.b
+      ddgiSkyGnd[0] = hg.r; ddgiSkyGnd[1] = hg.g; ddgiSkyGnd[2] = hg.b
+
+      const night = headlightLevel(game.scene)
+      ddgiSource.worldSize = terrain.wrapSize ?? terrain.size
+      ddgiSource.look = terrain.ddgiLook?.() ?? Number(params.get('terrain.look')?.value ?? 0)
+      ddgiSource.hasLava = terrain.hasLava?.() ?? false
+      ddgiSource.lavaSea = terrain.ddgiLavaSea?.() ?? false
+      ddgiSource.seaLevel = seaLevel()
+      ddgiSource.nightLevel = night
+      ddgiSource.spaceBases = terrain.ddgiSpaceBases?.()
+
+      ddgiVehicles.length = 0
+      ddgiHeadlights.length = 0
+      if (slot.current) {
+        pushVehicleProxy(slot.current, camPos.x, camPos.z)
+        // Active player headlights create warm indirect bounce at dusk/night.
+        if (night > 0.05 && (headlightsEnabled.value || headlightBrightness.value > 0)) {
+          const obj = slot.current.object
+          ddgiFwd.set(0, 0, -1).applyQuaternion(obj.quaternion)
+          // Most Mira vehicles face -Z or +Z in local space; align with forward heading from velocity/chassis.
+          const hlScale = Math.max(0.35, headlightBrightness.value * 4.0)
+          const p = obj.position
+          const fx = ddgiFwd.x, fy = Math.min(-0.08, ddgiFwd.y - 0.09), fz = ddgiFwd.z
+          const invL = 1 / Math.max(1e-4, Math.hypot(fx, fy, fz))
+          ddgiHeadlights.push({
+            x: p.x + fx * 1.9,
+            y: p.y + 0.85,
+            z: p.z + fz * 1.9,
+            dx: fx * invL,
+            dy: fy * invL,
+            dz: fz * invL,
+            r: 1.0,
+            g: 0.92,
+            b: 0.78,
+            intensity: 145 * night * hlScale,
+            range: 36,
+            cosOuter: 0.72,
+            cosInner: 0.92,
+          })
+        }
+      }
+      const bv = bots.vehicles
+      for (let i = 0; i < bv.length && ddgiVehicles.length < 6; i++) {
+        pushVehicleProxy(bv[i], camPos.x, camPos.z)
+      }
+      return ddgiSource
+    })
 
     // The start screen collects the name and unlocks audio. Networking joins on Play so the
     // room sees the chosen name. ?autoplay=1 skips the screen for automated checks.
@@ -1200,7 +1329,7 @@ async function main(): Promise<void> {
     takeSample: () => takeModule?.sampleTake(),
     takeEnd: () => takeModule?.endTake() ?? null,
   }
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, skyFloor, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { planets, game, terrain, ddgi, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, skyFloor, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

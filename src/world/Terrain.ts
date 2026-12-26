@@ -185,6 +185,11 @@ export interface Terrain {
   normalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3
   /** True when the current world can contain lava anywhere (volcanic planet or lava sea). */
   hasLava?(): boolean
+  /** Compact Space Base proxy boxes for 2-cascade toroidal DDGI (#1339). */
+  ddgiSpaceBases?(): readonly import('../fx/gi/ToroidalDDGI').DdgiSpaceBaseProxy[]
+  /** Biome look index (`0..9`) and whether the ocean is molten lava, for DDGI proxy tracing (#1339). */
+  ddgiLook?(): number
+  ddgiLavaSea?(): boolean
   /** The planet's single designated entry/materialization point (Pad 0). */
   materializationPoint?(): SpawnPoint
   /** The clear places round that point, nearest first, where a base stands beside it. */

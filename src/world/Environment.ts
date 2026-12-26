@@ -158,6 +158,10 @@ export interface Environment extends System {
   setVolumetricCloudsActive(active: boolean, volumeShare?: number): void
   /** Linear sky colour at the horizon, averaged around the compass. Matches the fog. */
   readonly horizonColor: THREE.Color
+  /** Live linear hemisphere sky colour (`hemi.color`), read by DDGI open-air baseline (#1339). */
+  readonly hemiSky: THREE.Color
+  /** Live linear hemisphere ground colour (`hemi.groundColor`), read by DDGI open-air baseline (#1339). */
+  readonly hemiGround: THREE.Color
   /** The hour on screen, 0 to 24: the room clock's hour (dayCycle.ts), eased across steps. */
   readonly hour: number
   /** Current staged nocturnal act and per-night event state (#808 Phase 3). */
@@ -2162,6 +2166,8 @@ export function createEnvironment(
       syncCloudShadow()
     },
     horizonColor,
+    get hemiSky() { return hemi.color },
+    get hemiGround() { return hemi.groundColor },
     get hour() { return hour },
     nocturnal: nocturnalStage,
     resumeVisualClock(catchUp) {
