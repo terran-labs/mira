@@ -1,12 +1,13 @@
 import * as T from 'three/webgpu'
 import {
-  attribute, float, mix, normalViewGeometry, positionWorld, positionViewDirection,
+  Fn, If, attribute, float, mix, modelWorldMatrix, normalViewGeometry, positionLocal, positionPrevious, positionWorld, positionViewDirection,
   sin, smoothstep, texture, uniform, varying, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { MIRE_LOOK } from '../../water/mireGlow'
+import { drawnWaterLift } from '../../water/drawnWaterLift'
 import { BarkMaterial } from '../barkGround'
 import { rng } from '../noise'
 
@@ -121,6 +122,16 @@ export function surface(atlas: T.Texture) {
   const glow = lamp.xyz.mul(core.mul(2.6).add(lamp.w)).add(vec3(1, .77, .42).mul(core.pow(2).mul(daylight.mul(-.6).add(1))))
     .add(vein.mul(pearl.mul(daylight.mul(.25)).add(petal.xyz.mul(petal.w)))).add(vec3(.37, 1, .84).mul(edge.mul(daylight.mul(.69))))
   material.emissiveNode = glow.mul(pulse).add(scatter)
+  // A pad or lotus rides the water drawn under each point of it, wakes and chop included (#1011). One material for all
+  // the grove's plants, so one pipeline: the batch says whether it floats.
+  const floats = uniform(0).onObjectUpdate(({ object }) => object?.userData.floats ? 1 : 0)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  material.positionNode = Fn((_: unknown[], builder: any) => {
+    const p = positionLocal.toVar()
+    If(floats.greaterThan(.5), () => { p.y.addAssign(drawnWaterLift(modelWorldMatrix.mul(vec4(p, 1)).xyz)) })
+    if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
+    return p
+  })()
   rootInGround(material, { layers: { shore: true }, wood })
   applyCurve(material, 'instance')
   return { material, seconds, daylight }

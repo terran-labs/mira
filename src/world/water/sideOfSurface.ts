@@ -381,8 +381,11 @@ const seaLevelDelta = uniform(0).setGroup(renderGroup).onRenderUpdate(() =>
   splitState.swell > 0.5 && Number.isFinite(waterField.seaLevel) ? splitState.level - waterField.seaLevel : 0,
 )
 
-/** Run `body` with the live surface height over `pos`, only where a water surface is live this frame. */
-function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N) => void): void {
+/**
+ * Run `body` with the live surface height over `pos`, only where a water surface is live this frame.
+ * `at` is what the surface was made of there: its rest level, its depth and the sea's share of it.
+ */
+export function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N, at: { rest: N; depth: N; seaShare: N }) => void): void {
   const managed = level !== undefined ? waterSplitParamsNode.w.greaterThan(0.5) : float(1).greaterThan(0.5)
   const active = level !== undefined ? select(managed, waterSplitParamsNode.x, float(1)) : waterSplitParamsNode.x
   const fieldLive = waterFieldParams.x.greaterThan(0.5).and(level !== undefined ? managed : float(1).greaterThan(0.5)).toVar()
@@ -429,7 +432,7 @@ function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N
       })
       surface.assign(baseLevel.add(waveOffset))
     })
-    body(surface, wet)
+    body(surface, wet, { rest: baseLevel, depth, seaShare })
   })
 }
 

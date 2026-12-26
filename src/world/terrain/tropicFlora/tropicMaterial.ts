@@ -1,3 +1,4 @@
+import { drawnWaterLift } from '../../water/drawnWaterLift'
 import * as THREE from 'three/webgpu'
 import {
   Fn,
@@ -65,6 +66,9 @@ export function createTropicAtlasTexture(res = 1): TropicAtlasHandle {
   tex.needsUpdate = true
   return { texture: tex, levels, paintMs, bytes: tropicAtlasByteSize(levels) }
 }
+
+/** Metres a floating leaf stands clear of the water under it: the sea's mesh runs straight between its vertices. */
+const FREEBOARD = 0.02
 
 const makeFloatUniform = (v: number) => uniform(v)
 export type TropicFloatUniform = ReturnType<typeof makeFloatUniform>
@@ -245,12 +249,13 @@ export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean
   const glow = botanics.y
   const t = TROPIC_UNIFORMS.time
 
-  // Gentle sheltered-lagoon wave bobbing & breathing float
+  // Every point of a leaf rides the water drawn under it, wakes and chop included, so none closes over it (#1011).
+  // Over that, a gentle breathing float: never lower than the water.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   material.positionNode = Fn((_: unknown[], builder: any) => {
     const p = positionLocal.toVar()
     const wp = modelWorldMatrix.mul(vec4(p, 1.0)).xyz
-    const bob = sin(t.mul(1.25).add(wp.x.mul(0.42)).add(wp.z.mul(0.36))).mul(0.018)
+    const bob = sin(t.mul(1.25).add(wp.x.mul(0.42)).add(wp.z.mul(0.36))).mul(0.009).add(FREEBOARD).add(drawnWaterLift(wp))
     const rock = cos(t.mul(1.05).add(wp.x.mul(0.52))).mul(0.014)
     p.y.addAssign(bob)
     p.x.addAssign(rock)
