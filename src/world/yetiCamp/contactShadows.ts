@@ -3,6 +3,7 @@ import { attribute, texture, uniform, vec3 } from 'three/tsl'
 import { nearestImage } from '../../../shared/wrap'
 import { activeVehicles } from '../../vehicles/Vehicle'
 import type { Rey } from '../../vehicles/rey/Rey'
+import { REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z } from '../../vehicles/rey/sculptForms'
 import type { GlacialResidentsHandle } from '../creatures/glacialFauna'
 import type { CreaturePose } from '../creatures/pose'
 import { applyCurve } from '../curve'
@@ -82,14 +83,14 @@ export function createContactShadows(ground: Ground, surface: SnowSurface | unde
   }
 
   let used = 0
-  function disc(x: number, y: number, z: number, hx: number, hz: number, length: number, width: number) {
+  function disc(x: number, y: number, z: number, hx: number, hz: number, length: number, width: number, strength = 1) {
     if (used >= capacity) return
     const dx = nearestImage(x, hearth.x, size) - hearth.x, dz = nearestImage(z, hearth.z, size) - hearth.z
     const r = Math.hypot(dx, dz)
     if (r >= 12) return
     const u = dx * a.z - dz * a.x, v = dx * a.x + dz * a.z
     const gap = y - hearth.y - (surface ? height(dx, dz) : height(u, v))
-    const dark = (1 - smooth(Math.abs(gap), .04, Math.max(.22, width))) * (1 - smooth(r, 10, 12))
+    const dark = strength * (1 - smooth(Math.abs(gap), .04, Math.max(.22, width))) * (1 - smooth(r, 10, 12))
     if (!(dark > 0)) return
     const bias = fire.value * .22 * width * (1 - smooth(r, 2, 8)) / Math.max(.5, r)
     const first = vertices + 9 * used++
@@ -123,15 +124,22 @@ export function createContactShadows(ground: Ground, surface: SnowSurface | unde
       if (vehicle.kind === 'rey') {
         const rey = vehicle as Rey
         if (rey.isHoverboarding) continue
-        for (const { ankle } of [rey.rig.leftLeg, rey.rig.rightLeg]) {
-          ankle.localToWorld(at.set(0, -.109, -.039))
+        for (let i = 0; i < 2; i++) {
+          const { ankle } = i ? rey.rig.rightLeg : rey.rig.leftLeg
+          ankle.localToWorld(at.set(0, REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z))
           forward.set(0, 0, -1).transformDirection(ankle.matrixWorld)
           disc(at.x, at.y, at.z, forward.x, forward.z, .33, .21)
         }
         continue
       }
       forward.set(0, 0, -1).applyQuaternion(o.quaternion)
-      for (const w of vehicle.getWaterWheels()) {
+      const wheels = vehicle.getWaterWheels()
+      if (!wheels.length) {
+        const radius = Math.min(1.4, vehicle.hullPlanRadius())
+        if (radius > 0) disc(o.position.x, o.position.y - vehicle.restHeight(), o.position.z,
+          forward.x, forward.z, radius, radius * .7, .45)
+      }
+      for (const w of wheels) {
         at.set(w.x, w.y, w.z).applyQuaternion(o.quaternion).add(o.position)
         disc(at.x, at.y - w.radius, at.z, forward.x, forward.z, (w.length ?? w.radius) * .6 + .22, w.width * .65 + .15)
       }

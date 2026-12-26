@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { activeVehicles, type Vehicle } from '../../src/vehicles/Vehicle'
+import { REY_SCULPT_SOLE_Y } from '../../src/vehicles/rey/sculptForms'
 import { celebrationById } from '../../src/world/creatures/celebrations'
 import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { newCreaturePose } from '../../src/world/creatures/pose'
@@ -51,12 +53,43 @@ describe('Glacial camp contact shadows', () => {
     } finally { fire.dispose(); camp.dispose(); holiday.dispose() }
   })
 
+  it('follows each of Rey’s boots and leaves no prints behind on takeoff or board deployment', () => {
+    const scene = new THREE.Scene(), object = new THREE.Group()
+    const leftLeg = { ankle: new THREE.Group() }, rightLeg = { ankle: new THREE.Group() }
+    object.add(leftLeg.ankle, rightLeg.ankle)
+    object.position.set(2, -REY_SCULPT_SOLE_Y, 2)
+    scene.add(object)
+    const rey = { object, kind: 'rey', zorb: { active: false }, rig: { leftLeg, rightLeg }, isHoverboarding: false }
+    const family = { plans: { gathering: { hearth: { x: 0, y: 0, z: 0 }, approach: { x: 0, z: 1 } } } } as unknown as GlacialResidentsHandle
+    const sheet = createContactShadows(() => 0, undefined, family, scene, 1024)
+    sheet.rebuild([])
+    const fixed = sheet.mesh.geometry.drawRange.count
+    const draw = () => {
+      sheet.update(0, 0, 10, 1, 2)
+      return sheet.mesh.geometry.drawRange.count - fixed
+    }
+    const visitor = rey as unknown as Vehicle
+    activeVehicles.add(visitor)
+    try {
+      const both = draw()
+      leftLeg.ankle.position.y += 1
+      const one = draw()
+      expect(one).toBeGreaterThan(0)
+      expect(one).toBeLessThan(both)
+      rey.isHoverboarding = true
+      expect(draw()).toBe(0)
+      rey.isHoverboarding = false
+      object.position.y += 2
+      expect(draw()).toBe(0)
+    } finally { activeVehicles.delete(visitor); sheet.dispose() }
+  })
+
   it('moves planted feet across a seam on the same sloped sheet, then lifts them without repainting it', () => {
     const pose = newCreaturePose(1), foot = pose.feet[0]
     const hearth = { x: 511, y: 12, z: 0 }, approach = { x: 1, z: 0 }
     const family = { plans: { gathering: { hearth, approach } },
-      visitYetiFeet(visit) { visit(pose, 1) },
-    } as GlacialResidentsHandle
+      visitYetiFeet(visit: (p: typeof pose, scale: number) => void) { visit(pose, 1) },
+    } as unknown as GlacialResidentsHandle
     const sheet = createContactShadows(ground, {
       hearth, approach, cell: 2, heightAt: (x, z) => 12 + ground(-z, x + 513),
       patchAt: () => true,
