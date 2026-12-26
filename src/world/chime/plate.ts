@@ -85,15 +85,11 @@ export class AshPlate {
   /** The grain count and figures the grain buffers were last filled for. */
   private filled = ''
 
-  /**
-   * `grainSeed` scatters this plate's loose ash its own way. `tilt` (radians) must be the lean the
-   * geometries were built with.
-   */
+  /** Each plate scatters its loose ash from its own seed. */
   constructor(
     private readonly look: ChimeLook,
     private readonly tuning: PlateTuning,
     geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry },
-    tilt: number,
     private readonly grainSeed: number,
   ) {
     this.from = this.to = figureFor(tuning, [])
@@ -107,9 +103,7 @@ export class AshPlate {
     this.near.receiveShadow = true
     this.far.visible = false
     this.grains.visible = false
-    // The grains lie in the plate's own leaning frame, above the ball joint.
     this.grains.position.set(0, PIVOT_HEIGHT, 0)
-    this.grains.rotation.x = Number.isFinite(tilt) ? tilt : 0
     // Over the glass in every sort: the plate is drawn, then its ash.
     this.near.renderOrder = this.far.renderOrder = 0
     this.grains.renderOrder = 1

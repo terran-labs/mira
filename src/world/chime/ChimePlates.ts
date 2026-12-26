@@ -27,10 +27,12 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
-import { FOOT, PIVOT_HEIGHT, PLATE_HALF, PLATE_RISE, PLATE_THICK, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
-import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlateTilt, chimePlates } from './params'
+import { chimeStage } from '../../audio/song/chimeStage'
+import { resonanceStones } from './stone'
+import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
+import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlates } from './params'
 import { AshPlate } from './plate'
-import { SITE_PLATES, chimeSites } from './sites'
+import { SITE_PLATES, SKIRT_DEPTH, TABLE_HEIGHT, chimeSites } from './sites'
 
 /** Metres within which a plate is drawn at all, drawn in full, and carries grains. */
 const DRAW_REACH = 420, NEAR_REACH = 70, GRAIN_REACH = 45
@@ -65,6 +67,7 @@ export class ChimePlates implements System {
   private geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry }[] = []
   private standing: Standing[] = []
   private words: number[][] = []
+  private court?: ReturnType<typeof resonanceStones>
   private size = 0
   private ownTime = 0
   private readonly byDistance: Standing[] = []
@@ -78,7 +81,7 @@ export class ChimePlates implements System {
     game.scene.add(this.root)
     this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.rebuild())
     this.unsubscribeParam = params.onChange((id) => {
-      if (id === chimePlates.def.id || id === chimePlateTilt.def.id) this.rebuild()
+      if (id === chimePlates.def.id) this.rebuild()
     })
     this.rebuild()
   }
@@ -94,39 +97,39 @@ export class ChimePlates implements System {
     const sites = chimeSites(data)
     if (!sites.length) return
     this.size = data.size
-    const tilt = (Math.min(45, Math.max(0, Number(chimePlateTilt.value) || 0)) * Math.PI) / 180
     // Kept across rebuilds: a host's change of setting must build no material in anybody's view.
     this.look ??= createChimeLook(true)
     // One poured edge for each place in a row, its own in every world.
     this.geometries = Array.from({ length: SITE_PLATES }, (_, i) => {
       const variant = (Math.abs(Math.round(data.seed)) % 97) * SITE_PLATES + i
-      return { near: buildPlateGeometry('near', tilt, variant), far: buildPlateGeometry('far', tilt, variant) }
+      return { near: buildPlateGeometry('near', variant), far: buildPlateGeometry('far', variant) }
     })
     const tuning = plateTuning(data.seed)
     const world: RAPIER.World | undefined = this.game.world
-    const yawQ = new THREE.Quaternion(), tiltQ = new THREE.Quaternion(), q = new THREE.Quaternion()
-    const up = new THREE.Vector3(0, 1, 0), across = new THREE.Vector3(1, 0, 0), centre = new THREE.Vector3()
     sites.forEach((site, s) => {
       this.words.push(wordFor(data.seed, s))
-      yawQ.setFromAxisAngle(up, site.yaw)
-      q.copy(yawQ).multiply(tiltQ.setFromAxisAngle(across, tilt))
       site.plates.forEach((at, index) => {
-        const plate = new AshPlate(this.look!, tuning, this.geometries[index], tilt, s * SITE_PLATES + index)
+        const plate = new AshPlate(this.look!, tuning, this.geometries[index], s * SITE_PLATES + index)
         plate.group.position.set(at.x, at.y, at.z)
         plate.group.rotation.y = site.yaw
+        plate.group.scale.set(at.radius / PLATE_HALF, 1, at.radius / PLATE_HALF)
         freezeMatrix(plate.group)
         this.root.add(plate.group)
         const colliders: RAPIER.Collider[] = []
         if (world) {
-          // The slab, leaning as it is drawn, and the foot under it.
-          centre.set(0, PLATE_RISE - PLATE_THICK * 0.5, 0).applyQuaternion(q)
-          colliders.push(world.createCollider(RAPIER.ColliderDesc.cuboid(PLATE_HALF * 0.95, PLATE_THICK * 0.5, PLATE_HALF * 0.95)
-            .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.4)
-            .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-            .setTranslation(at.x + centre.x, at.y + PIVOT_HEIGHT + centre.y, at.z + centre.z)))
-          colliders.push(world.createCollider(RAPIER.ColliderDesc.cylinder(FOOT.height * 0.5, FOOT.radius)
-            .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.4)
-            .setTranslation(at.x + Math.sin(site.yaw) * FOOT.forward, at.y + FOOT.height * 0.5, at.z + Math.cos(site.yaw) * FOOT.forward)))
+          // A single vertical wall from the buried skirt to the lip.
+          // No underside gap for a wheel to wedge into.
+          colliders.push(world.createCollider(RAPIER.ColliderDesc.cylinder((TABLE_HEIGHT + SKIRT_DEPTH)/2, at.radius)
+            .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.4)
+            .setTranslation(at.x, at.y + (TABLE_HEIGHT - SKIRT_DEPTH)/2, at.z)))
+        }
+        if (site.sanctuary && index === SITE_PLATES - 1) {
+          this.court = resonanceStones(site, ({ centre, turn, radius, height }) => {
+            if (world) colliders.push(world.createCollider(RAPIER.ColliderDesc.cylinder(height/2, radius)
+              .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.35)
+              .setRotation(turn).setTranslation(centre.x, centre.y, centre.z)))
+          })
+          this.root.add(this.court.group)
         }
         this.standing.push({ plate, x: at.x, y: at.y, z: at.z, site: s, index, near: false, distance: Infinity, said: NaN, colliders })
       })
@@ -135,6 +138,7 @@ export class ChimePlates implements System {
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.court) yield* this.court.meshes
     for (const s of this.standing) yield* s.plate.meshes()
   }
 
@@ -155,6 +159,8 @@ export class ChimePlates implements System {
     const now = room !== undefined && Number.isFinite(room) ? room : this.ownTime
     this.look.setFrame(Number(chimeGlow.value), now)
     const cam = this.game.camera.position
+    const choir = chimeStage.part?.choir
+    this.court?.update(cam, this.size, now, choir?.pulse ?? 0)
     const byDistance = this.byDistance
     byDistance.length = 0
     for (const s of this.standing) {
@@ -180,7 +186,17 @@ export class ChimePlates implements System {
       if (!s.plate.group.visible) continue
       wordSchedule(this.words[s.site], s.index, phase, this.schedule)
       // Told once a change, not once a frame.
-      const said = cycle * WORD_SECONDS + this.schedule.offset
+      let said = cycle * WORD_SECONDS + this.schedule.offset
+      if (choir && this.terrain.data && chimeSites(this.terrain.data)[s.site] === choir.site) {
+        if (s.index === SITE_PLATES - 1) {
+          const figure = choir.writing(now)
+          said = figure.at
+          if (said !== s.said) {
+            this.schedule.notes.length = 0
+            for (const hz of figure.notes) this.schedule.notes.push({ hz, gain: 1 })
+          }
+        } else if (this.schedule.notes.length) this.schedule.notes[0].hz = choir.chord[s.index]
+      }
       if (said !== s.said) {
         s.said = said
         s.plate.setNotes(this.schedule.notes, said)
@@ -200,6 +216,8 @@ export class ChimePlates implements System {
       }
       s.plate.dispose()
     }
+    this.court?.dispose()
+    this.court = undefined
     this.standing = []
     this.words = []
     this.byDistance.length = 0

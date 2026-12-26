@@ -1,4 +1,4 @@
-/** One singer beside the last plate of one word (#1095). */
+/** The caller and the singers gathered around the master ash drum. */
 import { Group, Vector3 } from 'three/webgpu'
 import { VISIT_FAR } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
@@ -8,7 +8,8 @@ import { ChimePart } from '../../../audio/song/chimeStage'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { chimePlates } from '../../chime/params'
 import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, type SingerPlace } from '../../chime/singer'
-import { singerPlace } from '../../chime/sites'
+import { Choir } from '../../chime/choir'
+import { chimeSites, singerPlace } from '../../chime/sites'
 import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
@@ -20,11 +21,12 @@ import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import type { Whereabouts } from '../meet'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
-import { chimeSteps } from './chime'
+import { chimeSteps, type Chime } from './chime'
 import { CHIME_NOTICE, chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
 
 /** Cue times are absolute seconds on the same clock as the writing. */
 export interface SingerHooks {
+  choir?: Choir
   seed?: number
   now?: () => number | undefined
   liquidHeightAt?: WorldFaunaContext['liquidHeightAt']
@@ -41,7 +43,11 @@ export const CHIME_CAST: CastFamily = {
   *create(ctx) {
     const place = singerPlace(ctx.data)
     if (!place) return { update() {}, dispose() {} }
-    return yield* mountChimeSteps(ctx.game, ctx.sampler, ctx.data.size, place, { seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt })
+    const site = chimeSites(ctx.data)[place.site]
+    const choir = new Choir(site, ctx.data.size, ctx.data.seed, place.site)
+    return yield* mountChimeSteps(ctx.game, ctx.sampler, ctx.data.size, place, {
+      seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt, choir,
+    })
   },
 }
 
@@ -54,11 +60,39 @@ export function mountChime(...from: Parameters<typeof mountChimeSteps>) {
 export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<WorldFaunaContext['sampler'],'heightAt'>,
   size: number, place: SingerPlace, hooks: SingerHooks = {}) {
   const {x,y,z,yaw,site} = place
-  const part = hooks.seed === undefined ? undefined : new ChimePart(hooks.seed, site)
+  const { choir } = hooks
+  const part = hooks.seed === undefined ? undefined : new ChimePart(hooks.seed, site, choir)
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const ground = (u: number,v: number) => sampler.heightAt(x+c*u+s*v,z-s*u+c*v)-y
   const mobile = resolvedQualityProfile() === 'mobile'
   const singer = yield* chimeSteps(mobile)
+  const ensemble: { actor: Chime; field: Group; ground: typeof ground }[] = []
+  // Cancel a partial world load without leaving any actors behind.
+  let built = false
+  try {
+    for (const seat of choir?.seats.slice(1) ?? []) {
+      const actor = yield* chimeSteps(mobile, seat.age)
+      const cos = Math.cos(seat.yaw), sin = Math.sin(seat.yaw)
+      const field = new Group()
+      field.position.set(seat.x,seat.y,seat.z)
+      field.rotation.y = actor.object.rotation.y = seat.yaw
+      actor.object.name = 'Chime ' + seat.age
+      actor.object.visible = false
+      ensemble.push({ actor, field, ground: (u,v) =>
+        sampler.heightAt(seat.x+cos*u+sin*v,seat.z-sin*u+cos*v)-seat.y })
+    }
+    built = true
+  } finally {
+    if (!built) {
+      singer.dispose()
+      for (const { actor } of ensemble) actor.dispose()
+    }
+  }
+  for (const { actor } of ensemble) {
+    game.scene.add(actor.object)
+    markStaticCurveTree(actor.object)
+    registerAcrossWater(actor.object, 'above')
+  }
   const { object, bones } = singer
   object.name = 'Chime by the ash word'
   object.rotation.y = yaw
@@ -72,9 +106,13 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
   const field = new Group(), tile = new Vector3()
   field.rotation.y = yaw
   field.visible = false
-  const guard = guardBodies(game, [{ root: field, bounds: singer.shieldBounds() }], size, mobile)
+  const guard = guardBodies(game, [
+    { root: field, bounds: singer.shieldBounds() },
+    ...ensemble.map(({actor, field}) => ({root: field, bounds: actor.shieldBounds()})),
+  ], size, mobile)
   function* warm() {
     yield* singer.warmMeshes(game.camera)
+    for (const {actor} of ensemble) yield* actor.warmMeshes(game.camera)
     yield* guard.warm()
   }
   const precompile = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
@@ -129,23 +167,41 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
     aboveLava = dry()
     const range = present() ? faunaRange.value : 0
     field.visible = range > 0
+    for (const member of ensemble) member.field.visible = field.visible
     field.position.set(liveX,floor,liveZ)
     tile.set(object.position.x-x,0,object.position.z-z)
     if (dt > 0 || !field.visible) guard.update(dt,seconds,vehicles,tile)
     // Carry the cue beyond even the longest visual range, without
     // solving bones for a singer that only the listener can hear.
     const inEarshot = range > 0 && distance < 240**2
-    if (inEarshot) part?.publish(liveX, floor + 2.6, liveZ, motion.cue)
+    const cue = choir && inEarshot ? choir.perform(room, vehicles, motion.cue) : motion.cue
+    if (inEarshot) part?.publish(liveX, floor + 2.6, liveZ, cue)
     else if (audible) part?.clear()
-    if (inEarshot || audible) hooks.voice?.(site,inEarshot ? motion.cue : undefined)
+    if (inEarshot || audible) hooks.voice?.(site,inEarshot ? cue : undefined)
     audible = inEarshot
     // Keep the lit crest past 60 m even at the smallest phone preset.
     object.visible = range > 0 && distance < Math.max(70,(mobile ? 70 : 120)*range)**2
-    if (!object.visible) return
+    if (!object.visible) {
+      for (const {actor} of ensemble) actor.object.visible = false
+      return
+    }
     const level = distance < ((mobile ? 4 : 6)*range)**2 ? 0
       : faunaDetail.value >= 1 && distance < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
     bones.root.visible = true
-    singer.pose('listen',level,room,ground,motion,distance)
+    const active = (i: number) => !choir || !cue || cue.plate === 3 || i === choir.seatFor(cue.plate,cue.noteAt)
+    singer.pose('listen',level,room,ground,choir ? { ...motion, cue: active(0) ? cue : undefined } : motion,distance)
+    for (const [i, member] of ensemble.entries()) {
+      const actor = member.actor, at = member.field.position
+      actor.object.position.copy(at).add(tile)
+      actor.object.visible = member.field.visible
+      const d = actor.object.position.distanceToSquared(eye)
+      const detail = d < ((mobile ? 4 : 6)*range)**2 ? 0
+        : faunaDetail.value >= 1 && d < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
+      actor.pose('listen', detail, room, member.ground, {
+        cue: active(i+1) ? cue : undefined, strides: 0, pace: 0, sideways: false,
+        listening: motion.listening, look: .2*Math.sin(room*(1+i*.17)+i),
+      }, d)
+    }
   }
   function dispose() {
     if (disposed) return
@@ -156,6 +212,11 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
     unmark()
     guard.dispose()
     game.remove(precompile)
+    for (const {actor} of ensemble) {
+      unregisterAcrossWater(actor.object)
+      actor.object.removeFromParent()
+      actor.dispose()
+    }
     unregisterAcrossWater(object)
     object.removeFromParent()
     singer.dispose()
