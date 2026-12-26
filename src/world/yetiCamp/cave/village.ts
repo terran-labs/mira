@@ -647,7 +647,7 @@ export function* interiorVillageSteps(
   exterior.name = 'Snow approach'
   if (heightAt && cavern.yetiSanctuary.snowApproach) {
     yield
-    const bank = new Camp(ground, 0, mobile, phase)
+    const bank = new Camp(ground, 2, mobile, phase)
     const lights = new GlowSurface()
     approachLanterns(bank, lights, cavern, heightAt, phase)
     const posts = new THREE.Mesh(bank.frame.geometry(), timber)
