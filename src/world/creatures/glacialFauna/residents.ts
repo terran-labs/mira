@@ -81,12 +81,15 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       original = false
       return false
     }
-    // A file approaching from behind can cut through the screens while
-    // catching up. Keep the open front and both sides, in vista order.
+    // A group waiting directly behind the camp can cut through the
+    // shelter when catching up. A diagonal approach has room to pass
+    // outside the screens if the file starts beyond the camp perimeter.
     for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
       const stop = yeti.group.stops[site.stop]
-      const forward = (stop.x - site.hearth.x) * site.approach.x + (stop.z - site.hearth.z) * site.approach.z
-      if (forward < -1e-6) continue
+      const dx = stop.x - site.hearth.x, dz = stop.z - site.hearth.z
+      const forward = dx * site.approach.x + dz * site.approach.z
+      const across = dx * site.approach.z - dz * site.approach.x
+      if (forward < 0 && Math.abs(across) < 9.5) continue
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
       seatFamily(site, world.ground)
