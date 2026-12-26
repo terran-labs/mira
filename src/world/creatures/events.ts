@@ -134,9 +134,7 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
     const trip = kind === CREATURE_VISIT
       ? planVisit(herd, member, seat, start, x, z, spare, undefined, parked)
       : planStepAside(herd, member, seat, start, x, z, spare)
-    if (trip && creatureTripFits({ kind, start, end: trip.end })) {
-      target.send({ plan: planKey, group, member, kind, start, x: toQuarters(trip.far.x), z: toQuarters(trip.far.z), who, end: trip.end })
-    }
+    if (trip) sendChosenTrip(target, planKey, group, kind, who, trip)
     return trip
   }
   // A visit tries shorter approaches where the ground will not allow the whole one, as planVisit
@@ -153,6 +151,15 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
       if (creatureTripFits({ kind, start, end: trip.end })) target.send({ ...e, end: trip.end })
       return trip
     }
+  }
+}
+
+/** Publish the stop already chosen. A long search must not run again
+ * on the proposing frame or use a different clock on a slower phone. */
+export function sendChosenTrip(target: CreatureRoom, plan: number, group: number, kind: number, who: number, trip: CreatureVisit) {
+  const { member, start, end, far } = trip
+  if (creatureTripFits({ kind, start, end })) {
+    target.send({ plan, group, member, kind, start, x: toQuarters(far.x), z: toQuarters(far.z), who, end })
   }
 }
 

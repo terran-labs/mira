@@ -12,10 +12,10 @@ import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { planCreatureSteps, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
-import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
+import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitSteps, advanceVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
-import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
-import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
+import { creatureRoom, followCreatureTrip, proposeCreatureTrip, sendChosenTrip, type CreatureTripState } from '../events'
+import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -743,6 +743,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
+  let thinking: {
+    began: number; since: number; offer: number; until: number; who: number
+    room: ReturnType<typeof creatureRoom>
+    search: ReturnType<typeof visitSteps>
+    answer?: ReturnType<typeof advanceVisit>
+  } | undefined
   const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
   const bounceOut = createShieldBounce()
   // Shared per-vehicle bounce cooldown across every animal so two adjacent creatures (such as
@@ -946,6 +952,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       if (!frozen) followCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,shown,deer)
       // The fawn is the curious one: it walks over to a person who has waited quietly nearby,
       // looks, and comes back to its place before the family moves on.
+      if (!frozen && index === 1 && (deer.trip || pose.moving)) thinking = undefined
       let visiting = -1
       if (deer.trip) {
         visiting = visitPose(plan.groups[0],deer.trip,shown,land,pose)
@@ -956,28 +963,41 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
           if (shown < firstStep + 1.5) emitCreatureSound(CREATURE_SOUND_HOOVES, pose.x, pose.y, pose.z)
         }
         if (!frozen && shown >= deer.trip.end) { deer.tripEnd = deer.trip.end; deer.trip = undefined }
-      } else if (!frozen && index === 1 && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
-        const spare = creatureStanding(plan,0,index,shown,standing)-3
+      } else if (!frozen && index === 1 && !pose.moving && pose.since > .5 && shown + 1.5 > (deer.settled ?? 0)) {
+        // Use the last part of the visitor's quiet wait to consider the
+        // routes. Freeze the start, target and hoof prints across frames.
         let guest: WorldPerson | undefined, best = VISIT_FAR
-        if (spare > 9) for (const person of people) {
+        for (const person of people) {
           if (!Number.isFinite(person.x + person.z)) continue
-          const d = distW(standing.x,standing.z,person.x,person.z)
+          const d = distW(pose.x,pose.z,person.x,person.z)
           if (agreeing && !agreeing.speaksFor(person.id)) continue
-          if (d > VISIT_NEAR && d < best && simTime-(calm.get(person.id)?.since ?? simTime) > 3) { best = d; guest = person }
+          if (d > VISIT_NEAR && d < best && simTime-(calm.get(person.id)?.since ?? simTime) > 1.5) { best = d; guest = person }
         }
-        if (guest) {
-          const gx = standing.x + dxW(standing.x, guest.x), gz = standing.z + dxW(standing.z, guest.z)
-          // Planning searches the ground, so it is not repeated every frame: one visit per stop,
-          // and a few seconds before trying again when the ground would not allow one. In a room
-          // the visit is proposed instead, and plays only once the room's record comes back.
-          let planned: boolean
-          if (agreeing) planned = Boolean(proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_VISIT,shown,gx,gz,guest.id))
-          else {
-            deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,gx,gz,spare)
-            deer.visitor = guest.id
-            planned = Boolean(deer.trip)
+        if (!guest) thinking = undefined
+        else {
+          const since = calm.get(guest.id)!.since
+          if (thinking && (guest.id !== thinking.who || since !== thinking.since || thinking.room !== agreeing
+            || shown < thinking.began || shown > thinking.offer + .5)) thinking = undefined
+          if (!thinking) {
+            const offer = Math.ceil((shown + 1.5)*2)/2
+            const start = offer + (agreeing ? CREATURE_EVENT_LEAD : 0)
+            const spare = creatureStanding(plan,0,index,start,standing) - 3
+            if (spare > 9) {
+              const gx = standing.x + dxW(standing.x, guest.x), gz = standing.z + dxW(standing.z, guest.z)
+              thinking = { began: shown, since, offer, who: guest.id, room: agreeing, until: start + spare,
+                search: visitSteps(plan.groups[0], index, { ...standing }, start, gx, gz, spare) }
+            }
           }
-          deer.settled = planned ? shown+spare : shown+4
+          if (thinking) {
+            if (!thinking.answer?.done) thinking.answer = advanceVisit(thinking.search)
+            if (thinking.answer.done && shown >= thinking.offer && simTime - since > 3 && pose.since > 2) {
+              const trip = thinking.answer.value
+              if (trip && agreeing) sendChosenTrip(agreeing, CREATURE_PLANS.sierraDeer, 0, CREATURE_VISIT, guest.id, trip)
+              else if (trip) { deer.trip = trip; deer.visitor = guest.id }
+              deer.settled = trip ? thinking.until : thinking.offer + 4
+              thinking = undefined
+            }
+          }
         }
       }
       // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no

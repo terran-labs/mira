@@ -12,6 +12,7 @@
  * It is curiosity, never alarm: the animal walks at its ordinary pace, stops well short of the
  * person and is in no hurry to leave. Nothing here can make an animal run.
  */
+import { drain } from '../../core/sliced'
 import { bodiesOverlap, legDistance, legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath, type MemberSpec } from './plan'
 import {
   ASIDE_WALK, ASIDE_WALK_PER_SCALE, CREATURE_ASIDE, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_FAR, VISIT_KEEPS, VISIT_NEAR,
@@ -91,17 +92,24 @@ export function arriveFacing(path: CreaturePath, spec: MemberSpec, seat: Creatur
 export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
   tx: number, tz: number, rest: number, least: number, spare: number, gaze: boolean,
   timetable: CreatureSeat[] = []): CreatureVisit | undefined {
+  return drain(tripSteps(group, index, home, start, tx, tz, rest, least, spare, gaze, timetable))
+}
+
+function* tripSteps(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
+  tx: number, tz: number, rest: number, least: number, spare: number, gaze: boolean,
+  timetable: CreatureSeat[]): Generator<void, CreatureVisit | undefined> {
   // A record carries the chosen stop and clock. Rebuild the same curve
   // and wait from those two alone, including for a late arrival.
   for (const bend of group.tripNeighbours ? [0, 1, -1] : [0]) {
-    const trip = excursion(group, index, home, start, tx, tz, rest, least, spare, gaze, bend, timetable)
+    if (group.tripNeighbours) yield
+    const trip = yield* excursion(group, index, home, start, tx, tz, rest, least, spare, gaze, bend, timetable)
     if (trip) return trip
   }
 }
 
-function excursion(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
+function* excursion(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
   tx: number, tz: number, rest: number, least: number, spare: number, gaze: boolean, bend: number,
-  timetable: CreatureSeat[]): CreatureVisit | undefined {
+  timetable: CreatureSeat[]): Generator<void, CreatureVisit | undefined> {
   const member = group.members[index], spec = member.spec, scale = spec.scale
   // Turn on the existing prints first. A walking turn in a resting
   // herd can take the fawn into a parent before it faces the gap.
@@ -121,8 +129,10 @@ function excursion(group: CreatureGroup, index: number, home: CreatureSeat, star
   const outPath = sideTrip(group, index, home.x, home.z, launch.hx, launch.hz, tx, tz, Infinity, via)
   if (!outPath) return
   const far = pathSeat(outPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
+  if (group.tripNeighbours) yield
   const backPath = sideTrip(group, index, far.x, far.z, far.hx, far.hz, home.x, home.z, Infinity, via)
   if (!backPath) return
+  if (group.tripNeighbours) yield
   const returned = pathSeat(backPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
   const out = legOn(outPath, gait, scale, pace, 0), back = legOn(backPath, gait, scale, pace, 0)
   const face = arriveFacing(backPath, spec, home, returned)
@@ -137,19 +147,19 @@ function excursion(group: CreatureGroup, index: number, home: CreatureSeat, star
     trip.halt = { leg: turn, into: 0, from: trip.home }
     trip.home = launch
   }
-  if (!group.tripNeighbours || tripFits(group, group.tripNeighbours, trip, timetable)) return trip
+  if (!group.tripNeighbours || (yield* tripFits(group, group.tripNeighbours, trip, timetable))) return trip
   if (gaze && spare - moving >= least + 2) {
     trip.delay = 2
     trip.hold = Math.min(rest, spare - moving - trip.delay)
     trip.end = start + trip.delay + moving + trip.hold
-    if (tripFits(group, group.tripNeighbours, trip, timetable)) return trip
+    if (yield* tripFits(group, group.tripNeighbours, trip, timetable)) return trip
   }
 }
 
 /** Check both walks and the entire stop. The others can arrive or leave
  * during the visit. Use their timetables, even for a visitor joining late
  * or a family out of view. A blocked walk tries a shorter visit or waits. */
-function tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: CreatureVisit, timetable: CreatureSeat[]): boolean {
+function* tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: CreatureVisit, timetable: CreatureSeat[]): Generator<void, boolean> {
   const visitor = herd.members[trip.member].spec
   const a = { ...trip.home }
   const launch = trip.halt?.leg, off = launch ? span(launch) : 0
@@ -160,6 +170,7 @@ function tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: Creature
   const departure = trip.start + (trip.delay ?? 0)
   const stride = herd.members.length + neighbours.members.length
   for (let i = 0; i <= Math.ceil((trip.end - departure) * 10); i++) {
+    if (i % 16 === 0) yield
     const elapsed = Math.min(i / 10, trip.end - departure)
     const turning = trip.face && elapsed >= home
     const leg = turning ? trip.face! : elapsed < off ? launch! : elapsed < left ? trip.out : trip.back
@@ -196,6 +207,13 @@ function tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: Creature
  */
 export function planVisit(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
   px: number, pz: number, spare: number, opts?: VisitOptions, parked?: VisitParked): CreatureVisit | undefined {
+  return drain(visitSteps(group, index, home, start, px, pz, spare, opts, parked))
+}
+
+/** The same search, paused between walks and short stretches of the
+ * timetable. No clock reading or live position enters the decision. */
+export function* visitSteps(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
+  px: number, pz: number, spare: number, opts?: VisitOptions, parked?: VisitParked): Generator<void, CreatureVisit | undefined> {
   const timetable: CreatureSeat[] = []
   const rest = opts?.rest ?? VISIT_TRIP.rest
   const least = opts?.least ?? VISIT_TRIP.least
@@ -209,7 +227,7 @@ export function planVisit(group: CreatureGroup, index: number, home: CreatureSea
     // Beside the nose first; straight at the person, as before, where the ground there will not have it.
     const beside = parked && visitTarget(group, index, home, px, pz, share, opts, parked)
     for (const target of beside && (beside[0] !== straight[0] || beside[1] !== straight[1]) ? [beside, straight] : [straight]) {
-      const trip = planTrip(group, index, home, start, target[0], target[1], rest, least, spare, VISIT_TRIP.gaze, timetable)
+      const trip = yield* tripSteps(group, index, home, start, target[0], target[1], rest, least, spare, VISIT_TRIP.gaze, timetable)
       if (trip) return trip
     }
   }
@@ -229,10 +247,19 @@ export function planVisit(group: CreatureGroup, index: number, home: CreatureSea
     for (const side of [1, -1]) {
       const x = quarter(px + (dx*along - side*dz*across) / d)
       const z = quarter(pz + (dz*along + side*dx*across) / d)
-      const trip = planTrip(group, index, home, start, x, z, rest, least, spare, VISIT_TRIP.gaze, timetable)
+      const trip = yield* tripSteps(group, index, home, start, x, z, rest, least, spare, VISIT_TRIP.gaze, timetable)
       if (trip) return trip
     }
   }
+}
+
+/** Only the amount of work done this frame depends on the machine.
+ * Leave room in the millisecond for the last piece to finish. */
+export function advanceVisit(search: ReturnType<typeof visitSteps>) {
+  const until = performance.now() + .25
+  let step = search.next()
+  while (!step.done && performance.now() < until) step = search.next()
+  return step
 }
 
 /**
