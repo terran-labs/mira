@@ -68,8 +68,7 @@ const rows: Record<number, Offset[]> = {
 
 function* walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: Meadow, allowPartial: boolean,
   report?: (reason: string) => void) {
-  const grid = campGrid(group, site)
-  if (!grid || group.members.some(m => !m.legs.length)) return
+  if (!group.grid || group.members.some(m => !m.legs.length)) return
   const { hearth: h, approach: a, seats } = site
   const camp = group.stops.length
   const choose = meadowTrails(h, size, meadow)
@@ -85,16 +84,17 @@ function* walks(group: CreatureGroup, site: YetiGathering, size: number, meadow:
     const point = (u: number, v: number) => ({ x: h.x + sign*u*a.z + v*a.x, z: h.z + v*a.z - sign*u*a.x })
     const approach = [seat, ...rows[i].map(([u,v]) => point(u,v)), point(2.52, 4.35), point(2.4, 6.95), point(4.55, 8.55)]
     const body = species.radius * scale
+    const { n, cell, corner, clearance, clearPath } = group.grid!
+    const onGrid = (px: number, pz: number) => {
+      // Beyond the entrance keep the curve outside the lamps and present hut.
+      const dx = px-h.x, dz = pz-h.z
+      if (dx*dx+dz*dz < 12*12 && Math.abs(dx*a.z-dz*a.x) > 5 && dx*a.x+dz*a.z < 8) return false
+      const x = Math.floor((px-corner[0])/cell), z = Math.floor((pz-corner[1])/cell)
+      return x >= 0 && z >= 0 && x < n && z < n && clearance[z*n+x] >= body
+    }
     const safe = (p: CreaturePath) => {
-      const { n, cell, corner, clearance, clearPath } = group.grid!
       let previous = 0
       for (let k = 0; k < p.n; k++) {
-        // Beyond the entrance keep the curve outside the lamps and the
-        // present hut even when the plant lies behind the camp.
-        const dx = p.x[k]-h.x, dz = p.z[k]-h.z
-        if (dx*dx+dz*dz < 12*12 && Math.abs(dx*a.z-dz*a.x) > 5 && dx*a.x+dz*a.z < 8) return false
-        const x = Math.floor((p.x[k]-corner[0])/cell), z = Math.floor((p.z[k]-corner[1])/cell)
-        if (x < 0 || z < 0 || x >= n || z >= n || clearance[z*n+x] < body) return false
         const height = ground(p.x[k], p.z[k])
         if (k && Math.abs(height-previous) > YETI_MAX_SLOPE*p.ds) return false
         previous = height
@@ -102,7 +102,7 @@ function* walks(group: CreatureGroup, site: YetiGathering, size: number, meadow:
       if (clearPath && !clearPath(p, body)) return false
       return misses(p, point(4.98, 5.94), coatRadius(i) + .34) && misses(p, site.parking, 3.3 + body)
     }
-    const trail = yield* choose(i, approach, species.turnRadius * scale, safe)
+    const trail = yield* choose(i, approach, species.turnRadius * scale, onGrid, safe)
     if (!trail) {
       report?.('Blocked approach for ' + i)
       if (!allowPartial) return
@@ -141,7 +141,9 @@ function* walks(group: CreatureGroup, site: YetiGathering, size: number, meadow:
     }
     home.delete(i)
   }
-  return { routes: routes.filter(r => !home.has(r.i)), grid }
+  const routesOut = routes.filter(r => !home.has(r.i))
+  if (!routesOut.length || (!allowPartial && routesOut.length < file.length)) return
+  return { routes: routesOut, grid: campGrid(group, site) }
 }
 
 function shifted(leg: CreatureLeg, offset: number): CreatureLeg {
@@ -223,7 +225,7 @@ export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: n
   meadow: Meadow = { plants: [], ground: () => 0, seed: site.seed }, allowPartial = false) {
   const { group } = home
   const planned = yield* walks(group, site, size, meadow, allowPartial, report)
-  if (!planned?.routes.length || (!allowPartial && planned.routes.length < file.length)) return
+  if (!planned) return
   const { routes, grid } = planned
   const cycle = group.cycle, phase = group.phase
   group.grid = grid

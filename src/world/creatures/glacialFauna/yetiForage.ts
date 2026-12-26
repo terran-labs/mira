@@ -15,7 +15,8 @@ export interface Meadow {
 
 // Round the corners, then resample by distance so legOn and the feet
 // agree on how far the body has walked even in the bend by the fire.
-function track(points: Point[], blocked: (p: Point) => boolean): CreaturePath | undefined {
+function track(points: Point[], blocked: (p: Point) => boolean,
+  passable: (x: number, z: number) => boolean, h: Point, turn: number): CreaturePath | undefined {
   for (let pass = 0; pass < 3; pass++) {
     const curve = [points[0]]
     for (let i = 1; i < points.length; i++) {
@@ -34,6 +35,14 @@ function track(points: Point[], blocked: (p: Point) => boolean): CreaturePath | 
     distance.push(distance[i - 1] + Math.hypot(b.x-a.x, b.z-a.z))
   }
   const length = distance[distance.length - 1], n = 1 + Math.ceil(length / .05), ds = length / (n - 1)
+  // Probe the exact same samples as the fine curve. A coarse miss
+  // proves the trail is blocked. A pass still needs the full check.
+  for (let i = 0, k = 1; i < n; i += 12) {
+    const d = Math.min(length, i * ds)
+    while (distance[k] < d) k++
+    const a = points[k - 1], b = points[k], t = (d-distance[k-1])/(distance[k]-distance[k-1])
+    if (!passable(a.x + (b.x-a.x)*t, a.z + (b.z-a.z)*t)) return
+  }
   const x = new Float64Array(n), z = new Float64Array(n), hx = new Float64Array(n), hz = new Float64Array(n)
   for (let i = 0, k = 1; i < n; i++) {
     const d = Math.min(length, i * ds)
@@ -47,6 +56,10 @@ function track(points: Point[], blocked: (p: Point) => boolean): CreaturePath | 
     const dx = x[r]-x[l], dz = z[r]-z[l], d = Math.hypot(dx, dz)
     hx[i] = dx / d
     hz[i] = dz / d
+    // Preserve the turns inside the surveyed camp. Outside, reject
+    // bends tighter than this walker's turning circle.
+    if (i >= 6 && (x[i]-h.x)**2 + (z[i]-h.z)**2 > 10**2 &&
+      (hx[i]-hx[i-6])**2 + (hz[i]-hz[i-6])**2 > (6*ds/turn)**2) return
   }
   return { n, x, z, hx, hz, length, ds, u: new Float64Array(n) }
 }
@@ -69,7 +82,7 @@ export function misses(path: Pick<CreaturePath, 'x' | 'z'> & { ds?: number }, p:
 }
 
 function part(path: CreaturePath, first: number, last: number): CreaturePath {
-  const { x, z, hx, hz, ds } = path
+  const { x, z, ds } = path
   const n = last - first + 1
   return { n, length: ds*(n-1), ds, u: new Float64Array(n),
     x: x.slice(first, last+1), z: z.slice(first, last+1),
@@ -109,7 +122,8 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
     if (dx*dx + dz*dz < 65**2) plants.push({ ...p, x: h.x + dx, z: h.z + dz })
   }
   const chosen: Route[] = []
-  return function* choose(i: number, approach: Point[], turn: number, safe: (path: CreaturePath) => boolean) {
+  return function* choose(i: number, approach: Point[], turn: number, onGrid: (x: number, z: number) => boolean,
+    safe: (path: CreaturePath) => boolean) {
     const radius = coatRadius(i)
     const gate = approach.at(-1)!, before = approach.at(-2)!
     const dir = Math.atan2(gate.z-before.z, gate.x-before.x)
@@ -121,6 +135,7 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
       }
       return false
     }
+    const passable = (x: number, z: number) => onGrid(x, z) && !glacialFissure(x, z, size, phases)
     const goals: Goal[] = []
     for (const p of plants) {
       if (p.trunkRadius) continue
@@ -173,7 +188,7 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
           const sweep = Math.sign(dx*hz - dz*hx) * 5
           route.push({ x: near.x - hx*2 + hz*sweep, z: near.z - hz*2 - hx*sweep })
         }
-        const path = track([...approach, ...route, near, goal], blocked)
+        const path = track([...approach, ...route, near, goal], blocked, passable, h, turn)
         if (!path) continue
         yield
         if (!clear(path) || !safe(path)) continue
@@ -189,12 +204,8 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
         chosen.some(r => !misses(path, r.goal, r.radius + radius))) return false
       const { x, z, hx, hz, ds } = path
       for (let k = 0; k < path.n; k++) {
-        if (glacialFissure(x[k], z[k], size, phases)) return false
+        if (k % 12 && !passable(x[k], z[k])) return false
         if ((k % 8 === 0 || k === path.n-1) && meadow.clear && !meadow.clear(x[k], z[k], radius + 4*ds)) return false
-        // Preserve the turns inside the surveyed camp. Outside, reject
-        // bends tighter than this walker's turning circle.
-        if (k >= 6 && (x[k]-h.x)**2 + (z[k]-h.z)**2 > 10**2 &&
-          (hx[k]-hx[k-6])**2 + (hz[k]-hz[k-6])**2 > (6*ds/turn)**2) return false
       }
       return true
     }
