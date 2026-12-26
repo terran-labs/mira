@@ -124,6 +124,13 @@ const HUB_Y = OMEGA.groundY + OMEGA.wheelRadius
 const G0 = 9.81
 /** The suspension, the brush and the hub motors: the shared chassis's (src/vehicles/chassis/), as the first truck had them. */
 const SUSPENSION = DEFAULT_SUSPENSION
+/** Start damping above the normal wheel load, reaching full strength at the spring limit. */
+const LANDING_LOAD = 1.5
+/** At full compression dissipate about half the pitch rate per physics step. */
+const LANDING_DAMPING = 26
+/** Static bumper grip for rocking off a prop. The front skid slides at driving speed. */
+const SKID_GRIP = 0.35
+const PROP_SPEED = 3
 const BRUSH = DEFAULT_BRUSH
 const MOTOR = DEFAULT_MOTOR
 /** A ray that hits something steeper than this (the up axis's share of the normal) has found a wall, not ground. */
@@ -272,6 +279,8 @@ export class Omega extends Vehicle {
   lift: number
   private readonly chassis: RAPIER.Collider
   private readonly spare: RAPIER.Collider
+  private readonly frontSkid: RAPIER.Collider
+  private skidGrip = SKID_GRIP
   private readonly massUnits: number
   private readonly comLocal: { x: number; y: number; z: number }
   /** Wheel and climb rays: a tyre's samples (or a pod's fore and aft) in slots 0 to 6, the climb probe in CLIMB_SLOT. */
@@ -388,17 +397,18 @@ export class Omega extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
-    for (const wedge of omegaSkidWedges(extra)) {
-      game.world.createCollider(
-        RAPIER.ColliderDesc.convexHull(wedge)!
-          .setDensity(0)
-          .setFriction(0.35)
-          .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-          .setRestitution(0.15)
-          .setCollisionGroups(Vehicle.chassisGroups()),
-        this.body,
-      )
-    }
+    const [front, rear] = omegaSkidWedges(extra)
+    const addSkid = (wedge: Float32Array, bounce: number) => game.world.createCollider(
+      RAPIER.ColliderDesc.convexHull(wedge)!
+        .setDensity(0)
+        .setFriction(SKID_GRIP)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+        .setRestitution(bounce)
+        .setCollisionGroups(Vehicle.chassisGroups()),
+      this.body,
+    )
+    this.frontSkid = addSkid(front, 0)
+    addSkid(rear, 0.15)
     const spareSpec = omegaSpareCollider(extra)
     this.spare = game.world.createCollider(
       RAPIER.ColliderDesc.cuboid(spareSpec.half[0], spareSpec.half[1], spareSpec.half[2])
@@ -773,6 +783,14 @@ export class Omega extends Vehicle {
     const grip = omegaGrip.value * build.grip
     const horizSpeedSq = vx * vx + vz * vz
     const horizSpeed = Math.sqrt(horizSpeedSq)
+    // Keep the bumper planted while propped (#642). As the truck picks up speed
+    // the nose can slide over a bank like the Buggy's skid. Ignore vertical falls.
+    const glide = clamp((horizSpeed - PROP_SPEED) / PROP_SPEED, 0, 1)
+    const skidGrip = SKID_GRIP * (1 - glide)
+    if (skidGrip !== this.skidGrip) {
+      this.frontSkid.setFriction(skidGrip)
+      this.skidGrip = skidGrip
+    }
     const brakes = this.input.brakes
     const rawThrottle = Math.abs(this.input.y) > DEADZONE ? this.input.y : 0
     const throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
@@ -885,7 +903,7 @@ export class Omega extends Vehicle {
 
     const sideClimbing = !pods && (this.omniTireContacts > 0 || this.omniContactHold > 0)
     const suspGroundMin = pods ? GROUND_MIN : omniSuspensionGroundMin(GROUND_MIN, sideClimbing)
-    let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
+    let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0, peakLoad = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
       const groundYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, STEER), -trackMaxYaw, trackMaxYaw) * (wheel.front ? driftFront : 1)
@@ -1014,6 +1032,7 @@ export class Omega extends Vehicle {
         ? suspensionLoad(squeeze, travel, vN, RATES, share, radius, dt, SUSPENSION)
         : droopLoad(-squeeze, droop, share, G0)
       this.load[i] = support
+      peakLoad = Math.max(peakLoad, support)
       if (squeeze > travel) bump = Math.max(bump, Math.min(1, (squeeze - travel) * 6))
 
       // The tyre (chassis brushForce). Sideways it is always a brush; along itself it drives, creeps, drifts, coasts or holds.
@@ -1082,6 +1101,20 @@ export class Omega extends Vehicle {
       if (driftForceProbe) driftForceProbe(wheel.front, gx, gz, FWD.x * along, FWD.z * along)
       fx += gx; fy += gy; fz += gz
       tx += arm.y * gz - arm.z * gy; ty += arm.z * gx - arm.x * gz; tz += arm.x * gy - arm.y * gx
+    }
+    // A hard landing can bounce the tail off its stops and tip the truck over
+    // its nose, or sideways if one wheel takes the hit (#1369). Dampen pitch
+    // and roll in the truck's frame, leaving yaw, flight and recovery alone.
+    if (driven && grounded && glide > 0 && r11 > OMNI_SUSPENSION_HANDOFF) {
+      const load = peakLoad / (share * G0)
+      const compression = Math.max(bump, clamp((load - LANDING_LOAD) / (SUSPENSION.loadMax - LANDING_LOAD), 0, 1))
+      const damping = glide * compression * Math.min(LANDING_DAMPING, 1 / dt)
+      const pitch = (avx * r00 + avy * r10 + avz * r20) * this.inertia.x * damping
+      // Half as much in roll lets one tire settle without catching the opposite skid corner.
+      const roll = (avx * r02 + avy * r12 + avz * r22) * this.inertia.z * damping * 0.5
+      tx -= r00 * pitch + r02 * roll
+      ty -= r10 * pitch + r12 * roll
+      tz -= r20 * pitch + r22 * roll
     }
     this.wheelsGrounded = grounded
     this.landedThisStep = wasAirborne && grounded > 0
@@ -1225,7 +1258,7 @@ export class Omega extends Vehicle {
       || (noseY < -PITCH_TUNE.fadeTo && frontGrounded === 0)
       || (pitchSin > 0.64 && grounded <= 2)
     let endResting = false
-    if (human && !inLiquid && grounded < n && proppedEnd && horizSpeed < 3.0 && Math.abs(vy) < 3.0) {
+    if (human && !inLiquid && grounded < n && proppedEnd && horizSpeed < PROP_SPEED && Math.abs(vy) < PROP_SPEED) {
       const endZ = noseY > 0 ? 2.5 + (this.build.is6x6 ? 1.05 : 0) : -2.5
       const endY = -0.42
       const ex = p.x + r01 * endY + r02 * endZ
