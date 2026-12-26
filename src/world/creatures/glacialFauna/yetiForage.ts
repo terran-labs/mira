@@ -106,7 +106,7 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
         const hx = Math.cos(angle + side * .36), hz = Math.sin(angle + side * .36)
         const reach = p.reach + radius + .07
         const x = p.x - hx*reach, z = p.z - hz*reach
-        const score = d + Math.abs(side)*2
+        const score = Math.abs(d - 17) + Math.abs(side)*2
         goals.push({ x, z, hx, hz, score })
       }
     }
@@ -137,7 +137,9 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
         // Start the private walk as soon as it has cleared every earlier
         // path. The shared part remains under the one-at-a-time timetable.
         for (const share of [.68, .45, .22, 0]) {
-          const split = path.n - 1 - Math.floor(d*share/path.ds)
+          const privateLength = Math.min(d*share, Math.max(0, d-5))
+          const split = path.n - 1 - Math.floor(privateLength/path.ds)
+          if (share && privateLength < 1.4) continue
           if (chosen.some(r => !separate(path, split, r.path, radius + r.radius))) continue
           chosen.push({ path, radius, split })
           return { back: part(path, 0, split), forage: share ? part(path, split, path.n-1) : undefined }

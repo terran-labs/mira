@@ -66,7 +66,7 @@ const rows: Record<number, Offset[]> = {
   8: [],
 }
 
-function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: Meadow,
+function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: Meadow, allowPartial: boolean,
   report?: (reason: string) => void) {
   const grid = campGrid(group, site)
   if (!grid || group.members.some(m => !m.legs.length)) return
@@ -74,7 +74,9 @@ function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: 
   const camp = group.stops.length
   const choose = meadowTrails(h, size, meadow)
   const { ground } = meadow
+  let blocked = false
   const routes = file.flatMap(i => {
+    if (blocked && !allowPartial) return []
     const { spec } = group.members[i], seat = seats[i]
     const { scale, species } = spec, gait = scale < .8 ? species.fast : species.walk
     const speed = Math.min(.84, gait.speed * scale)
@@ -94,7 +96,7 @@ function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: 
       return misses(p, site.parking, 3.3 + body)
     }
     const trail = choose(i, approach, species.turnRadius * scale, safe)
-    if (!trail) { report?.('Blocked approach for ' + i); return [] }
+    if (!trail) { blocked = true; report?.('Blocked approach for ' + i); return [] }
     const path = trail.back, wait = end(path)
     const back = leg(path, site.stop), into = leg(reverse(path), camp)
     const face = turnOnSpot(spec, seat.x, seat.z, -path.hx[0], -path.hz[0], seat.hx, seat.hz, camp)
@@ -192,7 +194,7 @@ export function localRound(home: ResidentHome, site: YetiGathering, size: number
 export function campRound(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void,
   meadow: Meadow = { plants: [], ground: () => 0, seed: site.seed }, allowPartial = false) {
   const { group } = home
-  const planned = walks(group, site, size, meadow, report)
+  const planned = walks(group, site, size, meadow, allowPartial, report)
   if (!planned?.routes.length || (!allowPartial && planned.routes.length < file.length)) return
   const { routes, grid } = planned
   const cycle = group.cycle, phase = group.phase
