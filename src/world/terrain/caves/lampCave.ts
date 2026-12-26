@@ -14,8 +14,9 @@
  */
 import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainData } from '../generate'
-import { FLOOR_LIFT, centreline, floorAt, planDistance, toLocal, type CavernPlacement } from './cavernShape'
+import { FLOOR_LIFT, centreline, floorAt, planDistance, rockField, toLocal, type CavernPlacement, type RockSample } from './cavernShape'
 import { realHoleState, surfaceField, terrainSurfaceAt } from './realHoles'
+import { ICE_EDGE_FAR } from '../lampIce'
 
 /** The cave a lamp is in or shines into, for one lamp until the next `find`. */
 export interface LampCave {
@@ -25,8 +26,22 @@ export interface LampCave {
   readonly floorAt: (x: number, z: number) => number
   /** Share of the lamp's light that gets to the floor, 0 to 1: all of it from inside, what the mouth lets through from outside. */
   readonly floorShare: (x: number, z: number) => number
+  /** Share of the lamp's light that passes through the mouth opening (0 to 1), without the binary floor-above-hill cutoff (#1254). */
+  readonly mouthShare: (x: number, z: number) => number
   /** Share of the hill's own surface that is there to be lit: 0 where the mouth is cut out of it. */
   readonly groundShare: (x: number, z: number) => number
+  /**
+   * Continuous signed distance (m) to the hill's mouth cut (#1254): positive on solid ground
+   * outside the opening, zero on the exact HoleSkin cut contour, negative inside the opening.
+   * Returns ICE_EDGE_FAR well away from the mouth cut.
+   */
+  readonly groundEdge: (x: number, z: number) => number
+  /**
+   * Continuous signed distance (m) inside the cave floor cover (#1254): hill minus floor near the
+   * mouth (positive inside where the hill covers the floor, zero on the mouth threshold, negative
+   * outside where the hill drops below floor level). Returns ICE_EDGE_FAR deep between the mouths.
+   */
+  readonly floorEdge: (x: number, z: number) => number
   /** The one ground a beam along the lamp's axis meets at a place: the floor, or `hill` where the light is still outside. */
   readonly beamGround: (x: number, z: number, hill: number) => number
 }
@@ -35,8 +50,18 @@ export interface LampCave {
 const MOUTH_EDGE = 2
 /** Further than this from a cavern's outline its mouth cuts nothing out of the hill. */
 const CUT_REACH = 3
+/** Extra margin around CUT_REACH so every 4 m pool cell straddling a mouth evaluates the continuous signed edge. */
+const CUT_EDGE_MARGIN = 8
+/**
+ * Smooth-min rounding width (m) used by `rockField` (`smoothMin(hill, cavity, 1.4)`): on a real-hole
+ * hill surface (`hill = 0`), the opening cut `surfaceField < 0` occurs iff `cavity < 1.4` and `h > floor`.
+ */
+const REAL_HOLE_BEVEL = 1.4
+/** Synthetic hill overburden (m) passed to `rockField` to read the unclipped `cavity` signed distance. */
+const CAVITY_OVERBURDEN = 12
 
 const at = { s: 0, t: 0 }
+const rockSample: RockSample = { value: 0, skin: 0 }
 
 export class LampCaves implements LampCave {
   sealed = false
@@ -83,7 +108,10 @@ export class LampCaves implements LampCave {
         if (planDistance(c, s, t) > 1 || y < floorAt(c, s) - 1 || y >= terrainSurfaceAt(data, wx, wz)) continue
         this.take(c, wx - x, wz - z, s, t, y)
         this.inside = true
-        this.sealed = Math.min(s - c.portal, exit - s) > reach
+        const dirAlong = dirX * c.dirX + dirZ * c.dirZ
+        const reachesEntry = s - c.portal <= reach && !(dirAlong > 0.6 && s - c.portal > 8)
+        const reachesExit = exit - s <= reach && !(dirAlong < -0.6 && exit - s > 8)
+        this.sealed = !reachesEntry && !reachesExit
         return this
       }
       const mouthS = s < c.portal ? c.portal : exit
@@ -137,12 +165,9 @@ export class LampCaves implements LampCave {
     return this.floor
   }
 
-  readonly floorShare = (x: number, z: number): number => {
+  readonly mouthShare = (x: number, z: number): number => {
     this.place(x, z)
     const s = this.s, t = this.t, floor = this.floor
-    // In front of a mouth the hill falls away under the floor's level: that ground is the hill's own.
-    // Between the mouths the hill stands over the whole floor.
-    if ((s < this.coverFrom || s > this.coverTo) && floor > terrainSurfaceAt(this.world.data, x + this.shiftX, z + this.shiftZ)) return 0
     const past = (s - this.mouthS) * this.inward
     if (this.inside || past <= 0) return 1
     // From outside, light reaches the floor only where its line passes through the mouth.
@@ -155,6 +180,22 @@ export class LampCaves implements LampCave {
     return 1 - e * e * (3 - 2 * e)
   }
 
+  readonly floorShare = (x: number, z: number): number => {
+    this.place(x, z)
+    const s = this.s, floor = this.floor
+    // In front of a mouth the hill falls away under the floor's level: that ground is the hill's own.
+    // Between the mouths the hill stands over the whole floor.
+    if ((s < this.coverFrom || s > this.coverTo) && floor > terrainSurfaceAt(this.world.data, x + this.shiftX, z + this.shiftZ)) return 0
+    return this.mouthShare(x, z)
+  }
+
+  readonly floorEdge = (x: number, z: number): number => {
+    this.place(x, z)
+    const s = this.s
+    if (s >= this.coverFrom && s <= this.coverTo) return ICE_EDGE_FAR
+    return terrainSurfaceAt(this.world.data, x + this.shiftX, z + this.shiftZ) - this.floor
+  }
+
   readonly groundShare = (x: number, z: number): number => {
     this.place(x, z)
     const c = this.cave!, data = this.world.data, wx = x + this.shiftX, wz = z + this.shiftZ
@@ -163,6 +204,22 @@ export class LampCaves implements LampCave {
     const roof = this.floor + Math.max(c.tunnelHeight, c.chamberHeight) + CUT_REACH
     if (terrainSurfaceAt(data, wx, wz) > roof || planDistance(c, this.s, this.t) > CUT_REACH) return 1
     return surfaceField(data, c, wx, wz) < 0 ? 0 : 1
+  }
+
+  readonly groundEdge = (x: number, z: number): number => {
+    this.place(x, z)
+    const c = this.cave!, data = this.world.data, wx = x + this.shiftX, wz = z + this.shiftZ
+    if (this.s < -c.apron - c.tunnelHalf - CUT_REACH - CUT_EDGE_MARGIN) return ICE_EDGE_FAR
+    if (planDistance(c, this.s, this.t) > CUT_REACH + CUT_EDGE_MARGIN) return ICE_EDGE_FAR
+    const h = terrainSurfaceAt(data, wx, wz)
+    const dFloor = this.floor - h
+    const roof = this.floor + Math.max(c.tunnelHeight, c.chamberHeight) + CUT_REACH + CUT_EDGE_MARGIN
+    if (h > roof) return ICE_EDGE_FAR
+    // Evaluate cavity signed distance without hill clipping: HoleSkin opens iff h > floor AND cavity < REAL_HOLE_BEVEL.
+    const dWall = rockField(c, this.s, this.t, h, h + CAVITY_OVERBURDEN, rockSample).value - REAL_HOLE_BEVEL
+    // Exact signed distance to the HoleSkin mouth cut contour: positive on solid ground (h <= floor
+    // or cavity >= REAL_HOLE_BEVEL), zero on both the floor threshold and the arch brow, negative inside.
+    return dFloor > dWall ? dFloor : dWall
   }
 
   readonly beamGround = (x: number, z: number, hill: number): number => {
