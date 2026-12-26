@@ -54,7 +54,7 @@ export function buildFireFloraPhysics(
     const baseY = p.y - 0.08 * p.scale
     if (p.kind === 'araucaria') {
       trunks.push(timberSite({ ...p, y: baseY }, timberOf(grow, p.kind), p.scale))
-    } else if (p.kind === 'fern') {
+    } else if (p.kind === 'fern' || p.kind === 'cycad') {
       springs.push({
         wood: timberOf(grow, p.kind),
         bow: true,
@@ -65,20 +65,8 @@ export function buildFireFloraPhysics(
         yaw: p.yaw,
         girth: p.scale,
         scale: p.scale,
-        radius: 3.4 * p.scale,
-        shape: fernShape,
-        tilt: entry.tilt,
-      })
-    } else if (p.kind === 'cycad') {
-      springs.push({
-        x: p.x,
-        y: baseY,
-        z: p.z,
-        yaw: p.yaw,
-        girth: p.scale,
-        scale: p.scale,
-        radius: 2.2 * p.scale,
-        shape: cycadShape,
+        radius: (p.kind === 'fern' ? 3.4 : 2.2) * p.scale,
+        shape: p.kind === 'fern' ? fernShape : cycadShape,
         tilt: entry.tilt,
       })
     } else {
@@ -135,7 +123,7 @@ export function createFireFlora(
       const geometry = lod === 0 ? growTimber(grow, kind) : grow(kind, lod, 802)
       const mesh = new T.InstancedMesh(geometry, surface.material, [18, 64, 60][lod])
       mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
-      if (kind === 'fern') mesh.userData.chainPatch = landChainPatch()
+      if (kind === 'fern' || kind === 'cycad') mesh.userData.chainPatch = landChainPatch()
       mesh.name = 'Fire ' + kind + ' ' + ['hero', 'mid', 'far'][lod]
       mesh.frustumCulled = false
       mesh.visible = false
@@ -180,9 +168,14 @@ export function createFireFlora(
   scene.add(impostors)
   const matrix = new T.Matrix4()
   const root = new T.Vector3()
-  const fernNeck = cachedAstraChainShape('fire:fern', tiers[1][1].mesh.geometry).neck
-  function clearFernBends() {
-    for (const { mesh } of tiers[1]) clearLandChainPatch(mesh.userData.chainPatch)
+  const neck = {
+    fern: cachedAstraChainShape('fire:fern', tiers[1][1].mesh.geometry).neck,
+    cycad: cachedAstraChainShape('fire:cycad', tiers[2][1].mesh.geometry).neck,
+  }
+  function clearStemBends() {
+    for (const tier of tiers) for (const { mesh } of tier) {
+      if (mesh.userData.chainPatch !== undefined) clearLandChainPatch(mesh.userData.chainPatch)
+    }
   }
   const records: FireFloraRecord[] = sites.map((p, index) => ({
     p,
@@ -311,7 +304,7 @@ export function createFireFlora(
       )
         return
       tiltDirty = false
-      clearFernBends()
+      clearStemBends()
       lastX = eye.x
       lastY = eye.y
       lastZ = eye.z
@@ -401,7 +394,9 @@ export function createFireFlora(
           i = batch.count++
         const patch = mesh.userData.chainPatch
         const baseY = p.y - 0.08 * p.scale
-        if (patch !== undefined) showStemBend(patch, i, entry.tilt, fernNeck, p.scale, root.set(x, baseY, z), entry.motion)
+        if (p.kind === 'fern' || p.kind === 'cycad') {
+          showStemBend(patch, i, entry.tilt, neck[p.kind], p.scale, root.set(x, baseY, z), entry.motion)
+        }
         const tilted = patch === undefined && (entry.tilt.w < 0.9999995 || entry.tilt.x !== 0 || entry.tilt.z !== 0)
         if (
           tilted ||
@@ -433,7 +428,7 @@ export function createFireFlora(
       }
     },
     dispose() {
-      clearFernBends()
+      clearStemBends()
       physics.dispose()
       if (warmMesh) {
         warmMesh.removeFromParent()

@@ -124,9 +124,9 @@ function plants(planet: string) {
       kind,
       layout.fire.filter((p) => p.kind === kind),
       () => ({
-        wood: kind === 'fern' ? timberOf(fire, kind) : undefined,
+        wood: kind !== 'rosette' ? timberOf(fire, kind) : undefined,
         mesh: fire(kind, 1, 802),
-        bow: kind === 'fern',
+        bow: kind !== 'rosette',
         soft: kind === 'rosette',
         radius: kind === 'fern' ? 3.4 : kind === 'cycad' ? 2.2 : 1.5,
       }),
