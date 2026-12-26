@@ -228,10 +228,6 @@ node tools/release-notes.mjs check "$CALVER" || fail "the release notes are not 
 # The living documents (docs/living-docs.json) carry tables generated from the code; a release
 # does not go out while one says the old thing. Plain node, under a second, names the fix.
 node tools/living-docs.mjs check || fail "a living document is out of step with the code (see above): run node tools/living-docs.mjs sync and commit; nothing was built"
-NOTES="release-notes/releases/$CALVER.md"
-for _section in Features Fixes Handling Play Performance "Known issues"; do
-  grep -q "^### $_section\$" "$NOTES" || fail "$NOTES has no '### $_section' section"
-done
 BROWSER_CORE="$(node -e 'const fs=require("node:fs"),p=process.argv[1];const a=JSON.parse(fs.readFileSync(p,"utf8"));if(!Array.isArray(a)||!a.length||a.some(x=>typeof x!=="string"||!fs.existsSync(`tests/ui/${x}.mjs`)))process.exit(1);process.stdout.write(String(a.length))' ops/browser-core.json)" \
   || fail "ops/browser-core.json is missing, invalid, or names a missing browser check"
 echo "Core browser checks: $BROWSER_CORE (ops/browser-core.json)"
