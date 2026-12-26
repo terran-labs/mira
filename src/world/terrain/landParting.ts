@@ -12,13 +12,14 @@
  * whole hull is not pulled back from beyond its far side, and stretches at that face.
  *
  * Uniforms only (slice 1 review: no further read of the instance matrix, no vertex input): up to 8
- * hulls near the camera as capsules, and up to 32 plants near a hull with their roots, keyed by their
+ * hulls near the camera as capsules, and up to 48 plants near a hull with their roots, keyed by their
  * mesh's patch and instance. A plant without a slot is drawn as placed.
  *
- * A grove's large ferns (#1044) take the third mode, 'lean': a metre tall, they tore into ribbons
- * when only the vertices a hull covered were pressed down, so each leans or lies down as one plant.
- * What a plant does is worked out here once a frame from its root and the hulls (fernLean.ts) and
- * published beside its root; its vertices only turn about the root.
+ * A grove's large ferns (#1044, #1334) take the third mode, 'lean': a metre tall, they tore into
+ * ribbons when only the vertices a hull covered were pressed down, so each leans or lies down as
+ * one plant. Each active fern keeps persistent smoothed lean/lay state keyed by its stable plant ID
+ * (fernLean.ts), and `syncLandPartPlants` refreshes the instance-slot uniform arrays right after
+ * `GroveFerns.update()` repacks its meshes so GPU `instanceIndex` keys never drift out of sync.
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, abs, atan, clamp, cos, float, instanceIndex, length, max, min, modelPosition, positionLocal, positionPrevious, renderGroup, sign, sin, smoothstep, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
@@ -26,7 +27,16 @@ import type RAPIER from '@dimforge/rapier3d-compat'
 import { nearestImage } from '../../../shared/wrap'
 import { defineParam } from '../../../shared/params'
 import { hullOf } from './seaShaft'
-import { FERN_LEAN, plantLean, standing, type LeanHull } from './fernLean'
+import {
+  FERN_LEAN,
+  combinePlantLeans,
+  isFernLeanActive,
+  newFernLeanState,
+  standing,
+  stepFernLean,
+  type FernLeanState,
+  type LeanHull,
+} from './fernLean'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -41,17 +51,23 @@ export const landPartGap = defineParam({
 })
 
 export const LAND_HULLS = 8
-export const LAND_PART_PLANTS = 32
+export const LAND_PART_PLANTS = 48
 /** (x, y, z world metres, half height; -1 when free). */
 const hullA = Array.from({ length: LAND_HULLS }, () => new THREE.Vector4(0, 0, 0, -1))
 /** (heading x, heading z, half length, half width). */
 const hullB = Array.from({ length: LAND_HULLS }, () => new THREE.Vector4(0, 1, 0, 0))
+/** Horizontal velocity (m/s) per hull for travel-aligned fern laying. */
+const hullVel = Array.from({ length: LAND_HULLS }, () => ({ vx: 0, vz: 0 }))
+/** Scratch LeanHull objects passed to `combinePlantLeans` without per-frame allocation. */
+const hullScratch: LeanHull[] = Array.from({ length: LAND_HULLS }, () => ({
+  x: 0, y: 0, z: 0, halfHeight: 0, fx: 0, fz: 1, halfLength: 0, halfWidth: 0, vx: 0, vz: 0,
+}))
 /** (root x, root z world metres, key, root y); key -1 when free. */
 const plants = Array.from({ length: LAND_PART_PLANTS }, () => new THREE.Vector4(0, 0, -1, 0))
 /**
  * What the plant in the same slot does as a whole, for 'lean' (fernLean.ts): the level direction away
- * from the hull, as long as its lean in radians, then the hull's heading, as long as the share of
- * its angle from that heading that it gives up lying down. All zero standing as placed.
+ * from the hull, as long as its lean in radians, then the lay direction, as long as the share of
+ * its angle from that direction that it gives up lying down. All zero standing as placed.
  */
 const plantsLean = Array.from({ length: LAND_PART_PLANTS }, () => new THREE.Vector4(0, 0, 0, 0))
 const hullAU = (uniformArray(hullA, 'vec4') as N).setGroup(renderGroup)
@@ -60,9 +76,17 @@ const plantsU = (uniformArray(plants, 'vec4') as N).setGroup(renderGroup)
 const plantsLeanU = (uniformArray(plantsLean, 'vec4') as N).setGroup(renderGroup)
 const gapU = uniform(0.6).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, landPartGap.value))
 let hullCount = 0
+let lastWorldSize = 0
+let activePlantCount = 0
 
-/** One mesh's plants: their roots (world metres, unwrapped) and their keys. */
-export interface PartingPlant { x: number; y: number; z: number; key: number; reach: number }
+/** One mesh's plants: their roots (world metres) and their keys. */
+export interface PartingPlant {
+  x: number; y: number; z: number; key: number; reach: number
+  /** Stable per-plant ID shared across LOD meshes (e.g. near/mid GroveFerns) for persistent smoothed 'lean'. */
+  id?: number
+  /** True for plants using 'lean' mode (persistent smoothed bend/lay + skipping upright plants). */
+  lean?: boolean
+}
 const sources = new Set<() => readonly PartingPlant[]>()
 let nextPatch = 0
 /** A number for one mesh's instances. Up to 4096 instances a mesh. */
@@ -74,15 +98,122 @@ export function addPartingPlants(list: () => readonly PartingPlant[]): () => voi
   return () => sources.delete(list)
 }
 
+interface TrackedLean extends FernLeanState { seen: boolean }
+const leanStates = new Map<number, TrackedLean>()
+const steppedThisTick = new Set<number>()
+const STANDING_TARGET = standing()
+const leanTarget = standing()
+const leanOut = standing()
 const turn = { x: 0, y: 0, z: 0, w: 1 }
-const leanHull: LeanHull = { x: 0, y: 0, z: 0, halfHeight: 0, fx: 0, fz: 1, halfLength: 0, halfWidth: 0 }
-const leanOne = standing()
+
+interface PartCandidate {
+  x: number; y: number; z: number; key: number
+  lx: number; lz: number; fx: number; fz: number
+  priority: number
+}
+const candidates: PartCandidate[] = []
+let candidateCount = 0
+function pushCandidate(
+  x: number, y: number, z: number, key: number,
+  lx: number, lz: number, fx: number, fz: number,
+  priority: number,
+): void {
+  let c = candidates[candidateCount]
+  if (!c) {
+    c = { x: 0, y: 0, z: 0, key: -1, lx: 0, lz: 0, fx: 0, fz: 0, priority: 0 }
+    candidates.push(c)
+  }
+  c.x = x; c.y = y; c.z = z; c.key = key
+  c.lx = lx; c.lz = lz; c.fx = fx; c.fz = fz
+  c.priority = priority
+  candidateCount++
+}
+
 /**
- * Publish the hulls of `bodies` (the player's first) and the plants within reach of them, for this
- * frame. `size` is the world's, for its wrap.
+ * Refresh the GPU `plants` / `plantsLean` uniform arrays from the current `sources` and active
+ * persistent lean states. Called both by `publishLandHulls` and immediately after dynamic instanced
+ * systems (`GroveFerns.update`) repack their instance slots, so `instanceIndex` keys never drift
+ * out of sync with the published root/lean slots (#1334).
  */
-export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: number): void {
+export function syncLandPartPlants(): void {
+  candidateCount = 0
+  const hasHulls = hullCount > 0
+  const hasLean = leanStates.size > 0
+  if (!hasHulls && !hasLean) {
+    if (activePlantCount > 0) {
+      for (let i = 0; i < activePlantCount; i++) plants[i].z = -1
+      activePlantCount = 0
+    }
+    return
+  }
+  const size = lastWorldSize
+  const p0x = hasHulls ? hullA[0].x : 0
+  const p0z = hasHulls ? hullA[0].z : 0
+  for (const source of sources) {
+    const list = source()
+    for (let idx = 0; idx < list.length; idx++) {
+      const plant = list[idx]
+      if (plant.lean && plant.id !== undefined) {
+        const state = leanStates.get(plant.id)
+        if (!state) continue
+        const mag = Math.hypot(state.lx, state.lz)
+        const strength = state.lay + mag
+        if (strength <= 1e-4) continue
+        const dx = hasHulls ? (size > 0 ? nearestImage(plant.x, p0x, size) : plant.x) - p0x : 0
+        const dz = hasHulls ? (size > 0 ? nearestImage(plant.z, p0z, size) : plant.z) - p0z : 0
+        const d2 = dx * dx + dz * dz
+        // Prioritize ferns closest to the player's hull (hull 0) and most strongly bent so nearby
+        // ferns are never evicted by distant bots or fading wake ferns.
+        const priority = 1000 / (1 + d2) + 8 * strength
+        pushCandidate(
+          plant.x, plant.y, plant.z, plant.key,
+          state.lx, state.lz, state.layDirX * state.lay, state.layDirZ * state.lay,
+          priority,
+        )
+        continue
+      }
+      if (!hasHulls) continue
+      for (let h = 0; h < hullCount; h++) {
+        const a = hullA[h], b = hullB[h]
+        const x = size > 0 ? nearestImage(plant.x, a.x, size) : plant.x
+        const z = size > 0 ? nearestImage(plant.z, a.z, size) : plant.z
+        const near = plant.reach + Math.max(b.z, b.w) + 1
+        const dx = x - a.x, dz = z - a.z
+        if (dx * dx + dz * dz > near * near) continue
+        const d0x = (size > 0 ? nearestImage(x, p0x, size) : x) - p0x
+        const d0z = (size > 0 ? nearestImage(z, p0z, size) : z) - p0z
+        const priority = 1000 / (1 + d0x * d0x + d0z * d0z)
+        pushCandidate(x, plant.y, z, plant.key, 0, 0, 0, 0, priority)
+        break
+      }
+    }
+  }
+  let n = candidateCount
+  if (n > LAND_PART_PLANTS) {
+    // Keep the highest-priority plants (closest to player / strongest active bend).
+    candidates.length = n
+    candidates.sort((a, b) => b.priority - a.priority)
+    n = LAND_PART_PLANTS
+  }
+  for (let i = 0; i < n; i++) {
+    const c = candidates[i]
+    plants[i].set(c.x, c.z, c.key, c.y)
+    plantsLean[i].set(c.lx, c.lz, c.fx, c.fz)
+  }
+  for (let i = n; i < LAND_PART_PLANTS; i++) {
+    plants[i].z = -1
+    plantsLean[i].set(0, 0, 0, 0)
+  }
+  activePlantCount = n
+}
+
+/**
+ * Publish the hulls of `bodies` (the player's first), advance persistent smoothed fern-lean states
+ * by `dt` seconds, and refresh the uniform arrays for this frame. `size` is the world's, for its wrap.
+ */
+export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: number, dt = 1 / 60): void {
   hullCount = 0
+  lastWorldSize = size
   for (const b of bodies) {
     if (hullCount >= LAND_HULLS) break
     if (!b.isValid()) continue
@@ -95,48 +226,94 @@ export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: numb
     const f = Math.hypot(fx, fz)
     hullA[hullCount].set(p.x, p.y, p.z, hull.halfHeight)
     hullB[hullCount].set(f > 1e-4 ? fx / f : 0, f > 1e-4 ? fz / f : 1, hull.halfLength, hull.halfWidth)
+    let vx = 0, vz = 0
+    try {
+      const v = b.linvel()
+      if (Number.isFinite(v.x + v.z)) { vx = v.x; vz = v.z }
+    } catch { vx = 0; vz = 0 }
+    hullVel[hullCount].vx = vx
+    hullVel[hullCount].vz = vz
     hullCount++
   }
   for (let i = hullCount; i < LAND_HULLS; i++) hullA[i].w = -1
+
   const gap = Math.max(0, landPartGap.value)
-  let n = 0
+  for (const state of leanStates.values()) state.seen = false
+
+  // Step persistent smoothed lean/lay state once per unique `lean` plant ID (near + mid LOD share one state).
+  steppedThisTick.clear()
   for (const source of sources) {
-    for (const plant of source()) {
-      if (n >= LAND_PART_PLANTS) break
+    const list = source()
+    for (let idx = 0; idx < list.length; idx++) {
+      const plant = list[idx]
+      if (!plant.lean || plant.id === undefined) continue
+      if (steppedThisTick.has(plant.id)) continue
+      const existing = leanStates.get(plant.id)
+      let nearAny = false
       for (let h = 0; h < hullCount; h++) {
         const a = hullA[h], b = hullB[h]
-        const x = size > 0 ? nearestImage(plant.x, a.x, size) : plant.x
-        const z = size > 0 ? nearestImage(plant.z, a.z, size) : plant.z
-        const near = plant.reach + Math.max(b.z, b.w) + 1
-        if ((x - a.x) ** 2 + (z - a.z) ** 2 > near * near) continue
-        plants[n].set(x, z, plant.key, plant.y)
-        // What the plant does as a whole: the most that any one hull asks of it. Lying under one
-        // counts for more than leaning from another.
-        const lean = plantsLean[n].set(0, 0, 0, 0)
-        let most = 0
-        for (let g = 0; g < hullCount; g++) {
-          const ga = hullA[g], gb = hullB[g]
-          // Each hull as it stands nearest the root published above.
-          leanHull.x = size > 0 ? nearestImage(ga.x, x, size) : ga.x; leanHull.y = ga.y
-          leanHull.z = size > 0 ? nearestImage(ga.z, z, size) : ga.z; leanHull.halfHeight = ga.w
-          leanHull.fx = gb.x; leanHull.fz = gb.y; leanHull.halfLength = gb.z; leanHull.halfWidth = gb.w
-          plantLean(leanHull, x, plant.y, z, plant.reach, gap, leanOne)
-          const asked = leanOne.angle + 4 * (1 - leanOne.keep)
-          if (asked > most) { most = asked; lean.set(leanOne.x * leanOne.angle, leanOne.z * leanOne.angle, leanOne.fx * (1 - leanOne.keep), leanOne.fz * (1 - leanOne.keep)) }
-        }
-        n++
-        break
+        const hx = size > 0 ? nearestImage(a.x, plant.x, size) : a.x
+        const hz = size > 0 ? nearestImage(a.z, plant.z, size) : a.z
+        const near = plant.reach + Math.max(b.z, b.w) + gap + 0.5
+        const dx = plant.x - hx, dz = plant.z - hz
+        if (dx * dx + dz * dz <= near * near) { nearAny = true; break }
       }
+      if (!nearAny && !existing) continue
+      steppedThisTick.add(plant.id)
+      if (nearAny && hullCount > 0) {
+        for (let g = 0; g < hullCount; g++) {
+          const ga = hullA[g], gb = hullB[g], gv = hullVel[g]
+          const lh = hullScratch[g]
+          lh.x = size > 0 ? nearestImage(ga.x, plant.x, size) : ga.x
+          lh.y = ga.y
+          lh.z = size > 0 ? nearestImage(ga.z, plant.z, size) : ga.z
+          lh.halfHeight = ga.w
+          lh.fx = gb.x; lh.fz = gb.y
+          lh.halfLength = gb.z; lh.halfWidth = gb.w
+          lh.vx = gv.vx; lh.vz = gv.vz
+        }
+        combinePlantLeans(hullScratch, hullCount, plant.x, plant.y, plant.z, plant.reach, gap, leanTarget)
+      } else {
+        leanTarget.x = 0; leanTarget.z = 1; leanTarget.angle = 0; leanTarget.fx = 0; leanTarget.fz = 1; leanTarget.keep = 1
+      }
+      const wantsState = existing !== undefined || leanTarget.angle > 1e-4 || leanTarget.keep < 0.9999
+      if (!wantsState) continue
+      let state = existing
+      if (!state) {
+        state = Object.assign(newFernLeanState(), { seen: true })
+        leanStates.set(plant.id, state)
+      } else {
+        state.seen = true
+      }
+      stepFernLean(state, leanTarget, dt, leanOut)
+      if (!isFernLeanActive(state)) leanStates.delete(plant.id)
     }
   }
-  for (let i = n; i < LAND_PART_PLANTS; i++) plants[i].z = -1
+
+  // Continue relaxing any active fern temporarily outside the camera frustum so it finishes rising smoothly.
+  for (const [id, state] of leanStates) {
+    if (state.seen) continue
+    stepFernLean(state, STANDING_TARGET, dt, leanOut)
+    if (!isFernLeanActive(state)) leanStates.delete(id)
+  }
+
+  syncLandPartPlants()
 }
 
-/** Forget every hull and plant (a new world). */
+/** Clear persistent smoothed fern-lean states (when disposing a grove fern system on world switch). */
+export function clearLandLeanStates(): void {
+  leanStates.clear()
+  syncLandPartPlants()
+}
+
+/** Forget every hull, plant slot, and persistent lean state (a new world). */
 export function clearLandHulls(): void {
   for (const v of hullA) v.w = -1
   for (const v of plants) v.z = -1
+  for (const v of plantsLean) v.set(0, 0, 0, 0)
+  leanStates.clear()
   hullCount = 0
+  activePlantCount = 0
 }
 
 /**
@@ -155,6 +332,13 @@ function comb(d: N, u: N, keep: N, turn: N, least: N): N {
 
 /** For tests: how many hulls are published. */
 export const landHullCount = (): number => hullCount
+/** For tests: how many plant slots are currently published to the GPU uniforms. */
+export const landPartActiveCount = (): number => activePlantCount
+/** For tests: read the published (rootX, rootZ, key, rootY) and lean vec4 at uniform slot `i`. */
+export const landPartSlotAt = (i: number): { plant: THREE.Vector4; lean: THREE.Vector4 } => ({
+  plant: plants[i],
+  lean: plantsLean[i],
+})
 
 /**
  * The parted position of a leaf vertex of a material whose meshes carry `userData.partPatch`. Pair
@@ -179,12 +363,12 @@ export function landPartingPosition(mode: 'part' | 'press' | 'lean' = 'part'): N
         const wp = p.add(modelPosition).toVar()
         if (mode === 'lean') {
           // A large fern moves as one plant: every vertex turns about the root, by what
-          // publishLandHulls worked out for the plant. This is fernLean.ts's leanVertex.
+          // publishLandHulls / syncLandPartPlants worked out for the plant (fernLean.ts's leanVertex).
           const from = vec3(wp.x.sub(root.x), wp.y.sub(rootY), wp.z.sub(root.y)).toVar()
           const d = from.toVar()
           // A root published across the world's seam from where its fern is drawn is no guide.
-          If(from.xz.length().lessThan(8), () => {
-            // Lying down the way the hull points, then leaning away from it: fernLean.ts's comb, twice.
+          If(from.xz.length().lessThan(4.5), () => {
+            // Lying down along the smoothed lay direction, then leaning away: fernLean.ts's comb, twice.
             const lay: N = length(lean.zw), angle: N = length(lean.xy)
             If(lay.greaterThan(1e-4), () => { d.assign(comb(d, lean.zw.div(lay), float(1).sub(lay), float(0), float(1))) })
             If(angle.greaterThan(1e-4), () => { d.assign(comb(d, lean.xy.div(angle), float(1), angle, float(FERN_LEAN.ground))) })
