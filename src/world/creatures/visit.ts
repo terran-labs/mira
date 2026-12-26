@@ -12,7 +12,7 @@
  * It is curiosity, never alarm: the animal walks at its ordinary pace, stops well short of the
  * person and is in no hurry to leave. Nothing here can make an animal run.
  */
-import { legDistance, legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath, type MemberSpec } from './plan'
+import { bodiesOverlap, legDistance, legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath, type MemberSpec } from './plan'
 import {
   ASIDE_WALK, ASIDE_WALK_PER_SCALE, CREATURE_ASIDE, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_FAR, VISIT_KEEPS, VISIT_NEAR,
 } from '../../../shared/creatureEvents'
@@ -114,21 +114,24 @@ export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat
 function tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: CreatureVisit): boolean {
   const visitor = herd.members[trip.member].spec
   const a = { ...trip.home }, b = { ...trip.home }
-  const there = span(trip.out), left = there + trip.hold
+  const left = span(trip.out) + trip.hold, home = left + span(trip.back)
+  const reach = (m: MemberSpec) => 1.4 * m.scale * m.species.radius + .12
   const around = [herd, neighbours]
   for (let i = 0; i <= Math.ceil((trip.end - trip.start) * 10); i++) {
     const elapsed = Math.min(i / 10, trip.end - trip.start)
-    const leg = elapsed < left ? trip.out : trip.back
-    const into = elapsed < left ? elapsed : elapsed - left
+    const turning = trip.face && elapsed >= home
+    const leg = turning ? trip.face! : elapsed < left ? trip.out : trip.back
+    const into = elapsed - (turning ? home : elapsed < left ? 0 : left)
     seatOnPath(leg.path, legDistance(leg, into - leg.pre), a)
     for (const group of around) for (let j = 0; j < group.members.length; j++) {
       if (group === herd && j === trip.member) continue
       const step = roundStep(group, j, trip.start + elapsed, b)
       if (step) seatOnPath(step.leg.path, legDistance(step.leg, step.into - step.leg.pre), b)
       const other = group.members[j].spec
-      // Room for the head turn and the travel between samples.
-      const room = 1.25 * (visitor.scale * visitor.species.radius + other.scale * other.species.radius) + .16
-      if ((a.x - b.x)**2 + (a.z - b.z)**2 < room*room) return false
+      // Two deer can stand shoulder to shoulder. Include the head and
+      // half a step of travel in the box, including the turn back home.
+      if (bodiesOverlap(a.x, a.z, a.hx, a.hz, reach(visitor),
+        b.x, b.z, b.hx, b.hz, reach(other))) return false
     }
   }
   return true

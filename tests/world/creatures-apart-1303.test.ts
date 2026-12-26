@@ -102,12 +102,12 @@ async function atLake(seed: number) {
     }
     if (trip) { visitPose(herd, trip, t, ground, bodies[1]); check(t) }
   }
-  return visits
+  expect(visits, `the fawn can still visit on ${seed}`).toBeGreaterThan(0)
 }
 
 it('keeps solid bodies apart for a whole day on ice and at the lake, including visits to parked cars', async () => {
   onIce(526290)
   onIce(31871)
-  const visits = await atLake(373048) + await atLake(31871)
-  expect(visits, 'the fawn can still visit').toBeGreaterThan(0)
+  await atLake(373048)
+  await atLake(31871)
 }, 10_000)
