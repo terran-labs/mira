@@ -417,6 +417,8 @@ describe('a link to an animal', () => {
                 if (!one?.position) wrong.push(`${say}: nowhere for visitor ${slot}`)
                 return one?.position ? { x: one.position.x, y: one.position.y, z: one.position.z, pose: one.pose, animal: one.animal } : undefined
               }
+              /** The nearest of the family to a place as the covers lift, for the message. */
+              const near = (from: { x: number; z: number }) => { const at = ask(now + 11)!; return `family ${[at, ...at.herd ?? []].map(one => wrapDistance(one.x, one.z, from.x, from.z, size).toFixed(1)).sort((p, q) => +p - +q).slice(0, 3).join(', ')} m off` }
               const apart = (cars: (Car | undefined)[], how: string) => cars.forEach((p, a) => {
                 if (p && !ground.clear!(p.x, p.z, 2.6)) wrong.push(`${say}, ${how}: visitor ${a} at something solid`)
                 cars.forEach((q, b) => { if (p && q && b > a && wrapDistance(p.x, p.z, q.x, q.z, size) < 6.9) wrong.push(`${say}, ${how}: visitors ${a} and ${b} are ${wrapDistance(p.x, p.z, q.x, q.z, size).toFixed(1)} m apart`) })
@@ -432,7 +434,7 @@ describe('a link to an animal', () => {
               apart(again, 'all heard from, all at once')
               for (const [slot, car] of again.entries()) {
                 const from = cars[slot], far = car && from ? wrapDistance(car.x, car.z, from.x, from.z, size) : 0
-                if (far > .5) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal`)
+                if (far > .5) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}`)
               }
               if (!cars[0]) continue
               // Two who know of the first one, and not of each other.
