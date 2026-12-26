@@ -1742,7 +1742,11 @@ export class AlienSkyMesh extends Mesh {
           const bounce = vec3(0.105, 0.026, 0.012).mul(exp(abs(direction.y).mul(-11)))
           const strength = volcanic === 1 ? float(1) : (this.volcanicObsidian as N).mul(volcanic === 4 ? 0.76 : 0.96)
           const vault = graded.mul(tint).add(bounce).add(vec3(0.002, 0.005, 0.016).mul(upper))
-          graded.assign(mix(graded, vault, (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(strength)))
+          const amount = (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(strength).toVar()
+          graded.assign(mix(graded, vault, amount))
+          // Twilight is accumulated separately from the daylight scattering.
+          // Keep the copper afterglow close to the limb.
+          night.mulAssign(mix(vec3(1), vec3(0.035, 0.105, 0.34), amount.mul(smoothstep(-0.22, 0.35, direction.y))))
         }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
         if (includeLegacyIceHalo) {

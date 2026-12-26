@@ -1001,7 +1001,7 @@ export function createEnvironment(
     // still drawn (the level no longer asks for it: it is fading out), its shadow fades with it instead.
     // Only where there is a fade: with post.cloudHandover 0 the setting is read live, as before.
     f.setting = steppedCloudShadows(stepHold, weatherCloudShadows.value, volumetricClouds, postClouds.value > 0, postCloudHandover.value) * lowDeckShare
-    if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, clouds.coverage * 2.5)) * lowDeckShare
+    if (atmoShade.strength > 0) atmoShade.cloud = volcanicSky() ? 0 : Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * lowDeckShare
     f.lightY = lightDirection.y
     f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
     f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
@@ -1402,6 +1402,7 @@ export function createEnvironment(
       const steps = Math.min(resolvedQualityProfile() === 'mobile' ? 8 : 12, Math.round(P.skyAtmoRaySteps.value))
       sky.volcanicStorm.value.set(pulse?.flash ?? 0, pulse?.channel ?? 0, Math.max(2, steps), worldSeed.value % 97)
     }
+    if (!regime) lastRelief = undefined
     const dayLength = effectiveDayLength()
     // Staged nocturnal acts & deterministic per-night events (#808 Phase 3): airless Moon stays calm.
     const nightIdx = nocturnalNightIndex(P.sunTimeOfDay.value, sunDayEpoch.value, dayLength, planetDayLength(currentPlanet().id), now, surfaceObserver.longitude)

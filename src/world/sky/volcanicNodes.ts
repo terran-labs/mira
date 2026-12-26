@@ -86,6 +86,7 @@ function lightning(rgb: N, p: N, storm: N, weight: N, noise: Noise) {
     for (const [fork, slope] of [[0.93, 0.68], [0.68, -0.62], [0.51, 0.52]]) {
       const t = h.sub(fork).toVar()
       const off = t.mul(slope).add(sin(t.mul(45)).mul(0.018))
+        .add(noise(vec2(t.mul(21), seed.add(fork))).mul(smoothstep(0, 0.12, abs(t))).mul(0.079))
       bolt.addAssign(line(x.add(off)).mul(smoothstep(-0.37, -0.14, t)).mul(fade(-0.02, 0, t)).mul(0.58))
     }
     rgb.addAssign(vec3(1.7, 1.36, 2).mul(bolt.mul(storm.x).mul(weight)))
@@ -102,7 +103,7 @@ function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise) {
     const step = float(2).div(storm.z).toVar() as N
     const light = vec3(0).toVar() as N, trans = float(1).toVar() as N
     const ripple = noise(p.mul(12).sub(vec2(0, drift))).mul(0.09).add(noise(p.mul(31)).mul(0.037))
-    const wind = vec3(p.x.sub(centre), h.sub(drift), storm.w).toVar() as N
+    const wind = vec3(p.x.sub(centre), h.sub(drift.mul(0.65)), storm.w).toVar() as N
     const sheet = bell(p.x.sub(h.mul(storm.y.sub(0.5))).mul(2.6)).mul(bell(h.sub(0.9).mul(2))).mul(storm.x).toVar()
     const hot = bell(h.mul(2.1)).mul(bell(p.x.mul(4))).toVar()
     Loop(12, ({ i }: N) => {
@@ -111,7 +112,7 @@ function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise) {
       const q = wind.add(vec3(0, 0, z)).mul(4.35).toVar()
       const billow = fastNoise3(q).mul(0.37).add(fastNoise3(q.mul(2.37)).mul(0.17)).toVar() as N
       If(storm.z.greaterThan(6), () => { billow.addAssign(fastNoise3(q.mul(5.8)).mul(0.09)) })
-      const depth = radius.sub(length(vec2(wind.x, z))).add(billow).add(ripple).toVar()
+      const depth = radius.sub(length(vec2(wind.x, z))).add(billow).add(ripple).add(hot.mul(0.13)).toVar()
       const shape = smoothstep(-0.19, 0.12, h).mul(fade(1.52, 2.16, h.add(billow)))
       const extinction = smoothstep(-0.08, 0.22, depth).mul(shape).mul(step).mul(6)
       const alpha = float(1).sub(exp(extinction.negate())).toVar()
