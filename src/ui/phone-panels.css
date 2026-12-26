@@ -81,6 +81,14 @@ html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close .nav-ch
 /* ---- One panel: the open card alone, the whole height of the stack (touch and compact desktop). ---- */
 html .mira-shell.exploration-ui .world-inspector.is-single :is(.rail-command, .rail-foot),
 html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > :not(.is-open) { display: none; }
+/* Keep Search and the other headers reachable around Settings when there is room
+   for the command row, five headers and the quality controls. Only its body scrolls. */
+@media (min-height: 600px) {
+  html .mira-shell.exploration-ui > .world-inspector.is-single:has(> .wi-cards > [data-section="performance"].is-open) {
+    & > .rail-command, & > .wi-cards > .wi-card { display: flex; }
+    & > .wi-cards > .wi-card.is-open { flex: 1 1 0; height: auto; }
+  }
+}
 /* The open card fills the stack exactly and its body is the one scroller, below the title, so
    nothing ever passes under the title and it needs no fill of its own: it is the card's own
    glass, no darker (the owner, 21 November 2026: "much darker bars than they should"). The

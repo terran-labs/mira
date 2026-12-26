@@ -78,7 +78,7 @@ import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
 import { LobbySpotlight, type SpotlightResult } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
-import { mountFullscreen } from './fullscreen'
+import { fullscreenButton } from './fullscreen'
 import { WorldGuide } from './finder/WorldGuide'
 import { GuideArrow } from '../world/guide/GuideArrow'
 import { isBelow, offsetTo, toGo, whereWord } from '../world/guide/worldIndex'
@@ -1047,7 +1047,7 @@ export class Shell implements System {
     search.insertAdjacentHTML('afterend', SEARCH_TOOLS)
     bindSearchClear(command, search, signal)
     const pause = command.querySelector<HTMLButtonElement>('.rail-pause')!
-    mountFullscreen(pause, railIcon('M5 10V5h5m4 0h5v5m0 4v5h-5m-4 0H5v-5'), signal)
+    pause.before(fullscreenButton('rail', signal))
     // Under the stack, only what docks there now and then: the update chip and a slow-frames
     // recommendation (PerformancePanel). Empty, it takes no space.
     const foot = document.createElement('div'); foot.className = 'rail-foot'

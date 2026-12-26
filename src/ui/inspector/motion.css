@@ -99,7 +99,7 @@
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level .wi-step:disabled { color: var(--s3-soft); border-color: var(--s3-line-quiet); opacity: .45; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level .wi-step svg { width: 16px; height: 16px; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-pick { display: grid; justify-items: center; gap: 2px; min-width: 0; }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-pick select { width: 100%; height: var(--wi-hit); min-height: var(--wi-hit); padding: 0 6px; background: none; border: 0; border-bottom: 1px solid var(--s3-line); border-radius: 0; color: var(--s3-ink); font: 500 16px system-ui, sans-serif; letter-spacing: .08em; text-align: center; text-align-last: center; }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-pick select { width: 100%; height: var(--wi-hit); min-height: var(--wi-hit); padding: 0 6px; background: none; border: 0; border-radius: 0; color: var(--s3-ink); font: 500 16px system-ui, sans-serif; letter-spacing: .08em; text-align: center; text-align-last: center; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-of { color: var(--s3-soft); font-size: 11px; letter-spacing: .06em; }
 /* Auto quality sits on its own line below the stepper, set off by a hairline, so it reads as a
    setting of its own and not as part of choosing the level. */

@@ -247,26 +247,32 @@ html .mira-shell.exploration-ui.exploration-ui .world-inspector.lobby-settings >
   opacity: .82;
   cursor: pointer;
   pointer-events: auto;
-  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), border-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1), opacity 180ms cubic-bezier(.22, 1, .36, 1), transform 140ms cubic-bezier(.22, 1, .36, 1);
+  --quick-ease: 180ms cubic-bezier(.22, 1, .36, 1);
+  transition: color var(--quick-ease), opacity var(--quick-ease);
 }
 .mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:hover:not(:disabled) {
   opacity: 1;
   color: #fff;
-  background: var(--btn-hover-bg, rgb(255 255 255 / .09));
-  border-color: var(--btn-hover-border, rgb(255 255 255 / .52));
-  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
 }
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:active:not(:disabled) {
-  opacity: 1;
-  color: #fff;
-  background: var(--btn-active-bg, rgb(255 255 255 / .16));
-  border-color: var(--btn-active-border, rgb(255 255 255 / .76));
-  box-shadow: var(--btn-active-glow);
-  transform: scale(.94);
+.lobby-mute-icon {
+  width: 20px; height: 20px; overflow: visible;
+  transition: transform var(--quick-ease), filter var(--quick-ease);
 }
+.lobby-mute-icon path {
+  fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+  transition: stroke-width var(--quick-ease);
+}
+.lobby-quick-controls > button:is(:hover, :focus-visible):not(:disabled) .lobby-mute-icon {
+  transform: scale(1.06);
+  filter: drop-shadow(0 0 4px rgb(255 255 255 / .46));
+}
+.lobby-quick-controls > button:is(:hover, :focus-visible):not(:disabled) path { stroke-width: 2; }
+.lobby-quick-controls > button:active:not(:disabled) .lobby-mute-icon { transform: scale(.94); }
 .mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:focus, :focus-visible) { opacity: 1; outline: none; box-shadow: none; }
-.lobby-mute-icon { width: 20px; height: 20px; overflow: visible; }
-.lobby-mute-icon path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) {
+  .lobby-quick-controls > button:is(:hover, :focus-visible, :active):not(:disabled) .lobby-mute-icon { transform: none; }
+  .lobby-quick-controls .lobby-mute-icon, .lobby-quick-controls .lobby-mute-icon path { transition: none; }
+}
 .lobby-gear-dock.is-open .lobby-quick-controls,
 .mira-shell.biome-banner-open .lobby-gear-dock .lobby-quick-controls,
 .mira-shell:has(.planet-card.is-pinned.is-shown) .lobby-gear-dock .lobby-quick-controls { visibility: hidden; }

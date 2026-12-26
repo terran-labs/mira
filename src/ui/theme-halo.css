@@ -82,7 +82,8 @@
 .mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)):active:not(:disabled) { background: var(--btn-active-bg); border-color: var(--btn-active-border); box-shadow: var(--btn-active-glow); transform: scale(.985); }
 .mira-shell.exploration-ui button:focus-visible, .mira-shell.exploration-ui input:focus-visible, .mira-shell.exploration-ui select:focus-visible { outline: 1px solid var(--s3-accent-2); outline-offset: 3px; }
 /* Fields draw as an underline; the top row's search (.wi-glass) and pillbox fields (.wi-pill-input) keep their own chrome. */
-.mira-shell.exploration-ui .world-inspector :is(input:not([type=range]):not([type=checkbox]):not([type=color]):not(.wi-glass):not(.wi-pill-input), select, textarea) { color: var(--s3-ink); background: none; border: 0; border-bottom: 1px solid var(--s3-line-quiet); border-radius: 0; box-shadow: none; }
+.mira-shell.exploration-ui .world-inspector :is(input:not([type=range]):not([type=checkbox]):not([type=color]):not(.wi-glass):not(.wi-pill-input), textarea) { color: var(--s3-ink); background: none; border: 0; border-bottom: 1px solid var(--s3-line-quiet); border-radius: 0; box-shadow: none; }
+.mira-shell.exploration-ui .world-inspector select { color: var(--s3-ink); background: none; border: 0; }
 .mira-shell.exploration-ui select option { background: #101010; color: #f3f3f3; }
 
 /* ---------- Top block: navigation, search, actions ---------- */
@@ -256,21 +257,17 @@ body #mira-build-notice:hover, body .build-banner:hover { border-color: rgb(230 
 .mira-shell.exploration-ui .lobby-panels > section { max-width: 520px; }
 .mira-shell.exploration-ui :is(.lobby-panels > section, .in-play-about) h2 { font: 500 13px/1.2 system-ui, sans-serif; letter-spacing: .26em; text-indent: .26em; text-transform: uppercase; color: var(--s3-ink); }
 
-/* Header and footer remain reachable while the card stack scrolls on short screens.
-   Expand the scrollport with equal padding and negative margin so soft outer drop shadows
-   on rail cards never clip sharply along the left, right, top, or bottom edges (#1353). */
+/* Inspector.fit shares clientHeight between the cards, so reserve shadow room only inline. */
 .mira-shell.exploration-ui .world-inspector .wi-cards { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) {
+  gap: 8px;
+  max-height: calc(100dvh - var(--edge-top) - max(12px, var(--edge-bottom)));
+}
 .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .wi-cards {
   --wi-shadow-bleed-x: 20px;
-  --wi-shadow-bleed-y: 16px;
-  padding: var(--wi-shadow-bleed-y) var(--wi-shadow-bleed-x) 24px;
-  margin-inline: calc(-1 * var(--wi-shadow-bleed-x));
-  margin-block: calc(-1 * var(--wi-shadow-bleed-y)) -24px;
-}
-@media (min-height: 701px) and (min-width: 701px) {
-  .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .wi-cards {
-    margin-top: calc(var(--edge-top) - 7px - var(--wi-shadow-bleed-y));
-  }
+  padding: 0 var(--wi-shadow-bleed-x);
+  margin: 0 calc(-1 * var(--wi-shadow-bleed-x));
+  gap: 8px;
 }
 @media (max-width: 700px) {
   .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .wi-cards {
@@ -441,12 +438,11 @@ body:has(> .mira-shell > .in-play-about[open]) > :is(.touch-controls, .mira-name
 :root .mira-shell.exploration-ui .world-inspector .rail-command > button {
   position: relative; flex: 0 0 auto; display: grid; place-items: center; width: calc(var(--wi-head) + 2px); padding: 0; cursor: pointer;
   box-shadow: 0 0 10px rgb(255 255 255 / .08), inset 0 0 8px rgb(255 255 255 / .05);
-  transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease, color .16s ease, transform .12s ease;
 }
 .mira-shell.exploration-ui .world-inspector .rail-command .rail-icon { width: 26px; height: 26px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .mira-shell.exploration-ui .world-inspector .rail-command .rail-icon path {
   filter: drop-shadow(0 0 1px rgb(0 0 0 / .8)) drop-shadow(0 0 2.5px rgb(255 255 255 / .95)) drop-shadow(0 0 8px rgb(255 255 255 / .7));
-  transition: opacity .2s ease, filter .2s ease;
+  transition: opacity 180ms cubic-bezier(.22, 1, .36, 1), filter 180ms cubic-bezier(.22, 1, .36, 1);
 }
 :root .mira-shell.exploration-ui .world-inspector .rail-command > button:is(:hover, :focus-visible) {
   color: #fff; border-color: var(--btn-hover-border); background: var(--btn-hover-bg); box-shadow: var(--btn-hover-glow);

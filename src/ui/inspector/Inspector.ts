@@ -1886,7 +1886,8 @@ export class Inspector {
    */
   private openPanel(card: HTMLElement): void {
     this.panelMotion?.(); this.glideStop?.(); this.settle()
-    const animate = this.open && !this.element.hidden && !this.reduced
+    // Settings keeps the surrounding headers in place. Do not animate duplicate copies.
+    const animate = this.open && !this.element.hidden && !this.reduced && card.dataset.section !== 'performance'
     const from = card.getBoundingClientRect()
     const ghosts = animate ? this.ghostList(card, from) : null
     this.showOnly(card)
@@ -1911,7 +1912,7 @@ export class Inspector {
     this.panelMotion?.(); this.glideStop?.(); this.settle()
     const stack = this.element.querySelector<HTMLElement>('.wi-cards')!
     const land = () => { this.toggle(card, false); stack.scrollTop = this.listScroll; this.syncSingle() }
-    if (!this.open || this.element.hidden || this.reduced) { land(); return }
+    if (!this.open || this.element.hidden || this.reduced || card.dataset.section === 'performance') { land(); return }
     const fold = Math.round(PHONE_PANEL_MS.back * 0.45), settle = PHONE_PANEL_MS.back - fold
     const head = card.querySelector<HTMLElement>(':scope > .wi-head')!, r = getComputedStyle(card).borderTopLeftRadius
     // The open card is often far taller than the screen (the stack scrolls): fold from the

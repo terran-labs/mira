@@ -541,6 +541,7 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui.is-playing {
     inset 0 1px 0 color-mix(in srgb, var(--holo-tint-land) 20%, rgb(255 255 255 / .12));
   --holo-float-glow:
     0 4px 14px rgb(0 0 0 / .2),
+    0 0 14px transparent, /* Match the hover shadow order so the inset interpolates. */
     inset 0 1px 0 color-mix(in srgb, var(--holo-tint-land) 14%, rgb(255 255 255 / .08));
   --holo-hover-glow:
     0 4px 16px rgb(0 0 0 / .26),
@@ -589,7 +590,7 @@ html[data-glass-material="holodeck"] .liquid-glass {
   backdrop-filter: var(--holo-control-filter, none);
   color: #f4f6f9;
   text-shadow: none;
-  transition: background-color 180ms var(--holo-ease), border-color 180ms var(--holo-ease), box-shadow 180ms var(--holo-ease), color 180ms var(--holo-ease), transform 140ms var(--holo-ease);
+  transition: background-color 180ms var(--holo-ease), border-color 180ms var(--holo-ease), box-shadow 180ms var(--holo-ease), color 180ms var(--holo-ease), transform 180ms var(--holo-ease);
 }
 html[data-glass-material="holodeck"] .liquid-glass::before,
 html[data-glass-material="holodeck"] .liquid-glass::after { content: none; }
@@ -638,14 +639,14 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspect
 html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 :is(.wi-cards > .wi-card:not(.is-open), .rail-foot > button):not([data-glass-surface="shader"]),
 :root[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
-.rail-command > :is(input.wi-search, button):not([data-glass-surface="shader"]) {
+.rail-command > :is(input:where(.wi-search), button):not([data-glass-surface="shader"]) {
   background-color: var(--holo-float-surface);
   background-image: var(--holo-float-sheen);
   border: 1px solid var(--holo-float-edge);
   box-shadow: var(--holo-float-glow);
   -webkit-backdrop-filter: var(--holo-control-filter, none);
   backdrop-filter: var(--holo-control-filter, none);
-  transition: background-color 180ms var(--holo-ease), border-color 180ms var(--holo-ease), box-shadow 180ms var(--holo-ease), color 180ms var(--holo-ease), transform 140ms var(--holo-ease);
+  transition: background-color 180ms var(--holo-ease), border-color 180ms var(--holo-ease), box-shadow 180ms var(--holo-ease), color 180ms var(--holo-ease), transform 180ms var(--holo-ease);
 }
 :root[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 .rail-command > input.wi-search:hover:not(:focus) {
@@ -661,6 +662,7 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspect
 }
 :root[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 .rail-command > button:is(:hover, :focus-visible) {
+  color: #fff;
   background-color: var(--holo-float-surface-hover);
   border-color: var(--holo-edge-hover);
   box-shadow: var(--holo-hover-glow);

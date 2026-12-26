@@ -111,7 +111,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi
   border-bottom: 1.5px solid rgb(255 255 255 / .58);
   transform: rotate(45deg);
   pointer-events: none;
-  transition: border-color .14s ease;
+  transition: border-color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level-pick:hover::after {
   border-color: rgb(255 255 255 / .88);
@@ -132,6 +132,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi
   letter-spacing: .04em;
   text-align: center;
   text-align-last: center;
+  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1);
   cursor: pointer;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level-pick select.wi-level-select:hover {

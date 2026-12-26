@@ -1,15 +1,18 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mountFullscreen } from '../../src/ui/fullscreen'
+import { fullscreenButton } from '../../src/ui/fullscreen'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
-function setup({ enabled = true, missing = false, webkit = false, fullscreen = false, native = false } = {}) {
+function setup({ enabled = true, missing = false, webkit = false, fullscreen = false, native = false, standalone = false, noExit = false } = {}) {
   const request = vi.fn<() => Promise<void> | void>()
+  const exit = vi.fn()
   const root = missing ? {} : webkit ? { webkitRequestFullscreen: request } : { requestFullscreen: request }
   const mode = Object.assign(new EventTarget(), { matches: fullscreen })
-  const button = Object.assign(new EventTarget(), { hidden: false, setAttribute: vi.fn() })
+  const makeButton = () => Object.assign(new EventTarget(), { hidden: false, dataset: { tip: '' }, setAttribute: vi.fn(), innerHTML: '' })
   const doc = Object.assign(new EventTarget(), {
-    createElement: () => button,
+    createElement: makeButton,
+    exitFullscreen: webkit || noExit ? undefined : exit,
+    webkitExitFullscreen: webkit && !noExit ? exit : undefined,
     documentElement: root,
     fullscreenEnabled: enabled && !webkit,
     webkitFullscreenEnabled: enabled && webkit,
@@ -18,23 +21,21 @@ function setup({ enabled = true, missing = false, webkit = false, fullscreen = f
   })
   vi.stubGlobal('document', doc)
   vi.stubGlobal('window', {
-    matchMedia: (query: string) => query === '(display-mode: fullscreen)' ? mode : undefined,
+    matchMedia: (query: string) => query === '(display-mode: fullscreen)' ? mode : Object.assign(new EventTarget(), { matches: standalone }),
     Capacitor: { isNativePlatform: () => native },
   })
-  const pause = { before: (el: unknown) => row.splice(row.indexOf(pause), 0, el) }
-  const row: unknown[] = ['search', pause]
   const controller = new AbortController()
-  mountFullscreen(pause as unknown as HTMLButtonElement, '', controller.signal)
+  const create = (where: 'rail' | 'lobby') => fullscreenButton(where, controller.signal) as unknown as ReturnType<typeof makeButton>
+  const button = create('rail'), lobby = create('lobby')
   const click = () => button.dispatchEvent(new Event('click'))
-  return { button, click, controller, doc, mode, pause, request, root, row }
+  return { button, lobby, click, controller, doc, mode, request, exit, root }
 }
 
-it('offers fullscreen between Search and Pause and stays available after denial', async () => {
-  const { button, click, pause, request, row } = setup()
-  expect(row).toEqual(['search', button, pause])
+it('offers fullscreen again after denial', async () => {
+  const { button, click, request } = setup()
   expect(button.hidden).toBe(false)
   expect(button.setAttribute).toHaveBeenCalledWith('aria-label', 'Enter fullscreen')
-  expect(button).toHaveProperty('title', 'Fullscreen')
+  expect(button.dataset.tip).toBe('Enter fullscreen')
   request.mockRejectedValueOnce(new Error('Denied'))
   click()
   await Promise.resolve()
@@ -43,21 +44,36 @@ it('offers fullscreen between Search and Pause and stays available after denial'
 })
 
 it.each([false, true])('tracks entry and exit with WebKit prefix = %s', webkit => {
-  const { button, click, doc, request, root } = setup({ webkit })
+  const { button, lobby, click, doc, request, exit, root } = setup({ webkit })
   const field = webkit ? 'webkitFullscreenElement' : 'fullscreenElement'
   const event = webkit ? 'webkitfullscreenchange' : 'fullscreenchange'
-  click()
+  const expand = button.innerHTML
+  lobby.dispatchEvent(new Event('click'))
   expect(request).toHaveBeenCalledOnce()
   doc[field] = root
   doc.dispatchEvent(new Event(event))
-  expect(button.hidden).toBe(true)
+  for (const control of [button, lobby]) {
+    expect(control.hidden).toBe(false)
+    expect(control.innerHTML).not.toBe(expand)
+    expect(control.dataset.tip).toBe('Exit fullscreen')
+    expect(control.setAttribute).toHaveBeenCalledWith('aria-label', 'Exit fullscreen')
+    expect(control.setAttribute).toHaveBeenLastCalledWith('aria-pressed', 'true')
+  }
+  click()
+  expect(exit).toHaveBeenCalledOnce()
   doc[field] = null
   doc.dispatchEvent(new Event(event))
-  expect(button.hidden).toBe(false)
+  for (const control of [button, lobby]) {
+    expect(control.hidden).toBe(false)
+    expect(control.innerHTML).toBe(expand)
+    expect(control.dataset.tip).toBe('Enter fullscreen')
+    expect(control.setAttribute).toHaveBeenLastCalledWith('aria-pressed', 'false')
+  }
 })
 
-it.each([{ enabled: false }, { missing: true }, { native: true }])('hides unavailable entry %o', options => {
-  const { button, click, request } = setup(options)
+it.each([{ enabled: false }, { missing: true }, { native: true }, { standalone: true }, { noExit: true }])('hides unavailable entry %o', options => {
+  const { button, lobby, click, request } = setup(options)
+  expect(lobby.hidden).toBe(true)
   expect(button.hidden).toBe(true)
   click()
   expect(request).not.toHaveBeenCalled()

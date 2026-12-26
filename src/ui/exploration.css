@@ -43,7 +43,8 @@ html[data-cutout-side="right"] { --safe-left: 0px; }
 .mira-shell.exploration-ui button:not(.liquid-glass)::before, .touch-controls button:not(.liquid-glass)::before { display: none; }
 .mira-shell.exploration-ui button:not(.liquid-glass):hover, .touch-controls button:not(.liquid-glass):active { background: rgb(95 95 95 / .17); border-color: rgb(222 222 222 / .65); box-shadow: 0 0 12px rgb(176 176 176 / .12); }
 .mira-shell.exploration-ui button:focus-visible, .mira-shell.exploration-ui input:focus-visible, .mira-shell.exploration-ui select:focus-visible { outline: 1px solid #dbdbdb; outline-offset: 3px; }
-.mira-shell.exploration-ui :is(input:not([type=range]):not([type=checkbox]):not([type=color]), select, textarea) { color: #efefef; background: rgb(14 14 14 / .58); border: 0; border-bottom: 1px solid rgb(214 214 214 / .4); border-radius: 0; box-shadow: none; }
+.mira-shell.exploration-ui :is(input:not([type=range]):not([type=checkbox]):not([type=color]), textarea) { color: #efefef; background: rgb(14 14 14 / .58); border: 0; border-bottom: 1px solid rgb(214 214 214 / .4); border-radius: 0; box-shadow: none; }
+.mira-shell.exploration-ui select { color: #efefef; background: rgb(14 14 14 / .58); border: 0; box-shadow: none; }
 .mira-shell.exploration-ui select option { background: #171717; }
 .mira-shell.exploration-ui input[type=range] { accent-color: #dbdbdb; }
 .mira-shell.exploration-ui .lobby-panels { border-radius: 5px; border-color: var(--s3-line); background: var(--s3-panel); box-shadow: 0 0 30px rgb(157 157 157 / .06); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
@@ -408,15 +409,6 @@ html[data-gfx="0"] .mira-shell.exploration-ui, .mira-shell.exploration-ui[data-u
 .mira-shell.exploration-ui .performance-recommendation { top: auto; bottom: max(20px, env(safe-area-inset-bottom)); left: 50%; width: min(360px, calc(100vw - 32px)); max-width: none; transform: translateX(-50%); box-sizing: border-box; }
 .mira-shell.exploration-ui .performance-recommendation button { min-height: 44px; padding: 5px 8px; font-size: 12px; }
 .mira-shell.exploration-ui .performance-unlock { display: block; margin-top: 4px; color: var(--s3-dim); }
-
-/* Room under the top row (search, pause, leave world) equal to the room above it, so those
-   controls read as their own group above the cards (the owner, 22 November 2026). The
-   sidebar's own gap is 7 px; the cards start a further --edge-top less 7 below, so the two
-   spaces stay equal if the inset changes. Only with height to spare: taller than 700 px and
-   not the phone layout (Shell.ts PHONE_SIDEBAR: 700 px wide or 500 px tall and below). */
-@media (min-height: 701px) and (min-width: 701px) {
-  .mira-shell.exploration-ui .world-inspector:not(.lobby-settings) > .wi-cards { margin-top: calc(var(--edge-top) - 7px); }
-}
 
 /* Performance, Diagnostics, Field switches (core/fieldSwitches.ts): the card's own switch rows,
    one per link switch, the link's name under its plain words in small type. */

@@ -42,6 +42,7 @@ import { channel, type Channel } from '../core/channel'
 import { communityNav } from './communityLinks'
 import { PLACEMENTS, placementOf } from './brand/wordmarkScene'
 import { introMode } from './galaxy/opening'
+import { fullscreenButton } from './fullscreen'
 import { bindMuteButton } from './muteToggle'
 import { SEARCH_ARIA_SHORTCUTS, SEARCH_SHORTCUTS_TEXT } from './searchShortcut'
 
@@ -229,7 +230,7 @@ export class LobbySettings {
     this.search.innerHTML = '<svg class="lobby-mute-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l4.5 4.5 M17.5 10.75a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0Z"/></svg>'
     const quick = document.createElement('div')
     quick.className = 'lobby-quick-controls'
-    quick.append(this.search, this.mute)
+    quick.append(this.search, this.mute, fullscreenButton('lobby', signal))
     this.dock.append(quick, this.menu, this.menuPanel)
 
     const nav = communityNav(this.version)
