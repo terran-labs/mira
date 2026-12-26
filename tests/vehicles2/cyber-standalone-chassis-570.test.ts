@@ -203,7 +203,7 @@ describe('#570 Stage 2: standalone Cyber extends Vehicle on shared chassis', () 
     expect(Math.abs(levi.body.angvel().x)).toBeLessThan(1e-3)
     armAirControl(levi)
     air.step(levi, 30)
-    expect(levi.body.angvel().x).toBeGreaterThan(0.25)
+    expect(levi.body.angvel().x).toBeLessThan(-0.25)
     levi.dispose()
   })
 

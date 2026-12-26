@@ -350,7 +350,13 @@ function readBody(v: Vehicle): number[] {
 function writeBody(v: Vehicle, b: ArrayLike<number>, o: number): void {
   const body = v.body
   body.setTranslation({ x: b[o], y: b[o + 1], z: b[o + 2] }, true)
-  body.setRotation({ x: b[o + 3], y: b[o + 4], z: b[o + 5], w: b[o + 6] }, true)
+  // Rapier normalizes even an identical rotation on write. A change in the last
+  // bit can move a swept tire contact several millimetres on the next step.
+  const q = body.rotation()
+  const recorded = { x: b[o + 3], y: b[o + 4], z: b[o + 5], w: b[o + 6] }
+  if (q.x !== recorded.x || q.y !== recorded.y || q.z !== recorded.z || q.w !== recorded.w) {
+    body.setRotation(recorded, true)
+  }
   body.setLinvel({ x: b[o + 7], y: b[o + 8], z: b[o + 9] }, true)
   body.setAngvel({ x: b[o + 10], y: b[o + 11], z: b[o + 12] }, true)
   v.state.invalidate()
