@@ -126,7 +126,7 @@ const G0 = 9.81
 const SUSPENSION = DEFAULT_SUSPENSION
 /** Start damping above the normal wheel load, reaching full strength at the spring limit. */
 const LANDING_LOAD = 1.5
-/** Pitch damping per second at full compression, about half the pitch rate per physics step. */
+/** At full compression dissipate about half the pitch and roll rate per physics step. */
 const LANDING_DAMPING = 26
 /** Static bumper grip for rocking off a prop. The front skid slides at driving speed. */
 const SKID_GRIP = 0.35
@@ -1101,15 +1101,18 @@ export class Omega extends Vehicle {
       fx += gx; fy += gy; fz += gz
       tx += arm.y * gz - arm.z * gy; ty += arm.z * gx - arm.x * gz; tz += arm.x * gy - arm.y * gx
     }
-    // A hard front landing can throw the tail down so fast that the rear stop
-    // kicks the truck over its nose (#1369). Dissipate pitch about the truck's
-    // own axle as the suspension bottoms. Leave free flight and recovery alone.
+    // A hard landing can bounce the tail off its stops and tip the truck over
+    // its nose, or sideways if one wheel takes the hit (#1369). Dampen pitch
+    // and roll in the truck's frame, leaving yaw, flight and recovery alone.
     if (driven && grounded && glide > 0 && r11 > OMNI_SUSPENSION_HANDOFF) {
       const load = peakLoad / (share * G0)
       const compression = Math.max(bump, clamp((load - LANDING_LOAD) / (SUSPENSION.loadMax - LANDING_LOAD), 0, 1))
-      const pitchRate = avx * r00 + avy * r10 + avz * r20
-      const damping = -pitchRate * this.inertia.x * glide * compression * Math.min(LANDING_DAMPING, 1 / dt)
-      tx += r00 * damping; ty += r10 * damping; tz += r20 * damping
+      const damping = glide * compression * Math.min(LANDING_DAMPING, 1 / dt)
+      const pitch = (avx * r00 + avy * r10 + avz * r20) * this.inertia.x * damping
+      const roll = (avx * r02 + avy * r12 + avz * r22) * this.inertia.z * damping
+      tx -= r00 * pitch + r02 * roll
+      ty -= r10 * pitch + r12 * roll
+      tz -= r20 * pitch + r22 * roll
     }
     this.wheelsGrounded = grounded
     this.landedThisStep = wasAirborne && grounded > 0

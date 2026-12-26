@@ -23,12 +23,14 @@ describe.each([['Standard', 0], ['Behemoth', 1]] as const)('Omega %s nose first 
   // The first impact could stop the truck or kick its tail into the slope hard enough
   // to flip it forward. Follow the rebound for more than a second after tire contact.
   it.each([
-    { speed: 20, fall: 18, nose: 25, bank: 0 },
-    { speed: 35, fall: 12, nose: 20, bank: 8 },
-    { speed: 27.5, fall: 12, nose: 15, bank: 16 },
-    { speed: 35, fall: 6, nose: 10, bank: 24 },
-    { speed: 27.5, fall: 12, nose: 10, bank: 30 },
-  ])('rolls on at $speed m/s, nose $nose degrees low, on a $bank degree bank', ({ speed, fall, nose, bank }) => {
+    { speed: 20, fall: 18, nose: 25, bank: 0, tilt: 0 },
+    { speed: 35, fall: 12, nose: 20, bank: 8, tilt: 0 },
+    { speed: 27.5, fall: 12, nose: 15, bank: 16, tilt: 0 },
+    { speed: 35, fall: 6, nose: 10, bank: 24, tilt: 0 },
+    { speed: 27.5, fall: 12, nose: 10, bank: 30, tilt: 0 },
+    // One front tire hits first. Damping pitch alone let the Behemoth roll onto its side.
+    { speed: 35, fall: 18, nose: 10, bank: 24, tilt: 3 },
+  ])('rolls on at $speed m/s, nose $nose degrees low, bank $bank, tilt $tilt', ({ speed, fall, nose, bank, tilt }) => {
     const h = harness(9.81, false)
     const angle = bank * degrees
     h.terrain.heightAt = (_, z) => -z * Math.tan(angle)
@@ -39,7 +41,9 @@ describe.each([['Standard', 0], ['Behemoth', 1]] as const)('Omega %s nose first 
     h.world.step()
     const v = driver(h, config, 4)
     try {
-      v.body.setRotation(new Quaternion().setFromAxisAngle(axle, -nose * degrees), true)
+      const pose = new Quaternion().setFromAxisAngle(axle, -nose * degrees)
+      pose.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), tilt * degrees))
+      v.body.setRotation(pose, true)
       v.body.setLinvel({ x: 0, y: -fall, z: -speed }, true)
       let hit = -1, leastUp = 1, clearance = Infinity
       for (let i = 0; i < 2 / FIXED_DT; i++) {
