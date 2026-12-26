@@ -6,10 +6,11 @@ import { lavaBankEmbers, lavaBankMargin, lavaBankRocks, lavaBankStyle } from '..
 import { presetCell } from '../../src/core/quality'
 import { LateJob } from '../../src/core/sliced'
 import {
-  BANK_FAR_CELL, BANK_FAR_REACH, BANK_LOOKS, BANK_NEAR_CELL, BANK_NEAR_REACH, type BankHit, type BankSources, LavaBankField,
+  BANK_FAR_CELL, BANK_FAR_REACH, BANK_LOOKS, BANK_NEAR_CELL, BANK_NEAR_RANGE, BANK_NEAR_REACH, BANK_ROLL_HYSTERESIS, type BankHit, type BankSources, LavaBankField,
   bankAllowsPlant, bankAt, bankLookNow, bankMarginNow, bankSample, bankStyleNow,
 } from '../../src/world/terrain/lavaBanks'
 import { landMap } from '../../src/world/weather/terrainShade'
+import { lavaContactLocal } from '../../src/world/terrain/lavaContact'
 import { type BankGround, LavaBankRocks, bankContact, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
 import { KEPT_SWEEP_FRAMES, RETIRE_FRAMES, type RetireRenderer, clearRetired, freeRetired } from '../../src/core/retire'
 import { EMBER_MAX, LavaBankEmbers, emberAt, emberShareNow, emberSites } from '../../src/world/terrain/LavaBankEmbers'
@@ -207,6 +208,106 @@ describe('the rolling field', () => {
     }
     expect(field.texture.version).toBe(vBefore)
     field.dispose()
+  })
+
+  it('caps per-frame texel work to one single-axis strip during diagonal driving while keeping the full near range bit-exact (#1350)', () => {
+    const random = (n: number) => (Math.imul(n + 1, 2654435761) >>> 0) / 2 ** 32
+    const volcanicLike: BankSources = {
+      strips: Array.from({ length: 12 }, (_, k) => ({
+        half: 3 + 4 * random(k),
+        points: Array.from({ length: 40 }, (_, i) => ({
+          x: -20 + k * 12 + i * 4.5,
+          y: 12 + 4 * random(k + i),
+          z: -20 + k * 11 + i * 4.2 + 8 * Math.sin(i * 0.35 + k),
+        })),
+      })),
+      discs: Array.from({ length: 6 }, (_, k) => ({
+        x: 20 + k * 25,
+        z: 30 + k * 20,
+        radius: 6 + 10 * random(k + 90),
+        surface: 14 + k,
+      })),
+      worldSize: 1200,
+    }
+    const field = new LavaBankField()
+    field.setSources(volcanicLike)
+    params.set(lavaBankStyle.def.id, 1)
+    const half = DataUtils.toHalfFloat
+    const data = field.texture.image.data as Uint16Array
+    const h = hit()
+    // Start at the #1350 Fire road position and drive 60 m diagonally at 15 m/s (heading 0.79 rad, 60 fps).
+    let x = 43.3, z = 63.4
+    const fx = -Math.sin(0.79), fz = -Math.cos(0.79)
+    const stepM = 15 / 60
+    field.update(x, z, 1)
+    let maxWritten = 0, rollFrames = 0, checked = 0, wrong = 0
+    for (let f = 0; f < 240; f++) {
+      x += fx * stepM
+      z += fz * stepM
+      const written = field.update(x, z, 1)
+      if (written > 0) rollFrames++
+      if (written > maxWritten) maxWritten = written
+      // Every 40 frames, verify the full visible near range (BANK_NEAR_RANGE = 52 m) has zero stale texels.
+      if (f % 40 === 39) {
+        const halfCells = Math.ceil(BANK_NEAR_RANGE / BANK_NEAR_CELL)
+        const cx = Math.floor(x / BANK_NEAR_CELL), cz = Math.floor(z / BANK_NEAR_CELL)
+        for (let dz = -halfCells; dz <= halfCells; dz += 7) {
+          for (let dx = -halfCells; dx <= halfCells; dx += 7) {
+            const ix = cx + dx, iz = cz + dz
+            const wx = (ix + 0.5) * BANK_NEAR_CELL, wz = (iz + 0.5) * BANK_NEAR_CELL
+            if (Math.hypot(wx - x, wz - z) > BANK_NEAR_RANGE) continue
+            const any = bankAt(volcanicLike, wx, wz, BANK_NEAR_REACH, h)
+            const o = (((iz & 255) * 256) + (ix & 255)) * 4
+            const want = any ? [h.distance, h.dirX, h.dirZ, h.surface] : [BANK_NEAR_REACH, 0, 0, 0]
+            checked++
+            if (want.some((v, k) => data[o + k] !== half(v))) wrong++
+          }
+        }
+      }
+    }
+    expect(rollFrames).toBeGreaterThan(10)
+    // At most one single-axis strip (4..5 texels wide x 256) per driving frame instead of 7,936 texels.
+    expect(maxWritten).toBeLessThanOrEqual(256 * (BANK_ROLL_HYSTERESIS + 1))
+    expect(checked).toBeGreaterThan(500)
+    expect(wrong).toBe(0)
+    field.dispose()
+  })
+
+  it('stays bit-identical to bankAt in local-contact mode (#685) including wrapping seams', () => {
+    const prev = lavaContactLocal.value
+    lavaContactLocal.value = true
+    const field = new LavaBankField()
+    const overlapping: BankSources = {
+      strips: [{ points: [{ x: 1185, y: 12, z: 5 }, { x: 1205, y: 15, z: 5 }], half: 6 }],
+      discs: [{ x: 1196, z: 5, radius: 7, surface: 18 }],
+      worldSize: 1200,
+    }
+    try {
+      field.setSources(overlapping)
+      params.set(lavaBankStyle.def.id, 1)
+      field.update(1198, 5, 1)
+      const half = DataUtils.toHalfFloat
+      const data = field.texture.image.data as Uint16Array
+      const h = hit()
+      const ox = Math.floor(1198 / BANK_NEAR_CELL) - 128, oz = Math.floor(5 / BANK_NEAR_CELL) - 128
+      let insideHits = 0, wrong = 0
+      for (let iz = oz; iz < oz + 256; iz += 2) {
+        for (let ix = ox; ix < ox + 256; ix += 2) {
+          const any = bankAt(overlapping, (ix + 0.5) * BANK_NEAR_CELL, (iz + 0.5) * BANK_NEAR_CELL, BANK_NEAR_REACH, h)
+          if (any && (h.inside ?? 0) > 0) insideHits++
+          const o = (((iz & 255) * 256) + (ix & 255)) * 4
+          const want = any
+            ? [h.distance, h.dirX, h.dirZ, (h.inside ?? 0) > 0 ? h.insideSurface! : h.surface]
+            : [BANK_NEAR_REACH, 0, 0, 0]
+          if (want.some((v, k) => data[o + k] !== half(v))) wrong++
+        }
+      }
+      expect(insideHits).toBeGreaterThan(100)
+      expect(wrong).toBe(0)
+    } finally {
+      lavaContactLocal.value = prev
+      field.dispose()
+    }
   })
 })
 
