@@ -12,6 +12,7 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { SEA_LEVEL, type TerrainData } from '../generate'
 import { drivableReach, reachable, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
+import { YETI_MAX_SLOPE } from '../../creatures/glacialFauna/yetiSpecies'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { smoothstep } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
@@ -327,13 +328,24 @@ function gradeWelcomeTerrace(
   }
 }
 
+// Stop short of the flat camp circle. Reserve a grid cell and a rounded
+// crest at the sill, with room for interpolation across diagonal triangles.
+const CREST = 6
+const WALK_GRADE = YETI_MAX_SLOPE * .84
+const bankLength = (distance: number) => Math.floor(distance - 14 + 1e-6)
+export function walkableSill(distance: number, cell: number) {
+  return WALK_GRADE * (bankLength(distance) - cell - CREST / 2) - FLOOR_LIFT
+}
+
 /** Pack the incline into the grid before the cavern saves its ground patch.
  * Snow, tyre contact and save restoration then share the entire bank. */
-function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCaveSanctuary) {
+function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCaveSanctuary, preserve: boolean) {
   const p = toLocal(c, home.terraceX, home.terraceZ, { s: 0, t: 0 })
-  const startS = -33, startT = p.t <= 0 ? 4.5 : -4.5, halfWidth = 3.6
+  const length = preserve ? 33 : bankLength(-p.s)
+  const run = Math.ceil((floorAt(c, 0) + FLOOR_LIFT - home.terraceY) / WALK_GRADE + data.cell + CREST / 2)
+  const startS = -Math.min(length, Math.max(33, run)), startT = p.t <= 0 ? 4.5 : -4.5, halfWidth = 3.6
   const foot = toWorld(c, startS, startT, { x: 0, z: 0 })
-  const bottom = new HeightSampler(data).heightAt(foot.x, foot.z)
+  const bottom = preserve ? new HeightSampler(data).heightAt(foot.x, foot.z) : home.terraceY
   const rise = floorAt(c, 0) + FLOOR_LIFT - bottom
   // Walkers and lanterns also follow an approach that needs no fill.
   home.snowApproach = { startS, startT, halfWidth }
@@ -347,17 +359,17 @@ function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCave
       const k = j * n + i
       toLocal(c, i * cell - half, j * cell - half, p)
       if (p.s < startS - cell * 2 || p.s > 0 || roadDist[k] <= 10) continue
-      const crest = 6
+      const crest = CREST
       const run = Math.max(0, -p.s - cell)
       const drop = run < crest ? run * run / (2 * crest) : run - crest / 2
-      const fill = bottom + rise * (1 - drop / (-startS - cell - crest / 2)) - heights[k]
+      const fill = bottom + rise * Math.max(0, 1 - drop / (-startS - cell - crest / 2)) - heights[k]
       // Cut bumps as well as filling dips along the track. Blend into
       // the foot and leave the hillside intact over the carved opening.
-      const footBlend = smoothstep(startS - 2 * cell, startS, p.s)
-      const cut = fill < 0 ? smoothstep(0, cell, -p.s) : 1
+      const footBlend = smoothstep(startS - 2 * cell, startS - cell, p.s)
+      const cut = fill < 0 ? smoothstep(0, 1, -p.s) : 1
       const offset = Math.abs(p.t - startT * p.s / startS)
       const bank = Math.min(18, 6 + 3 * Math.abs(fill))
-      heights[k] += fill * cut * footBlend * (1 - smoothstep(halfWidth, halfWidth + bank, offset)) * smoothstep(10, 15, roadDist[k])
+      heights[k] += fill * cut * footBlend * (1 - smoothstep(halfWidth + cell, halfWidth + bank, offset)) * smoothstep(10, 15, roadDist[k])
     }
   }
 }
@@ -528,7 +540,7 @@ export function upgradeGlacialYetiHomeCave(
       outZ: terrace.outZ,
       side: bestHall.side,
     }
-    gradeSnowApproach(data, c, sanctuary)
+    gradeSnowApproach(data, c, sanctuary, candidate.preserve)
     c.yetiSanctuary = sanctuary
 
     Object.assign(c, recomputeCavernBounds(c))

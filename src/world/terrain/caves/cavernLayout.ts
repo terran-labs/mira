@@ -30,7 +30,7 @@ import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApp
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
 import { drivableReach, publicYetiMeadow } from '../../creatures/glacialFauna/yetiVista'
 import { LOOK_GLACIAL } from '../glacialFields'
-import { bestWelcomeMeadow, planVillageHall, upgradeGlacialYetiHomeCave } from './yetiHomeCave'
+import { bestWelcomeMeadow, planVillageHall, upgradeGlacialYetiHomeCave, walkableSill } from './yetiHomeCave'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -261,8 +261,13 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
       // The usual pad-facing choice can discard the only hillside facing a base.
       if (reach) {
         const meadow = bestWelcomeMeadow(data, s, cand, reach)
-        if (meadow && planVillageHall(data, s, cand)) {
-          score = -10000 - meadow.score
+        if (meadow) {
+          // Set the floor before attaching any side galleries or descents.
+          // A steep face can otherwise put the sill a storey above the walk.
+          const distance = Math.hypot(x - meadow.x, z - meadow.z)
+          cand.y = Math.min(floor, meadow.y + walkableSill(distance, data.cell))
+          if (planVillageHall(data, s, cand)) score = -10000 - meadow.score
+          else cand.y = floor
         }
       }
       if (score < bestScore) {
