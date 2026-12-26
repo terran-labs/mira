@@ -129,7 +129,8 @@ import './song/yetiCircle'
 import { dayNow } from '../world/sky/dayCycle'
 import { BaseHumVoice } from './BaseHum'
 import { newBaseHumSample, type BaseHumSample } from '../world/architecture/baseHum'
-import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../world/creatureSounds'
+import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, CREATURE_SOUND_SLAP,
+  CREATURE_SOUND_GIGGLE, CREATURE_SOUND_CLATTER, onCreatureSound, wildlifeHorn } from '../world/creatureSounds'
 import { YETI_EARLY, YETI_LATE, YETI_PHRASE_MAX, onYetiPhrase, type YetiPhrase } from '../world/yetiSpeech'
 import { YetiTalkers } from './YetiTalkers'
 import { synthYetiVoice } from './YetiVoice'
@@ -152,7 +153,7 @@ import { deviceClassSync } from '../core/device'
 export const HOOVES_REACH = 45, LOON_REACH = 280
 /** Metres a Yeti's speech carries, and how many are heard at once: fewer on phones and tablets (#1087). */
 export const YETI_REACH = 40, YETIS_AT_ONCE = 4, YETIS_AT_ONCE_PHONE = 2
-const AIR_CUES = new Set<Cue>(['hooves', 'loon', 'splash', 'emerge', 'lava', 'thunderFire', 'thunderBurst', 'thunderCrackle', 'yoinkGust'])
+const AIR_CUES = new Set<Cue>(['footSlap', 'giggle', 'clatter', 'hooves', 'loon', 'splash', 'emerge', 'lava', 'thunderFire', 'thunderBurst', 'thunderCrackle', 'yoinkGust'])
 
 export type Sound = 'laserShot' | 'laserHit' | 'materialize'
 export interface Position { x: number; y: number; z: number }
@@ -1542,6 +1543,7 @@ export class GameAudio implements System {
     this.hornUp()
     const hz = this.score?.hornHz ?? HORN_HZ
     this.hornDownAt = performance.now()
+    if (this.local) wildlifeHorn(this.local.object.position)
     if (running) this.holdHorn(OWN_HORN, hz, this.hornVoice?.() ?? 0, HORN_LONGEST)
     this.onHornDown?.(hz)
   }
@@ -1574,6 +1576,7 @@ export class GameAudio implements System {
    * This is the single toot of a game from before horns were held (#1039).
    */
   remoteHorn(position: Position, hz: number, voice = 0): void {
+    wildlifeHorn(position)
     if (this.context?.state !== 'running' || this.paused || !this.enabled) return
     convoyHorn(hornConvoy.value ? voice : 0, this.score?.hornHz ?? heardHorn(hz), this.score?.hornMinor === true, this.remoteHornOptions)
     this.remoteHornOptions.level = hornLevel.value
@@ -1643,6 +1646,8 @@ export class GameAudio implements System {
    * longest a room passes on, whichever comes first.
    */
   remoteHornDown(from: number, at: () => Position | undefined, hz: number, voice = 0): void {
+    const place = at()
+    if (place) wildlifeHorn(place)
     if (this.context?.state !== 'running' || this.paused || !this.enabled) return
     this.holdHorn(from, heardHorn(hz), voice, HORN_HOLD_MS / 1000, at)
   }
@@ -1708,18 +1713,30 @@ export class GameAudio implements System {
    * is within earshot, the game is in play and the listener is not under water. Hooves carry
    * HOOVES_REACH metres and are heard at most every few seconds however many deer move.
    */
+  private slapAt = -Infinity
   private creatureSound(kind: number, x: number, y: number, z: number): void {
     const context = this.context
     if (!this.enabled || this.paused || context?.state !== 'running' || !(wildlifeVolume.value > 0) || this.submergeDepth > 0) return
     const loon = kind === CREATURE_SOUND_LOON
-    if (!loon && kind !== CREATURE_SOUND_HOOVES) return
+    const game = kind === CREATURE_SOUND_SLAP ? 'footSlap' : kind === CREATURE_SOUND_GIGGLE ? 'giggle'
+      : kind === CREATURE_SOUND_CLATTER ? 'clatter' : undefined
+    if (!game && !loon && kind !== CREATURE_SOUND_HOOVES) return
     const size = this.worldSize(), at = this.creatureAt
     at.x = size > 0 ? nearestImage(x, this.position.x, size) : x; at.y = y
     at.z = size > 0 ? nearestImage(z, this.position.z, size) : z
     const dx = at.x - this.position.x, dy = y - this.position.y, dz = at.z - this.position.z
-    const reach = loon ? LOON_REACH : HOOVES_REACH
+    const reach = game ? 23 : loon ? LOON_REACH : HOOVES_REACH
     if (!(dx * dx + dy * dy + dz * dz < reach * reach)) return
     const now = context.currentTime
+    if (game) {
+      // Several animals can land on the same beat. Leave room for vehicle cues.
+      if (game === 'footSlap') {
+        if (now - this.slapAt < .033) return
+        this.slapAt = now
+      }
+      this.cue(game, at, { level: wildlifeVolume.value })
+      return
+    }
     if (loon) { if (now - this.loonAt < 20) return; this.loonAt = now }
     else { if (now - this.hoovesAt < 3) return; this.hoovesAt = now }
     this.creatureOptions.level = wildlifeVolume.value

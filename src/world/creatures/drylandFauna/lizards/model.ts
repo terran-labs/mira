@@ -1,0 +1,127 @@
+import * as T from 'three/webgpu'
+import { fract, normalView, positionViewDirection, smoothstep, uv, vec2, vec3 } from 'three/tsl'
+import { animalOutput } from '../../../../fx/post/animalHistory'
+import { lampsAsPainted } from '../../../../vehicles/effects/lampDarkGround'
+import { nightVisNode } from '../../../terrain/bioGlow'
+import { useAnimalLight } from '../../worldFauna/coatLight'
+import { color, joint, mix, scenery, Sculpt, sides, smooth, type Coat } from '../../worldFauna/sculpt'
+import { fixed, strand } from '../../worldFauna/skin'
+import { dark, eyes, leg, milk, onSand, paw, skeleton, socket, V } from '../models/skeleton'
+import type { Pose } from './motion'
+
+export const morphs = [
+  { back:0xa16c23, stripe:0xffbc39, collar:0x21bbb4 },
+  { back:0x427869, stripe:0x78daba, collar:0xff9921 },
+  { back:0xb5401d, stripe:0xf8aa59, collar:0x1ecbd0 },
+]
+
+/** Staggered enamel scales follow the loft round each muscle. Suppress
+ * subpixel scales before they can sparkle in a moving phone picture. */
+export function scales(mobile: boolean) {
+  function paint(roughness: number) {
+    const mat = scenery(new T.MeshStandardNodeMaterial({ vertexColors:true, roughness }),mobile)
+    mat.outputNode = animalOutput
+    useAnimalLight(lampsAsPainted(mat))
+    return mat
+  }
+  const fur = paint(.52), polished = paint(.18)
+  fur.name = 'Basilisk scales'
+  polished.name = 'Basilisk cornea'
+  const grid = uv().mul(vec2(5,8))
+  const cell = fract(vec2(grid.x.add(grid.y.floor().mul(.5)),grid.y)).sub(.5)
+  const enamel = smoothstep(.21,.47,cell.length()).oneMinus()
+    .mul(smoothstep(.18,.65,grid.fwidth().length()).oneMinus())
+  const edge = normalView.dot(positionViewDirection).abs().oneMinus().pow(3)
+  fur.colorNode = vec3(.88).add(enamel.mul(.24)).add(vec3(.02,.32,.45).mul(edge))
+  fur.roughnessNode = enamel.mul(-.23).add(.61)
+  fur.emissiveNode = vec3(.008,.085,.065).mul(edge).mul(nightVisNode)
+  return { fur,polished,dispose() { fur.dispose(); polished.dispose() } }
+}
+
+export function basilisk(coat: Coat, root: T.Group, morph: typeof morphs[number]) {
+  const frame = skeleton(root), hip = joint(frame,'hips',0,7)
+  const ribs = joint(hip,'ribs',10), neck = joint(ribs,'neck',10,1)
+  const head = joint(neck,'head',5,2), jaw = joint(head,'pebble grip',10,-1)
+  const tail: T.Group[] = []
+  for (let i=0;i<7;i++) tail.push(joint(tail[i-1] ?? hip,'whip '+i,i ? -7.6 : -2))
+  const legs = sides.flatMap(s => [
+    leg(frame,hip,false,s,V(0,-.8,3*s),V(-5,0,9*s),11,11.5,1.35),
+    leg(frame,ribs,true,s,V(6,0,s*3),V(18,0,s*8),6.1,6.7,.94),
+  ])
+  const sockets = legs.map(l => l.fore ? socket(l,16,5,3.2,1.6,1.4) : socket(l,0,4.7,3.4,2.3,1.9))
+  const spine = strand(frame,hip,[
+    { bone:ribs,at:V(9),way:V(1),soft:6 },
+    { bone:neck,at:V(20),way:V(1),soft:3.7 },
+    { bone:head,at:V(24.5),way:V(1),soft:2.4 },
+  ])
+  const skin = strand(frame,spine,tail.map((bone,i)=>({bone,at:V(-2-i*7.6),way:V(-1),soft:i ? 5 : 2.8})))
+  const body = new Sculpt(coat,frame,'scales',false,skin)
+  const gold = color(morph.stripe), back = color(morph.back), collar = color(morph.collar)
+  body.loft([
+    [-56,7,0,.04],[-49,7,0,.55],[-42,7,0,.84],[-35,7,0,1.19],[-28,7,0,1.55],
+    [-21,7,0,1.88],[-15,7,0,2.15],[-10,7,0,2.58],[-6,7,0,3.16],
+    [-3,7,0,3.89,4],[0,7,0,4.2,4.6],[3,7,0,3.82,4],[6,7,0,3.45,3.8],
+    [10,7,0,4.03,4.3],[14,7,0,4.34,4.6],[17,7.5,0,3.89,4.3],
+    [19,8,0,3.54,3.7],[21,8.5,0,3.2,3.22],[23,9,0,3.15,3.16],
+    [25,10,0,3.74,4],[27,10,0,4.2,4.4],[29,10,0,3.85,4.1],
+    [31,9.8,0,3.15,3.28],[33,9.7,0,2.2,2.6],[34.6,9.7,0,1.42,1.74],[35,9.7,0,.08],
+  ],(p,h) => {
+    const band = Math.cos(p.x*(p.x<0 ? .95 : 1.42)+h*2)
+    let tint = mix(back,gold,.29+band*.27+.37*smooth(h,.54,.94))
+    if (p.x>17 && p.x<24) tint = p.x<19 || p.x>22.5 ? dark : collar
+    else if (p.x<18) tint = mix(tint,gold,.96*smooth(.22-Math.abs(h-.29),0,.16))
+    else if (p.x<31) tint = mix(tint,dark,smooth(.38-Math.abs(h-.19),0,.27))
+    return mix(tint,milk,smooth(-h,.22,.75))
+  },{ sockets,rings:14,nearRings:20,steps:3,fixedUp:[0,1,0],grain:.062 })
+  for (const [i,l] of legs.entries()) {
+    const {x,z} = l.foot
+    paw(body,spine,l,sockets[i],l.fore ? 1.38 : 2.4,l.fore ? 1.75 : 2.8,back,gold)
+    body.over(fixed(frame,l.paw))
+    for (let j=-2;j<=2;j++) {
+      const end = x+(l.fore ? 5 : 9)-Math.abs(j)*1.14
+      body.loft([[x+.6,.43,z,.45],[x+2,.38,z+.49*j,.35],[end-.6,.23,z+1.39*j,.22],
+        [end,.1,z+1.54*j,.04]],gold,{near:true,rings:5,steps:1})
+      if (!l.fore) for (const side of sides) body.loft([[x+2,.34,z+.47*j,.14],
+        [end-1.5,.24,z+j*1.14+side*.36,.1,.27],[end-.7,.15,z+j*1.39,.01]],milk,{near:'only',rings:5,steps:1})
+    }
+  }
+  body.over(fixed(frame,head))
+  // Swept casque, a fluted throat fan, and a dark seam curling up at the cheek.
+  body.loft([[18.3,19,0,.04],[21,17.4,0,1.47,.56],[24,15.1,0,2.5,1.31],
+    [27,13,0,2.52,2.2],[30,12,0,.18]],(_,h)=>mix(collar,gold,smooth(h,.46,.91)),{rings:12,grain:.05})
+  body.loft([[21,6,0,.12],[24,5.4,0,3.7,.49],[26,5.86,0,2.63,1.33],[30,7.2,0,.26]],
+    (p,h)=>mix(collar,gold,.44+.25*Math.sin(p.x*3)-.26*h),{rings:10,grain:.058})
+  for (const s of sides) {
+    body.loft([[25,12.2,3*s,.21],[27,13,3.6*s,.87],[29,12.9,3.7*s,.67],[31,11.7,3*s,.16]],gold,{rings:9})
+    body.loft([[26,9.1,4.1*s,.05],[29,8.54,3.85*s,.16],[32,8.71,2.82*s,.14],
+      [34.5,9,1.55*s,.07]],dark,{near:true,rings:6})
+    body.oval([33.1,10.65,s*2.24],[.49,.25,.19],dark,-.17,7,true)
+    for (let i=0;i<7;i++) body.oval([i*2.4,7.55,(i<3 ? 4.04 : 4.27)*s],
+      [.48,.45,.26],milk,0,6,'only')
+  }
+  body.finish()
+  const blink = eyes(coat,frame,head,3.28,1,4,1.69,color(0xffab22))
+  function pose(p: Pose) {
+    onSand(frame,p)
+    const { phase, run, wet, pitch, bob, glance, tilt, joy } = p
+    const swing = Math.sin(phase)*run
+    hip.position.y = (wet ? 16 : 7)+bob+run*1.13*Math.abs(swing)
+    hip.rotation.set(0,.19*swing,pitch,'YZX')
+    ribs.rotation.y = -.32*swing+.15*glance
+    neck.rotation.set(tilt*.32,.27*glance,-pitch*.48,'YZX')
+    head.rotation.set(tilt,.58*glance+.12*swing,.08-pitch*.48+.04*bob,'YZX')
+    blink(Math.max(0,1-Math.abs(p.blink)*17))
+    for (const [i,b] of tail.entries()) {
+      b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(wet ? -.15 : .134-run*.11)
+      b.rotation.y = (.065+.21*run+.19*joy)*Math.sin(phase-i*.86)
+    }
+    for (const l of legs) {
+      const legPhase = l.side*(l.fore ? -1 : 1)
+      const lift = (1-legPhase*Math.cos(phase))*.5*run
+      const step = -legPhase*swing
+      if (wet && l.fore) l.plant(16+step*3,26+lift*5,8*l.side,-.84,0,1)
+      else l.plant(l.foot.x+step*(l.fore ? 5 : 10),lift*(wet ? 13 : 5),l.foot.z,-lift*.51,0,.92)
+    }
+  }
+  return { pose,jaw,frame }
+}

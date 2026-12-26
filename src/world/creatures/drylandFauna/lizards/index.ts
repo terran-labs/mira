@@ -1,0 +1,151 @@
+import * as T from 'three/webgpu'
+import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
+import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
+import { resolvedQualityProfile } from '../../../../core/quality'
+import { orTakenBack, type SliceStep } from '../../../../core/sliced'
+import { CREATURE_SOUND_SLAP, emitCreatureSound, onWildlifeHorn } from '../../../creatureSounds'
+import { markStaticCurveTree } from '../../../curve'
+import { worldPeople, worldVehicles } from '../../../people'
+import { dayNow } from '../../../sky/dayCycle'
+import { waterStep } from '../../../water/splash'
+import { registerWildlifeSource } from '../../../wildlifeRegistry'
+import type { WorldFaunaContext } from '../../worldFauna'
+import { FaunaBatch } from '../../worldFauna/batch'
+import { joint, randomStream } from '../../worldFauna/sculpt'
+import { court } from './court'
+import { play, scatter, schedule } from './games'
+import { desert, territories, type Site } from './habitat'
+import { basilisk, morphs, scales } from './model'
+import { attention, newPose, stand, visit, watch, type Strike } from './motion'
+
+function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,{update:(seconds:number)=>void;dispose:()=>void}> {
+  const {game,sampler,data:{size}}=ctx
+  const sites=[...territories(ctx)]
+  if (!sites.length) return { update(){},dispose(){} }
+  yield
+  const mobile=resolvedQualityProfile()==='mobile'
+  const ground=(x:number,z:number)=>sampler.heightAt(x,z)
+  const drawn=ctx.drawnGround?.heightAt ?? ground
+  const top=joint(game.scene,'Desert Lizards')
+  const batch=new FaunaBatch(), palette=scales(mobile)
+  const coat={batch,palette,mobile,random:randomStream(ctx.data.seed)}
+  const drop:(()=>void)[]=[]
+  let disposed=false
+  function dispose() {
+    if (disposed) return
+    disposed=true
+    for (const fn of drop) fn()
+    batch.dispose()
+    palette.dispose()
+    top.removeFromParent()
+    top.clear()
+  }
+  made.drop=dispose
+  function group(site:Site) {
+    const arena=court(top,site,drawn,mobile)
+    drop.push(arena.dispose)
+    const animals=Array.from({length:4},(_,i)=>{
+      const root=joint(top,'Desert lizard '+i)
+      const morph=morphs[i%3]
+      const rig=batch.alike(morph,()=>basilisk(coat,root,morph))
+      const p=newPose()
+      rig.pose(p)
+      root.userData.onLegs=true
+      return { root,rig,p }
+    })
+    const games=schedule(site.seed)
+    let start=-Infinity, alarm=-Infinity, stop=-Infinity, near=false, last=-Infinity
+    let offset=0, sign=1
+    const mark=()=>site
+    const at=new T.Vector3()
+    const hit:Strike=(x,y,z,side,yaw)=>{
+      waterStep(game,at.set(x+offsetX,y,z+offsetZ),yaw,side)
+      emitCreatureSound(CREATURE_SOUND_SLAP,x,y,z)
+    }
+    let offsetX=0,offsetZ=0
+    const hear=onWildlifeHorn(pos=>{
+      if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) alarm=dayNow()
+    })
+    drop.push(hear,registerWildlifeSource(visit=>{
+      for (const {p} of animals) visit(p.x,p.y+.11,p.z,.4,3.4,'desert-lizards','Desert Lizards · Lizard Games',true,attention,mark)
+    }))
+    function update(t:number) {
+      const eye=game.camera.position
+      offsetX=nearestImage(site.x,eye.x,size)-site.x
+      offsetZ=nearestImage(site.z,eye.z,size)-site.z
+      const d=Math.hypot(site.x+offsetX-eye.x,site.z+offsetZ-eye.z,site.y-eye.y)
+      const range=faunaRange.value
+      const shown=range>0 && d<(mobile ? 48 : 78)*range+24
+      arena.group.visible=range>0 && d<42*range
+      if (!shown && t>=last && t-last<.2) {
+        for (const a of animals) a.root.visible=false
+        return
+      }
+      const vehicles=worldVehicles()
+      const visitor=visit(site,vehicles.length ? vehicles : worldPeople(),size)
+      if (visitor.near && !near) start=t
+      near=visitor.near
+      // Freeze the current move for one curious beat. Catch up smoothly
+      // with the room clock so no visitor can shift the next game.
+      const age=t-start
+      offset=Math.max(0,Math.min(age,1.1,(3.3-age)*.5))
+      const clock=t-offset
+      const match=play(games,clock)
+      if ((visitor.rush || alarm>stop) && t>=stop) {
+        sign=visitor.v>0 ? -1 : 1
+        stop=t+3.9
+      }
+      const hiding=t<stop
+      const audible=t>last && t-last<.2 && !hiding
+      if (audible && match.sound && play(games,last-offset).sound!==match.sound)
+        emitCreatureSound(match.sound,site.x,site.y,site.z)
+      for (const [i,a] of animals.entries()) {
+        const {root,rig,p}=a
+        const move=match.moves[i]
+        if (hiding) scatter(move,i,t-stop+3.9,sign)
+        else if (match.game!=='chase' && move.speed<4) watch(move,visitor,age,t+i)
+        stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined)
+        const x=p.x+offsetX,z=p.z+offsetZ
+        const dist=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
+        root.visible=shown && dist<(mobile ? 48 : 78)*range
+        if (!root.visible) continue
+        root.userData.level=dist<(faunaDetail.value ? 6 : 4)*range ? 0 : dist<16*range ? 1 : 2
+        root.position.set(x,p.y+(p.wet ? 0 : drawn(p.x,p.z)-ground(p.x,p.z)),z)
+        root.rotation.y=p.yaw
+        rig.pose(p)
+      }
+      arena.group.position.set(offsetX,0,offsetZ)
+      arena.draw(match,animals,hiding)
+      last=t
+    }
+    return {site,animals,arena,update}
+  }
+  const groups:ReturnType<typeof group>[]=[]
+  for (const site of sites) { groups.push(group(site)); yield }
+  yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,drawn)
+  markStaticCurveTree(top)
+  function* warm() {
+    if (disposed) return
+    yield* batch.warmMeshes(game.camera)
+    yield* groups[0].arena.warm()
+  }
+  const cover={precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){}}
+  game.add?.(cover,'Desert lizards')
+  drop.push(()=>game.remove?.(cover))
+  let last=-Infinity, previous=-Infinity
+  function update(seconds:number) {
+    if (disposed) return
+    if (last===-Infinity || (!game.isPaused && seconds!==previous)) last=dayNow()
+    previous=seconds
+    for (const g of groups) g.update(last)
+    batch.sync()
+  }
+  top.userData.fauna={groups,batch}
+  update(0)
+  return {update,dispose}
+}
+
+export const LIZARDS={
+  id:'desert-lizards',matches:desert,
+  create:(ctx:WorldFaunaContext)=>orTakenBack(made=>build(made,ctx)),
+}
