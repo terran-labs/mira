@@ -298,7 +298,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const dampFloor = smoothstep(0.28, 0.92, ny)
       const seepage = smoothstep(0.45, 0.90, sin(p.x.mul(0.37).add(p.z.mul(0.31))).mul(cos(p.y.mul(0.65).sub(p.x.mul(0.19)))).mul(0.5).add(0.5))
       const frostGlint = biomeA.y.mul(0.42)
-      const wetW = dampFloor.mul(0.55).add(seepage.mul(0.35)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
+      const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.35)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
       baseRough.assign(mix(baseRough, float(0.34), wetW))
     })
     return baseRough
@@ -322,6 +322,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const glowHue = mix(vec3(1.25, .28, .03), ice, biomeA.y)
         const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
         const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
+          .add(float(1).sub(dayCover).mul(blend).mul(1.25))
         out.assign(glowHue.mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
       })
     })
@@ -371,6 +372,15 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // Ice scatters cool skylight between the lantern pools, even where
     // their warm contribution cancels the blue of the shaft.
     out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form))
+    // Two narrow, interlocking rows cut into the ice. Keep the etching
+    // on the wall material so it follows the ribs at either detail level.
+    If(mouthW.lessThan(-.01), () => {
+      const along = p.x.add(p.z).mul(1.15)
+      const across = p.y.mul(1.85)
+      const thread = abs(fract(along).sub(.5)).add(abs(fract(across).sub(.5)))
+      const cut = float(1).sub(smoothstep(.025, .11, abs(thread.sub(.47))))
+      out.addAssign(vec3(.046, .068, .081).mul(cut).mul(mouthW.negate()))
+    })
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce

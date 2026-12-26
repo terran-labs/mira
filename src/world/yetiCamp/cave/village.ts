@@ -653,19 +653,23 @@ export function* interiorVillageSteps(
   const towardFire = vec3(0, 1.4, 0).sub(positionGeometry)
   const bounce = normalGeometry.dot(towardFire.normalize()).abs().mul(.78).add(.22).clamp()
     .div(towardFire.dot(towardFire).mul(.005).add(1))
-  for (const material of [timber, wool]) {
-    material.emissiveNode = vec3(.63, .29, .115).mul(bounce).mul(diffuseColor.rgb)
-  }
+  wool.emissiveNode = vec3(.63, .29, .115).mul(bounce).mul(diffuseColor.rgb)
 
   // Keep the exposed posts at outdoor brightness. The huts are behind
   // several metres of rock, even when the sun is high.
   let daylight = 1
   timber.colorNode = vec3(uniform(1).onObjectUpdate(({ object }) => object?.parent === exterior ? 1 : daylight))
   const woolShade = uniform(1)
-  wool.colorNode = vec3(wool.colorNode!).mul(woolShade)
+  wool.colorNode = (wool.colorNode as THREE.Node<'vec3'>).mul(woolShade)
   const fringe = yield* iceFringe(cavern, seed)
   const ice = new THREE.Color(0x9dd1ed)
   const tip = new THREE.Color(0xd8f3ff)
+
+  // The ice is in the frame batch. Its tips catch the cold of the shaft.
+  const frost = attribute('color', 'vec3')
+  const icicle = frost.b.sub(frost.r).max(0).mul(positionGeometry.y.sub(4).clamp())
+  timber.emissiveNode = vec3(.63, .29, .115).mul(bounce).mul(diffuseColor.rgb)
+    .add(vec3(.09, .18, .32).mul(icicle))
 
   // Material 3: Warm flickering carved-ice lantern cores & cozy glowing hut window alcoves (0 extra lights/samplers!).
   const glowClock = uniform(0)

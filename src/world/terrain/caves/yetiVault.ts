@@ -10,6 +10,8 @@ export function shapeYetiVault(geometry: BufferGeometry, cave: CavernPlacement) 
   const pos = geometry.getAttribute('position').clone()
   const normal = geometry.getAttribute('normal')
   const data = geometry.getAttribute('cavernData')
+  const fill = geometry.getAttribute('caveFill')
+  const mouth = geometry.getAttribute('caveMouth')
   const local = { s: 0, t: 0 }
   for (let i = 0; i < pos.count; i++) {
     if (data.getX(i) > .36) continue
@@ -23,31 +25,38 @@ export function shapeYetiVault(geometry: BufferGeometry, cave: CavernPlacement) 
     const interior = smoothstep(2, 12, depth) * (1 - smoothstep(.04, .36, data.getX(i)))
     // On ice the unused volcanic channel carries negative shelter. The
     // shader applies it only to daylight, never to the night fire.
-    const skylight = (1 - smoothstep(2, home.chimneyRadius + 3, r)) * .28
-    const shelter = interior * (.89 - skylight) * (1 - smoothstep(18, 28, h))
+    const skylight = (1 - smoothstep(2, home.chimneyRadius + 3, r)) * .16
+    const shelter = interior * (.93 - skylight) * (1 - smoothstep(18, 28, h))
     data.setW(i, -shelter)
     if (h < .08 || h > 25) continue
 
     const face = 1 - smoothstep(.55, .96, normal.getY(i))
     const wall = face * interior * (1 - smoothstep(19, 25, h))
     if (!wall) continue
-    const seam = 1 - smoothstep(.45, 2.2, h)
+    const seam = 1 - smoothstep(.52, 1.85, h)
+    fill.setX(i, fill.getX(i) * (1 - .92 * wall * seam))
+    // The inner wall has no view of the horizon. Reserve the negative
+    // side of its mouth weight for two short panels of carved weaving.
+    if (Math.abs(dt) > 12 && Math.abs(ds) < 5 && h < 5 && mouth.getX(i) === 0) {
+      const panel = (1 - smoothstep(2, 5, Math.abs(ds))) * (1 - smoothstep(.65, 1.8, Math.abs(h - 3)))
+      mouth.setX(i, -wall * panel)
+    }
     // Ribs fan from the smoke hole. Two tilted beds interrupt them
     // with shelves, tapering away at the floor and inside the flue.
     const angle = Math.atan2(dt, ds)
     const ripple = Math.sin(ds * .38 + dt * .23 + h * .31)
-    const rib = .5 + .5 * Math.sin(14 * angle + .19 * h + ripple)
+    const rib = .5 + .5 * Math.sin(10 * angle + .16 * h + ripple * .74)
     const bed = Math.sin(1.07 * h + .14 * ds - .23 * dt + .64 * ripple)
     const shelf = smoothstep(-.35, .85, bed)
-    const profile = .12 + 1.32 * rib ** 3 + .57 * shelf
-    const protrusion = profile * wall * smoothstep(4.5, 8, h) *
+    const profile = .06 + .95 * rib ** 2 + .38 * shelf
+    const protrusion = profile * wall * smoothstep(4.5, 8, h) * smoothstep(10, 16, s) *
       smoothstep(home.chimneyRadius + .5, home.chimneyRadius + 4, r)
     if (protrusion) {
       pos.setXYZ(i, x + normal.getX(i) * protrusion, y + normal.getY(i) * protrusion, z + normal.getZ(i) * protrusion)
     }
     // A trace of snow in the folds and a shadow where the wall meets
     // the floor. Bake it once so the folds read even at night.
-    const shade = 1 + wall * ((.56 * rib + .34 * shelf - .48) * (1 - seam) - .84 * seam)
+    const shade = 1 + wall * ((.54 * rib + .56 * shelf - .59) * (1 - seam) - .84 * seam)
     data.setY(i, data.getY(i) * shade)
     data.setZ(i, data.getZ(i) * shade)
   }
