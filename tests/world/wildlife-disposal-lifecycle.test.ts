@@ -2,6 +2,7 @@ import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
+import { qualityLevel } from '../../src/core/quality'
 import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import { SpaceCrabs, worldSpaceCrabs } from '../../src/world/terrain/SpaceCrabs'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -22,7 +23,9 @@ describe('Native wildlife GPU disposal and world-switch lifecycle', () => {
     let data = generateTerrain(1, currentTerrainSettings())
     let sampler = new HeightSampler(data)
     const regenSubs = new Set<() => void>()
+    let holes = 0
     const terrain = {
+      setBurrows(sites: readonly unknown[]) { holes = sites.length },
       get data() { return data },
       get size() { return data.size },
       heightAt: (x: number, z: number) => sampler.heightAt(x, z),
@@ -50,6 +53,19 @@ describe('Native wildlife GPU disposal and world-switch lifecycle', () => {
         crabs.update(0.016)
         expect(marks.mesh.visible).toBe(true)
         expect(marks.mesh.count).toBeGreaterThan(0)
+        expect(holes).toBeGreaterThan(0)
+
+        // Minimal stops the crab simulation. Release the hidden grass too,
+        // then restore the opening if the crab is still underground.
+        const previous = qualityLevel.value
+        params.set(qualityLevel.def.id, 0)
+        crabs.update(0.016)
+        expect(holes).toBe(0)
+        expect(marks.mesh.visible).toBe(false)
+        params.set(qualityLevel.def.id, previous)
+        crabs.update(0.016)
+        expect(holes).toBeGreaterThan(0)
+        expect(marks.mesh.visible).toBe(true)
 
         // Switching world triggers terrain regeneration -> rebuild() must immediately clear old burrow marks.
         applyPlanet('moon', 1)

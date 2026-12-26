@@ -1137,7 +1137,11 @@ export class SpaceCrabs implements System {
       this.near.geometry.instanceCount = 0
       this.far.geometry.instanceCount = 0
       this.near.visible = this.far.visible = false
-      for (const a of this.agents) a.live = false
+      for (const a of this.agents) { a.live = false; a.marked = false }
+      if (this.marks.mesh.count) {
+        this.marks.clear()
+        this.terrain.setBurrows?.([])
+      }
       return
     }
 
@@ -1170,7 +1174,7 @@ export class SpaceCrabs implements System {
       const dx = wx - cam.x
       const dz = wz - cam.z
       const d2 = dx * dx + dz * dz
-      if (d2 > drawDistSq || nNear + nFar >= cap) { a.live = false; continue }
+      if (d2 > drawDistSq || nNear + nFar >= cap) { a.live = false; a.marked = false; continue }
 
       const plan = this.planFor(a, t)
       // A crab coming into range is already where its plan has it, unless it is hiding or busy.

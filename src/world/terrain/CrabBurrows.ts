@@ -42,6 +42,7 @@ export class CrabBurrows extends ScorchMarks {
     for (const hole of this.holes) {
       if (hole.owner !== owner || Math.hypot(hole.x - x, hole.z - z) > .05) continue
       // A parked vehicle may keep the crab down indefinitely.
+      owner.marked = true
       if (now - hole.birth > this.lifetime * .5) {
         hole.birth = now - .1
         this.dirty = true
