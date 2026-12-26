@@ -1125,7 +1125,10 @@ export function createEnvironment(
     const dx = wrapDelta(eye.x, point.x, _terrain.size), dz = wrapDelta(eye.z, point.z, _terrain.size)
     curveOffset(eye.x + dx, point.y, eye.z + dz, bend)
     target.x = dx + bend.x
-    target.y = point.y - eye.y + bend.y
+    // The column fans above the outer rim, where the mountain is still
+    // visible after curvature has dropped the centre of the crater out of sight.
+    const lift = point === vent ? Math.min(290, Math.max(0, -bend.y) * 0.72) : 0
+    target.y = point.y - eye.y + bend.y + lift
     target.z = dz + bend.z
   }
   const update = (rawDt: number) => {
@@ -1373,6 +1376,7 @@ export function createEnvironment(
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
     const regime = volcanicSky(lookIdx)
     if (regime) {
+      sky.volcanicObsidian.value = lookIdx === 5 ? 1 : 0
       const relief = worldData?.heights ?? _terrain
       if (lastRelief !== relief) {
         lastRelief = relief
@@ -1434,7 +1438,10 @@ export function createEnvironment(
       daylightStarHold = daylightStarShare(zenithSkyShare(sun, atmoLive.altitude, atmo, sp, sunPow), skyUpperDaylightStarsFrom.value, skyUpperDaylightStarsTo.value)
     } else daylightStarHold = 1
     sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay * daylightStarHold
-    if (regime === 1) sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value, P.skyStars.value * 0.85 * sky.volcanicVent.value.w)
+    if (regime === 1 || lookIdx === 5) {
+      const clarity = regime === 1 ? 0.85 : 0.48
+      sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value, P.skyStars.value * clarity * sky.volcanicVent.value.w)
+    }
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis * nocturnal.auroraBoost
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
     const sunDogDays = dayLength > 0 ? days : P.sunTimeOfDay.value * INV_24

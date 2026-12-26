@@ -1048,6 +1048,7 @@ export class AlienSkyMesh extends Mesh {
   /** Biome-accented sunlit and shadowed flat-cloud palette tints (cloudLook.ts cloudPalette, #677). */
   readonly cloudLitTint = uniform(new Vector3(1, 1, 1))
   readonly cloudShadeTint = uniform(new Vector3(1, 1, 1))
+  readonly volcanicObsidian = uniform(0)
   readonly volcanicVent = uniform(new Vector4(0, 0, 0, 0))
   readonly volcanicSpire = uniform(new Vector3())
   readonly volcanicStorm = uniform(new Vector4(0, 0, 4, 0))
@@ -1732,14 +1733,16 @@ export class AlienSkyMesh extends Mesh {
           const diffuse = graded.add(night).toVar()
           night.addAssign(twilightSkyNode(diffuse, direction, sunDir, opticalAir, optics.y, skyY).sub(diffuse))
         })
-        if (volcanic === 1) {
+        if (volcanic) {
           // Leave the disc and the forward solar lobe intact. Darken the
           // scattered column before the galaxy computes its contrast mask.
-          const upper = smoothstep(0.015, 0.55, direction.y)
-          const keep = smoothstep(0.96, 1, cosTheta)
-          const tint = mix(vec3(0.78, 0.38, 0.23), vec3(0.025, 0.058, 0.19), upper)
+          const upper = smoothstep(-0.08, 0.38, direction.y)
+          const keep = smoothstep(0.994, 1, cosTheta)
+          const tint = mix(vec3(0.68, 0.34, 0.23), vec3(0.018, 0.065, 0.25), upper)
           const bounce = vec3(0.105, 0.026, 0.012).mul(exp(abs(direction.y).mul(-11)))
-          graded.assign(mix(graded, graded.mul(tint).add(bounce), (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep))))
+          const strength = volcanic === 1 ? float(1) : (this.volcanicObsidian as N).mul(volcanic === 4 ? 0.76 : 0.96)
+          const vault = graded.mul(tint).add(bounce).add(vec3(0.002, 0.005, 0.016).mul(upper))
+          graded.assign(mix(graded, vault, (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(strength)))
         }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
         if (includeLegacyIceHalo) {

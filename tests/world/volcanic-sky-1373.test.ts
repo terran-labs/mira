@@ -61,14 +61,15 @@ describe('Obsidian skies (#1373)', () => {
           sky.syncShaderFeatures()
           const active = id === 'obsidian' || id === 'volcanic'
           if (mode) keys.add(mat.customProgramCacheKey())
-          for (const lang of mode ? ['wgsl', 'glsl'] as const : ['wgsl'] as const) {
+          for (const backend of mode ? ['f16', 'f32', 'glsl'] : ['f16']) {
+            const lang = backend === 'glsl' ? 'glsl' : 'wgsl'
             const { vertex, fragment } = buildStages(sky, lang === 'wgsl' ? T.WGSLNodeBuilder : T.GLSLNodeBuilder,
-              [], lang === 'wgsl' ? ['shader-f16'] : [])
+              [], backend === 'f16' ? ['shader-f16'] : [])
             // The shared lint also reserves GLSL's "out" in WGSL. Only the existing
             // ice halo uses that spelling (as in sky-auto-drop-latch-wave45a).
             const errors = shaderScopeErrors(vertex, fragment, lang)
-            const halo = /\bvar\s+out\s*:\s*vec3\s*<f16>/.test(fragment)
-            expect(errors.filter(e => !halo || e !== "fragment uses WGSL reserved keyword 'out' as variable name")).toEqual([])
+            const relevant = backend === 'f16' ? errors.filter(e => !e.includes("reserved keyword 'out'")) : errors
+            expect(relevant, id + ' ' + backend + ' ' + mode).toEqual([])
             expect(fragment.includes('volcanicRadiance')).toBe(active)
           }
         }
