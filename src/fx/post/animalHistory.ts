@@ -1,5 +1,5 @@
 import { FloatType, HalfFloatType, type Texture } from 'three/webgpu'
-import { output, renderGroup, uniform, vec4 } from 'three/tsl'
+import { output, uniform, vec4 } from 'three/tsl'
 
 /** Only the opaque scene feeding depth-only TAAU can borrow alpha. Shadow,
  * reflection, direct and velocity draws keep the material's ordinary output. */
@@ -13,8 +13,8 @@ export function animalAlpha(target?: Texture): number {
     && animalHistoryTargets.has(target) ? -4 : 1
 }
 
-const alpha = uniform(1).setGroup(renderGroup).onRenderUpdate(frame =>
-  animalAlpha(frame.renderer?.getRenderTarget()?.texture))
+const alpha = uniform(1).onObjectUpdate(({ object, renderer }) =>
+  object?.userData.articulatedFauna ? animalAlpha(renderer?.getRenderTarget()?.texture) : 1)
 
 /** Use only on opaque wildlife after material shading and atmospheric fog. */
 export const animalOutput = vec4(output.rgb, alpha)

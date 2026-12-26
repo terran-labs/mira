@@ -3,7 +3,8 @@ import * as T from 'three/webgpu'
 import { texture } from 'three/tsl'
 import { taau } from '../../src/fx/post/TAAUNode'
 import { animalAlpha, animalOutput } from '../../src/fx/post/animalHistory'
-import { materials, scenery } from '../../src/world/creatures/worldFauna/sculpt'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { joint, materials, randomStream, scenery, Sculpt } from '../../src/world/creatures/worldFauna/sculpt'
 
 describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
   it.each([true, false])('marks both opaque animal batches but leaves scenery alone (mobile %s)', mobile => {
@@ -15,6 +16,24 @@ describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
     const plant = scenery(new T.MeshStandardNodeMaterial(), mobile)
     expect(plant.outputNode).toBeNull()
     plant.dispose()
+    palette.dispose()
+  })
+
+  it('keeps rigid scenery unmarked even when the batch pads its skeleton to match an animal', () => {
+    const top = new T.Group(), batch = new FaunaBatch(), palette = materials(true)
+    const coat = { batch, palette, mobile: true, random: randomStream(1307) }
+    const animal = joint(top, 'Bird'), den = joint(top, 'Stones')
+    for (const parent of [den, joint(animal, 'Body'), joint(animal, 'Wing')]) {
+      const part = new Sculpt(coat, parent, parent.name)
+      part.oval([0, 0, 0], [1, 1, 1], 0xffffff)
+      part.finish()
+    }
+    batch.build(top, palette.fur, palette.polished, false)
+    const marked = (root: T.Group) => top.children.filter(mesh => mesh.name.startsWith(root.name + ','))
+      .map(mesh => mesh.userData.articulatedFauna)
+    expect(new Set(marked(den))).toEqual(new Set([false]))
+    expect(new Set(marked(animal))).toEqual(new Set([true]))
+    batch.dispose()
     palette.dispose()
   })
 
