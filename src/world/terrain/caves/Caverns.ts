@@ -59,10 +59,12 @@ const LOD_DISTANCE = 240
 class CavernView {
   private readonly forward = new THREE.Vector3()
   private readonly ray = new THREE.Vector3()
+  private readonly front = new THREE.Vector2()
   private readonly left = new THREE.Vector2()
   private readonly right = new THREE.Vector2()
 
   set(camera: THREE.Camera): void {
+    this.front.set(0, 0)
     this.left.set(0, 0)
     this.right.set(0, 0)
     if (!(camera as THREE.PerspectiveCamera).isPerspectiveCamera) return
@@ -74,12 +76,13 @@ class CavernView {
       if (!(depth > 0)) return
       slope = Math.max(slope, Math.abs(r.x * f.z - r.z * f.x) / depth)
     }
+    this.front.set(f.x, f.z).normalize()
     this.left.set(f.x * slope + f.z, f.z * slope - f.x).normalize()
     this.right.set(f.x * slope - f.z, f.z * slope + f.x).normalize()
   }
 
   sees(box: THREE.Box3, dx: number, dz: number): boolean {
-    return reaches(this.left, box, dx, dz) && reaches(this.right, box, dx, dz)
+    return reaches(this.front, box, dx, dz) && reaches(this.left, box, dx, dz) && reaches(this.right, box, dx, dz)
   }
 }
 
@@ -457,6 +460,7 @@ export class Caverns implements System {
   private readonly group = new THREE.Group()
   private readonly entries: CavernEntry[] = []
   private readonly view = new CavernView()
+  private cameraLed = false
   private readonly placedRotation = new THREE.Quaternion()
   private readonly placedProjection = new THREE.Matrix4()
   private pendingFar: CavernPlacement[] = []
@@ -515,7 +519,7 @@ export class Caverns implements System {
     this.drawDistance = metres
   }
 
-  /** After update, share the rock's visibility at either detail level with interior props.
+  /** After camera placement, share rock visibility at either detail level with interior props.
    * Pending caverns stay visible. Use the original placement from data.caverns. */
   interiorVisible(placement: CavernPlacement): boolean {
     for (const e of this.entries) {
@@ -1477,6 +1481,12 @@ export class Caverns implements System {
     return this.precompileMeshes()
   }
 
+  /** A camera cut must restore the new view in the same frame, before fauna update. */
+  afterCamera(): void {
+    this.cameraLed = true
+    this.place()
+  }
+
   update(dt = 0): void {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
@@ -1484,7 +1494,7 @@ export class Caverns implements System {
     if (Number.isFinite(dt) && dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
       this.caveRock.clock.value += dt
     }
-    this.place()
+    if (!this.cameraLed) this.place()
   }
 
   /** Round-robin cursor: at most one cavern's sun share is worked out a frame. */
