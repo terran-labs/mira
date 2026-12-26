@@ -261,6 +261,11 @@ export const worldGravity = defineParam({
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
 })
 
+export const spindrift = defineParam<number>({
+  id: 'weather.spindrift', label: 'Blowing snow and ice crystals (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
+  default: 2, min: 0, max: 2, step: 1,
+})
+
 export const localizedThermals = defineParam<number>({
   id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',
   default: 1, min: 0, max: 1, step: 1,
