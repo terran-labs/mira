@@ -20,10 +20,12 @@ describe('Native wildlife GPU disposal and world-switch lifecycle', () => {
     const saved = params.snapshot('all')
     const scene = new Scene(), camera = new PerspectiveCamera(), systems: System[] = []
     const game = { scene, camera, add(s: System) { systems.push(s) }, remove(s: System) { s.dispose?.() } } as unknown as Game
-    applyPlanet('alpine', 373048)
+    // Keep both seas open and make crab presence independent of the generated coastline.
+    applyPlanet('archipelago', 1)
+    params.set(worldSpaceCrabs.def.id, 0)
     params.set(qualityLevel.def.id, 3)
     setWaterSplitSurface(true, 0, true)
-    const terrain = { data: generateTerrain(373048, currentTerrainSettings()), heightAt: () => 1 }
+    const terrain = { data: generateTerrain(1, currentTerrainSettings()), heightAt: () => 1 }
     const fx = new ImpactFx(game, () => undefined)
     const gear = (fx as unknown as { scorch: ScorchMarks }).scorch
     const crabs = new SpaceCrabs(game, terrain, { fillVehicles() {} })
@@ -43,6 +45,7 @@ describe('Native wildlife GPU disposal and world-switch lifecycle', () => {
       await warm()
       applyPlanet('archipelago', 4)
       terrain.data = generateTerrain(4, currentTerrainSettings())
+      params.set(worldSpaceCrabs.def.id, 1)
       crabs.rebuild()
       expect(crabs.crabs.length).toBeGreaterThan(0)
       expect(gear.materialId).toBe(plain)
