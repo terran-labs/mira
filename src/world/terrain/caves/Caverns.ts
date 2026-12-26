@@ -1329,7 +1329,7 @@ export class Caverns implements System {
       yield* this.farEntrySteps(caverns[nearestIdx])
       for (let i = 0; i < caverns.length; i++) {
         if (i === nearestIdx) continue
-        if (caverns[i].yetiSanctuary) yield* this.farEntrySteps(caverns[i])
+        if (caverns[i].yetiSanctuary || caverns[i].outletPilot) yield* this.farEntrySteps(caverns[i])
         else this.pendingFar.push(caverns[i])
       }
     } else {
