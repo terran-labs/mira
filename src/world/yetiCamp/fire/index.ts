@@ -96,5 +96,5 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0, surface }:
     fuel.dispose()
     root.clear()
   }
-  return { root, warm: light.warm, followSnow, update, dispose }
+  return { root, stones: levels[2].stones.geometry, tint: light.tint, warm: light.warm, followSnow, update, dispose }
 }

@@ -74,6 +74,7 @@ export interface CampCelebrationStats {
 
 export interface CampCelebrationHandle {
   readonly root: THREE.Group
+  readonly contactGeometry: readonly THREE.BufferGeometry[]
   readonly stats: CampCelebrationStats
   update(seconds: number, night: number, detail: 0 | 1 | 2, cycle: CelebrationCycle | null): void
   dispose(): void
@@ -908,6 +909,7 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
 
   return {
     root,
+    get contactGeometry() { return levelMeshes[2]?.map(m => m.geometry) ?? [] },
     get stats(): CampCelebrationStats {
       const activeList = levelMeshes[shownDetail]
       return {

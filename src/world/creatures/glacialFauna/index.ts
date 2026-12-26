@@ -37,6 +37,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { followGaze, type Gaze } from '../gaze'
+import { shadeGeometry as groundDisc } from '../groundShade'
 import type { CreatureMember } from '../plan'
 import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { MEET_BIG, MEET_LATER, memberOf, planWay, planWhereabouts, type MeetAbout, type Whereabouts } from '../meet'
@@ -113,6 +114,8 @@ export interface GlacialResidentsHandle extends WorldFaunaHandle {
   readonly speech?: Readonly<YetiSpeechCue>
   /** Write the visible mouth in the same world image as the resident. */
   mouth(index: number, out: THREE.Vector3): boolean
+  /** Final rig poses, including the child only while out of the sling. */
+  visitYetiFeet?(visit: (pose: CreaturePose, scale: number) => void): void
   /** Triangles in the near, middle and far forms of every resident together. */
   triangles: readonly number[]
 }
@@ -175,6 +178,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const coat = { mobile, palette, batch, random: randomStream(seed ^ 0x1012a) }
   const poses = randomStream(seed ^ 0x1012b)
   const shade = shadeGeometry()
+  const haunches = groundDisc(r => .43 * (1 - r * r) ** 2)
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
   }), mobile)
@@ -183,9 +187,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const body = (name: string, member: CreatureMember, home: number, width: number, length: number): Body => {
     const root = joint(group, name)
     root.scale.setScalar(member.spec.scale)
-    const patch = new THREE.Mesh(shade, shadeMaterial)
+    const patch = new THREE.Mesh(home === 0 ? haunches : shade, shadeMaterial)
     patch.name = `${name} shade`
-    patch.position.y = .05
+    patch.position.y = .014
     patch.scale.set(length, 1, width)
     root.add(patch)
     registerAcrossWater(patch, 'above')
@@ -460,7 +464,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     attend(look, turn, .7)
     y.posture(pose, one.member, look, one.ground)
-    b.shade.position.y = .05 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
+    b.shade.position.y = .014 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
     applyCreaturePose(b.rig, one.member, pose)
     y.animate(t, look)
     applyCreatureLegs(b.rig, one.member, pose)
@@ -865,6 +869,12 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       if (exchange.speaker < 0) return exchange
       const speaker = bodies[exchange.speaker]
       return speaker?.root.visible && speaker.yeti?.look.cue?.sit ? exchange : undefined
+    },
+    visitYetiFeet(visit) {
+      if (!group.visible) return
+      for (const b of bodies) {
+        if (b.yeti && b.root.visible && b.shade.visible) visit(b.pose, b.member.spec.scale)
+      }
     },
     mouth(index, out) {
       const b = bodies[index]

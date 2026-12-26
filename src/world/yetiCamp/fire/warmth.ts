@@ -15,34 +15,35 @@ export type SnowSurface = NonNullable<WorldFaunaContext['drawnGround']> & {
   cell: number
 }
 
-/** The pool follows the sampled slope. Broken lobes of light escape between the stones.
- * Store the contact shade separately from the light so it survives the noon sun. */
-export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>, surface?: SnowSurface) {
+/** Firelight and occlusion use the same clipmap lattice and update only when the snow changes. */
+export function snowGrid(ground: Ground, radius: number, surface?: SnowSurface, extraVertices = 0) {
   // Subdivide the finest clipmap cells on their own diagonal. A radial mesh
   // bridges crests even when every vertex lies exactly on the snow.
   const cell = surface?.cell ?? .5
   const pitch = cell / 2 ** Math.max(0, Math.round(Math.log2(cell / .5)))
-  const count = 2 * (Math.ceil(reach / pitch) + 1)
+  const count = 2 * (Math.ceil(radius / pitch) + 1)
   const g = new THREE.PlaneGeometry(count * pitch, count * pitch, count, count)
   g.rotateX(-Math.PI / 2)
-  const p = g.getAttribute('position'), spill = []
+  const vertices = (count + 1) ** 2
+  if (extraVertices) {
+    for (const key of ['position', 'normal', 'uv']) {
+      const source = g.getAttribute(key)
+      const array = new Float32Array((vertices + extraVertices) * source.itemSize)
+      array.set(source.array)
+      g.setAttribute(key, new THREE.BufferAttribute(array, source.itemSize))
+    }
+  }
+  const p = g.getAttribute('position') as THREE.BufferAttribute
   const a = surface?.approach ?? { x: 0, z: 1 }
   const offset = (v: number) => (Math.round(v / pitch) - count / 2) * pitch - v
   const ox = offset(surface?.hearth.x ?? 0), oz = offset(surface?.hearth.z ?? 0)
   const dx = (i: number) => ox + (i % (count + 1)) * pitch
   const dz = (i: number) => oz + Math.floor(i / (count + 1)) * pitch
-  for (let i = 0; i < p.count; i++) {
+  for (let i = 0; i < vertices; i++) {
     // Rotate the world grid back into the camp's local coordinates.
     const x = dx(i) * a.z - dz(i) * a.x, z = dx(i) * a.x + dz(i) * a.z
-    const r = Math.hypot(x, z), angle = Math.atan2(z, x)
-    const gap = Math.sin(12 * angle + Math.sin(3 * angle) + seed % 9)
-    const edge = 1 - smoothstep(2, reach, r)
-    const scatter = .8 + .12 * gap + .18 * perlin(x, z, seed)
-    const shade = (1 - smoothstep(.78, 1.57, r)) * .71
     p.setXYZ(i, x, surface ? 0 : ground(x, z) + .003, z)
-    spill.push(.36 * edge * scatter / (.84 + r * r), shade)
   }
-  g.setAttribute('spill', new THREE.Float32BufferAttribute(spill, 2))
   g.computeBoundingSphere()
   const patch = { spacing: 0, relief: 0, morph: 0 }
   function followSnow(x: number, z: number) {
@@ -51,12 +52,41 @@ export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>
     // Keep the light below toes up close. Only the moving strip needs
     // extra clearance because its diagonals slide off the fixed lattice.
     const lift = .003 + .033 * patch.morph
-    for (let i = 0; i < p.count; i++) {
+    for (let i = 0; i < vertices; i++) {
       p.setY(i, surface.heightAt(x + dx(i), z + dz(i)) - surface.hearth.y + lift)
     }
+    p.clearUpdateRanges()
+    p.addUpdateRange(0, vertices * 3)
     p.needsUpdate = true
     g.computeBoundingSphere()
   }
+  // Interpolate moving contacts on these same triangles without querying the terrain again.
+  function height(dx: number, dz: number) {
+    const u = THREE.MathUtils.clamp((dx - ox) / pitch, 0, count - .0001)
+    const v = THREE.MathUtils.clamp((dz - oz) / pitch, 0, count - .0001)
+    const x = Math.floor(u), z = Math.floor(v), fx = u - x, fz = v - z
+    const i = z * (count + 1) + x
+    const b = p.getY(i + 1), c = p.getY(i + count + 1)
+    return fx + fz <= 1 ? p.getY(i) * (1 - fx - fz) + b * fx + c * fz
+      : p.getY(i + count + 2) * (fx + fz - 1) + b * (1 - fz) + c * (1 - fx)
+  }
+  return { g, p, followSnow, height, vertices, pitch }
+}
+
+/** Broken lobes of light escape between the stones. */
+export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>, surface?: SnowSurface) {
+  const { g, followSnow } = snowGrid(ground, reach, surface)
+  const p = g.getAttribute('position'), spill = []
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i)
+    const r = Math.hypot(x, z), angle = Math.atan2(z, x)
+    const gap = Math.sin(12 * angle + Math.sin(3 * angle) + seed % 9)
+    const edge = 1 - smoothstep(2, reach, r)
+    const scatter = .8 + .12 * gap + .18 * perlin(x, z, seed)
+    const shade = (1 - smoothstep(.78, 1.57, r)) * .71
+    spill.push(.36 * edge * scatter / (.84 + r * r), shade)
+  }
+  g.setAttribute('spill', new THREE.Float32BufferAttribute(spill, 2))
   const m = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -1 })
   applyFireBlend(m)
   applyCurve(m)
