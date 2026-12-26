@@ -52,7 +52,7 @@ import { sealTrail } from './sealTrail'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
-import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
+import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
@@ -118,9 +118,9 @@ const FOX_TALL = .445
 const FILE_WAY = 60, FILE_WAY_STEP = 2
 /**
  * For `whereabouts`: a tusk crossing this near in time, seconds, is where the narwhals are met; how
- * long the tusks stay crossed; and how far into a breath the blow is, and the blowhole opens (`narwhalAt`, narwhals.ts).
+ * long the tusks stay crossed; and how far into a breath the blowhole opens (`narwhalAt`, narwhals.ts).
  */
-const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_BLOW = 3.5, NARWHAL_OPEN = 2.78
+const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_OPEN = 2.78
 /**
  * A narwhal's breath, metres high at scale 1: the great whales' cloud (`WhaleBreath`) at a narwhal's size. And where its
  * one blowhole is on the body, metres at scale 1.
@@ -443,19 +443,11 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       if (!pod || !leadsNow || !pod.members[m]) { hide(a); continue }
       const n = a.notice, planX = a.body.x, planZ = a.body.z
       approach(n, a.body.x, a.body.z, a.body.yaw, m === looker ? lookAt : undefined, deepWater, dt)
-      if (n.interest > 0) {
-        a.body.x += (n.x - a.body.x) * n.lean; a.body.z += (n.z - a.body.z) * n.lean
-        a.body.y += (pod.sea - 1.1 - a.body.y) * n.interest
-        a.body.yaw += n.turn
-        a.body.pitch *= 1 - n.interest
-        a.pose.stroke *= 1 - 0.8 * n.interest
-        if (n.interest > 0.5) a.body.act = 'look'
-      }
+      narwhalVisit(pod, m, shown, a.body, a.pose, n)
       if (!place(a, NARWHAL_LEVELS, reach, size)) continue
       if (!paused) syncField(a, NARWHAL_FIELD, a.body.y, dt, last, vehicles, mobile)
       a.model.pose(a.pose, shown)
-      const { scale, breathPhase, breathEvery } = pod.members[m], high = scale * PUFF_HEIGHT
-      const since = (((shown + breathPhase) % breathEvery) + breathEvery) % breathEvery - NARWHAL_OPEN
+      const { scale } = pod.members[m], high = scale * PUFF_HEIGHT, since = narwhalBreath(pod, m, shown) - NARWHAL_OPEN
       if (since > 0 && since < breathLife(high) && puffs < PUFF_MOST) {
         // The cloud stays where it was breathed, while the narwhal swims on: its place half way through the exhale.
         const half = BREATH_BURST * breathLife(high) / 2, { body, pose } = blew
@@ -464,7 +456,8 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         const { x, y, z } = a.root.position
         vent.copy(BLOWHOLE).multiplyScalar(scale).applyQuaternion(blowTurn)
         vent.x += x + body.x - planX; vent.y += y + body.y - a.body.y + lift; vent.z += z + body.z - planZ
-        glide.set(NARWHAL_SPEED, 0, 0).applyQuaternion(blowTurn)
+        // At its shore the pod lies still to breathe.
+        glide.set(pod.edge ? 0 : NARWHAL_SPEED, 0, 0).applyQuaternion(blowTurn)
         if (!puffs) sunOver(a.body.x, a.body.z)
         mist.add(vent, eye, blowTurn, sun, since, pose.blowhole, high, 1, glide)
         puffs++
@@ -638,15 +631,14 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         }
       }
       if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
-        // A pod cruises three metres down and shows itself for seconds in many minutes: when its two adults cross tusks at the
-        // far end of their loop, and when one comes up to breathe. So they are met at the crossing when that is on or near in
-        // time, and at the lead's next breath when it is not. Nothing is moved: these are the plan's own places.
+        // A pod shows itself when its two adults cross tusks at the far end of their loop, and when one comes up to breathe. So they
+        // are met at the crossing when that is on or near in time, and at the next breath of any of the adults when it is not.
+        // Nothing is moved: these are the plan's own places.
         const meeting = nextNarwhalMeeting(pod, data.size, t), wait = meeting ? meeting.t - t : Infinity
         // From the ice across the pod, never along it: a start is looked for first on the side these point to, the pod's own shore.
         if (meeting && (wait <= NARWHAL_SOON || pod.period - wait < NARWHAL_CROSSING / 2)) return { x: meeting.x, y: meeting.y, z: meeting.z, hx: -meeting.hz * pod.hand, hz: meeting.hx * pod.hand }
-        const lead = pod.members[0], rise = NARWHAL_BLOW - (t + lead.breathPhase)
-        const blow = t + ((rise % lead.breathEvery) + lead.breathEvery) % lead.breathEvery
-        narwhalAt(pod, 0, leadsNow, world, data.cell, blow, body, newWhalePose())
+        const { m, t: blow } = nextNarwhalBlow(pod, t)
+        narwhalAt(pod, m, leadsNow, world, data.cell, blow, body, newWhalePose())
         if (Number.isFinite(body.x + body.y + body.z)) return { x: body.x, y: body.y, z: body.z, ...narwhalShoreward(pod, blow) }
       } else return undefined
       if (!Number.isFinite(body.x + body.y + body.z)) return undefined
