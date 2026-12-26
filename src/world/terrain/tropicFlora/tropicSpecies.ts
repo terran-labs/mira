@@ -118,13 +118,26 @@ class Surface {
   }
   geometry() {
     const g = new T.BufferGeometry()
-    for (const [key, array, size] of [
-      ['position', this.pos, 3],
-      ['color', this.rgb, 3],
-      ['uv', this.uv, 2],
-      ['botanics', this.botanics, 2],
-    ] as const)
-      g.setAttribute(key, new T.Float32BufferAttribute(array, size))
+    g.setAttribute('position', new T.Float32BufferAttribute(this.pos, 3))
+    // Pack color (3), uv (2), and botanics (2) into one InterleavedBuffer (3 vertex buffers total
+    // for per-vertex data) so InstancedMesh + instanceColor + lodFade (#1015) + previousInstanceMatrix
+    // at Cinematic/Ultra (gfx 4/5) stays at 7 vertex buffers (<= WebGPU's 8-buffer limit).
+    const count = this.pos.length / 3
+    const packed = new Float32Array(count * 7)
+    for (let i = 0; i < count; i++) {
+      const o = i * 7, c = i * 3, u = i * 2
+      packed[o] = this.rgb[c]
+      packed[o + 1] = this.rgb[c + 1]
+      packed[o + 2] = this.rgb[c + 2]
+      packed[o + 3] = this.uv[u]
+      packed[o + 4] = this.uv[u + 1]
+      packed[o + 5] = this.botanics[u]
+      packed[o + 6] = this.botanics[u + 1]
+    }
+    const interleaved = new T.InterleavedBuffer(packed, 7)
+    g.setAttribute('color', new T.InterleavedBufferAttribute(interleaved, 3, 0))
+    g.setAttribute('uv', new T.InterleavedBufferAttribute(interleaved, 2, 3))
+    g.setAttribute('botanics', new T.InterleavedBufferAttribute(interleaved, 2, 5))
     g.setIndex(this.faces)
     g.computeVertexNormals()
     const normal = g.getAttribute('normal')

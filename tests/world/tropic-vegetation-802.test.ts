@@ -52,8 +52,11 @@ function expectFiniteGeometry(g: THREE.BufferGeometry): void {
   expect(nor).toBeDefined()
   expect(uv).toBeDefined()
   expect(col).toBeDefined()
-  // Strict WebGPU vertex buffer budget: <= 5 per-vertex attributes (+ instanceMatrix + instanceColor = 7 <= 8)
+  // Strict WebGPU vertex buffer budget: <= 3 unique per-vertex buffers (+ instanceMatrix + instanceColor
+  // + lodFade + previousInstanceMatrix at Cinematic/Ultra = 7 <= 8).
   expect(Object.keys(g.attributes).length).toBeLessThanOrEqual(5)
+  const uniqueBuffers = new Set(Object.values(g.attributes).map((a) => ('data' in a ? a.data : a)))
+  expect(uniqueBuffers.size).toBeLessThanOrEqual(3)
   expect(g.getAttribute('botanics').itemSize).toBe(2)
   expect(pos.count).toBeGreaterThan(20)
   for (const attr of Object.values(g.attributes)) expect(attr.array.every(Number.isFinite)).toBe(true)
