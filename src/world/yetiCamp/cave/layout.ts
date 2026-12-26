@@ -222,7 +222,12 @@ export function approachPosts(cavern: CavernPlacement) {
   const approach = cavern.yetiSanctuary?.snowApproach
   if (!approach) return []
   const { startS, startT, halfWidth } = approach
-  return [-1, 1].flatMap(sideSign => [.76, .26].map((remaining, li) => ({
+  const home = cavern.yetiSanctuary!
+  const foot = toWorld(cavern, startS, startT, { x: 0, z: 0 })
+  const stages = [.76, .26]
+  // Keep the marker posts outside the camp when the two lie close together.
+  if (Math.hypot(foot.x - home.terraceX, foot.z - home.terraceZ) > 12) stages.push(1)
+  return [-1, 1].flatMap(sideSign => stages.map((remaining, li) => ({
     sideSign, li, s: startS * remaining, t: startT * remaining - sideSign * halfWidth,
   })))
 }

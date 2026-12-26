@@ -556,6 +556,20 @@ function approachLanterns(c: Camp, glow: GlowSurface, cavern: CavernPlacement,
     toWorld(cavern, s, t, point)
     const { lx, lz } = cavernOffsetToHearthLocal(s - home.hearthS, t - home.hearthT)
     const base = new V(lx, heightAt(point.x, point.z) - home.hearthY - FLOOR_LIFT, lz)
+    if (li === 2) {
+      // From the meadow the portal can be off the edge of a narrow phone
+      // view. A pair of high lamps marks the start of the climb above the flowers.
+      const top = base.clone().add(new V(0, 3.25, 0))
+      c.rod([base.clone().add(new V(0, -.4, 0)), top], .16, pineWarm)
+      const arm = top.clone().add(new V(0, .2, 1.65))
+      c.rod([top, arm], .11, bark)
+      c.rod([top.clone().add(new V(0, -.75, 0)), top.clone().lerp(arm, .45)], .075, pineWarm)
+      addIceLantern(c, glow, top.clone().add(new V(0, .52, 0)), .43, phase)
+      const lamp = arm.clone().add(new V(0, -.76, 0))
+      c.rod([arm, lamp], .035, cord)
+      addIceLantern(c, glow, lamp, .36, phase + 1.7)
+      continue
+    }
     const top = base.clone().add(new V(0, 1.22, 0))
     c.rod([base.clone().add(new V(0, -0.5, 0)), top], 0.14, pineWarm)
     const armTip = top.clone().add(new V(-sideSign * 0.45, 0.08, 0))
