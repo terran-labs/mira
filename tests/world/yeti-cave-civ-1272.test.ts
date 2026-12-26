@@ -101,6 +101,10 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     try {
       createTerrainColliders(world, data)
+      // The visible lip dips under the tunnel floor where the two meshes
+      // meet. Compare against that rendered skin, not the pre-cut grid.
+      const skin = realHoleSkinFor(data, cave)!
+      const drawn = world.createCollider(RAPIER.ColliderDesc.trimesh(skin.positions, skin.indices))
       const p = { x: 0, z: 0 }
       world.step()
       let worst = 0
@@ -112,9 +116,10 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
           if (surfaceField(data, cave, x, z) < 0) continue
           const y = sampler.heightAt(x, z)
           const ray = new RAPIER.Ray({ x, y: y + 1, z }, { x: 0, y: -1, z: 0 })
-          const hit = world.castRay(ray, 2, true)
+          const surface = drawn.castRay(ray, 2, true)
+          const hit = world.castRay(ray, 2, true, undefined, undefined, drawn)
           if (!hit) throw Error(`No snow contact at ${s}, ${t}`)
-          worst = Math.max(worst, Math.abs(1 - hit.timeOfImpact))
+          worst = Math.max(worst, Math.abs((surface < 0 ? 1 : surface) - hit.timeOfImpact))
         }
       }
       expect(worst).toBeLessThan(.02)
