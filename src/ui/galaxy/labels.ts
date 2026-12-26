@@ -672,7 +672,8 @@ function completeLayout(domains: readonly (readonly CaptionOption[])[], limit = 
  * Keep priority order for unavoidable suppression. Before giving up, try moving up to three
  * other names. Every successful branch keeps all the earlier names, even if one loses a line.
  * Should that bounded search still leave a planet unnamed, an exhaustive one over the places
- * already offered names it whenever any layout of them can (#1166).
+ * already offered names it whenever any layout of them can (#1166). One still unnamed after the
+ * compact gap filler gets the same search over compact and wrapped places as well.
  */
 export function captionLayout(captions: readonly CaptionCandidate[], reserved?: ReadonlyMap<string, ScreenBox>): Map<string, CaptionOption> {
   const hitsReserved = (id: string, box: ScreenBox, sep: number, moving?: string): boolean => {
@@ -809,6 +810,30 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
       out.set(neighborId, alternate)
       out.set(caption.id, option)
       break
+    }
+  }
+  // Last, a planet still unnamed: the same exhaustive search over every place offered, compact and
+  // wrapped ones too (#1166: at every phone heading where the ordinary places could not name
+  // Alpine or Mire, a layout with one compact name could). Each named planet tries the place it
+  // has first, so names move only when they must. A moon's name gives way to a planet's.
+  for (let ci = 0; ci < planetCount; ci++) {
+    const missing = sorted[ci]
+    if (out.has(missing.id)) continue
+    const moons: CaptionOption[] = []
+    for (let mi = planetCount; mi < sorted.length; mi++) { const moon = out.get(sorted[mi].id); if (moon) moons.push(moon) }
+    const usable = (caption: CaptionCandidate, besideMoons: boolean) => {
+      const current = out.get(caption.id)
+      const options = caption.options.filter(option => option !== current && !hitsReserved(caption.id, option.box, CAPTION_SEPARATION) &&
+        (!besideMoons || !moons.some(moon => boxesOverlap(option.box, moon.box, MOON_CLEARANCE))))
+      return current ? [current, ...options] : options
+    }
+    const group = sorted.slice(0, planetCount).filter(caption => caption === missing || out.has(caption.id))
+    const found = completeLayout(group.map(caption => usable(caption, true))) ?? (moons.length ? completeLayout(group.map(caption => usable(caption, false))) : undefined)
+    if (!found) continue
+    group.forEach((caption, i) => out.set(caption.id, found[i]))
+    for (let mi = planetCount; mi < sorted.length; mi++) {
+      const id = sorted[mi].id, moon = out.get(id)
+      if (moon && found.some(option => boxesOverlap(option.box, moon.box, MOON_CLEARANCE))) out.delete(id)
     }
   }
   return out

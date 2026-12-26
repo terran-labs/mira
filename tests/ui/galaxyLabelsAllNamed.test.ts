@@ -14,11 +14,11 @@ const box = (left: number, top: number, width: number, height = 12): CaptionOpti
   ({ box: { left, top, right: left + width, bottom: top + height }, content: 'name', anchor: 'below' })
 
 /** Whether some choice of one offered place each names every caption, by trying them all. */
-function allFit(captions: readonly CaptionCandidate[]): boolean {
+function allFit(captions: readonly CaptionCandidate[], compact = false): boolean {
   const chosen: CaptionOption[] = []
   const at = (i: number): boolean => i === captions.length ||
     captions[i].options.some(option => {
-      if (option.fallback || !chosen.every(other => apart(option, other))) return false
+      if ((option.fallback && !compact) || !chosen.every(other => apart(option, other))) return false
       chosen.push(option)
       if (at(i + 1)) return true
       chosen.pop()
@@ -77,6 +77,47 @@ describe('every planet keeps its name when the offered places allow it (#1166)',
       expect([...layout.keys()].sort(), `scene ${scene}`).toEqual(captions.map(c => c.id).sort())
     }
     // Enough of the scenes have a full layout for the rule to be exercised.
+    expect(solvable).toBeGreaterThan(100)
+  })
+
+  it('names a planet whose only place is a compact one, by moving the names in its way', () => {
+    // Recorded on the phone: where no ordinary place was left for Mire, a compact name beside its
+    // globe was, once the row of names beside it moved along. The gap filler moves one name at most.
+    const slot = (i: number) => box(i * 60, 100, 56)
+    const row: CaptionCandidate[] = [0, 1, 2, 3].map(i => ({ id: `p${i}`, priority: 1, options: [slot(i), slot(i + 1)] }))
+    const mire: CaptionCandidate = { id: 'mire', priority: 0, options: [{ ...slot(0), fallback: true }] }
+    const captions = [...row, mire]
+    expect(allFit(captions)).toBe(false)
+    expect(allFit(captions, true)).toBe(true)
+    const layout = captionLayout(captions)
+    expectSound(layout, captions)
+    expect(layout.size).toBe(captions.length)
+  })
+
+  it('holds the rule over many crowded scenes, compact places included', () => {
+    let seed = 747
+    const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+    let solvable = 0
+    for (let scene = 0; scene < 400; scene++) {
+      const count = 5 + Math.floor(random() * 4)
+      const captions: CaptionCandidate[] = []
+      for (let c = 0; c < count; c++) {
+        const x = random() * 100, y = random() * 60, width = 50 + random() * 60
+        const options: CaptionOption[] = []
+        const places = 2 + Math.floor(random() * 5)
+        for (let k = 0; k < places; k++) {
+          const option = box(x + (random() - 0.5) * 90, y + (random() - 0.5) * 50, width * (k ? 1 : 0.6))
+          // The lobby offers compact places after the ordinary ones.
+          options.push(k === places - 1 ? { ...option, fallback: true } : option)
+        }
+        captions.push({ id: `c${c}`, priority: Math.floor(random() * 2), options })
+      }
+      const layout = captionLayout(captions)
+      expectSound(layout, captions)
+      if (!allFit(captions, true)) continue
+      solvable++
+      expect([...layout.keys()].sort(), `scene ${scene}`).toEqual(captions.map(c => c.id).sort())
+    }
     expect(solvable).toBeGreaterThan(100)
   })
 
