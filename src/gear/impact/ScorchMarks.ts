@@ -8,11 +8,12 @@
  * pass both burns the ground and lights it.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, atan, attribute, exp, float, positionLocal, positionView, positionWorld, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, atan, attribute, exp, float, mix, positionLocal, positionView, positionWorld, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import { impactScorchDark } from './params'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
+import { burrowShade } from '../../world/terrain/burrowShade'
 import { markRange } from '../../fx/updateRanges'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -35,8 +36,8 @@ export class ScorchMarks {
   readonly clock = uniform(0)
   /** How many of the pool's slots are used: fewer at lower quality, 0 for none. */
   limit = SCORCH_CAPACITY
-  private readonly state: T.InstancedBufferAttribute
-  private readonly glow: T.InstancedBufferAttribute
+  protected readonly state: T.InstancedBufferAttribute
+  protected readonly glow: T.InstancedBufferAttribute
   private next = 0
   private used = 0
   private maxExpiry = -Infinity
@@ -48,13 +49,18 @@ export class ScorchMarks {
    * `dark`: the setting the marks' darkness follows (the impact scorches' by default). `name`: the
    * material's name. The beach crabs' burrows (#707) are this same mark, unlit, larger and their own.
    */
-  constructor(options: { dark?: { value: number }; name?: string } = {}) {
+  constructor(options: { dark?: { value: number }; name?: string; burrows?: { lamp: T.Vector3; sun: T.Vector3; capacity: number } } = {}) {
+    // Both pools share one pipeline. Select the shape per draw, never by material variant.
+    const burrow = uniform(options.burrows ? 1 : 0).greaterThan(.5)
+    const lamp = uniform(options.burrows?.lamp ?? new T.Vector3())
+    const sun = uniform(options.burrows?.sun ?? new T.Vector3())
+    const capacity = options.burrows?.capacity ?? SCORCH_CAPACITY
     const darkSource = options.dark ?? impactScorchDark
     const label = options.name ?? 'gear scorch'
     const g = new T.PlaneGeometry(1, 1)
-    this.state = new T.InstancedBufferAttribute(new Float32Array(SCORCH_CAPACITY * 4), 4).setUsage(T.StreamDrawUsage)
-    this.glow = new T.InstancedBufferAttribute(new Float32Array(SCORCH_CAPACITY * 3), 3).setUsage(T.StreamDrawUsage)
-    for (let i = 0; i < SCORCH_CAPACITY; i++) this.state.setXYZW(i, -1e4, 1, 0, 0)
+    this.state = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.StreamDrawUsage)
+    this.glow = new T.InstancedBufferAttribute(new Float32Array(capacity * 3), 3).setUsage(T.StreamDrawUsage)
+    for (let i = 0; i < capacity; i++) this.state.setXYZW(i, -1e4, 1, 0, 0)
     g.setAttribute('scorchState', this.state); g.setAttribute('scorchGlow', this.glow)
     const s: N = attribute('scorchState', 'vec4') // birth, life, seed, darkness
     const age: N = this.clock.sub(s.x).toVar(), life: N = s.y.max(0.1).toVar()
@@ -73,7 +79,7 @@ export class ScorchMarks {
         const env = float(1).toVar()
         If(age.lessThan(0.08), () => { env.mulAssign(hermite(age, 0, 12.5)) })
         If(age.greaterThan(lifeStart), () => { env.mulAssign(float(1).sub(smoothstep(lifeStart, life, age))) })
-        f.assign(env.mul(s.w))
+        f.assign(env.mul(burrow.select(1, s.w)))
       })
       return f
     })()
@@ -96,10 +102,27 @@ export class ScorchMarks {
     // scorches and outer quad corners skip atan, 3 sines, 2 simplex noises, and exp per fragment.
     const heatV: N = heat.toVar()
     const vScorch: N = vec4(heatV, fade.mul(dark), closeGrain, s.z).toVarying('vScorch')
+    // Burrow slots use the glow triplet for centre XZ and the fourth corner's
+    // height correction. The radius replaces per-impact darkness in state.w.
+    const detail: N = attribute('scorchGlow', 'vec3')
+    const vHole = Fn(() => {
+      const result = vec4(0).toVar()
+      If(burrow.and(liveBool), () => {
+        const p = positionLocal.xz.sub(detail.xy)
+        const toLamp = lamp.xy.sub(detail.xy).toVar()
+        const fromCar = toLamp.div(toLamp.length().max(.001))
+        const light = mix(sun.xz, fromCar, lamp.z.mul(float(1).sub(smoothstep(12, 30, toLamp.length()))))
+        const angle = s.z.mul(Math.PI * 2)
+        const axis = vec2(angle.cos(), angle.sin())
+        const side = vec2(axis.y.negate(), axis.x)
+        result.assign(vec4(p.dot(axis).div(s.w), p.dot(side).div(s.w), light.dot(axis), light.dot(side)))
+      })
+      return result
+    })().toVarying('vBurrow')
     const vGlow: N = Fn(() => {
       const c = vec3(0, 0, 0).toVar()
-      If(liveBool.and(heatV.greaterThan(0.001)), () => {
-        c.assign(attribute('scorchGlow', 'vec3').mul(hotExposureNode()))
+      If(burrow.not().and(liveBool).and(heatV.greaterThan(0.001)), () => {
+        c.assign(detail.mul(hotExposureNode()))
       })
       return c
     })().toVarying('vScorchGlow')
@@ -107,7 +130,9 @@ export class ScorchMarks {
     const collapsedPos: N = positionLocal.mul(liveBool.select(float(1), float(0)))
     const makeMaterial = (half: 'near' | 'far' | 'auto') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? `${label} beyond water` : label, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
-      m.positionNode = collapsedPos
+      m.positionNode = burrow.select(
+        collapsedPos.add(vec3(0, uv().x.mul(float(1).sub(uv().y)).mul(detail.z), 0)), collapsedPos,
+      )
       m.blending = T.CustomBlending; m.blendSrc = T.OneFactor; m.blendDst = T.OneMinusSrcAlphaFactor
       // Guard 10-wave-sine waterHalfWeight, atan, 3 sines, 2 simplex noises, and exp behind active
       // scorch life and inscribed disc (rSq < 1.0) so outer corners and expired slots skip all math.
@@ -115,7 +140,10 @@ export class ScorchMarks {
         const out = vec4(0, 0, 0, 0).toVar()
         const pv: N = uv().mul(2).sub(1).toVar()
         const r2v: N = pv.dot(pv).toVar()
-        If(vScorch.x.add(vScorch.y).greaterThan(0.001).and(r2v.lessThan(1.0)), () => {
+        If(burrow, () => {
+          const opacity = burrowShade(vHole.xy, vHole.zw, vScorch.w)
+          out.assign(vec4(0, 0, 0, opacity.mul(vScorch.y).mul(waterHalfWeight(positionWorld, half))))
+        }).ElseIf(vScorch.x.add(vScorch.y).greaterThan(0.001).and(r2v.lessThan(1.0)), () => {
           const hw = waterHalfWeight(positionWorld, half).toVar()
           If(hw.greaterThan(0.001), () => {
             const r: N = r2v.sqrt().toVar()
@@ -192,12 +220,12 @@ export class ScorchMarks {
       return m
     }
     const mat = makeMaterial('auto')
-    this.mesh = new T.InstancedMesh(g, mat, SCORCH_CAPACITY)
+    this.mesh = new T.InstancedMesh(g, mat, capacity)
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 2; this.mesh.count = 0
     this.mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
     const hidden = new T.Matrix4().makeScale(0, 0, 0)
-    for (let i = 0; i < SCORCH_CAPACITY; i++) this.mesh.setMatrixAt(i, hidden)
-    this.beyond = new T.InstancedMesh(g, mat, SCORCH_CAPACITY)
+    for (let i = 0; i < capacity; i++) this.mesh.setMatrixAt(i, hidden)
+    this.beyond = new T.InstancedMesh(g, mat, capacity)
     this.beyond.instanceMatrix = this.mesh.instanceMatrix; this.beyond.count = 0
     this.mesh.visible = false
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)

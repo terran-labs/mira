@@ -45,7 +45,9 @@ import {
 } from './crabPlan'
 import { CRAB_FAR, CRAB_NEAR, crabShape, type CrabDetail } from './crabShape'
 import { nightVisNode } from './bioGlow'
-import { ScorchMarks } from '../../gear/impact/ScorchMarks'
+import { CrabBurrows } from './CrabBurrows'
+import { headlightsEnabled } from '../../vehicles/effects/headlights'
+import { headlightLevel } from '../headlightDaylight'
 import { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { seaFrozen } from './seaIce'
@@ -668,7 +670,7 @@ export function stepSpaceCrabAgent(
     speed = 4.6
   }
 
-  if (speed > 0 && agent.burrowProgress < 0.25) {
+  if (speed > 0 && agent.burrowProgress === 0) {
     // STRICT SIDEWAYS LOCOMOTION: travel strictly along `sideDir * right`, perpendicular to `forward = (sin(yaw), cos(yaw))`.
     const rightX = Math.cos(agent.yaw)
     const rightZ = -Math.sin(agent.yaw)
@@ -819,9 +821,11 @@ export function createSpaceCrabMaterial(): {
     const eyeBob = sin(phase.mul(0.37).add(cPart.z.mul(3))).mul(0.025).mul(flex).mul(isEye)
     // Under the sand: the whole crab sinks by more than its height; while peeking only the eyes come back up.
     const sink = burrow.mul(1.15).sub(peek.mul(0.5).mul(isEye))
-    const lx = local.x.add(stride).add(clawSpread)
+    // Fold the claws and walking legs in before they reach the lip.
+    const tuck = float(1).sub(smoothstep(0, .24, burrow).mul(isLeg.add(isClaw)).mul(.46))
+    const lx = local.x.add(stride).add(clawSpread).mul(tuck)
     const ly = local.y.add(lift).add(clawLift).add(bob).add(eyeBob).sub(sink)
-    const lz = local.z
+    const lz = local.z.mul(tuck)
     return vec3(
       at.x.add(lx.mul(cy).add(lz.mul(sy)).mul(size)),
       at.y.add(ly.mul(size)),
@@ -893,6 +897,9 @@ export interface SpaceCrabsTerrain {
   readonly data?: TerrainData
   readonly size?: number
   heightAt(x: number, z: number): number
+  renderHeightAt?(x: number, z: number): number
+  liquidHeightAt?(x: number, z: number): number
+  meetClear?(x: number, z: number, radius: number): boolean
   normalAt?(x: number, z: number, out?: THREE.Vector3): THREE.Vector3
   onRegenerate?(cb: () => void): () => void
 }
@@ -928,15 +935,12 @@ export class SpaceCrabs implements System {
   private readonly palette: THREE.Vector3[]
   private readonly near: CrabBatch
   private readonly far: CrabBatch
-  private readonly marks = new ScorchMarks({ dark: worldCrabBurrowMark, name: 'crab burrow' })
+  private readonly marks = new CrabBurrows(worldCrabBurrowMark, CRAB_MARK_LIFE_S)
   private readonly unregisterPrepassSkip: (() => void)[] = []
   private readonly unsubscribeTerrain: (() => void) | undefined
   private readonly unsubscribeParam: () => void
   private readonly unregisterWildlife: () => void
   private readonly dummyNormal = new THREE.Vector3()
-  private readonly markAt = new THREE.Vector3()
-  private readonly markNormal = new THREE.Vector3()
-  private readonly black = new THREE.Color(0, 0, 0)
   private readonly vehicleThreats: CrabVehicleThreat[] = []
   private readonly laserThreats: CrabLaserThreat[] = []
   private readonly laserPool: CrabLaserThreat[] = []
@@ -1044,8 +1048,7 @@ export class SpaceCrabs implements System {
     this.near.geometry.instanceCount = 0
     this.far.geometry.instanceCount = 0
     // Expire any previous world's burrow marks immediately so old beach dents never appear on a new planet.
-    this.ownTime += CRAB_MARK_LIFE_S + 1
-    this.marks.update(this.ownTime)
+    this.marks.clear()
     if (!data || !enabled) {
       this.agents = []
       this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
@@ -1179,16 +1182,11 @@ export class SpaceCrabs implements System {
 
       const drawX = size > 0 ? nearestImage(a.x, cam.x, size) : a.x
       const drawZ = size > 0 ? nearestImage(a.z, cam.z, size) : a.z
-      // The burrow's mark, once per dive, as the crab goes under: a shaded dent in the sand.
-      if (a.burrowProgress > 0.5 && !a.marked) {
-        a.marked = true
-        if (this.marks.limit > 0) {
-          this.markAt.set(drawX, a.y, drawZ)
-          if (this.terrain.normalAt) this.terrain.normalAt(a.x, a.z, this.markNormal)
-          else this.markNormal.set(0, 1, 0)
-          this.marks.emit(this.markAt, this.markNormal, CRAB_MARK_SIZE * a.scale, CRAB_MARK_LIFE_S, this.black, 1, (a.seed >>> 7) % 997 / 997)
+      if (a.burrowProgress > 0) {
+        if (a.marked || this.groundQuery.normalYAt!(a.x, a.z) >= CRAB_MIN_NORMAL_Y) {
+          this.marks.dive(a, drawX, drawZ, CRAB_MARK_SIZE * a.scale, this.terrain, sea)
         }
-      } else if (a.burrowProgress === 0) a.marked = false
+      } else a.marked = false
 
       const farShape = (drawX - cam.x) ** 2 + (drawZ - cam.z) ** 2 > farSq
       const at = farShape ? farAt : nearAt, st = farShape ? farState : nearState, lk = farShape ? farLook : nearLook
@@ -1198,6 +1196,7 @@ export class SpaceCrabs implements System {
       lk[o] = a.hueIndex; lk[o + 1] = a.tint; lk[o + 2] = this.glowFor(a, t, plan); lk[o + 3] = a.scale
     }
 
+    this.marks.seat(this.terrain, this.vehicleThreats[0], headlightsEnabled.value ? headlightLevel(this.game.scene) : 0)
     for (const [mesh, count] of [[this.near, nNear], [this.far, nFar]] as const) {
       const g = mesh.geometry
       g.instanceCount = count
