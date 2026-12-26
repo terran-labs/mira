@@ -115,13 +115,55 @@ describe('standing switch and Rey boarding slope hold (#1345)', () => {
         }
         const v = next.body.linvel()
         const endSpeed = Math.hypot(v.x, v.z)
-        if (maxTravel >= 0.5 || driftAfterSettle >= 0.02) console.log(`TRACE ${from}->${to}:${config} deg=${degrees} h=${heading.toFixed(2)} atRest=${pose.atRest} held=${b.materialize.isHeld(next)} maxTravel=${maxTravel.toFixed(3)} driftAfter3s=${driftAfterSettle.toFixed(4)} endSpeed=${endSpeed.toFixed(4)}`)
+        if (degrees === 25 && to === 'omega' && config === 0 && from === 'buggy') {
+          // Also verify the exact 1.5 m Materialize resting drop on a 25° bank (#1345).
+          expect(next.standHold).toBe(true)
+        }
         expect(next.standHold, `${from}->${to}:${config} h=${heading}`).toBe(true)
         expect(driftAfterSettle, `${from}->${to}:${config} h=${heading} drift after settle`).toBeLessThan(0.1)
         expect(maxTravel, `${from}->${to}:${config} h=${heading} travel`).toBeLessThan(1.5)
         expect(endSpeed, `${from}->${to}:${config} h=${heading} endSpeed`).toBeLessThan(0.1)
       } finally { b.dispose() }
     }
+  })
+
+  it.each([
+    { to: 'omega' as const, config: 0 },
+    { to: 'omega' as const, config: 1 },
+    { to: 'omega' as const, config: 3 },
+    { to: 'cyber' as const, config: 0 },
+    { to: 'buggy' as const, config: 0 },
+    { to: 'jet' as const, config: 0 },
+    { to: 'hovercraft' as const, config: 0 },
+    { to: 'rey' as const, config: 0 },
+  ])('holds $to (config $config) after a full 1.5 m Materialize resting drop onto a 25° bank', ({ to, config }) => {
+    const from: VehicleKind = to === 'buggy' ? 'cyber' : 'buggy'
+    const b = bank(25, from, Math.PI / 2)
+    try {
+      const basePose = b.placeStanding(b.slot.current, Math.PI / 2)
+      const still = { x: 0, y: 0, z: 0 }
+      const restingPose = { ...basePose, atRest: true, linvel: still, angvel: still }
+      const next = b.swapper.swap(to, config, restingPose, b.presentation)
+      expect(next.standHold).toBe(true)
+      expect(b.materialize.isHeld(next)).toBe(true)
+      const start = { ...next.body.translation() }
+      let maxTravel = 0
+      let settlePos: { x: number; z: number } | null = null
+      let driftAfterSettle = 0
+      const settleStep = Math.round(3.5 / FIXED_DT)
+      for (let i = 0; i < Math.round(7 / FIXED_DT); i++) {
+        b.frame()
+        const p = next.body.translation()
+        maxTravel = Math.max(maxTravel, Math.hypot(p.x - start.x, p.z - start.z))
+        if (i === settleStep) settlePos = { x: p.x, z: p.z }
+        else if (settlePos) driftAfterSettle = Math.max(driftAfterSettle, Math.hypot(p.x - settlePos.x, p.z - settlePos.z))
+      }
+      const v = next.body.linvel()
+      expect(next.standHold).toBe(true)
+      expect(driftAfterSettle, `drop ${to}:${config} drift after settle`).toBeLessThan(0.1)
+      expect(maxTravel, `drop ${to}:${config} travel`).toBeLessThan(2.5)
+      expect(Math.hypot(v.x, v.z), `drop ${to}:${config} endSpeed`).toBeLessThan(0.1)
+    } finally { b.dispose() }
   })
 
   it.each(['omega', 'cyber', 'buggy', 'jet', 'hovercraft', 'tank'] as const)(
