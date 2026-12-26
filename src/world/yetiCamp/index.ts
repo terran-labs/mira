@@ -21,6 +21,7 @@ import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
 import { createCampCelebration } from './celebration'
+import { createCampAir } from './coldAir'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
 import { glacialDeclinationAt } from './sky'
 
@@ -72,7 +73,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   let holiday = celebration.stats.activeId
   const paint = () => shade.rebuild([fire.stones, ...objects.contactGeometry, ...celebration.contactGeometry])
   paint()
-  camp.add(objects.root, celebration.root, fire.root, shade.mesh)
+  const air = createCampAir(ground)
+  camp.add(objects.root, celebration.root, fire.root, shade.mesh, air.mesh)
   // The back wall sits nearly nine metres away, beyond the ring of seats.
   fire.warm(objects.root, 13)
   fire.warm(celebration.root, 13)
@@ -149,6 +151,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       holiday = cycle?.id ?? null
       paint()
     }
+    air.update(room, night, distance, cycle)
     fire.update(room, night, detail, look)
     shade.update(x, z, distance, night, fire.tint.value.x)
 
@@ -191,6 +194,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       prints?.dispose()
       shade.dispose()
       fire.dispose()
+      air.dispose()
       celebration.dispose()
       objects.dispose()
       camp.clear()
