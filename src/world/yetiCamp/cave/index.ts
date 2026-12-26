@@ -116,7 +116,7 @@ function* buildVillage(
     const detail: 0 | 1 | 2 = distance < residentNear.value * 1.25 ? 2 : distance < residentMid.value * 1.25 ? 1 : 0
     // Keep the interior cavern hearth brightly burning even at noon (cave interior is sheltered!).
     const interiorNight = Math.max(0.72, night)
-    village.update(roomSeconds, detail)
+    village.update(roomSeconds, detail, night)
     hall.visible = interiorVisible?.(cavern) !== false
     if (hall.visible) fire.update(roomSeconds, interiorNight, detail, look)
     chimney.update(roomSeconds, night, hall.visible)

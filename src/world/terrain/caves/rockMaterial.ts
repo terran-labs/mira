@@ -161,7 +161,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const a0 = cavernData.x
   const light = cavernData.y
   const glow = cavernData.z
-  const volcanic = cavernData.w
+  // Only the Yeti hall writes negative volcanic weights. Attenuate
+  // the outside light without changing the colour of the fire at night.
+  const volcanic = cavernData.w.max(0)
+  const dayCover = float(1).add(cavernData.w.min(0).mul(smoothstep(.001, .055, sunOnGround.g)))
   // Keep fill, mouth light and unsigned glow in separate channels of
   // one varying. Three scalar locations overflow Ultra's 16 input limit.
   const caveLight = varying(vec3(
@@ -274,7 +277,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // weathering matching clipmap `weathered`, while interior rock (inside = 1) scales albedo by
       // cave depth occlusion `light` as before (#662, #762).
       const exteriorWeathered = float(1).sub(float(1).sub(light).mul(0.24))
-      outCol.assign(blended.mul(mix(exteriorWeathered, light, inside)))
+      outCol.assign(blended.mul(mix(exteriorWeathered, light, inside)).mul(dayCover))
     })
     return outCol
   })(), vec3(0.5))
@@ -387,7 +390,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const received = light.mul(skyLum).add(sunShare.mul(sunLum))
       const target = sunLum.mul(kneeShare).max(1e-5)
       const shortfall = float(1).sub(smoothstep(0.5, 1, received.div(target)))
-      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(shortfall).mul(reach).mul(1 / Math.PI)))
+      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(dayCover).mul(bounce).mul(floorWeight).mul(shortfall).mul(reach).mul(1 / Math.PI)))
     })
     // Daylight reflected upward off a cold water spring's sunlit mouth and water surface onto its
     // curved rock walls and overhead vault (#660). Driven strictly by `sunOnGround` (zero at night

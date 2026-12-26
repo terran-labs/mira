@@ -30,6 +30,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { smoothstep } from '../noise'
+import { shapeYetiVault } from './yetiVault'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper } from './cavernVolume'
@@ -679,6 +680,7 @@ export class Caverns implements System {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)
     }
     if (placement.realHole && !submerged && !outletPilot) shadeEntrance(rockGeo, placement)
+    if (placement.yetiSanctuary) shapeYetiVault(rockGeo, placement)
     const rock = new THREE.Mesh(rockGeo, this.caveRock.material)
     if (outerGeo && meshGround) {
       const child = new THREE.Mesh(outerGeo, meshGround)

@@ -6,7 +6,7 @@ import { attribute, diffuseColor, float, normalGeometry, positionGeometry, sin, 
 import { applyCurve } from '../../curve'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
-import { FLOOR_LIFT, type CavernPlacement, toWorld } from '../../terrain/caves/cavernShape'
+import { centreline, floorAt, rockField, FLOOR_LIFT, type CavernPlacement, toWorld } from '../../terrain/caves/cavernShape'
 import { approachPosts, cavernOffsetToHearthLocal, planInteriorVillage, type InteriorHutPlan, type InteriorPostPlan, type InteriorVillagePlan } from './layout'
 import { yetiGlyph } from '../language'
 import { ash, bark, Camp, cord, cos, fleece, path, PI, sin as mSin, V } from '../objects/surface'
@@ -580,12 +580,45 @@ function approachLanterns(c: Camp, glow: GlowSurface, cavern: CavernPlacement,
   }
 }
 
+/** Hang ice from the measured underside, leaving the through lane clear.
+ * The same anchors feed all three existing frame meshes. */
+function* iceFringe(cave: CavernPlacement, seed: number) {
+  const home = cave.yetiSanctuary!
+  const random = randomStream(seed ^ 0x1ce)
+  const anchors: { x: number; y: number; z: number; length: number }[] = []
+  const sample = { value: 0, skin: 0 }
+  for (let i = 0; i < 6; i++) {
+    yield
+    const a = i * 1.52 + .42
+    const r = home.chimneyRadius + 2.5
+    const crown = i < 4
+    const s = crown ? home.hearthS + r * cos(a) : 10
+    const t = crown ? home.hearthT + r * mSin(a) : centreline(cave, s) + (i === 4 ? -4 : 4)
+    const floor = floorAt(cave, s) + FLOOR_LIFT
+    for (let j = -1; j <= 1; j++) {
+      const ds = s - (crown ? mSin(a) : 0) * j * .59
+      const dt = t + (crown ? cos(a) : 1) * j * .59
+      const height = crown ? home.hallHeight + 6 : 15
+      for (let h = 5; h <= height; h += .45) {
+        const y = floor + h
+        if (rockField(cave, ds, dt, y, floor + height + 8, sample).value < 0) continue
+        if (h > 5.5) anchors.push({
+          x: home.hearthT - dt, y: y + .45 - home.hearthY - FLOOR_LIFT, z: ds - home.hearthS,
+          length: Math.min(h - 3.65, (crown ? 3.3 : 2.3) + random() - .9 * Math.abs(j)),
+        })
+        break
+      }
+    }
+  }
+  return anchors
+}
+
 export interface InteriorVillageObjects {
   exterior: THREE.Group
   root: THREE.Group
   plan: InteriorVillagePlan
   stats: { drawCalls: number; triangles: number }
-  update(seconds: number, detail: 0 | 1 | 2): void
+  update(seconds: number, detail: 0 | 1 | 2, night?: number): void
   dispose(): void
 }
 
@@ -623,6 +656,16 @@ export function* interiorVillageSteps(
   for (const material of [timber, wool]) {
     material.emissiveNode = vec3(.63, .29, .115).mul(bounce).mul(diffuseColor.rgb)
   }
+
+  // Keep the exposed posts at outdoor brightness. The huts are behind
+  // several metres of rock, even when the sun is high.
+  let daylight = 1
+  timber.colorNode = vec3(uniform(1).onObjectUpdate(({ object }) => object?.parent === exterior ? 1 : daylight))
+  const woolShade = uniform(1)
+  wool.colorNode = vec3(wool.colorNode!).mul(woolShade)
+  const fringe = yield* iceFringe(cavern, seed)
+  const ice = new THREE.Color(0x9dd1ed)
+  const tip = new THREE.Color(0xd8f3ff)
 
   // Material 3: Warm flickering carved-ice lantern cores & cozy glowing hut window alcoves (0 extra lights/samplers!).
   const glowClock = uniform(0)
@@ -695,6 +738,14 @@ export function* interiorVillageSteps(
     yield
     buildOverheadGarlands(c, glow, plan, phase)
     yield
+    for (const p of fringe) {
+      c.frame.panel(c.steps(5, 6, 7, 8), 4, (u, v) => {
+        const a = u * 2 * PI
+        const r = (.13 * p.length) * ((1 - v) ** 1.6 + .015) * (1 + .1 * cos(a * 3))
+        return new V(p.x + r * cos(a) + .07 * v, p.y - v * p.length, p.z + r * mSin(a))
+      }, (_, v) => ice.clone().lerp(tip, v), true)
+    }
+    yield
     const meshes: THREE.Mesh[] = [new THREE.Mesh(c.frame.geometry(), timber)]
     yield
     meshes.push(new THREE.Mesh(c.wool.geometry(), wool))
@@ -719,7 +770,8 @@ export function* interiorVillageSteps(
     root, exterior,
     plan,
     stats: { drawCalls: 3, triangles: Math.round(nearTris) },
-    update(seconds: number, detail: 0 | 1 | 2) {
+    update(seconds: number, detail: 0 | 1 | 2, night = 1) {
+      daylight = woolShade.value = .33 + .67 * night
       glowClock.value = seconds % 4096
       if (shown === detail) return
       for (const m of levels[shown]) m.visible = false
