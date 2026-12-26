@@ -572,6 +572,10 @@ export class NetClient implements System {
    * room's. A host gets them back on the next welcome (resendUnsent).
    */
   private readonly unsentWorld = new Map<string, ParamValue>()
+  /** Display name changed while disconnected or awaiting welcome; sent once after welcome if the room still shows another. */
+  private unsentName: string | null = null
+  /** Location-sharing toggle changed while disconnected or awaiting welcome; sent once after welcome. */
+  private unsentShareLocation: boolean | null = null
   private sendTimer = 0
   private pingTimer = 0
   private pingsSent = 0
@@ -1065,6 +1069,10 @@ export class NetClient implements System {
     this.onDisconnect(false)
     this.players.clear()
     this.unsentWorld.clear()
+    if (deliberate) {
+      this.unsentName = null
+      this.unsentShareLocation = null
+    }
     // A closing page writes its saved spot after this (core/resume.ts), and what it saves is only
     // brought back for a host: who was host stays readable until then (lastKnownHost, #1071).
     const host = resetMode ? 0 : this.game.host
@@ -1156,6 +1164,8 @@ export class NetClient implements System {
     this.botKindOverrides.clear()
     this.botKinds.clear()
     this.unsentWorld.clear()
+    this.unsentName = null
+    this.unsentShareLocation = null
     if (this.flares) this.flares.length = 0
     this.hitAt?.clear()
     this.struck?.clear()
@@ -1477,7 +1487,13 @@ export class NetClient implements System {
    */
   setName(name: string): void {
     chosenName = name.trim().slice(0, MAX_NAME_LENGTH)
-    if (chosenName && this.connected) this.send({ type: 'profile', name: chosenName })
+    if (!chosenName) { this.unsentName = null; return }
+    if (this.connected) {
+      this.unsentName = null
+      this.send({ type: 'profile', name: chosenName })
+    } else if (this.everWelcomed || this.helloSent) {
+      this.unsentName = chosenName
+    }
   }
 
   /** Remote colours ease to a newly announced tint (src/vehicles/tints.ts), by player id. */
@@ -3386,6 +3402,7 @@ export class NetClient implements System {
         if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
         this.resendUnsent()
+        this.resendProfile()
         if (!this.arrivalPlacementPending && !this.rebuildingLateArrival) this.announcePose()
         this.event(joinedText(msg.room, this.players.get(msg.id)?.name))
         break
@@ -3703,7 +3720,12 @@ export class NetClient implements System {
   /** Show my region and country to others, or not: kept on this device and told to the room. */
   setShareLocation(on: boolean): void {
     try { localStore()?.setItem(SHARE_LOCATION_KEY, on ? '1' : '0') } catch { /* kept for this visit only */ }
-    this.send({ type: 'profile', shareLocation: on })
+    if (this.connected) {
+      this.unsentShareLocation = null
+      this.send({ type: 'profile', shareLocation: on })
+    } else if (this.everWelcomed || this.helloSent) {
+      this.unsentShareLocation = on
+    }
   }
   get shareLocation(): boolean { return shareLocationPreference() }
 
@@ -3912,6 +3934,36 @@ export class NetClient implements System {
     this.unsentWorld.clear()
     if (this.game.host !== this.id) return
     for (const [id, value] of pending) params.set(id, value)
+  }
+
+  /**
+   * After a welcome (held rejoin or a change made while hello was in flight): announce any local
+   * vehicle, colour, trim, name, play-with-me or location-sharing state that differs from what
+   * the room holds for us (#949).
+   */
+  private resendProfile(): void {
+    const self = this.players.get(this.id)
+    const pendingName = this.unsentName
+    this.unsentName = null
+    const pendingShare = this.unsentShareLocation
+    this.unsentShareLocation = null
+    const vehicleDiffers = self !== undefined && (
+      self.kind !== this.kind
+      || (self.vcfg ?? 0) !== this.vcfg
+      || self.colors[0] !== this.colors[0]
+      || self.colors[1] !== this.colors[1]
+      || (self.trim ?? DEFAULT_TRIM) !== this.trim
+    )
+    const name = pendingName && pendingName !== self?.name ? pendingName : undefined
+    const playDiffers = self !== undefined && (self.play !== false) !== playWithMe.value
+    if (!vehicleDiffers && name === undefined && !playDiffers && pendingShare === null) return
+    this.send({
+      type: 'profile',
+      ...(vehicleDiffers ? { kind: this.kind, vcfg: this.vcfg, colors: this.colors, trim: this.trim } : {}),
+      ...(name !== undefined ? { name } : {}),
+      ...(playDiffers ? { play: playWithMe.value } : {}),
+      ...(pendingShare !== null ? { shareLocation: pendingShare } : {}),
+    })
   }
 
   /** Our place continued on another connection: stop here, as for a full room, and say so. */
