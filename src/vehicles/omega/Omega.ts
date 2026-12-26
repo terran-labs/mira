@@ -1001,7 +1001,9 @@ export class Omega extends Vehicle {
       // The tyre (chassis brushForce). Sideways it is always a brush; along itself it drives, creeps, drifts, coasts or holds.
       let side = brushForce(this.windS, i, vS, dt, share, BRUSH)
       let along: number
-      const hold = fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED)
+      // A vertical arrival on a bank can put all four tyres above HOLD_SPEED
+      // before Rey reaches the step. Keep the parking brake on during the climb.
+      const hold = this.boarding || fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED)
       // As the tail steps out under rear handbrake, progressively recover rear grip and let the
       // rear tyres roll again so the drift catches smoothly instead of whipping into a 180 spinout.
       let recovery = 0
