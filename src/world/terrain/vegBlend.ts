@@ -36,8 +36,8 @@ import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegRootBlend, v
 import { dimGainHere, dimMinimumLight, dimReflectance } from '../sky/dimLightNodes'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { skyAccessLight } from './caves/skyAccessNodes'
-import type { GroundReader } from './clipmapField'
-import type { FootLayers, TerrainMaterial } from './material'
+import { FootColour, type FootGround } from './footColour'
+import type { FootLayers } from './material'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -872,13 +872,16 @@ export const bedShareNode = (height: N, band: number): N => Fn(() => {
 // Trunks, root flares and the bases of large plants (#1067)
 // ---------------------------------------------------------------------------------------
 
-/** What a foot asks for the ground: where it is and how it leans, and what it is painted there. */
-export interface FootGround { reader: GroundReader; look: Pick<TerrainMaterial, 'footGround'> }
-
+export type { FootGround } from './footColour'
 let footGround: FootGround | null = null
+const footColours = new Map<string, FootColour>()
 
 /** The terrain whose ground plants take from here on. Set before its plants are made; labs and tests have none. */
-export function setFootGround(ground: FootGround | null): void { footGround = ground }
+export function setFootGround(ground: FootGround | null): void {
+  for (const field of footColours.values()) field.dispose()
+  footColours.clear()
+  footGround = ground
+}
 export function currentFootGround(): FootGround | null { return footGround }
 
 /** x: 1 while plants blend into the ground, y: how high its colour reaches up a trunk (metres), z: how dark the join is, nothing by night. */
@@ -955,7 +958,7 @@ const footGlow: N = property('float', 'FootGlow')
  * ice was beige by day beside blue shade, and black at night. Soil lies a little higher in the grooves than on the
  * ribs, and the ground's colour is darker right at the join, as where any two things touch.
  *
- * The ground is worked out per vertex and only for vertices at the foot; a pixel pays one mix. A vertex
+ * Only vertices at the foot read the shared ground colour. A pixel pays one mix. A vertex
  * higher up has no ground to give, so what the foot's vertices found is carried weighted by whether they
  * found it and divided back per pixel: a triangle from the foot to a ring far up the trunk still holds
  * the foot's own colour, not a fade to black.
@@ -978,7 +981,10 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const { layers, reach = 1, wood, trunk, takes, skirt = false } = options
   const full = skirt ? SKIRT.full : FOOT_FULL, ribbed = skirt ? 0 : FOOT_RIBS, round = skirt ? SKIRT.round : 1
   // An own property, so two materials that differ only here never share a compiled shader.
-  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}:${takes ? 'some' : ''}:${skirt ? 'skirt' : ''}`
+  const key = Object.keys(layers).sort().join('+')
+  m.rootedIn = `${key}:${reach}:${trunk ? 'trunk' : ''}:${takes ? 'some' : ''}:${skirt ? 'skirt' : ''}`
+  const colour = footColours.get(key) ?? new FootColour(from, layers)
+  footColours.set(key, colour)
   /** The ground's colour, and its weight: 1 where a vertex found it and 0 elsewhere. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
@@ -1010,9 +1016,10 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       // With no atlas to read, the ground is taken to pass through the plant's own foot.
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
       const lift = at.y.sub(floor)
-      up.assign((trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb))
+      const height = (trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb)
+      up.assign(mix(height, height.max(skirt ? 4 : 2), colour.distant(at.xz)))
       If(up.lessThan(skirt ? SKIRT.round : 1 + FOOT_RIBS), () => {
-        seen.assign(vec4(from.look.footGround(vec3(at.x, floor, at.z), ground, layers), 1))
+        seen.assign(vec4(colour.sample(at.xz), 1))
         lean.assign(footLean(ground.normal))
         skyAt.assign(ground.occlusion)
       })

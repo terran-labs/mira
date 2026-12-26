@@ -14,6 +14,7 @@ import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMate
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
 import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
 import { SPECIES } from '../../src/world/terrain/forest'
+import { FootColour } from '../../src/world/terrain/footColour'
 import { ConiferForest, CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferForest'
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
 import { createGlacialFloraMaterial, glacialFoot } from '../../src/world/terrain/glacialFlora/glacialMaterial'
@@ -272,16 +273,47 @@ describe('trunks rooted in the ground (#1067)', () => {
     })
   }
 
+  // The plant shader no longer compiles the ground it reads (#1310). A broken layer would
+  // otherwise pass the plant checks and leave every foot on that world without its colour.
+  for (const [name, layers] of Object.entries({ ...layerSets, badlands: { badlands: true, shore: true }, valley: layerSets.trees })) {
+    for (const target of TARGETS) it(`${name}: paints the shared ground colour on ${target.name}`, () => {
+      if (name === 'valley') look.setLook(2, false, false, 80, false, true, 4)
+      const field = new FootColour({ reader, look }, layers)
+      try {
+        const { vertex, fragment } = buildStages(field.quad, target.Builder, [], target.features)
+        expect(shaderScopeErrors(vertex, fragment, target.lang)).toEqual([])
+      } finally {
+        field.dispose()
+        if (name === 'valley') look.setLook(0, false, false, 10000)
+      }
+    })
+  }
+
   // Bug: a fir's foot stood bright meadow green on the dark needle litter under its own crown.
   it('asks how much crown stands over the ground, so a foot in a wood is as dark as the forest floor', () => {
+    look.setLook(2, false, false, 80, false, true, 4)
     const asked = new Set<PropertyKey>()
     const watched = { on: reader.on, read: (xz: unknown) => new Proxy(reader.read(xz), { get: (r, k) => { asked.add(k); return Reflect.get(r, k) } }) }
     setFootGround({ reader: watched as unknown as GroundReader, look })
     const material = coniferMaterial(atlas(), { fade: true })
     rootInGround(material, { layers: layerSets.trees })
     const mesh = planted(material)
-    try { buildStages(mesh, THREE.WGSLNodeBuilder); expect([...asked]).toContain('canopy') }
-    finally { setFootGround({ reader, look }); mesh.geometry.dispose(); material.dispose() }
+    const sample = vi.spyOn(FootColour.prototype, 'sample')
+    try {
+      const { vertex } = buildStages(mesh, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+      // Compiling the Alpine surface again for each tree pipeline delayed first play on Pixel (#1310).
+      // Three heightfield corners and a filtered ground colour suffice even in the granitic valley.
+      expect(vertex).not.toContain('texture_2d_array')
+      expect(vertex.match(/\btexture(?:Load|SampleLevel)\(/g)?.length).toBeLessThanOrEqual(4)
+      const field = sample.mock.contexts[0] as FootColour
+      const baked = buildStages(field.quad, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+      expect(shaderScopeErrors(baked.vertex, baked.fragment, 'wgsl')).toEqual([])
+      expect([...asked]).toContain('canopy')
+    } finally {
+      sample.mockRestore()
+      look.setLook(0, false, false, 10000)
+      setFootGround({ reader, look }); mesh.geometry.dispose(); material.dispose()
+    }
   })
 
   // Bug: a lab or a preview with no terrain draws plants black, or not at all.
