@@ -8,9 +8,7 @@
  *              bellflowers, umbels and speedwell spires, gathered into pockets and bouquets
  *  - desert:   clumps of dry golden grass, foxtail seed heads, dusty succulent rosettes,
  *              a few sunset-coloured blooms and pebbles
- *  - volcanic: dark blades with ember tips, alien anemones and tube clumps in one ember,
- *              red and magenta family with a rare cold cyan, thickest near the lava
- *  - obsidian: the volcanic plants in magenta, violet and ember red on black glass
+ *  - volcanic and obsidian: bronze blades, anemones and tubes with copper and amber tips
  *  - badlands: the desert's plants on red clay
  *  - archipelago: short lush turf, sea oats along the shore, tropical blooms in drifts
  *              (with terrain.wildflowers: frangipani, hibiscus, ixora and shore bells)
@@ -26,6 +24,7 @@
  */
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
+import { volcanicBlooms, volcanicInk, volcanicLight } from './volcanicPalette'
 import { packTrackFoot } from './swish'
 import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
 import { seaLevel } from '../seaLevel'
@@ -1011,7 +1010,7 @@ export function rosette(): THREE.BufferGeometry {
  */
 export function anemone(): THREE.BufferGeometry {
   const b = new Builder(0.2)
-  const soil = C(0x2a1a18)
+  const soil = C(volcanicInk.basalt)
   const deep = C(0x303030), body = C(0x8a8a8a), tip = C(0xe0e0e0)
   // A short, thick stalk: the crown sits low, so the plant reads as a bloom on the ground,
   // never as a little palm.
@@ -1021,7 +1020,7 @@ export function anemone(): THREE.BufferGeometry {
   // The heart: a small glowing bud where the arms meet.
   for (const [wx, wz] of [[1, 0], [0, 1]]) {
     const w = 0.05
-    b.tri([hx - wx * w, H - 0.02, hz - wz * w], [hx + wx * w, H - 0.02, hz + wz * w], [hx, H + 0.09, hz], [body, body, tip], [0.6, 0.6, 0.6], 1, [0.6, 0.6, 1])
+    b.tri([hx - wx * w, H - 0.02, hz - wz * w], [hx + wx * w, H - 0.02, hz + wz * w], [hx, H + 0.09, hz], [body, body, tip], [0.6, 0.6, 0.6], 1, [0.6 * volcanicLight.bloom, 0.6 * volcanicLight.bloom, volcanicLight.bloom])
   }
   const ARMS = 8
   const SEG = 4
@@ -1043,7 +1042,7 @@ export function anemone(): THREE.BufferGeometry {
       const p = pts[i], q = pts[i + 1]
       const c0 = t0 < 0.3 ? deep : body, c1 = t1 > 0.9 ? tip : body
       // Glow only in the last stretch of the arm.
-      const g0 = t0 > 0.6 ? 0.6 : 0, g1 = t1 > 0.6 ? 1 : 0
+      const g0 = t0 > 0.6 ? 0.6 * volcanicLight.bloom : 0, g1 = t1 > 0.6 ? volcanicLight.bloom : 0
       const s0 = 0.6 + 0.4 * t0, s1 = 0.6 + 0.4 * t1
       // Folded along the spine: the spine is raised, the edges hang below it.
       const k0 = 0.022 * (1 - t0), k1 = 0.022 * (1 - t1)
@@ -1064,7 +1063,7 @@ export function anemone(): THREE.BufferGeometry {
  */
 export function tubes(): THREE.BufferGeometry {
   const b = new Builder(0.25)
-  const soil = C(0x2a1a18), lip = C(0xffffff)
+  const soil = C(volcanicInk.basalt), lip = C(0xffffff)
   for (let k = 0; k < 6; k++) {
     const a = k * 2.4 + 0.5
     const r = 0.05 + 0.12 * r01(k, 29)
@@ -1079,7 +1078,7 @@ export function tubes(): THREE.BufferGeometry {
     for (let i = 0; i < 4; i++) {
       const a0 = (i / 4) * Math.PI * 2 + 0.4, a1 = ((i + 1) / 4) * Math.PI * 2 + 0.4
       b.tri([tip[0], tip[1] - 0.02, tip[2]], [tip[0] + Math.cos(a0) * R, tip[1] + 0.02, tip[2] + Math.sin(a0) * R],
-        [tip[0] + Math.cos(a1) * R, tip[1] + 0.02, tip[2] + Math.sin(a1) * R], [lip, lip, lip], [1, 1, 1], 1, [1, 0.8, 0.8])
+        [tip[0] + Math.cos(a1) * R, tip[1] + 0.02, tip[2] + Math.sin(a1) * R], [lip, lip, lip], [1, 1, 1], 1, [volcanicLight.bloom, 0.8 * volcanicLight.bloom, 0.8 * volcanicLight.bloom])
     }
   }
   return b.build()
@@ -1358,10 +1357,6 @@ const ALPINE_CUSHIONS = [0xd86ab8, 0xb06ad0, 0xffffff, 0xe890c8]
 const LUPINS = [0x4a5cf0, 0x7a52e0, 0x5a7cf8, 0x9a5ae0]
 // Desert: sunset colours from the sand and sandstone.
 const DESERT_BLOOMS = [0xff8a2a, 0xff5a4a, 0xffd04a, 0xf06a8a]
-// Volcanic: ember orange, deep red and magenta. CYAN is the one cold accent, about one
-// plant in twenty.
-const EMBERS = [0xf05a14, 0xc41c12, 0xb8185c, 0xe03a16, 0x9c1048]
-const CYAN = 0x26e8ff
 
 /** Uneven arching blades emerge from the same bunch, with older blades in the skirt. */
 export function sierraTurf(far = false): THREE.BufferGeometry {
@@ -1749,21 +1744,17 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
   ]
 }
 
-// Obsidian: black glass with magenta seams, so its plants lean magenta and violet with
-// ember red, and the same rare cold accent.
-const SEAMS = [0xd8206e, 0x9c1048, 0xb030c0, 0xc41c12, 0x7a18a8]
-
-/** One of the palette's colours for the plant, or one time in twenty the cold accent. */
-function ember(c: Ground, h: number, out: Plant, vary: number, palette: number[]): void {
-  if (unit(h, 4) < 0.05) { setTint(out, CYAN, vary, h); return }
-  setTint(out, palette[(Math.floor(c.region * 13) + ((h >>> 6) % 2)) % palette.length], vary, h)
+/** One in twenty blooms carries the lightest amber at its tips. */
+function ember(c: Ground, h: number, out: Plant): void {
+  const index = (Math.floor(c.region * 13) + ((h >>> 6) % 2)) % volcanicBlooms.length
+  setTint(out, unit(h, 4) < 0.05 ? volcanicInk.amber : volcanicBlooms[index], 0.12, h)
 }
 
-function volcanicLayers(palette: number[]): LayerSpec[] {
+function volcanicLayers(): LayerSpec[] {
   return [
     {
       // Dark blades with ember tips, in clumps, curling over. Thickest near the lava.
-      n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, ...grass(6, 0.5, 0x1a0e10, 0xd0402a, { glow: 0.45, curl: 0.25, width: 0.036 }),
+      n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, ...grass(6, 0.5, volcanicInk.basalt, volcanicInk.copper, { glow: volcanicLight.blade, curl: 0.25, width: 0.036 }),
       grow(c, h, out) {
         if (c.rock > 0.85 && c.flow < 0.3) return
         const roll = unit(h, 2)
@@ -1789,7 +1780,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
         if (roll > base + 0.4) return
         if (roll > base && roll > base + 0.4 * smooth(0.62, 0.8, c.patch)) return
         out.scale = (0.55 + 0.6 * unit(h, 2)) * (1 + 0.35 * c.flow)
-        ember(c, h, out, 0.12, palette)
+        ember(c, h, out)
       },
     },
     {
@@ -1803,12 +1794,12 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
         if (roll > base + 0.35) return
         if (roll > base && roll > base + 0.35 * smooth(0.42, 0.22, c.patch)) return
         out.scale = (0.7 + 1.0 * unit(h, 2)) * (1 + 0.3 * c.flow)
-        ember(c, h, out, 0.12, palette)
+        ember(c, h, out)
       },
     },
     // Spores rising off the growth, thickest along the lava, in the plants' own colours.
     // Embers off the hot ground, not fireflies: half as many as the spores they replace.
-    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.5 * (0.03 + 0.35 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...palette, CYAN], true, undefined, { region: false }),
+    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.5 * (0.03 + 0.35 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...volcanicBlooms, volcanicInk.amber], true, undefined, { region: false }),
   ]
 }
 
@@ -1908,12 +1899,12 @@ const BARE: Flora = { layers: () => [], shade: 0xffffff }
  * look missing here grows nothing. Consult `floraForLook(look)` so Biome Canon gates apply (#1296).
  */
 export const FLORA: Record<number, Flora> = {
-  0: { layers: () => volcanicLayers(EMBERS), shade: 0x4a2a2a },
+  0: { layers: volcanicLayers, shade: volcanicInk.umber },
   1: { layers: () => desertLayers(true), shade: 0xa08a68 },
   2: { layers: alpineLayers, shade: 0x7a9060 },
   3: { layers: () => archipelagoLayers(), shade: 0x6a9058 },
   4: BARE,
-  5: { layers: () => volcanicLayers(SEAMS), shade: 0x605a70 },
+  5: { layers: volcanicLayers, shade: volcanicInk.umber },
   6: { layers: () => desertLayers(), shade: 0x8a6050 },
   7: BARE,
   8: { layers: () => swampLayers(), shade: 0x6a6a48 },

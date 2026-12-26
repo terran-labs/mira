@@ -1,3 +1,4 @@
+import { volcanicInk, volcanicLight } from '../volcanicPalette'
 import { paintedTexture } from './mips'
 import { BarkMaterial, NightBarkLighting, barkForm } from '../barkGround'
 import * as T from 'three/webgpu'
@@ -26,6 +27,9 @@ export function random(seed: number) {
 
 export const tile = { bark: 0, pine: 1, fern: 2, cycad: 3, petal: 4, scale: 5, silk: 6, plume: 7 }
 const size = 512
+// Convert once, outside the loops that paint individual leaflets and bark scales.
+const ink = Object.fromEntries(Object.entries(volcanicInk).map(([name, hex]) =>
+  [name, '#' + hex.toString(16).padStart(6, '0')])) as Record<keyof typeof volcanicInk, string>
 export function atlas(seed: number, mobile: boolean) {
   const canvas = document.createElement('canvas')
   const scale = mobile ? 0.5 : 1
@@ -69,17 +73,17 @@ export function atlas(seed: number, mobile: boolean) {
           ctx.translate(256, y)
           ctx.scale(side, 1)
           const g = ctx.createLinearGradient(0, 0, length, -rise)
-          g.addColorStop(0, '#665441')
-          g.addColorStop(0.28, pine ? '#38492c' : fern ? '#b65529' : '#396759')
-          g.addColorStop(0.8, pine ? '#86843c' : fern ? '#f69a44' : '#79a77b')
-          g.addColorStop(1, '#ffde88')
+          g.addColorStop(0, ink.umber)
+          g.addColorStop(0.28, pine ? ink.olive : fern ? ink.oxblood : ink.ironwood)
+          g.addColorStop(0.8, pine ? ink.bronze : fern ? ink.copper : ink.sage)
+          g.addColorStop(1, ink.amber)
           ctx.fillStyle = g
           ctx.beginPath()
           ctx.moveTo(-5, 0)
           ctx.bezierCurveTo(length * 0.24, -w - rise * 0.5, length * 0.72, -rise - w * 0.75, length, -rise)
           ctx.bezierCurveTo(length * 0.81, -rise + w, length * 0.38, w - rise * 0.31, -5, 5)
           ctx.fill()
-          stroke(0, 1, length * 0.43, -rise * 0.79, length, -rise, '#ffea9c', pine ? 3 : 1.8)
+          stroke(0, 1, length * 0.43, -rise * 0.79, length, -rise, ink.brass, pine ? 3 : 1.8)
           for (let j = 1; j < 9; j++) {
             const f = j / 10,
               v = -rise * f * (1.55 - 0.55 * f)
@@ -90,7 +94,7 @@ export function atlas(seed: number, mobile: boolean) {
               v - w * 0.5,
               (f + 0.13) * length,
               v - w * 0.66,
-              '#fff5b67d',
+              ink.amber + '7d',
               1.2,
             )
             stroke(
@@ -100,18 +104,18 @@ export function atlas(seed: number, mobile: boolean) {
               v + w * 0.44,
               (f + 0.09) * length,
               v + w * 0.55,
-              '#371f2060',
+              ink.coal + '60',
               1.5,
             )
           }
           ctx.restore()
         }
-      stroke(256, 514, 254, 162, 256, 7, '#8a4325', pine ? 27 : 13)
-      stroke(253, 514, 252, 162, 255, 7, '#ffd071', pine ? 9 : 5)
+      stroke(256, 514, 254, 162, 256, 7, ink.ironwood, pine ? 27 : 13)
+      stroke(253, 514, 252, 162, 255, 7, ink.patina, pine ? 9 : 5)
     })
   // Flatten the Hero's secondary fans into a whole frond for distant tiers.
   paint(tile.plume, () => {
-    stroke(256, 514, 256, 246, 256, 8, '#d48038', 9)
+    stroke(256, 514, 256, 246, 256, 8, ink.bronze, 9)
     for (let i = 26; i >= 0; i--) {
       const t = 0.07 + i * 0.034,
         side = i % 2 ? 1 : -1
@@ -129,12 +133,12 @@ export function atlas(seed: number, mobile: boolean) {
       const gradient = ctx.createLinearGradient(0, 512, 0, 0)
       const colors =
         k === tile.petal
-          ? ['#fba251', '#a06550', '#82b9bf', '#517593', '#263c59']
+          ? [ink.umber, ink.rust, ink.copper, ink.bronze, ink.olive]
           : k === tile.scale
-            ? ['#482c29', '#966340', '#e4ab5e', '#ffda8a']
+            ? [ink.basalt, ink.rust, ink.brass, ink.amber]
             : k === tile.bark
-              ? ['#443536', '#514141', '#393038']
-              : ['#924724', '#df954e', '#ffe494']
+              ? [ink.basalt, ink.umber, ink.ironwood]
+              : [ink.oxblood, ink.copper, ink.amber]
       colors.forEach((c, i) => gradient.addColorStop(i / (colors.length - 1), c))
       ctx.fillStyle = gradient
       ctx.fillRect(0, 0, 512, 512)
@@ -151,12 +155,12 @@ export function atlas(seed: number, mobile: boolean) {
             ctx.lineTo(x + 22, y + 101)
             ctx.lineTo(x - 6, y + 52)
             ctx.closePath()
-            ctx.fillStyle = ['#514449', '#40363a', '#67524b', '#473d42'][Math.floor(rand() * 4)]
+            ctx.fillStyle = [ink.umber, ink.basalt, ink.bark, ink.ironwood][Math.floor(rand() * 4)]
             ctx.fill()
-            ctx.strokeStyle = '#251c22'
+            ctx.strokeStyle = ink.coal
             ctx.lineWidth = 5
             ctx.stroke()
-            stroke(x, y, x + 12, y - 19, x + 23, y - 31, '#b9865b', 3)
+            stroke(x, y, x + 12, y - 19, x + 23, y - 31, ink.bronze, 3)
           }
       for (let i = 0; i < 900; i++) {
         const x = rand() * 512,
@@ -168,7 +172,7 @@ export function atlas(seed: number, mobile: boolean) {
           y - 45,
           x + (256 - x) * 0.06,
           y - 85,
-          rand() < 0.5 ? '#fff4ba1e' : '#130c1d25',
+          rand() < 0.5 ? ink.amber + '1e' : ink.coal + '25',
           rand() * 2,
         )
       }
@@ -176,12 +180,12 @@ export function atlas(seed: number, mobile: boolean) {
         for (const s of [-1, 1]) {
           for (let i = 0; i < 16; i++) {
             const y = 600 - i * 33
-            stroke(256, y, 256 + s * 138, y - 52, 256 + s * 247, y - 218, '#ffd6a087', 2)
-            stroke(256, y + 6, 256 + s * 138, y - 46, 256 + s * 247, y - 212, '#13183880', 4)
+            stroke(256, y, 256 + s * 138, y - 52, 256 + s * 247, y - 218, ink.ember + '87', 2)
+            stroke(256, y + 6, 256 + s * 138, y - 46, 256 + s * 247, y - 212, ink.coal + '80', 4)
           }
-          stroke(256 + s * 247, 512, 256 + s * 248, 252, 256 + s * 245, 0, '#ffb961', 15)
+          stroke(256 + s * 247, 512, 256 + s * 248, 252, 256 + s * 245, 0, ink.brass, 15)
         }
-        stroke(256, 512, 256, 246, 256, 0, '#ffd796', 6)
+        stroke(256, 512, 256, 246, 256, 0, ink.ember, 6)
       }
     })
   const data = ctx.getImageData(0, 0, canvas.width, canvas.height)
@@ -192,7 +196,7 @@ export function atlas(seed: number, mobile: boolean) {
   return paintedTexture(data)
 }
 
-const FIRE_LIGHT = vec3(1, 0.28, 0.026)
+const FIRE_LIGHT = vec3(...volcanicLight.emission).mul(volcanicLight.canopy)
 /** How bright an ember's point is. */
 const EMBER = 4.2
 /** How much of its heat a hot part gives, by its paint. */
@@ -255,7 +259,7 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .add(rim.mul(0.14))
     .add(0.035)
     .mul(smoothstep(-0.06, 0, toSun.y))
-  const scatter = (colour: T.Node<'vec3'>, leafy: T.Node<'float'>) => colour.mul(vec3(1, 0.57, 0.19)).mul(leafy).mul(light)
+  const scatter = (colour: T.Node<'vec3'>, leafy: T.Node<'float'>) => colour.mul(vec3(...volcanicLight.transmission)).mul(leafy).mul(light)
   // Warmth above zero burns and pulses, day and night.
   const burn = pulse.mul(dusk.mul(2.6).add(1.2))
   const heat = warmth.max(0).mul(burn).mul(hotPaint(tex.r))

@@ -1,3 +1,4 @@
+import { volcanicInk } from './volcanicPalette'
 import { stems, FOOT_SINK, stemCircle, krumHalfYaw, flare } from './forestWood'
 import { SpringFlora, instanceTilt, shrubShapes } from './springFlora'
 import { clearLandChainPatch, landChainKey, landChainPatch, landChainPosition, setLandChainLean, stationaryHistory } from './chainSlots'
@@ -523,7 +524,7 @@ function palm(): THREE.BufferGeometry {
 
 /** A charred dead trunk about 6 m tall with two broken branches. */
 function snag(): THREE.BufferGeometry {
-  const char = C(0x1c1714), ash = C(0x4a423c)
+  const char = C(volcanicInk.coal), ash = C(volcanicInk.bark)
   return rooted(SPECIES.snag, char, ash)
     .tube(V(0, 3.0, 0), V(1.5, 4.4, 0.3), 0.18, 0.05, 4, char, ash)
     .tube(V(0, 4.2, 0), V(-1.1, 5.3, -0.6), 0.14, 0.04, 4, char, ash)

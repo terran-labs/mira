@@ -4,6 +4,9 @@ import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { describe, expect, it } from 'vitest'
 import { FLORA, type Ground, type Plant, setTint } from '../../src/world/terrain/flora'
 import { COVER_LEVELS, GroundCover, coverNightLife, coverPresetRows, MAX_PLANT_HEIGHT, flowAt, hueMatrix, plantTop } from '../../src/world/terrain/groundcover'
+import { volcanicInk, volcanicLight } from '../../src/world/terrain/volcanicPalette'
+import { OBSIDIAN_KINDS } from '../../src/world/terrain/obsidianFlora/sites'
+import { growPlant } from '../../src/world/terrain/obsidianFlora/plants'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { PAD_DECK_RADIUS, PAD_SURFACE_RADIUS, PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
@@ -100,19 +103,52 @@ describe('vegetation', () => {
     expect(count(1)).toBeGreaterThan(count(0) * 4)
   })
 
-  it('keeps volcanic plants in one warm family with a rare cold accent', () => {
-    const [, anemones] = FLORA[KIND_VOLCANIC].layers(100)
-    let warm = 0, cold = 0
-    for (let h = 0; h < 40000; h++) {
-      const p = plant()
-      anemones.grow(ground({ flow: 1 }), (h * 2654435761) >>> 0, p)
-      if (!(p.scale > 0)) continue
-      if (p.b > p.r) cold++
-      else warm++
+  it('keeps Fire and Obsidian in the same mineral palette, including rare blooms and sparks', () => {
+    const colours = Object.values(volcanicInk).map(hex => new THREE.Color(hex))
+    // In sRGB a warm pigment runs red through gold. Keep blue in the mix so
+    // a pure orange spike or a lime needle cannot overpower a headlight.
+    for (const colour of [...colours, new THREE.Color(...volcanicLight.emission)]) {
+      const { r, g, b } = colour.clone().convertLinearToSRGB()
+      expect(r >= g && g >= b && b >= r * 0.22, colour.getHexString()).toBe(true)
     }
-    const share = cold / (warm + cold)
-    expect(share).toBeGreaterThan(0.02)
-    expect(share).toBeLessThan(0.09)
+    for (const look of [0, 5]) {
+      const [grass, ...blooms] = FLORA[look].layers(100)
+      for (const geo of [grass.geometry, grass.far!]) {
+        const c = geo.getAttribute('color')
+        const i = c.count - 1, tip = new THREE.Color(c.getX(i), c.getY(i), c.getZ(i))
+        expect(colours.some(ink => ink.getHex() === tip.getHex())).toBe(true)
+      }
+      for (const layer of blooms) {
+        let seen = 0
+        for (let i = 0; i < 512; i++) {
+          const p = plant()
+          layer.grow(ground({ flow: 1, region: i / 512 }), Math.imul(i, 2654435761) >>> 0, p)
+          if (!p.scale) continue
+          // Per-plant brightness varies, so compare channel ratios in linear light.
+          const matches = colours.some(c => Math.abs(p.g / p.r - c.g / c.r) + Math.abs(p.b / p.r - c.b / c.r) < 1e-5)
+          if (!matches) throw new Error('Unexpected volcanic bloom or spore tint')
+          seen++
+        }
+        expect(seen).toBeGreaterThan(0)
+      }
+    }
+    for (const look of [1, 2, 3, 4, 6, 7, 8, 9]) expect(FLORA[look].shade).not.toBe(FLORA[0].shade)
+  })
+
+  it('keeps the glass plants warm as they change detail, except where roots blend into the ground', () => {
+    for (const kind of OBSIDIAN_KINDS) for (const tier of [0, 1, 2] as const) {
+      const geo = growPlant(kind, tier)
+      // Find the most saturated part of the plant, even on a low moss cushion.
+      const c = geo.getAttribute('pigment')
+      let peak = 0, spread = 0
+      for (let i = 0; i < c.count; i++) {
+        const r = c.getX(i), g = c.getY(i), b = c.getZ(i)
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+        if (chroma > spread) { peak = i; spread = chroma }
+      }
+      expect(c.getX(peak) > c.getY(peak) && c.getY(peak) > c.getZ(peak), `${kind} tier ${tier}`).toBe(true)
+      geo.dispose()
+    }
   })
 
   it('stores tints in linear light, as the renderer expects', () => {
@@ -192,21 +228,19 @@ describe('vegetation', () => {
     const motes = (kind: number) => FLORA[kind].layers(100).filter((l) => l.motes)
     for (const kind of [0, 2, 3, 5, 8]) expect(motes(kind).length).toBe(1)
     for (const kind of [1, 6]) expect(motes(kind).length).toBe(0)
-    // Volcanic spores gather along the lava and are warm, with a rare cyan one.
+    // Volcanic spores gather along the lava.
     const [spores] = motes(KIND_VOLCANIC)
     const count = (flow: number) => {
-      let n = 0, cold = 0
+      let n = 0
       for (let h = 0; h < 20000; h++) {
         const p = plant()
         spores.grow(ground({ flow, patch: 0.5 }), (h * 2654435761) >>> 0, p)
-        if (p.scale > 0) { n++; if (p.b > p.r) cold++ }
+        if (p.scale > 0) n++
       }
-      return { n, cold }
+      return n
     }
     const lava = count(1), away = count(0)
-    expect(lava.n).toBeGreaterThan(away.n * 4)
-    expect(lava.cold / lava.n).toBeGreaterThan(0.02)
-    expect(lava.cold / lava.n).toBeLessThan(0.12)
+    expect(lava).toBeGreaterThan(away * 4)
     // On hot ground they are embers, and fireflies everywhere else (fireflies.ts reads the mark).
     const kindOf = (look: number) => {
       const p = plant()
