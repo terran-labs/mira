@@ -15,6 +15,8 @@ const closed = (...labels) => ({ state: 'CLOSED', labels })
 test('a closed issue never accounts for a branch, whatever labels it kept', () => {
   assert.deepEqual(stateOf(284, closed('needs-owner'), null), { state: 'ISSUE CLOSED, BRANCH UNMERGED', tracked: false })
   assert.equal(stateOf(20, open('built-unshipped'), null).tracked, true)
+  assert.deepEqual(stateOf(21, open('parked'), null), { state: 'parked', tracked: true })
+  assert.deepEqual(stateOf(21, closed('parked'), null), { state: 'ISSUE CLOSED, BRANCH UNMERGED', tracked: false })
   assert.equal(stateOf(20, open('graphics'), null).state, 'OPEN, NO STATE LABEL')
 })
 
@@ -22,6 +24,7 @@ test('a closed issue never accounts for a branch, whatever labels it kept', () =
 test('a branch in the live beta is accounted for, and a stale built-unshipped issue is flagged', () => {
   assert.deepEqual(stateOf(646, open('graphics'), 'v26.12.1204'), { state: 'ON BETA v26.12.1204', tracked: true })
   assert.equal(stateOf(613, open('built-unshipped'), 'v26.12.1204').state, 'ON BETA v26.12.1204, ISSUE SAYS BUILT-UNSHIPPED')
+  assert.equal(stateOf(614, open('parked'), 'v26.12.1204').state, 'ON BETA v26.12.1204')
   assert.equal(stateOf(632, open('ready-to-merge'), 'v26.12.1204').state, 'ON BETA v26.12.1204')
   assert.equal(stateOf(null, null, 'v26.12.1204').tracked, true)
 })

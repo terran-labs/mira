@@ -23,7 +23,7 @@ import { execFileSync } from 'node:child_process'
 import { realpathSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later']
+const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later', 'parked']
 // Lanes that are never meant to merge to main as they stand: filming overlays, release pins and
 // ledgers, throwaway studies and experiments. Listed with --all.
 // issue-media holds images that closed issues embed by raw URL: it never merges and must not be
@@ -178,7 +178,7 @@ export function stateOf(number, issue, beta, issuesKnown = true, next = null) {
   const tracked = issue && issue.state === 'OPEN' ? labels.filter((l) => TRACKED_LABELS.includes(l)) : []
   if (beta) {
     // In the beta, the issue should say it was accepted: only built-unshipped means it has not caught up.
-    const stale = tracked.length > 0 && !tracked.includes('ready-to-merge') && !tracked.includes('needs-owner')
+    const stale = tracked.includes('built-unshipped') && !tracked.includes('ready-to-merge') && !tracked.includes('needs-owner')
     return { state: `ON BETA ${beta}${stale ? ', ISSUE SAYS BUILT-UNSHIPPED' : ''}`, tracked: true }
   }
   if (next) return { state: `ON ${next}, NOT LIVE YET`, tracked: true }
