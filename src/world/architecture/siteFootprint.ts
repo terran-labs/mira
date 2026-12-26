@@ -1,7 +1,8 @@
 import { MAX_WORLD_VEHICLES } from '../../../shared/params'
 import { ARRIVAL_SLOT_RADIUS, slotsWithin } from '../terrain/arrivalSlots'
 import type { HeightSampler } from '../terrain/sampler'
-import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type AvenueSpec, type SpaceBasePlan } from './grammar'
+import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
+import { isClearOfDrivables, MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type AvenueSpec, type SpaceBasePlan } from './grammar'
 import { gradeFitsFeatures, gradeSpares, groundFeatures, landingOn, planSiteGrade, sampleSiteGrade, withLanding, type SiteGrade } from './siteGrading'
 
 import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
@@ -179,12 +180,21 @@ function planLanding(
   groundFree: (x: number, z: number) => boolean, reachable: (x: number, z: number) => boolean, opens: Opens,
 ): Landed | null {
   const standing = standingParts(plan, toWorld, site.y)
+  // Flush pavement blocks no sightline, but a district can pave the very lane we
+  // would otherwise choose. Check the whole disc against the road in world space.
+  const avenues = plan.primitives.filter(p => p.kind === 'avenue').map(p => ({
+    ...p, points: p.points.map(([u, h, v]): Point => {
+      const [x, z] = toWorld(u, v)
+      return [x, h, z]
+    }),
+  }))
   let shut: Landed | null = null
   for (const setback of LANDING_SETBACKS) for (const lane of site.lanes) {
     const { dx, dz, length } = lane
     if (!reachable(lane.x + dx * (length + 8), lane.z + dz * (length + 8))) continue
     // What stands in the way is far cheaper to ask than what the ground would need.
     const at = landingOn(site, lane, setback), { x, y, z } = at
+    if (!isClearOfDrivables(x, z, PAD_DECK_RADIUS, avenues)) continue
     if (inTheWay(standing, at, dx, dz)) continue
     const grade = withLanding(sampler, site, lane, setback, groundFree)
     if (!grade) continue
@@ -198,6 +208,7 @@ function planLanding(
       if (spots.length + Math.max(0, nearSlots - i) < SPOTS_NEAR) break
       const spot = { x: x + slot.x * dz + slot.z * dx, z: z - slot.x * dx + slot.z * dz }
       if (!spots.length || (!beside.some(p => (p.x - spot.x) ** 2 + (p.z - spot.z) ** 2 < SPOT_ROOM ** 2)
+        && isClearOfDrivables(spot.x, spot.z, SPOT_ROOM, avenues)
         && groundFree(spot.x, spot.z) && standsLevel(height, spot, y))) spots.push(spot)
     }
     // One for every vehicle a world holds.
