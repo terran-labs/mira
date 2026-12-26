@@ -30,7 +30,7 @@ import {
   newPlayerId, playerCookie, playersTodayDigest, readPlayerId, readPlayersTodayDigest,
 } from './playersToday'
 export { PlayersTodayDO } from './playersToday'
-import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
+import { ATTACHMENT_HEARD_MS, ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
@@ -158,6 +158,8 @@ interface Attachment {
   voiceChannel?: VoiceChannel
   /** Epoch ms the socket was accepted, for the close line's openMs. */
   at?: number
+  /** Epoch ms anything last arrived from this player, so a wake can close silent sockets (#997). */
+  heardAt?: number
   /** The browser's Players today digest (#759), from the Worker, kept for a wake. */
   pt?: string
   /** The page reported browser automation (#759), kept for a wake. */
@@ -1606,11 +1608,12 @@ export class RoomDO {
       if (!att.info) {
         const info = room.info(peer)
         if (info) {
+          const now = Date.now()
           const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
           const caps = room.capabilitiesOf(peer)
-          ws.serializeAttachment({ ...att, info, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}) } satisfies Attachment)
-          if (state) this.stateWrittenAt.set(ws, Date.now())
+          ws.serializeAttachment({ ...att, info, heardAt: now, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}) } satisfies Attachment)
+          if (state) this.stateWrittenAt.set(ws, now)
         }
       } else {
         // Cheap checks first (a bit and a number); the session and base64 state are copied only when a rewrite is due.
@@ -1624,7 +1627,7 @@ export class RoomDO {
           const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
           const { paused: _was, state: _st, session: _s, sv: _v, ...rest } = att
-          ws.serializeAttachment({ ...rest, ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
+          ws.serializeAttachment({ ...rest, heardAt: now, ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
           this.pauseWrittenAt.set(ws, now)
           if (state) this.stateWrittenAt.set(ws, now)
         } else if (!att.state || now - (this.stateWrittenAt.get(ws) ?? 0) >= 5_000) {
@@ -1632,7 +1635,9 @@ export class RoomDO {
           const state = room.stateOf(peer)
           this.stateWrittenAt.set(ws, now)
           if (state && state !== att.state) {
-            ws.serializeAttachment({ ...att, state } satisfies Attachment)
+            ws.serializeAttachment({ ...att, state, heardAt: now } satisfies Attachment)
+          } else if (now - (att.heardAt ?? 0) >= ATTACHMENT_HEARD_MS) {
+            ws.serializeAttachment({ ...att, heardAt: now } satisfies Attachment)
           }
         }
       }
@@ -1834,7 +1839,7 @@ export class RoomDO {
       const att = ws.deserializeAttachment() as Attachment | null
       const socketChannel = attachmentChannel(att)
       if (att) room.setPlayersTodayKey(this.peer(ws), readPlayersTodayDigest(att.pt), att.auto === true)
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision })
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision, ...(att.heardAt !== undefined ? { heardAt: att.heardAt } : {}) })
       else room.connect(this.peer(ws), socketChannel)
     }
     this.room = room

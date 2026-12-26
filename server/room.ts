@@ -396,7 +396,7 @@ const IT_ABSENT_MS = 8000
  * that is truly gone, without its socket ever closing, goes this quiet. It would otherwise
  * hold a place in the room and a line in everyone's player list. If it comes back, it rejoins.
  */
-const SILENT_MS = 180_000
+export const SILENT_MS = 180_000
 /** Grace for a newly upgraded socket to finish client startup/precompile and send hello, ms. */
 const PENDING_HELLO_MS = 60_000
 /** No carry lasts longer than this, whatever the sliders say, ms. */
@@ -476,6 +476,13 @@ export const PAUSE_PERSIST_MS = 10_000
  * silence, is kept stale until the socket's next message or its close as silent.
  */
 export const ATTACHMENT_PAUSE_MS = 1000
+/**
+ * A transport refreshes a socket's kept last-heard timestamp (server/worker.ts Attachment.heardAt)
+ * at most this often when no pose or pause write already carried it, ms (#997). Well below
+ * SILENT_MS so hidden-tab heartbeats and lobby pings stay current across hibernation wakes
+ * without adding attachment churn.
+ */
+export const ATTACHMENT_HEARD_MS = 15_000
 
 export class Room {
   readonly name: string
@@ -1427,8 +1434,12 @@ export class Room {
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
   adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
     wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null,
-    caps?: { alpineRelief4?: boolean; terrainRevision?: number }): void {
+    caps?: { alpineRelief4?: boolean; terrainRevision?: number; heardAt?: number }): void {
     this.peerChannels.set(peer, channel)
+    const now = this.now()
+    // Restore the real last-heard time kept with the socket (#997), falling back to `now` for
+    // sockets attached before this release so rolling upgrades never close live connections.
+    const heardAt = typeof caps?.heardAt === 'number' && Number.isFinite(caps.heardAt) ? Math.min(now, caps.heardAt) : now
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
     // connected player is not absent: it takes its held place, it is not added beside it.
@@ -1437,7 +1448,7 @@ export class Room {
       if (!held.heldUntil || held.info.id !== info.id) continue
       this.rekey(key, peer, held)
       held.heldUntil = 0
-      held.lastHeardAt = this.now()
+      held.lastHeardAt = heardAt
       this.voice.restoreState(peer, held, wasInVoice)
       if (isToken(token)) held.token = token
       held.page = isToken(page) ? page : null
@@ -1446,12 +1457,12 @@ export class Room {
       if (paused !== undefined) held.pausedBefore = paused
       if (adoptedState && (!held.lastState || adoptedState.t >= held.lastState.t)) {
         held.lastState = adoptedState
-        held.lastStateAt = this.now()
+        held.lastStateAt = heardAt
       }
       held.droppedAt = undefined
       const kept = cleanSession(session)
       if (kept) held.session = kept
-      else if (held.session) sessionPaused(held.session, this.now(), this.isPaused(held))
+      else if (held.session) sessionPaused(held.session, now, this.isPaused(held))
       return
     }
     const full: PlayerInfo = {
@@ -1463,6 +1474,7 @@ export class Room {
     const player = this.newPlayer(full)
     // Not a new arrival: waking from hibernation must not make a parked room look active.
     player.joinedAt = 0
+    player.lastHeardAt = heardAt
     if (caps?.alpineRelief4) player.alpineRelief4 = true
     if (caps?.terrainRevision !== undefined) player.terrainRevision = cleanRevision(caps.terrainRevision)
     this.voice.restoreState(peer, player, wasInVoice)
@@ -1471,7 +1483,7 @@ export class Room {
     player.pausedBefore = paused === true
     if (adoptedState) {
       player.lastState = adoptedState
-      player.lastStateAt = this.now()
+      player.lastStateAt = heardAt
     }
     // The session kept with the socket (a hibernation wake); none from an older attachment.
     player.session = cleanSession(session)
@@ -3382,7 +3394,10 @@ export class Room {
       // A held place has no connection to close; it expires on its own clock.
       if (p.heldUntil || now - p.lastHeardAt <= SILENT_MS) continue
       peer.close(4002, 'silent')
-      this.disconnect(peer)
+      // Already silent past SILENT_MS (far beyond REJOIN_GRACE): remove outright rather than
+      // opening a fresh rejoin hold that would keep a stale private world alive for a visitor (#997).
+      this.leave(peer, p)
+      if (this.players.size === 0) this.activeLeft = true
     }
   }
 
