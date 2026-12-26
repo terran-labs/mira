@@ -14,7 +14,7 @@ import { chatOn } from '../../../shared/chat'
 import type { Game, System } from '../../core/Game'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { BOT_ID_BASE, MODE_EXPLORE, MODE_TAG } from '../../../shared/protocol'
-import { PlayDirector, type PlayPerson } from '../play/PlayDirector'
+import { PlayDirector, playWithMe, type PlayPerson } from '../play/PlayDirector'
 import { GrappleRideDirector } from '../play/GrappleRide'
 import { SkyTowDirector } from '../play/SkyTow'
 import { SolarCampfireDirector, type SolarCampfireHost } from '../play/SolarCampfire'
@@ -448,9 +448,11 @@ export class HostBanter implements System {
       const liquid = this.terrain.liquidHeightAt?.(p.x, p.z)
       const wet = liquid != null && Number.isFinite(liquid) && liquid > this.terrain.heightAt(p.x, p.z) && p.y < liquid + 1
       const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
+      const paused = this.net.pausedOf?.(info.id) === true
       const busy = vel.x * vel.x + vel.z * vel.z > 400 || (track?.air ?? 0) > 0 || wet || upY < 0.5
-        || v.object.userData.materializing === true || this.net.pausedOf?.(info.id) === true
-      out.push({ id: info.id, name: this.net.displayName(info.id), vehicle: v, allows: info.play !== false, busy })
+        || v.object.userData.materializing === true || paused
+      const allows = info.play !== false && (info.id !== this.net.id || playWithMe.value !== false)
+      out.push({ id: info.id, name: this.net.displayName(info.id), vehicle: v, allows, busy, unavailable: paused || wet })
     }
     return out
   }
