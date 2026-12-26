@@ -7,6 +7,16 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room, type RoomSnapshot } from '../../server/room'
+import { planCreatures, type GroupSpec } from '../../src/world/creatures/plan'
+import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
+import { visitPose } from '../../src/world/creatures/visit'
+import { SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
+import { bearGroup } from '../../src/world/creatures/glacialFauna/bearFamily'
+import { yetiGroup } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import {
+  followCreatureTrip, proposeCreatureTrip, receiveCreatureEvent, refuseCreatureEvent,
+  resetCreatureEvents, setCreatureRoom, type CreatureTripState,
+} from '../../src/world/creatures/events'
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
   CREATURE_VISIT, agreedCreatureEvent, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
@@ -270,21 +280,91 @@ describe('creature records in the room', () => {
     expect(heard(b.peer)).toEqual([mine])
   })
 
-  // Chained steps aside would let one client keep an animal the room cannot see a vehicle near.
-  it('refuses the same person stepping the same animal aside again at once, but not anyone else', () => {
+  it('lets a driver pass again, but limits one driver to 60 seconds in any 120 even across another driver’s turn', () => {
     const a = join('A'), b = join('B')
-    const first = trip(a.id, { kind: CREATURE_ASIDE, end: now() + 6 })
-    propose(a.peer, first)
-    clock = (first.end + 0.1) * 1000
-    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, end: now() + 6 }))
-    expect(heard(b.peer)).toHaveLength(1)
-    const other = trip(b.id, { kind: CREATURE_ASIDE, end: now() + 6 })
-    propose(b.peer, other)
-    expect(heard(b.peer).at(-1)).toEqual(other)
-    clock = (Math.max(first.end + CREATURE_TRIP_LIMITS[CREATURE_ASIDE].cooldown, other.end) + 0.1) * 1000
-    const again = trip(a.id, { kind: CREATURE_ASIDE, end: now() + 6 })
-    propose(a.peer, again)
+    const base = clock
+    function step(driver: typeof a, second: number, duration: number) {
+      clock = base + second * 1000
+      const e = trip(driver.id, { kind: CREATURE_ASIDE, end: now() + duration })
+      propose(driver.peer, e)
+      return e
+    }
+    const first = step(a, 0, 30), second = step(a, 30, 30)
+    expect(heard(b.peer)).toEqual([first, second])
+    const other = step(b, 60, 10)
+    const refused = step(a, 119, 10)
+    expect(heard(a.peer)).toEqual([first, second, other])
+    expect(a.peer.all('creature-refused').map(m => decodeCreatureEvent(m.e))).toEqual([refused])
+    expect(b.peer.all('creature-refused')).toEqual([])
+    // Exactly as much old time expires as the new step adds.
+    const again = step(a, 120, 10)
     expect(heard(b.peer).at(-1)).toEqual(again)
+  })
+
+  it('keeps both views together on four passes of every deer, bear and Yeti at 8 and 20 m/s', () => {
+    // Give every member a long stop on flat land. Put each pass 4 m to one side,
+    // with 50 ms each way between the two clients and the real room.
+    const home = { x: 0, z: 0 }, ground = () => 10
+    const families: [number, GroupSpec[]][] = [
+      [CREATURE_PLANS.sierraDeer, [SIERRA_DEER_FAMILY]],
+      [CREATURE_PLANS.glacialBears, [bearGroup(0, home, 1), bearGroup(1, home, 1)]],
+      [CREATURE_PLANS.glacialYeti, [yetiGroup(home, 1)]],
+    ]
+    try {
+      for (const [key, specs] of families) {
+        const plan = planCreatures({ seed: 373048, ground, water: 0 },
+          specs.map(s => ({ ...s, drinks: false, linger: [300, 300] })))
+        expect(plan.groups.map(g => g.members.length)).toEqual(CREATURE_PLAN_SHAPES[key])
+        for (const [group, herd] of plan.groups.entries()) for (const [member, animal] of herd.members.entries()) {
+          const seat = { x: 0, z: 0, hx: 1, hz: 0 }
+          let base = 1_800_000_000
+          while (base < 1_800_000_000 + herd.cycle && creatureStanding(plan, group, member, base, seat) < 200) base++
+          expect(base).toBeLessThan(1_800_000_000 + herd.cycle)
+          for (const speed of [8, 20]) {
+            clock = base * 1000
+            room = new Room('test', { now: () => clock })
+            const driver = join('Driver'), friend = join('Friend')
+            const label = [key, group, member, speed].join('/')
+            resetCreatureEvents()
+            setCreatureRoom({ active: () => true, speaksFor: id => id === driver.id, send: e => offer(driver.peer, e) })
+            for (let pass = 0; pass < 4; pass++) {
+              const t = now(), a: CreatureTripState = {}, b: CreatureTripState = {}
+              const before = heard(friend.peer).length
+              clock += 50
+              // Choose a clear approach when a sibling blocks the first one.
+              for (let k = 0; k < 8 && !a.pending; k++) {
+                const angle = k * Math.PI / 4, x = seat.x + 4 * Math.cos(angle), z = seat.z + 4 * Math.sin(angle)
+                const v = pass % 2 ? -speed : speed
+                place(driver.peer, [x, 0, z], [-v * Math.sin(angle), 0, v * Math.cos(angle)])
+                a.pending = proposeCreatureTrip(plan, key, group, member, CREATURE_ASIDE, t, x, z, driver.id)
+              }
+              expect(a.pending, label).toBeDefined()
+              const { start, end } = a.pending!
+              clock += 50
+              const accepted = heard(friend.peer)[before]
+              if (!accepted) refuseCreatureEvent(decodeCreatureEvent(driver.peer.all('creature-refused').at(-1)!.e)!)
+              for (const [state, peer] of [[a, driver.peer], [b, friend.peer]] as const) {
+                if (accepted) receiveCreatureEvent(heard(peer)[before]!)
+                followCreatureTrip(plan, key, group, member, now(), state)
+                followCreatureTrip(plan, key, group, member, start, state)
+              }
+              if (!pass) expect(accepted, label).toBeDefined()
+              const poses = [a, b].map(() => newCreaturePose(animal.spec.species.legs.length))
+              let gap = 0
+              for (let at = start; at <= end + .1; at += .1) {
+                for (const [i, state] of [a, b].entries()) {
+                  creaturePose(plan, group, member, at, ground, poses[i])
+                  if (state.trip) visitPose(herd, state.trip, at, ground, poses[i])
+                }
+                gap = Math.max(gap, Math.hypot(poses[0].x - poses[1].x, poses[0].z - poses[1].z))
+              }
+              expect(gap, label).toBe(0)
+              clock = (end + 1) * 1000
+            }
+          }
+        }
+      }
+    } finally { setCreatureRoom(undefined); resetCreatureEvents() }
   })
 
   it('Nothing an attacker can send may lock another player out for longer than one honest trip of one animal', () => {

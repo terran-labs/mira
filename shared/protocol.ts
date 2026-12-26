@@ -972,6 +972,8 @@ export type ServerMessage =
   | { type: 'report-result'; id: number; ok: boolean; status: ReportStatus; wait?: number }
   /** An animal's trip the room accepted, to everyone, its sender included. Older clients ignore it. */
   | { type: 'creature'; e: CreatureEventWire; chimeVehicle?: WireVehicleKind }
+  /** Only to the proposer, so a declined step never starts on just one screen. */
+  | { type: 'creature-refused'; e: CreatureEventWire }
   /** The bots start a tune on their horns (#1023), to everyone, the host included. Older clients ignore it. */
   | { type: 'tune'; e: HornTuneWire }
 
