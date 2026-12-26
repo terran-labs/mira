@@ -35,6 +35,7 @@ import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburs
 import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
 import { createPaintedDeck, domePaintedDeck, paintedDeckBuilt, paintedDeckLook, paintedDeckShared, setDomePaintedDeck } from './paintedDeck'
+import { mireMoodSpec } from '../weather/mireMood'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
@@ -383,6 +384,8 @@ export interface SkyCloudInputs {
   glacialSheets?: N
   /** Optional CPU-precomputed per-frame uniforms: 1 / (0.03 + 0.06 * elevation) and scale / (1 - 0.9 * elevation). */
   invFadeTop?: N; scaleOverElev?: N
+  /** Optional Mire mood cloud stretch (0 off, > 0 layered horizontal swamp bands, #1321). */
+  mireStretch?: N
 }
 /**
  * The sky's cloud layer toward a unit world direction: its noise, the coverage threshold,
@@ -438,6 +441,12 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
     if (sheet) {
       If(sheet.greaterThan(0.001), () => {
         cloudUV.mulAssign(mix(vec2(1), vec2(0.57, 1.27), sheet))
+      })
+    }
+    if (c.mireStretch) {
+      If(c.mireStretch.greaterThan(0.001), () => {
+        const invS = float(1).div(c.mireStretch.max(0.5))
+        cloudUV.mulAssign(vec2(invS, c.mireStretch.mul(0.92)))
       })
     }
     const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5)
@@ -1039,6 +1048,20 @@ export class AlienSkyMesh extends Mesh {
   readonly cloudShadeTint = uniform(new Vector3(1, 1, 1))
   readonly cloudGlacialDaylight = uniform(0)
   readonly cloudGlacialSheets = uniform(0)
+  /** Mire atmosphere study dome cloud overrides (#1321): (stretch, bellyContrast, riftStrength, 0), strictly 0 outside Mire study. */
+  private readonly mireDomeMorphVec = new Vector4(0, 0, 0, 0)
+  private readonly mireDomeRiftVec = new Vector3(0, 0, 0)
+  readonly mireDomeMorph = uniform(this.mireDomeMorphVec).setGroup(renderGroup).onRenderUpdate(() => {
+    const mm = mireMoodSpec()
+    if (!mm) return this.mireDomeMorphVec.set(0, 0, 0, 0)
+    return this.mireDomeMorphVec.set(mm.cloudMorph.stretch, mm.cloudMorph.bellyContrast, mm.cloudMorph.riftStrength, 0)
+  })
+  readonly mireDomeRift = uniform(this.mireDomeRiftVec).setGroup(renderGroup).onRenderUpdate(() => {
+    const mm = mireMoodSpec()
+    if (!mm) return this.mireDomeRiftVec.set(0, 0, 0)
+    const r = mm.cloudMorph.riftTint
+    return this.mireDomeRiftVec.set(r[0], r[1], r[2])
+  })
   /** Night sky radiance (already scaled by night amount). */
   readonly nightColor = uniform(new Vector3(0, 0, 0))
   /** Twilight glow colour (already scaled by twilight amount), see skyMath.twilightShape. */
@@ -1981,6 +2004,7 @@ export class AlienSkyMesh extends Mesh {
               speed: this.cloudSpeed, offset: this.cloudOffset,
               glacialSheets: this.cloudGlacialSheets,
               invFadeTop: this.cloudInvFadeTop, scaleOverElev: this.cloudScaleOverElev,
+              mireStretch: (this.mireDomeMorph as N).x,
             }, shell)
             // The cloud's own opacity shapes its look; the share it is drawn at only scales how much of it
             // lands (#954). Shaped from the faded alpha, a cloud fading in was all thin edge, without its
@@ -2074,6 +2098,15 @@ export class AlienSkyMesh extends Mesh {
                 })
                 return cOut
               })() as N).toVar()
+
+              If((this.mireDomeMorph as N).y.greaterThan(0.001), () => {
+                const core = smoothstep(0.16, 0.72, own).toVar()
+                const edgeRim = smoothstep(0.03, 0.24, own).mul(float(1).sub(smoothstep(0.24, 0.65, own)))
+                const bellyDark = core.mul((this.mireDomeMorph as N).y).mul(0.76).mul(dayFactor.mul(0.75).add(0.25))
+                cloudColor.mulAssign(float(1).sub(bellyDark))
+                const rimLuma = max(dot(skyAmbient, vec3(0.2126, 0.7152, 0.0722)), float(0.045))
+                cloudColor.addAssign((this.mireDomeRift as N).mul((this.mireDomeMorph as N).z).mul(edgeRim).mul(rimLuma).mul(0.72))
+              })
 
               const cloudAirShade = float(1).toVar()
               If(this.cloudGlacialDaylight.greaterThan(0.001), () => {

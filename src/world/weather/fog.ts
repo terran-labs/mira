@@ -1524,8 +1524,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
             transmit.mulAssign(float(1).sub(mist))
             if (scatter) {
               const lum = dot(L.openSkyHorizonColor, vec3(0.2126, 0.7152, 0.0722))
-              const tinted = mireMistTintU.mul(lum.mul(0.86))
-              const mistCol = mix(L.openSkyHorizonColor.mul(0.82), tinted, mireMistBandU.w).add(mireMistTintU.mul(mireMistBandU.z))
+              const tinted = mireMistTintU.mul(lum.mul(0.58))
+              const mistCol = mix(L.openSkyHorizonColor.mul(0.62), tinted, mireMistBandU.w).add(mireMistTintU.mul(mireMistBandU.z))
               inscatter.assign(mix(inscatter, mistCol, mist))
             }
           })

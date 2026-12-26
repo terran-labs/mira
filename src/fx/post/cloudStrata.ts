@@ -843,16 +843,16 @@ export function cloudVolumeStrata(
         const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH)))).toVar()
         const needUse = float(need).toVar()
         If(mireMorph.x.greaterThan(0.001), () => {
-          const rx = placeXZ.x.mul(0.84).add(placeXZ.y.mul(0.54)).toVar()
-          const ry = placeXZ.y.mul(0.84).sub(placeXZ.x.mul(0.54)).toVar()
+          // Cross-horizon layered stratification with gentle organic wave tearing (avoids linear diagonal streaking).
           const invSt = float(1).div(mireExtras.z.max(0.5)).toVar()
-          const rip = sin(ry.mul(4.5).add(hb.mul(5.0))).mul(0.16).mul(mireMorph.y)
-          const sx = rx.mul(invSt).add(hb.mul(mireMorph.y).mul(0.95)).add(rip).toVar()
-          const sy = ry.mul(mireExtras.z.mul(0.85)).add(hb.mul(mireMorph.y).mul(0.32)).toVar()
-          placeXZ.assign(vec2(sx.mul(0.84).sub(sy.mul(0.54)), sx.mul(0.54).add(sy.mul(0.84))))
+          const waveA = sin(placeXZ.y.mul(3.8).add(hb.mul(4.2))).mul(0.14).mul(mireMorph.y)
+          const waveB = sin(placeXZ.x.mul(2.9).sub(hb.mul(3.1))).mul(0.10).mul(mireMorph.y)
+          const sx = placeXZ.x.mul(invSt).add(hb.mul(mireMorph.y).mul(0.42)).add(waveA).toVar()
+          const sy = placeXZ.y.mul(mireExtras.z.mul(0.88)).add(waveB).toVar()
+          placeXZ.assign(vec2(sx, sy))
           upward.mulAssign(mireMorph.x)
-          const bandWave = sin(hb.mul(Math.PI * 2).mul(mireMorph.z).add(rx.mul(2.6))).mul(0.5).add(0.5)
-          needUse.addAssign(float(1).sub(bandWave).mul(0.105))
+          const bandWave = sin(hb.mul(Math.PI * 2).mul(mireMorph.z).add(sx.mul(1.8))).mul(0.5).add(0.5)
+          needUse.addAssign(float(1).sub(bandWave).mul(0.135))
         })
         const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y).toVar()
         const shape = shapeNode.sample(place).level(float(0)).toVar()
@@ -1285,16 +1285,21 @@ export function cloudVolumeStrata(
                 }
               })
               If(mireMorph.w.greaterThan(0.001), () => {
-                const bellyDark = lower.mul(lower).mul(mireMorph.w).mul(0.68).mul(float(1).sub(deckNight.mul(0.55))).toVar()
+                // Deepen brooding storm-stratus undersides on optically thick cloud cores during daytime
+                // while easing back gently at night so night clouds stay mysterious and legible.
+                const thickCore = smoothstep(0.05, 0.38, rho).toVar()
+                const underSide = lower.mul(0.75).add(0.25)
+                const bellyDark = thickCore.mul(underSide).mul(mireMorph.w).mul(0.84).mul(float(1).sub(deckNight.mul(0.68))).toVar()
                 ambient.mulAssign(float(1).sub(bellyDark))
-                directLight.mulAssign(float(1).sub(bellyDark.mul(0.45)))
+                directLight.mulAssign(float(1).sub(bellyDark.mul(0.82)))
               })
               const illumination = ambient.add(directLight).mul(albedo).add(starAdd).toVar()
               If(mireRift.w.greaterThan(0.001), () => {
-                const thinEdge = smoothstep(0.015, 0.28, rho).mul(float(1).sub(smoothstep(0.28, 0.85, rho)))
-                const lowSky = invHermite(direction.y, 0.01, 1 / 0.56)
-                const riftLuma = max(dot(horizon, vec3(0.2126, 0.7152, 0.0722)).add(dot(deckSun, vec3(0.2126, 0.7152, 0.0722)).mul(0.14)), float(0.045))
-                illumination.addAssign(mireRift.xyz.mul(mireRift.w).mul(thinEdge).mul(lowSky.mul(0.75).add(0.25)).mul(riftLuma).mul(1.65))
+                // Crisp backlit rim glow strictly on thin cloud breaks & low horizon rifts (never washes out thick cores).
+                const thinEdge = smoothstep(0.012, 0.13, rho).mul(float(1).sub(smoothstep(0.13, 0.36, rho)))
+                const lowSky = invHermite(direction.y, 0.01, 1 / 0.48)
+                const riftLuma = max(dot(horizon, vec3(0.2126, 0.7152, 0.0722)).add(dot(deckSun, vec3(0.2126, 0.7152, 0.0722)).mul(0.08)), float(0.04))
+                illumination.addAssign(mireRift.xyz.mul(mireRift.w).mul(thinEdge).mul(lowSky.mul(0.75).add(0.25)).mul(riftLuma).mul(0.72))
               })
               const alpha = float(1).sub(exp(rho.mul(stepHere).mul(-EXTINCTION))).toVar()
               const shaded = illumination.toVar()

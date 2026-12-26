@@ -298,7 +298,7 @@ export class Spindrift implements System {
       this.floor.value = Math.max(water, eye.y - 14)
       const sunY = this.sky.sunDirection?.y ?? this.sky.lightDirection.y
       const dayShare = T.MathUtils.smoothstep(sunY, -0.06, 0.34)
-      this.sporeGlow.value = 5.4 - 4.45 * dayShare
+      this.sporeGlow.value = 5.8 - 3.3 * dayShare
       const g = this.motes.geometry as T.InstancedBufferGeometry
       g.instanceCount = spindrift.value >= 2 ? mireSpores!.countDesktop : mireSpores!.countPhone
       return
