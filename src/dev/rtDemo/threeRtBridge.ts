@@ -233,19 +233,29 @@ function extractGeometry(geo: THREE.BufferGeometry, multiMaterial: boolean, useS
     ? (geo.getAttribute('surfaceId') as THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined)
     : undefined
   if (surfaceIdAttr && maxMatIdx > 0) {
-    groups = new Uint32Array(triCount)
+    // ThreeRT `geometry(..., groups)` expects `[indexStart, indexCount, materialIndex]` triples.
+    const triples: number[] = []
+    let runMat = -1
+    let runStart = 0
     for (let t = 0; t < triCount; t++) {
-      const sid = Math.round(surfaceIdAttr.getX(indices[t * 3]))
-      groups[t] = Math.max(0, Math.min(maxMatIdx, sid))
+      const sid = Math.max(0, Math.min(maxMatIdx, Math.round(surfaceIdAttr.getX(indices[t * 3]))))
+      if (sid !== runMat) {
+        if (runMat >= 0) triples.push(runStart * 3, (t - runStart) * 3, runMat)
+        runMat = sid
+        runStart = t
+      }
     }
+    if (runMat >= 0) triples.push(runStart * 3, (triCount - runStart) * 3, runMat)
+    groups = triples.length > 0 ? new Uint32Array(triples) : null
   } else if (multiMaterial && geo.groups.length > 0) {
-    groups = new Uint32Array(triCount)
+    const triples: number[] = []
     for (const g of geo.groups) {
-      const mIdx = g.materialIndex ?? 0
-      const s = Math.max(0, Math.floor((g.start - drawStart) / 3))
-      const e = Math.min(triCount, Math.ceil((g.start + g.count - drawStart) / 3))
-      for (let t = s; t < e; t++) groups[t] = mIdx
+      const s = Math.max(0, g.start - drawStart)
+      if (s >= triAligned) continue
+      const c = Math.max(0, Math.min(g.count, triAligned - s))
+      if (c > 0) triples.push(s, c, g.materialIndex ?? 0)
     }
+    groups = triples.length > 0 ? new Uint32Array(triples) : null
   }
 
   return { positions, normals, uvs, indices, groups, colors, triCount }
