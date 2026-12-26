@@ -12,7 +12,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { initPhysics } from '../../src/core/physics'
+import { initPhysics, FIXED_DT } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
 import { cleanKind } from '../../shared/protocol'
@@ -384,8 +384,9 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     input.state.special = true
     h.step(v, 2)
     expect(v.thrusterMode).toBe('lift')
+    const burn = Number(params.get('cyber.thrusterBurn')!.value)
     let peak = p0.y
-    for (let i = 0; i < 300; i++) { h.step(v, 1); peak = Math.max(peak, v.body.translation().y) }
+    for (let i = 0; i < Math.ceil(burn / FIXED_DT) + 2; i++) { h.step(v, 1); peak = Math.max(peak, v.body.translation().y) }
     expect(peak - p0.y).toBeGreaterThan(5)
     // Straight up: it has not been pushed along.
     expect(Math.abs(v.body.translation().z - p0.z)).toBeLessThan(3)
@@ -422,7 +423,7 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     expect(Math.abs(boost.v.steer[0])).toBeLessThan(1e-3)
   })
 
-  it('in the air W pitches the nose down and S up, Q / E roll, A / D yaw', () => {
+  it('in the air W pitches the nose down and S up, A / D roll, Q / E yaw', () => {
     const nose = (key: Partial<{ y: number; w: number; x: number }>) => {
       const t = airborne()
       Object.assign(t.input.state, key)
@@ -434,26 +435,27 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     }
     expect(axes(nose({ y: 1 }).v).forward.y).toBeLessThan(-0.2)
     expect(axes(nose({ y: -1 }).v).forward.y).toBeGreaterThan(0.2)
-    // E rolls right (the right side drops), Q left.
-    expect(axes(nose({ w: 1 }).v).right.y).toBeLessThan(-0.2)
-    expect(axes(nose({ w: -1 }).v).right.y).toBeGreaterThan(0.2)
-    // D yaws right: the nose swings toward +X.
-    expect(axes(nose({ x: 1 }).v).forward.x).toBeGreaterThan(0.2)
-    expect(axes(nose({ x: -1 }).v).forward.x).toBeLessThan(-0.2)
+    // D rolls right (the right side drops), A left.
+    expect(axes(nose({ x: 1 }).v).right.y).toBeLessThan(-0.2)
+    expect(axes(nose({ x: -1 }).v).right.y).toBeGreaterThan(0.2)
+    // E yaws right: the nose swings toward +X.
+    expect(axes(nose({ w: 1 }).v).forward.x).toBeGreaterThan(0.2)
+    expect(axes(nose({ w: -1 }).v).forward.x).toBeLessThan(-0.2)
   })
 
-  it('in the air Space boosts along the nose and Shift lifts along belly +Y, so a rolled truck lifts sideways (#778)', () => {
+  it('in the air W + Space boosts along the nose and Shift lifts along belly +Y, so a rolled truck lifts sideways (#778)', () => {
     const boosted = airborne()
     const vz0 = boosted.v.body.linvel().z
+    boosted.input.state.y = 1
     boosted.input.state.special = true
     boosted.h.step(boosted.v, 30)
     expect(boosted.v.thrusterMode).toBe('boost')
     expect(boosted.v.body.linvel().z).toBeLessThan(vz0 - 2)
 
     const level = airborne(), rolled = airborne()
-    rolled.input.state.w = 1
+    rolled.input.state.x = 1
     rolled.h.step(rolled.v, 25)
-    rolled.input.state.w = 0
+    rolled.input.state.x = 0
     const vy0 = level.v.body.linvel().y
     level.input.state.brakes = true; rolled.input.state.brakes = true
     level.h.step(level.v, 30); rolled.h.step(rolled.v, 30)
@@ -515,7 +517,32 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     expect(COLD_GAS.shown?.(truck(CYBER_CONFIG.leviathan).v)).toBe(false)
   })
 
-  it('attaches water-ordered cold-gas plumes on configs 0..2 and exposes them during covered warm draws', () => {
+  it('lights the belly pair opposite the dropping side and yaw jets on opposing corners', () => {
+    const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
+    const idle = { pitch: 0, roll: 0, yaw: 0, belly: 0, boost: 0, retro: 0 }
+    const push = skin.coveredExtraMeshes[0].userData.thrusterPush as THREE.Vector4
+    const firing = (name: string) => skin.object.children.filter(o => o.name === name && o.visible)
+    for (const sign of [-1, 1]) {
+      skin.setThrusters({ ...idle, pitch: sign }, 0.1)
+      expect(Math.sign(push.x - push.z)).toBe(sign)
+      expect(Math.sign(push.y - push.w)).toBe(sign)
+      skin.setThrusters({ ...idle, roll: sign }, 0.1)
+      expect(Math.sign(push.y - push.x)).toBe(sign)
+      expect(Math.sign(push.w - push.z)).toBe(sign)
+      skin.setThrusters({ ...idle, yaw: sign }, 0.1)
+      const pair = firing('cyber-yaw')
+      expect(pair).toHaveLength(2)
+      for (const jet of pair) expect(Math.sign(-jet.position.x * jet.position.z)).toBe(sign)
+    }
+    skin.setThrusters({ ...idle, retro: 1 }, 0.1)
+    expect(firing('cyber-yaw')).toHaveLength(0)
+    expect(firing('cyber-retro')).toHaveLength(2)
+    skin.setThrusters(null, 0)
+    expect(firing('cyber-retro')).toHaveLength(0)
+    skin.dispose()
+  })
+
+  it('attaches water-ordered cold-gas plumes on Standard and exposes them during covered warm draws', () => {
     const std = truck(CYBER_CONFIG.standard)
     expect(COLD_GAS.shown?.(std.v)).toBe(true)
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)

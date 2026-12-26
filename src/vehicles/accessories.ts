@@ -153,7 +153,7 @@ export const HORN: Accessory = {
  */
 export const COLD_GAS: Accessory = {
   id: 'thrusters', name: 'Thrusters', cap: 'Space', code: 'Space',
-  title: 'Cold-gas thrusters: hold Space to pop up, W + Space to boost. In the air: Space nose boost, Shift belly lift, W / S pitch, A / D yaw, Q / E roll. The ring is the tank, refilling when nothing fires.',
+  title: 'Cold-gas thrusters: Space to lift, W + Space to boost, S + Space to brake in flight. In the air: Shift belly lift, W / S pitch, A / D roll, Q / E yaw. The ring is the tank, refilling when nothing fires.',
   read(vehicle, input, out) {
     const active = (vehicle.thrusterActive ?? 0) > 0 && !input.zorb
     const rawFuel = vehicle.thrusterFuel

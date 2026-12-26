@@ -33,7 +33,7 @@ export function vehicleHelp(kind: VehicleKind, hoverSub = false, config?: number
   // Only Cyber Standard (config 0) has cold-gas thrusters; Tracks (config 2) has Q / E crab walk; Behemoth/Leviathan are pure ground trucks.
   if (kind === 'cyber') {
     const cfg = activeConfigFor(kind, config)
-    if (cfg === 0) return ['W / S or arrows: drive · A / D: steer', 'Space: vertical pop · W + Space: forward boost', 'In the air: Space nose boost · Shift belly lift · W / S pitch · A / D yaw · Q / E roll', 'Shift: brake · Z: zorb ball (Space hops) · L or click: Plasma Tag']
+    if (cfg === 0) return ['W / S or arrows: drive · A / D: steer', 'Space: vertical pop or air lift · W + Space: boost · S + Space: air brake', 'In the air: W / S pitch · A / D roll · Q / E yaw · Shift belly lift', 'Shift: brake · Z: zorb ball (Space hops) · L or click: Plasma Tag']
     if (cfg === 2) return ['W / S or arrows: drive · A / D: steer · Q / E: crab walk', 'Shift: brake · Z: zorb ball (Space hops) · L or click: Plasma Tag']
     return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · Z: zorb ball (Space hops) · L or click: Plasma Tag']
   }
@@ -73,7 +73,7 @@ export const cameraHelp = ['Click: capture the mouse, then move it to look round
 export function touchHelp(kind: VehicleKind, hoverSub = false, config?: number): string {
   if (kind === 'hovercraft' && hoverSub) return 'Left thumb: thrust, reverse and turn. In hover mode, MODE switches to sub when available and HOP jumps. In sub mode, ↑ surfaces, ↓ dives and MODE switches to hover.'
   if (kind === 'cyber') {
-    if (activeConfigFor(kind, config) === 0) return 'Left thumb: drive and steer (in the air, pitch and yaw). Hold THRUST: boost with stick forward, pop from rest, or nose boost in the air. BRAKE slows down on the ground and becomes LIFT for belly VTOL thrust in the air. ROLL L / ROLL R: air barrel roll. ZORB: ride in a ball (HOP bounces it).'
+    if (activeConfigFor(kind, config) === 0) return 'Left thumb: drive and steer. In the air, pitch and roll. Hold THRUST to lift, push forward to boost or pull back to brake in flight. BRAKE becomes LIFT in flight. YAW L / YAW R turn the nose. ZORB: ride in a ball (HOP bounces it).'
     return 'Left thumb: drive and steer. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).'
   }
   if (kind === 'omega') return 'Left thumb: drive and steer. CRAB L / CRAB R: diagonal crab steer. ROOF: take off or put back the 4-panel roof. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).'
@@ -95,7 +95,7 @@ export function quickHelp(kind: VehicleKind, touch = false, gear = false, config
   if (kind === 'hovercraft') return [hoverDriveHelp() + ' · Space: hop · Shift: brake', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'cyber') {
     const cfg = activeConfigFor(kind, config)
-    if (cfg === 0) return ['WASD or arrows: drive · Space: boost / pop · Shift: brake (air lift)', 'In the air: Space nose boost · Q / E roll · Z: zorb ball · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
+    if (cfg === 0) return ['WASD or arrows: drive · Shift: brake or air lift · Z: zorb ball · L or click: Plasma Tag', 'Space: lift · W + Space: boost · S + Space: air brake', 'Air: W / S pitch · A / D roll · Q / E yaw', MOUSE_LOOK, KEYS_LINE(gear)]
     if (cfg === 2) return ['WASD or arrows: drive · Q / E: crab walk · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
     return ['WASD or arrows: drive · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
   }

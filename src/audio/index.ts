@@ -1838,6 +1838,7 @@ export class GameAudio implements System {
     out.repulsorLoad=v.object.userData?.repulsorLoad
     out.repulsorBurst=v.object.userData?.repulsorBurst
     out.thrusterLoad=v.object.userData?.thrusterLoad ?? 0
+    out.thrusterJets=v.object.userData?.thrusterJets ?? undefined
     out.grounded=v.wheelsGrounded>0
     const cyber = v.kind === 'cyber' ? v as Cyber : undefined
     // With fuel left, Cyber uses thruster attitude control instead of the wheel gyro.

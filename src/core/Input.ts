@@ -311,7 +311,7 @@ export class Input {
       // may be up already: let go of them all, here and in the camera, or the vehicle drives on (#952).
       if (e.code === 'MetaLeft' || e.code === 'MetaRight') this.releaseHeld()
     })
-    // Optional Mouse 4 / 5 side thumb buttons mirror Q / E directional air roll (#778) during active play.
+    // Optional Mouse 4 / 5 side thumb buttons mirror Q / E (Cyber yaw) during active play.
     listen<PointerEvent>(target as unknown as EventTarget, 'pointerdown', (e) => {
       if (e.button !== 3 && e.button !== 4) return
       if (this.suspended || this.typing) return

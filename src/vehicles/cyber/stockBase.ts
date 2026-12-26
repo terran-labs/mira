@@ -1,7 +1,7 @@
 import { Group } from 'three/webgpu'
 import { CYBER_CONFIG } from './params'
 import { buildCyberHull } from './stockHull'
-import { aeroWheel, buildCyberSharedHardware } from './stockHardware'
+import { aeroWheel, bumperJets, buildCyberSharedHardware } from './stockHardware'
 
 let shared: { scene: Group; hardware: Group[] } | undefined
 let standard: Group | undefined
@@ -20,7 +20,7 @@ function sharedBase() {
 export function stockCyberBase(): Group {
   if (!standard) {
     const { scene, hardware } = sharedBase()
-    scene.add(...aeroWheel(), ...buildCyberHull(hardware))
+    scene.add(bumperJets(), ...aeroWheel(), ...buildCyberHull(hardware))
     standard = scene
   }
   return standard
