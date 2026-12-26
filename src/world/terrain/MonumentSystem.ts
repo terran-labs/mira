@@ -20,7 +20,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { paletteFor } from "./palettes"
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
-import { MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
+import { GLACIAL_ICE, MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
@@ -381,7 +381,19 @@ function applyArchitecturalSolidNodes(
       const joint = float(0).toVar()
       const band = float(0).toVar()
       const c = course.toVar()
-      If(c.greaterThan(0.001), () => {
+      const stone = attribute('color', 'vec3').toVar()
+      // Only the Glacial spire marks faces above the masonry range. Fold two layers of
+      // trapped air through the ice with the stone's existing grain, in local metres so
+      // a bed continues around a corner and never shifts as the world wraps.
+      If(c.greaterThan((GLACIAL_ICE + 1) / 2), () => {
+        const bed = positionLocal.dot(vec3(0.46, 1, -0.32)).add(mottle.mul(3.4)).add(streak.mul(2)).toVar()
+        const fold = sin(bed.mul(1.9).add(positionLocal.z.mul(0.63))).toVar()
+        const seam = fract(bed.mul(0.74).add(fold.mul(0.23))).sub(0.5).abs()
+        const vein = float(1).sub(seam.mul(17)).clamp(0, 1).mul(fold.mul(0.12).add(0.21))
+        const frost = vein.add(fold.mul(0.075).add(0.095))
+        const blue = stone.mul(vec3(0.54, 0.88, 1.08))
+        stone.assign(mix(stone, mix(blue, vec3(0.72, 0.96, 1), frost), w))
+      }).ElseIf(c.greaterThan(0.001), () => {
         const row = fract(cut.mul(invSpacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
         const rowOff = row.sub(0.5).abs().toVar()
         If(rowOff.lessThan(0.028), () => {
@@ -402,11 +414,11 @@ function applyArchitecturalSolidNodes(
       If(g.greaterThan(0.001), () => { deposit.assign(sin(cut.mul(2.7).add(mottle.mul(24))).mul(g)) })
       if (useF16) {
         out.assign(monumentStoneFinishF16({
-          vColIn: attribute('color', 'vec3'), mottleIn: mottle, streakIn: streak, depositIn: deposit,
+          vColIn: stone, mottleIn: mottle, streakIn: streak, depositIn: deposit,
           detailIn: detail, jointIn: joint, bandIn: band, groundAoIn: groundAO, polishIn: polish,
         }))
       } else {
-        const col = attribute('color', 'vec3').mul(mottle.add(streak).add(deposit.mul(detail)).add(1))
+        const col = stone.mul(mottle.add(streak).add(deposit.mul(detail)).add(1))
           .mul(float(1).sub(joint.mul(detail))).mul(float(1).sub(band.mul(detail))).mul(groundAO)
         const rough = mix(float(0.86), float(0.11), polish).add(mottle.mul(0.5))
         out.assign(vec4(col, rough))
