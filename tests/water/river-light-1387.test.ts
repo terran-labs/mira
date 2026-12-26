@@ -19,7 +19,7 @@ const scalar = (v: number) => v as unknown as Node<'float'>
 
 it.each([0, 0.8])('moves the projected web in still and running water (flow %f)', flow => {
   const strip = (seconds: number) => Array.from({ length: 64 }, (_, i) =>
-    focusedLight(scalar(14 + i / 16), scalar(97.8), scalar(seconds), scalar(flow)))
+    focusedLight(scalar(14 + i / 16), scalar(97.8), scalar(seconds + flow * Math.sin(seconds))))
   expect(strip(1)).not.toEqual(strip(1 + 1 / 60))
   expect(strip(1)).not.toEqual(strip(2))
 })
@@ -35,7 +35,7 @@ it.each([3, 27])('fades to zero inside the last part of a %i m water footprint',
 
 it('lets silt settle in deep pools and exposes cobbles on scoured banks and bars', () => {
   const bed = (depth: number, slope: number, patch: number) =>
-    bedZones(scalar(depth), scalar(slope), scalar(0.1), scalar(patch))
+    bedZones(scalar(depth), scalar(slope), scalar(0.1), scalar(patch)) as unknown as { silt: number; stone: number }
   const deep = bed(3, 0, 0), bar = bed(0.3, 0, -0.4)
   expect(deep.silt).toBeGreaterThan(bar.silt)
   expect(deep.stone).toBeLessThan(bed(3, 0.5, 0).stone)

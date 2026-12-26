@@ -11,7 +11,6 @@ import { BASALT, CLIFF, GRANITE_FACE, INLAND_WATER_FEATHER, ROCK_NOISE, cliffSpa
 import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
 import { shadeRiverBed } from '../water/riverBed'
-import { midPassCopyAllowed, midPassCopyNode } from '../../core/midPassCopy'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
@@ -3249,7 +3248,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         shadeRiverBed(p, out, {
           distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
           pixel: pDx.dot(pDx).mul(pDy.dot(pDy)).sqrt().sqrt(), lean: isLeanMobile,
-          dapple: resolvedQualityProfile() === 'mobile' ? float(1) : midPassCopyAllowed() ? null : float(1).sub(midPassCopyNode),
         })
       }
       return out

@@ -4,9 +4,7 @@ import { defineParam } from '../../../shared/params'
 import { fastNoise3 } from '../../core/shaderF16'
 import { riverSpeed } from '../terrain/lava'
 import { paletteFor } from '../terrain/palettes'
-import { causticWeb, riverCausticScale, riverCaustics } from './caustics'
 import type { ContainedHalfWidth } from './falls'
-import { seaNoiseTime } from './seaDetail'
 
 type Point = { x: number; y: number; z: number }
 /** `halves`: how far the water drawn reaches either side of each point (falls.ts computeContainedHalfWidths). */
@@ -122,8 +120,6 @@ const field = (uniformArray(rows, 'vec4') as Node).setGroup(renderGroup).onRende
 const PLAIN_ROCK = new Vector3(1, 1, 1)
 const rockTint = (uniform(PLAIN_ROCK) as Node).setGroup(renderGroup).onRenderUpdate(
   ({ scene }: { scene: Scene }) => { rockTint.value = fields.get(scene)?.tint ?? PLAIN_ROCK })
-const dapple = (uniform(riverCaustics.value) as Node).setGroup(renderGroup).onRenderUpdate(() => riverCaustics.value)
-const dappleScale = (uniform(riverCausticScale.value) as Node).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
 
 /**
  * How many sizes of stone the bed draws near the camera: cobbles, then boulders, then pebbles. A size
@@ -307,11 +303,6 @@ function shadeLeanBed(p: Node, out: Node, view: BedView, origin: Node, bed: Node
     const grey = vec3(colour.dot(vec3(0.2126, 0.7152, 0.0722)))
     colour.assign(mix(colour.mul(0.7), mix(grey, colour, 0.6).mul(1.15), dry))
     colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film).mul(rockTint))
-    if (view.dapple) {
-      colour.mulAssign(mix(vec3(1), vec3(0.58, 0.73, 0.75), smoothstep(0.02, 1.3, depth).mul(view.dapple)))
-      const wet = smoothstep(0.05, 0.4, depth).mul(smoothstep(2, 4, depth).oneMinus()).mul(smoothstep(0, 0.25, bed.x))
-      colour.mulAssign(causticWeb(p.xz, depth, view.sun, seaNoiseTime, bed.z, dappleScale).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(0.68).add(1))
-    }
     out.assign(mix(out, colour, weight))
   })
 }
@@ -329,8 +320,6 @@ export interface BedView {
   pixel: Node
   /** Phones up to High read gravel drawn once instead of working each stone out. */
   lean: boolean
-  /** How much of the dapple the bed must carry because the water over it cannot light it; null for none. */
-  dapple: Node | null
 }
 
 /**
@@ -420,14 +409,6 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
         colour.assign(mix(colour.mul(0.7), mix(grey, colour, 0.6).mul(1.15), dry))
         colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film))
         colour.mulAssign(rockTint)
-        // Water that draws no refracted bed cannot light it (surface.ts bedLight): every phone, and
-        // Safari on a computer. There the bed carries the moving dapple itself, under the water only.
-        if (view.dapple) {
-          // The depth of the water over it cools and dims the stones too, as absorption does on desktop.
-          colour.mulAssign(mix(vec3(1), vec3(0.58, 0.73, 0.75), smoothstep(0.02, 1.3, depth).mul(view.dapple)))
-          const wet = smoothstep(0.05, 0.4, depth).mul(float(1).sub(smoothstep(2, 4, depth))).mul(smoothstep(0, 0.25, bed.x))
-          colour.mulAssign(causticWeb(p.xz, depth, view.sun, seaNoiseTime, bed.z, dappleScale).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(0.68).add(1))
-        }
         out.assign(mix(out, max(colour, 0), weight))
       })
     })

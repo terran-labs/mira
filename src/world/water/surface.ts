@@ -50,7 +50,7 @@ import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from 
 import { REFRACT_DEPTH, refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
-import { bedLight, riverCaustics, riverCausticScale, waterCaustics } from './caustics'
+import { CONTACT_DEPTH, CONTACT_FLOOR } from './caustics'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
@@ -2043,9 +2043,6 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     If(opticalOn.greaterThan(0.5), () => { out.assign(exp(absorbRatesU.mul(opticalDistance))) })
     return out
   })
-  const causticGain = uniform(waterCaustics.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCaustics.value))
-  const streamGain = uniform(riverCaustics.value).setGroup(renderGroup).onRenderUpdate(() => riverCaustics.value)
-  const streamFrequency = uniform(riverCausticScale.value).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
   // A fall is a thin sheet, however long the sight line down it: its lip is not deep water.
   const sheet = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
   // What a receiver marked in part is hidden by: a share of the cover, not of the metres, because water darkens so fast
@@ -2077,9 +2074,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       // Off Alpine the mirror is rough, which would spread the sun's glint into pale petals: keep it under the sky's.
       return mirrored.add(glint).min(calm ? 1.5 : 0.16).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running)
     },
-    // Caustics on the shallow bed and the bank's contact shade (caustics.ts, #762).
+    // The copied receiver already carries the projected light. Only contact shade and
+    // absorption belong here, otherwise the same stone is lit twice.
     bedLight: (point, bedDepth, receiver) => {
-      const ripple = smoothstep(0.005, 0.06, slopeSq.sqrt())
       // A sloping bank seen through the ribbon can be above the water at
       // the refracted pixel. Measure the receiver, not the spline centre.
       const stream = running.toVar()
@@ -2091,22 +2088,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const luma = receiver.dot(vec3(0.2126, 0.7152, 0.0722)).toVar()
       const turf = receiver.g.sub(receiver.r.max(receiver.b)).div(receiver.g.max(0.001)).mul(3.5).clamp(0, 1)
       receiver.assign(mix(receiver, silt.mul(luma), turf.mul(stream).mul(smoothstep(0.02, 0.3, submerged))))
-      const fade = smoothstep(0.01, 0.42, submerged).mul(smoothstep(0.12, 0.78, foam.max(churn)).oneMinus())
-      // The opaque receiver already carries local shadows from trees and
-      // overhangs. Reuse that light alongside the cave, terrain and cloud terms.
-      const shade = smoothstep(0.012, 0.095, luma)
-      // Keep the sea and river on one pipeline, skipping the inland tests at sea.
-      const sun = float(1).toVar()
-      If(uIsRiver, () => {
-        sun.assign(smoothstep(0.18, 0.86, caveSkyAccess(p)).mul(landLit).mul(waterCloudLit).mul(shade))
-      })
       // The middle of the channel cools a little with depth, as river water does.
       receiver.mulAssign(mix(vec3(1), vec3(0.7, 0.84, 0.84), smoothstep(0.05, 1.3, submerged).mul(stream)))
-      const gain = causticGain.mul(sun).mul(mix(float(1), streamGain.mul(fade), stream))
-      // Keep both wavelengths fixed in world space. Scaling the coordinates by settle
-      // squeezed hundreds of cycles into the last metres of a ribbon far from the origin.
-      return bedLight(point, submerged, seaNoiseTime, sunDir, liquidDaylightNode,
-        ripple, gain, stream, streamFrequency, stream.mul(flowSpeed).mul(0.16).min(1))
+      const contact = mix(float(CONTACT_FLOOR), float(1), smoothstep(0.02, CONTACT_DEPTH, submerged))
+      return mix(contact, float(1), stream)
     },
   }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at

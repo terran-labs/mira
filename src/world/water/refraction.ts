@@ -162,8 +162,7 @@ interface SurfaceOptics {
    */
   marked?: boolean
   /**
-   * Light on the bed seen through the water at world `point` under `depth` metres (caustics.ts:
-   * the caustic web and the bank's contact shade), a multiplier. 1 when absent.
+   * Contact shade on the already lit bed seen through the water, a multiplier. 1 when absent.
    */
   bedLight?: (point: N, depth: N, receiver: N) => N
   /** Metres of water at which the bend reaches full strength. REFRACT_DEPTH when absent. */
