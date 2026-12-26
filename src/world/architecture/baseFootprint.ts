@@ -28,6 +28,7 @@ const STATION_CLEAR = 6
 
 const cache = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
 const solids = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
+const steerSolids = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
 
 function outerRadius(base: SpaceBasePlacement): number {
   return Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius)
@@ -43,8 +44,11 @@ function solid(p: ArchPrimitive): number | undefined {
     case 'oasis-pool': return p.radius
     case 'minaret':
     case 'spire': return p.baseRadius * 1.5 + Math.hypot((p as { leanX?: number }).leanX ?? 0, (p as { leanZ?: number }).leanZ ?? 0)
-    // Their feet only, as siteFootprint.ts has them: at a vehicle's height a blade has leaned a metre or two.
-    case 'shard': return p.width * 0.5
+    // Foot plus lean and kite depth at vehicle height (~3.2 m) so bots never clip the blade face (#1200).
+    case 'shard': {
+      const leanAtCar = Math.hypot(p.leanX, p.leanZ) * Math.min(1, 3.2 / Math.max(1, p.height))
+      return Math.max(p.width * 0.5, p.depth * 0.62) + leanAtCar
+    }
     case 'sail': return p.mastRadius * 2
     // The skirt is buried in the slope below the deck. Nothing may grow up through it.
     case 'plinth': return p.bottomRadius
@@ -111,15 +115,20 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
     cache.set(base, whole)
     // Its graded ground runs out past the ramps and is open to drive on.
     solids.set(base, [{ x: base.x, z: base.z, r: base.footprintRadius + STATION_CLEAR }])
+    steerSolids.set(base, [{ x: base.x, z: base.z, r: base.footprintRadius }])
     return whole
   }
   const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
-  const discs: BaseDisc[] = [], hard: BaseDisc[] = []
+  const discs: BaseDisc[] = [], hard: BaseDisc[] = [], hardSteer: BaseDisc[] = []
   // `open`: ground kept clear that a vehicle may still stand on.
-  const add = (lx: number, lz: number, r: number, open = false) => {
-    const disc = { x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r }
+  const add = (lx: number, lz: number, r: number, open = false, steerR = r) => {
+    const wx = base.x + lx * c + lz * s, wz = base.z - lx * s + lz * c
+    const disc = { x: wx, z: wz, r }
     discs.push(disc)
-    if (!open) hard.push(disc)
+    if (!open) {
+      hard.push(disc)
+      hardSteer.push(steerR === r ? disc : { x: wx, z: wz, r: steerR })
+    }
   }
   const ribbon = (points: readonly Point[], halfWidth: number, closed: boolean, open = false) => {
     const r = halfWidth + 2
@@ -131,11 +140,11 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
       const n = Math.max(1, Math.ceil(length / step))
       for (let k = 0; k < n; k++) {
         const t = k / n
-        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, open)
+        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, open, halfWidth)
       }
     }
     const last = points[closed ? 0 : points.length - 1]
-    add(last[0], last[2], r, open)
+    add(last[0], last[2], r, open, halfWidth)
   }
   for (const p of plan.primitives) {
     const r = solid(p)
@@ -162,10 +171,12 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
     { x: pad.x, z: pad.z, r: plan.arrivalDisc.radius + PAD_YARD },
     ...(base.featured?.spots ?? []).map(spot => ({ x: spot.x, z: spot.z, r: SPOT_YARD })),
   ]
-  solids.set(base, hard.flatMap(d => {
+  const trimOpen = (list: readonly BaseDisc[]) => list.flatMap(d => {
     const r = open.reduce((least, o) => Math.min(least, Math.hypot(d.x - o.x, d.z - o.z) - o.r), d.r)
     return r > 1 ? [{ x: d.x, z: d.z, r }] : []
-  }))
+  })
+  solids.set(base, trimOpen(hard))
+  steerSolids.set(base, trimOpen(hardSteer))
   return discs
 }
 
@@ -178,4 +189,14 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
 export function spaceBaseSolids(base: SpaceBasePlacement): readonly BaseDisc[] {
   spaceBaseDiscs(base)
   return solids.get(base)!
+}
+
+/**
+ * Physical ground-level solid discs for close-range local steering (`SolidAvoidBuffer`, which adds
+ * the vehicle's own half-width margin). Mirrors `chimeObstacles(..., 'steer')` by omitting the extra
+ * coarse-grid ribbon padding so bots clear columns, decks and ramps without pinching narrow yards (#1200).
+ */
+export function spaceBaseSteerSolids(base: SpaceBasePlacement): readonly BaseDisc[] {
+  spaceBaseDiscs(base)
+  return steerSolids.get(base)!
 }

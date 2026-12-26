@@ -537,7 +537,8 @@ export class Mind {
       let top = base, grade = 0
       for (let i = 0; i < FLIGHT_LOOK_REACHES.length; i++) {
         const reach = FLIGHT_LOOK_REACHES[i]
-        const h = this.surface(here.x + ux * reach, here.z + uz * reach)
+        const sx = here.x + ux * reach, sz = here.z + uz * reach
+        const h = Math.max(this.surface(sx, sz), this.airObstacleTopAt(sx, sz))
         top = Math.max(top, h); grade = Math.max(grade, (h - base) / reach)
       }
       // Enough to clear a steep cone ahead. Towers are kept out of it by never being a destination and by the wall check.
@@ -1330,10 +1331,44 @@ export class Mind {
     return bSurf
   }
 
-  /** True if terrain or liquid surface at (x, z) exceeds `ceiling`, short-circuiting on ground height. */
+  private airObsSrc?: readonly { readonly x: number; readonly z: number; readonly radius: number; readonly topY: number; readonly groundOnly?: boolean }[]
+  private airObs: { x: number; z: number; r: number; r2: number; topY: number }[] = []
+
+  /** Highest airborne static obstacle (space base, monument, arch) covering `(x, z)`, or `-Infinity`. */
+  private airObstacleTopAt(x: number, z: number): number {
+    const raw = this.terrain.staticObstacles?.()
+    if (!raw || raw.length === 0) return -Infinity
+    if (raw !== this.airObsSrc) {
+      this.airObsSrc = raw
+      this.airObs = []
+      for (let i = 0; i < raw.length; i++) {
+        const o = raw[i]
+        if (o.groundOnly || !(o.radius > 0)) continue
+        const r = o.radius + 8
+        this.airObs.push({ x: o.x, z: o.z, r, r2: r * r, topY: o.topY })
+      }
+    }
+    const wrap = this.terrain.wrapSize, half = wrap ? wrap * 0.5 : Infinity
+    let top = -Infinity
+    for (let i = 0; i < this.airObs.length; i++) {
+      const o = this.airObs[i]
+      if (o.topY <= top) continue
+      let dx = o.x - x
+      if (wrap && (dx > half || dx < -half)) dx = nearestImage(o.x, x, wrap) - x
+      if (dx > o.r || dx < -o.r) continue
+      let dz = o.z - z
+      if (wrap && (dz > half || dz < -half)) dz = nearestImage(o.z, z, wrap) - z
+      if (dz > o.r || dz < -o.r) continue
+      if (dx * dx + dz * dz <= o.r2) top = o.topY
+    }
+    return top
+  }
+
+  /** True if terrain, liquid, or an airborne static obstacle at `(x, z)` exceeds `ceiling`. */
   private surfaceAbove(x: number, z: number, ceiling: number): boolean {
     const ground = this.terrain.heightAt(x, z)
     if (ground > ceiling) return true
+    if (this.pilot.profile.flies && this.airObstacleTopAt(x, z) > ceiling) return true
     if (this.pilot.profile.liquid === 'blocked') return false
     if (this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z)) return false
     const liquid = this.terrain.liquidHeightAt?.(x, z)
