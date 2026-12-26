@@ -1308,7 +1308,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const tG = hRes.xyz as N
     const aShare = hRes.w as N
     const hazeAmount = float(3).sub(tG.x.add(tG.y).add(tG.z)).toVar() as N
-    const hasH = hazeAmount.greaterThan(0).toVar() as N
+    const hasH = hazeAmount.greaterThan(0) as N
     // When height haze is the only air, it bounds the veil's opacity. Even far away,
     // a barely visible haze tail cannot introduce a visible veil edge.
     const hazeLimit = max(hazeAmount.div(3), float(0))
@@ -1316,7 +1316,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const dir = vec3(0, 1, 0).toVar() as N
     const placeVal = (sun?.placeFn ? float(1) : (sun?.place ?? float(1))).toVar() as N
     const hasAirBase = sun ? hasH.or(aerialOn) : hasH
-    const hasAir = (allowValleyMist ? hasAirBase.or(valleyMistU.x.greaterThan(1e-6)) : hasAirBase).toVar() as N
+    const hasAir = allowValleyMist ? hasAirBase.or(valleyMistU.x.greaterThan(1e-6)) : hasAirBase
     const fCol = vec3(0).toVar() as N
     const skyHorizonCol = vec3(0).toVar() as N
     const separateOpenSky = Boolean(sun?.baseColorFn || sun?.floorFn)

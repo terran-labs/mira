@@ -22,7 +22,7 @@ import {
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
-import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
+import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
 import { isSelfLit } from './selfLit'
@@ -317,11 +317,12 @@ class SharedFogScaleNode extends ThreeNode {
   constructor(private readonly world: N, private readonly distance: N, private readonly outdoor: N) { super() }
   override getNodeType(): string { return 'float' }
   override setup(builder: NodeBuilder): ThreeNode {
-    // The wall can be dark behind a long column of sunlit air (#1360).
-    // Keep the wall's access for short and sheltered views, and for the
-    // surface lighting and minimum below. Only the air gets this lift.
-    const front = this.outdoor.mul(smoothstep(CAVE_FOG_NEAR, CAVE_FOG_FAR, this.distance))
-    const access = max(caveAccessHere(builder, this.world), front)
+    // A long view from the threshold can be almost entirely underground.
+    // Subtract the covered passage (stored negative) before restoring haze
+    // in front of the hill. The rock and fog floor still use sky access alone.
+    const sample = caveSampleHere(builder, this.world)
+    const front = this.outdoor.mul(smoothstep(CAVE_FOG_NEAR, CAVE_FOG_FAR, this.distance.add(sample.y)))
+    const access = max(sample.x, front)
     const cached = sharedTerminatorByBuilder.get(builder)
     if (cached && cached.world === this.world) return (cached.terms.w as N).mul(access) as ThreeNode
     return (fogScaleAtFn(this.world.xz, terminatorU.frame, terminatorU.sun, terminatorU.ambient, terminatorU.shape) as N).mul(access) as ThreeNode
@@ -408,13 +409,16 @@ const litWorld = (builder: NodeBuilder): N => ((builder.context as { positionWor
  * along a cave's passage from its nearest opening. Built once per shader and shared by the sky
  * light, the sky reflection, the night's starlight key and the fog, like the terminator's terms.
  */
-const accessByBuilder = new WeakMap<NodeBuilder, { world: N; access: N }>()
-function caveAccessHere(builder: NodeBuilder, world: N): N {
+const accessByBuilder = new WeakMap<NodeBuilder, { world: N; sample: N }>()
+function caveSampleHere(builder: NodeBuilder, world: N): N {
   const cached = accessByBuilder.get(builder)
-  if (cached && cached.world === world) return cached.access
-  const access = (caveSkyAccess(world) as N).toVar()
-  accessByBuilder.set(builder, { world, access })
-  return access
+  if (cached && cached.world === world) return cached.sample
+  const sample = caveSkySample(world).toVar()
+  accessByBuilder.set(builder, { world, sample })
+  return sample
+}
+function caveAccessHere(builder: NodeBuilder, world: N): N {
+  return caveSampleHere(builder, world).x
 }
 
 /** A world light's colour under the dim-light rule (#1156, dimLight.ts); unchanged by day and on vehicles, water and glass. */

@@ -58,21 +58,28 @@ describe('air in front of a cave (#1360)', () => {
 
   it('keeps the same column of sunlit haze across the distant opening and hillside', () => {
     // The Desert portal on 645987 is about 187 m from the reported camera.
-    for (const metres of [187, 300]) {
-      expect(caveFogAccess(1, wall, metres)).toBeCloseTo(caveFogAccess(1, 1, metres))
-      expect(caveFogAccess(1, 1, metres)).toBe(1)
+    for (const metres of [187, 290]) {
+      const hillside = caveFogAccess(1, 1, metres, 0)
+      expect(caveFogAccess(1, access(10), metres + 10, 10)).toBeCloseTo(hillside)
+      expect(caveFogAccess(1, wall, metres + 75, 75)).toBeCloseTo(hillside)
+      expect(hillside).toBe(1)
     }
   })
 
   it('retains the shadow close to the entrance', () => {
-    for (const d of [5, 10, 15]) expect(caveFogAccess(1, access(d), d)).toBe(access(d))
+    for (const d of [5, 10, 15]) expect(caveFogAccess(1, access(d), d, d)).toBe(access(d))
+  })
+
+  it('keeps a long tunnel dark when looking down it from just outside', () => {
+    // At the Desert entrance the right passage is visible far past the lip.
+    for (const outside of [5, 10, 15]) expect(caveFogAccess(1, wall, outside + 75, 75)).toBe(wall)
   })
 
   it('does not add outdoor sky to a deep view between two cave walls', () => {
     for (const d of [30, 80, 300]) {
-      expect(caveFogAccess(access(55), wall, d)).toBe(wall)
-      expect(caveFogAccess(0, 0, d)).toBe(0)
-      expect(caveFogAccess(0, 1, d)).toBe(1)
+      expect(caveFogAccess(access(55), wall, d, 75)).toBe(wall)
+      expect(caveFogAccess(0, 0, d, 75)).toBe(0)
+      expect(caveFogAccess(0, 1, d, 0)).toBe(1)
     }
   })
 })
