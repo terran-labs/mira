@@ -17,6 +17,8 @@ export class ClipmapCuts {
   private length = 0
   private count = 0
   private cut?: BufferAttribute
+  private columns = new Int32Array(2 * APRON_ANCHOR + 1)
+  private rows = new Int32Array(2 * APRON_ANCHOR + 1)
 
   place(geometry: BufferGeometry, lattice: ReturnType<typeof createClipmapLattice>, data: TerrainData,
     cells: Uint8Array | null, x: number, z: number, step: number, span: number, first: number, length: number) {
@@ -34,12 +36,19 @@ export class ClipmapCuts {
       this.first = first; this.length = length
       const n = data.resolution - 1, half = data.size / 2, cell = data.cell
       const src = lattice.index.array, grid = lattice.grid
+      // Wrap once per row and column, not twice for every quad on a moving ring.
+      for (let u = -APRON_ANCHOR; u <= APRON_ANCHOR; u++) {
+        const ix = Math.floor((x + half + u * step) / cell)
+        const iz = Math.floor((z + half + u * step) / cell)
+        this.columns[u + APRON_ANCHOR] = (ix % n + n) % n
+        this.rows[u + APRON_ANCHOR] = (iz % n + n) % n
+      }
       const end = first + length
       let start = first, written = 0
       for (let i = first; i < end; i += 6) {
         const a = src[i]
-        const ix = ((Math.floor((x + half + grid.getX(a) * step) / cell) % n) + n) % n
-        const iz = ((Math.floor((z + half + grid.getZ(a) * step) / cell) % n) + n) % n
+        const ix = this.columns[grid.getX(a) + APRON_ANCHOR]
+        const iz = this.rows[grid.getZ(a) + APRON_ANCHOR]
         if (!cells[iz * n + ix]) continue
         // Odd vertices move only within their aligned two-step parent. Up to native
         // spacing it fits one cell. Above that, keep the whole parent unless all four
@@ -49,7 +58,7 @@ export class ClipmapCuts {
           if (!(cells[p] && cells[p + 1] && cells[p + n] && cells[p + n + 1])) continue
         }
         // Allocate once on the first cut. Copy uninterrupted runs in original draw order.
-        this.cut ??= new BufferAttribute(new Uint16Array(24 * APRON_ANCHOR ** 2), 1)
+        this.cut ??= new BufferAttribute(new Uint16Array(lattice.rings.get(APRON_ANCHOR)![4].count), 1)
         if (start < i) this.cut.array.set(src.subarray(start, i), written)
         written += i - start
         start = i + 6

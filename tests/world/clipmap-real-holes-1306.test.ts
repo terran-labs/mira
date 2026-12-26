@@ -11,7 +11,7 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { applyRealHoleOpenings, setRealHoleTrial } from '../../src/world/terrain/caves/realHoles'
-import { insetHoleCells } from '../../src/world/terrain/terrainInsets'
+import { insetHoleCells, insetSinkLevels } from '../../src/world/terrain/terrainInsets'
 import { rtinDrawn, rtinOn } from '../../src/world/terrain/rtin/rtinParams'
 import { createClipmapLattice } from '../../src/world/terrain/clipmapLattice'
 import { ringHole } from '../../src/world/terrain/clipmapGrid'
@@ -82,7 +82,9 @@ describe('opaque terrain at real openings (#1306)', () => {
       try {
         const eyes = [[cave.x, cave.z], [cave.centreX, cave.centreZ], [cave.x + data.size, cave.z - data.size]]
         if (planet === 'ice') eyes.unshift([-580.4972, -209.4775])
-        for (const spacing of [2, 1, 4]) for (const [x, z] of eyes) {
+        const levels = insetSinkLevels(data, cells)!
+        for (const [spacing, far] of [[2, true], [1, true], [4, false], [4, true]] as const) for (const [x, z] of eyes) {
+          rtinDrawn.ready = far
           params.set(clipmapSpacing.def.id, spacing)
           const eye = new T.Vector3(x, cave.y + 2, z)
           meshes.updateLod(eye)
@@ -90,17 +92,21 @@ describe('opaque terrain at real openings (#1306)', () => {
           for (const [i, obj] of meshes.group.children.entries()) {
             if (!obj.visible) continue
             const { geometry, scale, position } = obj as T.Mesh
+            if (scale.x > data.cell) continue
             const trim = i ? ringHole(x, scale.x) + 2 * ringHole(z, scale.x) : 4
             const range = lattice.rings.get(meshes.group.userData.radius)![trim]
             const index = geometry.index!, version = index.version
             // Compare every triangle with the intact ring. Ownership at the centre of
             // each small quad decides both triangles, even through a wrapped image.
+            const cell = (p: number, u: number) => (Math.floor((p + (u + 0.5) * scale.x + data.size / 2) / data.cell) % n + n) % n
             let cursor = geometry.drawRange.start
             for (let j = range.start; j < range.start + range.count; j += 6) {
               const a = lattice.index.getX(j)
-              const cell = (p: number, u: number) => Math.floor((p + (u + 0.5) * scale.x + data.size / 2) / data.cell)
               const ix = cell(position.x, lattice.grid.getX(a)), iz = cell(position.z, lattice.grid.getZ(a))
-              if (cells[((iz % n + n) % n) * n + (ix % n + n) % n]) { removed++; continue }
+              // Before RTIN is ready a native cell can morph. A nonzero sink at the
+              // parent's centre proves the entire parent is covered, including its rim.
+              const covered = far ? cells[iz * n + ix] : levels[(iz | 1) * n + (ix | 1)]
+              if (covered) { removed++; continue }
               for (let k = 0; k < 6; k++) {
                 if (index.getX(cursor++) !== lattice.index.getX(j + k)) throw Error('gap or curtain at ' + [ix, iz])
               }

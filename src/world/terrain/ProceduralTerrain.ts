@@ -1431,8 +1431,6 @@ export class ProceduralTerrain implements Terrain {
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
-    if (this.clip) {
-    }
     stage(ready ? 'adopt worker heights' : 'generate')
     const colliderStart = longFrames.start()
     try {
