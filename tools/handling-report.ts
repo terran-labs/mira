@@ -17,6 +17,8 @@
  * 400 m/s is Rapier's own limit (0.21; a bare body set to 450 m/s reads 400.00 after a step), not
  * any vehicle's: a top speed of exactly 400.0 means the vehicle reached the physics cap.
  */
+import { realpathSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import * as THREE from 'three/webgpu'
 import { applyChannelDefaults, params } from '../shared/params'
 import type { HandlingPreset } from '../shared/presets'
@@ -44,14 +46,67 @@ import { CYBER_CONFIG } from '../src/vehicles/cyber/params'
 import { Omega } from '../src/vehicles/omega/Omega'
 import { OMEGA_BUILDS } from '../src/vehicles/omega/omegaChassis'
 import { makeBed } from '../tests/vehicles/harness'
+import {
+  CYBER_DRIFT_BUILDS,
+  DRIFT_CRUISE_SPEED,
+  DRIFT_HOLD_SEC,
+  HOVER_DRIFT_TAP_SEC,
+  OMEGA_DRIFT_BUILDS,
+  buggyDriftBuild,
+  hovercraftDriftBuild,
+  runDrift,
+  type DriftResult,
+} from '../tests/vehicles2/driftScenarios'
 
 /** One measured figure. `null` means the event never happened in the scenario's window. */
-interface Figure { label: string; unit: string; value: number | null }
+export interface Figure { label: string; unit: string; value: number | null }
 interface Summary { topSpeed: number | null; toTop: number | null; brakeDistance: number | null; turnRadius: number | null }
 interface VehicleReport { summary: Summary; detail: Figure[] }
 
 const finite = (x: number) => (Number.isFinite(x) ? x : null)
 const fig = (label: string, unit: string, value: number): Figure => ({ label, unit, value: finite(value) })
+
+/** Four e-brake drift figures reported per vehicle and build (#1145). */
+export function driftFigures(prefix: string, r: DriftResult): Figure[] {
+  return [
+    fig(`${prefix}: turned while held`, 'deg', r.relYaw),
+    fig(`${prefix}: greatest slip`, 'deg', r.maxSlip),
+    fig(`${prefix}: slip after release`, 'deg', r.endSlip),
+    fig(`${prefix}: speed after release`, 'm/s', r.endSpeed),
+  ]
+}
+
+export async function buggyDriftFigures(): Promise<Figure[]> {
+  const r = await at(() => runDrift(buggyDriftBuild, DRIFT_CRUISE_SPEED, DRIFT_HOLD_SEC))
+  return driftFigures(`E-brake drift at ${DRIFT_CRUISE_SPEED} m/s (${DRIFT_HOLD_SEC} s hold)`, r)
+}
+
+export async function hovercraftDriftFigures(): Promise<Figure[]> {
+  const out: Figure[] = []
+  for (const [holdSec, kind] of [[HOVER_DRIFT_TAP_SEC, 'tap'], [DRIFT_HOLD_SEC, 'hold']] as const) {
+    const r = await at(() => runDrift(hovercraftDriftBuild, DRIFT_CRUISE_SPEED, holdSec))
+    out.push(...driftFigures(`E-brake drift at ${DRIFT_CRUISE_SPEED} m/s (${holdSec} s ${kind})`, r))
+  }
+  return out
+}
+
+export async function cyberDriftFigures(): Promise<Figure[]> {
+  const out: Figure[] = []
+  for (const b of CYBER_DRIFT_BUILDS) {
+    const r = await at(() => runDrift(b.build, DRIFT_CRUISE_SPEED, DRIFT_HOLD_SEC))
+    out.push(...driftFigures(`${b.name}, e-brake drift at ${DRIFT_CRUISE_SPEED} m/s (${DRIFT_HOLD_SEC} s hold)`, r))
+  }
+  return out
+}
+
+export async function omegaDriftFigures(): Promise<Figure[]> {
+  const out: Figure[] = []
+  for (const b of OMEGA_DRIFT_BUILDS) {
+    const r = await at(() => runDrift(b.build, DRIFT_CRUISE_SPEED, DRIFT_HOLD_SEC))
+    out.push(...driftFigures(`${b.name}, e-brake drift at ${DRIFT_CRUISE_SPEED} m/s (${DRIFT_HOLD_SEC} s hold)`, r))
+  }
+  return out
+}
 
 /** The speed a trace settles at, and the seconds to reach 95% of it (null if it never settles). */
 const settle = (trace: number[], dt: number) => {
@@ -183,6 +238,8 @@ async function miraBuggy(): Promise<VehicleReport> {
     const r = await at(() => buggy.handbrakeTurn(v, 0.5, 1, shift))
     detail.push(fig(`Half lock, full throttle, ${name}, 1.5 s at ${v} m/s: course change`, 'deg', r.course), fig(`Half lock, full throttle, ${name}, 1.5 s at ${v} m/s: largest slide angle`, 'deg', r.worstSlip), fig(`Half lock, full throttle, ${name}, 1.5 s at ${v} m/s: speed kept`, '', r.kept))
   }
+  // E-brake drift at 28 m/s (tests/vehicles2/driftScenarios.ts, #1145).
+  detail.push(...(await buggyDriftFigures()))
   const flick = await at(() => buggy.flick(45))
   detail.push(fig('Flick left-right at 45 m/s: largest slide angle', 'deg', flick.worstSlip), fig('Flick left-right at 45 m/s: slide angle 2 s after letting go', 'deg', flick.endSlip))
   detail.push(fig('In the air yawed 30 deg at 30 m/s: nose turned toward travel in 1 s', 'deg', await at(() => buggy.airStraighten())))
@@ -814,6 +871,7 @@ async function hovercraftReport(): Promise<VehicleReport> {
   detail.push(fig('Off a 42 m cliff with tumble onto 18 deg slope: least upright in fall', '', sloped.least))
   detail.push(fig('Off a 42 m cliff with tumble onto 18 deg slope: alignment on touchdown (up · normal)', '', sloped.touchdownAlign))
   detail.push(fig('Off a 42 m cliff with tumble onto 18 deg slope: alignment after 8 s (up · normal)', '', sloped.settledAlign))
+  detail.push(...(await hovercraftDriftFigures()))
   return { summary: { ...NO_SUMMARY, topSpeed: finite(top.top), toTop: finite(top.toTop) }, detail }
 }
 
@@ -927,6 +985,7 @@ const cyberReport = wheeledTruckReport(
     return [
       fig('Cold-gas thruster peak launch height (single Space burn)', 'm', launch),
       fig('Leviathan 6x6 top speed on flat', 'm/s', leviTop),
+      ...(await cyberDriftFigures()),
     ]
   },
 )
@@ -979,6 +1038,7 @@ const omegaReport = wheeledTruckReport(
       fig('Least upright at full lock at top speed (1 level)', '', topLockUp),
       fig('Crab steer diagonal angle (W + E, 3 s)', 'deg', crab),
       fig('Omega 6x6 top speed on flat', 'm/s', sixTop),
+      ...(await omegaDriftFigures()),
     ]
   },
 )
@@ -986,7 +1046,7 @@ const omegaReport = wheeledTruckReport(
 const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: readonly HandlingPreset[]; how: string }> = {
   buggy: {
     run: miraBuggy, presets: BUGGY_PRESETS,
-    how: 'Top speed: full throttle on the flat. Braking: from 25 m/s. Turn radius: full lock at 15 m/s.',
+    how: 'Top speed: full throttle on the flat. Braking: from 25 m/s. Turn radius: full lock at 15 m/s. E-brake drift: full lock, brakes and throttle from 28 m/s for 0.8 s, then 1.5 s release (tests/vehicles2/driftScenarios.ts).',
   },
   'buggy liquids': {
     run: async () => ({ summary: NO_SUMMARY, detail: await liquids('buggy') }), presets: [BUGGY_PRESETS[0]],
@@ -994,7 +1054,7 @@ const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: rea
   },
   hovercraft: {
     run: hovercraftReport, presets: HOVER_PRESETS,
-    how: 'Top speed: full throttle from rest on the flat. Pitch: full throttle from rest, then full brakes from 30 m/s. Rolling ground: bumps up to 0.6 m. Circle: steering for a point 12 m ahead on a 40 m radius. Climbing: full throttle from rest up a straight ramp for 40 s. Cliff: off a 30 m drop, throttle off at the edge. Braking distance and turn radius are not measured yet.',
+    how: 'Top speed: full throttle from rest on the flat. Pitch: full throttle from rest, then full brakes from 30 m/s. Rolling ground: bumps up to 0.6 m. Circle: steering for a point 12 m ahead on a 40 m radius. Climbing: full throttle from rest up a straight ramp for 40 s. Cliff: off a 30 m drop, throttle off at the edge. E-brake drift: full lock, brakes and throttle from 28 m/s (0.4 s tap and 0.8 s hold), then 1.5 s release (tests/vehicles2/driftScenarios.ts). Braking distance and turn radius are not measured yet.',
   },
   'hovercraft liquids': {
     run: async () => ({ summary: NO_SUMMARY, detail: await liquids('hovercraft') }), presets: [{ name: 'default', description: '', values: {} }],
@@ -1022,57 +1082,63 @@ const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: rea
   },
   cyber: {
     run: cyberReport, presets: TRUCK_DEFAULT_PRESET,
-    how: 'Cyber Standard 4x4 (plus cold-gas launch height on Space and Leviathan 6x6 top speed). Top speed: full throttle on the flat. Braking: from 25 m/s. Turn radius: full lock at 15 m/s.',
+    how: 'Cyber Standard 4x4 (plus cold-gas launch height on Space, Leviathan 6x6 top speed, and 28 m/s e-brake drift across Standard, Behemoth, Tracks and Leviathan 6x6 via tests/vehicles2/driftScenarios.ts). Top speed: full throttle on the flat. Braking: from 25 m/s. Turn radius: full lock at 15 m/s.',
   },
   omega: {
     run: omegaReport, presets: TRUCK_DEFAULT_PRESET,
-    how: 'Omega Stock 4x4 (plus Q/E crab-steer diagonal angle and 6x6 top speed). Top speed: full throttle on the flat. Braking: from 25 m/s. Turn radius: full lock at 15 m/s.',
+    how: 'Omega Standard 4x4 (plus Q/E crab-steer diagonal angle, 6x6 top speed, and 28 m/s e-brake drift across Standard, Behemoth, Tracks and Leviathan 6x6 via tests/vehicles2/driftScenarios.ts). Top speed: full throttle on the flat. Braking: from 25 m/s. Turn radius: full lock at 15 m/s.',
   },
 }
 
 const NO_SUMMARY: Summary = { topSpeed: null, toTop: null, brakeDistance: null, turnRadius: null }
 const num = (x: number | null, digits = 1) => (x === null ? 'never' : x.toFixed(digits))
 
-if (process.argv.includes('--beta')) applyChannelDefaults('beta')
-await initPhysics()
-/** Per vehicle, per preset name. */
-const results: Record<string, Record<string, VehicleReport>> = {}
-const tyresOnly = process.argv.includes('--tyres')
-/** --only <name>: just that entry of `vehicles` (for example --only 'water skipping'). */
-const onlyAt = process.argv.indexOf('--only'), only = onlyAt >= 0 ? process.argv[onlyAt + 1] : null
-for (const [name, v] of Object.entries(vehicles)) {
-  if (tyresOnly) break
-  if (only && name !== only) continue
-  results[name] = {}
-  for (const p of v.presets) { preset = p; results[name][p.name] = await v.run() }
-  preset = undefined
-}
-const tyres = only ? {} : await buggyTyreSizes()
+async function main() {
+  if (process.argv.includes('--beta')) applyChannelDefaults('beta')
+  await initPhysics()
+  /** Per vehicle, per preset name. */
+  const results: Record<string, Record<string, VehicleReport>> = {}
+  const tyresOnly = process.argv.includes('--tyres')
+  /** --only <name>: just that entry of `vehicles` (for example --only 'water skipping'). */
+  const onlyAt = process.argv.indexOf('--only'), only = onlyAt >= 0 ? process.argv[onlyAt + 1] : null
+  for (const [name, v] of Object.entries(vehicles)) {
+    if (tyresOnly) break
+    if (only && name !== only) continue
+    results[name] = {}
+    for (const p of v.presets) { preset = p; results[name][p.name] = await v.run() }
+    preset = undefined
+  }
+  const tyres = only ? {} : await buggyTyreSizes()
 
-if (process.argv.includes('--json')) {
-  console.log(JSON.stringify({ ...results, buggyTyreSizes: tyres }, null, 2))
-} else {
-  const out = [
-    '# Handling report',
-    '',
-    // Measured on 26 November 2026: a bare Rapier body with no game code, set to 450 m/s, reads
-    // 400.00 after one step. The cap is in Rapier 0.21's solver; its JS bindings expose no setting.
-    'Speeds cannot exceed 400 m/s: Rapier 0.21 holds every rigid body there (measured on a bare body; no setting is exposed). A top speed of exactly 400.0 is that cap, not the vehicle.',
-    '',
-    '| Vehicle | Preset | Top speed (m/s) | To 95% of top (s) | Braking distance (m) | Turn radius (m) |',
-    '| --- | --- | ---: | ---: | ---: | ---: |',
-  ]
-  for (const [name, byPreset] of Object.entries(results)) for (const [p, r] of Object.entries(byPreset)) {
-    out.push(`| ${name} | ${p} | ${num(r.summary.topSpeed)} | ${num(r.summary.toTop)} | ${num(r.summary.brakeDistance)} | ${num(r.summary.turnRadius)} |`)
+  if (process.argv.includes('--json')) {
+    console.log(JSON.stringify({ ...results, buggyTyreSizes: tyres }, null, 2))
+  } else {
+    const out = [
+      '# Handling report',
+      '',
+      // Measured on 26 November 2026: a bare Rapier body with no game code, set to 450 m/s, reads
+      // 400.00 after one step. The cap is in Rapier 0.21's solver; its JS bindings expose no setting.
+      'Speeds cannot exceed 400 m/s: Rapier 0.21 holds every rigid body there (measured on a bare body; no setting is exposed). A top speed of exactly 400.0 is that cap, not the vehicle.',
+      '',
+      '| Vehicle | Preset | Top speed (m/s) | To 95% of top (s) | Braking distance (m) | Turn radius (m) |',
+      '| --- | --- | ---: | ---: | ---: | ---: |',
+    ]
+    for (const [name, byPreset] of Object.entries(results)) for (const [p, r] of Object.entries(byPreset)) {
+      out.push(`| ${name} | ${p} | ${num(r.summary.topSpeed)} | ${num(r.summary.toTop)} | ${num(r.summary.brakeDistance)} | ${num(r.summary.turnRadius)} |`)
+    }
+    for (const [name, byPreset] of Object.entries(results)) {
+      const names = Object.keys(byPreset), first = byPreset[names[0]]
+      out.push('', `## ${name}`, '', vehicles[name].how, '', `| Figure | Unit | ${names.join(' | ')} |`, `| --- | --- | ${names.map(() => '---:').join(' | ')} |`)
+      first.detail.forEach((f, i) => out.push(`| ${f.label} | ${f.unit} | ${names.map((p) => num(byPreset[p].detail[i].value, 2)).join(' | ')} |`))
+    }
+    const sizes = Object.keys(tyres), rows = tyres[sizes[0]] ?? []
+    if (sizes.length) out.push('', '## buggy, tyre size', '', 'Default preset at each tyre size (buggy.tyreSize). Least upright: 1 level, 0 on its side, below 0 rolled over.', '',
+      `| Figure | Unit | ${sizes.map((k) => `Size ${k}`).join(' | ')} |`, `| --- | --- | ${sizes.map(() => '---:').join(' | ')} |`)
+    if (sizes.length) rows.forEach((f, i) => out.push(`| ${f.label} | ${f.unit} | ${sizes.map((k) => num(tyres[k][i].value, 2)).join(' | ')} |`))
+    console.log(out.join('\n'))
   }
-  for (const [name, byPreset] of Object.entries(results)) {
-    const names = Object.keys(byPreset), first = byPreset[names[0]]
-    out.push('', `## ${name}`, '', vehicles[name].how, '', `| Figure | Unit | ${names.join(' | ')} |`, `| --- | --- | ${names.map(() => '---:').join(' | ')} |`)
-    first.detail.forEach((f, i) => out.push(`| ${f.label} | ${f.unit} | ${names.map((p) => num(byPreset[p].detail[i].value, 2)).join(' | ')} |`))
-  }
-  const sizes = Object.keys(tyres), rows = tyres[sizes[0]] ?? []
-  if (sizes.length) out.push('', '## buggy, tyre size', '', 'Default preset at each tyre size (buggy.tyreSize). Least upright: 1 level, 0 on its side, below 0 rolled over.', '',
-    `| Figure | Unit | ${sizes.map((k) => `Size ${k}`).join(' | ')} |`, `| --- | --- | ${sizes.map(() => '---:').join(' | ')} |`)
-  if (sizes.length) rows.forEach((f, i) => out.push(`| ${f.label} | ${f.unit} | ${sizes.map((k) => num(tyres[k][i].value, 2)).join(' | ')} |`))
-  console.log(out.join('\n'))
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  await main()
 }
