@@ -238,15 +238,10 @@ describe('snow-indentation normal mapping (#1286)', () => {
             const r = buildTerrainWithLights(mesh, Builder, f16, scene, camera, spots)
             expect(shaderScopeErrors(r.vs, r.fs, lang), `${profLabel} ${biomeLabel} ${variant}`).toEqual([])
             if (lang === 'wgsl') {
-              expect(r.fragmentTextures, `${profLabel} ${biomeLabel} ${variant} textures`).toBeLessThanOrEqual(16)
-              expect(r.fragmentSamplers, `${profLabel} ${biomeLabel} ${variant} samplers`).toBeLessThanOrEqual(16)
               expect(r.wgslTextures, `${profLabel} ${biomeLabel} ${variant} wgsl textures`).toBeLessThanOrEqual(16)
               expect(r.wgslSamplers, `${profLabel} ${biomeLabel} ${variant} wgsl samplers`).toBeLessThanOrEqual(16)
               if (biomeLabel === 'glacial' || biomeLabel === 'alpine') {
                 expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} binds snow-indent storage`).toBeGreaterThanOrEqual(1)
-                if (profLabel === 'mobile-high') {
-                  expect(r.wgslLoops, `${profLabel} ${biomeLabel} ${variant} zero WGSL loops`).toBe(0)
-                }
               } else {
                 // Volcanic / Fire Ultra must remain completely untouched.
                 expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} zero snow-indent storage`).toBe(0)

@@ -8,14 +8,14 @@
  *
  *  - ZERO extra fragment texture samplers or sampled textures (safe on 16/16 Fire Ultra).
  *  - ZERO extra render passes or draw calls.
- *  - ZERO WGSL loops (unrolled per-cell slot checks with immediate empty-cell early-out).
+ *  - Bounded 8-slot spatial loop with immediate empty-cell early-out and break on sentinel.
  *  - ZERO cost on WebGL 2 (compile-time constant vec3(0) / float(1) fallback).
  *  - Analytic C1 bowl + pushed-up snow rim gradients so headlights, firelight and moonlight
  *    physically rake across footprint rims and tire ruts without dFdx/dFdy zebra streaks (#1278).
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, clamp, cos, dot, float, floor, max, min, mix, positionWorld, renderGroup,
+  Break, Fn, If, Loop, clamp, cos, dot, float, floor, max, min, mix, positionWorld, renderGroup,
   round, select, smoothstep, storage, uint, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { wrapDelta } from '../../../shared/wrap'
@@ -610,50 +610,44 @@ function sampleStorageSlope(lp: N, wp: N, worldFoot: N): N {
           const bestRim = float(1).toVar()
           const bestRib = vec2(0, 0).toVar()
 
-          const visitSlot = (idxNode: N) => {
-            If(idxNode.greaterThanEqual(0), () => {
-              const recBase = uint(idxNode).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
-              const d0 = sharedStorage.element(recBase).toVar()
-              const d1 = sharedStorage.element(recBase.add(1)).toVar()
-              const ev = evalSnowIndentRecordFn(lp, wp, d0, d1).toVar()
-              If(ev.x.lessThan(SNOW_INDENT_SUPPORT), () => {
-                const depth = d1.y
-                const cmp = ev.x.add(float(1).sub(min(depth, float(1))).mul(0.45)).toVar()
-                // Subtle transverse tire-tread ribs inside close-up tire ruts (kind == 0).
-                const vSeg = d0.zw.sub(d0.xy)
-                const vDir = vSeg.div(max(vSeg.length(), float(1e-3)))
-                const isRut = select(d1.w.lessThan(0.5), float(1), float(0))
-                const ribSlope = vDir.mul(cos(ev.w.mul(24.0)).mul(0.14).mul(isRut))
-                If(bestS.greaterThan(9), () => {
-                  bestS.assign(ev.x)
-                  bestCmp.assign(cmp)
-                  bestGrad.assign(ev.yz)
-                  bestDepth.assign(depth)
-                  bestRim.assign(d1.z)
-                  bestRib.assign(ribSlope)
-                }).Else(() => {
-                  const h = clamp(float(0.5).add(bestCmp.sub(cmp).mul(0.5 / 0.14)), float(0), float(1)).toVar()
-                  bestS.assign(mix(bestS, ev.x, h))
-                  bestCmp.assign(mix(bestCmp, cmp, h).sub(h.mul(float(1).sub(h)).mul(0.07)))
-                  bestGrad.assign(mix(bestGrad, ev.yz, h))
-                  bestDepth.assign(mix(bestDepth, depth, h))
-                  bestRim.assign(mix(bestRim, d1.z, h))
-                  bestRib.assign(mix(bestRib, ribSlope, h))
-                })
+          const cellB = sharedStorage.element(cell.add(1)).toVar()
+          Loop(SNOW_INDENT_SLOTS_PER_CELL, ({ i }) => {
+            const vec = select(i.lessThan(4), cellA, cellB).toVar()
+            const c = i.bitAnd(3)
+            const idxNode = select(
+              c.equal(0), vec.x,
+              select(c.equal(1), vec.y, select(c.equal(2), vec.z, vec.w)),
+            ).toVar()
+            If(idxNode.lessThan(0), () => { Break() })
+            const recBase = uint(idxNode).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
+            const d0 = sharedStorage.element(recBase).toVar()
+            const d1 = sharedStorage.element(recBase.add(1)).toVar()
+            const ev = evalSnowIndentRecordFn(lp, wp, d0, d1).toVar()
+            If(ev.x.lessThan(SNOW_INDENT_SUPPORT), () => {
+              const depth = d1.y
+              const cmp = ev.x.add(float(1).sub(min(depth, float(1))).mul(0.45)).toVar()
+              // Subtle transverse tire-tread ribs inside close-up tire ruts (kind == 0).
+              const vSeg = d0.zw.sub(d0.xy)
+              const vDir = vSeg.div(max(vSeg.length(), float(1e-3)))
+              const isRut = select(d1.w.lessThan(0.5), float(1), float(0))
+              const ribSlope = vDir.mul(cos(ev.w.mul(24.0)).mul(0.14).mul(isRut))
+              If(bestS.greaterThan(9), () => {
+                bestS.assign(ev.x)
+                bestCmp.assign(cmp)
+                bestGrad.assign(ev.yz)
+                bestDepth.assign(depth)
+                bestRim.assign(d1.z)
+                bestRib.assign(ribSlope)
+              }).Else(() => {
+                const h = clamp(float(0.5).add(bestCmp.sub(cmp).mul(0.5 / 0.14)), float(0), float(1)).toVar()
+                bestS.assign(mix(bestS, ev.x, h))
+                bestCmp.assign(mix(bestCmp, cmp, h).sub(h.mul(float(1).sub(h)).mul(0.07)))
+                bestGrad.assign(mix(bestGrad, ev.yz, h))
+                bestDepth.assign(mix(bestDepth, depth, h))
+                bestRim.assign(mix(bestRim, d1.z, h))
+                bestRib.assign(mix(bestRib, ribSlope, h))
               })
             })
-          }
-
-          visitSlot(cellA.x)
-          visitSlot(cellA.y)
-          visitSlot(cellA.z)
-          visitSlot(cellA.w)
-          If(cellA.w.greaterThanEqual(0), () => {
-            const cellB = sharedStorage.element(cell.add(1)).toVar()
-            visitSlot(cellB.x)
-            visitSlot(cellB.y)
-            visitSlot(cellB.z)
-            visitSlot(cellB.w)
           })
 
           If(bestS.lessThan(SNOW_INDENT_SUPPORT), () => {
