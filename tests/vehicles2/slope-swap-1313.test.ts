@@ -8,6 +8,7 @@ import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
 import { harness } from './harness'
+import type { System } from '../../src/core/Game'
 
 beforeAll(initPhysics)
 
@@ -24,7 +25,11 @@ function bank(degrees: number) {
   markTerrainFloor(world.createCollider(RAPIER.ColliderDesc.cuboid(300, .5, 300).setRotation(slope)
     .setTranslation(-normal.x / 2, -normal.y / 2, -normal.z / 2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))))
   world.step()
-  Object.assign(game, { add() {}, remove() {} })
+  const systems = new Set<System>()
+  Object.assign(game, {
+    add(s: System) { systems.add(s); return s },
+    remove(s: System) { systems.delete(s) },
+  })
   const rey = new Rey(game, terrain, new T.Vector3(0, 1, 0))
   rey.isLocal = true
   const slot = new PlayerSlot(rey)
@@ -45,7 +50,13 @@ function bank(degrees: number) {
     slot.current.dispose()
     world.free()
   }
-  return { terrain, normal, step, stand, rey, swapper, materialize, presentation, dispose }
+  function frame() {
+    materialize.fixedUpdate(FIXED_DT)
+    step(slot.current)
+    materialize.postPhysics()
+    for (const s of systems) if (s !== slot.current) s.update?.(FIXED_DT, 1)
+  }
+  return { terrain, normal, step, stand, rey, swapper, materialize, presentation, dispose, frame, world }
 }
 
 const nose = (q: T.Quaternion) => new T.Vector3(0, 0, -1).applyQuaternion(q).setY(0).normalize()
@@ -102,6 +113,47 @@ describe('switching from Rey on a bank (#1313)', () => {
       const up = new T.Vector3(0, 1, 0).applyQuaternion(omega.object.quaternion)
       expect(up.dot(b.normal)).toBeCloseTo(1, 5)
     } finally { b.dispose() }
+  })
+
+  it.each(['omega', 'cyber'] as const)('keeps the arriving %s within reach on a dry bank (#1011)', async kind => {
+    for (const trunk of [false, true]) for (const heading of [Math.PI / 2, -Math.PI / 2, 0]) {
+      const b = bank(19)
+      try {
+        const truck = b.swapper.swap(kind)
+        if (truck instanceof Omega) {
+          const [base, delta] = await loadOmegaShape(0)
+          truck.mountSculpted(base, undefined, delta)
+        }
+        const pose = b.stand(heading)
+        if (trunk) {
+          // Put wood on the first door mark so a climb requires turning round.
+          const p = new T.Vector3(1.85, 0, 0).applyQuaternion(new T.Quaternion().copy(pose.rotation))
+          b.world.createCollider(RAPIER.ColliderDesc.cylinder(4, .35).setTranslation(p.x, 2, p.z)
+            .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+          b.world.step()
+        }
+        const next = b.swapper.swap(kind, 0, pose, b.presentation)
+        expect(next).toBe(truck)
+        const start = next.body.translation()
+        // Cyber and cross-slope arrivals use the ordinary switch without a climb.
+        const climb = next instanceof Omega && heading !== 0
+        if (climb) expect(next.boarding).toBe(true)
+        let travel = 0, climbing = 0
+        for (let i = 0; i < 6 / FIXED_DT; i++) {
+          b.frame()
+          const p = next.body.translation()
+          travel = Math.max(travel, Math.hypot(p.x - start.x, p.z - start.z))
+          if (next instanceof Omega && next.boarding && next.wheelsGrounded) climbing++
+        }
+        expect(travel, `trunk=${trunk}, heading=${heading}`).toBeLessThan(.25)
+        if (climb) {
+          // A cancelled transfer also clears boarding, but skips the climb itself.
+          expect(climbing * FIXED_DT).toBeGreaterThan(1)
+          expect(next.boarding).toBe(false)
+        }
+        expect(next.wheelsGrounded).toBe(next.getWaterWheels().length)
+      } finally { b.dispose() }
+    }
   })
 
   it('keeps airborne motion and ignores the normal of an overhead hill', () => {
