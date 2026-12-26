@@ -25,6 +25,7 @@ describe.each([['Standard', 0], ['Behemoth', 1]] as const)('Omega %s nose first 
   it.each([
     { speed: 20, fall: 18, nose: 25, bank: 0, tilt: 0 },
     { speed: 35, fall: 12, nose: 20, bank: 8, tilt: 0 },
+    { speed: 35, fall: 12, nose: 25, bank: 8, tilt: 0 },
     { speed: 27.5, fall: 12, nose: 15, bank: 16, tilt: 0 },
     { speed: 35, fall: 6, nose: 10, bank: 24, tilt: 0 },
     { speed: 27.5, fall: 12, nose: 10, bank: 30, tilt: 0 },
@@ -54,7 +55,12 @@ describe.each([['Standard', 0], ['Behemoth', 1]] as const)('Omega %s nose first 
         if (hit < 0 && v.wheelsGrounded) hit = i
         if (hit >= 0 && i - hit === Math.round(.3 / FIXED_DT)) {
           const velocity = v.body.linvel()
-          expect(-velocity.z * Math.cos(angle) + velocity.y * Math.sin(angle)).toBeGreaterThan(0)
+          // A glancing impact that costs more speed along the bank than the
+          // truck carried into it is a snag, even when the truck stays upright.
+          const along = speed * Math.cos(angle) - fall * Math.sin(angle)
+          const into = speed * Math.sin(angle) + fall * Math.cos(angle)
+          const rolling = -velocity.z * Math.cos(angle) + velocity.y * Math.sin(angle)
+          expect(rolling).toBeGreaterThan(Math.max(0, along - into))
         }
       }
       expect(hit).toBeGreaterThan(0)
