@@ -670,11 +670,11 @@ function* multiLakeShoreBoulderSteps(
     if (!lake) {
       // Shoulder blocks sit back from the water. Smaller stones trail toward the bend.
       // Try both banks independently so a road on one never closes the other.
-      const cluster = (x: number, z: number, nx: number, nz: number, key: number) => {
-        const large = unit(key, 9) < 0.45
+      const cluster = (x: number, z: number, nx: number, nz: number, key: number, wide = false) => {
+        const large = wide || unit(key, 9) < 0.45
         for (let j = 0; j < 7; j++) {
           const bits = hash2(key, j, seed)
-          const scale = j === 0 && large ? 1.5 + unit(bits, 9) * 1.8
+          const scale = j === 0 && large ? 1.85 + unit(bits, 9) * 2.4
             : j < 3 ? 0.46 + unit(bits, 9) * 0.65 : 0.12 + unit(bits, 9) * 0.22
           const along = j === 0 ? 0 : (unit(bits, 16) - 0.5) * 8
           const back = scale * 1.7 + unit(bits, 1) * 1.4
@@ -707,7 +707,7 @@ function* multiLakeShoreBoulderSteps(
             const nx = -dz / length * side, nz = dx / length * side
             const offset = river.width * 0.5 + BANK_CLEARANCE
             const before = boulders.length
-            cluster(b.x + nx * offset, b.z + nz * offset, nx, nz, key ^ side)
+            cluster(b.x + nx * offset, b.z + nz * offset, nx, nz, key ^ side, river.width >= 8)
             if (boulders.length > before) break
           }
         }

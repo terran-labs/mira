@@ -174,28 +174,32 @@ const v3h = (c: readonly [number, number, number]) => `vec3<f16>(${fh(c[0])}, ${
  * Returns the additive RGB multiplier delta (0 when outside caustic lines).
  */
 const causticPatternFn = Fn(([proj, tNow]: [N, N]) => {
-  const q = proj.mul(0.85).toVar()
+  const q = proj.mul(2.55).toVar()
   const t = tNow.mul(0.9).toVar()
-  const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
+  const warp = vec2(
+    sin(q.y.mul(0.93).add(t.mul(0.6)).add(sin(q.x.mul(0.51).sub(t)))),
+    sin(q.x.mul(0.81).sub(t.mul(0.5)).add(sin(q.y.mul(0.57).add(t)))),
+  ).mul(0.92)
   const r = q.add(warp).toVar()
   const lines = focusedLight(r.x, r.y, t).toVar()
   const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21)))
     .mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-  return vec3(lines.mul(lines).mul(patch).mul(1.9))
+  return vec3(lines.mul(lines).mul(patch).mul(1.28))
 }, { proj: 'vec2', tNow: 'float', return: 'vec3' })
 
 const causticPatternF16 = wgslFn(`
 fn causticPatternF16(proj : vec2<f32>, tNow : f32) -> vec3<f32> {
-  let q = proj * 0.85;
+  let q = proj * 2.55;
   let t = tNow * 0.9;
-  let r = q + vec2<f32>(sin(q.y * 0.7 + t * 0.6), sin(q.x * 0.8 - t * 0.5)) * 1.4;
-  let a = r.x * -0.95;
-  let b = r.y * 1.65;
-  let s = f16(sin(r.x * 1.9 + t) + sin(a + b + t * 1.13) + sin(a - b - t * 0.87));
-  if (abs(s) >= 0.4h) { return vec3<f32>(0.0); }
-  let lines = 1.0h - smoothstep(0.0h, 0.4h, abs(s));
+  let r = q + vec2<f32>(
+    sin(q.y * 0.93 + t * 0.6 + sin(q.x * 0.51 - t)),
+    sin(q.x * 0.81 - t * 0.5 + sin(q.y * 0.57 + t))
+  ) * 0.92;
+  let s = f16(sin(r.x * 1.93 + t) * sin(r.y * 1.65 + r.x * 0.32 - t * 0.87));
+  if (abs(s) >= 0.34h) { return vec3<f32>(0.0); }
+  let lines = 1.0h - smoothstep(0.0h, 0.34h, abs(s));
   let patchW = f16(sin(q.x * 0.31 + q.y * 0.47 + t * 0.21) * sin(q.y * 0.27 - q.x * 0.19 - t * 0.17)) * 0.5h + 0.6h;
-  return vec3<f32>(f32(lines * lines * patchW * 1.9h));
+  return vec3<f32>(f32(lines * lines * patchW * 1.28h));
 }
 `)
 

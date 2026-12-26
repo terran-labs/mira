@@ -8,7 +8,7 @@ type Scalar = Node<'float'>
 export function bedZones(depth: Scalar, slope: Scalar, broad: Scalar, mid: Scalar) {
   const patch = add(mul(broad, 0.45), mul(mid, 0.75))
   const silt = smoothstep(0.35, 2.25, add(depth, mul(patch, 0.8)))
-  const scour = add(mul(slope, 3), patch)
-  const stone = smoothstep(-0.14, 0.54, sub(scour, mul(silt, 0.85)))
+  const scour = add(mul(slope, 2.4), patch)
+  const stone = smoothstep(-0.14, 0.54, sub(scour, mul(silt, 0.62)))
   return { silt, stone }
 }

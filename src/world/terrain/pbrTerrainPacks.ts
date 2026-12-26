@@ -1049,7 +1049,7 @@ export function pbrAlpineSurface(
         const cobMask = max(submerged, bankCobble).clamp(0, 1)
         const zones = bedZones(yW.negate(), slope, float(broad), float(mid))
         const fines = mix(vec3(0.156, 0.127, 0.082), vec3(0.035, 0.043, 0.033), zones.silt)
-          .mul(float(fine).mul(0.12).add(float(mid).mul(0.23)).add(1))
+          .mul(float(fine).mul(0.24).add(float(mid).mul(0.32)).add(cobTone.mul(0.46)).add(0.92))
         const bedCol = mix(fines, cobCol.mul(0.76), zones.stone)
         outCol.assign(mix(outCol, bedCol, cobMask))
       })
