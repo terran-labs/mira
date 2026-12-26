@@ -20,9 +20,11 @@ import { pathSeat, roundStep, seatOnPath, settlePose, standPose, walkPose, type 
 
 export interface CreatureVisit {
   member: number
-  /** Room time it steps off, and the time it is back on its seat. */
+  /** The room's start time and the time it is back on its seat. */
   start: number
   end: number
+  /** A few extra seconds on the original prints while a companion passes. */
+  delay?: number
   /** Where it stood, where it walks to, and where it faces when it comes back. */
   home: CreatureSeat
   far: CreatureSeat
@@ -37,7 +39,7 @@ export interface CreatureVisit {
   gaze: boolean
   /** The seat of its round it ends on, when that is not `home`: its group has moved on (makeWay.ts). */
   rejoin?: CreatureSeat
-  /** What it was in the middle of when this trip began, and pulls up from first. */
+  /** A step to finish first, including turning in place before walking out. */
   halt?: CreatureStep
   /** The trip this one broke off, which is what it was doing until `start`. */
   prior?: CreatureVisit
@@ -87,47 +89,95 @@ export function arriveFacing(path: CreaturePath, spec: MemberSpec, seat: Creatur
  * the far end for up to `rest` seconds and no fewer than `least`.
  */
 export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
-  tx: number, tz: number, rest: number, least: number, spare: number, gaze: boolean): CreatureVisit | undefined {
+  tx: number, tz: number, rest: number, least: number, spare: number, gaze: boolean,
+  timetable: CreatureSeat[] = []): CreatureVisit | undefined {
+  // A record carries the chosen stop and clock. Rebuild the same curve
+  // and wait from those two alone, including for a late arrival.
+  for (const bend of group.tripNeighbours ? [0, 1, -1] : [0]) {
+    const trip = excursion(group, index, home, start, tx, tz, rest, least, spare, gaze, bend, timetable)
+    if (trip) return trip
+  }
+}
+
+function excursion(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
+  tx: number, tz: number, rest: number, least: number, spare: number, gaze: boolean, bend: number,
+  timetable: CreatureSeat[]): CreatureVisit | undefined {
   const member = group.members[index], spec = member.spec, scale = spec.scale
-  const outPath = sideTrip(group, index, home.x, home.z, home.hx, home.hz, tx, tz)
+  // Turn on the existing prints first. A walking turn in a resting
+  // herd can take the fawn into a parent before it faces the gap.
+  const gait = spec.species.walk, pace = .9 * gait.speed * scale
+  const x = tx - home.x, z = tz - home.z
+  // Even a straight walk has two starts and stops. Reject it cheaply
+  // if it cannot fit before the herd moves off.
+  const distance = Math.hypot(x, z)
+  if (group.tripNeighbours && 2 * (distance / pace + Math.min(gait.ramp ?? 1.1, distance / pace)) + least > spare) return
+  const across = bend * Math.min(.5, 1 / Math.max(.1, distance))
+  const dx = x * .5 - z * across, dz = z * .5 + x * across
+  const via = bend ? { x: home.x + dx, z: home.z + dz } : undefined
+  const d = Math.hypot(dx, dz)
+  const turn = group.tripNeighbours && d > .01
+    ? turnOnSpot(spec, home.x, home.z, home.hx, home.hz, dx/d, dz/d, 0) : undefined
+  const launch = turn ? pathSeat(turn.path, true, { ...home }) : home
+  const outPath = sideTrip(group, index, home.x, home.z, launch.hx, launch.hz, tx, tz, Infinity, via)
   if (!outPath) return
   const far = pathSeat(outPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
-  const backPath = sideTrip(group, index, far.x, far.z, far.hx, far.hz, home.x, home.z)
+  const backPath = sideTrip(group, index, far.x, far.z, far.hx, far.hz, home.x, home.z, Infinity, via)
   if (!backPath) return
   const returned = pathSeat(backPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
-  const gait = spec.species.walk, pace = .9 * gait.speed * scale
   const out = legOn(outPath, gait, scale, pace, 0), back = legOn(backPath, gait, scale, pace, 0)
   const face = arriveFacing(backPath, spec, home, returned)
-  const moving = span(out) + span(back) + (face ? span(face) : 0)
+  const moving = (turn ? span(turn) : 0) + span(out) + span(back) + (face ? span(face) : 0)
   const hold = Math.min(rest, spare - moving)
   if (hold < least) return
   const trip: CreatureVisit = {
     member: index, start, end: start + moving + hold, gaze,
     home: { x: home.x, z: home.z, hx: home.hx, hz: home.hz, ahead: home.ahead }, far, returned, out, hold, back, face,
   }
-  if (!group.tripNeighbours || tripFits(group, group.tripNeighbours, trip)) return trip
+  if (turn) {
+    trip.halt = { leg: turn, into: 0, from: trip.home }
+    trip.home = launch
+  }
+  if (!group.tripNeighbours || tripFits(group, group.tripNeighbours, trip, timetable)) return trip
+  if (gaze && spare - moving >= least + 2) {
+    trip.delay = 2
+    trip.hold = Math.min(rest, spare - moving - trip.delay)
+    trip.end = start + trip.delay + moving + trip.hold
+    if (tripFits(group, group.tripNeighbours, trip, timetable)) return trip
+  }
 }
 
 /** Check both walks and the entire stop. The others can arrive or leave
  * during the visit. Use their timetables, even for a visitor joining late
  * or a family out of view. A blocked walk tries a shorter visit or waits. */
-function tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: CreatureVisit): boolean {
+function tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: CreatureVisit, timetable: CreatureSeat[]): boolean {
   const visitor = herd.members[trip.member].spec
-  const a = { ...trip.home }, b = { ...trip.home }
-  const left = span(trip.out) + trip.hold, home = left + span(trip.back)
+  const a = { ...trip.home }
+  const launch = trip.halt?.leg, off = launch ? span(launch) : 0
+  const left = off + span(trip.out) + trip.hold, home = left + span(trip.back)
   const reach = (m: MemberSpec) => 1.1 * m.scale * m.species.radius + .06
   const front = .18 * visitor.scale
   const around = [herd, neighbours]
-  for (let i = 0; i <= Math.ceil((trip.end - trip.start) * 10); i++) {
-    const elapsed = Math.min(i / 10, trip.end - trip.start)
+  const departure = trip.start + (trip.delay ?? 0)
+  const stride = herd.members.length + neighbours.members.length
+  for (let i = 0; i <= Math.ceil((trip.end - departure) * 10); i++) {
+    const elapsed = Math.min(i / 10, trip.end - departure)
     const turning = trip.face && elapsed >= home
-    const leg = turning ? trip.face! : elapsed < left ? trip.out : trip.back
-    const into = elapsed - (turning ? home : elapsed < left ? 0 : left)
+    const leg = turning ? trip.face! : elapsed < off ? launch! : elapsed < left ? trip.out : trip.back
+    const into = elapsed - (turning ? home : elapsed < off ? 0 : elapsed < left ? off : left)
     seatOnPath(leg.path, legDistance(leg, into - leg.pre), a)
-    for (const group of around) for (let j = 0; j < group.members.length; j++) {
+    // All the alternatives see the same neighbours at the same tenths
+    // of a second. Share those samples for this one decision only.
+    let slot = (i + (trip.delay ?? 0) * 10) * stride
+    for (const group of around) for (let j = 0; j < group.members.length; j++, slot++) {
       if (group === herd && j === trip.member) continue
-      const step = roundStep(group, j, trip.start + elapsed, b)
-      if (step) seatOnPath(step.leg.path, legDistance(step.leg, step.into - step.leg.pre), b)
+      const exact = elapsed === i / 10
+      let b = exact ? timetable[slot] : undefined
+      if (!b) {
+        b = { x: 0, z: 0, hx: 1, hz: 0 }
+        const step = roundStep(group, j, departure + elapsed, b)
+        if (step) seatOnPath(step.leg.path, legDistance(step.leg, step.into - step.leg.pre), b)
+        if (exact) timetable[slot] = b
+      }
       const other = group.members[j].spec
       // The deer's muzzle reaches further forward than the rump reaches
       // back. The beaver has the opposite proportions because of its tail.
@@ -146,16 +196,40 @@ function tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: Creature
  */
 export function planVisit(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
   px: number, pz: number, spare: number, opts?: VisitOptions, parked?: VisitParked): CreatureVisit | undefined {
+  const timetable: CreatureSeat[] = []
   const rest = opts?.rest ?? VISIT_TRIP.rest
   const least = opts?.least ?? VISIT_TRIP.least
   // As far as it would like to come, or less where the ground between them will not let it.
   for (const share of VISIT_SHARES) {
     const straight = visitTarget(group, index, home, px, pz, share, opts)
-    if (!straight) return
+    if (!straight) {
+      if (share === 1) return
+      break
+    }
     // Beside the nose first; straight at the person, as before, where the ground there will not have it.
     const beside = parked && visitTarget(group, index, home, px, pz, share, opts, parked)
     for (const target of beside && (beside[0] !== straight[0] || beside[1] !== straight[1]) ? [beside, straight] : [straight]) {
-      const trip = planTrip(group, index, home, start, target[0], target[1], rest, least, spare, VISIT_TRIP.gaze)
+      const trip = planTrip(group, index, home, start, target[0], target[1], rest, least, spare, VISIT_TRIP.gaze, timetable)
+      if (trip) return trip
+    }
+  }
+  if (!group.tripNeighbours) return
+
+  // Look round the vehicle from the same side of it as home. Intersect
+  // each wider stop circle with the fawn's ordinary walking range. It
+  // still comes closer, and never has to walk through the vehicle.
+  const dx = home.x - px, dz = home.z - pz, d = Math.hypot(dx, dz)
+  const walk = Math.min(d - VISIT_KEEPS, 2.2 + 2.2 * group.members[index].spec.scale)
+  for (const extra of [1, 2, 2.75]) {
+    if (walk - extra < .4) break
+    const r = d - walk + extra
+    const range = Math.min(walk, Math.hypot(walk - extra, 1.25))
+    const along = Math.max(0, (d*d + r*r - range*range) / (2*d))
+    const across = Math.sqrt(Math.max(0, r*r - along*along))
+    for (const side of [1, -1]) {
+      const x = quarter(px + (dx*along - side*dz*across) / d)
+      const z = quarter(pz + (dz*along + side*dx*across) / d)
+      const trip = planTrip(group, index, home, start, x, z, rest, least, spare, VISIT_TRIP.gaze, timetable)
       if (trip) return trip
     }
   }
@@ -251,7 +325,7 @@ export function visitTarget(group: CreatureGroup, index: number, home: CreatureS
  */
 export function visitPlay(visit: CreatureVisit, t: number): number {
   if (!visit.gaze || !Number.isFinite(t)) return 0
-  const holdStart = visit.start + span(visit.out)
+  const holdStart = visit.start + (visit.delay ?? 0) + (visit.halt ? span(visit.halt.leg) - visit.halt.into : 0) + span(visit.out)
   const into = t - holdStart
   if (into <= 0 || into >= visit.hold) return 0
   const edge = Math.min(1.0, visit.hold * 0.35)
@@ -269,7 +343,19 @@ export function visitPlay(visit: CreatureVisit, t: number): number {
 export function planStepAside(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
   vx: number, vz: number, spare: number): CreatureVisit | undefined {
   const target = asideTarget(group, index, home, vx, vz)
-  return target && planTrip(group, index, home, start, target[0], target[1], ASIDE_TRIP.rest, ASIDE_TRIP.least, spare, ASIDE_TRIP.gaze)
+  if (!target) return
+  const timetable: CreatureSeat[] = []
+  const walk = (x: number, z: number) => planTrip(group, index, home, start, x, z,
+    ASIDE_TRIP.rest, ASIDE_TRIP.least, spare, ASIDE_TRIP.gaze, timetable)
+  const direct = walk(...target)
+  if (direct || !group.tripNeighbours) return direct
+  // Even with a parent behind it, the fawn can often take a shorter
+  // diagonal away from a passing car. Never take a step toward the car.
+  const dx = target[0] - home.x, dz = target[1] - home.z
+  for (const side of [0, .45, -.45]) {
+    const trip = walk(quarter(home.x + .4*dx - side*dz), quarter(home.z + .4*dz + side*dx))
+    if (trip) return trip
+  }
 }
 
 /** Where a step aside from `home` away from a vehicle at (vx, vz) walks to, on the quarter metre. */
@@ -289,11 +375,12 @@ export function asideTarget(group: CreatureGroup, index: number, home: CreatureS
  */
 export function visitPose(group: CreatureGroup, visit: CreatureVisit, t: number, ground: CreatureGround, out: CreaturePose): number {
   if (!Number.isFinite(t) || t >= visit.end) return -1
-  if (t < visit.start) return visit.prior ? visitPose(group, visit.prior, t, ground, out) : -1
+  const departure = visit.start + (visit.delay ?? 0)
+  if (t < departure) return visit.prior ? visitPose(group, visit.prior, t, ground, out) : -1
   const member = group.members[visit.member]
   out.graze = out.look = out.rest = out.drink = 0
   out.since = 0; out.until = 0
-  let into = t - visit.start, alert = 0
+  let into = t - departure, alert = 0
   if (visit.halt) {
     const { leg, into: begun, from } = visit.halt
     if (into < span(leg) - begun) {

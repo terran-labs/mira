@@ -950,9 +950,10 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       if (deer.trip) {
         visiting = visitPose(plan.groups[0],deer.trip,shown,land,pose)
         // Hooves as it steps off, once per trip, and not for a trip joined part way through.
-        if (!frozen && deer.trip !== deer.stepped && shown >= deer.trip.start) {
+        const firstStep = deer.trip.start + (deer.trip.delay ?? 0)
+        if (!frozen && deer.trip !== deer.stepped && shown >= firstStep) {
           deer.stepped = deer.trip
-          if (shown < deer.trip.start + 1.5) emitCreatureSound(CREATURE_SOUND_HOOVES, pose.x, pose.y, pose.z)
+          if (shown < firstStep + 1.5) emitCreatureSound(CREATURE_SOUND_HOOVES, pose.x, pose.y, pose.z)
         }
         if (!frozen && shown >= deer.trip.end) { deer.tripEnd = deer.trip.end; deer.trip = undefined }
       } else if (!frozen && index === 1 && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {

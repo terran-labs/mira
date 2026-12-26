@@ -705,7 +705,7 @@ export function legOn(path: CreaturePath, gait: GaitSpec, scale: number, speed: 
  * point cannot be reached with the member's clearance, or not by a way that costs `most` or less.
  */
 export function sideTrip(group: CreatureGroup, index: number, x: number, z: number, hx: number, hz: number,
-  toX: number, toZ: number, most = Infinity): CreaturePath | undefined {
+  toX: number, toZ: number, most = Infinity, via?: { x: number; z: number }): CreaturePath | undefined {
   const g = group.grid, member = group.members[index]
   if (!g) return
   const species = member.spec.species, scale = member.spec.scale
@@ -713,12 +713,21 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
   const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
   if (from < 0 || goal < 0 || g.clearance[goal] < need) return
   const ds = Math.max(.03, .1 * scale * species.radius / .7), turn = species.turnRadius * scale
+  // A fawn may try both sides of a parent. Its short excursions use
+  // just the cells they cross. Never search the entire hillside for
+  // each variation on a stop a few metres away.
+  if (group.tripNeighbours) {
+    if (!(Math.hypot(toX - x, toZ - z) > ds)) return
+    const points = via ? [x, z, via.x, via.z, toX, toZ] : [x, z, toX, toZ]
+    for (const tight of [.5, .28]) {
+      const path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need)
+      if (path && (g.even?.(path, species.radius * scale * .3) ?? true)) return path
+    }
+    return
+  }
   const found = search(g, from, need, goal, most)
   // Straight there, or on a hillside by the way its round would go when straight is too steep.
-  // Leaving a close formation, step round promptly. A wide first
-  // circle can take the fawn through the deer beside it before it turns.
-  const turns = group.tripNeighbours ? [.5, .28] : [1, .5, .28]
-  for (const taut of g.even ? [true, false] : [true]) for (const tight of turns) {
+  for (const taut of g.even ? [true, false] : [true]) for (const tight of [1, .5, .28]) {
     const points = route(g, from, goal, need, taut, found)
     if (!points) return
     points[0] = x; points[1] = z

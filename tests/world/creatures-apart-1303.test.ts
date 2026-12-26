@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest'
+import { CREATURE_PLANS, CREATURE_VISIT, toQuarters } from '../../shared/creatureEvents'
+import { creatureTrip } from '../../src/world/creatures/events'
 import { drain } from '../../src/core/sliced'
 import { effectiveDayLength } from '../../src/world/sky/dayCycle'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -97,7 +99,14 @@ async function atLake(seed: number) {
       if (spare > 9) {
         const angle = t % 8 === 0 ? Math.atan2(bodies[2].z-seat.z, bodies[2].x-seat.x) : t
         trip = planVisit(herd, 1, seat, t, seat.x + 8*Math.cos(angle), seat.z + 8*Math.sin(angle), spare)
-        if (trip) visits++
+        if (trip) {
+          visits++
+          // A late visitor knows only the agreed stop and clock. The
+          // same hooves must take the same way out and back.
+          const replay = creatureTrip(plan, { plan: CREATURE_PLANS.sierraDeer, group: 0, member: 1,
+            kind: CREATURE_VISIT, who: 1, start: t, end: trip.end, x: toQuarters(trip.far.x), z: toQuarters(trip.far.z) })
+          expect(replay).toEqual(trip)
+        }
       }
     }
     if (trip) { visitPose(herd, trip, t, ground, bodies[1]); check(t) }
