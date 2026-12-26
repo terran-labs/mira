@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BOT_ID_BASE, encodeState } from '../../shared/protocol'
 import { NetClient } from '../../src/net'
+import { params } from '../../shared/params'
 
 // Exercise the real network entry points without constructing a renderer or opening sockets.
 function fixture() {
@@ -154,6 +155,70 @@ describe('materialize hold in networking', () => {
     arrivalStart.mockImplementation(() => undefined)
     net.placeAsCoverLifts()
     expect(place).toHaveBeenCalledTimes(1)
+  })
+
+  it("puts nobody anywhere while a link's start is looked for, and at once when the entry waits no longer (#1065)", async () => {
+    for (const hurry of [false, true]) {
+      const { net } = fixture(), at = (x: number) => ({ position: { x, y: 2, z: 3, clone: () => ({ x, y: 2, z: 3 }) }, heading: 0, beside: [] }), ends: (() => void)[] = []
+      const place = vi.fn((_pad: unknown, _occupants: unknown[]) => ({ x: 1, y: 2, z: 3 })), fresh = vi.fn(), look = vi.fn((_others: readonly unknown[], _again?: boolean | string) => new Promise<void>(done => { ends.push(done) }))
+      const alone = at(1), clear = at(20), input = { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }
+      Object.assign(net, {
+        conn: { state: 'open' }, arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map([1, 2].map(id => [id, { id }])),
+        ctx: { ...net.ctx, terrain: {}, restoreArrivalPose: () => false, onFreshArrival: fresh, arrivalLook: look, arrivalStart: (_others: unknown, again?: boolean) => again ? clear : alone },
+        placePlayerAtMaterialization: place, spawnRemote: () => ({ push: () => {} }), sendState: () => {}, sendHeartbeat: () => {},
+      })
+      net.placeArrivalAfterWelcome()
+      net.placeArrivalAfterWelcome() // As every frame asks.
+      expect([place.mock.calls.length, fresh.mock.calls.length, look.mock.calls.length, net.arrivalPlacementPending]).toEqual([0, 1, 1, true])
+      if (!hurry) {
+        ends[0]()
+        await new Promise(done => setTimeout(done))
+        expect(place.mock.calls.map(call => call[0])).toEqual([alone])
+        // Somebody is heard from: looked for again, and no place is given out before that is over either.
+        net.onState(encodeState({ id: 2, t: 1, p: [1, 2, 3], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input }).buffer)
+        expect([place.mock.calls.length, look.mock.calls.length, net.arrivalPlacementPending]).toEqual([1, 2, true])
+        ends[1]()
+        await new Promise(done => setTimeout(done))
+        expect(place.mock.calls.map(call => call[0])).toEqual([alone, clear])
+      } else {
+        net.finishArrivalPlacement()
+        expect(place.mock.calls[0][0]).toBe(alone)
+        const before = place.mock.calls.length
+        for (const end of ends) end()
+        await new Promise(done => setTimeout(done))
+        expect(place, 'the look ends after the car was put down').toHaveBeenCalledTimes(before)
+      }
+      expect(net.arrivalPlacementPending).toBe(false)
+    }
+  })
+
+  it("places a visitor of a link anew after a drop, and again where the host set the hour during the first look (#1065)", async () => {
+    const at = { position: { x: 1, y: 2, z: 3, clone: () => ({ x: 1, y: 2, z: 3 }) }, heading: 0, beside: [] }, hour = params.get('sun.timeOfDay')!.value
+    const looks = (more = {}) => {
+      const { net } = fixture(), ends: (() => void)[] = [], asked = vi.fn((_others: unknown, _again?: boolean) => at)
+      Object.assign(net, {
+        conn: { state: 'open' }, arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map([[1, { id: 1 }]]), game: { host: 2 },
+        ctx: { ...net.ctx, terrain: {}, restoreArrivalPose: () => false, onFreshArrival: vi.fn(), arrivalLook: () => new Promise<void>(done => { ends.push(done) }), arrivalStart: asked },
+        placePlayerAtMaterialization: vi.fn(() => ({ x: 1, y: 2, z: 3 })), sendState: () => {}, sendHeartbeat: () => {}, ...more,
+      })
+      net.placeArrivalAfterWelcome()
+      return { net, ends, asked }
+    }
+    try {
+      const { net, ends, asked } = looks()
+      net.onMessage({ type: 'param', id: 'sun.timeOfDay', value: 9, from: 2 })
+      ends[0]()
+      await new Promise(done => setTimeout(done))
+      expect(asked.mock.calls.map(call => !!call[1])).toEqual([false])
+      net.finishArrivalPlacement()
+      expect(asked.mock.calls.map(call => !!call[1]), 'the place was looked for at the old hour').toEqual([false, true])
+    } finally { params.set('sun.timeOfDay', hour, 'remote') }
+    // The connection goes in the middle of it: nobody is put anywhere, and the next welcome looks for them again.
+    const { net, ends, asked } = looks({ clearPendingReports: () => {}, leaveVoiceRoom: () => {}, noteDrop: () => {}, clock: { now: () => 1, reset: () => {} }, botKinds: new Map() })
+    try { net.onDisconnect() } catch { /* The rest of what a drop clears is not in this fixture. */ }
+    ends[0]()
+    await new Promise(done => setTimeout(done))
+    expect([asked.mock.calls.length, net.arrivalSpawnNeeded, net.looking]).toEqual([0, true, undefined])
   })
 
   it('stops waiting for someone who never says where they are', () => {
