@@ -12,6 +12,10 @@
  * What each file gets, from what its header asks for:
  *  - MIRA_URL (and the older SYN3H_URL) set to its server; a file that takes its address as the
  *    first argument (`process.argv[2] ?? 'http...'`) gets it there too.
+ *  - A dev server that watches no files (tools/nexus/nexus-serve.mjs). Nobody edits the checkout while
+ *    its checks run, but macOS reports files late, and a watching Vite then reloads the page or restarts
+ *    under it. On 25 December 2026 a release's checks met 633 reloads and 29 restarts, and galaxy
+ *    failed with nothing wrong in the game (#1103).
  *  - A room server beside the dev server, on its own free port (MIRA_ROOM_PORT, VITE_SERVER_URL).
  *  - A release build (MIRA_RELEASE_VERSION, the second newest production release in
  *    release-notes/history.tsv) when its header names MIRA_RELEASE_VERSION.
@@ -20,8 +24,8 @@
  *    that compares two builds, say, rather than a check.
  * Two settings let a runner change where things go without editing a tracked file, which would
  * make the release tier refuse the result (#1103):
- *  - MIRA_BROWSER_CHECKS_SERVER: a script started as `node <script> <port>` in place of the dev
- *    server (a server that watches no files, say). It gets the same environment.
+ *  - MIRA_BROWSER_CHECKS_SERVER: another script to start as `node <script> <port>` in place of that
+ *    server. It gets the same environment.
  *  - MIRA_CHECK_OUT: the folder a check keeps its pictures under, in place of /tmp. Passed on to
  *    every check; MIRA_BROWSER_CHECKS_LOGS already does the same for the logs.
  * A failing file's log (and its server's) is also kept as <file>.failed-<time>.log, which no later
@@ -102,9 +106,9 @@ const run = (command, argv, env, logFile, ms) => new Promise(done => {
   child.on('exit', code => { live.delete(child.pid); if (timer) clearTimeout(timer); writeFileSync(logFile, Buffer.concat(out)); done({ code, out }) })
   return child
 })
-const serverScript = process.env.MIRA_BROWSER_CHECKS_SERVER
+const serverScript = process.env.MIRA_BROWSER_CHECKS_SERVER || join(root, 'tools/nexus/nexus-serve.mjs')
 const startServer = (env, logFile) => {
-  const child = spawn(process.execPath, serverScript ? [serverScript, env.port] : ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', env.port, '--strictPort'], { cwd: root, env: { ...process.env, ...env.vars }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, [serverScript, env.port], { cwd: root, env: { ...process.env, ...env.vars }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const out = []; child.stdout.on('data', d => out.push(d)); child.stderr.on('data', d => out.push(d))
   live.add(child.pid)
   child.on('exit', () => live.delete(child.pid))
