@@ -278,5 +278,17 @@ function generateShroom(style: number, variant: number, seed: number, detail: nu
     saveProfile({ foot: centreAt(GROTTO_SUNK / span), mid: centreAt((GROTTO_SUNK + neckHeight * .5) / span),
       neck, capHull: Float32Array.from(capPoints), capWedges, capWedgeIndices, stemRadius: stemR, capRadius: capR })
   }
-  return b.build()
+  const shape = b.build()
+  if (ice) {
+    // The cap needs its plane, but the stem can use bio.y for how far
+    // the snow spreads out from the solid foot. Never mask the stalk.
+    const { bio, position } = shape
+    for (let i = 0; i < bio.length && bio[i] < 1; i += 4) {
+      const k = i / 4 * 3, y = position[k + 1]
+      const centre = centreAt((y + GROTTO_SUNK) / span)
+      const radius = Math.hypot(position[k] - centre[0], position[k + 2] - centre[2])
+      bio[i + 1] = y < stemR * 0.2 ? ease(Math.max(0, Math.min(1, (radius / stemR - 1.16) / 0.46))) : 0
+    }
+  }
+  return shape
 }

@@ -5,6 +5,7 @@ import {
 import { fastNoise3 } from '../../core/shaderF16'
 import { batchCurvePivot } from '../curve'
 import { nightVisNode } from './bioGlow'
+import { ditherThreshold } from './conifers/coniferImpostor'
 
 // TSL node expressions, as in Grottos.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -84,7 +85,7 @@ export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N,
       const fibre = fastNoise3(positionGeometry.mul(vec3(9, 0.85, 9))).toVar()
       const stalk = stem.mul(fibre.mul(0.19).add(0.27))
       // The foot sits in the cap's shade. Only the low drift catches white frost.
-      const snow = ground.mul(cloud.mul(0.025).add(0.34)).add(mark.mul(drift.mul(0.046)))
+      const snow = ground.mul(cloud.mul(0.025).add(0.25)).add(mark.mul(drift.mul(0.046)))
       paint.assign(vec4(vec3(mix(snow, stalk, rise)), mix(0.9, 0.55, rise)))
     }).Else(() => {
       const edge = smoothstep(0.08, 0.8, zone.sub(3).abs()).oneMinus().toVar()
@@ -104,7 +105,10 @@ export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N,
   const t = sy.cross(n).toVar(), b = n.cross(sx)
   const det = sx.dot(t).toVar()
   const slope = t.mul(relief.dFdx()).add(b.mul(relief.dFdy())).mul(det.sign()).div(max(det.abs(), 1e-10))
-  return { color: surface.xyz, roughness: surface.w, normal: n.sub(slope).normalize() }
+  // The ground has fine detail the mean colour cannot supply. Show the
+  // actual floor through the outer drift, without a transparent draw.
+  const mask = zone.greaterThanEqual(1).or(bio.y.lessThanEqual(ditherThreshold()))
+  return { color: surface.xyz, roughness: surface.w, normal: n.sub(slope).normalize(), mask }
 }
 
 /** The warmer core is just where the gills meet the stem. Break the aqua

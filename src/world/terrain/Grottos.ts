@@ -692,6 +692,7 @@ export class Grottos implements System {
       this.material.emissiveNode = skipInNormalsPrePass(ice ? iceGills(bio, emberFor(true), nightScaleV) : woodlandLight, vec3(0))
       this.material.roughnessNode = frost?.roughness ?? null
       this.material.normalNode = frost?.normal ?? null
+      this.material.maskNode = frost?.mask ?? null
       this.material.needsUpdate = true
     }
 
