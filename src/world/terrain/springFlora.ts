@@ -37,7 +37,8 @@ export interface FloraPlant {
 }
 interface Active {
   pressure?: RAPIER.Collider
-  bark?: { centre: THREE.Vector3; bent: THREE.Vector3; band: RAPIER.Cylinder }[]
+  /** The stem in level slices to bonnet height. `wall` is the slice as someone on foot meets it. */
+  bark?: { centre: THREE.Vector3; bent: THREE.Vector3; band: RAPIER.Cylinder; wall: RAPIER.Collider }[]
   joints?: THREE.Vector3[]
   plant: FloraPlant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
   x: number; z: number; yawSin: number; yawCos: number; touchingBodies: Set<number>
@@ -144,8 +145,9 @@ const stemStart = new THREE.Vector3(), stemEnd = new THREE.Vector3(), stemUp = n
 // solid. Follow the mushroom curve with a capsule between each pair of joints.
 function poseStem(entry: Active, world?: RAPIER.World) {
   const { hinge, lean, chain, joints, colliders } = entry
-  for (const { centre, bent } of entry.bark!) {
+  for (const { centre, bent, wall } of entry.bark!) {
     chainBentPoint(chain!, lean.x, lean.z, centre, bent)
+    wall.setTranslationWrtParent(bent)
     bent.x += entry.x; bent.y += entry.plant.y; bent.z += entry.z
   }
   const samples = entry.plant.stem!.points
@@ -199,7 +201,10 @@ function wakeStem(world: RAPIER.World, entry: Active) {
     const x = at(0), z = at(2)
     const centre = new THREE.Vector3(x * c + z * s, y, z * c - x * s)
     const radius = top < 2.5 ? Math.max(points[i + 3], points[i + 7]) * girth : at(3)
-    entry.bark.push({ centre, bent: new THREE.Vector3(), band: new RAPIER.Cylinder(half, radius) })
+    // A spring that gives way to a bumper would let someone run into the wood. Only they meet these
+    // slices as walls: upright, so nobody is kicked off the ground, and without the leaves.
+    const wall = world.createCollider(RAPIER.ColliderDesc.cylinder(half, at(3)).setFriction(.05).setCollisionGroups(WALKER_ONLY_GROUPS), entry.hinge)
+    entry.bark.push({ centre, bent: new THREE.Vector3(), band: new RAPIER.Cylinder(half, radius), wall })
   }
   poseStem(entry, world)
   entry.pressure = world.createCollider(RAPIER.ColliderDesc.cylinder((top + 1) / 2, core)
@@ -654,14 +659,7 @@ export class SpringFlora {
         curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.neck } : undefined),
         cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
-      if (plant.stem) {
-        // Someone on foot is stopped by the bark itself, which bends with the stem. A spring that gives
-        // way to a bumper would let them run into the wood. First on the hinge, where the bend reads them.
-        for (const bark of chainColliders({ ...chain!, soft: false })) {
-          this.world.createCollider(bark.setFriction(0.45).setCollisionGroups(WALKER_ONLY_GROUPS), hinge)
-        }
-        wakeStem(this.world, entry)
-      }
+      if (plant.stem) wakeStem(this.world, entry)
       this.active.set(plant, entry)
       this.byHandle.set(hinge.handle, entry)
       this.activeList.push(entry)
@@ -1028,10 +1026,7 @@ export class SpringFlora {
       else recover(lean, dt, stiffness, damping, chain ? chain.bend : maxBend)
       const angle = setTiltQuat(lean, tilt)
       if (mushroom) bendMushroomColliders(hinge, mushroom, lean.x, lean.z, angle)
-      else if (entry.pressure) {
-        bendChainColliders(hinge, chain!, lean.x, lean.z, angle)
-        poseStem(entry)
-      }
+      else if (entry.pressure) poseStem(entry)
       else if (chain) bendChainColliders(hinge, chain, lean.x, lean.z, angle)
       else {
         const yc = entry.yawCos, ys = entry.yawSin

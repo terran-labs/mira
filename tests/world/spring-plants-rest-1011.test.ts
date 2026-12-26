@@ -120,22 +120,28 @@ const reyAt = (h: ReturnType<typeof harness>, x: number, z: number) => {
   return rey
 }
 
-it.each([{ pace: 'walking', pedal: .3 }, { pace: 'running', pedal: 1 }])('Rey, $pace, is stopped by the bark', ({ pedal }) => {
+it.each([{ pace: 'walking', pedal: .3 }, { pace: 'running', pedal: 1 }])('Rey, $pace, is stopped by the bark, not before it, and stays on the ground', ({ pedal }) => {
   for (const plant of PLANTS) for (const size of plant.sizes) for (let turn = 0; turn < 8; turn++) {
     const h = harness(), tree = stand(h.world, plant, turn * Math.PI / 4, size)
     try {
       // Every other side a little off the middle, where a stem is easiest to slip into.
       const rey = reyAt(h, turn % 2 ? .3 : 0, 6)
-      let into = 0
+      let near = Infinity, rest = 0, rise = 0
       for (let i = 0; i < 300; i++) {
-        rey.input.y = pedal
+        rey.input.y = i < 50 ? 0 : pedal
         tree.physics.syncColliders(0, 0)
         tree.physics.stepSprings(rey.body, FIXED_DT)
         h.step(rey)
         const p = rey.body.translation()
-        if (Math.hypot(p.x, p.z) < 3) into = Math.max(into, -tree.gap(rey.body))
+        if (i < 50) { rest = p.y; continue }
+        rise = Math.max(rise, p.y - rest)
+        if (Math.hypot(p.x, p.z) < 4) near = Math.min(near, tree.gap(rey.body))
       }
-      expect(into, `${plant.name} ${size}, side ${turn}: metres inside the bark`).toBeLessThan(INTO_BARK)
+      const into = Math.max(0, -near)
+      const what = `${plant.name} ${size}, side ${turn}`
+      expect(into, `${what}: metres inside the bark`).toBeLessThan(INTO_BARK)
+      expect(near, `${what}: clear air before the bark`).toBeLessThan(CLEAR)
+      expect(rise, `${what}: rise`).toBeLessThan(.2)
     } finally {
       tree.physics.dispose()
       h.world.free()
