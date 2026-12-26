@@ -69,12 +69,11 @@ export function nightSolidGlow(
       const phase = p.xz.length().div(CHASE_SPACING).add(clock.mul(CHASE_RATE)).fract()
       const pulse = smoothstep(0, 0.1, phase).mul(float(1).sub(smoothstep(0.1, 0.45, phase)))
       const chaseTone = tone.toVar()
-      const warm = vec3(1, 0.93, 0.78).toVar()
+      const lampTone = holiday?.beacon ?? vec3(1, 0.93, 0.78)
       if (holiday) {
         If(holiday.strength.greaterThan(0.01), () => {
           const hl = holidayLampEval(clock, holiday)
           chaseTone.assign(mix(chaseTone, mix(hl.xyz, holiday.glow, 0.35), holiday.strength))
-          warm.assign(mix(warm, holiday.glow, holiday.strength.mul(0.65)))
         })
       }
       const chase = chaseTone.mul(inlay.mul(pulse).mul(3))
@@ -95,9 +94,9 @@ export function nightSolidGlow(
         .mul(beacon.w.greaterThan(0.5).select(1, 0))
       // Light on paint, so it follows the paint: a floor under `tone` turned Kalraith's black
       // blades to beige plaster each time the beam passed.
-      const swept = warm.mul(tone).mul(patch.mul(0.3))
+      const swept = lampTone.mul(tone).mul(patch.mul(0.3))
 
-      out.assign(chase.add(warm.mul(lamp.mul(3))).add(swept).mul(night))
+      out.assign(chase.add(lampTone.mul(lamp.mul(3))).add(swept).mul(night))
     })
     return out
   })()

@@ -2192,6 +2192,17 @@ const ROLE_SURFACE: Readonly<Record<Exclude<ArchMaterialRole, 'glass'>, readonly
   blossom: [0.32, 0.06, 1.35, 0.22],
 }
 
+// Under the airless night sky the shell was nearly black between lamp strips.
+// A faint blue-white fill follows the existing twilight gain, with a darker road
+// and a brighter brushed edge so the bridge silhouette stays legible.
+const MOON_SURFACE: typeof ROLE_SURFACE = {
+  ...ROLE_SURFACE,
+  shell: [0.45, 0.24, 0.085, 0],
+  deck: [0.74, 0.08, 0.034, 0],
+  trim: [0.46, 0.38, 0.045, 0],
+  accent: [0.38, 0.44, 0.18, 0],
+}
+
 /**
  * Merge all opaque architectural + botanical roles into 1 vertex-coloured `BufferGeometry`
  * with packed `aSurface` (`vec4(roughness, metalness, emissiveBoost, pulseAmount)`) and the
@@ -2222,6 +2233,7 @@ export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceS
   let vCursor = 0
   let iCursor = 0
   const pal = built.plan.palette
+  const surface = pal.id === 'moon' ? MOON_SURFACE : ROLE_SURFACE
   for (const role of OPAQUE_ARCH_ROLES) {
     const d = built.meshes[role]
     const vCount = d.positions.length / 3
@@ -2229,7 +2241,7 @@ export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceS
     positions.set(d.positions, vCursor * 3)
     normals.set(d.normals, vCursor * 3)
     tmpColor.set(pal[role])
-    const [rough, metal, emis, pulse] = ROLE_SURFACE[role as Exclude<ArchMaterialRole, 'glass'>]
+    const [rough, metal, emis, pulse] = surface[role as Exclude<ArchMaterialRole, 'glass'>]
     finishes.fill(ROLE_FINISH[role] ?? SPACE_BASE_FINISH.plain, vCursor, vCursor + vCount)
     for (let v = 0; v < vCount; v++) {
       const cOff = (vCursor + v) * 3

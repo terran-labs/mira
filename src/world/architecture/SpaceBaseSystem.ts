@@ -275,7 +275,8 @@ export class SpaceBaseSystem implements System {
         }
       }
     }
-    applySpaceBaseHolidayPalette(this.holiday, this.cachedCelebration, this.night.value)
+    applySpaceBaseHolidayPalette(this.holiday, this.cachedCelebration, this.night.value,
+      paletteForLook(this.sampler.data.settings.look).id === 'moon')
     return this.cachedCelebration
   }
 
@@ -596,7 +597,7 @@ export class SpaceBaseSystem implements System {
 
       // 4. GPU-instanced fluttering glowing butterflies inside every biosphere dome (1 draw call, LOD0..LOD1)
       let butterflyMesh: THREE.Mesh | null = null
-      const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes)
+      const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes, plan.palette)
       if (butterflyGeom) {
         butterflyMesh = new THREE.Mesh(butterflyGeom, this.butterflyMaterial)
         butterflyMesh.name = `${root.name}-butterflies`
