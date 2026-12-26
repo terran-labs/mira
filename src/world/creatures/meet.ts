@@ -865,8 +865,8 @@ const mod = (n: number, by: number): number => (n % by + by) % by, numberOf = (s
 const PLACE = 7.05
 /** How far from the lens a vehicle may be put, metres, short of where the hold lets the lens go, and how far with no lens. */
 const SEAT_REACH = LINK_POSE_FAR - 3, SEAT_FAR = 130
-/** How long one plan of the seats holds, seconds of the room's clock. */
-const SEAT_TICK = 30
+/** How long one plan of the seats holds, seconds of the room's clock, and how near its end or beginning the one beside it is asked as well. */
+const SEAT_TICK = 30, SEAT_EDGE = 3
 /** The members of one band are never further from the first of it, metres. */
 const BAND_WIDE = 30
 /** How far an animal may walk on, metres, between the first look and the one as the cover lifts. */
@@ -1001,6 +1001,22 @@ function seatPlan(ground: MeetGround, rounds: readonly SeatRound[], away: number
       }
       return bands[i]
     },
+    /** Every seat at every band. */
+    all(): Seat[] { return rounds.flatMap((_, i) => this.at(i)) },
+  }
+}
+/**
+ * One number's seats at room time `now`. The plan changes from one moment to the next, and two who come together may look on either side of
+ * it: so near the change only what is theirs in both plans is theirs.
+ */
+function seatsAt(ground: MeetGround, now: number, number: number, away: number, roundsAt: (t: number) => readonly SeatRound[]) {
+  const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d, tick = Math.floor(now / SEAT_TICK) * SEAT_TICK, plan = seatPlan(ground, roundsAt(tick), away)
+  const beside = now - tick < SEAT_EDGE ? tick - SEAT_TICK : tick + SEAT_TICK - now < SEAT_EDGE ? tick + SEAT_TICK : undefined
+  let others: Seat[] | undefined
+  return {
+    gone: plan.gone,
+    at: (i: number) => plan.at(i).filter(seat => seat.of === number && (beside === undefined ||
+      !(others ??= seatPlan(ground, roundsAt(beside), away).all().filter(one => one.of !== number)).some(one => Math.hypot(near(one.x - seat.x), near(one.z - seat.z)) < PLACE))),
   }
 }
 
@@ -1179,9 +1195,9 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
         const herd = LOOKS.map(later => ask(t + later) ?? first).flatMap(at => [at, ...at.herd ?? []]).map(({ x, z }) => ({ x, z }))
         return { met: { ...aim, hx: first.hx, hz: first.hz, herd }, its: about, opens: shape => meetView(about.view!, herd, ground, shape) }
       }
-      const plan = number === undefined ? undefined : seatPlan(ground, [roundAt(Math.floor(now / SEAT_TICK) * SEAT_TICK)], MEET_BIG)
+      const plan = number === undefined ? undefined : seatsAt(ground, now, number, MEET_BIG, t => [roundAt(t)])
       if (!plan || !number && !cars.length && !mine) return reply(aim, best, 'where it is seen best from')
-      const own = ownSeat({ ...roundAt(now), number: number!, seats: plan.at(0).filter(seat => seat.of === number), gone: plan.gone, mine, spot: best, away: MEET_BIG, cars: others, crowd: cars.length ? { cars, lenses: [] } : undefined, aspect: aspect ?? MEET_ASPECT, ground })
+      const own = ownSeat({ ...roundAt(now), number: number!, seats: plan.at(0), gone: plan.gone, mine, spot: best, away: MEET_BIG, cars: others, crowd: cars.length ? { cars, lenses: [] } : undefined, aspect: aspect ?? MEET_ASPECT, ground })
       const seat = own.near ?? own.far()
       return seat ? reply(aim, seat.spot, `where it is seen best from${seat.how}`, undefined, about, seat.beside) : reply(aim, best, 'where it is seen best from')
     }
@@ -1266,18 +1282,23 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       }
       return top
     }
-    // The bands, where there are several to be met: whoever has no place at one goes on to the next, all in one order.
-    const bands: { names: string[]; at: Whereabouts }[] = []
-    for (const name of first.instead ? names : [animal]) {
-      const at = ask(tick + MEET_LATER, name), one = at && bands.find(band => off(band.at, at) < BAND_WIDE)
-      if (one) one.names.push(name)
-      else if (at) bands.push({ names: [name], at })
+    /** The bands at a moment, where there are several to be met: whoever has no place at one goes on to the next, all in one order. */
+    const bandsAt = (t: number) => {
+      const bands: { names: string[]; at: Whereabouts }[] = []
+      for (const name of first.instead ? names : [animal]) {
+        const at = ask(t + MEET_LATER, name), one = at && bands.find(band => off(band.at, at) < BAND_WIDE)
+        if (one) one.names.push(name)
+        else if (at) bands.push({ names: [name], at })
+      }
+      // Where those begin who open the link by themselves, on a wide screen and on a phone.
+      const begun = bands.length > 1 ? [MEET_ASPECT, MEET_PHONE].map(screen => { const name = opens(names, screen, t)?.name; return bands.find(band => name !== undefined && band.names.includes(name)) }) : bands
+      return { begun, bands: bands.sort((a, b) => Number(b === begun[0]) - Number(a === begun[0])) }
     }
-    const bandOf = (name: string | undefined) => bands.findIndex(band => name !== undefined && band.names.includes(name))
-    // Where those begin who open the link by themselves, on a wide screen and on a phone.
-    const begun = bands.length > 1 ? [MEET_ASPECT, MEET_PHONE].map(screen => bands[bandOf(opens(names, screen, tick)?.name)]) : bands
-    bands.sort((a, b) => Number(b === begun[0]) - Number(a === begun[0]))
-    const plan = seatPlan(ground, bands.map(band => ({ met: lookedAt(band.names[0], band.at, tick), its: ask(tick, band.names[0])?.about?.(), opens: (screen: number) => opens(band.names, screen, tick)?.spot, spare: !begun.includes(band) })), away)
+    const { bands, begun } = bandsAt(tick), bandOf = (name: string) => bands.findIndex(band => band.names.includes(name))
+    const plan = seatsAt(ground, now, number, away, t => {
+      const then = t === tick ? { bands, begun } : bandsAt(t)
+      return then.bands.map(band => ({ met: lookedAt(band.names[0], band.at, t), its: ask(t, band.names[0])?.about?.(), opens: (screen: number) => opens(band.names, screen, t)?.spot, spare: !then.begun.includes(band) }))
+    })
     // Beside a friend, or where everybody begins; and whoever stands somewhere already looks there first.
     const stood = mine ? bands.findIndex(band => off(band.at, mine) <= SEAT_REACH + WALKS_ON) : -1, begin = Math.max(0, stood >= 0 ? stood : crowd || !number ? bandOf(best.name) : 0)
     let far: (() => MeetStart | undefined) | undefined
@@ -1286,7 +1307,7 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       if (!which?.spot || i !== begin && !which.spot.pose) continue
       const { met, its, spot } = which, seen = lookedAt(which.name, met)
       const said = (one: Seated) => reply(met, one.spot, `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}`, which.name, its, one.beside)
-      const seats = plan.at(i).filter(seat => seat.of === number)
+      const seats = plan.at(i)
       // The first in a room, with nobody heard from, has the best place itself.
       if (!number && !others.length && !mine) return said({ spot, how: '', beside: seats.filter(one => off(one, spot) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z })) })
       // Somebody who stands by another band looks at that one, not at the one met here; and whoever stands by one at any of its grown ones.

@@ -700,7 +700,7 @@ describe('a link to an animal', () => {
     const walks = (t: number, name = 'goat') => { const at = ask(t, name), way = (t % 40) / 40 * 2 * Math.PI, k = names.indexOf(name); return at && { ...at, x: at.x + 4 * Math.cos(way + k), z: 4 * Math.sin(way + k), hx: -Math.sin(way + k), hz: Math.cos(way + k) } }
     let shared = 0
     for (let round = 0; round < 12; round++) {
-      const at = T + round * 30 + 3 + round * 2, look = (slot: number, others: Car[]) => meetReply('goat', walks, at + slot * .25, ground, slot % 2 ? 390 / 844 : 1.6, others, slot)?.position
+      const at = T + round * 34.4 - 1, look = (slot: number, others: Car[]) => meetReply('goat', walks, at + slot * .25, ground, slot % 2 ? 390 / 844 : 1.6, others, slot)?.position
       const alone = Array.from({ length: 12 }, (_, slot) => look(slot, []))
       for (const heard of [0, 1, 5, 7]) {
         const all = alone.map((one, slot) => { const friend = alone[(slot * heard + heard) % 12]; return heard && friend && friend !== one ? look(slot, [{ x: friend.x, y: friend.y, z: friend.z }]) : one })
