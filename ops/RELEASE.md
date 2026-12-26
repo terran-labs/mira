@@ -29,10 +29,12 @@ shared heavy slots, not the unit suite, were what made releases slow.
   the result at `../Syn3h-stable/tiers/browser-core-<commit>.json` on the release machine. A
   failure never takes a live beta down. A result is saved only from a checkout with no changed
   tracked files: a runner sets `MIRA_BROWSER_CHECKS_SERVER` and `MIRA_CHECK_OUT` instead of
-  editing the check files. The promotion also refuses a result whose checks ran in a checkout of
-  another commit, whatever commit the file claims. A saved pass for the commit is not run again
-  without `--force`. The command stops inside `MIRA_HEAVY_DEADLINE` when the job that runs it
-  sets one, and does not start with too little time left.
+  editing the check files. The dev server of these checks watches no files without being told, so
+  a late file event from macOS cannot reload the page under a check. The promotion also refuses a
+  result whose checks ran in a checkout of another commit, whatever commit the file claims. A saved
+  pass for the commit is not run again without `--force`. The command stops inside
+  `MIRA_HEAVY_DEADLINE` when the job that runs it sets one, and does not start with too little
+  time left.
 - **At the beta cut, the operator's step:** the long sweeps (`npm run test:sweeps`: the sweep
   cases held out of the blocking suite behind `MIRA_LONG_SWEEPS=1`). Nothing else runs them, so
   queuing them is a step, not a suggestion (the coordinator, 24 December 2026). After `BETA OK`
