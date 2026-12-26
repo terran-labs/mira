@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { DataUtils, GLSLNodeBuilder, Object3D, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { DataUtils, GLSLNodeBuilder, type InstancedMesh, Object3D, PerspectiveCamera, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { float, vec2 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { lavaBankEmbers, lavaBankMargin, lavaBankRocks, lavaBankStyle } from '../../shared/previewParams'
@@ -509,6 +509,29 @@ describe('lobes and clinker', () => {
     expect(rockShareNow()).toBeCloseTo(0.5, 6)
     params.set(lavaBankRocks.def.id, 0)
     expect(rockShareNow()).toBe(0)
+  })
+
+  // On a phone a stone changed shape between two frames as the player drove up to it (#1015).
+  it('draws a stone in both shapes while it changes, on a phone too', () => {
+    params.set('gfx.profile', 1)
+    try {
+      const rocks = new LavaBankRocks(new Object3D()), camera = new PerspectiveCamera(80, 2, 0.1, 1000)
+      rocks.rebuild({ strips: sources.strips, discs: [], worldSize: 0 }, channel, 7)
+      const at = (z: number) => {
+        camera.position.set(4, 16, z)
+        camera.updateMatrixWorld()
+        const stones = rocks.update(1 / 60, camera)
+        return { stones, shapes: rocks.group.children.reduce((sum, mesh) => sum + (mesh as InstancedMesh).count, 0) }
+      }
+      let changing = 0
+      for (let z = 60; z > 0; z -= 0.25) { const { stones, shapes } = at(z); if (shapes > stones) changing++ }
+      expect(changing).toBeGreaterThan(10)
+      for (let i = 0; i < 60; i++) at(0)
+      const rest = at(0)
+      expect(rest.stones).toBeGreaterThan(0)
+      expect(rest.shapes).toBe(rest.stones)
+      rocks.dispose()
+    } finally { params.set('gfx.profile', 0) }
   })
 
   // The covered preparation plants a few stand-in stones so the shader is built early, then plants the world's own.

@@ -445,7 +445,13 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   share.
 - **Solid kinds get no screen mask on phones by default** until a device run shows what it costs.
   A mask discards pixels, which gives up some of the hidden surface removal a phone's GPU does
-  for free. Plants with leaf cutouts already discard.
+  for free. Plants with leaf cutouts already discard. Each kind needs its own run. Fire's lava
+  stones have had theirs and fade on phones: Pixel 11 Pro, Chrome 159 with WebGPU, High held at
+  render scale 1.25, 26 December 2026, heat status 1, 37.8 to 39.7 C, 234 stones in view, four
+  standing readings of 30 s each way: 10.68 to 10.88 ms of GPU time without the fade, 10.81 with
+  it, or 0.15 ms more with every reading brought to one graphics clock. Both held 60 frames a
+  second; one reading with the fade had a single 100 ms frame. Near stones filling the screen,
+  what the fade adds to loading, other levels and other phones were not measured (#1015).
 - **A new kind ships with its transition.** The change that adds it registers it and shows a
   clip of driving toward it at desktop and phone size.
 
