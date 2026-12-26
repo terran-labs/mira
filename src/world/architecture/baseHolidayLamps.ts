@@ -55,30 +55,33 @@ export function createSpaceBaseHolidayUniforms(): SpaceBaseHolidayUniforms {
 const _tmpFilament = new THREE.Color()
 
 /**
- * Lift a holiday textile hex colour into a backlit utilitarian lamp-glass linear RGB colour.
- * Preserves hue while preventing deep diffuse colours (e.g. lapis, emerald, deep crimson) from
- * reading nearly black in linear emissive space, and avoids clipping into garish neon white.
+ * Lift a holiday palette hex colour into a rich, saturated utilitarian lamp-glass linear RGB colour.
+ * Preserves deep chroma so colours hold their hue under AgX/ACES tone mapping (avoiding pastel
+ * washout at night emissive gain) while keeping dark diffuse hues (lapis, emerald, crimson) clearly lit.
  */
 export function liftHolidayLampColor(hex: number, glowHex: number, out = new THREE.Color()): THREE.Color {
   out.setHex(hex)
   _tmpFilament.setHex(glowHex)
 
   const peak = Math.max(out.r, out.g, out.b)
-  if (peak > 1e-4 && peak < 0.78) {
-    out.multiplyScalar(0.78 / peak)
+  if (peak > 1e-4) {
+    // Normalize into a balanced 0.68..0.84 peak range so every holiday lamp stays luminous without
+    // overdriving HDR bloom into pastel pink/cream.
+    const targetPeak = Math.max(0.68, Math.min(0.84, peak))
+    out.multiplyScalar(targetPeak / peak)
   }
-  // Subtle warm filament blend so coloured lenses feel backlit rather than flat digital LEDs.
-  out.lerp(_tmpFilament, 0.14)
+  // Tiny 3% warm filament hint keeps lamps grounded without desaturating crimson/magenta/sapphire.
+  out.lerp(_tmpFilament, 0.03)
 
-  // Gentle luminance floor so deep reds and blues stay legible beside gold on night skies.
+  // Gentle luminance floor for deep blues/reds while capping peak so tone mapping preserves saturation.
   const lum = 0.2126 * out.r + 0.7152 * out.g + 0.0722 * out.b
-  if (lum > 1e-4 && lum < 0.34) {
-    const scale = Math.min(1.38, 0.34 / lum)
+  if (lum > 1e-4 && lum < 0.18) {
+    const scale = Math.min(1.25, 0.18 / lum)
     out.multiplyScalar(scale)
   }
-  out.r = Math.min(1.05, Math.max(0, out.r))
-  out.g = Math.min(1.05, Math.max(0, out.g))
-  out.b = Math.min(1.05, Math.max(0, out.b))
+  out.r = Math.min(0.92, Math.max(0, out.r))
+  out.g = Math.min(0.92, Math.max(0, out.g))
+  out.b = Math.min(0.92, Math.max(0, out.b))
   return out
 }
 
@@ -134,11 +137,12 @@ export function holidayLampEval(clock: N, holiday: SpaceBaseHolidayUniforms): N 
     .add(holiday.accent.mul(selC))
     .div(wSum)
 
-  // Subtle utilitarian housing dip between adjacent lamp modules (`wSum > 1` at crossings).
-  const bulbCore = float(1.0).sub(smoothstep(1.06, 1.82, wSum).mul(0.42))
+  // Crisp utilitarian housing dip between adjacent lamp modules (`wSum > 1` at crossings).
+  const bulbCore = float(1.0).sub(smoothstep(1.04, 1.72, wSum).mul(0.68))
   // Slow, calm breath per colour channel (never disco/blinking).
-  const breath = sin(clock.mul(0.85).add(selB.mul(2.0943951)).add(selC.mul(4.1887902))).mul(0.07).add(1.0)
-  const lampGain = bulbCore.mul(breath).mul(1.24)
+  const breath = sin(clock.mul(0.85).add(selB.mul(2.0943951)).add(selC.mul(4.1887902))).mul(0.06).add(1.0)
+  // Modest 0.94 gain preserves deep chroma under night HDR tone mapping (no pastel washout).
+  const lampGain = bulbCore.mul(breath).mul(0.94)
   return vec4(lampTint, lampGain)
 }
 
@@ -163,7 +167,8 @@ export function holidaySolidColor(
     const out = baseColor.toVar()
     If(holiday.strength.greaterThan(0.01), () => {
       const hl = holidayLampEval(clock, holiday)
-      out.assign(mix(out, hl.xyz, isArchLamp.mul(holiday.strength)))
+      const shadedLamp = hl.xyz.mul(hl.w.mul(0.55).add(0.45))
+      out.assign(mix(out, shadedLamp, isArchLamp.mul(holiday.strength)))
     })
     return out
   })()

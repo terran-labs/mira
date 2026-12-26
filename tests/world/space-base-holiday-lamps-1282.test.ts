@@ -53,20 +53,21 @@ describe('Space base holiday lamps (#1282, #1088, #1264)', () => {
         expect(c.r).toBeGreaterThanOrEqual(0)
         expect(c.g).toBeGreaterThanOrEqual(0)
         expect(c.b).toBeGreaterThanOrEqual(0)
-        expect(c.r).toBeLessThanOrEqual(1.05)
-        expect(c.g).toBeLessThanOrEqual(1.05)
-        expect(c.b).toBeLessThanOrEqual(1.05)
+        expect(c.r).toBeLessThanOrEqual(0.95)
+        expect(c.g).toBeLessThanOrEqual(0.95)
+        expect(c.b).toBeLessThanOrEqual(0.95)
+        const peak = Math.max(c.r, c.g, c.b)
+        expect(peak, `${cycle.id} lamp clearly lit`).toBeGreaterThanOrEqual(0.65)
         const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
-        expect(lum, `${cycle.id} lamp readable on night sky`).toBeGreaterThanOrEqual(0.24)
+        expect(lum, `${cycle.id} lamp readable on night sky`).toBeGreaterThanOrEqual(0.14)
       }
 
-      // Primary and secondary lamps stay visibly distinct for every holiday.
-      const dist = Math.hypot(
-        lifted[0].r - lifted[1].r,
-        lifted[0].g - lifted[1].g,
-        lifted[0].b - lifted[1].b,
-      )
-      expect(dist, `${cycle.id} distinct primary vs secondary lamp hues`).toBeGreaterThan(0.18)
+      // Every holiday's 3-lamp palette carries distinct hues (including dual-blue + gold Hanukkah).
+      const d01 = Math.hypot(lifted[0].r - lifted[1].r, lifted[0].g - lifted[1].g, lifted[0].b - lifted[1].b)
+      const d02 = Math.hypot(lifted[0].r - lifted[2].r, lifted[0].g - lifted[2].g, lifted[0].b - lifted[2].b)
+      const d12 = Math.hypot(lifted[1].r - lifted[2].r, lifted[1].g - lifted[2].g, lifted[1].b - lifted[2].b)
+      expect(d01, `${cycle.id} distinct primary vs secondary`).toBeGreaterThan(0.12)
+      expect(Math.max(d01, d02, d12), `${cycle.id} strong palette contrast`).toBeGreaterThan(0.45)
 
       applySpaceBaseHolidayPalette(uniforms, cycle, 1)
       expect(uniforms.activeId).toBe(cycle.id)
