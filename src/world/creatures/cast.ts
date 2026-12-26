@@ -22,6 +22,7 @@ import { MIRE_CAST } from './mireFauna'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { ALPINE_SKY_FAMILY } from './skyFauna/alpineSky'
+import { TROPIC_SHORE_BIRDS } from './tropicBirds'
 import { VOLCANIC_CAST } from './volcanicFauna'
 import { gardenerSteps } from './waft/garden'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
@@ -48,7 +49,7 @@ export const CAST: readonly CastFamily[] = [
   ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
   CHIME_CAST,
   { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps },
-  TROPIC_SEA_FAMILY,
+  TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
 ]
 
