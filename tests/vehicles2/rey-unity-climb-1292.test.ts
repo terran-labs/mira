@@ -136,6 +136,7 @@ describe('Rey and Omega on stacked ground', () => {
     const { rey, omega, terrain, enter, land, exit, materialize, dispose } = await fixture()
     try {
       terrain.heightAt = () => 30
+      terrain.meetClear = () => { throw Error('The tree on the hill cannot block the cave') }
       terrain.supportBelow = (_x, y) => y < 25 ? 0 : 30
       const { x, z } = rey.body.translation()
       enter()
@@ -148,6 +149,7 @@ describe('Rey and Omega on stacked ground', () => {
       expect(rey.body.translation().y).toBeLessThan(3)
       expect(rey.rig.object.parent).toBe(rey.object)
       materialize.cancel(rey)
+      terrain.meetClear = () => true
       rey.snapPose(new T.Vector3(x, 30 + rey.restHeight(), z), new T.Quaternion())
       enter()
       expect(omega.boarding).toBe(true)

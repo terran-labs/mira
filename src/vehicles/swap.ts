@@ -23,7 +23,8 @@ import { MiraBuggy } from './MiraBuggy'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
-import { boardingPosition, canTransfer, omegaBoarding, OmegaTransfer } from './rey/omegaTransfer'
+import { boardingPosition, canTransfer, OmegaTransfer } from './rey/omegaTransfer'
+import { vehicleSpace } from './rey/vehicleSpace'
 import { seabedFloor, type Materialize } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
 
@@ -340,29 +341,23 @@ export function createVehicleSwapper(
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
-        // With the arrival effect available, put the active body at the actual
-        // boarding mark. A failed ground check keeps the ordinary in-place swap.
         const effect = presentation?.materialize
-        if (animateTransfer && effect) {
-          const entering = previous instanceof Rey && !previous.isGliding && !previous.isHoverboarding
-          const truck = entering ? next : previous
-          const height = swapRestHeight(baseKind, cfg)
-          if (!(truck instanceof Omega) || !truck.craft.sculpted || truck.craft.level !== 0 || truck.underwaterSeal) {
-            animateTransfer = false
-          } else if (entering) {
-            const mark = omegaBoarding(pose, rotation, height, terrain, truck, position)
-            if (mark === null) {
-              truck.setParked(true)
-              return previous
-            }
-            position.copy(mark.at)
-            rotation.copy(mark.facing)
-            animateTransfer = mark.climb
-          } else {
-            const mark = boardingPosition(pose, rotation, false, height, terrain)
-            if (mark) position.copy(mark)
-            else animateTransfer = false
+        if (previous instanceof Rey && baseKind !== 'rey') {
+          const climb = !!(animateTransfer && effect && next instanceof Omega && next.craft.sculpted
+            && next.craft.level === 0 && !next.underwaterSeal && !previous.isGliding && !previous.isHoverboarding)
+          const mark = vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, climb)
+          if (!mark) {
+            next.setParked(true)
+            return previous
           }
+          position.copy(mark.at)
+          rotation.copy(mark.facing)
+          if (effect) animateTransfer = mark.climb
+        } else if (animateTransfer && effect && previous instanceof Omega) {
+          const mark = previous.craft.sculpted && previous.craft.level === 0 && !previous.underwaterSeal
+            ? boardingPosition(pose, rotation, false, swapRestHeight(baseKind, cfg), terrain) : null
+          if (mark) position.copy(mark)
+          else animateTransfer = false
         }
         next.teleport(position, place.heading)
         next.setParked(false)
