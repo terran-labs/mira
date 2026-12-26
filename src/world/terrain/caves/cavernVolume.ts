@@ -25,7 +25,7 @@ import { smoothstep } from '../noise'
 import type { SliceStep } from '../../../core/sliced'
 import {
   CAVERN_REACH, FLOOR_LIFT, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
-  centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
+  centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
@@ -701,6 +701,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // alternating dotted patches of grass and bare rock.
             skin = Math.max(skin, 0.95 * (1 - smoothstep(0.08, 0.65, Math.abs(y - original))))
           }
+          if (onFloor && c.mineralPool) y = springBed(c, world.x, world.z, y)
           if (onFloor && c.magmaPool) {
             y -= magmaBasinDrop(c, world.x, world.z)
           }
@@ -720,6 +721,11 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // From the skin as stored (float32): a skin that reads as 1, the hill's own surface, gets none at
           // all, not a float64 remainder such as 2.4e-8 (#705 phase 4 branches put such skins near a mouth).
           const skin32 = Math.fround(skin)
+          if (c.mineralPool && skin < 0.5) {
+            const p = c.mineralPool
+            const shore = 1 - smoothstep(p.radius * 0.72, p.radius + 2, Math.hypot(world.x - p.x, world.z - p.z))
+            occ *= 1 - 0.36 * shore * (1 - smoothstep(p.surface, p.surface + 1.8, y))
+          }
           vFill[v] = smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin32)
           // Keep mouth-sky tinting focused on the recessed portal throat and inner lip rather
           // than staining the sunlit exterior hillside collar (#644, #662, #705).

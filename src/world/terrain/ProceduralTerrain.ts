@@ -62,7 +62,7 @@ import { LakeFloorScenery } from './LakeFloorScenery'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
-import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
+import { cavernPoolAt, springBed, floorAt, FLOOR_LIFT } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
 import { CaveGlowWorms } from './caves/glowWorms/CaveGlowWorms'
@@ -2249,7 +2249,7 @@ export class ProceduralTerrain implements Terrain {
   private liquidCacheZ = new Float64Array(8)
   private liquidCacheSurf = new Float64Array(8)
   private liquidCacheGround = new Float64Array(8)
-  /** 0 = dry (null), 1 = sea, 2 = inland. */
+  /** 0 = dry (null), 1 = sea, 2 = inland, 3 = cave spring. */
   private liquidCacheCode = new Int8Array(8)
   private liquidCacheCount = 0
   private liquidCacheHead = 0
@@ -2261,6 +2261,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly bodies = {
     sea: { kind: 'sea', liquid: 'water', frozen: false } as LiquidBody,
     inland: { kind: 'inland', liquid: 'water', frozen: false } as LiquidBody,
+    spring: { kind: 'inland', liquid: 'water', frozen: false, still: true } as LiquidBody,
     /** An open lead in a frozen sea (#892): liquid water with no waves. */
     lead: { kind: 'sea', liquid: 'water', frozen: false, still: true } as LiquidBody,
   }
@@ -2324,7 +2325,7 @@ export class ProceduralTerrain implements Terrain {
     }
     const caverns = this.data.caverns ?? []
     for (let i = 0; i < caverns.length; i++) {
-      const mp = caverns[i].magmaPool
+      const mp = caverns[i].magmaPool ?? caverns[i].mineralPool
       if (!mp) continue
       any = true
       if (mp.x - mp.radius < minX) minX = mp.x - mp.radius
@@ -2368,6 +2369,7 @@ export class ProceduralTerrain implements Terrain {
 
   private liquidBodyFor(code: number, x: number, z: number): LiquidBody | null {
     if (code === 0) return null
+    if (code === 3) return this.bodies.spring
     if (this.inlandIceHeightAt(x, z) > this.restGround) {
       this.restSurface = -Infinity
       return null
@@ -2403,7 +2405,8 @@ export class ProceduralTerrain implements Terrain {
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
-    const ground = this.sampleHeightWrapped(wx, wz)
+    let ground = this.sampleHeightWrapped(wx, wz)
+    let spring = false
     // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
     let surface = this.hasInland && wx >= this.inlandMinX && wx <= this.inlandMaxX && wz >= this.inlandMinZ && wz <= this.inlandMaxZ
       ? lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
@@ -2412,11 +2415,20 @@ export class ProceduralTerrain implements Terrain {
       surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
     }
     if (this.hasInland && this.data.caverns?.length) {
-      surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
+      const c = cavernPoolAt(this.data.caverns, wx, wz, surface)
+      // The surface sampler sees the mountain roof above a real opening.
+      // Sample the driven bed here, leaving the exterior height intact.
+      if (c?.magmaPool) surface = c.magmaPool.surface
+      else if (c?.mineralPool) {
+        const s = (wx - c.x) * c.dirX + (wz - c.z) * c.dirZ
+        ground = springBed(c, wx, wz, floorAt(c, s) + FLOOR_LIFT)
+        surface = c.mineralPool.surface
+        spring = true
+      }
     }
     this.restSurface = surface
     this.restGround = ground
-    const code = surface <= ground ? 0 : surface > sea ? 2 : 1
+    const code = surface <= ground ? 0 : spring ? 3 : surface > sea ? 2 : 1
     const slot = this.liquidCacheHead
     cx[slot] = x; cz[slot] = z
     this.liquidCacheSurf[slot] = surface
@@ -2465,7 +2477,10 @@ export class ProceduralTerrain implements Terrain {
     const ground = seated ? this.sampleHeightWrapped(wx, wz, sampled) : undefined
     let surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, rivers, ground)
     if (this.data.caves?.length) surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
-    if (this.data.caverns?.length) surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
+    if (this.data.caverns?.length) {
+      const c = cavernPoolAt(this.data.caverns, wx, wz, surface)
+      surface = c?.magmaPool?.surface ?? c?.mineralPool?.surface ?? surface
+    }
     return surface
   }
 

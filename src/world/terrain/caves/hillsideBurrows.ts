@@ -218,7 +218,12 @@ function verifyCarveCellsSafe(
           || floorAt(c, local.s) < floorAt(original, local.s)
         if (changed && !clearOfWorldHazards(data, wx, wz, false, minRoadPolyline)) return false
       }
-      if (insetCarveTooNearRoad(data, row + ix)) return false
+      if (insetCarveTooNearRoad(data, row + ix)) {
+        // Outside a portal the hill can already be below grade. Those
+        // cells stay untouched, including the protected road shoulder.
+        const outside = c.kind === 'through-tunnel' && (local.s < 0 || local.s > c.length)
+        if (!outside || data.heights[row + ix] > floorAt(c, local.s)) return false
+      }
       const ldx = wrapDelta(wx, lakeX, size), ldz = wrapDelta(wz, lakeZ, size)
       if (ldx * ldx + ldz * ldz <= minLakeSq) return false
     }
@@ -1042,6 +1047,23 @@ export function attachCavernNetworkEnhancements(
         5.0,
         Math.max(6.4, br.height),
       )) break
+    }
+  }
+  // A gallery near the far portal often has no room to continue forward.
+  // Return uphill toward the first junction instead. Check the entire arc
+  // against the same pillars, cover and road margins as the outward gallery.
+  if (isThrough && loops.length === 0) {
+    for (const br of primaryBranches) {
+      const target = br.startS - 29
+      if (target < c.portal + 14) continue
+      const endS = endSOf(br), endT = endTOf(br)
+      const t = centreline(c, target)
+      if (tryAddLoop([
+        { s: endS, t: endT },
+        { s: target + (endS - target) * 0.4, t: endT },
+        { s: target - 3, t: t + (endT - t) * 0.58 },
+        { s: target, t },
+      ], 5.1, 7.2)) break
     }
   }
   if (loops.length > 0) c.loops = loops

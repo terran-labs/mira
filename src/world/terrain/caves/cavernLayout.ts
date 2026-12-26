@@ -19,19 +19,20 @@
 import { type TerrainData, type TerrainPass, rimRadius } from '../generate'
 import { smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
+import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import { shapedGround } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
+  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
 import { drivableReach, publicYetiMeadow } from '../../creatures/glacialFauna/yetiVista'
 import { LOOK_GLACIAL } from '../glacialFields'
-import { bestWelcomeMeadow, planVillageHall, upgradeGlacialYetiHomeCave } from './yetiHomeCave'
+import { bestWelcomeMeadow, planVillageHall, restoreGroundPatch, upgradeGlacialYetiHomeCave } from './yetiHomeCave'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 /**
@@ -436,8 +437,15 @@ function findThroughTunnel(
   STEP = 24,
   /** Search only round these points (where the usual grid's sites failed the approach rule). */
   around?: readonly [number, number][],
+  villageSurvey = false,
 ): CavernPlacement | null {
   const half = data.size / 2
+  const legacy = isPreSierraSavedAlpine(data.settings)
+  if (!legacy && !villageSurvey && spec.archetype === 'tight-tunnel') {
+    // The old low crown pinched the outer wheel tracks against the
+    // weathered jambs. Survey for the wider envelope from the outset.
+    spec = { ...spec, tunnelHeight: 6.6, tunnelHalf: 5.3 }
+  }
   const seed = subSeed(data.seed, spec.seedSalt)
   const pad = data.layout.spawns[0]
   const edge = spec.maxLen + spec.apron + CAVERN_REACH + 36
@@ -617,8 +625,7 @@ function findThroughTunnel(
           score += Math.sqrt(dx * dx + dz * dz) * 0.55
         }
         if (score < bestScore) {
-          bestScore = score
-          best = {
+          const candidate = {
             ...cand,
             portal: entryPortal,
             exitPortal,
@@ -627,6 +634,16 @@ function findThroughTunnel(
             clearRadius,
             ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
           }
+          // Test the complete network before committing the cut. A rejected
+          // isolated bore must not displace the next viable ridge.
+          if (!legacy && !villageSurvey) {
+            attachCavernBranches(data, s, candidate, existing)
+            if ((candidate.branches?.length ?? 0) < 2) continue
+            attachCavernNetworkEnhancements(data, s, candidate, existing)
+            if (!candidate.loops?.length) continue
+          }
+          best = candidate
+          bestScore = score
         }
         break // First valid bend sign at this (x, z, L) suffices
       }
@@ -636,7 +653,7 @@ function findThroughTunnel(
 }
 
 /** Find valley-to-valley through-mountain tunnels (grand cathedral + tight bore) alongside existing caverns (#662). */
-export function findMountainTunnels(data: TerrainData, existing: readonly CavernPlacement[]): CavernPlacement[] {
+export function findMountainTunnels(data: TerrainData, existing: readonly CavernPlacement[], villageSurvey = false): CavernPlacement[] {
   const s = new HeightSampler(data)
   const placed: CavernPlacement[] = []
   const all = [...existing]
@@ -657,15 +674,15 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
   const preSierra = isPreSierraSavedAlpine(data.settings)
   const grandSpecs: ((step: number, around?: readonly [number, number][]) => CavernPlacement | null)[] = preSierra
     ? [
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
-      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar, villageSurvey),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar, villageSurvey),
+      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar, villageSurvey),
     ]
     : [
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_EPIC_SPEC, all, st, ar),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
-      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_EPIC_SPEC, all, st, ar, villageSurvey),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar, villageSurvey),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar, villageSurvey),
+      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar, villageSurvey),
     ]
   const grand = first([24, 12, 8], grandSpecs)
   if (grand) {
@@ -673,8 +690,8 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
     all.push(grand)
   }
   const tight = first([24, 12, 8], [
-    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_SPEC, all, st, ar),
-    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_FALLBACK_SPEC, all, st, ar),
+    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_SPEC, all, st, ar, villageSurvey),
+    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_FALLBACK_SPEC, all, st, ar, villageSurvey),
   ])
   if (tight) {
     placed.push(tight)
@@ -827,6 +844,7 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
   // Keep the original banks close to carved spring outlets. A wide excavated ring leaves
   // a suspended strip of restored hillside when viewed from the fall.
   const isOutlet = isSpringOutlet(c)
+  const crossing = c.kind === 'through-tunnel' && c.loops?.length && !c.yetiSanctuary && !isPreSierraSavedAlpine(data.settings)
   const floorMargin = isOutlet ? 1 : FLOOR_MARGIN
   const pitEdge = isOutlet ? 6 : PIT_EDGE
   // Nearly every cell of this square is far from the cavity; the boxes answer those (#840).
@@ -842,9 +860,22 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
       if (d >= CAVERN_REACH) continue
       const i = iz * n + ix
       const before = data.heights[i]
+      if (crossing) {
+        if (data.roadDist[i] < INSET_CARVE_ROAD_CLEAR) continue
+        // The real opening restores the saved hillside. Ease its outer track
+        // into both thresholds too, otherwise a lip comes back on restore.
+        const out = Math.max(-local.s, local.s - c.length)
+        const mix = smoothstep(INSET_CARVE_ROAD_CLEAR, INSET_CARVE_ROAD_CLEAR + 6, data.roadDist[i])
+          * smoothstep(-5, -1, out) * smoothstep(23, 9, out)
+          * smoothstep(c.tunnelHalf + 5, 3.5, Math.abs(local.t))
+        if (mix > 0) {
+          const grade = floorAt(c, local.s) - Math.max(0, out) * 0.19
+          heights[(iz - iz0) * nx + ix - ix0] = before + (grade - before) * mix
+        }
+      }
       // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
       // No ring where the hill is no higher than the floor: nothing is roofed over there.
-      const floor = floorAt(c, local.s) - magmaBasinDrop(c, wx, wz)
+      const floor = springBed(c, wx, wz, floorAt(c, local.s)) - magmaBasinDrop(c, wx, wz)
       const ring = isOutlet ? before
         : before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
       const target = floor + (ring - floor) * smoothstep(floorMargin, pitEdge, d)
@@ -860,32 +891,81 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
   }
 }
 
+// A level pool occupies one flank of the vault, or a side gallery on
+// narrower ridges. Keep it away from the two flared pillar feet and lanes.
+function placeSpring(c: CavernPlacement): void {
+  if (c.magmaPool || c.yetiSanctuary || !c.branches?.length) return
+  const side = Math.sign(c.bend || 1)
+  const cs = chamberCentreS(c)
+  const b = c.branches.reduce((a, b) => a.pocketRadius > b.pocketRadius ? a : b)
+  const main = c.through && c.chamberWide >= 19 && c.chamberLong >= 21
+  const s = main ? cs + c.chamberLong * 0.36 : b.startS + b.length * b.dirS
+  const t = main ? centreline(c, cs) + side * c.chamberWide * 0.5 : b.startT + b.length * b.dirT
+  const radius = main ? c.chamberWide * 0.36 : b.pocketRadius * 0.64
+  const p = toWorld(c, s, t, { x: 0, z: 0 })
+  const fall = toWorld(c, s, t + Math.sign(main ? side : b.dirT) * radius * 0.56, { x: 0, z: 0 })
+  if (c.skylights?.some(sk => Math.hypot(sk.worldX - fall.x, sk.worldZ - fall.z) < sk.radius + 1.8)) return
+  // Set the overflow below the downhill lip so the disc ends under rock.
+  const surface = Math.min(floorAt(c, s - radius), floorAt(c, s + radius)) - 0.12
+  c.mineralPool = { ...p, radius, surface, fallX: fall.x, fallZ: fall.z }
+}
+
 export const cavernPass: TerrainPass = {
   name: 'caverns',
   run(data: TerrainData): void {
     // Preserve any cliff-carved spring outlets placed upstream by springCavesPass (#572, #705)
-    // and still place mountain caverns, volcano chambers, branches, and hillside burrows cleanly clear of them.
+    // and still place mountain caverns, volcano chambers, branches, and legacy burrows clear of them.
     const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
     if (!data.settings.caves) {
       data.caverns = placed
       return
     }
     const sampler = new HeightSampler(data)
+    const legacy = isPreSierraSavedAlpine(data.settings)
     const canonCtx = resolveBiomeContext({ settings: data.settings })
+    const wet = !legacy && !canonCtx.dry && !canonCtx.hasMoltenInland
     if (isFeaturePermitted(canonCtx, 'geology:caverns')) {
       const site = findCavernSite(data, placed)
-      if (site) {
+      // The village survey scores access across carved terrain. Preserve
+      // that survey, then undo the uninhabited sites in reverse cut order.
+      // saveGrade keeps overlapping patches in sync with the new terrace.
+      const glacial = data.settings.look === LOOK_GLACIAL
+      if (glacial) {
+        const options = placed.slice()
+        const survey = (c: CavernPlacement) => {
+          attachCavernBranches(data, sampler, c, options)
+          const extended = c === site ? extendCavernDescent(data, sampler, c, options) : c
+          attachCavernNetworkEnhancements(data, sampler, extended, options)
+          carveCavern(data, extended)
+          options.push(extended)
+        }
+        if (site) survey(site)
+        for (const t of findMountainTunnels(data, options, true)) survey(t)
+        for (const v of findVolcanoChambers(data, options)) survey(v)
+        for (const b of findHillsideBurrows(data, options)) survey(b)
+        const home = upgradeGlacialYetiHomeCave(data, options, carveCavern)
+        for (let i = options.length - 1; i >= placed.length; i--) {
+          if (options[i] !== home) restoreGroundPatch(data, options[i])
+        }
+        if (home) {
+          if (home.kind === 'burrow') home.kind = 'cavern'
+          placed.push(home)
+        }
+      }
+      if (site && !glacial) {
         attachCavernBranches(data, sampler, site, placed)
         const cavern = extendCavernDescent(data, sampler, site, placed)
         attachCavernNetworkEnhancements(data, sampler, cavern, placed)
-        easeLips(data, sampler, cavern)
-        carveCavern(data, cavern)
-        placed.push(cavern)
+        if (legacy || (cavern.loops?.length && (cavern.branches?.length ?? 0) >= 2)) {
+          if (wet) placeSpring(cavern)
+          easeLips(data, sampler, cavern)
+          carveCavern(data, cavern)
+          placed.push(cavern)
+        }
       }
       const tunnels = findMountainTunnels(data, placed)
       for (const t of tunnels) {
-        attachCavernBranches(data, sampler, t, placed)
-        attachCavernNetworkEnhancements(data, sampler, t, placed)
+        if (wet) placeSpring(t)
         easeLips(data, sampler, t)
         carveCavern(data, t)
         placed.push(t)
@@ -894,12 +974,14 @@ export const cavernPass: TerrainPass = {
       for (const vc of volcanoChambers) {
         attachCavernBranches(data, sampler, vc, placed)
         attachCavernNetworkEnhancements(data, sampler, vc, placed)
+        if (!legacy && (!vc.loops?.length || (vc.branches?.length ?? 0) < 2)) continue
+        if (wet) placeSpring(vc)
         easeLips(data, sampler, vc)
         carveCavern(data, vc)
         placed.push(vc)
       }
     }
-    if (isFeaturePermitted(canonCtx, 'geology:burrows')) {
+    if (legacy && isFeaturePermitted(canonCtx, 'geology:burrows')) {
       const burrows = findHillsideBurrows(data, placed)
       for (const b of burrows) {
         easeLips(data, sampler, b)
@@ -907,7 +989,6 @@ export const cavernPass: TerrainPass = {
         placed.push(b)
       }
     }
-    upgradeGlacialYetiHomeCave(data, placed, carveCavern)
     data.caverns = placed
   },
 }
