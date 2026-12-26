@@ -51,7 +51,6 @@ export function* yetiCampSteps({ data, sampler, game, drawnGround }: WorldFaunaC
   ) - hearth.y
   const stones = yield* hearthSteps({ seed, mobile, ground })
   const caveVillage = yield* caveVillageSteps({ data, sampler, game }, family)
-  if (caveVillage) yield
   const camp = new THREE.Group()
   camp.name = 'Yeti camp'
   camp.rotation.y = Math.atan2(approach.x, approach.z)

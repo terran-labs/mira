@@ -10,7 +10,7 @@ import * as THREE from 'three/webgpu'
 import { faunaRange, residentMid, residentNear, residentsOn } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
-import type { SliceStep } from '../../../core/sliced'
+import { orTakenBack, type SliceStep } from '../../../core/sliced'
 import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
 import { FLOOR_LIFT, floorAt, type CavernPlacement } from '../../terrain/caves/cavernShape'
@@ -29,8 +29,22 @@ export interface YetiCaveVillageHandle {
   dispose(): void
 }
 
+type VillageContext = Pick<WorldFaunaContext, 'data' | 'sampler'> & {
+  game: Pick<WorldFaunaContext['game'], 'camera' | 'scene'>
+}
+
 export function* caveVillageSteps(
-  { data, sampler, game }: Pick<WorldFaunaContext, 'data' | 'sampler' | 'game'>,
+  ctx: VillageContext,
+  family?: GlacialResidentsHandle,
+): Generator<SliceStep, YetiCaveVillageHandle | null> {
+  // A player can choose another planet while either plume is registered
+  // with the water renderer, before the camp owns the new village.
+  return yield* orTakenBack(made => buildVillage(made, ctx, family))
+}
+
+function* buildVillage(
+  made: { drop(): void },
+  { data, sampler, game }: VillageContext,
   family?: GlacialResidentsHandle,
 ): Generator<SliceStep, YetiCaveVillageHandle | null> {
   const cavern: CavernPlacement | undefined = findYetiHomeCavern(data)
@@ -49,11 +63,13 @@ export function* caveVillageSteps(
 
   const village = yield* interiorVillageSteps(cavern, data.seed, mobile, ground, (x, z) => sampler.heightAt(x, z))
   if (!village) return null
+  made.drop = village.dispose
 
   yield
   const seed = data.seed ^ 0x1272f
   const stones = yield* hearthSteps({ seed, mobile, ground })
   const fire = createCampFire({ seed, mobile, ground, stones, worldSize: size })
+  made.drop = () => { fire.dispose(); village.dispose() }
   yield
   // Slightly fuller interior village hearth glow scale.
   fire.root.scale.setScalar(1.18)
@@ -61,6 +77,8 @@ export function* caveVillageSteps(
   const shaftHeight = Math.max(12, s.chimneyRimY - hearthBaseY)
   const chimney = createChimneyPlume(data.seed, shaftHeight, s.chimneyRadius, mobile)
 
+  made.drop = () => { chimney.dispose(); fire.dispose(); village.dispose() }
+  yield
   root.add(village.root, fire.root, chimney.mesh)
   markStaticCurveTree(root)
 

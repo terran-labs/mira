@@ -36,6 +36,8 @@ import {
 } from '../../src/world/terrain/caves/yetiHomeCave'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { caveVillageSteps } from '../../src/world/yetiCamp/cave'
 import { createChimneyPlume } from '../../src/world/yetiCamp/cave/chimneyPlume'
 import { interiorVillageSolids } from '../../src/world/yetiCamp/cave/solids'
 import { drain } from '../../src/core/sliced'
@@ -189,6 +191,21 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
       }
     }
   }, 45_000)
+
+  it('leaves no fire or chimney in the next world when entry is cancelled', () => {
+    const { data, sampler } = buildGlacial(526290)
+    const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera() }
+    const before = new Set(trackedAcrossWater().keys())
+    const job = caveVillageSteps({ data, sampler, game })
+    let sawPlume = false
+    for (const _ of job) {
+      sawPlume = [...trackedAcrossWater().keys()].some(o => !before.has(o) && o.name === 'Yeti chimney convection plume')
+      if (sawPlume) break
+    }
+    expect(sawPlume).toBe(true)
+    expect(game.scene.children).toHaveLength(0)
+    expect([...trackedAcrossWater().keys()].filter(o => !before.has(o))).toHaveLength(0)
+  })
 
   it('builds grounded interior huts, ultra-lean merged meshes, chimney plume, clean colliders, and 6 active indoor Yetis', () => {
     const { data } = buildGlacial(526290)
