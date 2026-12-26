@@ -127,8 +127,10 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
         const profile = tier ? [0, .55, .94, 1] : [0, .33, .55, .8, .95, 1]
         s.loft(profile.map(u => {
           const r = u === 1 ? .12 : 1 - .66 * u * u
-          return [0, up * u * u + .004, (root + (z - root) * u - start) * span,
-            .012 * (1 - .91 * u), width * r]
+          // Seen edge on, the curved vane needs depth almost to the tip.
+          // A long linear taper broke into dots on the fastest strokes.
+          const depth = u === 1 ? .001 : .014 - .002 * u
+          return [0, up * u * u + .004, (root + (z - root) * u - start) * span, depth, width * r]
         }), (p, top, edge, along) => {
           const u = profile[Math.round(along * (profile.length - 1))]
           p.x += base - leading + (x - base) * u * u + .012 * Math.sin(Math.PI * u)
@@ -148,26 +150,21 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
     const forward = fold * 1.53 + m * .6
     const sweep = fold * 1.78 + m * .93
     const rest = fold * (1 - p.level)
-    // Once the closed form covers the flank, keep the three small remnants
-    // of the flight feathers inside it, including their pivots.
-    const inset = 1 - .8 * smooth(fold, FOLD_FORM_WHOLE, 1)
+    // Draw the whole chain into the breast as the folded wing takes over.
+    // Shrinking each sheet about its own joint left the hand in midair.
+    const inset = 1 - .996 * smooth(fold, FOLD_SHEETS_FROM, FOLD_SHEETS_GONE)
     arm.position.set(leading * inset, (.045 + .024 * fold) * inset, side * .068 * inset)
     arm.scale.setScalar(inset)
     wrist.position.z = span * (.30 - .092 * fold)
     arm.rotation.set(-side * (p.dihedral * open + stroke * .83), -side * back, 0, 'XYZ')
     elbow.rotation.set(side * stroke * .13, side * (forward + back), 0, 'YXZ')
     wrist.rotation.set(side * (stroke * .29 - .47 * rest), -side * (forward + sweep), 0, 'YXZ')
-    // Closing, the three open sheets shrink into their own pivots, which by then lie along the
-    // flank under the folded wing (`foldedWings`): squeezed and turned they were three planks with
-    // square ends. They are whole until the wing is well on its way shut, and gone when it is.
-    const keep = 1 - .98 * smooth(fold, FOLD_SHEETS_FROM, FOLD_SHEETS_GONE)
     for (let i = 0; i < feathers.length; i++) {
       const sheet = feathers[i]
       sheet.rotation.z = fold * 1.48
-      sheet.scale.x = (1 - fold * (.62 + p.tuck * .11) - .16 * m) * keep
-      sheet.scale.y = keep
+      sheet.scale.x = 1 - fold * (.62 + p.tuck * .11) - .16 * m
       // Slide the inner primaries over one another as their roots rotate.
-      sheet.scale.z = (i === 2 ? open + fold * (1.29 / reach) : i === 1 ? 1 - .30 * fold : 1) * keep
+      sheet.scale.z = i === 2 ? open + fold * (1.29 / reach) : i === 1 ? 1 - .30 * fold : 1
     }
   }
 }

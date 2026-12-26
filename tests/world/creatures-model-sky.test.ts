@@ -101,6 +101,28 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
             }
           }
         }
+        // The wrist used to open a patch of sky between the primaries
+        // and secondaries as they folded. Check each side separately.
+        const wrists = bones.filter(b => b.name === 'Primaries')
+        expect(wrists).toHaveLength(2)
+        for (const spread of [.35, .25, .15, .08]) {
+          bird.pose({ ...perch, spread, flap: .78 * spread, level: .32 * spread }, 2)
+          top.updateMatrixWorld(true)
+          for (const mesh of meshes) {
+            const { position, skinIndex } = mesh.geometry.attributes
+            const bounds = bones.map(() => new T.Box3())
+            for (let i = 0; i < position.count; i++) {
+              v.fromBufferAttribute(position, i)
+              bounds[skinIndex.getX(i)].expandByPoint(mesh.applyBoneTransform(i, v))
+            }
+            for (const hand of wrists) {
+              const elbow = hand.parent!.parent
+              const arm = bones.findIndex(b => b.name === 'Secondaries' && b.parent === elbow)
+              const tips = bounds[bones.indexOf(hand)]
+              if (!tips.isEmpty()) expect(tips.intersectsBox(bounds[arm])).toBe(true)
+            }
+          }
+        }
         for (const [tier, limit] of [6000, 1600, 260].entries()) {
           expect(counts[tier]).toBeGreaterThan(0)
           expect(counts[tier]).toBeLessThanOrEqual(limit)
