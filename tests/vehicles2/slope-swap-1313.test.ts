@@ -43,31 +43,56 @@ function bank(degrees: number) {
 }
 
 describe('switching from Rey on a bank (#1313)', () => {
-  it.each([10, 15, 20, 22, 25])('keeps the Omega on its wheels at %i degrees in every compass direction', degrees => {
+  const cases = [
+    ...[10, 15, 20, 22, 25].map(degrees => ({ kind: 'omega' as const, config: 0, degrees })),
+    ...(['buggy', 'cyber', 'hovercraft', 'jet'] as const).map(kind => ({ kind, config: 0, degrees: 25 })),
+    ...[1, 3].map(config => ({ kind: 'omega' as const, config, degrees: 25 })),
+  ]
+  it.each(cases)('$kind config $config stays upright at $degrees degrees in every compass direction', ({ kind, config, degrees }) => {
     const b = bank(degrees)
     try {
-      const results = []
       for (let i = 0; i < 8; i++) {
         const pose = b.stand(i * Math.PI / 4)
-        const truck = b.swapper.swap('omega', 0, pose, b.presentation)
-        const up = new T.Vector3(0, 1, 0).applyQuaternion(truck.body.rotation())
+        const next = b.swapper.swap(kind, config, pose, b.presentation)
+        const rotation = new T.Quaternion().copy(next.body.rotation())
+        const up = new T.Vector3(0, 1, 0).applyQuaternion(rotation)
+        const nose = (q: T.Quaternion) => new T.Vector3(0, 0, -1).applyQuaternion(q).setY(0).normalize()
+        const original = new T.Quaternion().copy(pose.rotation)
+        expect(nose(rotation).dot(nose(original))).toBeCloseTo(1, 5)
+        if (kind === 'jet' || kind === 'hovercraft') expect(Math.abs(rotation.dot(original))).toBeCloseTo(1, 5)
+        else expect(up.dot(b.normal)).toBeCloseTo(1, 5)
         let minUp = up.y
-        // Check every step. Automatic recovery hides a rollover if only the final pose is tested.
+        // Automatic recovery can hide a rollover by the end of the run.
         for (let k = 0; k < 6.24 / FIXED_DT; k++) {
           b.materialize.fixedUpdate(FIXED_DT)
-          b.step(truck)
+          b.step(next)
           b.materialize.postPhysics()
-          const { x, z } = truck.body.rotation()
+          const { x, z } = next.body.rotation()
           minUp = Math.min(minUp, 1 - 2 * (x * x + z * z))
         }
-        results.push({ i, rest: pose.atRest, tilt: Math.acos(minUp) * 180 / Math.PI, dot: up.dot(b.normal), contacts: truck.wheelsGrounded })
+        expect(minUp, 'roll at heading ' + i * 45).toBeGreaterThan(0)
+        if (kind === 'omega') expect(next.wheelsGrounded).toBeGreaterThan(0)
       }
-      console.log(JSON.stringify({degrees,results}))
-      for (const r of results) {
-        expect(r.tilt).toBeLessThan(90)
-        expect(r.dot).toBeCloseTo(1, 5)
-        expect(r.contacts).toBeGreaterThan(0)
-      }
+    } finally { b.dispose() }
+  })
+
+  it('keeps airborne motion and ignores the normal of an overhead hill', () => {
+    const b = bank(22)
+    try {
+      const pose = b.stand(.7)
+      b.rey.wheelsGrounded = 0
+      const flight = { ...pose, atRest: false, position: { ...pose.position, y: 10 }, linvel: { x: 4, y: -2, z: 1 } }
+      const omega = b.swapper.swap('omega', 0, flight)
+      expect(omega.body.translation().y).toBe(10)
+      expect(omega.body.linvel()).toMatchObject(flight.linvel)
+      expect(omega.body.rotation()).toMatchObject(pose.rotation)
+
+      const below = b.stand(.7)
+      b.terrain.supportBelow = () => 0
+      b.terrain.heightAt = () => 40
+      b.swapper.swap('omega', 0, { ...below, atRest: true }, b.presentation)
+      expect(omega.body.translation().y).toBeLessThan(3)
+      expect(omega.body.rotation()).toMatchObject(below.rotation)
     } finally { b.dispose() }
   })
 })

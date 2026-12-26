@@ -15,7 +15,7 @@ import type { Rey } from './Rey'
 type TransferEffect = Pick<Materialize, 'depart' | 'cancel'>
 type Point = readonly [number, number, number]
 type Leg = Rey['rig']['leftLeg']
-type TerrainSample = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow'>
+type TerrainSample = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow'> & Partial<Pick<Terrain, 'normalAt'>>
 type Beat = {
   time: number
   hips: Point
@@ -28,6 +28,7 @@ type Beat = {
 }
 
 const DURATION = 1.85
+const MIN_TRANSFER_UP = .94
 const STEP_X = -1.48, STEP_Z = -.24
 const LANDING_SETTLE_SECONDS = .2
 const EXIT_WALK_SECONDS = 1
@@ -125,6 +126,9 @@ export function boardingPosition(pose: PlayerSwapPose, rotation: T.Quaternion, e
   const start = boardingGround(terrain, origin.x, origin.y, origin.z)
   if (!Number.isFinite(start + ground) || Math.abs(ground - start) > .28) return null
   const truck = entering ? target : origin
+  // The door can be level with Rey even when the truck points straight uphill.
+  // Don't offset the truck for a climb its aligned pose would immediately cancel.
+  if (entering && terrain.normalAt && !(terrain.normalAt(truck.x, truck.z, new T.Vector3()).y > MIN_TRANSFER_UP)) return null
   const sole = new T.Vector3()
   let last = entering ? start : ground
   for (const [x, z] of [[-1.36, -.39], [-1.58, -.12]]) {
@@ -258,7 +262,7 @@ export class OmegaTransfer {
     const waitingForLanding = this.entering && !this.started
     const horizontalSpeed = Math.hypot(v.x, v.z)
     if (!Number.isFinite(p.y + v.y + q.y + q.w + angularSpeed)
-      || !(1 - 2 * (q.x * q.x + q.z * q.z) > .94)
+      || !(1 - 2 * (q.x * q.x + q.z * q.z) > MIN_TRANSFER_UP)
       || Math.abs(p.y - this.launchPosition.y) > 6
       || !(Math.hypot(p.x - this.launchPosition.x, p.z - this.launchPosition.z) <= .25)
       || !Number.isFinite(horizontalSpeed) || (!waitingForLanding && horizontalSpeed > .22)
