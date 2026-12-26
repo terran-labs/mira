@@ -20,6 +20,8 @@ import type { HeightSampler, Vec3Like } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { grow, species, type Kind } from './flora'
+import type { Game } from '../../../core/Game'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { drain } from '../../../core/sliced'
 import { prepareVoices } from '../../../audio/GeckoBand'
 import { circleSteps } from './geckoSites'
@@ -152,20 +154,23 @@ export const MIRE_LOD = registerLodKind({
 export function* prepareGrove(sampler: HeightSampler, level: Water, grottos: readonly Site[]) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: sampler.data.settings }), 'fauna:mire-geckos')) {
+    return { sites, enabled: false, circles: [], bank: new Map<string, AudioBuffer>(), searchMs: 0 }
+  }
   const search = circleSteps(sampler, level, sites)
   let searchMs = 0
   for (;;) {
     const t = performance.now()
     const part = search.next()
     searchMs += performance.now() - t
-    if (part.done) return { sites, circles: part.value, searchMs, bank: yield* prepareVoices() }
+    if (part.done) return { sites, enabled: true, circles: part.value, searchMs, bank: yield* prepareVoices() }
     yield
   }
 }
 
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
   world?: RAPIER.World, caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>,
-  prepared = drain(prepareGrove(sampler, level, grottos))) {
+  prepared = drain(prepareGrove(sampler, level, grottos)), game?: Game) {
   if (!prepared) return null
   const { sites } = prepared
   const size = sampler.data.size, atlas = paintVeins(802)
@@ -193,7 +198,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     }
   })
   const field = new LodField(MIRE_LOD, items.length)
-  const geckos = createGeckos(scene, sampler, items, prepared, caves)
+  const geckos = createGeckos(scene, sampler, prepared.enabled ? items : [], prepared, caves, game)
   const physics = new AstraFloraPhysics(world, size)
   const springPlants: SpringPlantSite[] = []
   // Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through.

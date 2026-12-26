@@ -1,3 +1,7 @@
+import type { Game } from '../../../core/Game'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { faunaRange } from '../../../../shared/faunaParams'
+import { geckoResident, geckoWildlife } from './geckoWildlife'
 import * as T from 'three/webgpu'
 import { attribute, mix, normalViewGeometry, positionGeometry, positionViewDirection, smoothstep, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
@@ -35,20 +39,24 @@ export function performanceAt(beat: Pulse, role: Role, angle: number) {
  * colours carry light in the cave without allocating a point light per singer. */
 export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host[],
   prepared: { circles: Circle[]; bank: ReadonlyMap<string, AudioBuffer>; searchMs: number },
-  caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>) {
+  caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
   const { circles: sites, bank, searchMs } = prepared
   const concert = new GeckoConcert(sites, size, bank, dayNow)
   const stop = sites.flatMap(site => site.wall && caves
     ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock))] : [])
   const random = rng(seed ^ 1388)
-  const climbs: { perch: Perch; host?: Host; site?: Circle; phase: number }[] = []
-  for (const site of sites) if (site.wall) climbs.push({ site, perch: site.wall, phase: random() * tau })
+  const pathsByHost: { perch: Perch; host?: Host; site?: Circle; phase: number }[] = []
+  for (const site of sites) if (site.wall) pathsByHost.push({ site, perch: site.wall, phase: random() * tau })
   for (const host of items) {
     const paths = host.tiers[0].mesh.geometry.userData.perches as Perch[] | undefined
     if (!paths?.length || random() > .42) continue
-    climbs.push({ host, perch: paths[Math.floor(random() * paths.length)], phase: random() * tau })
+    pathsByHost.push({ host, perch: paths[Math.floor(random() * paths.length)], phase: random() * tau })
   }
+  const climbs = pathsByHost.map(c => {
+    const origin = c.host?.p ?? c.perch.start
+    return { ...c, resident: geckoResident(origin.x, origin.y, origin.z, .68*(c.host?.p.scale ?? 1)) }
+  })
   const mat = new T.MeshBasicNodeMaterial()
   const n = normalViewGeometry
   const rim = n.dot(positionViewDirection).abs().oneMinus().max(0).pow(3)
@@ -171,13 +179,19 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       const a = tau * i / roles.length, x = 1.48 * sin(a), z = -1.48 * cos(a)
       const n = new T.Vector3(floor(x - .5, z) - floor(x + .5, z), 1,
         floor(x, z - .5) - floor(x, z + .5)).normalize()
-      return { x, y: floor(x, z), z, a, role, tilt: new T.Matrix4().makeRotationFromQuaternion(new T.Quaternion().setFromUnitVectors(up, n)) }
+      const y = floor(x, z)
+      const resident = geckoResident(site.x + x, site.y + y, site.z + z)
+      resident.root.rotation.y = -a - PI/2
+      return { x, y, z, a, role, resident, tilt: new T.Matrix4().makeRotationFromQuaternion(new T.Quaternion().setFromUnitVectors(up, n)) }
     })
     return { site, pads, players }
   })
+  const residents = [...stages.flatMap(s => s.players.map(p => p.resident)), ...climbs.map(c => c.resident)]
+  const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
   return {
     sites, stages, climbs, concert, searchMs,
     *warm(matrix: T.Matrix4, _camera: T.Camera) {
+      if (wildlife.fields) yield* wildlife.fields.warm()
       yield moss.warm(matrix)
       warm.setMatrixAt(0, matrix)
       warm.instanceMatrix.needsUpdate = true
@@ -187,13 +201,14 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       mesh.count = 0
       const clock = concert.clock()
       const { seconds, cheering } = clock
+      wildlife.update(dt, seconds)
       const beat = pulse(seconds, cheering)
       mossWave(beat, moss.wave.value)
       for (const { site, pads, players } of stages) {
         pads.visible = false
         const x = nearestImage(site.x, eye.x, size), z = nearestImage(site.z, eye.z, size)
         const distance = Math.hypot(x - eye.x, z - eye.z, site.y - eye.y)
-        if (distance > (small ? 47 : 69) || mesh.count > 1150) continue
+        if (!faunaRange.value || distance > (small ? 47 : 69) || mesh.count > 1150) continue
         if (frustum && !frustum.intersectsSphere(bounds.set(base.set(x, site.y, z), 3.6))) continue
         pads.position.set(x, site.y, z)
         pads.visible = true
@@ -202,12 +217,12 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
           gecko(i, beat, seconds, 0, false, distance < 18)
         }
       }
-      for (const { host, phase, perch, site } of climbs) {
+      for (const { host, phase, perch, resident } of climbs) {
         if (mesh.count > 1940) break
         const origin = host?.p ?? perch.start
         const x = nearestImage(origin.x, eye.x, size), z = nearestImage(origin.z, eye.z, size)
         const d = Math.hypot(x - eye.x, z - eye.z, origin.y - eye.y)
-        if (d > (small ? 18 : 33)) continue
+        if (!faunaRange.value) continue
         if (host) {
           const { scale: s, yaw, y } = host.p
           composeTiltedMatrix(parent, x, y, z, yaw, s, s, s, host.tilt)
@@ -217,7 +232,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         const t = seconds + phase
         const dart = .5 + .5 * Math.tanh(9 * sin(t * .67))
         base.lerpVectors(perch.start, perch.end, dart).applyMatrix4(parent)
-        if (frustum && !frustum.intersectsSphere(bounds.set(base, 1.3))) continue
+        resident.root.position.copy(base)
+        if (d > (small ? 18 : 33) || (frustum && !frustum.intersectsSphere(bounds.set(base, 1.3)))) continue
         forward.subVectors(perch.end, perch.start).transformDirection(parent)
         normal.copy(perch.normal).transformDirection(parent)
         right.crossVectors(normal, forward).normalize()
@@ -238,6 +254,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     dispose() {
       for (const off of stop) off()
       concert.dispose()
+      wildlife.dispose()
       moss.dispose()
       warm.removeFromParent()
       warm.dispose()

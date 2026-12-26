@@ -105,7 +105,7 @@ export function mouth(h: Hit, forward = false) {
       ? body * .66 + (.155 * Math.sin(3*phase) + .093 * Math.sin(4*phase)) * Math.exp(-t * 7)
       : snap ? 1.48 * Math.tanh(body + .19 * air * Math.exp(-t * 49))
       : hat ? 1.6 * body : body
-    const v = close * Math.min(1, t * (bass || (!snap && !hat) ? 350 : 2900), (1 - u) * 9)
+    const v = close * (forward ? .84 : 1) * Math.min(1, t * (bass || (!snap && !hat) ? 350 : 2900), (1 - u) * 9)
     left[i] = v * (1 - pan)
     right[i] = v * (1 + pan)
   }

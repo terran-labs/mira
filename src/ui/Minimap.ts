@@ -498,6 +498,8 @@ export class Minimap {
   // A seal lounging on the ice, seen from the side: round head lifted, plump body, hind flippers (#863).
   private readonly seal = typeof Path2D === 'undefined' ? null : new Path2D(
     'M6.6 -2.4 A2.2 2 0 1 0 2.8 -1.2 Q1 -.4 -1.8 0 Q-5 .6 -6.4 2 L-8.4 1 L-7.8 3 L-8.6 4.6 L-6.2 3.6 Q-2 4.8 2.8 3.6 Q5.6 2.6 6.2 .2 Q7.2 -.8 6.6 -2.4Z')
+  private readonly gecko = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -8 Q4 -6 2 -3 L5 -4 6 -6 7 -3 2 -1 2 1 6 2 6 5 4 3 1 3 Q-4 8 3 6 Q-5 11 -2 3 L-5 3 -6 5 -6 2 -2 1 -2 -1 -7 -3 -6 -6 -5 -4 -2 -3 Q-4 -6 0 -8Z')
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
   private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
@@ -1514,14 +1516,14 @@ export class Minimap {
       ctx.restore()
       return
     }
-    if (kind === 'chime' || kind === 'waft') {
-      const icon = kind === 'chime' ? this.chime : this.waft
+    if (kind === 'chime' || kind === 'waft' || kind === 'gecko') {
+      const icon = kind === 'gecko' ? this.gecko : kind === 'chime' ? this.chime : this.waft
       if (icon) {
         ctx.scale(m, m)
         ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
         ctx.lineWidth = 2.4
         ctx.stroke(icon)
-        ctx.fillStyle = kind === 'chime' ? '#ffce68' : '#dff0c0'
+        ctx.fillStyle = kind === 'gecko' ? '#64ffd7' : kind === 'chime' ? '#ffce68' : '#dff0c0'
         ctx.fill(icon)
       }
       ctx.restore()

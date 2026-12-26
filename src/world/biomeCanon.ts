@@ -114,6 +114,7 @@ export type FaunaFeatureId =
   | 'fauna:volcanic-cast'
   | 'fauna:drylands-cast'
   | 'fauna:mire-cast'
+  | 'fauna:mire-geckos'
   | 'fauna:chime'
   | 'fauna:waft'
   | 'fauna:tropic-sea'
@@ -555,6 +556,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     ]),
     fauna: set([
       'fauna:mire-cast',
+      'fauna:mire-geckos',
       'fauna:waft',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
@@ -991,6 +993,7 @@ export function defaultCanonPolicy(
       break
 
     case 'fauna:mire-cast':
+    case 'fauna:mire-geckos':
     case 'fauna:waft':
       if (ctx.dry) return false
       break
@@ -1223,6 +1226,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:volcanic-cast',
   'fauna:drylands-cast',
   'fauna:mire-cast',
+  'fauna:mire-geckos',
   'fauna:chime',
   'fauna:waft',
   'fauna:tropic-sea',

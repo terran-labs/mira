@@ -94,8 +94,8 @@ export function sculptGecko(ctx: Coat) {
       (_,h,w,t) => {
         if (t < .34) return jade
         if (t < .45) return color(0x102123)
-        if (t > .63 && Math.abs(w)*(1-t) < .115) return color(0x051221)
-        return mix(color(0xffbc39), sea, .5 + .44*h + .09*Math.cos(w*28))
+        const iris = mix(color(0xffbc39), sea, .5 + .44*h + .09*Math.cos(w*28))
+        return iris.lerp(color(0x051221), smooth(t, .58, .72) * (1 - smooth(Math.abs(w)*(1-t), .085, .158)))
       }, { rings: 24, fixedUp: [0,1,0] })
     eyes.loft([[.691,.328,s*.09,0],[.702,.332,s*.087,.011],[.714,.328,s*.081,0]],0x0a3629,{rings:8})
     // Trace the lip at the intersection of each snout section and the jaw.

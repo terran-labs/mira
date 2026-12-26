@@ -11,6 +11,10 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 import { validateShaderMesh } from '../lib/shaderScope'
+import { GeckoConcert } from '../../src/audio/GeckoBand'
+import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
+import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { mossWave } from '../../src/world/terrain/mireFlora/geckoMoss'
 
 function terrain(id: 'swamp' | 'alpine' | 'ice') {
   applyPlanet(id, 1)
@@ -26,9 +30,17 @@ it.each(['alpine', 'ice'] as const)('does not create geckos or moss materials on
 })
 
 it('anchors climbers to actual plants and cave rock and makes every band searchable', () => {
+  const sources = wildlifeSourceCount(), marks = wildlifeMarkSourceCount()
   const scene = new T.Scene(), sampler = terrain('swamp')
   const grove = createGrove(scene, sampler, () => 0, [])!
   const { climbs, sites, stages } = grove.geckos
+  let registered = 0, mapped = 0
+  forEachWildlife((_x,_y,_z,r,buffer,id) => {
+    if (id === 'mire-gecko' && r > 0 && buffer) registered++
+  })
+  forEachWildlifeMark(mark => { if (mark.kind === 'gecko') mapped++ })
+  expect(registered).toBe(climbs.length + sites.length * roles.length)
+  expect(mapped).toBe(sites.length)
   expect(climbs.some(c => c.host)).toBe(true)
   for (const c of climbs) {
     if (c.host) expect(c.host.tiers[0].mesh.geometry.userData.perches).toContain(c.perch)
@@ -54,7 +66,7 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   expect(sites.some(s => s.kind === 'reef')).toBe(true)
   const size = sampler.data.size
   const finds = placeFinds({ size, heightAt: (x, z) => sampler.heightAt(x, z), geckoRaves: sites })
-  for (const { site, players } of stages) {
+  for (const { site, players, pads } of stages) {
     expect(players.map(p => p.role)).toEqual(roles)
     expect(site.ground(site.x, site.z)).toBe(site.y)
     for (const query of ['Geckos', 'Gecko Rave']) {
@@ -62,13 +74,27 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
       expect(result[0]).toMatchObject({ x: site.x, y: site.y, z: site.z })
     }
     grove.update(1 / 60, site, 1)
-    const mesh = scene.getObjectByName('Mire geckos and luminous moss') as T.InstancedMesh
-    expect(mesh.count).toBeGreaterThan(0)
-    expect(mesh.count).toBeLessThanOrEqual(mesh.instanceMatrix.count)
+    expect(pads.visible).toBe(true)
+    expect(pads.count).toBeGreaterThan(0)
+    expect(validateShaderMesh(pads)).toEqual([])
+    const version = pads.instanceMatrix.version
+    grove.update(.12, site, 1)
+    expect(pads.instanceMatrix.version).toBe(version)
   }
-  expect(validateShaderMesh(scene.getObjectByName('Mire geckos and luminous moss') as T.Mesh)).toEqual([])
   grove.dispose()
+  expect(wildlifeSourceCount()).toBe(sources)
+  expect(wildlifeMarkSourceCount()).toBe(marks)
   expect(scene.children).toHaveLength(0)
+})
+
+it('joins the room mid bar even when one listener has no audio context', () => {
+  let now = 1_800_000_000
+  const early = new GeckoConcert([], 100, new Map(), () => now)
+  early.clock()
+  now += 9 * step
+  const late = new GeckoConcert([], 100, new Map(), () => now)
+  expect(early.clock().seconds).toBe(now)
+  expect(late.clock()).toEqual(early.clock())
 })
 
 it('inflates each mouth on its note and keeps the moss and dancers on the downbeat across the loop', () => {
@@ -76,6 +102,9 @@ it('inflates each mouth on its note and keeps the moss and dancers on the downbe
     const beat = pulse(hit.at + loop, true)
     expect(beat[hit.role]).toBeGreaterThan(0)
     expect(performanceAt(beat, hit.role, 0).throat).toBeGreaterThan(1)
+    const angle = hit.at * 1.73
+    const light = mossWave(beat,new T.Vector3()).dot(new T.Vector3(1,Math.cos(angle),Math.sin(angle)))
+    expect(light).toBeCloseTo(performanceAt(beat, hit.role, angle).glow)
   }
   const kick = performanceAt(pulse(loop, false), 'bass', 0)
   const rest = performanceAt(pulse(loop + 2 * step, false), 'bass', 0)

@@ -1,6 +1,6 @@
 import { runSliced } from '../../../core/sliced'
 import { Frustum, Matrix4, type Mesh, type PerspectiveCamera, type Scene } from 'three/webgpu'
-import type { System } from '../../../core/Game'
+import type { Game, System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import { LOOK_MIRE } from '../SucculentGroves'
@@ -24,6 +24,7 @@ export class MireFlora implements System {
     private world?: RAPIER.World,
     private driver?: () => Vec3Like | undefined,
     private caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>,
+    private game?: Game,
   ) {}
 
   get geckos() { return this.grove?.geckos }
@@ -79,7 +80,7 @@ export class MireFlora implements System {
         while (revision === self.revision) {
           const part = work.next()
           if (part.done) {
-            self.grove = createGrove(self.scene, self.sampler, self.level, grottos, self.world, self.caves, part.value)
+            self.grove = createGrove(self.scene, self.sampler, self.level, grottos, self.world, self.caves, part.value, self.game)
             return
           }
           yield

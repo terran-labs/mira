@@ -9,6 +9,7 @@
 export type WildlifeMarkKind = 'deer' | 'bear' | 'elk' | 'seal' | 'yeti' | 'capybara'
   | 'chime'
   | 'waft'
+  | 'gecko'
   | 'bigfoot'
 
 export interface WildlifeMark {
