@@ -29,7 +29,7 @@ import { solidAvoidMargin } from '../../src/bots/mind/obstacleSteer'
 import { createPilot } from '../../src/bots/pilot'
 import { createGroundPilot, GROUND_PROFILE } from '../../src/bots/pilot/ground'
 import { createNavigator } from '../../src/bots/nav'
-import { spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../../src/world/architecture/baseFootprint'
+import { spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../../src/world/architecture/baseFootprint'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
@@ -71,7 +71,8 @@ function buildBaseWorld(planetId: string, seedOverride?: number) {
   for (const sb of data.spaceBases ?? []) {
     const topY = spaceBaseTop(sb)
     obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY, airOnly: true })
-    for (const d of spaceBaseSolids(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY, groundOnly: true })
+    for (const d of spaceBaseSolids(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, groundOnly: true })
+    for (const d of spaceBaseOverhangs(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, airOnly: true, groundOnly: true })
   }
   const grid = buildSolidObstacleGrid(data, true)
   const size = data.size, half = size * 0.5
