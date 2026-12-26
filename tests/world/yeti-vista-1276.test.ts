@@ -26,9 +26,12 @@ import {
 } from '../../src/world/creatures/glacialFauna/yetiVista'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
+import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { SEA_LEVEL, generateTerrain } from '../../src/world/terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
+import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 
 const glacial = planetById('ice')!
@@ -121,7 +124,11 @@ describe('Glacial Yeti colony open-meadow vista (#1276)', () => {
     sealSeam(data)
     applyRealHoleOpenings(data)
     const sampler = new HeightSampler(data)
-    const plans = planResidents(data, sampler)
+    // Check the finished layout. Spacing can move a stem after its initial placement.
+    const plants = planGlacialFlora(sampler).map(glacialFootprint)
+    expect(plants.length).toBeGreaterThan(0)
+    expect(plants.filter(p => nearCavern(data, p.x, p.z, 10))).toEqual([])
+    const plans = planResidents(data, sampler, 1, undefined, undefined, plants)
     const gathering = plans.gathering!
     expect(gathering).toBeDefined()
     expect(gathering.local, 'public Glacial family walks its daytime round and gathers at dusk').not.toBe(true)
