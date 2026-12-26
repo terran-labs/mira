@@ -238,6 +238,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
       yield
       const root = joint(group, kind.name)
+      root.visible = false // until `update` has given it its place
       root.rotation.order = 'YZX'
       root.scale.setScalar(kind.scale)
       const model = kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root)

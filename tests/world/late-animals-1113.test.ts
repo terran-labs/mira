@@ -110,6 +110,29 @@ describe('animals sculpted while the shaders compile', () => {
     expect(skins(s.game.scene).animals).toEqual([])
   }, 30_000)
 
+  it('shows no mountain bird before it has its place', async () => {
+    const s = stage(true, 'alpine'), family = eaglesOf(s), camera = s.game.camera
+    try {
+      // Beside the eagle, so that its horizon does not hide it.
+      forEachWildlife((x, y, z, _r, _b, id) => { if (id === 'alpine-golden-eagle') camera.position.set(x + 5, y + 5, z) })
+      camera.updateMatrixWorld(true)
+      let frames = 0, seen = 0
+      const end = performance.now() + 20_000
+      while (!seen && performance.now() < end) {
+        family.update(1 + ++frames / 60)
+        s.game.scene.traverseVisible(o => {
+          if (!(o instanceof THREE.SkinnedMesh) || o.name === 'Wildlife warm-up') return
+          let root: THREE.Object3D = o.skeleton.bones[0]
+          while (root.parent && root.parent !== o.parent) root = root.parent
+          expect(root.position.lengthSq(), `${o.name} at frame ${frames}`).toBeGreaterThan(0)
+          seen++
+        })
+        await new Promise(done => setTimeout(done, 4))
+      }
+      expect(seen).toBeGreaterThan(0)
+    } finally { family.dispose() }
+  }, 30_000)
+
   it('stops work on a world that is left, and does each piece once whoever asks', async () => {
     const made: number[] = []
     const job = (n: number) => new LateJob((function* () { for (let i = 0; i < n; i++) { made.push(i); yield } })())
@@ -126,12 +149,11 @@ describe('animals sculpted while the shaders compile', () => {
   })
 })
 
-it('shares one room between the shades of any few animals, planted early or late', () => {
+it('has room for its animals whether they are planted early or late', () => {
   const plan = { x: 0, z: 0, long: 1, wide: .5, low: 0, close: 1 }
   const few = new GroundShade([plan, plan], () => 0, true), many = new GroundShade(Array(12).fill(plan), () => 0, true), late = new GroundShade([], () => 0, true)
   late.plant(Array(12).fill(plan))
-  // three writes this number into the shader.
-  expect(new Set([few, many, late].map(s => s.mesh.instanceMatrix.count)).size).toBe(1)
+  for (const s of [few, many, late]) expect(s.mesh.instanceMatrix.count).toBeGreaterThanOrEqual(s.mesh.count)
   expect([few, many, late].map(s => s.mesh.count)).toEqual([2, 12, 12])
   for (const s of [few, many, late]) s.dispose()
 })

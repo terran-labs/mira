@@ -114,7 +114,7 @@ export function footprintOf(index: ArrayLike<number>, at: (vertex: number, out: 
 export interface Stance { pitch: number; roll: number }
 
 const hidden = new THREE.Matrix4().makeScale(0, 0, 0)
-/** three writes the number of places into the shader, so batches of any size up to this one share a build (#1113). */
+/** Places a shade has at least: one prepared before its animals have a plan must hold them all when they are planted (#1113). */
 const ROOM = 32
 /** What a slot was laid from: x, y, z, heading, scale, pitch, roll. */
 const LAID = 7
