@@ -127,45 +127,53 @@ it('keeps sites searchable before sculpting and seats a nearby band before uncov
   expect(scene.children).toHaveLength(0)
 })
 
-it('stretches the weighted skin above the floor and keeps each singer planted', () => {
+it('stretches the skin above a sloping bank and keeps each singer planted', () => {
   const scene = new T.Scene()
-  const grove = createGrove(scene,terrain('swamp'),()=>0,[])!
+  // Curvature makes an unscaled foot sample miss the surface even after tilting the animal.
+  const ground = (x: number, z: number) => .12*x + .024*(x*x + z*z)
+  const grove = createGrove(scene,terrain('swamp'),()=>0,[],undefined,undefined,{
+    sites: [], enabled: true, searchMs: 0, circles: [{kind:'reef', x:0, y:0, z:0, ground}],
+  })!
   const {cast,stages,concert} = grove.geckos
-  const stage = stages.find(s => s.site.kind === 'reef')!
+  const stage = stages[0]
   let seconds = 0
   concert.clock = () => ({seconds,cheering:false})
   try {
     for (const role of bellies) {
-      const i = roles.indexOf(role), singer = cast[i]
+      const singer = cast[roles.indexOf(role)]
       const note = score.find(h => h.role === role)!
       const at = (time: number) => {
         seconds = time
         grove.geckos.update(1/30,stage.site,true)
         scene.updateMatrixWorld(true)
-        return singer.legs.map(leg => leg.foot.getWorldPosition(new T.Vector3()))
+        const feet = singer.legs.map(({foot,end,side}) => {
+          const pad = foot.localToWorld(new T.Vector3(end*.025,-.026,side*.054))
+          expect(Math.abs(pad.y-ground(pad.x,pad.z))).toBeLessThan(.0003)
+          return pad
+        })
+        const bounds = new T.Box3(), v = new T.Vector3()
+        let clearance = Infinity
+        scene.traverseVisible(mesh => {
+          if (!(mesh instanceof T.SkinnedMesh)) return
+          const bone = mesh.skeleton.bones.findIndex(b=>b.id===singer.belly.id)
+          if (bone < 0) return
+          const {position,skinIndex,skinWeight} = mesh.geometry.attributes
+          for (let j=0;j<position.count;j++) {
+            if (skinIndex.getX(j)!==bone || skinWeight.getX(j)<.5) continue
+            mesh.applyBoneTransform(j,v.fromBufferAttribute(position,j))
+            clearance = Math.min(clearance,v.y-ground(v.x,v.z))
+            bounds.expandByPoint(singer.root.worldToLocal(v))
+          }
+        })
+        expect(bounds.isEmpty()).toBe(false)
+        expect(clearance).toBeGreaterThan(0)
+        return { feet, width: bounds.max.z-bounds.min.z }
       }
-      const resting = at(note.at-.23)
-      const width = singer.belly.scale.z
-      const planted = at(note.at)
-      expect(singer.belly.scale.z).toBeGreaterThan(width)
-      for (const [j,foot] of planted.entries()) {
-        expect(foot.distanceTo(resting[j])).toBeLessThan(1e-5)
+      const rest = at(note.at-.23), full = at(note.at)
+      expect(full.width).toBeGreaterThan(rest.width)
+      for (const [j,foot] of full.feet.entries()) {
+        expect(foot.distanceTo(rest.feet[j])).toBeLessThan(1e-5)
       }
-      let vertices = 0, clearance = Infinity
-      const v = new T.Vector3()
-      scene.traverseVisible(mesh => {
-        if (!(mesh instanceof T.SkinnedMesh) || !mesh.skeleton.bones.some(b=>b.id===singer.belly.id)) return
-        const p = mesh.geometry.attributes.position
-        for (let j=0;j<p.count;j++) {
-          v.fromBufferAttribute(p,j)
-          if (Math.abs(v.x+.05)>.13 || v.y>.18) continue
-          mesh.applyBoneTransform(j,v)
-          clearance = Math.min(clearance,v.y-stage.site.ground(v.x,v.z))
-          vertices++
-        }
-      })
-      expect(vertices).toBeGreaterThan(0)
-      expect(clearance).toBeGreaterThanOrEqual(0)
     }
   } finally { grove.dispose() }
 })

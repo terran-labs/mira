@@ -74,15 +74,20 @@ export function geckoPalette(mobile: boolean) {
   // keeps the same iris and catchlight even on a very small ring of vertices.
   const eye = uv().x.lessThan(-4)
   const irisColor = texture(lens,uv().add(vec2(8,0))).rgb
-  const side = smoothstep(.05,.31,p.x.add(.05).abs()).oneMinus().mul(smoothstep(.15,.31,p.y).oneMinus())
+  // U measures distance along each loft. Only the trunk reaches this tile.
+  // The legs start again at zero, even where the elbows cross the flanks.
+  const trunk = uv().x.greaterThan(3).select(1,0)
+  const side = smoothstep(.05,.31,p.x.add(.065).abs()).oneMinus().mul(smoothstep(.15,.31,p.y).oneMinus()).mul(trunk)
   const stretch = side.mul(pressure)
   const skin = coat.mul(lip.mul(.74).add(nostril.mul(.93)).oneMinus())
   fur.colorNode = eye.select(irisColor,skin.mul(stretch.mul(.65).add(1)))
   // Radiance fades to zero before the pouch meets the jaw. Scales cast tiny shadows across it.
   const radial = p.x.sub(.35).div(.151).abs().pow(2).add(p.z.div(.143).abs().pow(2))
   const pouch = smoothstep(.01,1,radial).oneMinus().mul(smoothstep(.14,.24,p.y).oneMinus())
-  const flash = smoothstep(.9,1,pressure).mul(side.pow(2)).mul(smoothstep(.075,.18,p.y).oneMinus())
-  const warm = vec3(1,.48,.12).mul(flash).mul(scales.r).mul(.68)
+  const patch = p.x.add(.065).div(.22).abs().pow(2).add(p.z.div(.16).abs().pow(2))
+  const flash = smoothstep(.9,1,pressure).mul(trunk).mul(smoothstep(0,1,patch).oneMinus())
+    .mul(smoothstep(.065,.16,p.y).oneMinus())
+  const warm = vec3(1,.48,.12).mul(flash).mul(scales.r.pow(2)).mul(.36)
   fur.emissiveNode = eye.select(irisColor.mul(.35),warm.add(voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11))))
   const fade = uniform(1).onObjectUpdate(({object}) => Number(object?.userData.geckoRoot?.fade ?? 1))
   fur.maskNode = polished.maskNode = lodDitherKeep(fade)
@@ -97,7 +102,8 @@ const profile = [
   [-.87,.085,.49,0],[-.925,.074,.535,.022],[-1.03,.062,.53,.031],[-1.12,.055,.44,.041],
   [-1.13,.062,.31,.052],[-1.055,.08,.17,.065],[-.93,.097,.073,.079],[-.76,.117,.021,.093],
   [-.56,.134,0,.104,.112],[-.39,.15,0,.116,.143],[-.29,.159,0,.126,.164],
-  [-.17,.165,0,.14,.176],[0,.177,0,.146,.18],[.14,.193,0,.135,.164],
+  [-.23,.162,0,.132,.171],[-.17,.165,0,.138,.176],[-.115,.168,0,.143,.18],
+  [-.06,.172,0,.147,.182],[0,.177,0,.148,.18],[.07,.184,0,.144,.175],[.14,.193,0,.135,.164],
   [.21,.218,0,.124,.14],[.27,.252,0,.107,.124],[.34,.283,0,.106,.163],
   [.435,.295,0,.106,.21],[.51,.298,0,.099,.194],[.57,.298,0,.09,.164],
   [.665,.292,0,.077,.126],[.722,.29,0,.067,.109],[.758,.29,0,.057,.085],[.776,.286,0,.042,.059],[.783,.278,0,.022,.034],[.784,.262,0,0],
@@ -117,7 +123,7 @@ export function* sculptGecko(ctx: Coat) {
   root.userData.bellyShade = true
   root.name = 'Mire gecko'
   const hips = joint(root, 'hips', -.29,.159)
-  const belly = joint(hips, 'belly', .235,.04)
+  const belly = joint(hips, 'belly', .225,.058)
   const chest = joint(hips, 'chest', .43,.034)
   const neck = joint(chest, 'neck', .13,.059)
   const skull = joint(neck, 'skull', .09,.04)
@@ -147,15 +153,16 @@ export function* sculptGecko(ctx: Coat) {
       const pouch = smooth(p.x,.17,.32)*(1-smooth(p.x,.4,.51))*(1-smooth(p.y,.167,.248))
       if (chin) shares.set(jaw,amount*chin)
       if (pouch) shares.set(sac,amount*pouch)
-      // Taper to the shoulder and hip sockets and leave the dorsal line supple.
-      const flank = smooth(p.x,-.34,-.11)*(1-smooth(p.x,.015,.195))*(1-smooth(p.y,.19,.33))
+      // One continuous arc under the spine, with no flat interval at the bottom.
+      const radius = (p.x+.065)/.235
+      const flank = Math.exp(-(radius**2) * .72 - radius**4 * .55) * (1-.76*smooth(p.y,.195,.35))
       const rest = amount*(1-chin-pouch)
       if (flank) shares.set(belly,rest*flank)
       spine.weigh(p,rest*(1-flank),shares)
     },
   }
   const skin = new Sculpt(ctx, root, 'Gecko skin',false,body)
-  skin.loft(profile, paint, { rings: 22, nearRings: ctx.mobile ? 26 : 30, steps: 3, grain: 1.8, fixedUp: [0,1,0], sockets: legs.map(l => l.socket) })
+  skin.loft(profile, paint, { rings: 33, nearRings: ctx.mobile ? 34 : 36, farRings: 8, steps: 3, grain: 1.8, fixedUp: [0,1,0], sockets: legs.map(l => l.socket) })
   for (const { socket, side: s, end: e, x, shoulder, elbow, foot } of legs) {
     yield
     skin.over(strand(root,shoulder,[

@@ -194,14 +194,16 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     const singer = !solo && isBelly(role)
     const fill = singer ? beat.belly[role] : 0
     body.userData.pressure = fill
-    actor.belly.scale.set(1, singer ? 1.09+.63*fill : 1, singer ? 1.21*(1+.6*fill) : 1)
+    const tuck = singer ? .036 : 0
+    actor.belly.position.x = .225-tuck*.5
+    actor.belly.scale.set(singer ? .92 : 1, singer ? 1.24+.26*fill : 1, singer ? 1.34+1.08*fill : 1)
     const action = performanceAt(beat,role,0)
     const sway = solo ? .22*sin(2*time) : beat.sway*(i%2 ? 1 : -1)
-    const lift = solo ? 0 : action.hop
+    const lift = solo ? 0 : singer ? .14*action.hop : action.hop
     const jump = Math.max(0,lift-.082)
-    const lean = lift-jump+.077*sin(PI*welcome)+(singer ? .034+.135*fill : 0)
+    const lean = lift-jump+.077*sin(PI*welcome)+(singer ? .053+.064*fill : 0)
     actor.hips.position.set(-.29,.159+lean+jump,.042*sway)
-    actor.chest.position.set(.43,.034+.034*hit,-.063*sway)
+    actor.chest.position.set(.43-tuck,.034+.034*hit,-.063*sway)
     actor.neck.rotation.set(.08*sway,turn+.22*sway,.12*hit+.26*welcome)
     actor.skull.rotation.z = .048*sway+.086*hit
     actor.sac.scale.setScalar((solo ? 1+.042*sin(time*3) : action.throat)+.43*welcome)
@@ -218,8 +220,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       // Counter the exact hip/chest offsets at the wrist, leaving only the intended step.
       const dy = floor+tap-lean-(end > 0 ? .034*hit : 0)
       const dz = (end > 0 ? .021 : -.042)*sway
-      leg.elbow.position.set(-end*.105,-.023+dy*.4,side*.161+dz*.5)
-      leg.foot.position.set(end*.18,-.092+dy*.6,side*.025+dz*.5)
+      // Spread the elbows around the pouch without sliding the planted pads.
+      const spread = side*.145*fill
+      leg.elbow.position.set(-end*.105+(end>0?tuck:0),-.023+dy*.4,side*.161+dz*.5+spread)
+      leg.foot.position.set(end*.18,-.092+dy*.6,side*.025+dz*.5-spread)
     }
   }
 
@@ -249,8 +253,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       const tilt = new T.Matrix4().makeRotationFromQuaternion(new T.Quaternion().setFromUnitVectors(up,n))
       const frame = new T.Matrix4().makeRotationY(-a-PI/2).premultiply(tilt)
       const feet = [-1,1].flatMap(s => [-1,1].map(e => {
-        const foot = new T.Vector3(e > 0 ? .24 : -.39,0,s*.39).applyMatrix4(frame)
-        const h = (floor(x+foot.x,z+foot.z)-y-foot.y)/size
+        const foot = new T.Vector3(e > 0 ? .24 : -.39,0,s*.39).multiplyScalar(size).applyMatrix4(frame)
+        // The wrist travels along the surface normal, so project the vertical gap.
+        const h = (floor(x+foot.x,z+foot.z)-y-foot.y)*n.y/size
         return [h,h]
       }))
       return { x,y,z,a,role,resident,tilt,feet,size }
