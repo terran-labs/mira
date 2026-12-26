@@ -157,6 +157,12 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
       if (len < 1e-6) continue
       const invLen = 1 / len
       const ux = dx * invLen, uz = dz * invLen
+      // Skip loose levee stones on steep lava falls where stones would perch inside the chute (#1319).
+      if (Math.abs(c.y - a.y) * invLen > 0.55) {
+        carry = (carry + Math.ceil((len - carry) / STEP) * STEP) - len
+        along += len
+        continue
+      }
       for (let s = carry; s < len; s += STEP) {
         const t = s * invLen, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
         // Both banks, each its own lane of hashes so they do not mirror one another.

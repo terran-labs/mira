@@ -2384,8 +2384,10 @@ export function buildRiverSurface(
      * terrain banks (`<= g - 0.30`) or drop underground with `edge = 0` so no water projects in air.
      */
     bankTucked?: boolean
-    /** Water only. Lava keeps its crust above the bed along steep banks. */
+    /** Water only. Lava uses `lavaBanks` for opaque bank encapsulation (#1319). */
     waterBanks?: { cell: number; carvedHead: boolean }
+    /** Lava bank seating (#1319): clamped mitres, loop trim, slope-conforming roll, and buried outer skirts. */
+    lavaBanks?: { cell: number }
     /** Custom bank-tuck skirt width per side when `bankTucked` is enabled (default `1.25` m). */
     skirt?: number
     /** Optional per-point contained wet half-widths matching `points.length` (`bankTucked` mode). */
@@ -2393,6 +2395,8 @@ export function buildRiverSurface(
   } = {},
 ): THREE.BufferGeometry {
   const banks = options.waterBanks
+  const lavaBanks = options.lavaBanks
+  const fanJoints = Boolean(banks || lavaBanks)
   const bankTucked = Boolean(options.bankTucked)
   const skirtW = bankTucked ? (options.skirt ?? 1.25) : RIVER_SKIRT
   // Columns across, as offsets from the centre line: about `step` apart, one on the centre line,
@@ -2435,7 +2439,7 @@ export function buildRiverSurface(
     let jx = here[0], jz = here[1], mitre = 1
     if (before) {
       const nx = before[0] + here[0], nz = before[1] + here[1], l = Math.sqrt(nx * nx + nz * nz); if (l > 1e-6) { jx = nx / l; jz = nz / l }
-      mitre = Math.min(2, 2 / Math.max(l, 1e-6))
+      mitre = Math.min(lavaBanks ? 1.5 : 2, 2 / Math.max(l, 1e-6))
     }
     const la = hwSrc ? hwSrc[i].left : inner
     const lb = hwSrc ? hwSrc[i + 1].left : inner
@@ -2537,14 +2541,14 @@ export function buildRiverSurface(
     rowChurn[i] = churns[i] * mouthBlend
     const invLen = 1 / (Math.sqrt(p.dx * p.dx + p.dz * p.dz) || 1), sideX = -p.dz * invLen, sideZ = p.dx * invLen
     for (let ci = 0; ci < cols; ci++) {
-      const offset = offsetAt(p, ci) * (banks ? p.mitre : 1)
+      const offset = offsetAt(p, ci) * (fanJoints ? p.mitre : 1)
       xs[i * cols + ci] = p.x + sideX * offset
       zs[i * cols + ci] = p.z + sideZ * offset
     }
   }
-  // Water fans between its joints: each column runs straight from one mitred joint to the next, as
+  // Liquid fans between its joints: each column runs straight from one mitred joint to the next, as
   // physics reads the height between them (lava.ts riverStripAt), and no section reaches past a joint.
-  if (banks) for (let a = 0; a < pathLen - 1;) {
+  if (fanJoints) for (let a = 0; a < pathLen - 1;) {
     let b = a + 1
     while (!path[b].mitre) b++
     for (let i = a + 1; i < b; i++) for (let ci = 0, t = (i - a) / (b - a); ci < cols; ci++) {
@@ -2553,7 +2557,7 @@ export function buildRiverSurface(
     }
     a = b
   }
-  const from = banks ? trimRiverLoops(path, cols, width, xs, zs) : null
+  const from = fanJoints ? trimRiverLoops(path, cols, width, xs, zs) : null
   const seatFn = options.seat
   const floorY = options.minY ?? -Infinity
   for (let i = 0; i < pathLen; i++) {
@@ -2622,6 +2626,31 @@ export function buildRiverSurface(
           if (Math.fround(vy) <= g) edgeVal = 0
         }
       }
+      const onLavaLand = Boolean(lavaBanks) && seatY < p.y - 0.15
+      if (lavaBanks) {
+        // Conform opaque lava cross-sections to their volcanic gully (#1319): keep the core at p.y,
+        // roll outer margins smoothly onto low cross-sloped flanks instead of hovering as flat shelves,
+        // and bury outer skirt vertices strictly below terrain with edge = 0 for dark cooled-crust blend.
+        if (isSkirt) {
+          edgeVal = 0
+          if (onLavaLand) vy = Math.min(p.y, g - 0.45)
+        } else if (onLavaLand) {
+          const side = bankTucked ? (offset < 0 ? p.leftHalf : p.rightHalf) : inner
+          const u = absOff / Math.max(0.01, side)
+          const rollT = Math.min(1, Math.max(0, (u - 0.32) / 0.68))
+          const roll = rollT * rollT * (3 - 2 * rollT)
+          const core = Math.min(p.y, g + RIVER_DRAPE_DEPTH)
+          const rim = g >= p.y - 0.12 ? p.y : Math.max(g + 0.08, Math.min(core, g + 0.16))
+          vy = core + (rim - core) * roll
+          const depthOverGround = vy - g
+          if (Math.fround(vy) <= g + 0.08) {
+            edgeVal = 0
+          } else {
+            const depthFactor = Math.min(1, Math.max(0, (depthOverGround - 0.08) / 0.95))
+            edgeVal = Math.max(0, side + skirtW * 0.4 - absOff) * depthFactor * depthFactor
+          }
+        }
+      }
       if (banks && !bankTucked && !isSkirt && edgeVal > 0) edgeVal += 1.25 - RIVER_SKIRT
       // Never draw a river ribbon or bank skirt submerged below ocean sea level (#518).
       if (vy < floorY) vy = floorY
@@ -2631,10 +2660,10 @@ export function buildRiverSurface(
       positions[v3 + 2] = z
       uvs[v2] = offset
       uvs[v2 + 1] = distances[row]
-      if (banks && isSkirt && onLand && i > 0) {
+      if ((banks || lavaBanks) && isSkirt && (onLand || onLavaLand) && i > 0) {
         const prior = v3 - cols * 3
         if (!seatFn || seatFn(positions[prior], positions[prior + 2]) < prev.y - 0.15) {
-          tuckRiverEdge(ground, positions, prior, v3, banks.cell, floorY)
+          tuckRiverEdge(ground, positions, prior, v3, (banks ?? lavaBanks)!.cell, floorY)
         }
       }
       bed[vi] = g

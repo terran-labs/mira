@@ -926,15 +926,16 @@ export class Volcanics implements System {
           minY: p.seaLevel,
           alongSurface: true,
           bankTucked: true,
+          lavaBanks: { cell: p.data.cell },
           skirt: 1.25,
-          halfWidths: computeContainedHalfWidths(p.ground, riverLine, r.width * 0.5, stillAt),
+          halfWidths: computeContainedHalfWidths(p.ground, riverLine, r.width * 0.5, stillAt, true, true),
         })
         : buildRiverSurface(p.ground, riverLine, r.width + 1.5, () => 0, p.riverStep, {
           seat: seatLevel(r, stillAt),
           minY: p.seaLevel,
           alongSurface: true,
         })
-      clearCascadeBed(ribbon, p.v2, r.width * 0.5)
+      if (!p.v2) clearCascadeBed(ribbon, false, r.width * 0.5)
       this.addMesh(ribbon, this.lavaRiver.material, false, p.riverStep, 0, true)
       this.hasRiverMesh = true
       return
@@ -1412,11 +1413,12 @@ export class Volcanics implements System {
             minY: hotSeaLevel,
             alongSurface: true,
             bankTucked: true,
+            lavaBanks: { cell: data.cell },
             skirt: 1.25,
-            halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, stillAt),
+            halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, stillAt, true, true),
           })
           : buildRiverSurface(ground, riverLine, r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), minY: hotSeaLevel, alongSurface: true })
-        clearCascadeBed(ribbon, v2, r.width * 0.5)
+        if (!v2) clearCascadeBed(ribbon, false, r.width * 0.5)
         // Unlit lava material does not use vertex normals; omitting them matches buildStillSurface
         // so lava rivers and lava pools share one GPUShaderModule and render pipeline.
         yield* add(ribbon, this.lavaRiver.material, false, riverStep)
