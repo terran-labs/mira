@@ -36,7 +36,10 @@ export function useShaderF16(builder: N): boolean {
   return builder.renderer?.hasFeature?.('shader-f16') === true
 }
 
-/** A shader function with the spaces its body can spare taken out: phone shaders are held to a length. */
+/**
+ * A shader function with the spaces its body can spare taken out: phone shaders are held to a length.
+ * A function passed to it must not contain a `//` comment, because everything after it would be commented out.
+ */
 export const compact = (code: string): string => {
   const body = code.indexOf('{')
   return code.slice(0, body) + code.slice(body).replace(/\s+/g, ' ').replace(/ ?([-+*/=(){},;<>&|!:^]) ?/g, '$1')

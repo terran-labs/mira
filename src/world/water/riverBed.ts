@@ -4,6 +4,7 @@ import { defineParam } from '../../../shared/params'
 import { fastNoise3 } from '../../core/shaderF16'
 import { riverSpeed } from '../terrain/lava'
 import { paletteFor } from '../terrain/palettes'
+import { shadeAt } from '../terrain/seamShift'
 import { causticWeb, riverCausticScale, riverCaustics } from './caustics'
 import type { ContainedHalfWidth } from './falls'
 import { seaNoiseTime } from './seaDetail'
@@ -186,7 +187,15 @@ function stoneColour(seed: Node): Node {
 }
 
 /** Metres one repeat of the drawn gravel covers, and its texels across. */
-const GRAVEL_SPAN = 5.04, GRAVEL_SIZE = 512
+export const GRAVEL_SPAN = 5.04
+const GRAVEL_SIZE = 512
+
+/** Stone layer cell sizes and coordinate shifts in `shadeRiverBed` (pebbles, cobbles, boulders). */
+export const RIVER_STONE_LAYERS = [
+  { size: 0.085, shift: 3.1, relief: 0.75 },
+  { size: 0.21, shift: 7.7, relief: 0.8 },
+  { size: 0.47, shift: 1.9, relief: 0.8 },
+] as const
 
 /**
  * The gravel phones up to High read, drawn once in code: colour, and height in alpha (0 on the sand, 1 at
@@ -276,14 +285,16 @@ function gravelTexture(): DataTexture {
   return map
 }
 
-/** The bed on phones up to High: as `shadeRiverBed`, from three readings of the drawn gravel. */
-function shadeLeanBed(p: Node, out: Node, view: BedView, origin: Node, bed: Node, depth: Node, reach: number): void {
-  const uvAt: Node = p.xz.div(GRAVEL_SPAN).toVar()
+/** The bed on phones up to High: as `shadeRiverBed`, from three readings of the drawn gravel.
+ * `q` is the seam-shifted world position (`shadeAt(p)`, #784 / #998) so gravel, breakup waves
+ * and dapple stay fixed when the player crosses a wrapping world's seam. */
+function shadeLeanBed(q: Node, out: Node, view: BedView, origin: Node, bed: Node, depth: Node, reach: number): void {
+  const uvAt: Node = q.xz.div(GRAVEL_SPAN).toVar()
   const lod: Node = view.pixel.mul(GRAVEL_SIZE / GRAVEL_SPAN).log2().toVar()
   const gravel = (uv: Node, level: Node): Node => (texture(gravelTexture(), uv) as Node).level(level)
   // The same gravel seen 5 times larger, blurred, breaks up the edge; two slow waves shift it.
   const patches = gravel(uvAt.div(5.3).add(0.37), lod.sub(2.4).max(2.5)).a.mul(2.6).sub(0.9).toVar()
-  const drift = sin(p.x.mul(0.83).add(sin(p.z.mul(0.61)).mul(1.7))).mul(sin(p.z.mul(0.71).add(sin(p.x.mul(0.47)).mul(1.9)))).mul(0.5).toVar()
+  const drift = sin(q.x.mul(0.83).add(sin(q.z.mul(0.61)).mul(1.7))).mul(sin(q.z.mul(0.71).add(sin(q.x.mul(0.47)).mul(1.9)))).mul(0.5).toVar()
   const ragged = drift.add(patches).mul(0.4).toVar()
   const soft = view.pixel.mul(1.5).max(0.05).max(origin.w).toVar()
   const slide = smoothstep(0, 1.5, bed.x).oneMinus().mul(origin.w.mul(0.5)).toVar()
@@ -308,7 +319,7 @@ function shadeLeanBed(p: Node, out: Node, view: BedView, origin: Node, bed: Node
     if (view.dapple) {
       colour.mulAssign(mix(vec3(1), vec3(0.58, 0.73, 0.75), smoothstep(0.02, 1.3, depth).mul(view.dapple)))
       const wet = smoothstep(0.05, 0.4, depth).mul(smoothstep(2, 4, depth).oneMinus())
-      colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.32).add(1))
+      colour.mulAssign(causticWeb(q.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.32).add(1))
     }
     out.assign(mix(out, colour, weight))
   })
@@ -329,6 +340,8 @@ export interface BedView {
   lean: boolean
   /** How much of the dapple the bed must carry because the water over it cannot light it; null for none. */
   dapple: Node | null
+  /** Seam-shifted world position (`shadeAt(p)`, seamShift.ts, #784 / #998); reuses the terrain's `pN` at zero extra cost. */
+  shaded?: Node
 }
 
 /**
@@ -357,16 +370,18 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
       const roll = float(0.52).sub(bed.x.div(bed.w.max(0.5))).div(0.52).clamp(0, 1).toVar()
       const depth = mix(max(nominal.sub(roll.mul(roll).mul(bed.w).mul(0.18)), nominal.min(0.08)), float(-0.35),
         bed.x.negate().div(1.25).clamp(0, 1)).toVar()
+      // River geometry stays on raw `p`; stone patterns, breakup and dapple read `q = shadeAt(p)` (#998).
+      const q = view.shaded ?? shadeAt(p)
       if (view.lean) {
-        shadeLeanBed(p, out, view, origin, bed, depth, reach)
+        shadeLeanBed(q, out, view, origin, bed, depth, reach)
         return
       }
-      const drift = fastNoise3(vec3(p.xz.mul(0.55), 3)).toVar()
+      const drift = fastNoise3(vec3(q.xz.mul(0.55), 3)).toVar()
       // Grain about 6 cm across, gone before it is finer than a pixel.
       const speck = float(0).toVar(), grain = float(1).sub(smoothstep(0.02, 0.045, view.pixel)).toVar()
-      If(grain.greaterThan(0.01), () => { speck.assign(fastNoise3(vec3(p.xz.mul(17), 8)).mul(grain)) })
+      If(grain.greaterThan(0.01), () => { speck.assign(fastNoise3(vec3(q.xz.mul(17), 8)).mul(grain)) })
       // A ragged edge, so the gravel gives way to turf in tongues instead of along a drawn line.
-      const patches = fastNoise3(vec3(p.xz.mul(2.6), 5)).toVar()
+      const patches = fastNoise3(vec3(q.xz.mul(2.6), 5)).toVar()
       const ragged = drift.mul(0.4).add(patches.mul(0.4)).add(speck.mul(0.1)).toVar()
       // The gravel ends at a line, not a smear: narrow, uneven, and never thinner than a pixel.
       const soft = view.pixel.mul(1.5).max(0.05).max(origin.w).toVar()
@@ -386,7 +401,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
           .mul(speck.mul(0.16).add(1)).toVar()
 
         // Laid along the slope, not straight down through it, so a steep bank does not stretch its stones.
-        const laid = p.xz.add(view.normal.xz.mul(depth.clamp(-1, 2).div(view.normal.y.add(1)))).toVar()
+        const laid = q.xz.add(view.normal.xz.mul(depth.clamp(-1, 2).div(view.normal.y.add(1)))).toVar()
         const mottle = patches.mul(0.22).add(drift.mul(0.12)).add(0.92).toVar()
         const layer = (size: number, shift: number, fill: Node, relief: number): void => {
           const blur = view.pixel.div(size).toVar()
@@ -405,9 +420,10 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
             colour.assign(mix(far, drawn, near))
           }).Else(() => { colour.assign(far) })
         }
-        If(sizes.greaterThan(2.5), () => layer(0.085, 3.1, smoothstep(0.02, 0.3, current).mul(0.96), 0.75))
-        layer(0.21, 7.7, smoothstep(0.08, 0.5, current).mul(0.86).add(0.06), 0.8)
-        If(sizes.greaterThan(1.5), () => layer(0.47, 1.9, smoothstep(0.25, 0.85, current).mul(0.5), 0.8))
+        const [pebble, cobble, boulder] = RIVER_STONE_LAYERS
+        If(sizes.greaterThan(2.5), () => layer(pebble.size, pebble.shift, smoothstep(0.02, 0.3, current).mul(0.96), pebble.relief))
+        layer(cobble.size, cobble.shift, smoothstep(0.08, 0.5, current).mul(0.86).add(0.06), cobble.relief)
+        If(sizes.greaterThan(1.5), () => layer(boulder.size, boulder.shift, smoothstep(0.25, 0.85, current).mul(0.5), boulder.relief))
 
         // Wet stone is darker and richer. A damp band a few centimetres high runs along the water,
         // uneven, and above it the gravel is dry: pale and a little chalky.
@@ -423,7 +439,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
           // The depth of the water over it cools and dims the stones too, as absorption does on desktop.
           colour.mulAssign(mix(vec3(1), vec3(0.58, 0.73, 0.75), smoothstep(0.02, 1.3, depth).mul(view.dapple)))
           const wet = smoothstep(0.05, 0.4, depth).mul(float(1).sub(smoothstep(2, 4, depth)))
-          colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.65).add(1))
+          colour.mulAssign(causticWeb(q.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.65).add(1))
         }
         out.assign(mix(out, max(colour, 0), weight))
       })

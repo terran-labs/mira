@@ -3037,6 +3037,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
           pixel: pDx.dot(pDx).mul(pDy.dot(pDy)).sqrt().sqrt(), lean: isLeanMobile,
           dapple: resolvedQualityProfile() === 'mobile' ? float(1) : midPassCopyAllowed() ? null : float(1).sub(midPassCopyNode),
+          shaded: pN,
         })
       }
       return out
