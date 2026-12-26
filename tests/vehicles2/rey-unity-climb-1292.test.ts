@@ -218,7 +218,20 @@ describe('Rey in the cabin and on foot', () => {
       expect(omega.input.y).toBe(0)
       expect(game.input.state.y).toBe(1)
       game.input.state.y = 0
-      const clearance = checkTail(rey.rig)
+      const tail = checkTail(rey.rig)
+      const knee = new T.Vector3()
+      const clearance = () => {
+        tail()
+        // The widest part of the closed door is 1.02 m from centre.
+        // Keep a knee radius clear of it until the leg comes over the sill.
+        for (const leg of [rey.rig.leftLeg, rey.rig.rightLeg]) {
+          omega.object.worldToLocal(leg.knee.getWorldPosition(knee))
+          if (knee.y < .52 && knee.y > -.38 && knee.x > -1.08 && knee.x < -.82) {
+            throw Error('Knee through door at ' + knee.toArray() + ', hips at ' +
+              omega.object.worldToLocal(rey.rig.object.position.clone()).toArray())
+          }
+        }
+      }
       let climbed = false
       for (let i = 0; i < 180 && omega.boarding; i++) {
         frame()

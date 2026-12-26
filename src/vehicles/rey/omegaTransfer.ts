@@ -35,7 +35,6 @@ const EXIT_JOIN_SECONDS = .32
 const ELBOW_TO_PALM = .263
 const SOLE_TO_ANKLE = new T.Vector3(0, .109, .039)
 const UP = new T.Vector3(0, 1, 0)
-const FORWARD = new T.Vector3(0, 0, -1)
 const RIGHT = new T.Vector3(1, 0, 0)
 
 // The driver's front window has a lowered pane, a fixed roof rail and a black belt moulding.
@@ -84,7 +83,7 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
       leftBoot: ROCKER, rightBoot: [-1.06, -.502, -.105], leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
     // Stay square to the side opening until the cape follows the shoulders through.
     // The fixed windshield header and B-pillar bow remain across the opened roof.
-    { time: .72, hips: [-.96, .61, -.25], yaw: -Math.PI / 2, duck: 1.04,
+    { time: .72, hips: [-1.06, .689, -.25], yaw: -Math.PI / 2, duck: 1.04,
       leftBoot: [-.92, .48, -.38], rightBoot: RIGHT_LIFT, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
     { time: .98, hips: [-.49, .46, -.25], yaw: -Math.PI / 2, duck: .87,
       leftBoot: LEFT_INBOARD, rightBoot: RIGHT_INBOARD, leftHand: [-.48, .56, -.44], rightHand: [-.68, .55, -.02] },
@@ -432,8 +431,8 @@ export class OmegaTransfer {
     const open = T.MathUtils.smoothstep(time, 0, .3) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
     this.omega.craft.setRoofOpen(Math.max(this.omega.roofOpen, open))
 
-    if (!this.sillFoot(rig.leftLeg, LEFT_SILL, time)) this.foot(rig.leftLeg, from.leftBoot, to.leftBoot, t)
-    if (!this.sillFoot(rig.rightLeg, RIGHT_SILL, time)) this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t)
+    this.step(rig.leftLeg, LEFT_SILL, time, from.leftBoot, to.leftBoot, t)
+    this.step(rig.rightLeg, RIGHT_SILL, time, from.rightBoot, to.rightBoot, t)
     const seated = T.MathUtils.smoothstep(time, 1.5, DURATION)
     this.target(from.leftHand, to.leftHand, t)
     this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, elbowPole(this.pole, -1, seated), ELBOW_TO_PALM)
@@ -469,14 +468,23 @@ export class OmegaTransfer {
     this.omega.object.localToWorld(this.point)
   }
 
-  private sillFoot(leg: Leg, beats: readonly BootBeat[], time: number): boolean {
-    if (time < beats[0].time || time > beats[beats.length - 1].time) return false
+  private step(leg: Leg, beats: readonly BootBeat[], time: number, a: Point, b: Point, blend: number): void {
+    // A forward bend drives the kneecaps through the paint. Open each
+    // knee along the door, then lift it above the sill before turning in.
+    const left = leg === this.rig.leftLeg
+    const lift = T.MathUtils.smoothstep(time, left ? .56 : .71, left ? .68 : .81)
+    const side = T.MathUtils.smoothstep(time, .04, .21)
+      * (1 - T.MathUtils.smoothstep(time, left ? .77 : .92, left ? .94 : 1.08))
+    this.pole.set((left ? -1 : 1) * side * (1 - .74 * lift), lift * side, 1.17 * side - 1).normalize()
+    if (time < beats[0].time || time > beats[beats.length - 1].time) {
+      this.foot(leg, a, b, blend)
+      return
+    }
     let end = 1
     while (end < beats.length - 1 && time > beats[end].time) end++
     const from = beats[end - 1], to = beats[end]
     const t = T.MathUtils.smoothstep(time, from.time, to.time)
     this.foot(leg, from.sole, to.sole, t, T.MathUtils.lerp(from.toeDown ?? 0, to.toeDown ?? 0, t), 0)
-    return true
   }
 
   private foot(leg: Leg, from: Point, to: Point, t: number, toeDown = 0, swingHeight = .11): void {
@@ -485,7 +493,7 @@ export class OmegaTransfer {
     // Pitch about the sole target so the tuck does not move established contacts.
     this.bootRotation.copy(this.rig.object.quaternion).multiply(this.bootPitch.setFromAxisAngle(RIGHT, -toeDown))
     this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.bootRotation))
-    this.ik.solve(leg.hip, leg.knee, this.point, FORWARD, leg.ankle.position.length())
+    this.ik.solve(leg.hip, leg.knee, this.point, this.pole, leg.ankle.position.length())
     leg.knee.getWorldQuaternion(this.inverse).invert()
     leg.ankle.quaternion.copy(this.inverse).multiply(this.bootRotation)
   }
