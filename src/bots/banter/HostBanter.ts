@@ -38,6 +38,7 @@ import { HostRescue } from '../rescue/HostRescue'
 import type { BotGearHooks } from '../gear'
 import type { Navigator } from '../pilot/types'
 import { params } from '../../../shared/params'
+import type { BotPlayState } from '../../../shared/protocol'
 
 /** What the bridge needs from networking. NetClient satisfies it. */
 export interface BanterNet {
@@ -50,6 +51,12 @@ export interface BanterNet {
   readonly players: ReadonlyMap<number, { id: number; kind: string; bot?: boolean; play?: boolean }>
   /** Host: someone broke free of a bot's cord themselves (net 'unhook'). Set by HostBanter. */
   onBotUnhooked?: (by: number, bot: number) => void
+  /** Room-backed playful-bot consent and remaining cooldown per player (#978). */
+  botPlayStates?(): ReadonlyMap<number, BotPlayState>
+  /** Host: persist and broadcast one player's playful-bot consent and cooldown (#978). */
+  setBotPlayState?(player: number, state: BotPlayState): void
+  /** Room updated one player's playful-bot consent or cooldown (#978). Set by HostBanter. */
+  onBotPlayState?: (player: number, state: BotPlayState | null) => void
   /** Whether a remote person's game is paused (a hidden tab). */
   pausedOf?(id: number): boolean
   displayName(id: number): string
@@ -169,7 +176,7 @@ export class HostBanter implements System {
       this.skyTow?.dispose(); this.skyTow = null
       this.podBreach?.dispose(); this.podBreach = null
       this.grappleRide?.dispose(); this.grappleRide = null
-      this.play?.dispose(); this.play = null
+      this.play?.resetWorld()
       this.rescue?.dispose(); this.rescue = null
       this.tracks.clear()
       this.grappleTargets.clear()
@@ -177,7 +184,7 @@ export class HostBanter implements System {
     // People's lines reach the director; it decides whether the bots answer or act.
     this.unsubscribe = net.chat.onHear((line) => {
       if (line.bot || line.system || !this.syncHost()) return
-      if (this.play?.hear(line.from, line.text) || this.solarCampfire?.hear(line.from, line.text)) return
+      if (this.ensurePlay().hear(line.from, line.text) || this.solarCampfire?.hear(line.from, line.text)) return
       if (this.director && this.botViews.length) this.director.hear(line.from, line.text)
       else if (!this.director || [...net.players.values()].some(p => p.bot)) {
         (this.waiting ??= new WeakSet()).add(line)
@@ -198,6 +205,7 @@ export class HostBanter implements System {
     this.rescue?.dispose(); this.rescue = null
     this.director = null
     this.net.onBotUnhooked = undefined
+    this.net.onBotPlayState = undefined
     this.tracks.clear()
     this.grappleTargets.clear()
     this.waiting = undefined
@@ -261,21 +269,7 @@ export class HostBanter implements System {
     }, this.bots, this.bots.navigator ?? null, (e) => this.director?.rescue(e), (bot) => this.withPlayer(bot), (bot) => this.director?.playerOf(bot) ?? null, (bot) => (this.skyTow?.isTarget(bot) ?? false) || (this.solarCampfire?.hasBot(bot) ?? false) || (this.wildlifeWatch?.hasBot(bot) ?? false))
     this.rescue.update(elapsed)
     this.sample(elapsed)
-    if (!this.play) {
-      const rescue = this.rescue
-      this.play = new PlayDirector({
-        now: () => this.game.time,
-        explore: () => net.mode === MODE_EXPLORE && !this.bots.brainList.some(b => b.raceGoal),
-        people: () => this.playPeople(),
-        bots: () => this.bots.brainList.map((b, i) => ({ id: BOT_ID_BASE + i, vehicle: b.vehicle, free: b.vehicle.body.isValid() && !b.directive && !b.raceGoal })),
-        tug: (bot, target, pull, hold) => rescue.tug(bot, target, pull, hold),
-        attached: (bot, person) => { const c = net.botCord(bot); return !!c && !c.flying && c.to === person },
-        say: (bot, text, exempt) => this.director?.announce(bot, text, exempt) ?? false,
-        distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; if (w) return wrapDistance(p.x, p.z, q.x, q.z, w); const dx = p.x - q.x, dz = p.z - q.z; return Math.sqrt(dx * dx + dz * dz) },
-      }, `${this.net.id}:${Date.now()}`)
-      net.onBotUnhooked = (by, bot) => { this.play?.unhooked(by, bot); this.solarCampfire?.unhooked(by, bot) }
-    }
-    this.play.update()
+    this.ensurePlay().update()
     const humans = this.humanVehicles
     humans.length = 0
     for (const person of net.players.values()) {
@@ -406,6 +400,37 @@ export class HostBanter implements System {
   }
 
   dispose(): void { this.offWorld?.(); this.unsubscribe(); this.clearHost() }
+
+  private ensurePlay(): PlayDirector {
+    if (this.play) return this.play
+    const net = this.net
+    const play = new PlayDirector({
+      now: () => this.game.time,
+      explore: () => net.mode === MODE_EXPLORE && !this.bots.brainList.some(b => b.raceGoal),
+      people: () => this.playPeople(),
+      bots: () => this.bots.brainList.map((b, i) => ({ id: BOT_ID_BASE + i, vehicle: b.vehicle, free: b.vehicle.body.isValid() && !b.directive && !b.raceGoal })),
+      // Read this.rescue dynamically so a world rebuild's replacement HostRescue is used (#978).
+      tug: (bot, target, pull, hold) => this.rescue?.tug(bot, target, pull, hold) ?? null,
+      attached: (bot, person) => { const c = net.botCord(bot); return !!c && !c.flying && c.to === person },
+      say: (bot, text, exempt) => this.director?.announce(bot, text, exempt) ?? false,
+      distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; if (w) return wrapDistance(p.x, p.z, q.x, q.z, w); const dx = p.x - q.x, dz = p.z - q.z; return Math.sqrt(dx * dx + dz * dz) },
+      onStateChange: (person, state) => net.setBotPlayState?.(person, state),
+    }, `${this.net.id}:${Date.now()}`)
+    const synced = net.botPlayStates?.()
+    if (synced) {
+      for (const [id, state] of synced) {
+        const info = net.players.get(id)
+        if (info && !info.bot) play.applyState(id, state, info.play !== false)
+      }
+    }
+    net.onBotUnhooked = (by, bot) => { this.play?.unhooked(by, bot); this.solarCampfire?.unhooked(by, bot) }
+    net.onBotPlayState = (player, state) => {
+      const info = net.players.get(player)
+      this.play?.applyState(player, state, info?.play !== false)
+    }
+    this.play = play
+    return play
+  }
 
   /**
    * The people the bots may play with, and whether each is busy or struggling right now: fast,
