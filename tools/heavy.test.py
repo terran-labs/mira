@@ -844,7 +844,16 @@ class PhaseTests(HeavyCase):
         (root / 'history.tsv').write_text('')
         env = {**self.env, 'MIRA_RELEASE_NOTES_DIR': str(root)}
         version = version or subprocess.run(['node', str(NOTES_TOOL), 'next'], env=env, capture_output=True, text=True, check=True).stdout.strip()
-        (root / 'releases' / f'{version}.md').write_text(f'## Mira {version}\n\nDeck.\n\nhttps://mira.cc/?v={version[1:]}\n')
+        (root / 'releases' / f'{version}.md').write_text(
+            f'## Mira {version}\n\nDeck.\n\n'
+            '### The story so far\n\nStory.\n\n'
+            '### Features\n\n- Feature.\n\n'
+            '### Fixes\n\n- Fix.\n\n'
+            '### Handling\n\n- Unchanged.\n\n'
+            f'### Play\n\nhttps://mira.cc/?v={version[1:]}\n\n'
+            '### Performance\n\n- Steady.\n\n'
+            '### Known issues\n\n- None.\n'
+        )
         (root / 'player' / f'{version}.md').write_text('Deck\n\n- First change.\n- Second change.\n')
         return root
 

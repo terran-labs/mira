@@ -61,9 +61,42 @@ export function frozenUrl(version) {
 }
 const MANIFEST = 'manifest.json'
 
-/** Sections in the order a notes file has them. Play only in production notes. */
-const SECTIONS = ['The story so far', 'Features', 'Fixes', 'Handling', 'Play', 'Performance', 'Known issues']
-const REQUIRED = ['The story so far', 'Features']
+/** Sections in the order a notes file has them. */
+export const SECTIONS = ['The story so far', 'Features', 'Fixes', 'Handling', 'Play', 'Performance', 'Known issues']
+/**
+ * Releases up to this version shipped before release.sh began requiring the full section set
+ * (17 November 2026). Historical notes up to this cutoff keep the minimal set; every later
+ * release uses REQUIRED_SECTIONS in both check and renderNotes.
+ */
+export const LAST_LEGACY_SECTIONS_VERSION = 'v26.11.1609'
+/** Single list of required sections for releases after LAST_LEGACY_SECTIONS_VERSION. */
+export const REQUIRED_SECTIONS = [...SECTIONS]
+/** Channels whose notes include `### Play` (public production releases and betas). */
+const PLAY_CHANNELS = new Set(['production', 'beta'])
+
+/** Strip an old attribution preface, HTML comments and trailing whitespace before checking notes. */
+function cleanNotes(text) {
+  return text.replace(/\r\n/g, '\n').replace(/^\(AI Generated\)\n\n/, '').replace(/<!--[\s\S]*?-->/g, '').replace(/[ \t]+$/gm, '')
+}
+
+/**
+ * Sections required for `version` and `channel`, shared by `check` (`versionProblems`) and
+ * `renderNotes`. Production and beta releases share the same required sections, including Play;
+ * non-public historical channels (`milestone`, `withdrawn`) omit Play.
+ */
+export function requiredSections(version, channel = 'production') {
+  const hasPlay = PLAY_CHANNELS.has(channel)
+  if (version && compareVersions(version, LAST_LEGACY_SECTIONS_VERSION) <= 0) {
+    return hasPlay ? ['The story so far', 'Features', 'Play'] : ['The story so far', 'Features']
+  }
+  return hasPlay ? REQUIRED_SECTIONS : REQUIRED_SECTIONS.filter((name) => name !== 'Play')
+}
+
+/** Required `### <section>` headings missing from `text`, in canonical order. */
+export function missingSections(text, version, channel = 'production') {
+  const found = cleanNotes(text).split('\n').filter((l) => l.startsWith('### ')).map((l) => l.slice(4))
+  return requiredSections(version, channel).filter((name) => !found.includes(name))
+}
 
 export function assetUrl(tag, name, repo = GITHUB_REPO) {
   return `https://github.com/${repo}/releases/download/${tag}/${name}`
@@ -117,7 +150,7 @@ function commitSubjects(from, to) {
  * an unedited draft cannot publish commit subjects as release notes by accident.
  */
 export function draftNotes(row, from, to, commits) {
-  const production = row.channel === 'production'
+  const hasPlay = PLAY_CHANNELS.has(row.channel)
   return [
     `## Mira ${row.version}`,
     '',
@@ -148,7 +181,7 @@ export function draftNotes(row, from, to, commits) {
     '',
     '- TODO',
     '',
-    ...(production ? ['### Play', '', `Open ${PLAY_URL} in a browser, choose a vehicle and press Play.`, '', `This exact version stays playable at ${frozenUrl(row.version)}, whatever ships after it.`, '', '- TODO: the controls that matter for this release', ''] : []),
+    ...(hasPlay ? ['### Play', '', `Open ${PLAY_URL} in a browser, choose a vehicle and press Play.`, '', `This exact version stays playable at ${frozenUrl(row.version)}, whatever ships after it.`, '', '- TODO: the controls that matter for this release', ''] : []),
     '### Performance',
     '',
     `- TODO: run tools/perf-baseline.mjs and insert with node tools/release-notes.mjs set-performance ${row.version} <frame-cost.md>`,
@@ -167,22 +200,23 @@ export function draftNotes(row, from, to, commits) {
  */
 export function renderNotes(text, row, manifest = { images: [], gif: null }) {
   const tag = row.version
-  const notes = text.replace(/^\(AI Generated\)\r?\n\r?\n/, '').replace(/<!--[\s\S]*?-->/g, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+  const notes = cleanNotes(text).replace(/\n{3,}/g, '\n\n').trim()
   const lines = notes.split('\n')
   const problems = []
   // Accept historical heading-first sources; all rendered external bodies carry attribution.
   if (!isHeading(lines[0], tag)) problems.push(`the first line must be the heading "## Mira ${tag}"`)
   if (lines[1] !== '' || !lines[2] || lines[2].startsWith('#')) problems.push('a one line deck must follow the heading after a blank line')
-  const kind = kindLine(row, playUrl(tag))
-  if (lines[4] !== kind) problems.push(`the line under the deck must be "${kind}"`)
+  if (row.channel !== 'beta') {
+    const kind = kindLine(row, playUrl(tag))
+    if (lines[4] !== kind) problems.push(`the line under the deck must be "${kind}"`)
+  }
   const found = lines.filter((l) => l.startsWith('### ')).map((l) => l.slice(4))
   for (const name of found) if (!SECTIONS.includes(name)) problems.push(`unexpected section "### ${name}"${name === 'Screenshots' ? ' (it is built from the assets manifest)' : ''}`)
-  for (const name of REQUIRED) if (!found.includes(name)) problems.push(`missing "### ${name}"`)
+  for (const name of missingSections(notes, tag, row.channel)) problems.push(`missing "### ${name}"`)
   const order = found.filter((n) => SECTIONS.includes(n))
   if (order.join() !== SECTIONS.filter((n) => order.includes(n)).join()) problems.push(`sections must run in the order ${SECTIONS.join(', ')}`)
   if (found[0] !== 'The story so far') problems.push('"### The story so far" must be the first section')
-  if (row.channel === 'production' && !found.includes('Play')) problems.push('production notes need "### Play"')
-  if (row.channel !== 'production' && found.includes('Play')) problems.push('"### Play" belongs only in production notes')
+  if (!PLAY_CHANNELS.has(row.channel) && found.includes('Play')) problems.push('"### Play" belongs only in production or beta notes')
   if (/\bTODO\b/.test(notes)) problems.push('the notes still contain TODO')
   if (/[–—]/.test(notes)) problems.push('the notes contain an en or em dash')
   const banned = bannedWords(notes, PLAYER_WORDS)
@@ -224,9 +258,10 @@ export function versionProblems(version, notes, digest) {
   const tag = parseVersion(version).tag, bare = tag.slice(1), problems = []
   if (notes === null) problems.push(`no release notes at release-notes/releases/${tag}.md`)
   else {
-    const clean = notes.replace(/^\(AI Generated\)\r?\n\r?\n/, '').replace(/<!--[\s\S]*?-->/g, '')
+    const clean = cleanNotes(notes)
     const heading = clean.split('\n')[0]
     if (!isHeading(heading, tag)) problems.push(`the notes' heading is "${heading}", not "## Mira ${tag}"`)
+    for (const name of missingSections(notes, tag)) problems.push(`the notes are missing "### ${name}"`)
     for (const v of linkedVersions(notes)) if (v !== bare) problems.push(`the notes link version ${v}, not ${bare}`)
     const notesBanned = bannedWords(clean, PLAYER_WORDS)
     if (notesBanned.length) problems.push(`the notes wording rule: ${notesBanned.join(', ')}`)
@@ -513,7 +548,7 @@ async function main(argv) {
       if (other.length === 1 && !existsSync(notesPath(tag))) {
         console.error(`The notes were written for ${other[0]}, but this release ships as ${tag} (versions are named by the Pacific date). Fix: node tools/release-notes.mjs rename ${other[0]} ${tag}, then commit.`)
       } else if (!existsSync(notesPath(tag))) console.error(`Write and commit release-notes/releases/${tag}.md and release-notes/player/${tag}.md (this release ships as ${tag}).`)
-      else console.error(`Fix the notes so the heading, every ?v= and release link, and the player digest name ${tag}, then commit.`)
+      else console.error(`Fix the notes so the heading, required sections, every ?v= and release link, and the player digest are ready for ${tag}, then commit.`)
       return 1
     }
     case 'rename': {
