@@ -68,6 +68,8 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
   candidates.sort((a,b) => a.score - b.score)
   const tried: Point[] = []
   for (const home of candidates) {
+    // Bound grid construction on broken ground. The caller can still try the forest edge.
+    if (tried.length >= 12) return
     if (tried.some(p => gap(p, home) < 9)) continue
     const { x, z } = home
     const redwoods = giants.map(t => ({ ...t, x: x + wrapDelta(x,t.x,size), z: z + wrapDelta(z,t.z,size) }))

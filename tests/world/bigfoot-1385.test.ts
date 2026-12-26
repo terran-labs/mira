@@ -41,7 +41,6 @@ it.each([856324,373048,894493,4242])('keeps Bigfoot under real redwood cover bet
     samples++
     if (!Number.isFinite(pose.x+pose.y+pose.z+pose.yaw)) throw Error('Invalid walk')
   }
-  console.log(seed, home/samples, group.stops.map(p => p.activity))
   expect(home/samples).toBeGreaterThanOrEqual(.85)
   const away = member.legs.filter(l => group.stops[l.to].activity !== 'rest')
   expect(away.length).toBeGreaterThan(0)

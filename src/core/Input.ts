@@ -542,11 +542,11 @@ export class Input {
 
   /** The horn starts (`down`) or stops. The shell sets this to the audio's horn. It changes nothing about the drive. */
   onHorn?: (down: boolean) => void
-  /** What is holding the horn: the T key, its row in the HUD, a finger on your vehicle. */
   private hornStarted = -Infinity
   private lastToot = -Infinity
   /** Keep even a short tap until the next wildlife observation. */
   get gentleHonk() { return performance.now() - this.lastToot < 900 }
+  /** What is holding the horn: the T key, its row in the HUD, a finger on your vehicle. */
   private readonly hornHolds = new Set<HornHold>()
   /** Hold the horn (#1039): it sounds until everything that holds it lets go. */
   pressHorn(by: HornHold): void {

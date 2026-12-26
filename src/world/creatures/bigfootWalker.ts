@@ -95,13 +95,15 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     }
   }
 
+  const curious = (t: number) => Math.sin(t/48 + member.seed%67) > 0
+
   function hide(v: WorldPerson, dx: number, dz: number, distance: number, t: number, start: number) {
     if (!trail.redwoods || distance > 26 || distance < 1 || t < nextHide) return
     const closing = -(dx*(v.vx ?? 0) + dz*(v.vz ?? 0))/distance
     const beam = v.headlights && dx*Math.sin(v.heading ?? 0)+dz*Math.cos(v.heading ?? 0) > distance*.88
     const rush = closing > 5
     if (state.trip && (!rush || !hiding || pose.moving || distance > 10)) return
-    if (!rush && (distance > 15 || v.honked || (!beam && (closing < .7 || Math.sin(t/48 + member.seed%67) > 0)))) return
+    if (!rush && (distance > 15 || v.honked || curious(t) || (!beam && closing < .7))) return
     nextHide = t + 1.5
     const origin = creatureOrigin(group,0,state.trip,start), p = origin.seat
     const near = trail.redwoods.filter(tree => Math.hypot(tree.x-p.x,tree.z-p.z) < 13)
@@ -156,7 +158,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
   }
 
   function visit(t: number, person: WorldPerson, guest: Guest, distance: number) {
-    const wait = person.honked ? 0 : Math.sin(t/48+member.seed%67) > 0 ? 2.5 : 6
+    const wait = person.honked ? 0 : curious(t) ? 2.5 : 6
     if (state.trip || state.pending || t < awaiting || guest.met || t - guest.since < wait || pose.moving ||
         distance < Math.max(9, (person.hull ?? 2)+4) || distance > 17) return
     const room = creatureRoom()
@@ -283,7 +285,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       : purpose === 'drink' ? pose.moving ? 'Walking to the lake' : 'Drinking at the lake'
       : purpose === 'look' ? pose.moving ? 'Climbing the ridge' : 'Watching the stars'
       : purpose === 'graze' ? pose.moving ? 'Heading to the glade' : 'Foraging in the glade'
-      : headingHome ? 'On redwood patrol' : 'Resting in the ferns'
+      : headingHome ? 'Wandering the redwoods' : 'Resting in the ferns'
     look.turn = look.gaze.head
     look.stride = pose.stride
     look.pace = pose.speed / member.spec.species.walk.speed
