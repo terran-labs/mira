@@ -20,6 +20,8 @@ export interface ResumeSnapshot {
   version: 1; savedAt: number; room: string; seed: number; wasHost: boolean
   /** Seed in the page URL when saved, which may predate a host slider edit. */
   entrySeed?: number | null
+  /** `?world=` code in the page URL when saved, which may predate host edits (#973). */
+  entryWorld?: string | null
   world: Record<string, ParamValue>
   kind: VehicleKind; colors: { body: string; accent: string; trim?: string }
   p: number[]; q: number[]; v: number[]; w: number[]
@@ -54,6 +56,7 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
     if (s.zorbed !== undefined && typeof s.zorbed !== 'boolean') return null
     if (!finite(s.cameraMode) || s.cameraMode < 0 || s.cameraMode > 4 || !finite(s.timeOfDay) || s.timeOfDay < 0 || s.timeOfDay > 24) return null
     if (s.entrySeed !== undefined && s.entrySeed !== null && !finite(s.entrySeed)) return null
+    if (s.entryWorld !== undefined && s.entryWorld !== null && (typeof s.entryWorld !== 'string' || s.entryWorld.length > 8192)) return null
     if (!s.world || typeof s.world !== 'object' || Array.isArray(s.world) || Object.keys(s.world).length > 1000) return null
     if (Object.values(s.world).some(v => typeof v !== 'boolean' && !finite(v))) return null
     return s
@@ -111,6 +114,11 @@ export function linkSeed(query: URLSearchParams): number | null {
   const n = Number(world[1])
   return Number.isFinite(n) ? Math.min(999999, Math.max(1, Math.round(n))) : null
 }
+/** The trimmed `?world=` code an address names, or null if none. */
+export function linkWorld(query: URLSearchParams): string | null {
+  const raw = query.get('world')?.trim() ?? ''
+  return raw ? raw : null
+}
 /** 'buggy-syn3h' is an alias, and the retired 'buggy-classic' now resumes as the Mira buggy. */
 const normalizeKind = (kind: string) => kind === 'buggy-syn3h' || kind === 'buggy-classic' ? 'buggy' : kind
 
@@ -157,8 +165,8 @@ interface ResumeOptions {
   /** Lobby exit retires the old pose. Only active play may write another snapshot. */
   canSave?: () => boolean
   storage?: Pick<Storage, 'setItem'>
-  /** Original play entry query, retained even while the lobby hides the address. */
-  entrySearch?: string
+  /** Original play entry query (or live reader), retained even while the lobby hides the address. */
+  entrySearch?: string | (() => string)
   toast?: (message: string) => void
 }
 
@@ -173,12 +181,12 @@ export class ResumeSession implements System {
   private elapsed = 0
   private world: Record<string, ParamValue>
   private readonly cameraModeParam = params.get('camera.mode')
-  private fixedEntrySeed: number | null | undefined
+  private entrySearchSource: string | (() => string) | undefined
   private readonly unsubscribe: () => void
   private readonly onHide = () => this.save()
   constructor(private readonly options: ResumeOptions) {
     this.world = { ...(options.saved?.world ?? {}) }
-    this.fixedEntrySeed = options.entrySearch !== undefined ? linkSeed(new URLSearchParams(options.entrySearch)) : undefined
+    this.entrySearchSource = options.entrySearch
     this.unsubscribe = params.onChange((id, value, source) => {
       if (source !== 'remote' && (!options.network || options.network.isHost) && params.get(id)?.def.scope === 'world') this.world[id] = value
     })
@@ -280,14 +288,22 @@ export class ResumeSession implements System {
     this.snapshotInitialWorld()
   }
   /** Clear prior-world host edits and entry seed when switching to another world in place. */
-  resetForWorldSwitch(entrySearch?: string): void {
+  resetForWorldSwitch(entrySearch?: string | (() => string)): void {
     this.settled = true
     this.restored = false
     this.elapsed = 0
     this.world = {}
     this.pendingWorldSnapshot = true
-    this.fixedEntrySeed = entrySearch !== undefined ? linkSeed(new URLSearchParams(entrySearch)) : null
+    this.entrySearchSource = entrySearch !== undefined ? entrySearch : ''
     try { sessionStore()?.removeItem(RESUME_KEY) } catch { /* Private browsing and restricted storage must not stop play. */ }
+  }
+  private currentEntryQuery(): URLSearchParams {
+    const raw = typeof this.entrySearchSource === 'function'
+      ? this.entrySearchSource()
+      : this.entrySearchSource !== undefined
+        ? this.entrySearchSource
+        : (typeof location !== 'undefined' ? location.search : '')
+    return new URLSearchParams(raw)
   }
   update(dt: number): void {
     if (!this.settled) {
@@ -311,12 +327,12 @@ export class ResumeSession implements System {
     this.takeHostWorld()
     const start = longFrames.start()
     const o = this.options, state = o.player.getState()
-    const entrySeed = this.fixedEntrySeed !== undefined
-      ? this.fixedEntrySeed
-      : linkSeed(new URLSearchParams(typeof location !== 'undefined' ? location.search : ''))
+    const entryQuery = this.currentEntryQuery()
+    const entrySeed = linkSeed(entryQuery)
+    const entryWorld = linkWorld(entryQuery)
     const saved: ResumeSnapshot = {
       version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
-      entrySeed,
+      entrySeed, entryWorld,
       wasHost: this.hostSeat, world: this.world,
       kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w, ice: o.terrain.icePlace?.(o.player) ?? undefined,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),

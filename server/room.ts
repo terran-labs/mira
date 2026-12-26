@@ -1735,8 +1735,28 @@ export class Room {
       // terrain settings and the name stay the room's.
       const prevValues = this.players.size > 0 ? new Map(this.values) : null
       let changed = false
+      const accepts = (id: string) => {
+        const identity = id === 'world.seed' || id === 'world.nameSeed' || recipeKeys.has(id)
+        return !(this.createdWorld && (identity || id === 'terrain.look'))
+          && !(wrongPlanet && identity)
+          && !(alpine && (!this.vacant || wrongPlanet) && Object.hasOwn(alpine, id))
+      }
+      if (sparse && this.vacant && !this.createdWorld && !wrongPlanet && supplied('terrain.kind') === KIND_ALPINE) {
+        for (const p of registry.all()) {
+          const id = p.def.id
+          if (p.def.scope !== 'world' || TERRAIN_PARAM_IDS.has(id) || id === 'world.nameSeed' || !accepts(id)) continue
+          if (id === voiceOn.def.id && this.players.size > 0) continue
+          if (id === gameMode.def.id && msg.modes !== 2) continue
+          if (Object.hasOwn(incoming, id)) continue
+          const fallback = defaultForChannel(p.def, this.worldChannel)
+          if (this.values.get(id) !== fallback) {
+            this.values.set(id, fallback)
+            changed = true
+          }
+        }
+      }
       for (const id in incoming) {
-        if (!Object.hasOwn(incoming, id) || TERRAIN_PARAM_IDS.has(id) || id === 'world.nameSeed' || !acceptsIncoming(id)) continue
+        if (!Object.hasOwn(incoming, id) || TERRAIN_PARAM_IDS.has(id) || id === 'world.nameSeed' || !accepts(id)) continue
         if (id === voiceOn.def.id && this.players.size > 0) continue
         const value = incoming[id]
         if (id === gameMode.def.id && msg.modes !== 2 && value === MODE_TAG) continue

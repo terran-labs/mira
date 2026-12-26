@@ -832,6 +832,38 @@ describe('Room idle reset', () => {
     expect(room.snapshot().params).toMatchObject({ 'world.gravity': 3, 'world.seed': 4242, 'terrain.alpineRelief': 4 })
   })
 
+  it('a returning public-alpine host brings back day length, sky, weather and gravity after idle reset (#973)', () => {
+    room = new Room('public-alpine', { now: () => clock })
+    const first = join('A', { 'terrain.kind': 2, 'terrain.look': 2 }, { alpineRelief4: true, sparseWorld: true })
+    const canonical = room.snapshot().params
+    for (const [id, value] of Object.entries({
+      'world.gravity': 3, 'sun.dayLength': 1800, 'weather.cloudCoverage': 0.8,
+      'sky.exposure': 0.35, 'weather.alpineValleyMist': 0, 'bots.count': 0,
+    })) send(first.peer, { type: 'param', id, value })
+    live(first.peer)
+    send(first.peer, { type: 'leave' })
+    room.disconnect(first.peer)
+    for (let t = 0; t < 20; t++) { clock += 1000; room.tick() }
+    expect(room.snapshot().params['world.gravity']).toBe(GRAVITY_DEFAULT())
+    expect(room.snapshot().params['weather.alpineValleyMist']).toBe(1)
+
+    // Returning host sends a sparse Alpine offer: weather.alpineValleyMist=0 is omitted (default).
+    const back = join('A', {
+      'terrain.kind': 2, 'terrain.look': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4,
+      'world.seed': canonical['world.seed'], 'world.nameSeed': canonical['world.nameSeed'],
+      'world.gravity': 3, 'sun.dayLength': 1800, 'weather.cloudCoverage': 0.8, 'sky.exposure': 0.35, 'bots.count': 0,
+    }, { alpineRelief4: true, sparseWorld: true })
+    expect(knownParams(back.peer.json)).toMatchObject({
+      'world.gravity': 3, 'sun.dayLength': 1800, 'weather.cloudCoverage': 0.8,
+      'sky.exposure': 0.35, 'bots.count': 0,
+    })
+    expect(room.snapshot().params).toMatchObject({
+      'world.seed': canonical['world.seed'], 'world.nameSeed': canonical['world.nameSeed'],
+      'terrain.alpineRelief': 4, 'world.gravity': 3, 'sun.dayLength': 1800,
+      'weather.cloudCoverage': 0.8, 'sky.exposure': 0.35, 'weather.alpineValleyMist': 0, 'bots.count': 0,
+    })
+  })
+
   // Bug caught (#995): back 20 s after a dropped connection, a player kept their seat but found
   // the default world, because the 15 s left reset ran out inside the 30 s the seat is held.
   it('keeps the world for a dropped player who takes their held place back', () => {
