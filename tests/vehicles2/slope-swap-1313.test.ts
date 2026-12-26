@@ -11,14 +11,17 @@ import { harness } from './harness'
 
 beforeAll(initPhysics)
 
+const azimuth = .37
+
 function bank(degrees: number) {
   const { world, game, terrain, step } = harness(9.81, false)
   const slope = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), degrees * Math.PI / 180)
+  slope.premultiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), azimuth))
   const normal = new T.Vector3(0, 1, 0).applyQuaternion(slope)
-  terrain.heightAt = x => -x * normal.x / normal.y
+  terrain.heightAt = (x, z) => -(x * normal.x + z * normal.z) / normal.y
   terrain.normalAt = (_x, _z, out) => out.copy(normal)
   world.createCollider(RAPIER.ColliderDesc.cuboid(300, .5, 300).setRotation(slope)
-    .setTranslation(-normal.x / 2, -normal.y / 2, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+    .setTranslation(-normal.x / 2, -normal.y / 2, -normal.z / 2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
   world.step()
   Object.assign(game, { add() {}, remove() {} })
   const rey = new Rey(game, terrain, new T.Vector3(0, 1, 0))
@@ -30,7 +33,7 @@ function bank(degrees: number) {
     NonNullable<Parameters<typeof swapper.swap>[3]>
   function stand(heading: number) {
     swapper.swap('rey')
-    rey.teleport(new T.Vector3(0, 1, 0), heading)
+    rey.teleport(new T.Vector3(0, 1, 0), azimuth + heading)
     step(rey, 50)
     expect(rey.wheelsGrounded).toBeGreaterThan(0)
     return capturePlayerSwap(rey, world)
@@ -55,8 +58,8 @@ describe('switching from Rey on a bank (#1313)', () => {
   it.each(cases)('$kind config $config stays upright at $degrees degrees in every compass direction', ({ kind, config, degrees }) => {
     const b = bank(degrees)
     try {
-      for (let i = 0; i < 8; i++) {
-        const pose = b.stand(i * Math.PI / 4)
+      for (let i = 0; i < 16; i++) {
+        const pose = b.stand(i * Math.PI / 8)
         const next = b.swapper.swap(kind, config, pose, b.presentation)
         const rotation = new T.Quaternion().copy(next.body.rotation())
         const up = new T.Vector3(0, 1, 0).applyQuaternion(rotation)
@@ -73,7 +76,7 @@ describe('switching from Rey on a bank (#1313)', () => {
           const { x, z } = next.body.rotation()
           minUp = Math.min(minUp, 1 - 2 * (x * x + z * z))
         }
-        expect(minUp, 'roll at heading ' + i * 45).toBeGreaterThan(0)
+        expect(minUp, 'roll at heading ' + i * 22.5).toBeGreaterThan(0)
         if (kind === 'omega') expect(next.wheelsGrounded).toBe(next.getWaterWheels().length)
       }
     } finally { b.dispose() }
@@ -109,14 +112,16 @@ describe('switching from Rey on a bank (#1313)', () => {
       const omega = b.swapper.swap('omega', 0, flight)
       expect(omega.body.translation().y).toBe(10)
       expect(omega.body.linvel()).toMatchObject(flight.linvel)
-      expect(Math.abs(new T.Quaternion().copy(omega.body.rotation()).dot(pose.rotation))).toBeCloseTo(1, 5)
+      const rotation = new T.Quaternion().copy(omega.body.rotation())
+      expect(Math.abs(rotation.dot(new T.Quaternion().copy(pose.rotation)))).toBeCloseTo(1, 5)
 
       const below = b.stand(.7)
       b.terrain.supportBelow = () => 0
       b.terrain.heightAt = () => 40
       b.swapper.swap('omega', 0, { ...below, atRest: true }, b.presentation)
       expect(omega.body.translation().y).toBeLessThan(3)
-      expect(Math.abs(new T.Quaternion().copy(omega.body.rotation()).dot(below.rotation))).toBeCloseTo(1, 5)
+      rotation.copy(omega.body.rotation())
+      expect(Math.abs(rotation.dot(new T.Quaternion().copy(below.rotation)))).toBeCloseTo(1, 5)
     } finally { b.dispose() }
   })
 })
