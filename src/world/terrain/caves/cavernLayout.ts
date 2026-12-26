@@ -766,7 +766,7 @@ function placeSpring(c: CavernPlacement): void {
   const radius = main ? c.chamberWide * 0.36 : b.pocketRadius * 0.64
   const p = toWorld(c, s, t, { x: 0, z: 0 })
   const fall = toWorld(c, s, t + Math.sign(main ? side : b.dirT) * radius * 0.56, { x: 0, z: 0 })
-  if (c.skylights?.some(sk => Math.hypot(sk.x - fall.x, sk.z - fall.z) < sk.radius + 1.8)) return
+  if (c.skylights?.some(sk => Math.hypot(sk.worldX - fall.x, sk.worldZ - fall.z) < sk.radius + 1.8)) return
   // Set the overflow below the downhill lip so the disc ends under rock.
   const surface = Math.min(floorAt(c, s - radius), floorAt(c, s + radius)) - 0.12
   c.mineralPool = { ...p, radius, surface, fallX: fall.x, fallZ: fall.z }
