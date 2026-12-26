@@ -112,6 +112,33 @@ describe.each(vehicles)('%s airborne contact and drive', (kind, config) => {
       expect(sound(v).airSpool).toBeGreaterThan(0)
     } finally { v.dispose(); h.world.free() }
   })
+
+  it('keeps the motor quiet under braking and accepts the first dry input after immersion', () => {
+    const h = harness()
+    h.terrain.liquidKindAt = () => 'water'
+    h.terrain.liquidHeightAt = () => 10
+    const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 30, 0), 0, config, false)
+    v.isLocal = false
+    try {
+      h.step(v)
+      v.input.brakes = true
+      h.step(v, Math.ceil(.5 / FIXED_DT))
+      v.input.brakes = false
+      h.step(v)
+      expect(sound(v).airSpool).toBe(0)
+      v.body.setTranslation({ x: 0, y: 6, z: 0 }, true)
+      v.input.y = -1
+      h.step(v, Math.ceil(vehicleAirArmLanding.value / FIXED_DT) + 1)
+      expect(v.wheelsGrounded).toBe(0)
+      expect(v.airAttitude!.pitch).toBe(0)
+      expect(sound(v).airSpool).toBe(0)
+      v.body.setTranslation({ x: 0, y: 30, z: 0 }, true)
+      v.input.y = 1
+      h.step(v)
+      expect(v.airAttitude!.pitch).toBeGreaterThan(0)
+      expect(sound(v).airSpool).toBeGreaterThan(0)
+    } finally { v.dispose(); h.world.free() }
+  })
 })
 
 it.each(['dry shore', 'high over water'])('ends the water skip hold on exit to %s', exit => {
@@ -123,11 +150,12 @@ it.each(['dry shore', 'high over water'])('ends the water skip hold on exit to %
     expect(v.liquidState.skimT).toBeGreaterThan(0)
     // Move the body without teleport(), which deliberately resets the liquid state.
     v.body.setTranslation({ x: 0, y: 15, z: exit === 'dry shore' ? 60 : -60 }, true)
-    run.step(2)
-    expect(v.liquidState.skimT).toBe(0)
     run.throttle = 0
-    v.input.y = 0
+    v.input.y = -1
     run.step()
+    expect(v.liquidState.skimT).toBe(0)
+    expect(v.airAttitude!.pitch).toBeLessThan(0)
+    expect(sound(v).airSpool).toBeGreaterThan(0)
     v.input.y = 1
     run.step()
     expect(v.wheelsGrounded).toBe(0)

@@ -29,7 +29,8 @@ import {
   buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggyStallPitch, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax, buggyHandbrakeGrip, buggyHandbrakeStop, buggyHandbrakeEase, buggyCreepSpeed, buggyCreepSteerScale,
   buggyTraction, buggyTyreSize, buggyRoofGrip, buggyBodyGrip, buggySelfRightSpeed, buggySelfRightSpin,
 } from './buggyParams'
-import { applyLava, floatPoints, lavaThickness } from './lava'
+import { applyLava, floatPoints, inHullBand, lavaThickness, liquidKind } from './lava'
+import { hasWaterContact, waterSinking } from './buoyancy'
 import { gripAt } from './surfaceGrip'
 import { unwindFollow, type FollowUnwindInput, type FollowUnwindOut } from './buggyCounterSteer'
 import type { BuggySkin } from './skins/BuggySkin'
@@ -1225,9 +1226,14 @@ export class MiraBuggy extends Vehicle {
     // While airborne with wings folded (and clear of water skipping or Cyber thrusters), unlock
     // 4WS to full steering reach at all speeds (#513) so spinning wheels provide smooth gyroscopic
     // roll and pitch authority for landings.
-    const onLiquidSurface = this.inLiquid || this.lavaDepth > 0 ||
-      this.liquidState.skipping > 0 || this.liquidState.skimT > 0 ||
-      this.liquidState.hullWet > 0 || this.liquidState.hull.mean > 0
+    // The shared liquid pass runs after the driver. Sample water at this pose
+    // and reject old hull/skim flags on the first dry step, before latching input.
+    const liquid = kinematic ? null : liquidKind(this.terrain, pos.x, pos.z)
+    const waterNow = waterSinking.value && liquid === 'water' && hasWaterContact(b, this.terrain, pos, ub.q)
+    const recentContact = this.lavaDepth > 0 || this.liquidState.skipping > 0 || this.liquidState.skimT > 0 ||
+      this.liquidState.hullWet > 0 || this.liquidState.hull.mean > 0 || (!waterSinking.value && this.inLiquid)
+    const onLiquidSurface = waterNow || (recentContact && liquid !== null &&
+      inHullBand(pos.y, this.terrain.liquidHeightAt?.(pos.x, pos.z) ?? -Infinity, this.wingsOpen))
     const thrusterControlled = this.ownsQE && Math.abs(this.input.w) > 0.05
     const roughAssist = this.chassis === BUGGY_CHASSIS ? buggyRoughGroundAssist.value : 0
     // Lazily computed at most once per step while airborne (zero grounded cost; #4, #555).
@@ -1733,7 +1739,7 @@ export class MiraBuggy extends Vehicle {
     // The tire solver needed a provisional motor speed before probing the road.
     // With no tire load, start from the same wheel speed and use the accepted
     // pedal instead. Ground smoothing can still be driving forward on reversal.
-    if (nextGen && gyroAirborne && !this.input.brakes && this.airGyro.forwardArmed && this.input.z === 0) {
+    if (nextGen && gyroAirborne && !this.input.brakes && this.airGyro.forwardArmed && (armedThrottle !== 0 || this.input.z === 0)) {
       this.motorSpeed = prevMotorSpeed
       this.drivetrain(dt, armedThrottle, vl.z)
       this.motorStep = this.liquidState.wheelSpeed = this.motorSpeed
@@ -1774,7 +1780,7 @@ export class MiraBuggy extends Vehicle {
     this.lavaInput.x = smoothed.x
     this.lavaInput.y = smoothed.y
     this.lavaInput.wingsOpen = this.areWingsOpen
-    this.inLiquid = applyLava(ub, this.parts.floatPoints, this.liquidAtBound, this.lavaInput)
+    this.inLiquid = waterSinking.value ? waterNow : applyLava(ub, this.parts.floatPoints, this.liquidAtBound, this.lavaInput)
 
     // With both wheels on one side unloaded, the remaining suspension resists
     // roll relative to its contact plane. A banked road is the local reference.

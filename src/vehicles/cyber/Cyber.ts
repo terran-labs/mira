@@ -21,6 +21,7 @@ import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { gripAt } from '../surfaceGrip'
+import { inHullBand } from '../lava'
 import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { Vehicle, createWaterWheels, createWheelEffects, type WaterWheel, type WheelEffect } from '../Vehicle'
@@ -1090,7 +1091,8 @@ export class Cyber extends Vehicle {
     const liqKind = this.terrain.liquidKindAt?.(p.x, p.z) ?? null
     const liqY = this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity
     const inLiquidNow = (liqKind === 'water' || liqKind === 'lava') && liqY > p.y - this.restHeight()
-    this.inLiquid = inLiquidNow || this.liquidState.hull.mean > 0 || this.liquidState.wasImmersed
+    const recentContact = this.liquidState.hull.mean > 0 || this.liquidState.wasImmersed
+    this.inLiquid = inLiquidNow || (recentContact && liqKind !== null && inHullBand(p.y, liqY))
 
     if (grounded > 0) {
       if (serviceBrake) this.motorSpeed = forward * (1 - 0.18 * cyberFrontBrakeBias.value)
