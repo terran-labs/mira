@@ -5,19 +5,18 @@
  * cruise smoothly into the grand Yeti cavern hall, around the interior fire, and back out while
  * never clipping through perimeter huts, carved totem posts, or the interior stone hearth rim.
  */
-import { Euler, Quaternion, Vector3 } from 'three/webgpu'
+import { Quaternion, Vector3 } from 'three/webgpu'
 import { residentsOn } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../../core/physics'
 import type { CavernPlacement } from '../../terrain/caves/cavernShape'
 import type { TerrainStaticObstacle } from '../../Terrain'
-import { planApproachRamp, planInteriorVillage } from './village'
+import { planInteriorVillage } from './village'
 
 export function interiorVillageSolids(
   world: RAPIER.World,
   cavern: CavernPlacement,
   size: number,
-  heightAt?: (x: number, z: number) => number,
 ) {
   const plan = planInteriorVillage(cavern)
   if (!plan) return null
@@ -25,7 +24,6 @@ export function interiorVillageSolids(
   const { hearthX, hearthY, hearthZ, huts, posts } = plan
   const obstacles: TerrainStaticObstacle[] = []
   const pieces: { dx: number; dz: number; at: Vector3; collider: RAPIER.Collider; enabled: boolean }[] = []
-  let rampPiece: { dx: number; dz: number; at: Vector3; collider: RAPIER.Collider; enabled: boolean } | null = null
 
   const addCylinder = (wx: number, wy: number, wz: number, halfH: number, radius: number, round = 0) => {
     const dx = wx - hearthX, dz = wz - hearthZ
@@ -57,32 +55,6 @@ export function interiorVillageSolids(
     addCylinder(post.worldX, post.worldY, post.worldZ, post.height * 0.45, post.radius)
   }
 
-  // Drivable timber-cribbed entry causeway ramp collider (floor surface only; never an obstacle wall).
-  const ramp = planApproachRamp(cavern, heightAt)
-  if (ramp) {
-    const halfThick = 0.55
-    const midX = (ramp.startX + ramp.endX) * 0.5
-    const midY = (ramp.startY + ramp.endY) * 0.5
-    const midZ = (ramp.startZ + ramp.endZ) * 0.5
-    const q = new Quaternion().setFromEuler(new Euler(-ramp.pitch, ramp.yaw, 0, 'YXZ'))
-    // Shift center along downward deck normal so top face sits flush with the timber deck.
-    const up = new Vector3(0, 1, 0).applyQuaternion(q)
-    const atRamp = new Vector3(
-      midX - up.x * halfThick,
-      midY - up.y * halfThick,
-      midZ - up.z * halfThick,
-    )
-    const collider = world.createCollider(
-      RAPIER.ColliderDesc.cuboid(ramp.halfWidth, halfThick, ramp.slopeLen * 0.5 + 1.8)
-        .setTranslation(atRamp.x, atRamp.y, atRamp.z)
-        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-        .setFriction(0.95)
-        .setEnabled(false),
-    )
-    rampPiece = { dx: atRamp.x - hearthX, dz: atRamp.z - hearthZ, at: atRamp, collider, enabled: false }
-  }
-
   let cx = hearthX, cz = hearthZ, pending = true
   const position = new Vector3(), rotation = new Quaternion(), at = new Vector3(), turn = new Quaternion()
   let nearby: RAPIER.RigidBody[] = [], arriving: RAPIER.RigidBody[] = []
@@ -109,7 +81,6 @@ export function interiorVillageSolids(
 
   function syncColliders(player: RAPIER.RigidBody, movers: readonly RAPIER.RigidBody[]) {
     if (residentsOn.value <= 0) {
-      if (rampPiece?.enabled) { rampPiece.collider.setEnabled(false); rampPiece.enabled = false }
       if (nearby.length || !pending) {
         for (const p of pieces) if (p.enabled) { p.collider.setEnabled(false); p.enabled = false }
         nearby.length = 0
@@ -138,15 +109,6 @@ export function interiorVillageSolids(
         p.at.z = cz + p.dz
         p.collider.setTranslation(p.at)
       }
-      if (rampPiece) {
-        rampPiece.at.x = cx + rampPiece.dx
-        rampPiece.at.z = cz + rampPiece.dz
-        rampPiece.collider.setTranslation(rampPiece.at)
-      }
-    }
-    if (rampPiece && !rampPiece.enabled) {
-      rampPiece.collider.setEnabled(true)
-      rampPiece.enabled = true
     }
     if (!inspect && nearby.length === arriving.length) return
     pending = false
@@ -168,7 +130,6 @@ export function interiorVillageSolids(
     get obstacles() { return residentsOn.value > 0 ? obstacles : undefined },
     syncColliders,
     dispose() {
-      if (rampPiece?.collider.isValid()) world.removeCollider(rampPiece.collider, true)
       for (const { collider } of pieces) if (collider.isValid()) world.removeCollider(collider, true)
       nearby.length = 0
       arriving.length = 0

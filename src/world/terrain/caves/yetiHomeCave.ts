@@ -18,7 +18,7 @@ import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import {
   type CavernChamber, type CavernPlacement, type CavernSkylight, type YetiCaveSanctuary,
-  centreline, floorAt, groundBefore, isSpringOutlet, toWorld, tunnelEndS,
+  centreline, floorAt, FLOOR_LIFT, groundBefore, isSpringOutlet, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { recomputeCavernBounds } from './hillsideBurrows'
 import { isSeaCavern } from './seaCaveLayout'
@@ -327,6 +327,37 @@ function gradeWelcomeTerrace(
   }
 }
 
+/** Pack the incline into the grid before the cavern saves its ground patch.
+ * Snow, tyre contact and save restoration then share the entire bank. */
+function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCaveSanctuary) {
+  const p = toLocal(c, home.terraceX, home.terraceZ, { s: 0, t: 0 })
+  const startS = -33, startT = p.t <= 0 ? 4.5 : -4.5, halfWidth = 3.6
+  const foot = toWorld(c, startS, startT, { x: 0, z: 0 })
+  const bottom = new HeightSampler(data).heightAt(foot.x, foot.z)
+  const rise = floorAt(c, 0) + FLOOR_LIFT - bottom
+  if (!(rise > 2.5)) return
+  home.snowApproach = { startS, startT, halfWidth }
+
+  const { resolution: n, cell, heights, roadDist } = data
+  const half = data.size / 2
+  const lo = (a: number, b: number) => Math.max(1, Math.floor((Math.min(a, b) + half - 22) / cell))
+  const hi = (a: number, b: number) => Math.min(n - 2, Math.ceil((Math.max(a, b) + half + 22) / cell))
+  for (let j = lo(foot.z, c.z); j <= hi(foot.z, c.z); j++) {
+    for (let i = lo(foot.x, c.x); i <= hi(foot.x, c.x); i++) {
+      const k = j * n + i
+      toLocal(c, i * cell - half, j * cell - half, p)
+      if (p.s < startS || p.s > 0 || roadDist[k] <= 10) continue
+      const u = 1 - p.s / startS
+      const fill = bottom + rise * u - heights[k]
+      if (fill <= 0) continue
+      const offset = Math.abs(p.t - startT * (1 - u))
+      // Spread deep drifts farther into the hillside and keep the old road level.
+      const bank = Math.min(18, 6 + 3 * fill)
+      heights[k] += fill * (1 - smoothstep(halfWidth, halfWidth + bank, offset)) * smoothstep(10, 15, roadDist[k])
+    }
+  }
+}
+
 /**
  * Upgrade the best dry Glacial cave and meadow pair into the grand Yeti home cavern with a
  * vaulted interior village hall, a natural rock convection chimney directly above the interior
@@ -493,6 +524,7 @@ export function upgradeGlacialYetiHomeCave(
       outZ: terrace.outZ,
       side: bestHall.side,
     }
+    gradeSnowApproach(data, c, sanctuary)
     c.yetiSanctuary = sanctuary
 
     Object.assign(c, recomputeCavernBounds(c))

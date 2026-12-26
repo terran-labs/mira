@@ -214,6 +214,8 @@ export interface YetiCaveSanctuary {
   /** Natural rock convection chimney throat radius (m) and pre-carve exterior ridge rim height (m). */
   chimneyRadius: number
   chimneyRimY: number
+  /** Packed incline from the meadow to the sill. Heights live in the terrain grid. */
+  snowApproach?: { startS: number; startT: number; halfWidth: number }
   /** Outdoor welcome terrace world position right outside the grand cave mouth. */
   terraceX: number
   terraceY: number

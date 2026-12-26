@@ -761,135 +761,24 @@ function buildOverheadGarlands(c: Camp, glow: GlowSurface, plan: InteriorVillage
   }
 }
 
-export interface ApproachRampPlan {
-  /** World-space bottom foot of the ramp on the snow valley floor. */
-  startX: number
-  startY: number
-  startZ: number
-  /** World-space top sill of the ramp flush with the cave mouth floor. */
-  endX: number
-  endY: number
-  endZ: number
-  /** Hearth-local endpoints (+Z = +dir, +X = -t, y relative to hearthBaseY). */
-  lx0: number
-  ly0: number
-  lz0: number
-  lx1: number
-  ly1: number
-  lz1: number
-  /** Horizontal unit vector from start -> end in world space. */
-  ux: number
-  uz: number
-  horizLen: number
-  rise: number
-  slopeLen: number
-  pitch: number
-  yaw: number
-  halfWidth: number
-}
-
-/**
- * Fit a packed snow path from the open flank to the cave floor. Keep
- * the walking route to the outdoor fire on the other side.
- */
-export function planApproachRamp(
-  cavern: CavernPlacement,
-  heightAt?: (x: number, z: number) => number,
-): ApproachRampPlan | null {
-  const s = cavern.yetiSanctuary
-  if (!s || !heightAt) return null
-
-  const tTerrace = -(s.terraceX - cavern.x) * cavern.dirZ + (s.terraceZ - cavern.z) * cavern.dirX
-  const openSide = tTerrace <= 0 ? 1 : -1
-  const startS = -33.0
-  const startT = openSide * 4.5
-  const endS = 0.0
-  const endT = 0
-  const w0 = { x: 0, z: 0 }, w1 = { x: 0, z: 0 }
-  toWorld(cavern, startS, startT, w0)
-  toWorld(cavern, endS, endT, w1)
-
-  const startY = heightAt(w0.x, w0.z)
-  const endY = floorAt(cavern, endS) + FLOOR_LIFT
-  const rise = endY - startY
-  if (!Number.isFinite(rise) || rise <= 2.5) return null
-
-  const dx = w1.x - w0.x, dz = w1.z - w0.z
-  const horizLen = Math.hypot(dx, dz)
-  if (horizLen < 12) return null
-  const ux = dx / horizLen, uz = dz / horizLen
-  const slopeLen = Math.hypot(horizLen, rise)
-  const pitch = Math.atan2(rise, horizLen)
-  const yaw = Math.atan2(ux, uz)
-
-  const hearthBaseY = s.hearthY + FLOOR_LIFT
-  const loc0 = cavernOffsetToHearthLocal(startS - s.hearthS, startT - s.hearthT)
-  const loc1 = cavernOffsetToHearthLocal(endS - s.hearthS, endT - s.hearthT)
-
-  return {
-    startX: w0.x, startY, startZ: w0.z,
-    endX: w1.x, endY, endZ: w1.z,
-    lx0: loc0.lx, ly0: startY - hearthBaseY, lz0: loc0.lz,
-    lx1: loc1.lx, ly1: endY - hearthBaseY, lz1: loc1.lz,
-    ux, uz, horizLen, rise, slopeLen, pitch, yaw,
-    halfWidth: 3.6,
-  }
-}
-
-/** Snow grade over the drivable entry collider. */
-function buildApproachRamp(
-  c: Camp,
-  glow: GlowSurface,
-  ramp: ApproachRampPlan,
-  cavern: CavernPlacement,
-  heightAt: (x: number, z: number) => number,
-  phase: number,
-) {
-  const s = cavern.yetiSanctuary!
-  const hearthBaseY = s.hearthY + FLOOR_LIFT
-  const dx = ramp.lx1 - ramp.lx0, dy = ramp.ly1 - ramp.ly0, dz = ramp.lz1 - ramp.lz0
-  const horiz = Math.hypot(dx, dz) || 1
-  // Local right vector perpendicular to ramp axis in XZ plane.
-  const rx = dz / horiz, rz = -dx / horiz
-  const hw = ramp.halfWidth
-
-  // Point helper: u in [-0.05..1.03] along ramp, w in [-1..1] across width, offY vertical offset.
-  const at = (u: number, w: number, offY = 0) => new V(
-    ramp.lx0 + dx * u + rx * (w * hw),
-    ramp.ly0 + dy * u + offY,
-    ramp.lz0 + dz * u + rz * (w * hw),
-  )
-
-  const worldGroundLocalY = (u: number, w: number) => {
-    const wx = ramp.startX + (ramp.endX - ramp.startX) * u + (ramp.uz * w * hw)
-    const wz = ramp.startZ + (ramp.endZ - ramp.startZ) * u - (ramp.ux * w * hw)
-    return heightAt(wx, wz) - hearthBaseY
-  }
-
-  // A packed centre between drifting shoulders. Both edges sink into the
-  // original snow, including the runout in the meadow.
-  const snow = new THREE.Color(0xe5edf5)
-  c.frame.panel(c.steps(12, 16, 20, 24), c.steps(14, 18, 24, 28), (u, v) => {
-    const along = -.1 + v * 1.11
-    const w = (2 * u - 1) * (1.65 + .08 * mSin(12 * v))
-    const p = at(along, w)
-    const shoulder = Math.max(0, (Math.abs(w) - .94) / .6)
-    const blend = Math.min(1, Math.max(shoulder, -along * 10, (along - .93) * 14))
-    const ground = Math.min(p.y + .1, worldGroundLocalY(along, w))
-    p.y += .03 + .055 * Math.abs(w) + .014 * mSin(u * 22 + v * 38)
-    p.y += (ground - .16 - p.y) * blend * blend * (3 - 2 * blend)
-    return p
-  }, (u, v) => {
-    const track = Math.exp(-65 * (Math.abs(u - .5) - .12) ** 2)
-    return snow.clone().multiplyScalar(.94 - .16 * track + .035 * mSin(36 * v + 12 * u))
-  })
+/** Set each lantern on the actual drift, including the rounded shoulders. */
+function approachLanterns(c: Camp, glow: GlowSurface, cavern: CavernPlacement,
+  heightAt: (x: number, z: number) => number, phase: number) {
+  const home = cavern.yetiSanctuary!
+  const approach = home.snowApproach
+  if (!approach) return
+  const { startS, startT, halfWidth } = approach
+  const point = { x: 0, z: 0 }
   for (const sideSign of [-1, 1]) {
     for (let li = 0; li < 2; li++) {
-      const lu = li === 0 ? .24 : .74
-      const base = at(lu, sideSign * 1.03, 0.0)
+      const remaining = li === 0 ? .76 : .26
+      const s = startS * remaining, t = startT * remaining - sideSign * halfWidth
+      toWorld(cavern, s, t, point)
+      const { lx, lz } = cavernOffsetToHearthLocal(s - home.hearthS, t - home.hearthT)
+      const base = new V(lx, heightAt(point.x, point.z) - home.hearthY - FLOOR_LIFT, lz)
       const top = base.clone().add(new V(0, 1.22, 0))
       c.rod([base.clone().add(new V(0, -0.5, 0)), top], 0.14, pineWarm)
-      const armTip = top.clone().add(new V(-rx * sideSign * 0.45, 0.08, -rz * sideSign * 0.45))
+      const armTip = top.clone().add(new V(-sideSign * 0.45, 0.08, 0))
       c.rod([top, armTip], 0.05, bark)
       const lanternPos = armTip.clone().add(new V(0, -0.34, 0))
       c.rod([armTip, lanternPos.clone().add(new V(0, 0.16, 0))], 0.02, cord)
@@ -915,7 +804,6 @@ export function* interiorVillageSteps(
 ): Generator<SliceStep, InteriorVillageObjects | null> {
   const plan = planInteriorVillage(cavern)
   if (!plan || !cavern.yetiSanctuary) return null
-  const ramp = planApproachRamp(cavern, heightAt)
 
   const root = new THREE.Group()
   root.name = 'Yeti interior cave village'
@@ -997,7 +885,7 @@ export function* interiorVillageSteps(
     yield
     buildOverheadGarlands(c, glow, plan, phase)
     yield
-    if (ramp && heightAt) buildApproachRamp(c, glow, ramp, cavern, heightAt, phase)
+    if (heightAt) approachLanterns(c, glow, cavern, heightAt, phase)
 
     yield
     const meshes: THREE.Mesh[] = [new THREE.Mesh(c.frame.geometry(), timber)]
