@@ -722,7 +722,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const snow = smoothstep(yeti.chimneyRimY - 19, yeti.chimneyRimY - 3, y)
             const vault = smoothstep(.4, 4, rise) * smoothstep(4, 15, distIn)
             const hallGlow = (.195 + .02 * grain) * facingHearth / (1 + .026 * distH * distH)
-            let ice = (.037 + wall * (.013 + .012 * grain)) * (1 - .79 * vault)
+            let ice = (.037 + wall * (.013 + .012 * grain)) * (1 - .91 * vault)
               + shaft * (.012 + .14 * snow)
             for (const b of c.branches ?? []) {
               const step = b.length * .64
@@ -737,8 +737,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const recess = smoothstep(-.6, 2.2, distIn) * smoothstep(1, 5, original - y)
             const spill = .105 * low * (1 - smoothstep(4, 19, Math.abs(s - c.portal - 3)))
               * (1 - smoothstep(c.tunnelHalf * .85, c.tunnelHalf * 2.3, throat))
-            const reflected = vault * facingHearth * (.064 + .01 * grain) *
-              (1 - smoothstep(4, 23, radial)) * (1 - smoothstep(15, 24, rise))
+            const reflected = vault * facingHearth * (.078 + .018 * grain) *
+              (1 - smoothstep(4, 24, radial)) * (1 - smoothstep(15, 24, rise))
             const heat = hallGlow * (1 - shaft) + reflected + lamp + spill
             vGlow[v] = (heat - ice * smoothstep(1, 9, distIn)) * rockMask * recess
             const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask

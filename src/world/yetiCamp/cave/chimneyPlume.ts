@@ -54,7 +54,9 @@ export function createChimneyPlume(
   for (let i = 0; i < shaftCount; i++) {
     const a = i * 2.399 + rand() * 0.4
     const r = 0.25 + rand() * Math.min(1.1, chimneyRadius * 0.35)
-    addQuad(Math.cos(a) * r, 1.4, Math.sin(a) * r, KIND_SHAFT_SMOKE, i / shaftCount + rand() * 0.08, 0.78 + rand() * 0.45, 0.14 + rand() * 0.05)
+    // A shared rise speed keeps adjacent wisps together over a full day.
+    addQuad(Math.cos(a) * r, 1.4, Math.sin(a) * r, KIND_SHAFT_SMOKE,
+      (i + rand() * .18) / shaftCount, .8 + rand() * .25 + rand() * .1, .12)
   }
 
   // 2. Exterior curling Glacial ridge smoke plume rising +26 m above the natural rock vent!
@@ -112,9 +114,13 @@ export function createChimneyPlume(
     If(kind.lessThan(0.5), () => {
       // Interior convective shaft smoke rising smoothly straight up the rocky flue.
       const lift = age.mul(shaftH.sub(1.0))
-      const wobble = float(1).sub(age).mul(.95)
+      const wobble = float(1).sub(age).mul(.6)
       at.addAssign(vec3(sin(swirl).mul(wobble), lift, cos(swirl.mul(0.85)).mul(wobble)))
-      radius.assign(size.mul(age.mul(1.4).add(.8)))
+      // Stretch along the flue in world space. Looking straight up
+      // foreshortens the column instead of enlarging it over the sky.
+      const stretch = shaftH.div(shaftCount).mul(1.26).min(lift.add(.8))
+      at.y.addAssign(v.mul(2).sub(1).mul(stretch))
+      radius.assign(size.mul(age.mul(1.35).add(.78)))
     }).ElseIf(kind.lessThan(1.5), () => {
       // Tall exterior ridge smoke plume rising +26 m above the snowy ridge and curling downwind.
       const lift = age.mul(31)
@@ -159,7 +165,7 @@ export function createChimneyPlume(
       const n2 = fastNoise3(positionLocal.mul(1.65).add(vec3(phase.mul(7), clock.mul(0.35), 0)))
       const wisp = smoothstep(-0.18, 0.56, n1.mul(0.72).add(n2.mul(0.28)))
       const life = smoothstep(0.0, 0.16, age).mul(float(1).sub(smoothstep(0.54, 1.0, age)))
-      const density = isRidge.select(mix(float(.35), float(.19), nightU), float(.21))
+      const density = isRidge.select(mix(float(.35), float(.19), nightU), float(.135))
       const alpha = radial.mul(wisp.mul(.72).add(.28)).mul(life).mul(density)
       const daySmoke = vec3(.79, .82, .86)
       const nightSmoke = vec3(0.24, 0.22, 0.28)
