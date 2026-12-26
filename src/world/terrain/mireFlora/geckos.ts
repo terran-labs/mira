@@ -3,12 +3,11 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { geckoResident, geckoWildlife } from './geckoWildlife'
 import * as T from 'three/webgpu'
-import { attribute, mix, normalViewGeometry, positionGeometry, positionViewDirection, smoothstep, vec3 } from 'three/tsl'
-import { fastNoise3 } from '../../../core/shaderF16'
+import { FaunaBatch } from '../../creatures/worldFauna/batch'
+import { geckoPalette, sculptGecko } from './geckoModel'
 import { nearestImage } from '../../../../shared/wrap'
 import { GeckoConcert } from '../../../audio/GeckoBand'
 import { pulse, roles, type Pulse, type Role } from '../../../audio/geckoJam'
-import { applyCurve } from '../../curve'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
@@ -22,7 +21,6 @@ const { sin, cos, PI } = Math
 const tau = PI * 2
 const up = new T.Vector3(0, 1, 0)
 const colors = [0x21ffcf, 0xffac45, 0x86ff61, 0xc48aff, 0x43dbff]
-const backs = [0x038f72, 0x27a654, 0x087e89, 0x3154ae, 0x0fb28e]
 type Host = { p: Plant; tilt: T.Quaternion; tiers: { mesh: T.InstancedMesh }[] }
 
 export function performanceAt(beat: Pulse, role: Role, angle: number) {
@@ -35,8 +33,21 @@ export function performanceAt(beat: Pulse, role: Role, angle: number) {
   }
 }
 
-/** One batch for all the moving parts, including the cushions. Bright instance
- * colours carry light in the cave without allocating a point light per singer. */
+/** Fit four contacts at each end of the path once, in the plant's unbent frame. */
+function plantFeet(perch: Perch, plant: T.Mesh) {
+  const front = perch.end.clone().sub(perch.start).normalize()
+  const side = front.clone().cross(perch.normal).normalize()
+  const out = side.clone().cross(front).normalize()
+  const ray = new T.Raycaster(new T.Vector3(),out.clone().negate(),0,.58)
+  const foot = (p: T.Vector3, end: number, s: number) => {
+    ray.ray.origin.copy(p).addScaledVector(front,(end > 0 ? .24 : -.39)*.68)
+      .addScaledVector(side,s*.39*.68).addScaledVector(out,.26)
+    const hit = ray.intersectObject(plant,false)[0]
+    return hit ? T.MathUtils.clamp((.26-hit.distance)/.68,-.26,.16) : 0
+  }
+  return [-1,1].flatMap(s => [-1,1].map(e => [foot(perch.start,e,s),foot(perch.end,e,s)]))
+}
+
 export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host[],
   prepared: { circles: Circle[]; bank: ReadonlyMap<string, AudioBuffer>; searchMs: number },
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
@@ -53,121 +64,74 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     if (!paths?.length || random() > .42) continue
     pathsByHost.push({ host, perch: paths[Math.floor(random() * paths.length)], phase: random() * tau })
   }
+  const contacts = new Map<Perch,number[][]>()
   const climbs = pathsByHost.map(c => {
     const origin = c.host?.p ?? c.perch.start
-    return { ...c, resident: geckoResident(origin.x, origin.y, origin.z, .68*(c.host?.p.scale ?? 1)) }
+    if (c.host && !contacts.has(c.perch)) {
+      const mesh = c.host.tiers[0].mesh
+      contacts.set(c.perch,plantFeet(c.perch,new T.Mesh(mesh.geometry,mesh.material)))
+    }
+    return { ...c, feet: contacts.get(c.perch), resident: geckoResident(origin.x, origin.y, origin.z, .68*(c.host?.p.scale ?? 1)) }
   })
-  const mat = new T.MeshBasicNodeMaterial()
-  const n = normalViewGeometry
-  const rim = n.dot(positionViewDirection).abs().oneMinus().max(0).pow(3)
-  const light = n.dot(vec3(-.39, .76, .52)).mul(.46).add(.62)
-  // An iris is painted on the eye itself. Two concentric shells intersect
-  // in a sawtooth at this resolution, particularly on the phone.
-  const tissue = attribute<'float'>('geckoTissue', 'float')
-  const grain = fastNoise3(positionGeometry.mul(tissue.mul(10).add(4)))
-  const fleck = smoothstep(.19, .42, grain)
-  const mottled = vec3(light).mul(grain.mul(.65).add(.94))
-    .add(vec3(.35, .51, .17).mul(fleck)).add(vec3(.12, .48, .57).mul(rim))
-  const iris = mix(vec3(.7, 1, 1.3), vec3(.012, .021, .052), smoothstep(.48, .56, positionGeometry.z))
-  mat.colorNode = mix(mix(vec3(light), mottled, tissue.clamp(0, 1)), iris.add(rim.mul(.19)), smoothstep(2, 3, tissue))
-  applyCurve(mat, 'instance')
-  const mesh = new T.InstancedMesh(new T.SphereGeometry(1, 12, 8), mat, 2048)
-  const tissueData = new T.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count), 1)
-  tissueData.setUsage(T.StreamDrawUsage)
-  mesh.geometry.setAttribute('geckoTissue', tissueData)
-  mesh.name = 'Mire geckos and luminous moss'
-  mesh.frustumCulled = mesh.visible = false
-  mesh.count = 0
-  mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
-  const color = new T.Color()
-  mesh.setColorAt(0, color)
-  mesh.instanceColor!.setUsage(T.StreamDrawUsage)
-  scene.add(mesh)
-  // Quality switches can precompile while the real band is still on screen.
-  const warm = new T.InstancedMesh(mesh.geometry, mat, 1)
-  warm.name = 'Mire gecko warm-up'
-  warm.frustumCulled = warm.visible = false
-  warm.instanceMatrix.setUsage(T.StreamDrawUsage)
-  warm.setColorAt(0, color)
-  warm.instanceColor!.setUsage(T.StreamDrawUsage)
-  scene.add(warm)
-
-  const root = new T.Matrix4(), local = new T.Matrix4(), head = new T.Matrix4(), m = new T.Matrix4()
-  const pos = new T.Vector3(), scale = new T.Vector3(), q = new T.Quaternion(), angles = new T.Euler()
-  const axis = new T.Vector3(), forward = new T.Vector3(), normal = new T.Vector3(), right = new T.Vector3()
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const palette = geckoPalette(mobile), batch = new FaunaBatch(), top = new T.Group()
+  top.name = 'Mire geckos'
+  scene.add(top)
+  // The same small cast wears each visible circle and the nearby climbing paths.
+  const cast = Array.from({length: mobile ? 12 : 20}, (_,i) => {
+    const actor = batch.alike(sculptGecko, () => sculptGecko({mobile,palette,batch,random}))
+    actor.root.userData.afloat = i >= roles.length
+    actor.root.userData.voice = new T.Vector4()
+    top.add(actor.root)
+    return actor
+  })
+  let under = sites[0]
+  batch.build(top,palette.fur,palette.polished,!mobile,(x,z) => under?.ground(x,z) ?? 0)
+  for (const mesh of top.children) {
+    if (!(mesh instanceof T.SkinnedMesh)) continue
+    const actor = cast.find(a => mesh.skeleton.bones.some(b => b === a.hips))
+    if (actor) mesh.userData.geckoVoice = actor.root.userData.voice
+  }
+  const root = new T.Matrix4(), scale = new T.Vector3()
+  const forward = new T.Vector3(), normal = new T.Vector3(), right = new T.Vector3()
   const base = new T.Vector3(), parent = new T.Matrix4(), gaze = new T.Vector3()
-  const bounds = new T.Sphere()
-  let frame = root
-  function bulb(x: number, y: number, z: number, rx: number, ry: number, rz: number, hex: number, gain = 1, pitch = 0, yaw = 0, part = 0) {
-    q.setFromEuler(angles.set(pitch, yaw, 0, 'YXZ'))
-    local.compose(pos.set(x, y, z), q, scale.set(rx, ry, rz))
-    mesh.setMatrixAt(mesh.count, m.multiplyMatrices(frame, local))
-    tissueData.setX(mesh.count, part)
-    mesh.setColorAt(mesh.count++, color.setHex(hex).multiplyScalar(gain))
-  }
-  function limb(x: number, y: number, z: number, a: number, b: number, c: number, r: number, hex: number) {
-    axis.set(a - x, b - y, c - z)
-    const length = axis.length()
-    q.setFromUnitVectors(up, axis.normalize())
-    local.compose(pos.set((x+a)/2, (y+b)/2, (z+c)/2), q, scale.set(r, length * .56 + r * .48, r))
-    mesh.setMatrixAt(mesh.count, m.multiplyMatrices(frame, local))
-    tissueData.setX(mesh.count, 1)
-    mesh.setColorAt(mesh.count++, color.setHex(hex))
-  }
-  function gecko(i: number, beat: Pulse, time: number, turn: number, solo = false, detail = true) {
-    const role = roles[i], back = backs[i], accent = colors[i]
-    const { throat, jaw, hop } = performanceAt(beat, role, 0)
-    const sway = solo ? .28 * sin(time * 2) : beat.sway * (i % 2 ? 1 : -1)
-    const bob = solo ? .014 * sin(3 * time) : hop
-    const hip = .068 * sway
-    frame = root
-    bulb(hip, .205 + bob, -.08, .237, .17, .467, back, 1, 0, -hip * 2, 1)
-    bulb(hip, .155 + bob, .025, .212, .104, .4, 0xafffbb)
-    // Bands break up the outline as the tail curls back toward the hip.
-    let x = hip, y = .198 + bob, z = -.38
-    for (let j = 0; j < 13; j++) {
-      const u = j / 13, angle = 4.3 * u * u + .44 * sway * sin(PI * u)
-      const a = x + .096 * sin(angle), b = .183 + bob + .2 * u ** 3, c = z - .096 * cos(angle)
-      limb(x, y, z, a, b, c, .133 - .115 * u, j % 4 === 2 ? accent : back)
-      x = a; y = b; z = c
+  const bounds = new T.Sphere(), accent = new T.Color()
+  let used = 0
+  function perform(i: number, beat: Pulse, time: number, turn: number, alarm: number,
+    feet: number[][] | undefined, dart: number, solo: boolean, eye: Vec3Like) {
+    if (used >= cast.length) return
+    const actor = cast[used++], body = actor.root
+    body.visible = true
+    root.decompose(body.position, body.quaternion, body.scale)
+    const d = Math.hypot(eye.x-body.position.x,eye.y-body.position.y,eye.z-body.position.z)/body.scale.x
+    body.userData.level = d < 3.5 ? 0 : d < 10 ? 1 : 2
+    const role = roles[i], hit = solo ? 0 : beat[role]
+    const action = performanceAt(beat,role,0)
+    const sway = solo ? .22*sin(2*time) : beat.sway*(i%2 ? 1 : -1)
+    const lift = solo ? 0 : action.hop
+    const jump = Math.max(0,lift-.082)
+    const lean = lift-jump-.045*alarm
+    actor.hips.position.set(-.29,.159+lean+jump,.042*sway)
+    actor.chest.position.set(.43,.034+.034*hit,-.063*sway)
+    actor.neck.rotation.set(.08*sway,turn+.22*sway,.12*hit-.28*alarm)
+    actor.skull.rotation.z = .048*Math.sin(time*3)+.086*hit
+    actor.sac.scale.setScalar(solo ? 1+.042*sin(time*3) : action.throat)
+    actor.jaw.rotation.z = solo ? 0 : -action.jaw*2.25
+    accent.setHex(colors[i])
+    body.userData.voice.set(accent.r,accent.g,accent.b,hit)
+    for (let j=0;j<actor.tail.length;j++) actor.tail[j].rotation.y = .19*sway+.09*sin(time*4-j*.62)
+    for (let k=0;k<actor.legs.length;k++) {
+      const leg = actor.legs[k], {side,end} = leg
+      const pair = feet?.[k]
+      const floor = pair ? pair[0]+(pair[1]-pair[0])*dart : 0
+      const tap = solo ? .042*4*dart*(1-dart)*Math.max(0,sin(time*34)*side*end)
+        : .071*Math.max(0,sway*side*end)**3
+      // Counter the exact hip/chest offsets at the wrist, leaving only the intended step.
+      const dy = floor+tap-lean-(end > 0 ? .034*hit : 0)
+      const dz = (end > 0 ? .021 : -.042)*sway
+      leg.elbow.position.set(-end*.105,-.023+dy*.4,side*.161+dz*.5)
+      leg.foot.position.set(end*.18,-.092+dy*.6,side*.025+dz*.5)
     }
-    for (const side of [-1, 1]) {
-      for (const front of [-1, 1]) {
-        const toe = .035 + (solo ? 0 : .11 * Math.max(0, sway * side * front))
-        const knee = -.05 + .145 * front, ankle = -.055 + .365 * front
-        limb(hip, .19 + bob, knee, side * .335, .136 + bob, knee, .078, back)
-        limb(side * .335, .136 + bob, knee, side * .372, toe, ankle, .054, back)
-        for (let k = -1; k <= 1; k++) {
-          const tx = side * (.452 + .048 * k), tz = ankle + front * (.096 - .069 * k)
-          if (detail) limb(side * .372, toe, ankle, tx, toe, tz, .018, 0x65e19a)
-          bulb(tx, toe, tz, .037, .019, .041, accent)
-        }
-      }
-      if (detail) for (let j = 0; j < 7; j++) {
-        const v = j / 6, radius = .018 + .016 * sin(j * 4 + i) ** 2
-        bulb(hip + side * (.094 + .057 * sin(j * 2)), .335 + bob - .086 * (v * 2 - 1) ** 2,
-          -.37 + .5 * v, radius, radius, radius * 1.3, j % 3 ? 0x4bffc5 : 0xffad3c)
-      }
-    }
-    const lift = solo ? .02 * sin(time * 2.5) : .078 * beat[role]
-    head.makeRotationY(turn + sway * .28).setPosition(0, .365 + bob + lift, .327).premultiply(root)
-    frame = head
-    const puff = solo ? 1 + .08 * sin(time * 3) : throat
-    bulb(0, -.161, .139, .126 * puff, .112 * puff, .134 * puff, accent, solo ? .75 : .65 + 3.3 * beat[role])
-    bulb(0, .058, .082, .326, .215, .292, back, 1, 0, 0, 1)
-    bulb(0, -.023, .211, .273, .062, .212, 0x301740)
-    bulb(0, -.06 - (solo ? 0 : jaw), .193, .263, .056, .208, 0xbbffbe, 1, solo ? 0 : jaw * 2)
-    bulb(0, .046, .216, .29, .122, .216, back, 1, 0, 0, 1)
-    for (const side of [-1, 1]) {
-      const ex = side * .212
-      bulb(ex, .146, .163, .147, .151, .144, back, 1, 0, 0, 1)
-      bulb(ex, .148, .23, .134, .139, .136, accent, 1.17, -.12, .19 * side, 3)
-      bulb(ex - .031, .211, .339, .029, .026, .023, 0xefffff, 2)
-      bulb(ex + .036, .163, .358, .012, .011, .01, 0x8dfbff)
-      bulb(side * .092, .094, .412, .018, .013, .014, 0x092324)
-      bulb(side * .172, .036, .387, .023, .017, .012, 0xffb53f)
-    }
-    frame = root
   }
 
   // Keep the cushions fixed on the sampled ground as a wave travels around them.
@@ -182,23 +146,29 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       const y = floor(x, z)
       const resident = geckoResident(site.x + x, site.y + y, site.z + z)
       resident.root.rotation.y = -a - PI/2
-      return { x, y, z, a, role, resident, tilt: new T.Matrix4().makeRotationFromQuaternion(new T.Quaternion().setFromUnitVectors(up, n)) }
+      const tilt = new T.Matrix4().makeRotationFromQuaternion(new T.Quaternion().setFromUnitVectors(up,n))
+      const frame = new T.Matrix4().makeRotationY(-a-PI/2).premultiply(tilt)
+      const feet = [-1,1].flatMap(s => [-1,1].map(e => {
+        const foot = new T.Vector3(e > 0 ? .24 : -.39,0,s*.39).applyMatrix4(frame)
+        const h = floor(x+foot.x,z+foot.z)-y-foot.y
+        return [h,h]
+      }))
+      return { x,y,z,a,role,resident,tilt,feet }
     })
     return { site, pads, players }
   })
   const residents = [...stages.flatMap(s => s.players.map(p => p.resident)), ...climbs.map(c => c.resident)]
   const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
   return {
-    sites, stages, climbs, concert, searchMs,
+    sites, stages, climbs, concert, searchMs, cast, batch,
     *warm(matrix: T.Matrix4, _camera: T.Camera) {
       if (wildlife.fields) yield* wildlife.fields.warm()
       yield moss.warm(matrix)
-      warm.setMatrixAt(0, matrix)
-      warm.instanceMatrix.needsUpdate = true
-      yield warm
+      yield* batch.warmMeshes(_camera)
     },
     update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
-      mesh.count = 0
+      used = 0
+      for (const actor of cast) actor.root.visible = false
       const clock = concert.clock()
       const { seconds, cheering } = clock
       wildlife.update(dt, seconds)
@@ -208,17 +178,17 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         pads.visible = false
         const x = nearestImage(site.x, eye.x, size), z = nearestImage(site.z, eye.z, size)
         const distance = Math.hypot(x - eye.x, z - eye.z, site.y - eye.y)
-        if (!faunaRange.value || distance > (small ? 47 : 69) || mesh.count > 1150) continue
+        if (!faunaRange.value || distance > (small ? 47 : 69) || used > 0) continue
         if (frustum && !frustum.intersectsSphere(bounds.set(base.set(x, site.y, z), 3.6))) continue
+        under = site
         pads.position.set(x, site.y, z)
         pads.visible = true
         for (const [i, p] of players.entries()) {
-          root.makeRotationY(-p.a).premultiply(p.tilt).setPosition(x + p.x, site.y + p.y, z + p.z)
-          gecko(i, beat, seconds, 0, false, distance < 18)
+          root.makeRotationY(-p.a - PI/2).premultiply(p.tilt).setPosition(x + p.x, site.y + p.y, z + p.z)
+          perform(i,beat,seconds,0,p.resident.alarm,p.feet,0,false,eye)
         }
       }
-      for (const { host, phase, perch, resident } of climbs) {
-        if (mesh.count > 1940) break
+      for (const { host, phase, perch, resident, feet } of climbs) {
         const origin = host?.p ?? perch.start
         const x = nearestImage(origin.x, eye.x, size), z = nearestImage(origin.z, eye.z, size)
         const d = Math.hypot(x - eye.x, z - eye.z, origin.y - eye.y)
@@ -239,29 +209,21 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         right.crossVectors(normal, forward).normalize()
         normal.crossVectors(forward, right)
         const s = (host?.p.scale ?? 1) * .68
-        root.makeBasis(right, normal, forward).scale(scale.setScalar(s)).setPosition(base)
+        root.makeBasis(forward, normal, right.negate()).scale(scale.setScalar(s)).setPosition(base)
         gaze.set(nearestImage(target.x, base.x, size), target.y, nearestImage(target.z, base.z, size)).sub(base)
-        const turn = gaze.lengthSq() < 225 ? .83 * gaze.normalize().dot(right) : .17 * sin(t)
-        gecko(Math.floor(phase) % roles.length, beat, t, turn, true, d < 14)
+        const turn = gaze.lengthSq() < 225 ? .83 * -gaze.normalize().dot(right) : .17 * sin(t)
+        perform(Math.floor(phase)%roles.length,beat,t,turn,resident.alarm,feet,dart,true,eye)
       }
-      mesh.visible = mesh.count > 0
-      if (mesh.visible) {
-        mesh.instanceMatrix.needsUpdate = true
-        tissueData.needsUpdate = true
-        mesh.instanceColor!.needsUpdate = true
-      }
+      batch.sync()
     },
     dispose() {
       for (const off of stop) off()
       concert.dispose()
       wildlife.dispose()
       moss.dispose()
-      warm.removeFromParent()
-      warm.dispose()
-      mesh.removeFromParent()
-      mesh.dispose()
-      mesh.geometry.dispose()
-      mat.dispose()
+      batch.dispose()
+      palette.dispose()
+      top.removeFromParent()
     },
   }
 }

@@ -78,9 +78,9 @@ it.each([1, 2])('has room for every plant, holds the glow when paused and releas
   params.set(qualityProfile.def.id, profile)
   const scene = new T.Scene(), sampler = world()
   const grove = createGrove(scene, sampler, level, [])!
-  const meshes = scene.children as T.InstancedMesh[]
+  const meshes = scene.children.filter((m): m is T.InstancedMesh => m instanceof T.InstancedMesh)
   for (const { material } of [grove.skin, grove.afloat]) expect(validateShaderMesh(meshes.find(m => m.material === material)!)).toEqual([])
-  const disposed = meshes.map(m => vi.spyOn(m.geometry, 'dispose'))
+  const disposed = Array.from(new Set(meshes.map(m => m.geometry)), g => vi.spyOn(g, 'dispose'))
   const materials = [grove.skin, grove.afloat].map(s => vi.spyOn(s.material, 'dispose'))
   const eye = new T.Vector3()
   for (const kind of species) for (const m of meshes.filter(m => m.name.includes(' ' + kind + ' ')))
@@ -115,13 +115,14 @@ it('warms Mire grove behind entry cover and yields a count=1 precompile mesh', a
   flora.prepareCoveredDraw()
   await flora.warmCpuDuringBatch(async (label) => { yields.push(label) })
   expect(yields).toEqual(['Mire flora'])
-  const warm = [...flora.precompileMeshes()] as T.InstancedMesh[]
+  const warm = [...flora.precompileMeshes()]
   // Every material the grove draws with, so none is built in view.
-  const drawn = (scene.children as T.InstancedMesh[]).filter(m => !warm.includes(m)).map(m => m.material)
+  const drawn: T.Mesh['material'][] = []
+  scene.traverse(m => { if (m instanceof T.Mesh && !warm.includes(m)) drawn.push(m.material) })
   expect(new Set(warm.map(m => m.material))).toEqual(new Set(drawn))
   expect(warm).toHaveLength(new Set(drawn).size)
   for (const mesh of warm) {
-    expect(mesh.count).toBe(1)
+    if (mesh instanceof T.InstancedMesh) expect(mesh.count).toBe(1)
     expect(mesh.visible).toBe(false)
   }
   flora.dispose()

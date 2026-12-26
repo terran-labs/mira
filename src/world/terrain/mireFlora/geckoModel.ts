@@ -1,4 +1,6 @@
 import * as T from 'three/webgpu'
+import { attribute, mix as blend, uniform, uv, vec3, texture } from 'three/tsl'
+import { fixed, strand, type Hold } from '../../creatures/worldFauna/skin'
 import { Sculpt, scenery, joint, color, mix, smooth, sides, type Coat, type Socket, type Paint } from '../../creatures/worldFauna/sculpt'
 import { animalOutput } from '../../../fx/post/animalHistory'
 
@@ -12,6 +14,14 @@ export function geckoPalette(mobile: boolean): Coat['palette'] {
     const shade = 248 - 61 * smooth(Math.hypot(a, b), 1, 4.8)
     pixels.set([shade, shade, shade, 255], (y*n+x)*4)
   }
+  // Paint flecks across the scales, independent of the triangles beneath.
+  for (let j = 0; j < 11; j++) {
+    const cx = (j*43+9)%n, cy = (j*j*29+11)%n, r = 3+j%5
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      const i = 4*(((y+cy+n)%n)*n+(x+cx+n)%n)
+      pixels[i+3] = Math.round(255*smooth(Math.hypot(x,y),r-1,r))
+    }
+  }
   const map = new T.DataTexture(pixels, n, n)
   map.wrapS = map.wrapT = T.RepeatWrapping
   map.magFilter = T.LinearFilter
@@ -21,8 +31,32 @@ export function geckoPalette(mobile: boolean): Coat['palette'] {
   const fur = scenery(new T.MeshStandardNodeMaterial({ name: 'Mire scales', vertexColors: true,
     map, roughness: .53, bumpMap: mobile ? null : map, bumpScale: .00032 }), mobile)
   const polished = scenery(new T.MeshStandardNodeMaterial({ name: 'Gecko eyes', vertexColors: true, roughness: .16 }), mobile)
+  // Each skinned mesh supplies its singer's throat pressure and colour.
+  const voice = uniform(new T.Vector4()).onObjectUpdate(({object}) => object?.userData.geckoVoice ?? new T.Vector4())
+  const pigment = attribute<'vec3'>('color','vec3')
+  const scales = texture(map,uv())
+  fur.map = null
+  fur.colorNode = blend(scales.rgb,vec3(2.9,.62,.085),scales.a.oneMinus().mul(pigment.g.sub(pigment.r).mul(2).clamp(0,1)))
+  const pouch = pigment.b.sub(.95).mul(20).clamp(0,1).mul(pigment.r.oneMinus())
+  fur.emissiveNode = voice.xyz.mul(pouch).mul(voice.w.mul(2.6).add(.18))
+  const iris = new Uint8Array(n*n*4)
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const a = x/64-1, b = y/64-1, r = Math.hypot(a,b), angle = Math.atan2(b,a)
+    const ray = .25*Math.sin(41*angle+2*r)+.16*Math.sin(67*angle-r)
+    const tint = mix(color(0xffb74d),sea,.52+.38*b+ray)
+    tint.lerp(color(0x083c38),smooth(r,.75,.93))
+    tint.lerp(color(0x030c15),1-smooth(Math.hypot(a*2.6,b),.66,.71))
+    tint.lerp(color(0xffffff),1-smooth(Math.hypot(a-.23,b-.4),.11,.15))
+    iris.set([255*tint.r,255*tint.g,255*tint.b,255],4*(y*n+x))
+  }
+  const lens = new T.DataTexture(iris,n,n)
+  lens.magFilter = T.LinearFilter
+  lens.minFilter = T.LinearMipmapLinearFilter
+  lens.generateMipmaps = true
+  lens.needsUpdate = true
+  polished.map = lens
   fur.outputNode = polished.outputNode = animalOutput
-  return { fur, polished, dispose() { map.dispose(); fur.dispose(); polished.dispose() } }
+  return { fur, polished, dispose() { lens.dispose(); map.dispose(); fur.dispose(); polished.dispose() } }
 }
 
 // The head runs from .27 to .77. The widest section is .42 across and .23 deep.
@@ -32,8 +66,8 @@ const profile = [
   [-.56,.134,0,.104,.112],[-.39,.15,0,.116,.143],[-.29,.159,0,.126,.164],
   [-.17,.165,0,.14,.176],[0,.177,0,.146,.18],[.14,.193,0,.135,.164],
   [.21,.218,0,.124,.14],[.27,.252,0,.107,.124],[.34,.283,0,.106,.163],
-  [.435,.301,0,.115,.21],[.51,.306,0,.108,.194],[.57,.302,0,.095,.164],
-  [.665,.292,0,.077,.126],[.725,.29,0,.062,.097],[.758,.29,0,.044,.06],[.77,.29,0,0],
+  [.435,.295,0,.106,.21],[.51,.298,0,.099,.194],[.57,.298,0,.09,.164],
+  [.665,.292,0,.077,.126],[.722,.29,0,.067,.109],[.758,.29,0,.057,.085],[.774,.29,0,.039,.059],[.78,.29,0,0],
 ]
 const dorsal = color(0x24ad68), jade = color(0x04564e), sea = color(0x64ffd7), cream = color(0xecffbb)
 const paint: Paint = (p, top, flank, t) => {
@@ -41,7 +75,8 @@ const paint: Paint = (p, top, flank, t) => {
   const skin = mix(jade, dorsal, .5 + .42 * band + .18 * top)
   const stripe = Math.abs(top - .45 - .14 * Math.sin(t * 38))
   skin.lerp(sea, .86 * (1 - smooth(stripe, .01, .24)))
-  if (t < .74) skin.lerp(color(0xffb831), smooth(Math.cos(t*83) * Math.sin(9*flank), .47, .93))
+  if (p.x > .26 && p.x < .455 && top < -.6) return color(0x16ceff)
+  if (p.x > .671 && p.y > .31 && Math.abs(Math.abs(p.z)-.084) < .012 && p.x < .72) return jade
   return skin.lerp(cream, 1 - smooth(top, -.63, -.16))
 }
 
@@ -67,46 +102,83 @@ export function sculptGecko(ctx: Coat) {
     const foot = joint(elbow,'foot',end*.18,-.092,side*.025)
     return { socket, side, end, x, shoulder, elbow, foot }
   }))
-  const skin = new Sculpt(ctx, root, 'Gecko skin')
-  skin.loft(profile, paint, { rings: 24, steps: 3, grain: 1.8, fixedUp: [0,1,0], sockets: legs.map(l => l.socket) })
-  for (const { socket, side: s, end: e, x } of legs) {
+  // Blend down the spine, then split the lower snout and throat from the skull.
+  const cut = (bone: T.Object3D, x: number, soft: number) => ({ bone, at: new V(x,0,0), way: new V(1,0,0), soft })
+  const spine = strand(root,tail[4],[cut(tail[3],-1.08,.085),cut(tail[2],-.94,.13),
+    cut(tail[1],-.65,.16),cut(hips,-.42,.14),cut(chest,-.08,.2),cut(neck,.21,.09),cut(skull,.34,.075)])
+  const body: Hold = {
+    root, bones: [...spine.bones,sac,jaw],
+    weigh(p,amount,shares) {
+      const chin = smooth(p.x,.46,.57)*(1-smooth(p.y,.251,.282))
+      const pouch = smooth(p.x,.17,.32)*(1-smooth(p.x,.4,.51))*(1-smooth(p.y,.167,.248))
+      if (chin) shares.set(jaw,amount*chin)
+      if (pouch) shares.set(sac,amount*pouch)
+      spine.weigh(p,amount*(1-chin-pouch),shares)
+    },
+  }
+  const skin = new Sculpt(ctx, root, 'Gecko skin',false,body)
+  skin.loft(profile, paint, { rings: 16, nearRings: 26, steps: 3, grain: 1.8, fixedUp: [0,1,0], sockets: legs.map(l => l.socket) })
+  for (const { socket, side: s, end: e, x, shoulder, elbow, foot } of legs) {
+    skin.over(strand(root,shoulder,[
+      { bone: elbow, at: new V(x-.105*e,.118,.311*s),way: new V(.25*e,-.5,s),soft:.068 },
+      { bone: foot, at: new V(x+.035*e,.055,.331*s),way: new V(e,-.55,0),soft:.046 },
+    ]))
     skin.limb(socket, [
       [x-.029*e,.14,.205*s,.063,.077],[x-.091*e,.13,.271*s,.058,.064],
       [x-.105*e,.118,.311*s,.049],[x-.054*e,.086,.327*s,.043],
       [x+.035*e,.047,.331*s,.032],[x+.075*e,.026,.336*s,.024,.04],
       [x+.1*e,.021,.36*s,.019,.047],[x+.124*e,.019,.38*s,0],
-    ], (_,top,_side,t) => mix(top < 0 ? cream : dorsal, sea, t*t), { rings: 11, fixedUp: [0,1,0] })
+    ], (_,top,_side,t) => mix(top < 0 ? cream : dorsal, sea, t*t), { rings: 10, nearRings: 16, steps: 3, fixedUp: [0,1,0] })
+    skin.over(fixed(root,foot))
     for (let k = -2; k <= 2; k++) {
       const angle = .77 + k*.59, length = .144 - .009*k*k
       const toe = (d: number, y: number, h: number, w: number) =>
         [x + e*(.093 + d*length*Math.cos(angle)), y, s*(.355 + d*length*Math.sin(angle)), h, w]
       skin.loft([toe(.03,.021,.012,.014),toe(.42,.026,.011,.012),toe(.7,.014,.009,.011),
-        toe(.86,.01,.01,.024),toe(.965,.009,.008,.019),toe(1.02,.009,0,0)],
-      (_,top,_side,t) => mix(dorsal, top < 0 ? cream : sea, t), { rings: 7, steps: 1, fixedUp: [0,1,0] })
+        toe(.86,.008,.009,.031),toe(.965,.007,.008,.025),toe(1.02,.009,0,0)],
+      (_,top,_side,t) => mix(dorsal, top < 0 ? cream : sea, t), { rings: 7, steps: 1, near: 'only', fixedUp: [0,1,0] })
     }
   }
-  const eyes = new Sculpt(ctx, root, 'Iris and pupil', true)
+  const head = fixed(root,skull)
+  const eyes = new Sculpt(ctx, root, 'Iris and pupil', true,head)
   for (const s of sides) {
-    // A shallow corneal dome faces 60 degrees out from the nose.
-    const eye = (d: number, r: number) => [.523+d*.5,.326+d*.18,s*(.18+d*.847),r,r*1.04]
-    eyes.loft([eye(-.043,0),eye(-.025,.069),eye(0,.067),eye(.009,.061),eye(.016,.056),
-      eye(.022,.052),eye(.029,.043),eye(.035,.032),eye(.041,0)],
-      (_,h,w,t) => {
-        if (t < .34) return jade
-        if (t < .45) return color(0x102123)
-        const iris = mix(color(0xffbc39), sea, .5 + .44*h + .09*Math.cos(w*28))
-        return iris.lerp(color(0x051221), smooth(t, .58, .72) * (1 - smooth(Math.abs(w)*(1-t), .085, .158)))
-      }, { rings: 24, fixedUp: [0,1,0] })
-    eyes.loft([[.691,.328,s*.09,0],[.702,.332,s*.087,.011],[.714,.328,s*.081,0]],0x0a3629,{rings:8})
+    // A soft ridge rises out of the cheek, leaving a shallow window for the eye.
+    const eye = (d: number, r: number) => [.545+d*.56,.345+d*.22,s*(.151+d*.8),r,r*1.04]
+    skin.over(head)
+    skin.loft([eye(-.069,0),eye(-.041,.081),eye(-.023,.089),eye(-.006,.082),
+      eye(.004,.073),eye(.006,.062),eye(.003,0)],(_,top,_w,t) => mix(jade,dorsal,smooth(top,-.8,.7)*(1-t*.4)),
+      {rings:12,nearRings:22, fixedUp:[0,1,0]})
+    eyes.loft([eye(-.021,0),eye(-.005,.071),eye(.005,.071),eye(.016,.062),
+      eye(.023,.048),eye(.029,.025),eye(.031,0)],0xffffff,
+      { rings: 12, nearRings: 24, steps: 2, fixedUp: [0,1,0] })
     // Trace the lip at the intersection of each snout section and the jaw.
     const edge = profile.slice(18).map(([x,y,,h,w]) => {
       const lip = .264 + .008 * Math.max(0, (.56-x)/.05) + .016*smooth(x,.68,.77)
       return [x, lip, s*(w ?? h)*Math.sqrt(Math.max(0,1-((lip-y)/Math.max(h,.001))**2)),.0036]
     })
-    edge[edge.length-1] = [.769,.28,0,.0036]
-    eyes.loft(edge,0x183029,{rings:6,axis:[0,1,0]})
+    edge[edge.length-1] = [.779,.28,0,.0036]
+    skin.over(body)
+    skin.loft(edge,0x102425,{rings:6,axis:[0,1,0],near:true})
   }
-  skin.finish()
-  eyes.finish()
+  skin.finish(false,g => {
+    const {position:p,color:c} = g.attributes
+    for (let i=0;i<p.count;i++) {
+      const x = p.getX(i), y = p.getY(i), z = Math.abs(p.getZ(i))
+      const pit = Math.hypot(x-.707,z-.083)
+      if (pit < .019 && y > .30) {
+        p.setY(i,y-.006*(1-pit/.019))
+        if (pit < .014) c.setXYZ(i,.008,.048,.02)
+      }
+    }
+  })
+  eyes.finish(false,(g,level) => {
+    const {position:p,uv, color:c} = g.attributes
+    for (let i=0;i<p.count;i++) {
+      const x = p.getX(i)-.545, z = Math.abs(p.getZ(i))-.151
+      const a = (.82*x-.574*z)/.071, b = (p.getY(i)-.345-.22*(.56*x+.8*z))/.071
+      uv.setXY(i,.5+.5*a,.5+.5*b)
+      if (level) c.setXYZ(i,.01,.032,.027)
+    }
+  })
   return { root, hips, chest, neck, skull, sac, jaw, tail: tail.slice(1), legs }
 }
