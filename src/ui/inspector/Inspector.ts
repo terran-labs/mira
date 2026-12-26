@@ -1,3 +1,4 @@
+import { hudScanAllowed, scanHud } from '../hudScan'
 import { DEFAULT_TRIM } from '../../../shared/protocol'
 import { formatInt } from '../formatNumber'
 import { bindMuteButton } from '../muteToggle'
@@ -243,6 +244,7 @@ export interface InspectorOptions {
    * Asked at every change, so turning the phone counts.
    */
   phonePanels?(): boolean
+  cursorCaptured?(): boolean
   /** Phones: the open panel's X closes the panels and goes back to driving, as Close panels did. */
   closePanels?(): void
   /** A localStorage key: which cards are open is kept there and restored on the next visit. */
@@ -425,6 +427,8 @@ export class Inspector {
    */
   private readonly flagged: HTMLElement | null
   private visibilityMotion?: Animation
+  private cursorHidden = false
+  private scan?: ReturnType<typeof scanHud>
   private visibilityInitialized = false
   private editable = true
   private armed?: ReturnType<typeof setTimeout>
@@ -585,11 +589,25 @@ export class Inspector {
   get open(): boolean { return this.shown }
   set open(value: boolean) {
     if (this.visibilityInitialized && value === this.shown) return
-    const animate = this.visibilityInitialized && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    const phone = !!this.options.phonePanels?.()
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const animate = this.visibilityInitialized && !reduced
+    const cursorHidden = !value && !!this.options.cursorCaptured?.()
+    const cursorChange = cursorHidden !== this.cursorHidden && !phone
+    this.cursorHidden = cursorHidden
     this.visibilityInitialized = true
     this.shown = value
-    this.visibilityMotion?.cancel()
-    this.visibilityMotion = undefined
+    const shell = this.flagged
+    const sweep = animate && cursorChange && shell && shell.matches('.is-playing:not(.glass-lite, .is-paused, .is-live-photo)')
+      && !document.documentElement.classList.contains('glass-lite')
+      && hudScanAllowed(document.documentElement.dataset, shell.dataset, reduced)
+      && typeof KeyframeEffect !== 'undefined' && 'pseudoElement' in KeyframeEffect.prototype
+    if (!sweep || !this.scan) {
+      this.scan?.cancel()
+      this.scan = undefined
+      this.visibilityMotion?.cancel()
+      this.visibilityMotion = undefined
+    }
     if (value) {
       this.ensureBuilt()
       this.park(false)
@@ -602,24 +620,26 @@ export class Inspector {
     this.element.style.pointerEvents = value ? '' : 'none'
     if (!value) this.hideTooltip()
     this.element.hidden = false; this.flag()
-    const phone = !!this.options.phonePanels?.()
     // Show panels always opens the list (the owner's call, 19 November 2026). The stack is
     // hidden here, so closing the card shows nothing; the Y key and the Chat row open their
     // card straight after this.
     if (value && phone) this.collapseAll()
     this.syncSingle()
     if (!animate) { this.element.hidden = !value; this.flag(); this.park(!value); return }
+    if (sweep && this.scan) { this.scan.reverse(value); return }
     // Phones: the stack grows out of the Show panels control (transform-origin is set beside
     // it in phone-panels.css) and goes back into it, quicker. Transform and opacity only, so
     // the compositor runs it and the game canvas is never laid out again.
     const frames = phone
       ? [{ opacity: 0, transform: 'translateY(24px) scale(.94)' }, { opacity: 1, transform: 'none' }]
+      : cursorChange ? [{ opacity: 0 }, { opacity: 1 }]
       : [{ opacity: 0, transform: 'translateX(20px)' }, { opacity: 1, transform: 'translateX(0)' }]
     const duration = phone ? (value ? PHONE_PANEL_MS.show : PHONE_PANEL_MS.hide) : 180
     if (phone && value) this.arrive()
     // Hold the transparent endpoint until the finish handler hides the panel.
     // Otherwise Liquid can present the resting opacity for one frame as Chat closes.
-    const motion = this.element.animate(value ? frames : [...frames].reverse(), {
+    if (sweep) this.scan = scanHud(shell, this.element, value)
+    const motion = this.scan?.motion ?? this.element.animate(value ? frames : [...frames].reverse(), {
       duration, easing: phone && !value ? 'cubic-bezier(.4,0,.8,.4)' : 'cubic-bezier(.2,.8,.2,1)',
       fill: value ? 'none' : 'forwards',
     })
@@ -627,7 +647,9 @@ export class Inspector {
     motion.onfinish = () => {
       if (this.visibilityMotion !== motion) return
       this.element.hidden = !this.shown; this.flag()
-      if (!value) motion.cancel()
+      this.scan?.cancel()
+      this.scan = undefined
+      if (!this.shown) motion.cancel()
       this.visibilityMotion = undefined
       this.park(!this.shown)
     }
@@ -2331,7 +2353,7 @@ export class Inspector {
     if (this.revealFrame) { cancelAnimationFrame(this.revealFrame); this.revealFrame = 0 }
     this.fitQueued = false
     this.contentWatch?.disconnect()
-    this.panelMotion?.(); this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()
+    this.panelMotion?.(); this.glideStop?.(); this.scan?.cancel(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()
     clearTimeout(this.armed); clearTimeout(this.tooltipTimer)
     for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear()
     this.tooltip.remove(); this.element.remove(); this.placeholder.remove(); this.flagged?.classList.remove('has-inspector')

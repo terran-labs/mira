@@ -772,6 +772,7 @@ export class Shell implements System {
       closePanels: () => this.returnToDriving(),
       singlePanel: () => this.touch.layout || this.mqCompact.matches,
       phonePanels: () => this.touch.layout,
+      cursorCaptured: () => document.pointerLockElement === this.game.canvas,
       rememberOpen: 'mira.sidebar.open',
       // Under the Control tips switch: bring every tip back, for a player who wants them again.
       groupActions: group => {
@@ -2922,15 +2923,15 @@ export class Shell implements System {
       this.element.classList.toggle('is-panels', wanted)
       this.element.querySelector('.inspector-toggle')!.setAttribute('aria-pressed', String(wanted))
     }
+    const locked = this.started && !this.menuVisible && !this.game.input.suspended && this.drivingView
     // Keep hidden in-play inspector and HUD controls synchronously inert while paused so Tab from
     // .pause-veil lands directly on .pause-actions instead of invisible fading controls.
     this.inspector.element.inert = this.userPaused || !this.inspector.open
     this.gearSelector.element.inert = this.userPaused
     for (const sel of ['.hud-navigation', '.hud-accessories', '.hud-chat'] as const) {
       const el = this.element.querySelector<HTMLElement>(sel)
-      if (el) el.inert = this.userPaused
+      if (el) el.inert = this.userPaused || locked
     }
-    const locked = this.started && !this.menuVisible && !this.game.input.suspended && this.drivingView
     this.interfaceVeil.update(this.started && !this.menuVisible && !this.game.input.suspended)
     if (this.lastFocusLocked !== locked) {
       this.lastFocusLocked = locked

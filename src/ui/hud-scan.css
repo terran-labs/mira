@@ -1,0 +1,19 @@
+/* The wordmark's cyan seam, broken scan lines and spark band (#747). Raster the
+   pattern once per surface. The compositor carries it along the moving clip. */
+:root .mira-shell.exploration-ui[data-hud-scan]:not(.has-touch) {
+  & > .world-inspector, & .hud-accessories button.acc-row:not(.has-gauge),
+  & .hud-chat, & .gear-selector .gs-detail > :not(.gs-held) {
+    transition: none;
+  }
+  & > .world-inspector { translate: none; }
+  & .gs-detail > :not(.gs-held) { position: relative; }
+  & :is(.rail-command, .wi-cards > .wi-card, .hud-accessories .acc-row:not(.has-gauge), .hud-chat, .gs-detail > :not(.gs-held))::after {
+    content: ''; display: block; position: absolute; inset: 0; z-index: 8;
+    opacity: 0; pointer-events: none;
+    background:
+      linear-gradient(90deg, #edffff 0 1px, #9feaff 2px, #63d9ff70 6px, #6ddcff1a 24px, transparent 54px),
+      repeating-linear-gradient(0deg, #bff7ffb8 0 1px, transparent 1px 4px),
+      repeating-linear-gradient(0deg, transparent 0 7px, #bcf7ff80 7px 9px, transparent 9px 17px);
+    mask-image: linear-gradient(90deg, #000 0 4px, #0009 16px, transparent 76px);
+  }
+}
