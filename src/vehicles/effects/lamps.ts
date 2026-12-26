@@ -233,18 +233,20 @@ export function underwaterBeam(depth: number, out: BeamBoost = boostScratch): Be
 
 let cachedSeaKindParam: ReturnType<typeof params.get> | undefined
 let cachedSeaFrozenParam: ReturnType<typeof params.get> | undefined
+let cachedDryParam: ReturnType<typeof params.get> | undefined
 
 /**
  * Metres of water above a lamp at world height `y`, or -Infinity where it is not in water.
  * The sea only: lakes and rivers keep the dry beam until a terrain query reaches this module.
- * A lava or frozen sea is not water.
+ * A lava or frozen sea is not water, and a dry world has none (#1225).
  */
 export const beamWater = {
   depthAt(y: number): number {
     const seaKindParam = cachedSeaKindParam ?? (cachedSeaKindParam = params.get('world.seaKind'))
     const seaFrozenParam = cachedSeaFrozenParam ?? (cachedSeaFrozenParam = params.get('world.seaFrozen'))
+    const dryParam = cachedDryParam ?? (cachedDryParam = params.get('terrain.dry'))
     const kind = seaKindParam?.value, frozen = seaFrozenParam?.value
-    if (kind !== 1 || frozen === true) return -Infinity
+    if (kind !== 1 || frozen === true || Number(dryParam?.value ?? 0) > 0) return -Infinity
     return seaLevel() - y
   },
 }
