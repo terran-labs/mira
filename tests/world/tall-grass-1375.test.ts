@@ -60,7 +60,7 @@ describe('tall plants in wheel tracks', () => {
       const track = () => feet.filter(p => Math.abs(p.x) < width / 2).map(p => sampled(field, x + p.x, p.z))
       field.update(hold / 2, 0, 0, [], 0, rise, hold)
       expect(Math.min(...track())).toBe(1)
-      expect(sampled(field, x + coverWheelPatch.value, 0)).toBe(0)
+      expect(sampled(field, x + coverWheelPatch.value / 2 + 1.5 * SWISH_CELL, 0)).toBe(0)
       field.update(hold / 2 + rise / 2, 0, 0, [], 0, rise, hold)
       expect(Math.max(...track())).toBeLessThan(1)
       expect(Math.min(...track())).toBeGreaterThan(0)

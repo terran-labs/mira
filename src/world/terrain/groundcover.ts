@@ -4486,6 +4486,8 @@ export class GroundCover implements System {
       p.travelX = fx
       p.travelZ = fz
     }
+    // A Zorb or body can reuse a wheel's slot from the previous frame.
+    p.shoulder = p.part = p.turnRate = undefined
     p.x = x; p.z = z; p.px = px; p.pz = pz; p.fx = fx; p.fz = fz; p.halfLength = halfLength; p.halfWidth = halfWidth; p.w = w
     return 'printed'
   }
