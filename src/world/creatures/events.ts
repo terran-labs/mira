@@ -163,8 +163,7 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
     const trip = kind === CREATURE_VISIT
       ? planVisit(herd, member, seat, start, x, z, spare, undefined, parked)
       : planStepAside(herd, member, seat, start, x, z, spare)
-    if (trip) sendChosenTrip(target, planKey, group, kind, who, trip)
-    return trip
+    return trip && sendChosenTrip(target, planKey, group, kind, who, trip)
   }
   // A visit tries shorter approaches where the ground will not allow the whole one, as planVisit
   // does; the record carries the target that planned, so every client builds exactly that trip.
@@ -177,11 +176,7 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
       const e = { plan: planKey, group, member, kind, start, x: toQuarters(to[0]), z: toQuarters(to[1]), who }
       const trip = buildTrip(plan, e)
       if (!trip) continue
-      const record = { ...e, end: trip.end }
-      if (!creatureTripFits(record)) continue
-      if (kind === CREATURE_ASIDE) proposed.set(creatureKey(record), { e: record, trip, refused: false })
-      target.send(record)
-      return trip
+      if (sendTrip(target, { ...e, end: trip.end }, trip)) return trip
     }
   }
 }
@@ -190,9 +185,15 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
  * on the proposing frame or use a different clock on a slower phone. */
 export function sendChosenTrip(target: CreatureRoom, plan: number, group: number, kind: number, who: number, trip: CreatureVisit) {
   const { member, start, end, far } = trip
-  if (creatureTripFits({ kind, start, end })) {
-    target.send({ plan, group, member, kind, start, x: toQuarters(far.x), z: toQuarters(far.z), who, end })
-  }
+  return sendTrip(target, { plan, group, member, kind, start, x: toQuarters(far.x), z: toQuarters(far.z), who, end }, trip)
+}
+
+// A refusal echoes the exact stop we sent, including one chosen to clear a neighbour.
+function sendTrip(target: CreatureRoom, e: CreatureEvent, trip: CreatureVisit): CreatureVisit | undefined {
+  if (!creatureTripFits(e)) return
+  if (e.kind === CREATURE_ASIDE) proposed.set(creatureKey(e), { e, trip, refused: false })
+  target.send(e)
+  return trip
 }
 
 /**
@@ -265,9 +266,9 @@ export function followCreatureTrip(plan: CreaturePlan, planKey: number, group: n
   if (step?.refused) {
     if (state.pending === step.trip) state.pending = undefined
     if (state.trip === step.trip) {
-      const { trip } = step, { out } = trip
-      const arrived = trip.start + out.pre + out.move + out.post
-      const skip = Math.max(0, trip.hold - Math.max(0, now - arrived))
+      const { trip } = step
+      // A deer may turn in place before walking out. Keep that turn and both walks.
+      const skip = Math.min(trip.hold, Math.max(0, asideUntil(trip) - now))
       trip.hold -= skip
       trip.end -= skip
     }
