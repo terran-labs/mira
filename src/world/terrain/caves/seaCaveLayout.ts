@@ -26,7 +26,6 @@ import { HeightSampler } from '../sampler'
 import { isLandlocked, worldSeaCaves } from '../settings'
 import { isFreshwaterWorld } from '../worldTraits'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
-import { findMultiLakeCliffShelter } from './cliffShelter'
 import { findUnderwaterLakeCaves, type LakeCaveBasin } from './lakeCaves'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
@@ -1116,14 +1115,9 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
     const added: SeaCavernPlacement[] = []
     const lakes = data.inlandLakes!
 
-    // 1. Above-water lakeside granite cliff shelter overlooking a rev-2 lake.
-    const shelter = findMultiLakeCliffShelter(data, lakes, placed)
-    if (shelter) {
-      carveCavern(data, shelter)
-      placed.push(shelter)
-    }
+    // No open cliff recess on the bank. Keep the submerged mineral sanctums
+    // behind the lake's waterline. Old basin saves have their own pass.
 
-    // 2. 1 to 2 secret submerged granite lake caves across the deepest elevated lakes.
     const pad = data.layout.spawns[0]
     const padKeepOut = pad ? { x: pad.x, z: pad.z, radius: 75 } : undefined
     const byDepth = [...lakes].sort((a, b) => (b.depth - a.depth) || (b.radius - a.radius))

@@ -437,6 +437,7 @@ function findThroughTunnel(
   around?: readonly [number, number][],
 ): CavernPlacement | null {
   const half = data.size / 2
+  const legacy = isPreSierraSavedAlpine(data.settings)
   const seed = subSeed(data.seed, spec.seedSalt)
   const pad = data.layout.spawns[0]
   const edge = spec.maxLen + spec.apron + CAVERN_REACH + 36
@@ -616,8 +617,7 @@ function findThroughTunnel(
           score += Math.sqrt(dx * dx + dz * dz) * 0.55
         }
         if (score < bestScore) {
-          bestScore = score
-          best = {
+          const candidate = {
             ...cand,
             portal: entryPortal,
             exitPortal,
@@ -626,6 +626,16 @@ function findThroughTunnel(
             clearRadius,
             ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
           }
+          // Test the complete network before committing the cut. A rejected
+          // isolated bore must not displace the next viable ridge.
+          if (!legacy) {
+            attachCavernBranches(data, s, candidate, existing)
+            if ((candidate.branches?.length ?? 0) < 2) continue
+            attachCavernNetworkEnhancements(data, s, candidate, existing)
+            if (!candidate.loops?.length) continue
+          }
+          best = candidate
+          bestScore = score
         }
         break // First valid bend sign at this (x, z, L) suffices
       }
@@ -748,6 +758,7 @@ export const cavernPass: TerrainPass = {
       return
     }
     const sampler = new HeightSampler(data)
+    const legacy = isPreSierraSavedAlpine(data.settings)
     const canonCtx = resolveBiomeContext({ settings: data.settings })
     if (isFeaturePermitted(canonCtx, 'geology:caverns')) {
       const site = findCavernSite(data, placed)
@@ -755,13 +766,13 @@ export const cavernPass: TerrainPass = {
         attachCavernBranches(data, sampler, site, placed)
         const cavern = extendCavernDescent(data, sampler, site, placed)
         attachCavernNetworkEnhancements(data, sampler, cavern, placed)
-        carveCavern(data, cavern)
-        placed.push(cavern)
+        if (legacy || (cavern.loops?.length && (cavern.branches?.length ?? 0) >= 2)) {
+          carveCavern(data, cavern)
+          placed.push(cavern)
+        }
       }
       const tunnels = findMountainTunnels(data, placed)
       for (const t of tunnels) {
-        attachCavernBranches(data, sampler, t, placed)
-        attachCavernNetworkEnhancements(data, sampler, t, placed)
         carveCavern(data, t)
         placed.push(t)
       }
@@ -769,11 +780,12 @@ export const cavernPass: TerrainPass = {
       for (const vc of volcanoChambers) {
         attachCavernBranches(data, sampler, vc, placed)
         attachCavernNetworkEnhancements(data, sampler, vc, placed)
+        if (!legacy && (!vc.loops?.length || (vc.branches?.length ?? 0) < 2)) continue
         carveCavern(data, vc)
         placed.push(vc)
       }
     }
-    if (isFeaturePermitted(canonCtx, 'geology:burrows')) {
+    if (legacy && isFeaturePermitted(canonCtx, 'geology:burrows')) {
       const burrows = findHillsideBurrows(data, placed)
       for (const b of burrows) {
         carveCavern(data, b)

@@ -1043,6 +1043,23 @@ export function attachCavernNetworkEnhancements(
       )) break
     }
   }
+  // A gallery near the far portal often has no room to continue forward.
+  // Return uphill toward the first junction instead. Check the entire arc
+  // against the same pillars, cover and road margins as the outward gallery.
+  if (isThrough && loops.length === 0) {
+    for (const br of primaryBranches) {
+      const target = br.startS - 29
+      if (target < c.portal + 14) continue
+      const endS = endSOf(br), endT = endTOf(br)
+      const t = centreline(c, target)
+      if (tryAddLoop([
+        { s: endS, t: endT },
+        { s: target + (endS - target) * 0.4, t: endT },
+        { s: target - 3, t: t + (endT - t) * 0.58 },
+        { s: target, t },
+      ], 5.1, 7.2)) break
+    }
+  }
   if (loops.length > 0) c.loops = loops
 
   // 4d. Vaulted cathedral junction chamber (`c.chambers`) on a long outer loop midpoint with an off-lane rock pillar.
@@ -1622,6 +1639,8 @@ export function findHillsideBurrows(
   data: TerrainData,
   existing: readonly CavernPlacement[],
 ): CavernPlacement[] {
+  // The original cuts are part of the saved Ascent heightfield only.
+  if (!isPreSierraSavedAlpine(data.settings)) return []
   const s = new HeightSampler(data)
   const placed: CavernPlacement[] = []
   const all: CavernPlacement[] = [...existing]
