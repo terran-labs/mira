@@ -44,7 +44,7 @@ import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
 import { type Road, roadsPass } from './roads'
-import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
+import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, terrainCellStep, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import type { FireHistory } from './fireHistory'
@@ -1556,12 +1556,13 @@ function now(): number {
 
 export function generateTerrain(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): TerrainData {
   // The planet size setting picks the tile, 1024 to 4096 m in 256 m steps (shared/protocol.ts
-  // tileSize, which the room server uses too), always at 4 m cells.
+  // tileSize, which the room server uses too), at 4 m (default) or 2 m cells (terrain.gridStep).
   const size = options.size ?? tileSize(settings.planetSize)
-  const resolution = options.resolution ?? Math.round(size / 4) + 1
+  const terrainSettings = { ...terrainGenerationSettings(settings) }
+  const targetCell = terrainCellStep(terrainSettings)
+  const resolution = options.resolution ?? Math.round(size / targetCell) + 1
   const timings: Record<string, number> = {}
   let t = now()
-  const terrainSettings = { ...terrainGenerationSettings(settings) }
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
   const data: TerrainData = {
