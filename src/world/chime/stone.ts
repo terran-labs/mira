@@ -9,7 +9,7 @@ type Piece = { centre: T.Vector3; turn: T.Quaternion; radius: number; height: nu
 const up = new T.Vector3(0, 1, 0)
 
 export function stoneMaterials() {
-  const dark = new T.MeshStandardNodeMaterial({ color: 0x302837, roughness: .36, metalness: .36, flatShading: true })
+  const dark = new T.MeshStandardNodeMaterial({ color: 0x302837, roughness: .36, metalness: .36 })
   const gold = new T.MeshStandardNodeMaterial({ color: 0xffc875, emissive: 0xff842c, roughness: .25 })
   applyCurve(dark, 'instance')
   applyCurve(gold, 'instance')
@@ -92,8 +92,12 @@ export function resonanceStones(site: ChimeSite, { dark, gold }: ReturnType<type
     beam(arch(a,0),arch(a+.005,0),.51,true)
   }
   const shape = new T.CylinderGeometry(1,1,1,8)
+  // Keep the basalt faceted in geometry. Both materials can then use
+  // the same pipeline, with smooth normals on the thin brass bands.
+  const facets = shape.toNonIndexed()
+  facets.computeVertexNormals()
   function instances(rows: T.Matrix4[], material: T.MeshStandardNodeMaterial) {
-    const mesh = new T.InstancedMesh(shape,material,rows.length)
+    const mesh = new T.InstancedMesh(material === dark ? facets : shape,material,rows.length)
     rows.forEach((matrix,i) => mesh.setMatrixAt(i,matrix))
     mesh.castShadow = material === dark
     mesh.receiveShadow = true
@@ -116,6 +120,7 @@ export function resonanceStones(site: ChimeSite, { dark, gold }: ReturnType<type
     dispose() {
       group.removeFromParent()
       for (const mesh of meshes) mesh.dispose()
+      facets.dispose()
       shape.dispose()
     },
   }

@@ -36,10 +36,13 @@ describe('Chime sanctuary', () => {
     const home = singerPlace(data)!, site = chimeSites(data)[home.site]
     const choir = new Choir(site, data.size, data.seed, home.site)
     const camera = new PerspectiveCamera(), scene = new Scene(), world = createWorld(9.81)
-    let prepare!: () => void
+    let prepare!: () => void, companions!: () => Promise<void>
     const game = {
       backend: 'webgpu', scene, world, camera, worldInView: false,
-      add(system: { prepareCoveredDraw(): void }) { prepare = system.prepareCoveredDraw },
+      add(system: { prepareCoveredDraw(): void; warmCpuDuringBatch(frame: () => Promise<void>): Promise<void> }) {
+        prepare = system.prepareCoveredDraw
+        companions = () => system.warmCpuDuringBatch(async () => {})
+      },
       remove() {},
     } as unknown as Game
     const cast = mountChime(game, new HeightSampler(data), data.size, home, { choir })
@@ -51,6 +54,7 @@ describe('Chime sanctuary', () => {
       camera.position.set(far.x, 0, far.z)
       prepare()
       drums.prepareCoveredDraw()
+      await companions()
       expect([...drums.precompileMeshes()]).toHaveLength(0)
       expect(cast.singer).toBeUndefined()
       expect(world.colliders.len()).toBeGreaterThan(drums.sites.length)
@@ -65,6 +69,8 @@ describe('Chime sanctuary', () => {
       prepare()
       drums.prepareCoveredDraw()
       expect(cast.singer).toBeDefined()
+      await companions()
+      expect(scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(choir.seats.length)
       expect(scene.getObjectByName('Chime Sanctuary')).toBeDefined()
       expect([...drums.precompileMeshes()].length).toBeGreaterThan(0)
     } finally {
@@ -73,6 +79,38 @@ describe('Chime sanctuary', () => {
       cast.dispose()
       world.free()
     }
+  })
+
+  it('withdraws hidden pipeline requests when a distant court is replaced', async () => {
+    const data = generateTerrain(28, settings('volcanic'))
+    const home = singerPlace(data)!, site = chimeSites(data)[home.site]
+    const scene = new Scene(), camera = new PerspectiveCamera(), queued = new Set<Mesh>()
+    const game = {
+      backend: 'webgpu', scene, camera, worldInView: true, add() {}, remove() {},
+      warmHiddenMeshes(meshes: Mesh[]) {
+        for (const mesh of meshes) queued.add(mesh)
+        return () => { for (const mesh of meshes) queued.delete(mesh) }
+      },
+    } as unknown as Game
+    const cast = mountChime(game, new HeightSampler(data), data.size, home,
+      { choir: new Choir(site, data.size, data.seed, home.site) })
+    const drums = new ChimePlates(game, { data })
+    try {
+      drums.update(.02)
+      cast.update(1)
+      await expect.poll(() => scene.children.some(o => o.name === 'Chime child') &&
+        !!scene.getObjectByName('Chime Sanctuary'), { timeout: 3000 }).toBe(true)
+      expect(queued.size).toBeGreaterThan(0)
+      for (const mesh of queued) expect(scene.getObjectById(mesh.id)).toBe(mesh)
+      drums.rebuild()
+      drums.update(.02)
+    } finally {
+      drums.dispose()
+      cast.dispose()
+    }
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(queued.size).toBe(0)
+    expect(scene.getObjectByName('Chime Sanctuary')).toBeUndefined()
   })
 
   it('leaves a parked driver alone for an entire song and answers a remote horn without audio', () => {

@@ -69,7 +69,14 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   let guard: ReturnType<typeof guardBodies> | undefined
   let respond: ReturnType<typeof chimeEncounter>
   let cancelWarm: (() => void) | undefined
-  const bodies = new LateJob((function* (): Generator<SliceStep, void> {
+  function attach(actor: Chime) {
+    game.scene.add(actor.object)
+    markStaticCurveTree(actor.object)
+    registerAcrossWater(actor.object, 'above')
+  }
+  // One caller gives the renderer both shared surfaces. Sculpt the rest
+  // while the driver compiles them, even for an arrival inside the court.
+  const caller = new LateJob((function* (): Generator<SliceStep, void> {
     singer = yield* chimeSteps(mobile)
     const { object, bones } = singer
     object.name = 'Chime by the ash word'
@@ -77,6 +84,11 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     object.position.set(x,y,z)
     object.visible = false
     respond = chimeEncounter(bones.f.beat,{x,z,yaw,size})
+    attach(singer)
+  })())
+  const bodies = new LateJob((function* (): Generator<SliceStep, void> {
+    yield* caller.steps()
+    if (!singer) return
     const residents = [{ root: field, bounds: singer.shieldBounds() }]
     for (const seat of choir?.seats.slice(1) ?? []) {
       yield
@@ -93,23 +105,21 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       residents.push({ root: field, bounds: actor.shieldBounds() })
     }
     guard = guardBodies(game, residents, size, mobile)
-    for (const actor of [singer, ...ensemble.map(member => member.actor)]) {
-      game.scene.add(actor.object)
-      markStaticCurveTree(actor.object)
-      registerAcrossWater(actor.object, 'above')
-    }
+    for (const { actor } of ensemble) attach(actor)
     // All ages share the caller's skin and crest pipelines.
     if (game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
   })())
   function* warm() {
-    if (!singer || !guard) return
-    yield* singer.warmMeshes(game.camera)
-    yield* guard.warm()
+    if (singer) yield* singer.warmMeshes(game.camera)
+    if (guard) yield* guard.warm()
   }
   const precompile = {
     precompileMeshes: warm, precompileQualityMeshes: warm,
     prepareCoveredDraw() {
-      if (!bodies.done && nearChime(game, place, size)) bodies.now()
+      if (!caller.done && nearChime(game, place, size)) caller.now()
+    },
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      if (caller.done && !bodies.done) await bodies.covered(yieldFrame, 'Building the Chime tribe', 2)
     },
     dispose() {},
   }
@@ -214,6 +224,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     unregister()
     unmark()
     bodies.drop()
+    caller.drop()
     cancelWarm?.()
     guard?.dispose()
     game.remove(precompile)
