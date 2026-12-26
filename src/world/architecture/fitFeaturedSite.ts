@@ -4,12 +4,14 @@ import { generateWorldSpaceBase } from './archetypes'
 import { fitSpaceBaseDistrict, layDistrict } from './districtLayout'
 import type { FeaturedDesign } from './featuredBase'
 import type { SpaceBasePlan } from './grammar'
-import { districtFootprintClear, givesLanding, planDistrictSite, type Opens } from './siteFootprint'
-import { applySiteGrade, planSiteGrade, type SiteGrade } from './siteGrading'
+import { districtFootprintClear, givesLanding, planDistrictSite, standingParts, type Opens } from './siteFootprint'
+import { planShoreLanding } from './shoreLanding'
+import { applySiteGrade, gradeAt, planSiteGrade, type SiteGrade } from './siteGrading'
 import { isRoadFord } from '../../bots/nav/fords'
 import { opensOnCountry } from '../terrain/arrivalView'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
+import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
 import { HeightSampler } from '../terrain/sampler'
 
 // Where a rigid apron cannot follow a hillside across its entire width, let the
@@ -194,10 +196,10 @@ export function fitFeaturedSite(
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
     fitSpaceBaseDistrict(base, design, groundY, base === regularCore && levelDistrict || undefined)
   // Asked of the ground as the base would leave it: its own banks can close the only way to its landing.
-  const joins = ({ grade }: { grade: SiteGrade }): boolean => {
+  const joins = ({ grade, at = grade.landing }: { grade: SiteGrade; at?: { x: number; z: number } }): boolean => {
     const graded = { ...data, heights: data.heights.slice() }
     applySiteGrade(graded, grade)
-    return !!grade.landing && groundFromPad(graded, sea)(grade.landing.x, grade.landing.z)
+    return !!at && groundFromPad(graded, sea)(at.x, at.z)
   }
   const seat = (core: SpaceBasePlan, placed: NonNullable<ReturnType<typeof planDistrictSite>>, yaw: number, joined: boolean) => {
     const { cx: x, cz: z, y } = placed.grade
@@ -206,13 +208,33 @@ export function fitFeaturedSite(
       ...placed.plan,
       avenueTerrainGrid: { baseX: x + data.size / 2, baseZ: z + data.size / 2, yaw, cell: data.cell },
     }
-    return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined }
+    return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined, terrace: undefined as { x: number; z: number; r: number } | undefined }
+  }
+  /** The same base, with its landing on a terrace of its own that looks out to sea, where one is to be had (#1251). */
+  const facingSea = (seated: ReturnType<typeof seat>): ReturnType<typeof seat> => {
+    const { grade, plan, x, y, z, yaw } = seated, cos = Math.cos(yaw), sin = Math.sin(yaw)
+    const standing = standingParts(plan, (u, v) => [x + u * cos + v * sin, z - u * sin + v * cos], y)
+    // Not the ground the base itself shaped, nor any under its roads or water. Allowing the outer
+    // taper bank to blend down onto dry beach sand (height > sea) lets coastal bluffs meet the
+    // beach naturally while the level terrace deck itself stays well above sea level (#1251).
+    const lane = grade.landing
+    const free = (u: number, v: number) => Math.abs(u) < half && Math.abs(v) < half
+      && sampler.heightAt(u, v) > sea - 0.5 && (!available || available(u, v))
+      && gradeAt(grade, u, v).w === 0 && !(lane && Math.hypot(u - lane.x, v - lane.z) < lane.radius + 10)
+      && !standing.some(p => Math.abs(p.x - u) < 7 && Math.abs(p.z - v) < 7)
+    const landing = planShoreLanding(sampler, { x, z }, standing, sea, free, at => joins({ grade: at.grade, at }), working)
+    if (!landing) return seated
+    applySiteGrade(data, landing.grade)
+    return {
+      ...seated, spots: landing.spots, terrace: { x: landing.grade.cx, z: landing.grade.cz, r: landing.grade.radius },
+      grade: { ...grade, landing: { x: landing.x, y: landing.y, z: landing.z, dx: landing.dx, dz: landing.dz, radius: PAD_DECK_RADIUS } },
+    }
   }
   const opens: Opens = (height, at, standing) => opensOnCountry(height, (x, z) => lavaSurfaceAt(data.lava, x, z, sea) > height(x, z), at, standing, data.size)
   if (design === 'tropic-harbour') {
     const open = (x: number, z: number) => Math.abs(x) < half && Math.abs(z) < half && (!available || available(x, z))
     const found = available && fitHarbourSite(sampler, seed, sea, open, groundFromPad(data, sea), joins, opens, working)
-    if (found) return seat(found.core, found.placed, found.yaw, true)
+    if (found) return facingSea(seat(found.core, found.placed, found.yaw, true))
     const isle = fitHarbourSite(sampler, seed, sea, open, undefined, undefined, undefined, working)
     return isle && seat(isle.core, isle.placed, isle.yaw, false)
   }

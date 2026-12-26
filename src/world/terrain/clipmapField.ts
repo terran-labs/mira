@@ -130,6 +130,8 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       for (const sb of data.spaceBases ?? []) {
         const cos = Math.cos(sb.yaw), sin = Math.sin(sb.yaw)
         if (sb.plinthRadius > 0) stampWeldedDisk(sb.x, sb.z, sb.plinthRadius + margin)
+        // Weld a shore-view landing terrace that stands apart from the base (#1251).
+        if (sb.featured?.terrace) stampWeldedDisk(sb.featured.terrace.x, sb.featured.terrace.z, sb.featured.terrace.r + margin)
         const disc = sb.plan?.arrivalDisc
         if (disc) {
           stampWeldedDisk(sb.x + disc.x * cos + disc.z * sin, sb.z - disc.x * sin + disc.z * cos, disc.radius + margin)
