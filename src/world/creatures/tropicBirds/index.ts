@@ -163,8 +163,10 @@ function create(ctx: WorldFaunaContext) {
   const reach = mobile ? 80 : 120
   /** How far off a bird is drawn, metres. */
   function drawnTo(sails: number) {
-    const high = game.renderer?.domElement?.clientHeight || (mobile ? 844 : 1080)
-    return sails ? sails * high / 2 * camera.projectionMatrix.elements[5] : reach * faunaRange.value
+    if (!sails) return reach * faunaRange.value
+    // The canvas's own size over its pixel ratio. Asking the page for it can force a layout in the middle of a frame.
+    const { renderer } = game, high = renderer?.domElement?.height / renderer?.getPixelRatio?.() || (mobile ? 844 : 1080)
+    return sails * high / 2 * camera.projectionMatrix.elements[5]
   }
   // On a new waterline, wait until the whole family can enter unseen.
   function inPicture() {
