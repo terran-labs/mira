@@ -18,7 +18,7 @@ import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { capturePlayerSwap, createVehicleSwapper, swapPlacement } from '../../src/vehicles/swap'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
-import { toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, rockField, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
@@ -160,20 +160,28 @@ describe('Rey and Omega on stacked ground', () => {
       const up = new T.Vector3(0, 1, 0)
       let poses = 0
       for (const cave of data.caverns ?? []) {
-        for (let i = 1; i < 20; i++) for (const side of [-.4, 0, .4]) {
-          const { x, z } = toWorld(cave, cave.length * i / 20, side * cave.tunnelHalf, { x: 0, z: 0 })
-          const floor = supportBelow(x, cave.y + 2, z)
-          const hill = heightAt(x, z)
-          if (hill - floor < 4) continue
-          for (let k = 0; k < 8; k++) {
-            const rotation = new T.Quaternion().setFromAxisAngle(up, k * Math.PI / 4)
-            const pose = { position: { x, y: floor + 1, z }, rotation, linvel: still, angvel: still, atRest: true }
-            for (const entering of [true, false]) {
-              const mark = boardingPosition(pose, rotation, entering, entering ? .95 : 1, terrain)
-              const place = swapPlacement(pose, entering ? 'omega' : 'rey', terrain)
-              if (mark || !(place.position.y < hill)) throw Error(JSON.stringify({ pose, entering, floor, hill, mark, place }))
+        for (let i = 1; i < 20; i++) {
+          const s = cave.length * i / 20
+          const offsets = [-.4, 0, .4].map(side => side * cave.tunnelHalf)
+          // Keep the original straight sweep as well as the bend in the real tunnel.
+          for (const t of new Set([...offsets, ...offsets.map(offset => offset + centreline(cave, s))])) {
+            const { x, z } = toWorld(cave, s, t, { x: 0, z: 0 })
+            const floor = supportBelow(x, cave.y + 2, z)
+            const hill = heightAt(x, z)
+            if (hill - floor < 4) continue
+            // A higher probe can see an alcove where the resting body would be
+            // inside solid rock. Always reject the mark, but only park in open air.
+            const inRock = rockField(cave, s, t, floor + 1, hill, { value: 0, skin: 0 }).value > 0
+            for (let k = 0; k < 8; k++) {
+              const rotation = new T.Quaternion().setFromAxisAngle(up, k * Math.PI / 4)
+              const pose = { position: { x, y: floor + 1, z }, rotation, linvel: still, angvel: still, atRest: true }
+              for (const entering of [true, false]) {
+                const mark = boardingPosition(pose, rotation, entering, entering ? .95 : 1, terrain)
+                const place = swapPlacement(pose, entering ? 'omega' : 'rey', terrain)
+                if (mark || (!inRock && !(place.position.y < hill))) throw Error(JSON.stringify({ pose, entering, floor, hill, mark, place }))
+              }
+              if (!inRock) poses++
             }
-            poses++
           }
         }
       }
