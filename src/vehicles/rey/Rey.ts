@@ -24,7 +24,7 @@ import * as THREE from 'three/webgpu'
 import { worldGravity } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import type { Game } from '../../core/Game'
-import { RAPIER } from '../../core/physics'
+import { GROUP_ALL, GROUP_VEHICLE, GROUP_WALKER, RAPIER, WALKER_WALL_GROUPS, groups } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import { Vehicle, activeVehicles, createWaterWheels, vehicleDetail, type Footfall, type WaterWheel } from '../Vehicle'
 import { BodyWriter } from '../bodyWrite'
@@ -264,7 +264,7 @@ export class Rey extends Vehicle {
         .setDensity(0)
         .setFriction(0.15)
         .setRestitution(0.05)
-        .setCollisionGroups(Vehicle.chassisGroups()),
+        .setCollisionGroups(groups(GROUP_VEHICLE | GROUP_WALKER, GROUP_ALL)),
       this.body,
     )
     this.body.setAdditionalMassProperties(
@@ -962,7 +962,8 @@ export class Rey extends Vehicle {
       const dx = v.x / hSpeed, dz = v.z / hSpeed
       this.rayOrigin.x = p.x; this.rayOrigin.y = p.y + 0.12; this.rayOrigin.z = p.z
       this.rayDir.x = dx; this.rayDir.y = 0; this.rayDir.z = dz
-      const hit = castWheelGround(this.ray, this.game.world, this.rayOrigin, this.rayDir, wallReach + CAPSULE_RADIUS, this.body, 0)
+      const hit = this.ray.cast(this.game.world, this.rayOrigin, this.rayDir, wallReach + CAPSULE_RADIUS, true,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WALKER_WALL_GROUPS, this.body, 0)
       // Only treat steep walls/cliffs (normal.y < 0.55) as wall-shield contacts so normal hills ride freely.
       if (hit && hit.normal.y < 0.55) {
         const dist = hit.timeOfImpact

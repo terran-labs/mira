@@ -9,7 +9,7 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import { PerspectiveCamera, Quaternion, Scene, Texture, Vector3 } from 'three/webgpu'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import type { RecipeId } from '../../shared/recipes'
-import { initPhysics, RAPIER, TIMBER_GROUPS } from '../../src/core/physics'
+import { initPhysics, RAPIER, TIMBER_GROUPS, WALKER_ONLY_GROUPS } from '../../src/core/physics'
 import { Cyber } from '../../src/vehicles/cyber/Cyber'
 import { Hovercraft } from '../../src/vehicles/Hovercraft'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
@@ -296,7 +296,8 @@ it('the upper stalk follows the bow and leaves its old place clear', () => {
     const rest = new Vector3().fromArray(p, p.length - 4)
     const solidAt = (point: Vector3) => {
       let solid = false
-      h.world.forEachCollider(c => { if (!c.isSensor() && c.containsPoint(point)) solid = true })
+      // To a vehicle: the bark that only someone on foot meets is not in its way.
+      h.world.forEachCollider(c => { if (!c.isSensor() && c.collisionGroups() !== WALKER_ONLY_GROUPS && c.containsPoint(point)) solid = true })
       return solid
     }
     for (let i = 0; i < 80; i++) {

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN, TIMBER_GROUPS } from '../../core/physics'
+import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN, TIMBER_GROUPS, WALKER_ONLY_GROUPS } from '../../core/physics'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import {
   floraBend, floraLaunch, floraFlip, floraWakeStrength, floraGearForce,
@@ -654,7 +654,14 @@ export class SpringFlora {
         curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.neck } : undefined),
         cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
-      if (plant.stem) wakeStem(this.world, entry)
+      if (plant.stem) {
+        // Someone on foot is stopped by the bark itself, which bends with the stem. A spring that gives
+        // way to a bumper would let them run into the wood. First on the hinge, where the bend reads them.
+        for (const bark of chainColliders({ ...chain!, soft: false })) {
+          this.world.createCollider(bark.setFriction(0.45).setCollisionGroups(WALKER_ONLY_GROUPS), hinge)
+        }
+        wakeStem(this.world, entry)
+      }
       this.active.set(plant, entry)
       this.byHandle.set(hinge.handle, entry)
       this.activeList.push(entry)
@@ -1021,7 +1028,10 @@ export class SpringFlora {
       else recover(lean, dt, stiffness, damping, chain ? chain.bend : maxBend)
       const angle = setTiltQuat(lean, tilt)
       if (mushroom) bendMushroomColliders(hinge, mushroom, lean.x, lean.z, angle)
-      else if (entry.pressure) poseStem(entry)
+      else if (entry.pressure) {
+        bendChainColliders(hinge, chain!, lean.x, lean.z, angle)
+        poseStem(entry)
+      }
       else if (chain) bendChainColliders(hinge, chain, lean.x, lean.z, angle)
       else {
         const yc = entry.yawCos, ys = entry.yawSin
