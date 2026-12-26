@@ -494,8 +494,21 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   // Report the drier axle's wetness: once either pair of wheels is on the bank, it may climb.
   s.axle = Math.min(s.wet[0] + s.wet[1], s.wet[2] + s.wet[3]) * 0.5
   // Righting: a buoyant hull floats right way up (aligned slightly to local water wave slope). Weak, so it rocks; enough to undo a flip.
+  // During a high-speed sideways water slide (#1316), fade the hydrostatic capsize boost so it does
+  // not block a physical rollover at 72.5 deg; once lateral speed decays, full righting floats the
+  // capsized hull smoothly back onto its wheels.
+  let staticRighting = 1
+  if (liquid === 'water') {
+    const fHorz = Math.hypot(fwd.x, fwd.z)
+    const sideSpd = fHorz > 1e-4 ? Math.abs((-lin.x * fwd.z + lin.z * fwd.x) / fHorz) : 0
+    if (sideSpd >= 16) staticRighting = 0
+    else if (sideSpd > 6) {
+      const ts = (sideSpd - 6) * 0.1
+      staticRighting = 1 - ts * ts * (3 - 2 * ts)
+    }
+  }
   // up x targetUp.
-  const rightScale = m * 6 * mean * (up.y < 0.3 ? 3 : 1)
+  const rightScale = m * 6 * mean * (up.y < 0.3 ? 3 * staticRighting : 1)
   let rtx = -up.z * rightScale, rty = 0, rtz = up.x * rightScale
   if (liquid === 'water' && waveWeight > 0 && up.y >= CAPSIZE.below) {
     const invW = 1 / waveWeight
@@ -516,12 +529,12 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   // more the liquid lifts it. Without this a flipped hull in lava, which floats high, rested
   // on its roof for good (the owner's report, 18 November 2026). It does not vanish on the
   // roof itself, where the lean above does: there it rolls over sideways, about the nose.
-  if (up.y < CAPSIZE.below) {
+  if (up.y < CAPSIZE.below && staticRighting > 0) {
     const sign = Math.sign(-up.z * fwd.x + up.x * fwd.z) || 1
     const rx = -up.z + fwd.x * (sign * 0.3), ry = fwd.y * (sign * 0.3), rz = up.x + fwd.z * (sign * 0.3)
     const rLen = Math.sqrt(rx * rx + ry * ry + rz * rz)
     if (rLen > 0) {
-      const capScale = (buoyancy * m * g * mean * CAPSIZE.arm) / rLen
+      const capScale = (buoyancy * m * g * mean * CAPSIZE.arm * staticRighting) / rLen
       rtx += rx * capScale; rty += ry * capScale; rtz += rz * capScale
     }
   }
