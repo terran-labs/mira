@@ -27,7 +27,7 @@ export function vehicleSpace(world: RAPIER.World, terrain: Terrain, rey: Rey, ne
   const third = halfLength / 3
   const radius = Math.hypot(halfWidth, third)
   const height = next.restHeight()
-  const probe = new Vector3(), turn = new Quaternion()
+  const probe = new Vector3(), turn = new Quaternion(), partTurn = new Quaternion()
   const from = new Vector3(x, y, z)
   const ray = new RAPIER.Ray(from, probe)
   const skip = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
@@ -57,7 +57,7 @@ export function vehicleSpace(world: RAPIER.World, terrain: Terrain, rey: Rey, ne
       probe.y += ground + height + .05
       probe.z += at.z
       turn.copy(facing)
-      if (local) turn.multiply(local)
+      if (local) turn.multiply(partTurn.set(local.x, local.y, local.z, local.w))
       if (world.intersectionWithShape(probe, turn, part.shape, skip, SOLIDS, undefined, rey.body, ignoreNext)) return false
     }
     return true
