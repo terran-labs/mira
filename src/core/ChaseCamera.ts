@@ -2464,7 +2464,7 @@ export class ChaseCamera implements System {
       const end = this.desired
       const clear = constrainCamera(this.terrain, this.pivot, end, radius, 0.12, this.trial, subLava, allowUnderwater)
       this.tunnel = clear.distanceToSquared(end) > 1e-6 ||
-        ringHeight(this.terrain, end.x, end.z, 1.2, subLava, end.y, allowUnderwater) > end.y
+        ringHeight(this.terrain, end.x, end.z, 1.2, subLava, end.y, allowUnderwater) + clearance > end.y
     }
     // At tight orbit zoom most of the arm is inside the buggy's footprint.
     // Skip that ground and keep the full clearance margin at the lens.
