@@ -29,6 +29,7 @@ import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
 import { glacialBareGround, glacialInhomogeneity, glacialMilkyIce, glacialSignals, glacialSurface } from './glacialMaterial'
 import type { GroundReading } from './clipmapField'
 import { acrossWind, sastrugi } from './sastrugi'
+import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
 import { applyFireHistory, fireHistoryObsidian } from './fireHistoryShading'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor } from './routeSurface'
@@ -2631,6 +2632,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let includeDecking = Math.round(alpineRoadLook.value) === 3
   let curGlacial: ReturnType<typeof glacialSurface> | null = null
   let curDrift: GroundNode | null = null
+  let curSnowIndent: GroundNode | null = null
 
   const buildColour = (
     withGeo = geologyOn, withSnow = biomeSnow, withAlpine = biomeAlpine, withRouteLook = biomeRouteLook,
@@ -2641,6 +2643,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const { padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave } = curRoadPad
     const glacial = curGlacial
     const drift = curDrift
+    const snowIndent = curSnowIndent
     const ascentStone = curAscentGranite
     const pbrAlpine = curPbrAlpine
     const sierra = biomeSierra
@@ -3032,6 +3035,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (shadeCover) out.assign(shadeCover(p, out))
       }
       if (drift) out.mulAssign(float(1).add(drift.y.mul(drift.z)))
+      if (snowIndent) out.assign(mix(out, out.mul(vec3(0.84, 0.90, 0.98)), snowIndent.z.mul(0.45)))
       if (!biomeLava) {
         shadeRiverBed(p, out, {
           distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
@@ -3157,7 +3161,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.userData.ownNightMinimum = true
   // Expose the unperturbed geometric normal so grazing vehicle headlights blend cleanly without
   // screen-space bump-normal zebra/diffractive streaks (#1278).
-  ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = clipmap?.viewNormal ?? normalViewGeometry
+  const baseHeadlightNormal: GroundNode = clipmap?.viewNormal ?? normalViewGeometry
+  ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = baseHeadlightNormal
   const caveGroundMinimum: GroundNode = Fn(() => {
     const out = vec3(0).toVar()
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
@@ -3256,12 +3261,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const glacial = curGlacial
     // A lit ice facet is glossier, so the sun's highlight on it turns with the view (#756).
     const drift = curDrift
+    const snowIndent = curSnowIndent
     const withGlacial = (r: GroundNode) => {
       const ground = glacial
         ? mix(mix(r, glacial.rockRoughness, glacial.rockCoverage), glacial.iceRoughness, glacial.ice)
         : r
       const crust = drift ? mix(ground, drift.w, drift.z) : ground
-      return glacial ? mix(crust, float(0.2), glacial.facet) : crust
+      const packed = snowIndent ? mix(crust, float(0.48), snowIndent.z.mul(0.42)) : crust
+      return glacial ? mix(packed, float(0.2), glacial.facet) : packed
     }
     const withIce = (r: GroundNode) => biomeAscent
       ? mix(r, float(0.34), base.ascentIce.mul(curSnow).mul(float(1).sub(paved)))
@@ -3418,6 +3425,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const { padMask, padSeam, made, rut, guideChannel, paved, slabJoint, ribWave } = curRoadPad
     const glacial = curGlacial
     const drift = curDrift
+    const snowIndent = curSnowIndent
     const ascentStone = curAscentGranite
     const pbrAlpine = curPbrAlpine
     return Fn(() => {
@@ -3611,6 +3619,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const tilt = acrossWind.mul(drift.x.mul(drift.z))
       out.assign(out.sub(cameraViewMatrix.mul(vec4(tilt, 0)).xyz).normalize())
     }
+    if (snowIndent) {
+      const indentTilt = vec3(snowIndent.x, 0, snowIndent.y)
+      out.assign(out.sub(cameraViewMatrix.mul(vec4(indentTilt, 0)).xyz).normalize())
+    }
     if (!richSurface || !withGlint) return vec3(out)
     const glint = (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark).toVar()
     If(glint.greaterThan(0), () => {
@@ -3714,11 +3726,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curBadlandsProv,
     curGlacial,
     curDrift,
+    curSnowIndent,
     curKerbMarkerEmissive,
     curSpark,
     colorNode: material.colorNode,
     aoNode: material.aoNode,
     normalNode: material.normalNode,
+    headlightBaseNormal: (material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal,
     shadedNormal,
     roughnessNode: material.roughnessNode,
     emissiveNode: material.emissiveNode,
@@ -3747,12 +3761,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curBadlandsProv = saved.curBadlandsProv
       curGlacial = saved.curGlacial
       curDrift = saved.curDrift
+      curSnowIndent = saved.curSnowIndent
       curKerbMarkerEmissive = saved.curKerbMarkerEmissive
       curSpark = saved.curSpark
       material.colorNode = saved.colorNode
       material.aoNode = saved.aoNode
       material.roughnessNode = saved.roughnessNode
       material.normalNode = saved.normalNode
+      ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = saved.headlightBaseNormal
       shadedNormal = saved.shadedNormal
       material.emissiveNode = saved.emissiveNode
     } else {
@@ -3835,6 +3851,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Alpine uses the same snow cover as tyre marks, including Sierra's scoured slopes.
       const cover = curGlacial ? curGlacial.ice.mul(natural) : biomeAlpine && curSnowNode ? curSnowNode.mul(bareGround) : null
       curDrift = cover ? sastrugi(pN.xz, cover, surfaceNormal.y, cameraPosition.sub(p), camDist, worldFoot, mid, fine, sunDaylight) : null
+      curSnowIndent = cover ? snowIndentSlopeNode(p, cover, surfaceNormal.y, camDist, worldFoot, uWorldSize) : null
+      ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = curSnowIndent
+        ? baseHeadlightNormal.sub(cameraViewMatrix.mul(vec4(curSnowIndent.x, 0, curSnowIndent.y, 0)).xyz).normalize()
+        : baseHeadlightNormal
       curSnowShadowAmt = curSnowNode ? makeSnowShadowAmt(curSnowNode, curRoadPad.paved) : float(0)
       curLookPat = biomeRouteLook ? makeLookPat(leanMobile, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather, biomeMars) : vec4(0, 0, 0, 0)
       curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0.8, 0, 0, 0)
@@ -4133,6 +4153,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const sz = Math.max(256, worldSize)
       uWorldSize.value = sz
       uInvWorldSize.value = 1 / sz
+      setSnowIndentWorldSize(sz)
       const count = Math.min(MAX_PADS, spawns.length)
       uPadCount.value = count
       for (let i = 0; i < MAX_PADS; i++) {

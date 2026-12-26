@@ -8,6 +8,7 @@ import { applyCurve } from '../curve'
 import type { GroundPatch } from '../terrain/groundPatch'
 import { glacialFissure } from '../flora/glacialFissure'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain/glacialFields'
+import { registerSnowFootprints, SNOW_INDENT_KIND_PRINT, unregisterSnowFootprints, type SnowIndentInput } from '../terrain/snowIndents'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { rng, smoothstep as ease } from '../terrain/noise'
 import { shelterBack, shelterFront, sleds } from './layout'
@@ -200,6 +201,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: 
   const { approach: a, hearth: h } = site
   const snow = snowAt(ctx)
   const pos: number[] = [], coords: number[] = [], axes: number[] = [], indices: number[] = []
+  const snowIndents: SnowIndentInput[] = []
   const seats = site.seats.map(s => {
     const dx = wrapDelta(h.x, s.x, ctx.data.size), dz = wrapDelta(h.z, s.z, ctx.data.size)
     return point(dx * a.z - dz * a.x, dx * a.x + dz * a.z)
@@ -221,6 +223,19 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: 
     }
     if (!onSnow(0, .15) || !onSnow(-.15, -.09 - step.drag) || !onSnow(.15, -.09 - step.drag) ||
       !onSnow(-.15, .39) || !onSnow(.15, .39)) continue
+    const heelL = -.05 - step.drag, toeL = .31
+    const hx = step.x + heelL * dx, hz = step.z + heelL * dz
+    const tx = step.x + toeL * dx, tz = step.z + toeL * dz
+    snowIndents.push({
+      ax: h.x + hx * a.z + hz * a.x,
+      az: h.z - hx * a.x + hz * a.z,
+      bx: h.x + tx * a.z + tz * a.x,
+      bz: h.z - tx * a.x + tz * a.z,
+      halfWidth: .175 * step.scale,
+      depth: step.depth,
+      rim: 1.08,
+      kind: SNOW_INDENT_KIND_PRINT,
+    })
     for (let j = 0; j <= 3; j++) for (let i = 0; i <= 2; i++) {
       const u = (i - 1) * .2, v = (j - 1) * .21
       const k = pos.length / 3
@@ -242,6 +257,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: 
   mesh.name = 'Yeti foraging trails'
   camp.add(mesh)
   registerAcrossWater(mesh, 'above')
+  registerSnowFootprints(mesh, snowIndents)
 
   const surface = ctx.drawnGround
   // Only moving clipmap strips need continuous re-seating. Keep distant
@@ -280,6 +296,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: 
       }
     },
     dispose() {
+      unregisterSnowFootprints(mesh)
       unregisterAcrossWater(mesh)
       geometry.dispose()
       mesh.material.dispose()
