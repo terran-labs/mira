@@ -106,6 +106,25 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   expect(scene.children).toHaveLength(0)
 })
 
+it('keeps sites searchable before sculpting and seats a nearby band before uncovering it', async () => {
+  const scene = new T.Scene()
+  const grove = createGrove(scene, terrain('swamp'), () => 0, [], undefined, undefined, undefined, undefined, true)!
+  const { geckos } = grove
+  try {
+    const site = geckos.sites.find(s => s.kind === 'reef')!
+    expect(site).toBeDefined()
+    expect(geckos.cast).toHaveLength(0)
+    const warm = new Set([...grove.precompileMeshes(new T.PerspectiveCamera())].map(m => m.material))
+    await geckos.cover(site, async () => {})
+    geckos.update(.016,site,true)
+    expect(geckos.cast.filter(a => a.root.visible).length).toBeGreaterThanOrEqual(roles.length)
+    expect(geckos.stages.find(s => s.site === site)?.pads.visible).toBe(true)
+    geckos.finish()
+    scene.traverse(m => { if (m instanceof T.Mesh) expect(warm.has(m.material)).toBe(true) })
+  } finally { grove.dispose() }
+  expect(scene.children).toHaveLength(0)
+})
+
 it('joins the room mid bar even when one listener has no audio context', () => {
   let now = 1_800_000_000
   const early = new GeckoConcert([], 100, new Map(), () => now)

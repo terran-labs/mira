@@ -73,7 +73,7 @@ export function mossWave(beat: Pulse, out: T.Vector3) {
     .5*beat.bass*cos(beat.wave), .5*beat.bass*sin(beat.wave))
 }
 
-export function* createMoss(scene: T.Scene, sites: Circle[], random: () => number, mobile: boolean) {
+export function createMoss(scene: T.Scene, sites: Circle[], random: () => number, mobile: boolean) {
   const wave = uniform(new T.Vector3())
   const mat = new T.MeshStandardNodeMaterial({ name: 'Mire moss', vertexColors: true, roughness: 1 })
   const tip = attribute<'float'>('mossTip','float')
@@ -85,7 +85,8 @@ export function* createMoss(scene: T.Scene, sites: Circle[], random: () => numbe
   mat.maskNode = lodDitherKeep(uniform(1).onObjectUpdate(({object}) => Number(object?.userData.fade ?? 1)))
   const tips = Array.from({length:12}, (_,i) => [2.39996*i, .12+.78*Math.sqrt(random()),
     .027+.021*random(), .056+.105*random(), .7+random()*.55])
-  const geometry = cushion(tips,mobile,false), far = cushion(tips,mobile,true)
+  const far = cushion(tips,mobile,true)
+  let geometry: T.BufferGeometry | undefined
   // Several unequal colonies grow out of the bank. Leave broad gaps and the vehicle approach open.
   const colonies = [[-2.5,-.54,10],[1.57,-2.2,6],[2.31,.8,8],[-1.38,2.38,9],[.43,.05,5]]
   const patches = colonies.flatMap(([x,z,n]) => Array.from({length:n}, (_,i) => {
@@ -100,36 +101,41 @@ export function* createMoss(scene: T.Scene, sites: Circle[], random: () => numbe
     angles.push(1,cos(a),sin(a))
     hues.push(...new T.Color(j%11 === 0 ? 0xae66ff : j%3 ? 0x46ffdc : 0xb6ff45).toArray())
   }
-  geometry.setAttribute('mossHue', new T.InstancedBufferAttribute(new Float32Array(hues),3))
-  geometry.setAttribute('mossPhase', new T.InstancedBufferAttribute(new Float32Array(angles),3))
-  far.setAttribute('mossHue', geometry.getAttribute('mossHue'))
-  far.setAttribute('mossPhase', geometry.getAttribute('mossPhase'))
-  const pads: T.InstancedMesh[] = []
-  for (const site of sites) {
-    yield
-    const mesh = new T.InstancedMesh(geometry,mat,count)
+  far.setAttribute('mossHue', new T.InstancedBufferAttribute(new Float32Array(hues),3))
+  far.setAttribute('mossPhase', new T.InstancedBufferAttribute(new Float32Array(angles),3))
+  const pads = sites.map(() => {
+    const mesh = new T.InstancedMesh(far,mat,count)
     mesh.name = 'Gecko moss'
     mesh.visible = mesh.frustumCulled = false
-    const matrix = new T.Matrix4(), up = new T.Vector3(0,1,0)
-    const rot = new T.Quaternion(), scale = new T.Vector3(), normal = new T.Vector3()
-    const ground = site.ground
-    for (let j = 0; j < count; j++) {
-      const {x,z,size:w,angle:a} = patches[j], u = x+site.x, v = z+site.z
-      normal.set(ground(u-w,v)-ground(u+w,v),2*w,ground(u,v-w)-ground(u,v+w)).normalize()
-      rot.setFromUnitVectors(up,normal).multiply(new T.Quaternion().setFromAxisAngle(up,a))
-      matrix.compose(new T.Vector3(x,ground(u,v)-site.y-.015,z),rot,scale.set(w,w,w*.78))
-      mesh.setMatrixAt(j,matrix)
-    }
     scene.add(mesh)
-    pads.push(mesh)
+    return mesh
+  })
+  function* plant() {
+    geometry = cushion(tips,mobile,false)
+    geometry.setAttribute('mossHue',far.getAttribute('mossHue'))
+    geometry.setAttribute('mossPhase',far.getAttribute('mossPhase'))
+    for (const [i,site] of sites.entries()) {
+      yield
+      const mesh = pads[i]
+      const matrix = new T.Matrix4(), up = new T.Vector3(0,1,0)
+      const rot = new T.Quaternion(), scale = new T.Vector3(), normal = new T.Vector3()
+      const ground = site.ground
+      for (let j = 0; j < count; j++) {
+        const {x,z,size:w,angle:a} = patches[j], u = x+site.x, v = z+site.z
+        normal.set(ground(u-w,v)-ground(u+w,v),2*w,ground(u,v-w)-ground(u,v+w)).normalize()
+        rot.setFromUnitVectors(up,normal).multiply(new T.Quaternion().setFromAxisAngle(up,a))
+        matrix.compose(new T.Vector3(x,ground(u,v)-site.y-.015,z),rot,scale.set(w,w,w*.78))
+        mesh.setMatrixAt(j,matrix)
+      }
+    }
   }
-  const warm = new T.InstancedMesh(geometry,mat,1)
+  const warm = new T.InstancedMesh(far,mat,1)
   warm.visible = warm.frustumCulled = false
   scene.add(warm)
   return {
-    pads, wave,
+    pads, wave, plant,
     detail(mesh: T.InstancedMesh, distance: number) {
-      mesh.geometry = distance > (mesh.geometry === far ? 14 : 16) ? far : geometry
+      if (geometry) mesh.geometry = distance > (mesh.geometry === far ? 14 : 16) ? far : geometry
     },
     warm(matrix: T.Matrix4) {
       warm.setMatrixAt(0,matrix)
@@ -138,7 +144,7 @@ export function* createMoss(scene: T.Scene, sites: Circle[], random: () => numbe
     },
     dispose() {
       for (const mesh of [...pads,warm]) { mesh.removeFromParent(); mesh.dispose() }
-      geometry.dispose()
+      geometry?.dispose()
       far.dispose()
       mat.dispose()
     },

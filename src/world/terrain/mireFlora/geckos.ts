@@ -6,8 +6,10 @@ import * as T from 'three/webgpu'
 import { GroundShade } from '../../creatures/groundShade'
 import { FaunaBatch } from '../../creatures/worldFauna/batch'
 import { geckoPalette, sculptGecko } from './geckoModel'
-import { nearestImage } from '../../../../shared/wrap'
-import { GeckoConcert } from '../../../audio/GeckoBand'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { LateJob, type SliceStep } from '../../../core/sliced'
+import { geckoClicks } from '../../../audio/params'
+import { GeckoConcert, prepareVoices } from '../../../audio/GeckoBand'
 import { pulse, roles, type Pulse, type Role } from '../../../audio/geckoJam'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { rng } from '../noise'
@@ -62,11 +64,12 @@ function* plantFeet(perch: Perch, plant: T.Mesh) {
   return offsets
 }
 
-export function* createGeckoSteps(scene: T.Scene, sampler: HeightSampler, items: Host[],
-  prepared: { circles: Circle[]; bank: ReadonlyMap<string, AudioBuffer>; searchMs: number },
+export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host[],
+  prepared: { circles: Circle[]; searchMs: number },
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
-  const { circles: sites, bank, searchMs } = prepared
+  const { circles: sites, searchMs } = prepared
+  const bank = new Map<string, AudioBuffer>()
   const concert = new GeckoConcert(sites, size, bank, dayNow)
   const stop = sites.flatMap(site => site.wall && caves
     ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock))] : [])
@@ -85,31 +88,65 @@ export function* createGeckoSteps(scene: T.Scene, sampler: HeightSampler, items:
   })[] = []
   for (const c of pathsByHost) {
     const origin = c.host?.p ?? c.perch.start
-    if (c.host && !contacts.has(c.perch)) {
-      const mesh = c.host.tiers[0].mesh
-      contacts.set(c.perch,yield* plantFeet(c.perch,new T.Mesh(mesh.geometry,mesh.material)))
-    }
-    climbs.push({ ...c, selected:false, rank:0, dart:0, matrix:new T.Matrix4(), feet: contacts.get(c.perch), resident: geckoResident(origin.x, origin.y, origin.z, .68*(c.host?.p.scale ?? 1)) })
+    climbs.push({ ...c, selected:false, rank:0, dart:0, matrix:new T.Matrix4(), resident: geckoResident(origin.x, origin.y, origin.z, .68*(c.host?.p.scale ?? 1)) })
   }
   const candidates: typeof climbs = []
   const mobile = resolvedQualityProfile() === 'mobile'
-  const palette = yield* geckoPalette(mobile)
+  const palette = geckoPalette(mobile)
   const batch = new FaunaBatch(), top = new T.Group()
   top.name = 'Mire geckos'
   scene.add(top)
   // The same small cast wears each visible circle and the nearby climbing paths.
   const cast: ReturnType<typeof sculptGecko> extends Generator<unknown,infer Actor> ? Actor[] : never = []
-  for (let i=0;i<(mobile ? 12 : 20);i++) {
-    const actor = yield* batch.alikeSteps(sculptGecko, () => sculptGecko({mobile,palette,batch,random}))
-    actor.root.userData.afloat = i >= roles.length
-    actor.root.userData.voice = new T.Vector4()
-    top.add(actor.root)
-    cast.push(actor)
-    yield
-  }
   let under = sites[0]
   const ground = (x: number,z: number) => under?.ground(x,z) ?? 0
-  yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,ground)
+  // Match the final skeleton's 22 matrices in the covered shader warm-up.
+  batch.standIn(top,palette.fur,palette.polished,!mobile,22,ground)
+  const meter = { longestMs: 0, totalMs: 0 }
+  function* measured(work: Generator<SliceStep,void>) {
+    try {
+      for (;;) {
+        const t = performance.now()
+        const step = work.next()
+        const ms = performance.now()-t
+        meter.longestMs = Math.max(meter.longestMs,ms)
+        meter.totalMs += ms
+        if (step.done) return
+        yield step.value
+      }
+    } finally { work.return() }
+  }
+  const bodies = new LateJob(measured((function* () {
+    yield* palette.paintSteps()
+    for (let i=0;i<(mobile ? 12 : 20);i++) {
+      const actor = yield* batch.alikeSteps(sculptGecko, () => sculptGecko({mobile,palette,batch,random}))
+      actor.root.userData.afloat = i >= roles.length
+      actor.root.userData.voice = new T.Vector4()
+      top.add(actor.root)
+      cast.push(actor)
+      yield
+    }
+    yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,ground)
+    for (const mesh of top.children) {
+      if (!(mesh instanceof T.SkinnedMesh)) continue
+      const actor = cast.find(a => mesh.skeleton.bones.some(b => b.id === a.hips.id))
+      if (actor) {
+        mesh.userData.geckoVoice = actor.root.userData.voice
+        mesh.userData.geckoRoot = actor.root.userData
+      }
+    }
+  })()))
+  function* fitFeet(c: typeof climbs[number]) {
+    if (!c.host || c.feet) return
+    if (!contacts.has(c.perch)) {
+      const mesh = c.host.tiers[0].mesh
+      contacts.set(c.perch,yield* plantFeet(c.perch,new T.Mesh(mesh.geometry,mesh.material)))
+    }
+    c.feet = contacts.get(c.perch)
+  }
+  const feet = new LateJob(measured((function* () {
+    for (const c of climbs) yield* fitFeet(c)
+  })()))
   const toes = new GroundShade(Array.from({length: roles.length*4}, () =>
     ({ x:0, z:0, long:.17, wide:.142, low:0, close:1.3 })),ground,mobile)
   top.add(toes.mesh)
@@ -128,14 +165,6 @@ export function* createGeckoSteps(scene: T.Scene, sampler: HeightSampler, items:
       }
     }
     toes.end()
-  }
-  for (const mesh of top.children) {
-    if (!(mesh instanceof T.SkinnedMesh)) continue
-    const actor = cast.find(a => mesh.skeleton.bones.some(b => b.id === a.hips.id))
-    if (actor) {
-      mesh.userData.geckoVoice = actor.root.userData.voice
-      mesh.userData.geckoRoot = actor.root.userData
-    }
   }
   const root = new T.Matrix4(), scale = new T.Vector3()
   const forward = new T.Vector3(), normal = new T.Vector3(), right = new T.Vector3()
@@ -189,7 +218,17 @@ export function* createGeckoSteps(scene: T.Scene, sampler: HeightSampler, items:
   }
 
   // Keep the cushions fixed on the sampled ground as a wave travels around them.
-  const moss = yield* createMoss(scene, sites, random, mobile)
+  const moss = createMoss(scene, sites, random, mobile)
+  const band = new LateJob(measured((function* () {
+    yield* moss.plant()
+    yield* prepareVoices(geckoClicks.value,bank)
+  })()))
+  // One shared time budget for the work left after the cover.
+  const remaining = new LateJob((function* () {
+    yield* bodies.steps()
+    yield* feet.steps()
+    yield* band.steps()
+  })())
   const stages = sites.map((site, index) => {
     const floor = (x: number, z: number) => site.ground(site.x + x, site.z + z) - site.y
     const pads = moss.pads[index]
@@ -214,7 +253,21 @@ export function* createGeckoSteps(scene: T.Scene, sampler: HeightSampler, items:
   const residents = [...stages.flatMap(s => s.players.map(p => p.resident)), ...climbs.map(c => c.resident)]
   const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
   return {
-    sites, stages, climbs, concert, searchMs, cast, batch, footShadows,
+    sites, stages, climbs, concert, searchMs, cast, batch, footShadows, meter,
+    get ready() { return remaining.done || (bodies.done && band.done && feet.done) },
+    finish() { remaining.now() },
+    async cover(eye: Vec3Like, yieldFrame: (label: string) => Promise<void>) {
+      const nearby = (p: Vec3Like) => wrapDistance(p.x,p.z,eye.x,eye.z,size) < 100
+      const atBand = sites.some(nearby)
+      const local = climbs.filter(c => nearby(c.host?.p ?? c.perch.start))
+      if (atBand || local.length) await bodies.covered(yieldFrame,'Mire geckos',4)
+      if (atBand) await band.covered(yieldFrame,'Gecko band',4)
+      // Only the actual host shapes beside the arrival need their contact rays now.
+      for (const c of local) {
+        const fit = new LateJob(measured(fitFeet(c)))
+        await fit.covered(yieldFrame,'Climbing geckos',4)
+      }
+    },
     *warm(matrix: T.Matrix4, _camera: T.Camera) {
       if (wildlife.fields) yield* wildlife.fields.warm()
       yield moss.warm(matrix)
@@ -222,6 +275,8 @@ export function* createGeckoSteps(scene: T.Scene, sampler: HeightSampler, items:
       yield toes.mesh
     },
     update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
+      if (!remaining.done && game?.worldInView) void remaining.sliced(2)
+      if (!bodies.done || !cast.length) return
       used = 0
       for (const actor of cast) actor.root.visible = false
       if (!shown || !game?.isPaused) shown = concert.clock()
@@ -229,7 +284,8 @@ export function* createGeckoSteps(scene: T.Scene, sampler: HeightSampler, items:
       if (!game?.isPaused) wildlife.approach(dt)
       const beat = pulse(seconds, cheering)
       mossWave(beat, moss.wave.value)
-      const reach = (small ? 47 : 69)*faunaRange.value
+      // Mobile Medium already scales animal range by .6. Do not shorten it twice.
+      const reach = band.done ? (mobile ? 78 : 69)*faunaRange.value : 0
       let nearest = reach, stage: typeof stages[number] | undefined
       for (const item of stages) {
         const {site,pads} = item
@@ -255,10 +311,11 @@ export function* createGeckoSteps(scene: T.Scene, sampler: HeightSampler, items:
       }
       // Keep the band's slots separate from climbers so their contact shadows stay on the ground.
       used = roles.length
-      const range = (small ? 18 : 33)*faunaRange.value
+      const range = (mobile ? 30 : small ? 18 : 33)*faunaRange.value
       candidates.length = 0
       for (const c of climbs) {
         const {host,phase,perch,resident} = c
+        if (host && !c.feet) continue
         const origin = host?.p ?? perch.start
         const x = nearestImage(origin.x,eye.x,size), z = nearestImage(origin.z,eye.z,size)
         if (host) {
@@ -308,6 +365,10 @@ export function* createGeckoSteps(scene: T.Scene, sampler: HeightSampler, items:
       footShadows()
     },
     dispose() {
+      remaining.drop()
+      bodies.drop()
+      band.drop()
+      feet.drop()
       for (const off of stop) off()
       concert.dispose()
       wildlife.dispose()

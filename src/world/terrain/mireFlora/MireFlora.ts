@@ -70,7 +70,7 @@ export class MireFlora implements System {
     this.ready = false
     if (Math.round(this.sampler.data.settings.look) !== LOOK_MIRE) return undefined
     const revision = this.revision
-    const task = import('./grove').then(async ({ createGroveSteps, prepareGrove }) => {
+    const task = import('./grove').then(async ({ createGrove, prepareGrove }) => {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
@@ -81,9 +81,7 @@ export class MireFlora implements System {
         while (revision === self.revision) {
           const part = work.next()
           if (part.done) {
-            const grove = yield* createGroveSteps(self.scene, self.sampler, self.level, grottos, self.world, self.caves, part.value, self.game)
-            if (revision === self.revision) self.grove = grove
-            else grove?.dispose()
+            self.grove = createGrove(self.scene, self.sampler, self.level, grottos, self.world, self.caves, part.value, self.game, !!self.game)
             return
           }
           yield
@@ -107,9 +105,11 @@ export class MireFlora implements System {
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
     const task = this.startLoad()
-    if (!task) return
-    await task
-    await yieldFrame('Mire flora')
+    if (task) await task
+    if (this.game && this.grove) {
+      await this.grove.geckos.cover(this.driver?.() ?? this.camera.position, yieldFrame)
+    }
+    if (task) await yieldFrame('Mire flora')
   }
 
   *precompileMeshes(): Iterable<Mesh> {

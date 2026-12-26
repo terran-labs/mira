@@ -22,10 +22,8 @@ import { materializationPointOf } from '../spawn'
 import { grow, species, type Kind } from './flora'
 import type { Game } from '../../../core/Game'
 import { drain } from '../../../core/sliced'
-import { geckoClicks } from '../../../audio/params'
-import { prepareVoices } from '../../../audio/GeckoBand'
 import { circleSteps } from './geckoSites'
-import { createGeckoSteps } from './geckos'
+import { createGeckos } from './geckos'
 import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
 import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
@@ -155,7 +153,7 @@ export function* prepareGrove(sampler: HeightSampler, level: Water, grottos: rea
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
   if (!isFeaturePermitted(resolveBiomeContext({ settings: sampler.data.settings }), 'fauna:mire-geckos')) {
-    return { sites, enabled: false, circles: [], bank: new Map<string, AudioBuffer>(), searchMs: 0 }
+    return { sites, enabled: false, circles: [], searchMs: 0 }
   }
   const search = circleSteps(sampler, level, sites, drawn)
   let searchMs = 0
@@ -163,18 +161,14 @@ export function* prepareGrove(sampler: HeightSampler, level: Water, grottos: rea
     const t = performance.now()
     const part = search.next()
     searchMs += performance.now() - t
-    if (part.done) return { sites, enabled: true, circles: part.value, searchMs, bank: yield* prepareVoices(geckoClicks.value) }
+    if (part.done) return { sites, enabled: true, circles: part.value, searchMs }
     yield
   }
 }
 
-export function createGrove(...args: Parameters<typeof createGroveSteps>) {
-  return drain(createGroveSteps(...args))
-}
-
-export function* createGroveSteps(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
+export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
   world?: RAPIER.World, caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>,
-  prepared = drain(prepareGrove(sampler, level, grottos)), game?: Game) {
+  prepared = drain(prepareGrove(sampler, level, grottos)), game?: Game, defer = false) {
   if (!prepared) return null
   const { sites } = prepared
   const size = sampler.data.size, atlas = paintVeins(802)
@@ -202,22 +196,8 @@ export function* createGroveSteps(scene: T.Scene, sampler: HeightSampler, level:
     }
   })
   const field = new LodField(MIRE_LOD, items.length)
-  const geckoMeter = { longestMs: 0, totalMs: 0 }
-  const work = createGeckoSteps(scene, sampler, prepared.enabled ? items : [], prepared, caves, game)
-  let geckos: typeof work extends Generator<unknown,infer Result> ? Result : never
-  for (;;) {
-    yield
-    const start = performance.now()
-    const step = work.next()
-    const elapsed = performance.now() - start
-    geckoMeter.longestMs = Math.max(geckoMeter.longestMs, elapsed)
-    geckoMeter.totalMs += elapsed
-    if (step.done) {
-      geckos = step.value
-      break
-    }
-    if (step.value) yield step.value
-  }
+  const geckos = createGeckos(scene, sampler, prepared.enabled ? items : [], prepared, caves, game)
+  if (!defer) geckos.finish()
   const physics = new AstraFloraPhysics(world, size)
   const springPlants: SpringPlantSite[] = []
   // Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through.
@@ -276,7 +256,7 @@ export function* createGroveSteps(scene: T.Scene, sampler: HeightSampler, level:
   const warmMeshes: T.InstancedMesh[] = []
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
-    sites, skin, afloat, geckos, geckoMeter,
+    sites, skin, afloat, geckos, geckoMeter: geckos.meter,
     /** Each plant's level and hand-over, in the order of `sites`. */
     field,
     get floraSprings() { return physics.floraSprings },

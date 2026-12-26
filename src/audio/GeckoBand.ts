@@ -3,8 +3,7 @@ import { loop, mouth, rate, score, voiceKey } from './geckoJam'
 import { nearestImage } from '../../shared/wrap'
 
 /** AudioBuffers can be made before the user unlocks the context. */
-export function* prepareVoices(forward = false) {
-  const bank = new Map<string, AudioBuffer>()
+export function* prepareVoices(forward = false, bank = new Map<string, AudioBuffer>()) {
   if (typeof AudioBuffer !== 'undefined') for (const h of score) {
     const key = voiceKey(h)
     if (bank.has(key)) continue

@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute, mix as blend, uniform, uv, vec3, texture, positionGeometry, smoothstep } from 'three/tsl'
+import { attribute, mix as blend, uniform, uv, vec2, vec3, texture, positionGeometry, smoothstep } from 'three/tsl'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { useRoughEnvironment } from '../vegBlend'
 import { fixed, strand, type Hold } from '../../creatures/worldFauna/skin'
@@ -9,28 +9,50 @@ import { animalOutput } from '../../../fx/post/animalHistory'
 const V = T.Vector3
 
 /** Staggered rows of scales. The same relief is mip filtered away as the animal recedes. */
-export function* geckoPalette(mobile: boolean): Generator<void, Coat['palette']> {
+export function geckoPalette(mobile: boolean) {
   const n = 128, pixels = new Uint8Array(n*n*4)
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    if (!x && y%8 === 0) yield
-    const a = (x + 4 * (Math.floor(y/8) % 2)) % 8 - 3.5, b = y % 8 - 3.5
-    const shade = 248 - 61 * smooth(Math.hypot(a, b), 1, 4.8)
-    pixels.set([shade, shade, shade, 255], (y*n+x)*4)
-  }
-  // Paint flecks across the scales, independent of the triangles beneath.
-  for (let j = 0; j < 11; j++) {
-    const cx = (j*43+9)%n, cy = (j*j*29+11)%n, r = 3+j%5
-    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
-      const i = 4*(((y+cy+n)%n)*n+(x+cx+n)%n)
-      pixels[i+3] = Math.round(255*smooth(Math.hypot(x,y),r-1,r))
-    }
-  }
   const map = new T.DataTexture(pixels, n, n)
   map.wrapS = map.wrapT = T.RepeatWrapping
   map.magFilter = T.LinearFilter
   map.minFilter = T.LinearMipmapLinearFilter
   map.generateMipmaps = true
   map.needsUpdate = true
+  const iris = new Uint8Array(n*n*4)
+  const lens = new T.DataTexture(iris,n,n)
+  lens.magFilter = T.LinearFilter
+  lens.minFilter = T.LinearMipmapLinearFilter
+  lens.generateMipmaps = true
+  lens.needsUpdate = true
+  // Warm the final material under cover, then fill its two small maps in slices.
+  function* paintSteps() {
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      if (!x && y%8 === 0) yield
+      const a = (x + 4 * (Math.floor(y/8) % 2)) % 8 - 3.5, b = y % 8 - 3.5
+      const shade = 248 - 61 * smooth(Math.hypot(a, b), 1, 4.8)
+      pixels.set([shade, shade, shade, 255], (y*n+x)*4)
+    }
+    // Paint flecks across the scales, independent of the triangles beneath.
+    for (let j = 0; j < 11; j++) {
+      const cx = (j*43+9)%n, cy = (j*j*29+11)%n, r = 3+j%5
+      for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+        const i = 4*(((y+cy+n)%n)*n+(x+cx+n)%n)
+        pixels[i+3] = Math.round(255*smooth(Math.hypot(x,y),r-1,r))
+      }
+    }
+    const gold = color(0xffb74d), rim = color(0x083c38), black = color(0x030c15), white = color(0xffffff)
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      if (!x && y%8 === 0) yield
+      const a = (x/64-1)*1.5, b = (y/64-1)*1.5, r = Math.hypot(a,b), angle = Math.atan2(b,a)
+      const ray = .25*Math.sin(41*angle+2*r)+.16*Math.sin(67*angle-r)
+      const tint = mix(gold,sea,.52+.38*b+ray)
+      tint.lerp(rim,smooth(r,.84,.97))
+      tint.lerp(black,1-smooth(Math.hypot(a*2.6,b),.66,.71))
+      tint.lerp(white,1-smooth(Math.hypot(a-.23,b-.4),.11,.15))
+      tint.lerp(dorsal, smooth(r,.97,1.055))
+      iris.set([255*tint.r,255*tint.g,255*tint.b,255],4*(y*n+x))
+    }
+    map.needsUpdate = lens.needsUpdate = true
+  }
   const fur = scenery(new T.MeshStandardNodeMaterial({ name: 'Mire scales', vertexColors: true,
     roughness: .97, bumpMap: mobile ? null : map, bumpScale: .00032 }), mobile)
   useRoughEnvironment(fur)
@@ -47,38 +69,21 @@ export function* geckoPalette(mobile: boolean): Generator<void, Coat['palette']>
   const lip = smoothstep(.001,.0038,line).oneMinus().mul(smoothstep(.515,.56,p.x))
   const pit = p.x.sub(.708).pow(2).add(p.z.abs().sub(.082).pow(2))
   const nostril = smoothstep(.00005,.00019,pit).oneMinus().mul(smoothstep(.30,.314,p.y))
-  fur.colorNode = coat.mul(lip.mul(.74).add(nostril.mul(.93)).oneMinus())
+  // The batch merges middle and far eyes into the coat. A separate UV tile
+  // keeps the same iris and catchlight even on a very small ring of vertices.
+  const eye = uv().x.lessThan(-4)
+  const irisColor = texture(lens,uv().add(vec2(8,0))).rgb
+  fur.colorNode = eye.select(irisColor,coat.mul(lip.mul(.74).add(nostril.mul(.93)).oneMinus()))
   // Radiance fades to zero before the pouch meets the jaw. Scales cast tiny shadows across it.
   const radial = p.x.sub(.35).div(.151).abs().pow(2).add(p.z.div(.143).abs().pow(2))
   const pouch = smoothstep(.01,1,radial).oneMinus().mul(smoothstep(.14,.24,p.y).oneMinus())
-  // At middle distance the batch folds the cornea into the coat. Keep the reflected pin of sky.
-  const glint = smoothstep(.54,.82,pigment.r).mul(smoothstep(.83,.94,pigment.b))
-    .mul(smoothstep(.45,.49,p.x)).mul(smoothstep(.28,.34,p.y))
-  fur.emissiveNode = voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11)).add(glint.mul(.56))
+  fur.emissiveNode = eye.select(irisColor.mul(.35),voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11)))
   const fade = uniform(1).onObjectUpdate(({object}) => Number(object?.userData.geckoRoot?.fade ?? 1))
   fur.maskNode = polished.maskNode = lodDitherKeep(fade)
-  const gold = color(0xffb74d), rim = color(0x083c38), black = color(0x030c15), white = color(0xffffff)
-  const iris = new Uint8Array(n*n*4)
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    if (!x && y%8 === 0) yield
-    const a = (x/64-1)*1.5, b = (y/64-1)*1.5, r = Math.hypot(a,b), angle = Math.atan2(b,a)
-    const ray = .25*Math.sin(41*angle+2*r)+.16*Math.sin(67*angle-r)
-    const tint = mix(gold,sea,.52+.38*b+ray)
-    tint.lerp(rim,smooth(r,.84,.97))
-    tint.lerp(black,1-smooth(Math.hypot(a*2.6,b),.66,.71))
-    tint.lerp(white,1-smooth(Math.hypot(a-.23,b-.4),.11,.15))
-    tint.lerp(dorsal, smooth(r,.97,1.055))
-    iris.set([255*tint.r,255*tint.g,255*tint.b,255],4*(y*n+x))
-  }
-  const lens = new T.DataTexture(iris,n,n)
-  lens.magFilter = T.LinearFilter
-  lens.minFilter = T.LinearMipmapLinearFilter
-  lens.generateMipmaps = true
-  lens.needsUpdate = true
   polished.map = lens
   polished.roughnessNode = smoothstep(.29,.37,uv().sub(.5).length()).mul(.77).add(.18)
   fur.outputNode = polished.outputNode = animalOutput
-  return { fur, polished, dispose() { lens.dispose(); map.dispose(); fur.dispose(); polished.dispose() } }
+  return { fur, polished, paintSteps, dispose() { lens.dispose(); map.dispose(); fur.dispose(); polished.dispose() } }
 }
 
 // The head runs from .27 to .77. The widest section is .42 across and .23 deep.
@@ -170,7 +175,7 @@ export function* sculptGecko(ctx: Coat) {
     // One uninterrupted surface from buried lid through dark limbus to cornea.
     eyes.loft([eye(-.074,0),eye(-.045,.074),eye(-.021,.082),eye(.001,.079),
       eye(.021,.074),eye(.026,.069),eye(.028,.064),eye(.033,.055),eye(.04,.036),eye(.044,0)],
-      0xffffff, {rings:12, nearRings:26, steps:2, fixedUp:[0,1,0]})
+      0xffffff, {rings:18, nearRings:26, steps:2, fixedUp:[0,1,0]})
   }
   yield* skin.finishSteps(false,g => {
     const {position:p,uv,normal} = g.attributes
@@ -199,17 +204,11 @@ export function* sculptGecko(ctx: Coat) {
     }
   })
   yield* eyes.finishSteps(false,(g,level) => {
-    const {position:p,uv, color:c} = g.attributes
+    const {position:p,uv} = g.attributes
     for (let i=0;i<p.count;i++) {
       const x = p.getX(i)-.544, z = Math.abs(p.getZ(i))-.147
       const a = (.82*x-.574*z)/.071, b = (p.getY(i)-.318-.10*(.56*x+.8*z))/.071
-      uv.setXY(i,.5+a/3,.5+b/3)
-      if (level) {
-        const r = Math.hypot(a,b)
-        const tint = mix(color(0x082421),dorsal,smooth(r,.81,1.03))
-        if (b>.16 && b<.83 && Math.abs(a-.2)<.39) tint.setHex(0xc6fff1)
-        c.setXYZ(i,tint.r,tint.g,tint.b)
-      }
+      uv.setXY(i,.5+a/3-(level ? 8 : 0),.5+b/3)
     }
   })
   return { root, hips, chest, neck, skull, sac, jaw, tail: tail.slice(1), legs }
