@@ -37,6 +37,7 @@ import {
   YETI_HALL_MIN_HEIGHT, YETI_HALL_MIN_RADIUS,
   cavernOpeningArea, findYetiHomeCavern, isDryGlacialHomeCandidate,
 } from '../../src/world/terrain/caves/yetiHomeCave'
+import { createTerrainColliders } from '../../src/world/terrain/collider'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
@@ -86,6 +87,38 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     const floor = floorAt(cave, hall.hallS) + FLOOR_LIFT
     expect(sampler.heightAt(lane.x, lane.z)).toBeGreaterThan(floor + 2)
     check(lane.x, lane.z, floor)
+  })
+
+  // The former deck left 3.66 m of air beneath a shoulder on 373048.
+  // Cast across both banks on the public world and the reviewer's 25 worlds.
+  it.each([
+    526290, 1, 7, 25, 44, 58, 64, 91, 200, 373048, 2, 3, 4, 5, 11, 12,
+    13, 101, 102, 103, 5000, 77777, 123456, 250000, 640000, 999001,
+  ])('supports wheels across the entire snow approach on seed %i', seed => {
+    const { data, sampler } = buildGlacial(seed)
+    const cave = findYetiHomeCavern(data)!
+    const ramp = cave.yetiSanctuary!.snowApproach!
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      createTerrainColliders(world, data)
+      const p = { x: 0, z: 0 }
+      world.step()
+      let worst = 0
+      for (let s = ramp.startS; s < 0; s++) {
+        for (let side = -22; side <= 22; side++) {
+          const t = ramp.startT * s / ramp.startS + side
+          const { x, z } = toWorld(cave, s, t, p)
+          // Beyond the cut the cave mesh takes over from the snow.
+          if (surfaceField(data, cave, x, z) < 0) continue
+          const y = sampler.heightAt(x, z)
+          const ray = new RAPIER.Ray({ x, y: y + 1, z }, { x: 0, y: -1, z: 0 })
+          const hit = world.castRay(ray, 2, true)
+          if (!hit) throw Error(`No snow contact at ${s}, ${t}`)
+          worst = Math.max(worst, Math.abs(1 - hit.timeOfImpact))
+        }
+      }
+      expect(worst).toBeLessThan(.02)
+    } finally { world.free() }
   })
 
   it.each([526290, 1, 7, 25, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
