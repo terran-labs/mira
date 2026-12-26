@@ -9,8 +9,8 @@
  * Inland Alpine ice uses the same material and friction with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, min, mix, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
-import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
+import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, glslFn, min, mix, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { compact, enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { params, surfaceSeaIceFriction } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -397,6 +397,158 @@ const _scourC = new THREE.Color(SEA_ICE.scour)
 const _ridgeC = new THREE.Color(SEA_ICE.floe).multiplyScalar(1.06)
 const _crackC = new THREE.Color(SEA_ICE.crack)
 
+// Calibration factors matching `shaderF16.ts` `fastNoise3` (`simplex3F16` at 0.5x pos, 0.76x amp).
+const ICE_NOISE_SCALE = 0.5
+const ICE_NOISE_WEIGHT = 0.76
+
+/**
+ * Exact FP32 WGSL twin of `simplex3F16` (`src/core/shaderF16.ts`) so WebGPU devices without
+ * `shader-f16` (or with `gfx.shaderF16` off) draw cracks in the exact same places as f16 WebGPU (#1243).
+ */
+const simplex3F32Wgsl = wgslFn(compact(`
+fn simplex3F32(p : vec3<f32>) -> f32 {
+  let s = (p.x + p.y + p.z) * 0.33333334;
+  let i = floor(p + vec3<f32>(s));
+  let t = (i.x + i.y + i.z) * 0.16666667;
+  let x0 = p - i + vec3<f32>(t);
+
+  let g = step(x0.yzx, x0.xyz);
+  let l = vec3<f32>(1.0) - g;
+  let i1 = min(g.xyz, l.zxy);
+  let i2 = max(g.xyz, l.zxy);
+
+  let x1 = x0 - i1 + vec3<f32>(0.16666667);
+  let x2 = x0 - i2 + vec3<f32>(0.33333333);
+  let x3 = x0 - vec3<f32>(0.5);
+
+  let ip = vec3<i32>(i);
+  let i1i = vec3<i32>(i1);
+  let i2i = vec3<i32>(i2);
+  let ux = bitcast<u32>(ip.x);
+  let uy = bitcast<u32>(ip.y);
+  let uz = bitcast<u32>(ip.z);
+
+  let h0 = (ux * 374761393u) ^ (uy * 668265263u) ^ (uz * 2147483647u);
+  let h1 = ((ux + bitcast<u32>(i1i.x)) * 374761393u) ^ ((uy + bitcast<u32>(i1i.y)) * 668265263u) ^ ((uz + bitcast<u32>(i1i.z)) * 2147483647u);
+  let h2 = ((ux + bitcast<u32>(i2i.x)) * 374761393u) ^ ((uy + bitcast<u32>(i2i.y)) * 668265263u) ^ ((uz + bitcast<u32>(i2i.z)) * 2147483647u);
+  let h3 = ((ux + 1u) * 374761393u) ^ ((uy + 1u) * 668265263u) ^ ((uz + 1u) * 2147483647u);
+
+  let k0 = (h0 ^ (h0 >> 13u)) * 1274126177u;
+  let k1 = (h1 ^ (h1 >> 13u)) * 1274126177u;
+  let k2 = (h2 ^ (h2 >> 13u)) * 1274126177u;
+  let k3 = (h3 ^ (h3 >> 13u)) * 1274126177u;
+
+  let b0 = (k0 ^ (k0 >> 16u)) & 15u;
+  let b1 = (k1 ^ (k1 >> 16u)) & 15u;
+  let b2 = (k2 ^ (k2 >> 16u)) & 15u;
+  let b3 = (k3 ^ (k3 >> 16u)) & 15u;
+
+  let u0 = select(x0.y, x0.x, b0 < 8u);
+  let v0 = select(select(x0.z, x0.x, b0 == 12u || b0 == 14u), x0.y, b0 < 4u);
+  let d0 = select(u0, -u0, (b0 & 1u) != 0u) + select(v0, -v0, (b0 & 2u) != 0u);
+
+  let u1 = select(x1.y, x1.x, b1 < 8u);
+  let v1 = select(select(x1.z, x1.x, b1 == 12u || b1 == 14u), x1.y, b1 < 4u);
+  let d1 = select(u1, -u1, (b1 & 1u) != 0u) + select(v1, -v1, (b1 & 2u) != 0u);
+
+  let u2 = select(x2.y, x2.x, b2 < 8u);
+  let v2 = select(select(x2.z, x2.x, b2 == 12u || b2 == 14u), x2.y, b2 < 4u);
+  let d2 = select(u2, -u2, (b2 & 1u) != 0u) + select(v2, -v2, (b2 & 2u) != 0u);
+
+  let u3 = select(x3.y, x3.x, b3 < 8u);
+  let v3 = select(select(x3.z, x3.x, b3 == 12u || b3 == 14u), x3.y, b3 < 4u);
+  let d3 = select(u3, -u3, (b3 & 1u) != 0u) + select(v3, -v3, (b3 & 2u) != 0u);
+
+  let m = max(vec4<f32>(0.6) - vec4<f32>(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), vec4<f32>(0.0));
+  let m2 = m * m;
+  let m4 = m2 * m2;
+  return dot(m4, vec4<f32>(d0, d1, d2, d3)) * 32.0;
+}
+`))
+
+/**
+ * Exact FP32 GLSL ES 3.00 twin of `simplex3F16` (`src/core/shaderF16.ts`) with explicit `highp`
+ * unsigned integer hashes so WebGL 2 (including mobile GPUs where fragment `uint` defaults to
+ * 16-bit `mediump`) draws the exact same ice cracks as WebGPU (#1243).
+ */
+const simplex3F32Glsl = glslFn(compact(`
+float simplex3F32(vec3 p) {
+  float s = (p.x + p.y + p.z) * 0.33333334;
+  vec3 i = floor(p + vec3(s));
+  float t = (i.x + i.y + i.z) * 0.16666667;
+  vec3 x0 = p - i + vec3(t);
+
+  vec3 g = step(x0.yzx, x0.xyz);
+  vec3 l = vec3(1.0) - g;
+  vec3 i1 = min(g.xyz, l.zxy);
+  vec3 i2 = max(g.xyz, l.zxy);
+
+  vec3 x1 = x0 - i1 + vec3(0.16666667);
+  vec3 x2 = x0 - i2 + vec3(0.33333333);
+  vec3 x3 = x0 - vec3(0.5);
+
+  highp uvec3 u0p = uvec3(ivec3(i));
+  highp uvec3 i1u = uvec3(ivec3(i1));
+  highp uvec3 i2u = uvec3(ivec3(i2));
+  highp uint ux = u0p.x;
+  highp uint uy = u0p.y;
+  highp uint uz = u0p.z;
+
+  highp uint h0 = (ux * 374761393u) ^ (uy * 668265263u) ^ (uz * 2147483647u);
+  highp uint h1 = ((ux + i1u.x) * 374761393u) ^ ((uy + i1u.y) * 668265263u) ^ ((uz + i1u.z) * 2147483647u);
+  highp uint h2 = ((ux + i2u.x) * 374761393u) ^ ((uy + i2u.y) * 668265263u) ^ ((uz + i2u.z) * 2147483647u);
+  highp uint h3 = ((ux + 1u) * 374761393u) ^ ((uy + 1u) * 668265263u) ^ ((uz + 1u) * 2147483647u);
+
+  highp uint k0 = (h0 ^ (h0 >> 13u)) * 1274126177u;
+  highp uint k1 = (h1 ^ (h1 >> 13u)) * 1274126177u;
+  highp uint k2 = (h2 ^ (h2 >> 13u)) * 1274126177u;
+  highp uint k3 = (h3 ^ (h3 >> 13u)) * 1274126177u;
+
+  highp uint b0 = (k0 ^ (k0 >> 16u)) & 15u;
+  highp uint b1 = (k1 ^ (k1 >> 16u)) & 15u;
+  highp uint b2 = (k2 ^ (k2 >> 16u)) & 15u;
+  highp uint b3 = (k3 ^ (k3 >> 16u)) & 15u;
+
+  float u0 = b0 < 8u ? x0.x : x0.y;
+  float v0 = b0 < 4u ? x0.y : (b0 == 12u || b0 == 14u ? x0.x : x0.z);
+  float d0 = ((b0 & 1u) != 0u ? -u0 : u0) + ((b0 & 2u) != 0u ? -v0 : v0);
+
+  float u1 = b1 < 8u ? x1.x : x1.y;
+  float v1 = b1 < 4u ? x1.y : (b1 == 12u || b1 == 14u ? x1.x : x1.z);
+  float d1 = ((b1 & 1u) != 0u ? -u1 : u1) + ((b1 & 2u) != 0u ? -v1 : v1);
+
+  float u2 = b2 < 8u ? x2.x : x2.y;
+  float v2 = b2 < 4u ? x2.y : (b2 == 12u || b2 == 14u ? x2.x : x2.z);
+  float d2 = ((b2 & 1u) != 0u ? -u2 : u2) + ((b2 & 2u) != 0u ? -v2 : v2);
+
+  float u3 = b3 < 8u ? x3.x : x3.y;
+  float v3 = b3 < 4u ? x3.y : (b3 == 12u || b3 == 14u ? x3.x : x3.z);
+  float d3 = ((b3 & 1u) != 0u ? -u3 : u3) + ((b3 & 2u) != 0u ? -v3 : v3);
+
+  vec4 m = max(vec4(0.6) - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), vec4(0.0));
+  vec4 m2 = m * m;
+  vec4 m4 = m2 * m2;
+  return dot(m4, vec4(d0, d1, d2, d3)) * 32.0;
+}
+`))
+
+/**
+ * Ice-sheet noise (#1243): keeps `fastNoise3` (`simplex3F16`) on WebGPU with hardware `shader-f16`,
+ * and evaluates the exact same 3D simplex pattern in FP32 on WebGPU without `shader-f16` and on
+ * WebGL 2 so two friends on different devices see identical ice cracks. Other surfaces keep
+ * `fastNoise3`'s default fallback untouched.
+ */
+export function iceNoise3(p: N): THREE.Node<'float'> {
+  return fastNoise3(p, (v: N) =>
+    Fn((_: unknown[], builder: N) => {
+      const scaled = vec3(v).mul(ICE_NOISE_SCALE)
+      const isWgsl = typeof builder?.enableDirective === 'function' && builder.renderer?.backend?.isWebGPUBackend !== false
+      const raw = isWgsl ? simplex3F32Wgsl({ p: scaled }) : simplex3F32Glsl({ p: scaled })
+      return (raw as N).mul(ICE_NOISE_WEIGHT)
+    })(),
+  )
+}
+
 const seaIceBlendF16 = wgslFn(`
 fn seaIceBlendF16(floeMixIn: f32, scourIn: f32, ridgeIn: f32, cracksIn: f32, grainIn: f32) -> vec4<f32> {
   let oldC = vec3<f16>(${_oldC.r.toFixed(5)}h, ${_oldC.g.toFixed(5)}h, ${_oldC.b.toFixed(5)}h);
@@ -437,7 +589,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
     smoothstep(e0, e0 + 1 / invSpan, x)
   const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpan))
-  const at = (scale: number, salt: number) => fastNoise3(vec3(p.x.mul(scale), float(salt), p.y.mul(scale)))
+  const at = (scale: number, salt: number) => iceNoise3(vec3(p.x.mul(scale), float(salt), p.y.mul(scale)))
   // How far away: fine detail fades out by 160 m, before it is smaller than a pixel; evaluate per vertex.
   const near = Fn(() => {
     const out = float(0).toVar()
@@ -538,18 +690,18 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
     If(d.lessThan(6).and(strength.greaterThan(0)), () => {
       const q = shadeAt(positionWorld).xz
       const u = dot(q, vec2(...ZONE_WIND)), v = dot(q, vec2(-ZONE_WIND[1], ZONE_WIND[0]))
-      const gust = fastNoise3(vec3(u.mul(0.125), v.mul(0.36), 14.5)).toVar()
+      const gust = iceNoise3(vec3(u.mul(0.125), v.mul(0.36), 14.5)).toVar()
       // The existing grain already fades with distance. Avoid a second
       // close noise octave on phones and beyond the near detail range.
       const fleck = grain.mul(13).toVar()
       if (!mobile) If(near.greaterThan(0), () => {
-        fleck.addAssign(fastNoise3(vec3(q.mul(5.3), 31.7)).mul(near).mul(0.38))
+        fleck.addAssign(iceNoise3(vec3(q.mul(5.3), 31.7)).mul(near).mul(0.38))
       })
       // Long wind streaks survive the loss of near grain in the orbit view.
       // Break the edge over tens of metres, independently of the bank slope.
       const tongue = float(0).toVar()
       If(isClipmap.lessThan(0.5), () => {
-        const drift = fastNoise3(vec3(u.mul(0.043), v.mul(0.118), 68.7))
+        const drift = iceNoise3(vec3(u.mul(0.043), v.mul(0.118), 68.7))
         tongue.assign(smoothstep(-0.32, 0.38, drift.add(shore.y.mul(0.26))))
       })
       const width = shore.y.mul(3.3).add(gust.mul(5.2)).add(fleck.mul(1.7)).add(1.3)
