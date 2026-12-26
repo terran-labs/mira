@@ -34,6 +34,7 @@ import { curveStateNode, curveWorldOffset } from '../curve'
 import { flashSwitches } from '../../core/flashSwitches'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { AirSample, FogLayers } from './fog'
+import { isMireWorld } from './mireSporeVeil'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -91,6 +92,7 @@ export class AirVolume {
   readonly target: THREE.RenderTarget
   private readonly quad: THREE.QuadMesh
   private readonly material = new THREE.NodeMaterial()
+  private marshMistInGraph = isMireWorld()
   private readonly trigger: AirVolumeNode
   private readonly atlas: N
   /** The camera and render frame the atlas was last filled for. */
@@ -172,6 +174,15 @@ export class AirVolume {
   /** Fill the atlas for `camera`, once per frame and camera; called by the readers' trigger node. */
   fill(renderer: THREE.WebGPURenderer | null, camera: THREE.Camera | null, frame: number, force = false): void {
     if (this.disposed || !renderer || !camera) return
+    // This quad lives outside the scene. Travel invalidates the scene's materials
+    // but the vehicles and props still read this atlas through the same texture.
+    const marsh = isMireWorld()
+    if (marsh !== this.marshMistInGraph) {
+      this.marshMistInGraph = marsh
+      this.material.fragmentNode = this.fillGraph()
+      this.material.needsUpdate = true
+      this.filledCamera = null
+    }
     if (!force && frame === this.filledFrame && camera === this.filledCamera
       && this.filledView.equals(camera.matrixWorldInverse) && sameProjection(this.filledProjection, camera.projectionMatrix)) return
     this.filledFrame = frame; this.filledCamera = camera

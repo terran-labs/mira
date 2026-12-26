@@ -74,6 +74,11 @@ function resolveLook(look?: unknown): number {
   return Math.round(Number(cachedLookParam?.value ?? -1))
 }
 
+/** Select the graph by biome. The live veil switch can change without a rebuild. */
+export function isMireWorld(): boolean {
+  return resolveLook() === MIRE_LOOK
+}
+
 /** True strictly on Mire (`terrain.look === 8`) when `weather.mireSporeVeil` is enabled. */
 export function mireSporeVeilActive(look?: unknown): boolean {
   return resolveLook(look) === MIRE_LOOK && mireSporeVeil.value > 0
