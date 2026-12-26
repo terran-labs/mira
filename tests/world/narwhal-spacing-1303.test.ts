@@ -30,6 +30,8 @@ function swimmer(batch: FaunaBatch, palette: ReturnType<typeof materials>, scale
   for (const blade of root.getObjectsByProperty('name', 'blade')) {
     const s = Math.sign(blade.position.z), side = s < 0 ? 'left' : 'right'
     for (const sample of [ball(blade, .05), ball(blade, .035, -.11, .02, s * .14),
+      ball(blade.parent!, .05, -.179, -.095, s * .292), ball(blade, .027, -.039, .038, s * .166),
+      ball(tail, .027, -.27, .017 - s * .051, s * .539), ball(tail, .031, -.115, .014 - s * .045, s * .492),
       ball(tail, .04, -.056, .007 - s * .012, s * .245), ball(tail, .025, -.15, .014 - s * .04, s * .42)]) {
       sample.name = side + (sample.bone === blade ? ' flipper (blade)' : ' fluke (stock6)')
       balls.push(sample)
@@ -95,7 +97,8 @@ it('keeps the narwhal family apart through a day of turns, breaths, greetings an
       const day = effectiveDayLength(), active = new Set<number>()
       const deepWater = (x: number, z: number) => leadDepthAt(leads, world, x, z, data.cell) > 3.5
       let visited = false
-      for (let dt = 0; dt < day; dt += step) {
+      let elapsed = 30
+      for (let dt = 0; dt < day;) {
         const t = 1_800_000_000 + dt
         for (const [m, a] of family.entries()) narwhalAt(pod, m, leads, world, data.cell, t, a.body, a.pose)
         const car = parked && parkedVisitor(family, data.size)
@@ -103,7 +106,7 @@ it('keeps the narwhal family apart through a day of turns, breaths, greetings an
           if (car) {
             const { body, pose, notice } = animal
             const { x, z, yaw } = body
-            approach(notice, x, z, yaw, m === car.m ? car : undefined, deepWater, dt ? step : 30)
+            approach(notice, x, z, yaw, m === car.m ? car : undefined, deepWater, elapsed)
             narwhalVisit(pod, m, t, body, pose, notice)
             if (body.act === 'look' && (body.yaw !== yaw || pose.headYaw !== 0)) visited = true
           }
@@ -118,6 +121,11 @@ it('keeps the narwhal family apart through a day of turns, breaths, greetings an
               `${j} ${other.body.act} ${hit[0]} meets ${m} ${animal.body.act} ${hit[1]}`)
           }
         }
+        // The tip of a fluke passes a flipper in less than a quarter
+        // second when the pod fans out for the greeting and closes again.
+        const round = (t + pod.offset) % pod.period - pod.out
+        elapsed = Math.min(Math.abs(round), Math.abs(round - pod.rest)) < 5 ? step / 8 : step
+        dt += elapsed
       }
       if (parked) expect(visited, 'The parked visitor never drew a look').toBe(true)
     }

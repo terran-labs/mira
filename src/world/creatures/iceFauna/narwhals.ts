@@ -817,7 +817,10 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
       // tusk can the mother turn back across its former line.
       const spread = ease(inRest / 4.5), lift = ease((inRest - 4) / 4)
       const past = along * (spread - resting)
-      const wide = m === 0 ? pod.hand * (watch + ADULT_GAP + aside) * (lift - resting) : 0
+      // As the mother's flukes pass the third adult's flipper, use a
+      // handspan of the space the outer adult has already opened.
+      const wide = m === 0 ? pod.hand * (watch + ADULT_GAP + aside) * (lift - resting)
+        : m === 2 ? pod.hand * .6 * spread * (1 - spread) : 0
       x += gather.hx * past - gather.hz * wide + (gather.x + dx - x) * resting
       z += gather.hz * past + gather.hx * wide + (gather.z + dz - z) * resting
     } else {

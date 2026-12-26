@@ -20,18 +20,29 @@ interface Chart {
 }
 const charts = new WeakMap<WhaleSharkPlan, Chart>()
 
-// Four overlapping discs from the narrowing body to the broad nose. The small
-// reserve either side covers the movement between consecutive soundings.
-function cross(a: Body, b: Body, dx: number, dz: number): boolean {
-  const width = .18 * (a.length + b.length) + .6
-  for (let i = -1; i <= 2; i++) {
-    const x = dx - i * .21 * a.length * a.fx, z = dz - i * .21 * a.length * a.fz
-    for (let j = -1; j <= 2; j++) {
-      const sx = x + j * .21 * b.length * b.fx, sz = z + j * .21 * b.length * b.fz
-      if (sx * sx + sz * sz < width * width) return true
+// Distances from the middle, half-width, height above and below, all in
+// body lengths. Allow for roll at the pectorals and pitch at the crescent
+// tail. The longer tip points up, so which shark passes under matters.
+const sections = [
+  [.37, .19, .12, .115],
+  [.115, .245, .19, .125],
+  [-.155, .15, .12, .11],
+  [-.36, .14, .10, .10],
+  [-.54, .18, .33, .21],
+] as const
+
+function crossingGap(a: Body, b: Body, dx: number, dz: number, reverse: boolean): number {
+  let gap = 0
+  for (const [u, r, up, down] of sections) {
+    const x = dx - u * a.length * a.fx, z = dz - u * a.length * a.fz
+    for (const [v, s, high, low] of sections) {
+      const sx = x + v * b.length * b.fx, sz = z + v * b.length * b.fz
+      const width = r * a.length + s * b.length + .6
+      if (sx * sx + sz * sz >= width * width) continue
+      gap = Math.max(gap, (reverse ? up : down) * a.length + (reverse ? low : high) * b.length + .25)
     }
   }
-  return false
+  return gap
 }
 
 // Whole room seconds, never the previous display frame. A late arrival can
@@ -51,11 +62,12 @@ function sounding(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample)
       const b = { p, length, bed: bed + .12 * length + BED_CLEARANCE * .25, fx: speed > .1 ? x / speed : p.fx, fz: speed > .1 ? z / speed : p.fz }
       for (let j = 0; j < bodies.length; j++) {
         const a = bodies[j], dx = wrapDelta(a.p.x, p.x, size), dz = wrapDelta(a.p.z, p.z, size)
-        const reach = .61 * (length + a.length) + .6
-        if (dx * dx + dz * dz > reach * reach || !cross(a, b, dx, dz)) continue
+        const reach = .72 * (length + a.length) + .6
+        if (dx * dx + dz * dz > reach * reach) continue
         // Fixed precedence keeps the same animal below all the way through
         // the encounter. Leave a launching adult its way to the surface.
-        const gap = .125 * (a.length + length) + .25
+        const gap = crossingGap(a, b, dx, dz, p.mood === 'breach')
+        if (!gap) continue
         if (p.mood === 'breach') crossings.push({ upper: bodies.length, lower: j, gap })
         else crossings.push({ upper: j, lower: bodies.length, gap })
       }
@@ -81,15 +93,15 @@ function dive(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample): Fl
     limit[i] = Infinity
   }
   // Hold the crossing for two seconds on either side, then ease back over
-  // four. Resolve earlier swimmers first so three abreast also have room.
+  // seven. Resolve earlier swimmers first so three abreast also have room.
   const requests: { upper: number; required: number; weight: number }[][] = []
-  for (let d = -5; d <= 5; d++) {
-    const u = Math.min(1, (6 - Math.abs(d)) / 4)
+  for (let d = -8; d <= 8; d++) {
+    const u = Math.min(1, (9 - Math.abs(d)) / 7)
     const w = u * u * (3 - 2 * u)
     const here = sounding(plan, chart, t + d, sample)
     // The whole spline span must fit over a shelf. Start levelling off
     // before a shallower cell instead of clipping a dive at its boundary.
-    if (Math.abs(d) <= 2) for (let i = 0; i < bodies.length; i++) {
+    if (Math.abs(d) <= 3) for (let i = 0; i < bodies.length; i++) {
       const space = bodies[i].p.y - here.bodies[i].bed
       limit[i] = Math.min(limit[i], Math.max(0, space - .25))
     }
@@ -133,8 +145,16 @@ export function passingDepth(plan: WhaleSharkPlan, fi: number, mi: number, t: nu
     charts.set(plan, chart = { index, samples: new Map(), dives: new Map() })
   }
   const i = chart.index[fi] + mi, k = Math.floor(t), u = t - k, v = 1 - u
-  return (v ** 3 * dive(plan, chart, k - 1, sample)[i]
-    + (4 - 6 * u * u + 3 * u ** 3) * dive(plan, chart, k, sample)[i]
-    + (4 - 6 * v * v + 3 * v ** 3) * dive(plan, chart, k + 1, sample)[i]
-    + u ** 3 * dive(plan, chart, k + 2, sample)[i]) / 6
+  // Average each knot with its neighbours. This also eases a third
+  // swimmer down when the two above are already passing each other.
+  let prev = dive(plan, chart, k - 2, sample)[i], cur = dive(plan, chart, k - 1, sample)[i]
+  let sum = 0
+  for (let j = 0; j < 4; j++) {
+    const next = dive(plan, chart, k + j, sample)[i]
+    const w = j === 0 ? v ** 3 : j === 1 ? 4 - 6 * u * u + 3 * u ** 3 : j === 2 ? 4 - 6 * v * v + 3 * v ** 3 : u ** 3
+    sum += w * (prev + cur + next)
+    prev = cur
+    cur = next
+  }
+  return sum / 18
 }
