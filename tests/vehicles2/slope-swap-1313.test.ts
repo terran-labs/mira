@@ -1,0 +1,73 @@
+import * as T from 'three/webgpu'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { Materialize } from '../../src/vehicles/effects/Materialize'
+import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
+import { Rey } from '../../src/vehicles/rey/Rey'
+import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
+import { harness } from './harness'
+
+beforeAll(initPhysics)
+
+function bank(degrees: number) {
+  const { world, game, terrain, step } = harness(9.81, false)
+  const slope = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), degrees * Math.PI / 180)
+  const normal = new T.Vector3(0, 1, 0).applyQuaternion(slope)
+  terrain.heightAt = x => -x * normal.x / normal.y
+  terrain.normalAt = (_x, _z, out) => out.copy(normal)
+  world.createCollider(RAPIER.ColliderDesc.cuboid(300, .5, 300).setRotation(slope)
+    .setTranslation(-normal.x / 2, -normal.y / 2, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  world.step()
+  Object.assign(game, { add() {}, remove() {} })
+  const rey = new Rey(game, terrain, new T.Vector3(0, 1, 0))
+  rey.isLocal = true
+  const slot = new PlayerSlot(rey)
+  const swapper = createVehicleSwapper(game, terrain, slot, () => () => {})
+  const materialize = new Materialize(game, terrain)
+  const presentation = { wasHeld: false, materialize, isHeld: v => materialize.isHeld(v), permitted: () => true } satisfies
+    NonNullable<Parameters<typeof swapper.swap>[3]>
+  function stand(heading: number) {
+    swapper.swap('rey')
+    rey.teleport(new T.Vector3(0, 1, 0), heading)
+    step(rey, 50)
+    expect(rey.wheelsGrounded).toBeGreaterThan(0)
+    return capturePlayerSwap(rey, world)
+  }
+  function dispose() {
+    materialize.dispose()
+    swapper.dispose()
+    slot.current.dispose()
+    world.free()
+  }
+  return { world, terrain, normal, step, stand, rey, swapper, materialize, presentation, dispose }
+}
+
+describe('switching from Rey on a bank (#1313)', () => {
+  it.each([10, 15, 20, 22, 25])('keeps the Omega on its wheels at %i degrees in every compass direction', degrees => {
+    const b = bank(degrees)
+    try {
+      const results = []
+      for (let i = 0; i < 8; i++) {
+        const pose = b.stand(i * Math.PI / 4)
+        const truck = b.swapper.swap('omega', 0, pose, b.presentation)
+        const up = new T.Vector3(0, 1, 0).applyQuaternion(truck.body.rotation())
+        let minUp = up.y
+        // Check every step. Automatic recovery hides a rollover if only the final pose is tested.
+        for (let k = 0; k < 6.24 / FIXED_DT; k++) {
+          b.materialize.fixedUpdate(FIXED_DT)
+          b.step(truck)
+          b.materialize.postPhysics()
+          const { x, z } = truck.body.rotation()
+          minUp = Math.min(minUp, 1 - 2 * (x * x + z * z))
+        }
+        results.push({ i, rest: pose.atRest, tilt: Math.acos(minUp) * 180 / Math.PI, dot: up.dot(b.normal), contacts: truck.wheelsGrounded })
+      }
+      console.log(JSON.stringify({degrees,results}))
+      for (const r of results) {
+        expect(r.tilt).toBeLessThan(90)
+        expect(r.dot).toBeCloseTo(1, 5)
+        expect(r.contacts).toBeGreaterThan(0)
+      }
+    } finally { b.dispose() }
+  })
+})
