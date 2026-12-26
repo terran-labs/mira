@@ -826,8 +826,8 @@ export function cloudVolumeStrata(
       const place01 = horizontal.mul(invTileSize).toVar()
       const weather = weatherNode.sample(place01.add(0.5)).level(float(0)).toVar()
       If(mireExtras.x.greaterThan(0.001), () => {
-        weather.g.assign(mix(weather.g, float(0.06), mireExtras.x))
-        weather.r.assign(smoothstep(0.12, 0.88, weather.r))
+        weather.g.assign(mix(weather.g, float(0.14), mireExtras.x))
+        weather.r.assign(smoothstep(0.30, 0.78, weather.r))
       })
       const sampleAfterColumn = (need: N, w: N, hb: N, kind: N, sheet: N, tower: N) => {
         const moved = vec2(0, 0).toVar()
@@ -852,7 +852,7 @@ export function cloudVolumeStrata(
           placeXZ.assign(vec2(sx, sy))
           upward.mulAssign(mireMorph.x)
           const bandWave = sin(hb.mul(Math.PI * 2).mul(mireMorph.z).add(sx.mul(1.8))).mul(0.5).add(0.5)
-          needUse.addAssign(float(1).sub(bandWave).mul(0.135))
+          needUse.addAssign(float(1).sub(bandWave).mul(0.16))
         })
         const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y).toVar()
         const shape = shapeNode.sample(place).level(float(0)).toVar()
@@ -1287,19 +1287,19 @@ export function cloudVolumeStrata(
               If(mireMorph.w.greaterThan(0.001), () => {
                 // Deepen brooding storm-stratus undersides on optically thick cloud cores during daytime
                 // while easing back gently at night so night clouds stay mysterious and legible.
-                const thickCore = smoothstep(0.05, 0.38, rho).toVar()
+                const thickCore = smoothstep(0.015, 0.14, rho).toVar()
                 const underSide = lower.mul(0.75).add(0.25)
-                const bellyDark = thickCore.mul(underSide).mul(mireMorph.w).mul(0.84).mul(float(1).sub(deckNight.mul(0.68))).toVar()
+                const bellyDark = thickCore.mul(underSide).mul(mireMorph.w).mul(0.86).mul(float(1).sub(deckNight.mul(0.78))).toVar()
                 ambient.mulAssign(float(1).sub(bellyDark))
-                directLight.mulAssign(float(1).sub(bellyDark.mul(0.82)))
+                directLight.mulAssign(float(1).sub(bellyDark.mul(0.85)))
               })
               const illumination = ambient.add(directLight).mul(albedo).add(starAdd).toVar()
               If(mireRift.w.greaterThan(0.001), () => {
                 // Crisp backlit rim glow strictly on thin cloud breaks & low horizon rifts (never washes out thick cores).
-                const thinEdge = smoothstep(0.012, 0.13, rho).mul(float(1).sub(smoothstep(0.13, 0.36, rho)))
-                const lowSky = invHermite(direction.y, 0.01, 1 / 0.48)
+                const thinEdge = smoothstep(0.008, 0.08, rho).mul(float(1).sub(smoothstep(0.08, 0.22, rho)))
+                const lowSky = invHermite(direction.y, 0.01, 1 / 0.52)
                 const riftLuma = max(dot(horizon, vec3(0.2126, 0.7152, 0.0722)).add(dot(deckSun, vec3(0.2126, 0.7152, 0.0722)).mul(0.08)), float(0.04))
-                illumination.addAssign(mireRift.xyz.mul(mireRift.w).mul(thinEdge).mul(lowSky.mul(0.75).add(0.25)).mul(riftLuma).mul(0.72))
+                illumination.addAssign(mireRift.xyz.mul(mireRift.w).mul(thinEdge).mul(lowSky.mul(0.75).add(0.25)).mul(riftLuma).mul(0.88))
               })
               const alpha = float(1).sub(exp(rho.mul(stepHere).mul(-EXTINCTION))).toVar()
               const shaded = illumination.toVar()
@@ -1326,6 +1326,12 @@ export function cloudVolumeStrata(
             const deckAlpha = float(1).sub(transmission.clamp(0, 1))
             const bellyShade = smoothstep(0.26, 0.62, deckAlpha).mul(backlit)
             radiance.mulAssign(float(1).sub(bellyShade.mul(0.55)))
+          })
+          If(mireMorph.w.greaterThan(0.001), () => {
+            // Bold daytime storm-belly contrast on optically thick cloud cores while keeping thin sunlit rims luminous (#1321).
+            const deckAlpha = float(1).sub(transmission.clamp(0, 1)).toVar()
+            const thickBelly = smoothstep(0.24, 0.78, deckAlpha).mul(mireMorph.w).mul(float(1).sub(deckNight.mul(0.82)))
+            radiance.mulAssign(float(1).sub(thickBelly.mul(0.66)))
           })
           If(glacialDaylight.greaterThan(0.001), () => {
             const deckAlpha = float(1).sub(transmission.clamp(0, 1)).toVar()
