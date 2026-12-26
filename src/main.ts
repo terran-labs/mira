@@ -971,7 +971,7 @@ async function main(): Promise<void> {
       game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room },
       saved: sessionSnapshot, network: connection,
       canSave: () => shell.playing && !shell.transitioning,
-      entrySearch: lobbyAddress.playURL().search,
+      entrySearch: () => lobbyAddress.playURL().search,
     }), 'Session resume')
   }
   let preparedArrival = false
@@ -1033,7 +1033,7 @@ async function main(): Promise<void> {
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
     })
-    sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
+    sessionResume?.resetForWorldSwitch(() => lobbyAddress.playURL().search)
     return true
   }
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
