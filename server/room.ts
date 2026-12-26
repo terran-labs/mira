@@ -81,7 +81,7 @@ import {
   tileSize,
   MAX_BOTS, type BotVehicleKind, type WireVehicleKind,
   CLOSE_REPLACED,
-  cleanDropReport,
+  cleanDropReport, MAX_PARAM_BATCH,
   cleanHornHz,
   cleanHornMs,
   HORN_HOLD_MS,
@@ -237,6 +237,20 @@ interface Player {
   shareLocation?: boolean
   /** Explicit local driving state, independent of hidden-tab heartbeats. */
   raceDriving: boolean
+  /**
+   * The client said it is not driving (race-ready, driving false): the person is in the lobby
+   * with the world still running behind it. Such a player cannot hold the hill, keep "it" or be
+   * preferred as host (#944). False until told, so a client that never says counts as playing.
+   * This is presence in play and nothing else: `info.play` is the bots preference, a separate fact.
+   */
+  inLobby: boolean
+  /**
+   * Counts every change to what a wake must not forget: `info` as the player set it (vehicle,
+   * configuration, colours, trim, name, bots preference, location, role, mute) and the driving
+   * word above. A transport compares it per message and rewrites what it keeps with the socket
+   * (profileVersionOf, #946). A cheap number, so the check costs nothing on a state.
+   */
+  profileVersion: number
   /** Launch analytics: this player's session (server/analytics.ts), or null for none. */
   session?: SessionRecord | null
   /** Bumped when the session's pause or vehicle changes, for a transport keeping a copy. */
@@ -318,6 +332,14 @@ const FORBIDDEN_PARAM_IDS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const MAX_STATES_PER_SECOND = 70
 const MAX_JSON_PER_SECOND = 40
+/**
+ * A `params` message counts against MAX_JSON_PER_SECOND as one message for every this many
+ * settings it carries. Each accepted setting is still one broadcast to every player, so the
+ * charge keeps what one sender can cause near 200 settings a second (40 x 5): a full batch of
+ * MAX_PARAM_BATCH costs 20, and a pasted world of 80 settings costs 16 where it used to need
+ * 80 messages and lose half (#967).
+ */
+const PARAM_BATCH_PER_JSON = 5
 /** A player whose state is older than this cannot ram or be rammed (the original's isResponding). */
 const RESPONDING_MS = 1500
 /** The least time between two relayed charge aims from one vehicle (the sender paces itself at 150 ms). */
@@ -816,7 +838,9 @@ export class Room {
         break
       case 'race-ready':
         if (typeof msg.driving === 'boolean') {
+          if (player.raceDriving !== msg.driving || player.inLobby === msg.driving) player.profileVersion++
           player.raceDriving = msg.driving
+          player.inLobby = !msg.driving
           if (!msg.driving) this.withdrawRace(player.info.id)
         }
         break
@@ -832,6 +856,9 @@ export class Room {
         break
       case 'param':
         this.onParam(player, msg.id, msg.value)
+        break
+      case 'params':
+        this.onParams(player, msg.values)
         break
       case 'fire': {
         const actor = this.gearActor(player, msg.bot)
@@ -1294,6 +1321,19 @@ export class Room {
     return p ? this.isPaused(p) : false
   }
 
+  /**
+   * What a transport keeps with the socket beside `info` so a wake forgets nothing the player
+   * changed since hello (#946): a version that moves whenever `info` or the driving word does,
+   * and that word itself (undefined until the client has said either way). -1 for no player.
+   */
+  profileVersionOf(peer: Peer): number {
+    return this.players.get(peer)?.profileVersion ?? -1
+  }
+  drivingOf(peer: Peer): boolean | undefined {
+    const p = this.players.get(peer)
+    return !p ? undefined : p.raceDriving ? true : p.inLobby ? false : undefined
+  }
+
   /** Base64-encoded last binary vehicle state for hibernation recovery (adopt). */
   stateOf(peer: Peer): string | undefined {
     const p = this.players.get(peer)
@@ -1429,7 +1469,7 @@ export class Room {
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
   adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
     wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null,
-    caps?: { alpineRelief4?: boolean; terrainRevision?: number }): void {
+    caps?: { alpineRelief4?: boolean; terrainRevision?: number }, driving?: boolean, infoCurrent = false): void {
     this.peerChannels.set(peer, channel)
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
@@ -1451,6 +1491,22 @@ export class Room {
         held.lastStateAt = this.now()
       }
       held.droppedAt = undefined
+      // The socket's copy is written with the very message that changed it; the roster only at
+      // the room's next save. What the player set themselves comes from the socket (#946), but
+      // only from a socket known to be kept current (`infoCurrent`: its attachment carries a
+      // profile version). One written before that was kept is as old as the hello, and must
+      // not undo a vehicle swap the roster saved.
+      if (infoCurrent) {
+        held.info.kind = cleanKind(info.kind) ?? held.info.kind
+        const heldVcfg = vcfgOf(info.vcfg).vcfg
+        if (heldVcfg) held.info.vcfg = heldVcfg; else delete held.info.vcfg
+        held.info.colors = cleanColors(info.colors) ?? held.info.colors
+        const heldTrim = cleanTrim(info.trim)
+        if (heldTrim) held.info.trim = heldTrim; else delete held.info.trim
+        if (this.nameAllowed(info.name, held.info.role)) held.info.name = info.name
+        if (info.play === false) held.info.play = false; else delete held.info.play
+      }
+      if (driving !== undefined) { held.raceDriving = driving; held.inLobby = !driving }
       const kept = cleanSession(session)
       if (kept) held.session = kept
       else if (held.session) sessionPaused(held.session, this.now(), this.isPaused(held))
@@ -1471,6 +1527,8 @@ export class Room {
     player.token = isToken(token) ? token : null
     player.page = isToken(page) ? page : null
     player.pausedBefore = paused === true
+    // Said before the sleep and kept with the socket: the client says it again only on a change.
+    if (driving !== undefined) { player.raceDriving = driving; player.inLobby = !driving }
     if (adoptedState) {
       player.lastState = adoptedState
       player.lastStateAt = this.now()
@@ -1607,6 +1665,7 @@ export class Room {
       }
       if (msg.play === false) player.info.play = false
       else delete player.info.play
+      player.profileVersion++
       player.page = page
       if (role !== player.info.role || !this.nameAllowed(player.info.name, role)) {
         player.info.role = role
@@ -1668,6 +1727,32 @@ export class Room {
       }
       this.vacant = false
       if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
+    } else if (bringsWorld && incoming && !namedSierra && this.establishedWorld && currentVersion > 0) {
+      // A versioned Alpine room keeps its own ground, so the block above is skipped whole. But
+      // the first player into it still brings everything that is not ground, as on every other
+      // planet: an idle reset put gravity, sea, sky, weather and game settings at their defaults,
+      // and a host returning from a slow reload offers theirs back (#973). The seed, the
+      // terrain settings and the name stay the room's.
+      const prevValues = this.players.size > 0 ? new Map(this.values) : null
+      let changed = false
+      for (const id in incoming) {
+        if (!Object.hasOwn(incoming, id) || TERRAIN_PARAM_IDS.has(id) || id === 'world.nameSeed' || !acceptsIncoming(id)) continue
+        if (id === voiceOn.def.id && this.players.size > 0) continue
+        const value = incoming[id]
+        if (id === gameMode.def.id && msg.modes !== 2 && value === MODE_TAG) continue
+        const before = this.values.get(id)
+        this.storeParam(id, value)
+        if (this.values.get(id) !== before) changed = true
+      }
+      if (changed) {
+        const mode = this.paramNumber(gameMode.def)
+        if (mode !== this.mode) {
+          this.mode = mode
+          this.resetRound()
+          logEvent('mode', { room: this.tag, mode, by: 0, via: 'join' })
+        }
+        if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
+      }
     }
     if (keepTerrain) this.vacant = false
     this.establishedWorld = true
@@ -1746,6 +1831,7 @@ export class Room {
       race: this.raceView(),
       botRams: true,
       chargeAim: true,
+      paramBatch: true,
       horn: true,
       tunes: true,
       creatures: this.liveCreatures(),
@@ -2109,6 +2195,7 @@ export class Room {
     player.info.name = n
     if (mayPlay) delete player.info.play
     else player.info.play = false
+    player.profileVersion++
     this.broadcast({ type: 'profile', player: player.info })
   }
 
@@ -2132,6 +2219,25 @@ export class Room {
     // A race in progress shows the new name too.
     for (const p of this.race?.participants ?? []) if (p.id === player.info.id) p.name = name
     return name
+  }
+
+  /**
+   * Several settings from one action, each handled exactly as a `param` and in order: the
+   * same checks, the same snap back for one that is refused, the same broadcast. The room is
+   * saved once at the end, not once per setting. Anything past MAX_PARAM_BATCH is not taken;
+   * a current client never sends more in one message.
+   */
+  private onParams(player: Player, values: unknown): void {
+    if (!values || typeof values !== 'object' || Array.isArray(values)) return
+    const entries = Object.entries(values as Record<string, unknown>).slice(0, MAX_PARAM_BATCH)
+    player.jsonCount += Math.floor(Math.max(0, entries.length - 1) / PARAM_BATCH_PER_JSON)
+    this.persistHeld = true
+    try {
+      for (const [id, raw] of entries) this.onParam(player, id, raw)
+    } finally {
+      this.persistHeld = false
+      if (this.persistDue) this.persist()
+    }
   }
 
   private onParam(player: Player, id: unknown, raw: unknown): void {
@@ -2272,7 +2378,7 @@ export class Room {
       const st = p.lastState
       const fresh = now - p.lastStateAt <= (p.info.bot ? BOT_EXPIRY_MS : HILL_FRESH_MS)
       const counts = !p.info.bot || (st !== null && Math.hypot(...st.v) > BOT_CONTEST_SPEED)
-      if (!p.heldUntil && p.info.play !== false && st && fresh && !st.paused && !k.out[p.info.id] && inZone(zone, st.p, this.wrapSize()) && counts) inside.push(p)
+      if (!p.heldUntil && !p.inLobby && st && fresh && !st.paused && !k.out[p.info.id] && inZone(zone, st.p, this.wrapSize()) && counts) inside.push(p)
     }
     const holder = inside.length === 1 && !inside[0].info.bot ? inside[0].info.id : 0
     const contested = inside.length >= 2
@@ -3022,6 +3128,7 @@ export class Room {
     player.shareLocation = share
     delete player.info.country; delete player.info.region
     if (share) Object.assign(player.info, locationOf(this.geo.get(peer)))
+    player.profileVersion++
     this.broadcast({ type: 'profile', player: player.info })
     this.persist()
   }
@@ -3043,6 +3150,7 @@ export class Room {
     if (!target || typeof muted !== 'boolean' || !canModerate(this.moderator(actor), this.moderator(target), this.kind()).ok) return
     if (Boolean(target.info.muted) === muted) return
     if (muted) target.info.muted = true; else delete target.info.muted
+    target.profileVersion++
     for (const key of this.mutedKeys(target)) {
       if (muted) {
         this.roomMuted.delete(key)
@@ -3289,7 +3397,7 @@ export class Room {
     const now = this.now()
     return {
       info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, portals: [null, null], lastPortalAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
-      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
+      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, inLobby: false, profileVersion: 0, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
     }
   }
 
@@ -3298,24 +3406,34 @@ export class Room {
   // -------------------------------------------------------------------------------------
 
   private nextHost(now: number): Player | undefined {
-    for (const p of this.players.values()) if (this.isActive(p, now)) return p
-    for (const p of this.players.values()) if (!p.heldUntil && p.info.play !== false) return p
+    for (const p of this.players.values()) if (this.inPlay(p, now)) return p
+    for (const p of this.players.values()) if (!p.heldUntil && !p.inLobby) return p
     for (const p of this.players.values()) if (!p.heldUntil) return p
     return this.players.values().next().value as Player | undefined
   }
 
   private nextItHolder(now: number): number {
-    for (const p of this.players.values()) if (this.isActive(p, now)) return p.info.id
-    for (const p of this.players.values()) if (!p.heldUntil && p.info.play !== false) return p.info.id
+    for (const p of this.players.values()) if (this.inPlay(p, now)) return p.info.id
+    for (const p of this.players.values()) if (!p.heldUntil && !p.inLobby) return p.info.id
     const first = this.players.values().next().value as Player | undefined
     return first ? first.info.id : 0
   }
 
+  /**
+   * Connected, not paused and heard from lately. This is what keeps a room's world alive
+   * (tickIdle): a person in the lobby of a running world still counts, and so does one who
+   * told the bots to leave them alone (#944: `info.play` is never read as absence).
+   */
   private isActive(p: Player, now: number): boolean {
-    if (p.heldUntil || p.info.play === false) return false
+    if (p.heldUntil) return false
     if (p.lastState?.paused) return false
     if (now - p.joinedAt < JOIN_GRACE_MS) return true
     return Boolean(p.lastState && now - p.lastStateAt < ACTIVE_STATE_MS)
+  }
+
+  /** Active and driving, not in the lobby: who may keep "it" and is preferred as host. */
+  private inPlay(p: Player, now: number): boolean {
+    return !p.inLobby && this.isActive(p, now)
   }
 
   private anyActive(now: number): boolean {
@@ -3427,7 +3545,7 @@ export class Room {
     if (now - since <= (st.paused && st.userPaused ? HOST_USER_PAUSE_MS : HOST_AWAY_MS)) return
     let next: Player | undefined
     for (const p of this.players.values()) {
-      if (p === host || p.heldUntil || p.info.bot || p.info.play === false) continue
+      if (p === host || p.heldUntil || p.info.bot || p.inLobby) continue
       if (p.lastState && !p.lastState.paused && now - p.lastStateAt <= RESPONDING_MS) { next = p; break }
     }
     if (!next) return
@@ -3456,7 +3574,7 @@ export class Room {
       if (nextIt) this.setIt(nextIt, 'leave')
       return
     }
-    if (holder.info.bot || this.isActive(holder, now)) {
+    if (holder.info.bot || this.inPlay(holder, now)) {
       this.itAwaySince = 0
       return
     }
@@ -3464,7 +3582,7 @@ export class Room {
     if (now - this.itAwaySince < IT_ABSENT_MS) return
     // Players are kept in join order: the longest present active player takes over.
     for (const p of this.players.values()) {
-      if (p === holder || !this.isActive(p, now)) continue
+      if (p === holder || !this.inPlay(p, now)) continue
       this.itAwaySince = 0
       p.lastTag = now
       this.setIt(p.info.id, 'leave')
@@ -3472,8 +3590,22 @@ export class Room {
     }
   }
 
+  /**
+   * A private room with a person connected to it, however quiet: paused, in a background tab
+   * or in the lobby. The owner, 23 December 2026, asked whether a room should ever reset its
+   * world while a person is still connected: "Never in private rooms" (#965). A held place is
+   * not a connection, and a public room keeps its idle reset.
+   */
+  private privatelyOccupied(): boolean {
+    if (this.kind() === 'public') return false
+    for (const p of this.players.values()) if (!p.heldUntil) return true
+    return false
+  }
+
   private tickIdle(now: number): void {
-    if (this.anyActive(now)) {
+    // A connected person in a private room keeps its world exactly as an active player does,
+    // so the idle limit runs from when the last of them disconnects, never under them.
+    if (this.anyActive(now) || this.privatelyOccupied()) {
       this.activeAt = now
       this.activeLeft = false
       this.vacant = false
@@ -3482,6 +3614,11 @@ export class Room {
       return
     }
     if (this.vacant || this.createdWorld) return
+    // A place is still held for someone whose connection dropped. A hello that takes a held
+    // place back never brings a world (onHello returns before that), so resetting now would
+    // seat them in a default world they did not leave: the 15 s left reset used to run out
+    // inside the 30 s hold (#995). Wait for the holds; the reset follows once they are gone.
+    if (this.heldCount > 0) return
     const limit = this.activeLeft ? LEFT_RESET_MS : IDLE_RESET_MS
     if (now - this.activeAt >= limit) this.resetWorld('idle', 0)
   }
@@ -3827,7 +3964,13 @@ export class Room {
   /** A pause or resume not yet in storage: see PAUSE_PERSIST_MS. */
   private pauseUnsaved = false
 
+  /** While a batch of settings is applied (onParams), saves wait and happen once at its end. */
+  private persistHeld = false
+  private persistDue = false
+
   private persist(): void {
+    if (this.persistHeld) { this.persistDue = true; return }
+    this.persistDue = false
     this.activePersistedAt = this.now()
     this.pauseUnsaved = false
     this.onPersist?.(this.snapshot())
