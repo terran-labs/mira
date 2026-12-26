@@ -97,7 +97,7 @@ describe('#1327 slow, constant-rate sidereal star rotation', () => {
     checkSmooth(t0 + starDay * 100)
     checkSmooth(t0 - 1234.5)
     expect(Number.isFinite(siderealHourAt(5.25, t0, dayLen, t0 + 1e7))).toBe(true)
-    expect(siderealHourAt(Number.NaN, t0, dayLen, t0 + 10)).toBe(12)
+    expect(siderealHourAt(Number.NaN, t0, dayLen, t0 + 10)).toBeCloseTo(12 + (10 / starDay) * 24, 9)
     expect(siderealHourAt(5.25, t0, dayLen, Number.NaN)).toBe(5.25)
   })
 
