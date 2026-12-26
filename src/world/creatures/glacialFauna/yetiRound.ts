@@ -98,15 +98,11 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
   const origin = starts[0], side = across(origin)
   const front = (origin.x - hearth.x)*approach.x + (origin.z - hearth.z)*approach.z
   const lateral = Math.abs(side) > Math.abs(front)
-  const order = starts.map((_, i) => i).sort((a, b) => {
-    // A side approach shares one turn. Walkers coming around the
-    // back or from the front can instead use both sides in depth order.
-    if (lateral && Math.abs(depth[a] - depth[b]) < 1) {
-      const near = (i: number) => across(site.seats[i])*side > 0 ? 0 : 1
-      if (near(a) !== near(b)) return near(a) - near(b)
-    }
-    return depth[a] - depth[b] || a - b
-  })
+  // Fill the near side first on a bend. Otherwise someone waiting for
+  // a near seat can block the crossing walker at the gathering stop.
+  // Both front seats still wait until the crossing is clear.
+  const file = (i: number) => !lateral ? 0 : depth[i] > 3 ? 2 : across(site.seats[i]) * side > 0 ? 0 : 1
+  const order = starts.map((_, i) => i).sort((a, b) => file(a) - file(b) || depth[a] - depth[b] || a - b)
   let duration = 0, previous = -1
   for (const i of order) {
     const member = group.members[i]
@@ -156,8 +152,8 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     const divert = outsideTrack(site, member, i)
     for (const ground of [trial, { ...group, grid }]) {
       for (const side of [0, 1, -1, .5, -.5]) {
-        const turn = Math.sin(side * Math.PI / 2), along = Math.cos(side * Math.PI / 2)
-        const hx = (along * dx - turn * dz) / d, hz = (along * dz + turn * dx) / d
+        const across = Math.sin(side * Math.PI / 2), along = Math.cos(side * Math.PI / 2)
+        const hx = (along * dx - across * dz) / d, hz = (along * dz + across * dx) / d
         const path = sideTrip(ground, i, from.x, from.z, hx, hz, seat.x, seat.z)
         if (!path) continue
         const { parking, hearth } = site
@@ -171,12 +167,10 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
         // Reserve the entrance in depth order. A shorter outside path
         // cannot let a front sitter overtake the neighbour behind it.
         // Check both ordinary and parked tracks with this delay in place.
-        // On a lateral approach the far file crosses in front of the
-        // near one. Leave time to clear the width of the opening before
-        // sending a neighbour into it, including the turn round the fire.
-        const crossing = lateral && previous >= 0 && across(site.seats[previous]) * side < 0 && sideOfSeat * side > 0
-        const gap = previous < 0 ? 0 : 2 + (coatRadius(i) + coatRadius(previous) + (crossing ? 8 : 0)) /
+        const gap = previous < 0 ? 0 : 2 + (coatRadius(i) + coatRadius(previous)) /
           Math.min(into.speed, routes[previous].into.speed)
+        // A walker coming from the other side has to circle the stones
+        // before the following neighbour can turn into the same opening.
         const row = duration + gap - into.move
         let delay = Math.max(spec.lag, row)
         let latest = Math.max(delay, duration + 2)
