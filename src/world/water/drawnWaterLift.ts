@@ -7,7 +7,7 @@
  * ride it. This sums the same nodes the sea's vertices do (surface.ts, mobileSea.ts), for the vertices of
  * something light enough to lie on the water.
  */
-import { Fn, If, abs, cameraPosition, ceil, exp2, float, log2, max, mix, renderGroup, uniform, vec2 } from 'three/tsl'
+import { Fn, If, abs, cameraPosition, ceil, exp2, float, log2, max, mix, renderGroup, uniform, vec2, vec3 } from 'three/tsl'
 import * as THREE from 'three/webgpu'
 import { qualityLevel } from '../../core/quality'
 import { clipmapLayoutFor } from './clipmap'
@@ -35,16 +35,18 @@ function seaCellNode(xz: N): N {
   return seaGrid.x.mul(ring).mul(float(1).add(m.mul(m).mul(float(3).sub(m.mul(2)))))
 }
 
-/** Metres above rest at flat world `at` (vec3, its y near the water). 0 where no water is live. Inline in a Fn. */
-export const drawnWaterLift: (at: N) => N = Fn(([at]: [N]) => {
-  const out = float(0).toVar()
-  withLiveSurface(at, undefined, (surface, wet, { rest, depth, seaShare }) => {
+/**
+ * Metres above rest at flat world `xz`. 0 where no water is live. Inline in a Fn. It takes no height: the tip of a tall
+ * lotus must rise with its foot, or the flower stretches.
+ */
+export const drawnWaterLift: (xz: N) => N = Fn(([at]: [N]) => {
+  const out = float(0).toVar(), xz = vec2(at).toVar()
+  withLiveSurface(vec3(xz.x, 0, xz.y), undefined, (surface, wet, { rest, depth, seaShare }) => {
     If(wet.greaterThan(0.5), () => {
-      const xz = vec2(at.x, at.z).toVar()
       const shoal = mix(shoalNode(depth, inlandShoal), shoalNode(depth, seaShoal), seaShare)
       const detail = detailHeight(xz, seaCellNode(xz).toVar()).mul(mix(float(0.4), float(1), seaShare))
       out.assign(surface.sub(rest).add(detail.add(rippleField.rippleLift(xz).mul(seaShare)).mul(shoal)))
     })
-  })
+  }, true)
   return out
 })

@@ -255,7 +255,7 @@ export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean
   material.positionNode = Fn((_: unknown[], builder: any) => {
     const p = positionLocal.toVar()
     const wp = modelWorldMatrix.mul(vec4(p, 1.0)).xyz
-    const bob = sin(t.mul(1.25).add(wp.x.mul(0.42)).add(wp.z.mul(0.36))).mul(0.009).add(FREEBOARD).add(drawnWaterLift(wp))
+    const bob = sin(t.mul(1.25).add(wp.x.mul(0.42)).add(wp.z.mul(0.36))).mul(0.009).add(FREEBOARD).add(drawnWaterLift(wp.xz))
     const rock = cos(t.mul(1.05).add(wp.x.mul(0.52))).mul(0.014)
     p.y.addAssign(bob)
     p.x.addAssign(rock)

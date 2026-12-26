@@ -128,7 +128,7 @@ export function surface(atlas: T.Texture) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   material.positionNode = Fn((_: unknown[], builder: any) => {
     const p = positionLocal.toVar()
-    If(floats.greaterThan(.5), () => { p.y.addAssign(drawnWaterLift(modelWorldMatrix.mul(vec4(p, 1)).xyz)) })
+    If(floats.greaterThan(.5), () => { p.y.addAssign(drawnWaterLift(modelWorldMatrix.mul(vec4(p, 1)).xz)) })
     if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
     return p
   })()
