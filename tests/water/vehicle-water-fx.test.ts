@@ -24,6 +24,8 @@ import { vehicleConfigs } from '../../src/vehicles/configs'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { vehicleWetBounce } from '../../src/vehicles/wetBounce'
 import { VehicleLiquidFx, tyreFootprint, type LiquidFxSink } from '../../src/world/water/vehicleWaterFx'
+import { attachVehicleEffects, lavaHullFootprint } from '../../src/vehicles/effects'
+import type { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
 import { SpraySim, entryShape, sprayCapacity } from '../../src/world/water/spraySim'
 import { waterTyreSpray } from '../../src/world/water/spray'
 import { entryLevel } from '../../src/audio'
@@ -241,5 +243,81 @@ describe('the liquid effects never ask what kind of vehicle it is', () => {
       const src = readFileSync(file, 'utf8')
       expect(src, file).not.toMatch(/\b(?:v|vehicle|this\.vehicle|player)\??\.kind\s*(?:===|!==|==|!=)|\.kind\??\.includes\(/)
     }
+    const effectsSrc = readFileSync('src/vehicles/effects/index.ts', 'utf8')
+    expect(effectsSrc).not.toContain('LAVA_HULLS')
+    const lavaBlock = effectsSrc.slice(effectsSrc.indexOf('private lavaFire('), effectsSrc.indexOf('private stopTrails('))
+    expect(lavaBlock).not.toMatch(/\b(?:v|vehicle|this\.vehicle)\??\.kind\b|this\.buggy\b/)
   })
+
+  it('measures a true hull-sized lava fire footprint for every registered build (#982)', () => {
+    const footprints = new Map<string, ReturnType<typeof lavaHullFootprint>>()
+    for (const build of BUILDS) {
+      const h = world(0)
+      const v = createVehicle(h.game, h.terrain, build.kind, new THREE.Vector3(0, 3, 0), 0, build.config)
+      h.step(v)
+      const fp = lavaHullFootprint(v)
+      expect([fp.belly, fp.halfW, fp.halfL, fp.centerX, fp.centerF].every(Number.isFinite), build.name).toBe(true)
+      expect(fp.belly, `${build.name} belly`).toBeGreaterThan(0.5)
+      expect(fp.halfW, `${build.name} halfW`).toBeGreaterThan(0.3)
+      expect(fp.halfL, `${build.name} halfL`).toBeGreaterThan(0.3)
+      footprints.set(build.name, fp)
+    }
+    const buggy = footprints.get('buggy Standard') ?? [...footprints.entries()].find(([n]) => n.startsWith('buggy'))![1]
+    const cyberLev = [...footprints.entries()].find(([n]) => n.startsWith('cyber') && n.includes('Leviathan'))![1]
+    const omegaStd = [...footprints.entries()].find(([n]) => n.startsWith('omega') && n.includes('Standard'))![1]
+    const omegaLev = [...footprints.entries()].find(([n]) => n.startsWith('omega') && n.includes('Leviathan'))![1]
+    const rey = [...footprints.entries()].find(([n]) => n.startsWith('rey'))![1]
+    expect(cyberLev.halfL, '6x6 Cyber Leviathan exceeds 6.4 m total lava fire length').toBeGreaterThan(3.2)
+    expect(omegaStd.halfL, 'Omega Standard exceeds 4.8 m total lava fire length').toBeGreaterThan(2.4)
+    expect(omegaLev.halfL, '6x6 Omega Leviathan longer than 4x4 Omega Standard').toBeGreaterThan(omegaStd.halfL)
+    expect(buggy.halfL, 'Buggy stays compact').toBeLessThan(2.2)
+    expect(rey.halfL, 'Rey stays rider-sized').toBeLessThan(0.7)
+  }, 60_000)
+
+  it('emits lava fire around the actual body perimeter of sunk Cyber Leviathan, Omega, and Buggy (#982)', () => {
+    const targets = [
+      BUILDS.find(b => b.kind === 'buggy' && b.config === 0)!,
+      BUILDS.find(b => b.kind === 'omega' && b.config === 0)!,
+      BUILDS.find(b => b.kind === 'omega' && b.name.includes('Leviathan'))!,
+      BUILDS.find(b => b.kind === 'cyber' && b.name.includes('Leviathan'))!,
+    ]
+    for (const build of targets) {
+      const h = harness()
+      h.terrain.liquidKindAt = (() => 'lava') as never
+      h.terrain.liquidHeightAt = (() => 2) as never
+      const v = createVehicle(h.game, h.terrain, build.kind, new THREE.Vector3(0, 1.2, 0), 0, build.config)
+      h.step(v)
+      v.object.position.set(0, 1.2, 0)
+      v.object.quaternion.identity()
+      v.body.setTranslation({ x: 0, y: 1.2, z: 0 }, true)
+      v.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      const fp = lavaHullFootprint(v)
+      const systems: { update?(dt: number, alpha?: number): void; fire?: ParticleBatch; embers?: ParticleBatch; crustSparks?: ParticleBatch }[] = []
+      const fxGame = {
+        scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), renderer: { toneMappingExposure: 1 },
+        world: h.game.world,
+        add(s: typeof systems[number]) { systems.push(s); return s },
+        remove(s: typeof systems[number]) { const i = systems.indexOf(s); if (i >= 0) systems.splice(i, 1) },
+      }
+      const detach = attachVehicleEffects(fxGame as never, h.terrain, v, { local: false })
+      try {
+        const fxWorld = systems[0]!
+        for (let i = 0; i < 180; i++) fxWorld.update!(1 / 60, 1)
+        let minZ = Infinity, maxZ = -Infinity
+        for (const batch of [fxWorld.fire!, fxWorld.embers!, fxWorld.crustSparks!]) {
+          const origins = batch.mesh.geometry.getAttribute('fxOrigin')
+          const settings = batch.mesh.geometry.getAttribute('fxSettings')
+          for (let i = 0; i < origins.count; i++) {
+            if (settings.getX(i) < 0) continue
+            const z = origins.getZ(i)
+            minZ = Math.min(minZ, z)
+            maxZ = Math.max(maxZ, z)
+          }
+        }
+        expect(maxZ - minZ, `${build.name} lava fire longitudinal span`).toBeGreaterThan(fp.halfL * 2 * 0.85)
+      } finally {
+        detach()
+      }
+    }
+  }, 60_000)
 })
