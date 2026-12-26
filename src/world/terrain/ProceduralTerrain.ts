@@ -1736,7 +1736,15 @@ export class ProceduralTerrain implements Terrain {
       this.sunken.rebuild()
       this.caves.rebuild()
       this.arches.rebuild()
-      this.caverns.rebuild()
+      // A meet link can change seeds after the lobby has built its world.
+      // Keep the same entry steps here and close the iterator on a new choice.
+      const village = this.data.caverns?.some(c => c.yetiSanctuary)
+      if (village) {
+        for (const step of this.caverns.rebuildSteps()) {
+          yield step
+          if (superseded()) return
+        }
+      } else this.caverns.rebuild()
       this.glowWorms.rebuild()
       this.rtin.rebuild()
       this.buildSkyAccess()
@@ -1752,7 +1760,12 @@ export class ProceduralTerrain implements Terrain {
       this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
       this.fireFlora = undefined
-      this.refreshFauna()
+      if (village) {
+        for (const step of this.faunaSteps()) {
+          yield step
+          if (superseded()) return
+        }
+      } else this.refreshFauna()
       this.marsPebbles.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)
