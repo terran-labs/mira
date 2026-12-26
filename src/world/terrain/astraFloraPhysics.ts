@@ -63,6 +63,9 @@ export interface SpringPlantSite {
   /** Horizontal reach / wake bounding radius (m). */
   radius: number
   wood?: HardShape
+  /** A compressible stem with a firm, planted heart. */
+  bow?: boolean
+  motion?: (lean?: { vx: number; vz: number }) => void
   shape: ChainShape
   /** Force sensor-chain soft yield + gentle brush drag (floating pads, lotuses, reeds, low rosettes). */
   soft?: boolean
@@ -173,11 +176,17 @@ export class AstraFloraPhysics {
     this.worldSize = worldSize
     // A woody plant still senses a brush and sways. Only the wood blocks the hull.
     const standing: SolidTrunkSite[] = []
-    const woody = new Set<SpringPlantSite>()
+    const woody = new Map<SpringPlantSite, number>()
+    const sprung = scenerySpringPhysics.value > 0 && plantChainContact.value > 0
     for (const p of springPlants) {
       if (p.wood && p.wood.height * p.scale >= 2 && p.wood.struts.some(s => s.role === 'trunk')) {
-        standing.push(timberSite(p, p.wood, p.girth, p.scale))
-        woody.add(p)
+        const site = timberSite(p, p.wood, p.girth, p.scale)
+        // The approach still sees the full width. Only the inner fibres are
+        // rigid. If springs are disabled keep the ordinary hard trunk instead.
+        const core = p.bow && sprung ? 0.14 * p.girth : 0
+        if (core) site.timber.core = core
+        standing.push(site)
+        woody.set(p, core)
       }
     }
     trunks = trunks.concat(standing)
@@ -199,16 +208,17 @@ export class AstraFloraPhysics {
     this.lastZ = NaN
 
     if (!this.world || !springPlants.length) return
-    if (scenerySpringPhysics.value <= 0 || plantChainContact.value <= 0) return
+    if (!sprung) return
 
     const springs = new SpringFlora(this.world, worldSize)
     const onDirty = this.onTiltDirty
     for (let i = 0; i < springPlants.length; i++) {
       const s = springPlants[i]
       const chain = plantChain(s.shape, s.girth, s.scale, s.yaw)
-      if (woody.has(s)) {
+      const core = woody.get(s)
+      if (core !== undefined) {
         chain.soft = true
-        chain.bend = Math.min(chain.bend, 0.08)
+        chain.bend = Math.min(chain.bend, core ? 0.43 : 0.08)
       } else if (s.soft) {
         chain.soft = true
         if (s.softBend !== undefined) chain.bend = s.softBend
@@ -220,11 +230,13 @@ export class AstraFloraPhysics {
         z: s.z,
         yaw: s.yaw,
         radius: s.radius,
+        stem: core ? { core, points: s.wood!.struts.find(t => t.role === 'trunk')!.points } : undefined,
         chain,
         wake: s.wake ?? Math.min(48, s.radius + 16),
         visible: () => true,
         shapes: () => [],
-        draw: (q) => {
+        draw: (q, lean) => {
+          s.motion?.(lean && (lean.x || lean.z) ? lean : undefined)
           const prev = s.tilt
           if (
             Math.abs(q.x - prev.x) > 1e-5 ||
