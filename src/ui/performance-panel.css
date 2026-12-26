@@ -319,7 +319,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .pe
   letter-spacing: .01em;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), border-color 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-cap-seg > button::after {
   content: "";
@@ -329,8 +329,8 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .pe
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-cap-seg > button:hover:not(.is-on) {
   color: #fff;
   background: var(--btn-hover-bg, rgb(255 255 255 / .09));
-  border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
-  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
+  border-color: transparent;
+  box-shadow: none;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-cap-seg > button:active {
   background: var(--btn-active-bg, rgb(255 255 255 / .16));

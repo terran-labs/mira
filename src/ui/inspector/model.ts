@@ -101,9 +101,9 @@ export const RETIRED_CARDS: Readonly<Record<string, string>> = { you: 'game', ve
 /** Logical sections (cards) built from the registry, in the order shown. */
 export const SECTIONS: readonly SectionSpec[] = [
   card({ id: 'game', title: 'Game', blurb: '', scope: 'world', aliases: 'me', parts: [
-    // The vehicle, colours and name are drawn at the top of Me by the inspector itself.
-    { title: 'Me', groups: ['Me', 'Privacy'], leadIds: ['audio.muted', 'audio.musicMuted', 'bots.playWithMe', 'net.shareLocation'], open: true, flat: true },
-    { title: 'Game', ids: ['game.mode', 'race.auto'], open: true, flat: true },
+    { title: 'Vehicle', open: true, flat: true },
+    { title: 'Mode', ids: ['game.mode', 'race.auto'], open: true, flat: true },
+    { title: 'Player & Audio', groups: ['Me', 'Privacy'], leadIds: ['audio.muted', 'audio.musicMuted', 'bots.playWithMe', 'net.shareLocation'], open: true, flat: true },
   ] }),
   card({ id: 'world', title: 'World', blurb: 'The world and everything in it. Most of it is shared with the room.', scope: 'world', aliases: 'vehicles game', parts: [
     { title: 'This world', leadIds: ['sun.timeOfDay', 'world.gravity'], groups: ['World'], open: true, flat: true },
@@ -241,8 +241,8 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
         return (rankMap.get(a.name) ?? fallbackRank) - (rankMap.get(b.name) ?? fallbackRank)
       })
     }
-    // Game's Me section holds the vehicle and name even with no registry rows in it.
-    section.parts = section.parts.filter(part => part.count > 0 || section.id === 'game' && part.title === 'Me')
+    // Vehicle and name controls are built outside the registry.
+    section.parts = section.parts.filter(part => part.count > 0 || section.id === 'game' && (part.title === 'Vehicle' || part.title === 'Player & Audio'))
     const tree: GroupNode[] = []
     for (let pi = 0; pi < section.parts.length; pi++) {
       const groups = section.parts[pi].groups

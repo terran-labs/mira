@@ -49,6 +49,10 @@
   --halo-fill: rgb(12 12 13 / .4);
   --halo-spread: 0 0 0 transparent;
 }
+.mira-shell [data-section="game"] .wi-foot .reset-all:disabled { visibility: hidden; }
+.mira-shell [data-section="game"] .wi-foot .wi-json-actions { opacity: .7; transition: opacity 180ms cubic-bezier(.22, 1, .36, 1); }
+.mira-shell [data-section="game"] .wi-foot .wi-json-actions:is(:hover, :focus-within) { opacity: 1; }
+.mira-shell [data-section="game"] summary > small,
 
 /* ---------- Panels ---------- */
 .mira-shell.exploration-ui:is([data-glass], *) .world-inspector .wi-glass,

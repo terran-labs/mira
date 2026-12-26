@@ -116,9 +116,9 @@ describe('#1353 Audio, Music, Bots, and Game -> Me row order', () => {
     expect(limits(audioDef)).toBe('on or muted · default on · yours only')
   })
 
-  it('orders Game -> Me rows as Audio, Music, Bots play with me, Show my location to other players', () => {
+  it('orders Player & Audio rows as Audio, Music, Bots play with me, Show my location to other players', () => {
     const gameSpec = SECTIONS.find(s => s.id === 'game')!
-    const mePart = gameSpec.parts.find(p => p.title === 'Me')!
+    const mePart = gameSpec.parts.find(p => p.title === 'Player & Audio')!
     expect(mePart.leadIds).toEqual([
       'audio.muted',
       'audio.musicMuted',
@@ -134,7 +134,7 @@ describe('#1353 Audio, Music, Bots, and Game -> Me row order', () => {
     ]
     const tree = buildTree(defs)
     const gameNode = tree.find(s => s.id === 'game')!
-    const meNode = gameNode.parts.find(p => p.title === 'Me')!
+    const meNode = gameNode.parts.find(p => p.title === 'Player & Audio')!
     const ids = meNode.groups.flatMap(g => g.properties.map(d => d.id))
     expect(ids).toEqual([
       'audio.muted',

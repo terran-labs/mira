@@ -119,7 +119,7 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
   let fade: Animation | undefined
   const stop = () => {
     clearTimeout(erase)
-    fade?.cancel()
+    if (fade) { fade.onfinish = null; fade.cancel(); fade = undefined }
     button.classList?.toggle('is-pressing', false)
     button.classList?.toggle('is-signalling', false)
   }
@@ -711,10 +711,12 @@ export class Inspector {
       setLiveText(entry.sum, text)
       if (entry.id === 'game') {
         const vehicle = this.options.vehicles()
-        const me = [this.options.playerName?.(), vehicle.options.find(v => v.id === vehicle.current)?.label].filter(Boolean).join(' · ')
+        const model = vehicle.options.find(v => v.id === vehicle.current)?.label
+        const variant = vehicle.configs?.find(v => v.id === vehicle.config)?.name
+        const current = [model, variant].filter(Boolean).join(' · ')
         const mode = modeName(Number(params.get('game.mode')?.value ?? 2))
         for (const summary of entry.sum.closest('.wi-card')!.querySelectorAll<HTMLElement>('.wi-fold-value')) {
-          setLiveText(summary, summary.dataset.group === 'Me' ? me : mode)
+          setLiveText(summary, summary.dataset.group === 'Vehicle' ? current : summary.dataset.group === 'Mode' ? mode : this.options.playerName?.() ?? '')
         }
       }
     }
@@ -877,8 +879,7 @@ export class Inspector {
   }
   /**
    * A card's sections, each a fold (open for a new player only where the spec says so). A
-   * section of several groups holds one closed fold per group. Game's Me section starts with
-   * the vehicle, its colours and the name. Each row knows its scope (data-scope) and where it
+   * section of several groups holds one closed fold per group. Game has its own vehicle and name controls. Each row knows its scope (data-scope) and where it
    * now lives, including the card names it had before, so a search for those still finds it.
    */
   private fillParts(section: SectionNode, body: HTMLElement): void {
@@ -898,7 +899,8 @@ export class Inspector {
         value.className = 'wi-fold-value'
         value.dataset.group = part.title
         container.querySelector('summary')!.append(value)
-        if (part.title === 'Me') container.append(this.vehicleControl, this.nameControl)
+        if (part.title === 'Vehicle') container.append(this.vehicleControl)
+        if (part.title === 'Player & Audio') container.append(this.nameControl)
       }
       const where = `${part.title} ${part.aliases}`
       const fill = (into: HTMLElement, group: GroupNode) => {
@@ -1718,7 +1720,7 @@ export class Inspector {
       // Every fold a row sits in counts it, so a section of subgroups sums its subgroups' rows.
       const card = row.closest<HTMLElement>('.wi-card')
       for (let el = row.parentElement; el && el !== card && el !== this.element; el = el.parentElement)
-        if (el.tagName === 'DETAILS') folds.set(el, [...folds.get(el) ?? [], row])
+        if (el.tagName === 'DETAILS' && card?.dataset.section !== 'game') folds.set(el, [...folds.get(el) ?? [], row])
       if (card) cards.set(card, [...cards.get(card) ?? [], row])
     }
     const changedIn = (rows: HTMLElement[]) => rows.filter(row => this.resettable(row, this.resets.get(row)!))

@@ -717,9 +717,9 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector
 :is(.wi-seg > button, .glass-stops > button):hover:not(.is-on, [aria-pressed="true"], [aria-checked="true"], :disabled) {
   background-color: var(--btn-hover-bg);
   background-image: none;
-  border-color: var(--holo-edge-hover);
+  border-color: transparent;
   outline: 0;
-  box-shadow: var(--btn-hover-glow);
+  box-shadow: none;
   color: #fff;
 }
 html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card

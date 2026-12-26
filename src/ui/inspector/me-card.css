@@ -1,6 +1,6 @@
 /*
  * The Me card: vehicle picker, colours and name. The picker is a segmented choice among
- * options (one filled, the rest outlined), deliberately unlike the on/off switches elsewhere
+ * options (only the selected option outlined), deliberately unlike the on/off switches elsewhere
  * in the inspector. Class names: .wi-vehicle-picker (the group), .wi-vehicle-option (a segment).
  */
 .mira-shell .world-inspector .wi-vehicle { display: block; padding: 8px 2px 4px; }
@@ -58,9 +58,9 @@
 .mira-shell .world-inspector .wi-vehicle-note { margin: 4px 2px 0; min-height: 0; font-size: 12px; color: var(--s3-soft, #989898); }
 .mira-shell .world-inspector .wi-vehicle-note:empty { display: none; }
 
-/* Colours: full-width 2x2 grid (Body | Accent on row 1, Randomize | Palette on row 2) in both Game -> Me and V switcher (#497). */
+/* Three paint swatches above two actions. The icons sit outside the centred text. */
 .mira-shell :is(.world-inspector, .play-help-dialog) .wi-tint {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; width: 100%; margin-top: 8px; box-sizing: border-box;
+  display: grid; container-type: inline-size; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; margin-top: 8px; box-sizing: border-box;
 }
 .mira-shell .play-help-dialog .wi-tint { gap: 8px; margin-top: 10px; }
 .mira-shell :is(.world-inspector, .play-help-dialog) label.wi-swatch {
@@ -69,8 +69,14 @@
   font-size: 13px; color: var(--s3-dim, #bababa);
 }
 .mira-shell :is(.world-inspector, .play-help-dialog) label.wi-swatch:hover { border-color: var(--s3-line, rgb(211 211 211 / .28)); color: var(--s3-ink, #efefef); }
-.mira-shell.exploration-ui :is(.world-inspector, .play-help-dialog) label.wi-swatch input[type=color] { width: 30px; height: 30px; flex: none; }
-.mira-shell :is(.world-inspector, .play-help-dialog) .wi-tint-actions { display: contents; }
+.mira-shell.exploration-ui :is(.world-inspector, .play-help-dialog) label.wi-swatch input[type=color] { position: absolute; left: 6px; width: clamp(15px, 6cqi, 24px); height: auto; aspect-ratio: 1; margin: 0; }
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-tint-actions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: inherit; }
+.mira-shell .wi-tint-actions button > svg { position: absolute; left: clamp(8px, 3cqi, 14px); }
+@container (max-width: 309px) {
+  .mira-shell.exploration-ui .wi-tint label.wi-swatch { font-size: 12px; letter-spacing: 0; padding: 0; }
+  .mira-shell.exploration-ui .wi-tint label.wi-swatch input[type=color] { left: 4px; width: 14px; }
+  .mira-shell.exploration-ui .wi-tint-actions button { font-size: 12px; padding: 0; }
+}
 .mira-shell :is(.world-inspector, .play-help-dialog) .wi-tint-actions > :only-child { grid-column: 1 / -1; }
 .mira-shell :is(.world-inspector, .play-help-dialog) .wi-randomize,
 .mira-shell :is(.world-inspector, .play-help-dialog) .wi-palette {

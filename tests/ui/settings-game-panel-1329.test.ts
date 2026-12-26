@@ -1,7 +1,7 @@
 /**
  * Regression invariants for #1329 (Settings & Game panel polish):
  * 1. Settings no longer carries the leftover mid-card "This device..." blurb.
- * 2. Game's Me and Game internal sections use the same accordion as Settings.
+ * 2. Game's internal sections use the same accordion as Settings.
  * 3. Phone home button syncs .is-busy and aria-busy cleanly alongside ready/busy copy.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -49,7 +49,7 @@ describe('#1329 Settings & Game panel cleanup', () => {
       { id: 'game.mode', label: 'Mode', group: 'Game', scope: 'world', default: 0, min: 0, max: 2, step: 1 },
     ]
     const gameNode = buildTree(defs).find(s => s.id === 'game')!
-    expect(gameNode.parts.map(p => p.title)).toEqual(['Me', 'Game'])
+    expect(gameNode.parts.map(p => p.title)).toEqual(['Vehicle', 'Mode', 'Player & Audio'])
   })
 
   it('toggles is-busy and aria-busy on Phone home button while preserving copy and click gating', () => {

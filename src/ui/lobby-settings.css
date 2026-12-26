@@ -251,6 +251,9 @@ html .mira-shell.exploration-ui.exploration-ui .world-inspector.lobby-settings >
   transition: color var(--quick-ease), opacity var(--quick-ease);
 }
 .mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
   opacity: 1;
   color: #fff;
 }
