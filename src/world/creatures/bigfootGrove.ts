@@ -1,5 +1,5 @@
 /** The same shade map puts ferns under the redwoods and keeps Bigfoot among them. */
-import { BIGFOOT_ASIDE_SECONDS } from '../../../shared/creatureEvents'
+import { BIGFOOT_ASIDE_SECONDS, GOAT_ASIDE_WALK, toQuarters } from '../../../shared/creatureEvents'
 import { wrapDelta } from '../../../shared/wrap'
 import { cyclePhaseFromSolarHour, effectiveDayLength } from '../sky/dayCycle'
 import { hourWhere } from '../sky/hourWhere'
@@ -17,6 +17,7 @@ import type { WorldFaunaContext } from './worldFauna'
 
 type Point = { x: number; z: number }
 export type Giant = Point & { radius: number; bark: number }
+export const hidingDepth = (tree: Giant) => tree.radius + 1.85
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
 const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 const mod = (x: number, n: number) => ((x % n) + n) % n
@@ -67,11 +68,14 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
   candidates.sort((a,b) => a.score - b.score)
   const tried: Point[] = []
   for (const home of candidates) {
-    if (tried.some(p => gap(p, home) < 16)) continue
+    if (tried.some(p => gap(p, home) < 9)) continue
     tried.push(home)
     const { x, z } = home
     const redwoods = giants.map(t => ({ ...t, x: x + wrapDelta(x,t.x,size), z: z + wrapDelta(z,t.z,size) }))
       .filter(t => gap(t, home) < 100)
+    redwoods.sort((a,b) => gap(home,a)-gap(home,b))
+    const nearest = redwoods[0]
+    if (!nearest || gap(home,nearest) + hidingDepth(nearest) > GOAT_ASIDE_WALK-.2) continue
     const stops: CreatureStop[] = [{ x, z, activity: 'rest' }]
     const legs: CreatureLeg[] = []
     const member = { x, z, hx: 1, hz: 0, spec, seed, legs }
@@ -130,6 +134,22 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
     }
     const patrol = yield* route('rest')
     if (!patrol) continue
+    // A good resting spot has a way around the nearest giant from the
+    // approach facing the most bark. Check the return as well as the gap.
+    const back = patrol[1].path, last = back.n-1
+    const dx = (nearest.x-x)/gap(home,nearest), dz = (nearest.z-z)/gap(home,nearest)
+    let cover = false
+    for (const sign of [1,-1]) {
+      yield
+      const tx = toQuarters(nearest.x+hidingDepth(nearest)*dx-sign*nearest.bark*dz)/4
+      const tz = toQuarters(nearest.z+hidingDepth(nearest)*dz+sign*nearest.bark*dx)/4
+      const out = sideTrip(group,0,x,z,back.hx[last],back.hz[last],tx,tz,30)
+      if (out && sideTrip(group,0,tx,tz,out.hx[out.n-1],out.hz[out.n-1],x,z,30)) {
+        cover = true
+        break
+      }
+    }
+    if (!cover && tried.length < 6) continue
     const trips = []
     for (const kind of ['graze','drink','look'] as const) {
       const pair = yield* route(kind)
@@ -159,8 +179,8 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
       for (const [i,{ hour, walks }] of schedule.entries()) {
         const [out,back,across,homeward] = walks
         const phase = cyclePhaseFromSolarHour(hour-offset)
-        const noon = cyclePhaseFromSolarHour(17-offset)
-        const arrival = i*period + (day ? (noon+mod(phase-noon+.5,1)-.5)*day : period/3)
+        const centre = cyclePhaseFromSolarHour(17-offset)
+        const arrival = i*period + (day ? (centre+mod(phase-centre+.5,1)-.5)*day : period/3)
         out.start = arrival - span(out)
         back.start = arrival + 18
         across.start = arrival + .24*period

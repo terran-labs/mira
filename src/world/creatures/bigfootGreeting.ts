@@ -1,4 +1,4 @@
-import type { Giant } from './bigfootGrove'
+import { hidingDepth, type Giant } from './bigfootGrove'
 import { asideUntil } from './makeWay'
 import { turnOnSpot, type CreatureMember } from './plan'
 import { pathSeat, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose } from './pose'
@@ -12,7 +12,7 @@ export function peekAt(trip: CreatureVisit, trees: Giant[], member: CreatureMemb
   const { far, home } = trip
   const tree = trees.find(p => {
     const reach = Math.hypot(p.x-far.x,p.z-far.z)
-    return Math.abs(reach-Math.hypot(p.radius+1.85,p.bark)) < .2
+    return Math.abs(reach-Math.hypot(hidingDepth(p),p.bark)) < .2
   })
   if (!tree) return
   const { x,z,hx,hz } = far

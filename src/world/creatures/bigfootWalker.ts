@@ -6,6 +6,7 @@ import {
 import { wrapDelta } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
 import type { BigfootTrail } from './bigfootTrail'
+import { hidingDepth } from './bigfootGrove'
 import { peekAt } from './bigfootGreeting'
 import { newYetiCue } from './glacialFauna/yetiLife'
 import { creatureKept, creatureRoom, followCreatureTrip, planHold, sendChosenTrip, type CreatureTripState } from './events'
@@ -111,7 +112,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       if (d < tree.radius || (state.trip && d < distance+1)) continue
       const side = x*(p.z-tree.z)-z*(p.x-tree.x) > 0 ? 1 : -1
       for (const sign of [side,-side]) {
-        const depth = tree.radius+1.85, offset = tree.bark*sign
+        const depth = hidingDepth(tree), offset = tree.bark*sign
         const tx = tree.x + (depth*x-offset*z)/d, tz = tree.z + (depth*z+offset*x)/d
         if (Math.hypot(tx-p.x,tz-p.z) < 1 || Math.hypot(tx-p.x,tz-p.z) > GOAT_ASIDE_WALK) continue
         const trip = detour(origin,start,start+38,v.id,tx,tz,11)
