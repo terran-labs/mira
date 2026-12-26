@@ -69,7 +69,9 @@ function drive(kind: VehicleKind, config: number, degrees: number, aspect: numbe
       const tail = Math.max(plan.tail, v.towHitchLocal(new THREE.Vector3()).z)
       expect(local.z >= tail + r || local.y >= top + r || Math.abs(local.x) >= plan.beam + r,
         'lens inside the rear silhouette at frame ' + i).toBe(true)
-      if (!degrees && eye.z <= 0 && eye.z >= -24) expect(eye.y + r).toBeLessThan(roof)
+      if (!degrees && eye.z <= 0 && eye.z >= -24) {
+        expect(eye.y + r, 'lens above tunnel at frame ' + i + ' with eye ' + eye.toArray()).toBeLessThan(roof)
+      }
       if (i) {
         jump = Math.max(jump, flight.distanceTo(prev))
         turn = Math.max(turn, last.angleTo(camera.quaternion))
@@ -91,6 +93,37 @@ function drive(kind: VehicleKind, config: number, degrees: number, aspect: numbe
 }
 
 describe('Orbit clearance and continuity (#1402)', () => {
+  it('clears the roof with a wall against the spare, then returns behind the car', () => {
+    const { world, game, terrain } = harness(0)
+    const camera = new THREE.PerspectiveCamera(80, 16 / 9, 0.5, 2000)
+    Object.assign(game, { camera })
+    const v = createVehicle(game, terrain, 'buggy', new THREE.Vector3(0, 1, 0))
+    const tail = v.standingPlan().tail
+    const wall = tail + 0.2
+    world.createCollider(RAPIER.ColliderDesc.cuboid(8, 4, 1).setTranslation(0, 4, wall + 1)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+    world.step()
+    const chase = new ChaseCamera(game, terrain)
+    try {
+      chase.setVehicle(v)
+      v.object.position.set(0, 1, 0)
+      chase.update(1 / 60)
+      expect(camera.position.z).toBeLessThan(wall)
+      expect(camera.position.y).toBeGreaterThan(1 + (v.ridePosition?.position.y ?? 0))
+      for (let i = 1; i < 220; i++) {
+        v.object.position.z = -i * 0.12
+        v.body.setLinvel({ x: 0, y: 0, z: -7.2 }, true)
+        chase.update(1 / 60)
+        expect(camera.position.z + camera.near * nearCornerFactor(camera.fov, camera.aspect)).toBeLessThan(wall)
+      }
+      expect(camera.position.z - v.object.position.z).toBeGreaterThan(tail)
+    } finally {
+      chase.dispose()
+      v.dispose()
+      world.free()
+    }
+  })
+
   for (const { kind, config, name } of builds) {
     it(kind + ' ' + name + ' clears steep grades, a low brow and its exit', () => {
       drive(kind, config, 35, 16 / 9)

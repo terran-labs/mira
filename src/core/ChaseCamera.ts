@@ -1408,7 +1408,7 @@ export class ChaseCamera implements System {
   private readonly lensHold: LensHold = { moved: false, near: 0.5 }
   /** A low brow can hit the pivot before the arm. Approach it from the vehicle's
    * open side. Looking up from above the brow would find the sky instead. */
-  private lowerPivot(vehicle: CameraVehicle, radius: number, dt: number, reset: boolean): void {
+  private lowerPivot(vehicle: CameraVehicle, distance: number, radius: number, dt: number, reset: boolean): void {
     const p = vehicle.object.position, world = this.game.world
     const anchor = this.lensAnchor.copy(p)
     anchor.y += 0.3
@@ -1416,12 +1416,22 @@ export class ChaseCamera implements System {
     let need = 0, now = 0
     const look = camRockAnticipation.value
     const samples = look > 0 && this.steady.lengthSq() > 1 ? 3 : 0
+    // Keep the line of sight under the brow until the trailing lens has
+    // left it too. Otherwise a tall rig clears the exit first and the
+    // shortest path to the old lens cuts straight through the lintel.
+    const back = this.trialDir.set(0, 0, distance).applyQuaternion(this.rotation)
+    for (let i = 1; i <= 4; i++) {
+      const t = i / 4
+      const ceil = castCeilingClearance(world, anchor.x + back.x * t, anchor.y + back.y * t,
+        anchor.z + back.z * t, rise + radius + 0.3, vehicle.body)
+      need = Math.max(need, Math.min(rise, rise + radius + 0.2 - ceil))
+    }
     for (let i = 0; i <= samples; i++) {
       const t = i * look / 3
       const ceil = castCeilingClearance(world, anchor.x + t * this.steady.x,
         anchor.y + t * this.steady.y, anchor.z + t * this.steady.z, rise + radius + 0.3, vehicle.body)
       need = Math.max(need, Math.min(rise, rise + radius + 0.2 - ceil))
-      if (i === 0) now = need
+      if (i === 0) now = Math.max(0, Math.min(rise, rise + radius + 0.2 - ceil))
     }
     this.duck = reset ? need : Math.max(now, this.damp(this.duck, need, this.escapeRates, 2,
       need > this.duck ? camRockPullTime.value : 0.45, dt, false))
@@ -1489,7 +1499,7 @@ export class ChaseCamera implements System {
         this.tryBoom(vehicle, base + angle, 0, length, radius, forecast, underwater)
         if (best.score > -Infinity && best.ahead >= length - 0.01) break
       }
-      if (best.score === -Infinity || best.ahead < length - 0.01) {
+      if (best.score === -Infinity || best.ahead < length - 0.01 || Math.abs(best.pitch) > 0.3) {
         for (const side of ESCAPE_YAWS) this.tryBoom(vehicle, base, side, length, radius, forecast, underwater)
       }
     }
@@ -2326,7 +2336,7 @@ export class ChaseCamera implements System {
     if (corridor) {
       // A spring lagging a fast climb can put its pivot underground.
       this.pivot.y = Math.max(this.pivot.y, target.position.y + radius)
-      this.lowerPivot(corridor, radius, dt, skipHistory)
+      this.lowerPivot(corridor, distance, radius, dt, skipHistory)
     }
     const previousLensX = this.desired.x, previousLensZ = this.desired.z
     if (mode === CAMERA_MODE.roam && !first) {
