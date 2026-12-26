@@ -11,7 +11,6 @@ export function shapeYetiVault(geometry: BufferGeometry, cave: CavernPlacement) 
   const normal = geometry.getAttribute('normal')
   const data = geometry.getAttribute('cavernData')
   const fill = geometry.getAttribute('caveFill')
-  const mouth = geometry.getAttribute('caveMouth')
   const local = { s: 0, t: 0 }
   for (let i = 0; i < pos.count; i++) {
     if (data.getX(i) > .36) continue
@@ -35,12 +34,6 @@ export function shapeYetiVault(geometry: BufferGeometry, cave: CavernPlacement) 
     if (!wall) continue
     const seam = 1 - smoothstep(.52, 1.85, h)
     fill.setX(i, fill.getX(i) * (1 - .92 * wall * seam))
-    // The deep wall has full mouth tint. Use the range above one
-    // for two panels of weaving, clamping the tint before lighting.
-    if (Math.abs(dt) > 12 && Math.abs(ds) < 5 && h < 5 && mouth.getX(i) === 1) {
-      const panel = (1 - smoothstep(2, 5, Math.abs(ds))) * (1 - smoothstep(.65, 1.8, Math.abs(h - 3)))
-      mouth.setX(i, 1 + wall * panel)
-    }
     // Ribs fan from the smoke hole. Two tilted beds interrupt them
     // with shelves, tapering away at the floor and inside the flue.
     const angle = Math.atan2(dt, ds)
