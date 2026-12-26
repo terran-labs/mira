@@ -23,7 +23,7 @@ import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
 import { BUGGY_EYE } from '../core/chaseStand'
 import type { Game } from '../core/Game'
-import { GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups, springPressure } from '../core/physics'
+import { GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
@@ -1115,7 +1115,6 @@ export class MiraBuggy extends Vehicle {
   protected override bodyMass(): number { return this.ub.mass || this.body.mass() }
 
   protected applyForces(dt: number): void {
-    const compressed = springPressure.delete(this.body)
     for (let i = 0; i < this.wheelCount; i++) this.lastSteer[i] = this.steer[i]
     const ub = this.ub
     const b = this.body
@@ -1469,16 +1468,7 @@ export class MiraBuggy extends Vehicle {
       this.motorAccel = lerp(MAX_ACCELERATION * powerScale, 0, speedRatio)
     }
     const mass = ub.mass
-    // With the pedals released let the wheels roll with the spring.
-    // The ordinary idle hold would keep the bumper buried indefinitely.
-    if (nextGen && compressed && !this.brakes && !this.serviceBrake && !this.handbrake &&
-        !this.creep && Math.abs(this.input.y) <= THROTTLE_DEADZONE && Math.abs(vl.z) < HOLD_SPEED) {
-      this.drive = 'coast'
-      // Once the wheels are free the contact patches cannot keep storing
-      // the forward drive force. Leaving it wound up pulls the car back in.
-      this.windZ.fill(0)
-      this.motorSpeed = vl.z
-    } else if (nextGen) this.drivetrain(dt, smoothed.y, vl.z)
+    if (nextGen) this.drivetrain(dt, smoothed.y, vl.z)
     else {
       this.motorSpeed += (smoothed.y * this.motorAccel) / MOTOR_MASS * dt
       this.motorSpeed += (-this.motorSpeed * (this.brakes ? 50 : MOTOR_DRAG)) / this.motorTorque * dt

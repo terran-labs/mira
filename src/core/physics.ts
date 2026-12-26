@@ -19,11 +19,6 @@ export { RAPIER }
 export const FIXED_HZ = 50
 export const FIXED_DT = 1 / FIXED_HZ
 
-/** A loaded spring is pushing this body during the current physics step.
- * The drivetrain consumes this once, so idle hold resumes as contact ends.
- * A driver's brakes always win. */
-export const springPressure = new WeakSet<RAPIER.RigidBody>()
-
 /** Collision group bits. */
 export const GROUP_TERRAIN = 0x0001
 export const GROUP_VEHICLE = 0x0002

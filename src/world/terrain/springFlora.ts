@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN, TIMBER_GROUPS, springPressure } from '../../core/physics'
+import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN, TIMBER_GROUPS } from '../../core/physics'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import {
   floraBend, floraLaunch, floraFlip, floraWakeStrength, floraGearForce,
@@ -201,7 +201,6 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
   entry.holdX += nx * load
   entry.holdZ += nz * load
   if (!body.isDynamic()) return
-  if (load > .015) springPressure.add(body)
   const v = body.linvel(point)
   const speed = v.x * nx + v.z * nz
   const inward = Math.max(0, speed)

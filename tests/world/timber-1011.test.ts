@@ -2,6 +2,9 @@ import { beforeAll, expect, it } from 'vitest'
 import { AstraFloraPhysics, cachedAstraChainShape, forEachAstraSolidTrunkNear } from '../../src/world/terrain/astraFloraPhysics'
 import { Quaternion, Vector3, Scene, PerspectiveCamera } from 'three/webgpu'
 import { initPhysics, RAPIER, WHEEL_GROUND_GROUPS } from '../../src/core/physics'
+import { Cyber } from '../../src/vehicles/cyber/Cyber'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import { Hovercraft } from '../../src/vehicles/Hovercraft'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { plantTimber, timberOf, timberSite } from '../../src/world/terrain/timber'
 import { grow } from '../../src/world/terrain/tropicFlora/tropicSpecies'
@@ -260,7 +263,8 @@ function sunscroll(world: RAPIER.World) {
 }
 
 // The first fern stopped the bumper in a single step. A driver must feel
-// resistance before reaching the core and roll back out without reversing.
+// resistance before reaching the core. With the pedals up the plant still
+// pushes back, but the parking brake may hold the car against the stem.
 it.each([false, true])('the Sunscroll cushions the Buggy and releases it, full throttle %s', full => {
   const h = harness()
   const { stand, tilt } = sunscroll(h.world)
@@ -270,11 +274,12 @@ it.each([false, true])('the Sunscroll cushions the Buggy and releases it, full t
     h.step(car, 50)
     const rest = car.body.translation().y, dt = h.world.timestep
     let start = 0, closest = Infinity, rise = 0, peak = 0, released = 0, maxSpeed = 0
-    let since = 0, eased = 0, rebound = false
+    let since = 0, eased = 0, rebound = false, returnImpulse = 0
     for (let i = 0; i < 520; i++) {
       const body = car.body, before = -body.linvel().z
       car.input.y = since >= 100 ? 0 : full ? 1 : Math.min(.32, Math.max(0, (1.6 - before) * .6))
       stand.stepSprings(body, dt)
+      if (since >= 100) returnImpulse += before + body.linvel().z
       if (since === 0 && before + body.linvel().z > .001) start = body.translation().z
       if (start) {
         since++
@@ -292,14 +297,15 @@ it.each([false, true])('the Sunscroll cushions the Buggy and releases it, full t
     }
     const rollback = car.body.translation().z - released
     console.log('FERN', JSON.stringify({ full, maxSpeed, start, closest, travel: start - closest,
-      rise, peak: peak * 180 / Math.PI, rollback, rebound, eased, end: tilt.x }))
+      rise, peak: peak * 180 / Math.PI, rollback, rebound, eased, returnImpulse, restingDegrees: -2 * Math.asin(tilt.x) * 180 / Math.PI }))
     expect(eased).toBeGreaterThan(1)
     expect(closest).toBeGreaterThan(0)
     expect(start - closest).toBeGreaterThan(.2)
     expect(peak).toBeGreaterThan(0)
     expect(rise).toBeLessThan(.25)
-    expect(rollback).toBeGreaterThan(0)
-    expect(Math.abs(tilt.x)).toBeLessThan(.01)
+    expect(returnImpulse).toBeGreaterThan(0)
+    expect(car.body.translation().z).toBeGreaterThan(closest)
+    expect(Math.abs(2 * Math.asin(tilt.x))).toBeLessThan(peak)
     car.input.y = -1
     for (let i = 0; i < 120; i++) { stand.stepSprings(car.body, dt); h.step(car) }
     expect(car.body.translation().z).toBeGreaterThan(7)
@@ -340,6 +346,39 @@ it('a parked visitor holds the same steady bow on both screens, then the fronds 
   } finally {
     local.stand.dispose()
     guest.stand.dispose()
+    h.world.free()
+  }
+})
+
+// Every chassis gets the restoring force directly from the wood. None
+// needs a change to its own idle, tyre or skirt controls.
+it.each([Cyber, Omega, Hovercraft].map(make => ({ make, kind: make.name })))('$kind meets a spring before the rigid core', ({ make: VehicleType }) => {
+  const h = harness()
+  const { stand, tilt } = sunscroll(h.world)
+  try {
+    const car = new VehicleType(h.game, h.terrain, new Vector3(0, 1, 15), 0)
+    car.isLocal = false
+    h.step(car, 50)
+    let contact = 0, closest = Infinity, pressed = 0, retreat = 0
+    for (let i = 0; i < 500; i++) {
+      const body = car.body
+      car.input.y = contact >= 50 ? 0 : .6
+      const before = body.linvel().z
+      stand.stepSprings(body, h.world.timestep)
+      if (body.linvel().z > before + .001) pressed++
+      if (pressed) contact++
+      h.step(car)
+      const z = body.translation().z
+      closest = Math.min(z, closest)
+      if (contact >= 50) retreat = Math.max(retreat, z - closest)
+      if (contact >= 180) break
+    }
+    console.log('STEM', VehicleType.name, { pressed, closest, retreat, lean: -2 * Math.asin(tilt.x) * 180 / Math.PI })
+    expect(pressed).toBeGreaterThan(1)
+    expect(closest).toBeGreaterThan(0)
+    expect(retreat).toBeGreaterThan(0)
+  } finally {
+    stand.dispose()
     h.world.free()
   }
 })
