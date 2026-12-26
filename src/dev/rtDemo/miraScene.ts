@@ -38,7 +38,6 @@ export interface BuiltMiraDemoScene {
   vehicleRoot: THREE.Group
   vehicle: Vehicle
   headlights: THREE.SpotLight[]
-  headlightLenses: THREE.Mesh[]
   sunLight: THREE.DirectionalLight
   hemiLight: THREE.HemisphereLight
   defaultCamera: CameraPreset
@@ -463,38 +462,21 @@ export async function buildMiraDemoScene(
   if (Number.isFinite(vBox.min.y)) {
     vehicle.object.position.y -= vBox.min.y
   }
-  // Angle vehicle into a classic hero FRONT 3/4 stance facing diagonally toward the foreground camera!
-  const baseHeading = Math.PI - 0.56
+  // Angle vehicle into a classic 50-degree automotive front-3/4 hero stance facing the foreground camera.
+  const baseHeading = Math.PI - 0.18
   vehicleRoot.rotation.y = baseHeading
   scene.add(vehicleRoot)
 
-  // Attach real SpotLight headlights + emissive lenses on the vehicle's nose.
+  // Attach real SpotLight headlights cleanly at the vehicle's nose (using the vehicle's own native LED lamps).
   const headlights: THREE.SpotLight[] = []
-  const headlightLenses: THREE.Mesh[] = []
   const localBox = new THREE.Box3().setFromObject(vehicle.object)
-  const noseZ = Number.isFinite(localBox.min.z) ? localBox.min.z + 0.08 : -2.0
+  const noseZ = Number.isFinite(localBox.min.z) ? localBox.min.z + 0.14 : -2.0
   const halfW = Number.isFinite(localBox.max.x) ? Math.max(0.55, localBox.max.x * 0.56) : 0.85
   const lampY = Number.isFinite(localBox.max.y) ? localBox.min.y + (localBox.max.y - localBox.min.y) * 0.44 : 0.75
 
-  const lensGeo = new THREE.SphereGeometry(0.11, 14, 10)
-  const lensMat = new THREE.MeshStandardMaterial({
-    color: 0xfff5dc,
-    roughness: 0.12,
-    metalness: 0.0,
-    emissive: new THREE.Color(0xfff0c8),
-    emissiveIntensity: headlightsOn ? 22 : 0,
-  })
-  lensMat.userData.showroom = 'lamp'
-
   for (const side of [-1, 1]) {
-    const lens = new THREE.Mesh(lensGeo, lensMat)
-    lens.position.set(side * halfW, lampY, noseZ)
-    lens.castShadow = false
-    vehicleRoot.add(lens)
-    headlightLenses.push(lens)
-
     const spot = new THREE.SpotLight(0xfff2d6, headlightsOn ? 28 : 0, 58, 0.58, 0.45, 2)
-    spot.position.set(side * halfW, lampY + 0.04, noseZ - 0.15)
+    spot.position.set(side * halfW, lampY + 0.04, noseZ - 0.18)
     spot.target.position.set(side * halfW * 0.65, 0.15, noseZ - 16)
     spot.castShadow = true
     spot.userData.radius = 0.16
@@ -718,7 +700,6 @@ export async function buildMiraDemoScene(
     sunLight.intensity = cfg.rasterSunIntensity
     hemiLight.intensity = cfg.rasterHemiIntensity
     scene.background = new THREE.Color(cfg.rasterBg)
-    lensMat.emissiveIntensity = lampsOn ? 24 : 0
     for (const sl of headlights) sl.intensity = lampsOn ? (nextTime === 'night' ? 42 : 24) : 0
     return cfg.env
   }
@@ -751,7 +732,6 @@ export async function buildMiraDemoScene(
     opts: { driveMode: 'parked' | 'cruise' | 'wasd'; keys: ReadonlySet<string>; headlightsOn: boolean },
   ) => {
     const clampedDt = Math.min(dt, 0.05)
-    lensMat.emissiveIntensity = opts.headlightsOn ? 24 : 0
     for (const sl of headlights) {
       sl.intensity = opts.headlightsOn ? (initialEnv.mode === 'night' ? 42 : 24) : 0
     }
@@ -803,7 +783,6 @@ export async function buildMiraDemoScene(
     vehicleRoot,
     vehicle,
     headlights,
-    headlightLenses,
     sunLight,
     hemiLight,
     defaultCamera,

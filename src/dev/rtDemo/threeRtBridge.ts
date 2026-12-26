@@ -312,9 +312,12 @@ function buildMaterialDesc(
       Math.max(0.84, tmpColor.b),
     )
     emissiveIntensity = Math.min(emissiveIntensity, 0.05)
-  } else if (role === 'tyre' || role === 'track') {
+  } else if (role === 'tyre' || role === 'track' || mat.userData?.tyrePalette === true) {
     metalness = 0.0
-    roughness = 0.86
+    roughness = 0.88
+    if (tmpColor.r > 0.85 && tmpColor.g > 0.85 && tmpColor.b > 0.85) {
+      tmpColor.setHex(0x1b1d22)
+    }
   } else if (role === 'lamp' || role === 'glow') {
     if (tmpEmissive.r + tmpEmissive.g + tmpEmissive.b < 0.01) tmpEmissive.copy(tmpColor)
     emissiveIntensity = Math.max(emissiveIntensity, role === 'lamp' ? 14 : 6)
@@ -611,10 +614,16 @@ export class ThreeRtWebBridge {
         }
         let b = this.nodes.get(im)
         if (!b) {
-          const mats = Array.isArray(im.material) ? im.material : [im.material]
+          const showroomSources = showroomSourcesOf(im) ??
+            (!Array.isArray(im.material) ? mergedSurfaces.get(im.material) : undefined)
+          const hasSurfaceId = Boolean(im.geometry.getAttribute('surfaceId'))
+          const mats: readonly THREE.Material[] = showroomSources && showroomSources.length > 0
+            ? showroomSources
+            : rawMats
           const hasCol = Boolean(im.geometry.getAttribute('color'))
           const matIds = mats.map(m => this.syncMaterial(m, hasCol))
-          const geoId = this.syncGeometry(im.geometry, matIds.length > 1)
+          const useSurfaceGroups = hasSurfaceId && matIds.length > 1
+          const geoId = this.syncGeometry(im.geometry, matIds.length > 1, useSurfaceGroups, matIds.length - 1)
           if (geoId !== null) {
             const id = this.allocId()
             const name = `inst_${id}`
