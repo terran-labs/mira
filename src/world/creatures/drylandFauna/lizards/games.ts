@@ -96,6 +96,17 @@ export function play(s:ReturnType<typeof schedule>,seconds:number) {
   const pins=s.roll(cycle,t>=courtStart+5,game==='bowling' ? rollTime : -1)
   const clock=(t-gridStart)/1.62, active=Math.floor(clock), step=clock-active
   const placed=Math.min(book.turns.length,Math.max(0,active+Number(step>=.64)))
+  // Approach perimeter squares from outside the board. Both players
+  // and the two onlookers rotate together, so no one runs through a
+  // standing piece or the player opposite. Reach the centre diagonally.
+  function seat(turn:number) {
+    const {u,v}=square(book.turns[turn])
+    if (u || v) return Math.atan2(v,u)-(turn%2)*Math.PI
+    const gap=book.turns[turn+1] ?? [0,2,6,8,1,3,5,7].find(n=>!book.turns.includes(n))
+    if (gap===undefined) return Math.PI/4
+    const open=square(gap)
+    return Math.atan2(open.v,open.u)-(turn%2)*Math.PI
+  }
   const done=clock>=book.turns.length
   const draw=done && !book.result
   const joy=t<courtStart ? leg>=chaseSeconds+1.11 && leg<chaseSeconds+2.37 : t<tossStart ? pins[0].hit>=0 && bowl>=1.96 && bowl<3.4
@@ -138,15 +149,24 @@ export function play(s:ReturnType<typeof schedule>,seconds:number) {
         m.tilt=side*.16*Math.sin(flight*5)
       }
     } else if (game==='grid') {
-      Object.assign(m,i<2 ? sit(i ? 1.14 : -1.14,0,i ? Math.PI : 0) : sit(0,i===2 ? -1.02 : 1.02,i===2 ? Math.PI/2 : -Math.PI/2))
+      const turn=Math.min(active,book.turns.length-1)
+      const last=turn ? seat(turn-1) : Math.PI
+      const a=last+angleDiff(seat(turn)-last)*(done ? 1 : ease(step/.34))
+        +[0,Math.PI,Math.PI/2,-Math.PI/2][i]
+      const dx=Math.cos(a), dz=Math.sin(a)
+      Object.assign(m,sit(dx*1.13,dz*1.13,a+Math.PI))
+      if (!done && step<.34) m.speed=Math.min(3.9,Math.abs(angleDiff(seat(turn)-last))*Math.sin(Math.PI*step/.34)*3)
       if (!done && active%2===i) {
-        const cell=square(book.turns[active]), sign=i ? 1 : -1
-        const reach=ease((step-.32)*3.4)*ease((1-step)*3.4)
-        m.u+=(cell.u+sign*.35-m.u)*reach
-        m.v=cell.v*reach
+        const cell=square(book.turns[active])
+        const reach=ease((step-.36)*3.9)*ease((1-step)*3.4)
+        m.u+=(cell.u+dx*.36-m.u)*reach
+        m.v+=(cell.v+dz*.36-m.v)*reach
+        // The last empty square may be entirely surrounded. Hop over
+        // the near piece with the token, then land back on the rim.
+        if (!cell.u && !cell.v && active===8) m.hop=.16*ease(reach*2)
         m.nod=-reach
         m.tilt=.38*Math.sin(step*10)
-        m.speed=reach*(1-reach)*12
+        m.speed=Math.max(m.speed,reach*(1-reach)*12)
       } else if (draw) m.look=Math.sin(beat)*.5
       else m.tilt=.18*Math.sin(t*5+i)
     } else {

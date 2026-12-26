@@ -4,7 +4,7 @@ import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { harness } from '../vehicles2/harness'
-import { period, courtStart, tossStart, tagRound, chaseSeconds, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { period, gridStart, courtStart, tossStart, tagRound, chaseSeconds, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { court, courtMaterials } from '../../src/world/creatures/drylandFauna/lizards/court'
 import { footprints } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -16,7 +16,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { drain } from '../../src/core/sliced'
 import type { Game } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
-import { matchbook, play, schedule, toss, winner } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { square, matchbook, play, schedule, toss, winner } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { lap, track, newPose, stand, visit, watch } from '../../src/world/creatures/drylandFauna/lizards/motion'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -298,6 +298,21 @@ describe('Desert lizards',()=>{
       expect(start.u*end.u).toBeLessThan(0)
       expect(top.height).toBeGreaterThan(Math.max(start.height,end.height))
       expect(end.height).toBeLessThan(toss(1.05,side).height)
+    }
+  })
+
+  it('keeps players clear of occupied squares while placing the next stone',()=>{
+    for (let cycle=0;cycle<8;cycle++) {
+      const book=games.books[cycle]
+      for (let turn=0;turn<book.turns.length;turn++) {
+        const time=period*cycle+gridStart+(turn+.63)*1.62
+        const player=play(games,time).moves[turn%2]
+        if (player.hop>.12) continue
+        for (const token of book.turns.slice(0,turn)) {
+          const cell=square(token)
+          expect(Math.hypot(cell.u-player.u,cell.v-player.v)).toBeGreaterThan(.22)
+        }
+      }
     }
   })
 
