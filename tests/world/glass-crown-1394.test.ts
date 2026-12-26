@@ -75,23 +75,23 @@ it.each(worlds)('$recipe.id $seed has a broken skyline, one open spillway and a 
   }
 })
 
-it('both rendered triangles of the Fire rim meet the actual Rapier surface', () => {
-  const data = sharedTerrain(805284, settingsForRecipe(PLANETS.find(p => p.id === 'volcanic')!))
+it.each(worlds)('$recipe.id $seed renders both triangles of each rim cell on the Rapier surface', ({ recipe, seed }) => {
+  const data = sharedTerrain(seed, settingsForRecipe(recipe))
   const { cell, size, resolution, layout: { volcano: v } } = data
   const atlas = packClipmap(data), n = resolution - 1
   const world = createWorld(9.81)
   try {
     createTerrainColliders(world, data)
     world.step()
-    let error = 0
+    let error = 0, mismatch = 0, offsets = 0
     for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) {
       const x = ix * cell - size / 2, z = iz * cell - size / 2
       const radius = Math.hypot(x - v.x, z - v.z)
       if (radius < v.calderaRadius - cell || radius > v.calderaRadius + 0.2 * v.radius) continue
       const k = iz * n + ix
       for (const j of [k, k + 1, k + n, k + n + 1]) {
-        expect(atlas[4 * j]).toBe(data.heights[j + Math.floor(j / n)])
-        expect(atlas[j * 4 + 3] & (MICRO_FLAG | SMOOTH_FLAG)).toBe(0)
+        if (atlas[4 * j] !== data.heights[j + Math.floor(j / n)]) mismatch++
+        offsets |= atlas[j * 4 + 3] & (MICRO_FLAG | SMOOTH_FLAG)
       }
       const diagonal = atlas[4 * (k + 1)] + atlas[4 * (k + n)]
       for (const t of [0.25, 0.75]) {
@@ -101,6 +101,8 @@ it('both rendered triangles of the Fire rim meet the actual Rapier surface', () 
         error = Math.max(error, Math.abs(1000 - hit.timeOfImpact - height))
       }
     }
+    expect(mismatch).toBe(0)
+    expect(offsets).toBe(0)
     // Vertex heights above are bit-identical. Allow the same f32 raycast
     // rounding as the terrain collider tests, particularly on steep faces.
     expect(error).toBeLessThan(0.01)
