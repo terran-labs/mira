@@ -255,6 +255,23 @@ export class BotBrain implements System {
     this.wildlifeBrake = wildlifeBrakePad(vehicle.kind)
   }
 
+  /** A tag ends at the first bumper touch. Following the speed we just gave the
+   * other vehicle would keep adding throttle as we pushed it along. */
+  private touchingTagTarget(target: Vehicle): boolean {
+    const body = this.vehicle.body, world = this.game.world
+    let touching = false
+    for (let i = 0; i < body.numColliders() && !touching; i++) {
+      const collider = body.collider(i)
+      world.contactPairsWith(collider, other => {
+        if (other.parent() !== target.body) return
+        world.contactPair(collider, other, manifold => {
+          if (manifold.numContacts() > 0) touching = true
+        })
+      })
+    }
+    return touching
+  }
+
   /** May a bot stand here: dry, inside the world, not a cliff. */
   private standable(x: number, z: number): boolean {
     return isSafeGround(this.terrain, x, z) && (this.navigator?.passable(x, z, GROUND_PROFILE) ?? true)
@@ -1319,7 +1336,8 @@ export class BotBrain implements System {
       const tagging = this.match?.mode === 'tag' && this.match.it === this.vehicle
       const away = (targetVelocity.x * dx + targetVelocity.z * dz) / distance
       const allowed = tagging ? away + Math.max(TAP_SPEED, (distance - KEEP_GAP) * 0.8) : away + (distance - KEEP_GAP) * 0.8
-      trafficLimit = Math.min(trafficLimit, Math.max(0, allowed))
+      trafficLimit = tagging && distance < KEEP_GAP && this.touchingTagTarget(this.target)
+        ? 0 : Math.min(trafficLimit, Math.max(0, allowed))
     }
     if (step) trafficLimit = Math.min(trafficLimit, step.limit)
     // Steer smoothly around solid tree trunks, boulders, and #710 Astra flora trunks while chasing or duckling-following (#762, #798).
