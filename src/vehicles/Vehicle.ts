@@ -39,6 +39,7 @@ import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
 import { detailDistances, shadowFar, type VehicleDetail } from './skins/mergeStatic'
 import type { VehicleKind } from './index'
+import type { LaunchState } from './chassis/LaunchControl'
 import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, type ZorbShield, acquireZorbShield, releaseZorbShield, zorbSpeed } from './zorb'
 
 /** Everything needed to reproduce a vehicle on another client. Plain numbers for the wire. */
@@ -353,6 +354,8 @@ export abstract class Vehicle implements System {
    * every other screen, from the state it sends (net/RemotePlayer.ts). Only ever a pose.
    */
   waving = false
+  /** Launch mode (#922, chassis/LaunchControl.ts): only the trucks, Omega and Cyber, have one. */
+  readonly launch?: LaunchState
   /** Current visible wing tip in vehicle-local coordinates; writes into caller-owned storage.
    * False means no anchor is available, so effects must discard the previous trail point. */
   getWingTip(_side: -1 | 1, _out: THREE.Vector3): boolean { return false }
@@ -570,7 +573,7 @@ export abstract class Vehicle implements System {
    * reveals such a vehicle (a remote arrival, the player's own switch, a covered warm-up) waits for
    * `waitForCoveredBody` first, so the stand-in is never shown and then replaced (#1025).
    */
-  readonly mountsUnseen: boolean = false
+  get mountsUnseen(): boolean { return false }
   /** True once the body the player should see is mounted. Vehicles built whole are always ready. */
   get bodyReady(): boolean { return true }
   /** Settles when the body has mounted, or will not: false when the stand-in stays. Never rejects. */
@@ -617,6 +620,15 @@ export abstract class Vehicle implements System {
   protected static chassisGroups(): number {
     return groups(GROUP_VEHICLE, GROUP_ALL)
   }
+
+  /**
+   * Standing arrival hold (#1345): keeps a vehicle parked on banks up to 25 degrees after a
+   * standing switch or a vehicle call from Rey, across the arrival drop and any boarding climb,
+   * until the driver touches a control. Never engaged during normal driving or coasting.
+   */
+  standHold = false
+  /** Subclasses whose driver is still climbing in keep `standHold` locked until seated. */
+  protected get holdLocked(): boolean { return false }
 
   /** Controllers with altitude hold can release it so materialization ends in a drop. */
   releaseHoverHold?(): void
@@ -715,6 +727,12 @@ export abstract class Vehicle implements System {
     if (!Number.isFinite(inp.y)) inp.y = 0
     if (!Number.isFinite(inp.z)) inp.z = 0
     if (!Number.isFinite(inp.w)) inp.w = 0
+    if (this.standHold && !this.holdLocked && (
+      Math.abs(inp.x) >= 0.05 || Math.abs(inp.y) >= 0.05 || Math.abs(inp.z) >= 0.05 || Math.abs(inp.w) >= 0.05
+      || inp.brakes || inp.special || inp.zorb
+    )) {
+      this.standHold = false
+    }
     this.body.resetForces(true)
     this.body.resetTorques(true)
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
@@ -1094,6 +1112,24 @@ export abstract class Vehicle implements System {
   }
 
   /**
+   * Raise the body by `dy` metres where it is, for ground that was rebuilt higher than the
+   * vehicle stands (core/worldEntry.ts seatAfterRebuild, #945). Rotation, velocity, modes and
+   * every controller's state are kept, and the drawn position moves with the body, so nothing
+   * but the height changes. A teleport is the opposite: a fresh start, level and at rest.
+   */
+  liftBy(dy: number): void {
+    if (!Number.isFinite(dy) || dy === 0) return
+    const t = this.body.translation()
+    const fv = this.forceScratch ?? SHIFT_SCRATCH
+    fv.x = t.x; fv.y = t.y + dy; fv.z = t.z
+    this.body.setTranslation(fv, true)
+    this.prevPos.y += dy
+    this.currPos.y += dy
+    if (this.swapStillPos) this.swapStillPos.y += dy
+    this.object.position.y += dy
+  }
+
+  /**
    * Move with the ground this vehicle rests on, which went on without it while its game stood still
    * (an ice slab, #1019: Floes.ts `carry`). The drawn pose, the effects and cached world positions go
    * along, so to the driver nothing has moved against the ice.
@@ -1307,6 +1343,7 @@ export abstract class Vehicle implements System {
   /** Park a cached player body without releasing its shaders or stepping its controller. */
   setParked(parked: boolean): void {
     if (parked) {
+      this.standHold = false
       this.surfaceResponse.reset()
       this.resetLiquidState(true)
       this.landedThisStep = false

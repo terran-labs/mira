@@ -20,6 +20,7 @@ import { params, worldGravity, worldSeed } from '../../shared/params'
 import { recipeIdForLook, type RecipeId } from '../../shared/recipes'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { BiomeAmbience } from './BiomeAmbience'
+import { PlanetaryMicroBeds, type PlanetaryMicroBedInput } from './PlanetaryMicroBeds'
 import { CUE_NEAR, HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } from './Cues'
 import { HORN_LONGEST, HornVoice } from './HornVoice'
 import { HORN_HOLD_MS, HORN_HZ_MAX, HORN_HZ_MIN } from '../../shared/protocol'
@@ -105,7 +106,7 @@ const FOOTSTEP_HEARING = 35
 const UI_TRANSIENT_LIMIT = TRANSIENT_LIMIT - 2
 import { synthMaterialize, synthMaterializeDrop, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
 import type { SurfaceKind } from '../world/terrain/surface'
-import { synthHoverJump } from './VehicleCues'
+import { synthHoverJump, synthHoverLanding } from './VehicleCues'
 import {
   WorldAudio, lavaProximity, sampleAlpineAscentAmbience,
   type AlpineAscentAmbience, type AudioTerrain, type WorldAudioMix,
@@ -269,6 +270,8 @@ export class GameAudio implements System {
   private readonly waterProps = newWaterProperties()
   private marineAt = -Infinity
   private biomeAmbience?: BiomeAmbience
+  private planetaryBeds?: PlanetaryMicroBeds
+  private readonly planetaryBedInput: PlanetaryMicroBedInput = { biome: 'lobby', wind: 0, lavaProximity: 0, submerged: 0, transmission: 1, windAtten: 1, enabled: false }
   private world?: WorldAudio
   private weatherWind?: WeatherWind
   /** The landmark's chord (landmarkVoice.ts). */
@@ -634,6 +637,7 @@ export class GameAudio implements System {
     this.remoteBus.connect(this.cavernAcoustics.input)
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
+    this.planetaryBeds = new PlanetaryMicroBeds(context, this.worldBus, this.engine.noise, worldSeed.value)
     this.ambientBus = context.createGain(); this.ambientBus.gain.value = this.duck(); this.ambientBus.connect(this.worldOut)
     this.weatherWind = new WeatherWind(context, this.ambientBus)
     this.landmark = new LandmarkVoice(context, this.ambientBus)
@@ -646,6 +650,7 @@ export class GameAudio implements System {
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
   private dropGraph(): void {
+    this.terrain?.alienBase?.silence()
     this.resetFireMix()
     this.stopCreatureSounds?.(); this.stopCreatureSounds = undefined
     this.stopYetis?.(); this.stopYetis = undefined; this.yetis?.stopAll()
@@ -660,7 +665,7 @@ export class GameAudio implements System {
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
-    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.song?.dispose();this.song=undefined;this.chime?.dispose();this.chime=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
+    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.planetaryBeds?.dispose();this.planetaryBeds=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.song?.dispose();this.song=undefined;this.chime?.dispose();this.chime=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
@@ -692,6 +697,7 @@ export class GameAudio implements System {
   }
   /** Unmuffle the master lowpass and silence world voices immediately on returning to the Lobby. */
   private clearWorldStateForLobby(): void {
+    this.terrain?.alienBase?.silence()
     this.submergeDepth = 0
     this.lavaNear = 0
     this.waterfallNear = 0
@@ -713,6 +719,12 @@ export class GameAudio implements System {
       this.world?.update(0, false, undefined, now)
       this.biomeAmbience?.update('lobby', 0, 0, 0, false, 0, now)
       this.weatherWind?.update(this.position, this.rotation, now, false, undefined, 0)
+      if (this.planetaryBeds) {
+        const pi = this.planetaryBedInput
+        pi.biome = 'lobby'; pi.wind = 0; pi.lavaProximity = 0; pi.submerged = 0; pi.enabled = false
+        this.planetaryBeds.update(pi, now)
+        this.planetaryBeds.reseed(worldSeed.value)
+      }
       this.landmark?.update(landmarkResonance, this.position, this.rotation, false, now, 0, 1)
       this.song?.update(songStage.circles, this.position, false, now, dayNow())
       this.chime?.update(this.position, false, now, dayNow())
@@ -1467,6 +1479,7 @@ export class GameAudio implements System {
   }
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
     if (terrain !== this.terrain) {
+      this.terrain?.alienBase?.silence()
       this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
       this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
       if (this.ascentAmbience) this.ascentAmbience.active = false
@@ -1543,6 +1556,7 @@ export class GameAudio implements System {
     const hz = this.score?.hornHz ?? HORN_HZ
     this.hornDownAt = performance.now()
     if (running) this.holdHorn(OWN_HORN, hz, this.hornVoice?.() ?? 0, HORN_LONGEST)
+    this.terrain?.alienBase?.flight.honk(hz)
     this.onHornDown?.(hz)
   }
   /** The horn's key, its row or the finger on the vehicle was let go. A tap still sounds a whole toot. */
@@ -1838,6 +1852,12 @@ export class GameAudio implements System {
     out.repulsorLoad=v.object.userData?.repulsorLoad
     out.repulsorBurst=v.object.userData?.repulsorBurst
     out.thrusterLoad=v.object.userData?.thrusterLoad ?? 0
+    // Launch mode (#922): the trucks carry a LaunchState, on the player's own truck and on every copy of another's.
+    const launch=v.launch
+    out.launchArmed=Boolean(launch?.armed)
+    out.launchCharge=launch?.armed?launch.spin:0
+    out.launchSurge=launch?.surgeLevel??0
+    out.thrusterJets=v.object.userData?.thrusterJets ?? undefined
     out.grounded=v.wheelsGrounded>0
     const cyber = v.kind === 'cyber' ? v as Cyber : undefined
     // With fuel left, Cyber uses thruster attitude control instead of the wheel gyro.
@@ -1966,7 +1986,7 @@ export class GameAudio implements System {
     if (v.kind === 'hovercraft') {
       // This history belongs to the current listener's vehicle record. A newly audible bot
       // starts with its present sequence, so a jump from before it entered range stays silent.
-      const jump: typeof next & { sequence?: number; lastJumpAt?: number } = next
+      const jump: typeof next & { sequence?: number; lastJumpAt?: number; landings?: number; lastLandingAt?: number } = next
       const seq = v.object.userData.hoverJumpSeq ?? 0
       const advanced = jump.sequence !== undefined && seq > jump.sequence
       jump.sequence = seq
@@ -1979,6 +1999,23 @@ export class GameAudio implements System {
         if (air && hull && this.engine) {
           jump.lastJumpAt = now
           const stop = synthHoverJump(this.context, air, hull, this.engine.noise, () => this.cueStops.delete(stop), effectsVolume.value * (v === this.local ? this.duck() : 1))
+          this.cueStops.add(stop)
+        }
+      }
+      // A touchdown on the cushion after a real drop (#1159), counted by the craft itself: Hovercraft.watchLanding.
+      const landings = v.object.userData.hoverLandSeq ?? 0
+      const landed = jump.landings !== undefined && landings > jump.landings
+      jump.landings = landings
+      if (landed && this.enabled && !this.paused && !v.zorbed && now - (jump.lastLandingAt ?? -Infinity) >= .5) {
+        jump.lastLandingAt = now
+        const speed = v.object.userData.hoverLandSpeed ?? 0
+        // The cushion gives where wheels do not, so it is felt half as hard as the same landing on tyres.
+        if (v === this.local) hapticPulse(landingFeel(speed) * .5)
+        const remote = this.remote.get(v)?.panner
+        const air = v === this.local ? this.airMix?.filter : remote
+        const hull = v === this.local ? this.worldOut : remote
+        if (air && hull && this.engine && this.context?.state === 'running' && effectsVolume.value > 0 && this.cueStops.size < ACTION_TRANSIENT_LIMIT) {
+          const stop = synthHoverLanding(this.context, air, hull, this.engine.noise, impactStrength(speed), () => this.cueStops.delete(stop), effectsVolume.value * (v === this.local ? this.duck() : 1))
           this.cueStops.add(stop)
         }
       }
@@ -2156,7 +2193,7 @@ export class GameAudio implements System {
       for(let i=0;i<nearest.length;i++){
         const v=nearest[i],voice=this.remote.get(v)
         if(voice){if(voice.panner.panningModel!==model)voice.panner.panningModel=model;continue}
-        const panner=this.context.createPanner();panner.panningModel=model;panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise),px:NaN,py:NaN,pz:NaN})
+        const panner=this.context.createPanner();panner.panningModel=model;panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise,false),px:NaN,py:NaN,pz:NaN})
       }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
@@ -2201,6 +2238,8 @@ export class GameAudio implements System {
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
     this.updateSingers(now, submerged, transmission)
     if(this.baseHumSample)this.baseHum?.update(this.baseHumSample,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
+    if (this.music) this.terrain?.alienBase?.listen(this.context, this.music,
+      this.enabled && !this.musicSilenced && !this.silenced ? worldVolume.value : 0)
     const m=this.motion
     const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })
     // A cave rings only with air in it: none in the Moon's lava tubes, less in thin air (#705 phase 4).
@@ -2253,6 +2292,17 @@ export class GameAudio implements System {
     const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
     const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
     this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)
+    if (this.planetaryBeds) {
+      const pi = this.planetaryBedInput
+      pi.biome = this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby'
+      pi.wind = wind
+      pi.lavaProximity = this.lavaNear
+      pi.submerged = submerged
+      pi.transmission = transmission
+      pi.windAtten = windAtten
+      pi.enabled = this.enabled && biomeSoundscapes.value
+      this.planetaryBeds.update(pi, now)
+    }
     // `convoy` and `relief` are optional inputs the score reads only when its toggles are on.
     const heard=this.heardScratch??(this.heardScratch={playing:false,speed:0,throttle:0,airborne:false,clearance:0,altitude:0,submerged:0,lava:0,convoy:this.convoy,relief:undefined,wind:0})
     heard.playing=this.enabled;heard.speed=m.speed;heard.throttle=m.throttle;heard.airborne=m.airborne

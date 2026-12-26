@@ -3,7 +3,7 @@ import { params, type ParamSource } from '../../../shared/params'
 import { currentPlanet, PLANETS } from '../planets'
 import { orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from './skyParams'
-import { dayCompression, dayFloor, spreadDays, sunNightShare, sunYearDays } from './dayParams'
+import { dayCompression, dayFloor, spreadDays, sunYearDays } from './dayParams'
 import { wrapHour } from './skyMath'
 import { roomSeconds } from '../../core/clock'
 
@@ -30,18 +30,29 @@ function layout() {
 const planetIndexByRef = new Map(PLANETS.map((planet, index) => [planet, index]))
 const planetIndexById = new Map(PLANETS.map((planet, index) => [planet.id, index]))
 const planetById = new Map(PLANETS.map(planet => [planet.id, planet]))
+/**
+ * Mild fixed summer solar declination when `sun.yearDays === 0` (#1335): +17° (like early June on
+ * Earth, inside Galaxy.ts's 21.77° axial obliquity so every planet's real orbit passes through it).
+ * Paired with playable mid-latitudes (`sun.tilt` default 50°, 45°..55°N across a tile), this yields
+ * ~60-64% geometric daylight (~61.9% at 50°N: sunrise ~04:35, sunset ~19:25) and long golden twilights
+ * with strictly constant planet spin and zero polar-day bugs.
+ */
+export const SUMMER_DECLINATION_DEG = 17
+export const SUMMER_DECLINATION = SUMMER_DECLINATION_DEG * Math.PI / 180
+
 /** Last camera coordinates, used when the lobby camera lifts off the surface. */
 export const surfaceObserver = { longitude: 0, latitude: 0 }
 /**
- * The sun's declination on the current world at room time `now`: 0 (the equinox) with seasons
- * off, the default (sun.yearDays, #602); with them on, from where the world stands on its year.
+ * The sun's declination on the current world at room time `now`: fixed mild summer tilt (+17°,
+ * #1335) with seasons off (sun.yearDays === 0, the default); with seasons on, from where the
+ * world stands on its year.
  */
 export function currentDeclination(now = dayNow()): number {
-  if (!seasonsOn()) return 0
+  if (!seasonsOn()) return SUMMER_DECLINATION
   const index = planetIndexByRef.get(currentPlanet())
   const places = layout()
   const orbit = index !== undefined ? places[index] : undefined
-  if (!orbit) return 0
+  if (!orbit) return SUMMER_DECLINATION
   const seasonal = sunPath(places, orbit)
   return solarDeclination(seasonal.positionAt(seasonOrbitTime(now, seasonal)))
 }
@@ -67,6 +78,28 @@ export function sunPath<P extends SeasonPath>(paths: readonly P[], path: P): P {
 
 const EQUINOX_STEPS = 720
 const equinoxCache = new WeakMap<object, number>()
+const summerCache = new WeakMap<object, number>()
+
+function findDeclinationTime(path: SeasonPath, targetDec: number): number {
+  const rate = path.rate ?? 0
+  if (!(rate > 0)) return 0
+  const year = 2 * Math.PI / rate, step = year / EQUINOX_STEPS
+  const at = (t: number) => solarDeclination(path.positionAt(t))
+  let previous = at(0)
+  let bestTime = 0, bestValue = previous
+  for (let i = 1; i <= EQUINOX_STEPS; i++) {
+    const t = i * step, value = at(t)
+    if (value > bestValue) { bestValue = value; bestTime = t }
+    if (previous < targetDec && value >= targetDec) {
+      let lo = t - step, hi = t
+      for (let k = 0; k < 40; k++) { const mid = (lo + hi) * 0.5; if (at(mid) < targetDec) lo = mid; else hi = mid }
+      return (lo + hi) * 0.5
+    }
+    previous = value
+  }
+  return bestTime
+}
+
 /**
  * The lobby orbit time in [0, one year) at which a planet's northward equinox falls: the Sun
  * crosses its equator going north (solarDeclination rises through 0). Found once per path.
@@ -74,38 +107,33 @@ const equinoxCache = new WeakMap<object, number>()
 export function equinoxTime(path: SeasonPath): number {
   const cached = equinoxCache.get(path)
   if (cached !== undefined) return cached
-  const rate = path.rate ?? 0
-  let found = 0
-  if (rate > 0) {
-    const year = 2 * Math.PI / rate, step = year / EQUINOX_STEPS
-    const at = (t: number) => solarDeclination(path.positionAt(t))
-    let previous = at(0)
-    for (let i = 1; i <= EQUINOX_STEPS; i++) {
-      const t = i * step, value = at(t)
-      if (previous < 0 && value >= 0) {
-        let lo = t - step, hi = t
-        for (let k = 0; k < 40; k++) { const mid = (lo + hi) * 0.5; if (at(mid) < 0) lo = mid; else hi = mid }
-        found = (lo + hi) * 0.5
-        break
-      }
-      previous = value
-    }
-  }
+  const found = findDeclinationTime(path, 0)
   equinoxCache.set(path, found)
   return found
 }
 
 /**
+ * The lobby orbit time in [0, one year) at which a planet reaches fixed mild summer declination
+ * (`SUMMER_DECLINATION`, +17°, #1335) heading toward northern summer solstice. Found once per path.
+ */
+export function summerOrbitTime(path: SeasonPath): number {
+  const cached = summerCache.get(path)
+  if (cached !== undefined) return cached
+  const found = findDeclinationTime(path, SUMMER_DECLINATION)
+  summerCache.set(path, found)
+  return found
+}
+
+/**
  * The orbit time the world's sky places the planets at (ephemeris.ts, surfaceSky), for room time
- * `now`. With seasons off it is the world's equinox, always: one sun geometry for each hour. With
- * them on, the equinox plus the share of a year of sun.yearDays game days that has passed. The
- * days are counted from shared settings alone (the room clock, sun.dayEpoch, sun.dayLength and
- * the recipe's day), so host, guests and a reload agree: up to the anchor at the recipe's own
- * pace, so re-anchoring the hour at the normal day length moves nothing, and since the anchor at
- * the day length in effect, so a stopped clock (sun.dayLength 0) holds the season still.
+ * `now`. With seasons off it is the world's mild summer orbital position (`summerOrbitTime`, +17°
+ * declination, #1335): one fixed summer sun geometry for each hour, matching every neighbour planet's
+ * phase and position. With seasons on, it advances from that anchor by the share of a year of
+ * sun.yearDays game days that has passed. The days are counted from shared settings alone (the room
+ * clock, sun.dayEpoch, sun.dayLength and the recipe's day), so host, guests and a reload agree.
  */
 export function seasonOrbitTime(now: number, path: SeasonPath, planetId: string = currentPlanet().id): number {
-  const base = equinoxTime(path)
+  const base = summerOrbitTime(path)
   const yearDays = sunYearDays.value, rate = path.rate ?? 0
   if (!(yearDays > 0) || !(rate > 0)) return base
   const recipeDay = Math.max(1, planetDayLength(planetId))
@@ -224,130 +252,30 @@ export function effectiveDayLength(setting: number = sunDayLength.value, planetI
   return setting > 0 ? setting : 0
 }
 
-/** Twilight speed-transition half-width in solar-cycle fraction (1.5 h / 24 h = 1/16) around 06:00 and 18:00. */
-const NIGHT_WARP_HALF_W = 1.5 / 24
-/** Integral factor K = 1 - 4*w*(1 - 2/pi) so cyclePhaseFromSolarHour(18h) === 1 - nightShare exactly. */
-const NIGHT_WARP_K = 1 - 4 * NIGHT_WARP_HALF_W * (1 - 2 / Math.PI)
-const NIGHT_WARP_TWO_OVER_PI = 2 / Math.PI
-const NIGHT_WARP_HALF_PI_OVER_W = Math.PI / (2 * NIGHT_WARP_HALF_W)
-
-function clampNightShare(nightShare: number): number {
-  if (!Number.isFinite(nightShare)) return 0.5
-  return Math.min(0.5, Math.max(0.15, nightShare))
-}
-
 /**
- * Maps solar fraction `u` in [0, 1) (0 = 06:00 sunrise, 0.5 = 18:00 sunset) to real-time cycle
- * phase `p` in [0, 1), with C1-continuous cosine-blended transitions over ±1.5 h around sunrise
- * and sunset and exact day/night wall-time split `p(0.5) = 1 - nightShare` (#808).
+ * Strictly linear map from solar hour `h` in [0, 24) to normalized rotational cycle phase `p`
+ * in [0, 1) (`p = 0` at 06:00, `p = 0.5` at 18:00). Constant angular velocity everywhere (#1335);
+ * the optional `_nightShare` parameter is kept only for legacy call-site compatibility.
  */
-function phaseFromSolarFrac(u: number, delta: number): number {
-  if (delta === 0) return u
-  const w = NIGHT_WARP_HALF_W
-  const k = NIGHT_WARP_HALF_PI_OVER_W
-  const invK = 1 / k
-  const pW = w + delta * w * NIGHT_WARP_TWO_OVER_PI
-  if (u <= w) {
-    return u + delta * invK * (1 - Math.cos(k * u))
-  }
-  const dayEnd = 0.5 - w
-  const dayRate = 1 + delta
-  if (u <= dayEnd) {
-    return pW + (u - w) * dayRate
-  }
-  const pDayEnd = pW + (dayEnd - w) * dayRate
-  const duskEnd = 0.5 + w
-  if (u <= duskEnd) {
-    const x = u - 0.5
-    // Integral of (1 - delta * sin(k * t)) from -w to x
-    return pDayEnd + (x + w) + delta * invK * Math.cos(k * x)
-  }
-  const pDuskEnd = pDayEnd + 2 * w
-  const nightEnd = 1 - w
-  const nightRate = 1 - delta
-  if (u <= nightEnd) {
-    return pDuskEnd + (u - duskEnd) * nightRate
-  }
-  const pNightEnd = pDuskEnd + (nightEnd - duskEnd) * nightRate
-  const x = u - 1
-  // Integral of (1 + delta * sin(k * t)) from -w to x
-  return pNightEnd + (x + w) - delta * invK * Math.cos(k * x)
-}
-
-function phaseDerivAtSolarFrac(u: number, delta: number): number {
-  const w = NIGHT_WARP_HALF_W
-  const k = NIGHT_WARP_HALF_PI_OVER_W
-  if (u <= w) return 1 + delta * Math.sin(k * u)
-  if (u <= 0.5 - w) return 1 + delta
-  if (u <= 0.5 + w) return 1 - delta * Math.sin(k * (u - 0.5))
-  if (u <= 1 - w) return 1 - delta
-  return 1 + delta * Math.sin(k * (u - 1))
-}
-
-/**
- * Exact C1-continuous map from solar hour `h` in [0, 24) to normalized real-time cycle phase
- * `p` in [0, 1) (with `p = 0` at 06:00 sunrise and `p = 1 - nightShare` at 18:00 sunset).
- * At `nightShare = 0.5`, reduces to exact linear pacing.
- */
-export function cyclePhaseFromSolarHour(hour: number, nightShare: number = sunNightShare.value): number {
+export function cyclePhaseFromSolarHour(hour: number, _nightShare?: number): number {
   const h = wrapHour(hour)
-  const u = (((h - 6) % 24) + 24) % 24 / 24
-  const ns = clampNightShare(nightShare)
-  if (Math.abs(ns - 0.5) < 1e-9) return u
-  const delta = (1 - 2 * ns) / NIGHT_WARP_K
-  const p = phaseFromSolarFrac(u, delta)
-  return p >= 1 ? p - 1 : p < 0 ? p + 1 : p
+  return ((((h - 6) % 24) + 24) % 24) * INV_24
 }
 
 /**
- * Exact inverse of `cyclePhaseFromSolarHour`: maps normalized real-time cycle phase `p` in [0, 1)
- * back to solar hour `h` in [0, 24) (#808). Closed-form on the steady day/night interiors and
- * bracketed Newton-Raphson (< 1e-14 accuracy) on the ±1.5 h dawn/dusk arcs.
+ * Exact linear inverse of `cyclePhaseFromSolarHour`: maps normalized rotational cycle phase `p`
+ * in [0, 1) back to solar hour `h` in [0, 24) (#1335).
  */
-export function solarHourFromCyclePhase(phase: number, nightShare: number = sunNightShare.value): number {
+export function solarHourFromCyclePhase(phase: number, _nightShare?: number): number {
   const p = Number.isFinite(phase) ? ((phase % 1) + 1) % 1 : 0
-  const ns = clampNightShare(nightShare)
-  if (Math.abs(ns - 0.5) < 1e-9) return wrapHour(6 + p * 24)
-  const delta = (1 - 2 * ns) / NIGHT_WARP_K
-  const w = NIGHT_WARP_HALF_W
-  const dayEnd = 0.5 - w
-  const duskEnd = 0.5 + w
-  const nightEnd = 1 - w
-  const dayRate = 1 + delta
-  const nightRate = 1 - delta
-  const pW = w + delta * w * NIGHT_WARP_TWO_OVER_PI
-  const pDayEnd = pW + (dayEnd - w) * dayRate
-  const pDuskEnd = pDayEnd + 2 * w
-  const pNightEnd = pDuskEnd + (nightEnd - duskEnd) * nightRate
-  let u: number
-  if (p >= pW && p <= pDayEnd) {
-    u = w + (p - pW) / dayRate
-  } else if (p >= pDuskEnd && p <= pNightEnd) {
-    u = duskEnd + (p - pDuskEnd) / nightRate
-  } else {
-    let lo: number, hi: number, pLo: number, pHi: number
-    if (p < pW) { lo = 0; hi = w; pLo = 0; pHi = pW }
-    else if (p < pDuskEnd) { lo = dayEnd; hi = duskEnd; pLo = pDayEnd; pHi = pDuskEnd }
-    else { lo = nightEnd; hi = 1; pLo = pNightEnd; pHi = 1 }
-    u = lo + (hi - lo) * ((p - pLo) / Math.max(1e-12, pHi - pLo))
-    for (let i = 0; i < 6; i++) {
-      const err = phaseFromSolarFrac(u, delta) - p
-      if (Math.abs(err) < 1e-14) break
-      if (err < 0) lo = u; else hi = u
-      const next = u - err / Math.max(1e-6, phaseDerivAtSolarFrac(u, delta))
-      u = next > lo && next < hi ? next : 0.5 * (lo + hi)
-    }
-  }
-  return wrapHour(6 + u * 24)
+  return wrapHour(6 + p * 24)
 }
 
-/** The hour at room time `now` given an anchor hour, the room time it held, the day length, and night share. */
-export function hourAt(anchorHour: number, anchorTime: number, dayLength: number, now: number, nightShare: number = sunNightShare.value): number {
+/** The solar hour at room time `now` under strictly constant planet spin (#1335). */
+export function hourAt(anchorHour: number, anchorTime: number, dayLength: number, now: number, _nightShare?: number): number {
   const elapsed = now - anchorTime
   if (!(dayLength > 0) || !Number.isFinite(dayLength) || !Number.isFinite(elapsed)) return wrapHour(anchorHour)
-  const anchorPhase = cyclePhaseFromSolarHour(anchorHour, nightShare)
-  const phase = (((anchorPhase + (elapsed % dayLength) / dayLength) % 1) + 1) % 1
-  return solarHourFromCyclePhase(phase, nightShare)
+  return wrapHour(anchorHour + (elapsed % dayLength) / dayLength * 24)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -399,7 +327,6 @@ export function bindDayClock(): () => void {
   let recipeDay = planetDayLength(currentPlanet().id)
   if (sunDayLength.value < 0 && sunDayEpoch.value === 0) params.set(sunDayLength.def.id, recipeDay, 'preset')
   let length = effectiveDayLength()
-  let nightShare = sunNightShare.value
   const anchor = (hour: number, source: ParamSource) => {
     anchoring = true
     try { params.set(sunTimeOfDay.def.id, hour, source); params.set(sunDayEpoch.def.id, dayNow(), source) } finally { anchoring = false }
@@ -413,12 +340,6 @@ export function bindDayClock(): () => void {
     } else if (id === sunDayEpoch.def.id) {
       // A local reset puts the anchor back to 0: start the day again from now.
       if (source !== 'remote' && value === 0) anchor(sunTimeOfDay.value, source)
-    } else if (id === sunNightShare.def.id) {
-      const beforeShare = nightShare
-      nightShare = sunNightShare.value
-      if (source !== 'remote' && beforeShare !== nightShare) {
-        anchor(hourAt(sunTimeOfDay.value, sunDayEpoch.value, length, dayNow(), beforeShare), source)
-      }
     } else if (id === sunDayLength.def.id || id === 'terrain.look' || id === dayFloor.def.id || id === dayCompression.def.id || id === spreadDays.def.id) {
       const before = length
       const previousRecipe = recipeDay
@@ -431,7 +352,7 @@ export function bindDayClock(): () => void {
       length = effectiveDayLength()
       if (source === 'remote') return
       if (id === 'terrain.look') anchor(sunTimeOfDay.value, source)
-      else if (before !== length) anchor(hourAt(sunTimeOfDay.value, sunDayEpoch.value, before, dayNow(), nightShare), source)
+      else if (before !== length) anchor(hourAt(sunTimeOfDay.value, sunDayEpoch.value, before, dayNow()), source)
     }
   })
 }

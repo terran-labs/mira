@@ -1,6 +1,6 @@
 /**
  * The one material every rock built by the cave foundation wears (issue #288): cavern walls,
- * roofs, pillars and portal collars, and spring cave hoods welded into their slope.
+ * roofs, pillars and portal collars.
  *
  * Its whole job is the join. A vertex's `cavernSkin` says how much it is still the hill: at 1
  * the colour is the terrain's own ground colour at that spot, with no relief of its own, so
@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, normalGeometry, normalView, normalViewGeometry, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, clamp, cos, diffuseColor, dot, float, Fn, fract, If, inverseSqrt, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -25,6 +25,19 @@ import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSk
 import { outdoorMinimum } from '../alpineCliffs/surface'
 import { caveFillFollowsAccess } from './skyAccessParams'
 import { caveInside, caveMinimumRadiance, caveSkyAccess } from './skyAccessNodes'
+import {
+  CAVE_HEADLIGHT_BEAM_B,
+  CAVE_HEADLIGHT_BEAM_G,
+  CAVE_HEADLIGHT_BEAM_R,
+  CAVE_HEADLIGHT_CORE,
+  CAVE_HEADLIGHT_REFERENCE,
+  HEADLIGHT_GRAZING_RELIEF_END,
+  LAMP_DARK_GAIN_MAX,
+  caveHeadlightAxis,
+  caveHeadlightDarkFloor,
+  caveHeadlightParams,
+  caveHeadlightPos,
+} from './caveHeadlight'
 
 /** Skin weight where the clipmap takes over the entire surface. */
 export const OUTER_ROCK_ISO = 0.14
@@ -86,7 +99,7 @@ export interface CaveRock {
   outsideGround: { value: THREE.Vector3 }
   /** The sky's light on an up-facing surface in the open: the hemisphere light's sky colour (Environment.ts). */
   skyLight: { value: THREE.Vector3 }
-  /** Strength of a lava spring's inner glow (`world.springCaveGlow`). */
+  /** Strength of the lava glow inside caves (`world.springCaveGlow`). */
   lavaGlow: { value: number }
   /** Seconds, for the glow's slow flicker. */
   clock: { value: number }
@@ -100,7 +113,7 @@ export interface CaveRockOptions {
 
 export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}): CaveRock {
   const isArch = !!opts.isArch
-  // Set once a frame for every cave (SpringCaves.update) and read by every rock mesh: one write a
+  // Set once a frame for every cave (Caverns.update) and read by every rock mesh: one write a
   // pass in the render group, not one for each mesh sharing the material.
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
   // Sunlight on the ground outside (#602, light.caveBounce), set once a frame for every cave.
@@ -404,6 +417,43 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const ceilingWall = float(1).sub(normalGeometry.y.mul(0.35)).clamp(0.65, 1.35)
       const depthFade = light.mul(0.55).add(0.45)
       out.addAssign(rgb.mul(sunOnGround).mul(fill.mul(ceilingWall).mul(depthFade).mul(reach).mul(0.55 / Math.PI)))
+    })
+    // Uniform-guarded analytical headlight beam cone for tiers without real-time SpotLights (#1254).
+    // Skipped on the first uniform branch in daylight, on arches, and whenever real SpotLights are on.
+    // Lights tunnel floor, coves, curved walls, ribs, and vaults continuously with zero extra draws,
+    // zero extra dynamic lights, and zero extra texture samplers.
+    If(archOn.not().and(caveHeadlightParams.x.greaterThan(1e-5)), () => {
+      const toLamp = caveHeadlightPos.xyz.sub(p).toVar()
+      const d2 = dot(toLamp, toLamp).toVar()
+      const dRatio2 = d2.mul(caveHeadlightAxis.w).toVar()
+      If(dRatio2.lessThan(float(1)), () => {
+        const invD = inverseSqrt(max(d2, float(1e-6))).toVar()
+        const l = toLamp.mul(invD).toVar()
+        const cosAng = dot(l.negate(), caveHeadlightAxis.xyz).toVar()
+        If(cosAng.greaterThan(caveHeadlightPos.w), () => {
+          const gNL = dot(normalWorldGeometry, l).toVar()
+          If(gNL.greaterThan(float(0)), () => {
+            const bNL = dot(normalWorld, l)
+            const reliefShare = smoothstep(float(0), float(HEADLIGHT_GRAZING_RELIEF_END), gNL)
+            const effNL = max(mix(gNL, bNL, reliefShare), float(0)).toVar()
+            If(effNL.greaterThan(float(0)), () => {
+              const spotT = clamp(cosAng.sub(caveHeadlightPos.w).mul(caveHeadlightParams.y), 0, 1).toVar()
+              const spot = spotT.mul(spotT).mul(float(3).sub(spotT.mul(2)))
+              const cutBase = float(1).sub(dRatio2.mul(dRatio2)).toVar()
+              const distAtten = cutBase.mul(cutBase).mul(min(invD, float(2)))
+              const dist = d2.mul(invD)
+              const nearFade = smoothstep(caveHeadlightParams.z, caveHeadlightParams.w, dist)
+              const shape = clamp(spot.mul(effNL).mul(distAtten).mul(1 / CAVE_HEADLIGHT_REFERENCE), 0, 1.5).toVar()
+              const albedo = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
+              const darkGain = caveHeadlightDarkFloor.div(albedo).clamp(1, LAMP_DARK_GAIN_MAX)
+              const beam = vec3(CAVE_HEADLIGHT_BEAM_R, CAVE_HEADLIGHT_BEAM_G, CAVE_HEADLIGHT_BEAM_B)
+              const lit = beam.mul(diffuseColor.rgb.mul(darkGain)).mul(shape)
+                .add(beam.mul(shape.mul(shape).mul(CAVE_HEADLIGHT_CORE)))
+              out.addAssign(lit.mul(caveHeadlightParams.x).mul(nearFade))
+            })
+          })
+        })
+      })
     })
     return out
   })(), vec3(0))

@@ -33,6 +33,8 @@ export interface WhaleSharkPose {
   pitch: number
   /** Roll, radians: leans into turns, and rolls onto its side falling back from a breach. */
   bank: number
+  /** Spine vertical arch (-1 concave takeoff pull-up .. +1 convex cresting whale arch), #1150. */
+  arch: number
   speed: number
   /** Turn rate: d(yaw)/dt, radians a second. */
   turn: number
@@ -42,7 +44,7 @@ export interface WhaleSharkPose {
 }
 
 export function newPose(): WhaleSharkPose {
-  return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, bank: 0, speed: 0, turn: 0, tail: 0, mood: 'migrating' }
+  return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, bank: 0, arch: 0, speed: 0, turn: 0, tail: 0, mood: 'migrating' }
 }
 
 /** A point a curious adult visits, or null to roam a lazy lobe instead. */
@@ -197,7 +199,7 @@ const frame: Frame = { cx: 0, cy: 0, cz: 0, fx: 0, fz: 1 }
 const ringC = { x: 0, z: 0 }
 
 /** Member position at cycle time tau (unwrapped near the leg's frame), without the derivative terms. */
-interface Placed { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number; fx: number; fz: number }
+interface Placed { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number; arch: number; fx: number; fz: number }
 
 function placeAt(
   plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number,
@@ -281,6 +283,7 @@ function placeAt(
   out.x = fxp; out.y = fyp; out.z = fzp
   out.bank = 0
   out.pitch = 0
+  out.arch = 0
   // Events on top.
   for (const e of fam.events) {
     if (e.member !== mi) continue
@@ -320,34 +323,62 @@ function solo(plan: WhaleSharkPlan, fam: WhaleSharkFamily, e: WhaleSharkEvent, u
 }
 
 /**
- * A breach is a real launch (owner, 15 December 2026: a breaching shark yanking whoever is on
- * its cord "is a feature, not a bug"): a dip to gather, a climb of about a second that lifts
- * the whole body clear, the centre a third of a length above the surface, nose high, and a fall
- * back rolling onto its side. Anyone holding a cord to it goes up with it.
+ * Fluid arched whale-style breach profile (#1150), shared between scheduled breaches (`pose.ts`)
+ * and live towed breaches (`interaction.ts`).
+ *
+ * Returns vertical height `y`, horizontal forward carry fraction `surge01` (0..1), spine arch
+ * (`-1` takeoff pull-up to `+1` convex airborne crest), roll `bank`, and small nose-lead pitch
+ * offset `pitchLead` so the shark arcs smoothly forward rather than rising vertically like a
+ * submarine missile.
+ */
+export function archedBreachSample(
+  u: number, length: number, sea: number, baseY: number, rollSign = 1, topScale = BREACH_TOP,
+): { y: number; arch: number; bank: number; pitchLead: number; airborne: number } {
+  const y0 = Math.min(baseY, sea - 1 - 0.12 * length)
+  const top = sea + topScale * length
+  // Gathering dive (u = 0..0.28) to build power before breaking the surface.
+  const dip = 2.2 * bell(Math.min(1, u / 0.28))
+  // Ballistic arching leap (u = 0.18..0.74): smooth takeoff, high forward crest at u = 0.46, angled entry dive.
+  const s = Math.min(1, Math.max(0, (u - 0.18) / 0.56))
+  const arc = s > 0 && s < 1 ? Math.pow(Math.sin(Math.PI * s), 1.35) : 0
+  const y = y0 + (top - y0) * arc - dip
+  // Spine flex: slight upward pull-up as it accelerates out, then lush convex whale arch over the crest and entry.
+  const pullUp = -0.32 * bell((u - 0.12) / 0.22)
+  const crestArch = 1.0 * bell((u - 0.24) / 0.54)
+  const arch = pullUp + crestArch
+  // Subtle, graceful whale lean (~24 deg) keeping the luminous spotted back facing skyward over the arc.
+  const bank = 0.42 * bell((u - 0.30) / 0.52) * rollSign
+  // Subtle nose-lead matching the spine flex (main pitch follows the real velocity tangent).
+  const pitchLead = 0.12 * bell((u - 0.16) / 0.24) - 0.08 * bell((u - 0.56) / 0.22)
+  const airborne = Math.max(0, Math.min(1, (y - sea) / Math.max(1, top - sea)))
+  return { y, arch, bank, pitchLead, airborne }
+}
+
+/**
+ * A breach is a fluid, forward-momentum arched whale-style leap (#1150, #717): a gathering dip,
+ * a brisk forward-angled climb lifting the whole body clear above the sea, a curving convex crest
+ * rolling onto its side, and an angled nose-first plunge back underwater.
  */
 function breach(plan: WhaleSharkPlan, length: number, e: WhaleSharkEvent, u: number,
-  out: { x: number; y: number; z: number; mood: WhaleSharkMood; pitch: number; bank: number }, fx: number, fz: number): void {
-  const top = plan.sea + BREACH_TOP * length
-  // A surge ahead through the climb, as a real breach is a burst of speed, eased back into the
-  // formation after it lands. It is what draws a towed cord taut over the top: the launch.
-  const surge = BREACH_SURGE * length * (smooth(0.15, 0.42, u) - smooth(0.6, 1.0, u))
+  out: { x: number; y: number; z: number; mood: WhaleSharkMood; pitch: number; bank: number; arch: number }, fx: number, fz: number): void {
+  // Forward carry through takeoff, crest, and descent; eases gently underwater after splashdown.
+  const cruiseScale = Math.min(1, Math.max(0.2, plan.cruise / 5))
+  const surge = BREACH_SURGE * length * cruiseScale * (smooth(0.08, 0.62, u) - smooth(0.68, 1.0, u))
   out.x += fx * surge
   out.z += fz * surge
-  // The launch starts and ends at the same submerged height as the swim.
-  const y0 = Math.min(out.y, plan.sea - 1 - .12 * length)
-  const rise = smooth(0.28, 0.4, u), fall = smooth(0.4, 0.72, u)
-  const dip = 2 * bell(Math.min(1, u / 0.3))
-  out.y = y0 + (top - y0) * (rise - fall) - dip
-  out.pitch = 0.9 * bell((u - 0.18) / 0.32)
-  out.bank = 1.4 * bell((u - 0.4) / 0.42)
+  const rollSign = (e.member & 1) === 0 ? 1 : -1
+  const sample = archedBreachSample(u, length, plan.sea, out.y, rollSign, BREACH_TOP)
+  out.y = sample.y
+  out.pitch = sample.pitchLead
+  out.bank = sample.bank
+  out.arch = sample.arch
   out.mood = 'breach'
-  void e
 }
 
 /** How high a breach lifts the body's centre above the surface, as a share of its length. */
 export const BREACH_TOP = 0.45
-/** How far ahead of its place a breach carries the body, as a share of its length. */
-export const BREACH_SURGE = 0.7
+/** How far ahead of its place a scheduled breach carries the body, as a share of its length. */
+export const BREACH_SURGE = 0.76
 
 function curious(
   plan: WhaleSharkPlan, e: WhaleSharkEvent, u: number, interest: WhaleSharkInterest | null,
@@ -374,7 +405,7 @@ function curious(
   out.y += (Math.max(out.y - 10, ty) - out.y) * w
 }
 
-const newPlaced = (): Placed => ({ x: 0, y: 0, z: 0, mood: 'migrating', bank: 0, pitch: 0, fx: 0, fz: 1 })
+const newPlaced = (): Placed => ({ x: 0, y: 0, z: 0, mood: 'migrating', bank: 0, pitch: 0, arch: 0, fx: 0, fz: 1 })
 const p0 = newPlaced(), qm = newPlaced(), qp = newPlaced(), pm = newPlaced(), pp = newPlaced()
 
 // The undisturbed route. The same coordinates drive the pass planner and
@@ -530,11 +561,12 @@ function samplePose(plan: WhaleSharkPlan, fi: number, mi: number, t: number, out
   // stationary swimmer needn't turn on small changes in the swell.
   // The nose leads the centre and the tail follows it. At low speed
   // take at least a body length over the same interval used for yaw.
-  const run = p0.mood === 'breach' ? .5 : fam.members[mi].length / (2 * H)
+  const run = p0.mood === 'breach' ? 2.0 : fam.members[mi].length / (2 * H)
   const pitch = Math.atan2(vy, Math.max(hv, run)) + p0.pitch
-  out.pitch = Math.max(-1.35, Math.min(1.35, pitch))
+  out.pitch = Math.max(-1.1, Math.min(1.1, pitch))
   // A visible roll into every turn, as a heavy body leans on the water.
   out.bank = Math.max(-0.6, Math.min(0.6, out.turn * hs * 0.25)) + p0.bank
+  out.arch = p0.arch
   const m = fam.members[mi]
   // Beat rate is the animal's own; the stroke's size follows speed in the shader.
   out.tail = TAU * m.beat * t + (m.spotSeed & 1023) / 163

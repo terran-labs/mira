@@ -25,7 +25,10 @@
  * With directional lighting enabled, the same cells also scatter the sky and the shadowed
  * sun or moon. Only additional mist attenuates the composite; material fog keeps its extinction.
  *
- * Costs: two small draws a frame and two half-float atlases (three targets with the history).
+ * Costs: two small passes a frame (inject fragment draw plus a single WebGPU compute gather pass,
+ * or a full-atlas fragment draw on WebGL 2). The constructor allocates four half-float atlases of
+ * the same size: two ping-pong inject render targets, one gather render target (WebGL 2), and one
+ * gather storage texture (WebGPU compute); each active frame writes three of them.
  * Off (post.froxelFog 0, or a level whose post.froxelSlices is 0) nothing is built or drawn.
  * With no lamp lit the two draws are skipped and the lookup is one uniform test a pixel.
  */

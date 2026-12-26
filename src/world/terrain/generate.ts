@@ -44,8 +44,8 @@ import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
 import { type BaselineTerrainSnapshot, type Road, roadsPass } from './roads'
-import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
-import { massifRelief } from './massif'
+import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, terrainCellStep, type TerrainSettings } from './settings'
+import { crownHeight, crownReach, hasGlassCrown, massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import type { FireHistory } from './fireHistory'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
@@ -346,7 +346,7 @@ export interface TerrainData {
   treePlan?: Float32Array
   /** One seed-driven landmark placement for this world, if placed. See monument.ts. */
   monument?: MonumentPlacement | null
-  /** Seed-driven mountain spring caves placed at non-overflow river sources. See springCaves.ts. */
+  /** Open spring footprints for liquid queries and scatter clearance. Real outlets live in caverns. */
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
@@ -1415,6 +1415,9 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   if ((L.massif && !s.dry && r < rc * 1.35) || (!L.massif && r < rho * 2.2)) {
     h = evalSummit(L, s, v, S, ux, uz, r, gentle, rc, rho, h)
   }
+  if (L.massif === 1 && r < crownReach(v) && hasGlassCrown(L, s)) {
+    h = crownHeight(L, ux, uz, r, s.roughness, h)
+  }
 
   // --- Spawn pads: flat ground near the coast --------------------------------------------
   // Every pad is on the spawn ring, so only samples near that ring need the search.
@@ -1558,12 +1561,13 @@ function now(): number {
 
 export function generateTerrain(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): TerrainData {
   // The planet size setting picks the tile, 1024 to 4096 m in 256 m steps (shared/protocol.ts
-  // tileSize, which the room server uses too), always at 4 m cells.
+  // tileSize, which the room server uses too), at 4 m (default) or 2 m cells (terrain.gridStep).
   const size = options.size ?? tileSize(settings.planetSize)
-  const resolution = options.resolution ?? Math.round(size / 4) + 1
+  const terrainSettings = { ...terrainGenerationSettings(settings) }
+  const targetCell = terrainCellStep(terrainSettings)
+  const resolution = options.resolution ?? Math.round(size / targetCell) + 1
   const timings: Record<string, number> = {}
   let t = now()
-  const terrainSettings = { ...terrainGenerationSettings(settings) }
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
   const data: TerrainData = {

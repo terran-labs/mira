@@ -17,7 +17,7 @@ import { applyPlanet } from '../../src/world/planets'
 import type { MeetPose } from '../../src/world/Terrain'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
-import { setDayClock } from '../../src/world/sky/dayCycle'
+import { effectiveDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { waterRiverLines } from '../../src/world/water/falls'
@@ -33,7 +33,10 @@ import { timberOf, timberSite } from '../../src/world/terrain/timber'
 import { grow as growIce } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { grottoWithin } from '../../src/world/terrain/Grottos'
-import { mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { MIRE_LOD, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
+import { lobeSites } from '../../src/world/terrain/mireFlora/lobeSites'
+import { LodField } from '../../src/world/lod/lodTransitions'
 import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
 import { plantChain, plantChainReach } from '../../src/world/terrain/plantChain'
 import { plantedSolidWithin } from '../../src/world/terrain/plantedSolids'
@@ -89,15 +92,23 @@ function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: 
     trunks.push(site)
     post(p.x, p.z, site.radius, p.kind)
   }
-  if (grottos && planet === 'swamp') for (const p of mireSites(sampler, liquidHeightAt, grottos)) {
+  const swamp = grottos && planet === 'swamp' ? grottos : undefined
+  const crowns = swamp ? mireSites(sampler, liquidHeightAt, swamp) : [], lobes = swamp ? lobeSites(sampler, liquidHeightAt, swamp, crowns) : []
+  for (const p of crowns) {
     const site = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, girth: p.scale, scale: p.scale, radius: 4.1 * p.scale, shape: cachedAstraChainShape('mire:' + p.kind, growMire(p.kind, 1, 802)), soft: p.floating, tilt: new THREE.Quaternion() }
     const wood = timberOf(growMire, p.kind)
     springs.push({ ...site, wood })
     if (wood.height * p.scale >= 2 && wood.struts.some(s => s.role === 'trunk')) post(p.x, p.z, timberSite(p, wood, p.scale).radius, p.kind)
     else sprung(site, p.kind)
   }
+  // A Ripple Pad's leaves lie out from its trunk at the height of a car. A Rain Catcher holds its cups far above one.
+  for (const { kind, x, y, z, scale } of lobes) {
+    trunks.push({ x, y, z, radius: (kind === 'ripple' ? .74 : 1.1) * scale, height: (kind === 'ripple' ? 1.6 : 5.7) * scale })
+    post(x, z, (kind === 'ripple' ? 4.1 : 1.1) * scale, kind)
+  }
   plants = new AstraFloraPhysics(bodies, data.size)
   plants.setSites(data.size, trunks, springs)
+  if (lobes.length) lobeGrove(new THREE.Scene(), lobes, data.size, new THREE.MeshBasicMaterial(), { field: new LodField(MIRE_LOD, lobes.length), masked: false }, plants.floraSprings)
   return solids
 }
 
@@ -207,9 +218,10 @@ describe('a link to an animal', () => {
     for (const name of MEET_ANIMALS) {
       const { fauna, ground, size } = worldOf(MEET[name].planet)
       try {
-        // A Pixel 11 Pro in Chrome, and the narrower page the browser checks use.
+        // A Pixel 11 Pro in Chrome, and the narrower page the browser checks use; sample all four quarters of the planet's day.
+        const step = Math.round(effectiveDayLength() / 4) || 97
         for (const aspect of [1080 / 2090, 390 / 844]) for (let i = 0; i < 4; i++) {
-          const now = T + i * 97, ask = (t: number, who: string = name) => fauna?.whereabouts?.(who, t), start = meetReply(name, ask, now, ground, aspect)
+          const now = T + i * step, ask = (t: number, who: string = name) => fauna?.whereabouts?.(who, t), start = meetReply(name, ask, now, ground, aspect)
           // The card's button promises a start beside it.
           expect(start?.position, `${name}, ${i}, ${aspect.toFixed(2)}: no start in the public world of ${MEET[name].planet}`).toBeDefined()
           if (!start?.position) continue

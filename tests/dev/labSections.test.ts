@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { sections } from '../../src/dev/theLab/routes'
+import { MEET_LINKS } from '../../src/world/meetLinks'
+import { discoveries, encounters, mountHiddenGems, studies } from '../../src/dev/theLab/hiddenGems'
+import { sectionFromQuery, sections } from '../../src/dev/theLab/routes'
 
 const views = vi.hoisted(() => ({ alpine: vi.fn(), planet: vi.fn(), atmosphere: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), npcs: vi.fn(), ufoStudies: vi.fn(), scene: vi.fn(), collection: vi.fn() }))
 vi.mock('../../src/dev/theLab/lifetime', () => ({
@@ -27,8 +29,9 @@ class Element extends EventTarget {
   textContent = ''
   children: Element[] = []
   attributes = new Map<string, string>()
-  append(child: Element) {
-    this.children.push(child)
+  constructor(readonly tag = '') { super() }
+  append(...children: Element[]) {
+    this.children.push(...children)
   }
   prepend(child: Element) {
     this.children.unshift(child)
@@ -42,6 +45,41 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.clearAllMocks()
+})
+
+it('offers every meet and discovery once, with Open and Copy pointing to the same clean URL', async () => {
+  const entry = new URL('https://example.test/forge?section=hidden-gems&token=private#note')
+  vi.stubGlobal('location', entry)
+  vi.stubGlobal('document', { createElement: (tag: string) => new Element(tag) })
+  const writeText = vi.fn((_text: string) => Promise.resolve())
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const main = new Element(), lifetime = new AbortController()
+  mountHiddenGems(main as unknown as HTMLElement, lifetime.signal)
+  const all = (node: Element): Element[] => [node, ...node.children.flatMap(all)]
+  const cards = all(main).filter(node => node.tag === 'article')
+  const expected = [...encounters, ...discoveries, ...studies].map(gem => gem.path)
+  expect(new Set(expected).size).toBe(expected.length)
+  expect(cards).toHaveLength(expected.length)
+  for (const name of MEET_LINKS) expect(expected).toContain('/?meet=' + name)
+  for (const card of cards) {
+    const nodes = all(card)
+    const open = nodes.find(node => node.tag === 'a')!
+    const path = nodes.find(node => node.tag === 'code')!.textContent
+    expect(expected).toContain(path)
+    expect(open.href).toBe(entry.origin + path)
+    expect(open.textContent).toBe('Open')
+    const url = new URL(open.href)
+    if (url.pathname === '/forge') expect(sectionFromQuery(url.searchParams)).toBeDefined()
+    else expect(url.pathname).toBe('/')
+    const copy = nodes.find(node => node.tag === 'button')!
+    expect(copy.children[0].textContent).toBe('Copy Invite Link')
+    copy.dispatchEvent(new Event('click'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(writeText).toHaveBeenLastCalledWith(open.href)
+    expect(copy.children[0].textContent).toBe('Copied')
+  }
+  expect(new Set(writeText.mock.calls.map(([href]) => href)).size).toBe(expected.length)
+  lifetime.abort()
 })
 
 it.each(sections)('mounts %s from its navigation link', async (section) => {
@@ -67,7 +105,10 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
   await vi.waitFor(() => {
     const current = get('nav').children.filter((link) => link.attributes.has('aria-current'))
     expect(current.map((link) => link.textContent)).toEqual([section])
-    if (section === 'Alpine') {
+    if (section === 'Hidden Gems') {
+      expect(get('main').children[0]?.id).toBe('hidden-gems')
+      expect(get('main').dataset.ready).toBe('true')
+    } else if (section === 'Alpine') {
       const panel = get('main').children[0]
       expect(panel?.id).toBe('alpine-panel')
       expect(views.alpine).toHaveBeenCalledExactlyOnceWith(panel, expect.any(AbortSignal))

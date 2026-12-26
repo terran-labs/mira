@@ -1,5 +1,6 @@
 import type { HardParts, HardRole } from '../hardParts'
 import { BufferGeometry, Float32BufferAttribute, Vector3 as V } from 'three/webgpu'
+import { volcanicLight } from '../volcanicPalette'
 import { random, tile } from './surface'
 
 export const species = ['araucaria', 'fern', 'cycad', 'rosette'] as const
@@ -11,8 +12,6 @@ const { sin, cos, PI, pow } = Math,
   golden = 2.399963
 const up = new V(0, 1, 0),
   east = new V(1, 0, 0)
-/** The tree fern's red, as a share of the leaf's own apricot. */
-const EMBER_RED = [0.8, 0.3, 0.26]
 const radial = (a: number) => new V(cos(a), 0, sin(a))
 function offset(p: V, a: number, r: number, h: number) {
   return p.clone().addScaledVector(radial(a), r).addScaledVector(up, h)
@@ -47,7 +46,7 @@ class Plant {
           p = point(t, u),
           c = shade(t, u)
         this.pos.push(p.x, p.y, p.z)
-        for (const ink of EMBER_RED) this.color.push(c * (1 + (ink - 1) * red(t)))
+        for (const ink of volcanicLight.frondShade) this.color.push(c * (1 + (ink - 1) * red(t)))
         this.leaf.push(leaf)
         this.warmth.push(heat(t, u))
         this.uv.push(((k % 4) + 0.012 + 0.976 * u) / 4, (Math.floor(k / 4) + 0.012 + 0.976 * (1 - t)) / 2)
@@ -224,11 +223,10 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
               length * t,
               length * (0.13 * sin(t * PI) - 0.34 * t * t),
             ).addScaledVector(slope, length * t * (0.25 + 0.24 * q))
-          // Ember red at the heart of the crown and along every rib, apricot at the tips. It is what sets the crown
-          // off from Fire's yellow sky. The bends lie on rows that both shapes have, so both wear the same paint.
+          // The bronze ribs shade the crown most at its heart, in both shapes.
           const out = Math.min(1, Math.max(0, (q - 0.2) / 0.3)),
-            apricot = out * out * (3 - 2 * out)
-          const red = (t: number) => 1 - apricot * (1 - Math.max(0.7 - 0.9 * t, 0.5 - 0.5 * t))
+            fringe = out * out * (3 - 2 * out)
+          const red = (t: number) => 1 - fringe * (1 - Math.max(0.7 - 0.9 * t, 0.5 - 0.5 * t))
           // Leaflets leave the frond to both sides. Their width turns with them, so that each one faces the sky.
           p.feather(pinna, slope.clone().multiplyScalar(-side), 0.225 * (1 - 0.5 * q), 0.24, tile.fern, hero ? 4 : 2, hero ? 2 : 1, value, undefined, red)
         }

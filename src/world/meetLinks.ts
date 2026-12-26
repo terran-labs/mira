@@ -1,0 +1,51 @@
+import type { RecipeId } from '../../shared/recipes'
+
+/** One name a link accepts. */
+export interface MeetEntry {
+  /** The planet it is met on. The lobby offers it, and the animal lives in its public world: that is where a plain link goes. */
+  planet: RecipeId
+  /** Who lives there, as its planet's card says it before "here" (`LinkStart.says`): "Polar bears live". */
+  lives: string
+}
+/**
+ * Every animal the link accepts: only those that are in this build. The lobby reads this table, so it imports no family.
+ *
+ * To add one, in the change that brings its family: its line here, and its answer in the family's `whereabouts(animal, t)`
+ * (WorldFaunaHandle), which is `planWhereabouts` for one that follows a creature plan. One under `MEET_SMALL` tall is given the
+ * lower lens, and says `keep`, since a vehicle may stand nearer to it than to a bear; one that is long for its height says `long`.
+ * A family that looks for its place while the world is made ready finishes that when it is asked, since the start is chosen once
+ * and the world is made ready round it. meet-any-1065.test.ts then asks every name here of its planet's public world, and fails
+ * for one that nobody there answers to, or that is a speck on a phone. A link to an animal of another world names that world
+ * itself (`?planet=&seed=&meet=`), and needs the same two things. Swimmers have no start yet: a start is on land.
+ *
+ * A family that is met as one says how many of it are to be in the picture (`company`), and one that may not have room for a vehicle
+ * beside it says who else is met (`instead`).
+ */
+export const MEET = {
+  yeti: { planet: 'ice', lives: 'A Yeti family lives' },
+  'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
+  tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
+  chime: { planet: 'volcanic', lives: 'A Chime sings' },
+  capybara: { planet: 'swamp', lives: 'Capybaras live' },
+  bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
+  waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
+} as const satisfies Record<string, MeetEntry>
+export type MeetAnimal = keyof typeof MEET
+export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
+
+/** The animal a link names, however it is typed, or undefined when it names none we know. */
+export function meetAnimal(raw: string | null | undefined): MeetAnimal | undefined {
+  const name = raw?.trim().toLowerCase().replace(/[\s_]+/g, '-') ?? ''
+  return MEET_ANIMALS.find(animal => animal === name)
+}
+
+export const CYBER_MEET = { planet: 'ares', vehicle: 'cyber', config: 0 } as const
+export const MEET_LINKS = [CYBER_MEET.vehicle, ...MEET_ANIMALS] as const
+
+/** Only a public Mars invitation skips the lobby. Never replace a room, saved world or other planet. */
+export function directMeet(query: URLSearchParams) {
+  if (query.get('meet')?.trim().toLowerCase() !== CYBER_MEET.vehicle) return undefined
+  if (['room', 'seed', 'world', 'forge'].some(key => query.has(key))) return undefined
+  const planet = query.get('planet')?.trim().toLowerCase()
+  return !planet || planet === CYBER_MEET.planet ? CYBER_MEET : undefined
+}

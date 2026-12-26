@@ -8,7 +8,9 @@ import { MAX_WORLD_VEHICLES } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { featured } from '../../src/world/architecture/featuredBase'
 import { MAX_DRIVABLE_RAMP_TAN } from '../../src/world/architecture/grammar'
+import { seaFromChaseCamera } from '../../src/world/architecture/shoreLanding'
 import { groundFeatures } from '../../src/world/architecture/siteGrading'
+import { curveParam } from '../../src/world/curveParam'
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -23,6 +25,7 @@ import { wrapDistance } from '../../shared/wrap'
 import { cleanRecipeId } from '../../shared/recipes'
 import { createNavigator } from '../../src/bots/nav/grid'
 import { GROUND, terrainOf } from '../bots/nav/fixtures'
+import { checkBaseRoutes } from './spaceBaseRoutes'
 
 beforeAll(initPhysics)
 
@@ -97,6 +100,8 @@ it.each(lobbyOrbitPlanets())('lands before a ramp it can drive up when dropping 
     }
   }
   expect(collider.guards?.indices.length).toBeGreaterThan(0)
+  // A landing that looks out to sea stands apart from the base, and no ramp is before it (#1251).
+  if (site.featured!.terrace) return
 
   // Check the actual rotated ramp mouth, on the landing's own lane.
   const dx = Math.sin(pad.heading), dz = Math.cos(pad.heading)
@@ -223,12 +228,19 @@ it.each(lobbyOrbitPlanets())('sets a full room down together, on level clear gro
   } finally { bases.dispose(); world.free() }
 }, 15000)
 
+// Mire paved the very lane picked for the pad. Include the merged Obsidian recipe
+// here and reuse the other worlds below to check every planet without rebuilding it.
+it.each(['swamp', 'obsidian'])('keeps the arrival off roads and elevated routes connected on %s 886002 (#1379)', id => {
+  checkBaseRoutes(generateTerrain(886002, settingsForRecipe(planetById(id)!)))
+})
+
 // #1119: only the landing was asked for a clear view. The second to join public Ice faced a column ten metres away.
 const FRIENDS = 8
 const views = lobbyOrbitPlanets().flatMap(recipe => [[recipe, canonicalSeed(cleanRecipeId(recipe.id)!)], [recipe, 7]] as const)
   .concat(([['ares', 102488], ['badlands', 45190]] as const).map(([id, seed]) => [planetById(id)!, seed] as const))
 it.each(views)('gives the first friends who join as clear a view as the first arrival: $0.label, seed $1', (recipe, seed) => {
   const data = generateTerrain(seed, settingsForRecipe(recipe)), sampler = new HeightSampler(data)
+  checkBaseRoutes(data)
   const { x: px, z: pz, heading } = materializationPointOf(sampler), places = arrivalPlacesOf(sampler)
   if (!places) throw Error('Not entered at its base')
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), bases = new SpaceBaseSystem(new Scene(), world, sampler)
@@ -276,6 +288,18 @@ it.each(views)('faces open country, with the base beside or behind: $0.label, se
       expect(Math.abs(on(k + 4) - on(k)) / 4, `grade ${k} m from the landing`).toBeLessThan(MAX_DRIVABLE_RAMP_TAN + 0.05)
     }
   } finally { bases.dispose(); world.free() }
+}, 15000)
+
+// A world of islands set you down behind the crest of the beach, with no water in sight whichever way you turned (#1251).
+it.each([canonicalSeed('archipelago'), 7, 1009])('shows the sea to whoever lands on Tropic: seed %i', seed => {
+  const data = generateTerrain(seed, settingsForRecipe(planetById('archipelago')!)), sampler = new HeightSampler(data)
+  const { x, z, heading } = materializationPointOf(sampler), bend = curveParam.def.default * Math.sqrt(Math.PI) / data.size
+  const floor = sampler.heightAt(x, z), carDx = -Math.sin(heading), carDz = -Math.cos(heading)
+  const turns = [-15, -7.5, 0, 7.5, 15].map(turn => {
+    const a = heading + turn * Math.PI / 180
+    return seaFromChaseCamera((u, v) => sampler.heightAt(u, v), x, z, floor, carDx, carDz, 0, bend, false, undefined, -Math.sin(a), -Math.cos(a))?.shown ?? 0
+  })
+  expect(turns.reduce((sum, shown) => sum + shown, 0) / turns.length, 'degrees of sea ahead from chase camera').toBeGreaterThan(1.6)
 }, 15000)
 
 /** The foot of the ramp a landing stands before, in the world, and the way there. */

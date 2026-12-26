@@ -23,6 +23,8 @@ const PLANETARY_TINT = 0x4ef2da
 /** Rapid exponential fade rates so the shield vanishes cleanly right after repelling. */
 const ALPHA_DECAY = 9.0
 const RING_SWEEP_S = 0.42
+const RING_START = 0.012
+export const WILDLIFE_ALPHA = 0.5
 const SWELL_DECAY = 9.0
 
 export class CreatureShieldVisual implements ShieldData {
@@ -35,7 +37,7 @@ export class CreatureShieldVisual implements ShieldData {
   tether = 0
   readonly tetherDir = new THREE.Vector3(0, 1, 0)
   readonly impactOnly = 1
-  impactRing = 0.98
+  impactRing = RING_START
   cheap = 0
 
   private swell = 0
@@ -95,11 +97,10 @@ export class CreatureShieldVisual implements ShieldData {
       this.lastPulseSeq = state.pulseSeq
       const rawStrength = Number.isFinite(state.impactStrength) ? state.impactStrength : 0.75
       const s = Math.min(1.3, Math.max(0.35, rawStrength))
-      this.alpha = Math.max(this.alpha, 1.15 * s)
+      this.alpha = Math.max(this.alpha, 1.15 * WILDLIFE_ALPHA * s)
       this.tether = 1.0
       this.swell = Math.min(0.08, 0.055 * s)
       this.pulseAge = 0
-      this.impactRing = 0.98
       this.mesh.position.set(cx, cy, cz)
       if (state.pulseSound) emitZorbPulse(this.mesh.position)
     } else {
@@ -115,10 +116,10 @@ export class CreatureShieldVisual implements ShieldData {
       if (this.swell < 1e-5) this.swell = 0
     }
 
-    // Sweep the luminous impact shock ring outward across the localized patch.
+    // Chord length on the unit sphere. A constant width stays sharp as the front
+    // leaves the pole, then both rings travel beyond the illuminated patch.
     const sweep = Math.min(1, this.pulseAge / RING_SWEEP_S)
-    const ease = 1 - (1 - sweep) * (1 - sweep)
-    this.impactRing = 0.98 - 0.40 * ease
+    this.impactRing = RING_START + 1.48 * sweep * (1.35 - 0.35 * sweep)
 
     const visible = this.alpha > 0.004
     this.mesh.visible = visible
@@ -135,7 +136,9 @@ export class CreatureShieldVisual implements ShieldData {
     if (Number.isFinite(state.impactX + state.impactY + state.impactZ)) {
       const lx = state.impactX * c - state.impactZ * s
       const lz = state.impactX * s + state.impactZ * c
-      this.tetherDir.set(lx, state.impactY, lz)
+      // Undo nonuniform scale too. Otherwise a diagonal strike on a long body
+      // lights a point displaced towards the head or tail.
+      this.tetherDir.set(lx / Math.max(rx, 1e-5), state.impactY / Math.max(ry, 1e-5), lz / Math.max(rz, 1e-5))
       if (this.tetherDir.lengthSq() > 1e-8) this.tetherDir.normalize()
       else this.tetherDir.set(0, 1, 0)
     } else {
@@ -149,7 +152,7 @@ export class CreatureShieldVisual implements ShieldData {
     this.alpha = 0
     this.contact = 0
     this.tether = 0
-    this.impactRing = 0.98
+    this.impactRing = RING_START
     this.cheap = 0
     this.swell = 0
     this.pulseAge = Infinity

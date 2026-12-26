@@ -175,11 +175,12 @@ describe('a place far more down than along', () => {
 })
 
 describe('the arrow over the roof', () => {
-  it('is a closed, finite mesh whose faces all look outward', () => {
-    const g = buildGuideArrowGeometry(), p = g.getAttribute('position'), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
-    let volume = 0
-    for (let i = 0; i < p.count; i += 3) { a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, i + 1); c.fromBufferAttribute(p, i + 2); volume += a.dot(b.cross(c)) / 6 }
-    expect(volume).toBeGreaterThan(0.05)
+  it('has finite strokes and an unambiguous forward tip', () => {
+    const g = buildGuideArrowGeometry(), p = g.getAttribute('position')
+    let tip = Infinity
+    for (let i = 0; i < p.count; i++) tip = Math.min(tip, p.getZ(i))
+    expect(tip).toBeLessThan(0)
+    for (let i = 0; i < p.count; i++) if (p.getZ(i) === tip) expect(Math.abs(p.getX(i))).toBe(0)
     for (const v of p.array) expect(Number.isFinite(v)).toBe(true)
   })
   it('sorts with the water, is built before play and leaves nothing behind', () => {

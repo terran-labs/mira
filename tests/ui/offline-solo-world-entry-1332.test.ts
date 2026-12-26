@@ -20,7 +20,7 @@ describe('BiomeBanner offline public-rooms UX (#1332)', () => {
     vi.stubGlobal('HTMLButtonElement', class {})
     const emptyHint = { hidden: true }
     const scroller = { hidden: true, scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) }
-    const more = { hidden: true, textContent: '', setAttribute: vi.fn() }
+    const more = { hidden: true, textContent: '', innerHTML: '', setAttribute: vi.fn() }
     const status = { textContent: '' }
     const newWorld = { disabled: false, focus: vi.fn() }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
@@ -86,7 +86,7 @@ describe('BiomeBanner offline public-rooms UX (#1332)', () => {
     expect(status.textContent).toBe('Offline · solo play available')
     expect(status.textContent).not.toContain('Could not refresh')
     expect(more.hidden).toBe(false)
-    expect(more.textContent).toBe('Try again')
+    expect(more.innerHTML).toMatch(/<svg\b.*<\/svg>Try again$/)
     expect(newWorld.disabled).toBe(false)
 
     await banner['load'](null)

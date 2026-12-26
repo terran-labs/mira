@@ -102,6 +102,16 @@ export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - CYBER_SHAP
  * (cyberMaxHubY); the 6x6's two rear axles share one well.
  */
 export interface ArchOutline { readonly axleZ: readonly number[]; readonly points: readonly (readonly [z: number, y: number])[] }
+/** Standard exhaust mouths, in body space. dir is the force on the truck. */
+export const CYBER_THRUSTER_SPEC = {
+  rear: [-0.60, -0.20, 0.20, 0.60].map(x => ({ x, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075, dir: [0, 0, -1] as const })),
+  lift: [[-0.60, -0.997], [0.60, -0.997], [-0.60, 0.889], [0.60, 0.889]].map(([x, z]) => ({ x, y: 0.40 - CYBER_SHAPE.ground, z, r: 0.115, dir: [0, 1, 0] as const })),
+  yaw: [-1, 1].flatMap(side => [-2.51, 2.57].map(z => ({
+    x: side * (z < 0 ? 0.986 : 1.005), y: 0.59 - CYBER_SHAPE.ground, z, dir: [-side, 0, 0] as const,
+  }))),
+  retro: [-0.60, 0.60].map(x => ({ x, y: 0.51 - CYBER_SHAPE.ground, z: -2.727, dir: [0, 0, 1] as const })),
+} as const
+
 const ARCH_FRONT = [[-0.627, 0.414], [-0.627, 0.587], [-0.321, 1.053], [0.376, 0.991], [0.518, 0.701], [0.518, 0.647]] as const
 const ARCH_REAR = [[-0.520, 0.705], [-0.287, 1.021], [0.320, 0.997], [0.587, 0.616], [0.587, 0.532], [0.587, 0.456]] as const
 const LEVIATHAN_SHARED = [[-3.46, 0.45], [-3.46, 0.80], [-3.18, 1.27], [-1.29, 1.27], [-0.99, 0.75], [-0.99, 0.45]] as const

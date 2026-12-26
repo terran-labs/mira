@@ -20,7 +20,7 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
-import { type CavernPlacement, centreline, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { type CavernPlacement, centreline, floorAt, isSpringOutlet, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { harness } from './harness'
@@ -120,8 +120,8 @@ export function terrainMouths(planet: string, seed: number): { mouths: Mouth[]; 
   return { mouths: all.mouths.filter(m => seen.has(m.cave)), gravity: all.gravity }
 }
 
-/** Drives one vehicle in from the apron; returns how far past the portal it got (m, may be negative). */
-export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number): number {
+/** A real vehicle on the real terrain and cave colliders, settled at local `s0` facing into the cave or out of it. */
+function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number, s0: number, y0: number, intoCave: boolean) {
   const exit = m.exit
   const h = harness(gravity, false)
   const c = m.cave
@@ -142,26 +142,35 @@ export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: nu
   game.input = input; game.time = 0
 
   const w = { x: 0, z: 0 }
-  const s0 = exit ? c.length + (c.exitApron ?? c.apron) - 2 : -c.apron + 2
   toWorld(c, s0, centreline(c, s0), w)
-  const start = new THREE.Vector3(w.x, m.ground.heightAt(w.x, w.z) + 1.4, w.z)
+  const start = new THREE.Vector3(w.x, y0, w.z)
   const v = createVehicle(h.game, h.terrain, kind, start, 0, config, false)
   v.isLocal = true
-  // Face into the cave: read the body's forward at heading 0, then correct the heading once.
+  // Face along the axis: read the body's forward at heading 0, then correct the heading once.
   const fwd = () => { const q = v.body.rotation(); return { x: -(2 * (q.x * q.z + q.w * q.y)), z: -(1 - 2 * (q.x * q.x + q.y * q.y)) } }
-  const into = Math.atan2(exit ? -c.dirX : c.dirX, exit ? -c.dirZ : c.dirZ), f0 = fwd()
+  // Along +dir (into the hill at the entry) going in at the entry or out at a through-cave's exit.
+  const sign = exit !== intoCave ? 1 : -1
+  const into = Math.atan2(sign * c.dirX, sign * c.dirZ), f0 = fwd()
   v.teleport(start, into - Math.atan2(f0.x, f0.z))
   h.step(v, 50) // settle on the suspension
+  return { h, v, input, game, fwd, c, w }
+}
 
+/**
+ * Runs the careful driver: under DRIVE_PACE, steering for the centre line 8 m ahead along `ds`
+ * (+1 or -1 in local s). `progress(s)` says how far it has got; the run ends at `goal`. Returns the best.
+ */
+function drive(r: ReturnType<typeof rig>, ds: number, progress: (s: number) => number, goal: number): number {
+  const { h, v, input, game, fwd, c, w } = r
   const local = { s: 0, t: 0 }
   let best = -Infinity
   for (let i = 0; i < Math.round(SECONDS * 50); i++) {
     const p = v.body.translation()
     toLocal(c, p.x, p.z, local)
-    best = Math.max(best, exit ? (c.exitPortal ?? c.length) - local.s : local.s - c.portal)
-    if (best >= PAST_PORTAL) break
+    best = Math.max(best, progress(local.s))
+    if (best >= goal) break
     // Steer for a point on the centre line 8 m ahead.
-    const ahead = exit ? local.s - 8 : local.s + 8
+    const ahead = local.s + 8 * ds
     toWorld(c, ahead, centreline(c, ahead), w)
     const f = fwd()
     const err = Math.atan2(Math.sin(Math.atan2(w.x - p.x, w.z - p.z) - Math.atan2(f.x, f.z)), Math.cos(Math.atan2(w.x - p.x, w.z - p.z) - Math.atan2(f.x, f.z)))
@@ -175,6 +184,62 @@ export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: nu
   }
   h.world.free()
   return best
+}
+
+/** Drives one vehicle in from the apron; returns how far past the portal it got (m, may be negative). */
+export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number): number {
+  const c = m.cave, exit = m.exit
+  const s0 = exit ? c.length + (c.exitApron ?? c.apron) - 2 : -c.apron + 2
+  const w = toWorld(c, s0, centreline(c, s0), { x: 0, z: 0 })
+  const r = rig(m, kind, config, gravity, s0, m.ground.heightAt(w.x, w.z) + 1.4, true)
+  return drive(r, exit ? -1 : 1, s => exit ? (c.exitPortal ?? c.length) - s : s - c.portal, PAST_PORTAL)
+}
+
+/**
+ * How far out past its mouth a vehicle leaving a cave must get (m): clear of the level cut (an apron
+ * of 10 to 12 m and the bore's half width) and some 10 m up whatever lies beyond it (#1178).
+ */
+export const EXIT_REACH = 26
+/** How far inside the portal the leaving vehicle starts, at rest (m). */
+const EXIT_START_IN = 4
+
+/**
+ * The caves a driver can walk in and out of: every kind but the sea's, which are full of water,
+ * and spring outlets, which a stream runs out of over a falls.
+ */
+export function dryMouth(m: Mouth): boolean {
+  return !seaOnly(m.cave) && !isSpringOutlet(m.cave)
+}
+
+/**
+ * Drives one vehicle out of a cave (#1178): from rest just inside the portal, facing the daylight, at
+ * the same careful pace as `driveIn`. Returns how far out past the mouth it got (m, may be negative).
+ * The start stands on the cave's own floor profile, since a cave that owns its cells (#705 real holes)
+ * leaves the height field at the hill's top.
+ */
+export function driveOut(m: Mouth, kind: VehicleKind, config: number, gravity: number): number {
+  const c = m.cave, exit = m.exit
+  const s0 = exit ? (c.exitPortal ?? c.length) - EXIT_START_IN : Math.max(0, c.portal) + EXIT_START_IN
+  const r = rig(m, kind, config, gravity, s0, floorAt(c, s0) + 1.4, false)
+  return drive(r, exit ? 1 : -1, s => exit ? s - c.length : -s, EXIT_REACH)
+}
+
+/**
+ * Drives every vehicle out of each dry mouth; one line per vehicle that could drive in and could not
+ * drive back out (#1178). A vehicle that cannot enter is the drive-in check's business, not this one's.
+ */
+export function trappedFor(list: readonly Mouth[], gravity: number, vehicles: readonly [VehicleKind, number, string][] = VEHICLES): string[] {
+  const faults: string[] = []
+  for (const m of list) {
+    if (!dryMouth(m)) continue
+    for (const [kind, config, name] of vehicles) {
+      const out = driveOut(m, kind, config, gravity)
+      if (out >= EXIT_REACH) continue
+      if (driveIn(m, kind, config, gravity) < PAST_PORTAL) continue
+      faults.push(`${name} out of ${m.label}: stopped ${out.toFixed(1)} m out of the mouth`)
+    }
+  }
+  return faults
 }
 
 /** Drives every vehicle into each mouth; one line per vehicle that stopped short. */

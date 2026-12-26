@@ -3,7 +3,9 @@
  * at Moon, Mars and Earth gravity, and keeps moving (#705, #720).
  *
  * The bug this catches: a mouth a vehicle cannot drive into, such as one perched metres above a
- * steep approach (#720: 40 of 146 mouths on 14 worlds once blocked some vehicle).
+ * steep approach (#720: 40 of 146 mouths on 14 worlds once blocked some vehicle). And the reverse
+ * (#1178): a mouth a vehicle drives into and cannot leave, because the hill outside stands over the
+ * level cut steeper than a car climbs from rest (29 mouths on 100 worlds in the live game).
  *
  * This holds one cave of each kind with every vehicle, from alpine, archipelago and volcanic
  * ground, and then one cave of each kind on every other terrain (Moon, Mars, ice, desert, swamp,
@@ -18,7 +20,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { initPhysics } from '../../src/core/physics'
-import { BOUNDING_VEHICLES, GRAVITIES, OTHER_TERRAINS, faultsFor, kindOf, mouths, seaOnly, terrainMouths } from './caveDriveScenarios'
+import { BOUNDING_VEHICLES, GRAVITIES, OTHER_TERRAINS, VEHICLES, dryMouth, faultsFor, kindOf, mouths, seaOnly, terrainMouths, trappedFor } from './caveDriveScenarios'
 import { LONG_SWEEPS, sweepName } from '../longSweeps'
 
 beforeAll(initPhysics)
@@ -39,6 +41,14 @@ describe('every wheeled vehicle drives in through every kind of cave mouth (#705
       expect(faults, faults.join('\n')).toEqual([])
     }, 300_000)
   }
+  // A cave a car can enter and not leave is a trap (#1178): the cut is level and the hill outside
+  // the mouth stood 1.4 to 3.8 m up within 2 m of ground. Earth gravity, where a climb is hardest.
+  it('and drives back out of every dry kind (#1178)', () => {
+    const dry = all.filter(dryMouth)
+    expect(dry.length).toBeGreaterThan(5)
+    const faults = trappedFor(dry, 9.81)
+    expect(faults, faults.join('\n')).toEqual([])
+  }, 300_000)
 })
 
 describe('the widest vehicle and the Buggy drive into a cave on every other terrain (#720)', () => {
@@ -49,6 +59,9 @@ describe('the widest vehicle and the Buggy drive into a cave on every other terr
       expect(list.length, `${planet} ${seed} has no cave to drive into`).toBeGreaterThan(0)
       const faults = faultsFor(list, gravity, BOUNDING_VEHICLES)
       expect(faults, faults.join('\n')).toEqual([])
+      // And back out (#1178), with the Omega too: it was held in by every steep bank in the live game.
+      const trapped = trappedFor(list, gravity, [...BOUNDING_VEHICLES, VEHICLES[3]])
+      expect(trapped, trapped.join('\n')).toEqual([])
     }, 300_000)
   }
 })
