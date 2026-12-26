@@ -125,8 +125,12 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
                 .setTranslation(cave.centreX, 0, cave.centreZ))
             }
             const floor = floorAt(cave, s) + FLOOR_LIFT
-            ray.origin.y = Math.min(floor, y) + 1
-            if (rock.castRay(ray, 2, true) >= 0) continue
+            // Outside the lane a ray can start inside a rising wall.
+            // Start above that wall but still require rock down to the sill.
+            const low = Math.min(floor, y)
+            ray.origin.y = Math.abs(side) <= ramp.halfWidth ? low + 1 : Math.max(floor, y) + cave.tunnelHeight
+            const contact = rock.castRay(ray, ray.origin.y - low + 1, true)
+            if (contact >= 0) continue
           }
           if (!hit) throw Error(`No contact at ${s}, ${t}, surface ${surface}, height ${y}`)
           worst = Math.max(worst, Math.abs((surface < 0 ? 1 : surface) - hit.timeOfImpact))
