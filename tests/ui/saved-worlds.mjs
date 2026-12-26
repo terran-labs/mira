@@ -315,10 +315,16 @@ try {
           const { action, footer } = layout
           const condition = `${viewport.width} × ${viewport.height}, population ${JSON.stringify(population)}, layout ${JSON.stringify(layout)}`
           assert.ok(action, `legacy entry has a layout box at ${condition}`)
-          assert.ok(footer, `totals have a layout box at ${condition}`)
           assert.ok(action.height >= 44, `legacy entry has a 44 px target at ${condition}`)
-          assert.ok(action.bottom + 8 <= footer.top + 0.01, `legacy entry clears the totals at ${condition}`)
-          assert.ok(footer.bottom <= viewport.height - 12, `totals clear the bottom edge at ${condition}`)
+          if (population === null) {
+            assert.equal(footer, null, `unavailable totals hide the footer cleanly at ${condition}`)
+            assert.equal(layout.totals, '', `unavailable totals render no text at ${condition}`)
+            assert.ok(action.bottom <= viewport.height - 12, `legacy entry clears the bottom edge at ${condition}`)
+          } else {
+            assert.ok(footer, `totals have a layout box at ${condition}`)
+            assert.ok(action.bottom + 8 <= footer.top + 0.01, `legacy entry clears the totals at ${condition}`)
+            assert.ok(footer.bottom <= viewport.height - 12, `totals clear the bottom edge at ${condition}`)
+          }
         }
       }
       await direct.setViewportSize({ width: 390, height: 844 })
