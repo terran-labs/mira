@@ -13,7 +13,7 @@ for (const config of [0, 1, 3]) {
 }
 for (const target of ['buggy', 'hovercraft', 'jet'] as const) pairs.push(['buggy', 0, target])
 
-// A parked remote vehicle projects through a flat approach. One side drives over its
+// A moving remote vehicle projects through a flat approach. One side drives over its
 // centreline while the other stays on the lane. Only the target can lift a tyre above it.
 it.each(pairs)('%s build %i rolls onto and off a %s', (kind, config, base) => {
   const { world, game, terrain } = harness(9.81, false)
@@ -43,7 +43,7 @@ it.each(pairs)('%s build %i rolls onto and off a %s', (kind, config, base) => {
     world.step()
     const hub = new Vector3(), rotation = new Quaternion()
     let supported = 0, compressed = false, lowest = Infinity
-    let rest = 0
+    let rest = 0, peakSpeed = 0
     for (let tick = 0; tick < 260; tick++) {
       if (tick === 50) {
         rest = car.getWaterWheels()[front].y
@@ -54,6 +54,8 @@ it.each(pairs)('%s build %i rolls onto and off a %s', (kind, config, base) => {
       const contact = car.getWheelEffects!()[front]
       const w = car.getWaterWheels()[front]
       hub.set(w.x, w.y, w.z).applyQuaternion(rotation.copy(car.body.rotation())).add(car.body.translation())
+      const velocity = car.body.linvel()
+      peakSpeed = Math.max(peakSpeed, Math.hypot(velocity.x, velocity.y, velocity.z))
       ray.origin.x = hub.x; ray.origin.z = hub.z
       const below = world.castRay(ray, 8, true, undefined, WHEEL_GROUND_GROUPS, undefined, car.body)
       if (below?.collider.parent() === lower.body && 5 - below.timeOfImpact > lane + .05) {
@@ -67,6 +69,8 @@ it.each(pairs)('%s build %i rolls onto and off a %s', (kind, config, base) => {
       car.postPhysics(FIXED_DT)
       if (car.body.translation().z < -6) break
     }
+    // Starting from rest on a short approach must not turn a roof into a launcher.
+    expect(peakSpeed).toBeLessThan(Math.sqrt(2 * 9.81 * 60))
     expect(supported).toBeGreaterThan(0)
     expect(compressed).toBe(true)
     // A flexing sidewall may compress, but the rim must stay clear.
@@ -106,6 +110,47 @@ it.each(['omega', 'cyber', 'buggy'] as const)('%s exchanges momentum with a dyna
       }
       world.step()
     }
+  } finally {
+    car.dispose(); lower.dispose(); world.free()
+  }
+})
+
+// Drive off a short approach onto a free Buggy. Run the bot second so resetting its
+// own forces cannot silently erase the tyre reaction. No kinematic hold or support
+// deck under the crossing wheel once it reaches the Buggy.
+it.each(['omega', 'cyber', 'buggy'] as const)('%s rolls across a grounded bot under power', kind => {
+  const { world, game, terrain, step } = harness()
+  const lower = createVehicle(game, terrain, 'buggy', new Vector3(0, 1, 0), Math.PI / 2)
+  lower.isLocal = false
+  lower.botDriven = true
+  step(lower, 100)
+  const lane = lower.body.translation().y + .9
+  world.createCollider(RAPIER.ColliderDesc.cuboid(2, .1, 8).setTranslation(-1, lane - .1, 9.45)
+    .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  const car = createVehicle(game, terrain, kind, new Vector3(0, 5, 7))
+  try {
+    const front = car.getWaterWheels().findIndex(w => w.x > 0 && w.z < 0)
+    const wheel = car.getWaterWheels()[front]
+    car.body.setTranslation({ x: -wheel.x, y: lane + car.restHeight(), z: 7 }, true)
+    world.step()
+    let contacts = 0, peak = 0
+    for (let i = 0; i < 210; i++) {
+      if (i === 50) game.input.state.y = .4
+      car.fixedUpdate(FIXED_DT)
+      const e = car.getWheelEffects!()[front]
+      if (e.grounded && e.point.y > lane && e.point.z < 1.4) contacts++
+      lower.fixedUpdate(FIXED_DT)
+      world.step()
+      for (const v of [car, lower]) {
+        v.postPhysics(FIXED_DT)
+        const p = v.body.translation(), vel = v.body.linvel(), spin = v.body.angvel()
+        peak = Math.max(peak, Math.hypot(vel.x, vel.y, vel.z, spin.x, spin.y, spin.z))
+        expect(Number.isFinite(p.x + p.y + p.z)).toBe(true)
+      }
+    }
+    expect(contacts).toBeGreaterThan(0)
+    expect(car.body.translation().z).toBeLessThan(lower.body.translation().z)
+    expect(peak).toBeLessThan(35)
   } finally {
     car.dispose(); lower.dispose(); world.free()
   }

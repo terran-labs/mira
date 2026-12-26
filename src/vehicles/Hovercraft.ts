@@ -428,9 +428,15 @@ export class Hovercraft extends Vehicle {
       }
     }
     const cabin = LOWWING.canopy
+    const mid = (cabin.z0 + cabin.z1) / 2
+    // The Lowwing spoiler sits well below the crown. Sample the arch on
+    // both sides of its peak so a tyre leaves the glass before the spoiler.
     for (const side of [-1, 1]) {
-      points.push(side * cabin.width * .5, b.max.y, (cabin.z0 + cabin.z1) / 2,
-        side * .6, b.max.y, 1.55, side * .6, .58, b.max.z)
+      const x = side * cabin.width * .5
+      points.push(x, b.max.y, mid,
+        x, b.max.y - .1, (mid + cabin.z0) / 2,
+        x, b.max.y - .1, (mid + cabin.z1) / 2,
+        side * .6, .8, 1.38, side * .45, .55, b.max.z)
     }
     // The full skid and bumper box is also the craft's rollover contact. Keep
     // it for body collisions. Only suspension probes use the tapered upper hull.
