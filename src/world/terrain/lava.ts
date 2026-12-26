@@ -43,7 +43,7 @@ import { TURN_GENTLE, distanceToPolylineCapped, normalize2, sq, steer, visitNear
 import { type Road, type RoadFord, rimRoadRadius } from './roads'
 import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
-import { buildWatershedContext, hasSpringHeadwaterSupport, registerWatershedRiver, routeWatershed } from './hydrology'
+import { buildWatershedContext, hasSpringHeadwaterSupport, registerWatershedRiver, routeWatershed, smoothVolcanicRiverPolyline } from './hydrology'
 
 export interface LavaLake {
   x: number
@@ -188,6 +188,8 @@ interface Planned {
   tributary?: boolean
   endSurface?: number
   lakeRadius?: number
+  /** Index where the watershed-routed tail begins after a fixed caldera spillway breach (#1319). */
+  routedStart?: number
 }
 
 /** Follow the breached flank, choosing a coastal outlet beyond the foot when
@@ -645,8 +647,9 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
         existingPools: bookedPools,
       })
       if (routed) {
+        const prefixLen = Math.min(out.pts.length, 14)
         registerPlan({
-          pts: out.pts.slice(0, Math.min(out.pts.length, 14)).concat(routed.pts.slice(1)),
+          pts: out.pts.slice(0, prefixLen).concat(routed.pts.slice(1)),
           dirX: out.dirX,
           dirZ: out.dirZ,
           overflow: true,
@@ -654,6 +657,7 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
           tributary: routed.outcome === 'tributary',
           endSurface: routed.endSurface,
           lakeRadius: routed.lakeRadius,
+          routedStart: Math.max(0, prefixLen - 1),
         })
       } else {
         registerPlan(out)
@@ -690,6 +694,7 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
         tributary: routed.outcome === 'tributary',
         endSurface: routed.endSurface,
         lakeRadius: routed.lakeRadius,
+        routedStart: Math.max(0, breachPts.length - 1),
       })
     }
   }
@@ -798,6 +803,21 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
         })
         routedThisDir = true
       }
+    }
+  }
+
+  // Smooth accepted volcanic centerlines only after all rivers are planned so watershed
+  // registration, spring support checks, and pool/river acceptance stay bit-identical (#1319).
+  if (ctx.volcanic) {
+    const calderaHardClear = Math.min(ctx.hardClear, ROAD_FLAT_HALF + ROAD_SHOULDER + 4)
+    for (const plan of accepted) {
+      if (plan.overflow && plan.routedStart === undefined) continue
+      const start = plan.routedStart ?? 0
+      const tail = start > 0 ? plan.pts.slice(start) : plan.pts
+      const hardClear = plan.overflow ? calderaHardClear : ctx.hardClear
+      const skipStartRoadChecks = plan.overflow ? 6 : 0
+      const smoothedTail = smoothVolcanicRiverPolyline(ctx, tail, Boolean(plan.seaMouth), hardClear, skipStartRoadChecks)
+      plan.pts = start > 0 ? plan.pts.slice(0, start).concat(smoothedTail) : smoothedTail
     }
   }
 
