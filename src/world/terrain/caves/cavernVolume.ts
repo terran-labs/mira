@@ -68,6 +68,44 @@ export interface CavernRockMesh {
   indices: Uint32Array
 }
 
+/**
+ * Turn the cut back into solid rock (#1364). Surface Nets samples a different
+ * lattice at each LOD, so its last row cannot double as the terrain's cut.
+ * Both triangles of the return share the actual cut indices and a single
+ * recessed row. Never put this overlap in the driving or collision mesh.
+ */
+function closeMouth(ground: CavernGroundMesh, rim: Uint32Array, row: ReadonlyMap<number, number>): void {
+  const { positions: p, normals: n, indices } = ground
+  let j = indices.length - rim.length * 3
+  for (let e = 0; e < rim.length; e += 2) {
+    const a = rim[e], b = rim[e + 1], u = row.get(a)!, v = row.get(b)!
+    indices[j++] = b; indices[j++] = a; indices[j++] = u
+    indices[j++] = b; indices[j++] = u; indices[j++] = v
+    // Sum both incident tangents before turning the normal into the opening.
+    for (let k = 0; k < 3; k++) {
+      const d = p[b * 3 + k] - p[a * 3 + k]
+      n[u * 3 + k] += d
+      n[v * 3 + k] += d
+    }
+  }
+  for (const [a, b] of row) {
+    const i = a * 3, k = b * 3
+    const tx = n[k], ty = n[k + 1], tz = n[k + 2]
+    const x = ty * n[i + 2] - tz * n[i + 1]
+    const y = tz * n[i] - tx * n[i + 2]
+    const z = tx * n[i + 1] - ty * n[i]
+    const len = Math.hypot(x, y, z)
+    if (len > 1e-6) {
+      n[k] = x / len; n[k + 1] = y / len; n[k + 2] = z / len
+    } else n.set(n.subarray(i, i + 3), k)
+    // The lip turns away from the tunnel and ends behind the coarser
+    // two metre shell. Keep the same profile when its LOD changes.
+    for (let d = 0; d < 3; d++) p[k + d] = p[i + d] - 1.65 * n[i + d] - 0.65 * n[k + d]
+    ground.ao[b] = ground.ao[a]
+    ground.volcanic[b] = ground.volcanic[a]
+  }
+}
+
 export interface CavernVolume {
   ground: CavernGroundMesh
   rock: CavernRockMesh
@@ -894,14 +932,18 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // coords, drawn through the clipmap's own ground material. Physics uses the chunked terrain
           // trimesh for the skin + this cavern's rock collider (floor included).
           const skin = realHoleSkinFor(data, c)
-          const vCount = skin ? skin.positions.length / 3 : 0
+          const surfaceCount = skin ? skin.positions.length / 3 : 0
+          const rim = skin?.rimEdges
+          const row = new Map<number, number>()
+          if (rim) for (const i of rim) if (!row.has(i)) row.set(i, surfaceCount + row.size)
+          const vCount = surfaceCount + row.size
           const skinPos = new Float32Array(vCount * 3)
           const skinNor = new Float32Array(vCount * 3)
           const skinVol = new Float32Array(vCount)
           const skinAo = new Float32Array(vCount)
           const skinRoad = new Float32Array(vCount).fill(ROAD_DIST_CAP)
           if (skin && vCount > 0) {
-            for (let i = 0; i < vCount; i++) {
+            for (let i = 0; i < surfaceCount; i++) {
               const i3 = i * 3
               const wx = skin.positions[i3], wy = skin.positions[i3 + 1], wz = skin.positions[i3 + 2]
               // Lock outer canonical loop vertices to exact 0.000 m terrain height; give interior skin
@@ -924,8 +966,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             volcanic: skinVol,
             road: skinRoad,
             ao: skinAo,
-            indices: skin ? skin.indices.slice() : new Uint32Array(0),
+            indices: new Uint32Array((skin?.indices.length ?? 0) + (rim?.length ?? 0) * 3),
           }
+          if (skin) realGround.indices.set(skin.indices)
+          if (rim?.length) closeMouth(realGround, rim, row)
           assertFiniteArrays(realGround.positions, realGround.normals, rock.positions, rock.normals, rock.glow)
           stage = 5
           result = {

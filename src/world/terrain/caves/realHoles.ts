@@ -85,6 +85,7 @@ export function realHoleTransfers(serialized: SerializedRealHoleState): Transfer
       skin.indices.buffer,
       skin.boundaryVertices.buffer,
       skin.loopEdges.buffer,
+      skin.rimEdges.buffer,
       skin.insetCells.cells.buffer,
     )
   }
@@ -231,6 +232,8 @@ export interface HoleSkin {
   ringCells: number
   /** The loop: grid vertex index pairs of every edge this skin's cells share with unowned terrain. */
   loopEdges: Uint32Array
+  /** Oriented cut edges, indexed into positions. The visible lip starts on these exact vertices. */
+  rimEdges: Uint32Array
   /** Bounding cell mask for terrainInsets.ts (insetHoleCells / insetSinkLevels / RTIN / mesh fallback). */
   insetCells: InsetCells
 }
@@ -267,7 +270,7 @@ function assembleSkinForCells(
   if (ix1 < ix0 || iz1 < iz0) {
     return {
       positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0),
-      boundaryVertices: new Uint8Array(0), changedCells: 0, ringCells: 0, loopEdges: new Uint32Array(0),
+      boundaryVertices: new Uint8Array(0), changedCells: 0, ringCells: 0, loopEdges: new Uint32Array(0), rimEdges: new Uint32Array(0),
       insetCells: { ix0: 0, iz0: 0, cellsX: 0, cellsZ: 0, cells: new Uint8Array(0) },
     }
   }
@@ -301,6 +304,7 @@ function assembleSkinForCells(
     return v
   }
   const fieldAt = new Map<number, number>()
+  const rim: number[] = []
   const evalField = (x: number, z: number) => cutCaverns.length === 1
     ? surfaceField(data, cutCaverns[0], x, z, 0, sample)
     : combinedSurfaceField(data, cutCaverns, x, z, 0, sample)
@@ -346,8 +350,8 @@ function assembleSkinForCells(
     const odd = count === 1 ? ins.indexOf(true) : ins.indexOf(false)
     const p = tri[odd], q = tri[(odd + 1) % 3], r = tri[(odd + 2) % 3]
     const pq = cross(p, q), pr = cross(p, r)
-    if (count === 1) idx.push(p, pq, pr)
-    else { idx.push(pq, q, r); idx.push(pq, r, pr) }
+    if (count === 1) { idx.push(p, pq, pr); rim.push(pq, pr) }
+    else { idx.push(pq, q, r); idx.push(pq, r, pr); rim.push(pr, pq) }
   }
 
   for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
@@ -404,6 +408,7 @@ function assembleSkinForCells(
   return {
     positions: Float32Array.from(pos), normals: Float32Array.from(nor), indices: Uint32Array.from(idx),
     boundaryVertices: Uint8Array.from(bnd), changedCells, ringCells, loopEdges: Uint32Array.from(loop),
+    rimEdges: Uint32Array.from(rim),
     insetCells: { ix0, iz0, cellsX, cellsZ, cells: boxCells },
   }
 }
