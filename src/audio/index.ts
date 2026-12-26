@@ -651,6 +651,7 @@ export class GameAudio implements System {
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
   private dropGraph(): void {
+    this.terrain?.alienBase?.silence()
     this.resetFireMix()
     this.stopCreatureSounds?.(); this.stopCreatureSounds = undefined
     this.stopYetis?.(); this.stopYetis = undefined; this.yetis?.stopAll()
@@ -697,6 +698,7 @@ export class GameAudio implements System {
   }
   /** Unmuffle the master lowpass and silence world voices immediately on returning to the Lobby. */
   private clearWorldStateForLobby(): void {
+    this.terrain?.alienBase?.silence()
     this.submergeDepth = 0
     this.lavaNear = 0
     this.waterfallNear = 0
@@ -1478,6 +1480,7 @@ export class GameAudio implements System {
   }
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
     if (terrain !== this.terrain) {
+      this.terrain?.alienBase?.silence()
       this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
       this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
       if (this.ascentAmbience) this.ascentAmbience.active = false
@@ -1554,6 +1557,7 @@ export class GameAudio implements System {
     const hz = this.score?.hornHz ?? HORN_HZ
     this.hornDownAt = performance.now()
     if (running) this.holdHorn(OWN_HORN, hz, this.hornVoice?.() ?? 0, HORN_LONGEST)
+    this.terrain?.alienBase?.flight.honk(hz)
     this.onHornDown?.(hz)
   }
   /** The horn's key, its row or the finger on the vehicle was let go. A tap still sounds a whole toot. */
@@ -2231,6 +2235,8 @@ export class GameAudio implements System {
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
     this.updateSingers(now, submerged, transmission)
     if(this.baseHumSample)this.baseHum?.update(this.baseHumSample,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
+    if (this.music) this.terrain?.alienBase?.listen(this.context, this.music,
+      this.enabled && !this.musicSilenced && !this.silenced ? worldVolume.value : 0)
     const m=this.motion
     const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })
     // A cave rings only with air in it: none in the Moon's lava tubes, less in thin air (#705 phase 4).
