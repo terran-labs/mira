@@ -73,16 +73,20 @@ it.each(Object.entries(planters))('%s: the planted trunks and spring cores stop 
   const planted = plant(world, new HeightSampler(sharedTerrain(seed, currentTerrainSettings())))
   try {
     const met = new Set<string>()
-    // Stand beside one of each kind, and ask every piece of this wood round there whose it is.
+    // A nearby fig can use the whole first step on its roots. Stay beside
+    // each plant until the stand has finished adding pieces.
     for (const kind of new Set(planted.sites.map(p => p.kind))) {
       const at = planted.sites.find(p => p.kind === kind)!
       planted.sync(at.x, at.z)
+      let count = 0
+      do {
+        count = world.colliders.len()
+        planted.sync(at.x, at.z)
+      } while (world.colliders.len() > count)
       world.forEachCollider(c => {
         if (c.parent() || c.collisionGroups() !== TIMBER_GROUPS) return
         const { x, z } = c.translation()
-        const near = planted.sites.map(p => ({ kind: p.kind, d: Math.hypot(p.x - x, p.z - z) })).sort((a, b) => a.d - b.d)[0]
-        // One beyond the world's edge stands a world's width from where it was planted.
-        if (near.d < 1) met.add(near.kind)
+        if (Math.hypot(at.x - x, at.z - z) < 1) met.add(kind)
       })
     }
     expect([...met].sort()).toEqual([...wood])
