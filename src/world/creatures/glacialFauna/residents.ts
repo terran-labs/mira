@@ -186,7 +186,7 @@ export class Residents {
     }
     // The child who walks fourth in the file is the curious one; among the bears, the first cub.
     add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 2)
-    this.separate = yetiCrowd(this.yeti, plans.gathering?.hearth)
+    this.separate = yetiCrowd(this.yeti, plans.gathering)
     if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
     if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {

@@ -1,4 +1,5 @@
 import { settlePose } from '../pose'
+import type { YetiGathering } from './yetiLife'
 import type { Resident } from './residents'
 
 function walkSpeed({ member }: Resident) {
@@ -205,7 +206,8 @@ function yieldTrack(w: Walker, family: Walker[], dt: number) {
   }
 }
 
-export function yetiCrowd(family: readonly Resident[], hearth?: { x: number; z: number }) {
+export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
+  const hearth = site?.hearth
   // Reserve the full stone ring and another 60 cm for swinging sleeves.
   const fire = hearth && { x: hearth.x, z: hearth.z, oldX: hearth.x, oldZ: hearth.z, radius: 1.99 }
   const walkers = family.map(walker)
@@ -223,7 +225,17 @@ export function yetiCrowd(family: readonly Resident[], hearth?: { x: number; z: 
     // The foot path is allowed closer to the fire than the coat. Aim
     // around its rim before contact so crossing walkers keep their pace.
     let x = p.x, z = p.z
-    if (fire) {
+    if (fire && site) {
+      const { approach: a } = site
+      const side = (x - fire.x)*a.z - (z - fire.z)*a.x
+      const along = (x - fire.x)*a.x + (z - fire.z)*a.z
+      // The sled and rack narrow the two sides of the ring. Bring the
+      // wider coats inside their ends before turning to face the fire.
+      if (Math.abs(side) < 5.8 && Math.abs(along) < 2) {
+        const excess = Math.max(0, Math.abs(side) + w.radius - 5.86)
+        x -= Math.sign(side)*a.z*excess
+        z += Math.sign(side)*a.x*excess
+      }
       const dx = x - fire.x, dz = z - fire.z
       const r = Math.hypot(dx, dz), reach = fire.radius + w.radius
       if (r > 0 && r < reach) {

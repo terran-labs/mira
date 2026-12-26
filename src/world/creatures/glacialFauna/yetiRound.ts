@@ -161,9 +161,10 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
           Math.min(into.speed, routes[previous].into.speed)
         // A walker coming from the other side has to circle the stones
         // before the following neighbour can turn into the same opening.
-        const crossing = previous >= 0 && depth[previous] < 0 && depth[i] < 0 &&
-          (from.x - hearth.x)*approach.z*sideOfSeat - (from.z - hearth.z)*approach.x*sideOfSeat < 0
-        const row = duration + gap + (crossing ? 5 : 0) - into.move
+        const crossing = previous >= 0 && group.members[previous].spec.scale > .8 &&
+          ((starts[previous].x - hearth.x)*approach.z - (starts[previous].z - hearth.z)*approach.x) *
+          ((site.seats[previous].x - hearth.x)*approach.z - (site.seats[previous].z - hearth.z)*approach.x) < 0
+        const row = duration + gap + (crossing ? 7 : 0) - into.move
         let delay = Math.max(spec.lag, row)
         let latest = Math.max(delay, duration + 2)
         // One timetable for both paths, independent of traffic on this client.
