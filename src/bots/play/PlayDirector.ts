@@ -63,6 +63,11 @@ export interface PlayPerson {
   readonly allows: boolean
   /** True while they are busy or struggling: fast, airborne, in liquid, flipped, arriving, paused, racing. */
   readonly busy: boolean
+  /**
+   * True while an in-flight or active grab must be called off immediately (paused or in lava/water),
+   * separate from `busy` so ordinary hops or bursts of speed do not drop an announced grab (#979).
+   */
+  readonly unavailable?: boolean
 }
 export interface PlayBot { readonly id: number; readonly vehicle: Vehicle; readonly free: boolean }
 export interface Tug { readonly finished: boolean; cancel(): void }
@@ -123,7 +128,7 @@ export class PlayDirector {
       let s = this.persons.get(p.id)
       if (!s) this.persons.set(p.id, s = { firstSeen: now, lastSeen: now, clearSince: now, lastPlay: -Infinity, played: false, stopped: false, breaks: 0, allowed: p.allows })
       s.lastSeen = now
-      if (p.busy) s.clearSince = now
+      if (p.busy || p.unavailable) s.clearSince = now
       // Turning "Bots may play with me" off and on again is a fresh start: any stop is cleared.
       if (p.allows && !s.allowed) { s.stopped = false; s.breaks = 0 }
       s.allowed = p.allows
@@ -200,7 +205,7 @@ export class PlayDirector {
 
   private eligible(p: PlayPerson, now: number): boolean {
     const s = this.persons.get(p.id)!
-    if (s.stopped || !p.allows || p.busy) return false
+    if (s.stopped || !p.allows || p.busy || p.unavailable) return false
     if (now - s.firstSeen < NEW_FOR_S || now - s.clearSince < CLEAR_FOR_S || now - s.lastPlay < COOLDOWN_S) return false
     const bots = this.hooks.bots()
     for (let i = 0; i < bots.length; i++) {
@@ -236,8 +241,8 @@ export class PlayDirector {
     const play = this.play!
     let person: PlayPerson | undefined
     for (let i = 0; i < people.length; i++) if (people[i].id === play.person) { person = people[i]; break }
-    // Gone, or the game changed, or the room turned play off: let go at once, without a word.
-    if (!person || !this.hooks.explore() || !botsPlay.value) { this.end(false); return }
+    // Gone, opted out, paused or in liquid, mode changed, or the room turned play off: let go at once, without a word (#979).
+    if (!person || !person.allows || person.unavailable || !this.hooks.explore() || !botsPlay.value) { this.end(false); return }
     if (play.attachedAt === -Infinity) {
       for (const b of play.tugs.keys()) {
         if (this.hooks.attached(b, play.person)) { play.attachedAt = now; break }
