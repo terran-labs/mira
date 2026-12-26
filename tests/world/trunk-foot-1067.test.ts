@@ -273,6 +273,22 @@ describe('trunks rooted in the ground (#1067)', () => {
     })
   }
 
+  // The plant shader no longer compiles the ground it reads (#1310). A broken layer would
+  // otherwise pass the plant checks and leave every foot on that world without its colour.
+  for (const [name, layers] of Object.entries({ ...layerSets, badlands: { badlands: true, shore: true }, valley: layerSets.trees })) {
+    for (const target of TARGETS) it(`${name}: paints the shared ground colour on ${target.name}`, () => {
+      if (name === 'valley') look.setLook(2, false, false, 80, false, true, 4)
+      const field = new FootColour({ reader, look }, layers)
+      try {
+        const { vertex, fragment } = buildStages(field.quad, target.Builder, [], target.features)
+        expect(shaderScopeErrors(vertex, fragment, target.lang)).toEqual([])
+      } finally {
+        field.dispose()
+        if (name === 'valley') look.setLook(0, false, false, 10000)
+      }
+    })
+  }
+
   // Bug: a fir's foot stood bright meadow green on the dark needle litter under its own crown.
   it('asks how much crown stands over the ground, so a foot in a wood is as dark as the forest floor', () => {
     look.setLook(2, false, false, 80, false, true, 4)
