@@ -162,9 +162,10 @@ describe('river stones across the edge of a wrapping world (#998)', () => {
     const materialSrc = readFileSync(resolve(import.meta.dirname, '../../src/world/terrain/material.ts'), 'utf8')
     expect(materialSrc).toMatch(/shadeRiverBed\(p,\s*out,\s*\{[\s\S]*?\bshaded:\s*pN\b/)
 
-    // Desktop refracted bed caustics also shift world `point` across seams.
-    const causticsSrc = readFileSync(resolve(import.meta.dirname, '../../src/world/water/caustics.ts'), 'utf8')
-    expect(causticsSrc).toContain('causticWeb(shadeAt(point).xz.mul(frequency)')
+    // Both precision paths use the shared receiver for river and sea caustics.
+    const receiver = readFileSync(resolve(import.meta.dirname, '../../src/world/water/underwater.ts'), 'utf8')
+    expect(receiver).toContain('pXZ: shadeAt(p).xz')
+    expect(receiver).toContain('const proj = shadeAt(p).xz.sub(causticSunShift')
   })
 
   it('compiles terrain with river bed cleanly in WGSL and GLSL on both mobile lean and desktop full tiers within sampler budget', () => {
