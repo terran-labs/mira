@@ -29,6 +29,8 @@ import { AstraFloraPhysics, cachedAstraChainShape, type SolidTrunkSite, type Spr
 import { buildFireFloraPhysics } from '../../src/world/terrain/fireFlora/FireFlora'
 import { grow as growFire } from '../../src/world/terrain/fireFlora/plants'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
+import { timberOf, timberSite } from '../../src/world/terrain/timber'
+import { grow as growIce } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { grottoWithin } from '../../src/world/terrain/Grottos'
 import { mireSites } from '../../src/world/terrain/mireFlora/grove'
@@ -74,18 +76,25 @@ function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: 
     const sites = firePlantSites(sampler, worldLavaAltitude.value)
     plants = buildFireFloraPhysics(sites.map((p, index) => ({ p, index, variant: 0, x: p.x, z: p.z, d: 0, tilt: new THREE.Quaternion(), wasTilted: false })), [shape('araucaria'), shape('fern'), shape('cycad'), shape('rosette')], bodies, data.size)
     for (const p of sites) {
-      if (p.kind === 'araucaria') post(p.x, p.z, .44 * p.scale, p.kind)
+      if (p.kind === 'araucaria' || (p.kind === 'fern' && timberOf(growFire, p.kind).height * p.scale >= 2)) {
+        post(p.x, p.z, timberSite(p, timberOf(growFire, p.kind), p.scale).radius, p.kind)
+      }
       else if (p.kind !== 'rosette') sprung({ ...p, girth: p.scale, radius: 0, shape: cachedAstraChainShape('fire:' + p.kind, shape(p.kind)), tilt: new THREE.Quaternion() }, p.kind)
     }
     return solids
   }
   if (planet === 'ice') for (const p of planGlacialFlora(sampler, { grottos })) {
-    const radius = glacialFootprint(p).trunkRadius
-    if (radius > 0) { trunks.push({ x: p.x, y: p.y, z: p.z, radius, height: 6 }); post(p.x, p.z, radius, p.kind) }
+    if (p.kind !== 'bristlecone') continue
+    const site = timberSite(p, timberOf(growIce, p.kind), p.girth, p.height)
+    trunks.push(site)
+    post(p.x, p.z, site.radius, p.kind)
   }
   if (grottos && planet === 'swamp') for (const p of mireSites(sampler, liquidHeightAt, grottos)) {
     const site = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, girth: p.scale, scale: p.scale, radius: 4.1 * p.scale, shape: cachedAstraChainShape('mire:' + p.kind, growMire(p.kind, 1, 802)), soft: p.floating, tilt: new THREE.Quaternion() }
-    springs.push(site); sprung(site, p.kind)
+    const wood = timberOf(growMire, p.kind)
+    springs.push({ ...site, wood })
+    if (wood.height * p.scale >= 2 && wood.struts.some(s => s.role === 'trunk')) post(p.x, p.z, timberSite(p, wood, p.scale).radius, p.kind)
+    else sprung(site, p.kind)
   }
   plants = new AstraFloraPhysics(bodies, data.size)
   plants.setSites(data.size, trunks, springs)

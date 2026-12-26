@@ -357,7 +357,7 @@ export interface Terrain {
     x: number,
     z: number,
     queryRadius: number,
-    visit: (ox: number, oz: number, radius: number) => void,
+    visit: (ox: number, oz: number, radius: number, core?: number) => void,
   ): void
   /**
    * Every solid a tree within `reach` of (x, z) puts in the physics world (trunks, a giant's foot,

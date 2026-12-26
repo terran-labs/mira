@@ -282,10 +282,11 @@ describe('Live Desert procedural vegetation (#802)', () => {
     const sunvault = sys.layout().sites.find(s => s.species === 'Sunvault')
     expect(sunvault).toBeDefined()
     sys.syncColliders(sunvault!.x, sunvault!.z)
-    // Solid Sunvault trunk capsules stream within 65 m and stay bounded (#710).
+    // A Sunvault can have several solid pieces. The counter tracks trees,
+    // even when the first batch has only built part of a tree.
     expect(sys.colliderCount()).toBeGreaterThan(0)
     expect(sys.colliderCount()).toBeLessThan(sys.layout().sites.length)
-    expect(world.colliders.len()).toBe(count + sys.colliderCount())
+    expect(world.colliders.len() - count).toBeGreaterThanOrEqual(sys.colliderCount())
     const resources = sys['resources']!
     const daylight = resources.surface.daylight
     daylight.value = .123
@@ -302,6 +303,11 @@ describe('Live Desert procedural vegetation (#802)', () => {
     }
     sampler.data = volcData
     sys.rebuild()
+    // Leaving mid-build must remove every piece and cancel the pending ones.
+    expect(sys.colliderCount()).toBe(0)
+    expect(world.colliders.len()).toBe(count)
+    sys.syncColliders(sunvault!.x, sunvault!.z)
+    expect(world.colliders.len()).toBe(count)
     expect(disposed).toHaveBeenCalledTimes(owned.length)
     expect(sys.group.children).toHaveLength(0)
     expect(sys.atlasInfo).toBeNull()

@@ -23,7 +23,8 @@ import { MiraBuggy } from './MiraBuggy'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
-import { boardingPosition, canTransfer, OmegaTransfer } from './rey/omegaTransfer'
+import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
+import { vehicleSpace } from './rey/vehicleSpace'
 import { seabedFloor, type Materialize } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
 
@@ -118,7 +119,7 @@ export interface PlayerSwapPose extends SwapPose {
 
 /** Rey stands upright on a bank. A slight downhill slide counts as a moving
  * swap even with no input, so use foot support to decide when to align. */
-function alignWheelSwap(rey: Rey, pose: PlayerSwapPose, terrain: Terrain, place: SwapPlacement, rotation: THREE.Quaternion): void {
+function alignWheelSwap(rey: Rey, pose: PlayerSwapPose, terrain: Terrain, position: THREE.Vector3, rotation: THREE.Quaternion): void {
   if (rey.zorbed || rey.isHoverboarding || rey.isGliding || (!pose.atRest && !rey.wheelsGrounded)) return
   const { x, y, z } = pose.position
   const ground = terrain.heightAt(x, z)
@@ -127,13 +128,14 @@ function alignWheelSwap(rey: Rey, pose: PlayerSwapPose, terrain: Terrain, place:
   if (!(Math.abs(y - rey.restHeight() - ground) <= .24) || (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > ground
     || (terrain.supportBelow?.(x, y, z) ?? ground) !== ground) return
 
-  // An accepted climb has its own checked landing beside Rey.
-  const { position, heading } = place
+  // The free space check may have moved the vehicle, or turned the truck round
+  // to put its door beside Rey. Align it where it lands, facing that way.
   const up = terrain.normalAt(position.x, position.z, new THREE.Vector3())
   if (!(up.y > .5) || !Number.isFinite(up.x + up.y + up.z)) return
   // Intersect the vertical heading plane with the bank. Projecting the nose
   // onto the slope directly would turn the vehicle on diagonal approaches.
-  const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading))
+  const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(rotation)
+  const right = new THREE.Vector3(-nose.z, 0, nose.x).normalize()
   const back = new THREE.Vector3().crossVectors(right, up).normalize()
   right.crossVectors(up, back)
   rotation.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, back))
@@ -363,18 +365,25 @@ export function createVehicleSwapper(
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
-        // With the arrival effect available, put the active body at the actual
-        // boarding mark. A failed ground check keeps the ordinary in-place swap.
         const effect = presentation?.materialize
-        if (animateTransfer && effect) {
-          const entering = previous instanceof Rey && !previous.isGliding && !previous.isHoverboarding
-          const truck = entering ? next : previous
-          const mark = truck instanceof Omega && truck.craft.sculpted && truck.craft.level === 0 && !truck.underwaterSeal
-            ? boardingPosition(pose, rotation, entering, swapRestHeight(baseKind, cfg), terrain) : null
-          if (mark) position.copy(mark)
+        if (previous instanceof Rey && baseKind !== 'rey') {
+          const climb = !!(animateTransfer && effect && next instanceof Omega && next.craft.sculpted
+            && next.craft.level === 0 && !next.underwaterSeal && !previous.isGliding && !previous.isHoverboarding)
+          const mark = vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, climb)
+          if (!mark) {
+            next.setParked(true)
+            return previous
+          }
+          position.copy(mark.at)
+          rotation.copy(mark.facing)
+          if (effect) animateTransfer = mark.climb
+        } else if (animateTransfer && effect && previous instanceof Omega && next instanceof Rey) {
+          const mark = previous.craft.sculpted && previous.craft.level === 0 && !previous.underwaterSeal
+            ? vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, true) : null
+          if (mark?.climb) position.copy(mark.at)
           else animateTransfer = false
         }
-        if (previous instanceof Rey && next.getWaterWheels().length > 0) alignWheelSwap(previous, pose, terrain, place, rotation)
+        if (previous instanceof Rey && next.getWaterWheels().length > 0) alignWheelSwap(previous, pose, terrain, position, rotation)
         next.teleport(position, place.heading)
         next.setParked(false)
         // Teleport resets the cached controller. Seed the exact pose and interpolation before

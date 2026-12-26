@@ -1,3 +1,4 @@
+import { timberSite, timberOf } from '../timber'
 import * as THREE from 'three/webgpu'
 import { glacialGroves } from '../../../../shared/previewParams'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
@@ -24,8 +25,7 @@ import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
 import { applyGlacialLight, createGlacialFloraMaterial, glacialFoot } from './glacialMaterial'
 import { glacialFloraPlanSteps, isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
-import { BRISTLECONE_TRUNK } from './plantFootprints'
-import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
+import { grow, species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
 const CELL = 32
 /** x, y, z, yaw, girth, height, tint, variant, then the ground's colour at the plant's foot (#1056). */
@@ -434,13 +434,7 @@ export class GlacialFlora implements System {
       if (!list) this.cells.set(key, (list = []))
       list.push(i)
       if (p.kind === 'bristlecone') {
-        trunks.push({
-          x: p.x,
-          y: p.y,
-          z: p.z,
-          radius: BRISTLECONE_TRUNK * p.girth,
-          height: 7.5 * p.height,
-        })
+        trunks.push(timberSite(p, timberOf(grow, p.kind), p.girth, p.height))
       } else if (p.kind === 'sunrose') {
         springs.push({
           x: p.x,

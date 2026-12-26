@@ -109,7 +109,7 @@ function dryGround(terrain: TerrainSample, x: number, z: number): number {
 
 // The climb samples the exterior heightfield throughout. Under a hill it can
 // put both feet on the roof. Reject the mark and keep the in-place swap.
-function boardingGround(terrain: TerrainSample, x: number, y: number, z: number): number {
+export function boardingGround(terrain: TerrainSample, x: number, y: number, z: number): number {
   const ground = dryGround(terrain, x, z)
   const support = terrain.supportBelow?.(x, y, z) ?? ground
   return Math.abs(ground - support) <= .5 && Math.abs(y - ground) <= 2 ? ground : NaN
