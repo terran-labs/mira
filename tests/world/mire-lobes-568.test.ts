@@ -306,6 +306,8 @@ it.each(['omega', 'cyber', 'buggy', 'rey'] as const)('lets a %s that drove in un
   try {
     for (const [i, { x }] of sites.entries()) {
       const car = createVehicle(game, terrain, name, new T.Vector3(x + (i % 3 - 1) * 1.5, 1, 11))
+      // Driven by the throttle set here, not by the harness's keyboard.
+      car.isLocal = false
       const run = (seconds: number, throttle: number) => {
         car.input.y = throttle
         for (let t = 0; t < seconds; t += FIXED_DT) {
