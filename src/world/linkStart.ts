@@ -47,12 +47,16 @@ export interface LinkWorld {
   opens: boolean
   /** Set the planet's hour, as the sky card's slider does. */
   setHour(planetHour: number): void
+  /** Server-assigned arrival slot index (0..N-1) so simultaneous arrivals pick distinct scenic spots before states arrive (#1274). */
+  slot?: number
   /** The screen's width over its height. */
   aspect?: number
   /** The planet arrived at. Absent, it is taken to be the link's. */
   planet?: string
   /** The people who stand somewhere already, as far as they have been heard from: the start and its lens keep clear of them. */
   others?: readonly { x: number; y: number; z: number }[]
+  /** The cover is about to lift: the last time a start is asked for, with every plant of the world in its place. */
+  lifting?: boolean
 }
 
 export interface LinkStart {
@@ -73,9 +77,10 @@ export interface LinkStart {
   /** The link's start, at the first arrival. Undefined then when the pad is to be used, and always afterwards. */
   take(world: LinkWorld): MeetStart | undefined
   /**
-   * The same start once more, before the player has seen it: somebody was heard from only after it was taken, and stands there. The hour
-   * is left alone. Undefined unless the link's start was the one used, and when it is to stay as it is. Null when there is no room for
-   * one more beside the animal: then theirs is the start everybody has.
+   * The same start once more, before the player has seen it: somebody was heard from only after it was taken, and stands there, or the
+   * cover is about to lift, and plants that were set out only after it was taken stand there. The hour is left alone. Undefined unless the link's start was the one used, and when it is to stay as it is. Null when there is no room for
+   * one more beside the animal: then theirs is the start everybody has. As the cover lifts it is asked for once, and with nowhere
+   * better the first answer stays.
    */
   again(world: LinkWorld): MeetStart | null | undefined
 }
@@ -101,11 +106,11 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       if (back) restored = taken = true
       return back
     },
-    take({ terrain, opens, setHour, aspect, planet: at, others }) {
+    take({ terrain, opens, setHour, aspect, planet: at, others, slot }) {
       if (taken || animal === undefined) return undefined
       if (planet !== undefined && at !== undefined && at !== planet) { log(`[meet] the link's ${animal} is on another planet; starting at the pad`); return undefined }
       taken = true
-      const ask = () => terrain.meetStart?.(animal, aspect, others)
+      const ask = () => terrain.meetStart?.(animal, aspect, others, slot)
       let start = ask()
       if (!start) { log(`[meet] no ${animal} lives in this world; starting at the pad`); return undefined }
       let light = 'the hour is left alone, this room was already running'
@@ -125,11 +130,12 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       used = true
       return start as MeetStart
     },
-    again({ terrain, aspect, others }) {
-      const start = used && animal !== undefined ? terrain.meetStart?.(animal, aspect, others) : undefined
+    again({ terrain, aspect, others, lifting, slot }) {
+      const start = used && animal !== undefined ? terrain.meetStart?.(animal, aspect, others, slot) : undefined
       if (!start) return undefined
+      if (!start.position && lifting) { log('[meet] the cover lifts, and nowhere beside it is clear of everything; staying at the start chosen before'); return undefined }
       if (!start.position) { log('[meet] somebody is there already, and there is no room for one more; starting at the pad'); return null }
-      log(`[meet] somebody is there already; starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}`)
+      log(`[meet] ${lifting ? 'the cover lifts' : 'somebody is there already'}; starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}`)
       return start as MeetStart
     },
   }

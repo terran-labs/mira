@@ -21,6 +21,7 @@ import {
 import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
+import { BUGGY_EYE } from '../core/chaseStand'
 import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
@@ -111,7 +112,7 @@ export const AXEL_POS = { x: 0.55, y: 0.15, z: 1.2 }
  * The driver's eye above the origin, raised toward the Unity prefab's RideCam (0.95) for clearer
  * forward visibility in cockpit view while remaining clear of the canopy.
  */
-const RIDE_HEIGHT = 0.94
+const RIDE_HEIGHT = BUGGY_EYE
 /** Prefab WingOpenSpeed. */
 const WING_OPEN_SPEED = 12
 /** In a fast Zorb morph the drawn wings ease by e to this power over `zorb.morphTime`. */

@@ -1022,10 +1022,14 @@ export class GameAudio implements System {
     this.fireMixAt = undefined
   }
 
-  /** The score's level with every dip on it: the campfire song's and the one under heard speech (#854). */
+  /**
+   * The score's level under the dip for a singer nearby and the one for heard speech (#854). Only the
+   * deeper of the two applies: a friend talking at a fire must not push the music down twice.
+   */
   private musicLevel(): number {
     if (this.musicSilenced) return 0
-    return musicVolume.value * this.duck() * (this.enabled ? 10 ** (-this.fireMix * songMusicDip.value / 20) : LOBBY_LIFT)
+    const song = this.enabled ? 10 ** (-this.fireMix * songMusicDip.value / 20) : 1
+    return musicVolume.value * Math.min(this.duck(), song) * (this.enabled ? 1 : LOBBY_LIFT)
   }
 
   private syncMusicLevel(now: number): void {
@@ -1213,6 +1217,15 @@ export class GameAudio implements System {
   private worldSize(): number {
     const size = this.terrain?.data?.size ?? this.terrain?.size ?? 0
     return Number.isFinite(size) && size > 0 ? size : 0
+  }
+
+  /** Metres between the listener, which is the camera, and the player's own vehicle, the short way round the world: 0 with no vehicle. */
+  get listenerReach(): number {
+    const own = this.local?.object.position, here = this.position
+    if (!own || !finitePos(own) || !finitePos(here)) return 0
+    const size = this.worldSize()
+    const x = size > 0 ? nearestImage(own.x, here.x, size) : own.x, z = size > 0 ? nearestImage(own.z, here.z, size) : own.z
+    return Math.hypot(x - here.x, own.y - here.y, z - here.z)
   }
 
   private output(position?: Position, bus: AudioNode = this.effects!): { node: AudioNode; dispose: () => void } {

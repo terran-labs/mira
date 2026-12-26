@@ -11,6 +11,7 @@ import {
   type FindTerrain, type WorldFind,
 } from '../../src/world/guide/worldIndex'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { LEAD_WATER_EPS, emptyLeadPlan, iceTopAt, iceTopGrid, planLeads } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import type { TerrainLandmark } from '../../src/world/Terrain'
 import { mapPlayers, mapShow } from '../../shared/mapParams'
@@ -170,6 +171,49 @@ describe('the words a player types', () => {
     const pad = (x: number) => placeFinds({ ...flat(), materializationPoint: () => ({ position: { x, y: 5, z: 5 }, heading: 0 }) as unknown as ReturnType<NonNullable<FindTerrain['materializationPoint']>> })[0].id
     expect(pad(100)).toBe(pad(100)); expect(pad(100)).not.toBe(pad(340))
   })
+  it('finds Glacial floating ice sheets and floe basins by sheet, ice sheet, floe, glacier, ice slab, pack ice, and sea ice (#1277)', () => {
+    applyPlanet('ice', 526290)
+    const data = sharedTerrain(526290, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const sea = 0
+    const leads = planLeads(data, sea, {
+      leads: 7, pools: 6, width: 18, length: 240, shelf: 10,
+      great: 2, greatLength: 1100, greatWidth: 58, basins: 3, basinSize: 420, ragged: 1,
+    })
+    const tops = iceTopGrid(data, leads)
+    const isSeaIceAt = (x: number, z: number, y?: number) => {
+      const top = iceTopAt(data, tops, x, z)
+      if (!(top >= sea - LEAD_WATER_EPS)) return false
+      if (y !== undefined && Math.abs(y - top) > 1.5) return false
+      return sampler.heightAt(x, z) < top
+    }
+    const glacialTerrain: FindTerrain = {
+      size: data.size,
+      wrapSize: data.size,
+      heightAt: (x, z) => Math.max(sampler.heightAt(x, z), iceTopAt(data, tops, x, z)),
+      seaLeads: () => leads,
+      isSeaIceAt,
+      liquidKindAt: (x, z) => (iceTopAt(data, tops, x, z) < sea - LEAD_WATER_EPS && sampler.heightAt(x, z) < sea ? 'water' : null),
+    }
+    const finds = placeFinds(glacialTerrain)
+    const sheets = finds.filter(f => f.id.startsWith('ice-sheet:'))
+    expect(sheets.length).toBeGreaterThan(0)
+    expect(finds.some(f => f.name === 'Floating ice sheet')).toBe(true)
+    for (const s of sheets) {
+      expect(isSeaIceAt(s.x, s.z, s.y), `${s.id} must land on solid floating sea ice`).toBe(true)
+      expect(glacialTerrain.liquidKindAt!(s.x, s.z), `${s.id} must not land in open water`).toBeNull()
+    }
+    for (const query of ['sheet', 'sheets', 'ice sheet', 'ice sheets', 'floating ice', 'floe', 'floes', 'ice floe', 'glacier', 'glaciers', 'sea ice', 'ice slab', 'pack ice']) {
+      const hits = searchFinds(finds, query, HERE, data.size)
+      expect(hits.length, `query "${query}" should resolve on Glacial`).toBeGreaterThan(0)
+      expect(Number.isFinite(hits[0].x + hits[0].y + hits[0].z), query).toBe(true)
+      expect(isSeaIceAt(hits[0].x, hits[0].z, hits[0].y), `top hit for "${query}" must sit on solid sea ice`).toBe(true)
+    }
+    // Non-Glacial worlds with empty lead plans and isSeaIceAt=false emit zero floating ice sheet entries.
+    const empty = placeFinds(flat({ seaLeads: () => emptyLeadPlan(SIZE, -1e6, 10), isSeaIceAt: () => false }))
+    expect(searchFinds(empty, 'ice sheet', HERE, SIZE)).toEqual([])
+    expect(searchFinds(empty, 'glacier', HERE, SIZE)).toEqual([])
+  }, 120_000)
   it('knows a word for an animal when none is here, and not a setting that starts like one', () => {
     for (const word of ['yeti', 'yetis', 'animals', 'npc', 'polar bear', 'wolves', 'jellyfish', 'octopus', 'walrus', 'prairie dog', 'prairie dogs']) expect(asksCreature(word), word).toBe(true)
     for (const word of ['bearing', 'volume', 'sea level', 'owlish', '']) expect(asksCreature(word), word).toBe(false)

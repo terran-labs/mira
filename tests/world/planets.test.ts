@@ -382,3 +382,14 @@ describe('world link versions (#827)', () => {
     expect(faults, faults.join('\n')).toEqual([])
   })
 })
+
+describe('the glass country of Fire (#1093)', () => {
+  it('opens with as many plants as its link says, though the file that draws them has not loaded', () => {
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(decodeWorld('volcanic.7~flora.obsidianDensity=0.5')).toBe(true)
+    expect(params.get('flora.obsidianDensity')?.value).toBe(0.5)
+    expect(encodeWorld()).toContain('flora.obsidianDensity=0.5')
+    params.set('flora.obsidianDensity', 1)
+    applyPlanet('volcanic', 1, { source: 'preset' })
+  })
+})

@@ -57,7 +57,7 @@ import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } f
 import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
-import { createdPublicRoom, exactPublicBase, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
 import { linkedPublicSlot } from './galaxy/publicDirectory'
@@ -79,7 +79,7 @@ import { LobbySpotlight, type SpotlightResult } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
 import { WorldGuide } from './finder/WorldGuide'
 import { GuideArrow } from '../world/guide/GuideArrow'
-import { compassPoint, offsetTo, toGo } from '../world/guide/worldIndex'
+import { isBelow, offsetTo, toGo, whereWord } from '../world/guide/worldIndex'
 import { inEditable, isSearchShortcut } from './searchShortcut'
 import type { PublicSearchResult } from './galaxy/publicSearch'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
@@ -112,6 +112,7 @@ import { rideVehicleVisibility, rideVisibilityMix } from '../vehicles/effects/ri
 import { arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { terrainKey } from '../world/terrain/bootTerrain'
 import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
@@ -1303,6 +1304,7 @@ export class Shell implements System {
     const entryRoom = roomFromQuery(new URL(location.href).searchParams)
     this.roomInput.value = isDefaultRoom(entryRoom) ? '' : entryRoom
     this.roomInput.addEventListener('input', () => this.updateRoomLabels(), { signal }); this.updateRoomLabels()
+    this.roomInput.addEventListener('change', () => this.onRoomNamed?.(this.room), { signal })
     for (const button of this.element.querySelectorAll<HTMLButtonElement>('[data-goto]')) button.addEventListener('click', () => this.showPanel(button.dataset.goto!), { signal })
     this.overlay.addEventListener('click', event => {
       const target = event.target as Element
@@ -1763,10 +1765,10 @@ export class Shell implements System {
     if (!this.playing || !self) return []
     const size = this.ground?.wrapSize ?? this.ground?.size ?? 1
     return guide.find(query).slice(0, 6).map(find => {
-      const to = offsetTo(self, find, size), kind = find.kind === find.name ? '' : `${find.kind} · `
+      const to = offsetTo(self, find, size), rise = find.y - (self.y ?? 0), kind = find.kind === find.name ? '' : `${find.kind} · `
       return {
         kind: 'place', id: find.id, label: find.name,
-        detail: `${kind}${distanceText(toGo(find, to.distance, find.y - (self.y ?? 0)))} ${compassPoint(to.x, to.z)}`,
+        detail: `${kind}${distanceText(toGo(find, to.distance, rise))} ${whereWord(isBelow(find, to.distance, rise), to.x, to.z)}`,
         // Chosen by name here, so it is always marked, never let go.
         activate: () => { if (!guide.waypoint.isPinned(find)) guide.pick(find) },
       }
@@ -1944,6 +1946,24 @@ export class Shell implements System {
    * and made again once it can be; returns true when it took the entry.
    */
   deferEntry?: (enter: () => void) => boolean
+  /**
+   * While an entry waits, the first world is still being built: `apply` sets the world this entry
+   * is for, from the settings the page opened with, so that world is the one built (firstWorld.ts).
+   * `own`: a saved world, which no public room replaces.
+   */
+  chooseFirstWorld?: (apply: () => void, own?: boolean) => void
+  /** The player named another room in the lobby, or cleared it. */
+  onRoomNamed?: (room: string) => void
+  /** The galaxy world already applied for a waiting tap. */
+  private chosenWorld?: string
+
+  private chooseFirst(apply?: () => void, own = false): void {
+    this.chooseFirstWorld?.(() => {
+      this.chosenWorld = undefined
+      this.selectedFreshAlpine = false
+      apply?.()
+    }, own)
+  }
   private releaseDeferredEntryAudio?: () => void
 
   resumeDeferredEntry(enter: () => void, releaseAudio?: () => void): void {
@@ -1967,7 +1987,7 @@ export class Shell implements System {
       } else this.closeMenu()
       return
     }
-    if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime, galaxyId))) return
+    if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime, galaxyId))) { this.chooseFirst(); return }
     recordStartupPlayRequest()
     if (!automatic) this.requestEntryCursor()
     this.syncWorldBiome(galaxyId.split('~')[0])
@@ -2019,7 +2039,14 @@ export class Shell implements System {
     if (id === 'custom') return false
     if (this.invited && !this.started && id !== current) { this.say('You were invited to another world. You can change it once you are in, if the host allows.'); return true }
     if (!canEditWorld() && id !== current && !this.canSwitchPublicPlanet(id)) { this.say('The host has locked this world.'); return true }
-    if (this.deferEntry?.(() => { this.tapWorld(galaxyId) })) return true
+    if (this.deferEntry?.(() => { this.tapWorld(galaxyId) })) {
+      this.chooseFirst(() => {
+        if (!this.changesWorld(galaxyId)) return
+        this.applyGalaxyWorld(galaxyId)
+        this.chosenWorld = galaxyId
+      })
+      return true
+    }
     if (!this.started) recordStartupPlayRequest()
     this.stopAttract()
     const timeOfDay = this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId)
@@ -2034,7 +2061,7 @@ export class Shell implements System {
       if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay)) return
       // A same-world return is never a request to change a peer's intervening edit.
       if (this.started && id === 'alpine' && id === current) return
-      if (id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)) {
+      if (this.changesWorld(galaxyId)) {
         if (!this.applyGalaxyWorld(galaxyId, timeOfDay)) return false
       }
       if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
@@ -2044,7 +2071,7 @@ export class Shell implements System {
   private enterGalaxyWithoutFlight(galaxyId: string, capturedTimeOfDay?: number): void {
     if (this.dropping) return
     const id = galaxyId.split('~')[0]
-    const changed = id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)
+    const changed = this.changesWorld(galaxyId)
     const timeOfDay = capturedTimeOfDay ?? (this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId))
     if (this.started) {
       this.galaxy?.setSurfaceWorld(galaxyId)
@@ -3731,7 +3758,11 @@ export class Shell implements System {
       const plan = savedWorldPlan(latest, params.all().map(p => p.def))
       const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
-      if (this.deferEntry?.(() => { void this.enterSavedWorld(entry) })) { deferred = true; return }
+      if (this.deferEntry?.(() => { void this.enterSavedWorld(entry) })) {
+        deferred = true
+        this.chooseFirst(() => params.applySnapshot(plan, 'local'), true)
+        return
+      }
       this.skyTooltip?.hide()
       this.savedEntering = true
       // Only the entry without a flight is cut here: a dive holds the sound itself and fades it over its length (issue 453).
@@ -3824,6 +3855,7 @@ export class Shell implements System {
 
   /** Into the room of `row`. `anySeat`: into the planet's own public world, whichever of its rooms the server has a seat in, so a full first room is no closed door. */
   private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>, anySeat = false): Promise<boolean> {
+    if (this.dropping || this.savedEntering) return false
     const selected = this.selectedBiome
     if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible() || this.biomeEntryPending) return false
     const address = publicRoomAddress(row.room)
@@ -3837,12 +3869,20 @@ export class Shell implements System {
     const { recipeId } = row
     if (this.deferEntry?.(() => {
       if (this.selectedBiome === selected) void this.enterPublicInstance(row, anySeat)
-    })) return true
+    })) {
+      this.chooseFirst(created ? undefined
+        : () => applyPlanet(recipeId, canonicalSeed(recipeId), { nameSeed: canonicalNameSeed(recipeId), source: 'preset' }))
+      return true
+    }
     const net = this.started ? this.sessionNet() : undefined, here = net?.actualRoomName
     const inOwn = anySeat && currentPlanet().id === recipeId &&
       (net?.room === row.room || !!here && !createdPublicRoom(here) && exactPublicBase(publicRoomAddress(here) ?? '') === row.room)
     if (here === row.room || inOwn) {
-      this.biomeBanner.close(false); this.closeMenu(); return true
+      this.biomeBanner.close(false)
+      if (this.leftWorld && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        this.goBack(() => void this.descent(recipeId))
+      } else this.closeMenu()
+      return true
     }
     let preset = { seed: canonicalSeed(recipeId), nameSeed: canonicalNameSeed(recipeId) }
     if (created) {
@@ -3861,15 +3901,36 @@ export class Shell implements System {
       if (this.selectedBiome !== selected || !this.biomeBanner.open || !this.publicDirectoryVisible()) return false
     }
     const timeOfDay = this.lobbySolarHour(recipeId)
+    const flight = !!this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches
     if (this.started) {
+      this.stopAttract()
       this.biomeBanner.close(false)
-      void this.enterWithoutFlight(() => {
+      const switchWorld = () => {
         if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, created ? preset : undefined)) {
           this.say('This session cannot switch public planets.'); return false
         }
-        this.galaxy?.setSurfaceWorld(recipeId)
+        if (!flight) this.galaxy?.setSurfaceWorld(recipeId)
         return true
-      })
+      }
+      if (flight) void this.descent(recipeId, switchWorld, preset.seed, false)
+      else void this.enterWithoutFlight(switchWorld, true)
+      return true
+    }
+    // Fly the full planetary entry dive (radial blur, rushing light streaks, and aerial fall) when
+    // entering a public planet or ?meet= link from the lobby (#1275), matching enterClaimedPublicWorld.
+    if (flight) {
+      recordStartupPlayRequest()
+      this.stopAttract()
+      this.requestEntryCursor()
+      this.syncWorldBiome(recipeId)
+      this.unlockAudio()
+      this.biomeBanner.close(false)
+      void this.descent(recipeId, () => {
+        this.roomInput.value = anySeat ? row.room : address
+        applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
+        this.begin(false)
+        this.onPlay?.({ timeOfDay, automatic: false })
+      }, preset.seed, false)
       return true
     }
     this.biomeBanner.close(false)
@@ -4359,7 +4420,7 @@ export class Shell implements System {
       name: row => this.publicPlanetName(row),
       guest: recipe => this.linkGuest?.(recipe),
       meetName: (recipe, rows) => {
-        const base = publicRoomFor(recipe), slot = linkedPublicSlot(base, rows)
+        const base = publicRoomFor(recipe), slot = linkedPublicSlot(base, rows, MEET_ROOM_SOFT_CAP)
         return this.publicPlanetName({ room: publicRoomId(base, slot), recipeId: recipe, slot, joinable: true, players: 0, active: 0, held: 0, capacity: 0 })
       },
       meet: recipe => { if (!this.openingPublicWorld) void this.enterPublicInstance({ room: publicRoomFor(recipe), recipeId: recipe, slot: 1, joinable: true }, true) },
@@ -4391,7 +4452,8 @@ export class Shell implements System {
               : 'The new public world could not open. Try again.')
           }).finally(() => { this.openingPublicWorld = false })
         }
-        if (!this.deferEntry?.(open)) open()
+        if (this.deferEntry?.(open)) this.chooseFirst()
+        else open()
       },
       close: () => {
         this.biomeEntryPending?.abort()
@@ -5140,7 +5202,14 @@ export class Shell implements System {
         target[field] = typeof value === 'number' ? value : param.def.default
       }
     }
+    // A waiting tap has already built this world.
+    if (targetSeed === worldSeed.value && terrainKey(targetSeed, target) === terrainKey(targetSeed, currentTerrainSettings())) return
     void prepare.call(this.ground, targetSeed, target as TerrainSettings)
+  }
+
+  /** Entering this galaxy world sets world settings, even when a waiting tap has set most of them already. */
+  private changesWorld(galaxyId: string): boolean {
+    return galaxyId.split('~')[0] !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId) || this.chosenWorld === galaxyId
   }
 
   private isFreshAlpineSelection(galaxyId: string): boolean {
@@ -5170,6 +5239,7 @@ export class Shell implements System {
       if (!fresh) { this.say('This room controls its world settings.'); return false }
     }
     this.selectedFreshAlpine = fresh
+    this.chosenWorld = undefined
     applyPlanet(id, world?.seed, {
       fresh,
       ...(world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {}),
@@ -6287,7 +6357,7 @@ export interface EngineGate {
  * or shows the connection message after persistent failure, with Try again now. Nothing is lost
  * and the page never needs a reload.
  */
-export function createLobby(game: Game, gate: EngineGate, entryName?: string | null): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
+export function createLobby(game: Game, gate: EngineGate, entryName?: string | null, onWaiting?: () => void): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
   const audio = new GameAudio(game.camera)
   const shell = new Shell(game, audio, entryName)
   const stack = shell.bottomStack
@@ -6379,12 +6449,13 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
     void audio.unlock().catch(() => {})
     pending = enter
     show()
+    onWaiting?.()
     return true
   }
   return {
     shell, audio,
     ready() {
-      stopPreLoop(); stopGate(); events.abort(); shell.deferEntry = undefined
+      stopPreLoop(); stopGate(); events.abort(); shell.deferEntry = shell.chooseFirstWorld = undefined
       const enter = pending
       const releaseAudio = releasePendingAudio
       pending = undefined; releasePendingAudio = undefined

@@ -11,6 +11,7 @@
  * client builds the same plan.
  */
 import { wrapCoord } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import {
   whaleSharkAdultLength, whaleSharkBreaches, whaleSharkCruise, whaleSharkCycle, whaleSharkFamilies,
   whaleSharkMinDepth, whaleSharksOn,
@@ -20,7 +21,7 @@ import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { hasMarsOceans } from '../../terrain/settings'
 import { hasMarineEcosystem } from '../../terrain/worldTraits'
-import { worldSeabedSites } from '../../terrain/SeabedLife'
+import { worldSeabedSitesSteps } from '../../terrain/SeabedLife'
 import { isSeaCavern } from '../../terrain/caves/seaCaveLayout'
 import { centreline, chamberCentreS, hasChamber, toWorld } from '../../terrain/caves/cavernShape'
 import { lavaSurfaceAt } from '../../terrain/lava'
@@ -28,7 +29,7 @@ import { springCavePoolSurfaceAt } from '../../terrain/springCaveLayout'
 import { buildSunkenLayout, SUNKEN_KIND_HEIGHT } from '../../terrain/sunkenStructures'
 import { DEFAULT_PLAN_OPTIONS, emptyPlan, planWhaleSharks, type WhaleSharkPlan, type WhaleSharkPlanOptions, type WhaleSite, type WhaleSharkWorld } from './plan'
 import { vetPlan } from './pose'
-import { inlandBodyClaims, waterBodiesForData } from '../waterProperties'
+import { hasMildOcean, inlandBodyClaims, waterBodiesForData } from '../waterProperties'
 
 /** Rough standing height of a reef formation per unit of its vertical scale, metres. Generous: it only keeps routes above. */
 const REEF_TOP = 7
@@ -85,18 +86,24 @@ class Obstacles {
   }
 }
 
-/** The planner's view of a generated world. Empty sites and zero depth everywhere when the sea is not liquid water. */
+/** Whale sharks and Tropic dwellers need open, temperate or warm salt water. */
 export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSharkWorld {
+  return drain(whaleSharkWorldSteps(data, s))
+}
+
+/** `whaleSharkWorldOf`, a few rows of the sea at a time. */
+export function* whaleSharkWorldSteps(data: TerrainData, s: WhaleSharkSea): Generator<SliceStep, WhaleSharkWorld> {
   const size = data.size
   const sea = s.sea
   const liquid = data.settings.dry <= 0 && hasMarineEcosystem(data) && !hasMarsOceans(data.settings)
-    && s.seaKind === 1 && !s.frozen && Number.isFinite(sea)
+    && s.seaKind === 1 && !s.frozen && Number.isFinite(sea) && hasMildOcean(data, sea)
   if (!liquid) return { seed: data.seed, size, sea, oceanDepthAt: () => 0, sites: [] }
   const sampler = new HeightSampler(data)
   const obstacles = new Obstacles(size)
   const sites: WhaleSite[] = []
 
-  const layout = worldSeabedSites(data, sea)
+  const layout = yield* worldSeabedSitesSteps(data, sea)
+  yield
   for (const v of layout.vents) {
     obstacles.add(v.x, v.z, 6, v.y + v.height)
     sites.push({ x: v.x, z: v.z, y: v.y + v.height, kind: 'vent' })

@@ -330,6 +330,8 @@ export interface TerrainData {
   roads: Road[]
   /** Lava lake, rivers and pools, filled by the lava pass. See lava.ts for the shape. */
   lava: LavaFeatures
+  /** Layout clearance only. Keep old ramp roads and groves in place when a spring is omitted. */
+  springClearings?: { x: number; z: number; radius: number; surface: number }[]
   /** Fire, ember and smoke emitter positions, filled by the vents pass. See lava.ts. */
   vents: Vent[]
   /** Trees, five numbers each: x, y, z, scale, species. Filled by the forest pass. */

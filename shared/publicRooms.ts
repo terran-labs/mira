@@ -1,7 +1,16 @@
+import { MAX_ROOM_PLAYERS } from './protocol'
 import { cleanRecipeId, type RecipeId } from './recipes'
 
 export const MAX_PUBLIC_ROOMS = 1024
 export const MAX_CREATED_PUBLIC_ROOMS = 1024
+/**
+ * Soft human crowd target per public room for `?meet=<animal>` arrivals (#1274).
+ * Set to `MAX_ROOM_PLAYERS` (12) for all worlds per owner direction (25 Dec 2026),
+ * so every public room fills cleanly to 12 players before overflowing to #2, #3, ..., #1024
+ * (up to 12,288 concurrent visitors per planet) while deterministic multi-ring arrival slots
+ * keep all 12 simultaneous arrivals cleanly separated with 0% spawn-pad fallback.
+ */
+export const MEET_ROOM_SOFT_CAP = MAX_ROOM_PLAYERS
 export const MAX_PUBLIC_DIRECTORY_SLOT = MAX_PUBLIC_ROOMS + MAX_CREATED_PUBLIC_ROOMS
 export const PUBLIC_ROOM_PAGE_SIZE = 24
 export const PUBLIC_ROOM_TTL_MS = 45_000

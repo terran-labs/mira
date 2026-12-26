@@ -207,7 +207,7 @@ async function miraBuggy(): Promise<VehicleReport> {
   )
   for (const [v, a] of [[30, 30], [30, 40], [45, 40], [60, 5], [60, 30], [90, 30], [45, 90]]) detail.push(fig(`Slide ${a} deg at ${v} m/s, counter-steer: recovered`, 's', (await at(() => buggy.kick(v, a, true))).recovered))
   for (const [v, a] of [[30, 40], [45, 90], [60, 70]]) detail.push(fig(`Slide ${a} deg at ${v} m/s, let go: recovered`, 's', (await at(() => buggy.kick(v, a, false))).recovered))
-  // Ice (surface.grip.ice): a frozen lake.
+  // Ice (surface.grip.ice): Glacial snowy/opaline glacier land terrain and frozen inland lakes.
   const onIce = async <T>(scenario: () => Promise<T>) => { buggy.ground.surface = 'ice'; try { return await at(scenario) } finally { buggy.ground.surface = undefined } }
   const iceBrake = await onIce(() => buggyBrake()), iceTurn = await onIce(() => buggyTurn())
   detail.push(
@@ -215,6 +215,19 @@ async function miraBuggy(): Promise<VehicleReport> {
     fig('On ice: full lock at 15 m/s, lateral', 'g', iceTurn.lateralG),
     fig('On ice: full lock at 15 m/s, sideslip', 'deg', iceTurn.slip),
     fig('On ice: course change in 1 s at full lock, 25 m/s', 'deg', (await onIce(() => buggy.courseChange(25))).after1),
+  )
+  // Floating sea-ice sheets (surface.grip.seaIce, #1277): glacier floes over a frozen sea.
+  const onSeaIce = async <T>(scenario: () => Promise<T>) => {
+    buggy.ground.surface = 'ice'
+    buggy.ground.seaIce = true
+    try { return await at(scenario) } finally { buggy.ground.surface = undefined; buggy.ground.seaIce = undefined }
+  }
+  const floeBrake = await onSeaIce(() => buggyBrake()), floeTurn = await onSeaIce(() => buggyTurn())
+  detail.push(
+    fig('On floating ice sheet: braking from 25 m/s', 'm', floeBrake.distance),
+    fig('On floating ice sheet: full lock at 15 m/s, lateral', 'g', floeTurn.lateralG),
+    fig('On floating ice sheet: full lock at 15 m/s, sideslip', 'deg', floeTurn.slip),
+    fig('On floating ice sheet: course change in 1 s at full lock, 25 m/s', 'deg', (await onSeaIce(() => buggy.courseChange(25))).after1),
   )
   // A bot drives the real buggy for 180 s on generated islands with the chase camera following
   // (tests/bots/camera-ride.ts): RMS vertical acceleration of the lens.

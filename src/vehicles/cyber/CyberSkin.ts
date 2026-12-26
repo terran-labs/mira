@@ -371,8 +371,10 @@ export class CyberSkin implements BuggySkin {
   private readonly shape: CyberShape
   private readonly wheelRadius: number
   private plume: JetPlume | null = null
-  /** Wishbones, coilovers and half shafts (not on the track pods). */
+  /** Wishbones, subframe cradle, coilovers, knuckles, tie-rods and half shafts (all configs including Tracks, #1269). */
   private linkages: CyberLinkages | null = null
+  /** Live suspension linkages handle, exposed for geometric invariant tests. */
+  get currentLinkages(): CyberLinkages | null { return this.linkages }
   /** The Leviathan's 3 x 3 book-fold photovoltaic tonneau (cyber.solarArray); unbuilt on the other configs. */
   readonly solar: SolarTonneau
   private lastThrustLevel = 0
@@ -835,14 +837,29 @@ export class CyberSkin implements BuggySkin {
     return this.config === CYBER_CONFIG.leviathan ? 0.54 : this.config === CYBER_CONFIG.knobby ? 0.31 : this.config === CYBER_CONFIG.tracks ? 0.27 : 0.45
   }
 
-  /** The running gear for wheeled builds, in the wheels' group so it shares their level of detail. */
+  /** The running gear for every Cyber configuration (including Tracks, #1269), in the wheels' group so it shares their level of detail. */
   private mountLinkages(): void {
-    if (this.config === CYBER_CONFIG.tracks) return
     const six = this.config === CYBER_CONFIG.leviathan
-    this.linkages = new CyberLinkages(this.layout, { wall: 0.54 * (six ? 1.23 : 1), restHubY: this.restHubY(), ground: this.shape.ground, joint: six ? 0.12 : 0.10 }, {
+    const tracks = this.config === CYBER_CONFIG.tracks
+    const knobby = this.config === CYBER_CONFIG.knobby
+    this.linkages = new CyberLinkages(this.layout, {
+      wall: 0.54 * (six ? 1.23 : 1),
+      restHubY: this.restHubY(),
+      ground: this.shape.ground,
+      joint: tracks ? 0.21 : knobby ? 0.14 : six ? 0.13 : 0.11,
+      bellyY: six ? -0.285 : -0.23,
+      archTopY: six ? 0.50 : 0.40,
+      hubInset: tracks ? 0.16 : 0.04,
+      hubZ: this.shape.hub.z,
+    }, {
       arm: this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
     })
     this.wheelsGroup.add(this.linkages.object)
+  }
+
+  /** Sync live suspension lift/rest height to the articulated linkages and subframe cradle. */
+  setSuspensionRestY(restY: number): void {
+    this.linkages?.setRestY(restY)
   }
 
   /**

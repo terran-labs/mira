@@ -3,7 +3,9 @@ import { residentsOn } from '../../../shared/faunaParams'
 import { nearestImage } from '../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
 import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
+import { keystoneCelebrationFor } from '../creatures/celebrations'
 import type { TerrainStaticObstacle } from '../Terrain'
+import { activeFestiveStructures, FESTIVE_CAMP_LAYOUT } from './celebration'
 import { rackEnds, rackX, railX, railZ, shelterBack, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
 
 /** Local +Z points out of the arch toward the visitor. The planner reserves
@@ -11,27 +13,92 @@ import { rackEnds, rackX, railX, railZ, shelterBack, shelterFront, sleds, stakes
 export function campSolids(world: RAPIER.World, site: YetiGathering, size: number, ground: (x: number, z: number) => number) {
   const { hearth, approach } = site
   const yaw = Math.atan2(approach.x, approach.z)
-  const obstacles: TerrainStaticObstacle[] = []
-  const pieces: { dx: number; dz: number; at: Vector3; collider: RAPIER.Collider; enabled: boolean }[] = []
-  function add(shape: RAPIER.ColliderDesc, x: number, y: number, z: number, angle = 0, pitch = 0, roll = 0) {
-    const dx = x * approach.z + z * approach.x, dz = z * approach.z - x * approach.x
-    const at = new Vector3(hearth.x + dx, 0, hearth.z + dz)
-    at.y = ground(at.x, at.z) + y
+  type SolidPiece = { dx: number; dz: number; at: Vector3; collider: RAPIER.Collider; enabled: boolean }
+  const baseObstacles: TerrainStaticObstacle[] = []
+  const basePieces: SolidPiece[] = []
+  const festiveObstacles: TerrainStaticObstacle[] = []
+  const festivePieces: SolidPiece[] = []
+  let combinedObstacles: TerrainStaticObstacle[] = baseObstacles
+  let activeFestiveKey = ''
+  let x = hearth.x, z = hearth.z, pending = true
+
+  function addTo(
+    targetPieces: SolidPiece[],
+    targetObstacles: TerrainStaticObstacle[],
+    shape: RAPIER.ColliderDesc,
+    lx: number,
+    ly: number,
+    lz: number,
+    angle = 0,
+    pitch = 0,
+    roll = 0,
+  ) {
+    const dx = lx * approach.z + lz * approach.x, dz = lz * approach.z - lx * approach.x
+    const at = new Vector3(x + dx, 0, z + dz)
+    at.y = ground(hearth.x + dx, hearth.z + dz) + ly
     const turn = new Quaternion().setFromEuler(new Euler(pitch, yaw + angle, roll, 'YXZ'))
     const collider = world.createCollider(shape.setTranslation(at.x, at.y, at.z).setRotation(turn)
       .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.55).setEnabled(false))
-    pieces.push({ dx, dz, at, collider, enabled: false })
+    targetPieces.push({ dx, dz, at, collider, enabled: false })
     // Steering uses circles in the original tile. The physics copy moves at the seam.
     const hull = shape.shape
+    const ox = hearth.x + dx, oz = hearth.z + dz
     if (hull instanceof RAPIER.Cuboid) {
-      const { x, y, z } = hull.halfExtents
-      const radius = Math.hypot(x, z) + y * (Math.abs(Math.sin(roll)) + Math.abs(Math.sin(pitch)))
-      obstacles.push({ x: at.x, z: at.z, radius, topY: at.y + y + x * Math.abs(Math.sin(roll)) + z * Math.abs(Math.sin(pitch)) })
+      const { x: hx, y: hy, z: hz } = hull.halfExtents
+      const radius = Math.hypot(hx, hz) + hy * (Math.abs(Math.sin(roll)) + Math.abs(Math.sin(pitch)))
+      targetObstacles.push({ x: ox, z: oz, radius, topY: at.y + hy + hx * Math.abs(Math.sin(roll)) + hz * Math.abs(Math.sin(pitch)) })
     } else if (hull instanceof RAPIER.Cylinder || hull instanceof RAPIER.RoundCylinder) {
       const rim = hull instanceof RAPIER.RoundCylinder ? hull.borderRadius : 0
       const radius = hull.radius + rim + hull.halfHeight * Math.abs(Math.sin(roll))
-      obstacles.push({ x: at.x, z: at.z, radius, topY: at.y + hull.halfHeight + rim })
+      targetObstacles.push({ x: ox, z: oz, radius, topY: at.y + hull.halfHeight + rim })
     }
+  }
+  const add = (shape: RAPIER.ColliderDesc, lx: number, ly: number, lz: number, angle = 0, pitch = 0, roll = 0) =>
+    addTo(basePieces, baseObstacles, shape, lx, ly, lz, angle, pitch, roll)
+  const addFestive = (shape: RAPIER.ColliderDesc, lx: number, ly: number, lz: number, angle = 0, pitch = 0, roll = 0) =>
+    addTo(festivePieces, festiveObstacles, shape, lx, ly, lz, angle, pitch, roll)
+  const allPieces = function* () {
+    for (const p of basePieces) yield p
+    for (const p of festivePieces) yield p
+  }
+  function clearFestive() {
+    for (const { collider } of festivePieces) if (collider.isValid()) world.removeCollider(collider, true)
+    festivePieces.length = 0
+    festiveObstacles.length = 0
+    combinedObstacles = baseObstacles
+    activeFestiveKey = ''
+  }
+  function syncFestive(): boolean {
+    const active = activeFestiveStructures(keystoneCelebrationFor('glacial-yeti'))
+    const key = active.join(',')
+    if (key === activeFestiveKey) return false
+    clearFestive()
+    if (!active.length) return true
+    const { presentHut, leftTent, rightTent, starTree, snowYeti } = FESTIVE_CAMP_LAYOUT
+    // Snug solid colliders gated 1-to-1 by `activeFestiveStructures(cycle)` so holidays without
+    // a present hut (Holi, Vesak, Midsummer, Obon, Dia de los Muertos) never spawn an invisible collider.
+    for (const kind of active) {
+      if (kind === 'presentHut') {
+        addFestive(RAPIER.ColliderDesc.cuboid(presentHut.halfW - .03, presentHut.height * .48, presentHut.halfD),
+          presentHut.x, presentHut.height * .46, presentHut.z, presentHut.angle)
+      } else if (kind === 'leftTent') {
+        addFestive(RAPIER.ColliderDesc.cylinder(leftTent.height * .45, leftTent.radius - .06),
+          leftTent.x, leftTent.height * .43, leftTent.z)
+      } else if (kind === 'rightTent') {
+        addFestive(RAPIER.ColliderDesc.cylinder(rightTent.height * .45, rightTent.radius - .06),
+          rightTent.x, rightTent.height * .43, rightTent.z)
+      } else if (kind === 'starTree') {
+        addFestive(RAPIER.ColliderDesc.cylinder(starTree.height * .48, starTree.radius),
+          starTree.x, starTree.height * .46, starTree.z)
+      } else if (kind === 'snowYeti') {
+        addFestive(RAPIER.ColliderDesc.cylinder(snowYeti.height * .48, snowYeti.radius),
+          snowYeti.x, snowYeti.height * .46, snowYeti.z)
+      }
+    }
+    combinedObstacles = [...baseObstacles, ...festiveObstacles]
+    activeFestiveKey = key
+    pending = true
+    return true
   }
   const box = RAPIER.ColliderDesc.cuboid
   const mid = (shelterFront + shelterBack) / 2, half = (shelterFront - shelterBack) / 2
@@ -58,8 +125,8 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
   }
   // Bury the vertical part of the rim. A wheel meets only the rounded shoulder.
   add(RAPIER.ColliderDesc.roundCylinder(.08, .94, .25), 0, -.14, 0)
+  syncFestive()
 
-  let x = hearth.x, z = hearth.z, pending = true
   const position = new Vector3(), rotation = new Quaternion(), at = new Vector3(), turn = new Quaternion()
   let nearby: RAPIER.RigidBody[] = [], arriving: RAPIER.RigidBody[] = []
   // A saved vehicle can be placed before Rapier propagates its new pose to
@@ -87,15 +154,16 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
     return false
   }
   function syncColliders(player: RAPIER.RigidBody, movers: readonly RAPIER.RigidBody[]) {
+    const festiveChanged = syncFestive()
     if (residentsOn.value <= 0) {
-      if (nearby.length || !pending) {
-        for (const p of pieces) if (p.enabled) { p.collider.setEnabled(false); p.enabled = false }
+      if (nearby.length || !pending || festiveChanged) {
+        for (const p of allPieces()) if (p.enabled) { p.collider.setEnabled(false); p.enabled = false }
         nearby.length = 0
         pending = true
       }
       return
     }
-    let nextX = x, nextZ = z, inspect = pending
+    let nextX = x, nextZ = z, inspect = pending || festiveChanged
     arriving.length = 0
     // keepSeam has already brought the other drivers into the player's tile.
     // Follow a distant mover too, even when the player is half a world away.
@@ -112,7 +180,7 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
     if (nextX !== x || nextZ !== z) {
       x = nextX
       z = nextZ
-      for (const p of pieces) {
+      for (const p of allPieces()) {
         p.at.x = x + p.dx
         p.at.z = z + p.dz
         p.collider.setTranslation(p.at)
@@ -122,7 +190,7 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
     // Only a new arrival may suppress an active piece. A driving collision
     // must stay solid, even on the step when another driver joins.
     pending = false
-    for (const piece of pieces) {
+    for (const piece of allPieces()) {
       if (piece.enabled && !arriving.length) continue
       const enable = !overlaps(piece.collider, piece.enabled)
       if (!enable) pending = true
@@ -136,10 +204,14 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
     arriving = previous
   }
   return {
-    get obstacles() { return residentsOn.value > 0 ? obstacles : undefined },
+    get obstacles() {
+      syncFestive()
+      return residentsOn.value > 0 ? combinedObstacles : undefined
+    },
     syncColliders,
     dispose() {
-      for (const { collider } of pieces) if (collider.isValid()) world.removeCollider(collider, true)
+      clearFestive()
+      for (const { collider } of basePieces) if (collider.isValid()) world.removeCollider(collider, true)
       nearby.length = 0
       arriving.length = 0
     },

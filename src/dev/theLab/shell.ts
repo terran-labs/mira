@@ -73,7 +73,15 @@ async function mount() {
     document.getElementById('showcase')!.hidden = false
     const { mountShowcase } = await import('./showcaseView')
     if (signal.aborted) return
-    mountShowcase(query, portal)
+    mountShowcase(query, portal, signal)
+  } else if (section === 'Scenes') {
+    const panel = document.createElement('section')
+    panel.id = 'scene-panel'
+    panel.setAttribute('aria-labelledby', 'scene-title')
+    main.prepend(panel)
+    const { mountScene } = await import('./sceneView')
+    if (signal.aborted) return
+    await mountScene(panel, query, signal)
   } else if (section === 'Planets') {
     const panel = document.querySelector<HTMLElement>('#planet-panel')!
     panel.hidden = false

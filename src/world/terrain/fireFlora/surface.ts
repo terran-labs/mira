@@ -13,6 +13,7 @@ import {
   texture,
   uniform,
   uv,
+  vec2,
   vec3,
 } from 'three/tsl'
 
@@ -205,8 +206,9 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     alphaToCoverage: true,
   })
   material.userData.foliage = true
-  const leaf = attribute('leaf', 'float'),
-    warmth = attribute('warmth', 'float')
+  // One pixel input for the two: a browser allows 16, and apart they were the last (#1067).
+  const carried = vec2(attribute('leaf', 'float'), attribute('warmth', 'float')).toVarying('vLeafAndWarmth')
+  const leaf = carried.x, warmth = carried.y
   const tex = texture(map, uv())
   const toEye = cameraPosition.sub(positionWorld)
   const view = toEye.normalize()
@@ -252,5 +254,5 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   // The flat picture's embers: the same branch ends, baked (emberLights). As much light in all as the
   // points above give where the shape gives way to the picture; a phone's picture has fewer texels.
   const flatEmbers = (lights: T.Node<'float'>) => FIRE_LIGHT.mul(lights.mul(dusk).mul(mobile ? 0.35 : 0.25))
-  return { material, clock, dusk, flatEmbers }
+  return { material, clock, dusk, leaf, flatEmbers }
 }

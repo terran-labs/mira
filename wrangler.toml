@@ -76,7 +76,8 @@ required = ["CREATOR_KEY_SHA256", "VOICE_SFU_APP_ID", "VOICE_SFU_APP_SECRET", "V
 # Names only the creator may take (server/creator.ts), comma separated; empty reserves none.
 # Applies only while the CREATOR_KEY_SHA256 secret is set (`wrangler secret put`, see
 # tools/creator-key.mjs). The owner: "I will be the only Aubrey" (25 Nov 2026).
-# Public room overflow (server/registry.ts PublicSeats): "runtime" lets the runtime flag decide;
+# Public room overflow (server/registry.ts PublicSeats): "runtime" starts overflow ON by default
+# on every deploy (#1274) while keeping POST /overflow {"on": false|true} as an emergency switch;
 # anything else ("off") keeps single-room behaviour without asking the registry.
 [vars]
 CREATOR_RESERVED_NAMES = "Aubrey"

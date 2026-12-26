@@ -60,6 +60,25 @@ describe('materialize hold in networking', () => {
     expect(net.arrivalPlacementPending).toBe(false)
   })
 
+  it('starts a wheeled vehicle on an ice floe over deep water, and off the floe refuses that water (#1019)', () => {
+    // The bug: only the seabed and the sea were counted, so a start on a slab was moved to the shore or sunk.
+    const { net, player } = fixture()
+    const teleport = vi.fn()
+    Object.assign(player, { teleport, restHeight: () => 1.2 })
+    Object.assign(net, {
+      kind: 'buggy', slot: 0,
+      ctx: { ...net.ctx, terrain: {
+        size: 2048, wrapSize: 2048, heightAt: () => -20, liquidKindAt: () => 'water', liquidHeightAt: () => 0, normalAt: () => ({ y: 1 }),
+        floeTopAt: (x: number, z: number) => Math.hypot(x, z) < 40 ? 0.5 : -Infinity,
+        spawnPoint: () => ({ position: { x: 300, y: 4, z: 300 }, heading: 0 }),
+      } },
+    })
+    net.placePlayerAtMaterialization({ position: { x: 2, y: 0.5, z: 3 }, heading: 0.7 }, [])
+    const [at, heading] = teleport.mock.calls[0]
+    expect([at.x, at.y, at.z, heading]).toEqual([2, 1.7, 3, 0.7])
+    expect(net.probePlayerMaterialization(60, 0)).toBeNull()
+  })
+
   it('lands clear of a player and a bot it has heard from but does not draw yet (#1197)', () => {
     const { net } = fixture()
     const pad = { x: 100, y: 2, z: 100 }, place = vi.fn(() => pad)
@@ -137,6 +156,23 @@ describe('materialize hold in networking', () => {
     net.onState(encodeState({ id: 2, t: 1, p: [1, 2, 3], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input }).buffer)
     expect(place.mock.calls.at(-1)![0]).toBe(pad)
     expect(net.besideStart).toBeUndefined()
+  })
+
+  it("chooses a link's start once more as the cover lifts, and never moves a visitor who has none (#1065)", () => {
+    const { net } = fixture(), at = (x: number) => ({ position: { x, y: 0, z: 3 }, heading: 0, beside: [{ x: x + 8, z: 3 }] })
+    const place = vi.fn(), arrivalStart = vi.fn((_others: readonly unknown[], again?: boolean | string) => again === 'lifting' ? at(20) : undefined)
+    Object.assign(net, { ctx: { ...net.ctx, terrain: {}, arrivalStart }, placePlayerAtMaterialization: place })
+    net.placeAsCoverLifts()
+    expect(arrivalStart).not.toHaveBeenCalled()
+    net.besideStart = []
+    net.placeAsCoverLifts()
+    expect(arrivalStart.mock.calls).toEqual([[[], 'lifting']])
+    expect(place.mock.calls[0][0].position.x).toBe(20)
+    expect(net.besideStart).toEqual([{ x: 28, z: 3 }])
+    // No better answer: they stay where they are.
+    arrivalStart.mockImplementation(() => undefined)
+    net.placeAsCoverLifts()
+    expect(place).toHaveBeenCalledTimes(1)
   })
 
   it('stops waiting for someone who never says where they are', () => {

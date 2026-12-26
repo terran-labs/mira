@@ -288,6 +288,8 @@ export function absorbCreatureShieldLaser(
 
 /** Minimum seconds between consecutive in-flight laser bolt pulses on the same animal. */
 const SHIELD_SHOT_COOLDOWN = 0.14
+/** A bolt goes on by whole physics steps (core/physics.ts FIXED_DT), and is looked for over as many as can have passed since the last picture: over less, it would skip an animal. */
+const SHOT_STEP = 0.02
 
 /**
  * Intercept a live in-flight gear bolt whose last-frame segment intersects the animal's tight
@@ -307,7 +309,7 @@ export function absorbCreatureShieldShot(
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
   const ux = hasWrap ? actor.x + wrapDelta(actor.x, x, wrapSize) : x
   const uz = hasWrap ? actor.z + wrapDelta(actor.z, z, wrapSize) : z
-  const step = dt > 0 ? Math.min(dt, 0.05) : 1 / 60
+  const step = Math.max(1, Math.ceil(Math.min(dt, 0.05) / SHOT_STEP - 1e-6)) * SHOT_STEP
   const sx = vx * step, sy = vy * step, sz = vz * step
   const p0x = ux - sx, p0y = y - sy, p0z = uz - sz
   const lenSq = sx * sx + sy * sy + sz * sz

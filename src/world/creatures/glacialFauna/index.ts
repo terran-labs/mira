@@ -18,13 +18,14 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { params, worldSeed } from '../../../../shared/params'
 import { bearLook, faunaRange, faunaShield, faunaShieldBounce, residentLinger, residentMid, residentNear, residentsOn, yetiDetail, yetiLockWidth, yetiLook } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
-import { createYetiCamp } from '../../yetiCamp'
+import { yetiCampSteps, type Camp } from '../../yetiCamp'
 import { campSolids } from '../../yetiCamp/solids'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
@@ -54,14 +55,17 @@ import { waterSeaFrozen } from '../../water/params'
 import { BEAR_FAMILIES, bearSlide } from './bearFamily'
 import { iceOrLand } from './habitat'
 import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
-import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
-import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
+import { residentPlanSteps, Residents, type Resident, type ResidentPlans } from './residents'
+import { yetiLookAtRest, yetiSteps, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride, transferTime } from './yetiCarry'
+import { coatRadius } from './yetiCrowd'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
+import { keystoneCelebrationFor } from '../celebrations'
+import { createYetiCelebrationWardrobe, type YetiWardrobeTarget } from './yetiCelebration'
 
 /** How far off a resident is drawn, metres, before the quality level's scale. They are large and pale on a pale world. */
 const DRAWN = 230, DRAWN_MOBILE = 150
@@ -154,13 +158,30 @@ function layShade(patch: THREE.Mesh, pose: CreaturePose, ground: CreatureGround)
 }
 
 export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidentsHandle {
+  return drain(glacialResidentSteps(ctx))
+}
+
+/** `createGlacialResidents`, a piece at a time (#866). Closed early, it takes back the residents it had made. */
+export function* glacialResidentSteps(ctx: WorldFaunaContext): Generator<SliceStep, GlacialResidentsHandle> {
+  const partial = { drop: () => {} }
+  let whole = false
+  try {
+    const family = yield* buildResidents(partial, ctx)
+    whole = true
+    return family
+  } finally {
+    if (!whole) partial.drop()
+  }
+}
+
+function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, GlacialResidentsHandle> {
   const { game, sampler, data } = ctx, { scene, camera } = game as Game
   const wrapSize = data.size > 0 && Number.isFinite(data.size) ? data.size : 0
   const profile = resolvedQualityProfile()
   const mobile = profile === 'mobile'
   const seed = worldSeed.value
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear, undefined, ctx.plants, ctx.leads)
+  const plans = yield* residentPlanSteps(data, sampler, residentLinger.value, ctx.clear, undefined, ctx.plants, ctx.leads)
   const residents = new Residents(plans, sampler, wrapSize)
   const gathering = plans.gathering
   const exchange = gathering ? createYetiSpeechCue() : undefined
@@ -178,6 +199,15 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }), mobile)
   const homes = [plans.yeti, ...plans.bears].map(home => home ? { x: home.x, z: home.z, radius: home.spec.home.radius } : undefined)
   const bodies: Body[] = []
+  // Until `dispose` can take it all back.
+  partial.drop = () => {
+    group.removeFromParent()
+    for (const b of bodies) { unregisterAcrossWater(b.shade); b.yeti?.pack?.dispose() }
+    batch.dispose()
+    shade.dispose(); shadeMaterial.dispose(); palette.dispose()
+    residents.dispose()
+    group.clear()
+  }
   const body = (name: string, member: CreatureMember, home: number, width: number, length: number): Body => {
     const root = joint(group, name)
     root.scale.setScalar(member.spec.scale)
@@ -204,12 +234,13 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   for (const one of residents.yeti) {
     const info = YETI_FAMILY[one.index], made = body(info.name, one.member, 0, .62, .5)
     made.one = one
-    const dress = () => yeti({ ...shaggy, carries: info.carries, random: randomStream(seed ^ info.salt) }, made.root, info.age, yetiVariant, one.member.spec.species.legs, trunkHeight(one.member))
-    const built = info.carries ? dress() : batch.alike(wardrobe[info.age] ??= {}, dress)
+    const dress = () => yetiSteps({ ...shaggy, carries: info.carries, random: randomStream(seed ^ info.salt) }, made.root, info.age, yetiVariant, one.member.spec.species.legs, trunkHeight(one.member))
+    const built = info.carries ? yield* dress() : yield* batch.alikeSteps(wardrobe[info.age] ??= {}, dress)
     made.rig = built.rig
     const look = yetiLookAtRest()
     if (gathering) look.cue = newYetiCue()
     made.yeti = { ...built, look, age: info.age, carries: Boolean(info.carries) }
+    yield
   }
   // The smallest rides. It has a body and a pose of its own, and no round: it goes where its carrier does.
   const carrier = bodies.find(b => b.yeti?.carries)
@@ -218,9 +249,10 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   if (carrier) {
     const member: CreatureMember = { spec: { species: YETI_RIDER.species, scale: YETI_RIDER.scale, lag: 0, side: 0 }, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: YETI_RIDER.salt }
     rider = body(YETI_RIDER.name, member, 0, .62, .5)
-    const built = yeti({ ...shaggy, random: randomStream(seed ^ YETI_RIDER.salt) }, rider.root, 'baby', yetiVariant, member.spec.species.legs, trunkHeight(member))
+    const built = yield* yetiSteps({ ...shaggy, random: randomStream(seed ^ YETI_RIDER.salt) }, rider.root, 'baby', yetiVariant, member.spec.species.legs, trunkHeight(member))
     rider.rig = built.rig
     rider.yeti = { ...built, look: yetiLookAtRest(), age: 'baby', carries: false }
+    yield
   }
   for (const one of residents.bears) {
     const info = BEAR_FAMILIES[one.group][one.index], made = body(info.name, one.member, 1 + one.group, .7, 1.25)
@@ -233,6 +265,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const solidIce = (x: number, z: number) => land(x, z) < SEA_LEVEL && ctx.liquidHeightAt(x, z) === -Infinity
     const slideAt = bearSlide(one.plan.groups[one.group], one.index, one.ground, solidIce)
     made.bear = { ...built, kind: info.kind, look: bearLookAtRest(), slideAt }
+    yield
   }
   // The hole each bear group fishes at: still dark water in a ring of slush, smaller than a wheel.
   const holeMaterial = scenery(new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: .18, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }), mobile)
@@ -248,6 +281,29 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     holes.push(mesh)
   }
   batch.build(group, palette.fur, palette.polished, !mobile)
+
+  // Keystone species global holiday wardrobe (#1264): built while skeletons stand in rest pose.
+  const wardrobeTargets: YetiWardrobeTarget[] = []
+  let yetiOrd = 0
+  for (const b of bodies) {
+    if (!b.yeti) continue
+    wardrobeTargets.push({
+      index: b.one ? b.one.index : yetiOrd,
+      name: b.name,
+      root: b.root,
+      bones: b.yeti.bones,
+      age: b.yeti.age,
+      carries: b.yeti.carries,
+      seed: b.member.seed,
+    })
+    yetiOrd++
+  }
+  const celebrationWardrobe = createYetiCelebrationWardrobe(
+    group,
+    wardrobeTargets,
+    keystoneCelebrationFor('glacial-yeti'),
+    mobile,
+  )
 
   // Shields, as every protected animal has (creatures/shield.ts): one pooled visual, warmed under cover.
   const shieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
@@ -272,6 +328,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (disposed) return
     yield* batch.warmMeshes(camera)
     if (carrier?.yeti?.pack) yield* carrier.yeti.pack.meshes
+    const festiveWarm = celebrationWardrobe.warmMesh()
+    if (festiveWarm) yield festiveWarm
     if (bodies.length) yield bodies[0].shade
     yield* holes
     const warm = shieldPool[0]
@@ -400,6 +458,18 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
+    // A youngster flings both arms out at play. Ease them down as a
+    // neighbour approaches, sharing the extra reach between two youngsters.
+    if (play > 0) {
+      let room = 1
+      for (const other of residents.yeti) {
+        if (other === one) continue
+        const gap = Math.hypot(pose.x - other.pose.x, pose.z - other.pose.z)
+          - coatRadius(one.index) - coatRadius(other.index)
+        room = Math.min(room, smooth(gap, .1, one.member.spec.scale + other.member.spec.scale))
+      }
+      play *= room
+    }
     look.sit = sit; look.play = play; look.huddle = huddle * at
     // A child that gets up to make room still sits in the first frames of its walk. Take up the pat, or
     // leave it, only while the sit is too shallow for `restHands` to place a palm, or the hand snaps to the snow.
@@ -557,6 +627,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       if (!frozen) for (const b of bodies) { b.root.visible = false; hideShield(b) }
       else for (const b of bodies) b.root.visible = false
       batch.sync()
+      celebrationWardrobe.sync(keystoneCelebrationFor('glacial-yeti'))
       return
     }
     // The shade's blue is painted, not lit. As bright as by day it would glow on the night's snow.
@@ -599,6 +670,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       const pose = one.pose
       const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
       b.root.visible = distance < drawn * drawn
+      b.root.userData.dist2 = distance
       b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
       if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
@@ -611,6 +683,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     if (rider && carrier) {
       rider.root.visible = carrier.root.visible
+      rider.root.userData.dist2 = carrier.root.userData.dist2
       rider.root.userData.level = carrier.root.userData.level
       if (rider.root.visible) {
         driveRider(t, people, dt)
@@ -623,6 +696,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       } else hideShield(rider)
     }
     batch.sync()
+    celebrationWardrobe.sync(keystoneCelebrationFor('glacial-yeti'))
   }
 
   const touching: WorldPerson[] = []
@@ -704,6 +778,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     group.removeFromParent()
     if (warming) (game as Game).remove(warmUp)
     carrier?.yeti?.pack?.dispose()
+    celebrationWardrobe.dispose()
     batch.dispose()
     for (const b of bodies) { unregisterAcrossWater(b.shade); b.shieldVisual?.dispose(); b.shieldVisual = undefined }
     for (const hole of holes) unregisterAcrossWater(hole)
@@ -717,6 +792,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     bodies.length = 0
     group.clear()
   }
+
+  partial.drop = dispose
+  yield
 
   // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised, at every part of its
   // stride, a bear at every place of its round, and the young with their arms flung up at play.
@@ -788,6 +866,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     // Nobody has looked at anything yet.
     if (b.bear) Object.assign(b.bear.look, { gaze: undefined, gazeAt: undefined })
+    yield
   }
   if (rider) rider.shield = { offsetX: 0, offsetY: .32, rx: .45, ry: .5, rz: .42, radius: .45 }
   update(0)
@@ -807,15 +886,15 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const at = one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
     if (!one || !at) return undefined
     const { plan, group: g, ground } = one, fire = one.kind === 'yeti' ? plans.gathering : undefined
-    // Asked only when a start is looked for: the way the family walks, and whether it sits at its fire as the visitor first sees it.
+    // Asked only when a start is looked for: the way the family walks, and whether the one asked for sits at the fire as the
+    // visitor first sees it. By day some of the family is always out (#1286), and the elder among its neighbours has no picture of its own.
     const about = (): MeetAbout => {
-      const everybody = plan.groups[g].members.every((_, i) => {
-        creaturePose(plan, g, i, t + MEET_LATER, ground, scratch)
-        return !scratch.moving && atFire(fire, i, scratch.x, scratch.z)
-      })
+      creaturePose(plan, g, one.index, t + MEET_LATER, ground, scratch)
+      // Turning at its own seat it is still at the fire, though its pose counts that as moving.
+      const seated = atFire(fire, one.index, scratch.x, scratch.z)
       return {
         home: (one.kind === 'yeti' ? plans.yeti : plans.bears[g])?.x ?? at.x, way: planWay(plan, g, t, ground),
-        ...(fire ? { hour: YETI_HOUR, camp: { hearth: fire.hearth, approach: fire.approach, parking: fire.parking, seated: everybody } } : {}),
+        ...(fire ? { hour: YETI_HOUR, camp: { hearth: fire.hearth, approach: fire.approach, parking: fire.parking, seated } } : {}),
       }
     }
     return { ...at, keep: MEET_BIG, about }
@@ -873,10 +952,17 @@ function holeGeometry(random: () => number): THREE.BufferGeometry {
 export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
   id: 'glacial-residents',
   matches: data => isGlacialWorld(data),
-  create(ctx) {
-    const family = createGlacialResidents(ctx)
+  *create(ctx) {
+    const family = yield* glacialResidentSteps(ctx)
     if (!family.plans.gathering) return family
-    const camp = createYetiCamp(ctx, family)
+    let camp: Camp | undefined
+    try {
+      yield
+      camp = yield* yetiCampSteps(ctx, family)
+    } finally {
+      if (!camp) family.dispose()
+    }
+    const made = camp
     // A drawing stand has no physics world. In play, build once under cover.
     const solids = ctx.game.world && campSolids(ctx.game.world, family.plans.gathering, ctx.data.size,
       (x, z) => ctx.sampler.heightAt(x, z))
@@ -887,8 +973,8 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
     // Keep the original handle and its live getters. The family poses before
     // the camp reads its mouths, and gets its materials back before disposal.
     const { update, dispose } = family
-    family.update = seconds => { update(seconds); camp.update(seconds) }
-    family.dispose = () => { solids?.dispose(); camp.dispose(); dispose() }
+    family.update = seconds => { update(seconds); made.update(seconds) }
+    family.dispose = () => { solids?.dispose(); made.dispose(); dispose() }
     return family
   },
 }

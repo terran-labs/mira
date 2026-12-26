@@ -20,6 +20,7 @@
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { longFrames } from '../../../core/longFrames'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import { registerPrePassSkip } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -31,7 +32,7 @@ import type { HeightSampler } from '../sampler'
 import { smoothstep } from '../noise'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
-import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, createCavernVolumeStepper } from './cavernVolume'
+import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper } from './cavernVolume'
 import { createCaveFindMaterial } from './caveFinds'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
@@ -50,6 +51,50 @@ import { freezeMatrix } from '../../staticMatrix'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
 const LOD_DISTANCE = 240
+
+/**
+ * The planet bends toward the camera, so Three's flat frustum test is disabled (curve.ts).
+ * The bend preserves azimuth. Project all four view rays into XZ, including roll and pitch,
+ * and keep the whole view open when looking steeply up or down.
+ */
+class CavernView {
+  private readonly forward = new THREE.Vector3()
+  private readonly ray = new THREE.Vector3()
+  private readonly front = new THREE.Vector2()
+  private readonly left = new THREE.Vector2()
+  private readonly right = new THREE.Vector2()
+
+  set(camera: THREE.Camera): void {
+    this.front.set(0, 0)
+    this.left.set(0, 0)
+    this.right.set(0, 0)
+    if (!(camera as THREE.PerspectiveCamera).isPerspectiveCamera) return
+    const f = this.forward.set(0, 0, -1).applyQuaternion(camera.quaternion)
+    let slope = 0
+    for (let x = -1; x <= 1; x += 2) for (let y = -1; y <= 1; y += 2) {
+      const r = this.ray.set(x, y, 0.5).applyMatrix4(camera.projectionMatrixInverse).applyQuaternion(camera.quaternion)
+      const depth = r.x * f.x + r.z * f.z
+      if (!(depth > 0)) return
+      slope = Math.max(slope, Math.abs(r.x * f.z - r.z * f.x) / depth)
+    }
+    this.front.set(f.x, f.z).normalize()
+    this.left.set(f.x * slope + f.z, f.z * slope - f.x).normalize()
+    this.right.set(f.x * slope - f.z, f.z * slope + f.x).normalize()
+  }
+
+  sees(box: THREE.Box3, dx: number, dz: number): boolean {
+    return reaches(this.front, box, dx, dz) && reaches(this.left, box, dx, dz) && reaches(this.right, box, dx, dz)
+  }
+}
+
+// Keep a 12 m margin for camera motion, like the far terrain. Reject only if the
+// corner farthest into the view is still outside. An eye in the box always passes.
+function reaches(normal: THREE.Vector2, box: THREE.Box3, dx: number, dz: number): boolean {
+  const x = dx + (normal.x < 0 ? box.min.x : box.max.x)
+  const z = dz + (normal.y < 0 ? box.min.z : box.max.z)
+  return normal.x * x + normal.y * z >= -12
+}
+
 /** Maximum simultaneously built 1 m near-meshes and Rapier trimesh colliders in lazy mode (#705). */
 export const NEAR_LRU_CAP = 4
 /** Protect any built cavern with an active mover within `clearRadius + MOVER_OCCUPIED_MARGIN` from LRU eviction. */
@@ -415,6 +460,10 @@ function buildSplitRockGeometries(
 export class Caverns implements System {
   private readonly group = new THREE.Group()
   private readonly entries: CavernEntry[] = []
+  private readonly view = new CavernView()
+  private cameraLed = false
+  private readonly placedRotation = new THREE.Quaternion()
+  private readonly placedProjection = new THREE.Matrix4()
   private pendingFar: CavernPlacement[] = []
   private warmRevision = 0
   /** The cave finds' material (#724). */
@@ -452,12 +501,14 @@ export class Caverns implements System {
      * more to compile (#762). Other worlds keep the shipped look.
      */
     private readonly groundMaterial: () => THREE.Material | null = () => null,
+    /** The caller runs `rebuildSteps()` itself, a piece at a time. */
+    deferBuild = false,
   ) {
     this.group.name = 'caverns'
     // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
     freezeMatrix(this.group)
     scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   /** The terrain made its materials anew (a clipmap rebuild): every mesh wearing the ground takes the new one. */
@@ -469,6 +520,15 @@ export class Caverns implements System {
 
   setDrawDistance(metres: number): void {
     this.drawDistance = metres
+  }
+
+  /** After camera placement, share rock visibility at either detail level with interior props.
+   * Pending caverns stay visible. Use the original placement from data.caverns. */
+  interiorVisible(placement: CavernPlacement): boolean {
+    for (const e of this.entries) {
+      if (e.placement === placement) return e.far.rock.visible || !!e.near?.rock.visible
+    }
+    return true
   }
 
   private disposePrepared(prepared: PreparedNearMeshes | null): void {
@@ -582,7 +642,8 @@ export class Caverns implements System {
     }
     for (const mesh of [ground, rock]) {
       const usesClipmap = mesh === ground && Boolean(meshGround)
-      mesh.castShadow = !usesClipmap
+      // The hill casts through terrainShade. Keep local rock shadows for the desktop interior.
+      mesh.castShadow = mesh === rock ? receiveShadow && voxel === 1 : !usesClipmap
       mesh.receiveShadow = usesClipmap ? true : receiveShadow
       mesh.visible = visible
       mesh.position.set(wx, 0, wz)
@@ -911,8 +972,17 @@ export class Caverns implements System {
   }
 
   private buildFarEntry(c: CavernPlacement): CavernEntry {
-    const data = this.sampler.data
-    const farVol = buildCavernVolume(data, c, 2)
+    return this.addFarEntry(c, buildCavernVolume(this.sampler.data, c, 2))
+  }
+
+  private *farEntrySteps(c: CavernPlacement): Generator<SliceStep, void> {
+    const volume = yield* cavernVolumeSteps(this.sampler.data, c, 2)
+    yield
+    this.addFarEntry(c, volume)
+    yield
+  }
+
+  private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
     this.stats.ms += farVol.ms
     const far = this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
     this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
@@ -990,6 +1060,10 @@ export class Caverns implements System {
   }
 
   rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<SliceStep, void> {
     this.clear()
     const data = this.sampler.data
     const stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
@@ -1014,12 +1088,12 @@ export class Caverns implements System {
         const d2 = wx * wx + wz * wz
         if (d2 < bestDistSq) { bestDistSq = d2; nearestIdx = i }
       }
-      this.buildFarEntry(caverns[nearestIdx])
+      yield* this.farEntrySteps(caverns[nearestIdx])
       for (let i = 0; i < caverns.length; i++) {
         if (i !== nearestIdx) this.pendingFar.push(caverns[i])
       }
     } else {
-      for (const c of caverns) this.buildFarEntry(c)
+      for (const c of caverns) yield* this.farEntrySteps(c)
     }
     this.sunCursor = 0
     this.lastSyncX = NaN
@@ -1280,11 +1354,15 @@ export class Caverns implements System {
     const hsInvR = hs.invR
     if (
       cam.x === this.placedCamX && cam.y === this.placedCamY && cam.z === this.placedCamZ &&
+      this.placedRotation.equals(this.camera.quaternion) && this.placedProjection.equals(this.camera.projectionMatrix) &&
       hs.x === this.placedHsX && hs.z === this.placedHsZ &&
       hsInvR === this.placedInvR && hs.eyeAngleMargin === this.placedEyeMargin &&
       hs.seaHorizonAngle === this.placedSeaAngle && this.drawDistance === this.placedDrawDist
     ) return
     this.placedCamX = cam.x; this.placedCamY = cam.y; this.placedCamZ = cam.z
+    this.placedRotation.copy(this.camera.quaternion)
+    this.placedProjection.copy(this.camera.projectionMatrix)
+    this.view.set(this.camera)
     this.placedHsX = hs.x; this.placedHsZ = hs.z
     this.placedInvR = hsInvR; this.placedEyeMargin = hs.eyeAngleMargin
     this.placedSeaAngle = hs.seaHorizonAngle; this.placedDrawDist = this.drawDistance
@@ -1347,8 +1425,9 @@ export class Caverns implements System {
             level.rock.updateMatrixWorld(true)
           }
         }
-        if (level.ground.visible !== useNear) level.ground.visible = useNear
-        const rockOn = useNear && rockInRange
+        // Ground can extend past the collar. Cull it separately, leaving LRU and physics alone.
+        level.ground.visible = useNear && this.view.sees(level.ground.geometry.boundingBox!, dx, dz)
+        const rockOn = useNear && rockInRange && this.view.sees(level.rock.geometry.boundingBox!, dx, dz)
         if (level.rock.visible !== rockOn) level.rock.visible = rockOn
         if (entry.wonders) {
           if (rockOn && (entry.wonders.position.x !== wx || entry.wonders.position.z !== wz)) {
@@ -1372,8 +1451,8 @@ export class Caverns implements System {
           entry.far.rock.updateMatrixWorld(true)
         }
       }
-      if (entry.far.ground.visible !== farOn) entry.far.ground.visible = farOn
-      const farRockOn = farOn && rockInRange
+      entry.far.ground.visible = farOn && this.view.sees(entry.far.ground.geometry.boundingBox!, dx, dz)
+      const farRockOn = farOn && rockInRange && this.view.sees(entry.far.rock.geometry.boundingBox!, dx, dz)
       if (entry.far.rock.visible !== farRockOn) entry.far.rock.visible = farRockOn
     }
   }
@@ -1418,6 +1497,12 @@ export class Caverns implements System {
     return this.precompileMeshes()
   }
 
+  /** A camera cut must restore the new view in the same frame, before fauna update. */
+  afterCamera(): void {
+    this.cameraLed = true
+    this.place()
+  }
+
   update(dt = 0): void {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
@@ -1425,7 +1510,7 @@ export class Caverns implements System {
     if (Number.isFinite(dt) && dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
       this.caveRock.clock.value += dt
     }
-    this.place()
+    if (!this.cameraLed) this.place()
   }
 
   /** Round-robin cursor: at most one cavern's sun share is worked out a frame. */

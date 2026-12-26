@@ -9,7 +9,7 @@ import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
 import { publishLandHulls } from './landParting'
 import * as THREE from 'three/webgpu'
-import { params, worldSeed } from '../../../shared/params'
+import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { meetReply, type MeetGround, type MeetReply } from '../creatures/meet'
@@ -20,10 +20,11 @@ import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
 import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
-import type { RAPIER } from '../../core/physics'
-import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
+import { FIXED_DT, type RAPIER } from '../../core/physics'
+import { glacialGroves, scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
-import { ClipmapField } from './clipmapField'
+import { ClipmapField, GroundReader } from './clipmapField'
+import { currentFootGround, setFootGround } from './vegBlend'
 import { updateGroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
@@ -31,16 +32,21 @@ import { geographyOf, type GeographyPlace } from '../guide/geography'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
-import { createTerrainColliders, recenterTerrainColliders } from './collider'
-import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
+import { LampCaves, type LampCave } from './caves/lampCave'
+import { LampIces, type LampIce } from './lampIce'
+import { createTerrainColliders, recenterTerrainColliders, terrainColliderSteps } from './collider'
+import { adoptRealHoleState, applyRealHoleOpenings, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
-import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTiles, shelfGeometry, iceTopAt, type LeadPlan } from './seaLeads'
+import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTilesSteps, shelfGeometrySteps, iceTopAt, type LeadPlan } from './seaLeads'
+import { activeFloeView, activeFloes } from './floes/mount'
+import type { FloeView } from './floes/Floes'
+import type { IcePlace, IcePose, IceSeat, Quat, Vec3 } from './floes/place'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { chimePlates } from '../chime/params'
-import { chimeObstacles, singerClearings } from '../chime/sites'
+import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/sites'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
@@ -58,8 +64,9 @@ import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
+import { CaveGlowWorms } from './caves/glowWorms/CaveGlowWorms'
 import { RtinTerrain } from './rtin/RtinTerrain'
-import { levelsDownTo } from './rtin/rtinMesh'
+import { type RtinBuild, levelsDownTo } from './rtin/rtinMesh'
 import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { TropicFlora } from './tropicFlora/TropicFlora'
@@ -71,7 +78,7 @@ import { insideEnclosureAt } from './caves/enclosurePlan'
 import { COASTAL_GROTTO_MARKER_COLOR, SEA_CAVE_MARKER_COLOR, isCoastalGrotto, isSeaCavern, isSubmergedCavern } from './caves/seaCaveLayout'
 import { smoothstep } from './noise'
 import { type CaveRock, createCaveRock } from './caves/rockMaterial'
-import { finishWideSky, lightMap, lightMapFloor, lightMapOpen, takeSkySettings } from '../weather/skyReach'
+import { lightMap, lightMapFloor, lightMapOpen, takeSkySettings } from '../weather/skyReach'
 import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
 import { seaWaves, setWaterClock } from '../water/seaWaves'
@@ -83,6 +90,7 @@ import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacia
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
+import { type BootGround, terrainKey } from './bootTerrain'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
@@ -96,6 +104,7 @@ const LANDLOCKED_SEA = -10_000
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
+import { faunaGround } from './faunaGround'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
@@ -103,32 +112,36 @@ import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { createStarBlooms } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
-import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
+import { ObsidianFlora } from './obsidianFlora/ObsidianFlora'
+import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
+import { BiomeFloraSystem, LOOK_DESERT } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { MoonMarker } from './MoonMarker'
+import type { RockShell } from './graniteBoulders/rockShell'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
-import { FIRE_BANK_MARGIN, fireSites } from './fireFlora/layout'
+import { FIRE_BANK_MARGIN, fireSiteSteps } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
+import { plantedSolidWithin } from './plantedSolids'
 import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
 import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { createCast, hasCast, type CastHandle } from '../creatures/cast'
+import { castSteps, hasCast, type CastHandle } from '../creatures/cast'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import type { WorldPlant } from '../creatures/plantClearance'
 import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
-import { activeVehicles } from '../../vehicles/Vehicle'
+import { activeVehicles, type Vehicle } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
 import { caveBounce, caveMouthSky } from './caves/caveBounce'
 import { type Enclosure, buildEnclosureGridSteps, enclosureFrame, worldEnclosures } from './caves/skyAccess'
@@ -196,12 +209,12 @@ export class ProceduralTerrain implements Terrain {
   lastSeamCorrection = 0
   /** Increments on every regeneration. */
   version = 0
-  data: TerrainData
+  data!: TerrainData
   /** Milliseconds the last generation took (generation only, not upload). */
   lastGenerateMs = 0
   /** Nodes inspected during the latest syncSceneCurve pass (diagnostic perf counter). */
   lastCurveNodesVisited = 0
-  private readonly sampler: HeightSampler
+  private sampler!: HeightSampler
   private readonly surfaceNormal = { x: 0, y: 1, z: 0 }
   private readonly surfaceQuery: SurfaceInput = {
     look: 0, slope: 0, height: 0, sea: 0, lavaSea: false,
@@ -217,18 +230,18 @@ export class ProceduralTerrain implements Terrain {
     zoneSnowAspect: 0.09, zoneSnowHold: 0.45, zoneWindScour: 0.75,
   }
   private glacialPhases: GlacialFieldPhases = [0, 0, 0]
-  private meshes: TerrainMeshes
+  private meshes!: TerrainMeshes
   /** The last render quality request, re-applied when the meshes are rebuilt or capture far-object reach changes. */
   private lod: [number, number] | null = null
   private lastRenderQuality: TerrainRenderQuality | null = null
-  private readonly look: TerrainMaterial
-  private clip: { field: ClipmapField; look: TerrainMaterial; holeMask: ReturnType<ClipmapField['nodes']>['holeMask'] } | null = null
+  private look!: TerrainMaterial
+  private clip: { field: ClipmapField; look: TerrainMaterial } | null = null
 
   private detail = 1
   private disposed = false
   private waterLevelMapVersion = -1
   private waterLevelMapBuild = 0
-  private readonly unsubscribeSeaLevel: () => void
+  private unsubscribeSeaLevel!: () => void
 
   /**
    * Fire's eruption history trial (#685): built from this world's data and loaded only while
@@ -244,15 +257,21 @@ export class ProceduralTerrain implements Terrain {
     setFireHistory(data.fireHistory, this)
   }
 
-  private makeMeshes(deferCavity = false): TerrainMeshes {
+  private makeMeshes(): TerrainMeshes {
+    return drain(this.meshSteps(false))
+  }
+
+  private *meshSteps(deferCavity: boolean): Generator<SliceStep, TerrainMeshes> {
     // The Caverns system below draws every cavern's own ground, so the grid under it is hidden (#762).
-    if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material, insetHoleCells)
+    if (!terrainClipmap.value) {
+      this.groundReader.follow(null)
+      return createTerrainMeshes(this.data, this.look.material, insetHoleCells)
+    }
     const field = new ClipmapField()
+    this.groundReader.follow(field)
     field.setInsetHoles(true)
-    const nodes = field.nodes()
-    const look = createTerrainMaterial(nodes, this.look.roadField)
-    if (realHoleState(this.data)) look.material.maskNode = nodes.holeMask
-    this.clip = { field, look, holeMask: nodes.holeMask }
+    const look = createTerrainMaterial(field.nodes(), this.look.roadField)
+    this.clip = { field, look }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
@@ -260,6 +279,9 @@ export class ProceduralTerrain implements Terrain {
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
     this.lightLake()
+    yield
+    if (deferCavity) yield* field.prepareSteps(this.data)
+    yield
     return createClipmap(this.data, look.material, field, undefined, deferCavity ? { deferCavity: true } : undefined)
   }
 
@@ -275,18 +297,23 @@ export class ProceduralTerrain implements Terrain {
     this.meshes.updateLod(this.game.camera.position)
     this.game.scene.add(this.meshes.group)
   }
+  /** The drawn ground's height, lean and rock at any place, for the feet of plants (#1067). */
+  private readonly groundReader = new GroundReader()
   /** The terrain's colliders: one heightfield, or chunks with the real-hole trial (caves/realHoles.ts). */
   private colliders: RAPIER.Collider[] = []
   private readonly listeners = new Set<() => void>()
-  private readonly unsubscribe: () => void
+  private unsubscribe!: () => void
   private pending = false
   /** A change of weather.lightMap or its dials on its way to the land (weather/skyReach.ts), or null. */
   private light: Generator<void> | null = null
   /** How many of those the land has put in: a capture script reads it to know that a switch has landed. */
   lightCommits = 0
-  private readonly lodSystem: System
+  private lodSystem!: System
   private wasRound = false
   private cameraLed = false
+  /** How much of the next physics step has passed in this picture, 0 to 1, and the time the animals have in it, seconds. */
+  private share = 0
+  private animalsAt = -Infinity
   private followCamera: () => void = () => {}
   private skyMesh: AlienSkyMesh | null = null
   private sunLight: THREE.DirectionalLight | null = null
@@ -298,12 +325,19 @@ export class ProceduralTerrain implements Terrain {
    * Call once per frame after the camera has moved (register a system after the camera's).
    * The round planet, levels of detail and horizon culling are all measured from the
    * camera, so doing them before it moves would draw the world one frame behind it.
+   * `share` is how much of the next physics step has passed: the game's time stands still between two of those, and an animal that goes by that alone
+   * stops in every sixth picture at 60 a second, beside vehicles that do not (#820). A picture drawn again, for a capture, keeps what it had.
    */
-  afterCamera(): void {
+  afterCamera(share = this.share): void {
     this.cameraLed = true
+    this.share = share
     this.followCamera()
     this.volcanics.afterCamera()
-    this.fauna?.update(this.game.time)
+    this.caverns.afterCamera()
+    // After a pause or a stall the game drops what it had of a step: the animals wait for it then, and never go back by that little.
+    const at = this.game.time + share * FIXED_DT
+    if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
+    this.fauna?.update(this.animalsAt)
   }
   private fauna?: CastHandle
   /**
@@ -312,6 +346,8 @@ export class ProceduralTerrain implements Terrain {
    * and a start keeps off the way through `MeetAbout.way`. A path in here closed every place beside the Chime (#1095).
    */
   private faunaClear?: (x: number, z: number, radius: number) => boolean
+  /** The ground the animals are planned on: `faunaClear`, and off the Chime's plates and paths. Fire's glass plants find the herd's walk with this same one. */
+  private faunaGround?: (x: number, z: number, radius: number) => boolean
 
   /** The world the animals were planned in, and the open leads they were planned round. */
   private faunaData?: TerrainData
@@ -343,18 +379,24 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** Fire's plants as every client plans them: a wider plant-free margin somebody sets for themselves moves no animal. */
-  private firePlants(): WorldPlant[] {
-    return fireSites(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, FIRE_BANK_MARGIN).map(fireFootprint)
+  private *firePlants(): Generator<SliceStep, WorldPlant[]> {
+    const sites = yield* fireSiteSteps(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current,
+      FIRE_BANK_MARGIN, { grottos: this.grottos.layout() })
+    return sites.map(fireFootprint)
   }
 
   private refreshFauna(): void {
+    drain(this.faunaSteps())
+  }
+
+  private *faunaSteps(): Generator<SliceStep, void> {
     this.fauna?.dispose()
+    // Gone at once: until the last piece nothing may take the old animals for this world's (`replanBears`).
+    this.fauna = undefined
     this.faunaData = this.data
     this.faunaLeads = this.leads.plan
-    if (!hasCast(this.data)) {
-      this.fauna = undefined
-      return
-    }
+    this.faunaGround = undefined
+    if (!hasCast(this.data)) return
     const started = performance.now()
     const forest = forestOccupancy(this.data)
     const rocks = new SceneryOccupancy(this.data.size)
@@ -372,19 +414,26 @@ export class ProceduralTerrain implements Terrain {
     // Reserve both paths and the glass for herd planning even if the
     // host hides the plates. The visitor camera sees through empty paths
     // and checks the actual plates through the solid obstacle list.
+    yield* chimeSearchSteps(this.data)
     const reserved = [...chimeObstacles(this.data, 'steer'), ...singerClearings(this.data)]
-    this.fauna = createCast({
+    this.faunaGround = !reserved.length ? clear : (x, z, r) => clear(x, z, r) &&
+      reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2)
+    yield
+    const plants = this.data.settings.look === 0 ? yield* this.firePlants() : (yield* this.glacialFlora.planSteps()).map(glacialFootprint)
+    yield
+    this.fauna = yield* castSteps({
       data: this.data,
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: !reserved.length ? clear : (x, z, r) => clear(x, z, r) &&
-        reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2),
+      clear: this.faunaGround,
+      bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
+      ...faunaGround(this.sampler, worldLavaAltitude.value),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       garden: this.grottos,
-      plants: this.data.settings.look === 0 ? this.firePlants() : this.glacialFlora.plan.map(glacialFootprint),
-      leads: this.leads.plan,
+      plants,
+      leads: this.faunaLeads,
       look: this.look,
       drawnGround: {
         heightAt: (x, z) => this.renderHeightAt(x, z),
@@ -393,51 +442,58 @@ export class ProceduralTerrain implements Terrain {
     })
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     recordStartupPhase('world animals', started, `look ${Math.round(this.data.settings.look)}`)
+    // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
+    const shores = this.fauna?.glacial?.plans.shores
+    if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.faunaSteps()
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
-  private readonly volcanics: Volcanics
-  private readonly trees: Trees
+  private volcanics!: Volcanics
+  private trees!: Trees
   private fireFlora?: ReturnType<typeof createFireFlora>
   private fireFloraMod?: typeof import('./fireFlora/FireFlora')
   private fireFloraImport?: Promise<typeof import('./fireFlora/FireFlora') | undefined>
   private fireFloraRetryAt = 0
-  private readonly monument: Monument
-  private readonly spaceBases: SpaceBaseSystem
-  private readonly spawnPad: MaterializationPad
-  private readonly benthic: BenthicReef
-  private readonly seabed: SeabedLife
-  private readonly sunken: SunkenStructures
-  private readonly caves: SpringCaves
-  private readonly arches: NaturalArches
+  private monument!: Monument
+  private spaceBases!: SpaceBaseSystem
+  private spawnPad!: MaterializationPad
+  private benthic!: BenthicReef
+  private seabed!: SeabedLife
+  private sunken!: SunkenStructures
+  private caves!: SpringCaves
+  private arches!: NaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
-  readonly caverns: Caverns
+  caverns!: Caverns
+  /** Glow worm colonies on the damp roofs of this world's caves (#1003). */
+  glowWorms!: CaveGlowWorms
   /** Far terrain as static error-bounded chunks (#762, rtin/), drawn beyond the clipmap's exact rings. */
-  readonly rtin: RtinTerrain
-  private readonly cascadeFerns: ArchipelagoFerns
-  private readonly tropicFlora: TropicFlora
+  rtin!: RtinTerrain
+  private cascadeFerns!: ArchipelagoFerns
+  private tropicFlora!: TropicFlora
   /** The rock every cave of the world wears: one material for caverns and welded spring hoods. */
-  private readonly caveRock: CaveRock
+  private caveRock!: CaveRock
   /** Mushroom grottos on eligible land. */
-  private readonly grottos: Grottos
+  private grottos!: Grottos
   // Undefined until the first world update after planting, null when no blooms grow.
   private starBlooms?: ReturnType<typeof createStarBlooms>
-  private readonly mireFlora: MireFlora
+  private mireFlora!: MireFlora
+  private obsidianFlora!: ObsidianFlora
+  private badlandsFlora!: BadlandsFlora
   /** The bodies whose hulls part the land's foliage this step (issue 710). */
   private readonly partBodies: RAPIER.RigidBody[] = []
   /** Reusable multi-tier procedural biome flora system (active on Desert, #802). */
-  readonly biomeFlora: BiomeFloraSystem
+  biomeFlora!: BiomeFloraSystem
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
-  private readonly marsRocks: MarsRocks
+  private marsRocks!: MarsRocks
   /** The one stone that stands on the Moon (#1100). On no map or label. */
-  private readonly moonMarker: MoonMarker
+  private moonMarker!: MoonMarker
   /** Monumental 3D instanced biome terrain outcroppings (#762). */
-  readonly outcroppings: TerrainOutcroppings
+  outcroppings!: TerrainOutcroppings
   /** Freshwater lake-floor fallen logs, woven beaver lodges/dams, and spring bubbles (#762). */
-  readonly lakeFloor: LakeFloorScenery
+  lakeFloor!: LakeFloorScenery
   /** Live procedural Glacial Frost-Crowned Bristlecones and Crystalline Ice-Lotuses (#802). */
-  readonly glacialFlora: GlacialFlora
-  private readonly marsPebbles: MarsPebbles
-  private readonly cover: GroundCover
+  glacialFlora!: GlacialFlora
+  private marsPebbles!: MarsPebbles
+  private cover!: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
   private staticObstacleArches = false
@@ -463,8 +519,41 @@ export class ProceduralTerrain implements Terrain {
   private landmarksArchs = false
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
+  private landmarksSkyFloorRef: TerrainLandmark | null = null
 
-  constructor(private readonly game: Game, private seed: number) {
+  /**
+   * `boot`: this world's ground as the terrain worker generated it while the renderer started
+   * (bootTerrain.ts, #866). Without it, or when it is for other settings, the ground is generated here.
+   */
+  constructor(private readonly game: Game, private seed: number, boot?: BootGround, deferBuild = false) {
+    if (!deferBuild) drain(this.buildSteps(boot))
+  }
+
+  /**
+   * The same world built a piece at a time, for the lobby that is on screen meanwhile (firstWorld.ts).
+   * Closed early, it takes back everything it had made and leaves the boot worker to its owner.
+   */
+  static *build(game: Game, seed: number, boot?: BootGround): Generator<SliceStep, ProceduralTerrain> {
+    const terrain = new ProceduralTerrain(game, seed, boot, true)
+    let whole = false
+    try {
+      yield* terrain.buildSteps(boot)
+      whole = true
+      return terrain
+    } finally {
+      if (!whole) {
+        terrain.worker = undefined
+        terrain.dispose()
+      }
+    }
+  }
+
+  private *buildSteps(boot?: BootGround): Generator<SliceStep, void> {
+    const { game, seed } = this
+    // A setting changed between two pieces: every part that reads it later has the new value, and
+    // what this terrain itself does about it is done at the end.
+    const builtKey = ProceduralTerrain.key(seed, currentTerrainSettings()), changed = new Set<string>()
+    this.unsubscribe = params.onChange(id => { changed.add(id) })
     // Single player: waves follow simulated time. Networking may swap in the server clock.
     setWaterClock(() => game.time)
     attachTerrainPbrRenderer(game.renderer)
@@ -472,24 +561,47 @@ export class ProceduralTerrain implements Terrain {
     // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     resetSeamShift()
-    this.data = this.generate()
+    // As in rebuildSteps: the sea stands at this world's level, also when the page opened on a world with another (#866).
+    snapSeaLevel()
+    // Keep the boot worker for later worlds. After a boot timeout there is none yet (undefined) and
+    // one is made on the next request; it is null only after an error event (bootTerrain.ts).
+    if (boot) this.worker = boot.worker
+    const ready = boot?.result && boot.key === ProceduralTerrain.key(seed, currentTerrainSettings()) ? boot.result : null
+    if (ready) {
+      this.data = ready.data
+      // The ground only: a boot request carries no far chunks (bootTerrain.ts), so the far terrain
+      // asks for them on its first rebuild, at the level the graphics level has set by then.
+      this.adoptWorkerGround(ready)
+    } else {
+      this.data = this.generate()
+      applyRealHoleOpenings(this.data)
+    }
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
-    applyRealHoleOpenings(this.data)
-    recordInitialTerrainGeneration(this.lastGenerateMs)
+    recordInitialTerrainGeneration(this.lastGenerateMs, ready ? 'worker' : 'main')
     this.sampler = new HeightSampler(this.data)
     takeSkySettings()
-    finishWideSky(this.data)
+    yield
+    // Nothing without weather.lightMap. With it, before anything that reads the land's shade.
+    yield* shadeSteps(this.data)
     this.look = createTerrainMaterial()
+    setFootGround({ reader: this.groundReader, look: this.look })
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
+    yield
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
-    this.meshes = this.makeMeshes(true)
+    yield
+    this.meshes = yield* this.meshSteps(true)
     game.scene.add(this.meshes.group)
-    this.colliders = createTerrainColliders(game.world, this.data)
+    yield
+    this.colliders = yield* terrainColliderSteps(game.world, this.data)
+    yield
+    if (yield* this.leads.syncSteps(this.data, this.version, this.seaIsIce())) yield* this.handOverLeads()
+    yield
     this.syncIce()
+    yield
     // Level of detail follows the camera once per frame, after the camera has moved.
     // Warm the actual pool objects so a later rung can reuse their GPU bindings.
     // An inactive clipmap mesh contributes a single triangle under the entry veil.
@@ -532,7 +644,7 @@ export class ProceduralTerrain implements Terrain {
       if (this.disposed || this.data.settings.look !== 0 || !isFloraActive()) return
       if (this.fireFlora !== undefined || !this.fireFloraMod) return
       this.fireFlora = this.fireFloraMod.createFireFlora(game.scene, game.renderer, this.sampler,
-        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch, game.world)
+        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch, game.world, this.grottos.layout())
     }
     const startFireFloraLoad = (): void => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return
@@ -692,7 +804,8 @@ export class ProceduralTerrain implements Terrain {
       if (!skyExposureParam) skyExposureParam = params.get('sky.exposure')
       return Number(skyExposureParam?.value ?? game.renderer.toneMappingExposure)
     }
-    this.volcanics = game.add(new Volcanics(
+    yield
+    this.volcanics = new Volcanics(
       game.scene, this.sampler,
       () => game.renderer.toneMappingExposure,
       dayExposure,
@@ -700,45 +813,113 @@ export class ProceduralTerrain implements Terrain {
       () => (game as { coveredIdle?: boolean }).coveredIdle === true,
       game.world,
       true,
-    ), 'Lava and sea')
+      true,
+    )
+    yield* this.volcanics.rebuildSteps()
+    game.add(this.volcanics, 'Lava and sea')
+    // From here on the first open leads of a visit build their shaders behind the settings veil, never in view (#1019).
+    this.volcanics.veil = (label, apply) => {
+      if (game.quality) game.quality.preparePostChange(label, apply)
+      else apply()
+    }
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     // Slice the field build across the boot world's first frames.
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
     else clearWaterLevelMap()
-    this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
+    yield
+    this.trees = new Trees(game.scene, this.sampler, game.camera, game.world, true)
     this.trees.setRenderer(() => game.renderer)
+    yield* this.trees.rebuildSteps()
+    game.add(this.trees, 'Trees')
+    yield
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
-    this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true), 'Space bases')
+    yield
+    this.spaceBases = new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true, true)
+    yield* this.spaceBases.rebuildSteps()
+    game.add(this.spaceBases, 'Space bases')
+    yield
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
+    yield
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera, true, true), 'Benthic reef')
+    yield
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look, true), 'Seabed life')
+    yield
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
     this.caveRock = createCaveRock(this.look)
+    yield
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
+    yield
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
-    this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null), 'Caverns')
+    this.caverns = new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null, true)
+    yield* this.caverns.rebuildSteps()
+    game.add(this.caverns, 'Caverns')
+    yield
+    // The caves that can hold a colony, and the materials. The colonies are planned later, a few milliseconds a frame.
+    this.glowWorms = game.add(new CaveGlowWorms(game.scene, this.sampler, game.camera, (x, z) => this.liquidLevelAt(x, z),
+      () => game.renderer.toneMappingExposure, () => this.playerMotion()), 'Cave glow worms')
+    yield
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
     // Sky access in every cavern (#715): built with the world, under the entry cover.
+    yield
     this.buildSkyAccess()
+    yield
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
+    yield
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
-    this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
+    yield
+    yield* this.tropicFlora.planSteps()
+    this.biomeFlora = new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera,
+      (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null)
+    yield* this.biomeFlora.planSteps()
+    yield
+    // Solid ice is dry for a vehicle. A mushroom still needs soil above the waterline,
+    // even if a lead opens or freezes over after the first player arrives.
+    const grottoWater = (x: number, z: number) => this.waterBelowIce(x, z)
+    this.grottos = new Grottos(game.scene, game.world, this.sampler, game.camera,
+      grottoWater, (x, z) => this.sampler.heightAt(x, z) <= grottoWater(x, z), true,
+      () => this.tropicFlora.canopySpace() ?? this.biomeFlora.canopySpace(), true)
+    yield* this.grottos.rebuildSteps()
+    game.add(this.grottos, 'Grottos')
+    yield
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
       this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
-    this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
+    yield
+    this.obsidianFlora = game.add(new ObsidianFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(),
+      () => ({
+        liquid: (x, z) => this.liquidLevelAt(x, z), banks: this.volcanics.banks.current,
+        animals: this.faunaGround && { clear: this.faunaGround, sea: worldLavaAltitude.value },
+      })), 'Obsidian flora')
+    yield
+    this.badlandsFlora = game.add(new BadlandsFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(), game.world, () => game.renderer?.coordinateSystem), 'Badlands flora')
+    yield
+    game.add(this.biomeFlora, 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
-    this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
+    this.marsRocks = new MarsRocks(game.scene, game.world, this.sampler, game.camera, true, true)
+    yield
+    yield* this.marsRocks.rebuildSteps()
+    game.add(this.marsRocks, 'Mars basalt rocks')
+    yield
     this.moonMarker = game.add(new MoonMarker(game.scene, game.world, this.sampler, game.camera), 'Moon stone')
-    this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true), 'Terrain outcroppings')
-    this.lakeFloor = game.add(new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera), 'Lake floor scenery')
-    this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world), 'Glacial flora')
+    yield
+    this.outcroppings = new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, true)
+    yield* this.outcroppings.rebuildSteps()
+    game.add(this.outcroppings, 'Terrain outcroppings')
+    yield
+    this.lakeFloor = new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera, true)
+    yield* this.lakeFloor.rebuildSteps()
+    game.add(this.lakeFloor, 'Lake floor scenery')
+    yield
+    this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world,
+      () => this.grottos.layout()), 'Glacial flora')
     this.glacialFlora.setRenderer(() => game.renderer)
     // After the trees and the rocks: the animals plan their routes round both.
-    this.refreshFauna()
+    yield* this.faunaSteps()
+    yield
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
+    yield
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),
@@ -755,8 +936,37 @@ export class ProceduralTerrain implements Terrain {
     const scene = game.scene
     const coverVehicles: THREE.Object3D[] = []
     this.cover.setVehicles(() => collectGroundCoverVehicles(scene, coverVehicles))
+    // The Alpine forest, if its worker has answered by now: planted here it is not part of the entry.
+    yield* this.trees.plantReadySteps()
 
-    this.unsubscribe = params.onChange((id) => {
+    // Checking the water in Grottos.update can itself signal that the sea has
+    // settled. Join that change before sampling the Desert canopy in the open.
+    let desertChange: { mushrooms?: () => boolean } | undefined
+    // Fire and Glacial reserve the mushrooms before planning both plants and homes.
+    // Update them together so an arriving player gets the same world as the host.
+    this.grottos.onLayoutChange = replant => {
+      const look = this.data.settings.look
+      if (look === LOOK_DESERT && desertChange) {
+        desertChange.mushrooms = replant
+        return
+      }
+      if (look !== LOOK_GLACIAL && look !== 0) { replant(); return }
+      const apply = () => {
+        if (this.disposed || !replant()) return
+        if (look === LOOK_GLACIAL) this.glacialFlora.rebuild()
+        else {
+          this.fireFlora?.dispose()
+          this.fireFlora = undefined
+          buildFireFlora()
+          this.obsidianFlora.rebuild()
+        }
+        this.refreshFauna()
+      }
+      if (game.quality) game.quality.preparePostChange('Moving plants', apply)
+      else apply()
+    }
+
+    const follow = (id: string) => {
       // Only the terrain that owns the history follows the slider: a terrain being replaced never reloads its old world (#685).
       if (id === terrainFireHistory.def.id) { if (fireHistoryOwner() === this) this.syncFireHistory(); return }
       if (id === terrainClipmap.def.id) {
@@ -770,6 +980,14 @@ export class ProceduralTerrain implements Terrain {
         if (id !== lightMap.def.id && lightMap.value < 0.5) return
         const apply = () => { this.light = this.landLight() }
         if (game.quality) game.quality.preparePostChange('Applying land light', apply)
+        else apply()
+        return
+      }
+      // The layout switch moves the Glacial plants on the same ground, and the animals plan round them: both behind the veil in play.
+      if (id === glacialGroves.def.id) {
+        if (!this.glacialFlora.layoutChanged) return
+        const apply = () => { if (!this.disposed && this.glacialFlora.relayout()) this.refreshFauna() }
+        if (game.quality) game.quality.preparePostChange('Moving the Glacial plants', apply)
         else apply()
         return
       }
@@ -789,11 +1007,31 @@ export class ProceduralTerrain implements Terrain {
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       this.queueRebuild()
-    })
+    }
+    this.unsubscribe()
+    this.unsubscribe = params.onChange(follow)
+    const sameGround = ProceduralTerrain.key(worldSeed.value, currentTerrainSettings()) === builtKey
+    for (const id of changed) if (!sameGround || !TERRAIN_PARAM_IDS.has(id)) follow(id)
     this.unsubscribeSeaLevel = onSeaSettled(() => {
       this.waterLevelMapVersion = -1
       this.ensureWaterLevelMap()
       this.tropicFlora.syncSeaLevel()
+      if (this.biomeFlora.seaChanged && !desertChange) {
+        const data = this.data
+        desertChange = {}
+        const apply = () => {
+          const replant = desertChange?.mushrooms
+          desertChange = undefined
+          if (this.disposed) return
+          const changed = this.data === data && this.biomeFlora.seaChanged
+          if (changed) this.biomeFlora.replant()
+          // The deferred callback also clears the grottos' pending flag. A
+          // smaller tide change can miss their rounded key but move a tree.
+          if (!replant?.() && changed) this.grottos.rebuild()
+        }
+        if (game.quality) game.quality.preparePostChange('Moving the Desert plants', apply)
+        else apply()
+      }
     })
   }
 
@@ -852,6 +1090,18 @@ export class ProceduralTerrain implements Terrain {
   private colliderX = 0
   private colliderZ = 0
   private seam: SeamFollowers | null = null
+  private readonly playerMotionScratch = { x: 0, z: 0, speed: 0 }
+
+  /** Where the player's vehicle is and how fast it goes (m/s), or null before there is one. */
+  private playerMotion(): { x: number; z: number; speed: number } | null {
+    const body = this.seam?.player.body
+    if (!body?.isValid()) return null
+    const at = body.translation(), v = body.linvel(), out = this.playerMotionScratch
+    out.x = at.x
+    out.z = at.z
+    out.speed = Math.hypot(v.x, v.y, v.z)
+    return out
+  }
 
   /**
    * Tell the terrain who lives on it, so a wrapping world can carry them across its seam.
@@ -938,6 +1188,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos.syncColliders(px, pz, otherBodies)
     this.tropicFlora.syncColliders(px, pz)
     this.mireFlora.syncColliders(px, pz)
+    this.badlandsFlora.syncColliders(px, pz)
     this.biomeFlora.syncColliders(px, pz)
     this.fireFlora?.syncColliders(px, pz)
     this.glacialFlora.syncColliders(px, pz)
@@ -987,9 +1238,14 @@ export class ProceduralTerrain implements Terrain {
   private readonly leads = new LeadKeeper()
   /** Plan the leads again when the world, the settled sea level or their shape changes, and hand them to the ice, the map and the animals. */
   private syncLeads(frozen: boolean): void {
-    if (!this.leads.sync(this.data, this.version, frozen)) return
+    if (this.leads.sync(this.data, this.version, frozen)) drain(this.handOverLeads())
+  }
+  /** The leads just planned, handed on. In pieces for the first world (#866). */
+  private *handOverLeads(): Generator<SliceStep, void> {
     const { plan, tops } = this.leads
-    setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), tops ? shelfGeometry(this.data, plan, tops) : null, plan, tops ? leadWallTiles(plan) : [])
+    const shelf = tops ? yield* shelfGeometrySteps(this.data, plan, tops) : null
+    const walls = tops ? yield* leadWallTilesSteps(plan) : []
+    setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), shelf, plan, walls)
     this.liquidCacheCount = 0
     this.replanBears()
   }
@@ -1001,9 +1257,12 @@ export class ProceduralTerrain implements Terrain {
     const top = iceTopAt(this.data, tops, x, z) + lift
     return top < this.iceTop - LEAD_WATER_EPS ? top : this.iceTop
   }
+  private seaIsIce(): boolean {
+    return seaFrozen() && this.data.settings.dry <= 0 && (worldSeaKind.value as number) === 1
+  }
   /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
-    const frozen = seaFrozen() && this.data.settings.dry <= 0 && (worldSeaKind.value as number) === 1
+    const frozen = this.seaIsIce()
     this.syncLeads(frozen)
     const sea = frozen ? seaLevel() : NaN
     const tops = this.leads.tops, plannedAt = tops ? this.leads.plan.sea : null
@@ -1233,14 +1492,41 @@ export class ProceduralTerrain implements Terrain {
   private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number }>()
   private readonly preparing = new Map<string, Promise<void>>()
   private worker: Worker | null | undefined
-  /** The terrain worker, made on first use; null where workers cannot run or this one broke. */
+  /** Workers ended for silence in a row since one last delivered a world: the second is not replaced. */
+  private silentWorkers = 0
+  /** The world whose last request got no answer: it is not asked of a worker a second time running. */
+  private unansweredKey: string | null = null
+  /**
+   * The terrain worker, made on first use. Undefined is "none yet", null is "never this visit":
+   * where workers cannot run, after an error event, or after two silent ones in a row.
+   */
   terrainWorker(): Worker | null {
     if (this.worker === undefined) {
       try { this.worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { this.worker = null }
     }
     return this.worker
   }
-  private static key(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
+  private static key(seed: number, settings: TerrainSettings): string { return terrainKey(seed, settings) }
+
+  /**
+   * Take a world the terrain worker generated as this terrain's ground. The one place this is done,
+   * for the first world (the constructor, #866) and every later one (rebuildSteps), so the two
+   * cannot come to disagree about a world's water, seam or openings.
+   * Returns the far chunks built with these heights when they may be used, else null: the worker
+   * opened the default real holes before it built them, so an explicit `realHoleTrial()` override,
+   * which changes the heights here, leaves them unusable.
+   */
+  private adoptWorkerGround(ready: TerrainResult): RtinBuild | null {
+    this.data = ready.data
+    configureWorldWater(ready.data.size, this.seed)
+    this.syncSurfBreaks(ready.data)
+    this.lastSeamCorrection = ready.seam
+    this.lastGenerateMs = ready.ms
+    const trialOverride = realHoleTrial()
+    if (!trialOverride && ready.realHoles) adoptRealHoleState(this.data, ready.realHoles)
+    else applyRealHoleOpenings(this.data)
+    return ready.rtin && !trialOverride ? ready.rtin : null
+  }
 
   /**
    * Start generating a world off the main thread before it is asked for: the shell calls this
@@ -1256,6 +1542,10 @@ export class ProceduralTerrain implements Terrain {
     if (this.prepared.has(key)) return Promise.resolve()
     const known = this.preparing.get(key)
     if (known) return known
+    // One wait per world: a request that got no answer at the tap is not made again when the dive
+    // reaches the rebuild, which generates on the main thread at once. Another world asks afresh.
+    if (key === this.unansweredKey) return Promise.resolve()
+    this.unansweredKey = null
     const spanStart = longFrames.start()
     try {
       const worker = this.terrainWorker()
@@ -1263,17 +1553,28 @@ export class ProceduralTerrain implements Terrain {
       longFrames.event('terrain.worker.request')
       const rtinFinest = Number(rtinFinest_.value) || 1
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
-      // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
-      // that could not run or went silent is not used again.
+      // Any failure leaves the world to be generated on the main thread (rebuildSteps). What
+      // becomes of the worker is judged apart from the request (#866):
+      // - heard at work on another job: alive, kept.
+      // - an error event or failed post: it cannot run here. Never again this visit (null).
+      // - not a word for any request for the whole allowance: most likely its script is still
+      //   downloading. This instance is ended and the next world makes a fresh one (undefined).
+      //   A second silent worker in a row is not replaced, which bounds the waiting: no world
+      //   waits more than one allowance, and a visit spends at most two on silent workers.
       const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
           if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)
           this.prepared.set(key, { ...result, rtinFinest })
+          this.silentWorkers = 0
         } else if ('broken' in result) {
-          console.warn('Terrain worker unavailable; generating on the main thread.', result.broken)
-          if (this.worker === worker) { worker.terminate(); this.worker = null }
+          console.warn(result.dead ? 'Terrain worker unavailable; generating on the main thread.' : 'Terrain worker busy; generating this world on the main thread.', result.broken)
+          this.unansweredKey = key
+          if (result.dead && this.worker === worker) {
+            worker.terminate()
+            this.worker = result.dead === 'silent' && ++this.silentWorkers < 2 ? undefined : null
+          }
         } else console.warn('Terrain worker failed; generating on the main thread.', result.failed)
       })
       this.preparing.set(key, job)
@@ -1398,18 +1699,9 @@ export class ProceduralTerrain implements Terrain {
       try {
         longFrames.event('terrain.worker.adopt')
         this.prepared.delete(key)
-        this.data = ready.data
-        configureWorldWater(ready.data.size, this.seed)
-        this.syncSurfBreaks(ready.data)
-        this.lastSeamCorrection = ready.seam
-        this.lastGenerateMs = ready.ms
         // The far chunks built with these heights (#762): RtinTerrain takes them on its rebuild.
-        // Worker already ran default `applyRealHoleOpenings(data)` before building `ready.rtin`;
-        // only skip worker RTIN if an explicit `realHoleTrial()` override mutates heights on main.
-        const trialOverride = realHoleTrial()
-        if (!trialOverride && ready.realHoles) adoptRealHoleState(this.data, ready.realHoles)
-        else applyRealHoleOpenings(this.data)
-        if (ready.rtin && !trialOverride) this.rtin.offer(ready.rtin, ready.rtinFinest, ready.data)
+        const rtin = this.adoptWorkerGround(ready)
+        if (rtin) this.rtin.offer(rtin, ready.rtinFinest, ready.data)
       } finally {
         longFrames.end('terrain.worker.adopt', spanStart)
       }
@@ -1423,6 +1715,7 @@ export class ProceduralTerrain implements Terrain {
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
+    this.badlandsFlora?.clear()
     this.sampler.data = this.data
     this.starBlooms?.dispose()
     this.starBlooms = null
@@ -1431,13 +1724,6 @@ export class ProceduralTerrain implements Terrain {
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
-    if (this.clip) {
-      const nextMask = realHoleState(this.data) ? this.clip.holeMask : null
-      if (this.clip.look.material.maskNode !== nextMask) {
-        this.clip.look.material.maskNode = nextMask
-        this.clip.look.material.needsUpdate = true
-      }
-    }
     stage(ready ? 'adopt worker heights' : 'generate')
     const colliderStart = longFrames.start()
     try {
@@ -1538,12 +1824,17 @@ export class ProceduralTerrain implements Terrain {
       this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
+      this.glowWorms.rebuild()
       this.rtin.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
+      yield* this.tropicFlora.planSteps()
       this.tropicFlora.rebuild()
-      this.grottos.rebuild()
+      yield* this.biomeFlora.planSteps()
+      yield* this.grottos.rebuildSteps()
       this.mireFlora.rebuild()
+      this.obsidianFlora.rebuild()
+      this.badlandsFlora.rebuild()
       this.starBlooms = undefined
       this.biomeFlora.rebuild()
       this.marsRocks.rebuild()
@@ -1622,6 +1913,19 @@ export class ProceduralTerrain implements Terrain {
     return supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
   }
 
+  /** See Terrain.lampCave. */
+  lampCave(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): LampCave | null {
+    return this.lampCaves.find(x, y, z, dirX, dirZ, reach)
+  }
+  private readonly lampCaves = new LampCaves(this)
+
+  /** See Terrain.lampIce. A slab afloat is ice with an edge all round it (#1019). */
+  lampIce(x: number, y: number, z: number, reach: number): LampIce | null {
+    const slab = this.iceTop > -Infinity ? activeFloes()?.lampIce(x, y, z) : null
+    return slab ?? this.lampIces.find(x, y, z, reach)
+  }
+  private readonly lampIces = new LampIces(this)
+
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
   viewHeightAt(x: number, z: number, y: number): number {
     const ground = this.supportBelow(x, y, z)
@@ -1674,7 +1978,30 @@ export class ProceduralTerrain implements Terrain {
 
   /** See Terrain.groundAt: a cave's floor is rock, whatever the hill over it is (#724). */
   groundAt(x: number, y: number, z: number): SurfaceKind {
-    return insideEnclosureAt(this.data, x, y, z) ? 'rock' : this.surfaceAt(x, z)
+    if (insideEnclosureAt(this.data, x, y, z)) return 'rock'
+    // On an ice floe (#1019) the wheel is on ice, not on the seabed far below it.
+    if (this.iceTop > -Infinity && activeFloes()?.under(x, y, z)) return 'ice'
+    return this.surfaceAt(x, z)
+  }
+
+  /** Tyre grip on a slab adrift as a share of level sea ice's, 0 where there is none (#1019, Floes.gripOn). */
+  slabGripAt(x: number, y: number, z: number): number {
+    if (!(this.iceTop > -Infinity)) return 0
+    return activeFloes()?.gripOn(x, y, z) ?? 0
+  }
+
+  /** True when (x, y, z) sits on the floating sea-ice sheet rather than land terrain (#1277). */
+  isSeaIceAt(x: number, z: number, y?: number): boolean {
+    if (!(this.iceTop > -Infinity)) return false
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return false
+    if (y !== undefined && insideEnclosureAt(this.data, x, y, z)) return false
+    const top = this.iceTopHere(x, z)
+    if (!(top > -Infinity)) return false
+    if (y !== undefined && Number.isFinite(y) && Math.abs(y - top) > 1.5) return false
+    const size = this.data.size, half = size * 0.5
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    return this.sampleHeightWrapped(wx, wz) < top
   }
 
   renderHeightAt(x: number, z: number): number {
@@ -1685,6 +2012,14 @@ export class ProceduralTerrain implements Terrain {
   /** The frozen sea's open leads (#892), for animals planning against them: see `nearestLead` in seaLeads.ts. Empty when the sea is open. */
   seaLeads(): LeadPlan { return this.leads.plan }
   seaLeadRevision(): number { return seaLeadRevision() }
+  /** The ice floes adrift in that open water (#1019), for maps; null with none (Terrain.seaFloes). */
+  seaFloes(): FloeView | null { return this.iceTop > -Infinity ? activeFloeView() : null }
+  floeTopAt(x: number, z: number): number { return this.iceTop > -Infinity ? activeFloes()?.topAt(x, z) ?? -Infinity : -Infinity }
+  icePlace(vehicle: Vehicle): IcePlace | null { return this.iceTop > -Infinity ? activeFloes()?.placeOf(vehicle) ?? null : null }
+  icePose(place: IcePlace, room = false): IcePose | null { return this.iceTop > -Infinity ? activeFloes()?.poseOfPlace(place, room) ?? null : null }
+  iceSince(p: Vec3, q: Quat, t: number): IcePose | null { return this.iceTop > -Infinity ? activeFloes()?.poseSince(p, q, t) ?? null : null }
+  iceSeat(who: number, pose: IcePose, rest: number, t: number, last?: IceSeat | null): IceSeat | null { return this.iceTop > -Infinity ? activeFloes()?.seatOf(who, pose, rest, t, last) ?? null : null }
+  iceShown(seat: IceSeat, pose: IcePose, carried: number): IcePose | null { return this.iceTop > -Infinity ? activeFloes()?.poseShown(seat, pose, carried) ?? null : null }
   /** Frozen sea top height, or -Infinity when the sea is not frozen. */
   get iceSurfaceLevel(): number { return this.iceTop }
 
@@ -1996,6 +2331,10 @@ export class ProceduralTerrain implements Terrain {
   private restLevelAt(x: number, z: number, cellGround?: number): number {
     const ice = this.inlandIceHeightAt(x, z)
     if (ice > -Infinity && ice > this.sampler.heightAt(x, z)) return -Infinity
+    return this.waterBelowIce(x, z, cellGround)
+  }
+
+  private waterBelowIce(x: number, z: number, cellGround?: number): number {
     const sea = this.seaHere()
     const seaKind = worldSeaKind.value as number
     const seaFrozen = waterSeaFrozen.value
@@ -2183,8 +2522,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
-  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetReply | undefined {
-    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others)
+  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetReply | undefined {
+    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others, slot)
   }
 
   /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */
@@ -2194,9 +2533,11 @@ export class ProceduralTerrain implements Terrain {
    * False where anything solid this terrain keeps a list of stands within `r` of the place: what the animals plan round, every
    * colliding stem at the girth of its collider, and the piers of arches, caves and buildings. A start clear by the animals'
    * list alone stood inside the flared foot of a Glacial ice tree, and the buggy was thrown out of it (24 December 2026).
+   * The planters that are not in `data.trees` are asked where their colliders come from (`plantedSolids.ts`): a friend who joined
+   * somebody at Fire's tortoises could be seated against a tree (25 December 2026).
    */
   meetClear(x: number, z: number, r: number): boolean {
-    if (this.faunaClear?.(x, z, r) === false) return false
+    if (this.faunaClear?.(x, z, r) === false || plantedSolidWithin(x, z, r) || this.grottos.solidWithin(x, z, r)) return false
     const size = this.wrapSize
     const within = (ox: number, oz: number, radius: number) =>
       Math.hypot(size ? wrapDelta(x, ox, size) : ox - x, size ? wrapDelta(z, oz, size) : oz - z) < r + radius
@@ -2274,6 +2615,17 @@ export class ProceduralTerrain implements Terrain {
     return this.geographyCache
   }
 
+  /**
+   * The sky floor's centre stone among the landmarks (#1089). seabed/skyFloor/mount.ts finds the site and says so
+   * here, so the stone, the map's mark and Search are one place. A new object only when it moves.
+   */
+  private skyFloorMark: TerrainLandmark | null = null
+  setSkyFloor(at: { x: number; z: number } | null): void {
+    const mark = this.skyFloorMark
+    if (at ? mark?.x === at.x && mark.z === at.z : !mark) return
+    this.skyFloorMark = at && { x: at.x, z: at.z, kind: 'skyfloor', color: LANDMARK_DEFAULT_COLORS.skyfloor }
+  }
+
   landmarks(): readonly TerrainLandmark[] {
     const archesOn = Boolean(worldArches.value)
     const cavesOn = Boolean(worldSpringCaves.value)
@@ -2287,6 +2639,7 @@ export class ProceduralTerrain implements Terrain {
       && archsOn === this.landmarksArchs
       && sunkenSites === this.landmarksSunkenRef
       && grottoSites === this.landmarksGrottosRef
+      && this.skyFloorMark === this.landmarksSkyFloorRef
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
     // Tier 1: Major Space Bases and Arabian Nights Desert Sanctuaries.
@@ -2304,6 +2657,7 @@ export class ProceduralTerrain implements Terrain {
       for (const a of this.data.arches) out.push({ x: a.x, z: a.z, kind: 'monument', feature: 'arch', color: '#f0c96e' })
     }
     for (const s of sunkenSites) out.push(s)
+    if (this.skyFloorMark) out.push(this.skyFloorMark)
     for (const g of grottoSites) {
       out.push({ x: g.x, z: g.z, kind: 'grove', color: LANDMARK_DEFAULT_COLORS.grove })
     }
@@ -2346,6 +2700,7 @@ export class ProceduralTerrain implements Terrain {
     this.landmarksArchs = archsOn
     this.landmarksSunkenRef = sunkenSites
     this.landmarksGrottosRef = grottoSites
+    this.landmarksSkyFloorRef = this.skyFloorMark
     return out
   }
 
@@ -2451,6 +2806,10 @@ export class ProceduralTerrain implements Terrain {
 
   forEachTreeSolidNear(x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void): void {
     forEachTreeSolidNear(this.data, Boolean(scenerySpringPhysics.value), x, z, reach, visit)
+  }
+
+  rocksNear(x: number, z: number, reach: number): readonly RockShell[] {
+    return this.outcroppings?.rocksNear(x, z, reach) ?? []
   }
 
   forEachSolidObstacleNear(
@@ -2715,47 +3074,56 @@ export class ProceduralTerrain implements Terrain {
 
   dispose(): void {
     this.disposed = true
+    // A world dropped while it was being built (`build`) has only some of its parts.
+    const remove = (system: System | undefined) => { if (system) this.game.remove(system) }
     this.starBlooms?.dispose()
     this.fireFlora?.dispose()
     this.fauna?.dispose()
     this.fauna = undefined
-    this.unsubscribe()
-    this.unsubscribeSeaLevel()
+    this.unsubscribe?.()
+    this.unsubscribeSeaLevel?.()
     releaseFireHistory(this)
     this.building = 0
     this.worker?.terminate(); this.worker = null
-    this.game.remove(this.lodSystem)
-    this.game.remove(this.volcanics)
-    this.game.remove(this.trees)
-    this.game.remove(this.monument)
-    this.game.remove(this.spaceBases)
-    this.game.remove(this.spawnPad)
-    this.game.remove(this.benthic)
-    this.game.remove(this.seabed)
-    this.game.remove(this.sunken)
-    this.game.remove(this.caves)
-    this.game.remove(this.arches)
-    this.game.remove(this.caverns)
-    this.game.remove(this.rtin)
+    remove(this.lodSystem)
+    remove(this.volcanics)
+    remove(this.trees)
+    remove(this.monument)
+    remove(this.spaceBases)
+    remove(this.spawnPad)
+    remove(this.benthic)
+    remove(this.seabed)
+    remove(this.sunken)
+    remove(this.caves)
+    remove(this.arches)
+    remove(this.caverns)
+    remove(this.glowWorms)
+    remove(this.rtin)
     setSkyAccessGrids([], 0)
-    this.game.remove(this.cascadeFerns)
-    this.game.remove(this.tropicFlora)
-    this.game.remove(this.grottos)
-    this.game.remove(this.mireFlora)
-    this.game.remove(this.biomeFlora)
-    this.game.remove(this.marsRocks)
-    this.game.remove(this.moonMarker)
-    this.game.remove(this.lakeFloor)
-    this.game.remove(this.outcroppings)
-    this.game.remove(this.glacialFlora)
-    this.game.remove(this.marsPebbles)
-    this.game.remove(this.cover)
+    remove(this.cascadeFerns)
+    remove(this.tropicFlora)
+    remove(this.grottos)
+    remove(this.mireFlora)
+    remove(this.obsidianFlora)
+    remove(this.badlandsFlora)
+    remove(this.biomeFlora)
+    remove(this.marsRocks)
+    remove(this.moonMarker)
+    remove(this.lakeFloor)
+    remove(this.outcroppings)
+    remove(this.glacialFlora)
+    remove(this.marsPebbles)
+    remove(this.cover)
     this.listeners.clear()
-    this.game.scene.remove(this.meshes.group)
-    this.meshes.dispose()
+    if (this.meshes) {
+      this.game.scene.remove(this.meshes.group)
+      this.meshes.dispose()
+    }
     this.clip?.look.dispose()
-    this.caveRock.dispose()
-    this.look.dispose()
+    this.caveRock?.dispose()
+    if (this.look && currentFootGround()?.look === this.look) setFootGround(null)
+    this.groundReader.dispose()
+    this.look?.dispose()
     if (this.colliders) {
       for (const c of this.colliders) this.game.world.removeCollider(c, false)
       this.colliders.length = 0

@@ -46,7 +46,7 @@ import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import type { Terrain } from '../../world/Terrain'
 import {
-  omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaFrontBrakeBias, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
+  omegaCrabAngle, omegaCrabFast, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaFrontBrakeBias, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
   omegaHandbrakeStop, omegaPower, omegaRearSteer, omegaSpeed, omegaSteerAngle, omegaSteerFollow, omegaSuspensionLift,
   omegaTireScale, omegaTurnShare, omegaSteerFloor, omegaRearSteerFade, omegaFinCoeff, omegaAirGyro, omegaAirRoll, omegaAirSteerReach,
   omegaGravityPreload, omegaSealLookahead, omegaRollAssist, omegaRollAssistCharge, omegaPitchAssist, omegaPitchAssistCharge,
@@ -199,7 +199,7 @@ const PITCH_TUNE: PitchRockTune = { ...DEFAULT_PITCH_ROCK }
 const ROLL_SIDE = 0.3
 const SHOULDER_IN: ShoulderContact = { depth: 0, vN: 0, throttle: 0, share: 0, g: 9.81, grip: 1 }
 const SHOULDER_OUT: ShoulderOut = { normal: 0, drive: 0 }
-const LINK: LinkWheel = { x: 0, y: 0, z: 0, restY: 0 }
+const LINK: LinkWheel = { x: 0, y: 0, z: 0, restY: 0, steer: 0, knuckleIn: 0.13, hubInset: 0.04 }
 const SEAL: SealPath = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, gravity: 9.81, restHeight: 0, sillY: 0 }
 
 /** True on a Solar Laboratory visit (`?forge=`), where the lab-only builds are offered. */
@@ -220,7 +220,7 @@ export class Omega extends Vehicle {
   /** The body and its driver, and the wheels. */
   readonly craft: OmegaBody
   readonly gear: OmegaWheels
-  /** Control arms, coilovers and half-shafts (omegaLinkage.ts); none under track pods, which hang on their own mounts. */
+  /** Control arms, drop-subframe cradle, coilovers, knuckles, tie-rods and half-shafts (omegaLinkage.ts), mounted on every build including Tracks (#1269). */
   readonly linkage: OmegaLinkage | null
   /** 0 the roof on, 1 all four panels off and stowed. Eased; Space sets where it is going (auto-seals underwater, #451). */
   roofOpen = 0
@@ -426,8 +426,8 @@ export class Omega extends Vehicle {
     this.object.add(this.craft.object)
     this.gear = new OmegaWheels(build.gear, n)
     this.object.add(this.gear.object)
-    this.linkage = build.gear === 'tracks' ? null : new OmegaLinkage(n)
-    if (this.linkage) this.object.add(this.linkage.object)
+    this.linkage = new OmegaLinkage(n)
+    this.object.add(this.linkage.object)
     // A spare of each other running gear, hidden, for the covered warm-up (drawCoveredRunningGear): after
     // it, changing build compiles nothing. Not for a gear only lab builds use (Tracks, #482) outside
     // the Solar Laboratory: no one can drive it there, and its 70 KB track shader was compiled on
@@ -763,6 +763,7 @@ export class Omega extends Vehicle {
     const crabCapDeg = build.maxRearSteerDeg !== undefined ? Math.min(omegaCrabAngle.value, steerCap, build.maxRearSteerDeg) : Math.min(omegaCrabAngle.value, steerCap)
     this.airReach = moveToward(this.airReach, wasAirborne ? omegaAirSteerReach.value : 0, dt * AIR_REACH_RATE)
     LIMITS.steerAngle = steerCap; LIMITS.rearSteer = rearCapDeg; LIMITS.crabAngle = crabCapDeg; LIMITS.grip = grip
+    LIMITS.crabFast = omegaCrabFast.value
     LIMITS.turnShare = omegaTurnShare.value; LIMITS.floorDeg = omegaSteerFloor.value
     LIMITS.rearFadeFrom = LEGACY_REAR_FADE[0]; LIMITS.rearFadeTo = Math.max(LEGACY_REAR_FADE[0] + 1, omegaRearSteerFade.value)
     LIMITS.airReach = 0
@@ -1307,6 +1308,9 @@ export class Omega extends Vehicle {
       this.gear.set(i, hub.x, hub.y, hub.z, steer, spin, this.tyre, width, run)
       if (this.linkage) {
         LINK.x = hub.x; LINK.y = hub.y; LINK.z = hub.z; LINK.restY = bumpY - this.build.travel / 2
+        LINK.steer = steer
+        LINK.knuckleIn = this.build.gear === 'tracks' ? 0.21 : this.build.gear === 'offroad' ? 0.18 : this.build.is6x6 ? 0.14 : 0.13
+        LINK.hubInset = this.build.gear === 'tracks' ? 0.16 : 0.04
         this.linkage.set(i, wheel.side, LINK)
       }
     }

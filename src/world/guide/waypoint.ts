@@ -10,7 +10,7 @@
  * Pure: no renderer and no DOM.
  */
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
-import { HERD, toGo, type WorldFind } from './worldIndex'
+import { HERD, isBelow, toGo, type WorldFind } from './worldIndex'
 
 /** Seconds between looks for a followed animal; the marker eases between them. */
 export const TRACK_EVERY = 0.1
@@ -29,8 +29,13 @@ export type CreatureTracker = (kind: string, visit: (x: number, y: number, z: nu
 export interface GuidePoint { x: number; y: number; z: number }
 
 /** Move a listed animal to where it is now: the nearest of its kind to where it was listed. */
-export function followFind(find: WorldFind, track: CreatureTracker, size: number): void {
+export function followFind(find: WorldFind, track: CreatureTracker, size: number, from?: { x: number; z: number }): void {
   if (!find.live) return
+  if (find.familyMark && from) {
+    const p = find.familyMark(from.x, from.z)
+    if (p) { find.x = wrapCoord(p.x, size); find.y = p.y; find.z = wrapCoord(p.z, size) }
+    return
+  }
   const { x, z } = find
   let best = HOLD_REACH
   track(find.live, (ax, ay, az) => {
@@ -47,6 +52,8 @@ export class Waypoint {
   readonly offset: GuidePoint = { x: 0, y: 0, z: 0 }
   /** Metres to go (toGo). */
   distance = Infinity
+  /** Below the player rather than off to a side (isBelow). */
+  below = false
   /** 1 while guiding, falling to 0 once reached. */
   shown = 0
   arrived = false
@@ -58,6 +65,8 @@ export class Waypoint {
   private dwell = 0
   private best = Infinity
   private size = 0
+  /** Current world wrap size in metres (0 until first update/toggle with a world). */
+  get worldSize(): number { return this.size }
   private readonly found: GuidePoint = { x: 0, y: 0, z: 0 }
   private readonly look = (x: number, y: number, z: number): void => {
     if (!Number.isFinite(x + y + z)) return
@@ -72,6 +81,7 @@ export class Waypoint {
     const t = this.target
     if (!t || this.arrived) return false
     if (!t.live || !find.live) return t.id === find.id
+    if (t.familyMark) return t.familyMark === find.familyMark
     return t.live === find.live && wrapDistance(this.at.x, this.at.z, find.x, find.z, this.size) < HERD
   }
 
@@ -82,7 +92,7 @@ export class Waypoint {
     this.target = find
     this.goal.x = this.at.x = find.x; this.goal.y = this.at.y = find.y; this.goal.z = this.at.z = find.z
     this.arrived = false; this.shown = 1; this.dwell = 0; this.lost = 0; this.sinceLook = TRACK_EVERY
-    this.distance = Infinity
+    this.distance = Infinity; this.below = false
     this.onChange(find, 'picked')
     return true
   }
@@ -106,7 +116,12 @@ export class Waypoint {
       this.shown = Math.max(0, this.shown - step / ARRIVE_FADE)
       if (this.shown === 0) { this.end('arrived'); return }
     }
-    if (t.live) {
+    if (t.familyMark) {
+      // A family can switch to a different adult beyond HOLD_REACH.
+      // Point at the mark itself, never at the empty water in between.
+      followFind(t, this.track, size, player)
+      this.at.x = t.x; this.at.y = t.y; this.at.z = t.z
+    } else if (t.live) {
       this.sinceLook += step
       if (this.sinceLook >= TRACK_EVERY) {
         this.lost += this.sinceLook; this.sinceLook = 0
@@ -125,7 +140,9 @@ export class Waypoint {
     this.offset.x = wrapDelta(player.x, this.at.x, size)
     this.offset.y = this.at.y - player.y
     this.offset.z = wrapDelta(player.z, this.at.z, size)
-    this.distance = toGo(t, Math.hypot(this.offset.x, this.offset.z), this.offset.y)
+    const flat = Math.hypot(this.offset.x, this.offset.z)
+    this.distance = toGo(t, flat, this.offset.y)
+    this.below = isBelow(t, flat, this.offset.y, this.below)
     if (this.arrived) return
     this.dwell = this.distance <= t.radius ? this.dwell + step : 0
     if (this.dwell >= ARRIVE_DWELL) this.arrived = true

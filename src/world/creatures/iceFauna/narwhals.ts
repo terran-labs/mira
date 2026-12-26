@@ -29,6 +29,7 @@
  * There is no fear state because none exists.
  */
 import { wrapCoord } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { hash2, subSeed } from '../../terrain/noise'
 import { SHELF_DROP, leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import { strokePhase } from '../seaFauna/swimBody'
@@ -92,6 +93,11 @@ export interface NarwhalPod {
   /** Where it gathers to rest and greet, and the way the greeting pair lies. */
   gather: { x: number; z: number; hx: number; hz: number }
   edge: NarwhalEdge | null
+  /**
+   * The line along each shore it could keep to, x,z pairs, one for each point of its own line. Which of them it does keep to
+   * depends on what lives and grows beside it, which not every asker knows: the ice slabs stay clear of both (terrain/floes/mount.ts).
+   */
+  shores: Float64Array[]
   /** The run's centre line, x,z pairs, from one end to the other. */
   line: Float64Array
   /** Cumulative length at each point, metres. */
@@ -120,19 +126,18 @@ export function leadDepthAt(plan: LeadPlan, world: IceWorld, x: number, z: numbe
   return Math.min(plan.sea - world.ground(x, z), shelf)
 }
 
-/**
- * A moving obstacle in the water a narwhal must keep clear of (a floating floe, #1019): none today.
- * The floes' builder answers it later; the pod already asks.
- */
-export function narwhalObstacleAt(_x: number, _z: number): boolean { return false }
-
-/** Where the pod surfaces to rest: its far end. A query, so floes can later move it. */
+/** Where the pod surfaces to rest: its far end. The ice slabs keep clear of the pod, not the pod of them (terrain/floes/mount.ts). */
 export function narwhalBreathingSpots(pod: NarwhalPod): [number, number][] {
   return [[pod.gather.x, pod.gather.z]]
 }
 
 /** Plan the pod, or null when no water in the plan is wide and deep enough. */
 export function planNarwhals(world: IceWorld, leads: LeadPlan | null, cell: number): NarwhalPod | null {
+  return drain(planNarwhalsSteps(world, leads, cell))
+}
+
+/** `planNarwhals` in pieces, for the start behind a lobby that keeps moving (#866): finding the two shores takes nearly all of its time. */
+export function* planNarwhalsSteps(world: IceWorld, leads: LeadPlan | null, cell: number): Generator<SliceStep, NarwhalPod | null> {
   if (!leads || !leads.count) return null
   const seed = subSeed(world.seed, 0x1019a)
   const caps = leads.caps
@@ -206,10 +211,10 @@ export function planNarwhals(world: IceWorld, leads: LeadPlan | null, cell: numb
   const pod: NarwhalPod = {
     line: Float64Array.from(pts), at: Float64Array.from(at), length, members,
     out, rest: REST, period, offset: period * unit(hash2(9, 9, seed)), sea: leads.sea,
-    hand: 1, gather: { x: 0, z: 0, hx: 1, hz: 0 }, edge: null,
+    hand: 1, gather: { x: 0, z: 0, hx: 1, hz: 0 }, edge: null, shores: [],
   }
   lineAt(pod, length, pod.gather)
-  comeToShore(pod, world, leads, cell)
+  yield* comeToShore(pod, world, leads, cell)
   return pod
 }
 
@@ -220,7 +225,7 @@ interface Shore { side: 1 | -1; line: Float64Array; gather: { x: number; z: numb
  * Give the pod its shore, or leave it in the middle. The breaths get their places here: the round is cut into an odd number of
  * equal times with one breath in the rest, so none falls in the turn at the near end, half a round away.
  */
-function comeToShore(pod: NarwhalPod, world: IceWorld, leads: LeadPlan, cell: number): void {
+function* comeToShore(pod: NarwhalPod, world: IceWorld, leads: LeadPlan, cell: number): Generator<SliceStep, void> {
   const breaths = Math.max(3, 2 * Math.round((pod.period / BREATH_WISH - 1) / 2) + 1), every = pod.period / breaths
   if (every < BREATH_LEAST) return
   const starts: number[] = [], along: { s: number; lean: 1 | -1 }[] = []
@@ -232,7 +237,8 @@ function comeToShore(pod: NarwhalPod, world: IceWorld, leads: LeadPlan, cell: nu
     const d = (v < pod.out ? v : v - pod.rest) * NARWHAL_SPEED, turn = Math.PI * LANE
     along.push({ s: Math.max(0, Math.min(pod.length, d < pod.length ? d : 2 * pod.length + turn - d)), lean: d < pod.length + turn ? 1 : -1 })
   }
-  const right = shoreOn(pod, 1, along, world, leads, cell), left = shoreOn(pod, -1, along, world, leads, cell)
+  const right = yield* shoreOn(pod, 1, along, world, leads, cell), left = yield* shoreOn(pod, -1, along, world, leads, cell)
+  for (const one of [right, left]) if (one?.stand) pod.shores.push(one.line)
   const shore = left && (!right || left.stand > right.stand) ? left : right
   if (!shore || !shore.stand) return
   pod.hand = shore.side
@@ -264,11 +270,12 @@ function comeToShore(pod: NarwhalPod, world: IceWorld, leads: LeadPlan, cell: nu
 }
 
 /** The shore on one side of the line, or null where it is out of reach or leaves no depth for the greeting. */
-function shoreOn(pod: NarwhalPod, side: 1 | -1, along: readonly { s: number; lean: 1 | -1 }[], world: IceWorld, leads: LeadPlan, cell: number): Shore | null {
+function* shoreOn(pod: NarwhalPod, side: 1 | -1, along: readonly { s: number; lean: 1 | -1 }[], world: IceWorld, leads: LeadPlan, cell: number): Generator<SliceStep, Shore | null> {
   const n = pod.line.length / 2, line = new Float64Array(n * 2), across = new Float64Array(n)
   const edge = (x: number, z: number) => leadEdgeAt(leads, x, z)
   const here = { x: 0, z: 0, hx: 1, hz: 0 }
   for (let i = 0; i < n; i++) {
+    if (i % 16 === 0) yield
     lineAt(pod, pod.at[i], here)
     const nx = -here.hz * side, nz = here.hx * side
     let r = 0
@@ -291,6 +298,7 @@ function shoreOn(pod: NarwhalPod, side: 1 | -1, along: readonly { s: number; lea
   const mid = pod.line
   smoothAcross(line, mid, 4, 4)
   for (let pass = 0; pass < 3; pass++) {
+    yield
     for (let i = 0; i < n; i++) {
       const dx = pod.line[i * 2] - line[i * 2], dz = pod.line[i * 2 + 1] - line[i * 2 + 1], l = Math.sqrt(dx * dx + dz * dz)
       if (l < 1) continue
@@ -318,6 +326,7 @@ function shoreOn(pod: NarwhalPod, side: 1 | -1, along: readonly { s: number; lea
   // At each breath the line leans in or out until the mother comes up as far off the ice as there is really water for: the
   // ragged edge moves by metres. Then away from any point of the ice that comes too near the calf.
   for (let pass = 0; pass < 3; pass++) {
+    yield
     for (const { s, lean: way } of along) {
       lineAt(pod, s, here)
       const i = nearestIndex(pod, s), nx = -here.hz * side, nz = here.hx * side, aside = way * (.48 - LANE_MID), want = way > 0 ? BREATH_EDGE_CALF : BREATH_EDGE

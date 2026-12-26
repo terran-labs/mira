@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { attribute } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
@@ -11,11 +12,12 @@ import {
   type SolidTrunkSite,
   type SpringPlantSite,
 } from '../astraFloraPhysics'
+import { holdPlantAtNight } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { bakeImpostors, impostorGeometry, impostorMaterial } from '../conifers/coniferImpostor'
 import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
-import { usePlantIrradiance } from '../vegBlend'
+import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
 import { atlas, emberLights, fireSurface } from './surface'
@@ -108,8 +110,9 @@ export function createFireFlora(
   banks: BankSources,
   sun: T.Vector3,
   world?: RAPIER.World,
+  grottos?: readonly import('../Grottos').GrottoSite[],
 ) {
-  const sites = fireSites(sampler, liquid, banks)
+  const sites = fireSites(sampler, liquid, banks, undefined, { grottos })
   if (!sites.length) return null
   const size = sampler.data.size
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -121,7 +124,10 @@ export function createFireFlora(
     Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(material, batch)
   }
+  rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
   prepare(surface.material, 'instance')
+  // The share the pixels have already: sent a second time it takes the last input a browser allows (#1067).
+  holdPlantAtNight(surface.material, surface.leaf)
   const tiers = species.map((kind) => {
     const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
     return levels.map((lod) => {

@@ -24,6 +24,7 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { stationaryHistory } from './chainSlots'
@@ -38,7 +39,7 @@ import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { materializationPointOf } from './spawn'
-import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { rootInGround, useAdaptiveRoughEnvironment } from './vegBlend'
 
 /** Mire / swamp biome look index (`terrain.look === 8`). */
 export const LOOK_MIRE = 8
@@ -441,7 +442,7 @@ export function buildMixedSucculentLayout(
   sampler: HeightSampler,
   liquidTop: (x: number, z: number) => number,
   wet: (x: number, z: number) => boolean,
-  existingGrottos?: readonly { x: number; z: number; plants?: readonly unknown[] }[],
+  existingGrottos?: readonly { x: number; z: number; plants?: readonly unknown[]; planned?: number }[],
 ): MixedSucculentLayout {
   if (Math.round(data.settings.look) !== LOOK_MIRE) {
     return { paddles: [], rosettes: [], groveCenters: [] }
@@ -461,7 +462,7 @@ export function buildMixedSucculentLayout(
     const gz = (sampler.heightAt(x, z + d) - sampler.heightAt(x, z - d)) / (2 * d)
     return Math.hypot(gx, gz)
   }
-  const grottoPoints: readonly { x: number; z: number; plants?: readonly unknown[] }[] = existingGrottos
+  const grottoPoints: readonly { x: number; z: number; plants?: readonly unknown[]; planned?: number }[] = existingGrottos
     ?? buildGrottoLayout(data, (x, z) => sampler.heightAt(x, z), slopeAt, liquidTop, wet, 1, 0, 0.5)
   // Count the world's mushrooms when every site says how many it holds. A known count of zero
   // grows none; only a count that is unavailable (sites given without their plants) uses a default Mire's.
@@ -469,7 +470,9 @@ export function buildMixedSucculentLayout(
   for (let i = 0; i < grottoPoints.length; i++) {
     const plants = grottoPoints[i].plants
     if (!plants) { mushrooms = null; break }
-    mushrooms += plants.length
+    // As planted, before any mushroom was removed for cutting through another plant (issue 1016),
+    // so a removal never changes how many succulents a world grows.
+    mushrooms += grottoPoints[i].planned ?? plants.length
   }
   const instanceTarget = Math.floor((mushrooms ?? NOMINAL_MUSHROOMS) * SUCCULENT_SHARE_OF_MUSHROOMS)
   if (instanceTarget <= 0) return { paddles: [], rosettes: [], groveCenters: [] }
@@ -687,6 +690,7 @@ export class SucculentGroves implements System {
     // meshes carry no patch and are placed exactly as before: their trunks stop a hull under a
     // canopy it drives beneath (#568).
     this.material.positionNode = landPartingPosition()
+    rootInGround(this.material, { layers: { shore: true }, reach: 0.3 })
     Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(this.material)
 
@@ -1066,8 +1070,7 @@ export class SucculentGroves implements System {
     for (let i = 0; i < this.groves.length; i++) {
       const g = this.groves[i]
       this.group.remove(g.root)
-      for (const m of g.lod0) m.dispose()
-      for (const m of g.lod1) m.dispose()
+      retire(...g.lod0, ...g.lod1)
     }
     this.groves = []
     this.items = []
