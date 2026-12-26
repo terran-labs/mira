@@ -1340,6 +1340,7 @@ export function createEnvironment(
     // night mist and the fog banks' night colour, by the night's share. 1 by day, and with the
     // legacy moonlight night (sky.starlightNight 0) nothing here changes.
     nightLevelNow = skyStarlightNight.value > 0 ? 1 + (skyStarlightBrightness.value - 1) * night : 1
+    skyAccessLight.nightLevel = nightLevelNow
     updateFogLighting(night, nightLevelNow)
     fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
@@ -2216,6 +2217,7 @@ export function createEnvironment(
       sunOpticsLive.on = 0
       horizonSky.valid = false
       localSolarHour.value = Number.NaN
+      skyAccessLight.nightLevel = 1
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()

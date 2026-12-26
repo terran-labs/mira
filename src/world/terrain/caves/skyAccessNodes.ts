@@ -392,7 +392,17 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0) }
+export const skyAccessLight = { keyIsSky: 0, night: 0, nightLevel: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0) }
+/**
+ * Night ambient level (`Environment.ts` `nightLevelNow`, 1 by day, `sky.starlightBrightness` at
+ * full night) for diffuse environment `iblIrradiance` on terrain, rocks, and foliage (#1322).
+ * Keeps `SkyEnvironmentMap` diffuse sky fill in lockstep with `hemi.color` and night fog while
+ * leaving `scene.environmentIntensity` intact for water, wet shores, ice glaze, and vehicles.
+ */
+export const nightIblLevelU: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => {
+  const v = skyAccessLight.nightLevel
+  return Number.isFinite(v) ? Math.max(0, v) : 1
+})
 /**
  * The night sky's light on open level ground as a luminance (the sky light plus the starlight key times
  * its height, over pi), before exposure (#715): a surface's albedo times this is roughly what the night
