@@ -331,7 +331,7 @@ it('rides the spring at both ends of a hop and keeps its own time', () => {
   const site = {kind:'ripple' as const,x:14,y:3,z:-18,scale:.83,yaw:.72,radius:5}
   const grove = lobeGrove(new THREE.Scene(),[site],2048,new THREE.MeshBasicMaterial(),
     {field:new LodField(MIRE_LOD,1),masked:false})
-  const item = grove.items[0], {root,pose} = frog(ctx,{...site,kind:'crown'},0)
+  const item = grove.items[0], {root,pose} = frog(ctx,undefined,0)
   const top = new THREE.Group()
   top.add(root)
   ctx.batch.build(top,ctx.palette.fur,ctx.palette.polished,false)
@@ -357,11 +357,11 @@ it('rides the spring at both ends of a hop and keeps its own time', () => {
       mesh.getMatrixAt(index+2,at)
       checkLeaf(root,mesh.geometry,at,frogSeats.ripple[index])
     }
-    pose(frame(2.285),item)
+    pose(frame(3.285),item)
     const mid = root.position.clone()
     pose(frame(0),item)
     expect(mid.y-root.position.y).toBeGreaterThan(.05)
-    pose({...frame(2.285),visitors:[{...site,id:1}]},item)
+    pose({...frame(3.285),visitors:[{...site,id:1}]},item)
     expect(root.position).toEqual(mid)
   } finally {
     grove.dispose()

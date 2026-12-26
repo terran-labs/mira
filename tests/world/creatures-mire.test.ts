@@ -1,6 +1,8 @@
 import { afterEach, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
+import { faunaRange, faunaShield } from '../../shared/faunaParams'
+import { onZorbPulse } from '../../src/vehicles/zorb'
 import { drain } from '../../src/core/sliced'
 import type { Game, System } from '../../src/core/Game'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
@@ -9,23 +11,25 @@ import { MIRE_CAST, type MireFamily } from '../../src/world/creatures/mireFauna'
 import { planMire } from '../../src/world/creatures/mireFauna/bank'
 import { loafShift } from '../../src/world/creatures/mireFauna/models/capybara'
 import { ROUND } from '../../src/world/creatures/mireFauna/motion'
-import { disturbanceListeners } from '../../src/world/disturbance'
+import { disturbanceListeners, DISTURBANCE_LASER, emitDisturbance } from '../../src/world/disturbance'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
-import { mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { MIRE_LOD, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
+import { LodField } from '../../src/world/lod/lodTransitions'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { worldSeaKind } from '../../src/world/terrain/settings'
-import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { wrapCoord } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 
 const mire = PLANETS.find(p => p.id === 'swamp')!
 const settings = settingsForRecipe(mire)
-const saved = [qualityProfile,qualityLevel,worldSeaKind].map(p => [p.def.id,p.value] as const)
+const saved = [qualityProfile,qualityLevel,worldSeaKind,faunaRange,faunaShield].map(p => [p.def.id,p.value] as const)
 afterEach(() => {
   setDayClock(() => Date.now()/1000)
   for (const [id,value] of saved) params.set(id,value)
@@ -150,6 +154,71 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
       expect(run.scene.children).toHaveLength(0)
     }
     expect(registrations()).toEqual(before)
+  }
+})
+
+// Crowd all nine into drawing range, with the pads on the next image of
+// the bank. A pulse used to flash and sound a whole world from its frog.
+it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shield (mobile %s)', mobile => {
+  params.set(qualityProfile.def.id,mobile ? 1 : 2)
+  params.set(qualityLevel.def.id,mobile ? 2 : 3)
+  for (const p of [worldSeaKind,faunaShield,faunaRange]) params.set(p.def.id,1)
+  setDayClock(() => 1800000000)
+  const sampler = new HeightSampler(sharedTerrain(373048,settings)), {data} = sampler
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const game = {scene,camera,isPaused:false} as unknown as Game
+  let pads: ReturnType<typeof lobeGrove> | undefined
+  const ctx = { game,sampler,data,arrival:new Arrival(data,sampler),liquidHeightAt:()=>0,
+    garden:{layout:()=>[],tend(){},lantern(){}},
+    grove:{grottos:[],waterAt:()=>pads ? Infinity : 0,cups:()=>pads?.items} }
+  const plan = planMire(ctx)!, {x,z} = plan.bank, y = plan.water
+  plan.frogs = [
+    {kind:'crown',x:x-4,y,z:z-4,yaw:0,scale:1},
+    {kind:'lantern',x:x-4,y,z:z+4,yaw:0,scale:1},
+  ]
+  camera.position.set(x,y+2,z)
+  const family = drain(MIRE_CAST.create(ctx))
+  const drawn = () => family.roots.filter(r=>r.name.startsWith('Tree frog') && r.visible)
+  const count = () => {
+    let n = 0
+    forEachWildlife((_x,_y,_z,_r,_b,id) => { if (id==='mire-frog') n++ })
+    return n
+  }
+  const sound = new T.Vector3()
+  const off = onZorbPulse((_ball,centre)=>sound.copy(centre))
+  const material = new T.MeshBasicMaterial()
+  try {
+    expect(count()).toBe(6)
+    const bank = drawn().map(r=>r.position.clone())
+    expect(bank).toHaveLength(6)
+    pads = lobeGrove(scene,[-5,0,5].map(d=>({kind:'ripple',x:x+data.size+3,y,z:z-data.size+d,
+      radius:4,yaw:0,scale:.83})),data.size,material,{field:new LodField(MIRE_LOD,1),masked:false})
+    family.update(1)
+    expect(count()).toBe(9)
+    expect(drawn()).toHaveLength(6)
+    expect(family.roots.filter(r=>/^Tree frog (lantern|crown)/.test(r.name)).map(r=>r.position)).toEqual(bank)
+    const rider = family.roots.find(r=>r.name==='Tree frog ripple 1')!
+    const at = rider.getWorldPosition(new T.Vector3())
+    camera.position.copy(at).y++
+    family.update(2)
+    expect(rider.visible).toBe(true)
+    emitDisturbance(at.x,at.y,at.z,.1,9,DISTURBANCE_LASER)
+    family.update(2.02)
+    const flash = scene.getObjectByName('creature-zorb-shield')!
+    expect(flash.visible).toBe(true)
+    expect(flash.position.distanceTo(at)).toBeLessThan(rider.userData.shieldBounds.radius)
+    expect(sound).toEqual(flash.position)
+    pads.dispose()
+    pads = undefined
+    family.update(3)
+    expect(count()).toBe(6)
+    expect(rider.visible).toBe(false)
+    expect(flash.visible).toBe(false)
+  } finally {
+    off()
+    family.dispose()
+    pads?.dispose()
+    material.dispose()
   }
 })
 

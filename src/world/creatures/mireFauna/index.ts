@@ -70,6 +70,13 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   for (const i of [0,1]) { birds.push(heron(coat,plan,i,family[1])); yield }
   const frogCoat = { ...coat, batch:frogBatch, palette:skin }
   for (const plant of plan.frogs) for (const i of [0,1,2]) { frogs.push(frogBatch.alike(frog,() => frog(frogCoat,plant,i))); yield }
+  // The pads can be hundreds of metres from the two plants by the bank.
+  // Keep their residents and share the same skin with three more frogs.
+  const padStart = family.length+birds.length+frogs.length
+  if (ctx.grove?.cups) for (const i of [0,1,2]) {
+    frogs.push(frogBatch.alike(frog,() => frog(frogCoat,undefined,i)))
+    yield
+  }
   const animals = [...family,...birds,...frogs]
   const choosePads = frogPads(ctx,plan.bank)
   const roots = animals.map(a => a.root)
@@ -101,7 +108,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     root.userData.shieldBounds = bounds
     const actor = { x:0,y:0,z:0,radius:bounds.radius,naturalEscape:false }
     return {
-      root, small, bounds, actor, field:createCreatureShieldState(), onPad:false,
+      root, small, bounds, actor, field:createCreatureShieldState(), onPad:i>=padStart, active:true,
       firstSight:small ? 0 : ctx.arrival?.firstSight(i<family.length ? 'capybaras' : 'great blue heron') ?? 0,
       open:wings && spread && (() => { shieldBetween(folded,spread,wings.open(),bounds); actor.radius = bounds.radius }),
       label:small ? 'Tree frogs' : i<family.length ? 'Capybaras' : 'Great blue herons',
@@ -134,17 +141,17 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   let last = NaN, dt = 0
   const unhear = onDisturbance((x,y,z,radius,_source,kind) => {
     if (!top.visible || kind!==DISTURBANCE_LASER || game.isPaused || !faunaShield.value) return
-    for (const a of residents) absorbCreatureShieldLaser(a.field,a.actor,x,y,z,radius,last,data.size)
+    for (const a of residents) if (a.active) absorbCreatureShieldLaser(a.field,a.actor,x,y,z,radius,last,data.size)
   })
   function shot(x: number,y: number,z: number,vx: number,vy: number,vz: number) {
-    for (const a of residents) absorbCreatureShieldShot(a.field,a.actor,x,y,z,vx,vy,vz,dt,last,data.size)
+    for (const a of residents) if (a.active) absorbCreatureShieldShot(a.field,a.actor,x,y,z,vx,vy,vz,dt,last,data.size)
   }
   function contact() {
     const vehicles = worldVehicles()
     if (top.visible && faunaShield.value) forEachActiveShot(shot)
     for (const a of residents) {
       const {root,actor,field,bounds} = a
-      if (top.visible && faunaShield.value && stepCreatureShield(field,actor,vehicles,last,
+      if (a.active && top.visible && faunaShield.value && stepCreatureShield(field,actor,vehicles,last,
         faunaShieldBounce.value,bounce,undefined,cooldowns,data.size)) {
         deflectVehicle(bounce.vehicleId,bounce.vx,bounce.vy,bounce.vz,bounce.wx,bounce.wy,bounce.wz)
       }
@@ -154,7 +161,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       }
       a.pulse = field.pulseSeq
       if (!a.visual) continue
-      a.visual.update(dt,last,field,actor.x+top.position.x,actor.y,actor.z+top.position.z,
+      // The pulse also emits its sound here. Use the same image as the frog.
+      const x = a.onPad ? nearestImage(actor.x,camera.position.x,data.size) : actor.x+top.position.x
+      const z = a.onPad ? nearestImage(actor.z,camera.position.z,data.size) : actor.z+top.position.z
+      a.visual.update(dt,last,field,x,actor.y,z,
         bounds.rx,bounds.ry,bounds.rz,root.rotation.y,mobile)
       if (!a.visual.mesh.visible || !root.visible || !faunaShield.value) {
         a.visual.resetForPool()
@@ -190,12 +200,12 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       const cups = ctx.grove?.cups?.()
       const pads = cups && choosePads(cups)
       for (let i=0;i<animals.length;i++) {
-        // Every other frog can take a pad. Until the grove is ready, or
-        // where there are too few pads, keep its crown or lantern instead.
-        const frogIndex = i-family.length-birds.length
-        const slot = frogIndex>=0 && frogIndex%2===1 ? pads?.[(frogIndex-1)/2] : undefined
+        // The grove can arrive late or be replaced. An empty slot has
+        // neither a visible frog nor a shield or wildlife entry.
+        const slot = i>=padStart ? pads?.[i-padStart] : undefined
         const pad = slot===undefined ? undefined : cups?.[slot]
-        residents[i].onPad = !!pad
+        residents[i].active = i<padStart || !!pad
+        if (!residents[i].active) continue
         animals[i].pose(frame,pad)
         const {root,actor,bounds,open} = residents[i]
         open?.()
@@ -210,6 +220,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     top.position.set(nearestImage(by.x,eye.x,data.size)-by.x,0,nearestImage(by.z,eye.z,data.size)-by.z)
     let visible = 0
     for (const a of residents) {
+      if (!a.active) { a.root.visible = false; continue }
       const p = a.root.position
       // A pad can be on a different bank across the seam. Keep the
       // registry in world coordinates and only wrap the drawn frog.
@@ -224,8 +235,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
     // Each close coat adds one glossy draw. Give that draw to the closest
     // animals first and leave room for every distant silhouette.
-    let close = mobile ? 12-visible : residents.length
     if (visible) drawOrder.sort(nearest)
+    // Even if the two banks meet, draw at most the original two trios.
+    let frogsInView = 0
+    for (const a of drawOrder) if (a.small && a.root.visible && ++frogsInView>6) {
+      a.root.visible = false
+      visible--
+    }
+    let close = mobile ? 12-visible : residents.length
     for (const a of drawOrder) {
       if (!a.root.visible) continue
       const near = a.distance < ((faunaDetail.value ? 7 : 4)*reach)**2
@@ -236,8 +253,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     frogBatch.sync()
   }
   const unregister = registerWildlifeSource(visit => {
-    if (top.visible) for (const {actor,kind,label} of residents)
-      visit(actor.x,actor.y,actor.z,actor.radius,3.4,kind,label,true,interest.value)
+    if (top.visible) for (const {actor,kind,label,active} of residents)
+      if (active) visit(actor.x,actor.y,actor.z,actor.radius,3.4,kind,label,true,interest.value)
   })
   const mark: WildlifeMark = {kind:'capybara',groupId:data.seed,x:0,z:0}
   const unmark = registerWildlifeMarkSource(emit => {

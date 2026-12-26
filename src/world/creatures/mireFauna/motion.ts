@@ -360,12 +360,7 @@ export const frogSeats = {
   ],
 } as const
 
-export function frog(ctx: Coat, plant: FrogPlant, i: number) {
-  const {root,model} = buildTreeFrog(ctx)
-  root.name = 'Tree frog '+plant.kind+' '+(i+1)
-  // Yaw first, so a frog on a slope still has a heading for its glance and its mark on the map.
-  root.rotation.order = 'YXZ'
-  const world = new Vector3(0,1,0)
+function bankHop(plant: FrogPlant, i: number, world: Vector3) {
   const [from,to] = frogSeats[plant.kind][i]
   const at = ({centre,height}: ReturnType<typeof seat>) => new Vector3(centre.x,height,centre.z)
     .applyAxisAngle(world,plant.yaw).multiplyScalar(plant.scale).add(plant)
@@ -376,6 +371,16 @@ export function frog(ctx: Coat, plant: FrogPlant, i: number) {
   // A lantern's leaf is too steep to sit level on: the frog clings to its face and rests head up
   // it. That way lies on the same side of its hop at both ends.
   const climb = Math.sign(new Vector3().crossVectors(world,across).dot(faceStart)) || 1
+  return { start,end,faceStart,faceEnd,across,climb }
+}
+
+export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
+  const {root,model} = buildTreeFrog(ctx)
+  root.name = 'Tree frog '+(plant?.kind ?? 'ripple')+' '+(i+1)
+  // Yaw first, so a frog on a slope still has a heading for its glance and its mark on the map.
+  root.rotation.order = 'YXZ'
+  const world = new Vector3(0,1,0)
+  const bank = plant && bankHop(plant,i,world)
   const up = new Vector3(), ahead = new Vector3(), right = new Vector3(), basis = new Matrix4()
   const touch = new Vector3(), normal = new Vector3(), swing = new Quaternion()
   function ride({ p, leaves }: MireCup, u: number) {
@@ -394,20 +399,25 @@ export function frog(ctx: Coat, plant: FrogPlant, i: number) {
   }
   const p: TreeFrogPose = { leap:0,crouch:0,cling:0,call:0,blink:0,headYaw:0,headPitch:0 }
   function pose(frame: Moment, pad?: MireCup) {
-    const t = mod(frame.t+3*i+(plant.kind==='crown' ? 1 : 0),20)
+    const t = mod(frame.t+3*i+(plant?.kind==='crown' ? 1 : 0),20)
     const out = rise(t,3,3.57), back = rise(t,13,13.57)
     const u = out-back
-    const steep = !pad && plant.kind==='lantern'
+    const steep = plant?.kind==='lantern'
     // How far round from the way out it faces, in half turns: out, up the leaf, back, up it again.
     const about = steep ? .5*(rise(t,4.6,6.4)+rise(t,9.6,11.4)-rise(t,14.6,16.4))-.5*rise(t,18.2,20)
       : rise(t,9,11)-rise(t,18,20)
     if (pad) ride(pad,u)
-    else {
-      root.position.lerpVectors(start,end,u)
-      up.lerpVectors(faceStart,faceEnd,u).normalize()
-      ahead.copy(across)
+    else if (bank) {
+      root.position.lerpVectors(bank.start,bank.end,u)
+      up.lerpVectors(bank.faceStart,bank.faceEnd,u).normalize()
+      ahead.copy(bank.across)
+    } else {
+      // Fit the shield in local space before the grove is available.
+      root.position.set(0,0,0)
+      up.copy(world)
+      ahead.set(1,0,0)
     }
-    ahead.addScaledVector(up,-ahead.dot(up)).normalize().applyAxisAngle(up,-climb*Math.PI*about)
+    ahead.addScaledVector(up,-ahead.dot(up)).normalize().applyAxisAngle(up,-(bank?.climb ?? 1)*Math.PI*about)
     root.quaternion.setFromRotationMatrix(basis.makeBasis(ahead,up,right.crossVectors(ahead,up)))
     root.position.addScaledVector(up,model.stand+.22*4*u*(1-u))
     p.leap = back>0 ? back : out
