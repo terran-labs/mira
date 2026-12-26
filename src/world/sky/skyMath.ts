@@ -648,6 +648,15 @@ const _dirAway: Vec3 = [-HORIZON_K, HORIZON_Y, 0]
 const _dirSide: Vec3 = [0, HORIZON_Y, HORIZON_K]
 const _dirZenith: Vec3 = [0, 1, 0]
 
+// Near noon the Desert sky's narrow Mie halo can land on the one sample that
+// lights the entire upper hemisphere (#1374). Use the halo's shoulder for
+// fill and eye adaptation. Keep the full glare in the sky the player sees.
+const FILL_CAP_COS = Math.cos(30 * DEG)
+export function desertLightRadiance(dir: Vec3, sun: Vec3, p: SkyParams, out: RGB = [0, 0, 0]): RGB {
+  if (dir[1] === 1 && sun[1] > FILL_CAP_COS) return scatterGraded(dir, sun, p, FILL_CAP_COS, out)
+  return skyRadiance(dir, sun, p, out)
+}
+
 /**
  * Sample the sky at the horizon and zenith. The fog node interpolates between these.
  * `radiance` is the sky to sample: Preetham's, or the planetary atmosphere's from the ground.
