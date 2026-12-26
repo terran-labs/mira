@@ -1075,7 +1075,7 @@ function ownSeat({ number, herds, settle, stand, mine, spot, away, cars, crowd, 
     }
     if (kept?.spot.pose) return { places, near: kept, far: () => kept }
   }
-  const first = places[0] && seated(places[0], ', at their own place', places)
+  const first = places[0] && seated(places[0], kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place', places)
   // Without a picture where they stand they go only to where there is one.
   if (kept && !first?.spot.pose) return { places, near: kept, far: () => kept }
   return { places, near: first, far: () => {

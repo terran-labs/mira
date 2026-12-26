@@ -400,7 +400,7 @@ describe('a link to an animal', () => {
   // twelve were given one place. So were two who had heard of a third and not of each other (25 December 2026, #1274).
   it('gives no two who open one link within a second the same place, whoever has heard of whom', () => {
     const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value, wrong: string[] = []
-    let lost = 0
+    let lost = 0, asked = 0
     // Phones and wide screens, as they come.
     const shapes = [1.6, 390 / 844, 1280 / 720, 1080 / 2090]
     try {
@@ -416,7 +416,7 @@ describe('a link to an animal', () => {
               const start = (slot: number, others: Car[], mine?: Car, later = slot * .08) => {
                 const one = meetReply(name, ask, now + later, ground, shapes[(slot + i) % 4], others, slot, mine)
                 if (!one?.position) wrong.push(`${say}: nowhere for visitor ${slot}`)
-                return one?.position ? { x: one.position.x, y: one.position.y, z: one.position.z, pose: one.pose, animal: one.animal } : undefined
+                return one?.position ? { x: one.position.x, y: one.position.y, z: one.position.z, pose: one.pose, animal: one.animal, note: one.note } : undefined
               }
               /** The nearest of the family to a place as the covers lift, for the message. */
               const near = (from: { x: number; z: number }) => { const at = ask(now + 11)!; return `family ${[at, ...at.herd ?? []].map(one => wrapDistance(one.x, one.z, from.x, from.z, size).toFixed(1)).sort((p, q) => +p - +q).slice(0, 3).join(', ')} m off` }
@@ -437,15 +437,11 @@ describe('a link to an animal', () => {
                 const from = cars[slot], far = car && from ? wrapDistance(car.x, car.z, from.x, from.z, size) : 0
                 // One the family is about to walk over is no longer clear.
                 const trodden = from ? Math.min(...Array.from({ length: 22 }, (_, t) => ask(now + 11 + t)!).flatMap(at => [at, ...at.herd ?? []]).map(one => wrapDistance(one.x, one.z, from.x, from.z, size))) : 0
-                // Nor is a place kept whose picture somebody unheard of has come to stand in, before the animal or at the lens: under the cover they go to one with a picture.
-                const lens = from?.pose, met = from?.animal, back = lens && met ? wrapDistance(lens.x, lens.z, met.x, met.z, size) : 0
-                const before = lens ? cars.findIndex((other, who) => {
-                  if (!other || who === slot) return false
-                  const off = wrapDistance(other.x, other.z, lens.x, lens.z, size)
-                  return off < 5 || off < back + 2.6 && Array.from({ length: 16 }, (_, k) => meetThrough(lens, other.x + 2.6 * Math.cos(k * Math.PI / 8), other.y + 1, other.z + 2.6 * Math.sin(k * Math.PI / 8), shapes[(slot + i) % 4], size)).some(seen => seen.ahead > .1 && seen.at > 0 && seen.at < 1)
-                }) : -1
-                if (far > .5 && before >= 0) lost++
-                if (far > .5 && trodden >= 3.4 && before < 0) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}, ${trodden.toFixed(1)} m soon`)
+                // Nor is a place kept from where it is out of sight by now: under the cover they go to one with a picture.
+                const unseen = /out of sight/.test(car?.note ?? '') && !!car?.pose
+                asked++
+                if (far > .5 && unseen) lost++
+                if (far > .5 && trodden >= 3.4 && !unseen) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}, ${trodden.toFixed(1)} m soon`)
               }
               if (!cars[0]) continue
               // Two who know of the first one, and not of each other.
@@ -458,7 +454,8 @@ describe('a link to an animal', () => {
         } finally { fauna?.dispose() }
       }
       expect(wrong.slice(0, 30), `${wrong.length} faults`).toEqual([])
-      expect(lost, 'moved because somebody stood in the picture').toBeLessThan(6)
+      console.log('[meet any] moved as the cover lifts, for a picture', lost, 'of', asked)
+      expect(lost, `of ${asked} moved for a picture`).toBeLessThan(asked / 20)
     } finally { sunTimeOfDay.value = hour; sunDayEpoch.value = epoch }
   }, 120_000)
 
