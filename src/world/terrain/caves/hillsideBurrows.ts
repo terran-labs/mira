@@ -1639,8 +1639,6 @@ export function findHillsideBurrows(
   data: TerrainData,
   existing: readonly CavernPlacement[],
 ): CavernPlacement[] {
-  // The original cuts are part of the saved Ascent heightfield only.
-  if (!isPreSierraSavedAlpine(data.settings)) return []
   const s = new HeightSampler(data)
   const placed: CavernPlacement[] = []
   const all: CavernPlacement[] = [...existing]

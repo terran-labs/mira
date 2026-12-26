@@ -439,6 +439,11 @@ function findThroughTunnel(
 ): CavernPlacement | null {
   const half = data.size / 2
   const legacy = isPreSierraSavedAlpine(data.settings)
+  if (!legacy && !villageSurvey && spec.archetype === 'tight-tunnel') {
+    // The old low crown pinched the outer wheel tracks against the
+    // weathered jambs. Survey for the wider envelope from the outset.
+    spec = { ...spec, tunnelHeight: 6.6, tunnelHalf: 5.3 }
+  }
   const seed = subSeed(data.seed, spec.seedSalt)
   const pad = data.layout.spawns[0]
   const edge = spec.maxLen + spec.apron + CAVERN_REACH + 36
@@ -770,8 +775,13 @@ export const cavernPass: TerrainPass = {
       if (glacial) {
         const options = site ? [...placed, site] : placed.slice()
         options.push(...findMountainTunnels(data, options, true))
+        options.push(...findVolcanoChambers(data, options))
+        options.push(...findHillsideBurrows(data, options))
         const home = upgradeGlacialYetiHomeCave(data, options, carveCavern)
-        if (home) placed.push(home)
+        if (home) {
+          if (home.kind === 'burrow') home.kind = 'cavern'
+          placed.push(home)
+        }
       }
       if (site && !glacial) {
         attachCavernBranches(data, sampler, site, placed)
