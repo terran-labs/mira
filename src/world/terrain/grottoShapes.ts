@@ -167,20 +167,8 @@ function generateShroom(style: number, variant: number, seed: number, detail: nu
     r: stemR * (1 + 1.5 * Math.exp(-t * 8) - 0.2 * Math.sin(Math.PI * t) + 0.24 * t * t * t),
     // Darker toward the ground, where the cap's shade and the damp are.
     c: shade(ice ? 1 : 0.5 + 0.5 * ease(Math.min(1, t * 2.2))),
-  }), 1, ice ? [1, 0, 0] : undefined)
+  }))
   const flutes = d.i(5, 7), fp = d.f(0, TAU)
-  // Turn the buried skirt out into a low snow drift, level at the foot
-  // even where the stalk leans. Keep the lower edge well below the slope.
-  const span = neckHeight + GROTTO_SUNK
-  if (ice) {
-    const drift = (y: number, width: number) => ({
-      o: centreAt((y + GROTTO_SUNK) / span), u: [1, 0, 0] as V3, v: [0, 0, -1] as V3,
-      r: width * stemR, c: shade(1),
-    })
-    const buried = stemRings.findIndex(ring => ring.o[1] > stemR * 0.72)
-    stemRings.splice(0, buried, drift(-GROTTO_SUNK, 2.15), drift(-0.06 * stemR, 2.02),
-      drift(0.035 * stemR, 1.65), drift(0.12 * stemR, 1.28), drift(0.35 * stemR, 1.13))
-  }
   // Flutes that run into the gills make a polygon even with many sides.
   // Fade them out at both ends. The spring still reads each ring's rest height.
   const sides = ice && detail >= 2 ? L.stem + 12 : L.stem
@@ -190,18 +178,9 @@ function generateShroom(style: number, variant: number, seed: number, detail: nu
       const flute = depth * Math.cos(flutes * a + fp)
       if (!ice) return 1 + flute
       const y = Math.max(0, stemRings[i].o[1] / neckHeight)
-      if (i < 4) {
-        // Let the drift collect on one side and vanish on the other.
-        const snow = 0.42 + 0.52 * Math.cos(a + fp) + 0.26 * Math.sin(3 * a) + 0.14 * Math.cos(5 * a + fp)
-        const inner = 1.13 * stemR / stemRings[i].r
-        return inner + (1 - inner) * Math.max(0.02, snow)
-      }
       return 1 + flute * Math.sin(Math.PI * y) ** 2
     },
-    bio: {
-      along: i => 0.65 * (ice ? (stemRings[i].o[1] + GROTTO_SUNK) / span : i / stemN) ** 2,
-      organ: neckHeight, style: ice ? stemR : 0,
-    },
+    bio: { along: i => 0.65 * (i / stemN) ** 2, organ: neckHeight },
   })
 
   // The cap, as (radius, height, zone) from the neck out along the underside, round the rolled
@@ -275,20 +254,9 @@ function generateShroom(style: number, variant: number, seed: number, detail: nu
       const mesh = hullMesh(pts)
       capWedges.push(mesh.vertices); capWedgeIndices.push(mesh.indices)
     }
+    const span = neckHeight + GROTTO_SUNK
     saveProfile({ foot: centreAt(GROTTO_SUNK / span), mid: centreAt((GROTTO_SUNK + neckHeight * .5) / span),
       neck, capHull: Float32Array.from(capPoints), capWedges, capWedgeIndices, stemRadius: stemR, capRadius: capR })
   }
-  const shape = b.build()
-  if (ice) {
-    // The cap needs its plane, but the stem can use bio.y for how far
-    // the snow spreads out from the solid foot. Never mask the stalk.
-    const { bio, position } = shape
-    for (let i = 0; i < bio.length && bio[i] < 1; i += 4) {
-      const k = i / 4 * 3, y = position[k + 1]
-      const centre = centreAt((y + GROTTO_SUNK) / span)
-      const radius = Math.hypot(position[k] - centre[0], position[k + 2] - centre[2])
-      bio[i + 1] = y < stemR * 0.2 ? ease(Math.max(0, Math.min(1, (radius / stemR - 1.16) / 0.46))) : 0
-    }
-  }
-  return shape
+  return b.build()
 }

@@ -1,34 +1,14 @@
 import {
-  Fn, If, atan, float, mat4, max, mix, normalLocal, normalViewGeometry, positionGeometry, positionPrevious,
-  positionView, referenceAttribute, sin, smoothstep, vec3, vec4,
+  Fn, If, atan, cameraViewMatrix, float, max, mix, normalViewGeometry, positionGeometry, positionView,
+  referenceAttribute, sin, smoothstep, vec3, vec4,
 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
-import { batchCurvePivot } from '../curve'
 import { nightVisNode } from './bioGlow'
-import { ditherThreshold } from './conifers/coniferImpostor'
 
 // TSL node expressions, as in Grottos.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** The drift follows the tangent plane under this stem. The stand only
- * translates, so the sampled world normal is also its local normal. */
-export function iceDrift(bio: N, bent: N): N {
-  const floor = referenceAttribute('userData.iceNormal', 'vec3') as N
-  const root = batchCurvePivot('instance', mat4())
-  return Fn((_: unknown[], builder: N) => {
-    const p = bent.toVar()
-    // On the stalk bio.w holds its radius. Leave the cap and bend alone.
-    If(bio.x.lessThan(1).and(positionGeometry.y.lessThan(bio.w.mul(0.35))), () => {
-      const share = smoothstep(0.05, 0.35, positionGeometry.y.div(bio.w)).oneMinus()
-      const lift = floor.xz.dot(p.xz.sub(root.xz)).negate().div(floor.y.max(0.4)).mul(share).toVar()
-      p.y.addAssign(lift)
-      if (builder.needsPreviousData()) positionPrevious.y.addAssign(lift)
-      normalLocal.assign(mix(normalLocal, floor, share).normalize())
-    })
-    return p
-  })()
-}
 
 /** Draw on the cap's own coordinates, so every branch follows the bend and
  * stays put when the mesh changes detail. The rim lies at zone 3, the crown at 5. */
@@ -75,17 +55,19 @@ export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N,
   const zone = bio.x
   const cloud = fastNoise3(positionGeometry.mul(9).add(pattern.x)).toVar()
   const frost = hoarfrost(bio, pattern, cloud)
+  // A stand only translates. Turn the ground normal into view space once
+  // per vertex, then let colour and light climb the same fifth of the stem.
+  const floor = referenceAttribute('userData.iceNormal', 'vec3') as N
+  const floorView = cameraViewMatrix.mul(vec4(floor, 0)).xyz.toVarying('vIceNormal')
+  const y = positionGeometry.y.div(bio.z.max(0.1)).add(cloud.mul(0.018))
+  const rise = zone.greaterThanEqual(1).select(float(1), smoothstep(0.02, 0.2, y)).toVar()
   const surface = Fn(() => {
     const paint = vec4(0).toVar()
     If(zone.lessThan(1), () => {
-      const y = positionGeometry.y.div(bio.z.max(0.1)).add(cloud.mul(0.018)).toVar()
-      const rise = smoothstep(0.015, 0.21, y).toVar()
-      const inset = positionGeometry.y.div(bio.w).add(cloud.mul(0.03))
-      const drift = smoothstep(0, 0.09, inset.sub(0.15).abs()).oneMinus()
       const fibre = fastNoise3(positionGeometry.mul(vec3(9, 0.85, 9))).toVar()
       const stalk = stem.mul(fibre.mul(0.19).add(0.27))
-      // The foot sits in the cap's shade. Only the low drift catches white frost.
-      const snow = ground.mul(cloud.mul(0.025).add(0.25)).add(mark.mul(drift.mul(0.046)))
+      // The sampled ground lies in the cap's shade.
+      const snow = ground.mul(cloud.mul(0.025).add(0.25))
       paint.assign(vec4(vec3(mix(snow, stalk, rise)), mix(0.9, 0.55, rise)))
     }).Else(() => {
       const edge = smoothstep(0.08, 0.8, zone.sub(3).abs()).oneMinus().toVar()
@@ -105,10 +87,8 @@ export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N,
   const t = sy.cross(n).toVar(), b = n.cross(sx)
   const det = sx.dot(t).toVar()
   const slope = t.mul(relief.dFdx()).add(b.mul(relief.dFdy())).mul(det.sign()).div(max(det.abs(), 1e-10))
-  // The ground has fine detail the mean colour cannot supply. Show the
-  // actual floor through the outer drift, without a transparent draw.
-  const mask = zone.greaterThanEqual(1).or(bio.y.lessThanEqual(ditherThreshold()))
-  return { color: surface.xyz, roughness: surface.w, normal: n.sub(slope).normalize(), mask }
+  const normal = mix(floorView, n.sub(slope), rise).normalize()
+  return { color: surface.xyz, roughness: surface.w, normal }
 }
 
 /** The warmer core is just where the gills meet the stem. Break the aqua

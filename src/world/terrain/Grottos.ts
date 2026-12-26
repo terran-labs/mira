@@ -45,7 +45,7 @@ import { SceneryCatalog } from './sceneryCatalog'
 import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
+  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, normalViewGeometry, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
   time, uniform, vec2, vec3, vec4, wgslFn, positionWorld,
 } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
@@ -61,7 +61,7 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './glacialFields'
 import { glacialGroundColour } from './glacialGround'
-import { iceDrift, iceGills, iceSurface } from './grottoFrost'
+import { iceGills, iceSurface } from './grottoFrost'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
@@ -684,15 +684,15 @@ export class Grottos implements System {
 
     // Select once under the world cover. Ice replaces the woodland paint and
     // lanterns so the phone never compiles both finishes into the same shader.
-    const bent = mushroomBendNode(bio, pattern.w)
+    this.material.positionNode = mushroomBendNode(bio, pattern.w)
     this.setFinish = ice => {
       const frost = ice ? iceSurface(bio, pattern, stemC, capC, rimC, gillC, markC) : null
-      this.material.positionNode = ice ? iceDrift(bio, bent) : bent
+      // Ice has no baked woodland shade. Leave the white vertex buffer unbound.
+      this.material.vertexColors = !ice
       this.material.colorNode = skipInNormalsPrePass(frost?.color ?? grottoColor, vec3(0.5))
       this.material.emissiveNode = skipInNormalsPrePass(ice ? iceGills(bio, emberFor(true), nightScaleV) : woodlandLight, vec3(0))
-      this.material.roughnessNode = frost?.roughness ?? null
-      this.material.normalNode = frost?.normal ?? null
-      this.material.maskNode = frost?.mask ?? null
+      this.material.roughnessNode = frost ? skipInNormalsPrePass(frost.roughness, float(1)) : null
+      this.material.normalNode = frost ? skipInNormalsPrePass(frost.normal, normalViewGeometry) : null
       this.material.needsUpdate = true
     }
 
