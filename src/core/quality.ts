@@ -187,6 +187,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // scaled by the level, and the shade under each planted hoof is drawn from High.
   'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
   'fauna.detail': [0, 0, 0, 1, 1, 1],
+  // The Murmur's birds (issue 1094, src/world/murmur/): the instance count of one prebuilt mesh, so
+  // a change of level builds nothing. A starting guess, to be corrected by measurement.
+  'murmur.birds': [600, 1200, 2400, 4000, 6000, 10000],
   // Glacial's Yeti family and polar bears (issue 1012, src/world/creatures/glacialFauna/): every one is
   // always drawn, because the family is the same for everyone in a room. A level decides only how close
   // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
@@ -417,6 +420,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
+  'murmur.birds': [400, 800, 1500, 2500, 4000, 6000],
   'fauna.residentNear': [0, 0, 0, 8, 12, 16],
   'fauna.residentMid': [10, 14, 20, 30, 42, 55],
   'flora.badlandsTriangles': [8000, 14000, 24000, 36000, 60000, 90000],

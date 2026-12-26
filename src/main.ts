@@ -62,6 +62,7 @@ import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { floeStartSteps, mountFloes, type FloeWorld } from './world/terrain/floes/mount'
 import type { FloeRider } from './world/terrain/floes/Floes'
 import type { LeadPlan } from './world/terrain/seaLeads'
+import { mountMurmur } from './world/murmur/mount'
 import { mountSkyFloor } from './world/seabed/skyFloor/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
@@ -1097,6 +1098,13 @@ async function main(): Promise<void> {
   // In a room one client simulates each loaded floe and the rest follow it (src/net/floeSync.ts); alone, this one does.
   iceFloes.floes.authority = floeAuthority(() => net?.floeSync)
   game.add(iceFloes, 'Ice floes')
+  // The Murmur, Mars's flock people (issue 1094): drawn in a Mars world only, the same for every player.
+  game.add(mountMurmur(game, {
+    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    heightAt: (x, z) => terrain.heightAt(x, z),
+    self: () => ({ id: net?.id ?? 0, vehicle: slot.current }),
+    *others() { if (net) for (const [id, r] of net.remotes) yield { id, vehicle: r.vehicle } },
+  }), 'Murmur')
   // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
   const skyFloor = mountSkyFloor(game, {
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,

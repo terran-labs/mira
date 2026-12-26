@@ -5,6 +5,7 @@ import type { MapSurface } from '../world/terrain/mapColours'
 import { params } from '../../shared/params'
 import { activeTropicWhales } from '../world/creatures/seaFauna/activeWhales'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
+import { murmurMarkPath } from '../world/murmur/mark'
 import type { WildlifeMarkKind } from '../world/wildlifeMarks'
 import {
   mapBots, mapCutaway, mapFlares, mapGuide, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
@@ -506,6 +507,8 @@ export class Minimap {
     'C6 -4.4 4.6 1 7.2 3.6 Q8.7 5.7 5 5 Q1.8 4.3 1 5.4 Q-.6 6.7 -2.5 5.4 Q-3.4 4.5 -5 5 Q-8.7 5.7 -7.2 3.6 ' +
     'C-4.6 1 -6 -4.4 -1.95 -6Z M-.5 -1.7 A1.67 1.4 0 1 0 -3.84 -1.7 A1.67 1.4 0 1 0 -.5 -1.7Z ' +
     'M1.4 -1.6 A1.43 1.3 0 1 0 4.26 -1.6 A1.43 1.3 0 1 0 1.4 -1.6Z')
+  // The Murmur (#1094): one spiral of dots for the whole flock. Drawn by `murmurMarkPath` in world/murmur/mark.ts.
+  private readonly murmur = typeof Path2D === 'undefined' ? null : new Path2D(murmurMarkPath())
   // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
   private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
@@ -1505,6 +1508,19 @@ export class Minimap {
         ctx.stroke(icon)
         ctx.fillStyle = kind === 'chime' ? '#ffce68' : '#dff0c0'
         ctx.fill(icon)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'murmur') {
+      if (this.murmur) {
+        const scale = .95 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.murmur)
+        ctx.fillStyle = '#ffe9c8'
+        ctx.fill(this.murmur)
       }
       ctx.restore()
       return
