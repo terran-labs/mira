@@ -217,4 +217,15 @@ describe('#1353 Holodeck default Glass Style and lobby hover/press parity', () =
     expect(lobbyCss).toContain('.lobby-quick-controls > button:active:not(:disabled)')
     expect(lobbyCss).toContain('.lobby-settings-foot:hover')
   })
+
+  it('presents Auto resolution as a toggle switch above Frame rate cap and hides the manual slider while Auto is on', () => {
+    const perfTs = readFileSync('src/ui/PerformancePanel.ts', 'utf8')
+    expect(perfTs).toContain("createSwitch('Auto resolution'")
+    expect(perfTs).toContain('this.resManualEl.hidden = autoOn')
+    expect(perfTs).not.toContain('wi-res-auto"')
+    const resIdx = perfTs.indexOf('class="wi-resolution"')
+    const capIdx = perfTs.indexOf('class="wi-framecap"')
+    expect(resIdx).toBeGreaterThan(-1)
+    expect(capIdx).toBeGreaterThan(resIdx)
+  })
 })

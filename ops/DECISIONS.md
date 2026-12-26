@@ -788,3 +788,15 @@ blur removal on Minimal and Low tiers (`data-gfx="0"`, `data-gfx="1"`, `data-ui-
 **What it changes.** `GLASS_HOLODECK = 3` becomes the default in `shared/params.ts` and first
 option in `src/ui/glassMaterial.ts`; `html[data-glass-material="holodeck"]` styles all lobby and
 in-world chrome uniformly in CSS without adding shader cost.
+
+## Saturday 26 December, 9:00am Pacific: Auto resolution switch and Settings row order (#1353)
+
+**Decided** by the owner during the Settings review: rename `Render resolution` to `Auto resolution`,
+present it as a standard toggle switch identical to `Auto quality` directly below `Auto quality`,
+hide the manual resolution slider completely whenever `Auto resolution` is on, reveal the slider,
+percentage, and pixel dimensions only when `Auto resolution` is off, and move `Frame rate cap`
+below `Auto resolution` (and below the revealed slider in manual mode).
+
+**What it changes.** `PerformancePanel.ts` and `performance-panel.css` order the primary Settings
+rows as `Auto quality`, `Auto resolution` (plus conditional `.wi-res-manual`), and `Frame rate cap`
+in both the in-world Settings panel and Lobby Settings Graphics drawer.

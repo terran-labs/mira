@@ -192,7 +192,7 @@ async function railStates(page) {
     await page.evaluate(section => mira.shell.showCard(section), section)
     await cleanInk(page, card, card + ' > .wi-head')
     if (section === 'performance') {
-      for (const selector of ['.wi-res-auto', '[data-quality=reset-all]', '[data-quality=up]', '[data-quality=down]', '.wi-auto input']) {
+      for (const selector of ['.wi-res-auto-switch input', '[data-quality=reset-all]', '[data-quality=up]', '[data-quality=down]', '.wi-auto input']) {
         assert.ok(await page.locator(card + ' ' + selector).isVisible(), selector + ' renders in the Performance card')
       }
     }

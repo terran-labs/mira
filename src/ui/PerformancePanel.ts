@@ -106,10 +106,12 @@ export class PerformancePanel {
   private readonly upBtn: HTMLButtonElement
   private readonly resetAllBtn: HTMLButtonElement
   private readonly resRow: HTMLElement
+  private readonly resAutoSwitch: Switch
+  private readonly resManualEl: HTMLElement
   private readonly resolutionRange: HTMLInputElement
   private readonly resValueEl: HTMLElement
-  private readonly resAutoBtn: HTMLButtonElement
   private readonly resSizeEl: HTMLElement
+  private lastManualResolution: number | null = null
   private readonly qualityEl: HTMLElement
   private readonly qualityDetailEl: HTMLElement
   private readonly fineHostEl: HTMLElement
@@ -163,21 +165,20 @@ export class PerformancePanel {
         </div>
       </div>
       <div class="performance-primary">
+        <div class="wi-resolution" role="group" aria-label="Auto resolution">
+          <div class="wi-res-manual" hidden>
+            <div class="performance-res-head">
+              <span class="wi-label">Manual resolution</span>
+              <output class="wi-res-value"></output>
+            </div>
+            <input type="range" min="50" max="100" step="5" aria-label="Render resolution, percent of native" disabled>
+            <small class="wi-res-size"></small>
+          </div>
+        </div>
         <div class="wi-framecap">
           <span class="wi-label">Frame rate cap</span>
           <div class="performance-cap-seg" role="group" aria-label="Frame rate cap">${FRAME_CAP_CHOICES.map(hz => `<button type="button" data-framecap="${hz}" aria-pressed="false">${hz > 0 ? hz : 'Max'}</button>`).join('')}</div>
           <select class="wi-framecap-select" aria-label="Frame rate cap">${FRAME_CAP_CHOICES.map(hz => `<option value="${hz}">${hz > 0 ? hz : 'Max'}</option>`).join('')}</select>
-        </div>
-        <div class="wi-resolution" role="group" aria-label="Render resolution">
-          <div class="performance-res-head">
-            <span class="wi-label">Render resolution</span>
-            <span class="performance-res-readout">
-              <output class="wi-res-value"></output>
-              <button type="button" class="wi-res-auto" aria-pressed="true" disabled>Auto</button>
-            </span>
-          </div>
-          <input type="range" min="50" max="100" step="5" aria-label="Render resolution, percent of native" disabled>
-          <small class="wi-res-size"></small>
         </div>
       </div>
       <div class="wi-terrain-detail"></div>
@@ -198,10 +199,10 @@ export class PerformancePanel {
     this.upBtn = this.element.querySelector<HTMLButtonElement>('[data-quality=up]')!
     this.resetAllBtn = this.element.querySelector<HTMLButtonElement>('[data-quality=reset-all]')!
     this.resRow = this.element.querySelector<HTMLElement>('.wi-resolution')!
-    this.resolutionRange = this.resRow.querySelector<HTMLInputElement>('input')!
-    this.resValueEl = this.resRow.querySelector<HTMLElement>('.wi-res-value')!
-    this.resAutoBtn = this.resRow.querySelector<HTMLButtonElement>('.wi-res-auto')!
-    this.resSizeEl = this.resRow.querySelector<HTMLElement>('.wi-res-size')!
+    this.resManualEl = this.resRow.querySelector<HTMLElement>('.wi-res-manual')!
+    this.resolutionRange = this.resManualEl.querySelector<HTMLInputElement>('input')!
+    this.resValueEl = this.resManualEl.querySelector<HTMLElement>('.wi-res-value')!
+    this.resSizeEl = this.resManualEl.querySelector<HTMLElement>('.wi-res-size')!
     this.qualityEl = this.element.querySelector<HTMLElement>('.performance-quality')!
     this.qualityDetailEl = this.element.querySelector<HTMLElement>('.performance-quality-detail')!
     this.fineHostEl = this.element.querySelector<HTMLElement>('.wi-fine')!
@@ -264,6 +265,23 @@ export class PerformancePanel {
     signal.addEventListener('abort', offCap, { once: true })
     this.auto = createSwitch('Auto quality', { className: 'wi-auto', signal, onChange: on => this.quality?.setAuto(on) })
     this.auto.input.disabled = true
+    this.resAutoSwitch = createSwitch('Auto resolution', {
+      className: 'wi-res-auto-switch',
+      signal,
+      onChange: on => {
+        if (on) {
+          this.quality?.setResolution?.(null)
+          return
+        }
+        const dpr = this.state?.devicePixelRatio && Number.isFinite(this.state.devicePixelRatio) && this.state.devicePixelRatio > 0 ? this.state.devicePixelRatio : 1
+        const currentRatio = this.state?.pixelRatio && Number.isFinite(this.state.pixelRatio) && this.state.pixelRatio > 0 ? this.state.pixelRatio : dpr
+        const fallback = this.lastManualResolution ?? renderResolution(currentRatio / dpr) ?? 1
+        this.quality?.setResolution?.(fallback)
+      },
+    })
+    this.resAutoSwitch.input.disabled = true
+    this.resAutoSwitch.set(true)
+    this.resRow.prepend(this.resAutoSwitch.element)
     // Record blank frames: a 16 by 8 copy of each drawn frame, for black flashes (core/blankFrames.ts).
     this.blankSwitch = createSwitch('Record blank frames', { className: 'wi-blank-frames', signal, onChange: on => { params.set(recordBlankFrames.def.id, on); this.renderBlankFrames() } })
     this.blankSwitch.set(recordBlankFrames.value)
@@ -291,12 +309,11 @@ export class PerformancePanel {
     this.autoReset = resetButton(() => this.quality?.setAuto(true))
     this.auto.element.classList.add('has-reset'); this.auto.element.append(this.autoReset.element)
     this.resolutionReset = resetButton(() => this.quality?.setResolution?.(null))
-    this.resRow.classList.add('has-reset'); this.resRow.append(this.resolutionReset.element)
-    // Render resolution: dragging previews the number; the renderer resizes once, on release.
+    this.resAutoSwitch.element.classList.add('has-reset'); this.resAutoSwitch.element.append(this.resolutionReset.element)
+    // Manual resolution slider (shown only when Auto resolution is off): dragging previews, release applies.
     const range = this.resolutionRange
     range.addEventListener('input', () => this.renderResolution(Number(range.value) / 100), { signal })
     range.addEventListener('change', () => this.quality?.setResolution?.(Number(range.value) / 100), { signal })
-    this.resAutoBtn.addEventListener('click', () => this.quality?.setResolution?.(null), { signal })
     this.downBtn.addEventListener('click', () => this.quality?.stepDown(), { signal })
     this.upBtn.addEventListener('click', () => this.quality?.stepUp(), { signal })
     this.resetAllBtn.addEventListener('click', () => this.quality?.clearOverrides(), { signal })
@@ -431,7 +448,7 @@ export class PerformancePanel {
     this.select.replaceChildren(...quality.qualityLevels.map(level => { const option = document.createElement('option'); option.value = String(level.index); option.textContent = level.name; return option }))
     this.select.disabled = false; this.auto.input.disabled = false
     const settable = !!quality.setResolution
-    this.resolutionRange.disabled = !settable; this.resAutoBtn.disabled = !settable
+    this.resolutionRange.disabled = !settable; this.resAutoSwitch.input.disabled = !settable
     this.resRow.hidden = !settable
     this.qualityUnsubscribe = quality.subscribeQuality(state => this.renderQuality(state))
     this.regroup()
@@ -578,19 +595,21 @@ export class PerformancePanel {
     const rawRatio = preview !== undefined ? Math.round(dpr * preview * 100) / 100 : state.pixelRatio
     const ratio = Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : dpr
     const percent = Math.round((preview ?? ratio / dpr) * 100)
+    if (state.resolution !== null) this.lastManualResolution = state.resolution
+    const autoOn = chosen === null
     // Auto can land below the manual minimum or between selectable steps. A native
     // range would otherwise clamp its thumb even while its output showed the live value.
     range.min = String(Math.min(RENDER_RESOLUTION.min * 100, percent))
     const step = RENDER_RESOLUTION.step * 100
     range.step = String(percent % step === 0 ? step : 1)
     range.value = String(percent)
-    this.resRow.classList.toggle('is-auto', chosen === null)
-    // At Auto the number is what Auto draws now; the filled Auto button says who chose it.
+    this.resRow.classList.toggle('is-auto', autoOn)
+    this.resAutoSwitch.set(autoOn)
+    this.resManualEl.hidden = autoOn
     this.resValueEl.textContent = `${formatInt(percent)}%`
-    this.resAutoBtn.setAttribute('aria-pressed', String(chosen === null)); this.resAutoBtn.classList.toggle('is-on', chosen === null)
-    this.resolutionReset.set({ changed: state.resolution !== null, defaultText: 'Auto', name: 'Render resolution' })
+    this.resolutionReset.set({ changed: state.resolution !== null, defaultText: 'on', name: 'Auto resolution' })
     const [width, height] = renderSize(innerWidth, innerHeight, ratio)
-    let detail = chosen === null ? ' · set by Auto' : ''
+    let detail = autoOn ? ' · set by Auto' : ''
     if (preview === undefined && state.resolution !== null && ratio < topRatio(dpr, state.resolution) - 0.005) {
       detail = ` · Auto reduced from ${formatInt(Math.round(state.resolution * 100))}%`
     }

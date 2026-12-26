@@ -13,7 +13,8 @@ function resolutionRow(pixelRatio: number, resolution: number | null) {
     state: { devicePixelRatio: 3, pixelRatio, resolution },
     resolutionRange: range,
     resRow: { classList: { toggle: vi.fn() } },
-    resAutoBtn: { setAttribute: vi.fn(), classList: { toggle: vi.fn() } },
+    resAutoSwitch: { set: vi.fn() },
+    resManualEl: { hidden: true },
     resValueEl: { textContent: '' }, resSizeEl: { textContent: '' },
     resolutionReset: { set: vi.fn() },
   })
@@ -21,9 +22,11 @@ function resolutionRow(pixelRatio: number, resolution: number | null) {
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('shows the real phone buffer in the thumb, percentage and size even below the manual range', () => {
+it('shows the real phone buffer and reveals the manual slider when Auto resolution is off', () => {
   const panel = resolutionRow(1.25, 0.75)
   panel.renderResolution()
+  expect(panel.resAutoSwitch.set).toHaveBeenLastCalledWith(false)
+  expect(panel.resManualEl.hidden).toBe(false)
   expect(panel.resValueEl.textContent).toBe('42%')
   expect(panel.resolutionRange.value).toBe('42')
   expect(Number(panel.resolutionRange.min)).toBeLessThanOrEqual(42)
@@ -31,17 +34,22 @@ it('shows the real phone buffer in the thumb, percentage and size even below the
 
   panel.state.pixelRatio = 2.25
   panel.renderResolution()
+  expect(panel.resManualEl.hidden).toBe(false)
   expect(panel.resValueEl.textContent).toBe('75%')
   expect(panel.resolutionRange.value).toBe('75')
   expect(panel.resSizeEl.textContent).toBe(`877 × ${formatInt(1899)} px`)
 })
 
-it('previews a manual choice during input and restores the live Auto reading afterward', () => {
+it('hides the manual slider when Auto resolution is on and restores live Auto reading after preview', () => {
   const panel = resolutionRow(2, null)
   panel.renderResolution(0.8)
+  expect(panel.resAutoSwitch.set).toHaveBeenLastCalledWith(false)
+  expect(panel.resManualEl.hidden).toBe(false)
   expect(panel.resValueEl.textContent).toBe('80%')
   expect(panel.resolutionRange.value).toBe('80')
   panel.renderResolution()
+  expect(panel.resAutoSwitch.set).toHaveBeenLastCalledWith(true)
+  expect(panel.resManualEl.hidden).toBe(true)
   expect(panel.resValueEl.textContent).toBe('67%')
   expect(panel.resolutionRange.value).toBe('67')
   // A native range with a five-point step would snap 67 to 65.
@@ -49,9 +57,15 @@ it('previews a manual choice during input and restores the live Auto reading aft
   expect(panel.resSizeEl.textContent).toContain('set by Auto')
 })
 
-it('gives the Render resolution label a full-width header row above the full-width slider so it never truncates on phones or desktop', () => {
+it('places Auto quality, Auto resolution (with conditional manual slider), and Frame rate cap in exact order (#1353)', () => {
+  const src = readFileSync(new URL('../../src/ui/PerformancePanel.ts', import.meta.url), 'utf8')
+  const resIdx = src.indexOf('class="wi-resolution"')
+  const capIdx = src.indexOf('class="wi-framecap"')
+  expect(resIdx).toBeGreaterThan(-1)
+  expect(capIdx).toBeGreaterThan(resIdx)
+  expect(src).toContain("createSwitch('Auto resolution'")
   const css = readFileSync(new URL('../../src/ui/performance-panel.css', import.meta.url), 'utf8')
-  expect(css).toMatch(/\.performance-card\s+\.wi-resolution\s*\{[^}]*grid-template-rows:\s*auto\s+auto\s+auto/)
+  expect(css).toMatch(/\.performance-card\s+\.wi-resolution\s*>\s*\.wi-res-manual\[hidden\]\s*\{[^}]*display:\s*none/)
   expect(css).toMatch(/\.performance-res-head\s*\{[^}]*justify-content:\s*space-between/)
   expect(css).toMatch(/\.performance-card\s+\.wi-resolution\s+input\[type="range"\]\s*\{[^}]*width:\s*100%/)
 })

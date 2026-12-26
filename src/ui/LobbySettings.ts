@@ -496,7 +496,7 @@ export class LobbySettings {
     add(this.nameInput, 'player-name', 'Player Name', 'Settings', 'rename identity')
     add(panel.querySelector('.wi-level-select'), 'quality', 'Quality level', 'Graphics')
     add(panel.querySelector('.wi-framecap-select'), 'frame-cap', 'Frame rate cap', 'Graphics', 'fps')
-    add(panel.querySelector('.wi-resolution'), 'resolution', 'Render resolution', 'Graphics')
+    add(panel.querySelector('.wi-resolution'), 'resolution', 'Auto resolution', 'Graphics', 'render resolution scale')
     if (this.options.inRoom?.()) add(panel.querySelector('.host-lock'), 'host-lock', 'Lock shared sliders', 'Room')
     for (const row of panel.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
       const id = row.dataset.id!, def = params.get(id)?.def
