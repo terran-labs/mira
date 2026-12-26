@@ -109,6 +109,7 @@ ok 'a job that was stopped leaves none' '[ ! -e "$(dir stopped)" ] && [ "$(got a
 ok 'one that is stopped while it looks at a kept checkout removes it' '[ -s "$H/before.got" ] && [ ! -e "$H/killed.got" ] && [ ! -e "$(dir before)" ] && [ "$HALF" -eq 0 ]'
 ok 'a branch that a job went to is free again, and the next job sees nothing of it' '[ "$HELD" -eq 0 ] && [ "$(got after-branch)" = reused ] && [ "$(cat "$H/after-branch.out")" = "$CLEAN_A" ]'
 ok 'the capture script keeps none that was stopped at its limit or by a signal, and one that ended with a fault' '[ "$WHERE" = "gone gone kept" ] && grep -q "rc=124 .*checkout=" "$H/limit.said" && grep -q "rc=137 " "$H/signal.said" && grep -q "rc=3 " "$H/fault.said"'
+ok 'at its limit it is really stopped, and does not run on to its own end' '[ "$(sed -n "s/.*rc=124 wall=\([0-9]*\)s.*/\1/p" "$H/limit.said" | tail -1)" -lt 30 ]'
 ok 'two jobs at the same time get two checkouts' '! same first second'
 ok 'at most seven are kept, and what is not kept is gone' '[ "$KEPT" -eq 7 ] && [ "$KEPT" -eq "$TREES" ] && [ "$KEPT" -eq "$KNOWN" ]'
 ok 'when all seven are for other packages, one makes room' '[ "$KEPT $SEVEN" = "7 7" ] && [ "$(got third) $(got after-third)" = "fresh reused" ]'
