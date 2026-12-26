@@ -56,7 +56,8 @@ import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, 
 import { currentFloeHomes, floeHomesSteps, type FloeHomes } from '../../terrain/floes/mount'
 import { BELUGA_CALF, BELUGA_NOTICE, belugaAt, planBelugaSteps, type BelugaHome } from './belugas'
 import { BelugaRings } from './belugaRings'
-import { buildBeluga } from './models/beluga'
+import { belugaSteps, buildBeluga, buildBelugaCalf } from './models/beluga'
+import type { IceModelBuild } from './models/types'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
@@ -225,9 +226,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   const random = randomStream(data.seed ^ 0x1ce)
   const smooth: Coat = { mobile, batch: smoothBatch, palette: skin, random }
   const furred: Coat = { mobile, batch: furBatch, palette: fur, random }
-  // `shared` for a colony of one shape at several sizes. A fox's fur is its own, and a seal reads its own hide to lie on the ice.
-  const make = <P>(build: (c: Coat, s: number) => { model: IceModel<P>; root: THREE.Group }, scale: number, name: string, pose: P, shared = false, coat: Coat = smooth): Animal<P> => {
-    const { model, root } = shared ? smoothBatch.alike(build, () => build(coat, scale)) : build(coat, scale)
+  const mount = <P>({ model, root }: IceModelBuild<P>, name: string, pose: P): Animal<P> => {
     const holder = new THREE.Group()
     holder.name = name
     holder.visible = false
@@ -235,6 +234,9 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     group.add(holder)
     return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, notice: newAttention() }
   }
+  // Share a shape for a colony at several sizes. A fox's fur is its own, and a seal reads its own hide to lie on the ice.
+  const make = <P>(build: (c: Coat, s: number) => IceModelBuild<P>, scale: number, name: string, pose: P, shared = false, coat: Coat = smooth): Animal<P> =>
+    mount(shared ? smoothBatch.alike(build, () => build(coat, scale)) : build(coat, scale), name, pose)
   const each = function* <T>(count: number, one: (i: number) => T): Generator<SliceStep, T[]> {
     const all: T[] = []
     for (let i = 0; i < count; i++) { all.push(one(i)); yield }
@@ -256,7 +258,14 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   const foxes = yield* each(FOXES * 2, k => { const i = k >> 1, w = k & 1; return make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred) })
   for (const { root } of foxes) root.userData.onLegs = true
   // Last in the stream so the shapes and colours of the other families stay put.
-  const belugas = yield* each(3, m => make(buildBeluga, m === 2 ? BELUGA_CALF : 1, 'Beluga ' + m, newWhalePose(), true))
+  const belugas: Animal<WhalePose>[] = []
+  for (let m = 0; m < 3; m++) {
+    const calf = m === 2
+    const built = yield* smoothBatch.alikeSteps(calf ? buildBelugaCalf : buildBeluga,
+      () => belugaSteps(smooth, calf ? BELUGA_CALF : 1, calf))
+    belugas.push(mount(built, 'Beluga ' + m, newWhalePose()))
+    yield
+  }
   // Warm poses while the cover is still up, before registering any live
   // sources. A cancelled build at this step leaves nothing in Search.
   if (family) {
