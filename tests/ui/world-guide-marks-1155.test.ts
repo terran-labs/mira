@@ -180,7 +180,7 @@ describe('the arrow over the roof', () => {
     let tip = Infinity
     for (let i = 0; i < p.count; i++) tip = Math.min(tip, p.getZ(i))
     expect(tip).toBeLessThan(0)
-    for (let i = 0; i < p.count; i++) if (p.getZ(i) === tip) expect(p.getX(i)).toBe(0)
+    for (let i = 0; i < p.count; i++) if (p.getZ(i) === tip) expect(Math.abs(p.getX(i))).toBe(0)
     for (const v of p.array) expect(Number.isFinite(v)).toBe(true)
   })
   it('sorts with the water, is built before play and leaves nothing behind', () => {

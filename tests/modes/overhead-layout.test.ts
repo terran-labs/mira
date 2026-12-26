@@ -82,6 +82,38 @@ describe('vehicle overhead slots', () => {
     } finally { dispose() }
   })
 
+  it('keeps the projected compass below the emblem during an orbit and steep dives', () => {
+    const { camera, guide, tag, pick, step, dispose } = sceneWithMarkers()
+    const p = new THREE.Vector3()
+    function screenRange(mesh: THREE.Mesh) {
+      mesh.updateMatrixWorld(true)
+      const positions = mesh.geometry.getAttribute('position')
+      let top = -Infinity, bottom = Infinity
+      for (let i = 0; i < positions.count; i++) {
+        p.fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse)
+        if (p.z >= -camera.near) continue
+        p.applyMatrix4(camera.projectionMatrix)
+        top = Math.max(top, p.y)
+        bottom = Math.min(bottom, p.y)
+      }
+      return { top, bottom }
+    }
+    try {
+      pick()
+      let together = 0
+      for (let i = 0; i < 180; i++) {
+        const angle = i * Math.PI / 90
+        camera.position.set(10 * Math.sin(angle), 2 + 8 * Math.sin(angle), 10 * Math.cos(angle))
+        camera.lookAt(0, 1.2, 0)
+        step()
+        if (!guide.mesh.visible || !tag.mesh.visible) continue
+        expect(screenRange(guide.mesh).top).toBeLessThan(screenRange(tag.mesh).bottom)
+        together++
+      }
+      expect(together).toBeGreaterThan(0)
+    } finally { dispose() }
+  })
+
   it('does not move a remote carrier or dispose the compass material when modes change', () => {
     const { game, guide, tag, pick, step, dispose } = sceneWithMarkers()
     const hill = new HillMarker(game, { heightAt: () => 0 })
