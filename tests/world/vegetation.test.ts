@@ -118,6 +118,11 @@ describe('vegetation', () => {
         const i = c.count - 1, tip = new THREE.Color(c.getX(i), c.getY(i), c.getZ(i))
         expect(colours.some(ink => ink.getHex() === tip.getHex())).toBe(true)
       }
+      // The mouth carries the ember colour. A tinted shaft turns into an orange spike in headlights.
+      const tubes = blooms[1].geometry.getAttribute('aShape')
+      for (let i = 0; i < tubes.count; i++) {
+        if (!tubes.getZ(i)) expect(tubes.getY(i)).toBe(0)
+      }
       for (const layer of blooms) {
         let seen = 0
         for (let i = 0; i < 512; i++) {

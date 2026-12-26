@@ -1059,11 +1059,11 @@ export function anemone(): THREE.BufferGeometry {
 
 /**
  * A clump of tapering tubes of different heights, like tube worms on a sea vent: soil
- * coloured along their length, the plant's colour toward the top, and a glowing rim.
+ * coloured along their length, with the plant's colour on the glowing rim.
  */
 export function tubes(): THREE.BufferGeometry {
   const b = new Builder(0.25)
-  const soil = C(volcanicInk.basalt), lip = C(0xffffff)
+  const soil = C(volcanicInk.basalt), stalk = C(volcanicInk.ironwood), lip = C(0xffffff)
   for (let k = 0; k < 6; k++) {
     const a = k * 2.4 + 0.5
     const r = 0.05 + 0.12 * r01(k, 29)
@@ -1072,7 +1072,8 @@ export function tubes(): THREE.BufferGeometry {
     const lean = 0.2
     const tip = [x + Math.cos(a) * h * lean, h, z + Math.sin(a) * h * lean]
     const mid = [x + Math.cos(a) * h * lean * 0.45, h * 0.6, z + Math.sin(a) * h * lean * 0.45]
-    stem(b, [[x, 0, z], mid, tip], 0.045, 0.03, soil, C(0x8a8a8a), { tint: 1, earth: 0.5 })
+    // A headlight should catch the mineral stalk. Only the mouth takes the bloom tint.
+    stem(b, [[x, 0, z], mid, tip], 0.045, 0.03, soil, stalk, { earth: 0.5 })
     // The mouth: a flared rim, lit from inside.
     const R = 0.05
     for (let i = 0; i < 4; i++) {
