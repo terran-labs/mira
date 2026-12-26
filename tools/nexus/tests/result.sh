@@ -28,7 +28,6 @@ OK="$(check "$A" "$TREE")"; OTHER="$(check "$(printf 'c%.0s' $(seq 1 40))" "$TRE
 printf ' Test Files  1 failed | 299 passed (300)\n      Tests  2 failed | 894 passed | 4 skipped (900)\n' > "$L-vitest.log"
 python3 -I "$SRC/nexus-result.py" "$A" FAIL 0 1 0 "$L" 80 > /dev/null
 BAD="$(check "$A" "$TREE")"
-echo "$OK"; echo "$OTHER"; echo "$BAD"
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; FAILED=1; fi; }
 FAILED=0
 ok "the result is written where the release instructions say" '[ -f "$R" ] && grep -q "NEXUS SUITE RESULT $R" "$H/out.txt"'
@@ -60,7 +59,8 @@ ok "a report is written under its own name for the commit" '[ -f "$C" ] && grep 
 ok "the promotion reads it as NOTE, counted from its table, with the job" '[[ "$CAVE_OK" == "NOTE  cave-drive-report"*"2 worlds, 100 drives, 0 stopped short (53.0 s)"*"[Nexus job test-job, "*"(report only)" ]]'
 ok "a report for another commit reads LOOK and is not counted" '[[ "$CAVE_OTHER" == "LOOK  cave-drive-report"*"did not run"*"the Nexus report is for commit"* ]]'
 ok "a report with drives that stopped short reads LOOK" '[[ "$CAVE_BAD" == "LOOK  cave-drive-report"*"3 stopped short"* ]]'
-[ $FAILED = 0 ] || printf '%s\n' "$CAVE_OK" "$CAVE_OTHER" "$CAVE_BAD"
+# The samples read like real refusals, so they are shown only when something is wrong.
+[ $FAILED = 0 ] || printf '%s\n' "$OK" "$OTHER" "$BAD" "$CAVE_OK" "$CAVE_OTHER" "$CAVE_BAD"
 echo "RESULT TEST $([ $FAILED = 0 ] && echo PASS || echo FAIL)"
 export HOME="$REAL_HOME"
 [ $FAILED = 0 ]
