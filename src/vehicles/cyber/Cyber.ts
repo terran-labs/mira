@@ -24,7 +24,7 @@ import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, om
 import { gripAt } from '../surfaceGrip'
 import { inHullBand } from '../lava'
 import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
-import { LAUNCH_UPRIGHT, LaunchState, launchSqueeze, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
+import { LAUNCH_UPRIGHT, LaunchState, launchSpringOffset, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { Vehicle, createWaterWheels, createWheelEffects, type WaterWheel, type WheelEffect } from '../Vehicle'
 import type { ChassisSpec, SkinFactory, WheelSpec } from '../MiraBuggy'
@@ -849,7 +849,7 @@ export class Cyber extends Vehicle {
     let throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
     const human = !this.botDriven && !this.object.userData.autopilot
     // Launch mode (#922, chassis/LaunchControl.ts): armed by a double tap and hold of the brake at rest, it holds
-    // the truck instead of creeping, squats it (launchSqueeze) and, on release, scales the motor's pull and the tyres' bite.
+    // the truck instead of creeping, squats it (launchSpringOffset) and, on release, scales the motor's pull and the tyres' bite.
     const launchLiquid = this.terrain.liquidKindAt?.(p.x, p.z) ?? null
     LAUNCH_IN.brakes = brakes; LAUNCH_IN.throttle = rawThrottle; LAUNCH_IN.human = human; LAUNCH_IN.speed = horizSpeed
     LAUNCH_IN.wet = this.inLiquid || ((launchLiquid === 'water' || launchLiquid === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y - this.restHeight())
@@ -1022,6 +1022,8 @@ export class Cyber extends Vehicle {
       grounded++
       const dropNow = clamp(bestDrop, 0, travel + droop)
       this.drop[i] = dropNow
+      // Only the spring sees the launch offset. The drawn wheel keeps its actual contact.
+      if (driven && launchDrop > 0) bestDrop += launchSpringOffset(bestDrop, travel, wheel.front ? launchFront : launchDrop)
       const squeeze = travel - bestDrop
 
       eff.grounded = true
@@ -1050,7 +1052,7 @@ export class Cyber extends Vehicle {
       }
 
       const support = squeeze >= 0
-        ? suspensionLoad(launchSqueeze(squeeze, travel, wheel.front ? launchFront : launchDrop), travel, vN, RATES, share, radius, dt, SUSP_TUNE)
+        ? suspensionLoad(squeeze, travel, vN, RATES, share, radius, dt, SUSP_TUNE)
         : droopLoad(-squeeze, droop, share, G0)
       this.load[i] = support
 

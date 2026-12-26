@@ -66,7 +66,7 @@ import { secondsToSubmerge, shouldSealAhead, type SealPath } from './omegaSeal'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
 import { DriftTrialState, driftBuildOf, driftForceProbe } from '../chassis/DriftTrial'
-import { LAUNCH_UPRIGHT, LaunchState, launchSqueeze, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
+import { LAUNCH_UPRIGHT, LaunchState, launchSpringOffset, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
 // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
@@ -782,7 +782,7 @@ export class Omega extends Vehicle {
     let throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
     const human = !this.botDriven && !this.object.userData.autopilot
     // Launch mode (#922, chassis/LaunchControl.ts): armed by a double tap and hold of the brake at rest, it holds
-    // the truck instead of creeping, squats it (launchSqueeze) and, on release, scales the motor's pull and the tyres' bite.
+    // the truck instead of creeping, squats it (launchSpringOffset) and, on release, scales the motor's pull and the tyres' bite.
     LAUNCH_IN.brakes = brakes; LAUNCH_IN.throttle = rawThrottle; LAUNCH_IN.human = human; LAUNCH_IN.speed = horizSpeed
     LAUNCH_IN.wet = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y - this.restHeight()
     LAUNCH_IN.ready = this.wheelsGrounded === n && r11 > LAUNCH_UPRIGHT && !LAUNCH_IN.wet
@@ -1025,11 +1025,14 @@ export class Omega extends Vehicle {
       this.rimSpeed[i] = beltSpeed
       if (!driven) continue
 
+      // Only the spring sees the launch offset. The drawn wheel keeps its actual contact.
+      if (launchDrop > 0) dist += launchSpringOffset(dist - radius, travel, wheel.front ? launchFront : launchDrop)
+
       // Suspension (chassis suspensionLoad): the spring over its travel, stiffer past the bump stop,
       // the damper, and the hard stop that keeps the tyre out of the ground on any landing.
       const squeeze = travel - (dist - radius)
       const support = squeeze >= 0
-        ? suspensionLoad(launchSqueeze(squeeze, travel, wheel.front ? launchFront : launchDrop), travel, vN, RATES, share, radius, dt, SUSPENSION)
+        ? suspensionLoad(squeeze, travel, vN, RATES, share, radius, dt, SUSPENSION)
         : droopLoad(-squeeze, droop, share, G0)
       this.load[i] = support
       if (squeeze > travel) bump = Math.max(bump, Math.min(1, (squeeze - travel) * 6))

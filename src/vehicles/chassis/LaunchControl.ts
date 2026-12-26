@@ -20,7 +20,7 @@
  * Physics only (AGENTS.md, "nothing but physics moves a player"). This module moves nothing. It
  * hands the truck a few numbers and the truck applies them inside its own wheel loop:
  *   - `holding`: stand on the brakes instead of creeping,
- *   - `drop()` and `launchSqueeze()`: the squat. While armed the springs act as if they were
+ *   - `drop()` and `launchSpringOffset()`: the squat. While armed the springs act as if they were
  *     that much less compressed, as a lowering suspension does, so the body sinks under its own
  *     weight into travel it already has. The bump stop does not move, so no tyre rides up into
  *     an arch, and the drop is a share of the truck's own suspension travel, so any stance, ride
@@ -170,16 +170,11 @@ export class LaunchState {
   }
 }
 
-/**
- * The spring's compression as the suspension load sees it during the squat: `drop` less than it
- * is, fading to the real figure as the wheel nears its bump stop, so the stop itself stays where
- * it was. Continuous, never negative, and the real squeeze whenever `drop` is 0. A negative
- * `drop` raises that axle the same way, and likewise never reaches past the bump stop.
- */
-export function launchSqueeze(squeeze: number, travel: number, drop: number): number {
-  if (drop > 0) return Math.max(0, squeeze - Math.min(drop, Math.max(0, travel - squeeze)))
-  if (drop < 0) return Math.max(squeeze, Math.min(travel, squeeze - drop))
-  return squeeze
+/** Extra extension seen only by the spring. Fade the squat at either stop and leave droop
+ * and bottoming out alone. A negative offset lifts the nose without crossing the bump stop. */
+export function launchSpringOffset(extension: number, travel: number, drop: number): number {
+  if (extension < 0 || extension > travel) return 0
+  return drop > 0 ? Math.min(drop, extension, travel - extension) : Math.max(drop, -extension)
 }
 
 const finite = (v: number, fallback = 0): number => Number.isFinite(v) ? v : fallback
