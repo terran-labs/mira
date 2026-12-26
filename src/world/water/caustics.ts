@@ -10,6 +10,7 @@
  */
 import { abs, float, mix, pow, sin, smoothstep, vec2 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
+import { shadeAt } from '../terrain/seamShift'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -53,7 +54,7 @@ export function bedLight(point: N, depth: N, time: N, sunHeight: N, daylight: N,
   stream: N = float(0), frequency: N = float(1)): N {
   const shallow = smoothstep(0.1, 0.5, depth).mul(float(1).sub(smoothstep(2, 4, depth)))
   const sun = smoothstep(0.05, 0.5, sunHeight).mul(daylight)
-  const caustic = causticWeb(point.xz.mul(frequency), time).mul(shallow).mul(sun).mul(mix(float(0.55), float(1), ripple)).mul(gain)
+  const caustic = causticWeb(shadeAt(point).xz.mul(frequency), time).mul(shallow).mul(sun).mul(mix(float(0.55), float(1), ripple)).mul(gain)
   const contact = mix(float(CONTACT_FLOOR), float(1), smoothstep(0.02, CONTACT_DEPTH, depth))
   // The riverbed already supplies a damp margin. A second contact shadow
   // on the water sheet would trace its polygon boundary in dark ink.
