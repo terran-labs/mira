@@ -54,6 +54,8 @@ function bank(degrees: number) {
     materialize.fixedUpdate(FIXED_DT)
     step(slot.current)
     materialize.postPhysics()
+    // Boot reach is sampled in the rendered truck's frame after touchdown.
+    slot.current.update(FIXED_DT, 1)
     for (const s of systems) if (s !== slot.current) s.update?.(FIXED_DT, 1)
   }
   return { terrain, normal, step, stand, rey, swapper, materialize, presentation, dispose, frame, world }
@@ -138,17 +140,20 @@ describe('switching from Rey on a bank (#1313)', () => {
         // Cyber and cross-slope arrivals use the ordinary switch without a climb.
         const climb = next instanceof Omega && heading !== 0
         if (climb) expect(next.boarding).toBe(true)
-        let travel = 0, climbing = 0
+        let travel = 0, reachedCab = false
         for (let i = 0; i < 6 / FIXED_DT; i++) {
           b.frame()
           const p = next.body.translation()
           travel = Math.max(travel, Math.hypot(p.x - start.x, p.z - start.z))
-          if (next instanceof Omega && next.boarding && next.wheelsGrounded) climbing++
+          if (next instanceof Omega && next.boarding && next.wheelsGrounded) {
+            const hips = next.object.worldToLocal(b.rey.rig.object.getWorldPosition(new T.Vector3()))
+            if (Math.abs(hips.x) < .8 && hips.y > 0) reachedCab = true
+          }
         }
         expect(travel, `trunk=${trunk}, heading=${heading}`).toBeLessThan(.25)
         if (climb) {
           // A cancelled transfer also clears boarding, but skips the climb itself.
-          expect(climbing * FIXED_DT).toBeGreaterThan(1)
+          expect(reachedCab).toBe(true)
           expect(next.boarding).toBe(false)
         }
         expect(next.wheelsGrounded).toBe(next.getWaterWheels().length)
