@@ -31,7 +31,11 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
       expect(m.legs.every(leg => leg.still)).toBe(true)
     }
     const dusk = group.cycle + plans.campRest!.arrive - group.phase
-    for (const before of [130, 110, 120, 150, 140, 100, 90, 75, 60, 45, 30, 15]) {
+    // A long visit includes the previous foraging leg. A late walker
+    // could get trapped outside the waiting group for the entire evening.
+    const joins = [130, 110, 120, 150, 140, 100, 90, 75, 60, 45, 30, 15]
+    if ([58, 91, 2, 13, 16, 526290].includes(seed)) joins.push(200, 300, 450, 600, 750, 900, 1000)
+    for (const before of joins) {
       const family = new Residents(plans, sampler, data.size)
       try {
         const dt = .25
