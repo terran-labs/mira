@@ -116,10 +116,15 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   const precompile = {
     precompileMeshes: warm, precompileQualityMeshes: warm,
     prepareCoveredDraw() {
-      if (!caller.done && nearChime(game, place, size)) caller.now()
+      if (!caller.done && nearChime(game, place, size)) {
+        caller.now()
+        // Use the frames between discovery passes too. The covered hook
+        // finishes any remaining work before the first playable frame.
+        void bodies.sliced()
+      }
     },
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
-      if (caller.done && !bodies.done) await bodies.covered(yieldFrame, 'Building the Chime tribe', 2)
+      if (caller.done && !bodies.done) await bodies.covered(yieldFrame, 'Building the Chime tribe')
     },
     dispose() {},
   }
