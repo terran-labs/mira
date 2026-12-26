@@ -9,6 +9,7 @@ export interface SpotlightResult {
   label: string
   detail: string
   keywords?: string
+  match?(query: string): boolean
   control?: HTMLElement
   activate(): void
   confirm?(signal: AbortSignal): Promise<(() => void) | undefined>
@@ -31,13 +32,14 @@ const GROUPS = { place: 'In this world', setting: 'Settings', saved: 'Saved worl
 /** Found on this device, so a public search's answer never redraws them. */
 const local = (kind: SpotlightResult['kind']) => kind === 'place' || kind === 'setting'
 
-export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | 'detail' | 'keywords'>>(
+export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | 'detail' | 'keywords' | 'match'>>(
   items: readonly T[], query: string,
 ): T[] {
   const phrase = foldPublicSearch(query)
   const words = phrase.match(/[\p{L}\p{N}]+/gu)
   if (!words) return []
   const ranked = items.flatMap(item => {
+    if (item.match && !item.match(query)) return []
     const label = foldPublicSearch(item.label)
     const labelWords: string[] = label.match(/[\p{L}\p{N}]+/gu) ?? []
     const text = foldPublicSearch(`${item.label} ${item.detail} ${item.keywords ?? ''}`)

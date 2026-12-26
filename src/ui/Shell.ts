@@ -13,8 +13,8 @@ import { clipSearchResults } from './panelGlass'
 import { liquidSelected } from './glassMaterial'
 import { CREATOR_KEY_EVENT } from '../core/creatorKey'
 import { VEHICLE_ACCESS_EVENT } from '../vehicles/available'
-import { PORTAL_OPENED } from './creatorKeyRow'
-import { bindPortalHeading, openPortal } from './creatorReveal'
+import { PORTAL_OPENED, PORTAL_TITLE } from './creatorKeyRow'
+import { bindPortalHeading, matchesPortalSearch, openPortal, PORTAL_SEARCH_DETAIL, PORTAL_SEARCH_ID, PORTAL_SEARCH_KEYWORDS } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
 import { cancelStartupPlayRequest, recordEntryStep, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
 import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicate } from '../core/diagnosticShaders'
@@ -492,6 +492,8 @@ export class Shell implements System {
   private readonly lobbySpotlight: LobbySpotlight
   /** Search is open over a world: driving is held until it closes (openSearch). */
   private searchInPlay = false
+  /** Dimensional portal is open over a world: driving and panels are held until it closes (#1367). */
+  private portalInPlay = false
   private logoStudyEscape?: (event: KeyboardEvent) => boolean
   /** The presentation-mode switch field; its input is the switch. */
   private readonly presentationToggle: HTMLLabelElement
@@ -783,6 +785,13 @@ export class Shell implements System {
         again.addEventListener('click', () => { this.tips.forget(); this.inspector.setStatus('Tips will show again for each vehicle.') })
         row.append(again); return row
       },
+      searchActions: [{
+        id: PORTAL_SEARCH_ID,
+        label: PORTAL_TITLE,
+        detail: PORTAL_SEARCH_DETAIL,
+        match: matchesPortalSearch,
+        activate: () => this.openPortalFromSearch(),
+      }],
       // A new player: Game open on a desktop; touch screens and compact desktops start from the list.
       startOpen: this.touch.layout || this.mqCoarse.matches || this.mqCompact.matches ? [] : ['game'],
       startClosed: true,
@@ -944,12 +953,12 @@ export class Shell implements System {
         if (this.searchInPlay) {
           // Back to the world as after the guide: driving resumes on the next press, nothing held over.
           this.searchInPlay = false
-          this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen || this.exitAsking || this._livePhotoOpen
+          this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen || this.exitAsking || this._livePhotoOpen || Boolean(this.portalInPlay)
           this.touch.enabled = !this.game.input.suspended
           this.syncPanels()
         }
       },
-      settings: () => this.lobbySettings.spotlightSettings(),
+      settings: () => [...this.lobbySettings.spotlightSettings(), this.portalSpotlightResult()],
       placeholder: () => this.playing ? 'Creatures, places, settings' : 'Settings, worlds, players',
       places: query => this.placeResults(query),
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
@@ -1512,8 +1521,54 @@ export class Shell implements System {
   private readonly playWelcome: Welcome
   private readonly updatesSheet: LobbySheet
   private get lobbySheets(): LobbySheet[] { return [this.aboutSheet, this.keepSheet, this.updatesSheet] }
+  /** Universal Search entry that opens the Dimensional portal from Lobby or in-world Search (#1367). */
+  private portalSpotlightResult(): SpotlightResult {
+    return {
+      kind: 'setting',
+      id: PORTAL_SEARCH_ID,
+      label: PORTAL_TITLE,
+      detail: PORTAL_SEARCH_DETAIL,
+      keywords: PORTAL_SEARCH_KEYWORDS,
+      match: matchesPortalSearch,
+      activate: () => this.openPortalFromSearch(),
+    }
+  }
+  /** Open the Dimensional portal from Lobby or in-world Search, suspending in-play controls while open (#1367). */
+  private openPortalFromSearch(): void {
+    const inPlay = this.playing
+    openPortal(this.element, this.abort.signal, {
+      onBeforeOpen: () => {
+        this.closeOpenPanelsForPortal()
+        if (inPlay) {
+          this.portalInPlay = true
+          this.touchPanels = false
+          this.cancelActions?.()
+          this.skyTooltip?.hide()
+          this.releaseCursor()
+          this.game.input.releaseHeld()
+          this.game.input.suspended = true
+          this.game.input.poll()
+          this.touch.enabled = false
+          this.syncThrottleBlock()
+          this.syncPanels()
+        }
+      },
+      onClose: () => {
+        if (this.portalInPlay) {
+          this.portalInPlay = false
+          this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen || this.exitAsking || this._livePhotoOpen || this.searchInPlay
+          this.touch.enabled = !this.game.input.suspended
+          this.syncThrottleBlock()
+          this.syncPanels()
+        }
+        this.mobileNudge?.sync()
+      },
+    })
+  }
   /** Close Settings, sheets, and any open lobby panels when the Dimensional portal opens. */
   private closeOpenPanelsForPortal(): void {
+    this.lobbySpotlight?.close(false)
+    this.inspector.clearSearch()
     this.lobbySettings.close(false, true)
     for (const sheet of this.lobbySheets) sheet.close(false)
     if (this.twinChooser?.open) this.closeTwinChooser(false)
@@ -2598,8 +2653,9 @@ export class Shell implements System {
   private colorPaletteWasLocked = false
 
   private syncThrottleBlock(): void {
-    if (this.qualityVeil || this.vehicleSwitcher?.open || this.colorPalette?.isOpen || this.playerPanel?.dialog.open) this.skyTooltip?.hide()
-    if (this.game?.input) this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open
+    const blocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open || this.portalInPlay
+    if (blocked) this.skyTooltip?.hide()
+    if (this.game?.input) this.game.input.throttleBlocked = blocked
   }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
   private queuedPost?: { label: string; apply: () => void; onShadingTimeout?: () => void }
@@ -2907,7 +2963,7 @@ export class Shell implements System {
    * cursor, and the panels would then stand over the game for good (#972).
    */
   private get panelsWanted(): boolean {
-    if (!this.started || this.menuVisible || this._livePhotoOpen) return false
+    if (!this.started || this.menuVisible || this._livePhotoOpen || this.portalInPlay) return false
     if (!this.capturesCursor || this.touch.layout) return this.touchPanels && !this.drivingView
     // While the cursor is being asked for, closed panels wait for the answer instead of flashing open.
     return !this.drivingView && (this.inspector.open || this.touchPanels || !this.cursorPending)
@@ -3074,7 +3130,7 @@ export class Shell implements System {
     this.element.querySelector<HTMLElement>('.pause-actions')!.hidden = !user
     if (!user) { this.pauseOrbit.reset(); this.reportSheet?.close(); this.shotReady = null; const hint = this.element.querySelector<HTMLElement>('.pause-shot-hint'); if (hint) hint.hidden = true }
     this.whisper(user)
-    this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking || this.aboutOpen || this._livePhotoOpen
+    this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking || this.aboutOpen || this._livePhotoOpen || Boolean(this.portalInPlay)
     if (user) {
       this.game.input.mouseFire = false
       veil.querySelector('.pause-how')!.textContent = this.touch.inUse ? 'Tap to resume' : 'Click to resume'

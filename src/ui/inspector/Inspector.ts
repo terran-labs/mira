@@ -221,10 +221,19 @@ export interface InspectorOptions {
   startOpen?: readonly string[]
   /** Controls a group ends with, built by the caller (Input's Show tips again). Null for none. */
   groupActions?(group: string): HTMLElement | null
+  /** Search-only actions offered when the sidebar search matches them (#1367). */
+  searchActions?: readonly InspectorSearchAction[]
   /** Start closed and parked, deferring the initial DOM build until first open or rebuild(). */
   startClosed?: boolean
   /** Defer building cards until rebuild(), open = true, or an explicit query while shown. */
   deferBuild?: boolean
+}
+export interface InspectorSearchAction {
+  readonly id: string
+  readonly label: string
+  readonly detail?: string
+  readonly match: (query: string) => boolean
+  readonly activate: () => void
 }
 /** One row's reset, as the inspector keeps it. */
 interface RowReset {
@@ -405,6 +414,9 @@ export class Inspector {
   private searchFrame = 0
   /** The words last searched, so a keystroke that changes nothing (a trailing space) does nothing. */
   private lastWords = ''
+  /** Search-only action list shown above matching cards when a search matches an action (#1367). */
+  private readonly searchActionsEl = document.createElement('div')
+  private matchedSearchActions: InspectorSearchAction[] = []
   /** Each row's and hand-built control's lower-case search text, built once (search). */
   private hay = new WeakMap<HTMLElement, string>()
   /** The number being typed into, if any, and how to finish it. */
@@ -517,6 +529,13 @@ export class Inspector {
     // slow on an iPhone). The work is the browser laying out the rows a search shows and hides,
     // so keystrokes inside one frame share one pass.
     // The first key searches at once; keys that follow within the same frame share one pass.
+    this.searchActionsEl.className = 'wi-search-actions wi-glass'
+    this.searchActionsEl.setAttribute('role', 'group')
+    this.searchActionsEl.setAttribute('aria-label', 'Search actions')
+    this.searchActionsEl.hidden = true
+    this.searchActionsEl.addEventListener('pointerdown', event => {
+      if (event.pointerType !== 'touch') event.preventDefault()
+    }, { signal })
     const searchInput = this.element.querySelector<HTMLInputElement>('.wi-search')!
     const syncSearch = () => {
       this.pendingQuery = searchInput.value
@@ -531,6 +550,24 @@ export class Inspector {
     searchInput.addEventListener('search', syncSearch, { signal })
     searchInput.addEventListener('blur', () => {
       if (searchInput.value !== this.pendingQuery) syncSearch()
+    }, { signal })
+    searchInput.addEventListener('keydown', event => {
+      if (event.isComposing || event.defaultPrevented || !this.matchedSearchActions.length) return
+      if (event.key === 'Enter' && !event.repeat) {
+        event.preventDefault()
+        this.activateSearchAction(this.matchedSearchActions[0]!)
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        this.searchActionsEl.querySelector<HTMLButtonElement>('.wi-search-action')?.focus()
+      }
+    }, { signal })
+    this.searchActionsEl.addEventListener('keydown', event => {
+      const buttons = [...this.searchActionsEl.querySelectorAll<HTMLButtonElement>('.wi-search-action')]
+      const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
+      if (at < 0 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
+      event.preventDefault(); event.stopPropagation()
+      if (event.key === 'ArrowUp' && at === 0) searchInput.focus()
+      else buttons[Math.min(buttons.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))]?.focus()
     }, { signal })
     window.addEventListener('keydown', event => {
       if (event.code === 'Escape' && event.target === searchInput && !event.isComposing && searchInput.value) {
@@ -2113,12 +2150,60 @@ export class Inspector {
     this.moving.delete(card); card.classList.remove('is-moving')
     card.querySelector<HTMLElement>('.wi-body')!.hidden = !card.classList.contains('is-open')
   }
+  clearSearch(): void {
+    const search = this.element.querySelector<HTMLInputElement>('.wi-search')
+    if (search) {
+      if (search.value) search.value = ''
+      search.blur()
+    }
+    this.pendingQuery = ''
+    if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 }
+    this.search('')
+  }
+  private activateSearchAction(action: InspectorSearchAction): void {
+    this.clearSearch()
+    action.activate()
+  }
+  private renderSearchActions(query: string): number {
+    const actions = query ? (this.options.searchActions ?? []).filter(action => action.match(query)) : []
+    this.matchedSearchActions = actions
+    if (!actions.length) {
+      this.searchActionsEl.hidden = true
+      this.searchActionsEl.replaceChildren()
+      return 0
+    }
+    if (!this.searchActionsEl.parentElement) {
+      this.element.querySelector('.wi-cards')?.before(this.searchActionsEl)
+    }
+    const buttons = actions.map(action => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'wi-search-action'
+      button.dataset.searchAction = action.id
+      const label = document.createElement('span')
+      label.className = 'wi-search-action-label'
+      label.textContent = action.label
+      button.append(label)
+      if (action.detail) {
+        const detail = document.createElement('small')
+        detail.className = 'wi-search-action-detail'
+        detail.textContent = action.detail
+        button.append(detail)
+      }
+      button.addEventListener('click', () => this.activateSearchAction(action))
+      return button
+    })
+    this.searchActionsEl.replaceChildren(...buttons)
+    this.searchActionsEl.hidden = false
+    return actions.length
+  }
   private search(query: string): void {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
     const key = words.join(' ')
     const active = words.length > 0
     if (key === this.lastWords && this.element.classList.contains('is-searching') === active) return
     this.lastWords = key
+    const actionHits = this.renderSearchActions(active ? query.trim() : '')
     // Toggle a dedicated class instead of `[hidden]` because WebKit invalidates `:has(... [hidden])` across the shell (~30 ms per row).
     const hide = (el: HTMLElement, hidden: boolean) => { if (el.classList.contains('is-search-hidden') !== hidden) el.classList.toggle('is-search-hidden', hidden) }
     const haystack = (el: HTMLElement, make: () => string) => { let text = this.hay.get(el); if (text === undefined) { text = make().toLowerCase(); this.hay.set(el, text) } return text }
@@ -2176,7 +2261,11 @@ export class Inspector {
         }
       }
     } finally { this.syncing = false }
-    this.say(words.length ? `${found} ${found === 1 ? 'setting' : 'settings'} found` : '')
+    this.say(words.length
+      ? (found > 0 ? `${found} ${found === 1 ? 'setting' : 'settings'} found`
+        : actionHits > 0 ? `${actionHits} ${actionHits === 1 ? 'action' : 'actions'} found`
+          : '0 settings found')
+      : '')
     this.syncSingle()
   }
   /** Feedback stays visible while the inspector suppresses transient game toasts. */
