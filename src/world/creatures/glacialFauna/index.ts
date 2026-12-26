@@ -1057,7 +1057,7 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
       (x, z) => ctx.sampler.heightAt(x, z))
     const caveCavern = findYetiHomeCavern(ctx.data)
     const caveSolids = ctx.game.world && caveCavern
-      ? interiorVillageSolids(ctx.game.world, caveCavern, ctx.data.size)
+      ? interiorVillageSolids(ctx.game.world, caveCavern, ctx.data.size, (x, z) => ctx.sampler.heightAt(x, z), ctx.data.seed)
       : null
     if (solids || caveSolids) {
       family.syncColliders = (player, movers) => {

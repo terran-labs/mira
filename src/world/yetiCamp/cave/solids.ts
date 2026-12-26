@@ -8,15 +8,20 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { residentsOn } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
-import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../../core/physics'
-import type { CavernPlacement } from '../../terrain/caves/cavernShape'
+import { GROUP_ALL, GROUP_TERRAIN, TIMBER_GROUPS, groups, RAPIER } from '../../../core/physics'
+import { FLOOR_LIFT, floorAt, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import type { TerrainStaticObstacle } from '../../Terrain'
+import { planApproachLamps } from './approachLamps'
 import { planInteriorVillage } from './layout'
+
+const UP = new Vector3(0, 1, 0)
 
 export function interiorVillageSolids(
   world: RAPIER.World,
   cavern: CavernPlacement,
   size: number,
+  heightAt?: (x: number, z: number) => number,
+  seed = 0,
 ) {
   const plan = planInteriorVillage(cavern)
   if (!plan) return null
@@ -25,21 +30,35 @@ export function interiorVillageSolids(
   const obstacles: TerrainStaticObstacle[] = []
   const pieces: { dx: number; dz: number; at: Vector3; collider: RAPIER.Collider; enabled: boolean }[] = []
 
-  const addCylinder = (wx: number, wy: number, wz: number, halfH: number, radius: number, round = 0) => {
+  const addCylinder = (
+    wx: number,
+    wy: number,
+    wz: number,
+    halfH: number,
+    radius: number,
+    round = 0,
+    rotation?: Quaternion,
+    recordObstacle = true,
+    collisionGroups = groups(GROUP_TERRAIN, GROUP_ALL),
+    friction = 0.55,
+  ) => {
     const dx = wx - hearthX, dz = wz - hearthZ
     const at = new Vector3(wx, wy + halfH, wz)
     const desc = round > 0
       ? RAPIER.ColliderDesc.roundCylinder(halfH, radius, round)
       : RAPIER.ColliderDesc.cylinder(halfH, radius)
-    const collider = world.createCollider(
-      desc
-        .setTranslation(at.x, at.y, at.z)
-        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-        .setFriction(0.55)
-        .setEnabled(false),
-    )
+    desc
+      .setTranslation(at.x, at.y, at.z)
+      .setCollisionGroups(collisionGroups)
+      .setFriction(friction)
+      .setRestitution(0)
+      .setEnabled(false)
+    if (rotation) desc.setRotation(rotation)
+    const collider = world.createCollider(desc)
     pieces.push({ dx, dz, at, collider, enabled: false })
-    obstacles.push({ x: wx, z: wz, radius: radius + round, topY: wy + 2 * halfH + round })
+    if (recordObstacle) {
+      obstacles.push({ x: wx, z: wz, radius: radius + round, topY: wy + 2 * halfH + round })
+    }
   }
 
   // Central interior stone hearth rim: low rounded rim matching the outdoor hearth feel.
@@ -50,10 +69,64 @@ export function interiorVillageSolids(
     addCylinder(hut.worldX, hut.worldY, hut.worldZ, 1.55 * hut.scale + hut.ledge / 2, hut.radius * (hut.ledge ? 1 : .92))
   }
 
-  // Flanking carved entrance & plaza totem lantern posts.
+  // Flanking carved entrance & plaza totem lantern posts (standing timber round cylinders).
+  const postBorder = 0.04
   for (const post of posts) {
-    addCylinder(post.worldX, post.worldY, post.worldZ, post.height * 0.45, post.radius)
+    const halfH = Math.max(0.1, post.height * 0.45 - postBorder)
+    const innerR = Math.max(0.05, post.radius - postBorder)
+    addCylinder(
+      post.worldX, post.worldY + postBorder, post.worldZ,
+      halfH, innerR, postBorder, undefined, true, TIMBER_GROUPS, 0.05,
+    )
   }
+
+  // Exterior snow-approach lamp posts: tilted standing-timber round cylinder + buried rounded stone shoulder (#1351).
+  const ground = heightAt ?? (() => floorAt(cavern, 0) + FLOOR_LIFT)
+  const axis = new Vector3()
+  for (const lamp of planApproachLamps(cavern, seed, ground)) {
+    const trunkLen = Math.hypot(lamp.leanX, lamp.height, lamp.leanZ)
+    const bury = 0.18
+    const trunkBorder = 0.03
+    const trunkInnerR = Math.max(0.04, lamp.postRadius - trunkBorder)
+    const trunkHalfH = Math.max(0.1, (trunkLen + bury) * 0.5 - trunkBorder)
+    axis.set(lamp.leanX, lamp.height, lamp.leanZ).normalize()
+    const tilt = (lamp.leanX !== 0 || lamp.leanZ !== 0)
+      ? new Quaternion().setFromUnitVectors(UP, axis)
+      : undefined
+    const mid = (trunkLen - bury) * 0.5
+    const tx = lamp.worldX + axis.x * mid
+    const ty = lamp.worldY + axis.y * mid
+    const tz = lamp.worldZ + axis.z * mid
+    addCylinder(
+      tx, ty - trunkHalfH, tz,
+      trunkHalfH, trunkInnerR, trunkBorder, tilt, false, TIMBER_GROUPS, 0.05,
+    )
+
+    // Bury the vertical flank of the stone cairn so tyres running over the base at full speed
+    // only meet a low rounded stone shoulder (matching the outdoor hearth rim in yetiCamp/solids.ts).
+    const cairnTop = Math.min(lamp.cairnHeight, 0.16)
+    const cairnBorder = Math.min(0.22, lamp.cairnRadius * 0.5)
+    const cairnHalfH = 0.06
+    const cairnInnerR = Math.max(0.05, lamp.cairnRadius - cairnBorder)
+    const cy = lamp.worldY + cairnTop - cairnHalfH - cairnBorder
+    addCylinder(
+      lamp.worldX, cy - cairnHalfH, lamp.worldZ,
+      cairnHalfH, cairnInnerR, cairnBorder, undefined, false, groups(GROUP_TERRAIN, GROUP_ALL), 0.35,
+    )
+
+    obstacles.push({
+      x: lamp.worldX,
+      z: lamp.worldZ,
+      radius: Math.max(lamp.cairnRadius, lamp.postRadius + Math.hypot(lamp.leanX, lamp.leanZ)),
+      topY: lamp.worldY + lamp.height,
+    })
+  }
+
+  // Activate colliders with generous margin around both interior hall and outermost approach lamps.
+  const reach = pieces.reduce(
+    (maxR, p) => Math.max(maxR, Math.abs(p.dx) + 28, Math.abs(p.dz) + 28),
+    56,
+  )
 
   let cx = hearthX, cz = hearthZ, pending = true
   const position = new Vector3(), rotation = new Quaternion(), at = new Vector3(), turn = new Quaternion()
@@ -96,7 +169,7 @@ export function interiorVillageSolids(
       const tx = nearestImage(hearthX, position.x, size)
       const tz = nearestImage(hearthZ, position.z, size)
       if (i === -1) { nextX = tx; nextZ = tz }
-      if (Math.abs(tx - position.x) > 56 || Math.abs(tz - position.z) > 56) continue
+      if (Math.abs(tx - position.x) > reach || Math.abs(tz - position.z) > reach) continue
       if (!arriving.length) { nextX = tx; nextZ = tz }
       arriving.push(body)
       if (!nearby.includes(body)) inspect = true
