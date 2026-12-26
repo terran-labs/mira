@@ -28,7 +28,7 @@ import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome, type ResidentSurvey } from './habitat'
 import { campRound, localRound } from './yetiRound'
-import { campPassage, reserveSeats } from './yetiPassage'
+import { campPassage, reserveSeats, seatFamily } from './yetiPassage'
 import { yetiCrowd } from './yetiCrowd'
 import { atFire, gatheringSites, nearbySites, type YetiGathering, type YetiPoint } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
@@ -78,6 +78,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
     for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
+      seatFamily(site, world.ground)
       round = campRound(yeti, site, data.size, undefined, original ? undefined : world.ground)
       if (round) { gathering = site; break }
       if (reachableByCar) local = site
@@ -90,6 +91,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
         if (!clearSite(site) || !accessible(site)) continue
         local ??= site
         if (!clearRound) continue
+        seatFamily(site, world.ground)
         round = campRound(yeti, site, data.size, undefined, world.ground)
         if (round) { gathering = site; break }
         if (++attempts === 2) break
@@ -114,6 +116,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       }
       if (!round && local) {
         gathering = { ...local, local: true }
+        seatFamily(gathering, world.ground)
         round = localRound(yeti, gathering, data.size)
       }
     }

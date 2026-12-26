@@ -1,6 +1,5 @@
 import { settlePose } from '../pose'
 import type { Resident } from './residents'
-import { YETI_FAMILY, YETI_RIDER } from './yetiSpecies'
 
 function walkSpeed({ member }: Resident) {
   let speed = 0
@@ -8,12 +7,17 @@ function walkSpeed({ member }: Resident) {
   return speed || member.spec.species.walk.speed * member.spec.scale
 }
 
+// Horizontal reach of the dressed near coat, in metres at the family's
+// actual scales. Include a swinging sleeve, and the carrier's whole transfer
+// from pack to snow. The route planner's radius describes the feet instead.
+const reach = [1.38, 1.4, .94, .64, 1.75, .59, .99, 1.4, 1.36, 1.33]
+export function coatRadius(index: number) {
+  return reach[index] + .025 // half of the five centimetres between coats
+}
+
 function walker(one: Resident) {
-  const { species, scale } = one.member.spec
   return {
-    // bodiesOverlap uses a rectangle of half-width .32 radius. Its corners
-    // can touch during a turn even when both centre discs are clear.
-    one, radius: Math.hypot(1, .32) * species.radius * scale,
+    one, radius: coatRadius(one.index),
     time: NaN, legs: one.member.legs, pace: walkSpeed(one),
     x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
     steerX: 0, steerZ: 0,
@@ -116,8 +120,6 @@ function move(w: Walker, others: Disc[], dt: number) {
 
 export function yetiCrowd(family: readonly Resident[]) {
   const walkers = family.map(walker)
-  const carrier = walkers.find(w => YETI_FAMILY[w.one.index].carries)
-  const baby = { x: 0, z: 0, oldX: 0, oldZ: 0, radius: YETI_RIDER.scale * YETI_RIDER.species.radius }
   const others: Disc[] = []
   let frame = NaN, previous = NaN
   return (one: Resident, shown: number) => {
@@ -138,14 +140,6 @@ export function yetiCrowd(family: readonly Resident[]) {
       if (b === w || (b.time !== shown && b.time !== previous)) continue
       if (dt > 0) steer(w, b, shown - b.time)
       others.push(b)
-    }
-    // The baby is independent once the carrier sets it on the snow.
-    if (carrier && !carrier.one.free && carrier !== w) {
-      const scale = carrier.one.member.spec.scale
-      baby.x = carrier.x + (.57 * carrier.hx - .95 * carrier.hz) * scale
-      baby.z = carrier.z + (.57 * carrier.hz + .95 * carrier.hx) * scale
-      baby.oldX = baby.x; baby.oldZ = baby.z
-      others.push(baby)
     }
     move(w, others, dt)
     plant(w, dt)
