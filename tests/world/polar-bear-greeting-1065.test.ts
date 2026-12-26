@@ -4,8 +4,8 @@ import { params, worldSeed } from '../../shared/params'
 import { roomSeconds } from '../../src/core/clock'
 import type { Game } from '../../src/core/Game'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
-import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
-import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
+import { planResidents, Residents, type Resident } from '../../src/world/creatures/glacialFauna/residents'
+import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
 import { setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -20,11 +20,27 @@ beforeAll(() => {
   sampler = new HeightSampler(data)
 })
 
+/**
+ * When a bear has settled into the longest stop of its round. The round is laid out around the plants, so a time
+ * written down for one layout finds the bear walking on the next. `lying` asks for a stop where it lies down.
+ */
+function longestStop(name: string, { plan, group, index, ground }: Resident, lying = false): number {
+  const { cycle } = plan.groups[group], pose = newCreaturePose(4), seat = { x: 0, z: 0, hx: 1, hz: 0 }
+  let when = 0, longest = 0
+  for (let t = 1_800_012_000; t < 1_800_012_000 + cycle; t += .5) {
+    const activity = creaturePose(plan, group, index, t, ground, pose)
+    if (pose.moving || pose[activity] < 1 || lying && activity !== 'rest') continue
+    const stay = creatureStanding(plan, group, index, t, seat)
+    if (stay > longest) { longest = stay; when = t }
+  }
+  if (!when) throw Error(`${name} never ${lying ? 'lies down' : 'settles'} at a stop in its whole round, so no driver can meet it there`)
+  return when
+}
+
 it('lets the cub untuck its paws for a visit and fold them back under it when it returns', () => {
   const family = new Residents(planResidents(data, sampler), sampler, data.size)
   const cub = family.bears.find(b => b.group === 0 && b.index === 1)!
-  // Replay the stop that sent the left hind paw across the ice in one frame.
-  const start = 1_800_012_884 - 8.3
+  const start = longestStop('Polar bear cub', cub, true)
   family.advance(cub, start, start, [], [])
   const car = { id: 1, x: cub.pose.x + 33.5, y: cub.pose.y, z: cub.pose.z }
   const people = [car]
@@ -50,14 +66,14 @@ it('lets the cub untuck its paws for a visit and fold them back under it when it
   family.dispose()
 })
 
-// A passing driver interrupts the mother at a stop. A circling driver can make
+// A passing driver interrupts each bear at a stop. A circling driver can make
 // a second pass before she finishes sitting back down. Use the same room times
 // and paths for both runs of a trial, with a fresh driver and no outstanding trip.
 const bearings = [
-  { name: 'Polar bear mother', group: 0, index: 0, pass: 1800012154, circle: 1800012265 },
-  { name: 'Polar bear cub', group: 0, index: 1, pass: 1800012371, circle: 1800012371 },
-  { name: 'Small polar bear cub', group: 0, index: 2, pass: 1800012081, circle: 1800012081 },
-  { name: 'Polar bear', group: 1, index: 0, pass: 1800012383, circle: 1800012383 },
+  { name: 'Polar bear mother', group: 0, index: 0 },
+  { name: 'Polar bear cub', group: 0, index: 1 },
+  { name: 'Small polar bear cub', group: 0, index: 2 },
+  { name: 'Polar bear', group: 1, index: 0 },
 ]
 
 it.each(['brake', 'pass', 'circle'] as const)('divides the fastest movement into smaller steps during a %s', mode => {
@@ -74,8 +90,7 @@ it.each(['brake', 'pass', 'circle'] as const)('divides the fastest movement into
     setWorldVehicles(() => people)
     family = createGlacialResidents({ game: view as unknown as Game, data, sampler, liquidHeightAt: () => 0 })
     const { update } = family
-    for (const bear of bearings) {
-      const { name, group, index } = bear
+    for (const { name, group, index } of bearings) {
       if (mode === 'brake' && index) continue
       const one = family.residents.bears.find(b => b.group === group && b.index === index)!
       const root = scene.getObjectByName(name)!
@@ -83,7 +98,7 @@ it.each(['brake', 'pass', 'circle'] as const)('divides the fastest movement into
       root.traverse(part => { if (!(part instanceof THREE.Mesh)) joints.push(part) })
       const last = joints.map(() => new THREE.Vector3()), here = new THREE.Vector3()
       // Include the four original approaches, then sample the rest of the round.
-      const times = mode === 'brake' ? [1800012078, 1800012200, 1800012600, 1800012800] : [bear[mode]]
+      const times = mode === 'brake' ? [1800012078, 1800012200, 1800012600, 1800012800] : [longestStop(name, one)]
       const cycle = one.plan.groups[group].cycle
       if (mode === 'brake') for (let i = 0; i < 36; i++) times.push(1800012900 + i * cycle / 36)
       const start = newCreaturePose(4)

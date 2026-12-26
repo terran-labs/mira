@@ -1,11 +1,13 @@
 /**
  * In This Build, drawn: a card for each entry of buildManifest.ts, with the owner's verdict and
  * note on it (sunFeedback.ts), and a bar that counts what has been reviewed and copies it all.
+ * What has just landed comes first, each card under a picture drawn on the spot (vignetteRenderer.ts).
  */
 import { type BuildAction, type BuildFeature, buildManifest, issueURL, playtestURL } from './buildManifest'
 import { FEEDBACK_KEY, VERDICTS, allMarkdown, cardMarkdown, feedbackEvent, loadFeedback, reviewedCount, saveFeedback, setNote, toggleVerdict } from './sunFeedback'
 import { specimenPrint } from './specimenPrint'
 import { sectionLink } from './routes'
+import type { VignetteFrame } from './vignetteRenderer'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag)
@@ -40,7 +42,7 @@ function post(body: unknown): void {
   } catch { /* never affects the page */ }
 }
 
-export function mountShowcase(query: URLSearchParams, portal: boolean) {
+export function mountShowcase(query: URLSearchParams, portal: boolean, signal: AbortSignal) {
   const cards = document.querySelector<HTMLElement>('.build-cards')!
   const store = (() => { try { return window.localStorage } catch { return null } })()
   const feedback = loadFeedback(store)
@@ -96,13 +98,22 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     return link
   }
 
-  for (const feature of buildManifest) {
+  const pictures: VignetteFrame[] = []
+  for (const [index, feature] of buildManifest.entries()) {
+    // The landed cards lead the page. The first one without a picture opens the older reviews.
+    if (index === 0 || !feature.vignette && buildManifest[index - 1].vignette) {
+      cards.append(el('h3', 'cards-title', feature.vignette ? 'Just landed' : 'Still in review'))
+    }
     const card = el('article', 'feature-card')
     card.dataset.feature = feature.id
     card.dataset.print = feature.print
     const art = el('div', 'specimen-print')
     art.setAttribute('aria-hidden', 'true')
     art.innerHTML = specimenPrint(feature.print)
+    if (feature.vignette) {
+      art.classList.add('vignette')
+      pictures.push({ id: feature.vignette, host: art })
+    }
     const info = el('div', 'feature-info')
     const meta = el('div', 'feature-meta')
     const badge = el('span', 'status-badge', feature.status)
@@ -179,11 +190,19 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     }
     paint()
 
-    info.append(meta, title, el('h4', '', 'What we’re working on'), el('p', '', feature.working), el('h4', '', 'What to look for'), look, actions, own)
+    if (feature.vignette) {
+      const review = el('details', 'review')
+      review.append(el('summary', '', 'What to look for, and your notes'), look, own)
+      info.append(meta, title, el('p', '', feature.working), actions, review)
+    } else info.append(meta, title, el('h4', '', 'What we’re working on'), el('p', '', feature.working), el('h4', '', 'What to look for'), look, actions, own)
     card.append(art, info)
     cards.append(card)
   }
   tally()
+  // The page is ready to read and use before the first picture is.
+  void import('./vignetteRenderer').then(({ drawVignettes }) => drawVignettes(pictures, signal)).catch(error => {
+    if (!signal.aborted) console.error('The card pictures could not be drawn.', error)
+  })
   // Another tab of the Sun may have changed it: nothing here reads the key again, so say which key it is for tools.
   cards.dataset.feedbackKey = FEEDBACK_KEY
 }
