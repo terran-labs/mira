@@ -70,8 +70,13 @@ export const createShoreBoulderMaterial = () => graniteMaterial()
 
 export type GraniteInstance = Omit<ShoreBoulder, 'form'> & { form: GraniteForm; erratic?: boolean }
 interface Level extends LodLevelMesh {
-  water: THREE.InstancedBufferAttribute
-  ground: THREE.InstancedBufferAttribute
+  /**
+   * What a stone carries besides its pose (`aStoneSite`): x and z of the ground's normal under it, the ground plane's
+   * distance, and its lake's level. One attribute for all of it: with `lodFade` and, at Cinematic and Ultra, the pose a
+   * frame ago, two came to nine vertex buffers, and WebGPU draws nothing from more than eight. Alpine's granite was gone
+   * there. three also lets meshes share a shader only up to eight, counting attributes, so interleaving is no way round.
+   */
+  site: THREE.InstancedBufferAttribute
 }
 
 interface Batch {
@@ -182,14 +187,12 @@ export class ShoreBoulders {
       batch.field = new LodField(kind === 1 ? COBBLE_LOD : BOULDER_LOD, count)
       for (const detail of kind === 1 ? [1, 0] : [3, 1, 0]) {
         const geo = buildShoreStoneGeometry(detail, kind, form, this.chips)
-        const water = new THREE.InstancedBufferAttribute(new Float32Array(count), 1)
-        const ground = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
-        geo.setAttribute('aStoneWaterY', water)
-        geo.setAttribute('aStoneGround', ground)
+        const site = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
+        geo.setAttribute('aStoneSite', site)
         const level = lodLevelMesh(geo, this.material, count, 'granite-' + (kind ? 'cobble' : form) + '-' + detail, { tinted: false, masked: this.masked })
         freezeMatrix(level.mesh)
         this.group.add(level.mesh)
-        levels.push({ ...level, water, ground })
+        levels.push({ ...level, site })
         yield
       }
       const { position } = levels[0].mesh.geometry.attributes
@@ -231,8 +234,7 @@ export class ShoreBoulders {
       const pose = this.matrix.copy(poses[0]).setPosition(s.x, s.y, s.z)
       for (const level of levels) {
         if (level.mesh.count > 0) continue
-        level.ground.setXYZW(0, p.x, p.y, p.z, p.w - p.x * s.x - p.z * s.z)
-        level.water.setX(0, s.waterY ?? 0)
+        level.site.setXYZW(0, p.x, p.z, p.w - p.x * s.x - p.z * s.z, s.waterY ?? 0)
         putLod(level, pose, null, LOD_FADE_SHOWN)
         this.upload(level)
       }
@@ -247,11 +249,9 @@ export class ShoreBoulders {
   /** Send the slots in use: a fan may have thousands of stones, but only a short prefix of each buffer is in reach. */
   private upload(level: Level): void {
     if (!uploadLod(level)) return
-    for (const attribute of [level.water, level.ground]) {
-      attribute.clearUpdateRanges()
-      attribute.addUpdateRange(0, level.mesh.count * attribute.itemSize)
-      attribute.needsUpdate = true
-    }
+    level.site.clearUpdateRanges()
+    level.site.addUpdateRange(0, level.mesh.count * 4)
+    level.site.needsUpdate = true
   }
 
   /** Each frame: choose again when the camera, the light or a setting moved, or while a stone changes level. */
@@ -307,8 +307,7 @@ export class ShoreBoulders {
         if (left < 1) matrix.scale(this.scale.setScalar(left))
         for (const leaving of this.masked && mix < 1 ? BOTH : ONE) {
           const to = levels[leaving ? field.from[i] : level], at = to.mesh.count
-          to.ground.setXYZW(at, p.x, p.y, p.z, p.w - p.x * x - p.z * z)
-          to.water.setX(at, s.waterY ?? 0)
+          to.site.setXYZW(at, p.x, p.z, p.w - p.x * x - p.z * z, s.waterY ?? 0)
           putLod(to, matrix, null, lodFadeValue(mix, leaving))
         }
       }
