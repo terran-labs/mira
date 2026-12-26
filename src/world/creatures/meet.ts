@@ -90,7 +90,7 @@ export interface MeetCamp {
 /** Another of an animal's family: where it is, and for a family that is met as one the way it faces and its height, metres. */
 export interface Relative { x: number; z: number; y?: number; hx?: number; hz?: number; tall?: number }
 /** Where one animal is, and the way it faces: a unit vector over the ground. */
-export interface Whereabouts extends Place {
+interface Found extends Place {
   hx: number; hz: number
   /** How long it is, or how wide the pair it stands for, metres, where that asks for a lens further off than its height does. */
   long?: number
@@ -116,20 +116,26 @@ export interface Whereabouts extends Place {
    */
   company?: number
   /**
-   * The names of others a link may meet in its place, in the order they are tried, where it has no lens or is without its `company`:
-   * another of its family, or another family of its kind. Each answers `whereabouts` by that name.
-   */
-  instead?: readonly string[]
-  /**
    * For one that swims below and comes up: the room time at which it next shows, here. This is then where it comes up and not where
    * it is, and `y` is the water there. Nobody asks where it goes next, so the lens waits for it here, and may stand over the water.
    */
   shows?: number
-  /** Where its herd lives and never leaves, for one with others to be met `instead`: the places round it are given out by this (`herdSeats`). */
-  lives?: { x: number; z: number }
   /** Its family's own ground, worked out only when a start is looked for. */
   about?(): MeetAbout
 }
+/** One that is met by itself or with its family. */
+interface Met { instead?: undefined; lives?: undefined }
+/** One that may have no room beside it, with others to be met in its place. Whoever names those says where its herd lives, or this does not typecheck. */
+interface OneOfMany {
+  /**
+   * The names of others a link may meet in its place, in the order they are tried, where it has no lens or is without its `company`:
+   * another of its family, or another family of its kind. Each answers `whereabouts` by that name.
+   */
+  instead: readonly string[] | undefined
+  /** Where its herd lives and never leaves. The places round it are given out by this (`herdSeats`): without it two friends could get one. */
+  lives: { x: number; z: number }
+}
+export type Whereabouts = Found & (Met | OneOfMany)
 
 /** What a start beside a family has to know of it. */
 export interface MeetAbout {
@@ -1267,9 +1273,9 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const turned = pose ? worstOff(Math.atan2(near(pose.x - near(met.x)), near(pose.z - near(met.z))), seen) : Infinity
     return { name, met, spot, its, crowd, clear: !crowd || !!apart, worth, turned, row: row?.length ? row.slice(1) : undefined }
   }
-  type Found = ReturnType<typeof find> extends Generator<unknown, infer One> ? One : never
+  type Tried = ReturnType<typeof find> extends Generator<unknown, infer One> ? One : never
   /** The first of `some` that is worth `enough`, or else the best of them and of `best`. */
-  const bestOf = function* (some: readonly string[], enough: number, best?: Found): Generator<SliceStep, Found | undefined> {
+  const bestOf = function* (some: readonly string[], enough: number, best?: Tried): Generator<SliceStep, Tried | undefined> {
     for (const name of some) {
       if (best && best.worth >= enough) break
       const met = name === animal ? first : ask(now + MEET_LATER, name), tried = met && (yield* find(name, met, name === animal ? about : ask(now, name)?.about?.()))
@@ -1277,7 +1283,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     }
     return best
   }
-  let best: Found
+  let best: Tried
   if (first.instead) {
     const joined = others.length ? names.filter(name => {
       const at = ask(now, name)
