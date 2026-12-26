@@ -24,6 +24,7 @@ import { hash2, pperlin, smoothstep, subSeed } from './noise'
 import { zoneTop } from './elevationZones'
 import { freshwaterLakesOf } from './forestLayout'
 import { nearCavern } from './caves/cavernLayout'
+import { distanceToPolylineCapped } from './raster'
 
 export const FOREST_KIND = { open: 0, redwood: 1, firHemlock: 2, pine: 3, aspen: 4, bank: 5, treeline: 6 } as const
 export type ForestKind = typeof FOREST_KIND[keyof typeof FOREST_KIND]
@@ -283,6 +284,7 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
     let iz = Math.floor((wrapCoord(z, size) + half) / g) % n; if (iz < 0) iz += n
     return iz * n + ix
   }
+  const smallTarns: { x: number; z: number; elevation: number; radius: number }[] = []
   for (const lake of freshwaterLakesOf(data)) {
     const span = Math.ceil(lake.radius / g) + 1
     const cx = Math.floor((lake.x + half) / g), cz = Math.floor((lake.z + half) / g)
@@ -294,11 +296,9 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
       const c = cellOf(x, z)
       if (h[c] < lake.elevation - 0.2) { dist[c] = 0; level[c] = lake.elevation; marked = true }
     }
-    // Small alpine tarns (radius < KIND_CELL) can sit between 16 m cell centres: mark their own cell.
-    if (!marked) {
-      const c = cellOf(lake.x, lake.z)
-      if (dist[c] > 0) { dist[c] = 0; level[c] = lake.elevation }
-    }
+    // Keep the shared dist[] grid identical for redwoods/pines/woods; track small tarns
+    // separately so aspen clones still cluster around narrow alpine pools (#1324).
+    if (!marked) smallTarns.push(lake)
   }
   for (const river of data.lava.rivers) {
     const pts = river.points
@@ -394,9 +394,18 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
     // Aspen clones belong around genuine water (lakeshores, tarns, riverbanks, streams),
     // never on dry hilltops or dry road ends (#1324). Keep clone centres on dry bank ground
     // (dist[c] > 0) at water-level elevation (not far below perched tarns or atop cliffs).
-    if (dist[c] > 0 && dist[c] < 1e8 && y > 0.5) {
-      const nearWater = 1 - smoothstep(22, 92, dist[c])
-      const bankRise = smoothstep(-3, 0.5, rise) * (1 - smoothstep(14, 28, rise))
+    let aspenDist = dist[c]
+    let aspenRise = rise
+    for (let ti = 0; ti < smallTarns.length; ti++) {
+      const tarn = smallTarns[ti]
+      const ox = wrapDelta(tarn.x, x, size), oz = wrapDelta(tarn.z, z, size)
+      const d = Math.sqrt(ox * ox + oz * oz) - tarn.radius
+      if (d <= 0) { aspenDist = 0; break }
+      if (d < aspenDist) { aspenDist = d; aspenRise = y - tarn.elevation }
+    }
+    if (aspenDist > 0 && aspenDist < 1e8 && y > 0.5) {
+      const nearWater = 1 - smoothstep(22, 92, aspenDist)
+      const bankRise = smoothstep(-3, 0.5, aspenRise) * (1 - smoothstep(14, 28, aspenRise))
       aspen[c] = clamp01(nearWater * bankRise * (0.45 + 0.55 * even[c]) * (1 - smoothstep(0.24, 0.36, e))
         * (0.75 + 0.25 * sunny - 0.2 * shady) * (0.85 + 0.3 * patch))
     }
@@ -490,12 +499,6 @@ function chooseSites(data: TerrainData, kinds: ForestKinds): void {
   }
   // Prospects for aspen clones: clustered on dry banks around water, clear of roads, road ends,
   // and ramp launch/landing corridors (#1324).
-  const res = data.resolution, invCell = 1 / data.cell
-  const roadDistAt = (x: number, z: number): number => {
-    const ix = Math.max(0, Math.min(res - 1, Math.round((wrapCoord(x, size) + half) * invCell)))
-    const iz = Math.max(0, Math.min(res - 1, Math.round((wrapCoord(z, size) + half) * invCell)))
-    return data.roadDist[iz * res + ix]
-  }
   const openRoadEnds: { x: number; z: number; dx: number; dz: number; ramp: boolean }[] = []
   for (const road of data.roads) {
     if (road.closed || road.points.length < 2) continue
@@ -513,7 +516,10 @@ function chooseSites(data: TerrainData, kinds: ForestKinds): void {
     let iz = Math.floor((wrapCoord(z, size) + half) / g) % n; if (iz < 0) iz += n
     // Keep the clone centre on genuinely dry riparian bank ground, never an underwater cell.
     if (kinds.aspen[iz * n + ix] <= 0.04) return 0
-    if (roadDistAt(x, z) < 28) return 0
+    for (let i = 0; i < data.roads.length; i++) {
+      const road = data.roads[i]
+      if (distanceToPolylineCapped(road.points, road.closed, x, z, 28) < 28) return 0
+    }
     for (let i = 0; i < openRoadEnds.length; i++) {
       const e = openRoadEnds[i]
       const dx = wrapDelta(e.x, x, size), dz = wrapDelta(e.z, z, size)
