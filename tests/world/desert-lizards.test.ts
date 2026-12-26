@@ -1,5 +1,9 @@
 import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { qualityProfile } from '../../src/core/quality'
+import { wildlifeHorn } from '../../src/world/creatureSounds'
+import { setDayClock } from '../../src/world/sky/dayCycle'
 import { drain } from '../../src/core/sliced'
 import type { Game } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
@@ -17,7 +21,7 @@ const games=schedule(5)
 const site={x:0,y:1,z:0,dx:1,dz:0,seed:5,shore:true}
 
 describe('Desert lizards',()=>{
-  it('plans both habitats and never constructs lizard materials on other planets',()=>{
+  it.each([1,2])('plans both habitats and keeps the feet and tail above water on profile %i',profile=>{
     const settings=settingsForRecipe(PLANETS.find(p=>p.id==='desert')!)
     const data=sharedTerrain(856324,settings), sampler=new HeightSampler(data)
     const ctx={data,sampler,...faunaGround(sampler,0),liquidHeightAt:()=>0}
@@ -31,17 +35,42 @@ describe('Desert lizards',()=>{
     }
     const before=wildlifeSourceCount(), scene=new T.Scene(), camera=new T.PerspectiveCamera()
     camera.position.set(sites[0].x,sites[0].y+1,sites[0].z)
+    const prior=qualityProfile.value
+    params.set(qualityProfile.def.id,profile)
+    let clock=60
+    setDayClock(()=>clock)
     const h=drain(LIZARDS.create({...ctx,game:{scene,camera} as Game}))
     try {
       expect(wildlifeSourceCount()).toBeGreaterThan(before)
       scene.updateMatrixWorld(true)
       const top=scene.getObjectByName('Desert Lizards')!
       console.info('Triangles per lizard',top.userData.fauna.batch.triangles.map((n:number)=>n/8))
+      const { animals }=top.userData.fauna.groups[0]
+      const {root,rig}=animals[0]
+      wildlifeHorn(sites[0])
+      clock+=.8
+      h.update(.8)
+      expect(animals.every((a:{p:{speed:number}})=>a.p.speed>0)).toBe(true)
+      const height=(name:string)=>root.getObjectByName(name).getWorldPosition(new T.Vector3()).y-root.position.y
+      root.visible=true
+      for (const phase of [0,Math.PI]) {
+        rig.pose({...newPose(),wet:true,pitch:1.04,run:1,phase})
+        scene.updateMatrixWorld(true)
+        const planted=phase ? 'left' : 'right'
+        expect(height(planted+' hind paw')).toBeCloseTo(0,3)
+        expect(height((phase ? 'right' : 'left')+' hind paw')).toBeGreaterThan(0)
+        expect(height('left fore paw')).toBeGreaterThan(height('hips'))
+        expect(height('whip 6')).toBeGreaterThan(0)
+      }
       top.traverse(o=>{
         expect(o.matrixWorld.elements.every(Number.isFinite)).toBe(true)
         if (o instanceof T.SkinnedMesh) expect(o.geometry.attributes.position.array.every(Number.isFinite)).toBe(true)
       })
-    } finally { h.dispose() }
+    } finally {
+      h.dispose()
+      setDayClock(()=>Date.now()/1000)
+      params.set(qualityProfile.def.id,prior)
+    }
     expect(wildlifeSourceCount()).toBe(before)
     expect(scene.children).toHaveLength(0)
   })

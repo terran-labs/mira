@@ -106,18 +106,20 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
   }
   const fixed=count
   function draw(m:Match,animals:{root:T.Group;rig:{jaw:T.Group}}[],away:boolean) {
-    const runner=animals[m.runner], carry=!away && m.game==='chase' && runner.root.visible
+    const runner=animals[m.runner]
+    const picked=m.game==='huddle' && m.leg>.72 && m.leg<1
+    const carry=!away && (m.game==='chase' || picked) && runner.root.visible
     group.visible ||= carry
     if (!group.visible) return
     count=fixed
     const bowling=m.game==='bowling', reset=bowling ? ease((m.bowl-3.64)*1.84) : 1
     for (const [i,p] of m.pins.entries()) {
-      const row=Math.floor((Math.sqrt(8*(i-1)+1)-1)/2)
       if (!i) {
         const u=p.u+(-1.55-p.u)*reset,v=p.v+(-2.025-p.v)*reset
         rock(u,v,.124+.15*Math.sin(reset*Math.PI),p.r,jade)
         continue
       }
+      const row=Math.floor((Math.sqrt(8*(i-1)+1)-1)/2)
       const u=p.u+(.91+row*.19-p.u)*reset
       const v=p.v+(-2+.219*(i-1-row*(row+1)/2-row*.5)-p.v)*reset
       const t=p.hit<0 ? 0 : Math.max(0,m.bowl-1.22-p.hit)
@@ -132,8 +134,15 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
       rock(a.u,a.v,a.height,.083,m.side>0 ? jade : coral)
     }
     if (m.game==='grid') {
+      const turn=Math.floor((m.t-40)/1.62)
+      if (!away && m.placed===turn && turn<m.book.turns.length) {
+        const player=animals[turn%2]
+        player.rig.jaw.getWorldPosition(point)
+        field.worldToLocal(point)
+        put(point.x,point.y,point.z,.106,.053,.091,turn%2 ? quartz : basalt)
+      }
       const sweep=ease((m.t-56.7)/.87)
-      for (let i=0;i<m.placed;i++) {
+      for (let i=0;sweep<1 && i<m.placed;i++) {
         const {u,v}=square(m.book.turns[i])
         const x=u+(i%2 ? 1 : -1)*sweep
         put(x,sand(x,v)+.054,v,.137*(1-sweep),.071,.129*(1-sweep),i%2 ? quartz : basalt,.07,i)

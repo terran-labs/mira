@@ -125,7 +125,7 @@ export function play(s:ReturnType<typeof schedule>,seconds:number) {
   const draw=done && !book.result
   const joy=t<18 ? leg>=3.26 && leg<4.52 : t<28 ? bowl>=1.96 && bowl<3.4
     : t<40 ? flight>1.81 && flight<2.6 : t<58 && done && !draw && clock<book.turns.length+1.6
-  const sound=game==='bowling' && bowl>=1.93 && bowl<2.14 ? CREATURE_SOUND_CLATTER
+  const sound=game==='bowling' && pins[0].hit>=0 && rollTime-pins[0].hit<.18 ? CREATURE_SOUND_CLATTER
     : joy ? CREATURE_SOUND_GIGGLE : 0
   const moves=Array.from({length:4},(_,i)=>{
     const rank=(4+i-runner)%4
@@ -134,15 +134,17 @@ export function play(s:ReturnType<typeof schedule>,seconds:number) {
     if (t<18) {
       if (chase) {
         const f=(leg-1)/2.15
-        const spacing=Math.min(1,f*11,(1-f)*12)
-        race(m,lap*f-rank*1.05*spacing,lap/2.15,(rank%2 ? .26 : -.25)*spacing)
+        // The closest chaser reaches the runner. The other two keep their lanes.
+        const spacing=Math.min(1,f*11), catchUp=ease((f-.84)/.16)
+        race(m,lap*f-rank*(1.05-.57*catchUp)*spacing,lap/2.15,
+          (rank%2 ? .24 : -.24)*spacing*(1-.66*catchUp))
         if (f<.04) blend(m,ring(i,i===runner ? .36 : .63),f*25)
       } else if (leg<1) {
         if (!rank) Object.assign(m,ring(i,.63-.27*ease(leg*2)))
         m.nod=-Math.sin(Math.PI*leg)
       } else if (leg<3.48) {
         const close=sit(0,0,Math.PI*.5)
-        race(close,lap-.11-rank*.38,0,(rank%2 ? .21 : -.21))
+        race(close,lap-rank*.48,0,(rank%2 ? .082 : -.082))
         blend(m,close,(leg-3.15)/.33)
       }
     } else if (game==='bowling') {
@@ -151,10 +153,15 @@ export function play(s:ReturnType<typeof schedule>,seconds:number) {
       Object.assign(m,player ? sit(-1.93-wind*.22,-2,0) : sit(-.68+i*.54,-1.14,-1.1))
       if (player) { m.nod=wind; m.tilt=-wind*.24 }
       else m.look=-angleDiff(Math.atan2(-.86,pins[0].u-m.u)-m.heading)*.55
+      if (i<2) blend(m,ring(i),Math.min(bowl,5-bowl)*1.9)
     } else if (game==='toss') {
       Object.assign(m,i<2 ? sit(i ? 1.93 : -1.93,2,i ? Math.PI : 0) : sit((i-2.5)*1.4,1.19,1.59))
       m.nod=flight<.74 && (i===0 ? -1 : 1)===side ? -Math.sin(flight*6) : Math.sin(clamp((flight-.75)/1.05)*Math.PI)
       if (i>1) m.look=side*(.8-1.6*clamp((flight-.75)/1.05))
+      else if ((i ? 1 : -1)===side) {
+        m.u+=side*.16*Math.sin(Math.PI*clamp(flight/.75))
+        m.tilt=side*.16*Math.sin(flight*5)
+      }
     } else if (game==='grid') {
       Object.assign(m,i<2 ? sit(i ? 1.14 : -1.14,0,i ? Math.PI : 0) : sit(0,i===2 ? -1.02 : 1.02,i===2 ? Math.PI/2 : -Math.PI/2))
       if (!done && active%2===i) {

@@ -5,10 +5,13 @@ import { resolvedQualityProfile } from '../../../../core/quality'
 import { orTakenBack, type SliceStep } from '../../../../core/sliced'
 import { CREATURE_SOUND_SLAP, emitCreatureSound, onWildlifeHorn } from '../../../creatureSounds'
 import { markStaticCurveTree } from '../../../curve'
+import { lodHysteresis, lodViewFactor, wantedLevel } from '../../../lod/lodTransitions'
 import { worldPeople, worldVehicles } from '../../../people'
 import { dayNow } from '../../../sky/dayCycle'
 import { waterStep } from '../../../water/splash'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
+import { creatureRoom } from '../../events'
+import { guardBodies } from '../../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
@@ -55,7 +58,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     })
     const games=schedule(site.seed)
     let start=-Infinity, alarm=-Infinity, stop=-Infinity, near=false, last=-Infinity
-    let offset=0, sign=1
+    let lastSound=0, sign=1
+    const reaches=[0,0]
     const mark=()=>site
     const at=new T.Vector3()
     const hit:Strike=(x,y,z,side,yaw)=>{
@@ -75,6 +79,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       offsetZ=nearestImage(site.z,eye.z,size)-site.z
       const d=Math.hypot(site.x+offsetX-eye.x,site.z+offsetZ-eye.z,site.y-eye.y)
       const range=faunaRange.value
+      reaches[0]=(faunaDetail.value ? 6 : 4)*range
+      reaches[1]=16*range
+      const zoom=lodViewFactor(game.camera.fov)
       const shown=range>0 && d<(mobile ? 48 : 78)*range+24
       arena.group.visible=range>0 && d<42*range
       if (!shown && t>=last && t-last<.2) {
@@ -88,7 +95,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       // Freeze the current move for one curious beat. Catch up smoothly
       // with the room clock so no visitor can shift the next game.
       const age=t-start
-      offset=Math.max(0,Math.min(age,1.1,(3.3-age)*.5))
+      const offset=creatureRoom() ? 0 : Math.max(0,Math.min(age,1.1,(3.3-age)*.5))
       const clock=t-offset
       const match=play(games,clock)
       if ((visitor.rush || alarm>stop) && t>=stop) {
@@ -97,8 +104,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       }
       const hiding=t<stop
       const audible=t>last && t-last<.2 && !hiding
-      if (audible && match.sound && play(games,last-offset).sound!==match.sound)
+      if (audible && match.sound && lastSound!==match.sound)
         emitCreatureSound(match.sound,site.x,site.y,site.z)
+      lastSound=match.sound
       for (const [i,a] of animals.entries()) {
         const {root,rig,p}=a
         const move=match.moves[i]
@@ -109,7 +117,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         const dist=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
         root.visible=shown && dist<(mobile ? 48 : 78)*range
         if (!root.visible) continue
-        root.userData.level=dist<(faunaDetail.value ? 6 : 4)*range ? 0 : dist<16*range ? 1 : 2
+        root.userData.level=wantedLevel(dist*zoom,reaches,root.userData.level ?? -1,lodHysteresis.value)
         root.position.set(x,p.y+(p.wet ? 0 : drawn(p.x,p.z)-ground(p.x,p.z)),z)
         root.rotation.y=p.yaw
         rig.pose(p)
@@ -123,11 +131,21 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const groups:ReturnType<typeof group>[]=[]
   for (const site of sites) { groups.push(group(site)); yield }
   yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,drawn)
+  // The run is their first defence. The same field as the tortoises
+  // covers a shot or a driver faster than the sprint.
+  const first=groups[0].animals[0]
+  const bounds=batch.fitEllipsoid(first.root,[0,1,2,3].flatMap(q=>[true,false].map(wet=>()=>{
+    first.rig.pose({...newPose(),wet,run:1,pitch:wet ? 1.04 : .09,phase:q*Math.PI*.5})
+  })),.02)!
+  const residents=groups.flatMap(g=>g.animals.map(a=>({root:a.root,bounds})))
+  const guards=guardBodies(game,residents,size,mobile)
+  drop.push(guards.dispose)
   markStaticCurveTree(top)
   function* warm() {
     if (disposed) return
     yield* batch.warmMeshes(game.camera)
     yield* groups[0].arena.warm()
+    yield* guards.warm()
   }
   const cover={precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){}}
   game.add?.(cover,'Desert lizards')
@@ -135,10 +153,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   let last=-Infinity, previous=-Infinity
   function update(seconds:number) {
     if (disposed) return
+    guards.finishWarm()
+    const dt=Number.isFinite(previous) && !game.isPaused ? Math.min(.1,Math.max(0,seconds-previous)) : 0
     if (last===-Infinity || (!game.isPaused && seconds!==previous)) last=dayNow()
     previous=seconds
     for (const g of groups) g.update(last)
     batch.sync()
+    guards.update(dt,seconds,worldVehicles(),top.position)
   }
   top.userData.fauna={groups,batch}
   update(0)
