@@ -12,6 +12,9 @@
  *  5. Active indoor Yeti residents inhabit the cavern hall with grounded, finite poses alongside
  *     the outdoor welcome camp.
  */
+import { drivableReach, reachable } from '../../src/world/creatures/glacialFauna/yetiVista'
+import { MAX_ROOM_PLAYERS } from '../../shared/protocol'
+import { meetCampApproach, campArrivalSlots, type MeetGround } from '../../src/world/creatures/meet'
 import { yetiHallAccess } from '../../src/world/yetiCamp/cave/access'
 import * as THREE from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -40,7 +43,7 @@ import {
   cavernOpeningArea, findYetiHomeCavern, isDryGlacialHomeCandidate,
 } from '../../src/world/terrain/caves/yetiHomeCave'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { caveVillageSteps } from '../../src/world/yetiCamp/cave'
@@ -146,6 +149,37 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
       }
       expect(worst).toBeLessThan(.02)
     } finally { world.free() }
+  })
+
+  it.each([4, 38, 17])('keeps the approach and all starts connected when the caves open on seed %i', seed => {
+    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+    sealSeam(data)
+    const home = findYetiHomeCavern(data)!.yetiSanctuary!
+    const sampler = new HeightSampler(data)
+    const lane = () => Array.from({ length: 53 }, (_, d) =>
+      sampler.heightAt(home.terraceX + home.outX * d, home.terraceZ + home.outZ * d))
+    const before = lane()
+    applyRealHoleOpenings(data)
+    expect(lane()).toEqual(before)
+
+    const plans = planResidents(data, sampler)
+    const camp = { ...plans.gathering!, seated: true }
+    const way: { x: number; z: number }[] = []
+    plans.hall!.trip.reserveBank(way, plans.hall!.access, camp.hearth)
+    const up = { x: 0, y: 1, z: 0 }
+    const ground: MeetGround = {
+      size: data.size, heightAt: (x, z) => sampler.heightAt(x, z),
+      upAt: (x, z) => sampler.normalAt(x, z, up).y,
+      liquidHeightAt: () => SEA_LEVEL, lavaAt: () => false,
+    }
+    const hero = meetCampApproach(camp, ground)
+    expect(hero).toBeDefined()
+    const starts = campArrivalSlots(camp, ground, { home: camp.hearth.x, way }, undefined, hero, MAX_ROOM_PLAYERS)
+    expect(starts).toHaveLength(MAX_ROOM_PLAYERS)
+    const reach = drivableReach(data, sampler)
+    for (const p of [...starts, camp.parking, camp.hearth]) {
+      expect(reachable(reach, data.size, p.x, p.z), JSON.stringify(p)).toBe(true)
+    }
   })
 
   it.each([526290, 1, 4, 7, 8, 25, 30, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
