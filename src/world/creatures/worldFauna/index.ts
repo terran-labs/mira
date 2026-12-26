@@ -48,6 +48,7 @@ import type { Whereabouts } from '../meet'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
+import { beaverSteps, besideDeer, besideOtters } from './lakeTraffic'
 import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 import {
   evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
@@ -427,10 +428,16 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // The small residents: their own plan, on the same clock and the same rules as the deer.
   // Each group keeps within a few metres of home, so a group out of range skips its pose work.
   const smallSpecs = smallGroupsIn(frame)
-  const smallPlan = yield* planCreatureSteps({
+  const smallWorld = {
     seed, ground: land, water: lakeWaterY, cover,
-    clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }, smallSpecs)
+    clear: (x: number, z: number, r: number) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
+  }
+  const smallPlan = yield* planCreatureSteps(smallWorld, smallSpecs.slice(0, 2))
+  const bankSpace = yield* besideDeer(plan.groups[0], smallSpecs[2], wrapSize)
+  const bank = yield* beaverSteps(smallWorld, smallSpecs[2], bankSpace)
+  smallSpecs[2].home = bank.home
+  smallPlan.groups.push(bank.group)
+  plan.groups[0].tripNeighbours = bank.group
   for (const [g,planned] of smallPlan.groups.entries()) {
     for (const [m,member] of planned.members.entries()) {
       const [name,kind,salt,length] = SMALL[g][m]
@@ -476,7 +483,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     return y !== undefined && Number.isFinite(y) && y > lakeWaterY - 2 ? y : lakeWaterY
   }
   // The swimmer's plan: open water round its cove and beaver lodge, on the room clock like everything else.
-  const swimPlan = lane ? yield* planCreatureSteps({ seed, ground: land, water: lakeWaterY, clear }, [swimmingBeaverGroup(lane)]) : undefined
+  const cove = lane ? yield* beaverSteps({ seed, ground: land, water: lakeWaterY, clear },
+    swimmingBeaverGroup(lane), besideOtters(freshwater, wrapSize)) : undefined
+  const swimPlan = cove && { groups: [cove.group] }
   if (lane && swimPlan) {
     const name = 'Swimming beaver'
     const root = joint(group,name,lane.x,lakeWaterY,lane.z)

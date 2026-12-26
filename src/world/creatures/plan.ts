@@ -247,6 +247,8 @@ export interface CreatureGroup {
   phase: number
   /** The walkable ground the round was planned on, kept for short walks off the timetable. */
   grid?: CreatureGrid
+  /** Visits must leave room for this group and the visitors' own family. */
+  tripNeighbours?: CreatureGroup
   /**
    * For a group that walks off a vehicle's line (`makeWay.ts`), its pace in m/s for an animal at unit
    * scale. A smaller one is slower by the root of its size.
