@@ -248,7 +248,7 @@ html .mira-shell .welcome-body .welcome-ring-dot.welcome-ring-dot:is(:hover, :ac
 .mira-shell.exploration-ui .welcome-body .welcome-actions.about-links a.welcome-pill-btn:focus-visible, .welcome-body .welcome-actions a.welcome-pill-btn:focus-visible {
   outline: 2px solid var(--w-ink); outline-offset: 2px;
 }
-.welcome-body .welcome-actions .welcome-pill-btn:hover .welcome-btn-dispatch { transform: translate(2px, -2px); }
+.welcome-body .welcome-actions .welcome-pill-btn:hover .welcome-btn-dispatch { transform: translateX(2px); }
 .welcome-body .welcome-actions .welcome-pill-btn:hover .welcome-btn-star { transform: rotate(45deg) scale(1.1); }
 .welcome-body .welcome-actions .welcome-pill-btn:hover .welcome-btn-orbit { transform: rotate(15deg) scale(1.08); }
 .welcome-body .welcome-actions .welcome-pill-icon:hover svg { transform: scale(1.1); }

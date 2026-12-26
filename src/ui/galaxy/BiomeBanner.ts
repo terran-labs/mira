@@ -1,4 +1,5 @@
 import type { RecipeId } from '../../../shared/recipes'
+import { noticeIcon } from '../../core/noticeAction'
 import { exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, PUBLIC_ROOM_PAGE_SIZE, type PublicRoomRow } from '../../../shared/publicRooms'
 import { lobbyLook } from '../../world/lobbyLook'
 import { planetCardById } from '../../world/planetFacts'
@@ -170,7 +171,7 @@ export class BiomeBanner {
           <p class="biome-banner-status" role="status"></p>
           <div class="biome-banner-entry-notice">
             <p role="status"></p>
-            <button type="button" class="panel-action" aria-label="Dismiss world notice" hidden>Dismiss</button>
+            <button type="button" class="panel-action" aria-label="Dismiss world notice" hidden>${noticeIcon('cancel')}Dismiss</button>
           </div>
         </section>
       </div>`
@@ -719,7 +720,8 @@ export class BiomeBanner {
     this.worldsTitle.hidden = !hasRows
     this.scroller.hidden = !hasRows && this.cursor === null && !this.failed
     this.more.hidden = this.cursor === null && !this.failed
-    this.more.textContent = this.failed ? 'Try again' : this.request ? 'Loading worlds…' : 'More worlds'
+    if (this.failed) this.more.innerHTML = noticeIcon('reload') + 'Try again'
+    else this.more.textContent = this.request ? 'Loading worlds…' : 'More worlds'
     this.more.setAttribute('aria-disabled', String(!!this.request))
     this.status.textContent = this.failed ? 'Offline · solo play available' : !this.hasPage && this.request ? 'Finding public worlds…' : ''
     const anchorItem = anchor && this.controls.get(anchor.id)?.item
