@@ -117,6 +117,7 @@ async function atLake(seed: number) {
 it('keeps solid bodies apart for a whole day on ice and at the lake, including visits to parked cars', async () => {
   onIce(526290)
   onIce(31871)
+  onIce(42) // A narrow loop once left this whole world without foxes.
   await atLake(373048)
   await atLake(31871)
 }, 10_000)

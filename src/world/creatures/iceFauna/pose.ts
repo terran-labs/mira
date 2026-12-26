@@ -206,18 +206,20 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
   const mate = m ^ 1
   if (file.members[mate] && out > 0 && back < 1) {
     const reply = wrap(t + file.members[mate].phase * 3, 47)
-    const meet = Math.min(call, reply)
-    if (meet < 3) {
-      const face = ease(meet/.6) * ease((3-meet)/.6) * out * (1-back)
+    if (call < 3 || reply < 3) {
+      // Overlapping calls are one greeting. Starting the second must
+      // not send either bird back to its starting heading in one frame.
+      const facing = (u: number) => ease(u/.6) * ease((3-u)/.6)
+      const face = Math.max(facing(call), facing(reply)) * out * (1-back)
       // Use the same two spots through the turn. Crossing behind a partner cannot reverse it.
       millSpot(file,m,1,spotA)
       millSpot(file,mate,1,spotB)
       const towards = yawOf(spotB.x-spotA.x, spotB.z-spotA.z)
-      const begin = yaw
-      body.yaw += (turnTo(begin,towards,1)-yaw)*face
+      body.yaw = turnTo(yaw, towards, face)
       pose.gait *= 1-face
       pose.headYaw *= 1-face
-      const bow = Math.sin(Math.PI*clamp01((meet-1.9)/1.1))
+      const nod = (u: number) => Math.sin(Math.PI*clamp01((u-1.9)/1.1))
+      const bow = Math.max(nod(call), nod(reply))
       pose.headPitch += (1.06*bow - pose.headPitch)*face
       pose.flipperSpread += .28*face
     }
@@ -361,8 +363,13 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.x = at.x + ox - file.down[0] * Math.min(0, dist)
     body.z = at.z + oz - file.down[1] * Math.min(0, dist)
     body.y = world.ground(body.x, body.z)
-    body.yaw = turnTo(yawOf(-file.down[0], -file.down[1]), yawOf(at.hx, at.hz), turn)
-    body.pitch = 0.6 * slopePitch(world, body.x, body.z, at.hx, at.hz)
+    const along = dist > .42 ? track(file, file.up.length + file.slide.length + dist, spotA) : yawOf(at.hx, at.hz)
+    body.yaw = turnTo(yawOf(-file.down[0], -file.down[1]), along, turn)
+    if (v > file.walkBack - 1) {
+      routeAt(round.route, 0, at)
+      body.yaw = turnTo(body.yaw, yawOf(at.hx, at.hz), ease(v + 1 - file.walkBack))
+    }
+    body.pitch = 0.6 * slopePitch(world, body.x, body.z, Math.cos(body.yaw), -Math.sin(body.yaw))
     const moving = raw > -round.lookout ? 1 : 0
     pose.gait = 0.25 * moving
     pose.stride = dist / 0.4
@@ -393,10 +400,12 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.act = 'trot'
     return
   }
+  routeAt(round.route, sNext - .01, at)
+  const incoming = yawOf(at.hx, at.hz)
   routeAt(round.route, sNext, at)
   const hx = at.hx, hz = at.hz
   const s = u - round.trot
-  body.yaw = yawOf(hx, hz)
+  body.yaw = turnTo(incoming, yawOf(hx, hz), ease(s))
   const lx = at.x + ox, lz = at.z + oz
   body.x = lx; body.z = lz
   if (i === legs - 1) {
@@ -422,7 +431,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
       return -a - Math.PI / 2
     }
     if (s < 2) {
-      body.yaw = turnTo(yawOf(hx, hz), yawOf(-ox, -oz), ease(s / 0.6)) // turning to face each other
+      body.yaw = turnTo(incoming, yawOf(-ox, -oz), ease(s)) // turning to face each other
       pose.playBow = Math.sin(clamp01(s / 2) * Math.PI)
       pose.tailLift = 0.8 * pose.playBow
       pose.tailSway = 0.6 * Math.sin(t * 8)
@@ -431,7 +440,11 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
       const k = Math.min(ease((s - 2) / 0.8), ease((7.5 - s) / 0.8))
       const y = loop(s - 2, spotA)
       body.x = lx + (spotA.x - lx) * k; body.z = lz + (spotA.z - lz) * k
-      body.yaw = turnTo(yawOf(hx, hz), y, k)
+      // Ease into the tangent from the bow. Interpolate fixed headings
+      // so that the shortest turn cannot flip mid-stride.
+      const tangent = yawOf(ox, oz) - Math.PI / 2
+      body.yaw = s < 4.75 ? turnTo(yawOf(-ox, -oz), tangent, k) + (y - tangent)
+        : turnTo(tangent, yawOf(hx, hz), 1-k) + (y - tangent)
       pose.gait = k > 0.2 ? 1 : 0.4
       pose.stride = (s - 2) * 6
       pose.tailLift = 0.4

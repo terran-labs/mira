@@ -383,7 +383,7 @@ function planSeals(world: IceWorld, files: PenguinFile[], foxes: FoxRound[]): Se
  * two trail it at a polite distance, curious; the rest of the file's cycle they spend on a ring of
  * stops near the penguins' home, listening, diving into the snow and playing.
  */
-function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number): FoxRound | undefined {
+function* planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number): Generator<SliceStep, FoxRound | undefined> {
   const seed = subSeed(world.seed, 0xf0c5 + index)
   const f = index % Math.max(1, files.length)
   const file = files[f]
@@ -400,9 +400,13 @@ function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number
   // the slide is at zero and the homeward queue ends three metres out.
   const sign = (file.home[1]-start[1])*dx - (file.home[0]-start[0])*dz < 0 ? -1 : 1
   const length = (file.home[0]-start[0])*dx + (file.home[1]-start[1])*dz
-  for (let attempt = 0; attempt < 24; attempt++) {
-    const width = 14 + 19*unit(hash2(attempt, 1, seed))
-    const outward = 8 + 12*unit(hash2(attempt, 2, seed))
+  // Beside an open lead there may be room for games only on a shorter
+  // loop. Keep the games outside the slide and try another file if needed.
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (attempt % 4 === 0) yield
+    const compact = attempt >= 24
+    const width = (compact ? 10 : 14) + (compact ? 5 : 19)*unit(hash2(attempt, 1, seed))
+    const outward = (compact ? 3 : 8) + (compact ? 4 : 12)*unit(hash2(attempt, 2, seed))
     const stops: [number, number][] = [end]
     let ok = true
     for (const [along, across] of [[length, width], [length+outward, width+6],
@@ -599,8 +603,10 @@ export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[
   }
   const foxes: FoxRound[] = []
   for (let i = 0; i < FOXES; i++) {
-    const r = planFoxes(world, files, i)
-    if (r) foxes.push(r)
+    for (let f = 0; f < files.length; f++) {
+      const r = yield* planFoxes(world, files, (i + f) % files.length)
+      if (r) { foxes.push(r); break }
+    }
     yield
   }
   const seals = planSeals(world, files, foxes)
@@ -612,8 +618,10 @@ export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[
     else seals.push({ ...shore, period: 100, scale: 1, offset: 0 })
   }
   const plan: IcePlan = { files, seals, foxes }
-  // Last of all, so that nobody else's home moves. The seals and the foxes live by the first file, which stays.
-  const near = arrival && files.length > 1 ? yield* nearFile(world, arrival, plants, files[files.length - 1], plan, crossings) : undefined
-  if (near) files[files.length - 1] = near
+  // Keep the file the foxes follow, and the first one beside the seals.
+  let movable = files.length - 1
+  while (movable > 0 && foxes.some(r => r.file === movable)) movable--
+  const near = arrival && movable > 0 ? yield* nearFile(world, arrival, plants, files[movable], plan, crossings) : undefined
+  if (near) files[movable] = near
   return plan
 }

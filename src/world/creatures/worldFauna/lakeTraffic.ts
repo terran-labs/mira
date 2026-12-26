@@ -16,7 +16,13 @@ export function* beaverSteps(world: CreatureWorld, spec: GroupSpec, free: Clear)
   // the adjacent patches in their own planning steps before standing still.
   const { x, z, radius } = spec.home
   let resting: CreatureGroup | undefined
-  for (const [a, b] of [[0,0], [-1,0], [1,0], [0,-1], [0,1], [-1,1], [1,1], [-1,-1], [1,-1]]) {
+  const patches = [[0,0], [-1,0], [1,0], [0,-1], [0,1], [-1,1], [1,1], [-1,-1], [1,-1]]
+  // On narrow banks the deer can occupy the entire first strip.
+  if (!spec.swim) for (let i = -2; i <= 2; i++) {
+    patches.push([i,-2], [i,2])
+    if (Math.abs(i) < 2) patches.push([-2,i], [2,i])
+  }
+  for (const [a, b] of patches) {
     const home = { x: x + radius*a, z: z + radius*b, radius }
     const { groups: [group] } = yield* planCreatureSteps({ ...world, clear }, [{ ...spec, home }])
     if (group.members[0].legs.length) return { group, home }
@@ -33,7 +39,7 @@ export function* beaverSteps(world: CreatureWorld, spec: GroupSpec, free: Clear)
 /** Rasterise only the parts of the deer paths close to the beaver's
  * bank. One bit of ground per half metre, discarded after this plan. */
 export function* besideDeer(herd: CreatureGroup, { home }: GroupSpec, size: number): Generator<SliceStep, Clear> {
-  const half = Math.ceil(2 * (2 * home.radius + 1)), side = half * 2 + 1
+  const half = Math.ceil(2 * (3 * home.radius + 1)), side = half * 2 + 1
   const taken = new Uint8Array(side * side)
   const local = (a: number, b: number) => half + 2 * (size > 0 ? wrapDelta(a, b, size) : b - a)
   for (const m of herd.members) {
