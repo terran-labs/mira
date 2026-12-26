@@ -42,6 +42,8 @@ export const FERN_LEAN = {
   under: 0.3,
   /** Margin before `from == 0` where `deep` reaches 1 so side-lean drops smoothly to zero across the center. */
   centerPad: 0.15,
+  /** Most lay share per second a fern folds down under an approaching hull (smooth 60 Hz motion without snapping). */
+  layPressRate: 7.5,
   /** Seconds a laid-down fern stays pressed in a vehicle's wake before rising smoothly upright. */
   hold: 0.65,
   /** Exponential recovery rate (1/s) for a laid-down fern rising back upright after `hold`. */
@@ -151,10 +153,10 @@ export function plantLean(h: LeanHull, rx: number, ry: number, rz: number, reach
   const outside = Math.max(from - round, 0)
   if (outside >= reach) return out
   if (from > 1e-4) { da /= from; ds /= from } else { da = 0; ds = 1 }
-  // Laid down as the root goes under: reaches 1 cleanly `centerPad` before `from == 0` so there is
-  // never a direction singularity when passing straight through a fern's center.
-  const deepEnd = Math.max(gap * 0.5 + 1e-3, round - FERN_LEAN.centerPad)
-  const deep = smooth(gap * 0.5, deepEnd, round - from)
+  // Laid down as the root enters the gap band (`from <= round`), reaching 1 cleanly `centerPad`
+  // before `from == 0` so there is never a direction singularity or single-frame fold snap on entry.
+  const deepEnd = Math.max(0.05, round - FERN_LEAN.centerPad)
+  const deep = smooth(0, deepEnd, round - from)
   out.x = fx * da + sx * ds
   out.z = fz * da + sz * ds
   // A plant deep under a hull stops leaning, so it does not swing as the hull's middle passes over.
@@ -257,11 +259,13 @@ export function stepFernLean(
     }
   }
 
-  // 2. Lay amount and wake hold: press down monotonically to guarantee hull clearance, hold gently
-  // in the tire wake, then rise smoothly upright.
+  // 2. Lay amount and wake hold: fold down smoothly at up to `layPressRate` (clearing the floor
+  // before the chassis reaches the root), hold gently in the tire wake, then rise smoothly upright.
   if (targetLay > 0.02) {
     state.hold = Math.max(state.hold, FERN_LEAN.hold * Math.min(1, targetLay * 1.5))
-    if (targetLay > state.lay) state.lay = targetLay
+    if (targetLay > state.lay) {
+      state.lay = safeDt > 0 ? Math.min(targetLay, state.lay + FERN_LEAN.layPressRate * safeDt) : targetLay
+    }
   } else if (safeDt > 0) {
     if (state.hold > 0) {
       state.hold = Math.max(0, state.hold - safeDt)
