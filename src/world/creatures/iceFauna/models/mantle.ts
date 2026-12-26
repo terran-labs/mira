@@ -80,10 +80,14 @@ export const iceColour = Fn(() => {
     // Follow the actual lip and throat fold in the unbent skin.
     const lip = smoothstep(1.31,1.61,x).mul(-.066).add(-.092).add(smoothstep(1.61,1.73,x).mul(.005))
     const line = smoothstep(.006,.029,abs(y.sub(lip))).oneMinus().mul(smoothstep(1.27,1.35,x))
-    const neck = smoothstep(.008,.083,abs(x.add(y.mul(y).mul(.27)).sub(.968))).oneMinus()
+    // In the nod the skin gathers under the jaw. The lower lip of
+    // the crease runs out gradually and the nape stays smooth.
+    const fold = x.add(y.mul(y).mul(.27)).sub(.968).toVar()
+    const neck = smoothstep(-.16,-.01,fold).mul(smoothstep(.01,.10,fold).oneMinus())
+      .mul(smoothstep(-.28,.18,y).oneMinus())
     const socket = vec2(x.sub(1.29).div(.088),y.add(.035).div(.066)).length()
     const lid = smoothstep(.52,1.16,socket).oneMinus()
-    const soft = max(line.mul(.79),max(neck.mul(.42),lid.mul(.68)))
+    const soft = max(line.mul(.79),max(neck.mul(.14),lid.mul(.68)))
     const shade = soft.mul(film).oneMinus().mul(edge.mul(.64).oneMinus())
     result.mulAssign(vec4(vec3(.36,.32,.3).mul(film).oneMinus().mul(shade),1))
   })
