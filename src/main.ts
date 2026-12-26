@@ -57,7 +57,11 @@ import { Game } from './core/Game'
 import { BUTTON_STYLE, showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
+import { floeAuthority } from './net/floeSync'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { floeStartSteps, mountFloes, type FloeWorld } from './world/terrain/floes/mount'
+import type { FloeRider } from './world/terrain/floes/Floes'
+import type { LeadPlan } from './world/terrain/seaLeads'
 import { mountSkyFloor } from './world/seabed/skyFloor/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
@@ -492,8 +496,8 @@ async function main(): Promise<void> {
     game.add(new DustDevils(game, terrain, environment, () => slot.current?.object.position), 'Mars dust devils')
     applyWeatherQuery(location.search)
     // The round planet is drawn relative to the camera: place it after the camera has moved (including paused photo framing, #487).
-    const afterCamera = () => (terrain as { afterCamera?: () => void }).afterCamera?.()
-    game.add({ update: afterCamera, prepareWorldCapture: afterCamera }, 'Terrain after camera')
+    const afterCamera = (share?: number) => (terrain as { afterCamera?: (share?: number) => void }).afterCamera?.(share)
+    game.add({ update: (_dt, share) => afterCamera(share), prepareWorldCapture: () => afterCamera() }, 'Terrain after camera')
 
     // The start screen collects the name and unlocks audio. Networking joins on Play so the
     // room sees the chosen name. ?autoplay=1 skips the screen for automated checks.
@@ -574,6 +578,13 @@ async function main(): Promise<void> {
   // The Chime's ash plates in the Fire world's glass country (issue 1095), on the same room clock.
   // Keep the ash and the singer together even before a room clock arrives.
   game.add(new ChimePlates(game, terrain, { roomTime: dayNow }), 'Chime ash plates')
+  // The ice floes' shapes and places (issue 1019), here because no frame passes between the next gap and their mount.
+  const floeWorld: FloeWorld = {
+    leads: () => (terrain as unknown as { seaLeads?: () => LeadPlan }).seaLeads?.() ?? null,
+    seed: () => (terrain as unknown as { data?: TerrainData }).data?.seed ?? 0,
+    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+  }
+  const floeStart = await firstWorld.pieces(floeStartSteps(floeWorld))
   await firstWorld.gap()
   const glassDiagnostics = () => {
     if (glassStyle.value === 0 && !liquidEligible()) return 'Glass: ' + liquidQualityHint
@@ -1061,6 +1072,30 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // Ice floes adrift in a frozen sea's open water (issue 1019): every vehicle stands on them and tips them.
+  const floeRiders: FloeRider[] = []
+  const iceFloes = mountFloes(game, {
+    ...floeWorld,
+    riders: () => {
+      let n = 0
+      const push = (vehicle: FloeRider['vehicle'], simulated: boolean): void => {
+        const row = floeRiders[n]
+        if (row) { row.vehicle = vehicle; row.simulated = simulated } else floeRiders[n] = { vehicle, simulated }
+        n++
+      }
+      push(slot.current, true)
+      if (net) for (const [, r] of net.remotes) push(r.vehicle, false)
+      // Bots this client drives (the host's, or an offline game's) are simulated here.
+      for (const bot of bots.vehicles) push(bot, true)
+      floeRiders.length = n
+      return floeRiders
+    },
+    // Brought along with a slab after a pause: the view goes with the player.
+    carried: (vehicle, dx, dz) => { if (vehicle === slot.current) camera.shift(dx, dz) },
+  }, floeStart)
+  // In a room one client simulates each loaded floe and the rest follow it (src/net/floeSync.ts); alone, this one does.
+  iceFloes.floes.authority = floeAuthority(() => net?.floeSync)
+  game.add(iceFloes, 'Ice floes')
   // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
   const skyFloor = mountSkyFloor(game, {
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
@@ -1206,7 +1241,7 @@ async function main(): Promise<void> {
     takeSample: () => takeModule?.sampleTake(),
     takeEnd: () => takeModule?.endTake() ?? null,
   }
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, skyFloor, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, iceFloes: iceFloes.floes, skyFloor, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

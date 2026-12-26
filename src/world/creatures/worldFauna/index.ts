@@ -266,6 +266,12 @@ export interface WorldFaunaContext {
   sampler: HeightSampler
   liquidHeightAt: Ground
   clear?: (x: number, z: number, radius: number) => boolean
+  /** `clear`, and outside the whole of every crag and fallen stone, not only its solid middle: where a bird can sit. */
+  bare?: (x: number, z: number, radius: number) => boolean
+  /** Where the ground is meadow: long grass a small bird would vanish in. */
+  grassy?: (x: number, z: number) => boolean
+  /** Surveyed waterline including ice. A flight must clear it even when waves are disabled. */
+  stillWater?: Ground
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
   /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */

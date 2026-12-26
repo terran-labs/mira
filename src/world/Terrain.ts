@@ -15,6 +15,9 @@ import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
+import type { FloeView } from './terrain/floes/Floes'
+import type { IcePlace, IcePose, IceSeat, Quat, Vec3 } from './terrain/floes/place'
+import type { Vehicle } from '../vehicles/Vehicle'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
 import type { LeadPlan } from './terrain/seaLeads'
@@ -229,6 +232,24 @@ export interface Terrain {
    */
   mapColourAt?(x: number, z: number, layers?: MapSurface): number
   /**
+   * The ice floes adrift in a frozen sea's open water (#1019), as this client shows them now, for
+   * maps: pooled arrays in a stable order, nothing allocated on a read. Null with none. Outlines are
+   * `floeOutline(shape)` in terrain/floes/shape.ts, scaled by radius and turned by heading.
+   */
+  seaFloes?(): FloeView | null
+  /** The top of the ice floe over (x, z) as it lies now, or -Infinity: solid footing that `heightAt` does not count. */
+  floeTopAt?(x: number, z: number): number
+  /** Where on an ice floe a vehicle rests, or null when it rests on none: a spot that outlasts a pause or a reload, since a floe drifts on (floes/place.ts). */
+  icePlace?(vehicle: Vehicle): IcePlace | null
+  /** Where such a place is now, or null when its slab is not in this world. `room`: as a paused game tells it to the room (WireState.onIce). */
+  icePose?(place: IcePlace, room?: boolean): IcePose | null
+  /** Where the ice has a vehicle now whose paused game gave this pose on it at room time `t` (WireState.onIce), or null when its slab is not in this world. */
+  iceSince?(p: Vec3, q: Quat, t: number): IcePose | null
+  /** The seat on the ice of a vehicle that player `who` had in this pose at room time `t`, standing `rest` high, or null when it was on none (Floes.seatOf). */
+  iceSeat?(who: number, pose: IcePose, rest: number, t: number, last?: IceSeat | null): IceSeat | null
+  /** A vehicle in that seat as the ice lies now, `carried` seconds after the last word of it; `pose` is where it would be shown off the ice. Null: there. */
+  iceShown?(seat: IceSeat, pose: IcePose, carried: number): IcePose | null
+  /**
    * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.
    */
@@ -264,6 +285,11 @@ export interface Terrain {
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
+  /**
+   * Tyre grip on a drifting ice slab (#1019) at a contact, as a share of level sea ice's (`surface.grip.seaIce`):
+   * 1 on a level slab, less on a tipped one, and 0 where no slab is under the point.
+   */
+  slabGripAt?(x: number, y: number, z: number): number
   /**
    * True when (x, z) (at contact height `y` when known) rests on a floating sea-ice sheet / glacier
    * floe rather than land ice (#1277). Lets tyres read `surface.grip.seaIce` independently of

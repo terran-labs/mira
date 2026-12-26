@@ -909,6 +909,11 @@ export class Spray {
     this.sim!.bodyEntry(position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, waterSprayScale.value, halfBeam, mass)
   }
 
+  bodyFoam(position: T.Vector3, radius: number) {
+    if (!waterSpray.value || this.liquid === 'lava') return
+    this.sim?.bodyFoam(position.x, position.y, position.z, radius)
+  }
+
   impact(position: T.Vector3, speed: number) {
     // Rings of ripples whether or not spray is drawn: a crater ringed by a raised lip.
     if (this.liquid !== 'lava' && Number.isFinite(speed)) {

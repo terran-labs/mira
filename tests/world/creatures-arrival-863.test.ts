@@ -34,6 +34,7 @@ import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
 import { animalGround, firePlants } from './firePlants'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -200,7 +201,8 @@ it('Glacial brings its last file of penguins beside the vehicle, and moves nobod
     snapSeaLevel()
     const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), keeper = new LeadKeeper(), { size } = data
     keeper.sync(data, 1, true)
-    const leads = keeper.plan, forest = forestOccupancy(data), plants = planGlacialFlora(sampler).map(glacialFootprint)
+    const grottos = plantGrottos(sampler, plantGround(sampler, seaLevel()).liquid)
+    const leads = keeper.plan, forest = forestOccupancy(data), plants = planGlacialFlora(sampler, { grottos }).map(glacialFootprint)
     const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads), homes = [plans.yeti, ...plans.bears]
     const { clear } = besideResidents({ data, clear: (x, z, r) => !forest.overlaps(x, z, r) } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
     const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), crossings = planLeadCrossings(ice, leads)

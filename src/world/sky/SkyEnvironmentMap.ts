@@ -2,7 +2,9 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
+import { postCloudHandover } from '../../fx/post/params'
 import type { AlienSkyMesh } from './AlienSkyMesh'
+import { evenClouds, paintedCloudsHidden } from './evenClouds'
 
 /** Lower-hemisphere terrain ground bounce gain folded into SkyEnvironmentMap IBL (#549 Option B, calibrated for #659). */
 export const IBL_GROUND_BOUNCE_GAIN = 1.15
@@ -62,6 +64,12 @@ export function skyRefreshDue(dot: number, sunY: number, elapsed: number, qualit
   return elapsed >= (dot < COS_BIG_JUMP ? 2 / (quality > 1 ? quality : 1) : 4)
 }
 
+/**
+ * How long the reflections take to follow the clouds from painted to volume and back where the clouds themselves swap
+ * at once (post.cloudHandover at 0). Where the clouds fade, the reflections take as long as they do.
+ */
+const CLOUD_EASE_SECONDS = 0.6
+
 function target(mips: boolean, depthBuffer = false) {
   return new THREE.CubeRenderTarget(SIZE, {
     minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: mips, type: THREE.HalfFloatType,
@@ -92,6 +100,7 @@ function skyFilter(
   source: THREE.CubeTexture,
   taps: ReturnType<typeof uniformArray<'vec4'>>,
   sharp: ReturnType<typeof uniform<'float'>>,
+  share: ReturnType<typeof uniform<'float'>>,
   invWeight: ReturnType<typeof uniform<'float'>>,
   groundBounce: ReturnType<typeof uniform<'vec3'>>,
   groundBounceGain: ReturnType<typeof uniform<'float'>>,
@@ -102,7 +111,13 @@ function skyFilter(
   material.name = 'Sky reflection GGX filter'
   material.side = THREE.BackSide
   material.depthWrite = material.depthTest = false
-  material.blending = THREE.NoBlending
+  // The filtered picture lies over the one before it by its alpha. At 1 it replaces it; below 1 the two are mixed in
+  // place, so easing from one sky to another needs no second set of filtered maps.
+  material.blending = THREE.CustomBlending
+  material.blendSrc = THREE.SrcAlphaFactor
+  material.blendDst = THREE.OneMinusSrcAlphaFactor
+  material.blendSrcAlpha = THREE.OneFactor
+  material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   material.fragmentNode = Fn(() => {
     const n = positionWorldDirection.normalize().toVar()
     const color = vec3(0).toVar()
@@ -131,7 +146,7 @@ function skyFilter(
       })
       color.mulAssign(invWeight)
     })
-    return vec4(color, 1)
+    return vec4(color, share)
   })()
   return material
 }
@@ -153,18 +168,23 @@ export class SkyEnvironmentMap {
   })
   private readonly taps = uniformArray<'vec4'>(this.kernels[0], 'vec4')
   private readonly sharp = uniform(1)
+  /** How much of the new picture this round of filtering lays over the old one. */
+  private readonly share = uniform(1)
   private readonly invWeight = uniform(this.kernelInvWeights[0])
   private readonly groundBounce = uniform(new THREE.Vector3())
   private readonly groundBounceGain = uniform(0)
   private readonly groundBounceReplace = uniform(0)
   private readonly filter = new THREE.Mesh(
     new THREE.BoxGeometry(5, 5, 5),
-    skyFilter(this.source.texture, this.taps, this.sharp, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace),
+    skyFilter(this.source.texture, this.taps, this.sharp, this.share, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace),
   )
   private readonly capturedSun = new THREE.Vector3()
   private readonly capturedBounce = new THREE.Vector3()
   private capturedBounceGain = 0
   private capturedBounceReplace = 0
+  private capturedEven = false
+  private easeLeft = 0
+  private sinceRound = 0
   private readonly previous: THREE.Texture | null
   private readonly previousIntensity: number
   private readonly previousStats: unknown
@@ -271,9 +291,21 @@ export class SkyEnvironmentMap {
 
   update(dt: number, quality: number, immediate = false) {
     if (this.disposed) return
-    if (immediate) this.dirty = true
+    const even = paintedCloudsHidden(this.sky)
+    if (this.ready && even !== this.capturedEven) {
+      // The volume clouds came or went: a still sun would keep the other sky in the reflections. The clouds
+      // overhead fade, so what mirrors them is eased as well: laid in at once, the shapes jumped on still water.
+      this.dirty = true
+      this.easeLeft = postCloudHandover.value || CLOUD_EASE_SECONDS
+      this.sinceRound = 0
+    }
+    if (immediate) {
+      this.dirty = true
+      this.easeLeft = 0
+    }
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     this.elapsed += safeDt
+    this.sinceRound += safeDt
     if (this.ready && !this.dirty && safeDt <= 0) return // Another draw of the same simulation frame.
     if (this.nextLod < 0 && this.ready && !this.dirty) {
       const sun = this.sky.sunDirection.value
@@ -291,6 +323,7 @@ export class SkyEnvironmentMap {
     const filteredMips = this.target.texture.mipmapsAutoUpdate
     const visible = this.sky.cloudLayerVisible
     const disc = this.sky.showSunDisc.value
+    let restoreClouds: (() => void) | null = null
     const start = longFrames.start()
     try {
       if (mrt) renderer.setMRT(null)
@@ -305,7 +338,10 @@ export class SkyEnvironmentMap {
         // rarely, as by day, each refresh drew that lottery once. The sun's own light and highlight are
         // the directional light's, so nothing is lost but the pulse.
         this.sky.showSunDisc.value = 0
+        // Clouds the player does not see give their light but no shapes (issue 1244).
+        if (even) restoreClouds = evenClouds(this.sky)
         this.skyCamera.update(renderer, this.capture)
+        this.capturedEven = even
         this.capturedSun.copy(this.sky.sunDirection.value)
         this.capturedBounce.copy(this.groundBounce.value as THREE.Vector3)
         this.capturedBounceGain = this.groundBounceGain.value as number
@@ -319,6 +355,13 @@ export class SkyEnvironmentMap {
       // pipeline. Subsequent draws change only uniforms and never expose an unfilled mip.
       do {
         const lod = this.nextLod
+        if (lod === 0) {
+          // Each round takes its part of the time still left, so the mix moves evenly and the last round ends it.
+          this.share.value = this.easeLeft > this.sinceRound ? this.sinceRound / this.easeLeft : 1
+          this.easeLeft = Math.max(0, this.easeLeft - this.sinceRound)
+          this.sinceRound = 0
+        }
+        renderer.autoClear = renderer.autoClearColor = this.share.value === 1
         this.taps.array = this.kernels[lod]
         this.sharp.value = Number(lod === 0)
         this.invWeight.value = this.kernelInvWeights[lod]
@@ -326,7 +369,12 @@ export class SkyEnvironmentMap {
         this.filterCamera.update(renderer, this.filter)
         this.nextLod++
       } while ((immediate || !this.ready) && this.nextLod <= LAST_LOD)
-      if (this.nextLod > LAST_LOD) {
+      if (this.nextLod > LAST_LOD && this.easeLeft > 0) {
+        // The next round. A sun on the move is followed during an ease as at any other time.
+        this.nextLod = 0
+        const sun = this.sky.sunDirection.value
+        this.dirty = skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)
+      } else if (this.nextLod > LAST_LOD) {
         this.nextLod = -1
         if (!this.ready) this.scene.environment = this.target.texture
         this.stats.captures++
@@ -342,6 +390,7 @@ export class SkyEnvironmentMap {
       if (mrt) renderer.setMRT(mrt)
       renderer.autoClear = autoClear
       renderer.autoClearColor = autoClearColor
+      restoreClouds?.()
       this.sky.cloudLayerVisible = visible
       this.sky.showSunDisc.value = disc
       this.stats.lastCpuMs = performance.now() - start

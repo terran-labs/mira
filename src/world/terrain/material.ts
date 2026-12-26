@@ -55,7 +55,7 @@ import {
 } from './marsRegolith'
 import {
   BADLANDS_ALKALI_ROUGHNESS, BADLANDS_BASALT_ROUGHNESS, BADLANDS_PROVINCE_COLORS,
-  KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
+  KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
 } from './regionalGeology'
 import {
   BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, RIB_FROM, RIB_FULL,
@@ -2578,7 +2578,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const obsCliff = mix(obsCliffDeep, color(KALRAITH_OBSIDIAN_COLORS.facetEdge), facetBand.mul(0.50))
       const obsTerrain = mix(obsGround, obsCliff, max(cliff, rockAmount.mul(0.75)))
       if (!road) {
-        out.assign(mix(mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32)), obsTerrain, obsCrisp.mul(0.95)))
+        out.assign(mix(mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32)), obsTerrain, obsCrisp.mul(KALRAITH_GLASS_COVER)))
         return
       }
       const { paved, rut, keep } = road
@@ -2587,7 +2587,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const obsRoadBlend = smoothstep(0.06, 0.9, paved.add(fine.mul(0.1)).clamp(0, 1))
       const obsCol = mix(obsTerrain, obsRoad, obsRoadBlend.mul(0.92))
       const soilScorched = mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32).mul(float(1).sub(paved)))
-      out.assign(mix(soilScorched, obsCol, obsCrisp.mul(0.95).mul(keep)))
+      out.assign(mix(soilScorched, obsCol, obsCrisp.mul(KALRAITH_GLASS_COVER).mul(keep)))
     })
   }
 

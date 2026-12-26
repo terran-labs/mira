@@ -58,6 +58,16 @@ export const glacialBodyTone = defineParam<number>({
   default: 1, min: 0, max: 1, step: 0.05,
 })
 
+/**
+ * How much of its own lilac or aqua a petal or a bell keeps when it is drawn to the ice's tone. The beta before carried
+ * that colour in its glow, and with the glow gone the flower stood plain grey at dusk. It is paint and no light: a
+ * petal is as bright with it as without.
+ */
+export const glacialPetalColour = defineParam<number>({
+  id: 'flora.glacialPetalColour', label: 'Glacial petals keep their own colour after dusk', group: 'Graphics', scope: 'client',
+  default: 0.4, min: 0, max: 1, step: 0.05,
+})
+
 /** A light the plant holds at rest, as a share of its full swell (the staggered symphony, ART-STYLE section 4). */
 const REST = 0.3
 /** The hearts' and the veins' brightness beside each other, as the owner judged them. */
@@ -115,9 +125,11 @@ function surface(atlas: T.Texture) {
   const scatter = pearl.mul(rim.mul(0.31).add(back.mul(0.11)).mul(leaf))
   // A Bristlecone's needles and icicles.
   const needle = step(pigment4.w, 1).mul(bark.oneMinus())
+  // A flower's petals and seed head, and a bell.
+  const petal = bark.oneMinus().mul(needle.oneMinus())
   // A part's hidden core, or the number of a needle's cluster.
   const core = pigment4.w.fract().sub(CORE_BASE).mul(1 / CORE_SPAN).saturate()
-  return { normal, facing, coord, map, grain, leaf, bark, clear, needle, core, packed: pigment4.w, shade, scatter }
+  return { normal, facing, coord, map, grain, leaf, bark, clear, needle, petal, core, packed: pigment4.w, shade, scatter }
 }
 type Surface = ReturnType<typeof surface>
 
@@ -258,7 +270,7 @@ function veins(s: Surface, far: N, own: N, seconds: N, dusk: N): N {
 /**
  * The plant's own colour and its light: a body lit only by the scene, and the two small lights.
  * `tune` is x the lights' brightness, y how far the body is drawn to the ice's tone at night, z
- * how far it takes its ground's colour.
+ * how far it takes its ground's colour, w how much of a petal's own colour is left in that tone.
  */
 function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
   // By day the body is its pigment, as it shipped. That pigment is close to black, because the
@@ -266,8 +278,14 @@ function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
   // frost: the moon and sky then light it exactly as they light the ground beside it, bright
   // where that is bright and dark where it is dark. Pale parts stay paler than dark ones and
   // keep a little of their own colour, so the plant still shows its form.
-  const form = s.shade.dot(vec3(0.2126, 0.7152, 0.0722)).max(0).sqrt().mul(0.5).add(0.62)
-  const body = mix(s.shade, mix(vec3(...FROST), vec3(...NEEDLE_FROST), s.needle).mul(form).add(s.shade.mul(0.5)), tune.y.mul(dusk))
+  const weights = vec3(0.2126, 0.7152, 0.0722)
+  const bright = s.shade.dot(weights).max(0).sqrt()
+  const form = bright.mul(0.5).add(0.62)
+  const frost = mix(vec3(...FROST), vec3(...NEEDLE_FROST), s.needle)
+  // A petal's own hue, softened as the eye sees it, laid on the frost and brought back to the frost's brightness.
+  const petalled = frost.mul(mix(vec3(1), s.shade.max(0).sqrt().div(bright.max(0.02)), tune.w.mul(s.petal)))
+  const tone = petalled.mul(frost.dot(weights).div(petalled.dot(weights).max(0.02)))
+  const body = mix(s.shade, tone.mul(form).add(s.shade.mul(0.5)), tune.y.mul(dusk))
   // The ground's own colour where this plant stands, worked out when it was planted and carried
   // as its instance colour (GlacialFlora.ts), day and night. Bark is that colour at the foot and
   // keeps a share of it to the top, shaded by its own ribs so it still has form; a flower's or
@@ -318,8 +336,8 @@ function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
 export function createGlacialFloraMaterial(atlas: T.Texture) {
   const seconds = uniform(0),
     dusk = uniform(0)
-  /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. z: how far it takes its ground's colour. */
-  const tune = uniform(new T.Vector3(1, 1, 0.85))
+  /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. z: how far it takes its ground's colour. w: how much of their own colour petals keep. */
+  const tune = uniform(new T.Vector4(1, 1, 0.85, 0.4))
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
   material.userData.foliage = true
   const s = surface(atlas)
@@ -330,8 +348,9 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   material.roughnessNode = float(0.31)
     .add(s.needle.mul(dusk).mul(NEEDLE_NIGHT))
     .add(s.bark.mul(0.26))
-    .add(s.grain.mul(0.17))
-    .sub(s.map.r.mul(s.leaf).mul(0.13))
+    // A petal and a bell are even: the bark's stripes and the leaf's vessels in their gloss stood out as a ladder of
+    // fine lines wherever the low sun grazed a curled edge.
+    .add(s.grain.mul(0.17).sub(s.map.r.mul(s.leaf).mul(0.13)).mul(s.petal.oneMinus()))
 
   const far = smoothstep(LINE_NEAR, LINE_FAR, positionView.z.negate())
   // The tint a plant was planted with, spread to a number that is its alone.
@@ -344,17 +363,32 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
 }
 
 /**
- * How these plants take the shared foot (vegBlend.ts, `rootInGround`): the flowers do. The ice tree and the chimes have
- * their ground's tone in their bark already (`glacialGroundBlend`), and with the foot's colour on top each stood on a
- * stripe by day and in a pale band at night.
+ * An ice tree's foot climbs this much further than another tree's, some 55 cm in its furrows: its trunk is a metre
+ * wide, and over the usual 40 the pale bark stood on a stripe.
  */
-export const glacialFoot = (): FootOptions => ({
-  layers: { glacial: true },
-  wood: float(1).sub(attribute('tissue', 'vec4').z.max(0)),
-  takes: attribute('pigment', 'vec4').w.floor().equal(species.indexOf('sunrose')),
-})
+const TRUNK_REACH = 1.4
+/** How much lower the ground reaches on a rib of the bark than in the furrow beside it, as a share of the climb. */
+const RIB_DRY = 0.35
+
+/**
+ * How these plants take the shared foot (vegBlend.ts, `rootInGround`): the ice tree and the flowers do. Bark that takes
+ * 85 parts in 100 of its ground's colour (`glacialGroundBlend`) still has 15 of the ice's frost, and beside bare soil
+ * those alone made a trunk twice as bright as its ground at dusk. By day it was the light: an upright face gets more of
+ * the low sun than the ground does. The foot takes its ground's colour and its light. The chimes' thin stems do without.
+ */
+export const glacialFoot = (): FootOptions => {
+  const tissue = attribute('tissue', 'vec4')
+  // `ribAt` in glacialSpecies.ts: five ribs round a limb.
+  const rib = tissue.x.mul(10 * Math.PI).cos().mul(0.5).add(0.5)
+  return {
+    layers: { glacial: true },
+    reach: TRUNK_REACH,
+    wood: float(1).sub(tissue.z.max(0)).mul(rib.mul(tissue.z.negate().saturate()).mul(RIB_DRY).oneMinus()),
+    takes: attribute('pigment', 'vec4').w.floor().lessThan(species.indexOf('chimes')),
+  }
+}
 
 /** Set the material's light uniforms from the registry. Cheap enough to call every frame. */
 export function applyGlacialLight(skin: Pick<ReturnType<typeof createGlacialFloraMaterial>, 'tune'>): void {
-  skin.tune.value.set(glacialLightGain.value, glacialBodyTone.value, glacialGroundBlend.value)
+  skin.tune.value.set(glacialLightGain.value, glacialBodyTone.value, glacialGroundBlend.value, glacialPetalColour.value)
 }

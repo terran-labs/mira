@@ -11,6 +11,8 @@
  * so a shark always faces the way it moves and turns as smoothly as its route does.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { passingDepth } from './passing'
 import { hash2 } from '../../terrain/noise'
 import {
   BED_CLEARANCE, CURIOUS_SECONDS, RING_BLEND, cellOf,
@@ -158,11 +160,16 @@ function travelEnd(leg: WhaleSharkLeg, end: boolean): [number, number] {
 }
 
 /** How much of the ring a linger leg's window gives at cycle time tau (wrapping). */
-function ringWindow(plan: WhaleSharkPlan, leg: WhaleSharkLeg, tau: number): number {
+function ringWindow(plan: WhaleSharkPlan, fam: WhaleSharkFamily, leg: WhaleSharkLeg, tau: number): number {
   let d = tau - leg.start
   if (d < -plan.cycle / 2) d += plan.cycle
   else if (d > plan.cycle / 2) d -= plan.cycle
-  return smooth(-RING_BLEND, RING_BLEND, d) * (1 - smooth(leg.duration - RING_BLEND, leg.duration + RING_BLEND, d))
+  // Two neighbouring stops can be less than a pair of blends apart.
+  // Finish leaving the first ring before joining the second.
+  const k = fam.legs.indexOf(leg), n = fam.legs.length
+  const enter = Math.min(RING_BLEND, fam.legs[(k + n - 1) % n].duration * .5)
+  const leave = Math.min(RING_BLEND, fam.legs[(k + 1) % n].duration * .5)
+  return smooth(-enter, enter, d) * (1 - smooth(leg.duration - leave, leg.duration + leave, d))
 }
 
 /** Ring centre of a linger leg at cycle time tau: the stop, or for a meeting, its side of the stop as the two rings orbit. */
@@ -177,7 +184,7 @@ function ringCentre(plan: WhaleSharkPlan, fam: WhaleSharkFamily, leg: WhaleShark
   if (d < -plan.cycle / 2) d += plan.cycle
   // One slow turn of the pair about the stop through the meeting; both partners see the same angle.
   const theta = TAU * d / Math.max(60, leg.duration) + (leg.side > 0 ? 0 : Math.PI)
-  const w = ringWindow(plan, leg, tau)
+  const w = ringWindow(plan, fam, leg, tau)
   out.x += Math.cos(theta) * sep * w
   out.z += Math.sin(theta) * sep * w
 }
@@ -186,7 +193,7 @@ const frame: Frame = { cx: 0, cy: 0, cz: 0, fx: 0, fz: 1 }
 const ringC = { x: 0, z: 0 }
 
 /** Member position at cycle time tau (unwrapped near the leg's frame), without the derivative terms. */
-interface Placed { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number; fx: number; fz: number; gfx: number; gfz: number }
+interface Placed { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number; fx: number; fz: number }
 
 function placeAt(
   plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number,
@@ -203,7 +210,9 @@ function placeAt(
     // Depth is continuous across the stops: leave at the depth of the stop behind and arrive at
     // the depth of the stop ahead, easing to and from the route's cruising depth on the ramps.
     const prev = legs[(k - 1 + L) % L], next = legs[(k + 1) % L]
-    const u = tau - leg.start, ramp = Math.max(10, 2 * leg.ramp)
+    // On a short leg the old stop's depth must reach zero weight by
+    // arrival, or the family jumps vertically as the new ring takes over.
+    const u = tau - leg.start, ramp = Math.min(leg.duration, Math.max(10, 2 * leg.ramp))
     const pv = leg.pathY, last = pv.length - 1
     if (prev.kind === 'linger') frame.cy += (prev.y - pv[0]) * (1 - smooth(0, ramp, u))
     if (next.kind === 'linger') frame.cy += (next.y - pv[last]) * smooth(leg.duration - ramp, leg.duration, u)
@@ -233,17 +242,15 @@ function placeAt(
   // Ring: the linger leg this time belongs to, or the neighbouring one blending in.
   let ring = 0
   let ringLeg: WhaleSharkLeg | null = null
-  if (leg.kind === 'linger') { ringLeg = leg; ring = ringWindow(plan, leg, tau) }
+  if (leg.kind === 'linger') { ringLeg = leg; ring = ringWindow(plan, fam, leg, tau) }
   else {
     const prev = legs[(k - 1 + L) % L], next = legs[(k + 1) % L]
-    const wp = prev.kind === 'linger' ? ringWindow(plan, prev, tau) : 0
-    const wn = next.kind === 'linger' ? ringWindow(plan, next, tau) : 0
+    const wp = prev.kind === 'linger' ? ringWindow(plan, fam, prev, tau) : 0
+    const wn = next.kind === 'linger' ? ringWindow(plan, fam, next, tau) : 0
     if (wp >= wn && wp > 0) { ringLeg = prev; ring = wp } else if (wn > 0) { ringLeg = next; ring = wn }
   }
   out.mood = leg.mood
   out.fx = frame.fx; out.fz = frame.fz
-  // The family's own heading, the same for every member at this moment.
-  out.gfx = frame.fx; out.gfz = frame.fz
   if (ringLeg && ring > 0) {
     ringCentre(plan, fam, ringLeg, tau, ringC)
     // Bring the ring centre into the formation's unwrapped frame.
@@ -361,21 +368,12 @@ function curious(
   out.y += (Math.max(out.y - 10, ty) - out.y) * w
 }
 
-const newPlaced = (): Placed => ({ x: 0, y: 0, z: 0, mood: 'migrating', bank: 0, pitch: 0, fx: 0, fz: 1, gfx: 0, gfz: 1 })
+const newPlaced = (): Placed => ({ x: 0, y: 0, z: 0, mood: 'migrating', bank: 0, pitch: 0, fx: 0, fz: 1 })
 const p0 = newPlaced(), qm = newPlaced(), qp = newPlaced(), pm = newPlaced(), pp = newPlaced()
 
-/**
- * Every member of a family at one moment, kept clear of one another, cached: a frame evaluates
- * each member at the same handful of moments, so each family is placed once per moment.
- *
- * Two bodies that would overlap side by side (closer along their shared heading than their
- * half lengths together, and closer across it than their half widths and a margin) are eased
- * apart across the heading, sideways and vertically alike, each by half, weighted smoothly by
- * how much they overlap along it so no one jumps. Three passes over the family settle a crowd
- * of three or more. A pure function of the pose's own inputs: every client separates alike.
- */
+// The undisturbed route. The same coordinates drive the pass planner and
+// the poses, including when a family meets an unscheduled neighbour.
 const familyCaches = new WeakMap<WhaleSharkFamily, Map<string, Placed[]>>()
-const SEPARATION_PASSES = 3
 /**
  * Each member's place round a stop's ring, as a fraction of a turn: dealt in the order the
  * members arrive round the stop in their travelling formation, and turned as a whole to the
@@ -411,27 +409,6 @@ function ringSlots(fam: WhaleSharkFamily, leg: WhaleSharkLeg): Float64Array {
   return slots
 }
 
-/**
- * During a meeting, where the partner family's members are at this moment, before their own
- * separation: what this family keeps clear of. Null when not meeting.
- */
-function partnerAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number): { at: Placed[]; index: number; weight: number } | null {
-  const k = legIndexAt(fam, tau), L = fam.legs.length
-  let meeting: WhaleSharkLeg | null = null
-  let weight = 0
-  for (const leg of [fam.legs[k], fam.legs[(k - 1 + L) % L], fam.legs[(k + 1) % L]]) {
-    if (leg.kind === 'linger' && leg.partner >= 0) {
-      const w = ringWindow(plan, leg, tau)
-      if (w > weight) { meeting = leg; weight = w }
-    }
-  }
-  if (!meeting || weight <= 0) return null
-  const other = plan.families[meeting.partner]
-  if (!other) return null
-  const otau = cycleTime(plan, other, t)
-  return { at: other.members.map((_, mi) => { const p = newPlaced(); placeAt(plan, other, mi, otau, t, null, p); return p }), index: meeting.partner, weight }
-}
-
 function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number, interest: WhaleSharkInterest | null): Placed[] {
   // Keyed by the family object itself, so two plans (two worlds, the same seed) never share.
   let familyCache = familyCaches.get(fam)
@@ -442,64 +419,8 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
   if (familyCache.size > 128) familyCache.clear()
   all = fam.members.map(() => newPlaced())
   for (let mi = 0; mi < fam.members.length; mi++) placeAt(plan, fam, mi, tau, t, interest, all[mi])
-  const n = all.length
-  const shift = new Float64Array(n * 3)
-  const partner = partnerAt(plan, fam, tau, t)
-  const others = partner?.at ?? null, otherIndex = partner?.index ?? 0
-  const size = plan.size
-  for (let pass = 0; pass < SEPARATION_PASSES; pass++) {
-    shift.fill(0)
-    for (let i = 0; i < n; i++) {
-      const me = all[i], Li = fam.members[i].length
-      for (let j = i + 1; j < n; j++) {
-        const o = all[j], Lj = fam.members[j].length
-        // Measured against the family's own heading (shared and smooth), so a push never flips.
-        const hx = me.gfx, hz = me.gfz
-        const dx = wrapDelta(o.x, me.x, size), dy = me.y - o.y, dz = wrapDelta(o.z, me.z, size)
-        const along = dx * hx + dz * hz
-        const reach = 0.5 * (Li + Lj)
-        const w = smooth(reach * 1.1, reach * 0.7, Math.abs(along))
-        if (w <= 0) continue
-        const sx = dx - along * hx, sz = dz - along * hz
-        const across = Math.sqrt(sx * sx + dy * dy + sz * sz)
-        const need = 0.13 * (Li + Lj) + 1.5
-        if (across >= need) continue
-        const push = 0.5 * (need - across) * w
-        // Apart along their whole separation: blend in a deterministic vertical pass-over bias
-        // as dl -> 0 so two sharks crossing paths during a ring exit glide smoothly over/under
-        // each other instead of flipping dx/dl by 180 degrees in one frame (#717).
-        const dl = Math.sqrt(dx * dx + dy * dy + dz * dz)
-        const passBias = (i < j ? 1 : -1) * smooth(need * 0.85, 0, dl) * (need * 0.5)
-        const dyEff = dy + passBias
-        const dlEff = Math.sqrt(dx * dx + dyEff * dyEff + dz * dz)
-        let ux: number, uy: number, uz: number
-        if (dlEff > 1e-6) { ux = dx / dlEff; uy = dyEff / dlEff; uz = dz / dlEff } else { ux = 0; uy = 1; uz = 0 }
-        shift[i * 3] += ux * push; shift[i * 3 + 1] += uy * push; shift[i * 3 + 2] += uz * push
-        shift[j * 3] -= ux * push; shift[j * 3 + 1] -= uy * push; shift[j * 3 + 2] -= uz * push
-      }
-    }
-    // A meeting partner's members: this family moves its whole share clear of them (the
-    // partner does the same from its side, so the two make room together), scaled smoothly
-    // by `partner.weight` so separation never snaps off in one frame when `ringWindow` hits 0.
-    if (others && partner) {
-      const pw = partner.weight
-      for (let i = 0; i < n; i++) {
-        const me = all[i], Li = fam.members[i].length
-        for (let j = 0; j < others.length; j++) {
-          const o = others[j], Lj = plan.families[otherIndex].members[j].length
-          const dx = wrapDelta(o.x, me.x, size), dy = me.y - o.y, dz = wrapDelta(o.z, me.z, size)
-          const dl = Math.sqrt(dx * dx + dy * dy + dz * dz)
-          const need = 0.5 * (Li + Lj) * 0.7 + 1.5
-          if (dl >= need) continue
-          const push = 0.5 * (need - dl) * smooth(need, need * 0.5, dl) * 2 * pw
-          if (dl > 1e-6) { shift[i * 3] += dx / dl * push * 0.5; shift[i * 3 + 1] += dy / dl * push * 0.5; shift[i * 3 + 2] += dz / dl * push * 0.5 }
-        }
-      }
-    }
-    for (let i = 0; i < n; i++) { all[i].x += shift[i * 3]; all[i].y += shift[i * 3 + 1]; all[i].z += shift[i * 3 + 2] }
-  }
-  // A push never lifts a shark out of the water: only a breach leaves it.
-  for (let i = 0; i < n; i++) {
+  // Only a breach leaves the water.
+  for (let i = 0; i < all.length; i++) {
     if (all[i].mood === 'breach') continue
     const top = plan.sea - 1 - 0.12 * fam.members[i].length
     if (all[i].y > top) all[i].y = top
@@ -508,13 +429,30 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
   return all
 }
 
+// Reserve the undisturbed route before adding the room's optional visit.
+// The route check below runs on the itinerary, before this chart is built.
+function passUnder(plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, t: number, p: Placed): number {
+  const drop = passingDepth(plan, fam.index, mi, t, (f, time) => familyAt(plan, f, cycleTime(plan, f, time), time, null))
+  if (!drop) return 0
+  if (drop < 0) {
+    const top = plan.sea - 1 - .12 * fam.members[mi].length
+    return Math.max(drop, Math.min(0, p.y - top))
+  }
+  const bed = plan.sea - plan.grid.depth[cellOf(plan.grid, plan.size, p.x, p.z)]
+  return Math.min(drop, Math.max(0, p.y - bed - .12 * fam.members[mi].length - BED_CLEARANCE * .25 - .01))
+}
+
 /** Borrow the same separated positions as the drawn poses, without sampling velocity or turn. */
 export function familyPositions(plan: WhaleSharkPlan, fi: number, t: number, interest: WhaleSharkInterest | null = null): readonly Readonly<Placed>[] {
   const family = plan.families[fi]
-  return familyAt(plan, family, cycleTime(plan, family, t), t, interest)
+  const at = familyAt(plan, family, cycleTime(plan, family, t), t, interest)
+  return at.map((p, i) => {
+    const drop = passUnder(plan, family, i, t, p)
+    return drop ? { ...p, y: p.y - drop } : p
+  })
 }
 
-/** Member `mi` of its family at one moment, kept clear of the rest (`familyAt`). */
+/** Copy one sample. Derivatives use their own copies of the cached route. */
 function placeClear(plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number, interest: WhaleSharkInterest | null, out: Placed): void {
   Object.assign(out, familyAt(plan, fam, tau, t, interest)[mi])
 }
@@ -527,6 +465,11 @@ export function whaleSharkPose(
   plan: WhaleSharkPlan, fi: number, mi: number, t: number, out: WhaleSharkPose,
   interest: WhaleSharkInterest | null = null,
 ): WhaleSharkPose {
+  return samplePose(plan, fi, mi, t, out, interest, true)
+}
+
+function samplePose(plan: WhaleSharkPlan, fi: number, mi: number, t: number, out: WhaleSharkPose,
+  interest: WhaleSharkInterest | null, passing: boolean): WhaleSharkPose {
   const fam = plan.families[fi]
   const tau = cycleTime(plan, fam, t)
   placeClear(plan, fam, mi, posMod(tau - H, plan.cycle), t - H, interest, pm)
@@ -534,6 +477,11 @@ export function whaleSharkPose(
   placeClear(plan, fam, mi, posMod(tau - HV, plan.cycle), t - HV, interest, qm)
   placeClear(plan, fam, mi, posMod(tau + HV, plan.cycle), t + HV, interest, qp)
   placeClear(plan, fam, mi, tau, t, interest, p0)
+  if (passing) {
+    p0.y -= passUnder(plan, fam, mi, t, p0)
+    qm.y -= passUnder(plan, fam, mi, t - HV, qm)
+    qp.y -= passUnder(plan, fam, mi, t + HV, qp)
+  }
   const size = plan.size
   // Heading and turn over the long window, on the wrapping world.
   const ax = wrapDelta(p0.x, pm.x, size), az = wrapDelta(p0.z, pm.z, size)
@@ -559,7 +507,9 @@ export function whaleSharkPose(
   }
   // d(yaw)/dt for yaw = atan2(vx, vz).
   out.turn = hs > 0.3 ? (sz * accx - sx * accz) / (hs * hs) : 0
-  out.pitch = Math.max(-1.35, Math.min(1.35, Math.atan2(vy, Math.max(hv, 0.5)) + p0.pitch))
+  // Change depth with the broad body nearly level. Only the launch rears up.
+  const pitchLimit = p0.mood === 'breach' ? 1.35 : .12
+  out.pitch = Math.max(-pitchLimit, Math.min(pitchLimit, Math.atan2(vy, Math.max(hv, 0.5)) + p0.pitch))
   // A visible roll into every turn, as a heavy body leans on the water.
   out.bank = Math.max(-0.6, Math.min(0.6, out.turn * hs * 0.25)) + p0.bank
   const m = fam.members[mi]
@@ -679,14 +629,61 @@ export function bodyPointOf(pose: WhaleSharkPose, x: number, y: number, z: numbe
  * vets the same way.
  */
 export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
+  return drain(vetPlanSteps(plan, step))
+}
+
+// A swimmer travelling underneath another cannot launch straight through it.
+// Find a clear stretch of travel before committing to a breach. Include the
+// approach and recovery so a lower swimmer can ease out of its dive first.
+function* launchWindows(plan: WhaleSharkPlan): Generator<SliceStep, void> {
+  const p = newPlaced(), q = newPlaced()
+  for (const fam of plan.families) {
+    for (const e of fam.events.slice()) {
+      if (e.mood !== 'breach') continue
+      const start = e.start, length = fam.members[e.member].length
+      let clear = false
+      for (let attempt = 0; attempt < 24 && !clear; attempt++) {
+        const when = posMod(start + attempt * plan.cycle / 24, plan.cycle)
+        const leg = fam.legs[legIndexAt(fam, when)]
+        if (leg.kind !== 'travel' || when < leg.start + leg.ramp || when + e.duration > leg.start + leg.duration - leg.ramp) continue
+        if (fam.events.some(o => o !== e && o.member === e.member && when < o.start + o.duration + 20 && o.start < when + e.duration + 20)) continue
+        e.start = when
+        clear = true
+        for (let i = -6; i <= e.duration + 6 && clear; i++) {
+          if (i % 4 === 0) yield
+          const t = when + i - fam.phase
+          placeAt(plan, fam, e.member, cycleTime(plan, fam, t), t, null, p)
+          const bed = plan.sea - plan.grid.depth[cellOf(plan.grid, plan.size, p.x, p.z)]
+          if (p.y - .12 * length < bed + BED_CLEARANCE * .25) { clear = false; break }
+          for (const f of plan.families) {
+            if (f === fam) break
+            for (let j = 0; j < f.members.length; j++) {
+              placeAt(plan, f, j, cycleTime(plan, f, t), t, null, q)
+              // Include a metre of sway on each route in later cycles.
+              const reach = .55 * (length + f.members[j].length) + 2
+              if (Math.hypot(wrapDelta(p.x, q.x, plan.size), wrapDelta(p.z, q.z, plan.size)) < reach) clear = false
+            }
+          }
+        }
+      }
+      if (!clear) fam.events.splice(fam.events.indexOf(e), 1)
+    }
+    fam.events.sort((a, b) => a.start - b.start || a.member - b.member)
+    familyCaches.delete(fam)
+  }
+}
+
+export function* vetPlanSteps(plan: WhaleSharkPlan, step = 2): Generator<SliceStep, WhaleSharkPlan> {
+  yield* launchWindows(plan)
   const pose = newPose()
   const unsound = new Set<number>()
   for (let fi = 0; fi < plan.families.length; fi++) {
     const fam = plan.families[fi]
     let sound = false
     for (let pass = 0; pass < 4; pass++) {
-      const bad = firstFault(plan, fi, step, pose)
+      const bad = yield* firstFaultSteps(plan, fi, step, pose)
       if (!bad) { sound = true; break }
+      familyCaches.delete(fam)
       if (bad.event) fam.events = fam.events.filter(e => e !== bad.event)
       else if (bad.leg) {
         bad.leg.ringR *= 0.6
@@ -698,7 +695,7 @@ export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
       } else break
     }
     // A sound one has just been followed through its whole cycle, and nothing has changed since (#1113).
-    if (!sound && firstFault(plan, fi, step, pose)) unsound.add(fi)
+    if (!sound && (yield* firstFaultSteps(plan, fi, step, pose))) unsound.add(fi)
   }
   if (!unsound.size) return plan
   // A family that still leaves its water is not drawn at all: a shark is never shown over land.
@@ -716,18 +713,24 @@ export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
 /** The first place a member is out of its water, with what put it there. Null when the whole cycle is sound. */
 export function firstFault(plan: WhaleSharkPlan, fi: number, step: number, pose = newPose()):
   { t: number; member: number; event: WhaleSharkEvent | null; leg: WhaleSharkLeg | null } | null {
+  return drain(firstFaultSteps(plan, fi, step, pose))
+}
+
+function* firstFaultSteps(plan: WhaleSharkPlan, fi: number, step: number, pose: WhaleSharkPose): Generator<SliceStep, ReturnType<typeof firstFault>> {
   const fam = plan.families[fi]
+  let n = 0
   for (let t = 0; t < plan.cycle; t += step) {
+    if (++n % 12 === 0) yield
     // Evaluate at room time t - phase so the cycle time runs 0..cycle.
     const room = t - fam.phase
     for (let mi = 0; mi < fam.members.length; mi++) {
-      whaleSharkPose(plan, fi, mi, room, pose, null)
+      samplePose(plan, fi, mi, room, pose, null, false)
       if (soundAt(plan, pose, fam.members[mi].length)) continue
       const tau = cycleTime(plan, fam, room)
       // A roam of its own (solo, or a curious visit's lazy lobe) is dropped; a breach only rises.
       const event = fam.events.find(e => e.member === mi && e.mood !== 'breach' && posMod(tau - e.start, plan.cycle) <= e.duration) ?? null
       const leg = fam.legs[legIndexAt(fam, tau)]
-      const near = leg.kind === 'linger' ? leg : (fam.legs.find(l => l.kind === 'linger' && ringWindow(plan, l, tau) > 0) ?? null)
+      const near = leg.kind === 'linger' ? leg : (fam.legs.find(l => l.kind === 'linger' && ringWindow(plan, fam, l, tau) > 0) ?? null)
       return { t, member: mi, event, leg: event ? null : near }
     }
   }

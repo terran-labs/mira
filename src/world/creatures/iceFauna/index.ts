@@ -26,6 +26,7 @@ import * as THREE from 'three/webgpu'
 import { sunSpatialScale, worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { retire } from '../../../core/retire'
 import type { Game } from '../../../core/Game'
 import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
@@ -37,7 +38,6 @@ import { hourWhere } from '../../sky/hourWhere'
 import { solarCoordinates, type Vec3 } from '../../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../../sky/skyParams'
 import { LOOK_GLACIAL } from '../../terrain/glacialFields'
-import { SEA_ICE } from '../../terrain/palettes'
 import type { TerrainData } from '../../terrain/generate'
 import { subSeed } from '../../terrain/noise'
 import type { HeightSampler } from '../../terrain/sampler'
@@ -47,11 +47,12 @@ import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type
 import { BREATH_BURST, breathLife, WhaleBreath } from '../seaFauna/whaleBreath'
 import { CreatureShieldVisual } from '../shieldVisual'
 import { FaunaBatch } from '../worldFauna/batch'
-import { Sculpt, color, materials, mix, randomStream, type Coat } from '../worldFauna/sculpt'
+import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
+import { sealTrail } from './sealTrail'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
-import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
+import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
@@ -117,9 +118,9 @@ const FOX_TALL = .445
 const FILE_WAY = 60, FILE_WAY_STEP = 2
 /**
  * For `whereabouts`: a tusk crossing this near in time, seconds, is where the narwhals are met; how
- * long the tusks stay crossed; and how far into a breath the blow is, and the blowhole opens (`narwhalAt`, narwhals.ts).
+ * long the tusks stay crossed; and how far into a breath the blowhole opens (`narwhalAt`, narwhals.ts).
  */
-const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_BLOW = 3.5, NARWHAL_OPEN = 2.78
+const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_OPEN = 2.78
 /**
  * A narwhal's breath, metres high at scale 1: the great whales' cloud (`WhaleBreath`) at a narwhal's size. And where its
  * one blowhole is on the body, metres at scale 1.
@@ -191,7 +192,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     plan = yield* planIceSteps(world, crossings, ctx.arrival, ctx.plants)
     yield
     // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
-    pod = planNarwhals(world, leads, data.cell)
+    pod = yield* planNarwhalsSteps(world, leads, data.cell)
     leadsNow = leads
   }
   const current = (): IcePlan => {
@@ -241,29 +242,15 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   for (const seal of seals) seal.root.userData.bellyShade = true
   const foxes = yield* each(FOXES * 2, k => { const i = k >> 1, w = k & 1; return make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred) })
   for (const { root } of foxes) root.userData.onLegs = true
-  // A seal's belly polishes a shallow track through the snow. It stays
-  // on the ice during the hitch, and uses the coat's warmed draw path.
-  const track = new THREE.Group()
-  track.name = 'Seal trail'
-  track.visible = false
-  track.userData.afloat = true
+  const track = sealTrail(mobile)
   group.add(track)
-  const trail = new Sculpt(smooth, track, 'Scoured ice')
-  const worn = color(SEA_ICE.scour), snow = color(SEA_ICE.floe)
-  trail.loft([
-    [-5.4,0,0,.009,.04], [-4.7,0,.04,.014,.37], [-3.4,0,.07,.011,.43],
-    [-2.2,0,.04,.013,.36], [-.7,0,-.03,.012,.41], [.5,0,0,.014,.43],
-    [1.8,0,.04,.01,.34], [3.4,0,-.02,.012,.36], [4,0,0,.008,.12],
-  ], (_p, _top, side) => mix(worn, snow, .2 + .8*side*side),
-  { rings: 10, nearRings: 12, steps: 1, near: true, fixedUp: [0,1,0] })
-  trail.finish()
   const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
   yield
   yield* smoothBatch.buildSteps(group, skin.fur, skin.polished, !mobile, footing)
   yield* furBatch.buildSteps(group, fur.fur, skin.polished, !mobile, footing)
   yield
   // The pod swims under the ice, where the sun's shadows never fall: none of it is drawn into them (#1019).
-  for (const part of group.children) if (part.name.startsWith('Narwhal') || part.name.startsWith(track.name)) part.castShadow = false
+  for (const part of group.children) if (part.name.startsWith('Narwhal')) part.castShadow = false
   markStaticCurveTree(group)
   // The great whales' own breath, one copy of it for both seas.
   const mist = new WhaleBreath(group, mobile, subSeed(data.seed, 0x1019b))
@@ -314,6 +301,8 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     yield* smoothBatch.warmMeshes(camera)
     yield* furBatch.warmMeshes(camera)
     yield mist.mesh
+    track.frustumCulled = false
+    yield track
     const field = fieldPool[0]
     if (field) { field.prepareForWarm(camera); fieldWarming = true; yield field.mesh }
   }
@@ -389,6 +378,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
 
   const update = (seconds: number): void => {
     const p = current()
+    track.frustumCulled = true
     lift = seaLevel() - world.ice
     camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
@@ -453,19 +443,11 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       if (!pod || !leadsNow || !pod.members[m]) { hide(a); continue }
       const n = a.notice, planX = a.body.x, planZ = a.body.z
       approach(n, a.body.x, a.body.z, a.body.yaw, m === looker ? lookAt : undefined, deepWater, dt)
-      if (n.interest > 0) {
-        a.body.x += (n.x - a.body.x) * n.lean; a.body.z += (n.z - a.body.z) * n.lean
-        a.body.y += (pod.sea - 1.1 - a.body.y) * n.interest
-        a.body.yaw += n.turn
-        a.body.pitch *= 1 - n.interest
-        a.pose.stroke *= 1 - 0.8 * n.interest
-        if (n.interest > 0.5) a.body.act = 'look'
-      }
+      narwhalVisit(pod, m, shown, a.body, a.pose, n)
       if (!place(a, NARWHAL_LEVELS, reach, size)) continue
       if (!paused) syncField(a, NARWHAL_FIELD, a.body.y, dt, last, vehicles, mobile)
       a.model.pose(a.pose, shown)
-      const { scale, breathPhase, breathEvery } = pod.members[m], high = scale * PUFF_HEIGHT
-      const since = (((shown + breathPhase) % breathEvery) + breathEvery) % breathEvery - NARWHAL_OPEN
+      const { scale } = pod.members[m], high = scale * PUFF_HEIGHT, since = narwhalBreath(pod, m, shown) - NARWHAL_OPEN
       if (since > 0 && since < breathLife(high) && puffs < PUFF_MOST) {
         // The cloud stays where it was breathed, while the narwhal swims on: its place half way through the exhale.
         const half = BREATH_BURST * breathLife(high) / 2, { body, pose } = blew
@@ -474,7 +456,8 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         const { x, y, z } = a.root.position
         vent.copy(BLOWHOLE).multiplyScalar(scale).applyQuaternion(blowTurn)
         vent.x += x + body.x - planX; vent.y += y + body.y - a.body.y + lift; vent.z += z + body.z - planZ
-        glide.set(NARWHAL_SPEED, 0, 0).applyQuaternion(blowTurn)
+        // At its shore the pod lies still to breathe.
+        glide.set(pod.edge ? 0 : NARWHAL_SPEED, 0, 0).applyQuaternion(blowTurn)
         if (!puffs) sunOver(a.body.x, a.body.z)
         mist.add(vent, eye, blowTurn, sun, since, pose.blowhole, high, 1, glide)
         puffs++
@@ -502,7 +485,6 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       if (!place(a, SEAL_LEVELS, reach, size)) continue
       if (member.haulOut && a.root.userData.level < 2) {
         track.visible = true
-        track.userData.level = a.root.userData.level
         track.position.set(member.a[0] + (a.x - a.body.x), world.ice + lift, member.a[1] + (a.z - a.body.z))
         track.rotation.y = Math.atan2(-member.ha[1], member.ha[0])
       }
@@ -649,15 +631,14 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         }
       }
       if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
-        // A pod cruises three metres down and shows itself for seconds in many minutes: when its two adults cross tusks at the
-        // far end of their loop, and when one comes up to breathe. So they are met at the crossing when that is on or near in
-        // time, and at the lead's next breath when it is not. Nothing is moved: these are the plan's own places.
+        // A pod shows itself when its two adults cross tusks at the far end of their loop, and when one comes up to breathe. So they
+        // are met at the crossing when that is on or near in time, and at the next breath of any of the adults when it is not.
+        // Nothing is moved: these are the plan's own places.
         const meeting = nextNarwhalMeeting(pod, data.size, t), wait = meeting ? meeting.t - t : Infinity
         // From the ice across the pod, never along it: a start is looked for first on the side these point to, the pod's own shore.
         if (meeting && (wait <= NARWHAL_SOON || pod.period - wait < NARWHAL_CROSSING / 2)) return { x: meeting.x, y: meeting.y, z: meeting.z, hx: -meeting.hz * pod.hand, hz: meeting.hx * pod.hand }
-        const lead = pod.members[0], rise = NARWHAL_BLOW - (t + lead.breathPhase)
-        const blow = t + ((rise % lead.breathEvery) + lead.breathEvery) % lead.breathEvery
-        narwhalAt(pod, 0, leadsNow, world, data.cell, blow, body, newWhalePose())
+        const { m, t: blow } = nextNarwhalBlow(pod, t)
+        narwhalAt(pod, m, leadsNow, world, data.cell, blow, body, newWhalePose())
         if (Number.isFinite(body.x + body.y + body.z)) return { x: body.x, y: body.y, z: body.z, ...narwhalShoreward(pod, blow) }
       } else return undefined
       if (!Number.isFinite(body.x + body.y + body.z)) return undefined
@@ -668,7 +649,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       current()
       return nextNarwhalMeeting(pod, data.size, now)
     },
-    triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
+    triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i] + (i < 2 ? track.geometry.index!.count / 3 : 0)),
     // The stand needs a separate name for sleep. In the world both sitting and sleeping are rest.
     animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...seals, ...foxes].map(a => ({
       name: a.root.name, act: 'curl' in a.pose && a.pose.curl > 0.95 ? 'curl' : a.body.act,
@@ -685,6 +666,10 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       for (const field of fieldPool) field.dispose()
       fieldPool.length = 0
       mist.dispose()
+      track.removeFromParent()
+      track.geometry.dispose()
+      track.material.dispose()
+      retire(track)
       smoothBatch.dispose()
       furBatch.dispose()
       skin.dispose()

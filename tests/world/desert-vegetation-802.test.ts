@@ -229,6 +229,10 @@ describe('Live Desert procedural vegetation (#802)', () => {
     const desertData = sharedTerrain(8021, currentTerrainSettings())
     sampler.data = desertData
     sys.rebuild()
+    // Mushrooms reserve these plants during loading. Drawing must use the same sites.
+    for (const _ of sys.planSteps()) { /* finish the staged planting */ }
+    const reserved = sys.canopySpace()
+    expect(reserved?.count).toBeGreaterThan(0)
     const shell = { classList: { contains: (name: string): boolean => name === 'is-galaxy' } }
     vi.stubGlobal('document', { querySelector: () => shell })
     try {
@@ -240,6 +244,8 @@ describe('Live Desert procedural vegetation (#802)', () => {
     }
     shell.classList.contains = name => name === 'is-playing'
     sys.update(1)
+    expect(sys.canopySpace()).toBe(reserved)
+    expect(sys.layout()).toEqual(buildDesertFloraLayout(desertData, sampler))
 
     expect(sys.active).toBe(true)
     expect(sys.plantCount).toBeGreaterThan(80)

@@ -75,6 +75,8 @@ import { Yoink } from '../gear/yoink/Yoink'
 import { BigRed } from '../gear/BigRed'
 import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
+import { BIN_FLOE_STATE } from '../../shared/protocol'
+import { FloeSync } from './floeSync'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_LEAD } from '../../shared/botTune'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
@@ -423,6 +425,18 @@ export class NetClient implements System {
   private readonly botChargeAim = new Map<number, ChargeAimReporter>()
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
+  /** The room relays ice floe records (#1019); without it this client simulates every floe alone. */
+  private roomFloes = false
+  /** Which client simulates each loaded ice floe, and what the others follow (floeSync.ts). */
+  readonly floeSync = new FloeSync({
+    now: () => this.clock.now(),
+    me: () => this.id,
+    relayed: () => this.roomFloes && this.connected,
+    // A copy: the record's buffer is reused for the next floe.
+    send: bytes => this.conn.send(bytes.slice() as Uint8Array<ArrayBuffer>),
+    delayOf: id => this.remotes.get(id)?.delay ?? 0.1,
+    ageOf: id => this.remotes.get(id)?.buffer.ping || 0.05,
+  })
   /** The room relays horns (#847). An older room would log ours as a malformed message. */
   private roomHorn = false
   private roomTunes = false
@@ -925,7 +939,11 @@ export class NetClient implements System {
       const msg = parseJson<ServerMessage>(text, 'welcome', this.recordOversize)
       if (msg) this.onMessage(msg)
     }
-    this.conn.onBinary = (data) => this.onState(data)
+    // By first byte: an ice floe's record (#1019), or a vehicle's or bot's state.
+    this.conn.onBinary = (data) => {
+      if (data.byteLength > 0 && new Uint8Array(data, 0, 1)[0] === BIN_FLOE_STATE) this.floeSync.receive(data)
+      else this.onState(data)
+    }
     // 4003: the room gave this player's place to a newer connection with the same secret (a
     // duplicate tab, or this tab's own reconnect after it went quiet). Resuming would take the
     // place back, and two tabs that each go quiet at times would trade it forever: stop instead.
@@ -1521,6 +1539,9 @@ export class NetClient implements System {
         r.delay = r.buffer.delay(dt, interpDelay, maxDelay)
         r.wrapSize = this.wrapSize
         r.groundAt = this.groundAt
+        r.iceSince = this.iceSince
+        r.iceSeat = this.iceSeat
+        r.iceShown = this.iceShown
         r.steer(now - r.delay, maxEx, lp, radius, blend)
       }
     }
@@ -2622,6 +2643,11 @@ export class NetClient implements System {
     origin: (): number => -this.ctx.terrain.size / 2,
   }
 
+  /** Where the ice has a paused player since we last heard (#1019, RemotePlayer.iceSince). */
+  private readonly iceSince: NonNullable<RemotePlayer['iceSince']> = (p, q, t) => this.ctx.terrain.iceSince?.(p, q, t) ?? null
+  /** Where on the ice a player driving on it was, and where that is now: we show them late (RemotePlayer.iceSeat). A bot is its host's. */
+  private readonly iceSeat: NonNullable<RemotePlayer['iceSeat']> = (id, pose, rest, t, last) => this.ctx.terrain.iceSeat?.(isBotId(id) ? this.hostId : id, pose, rest, t, last) ?? null
+  private readonly iceShown: NonNullable<RemotePlayer['iceShown']> = (seat, pose, carried) => this.ctx.terrain.iceShown?.(seat, pose, carried) ?? null
   /** The terrain's support height below a remote vehicle, honouring #705 real-cut cavern floors. */
   private readonly groundAt = (x: number, z: number, y?: number): number => {
     const t = this.ctx.terrain
@@ -2712,6 +2738,7 @@ export class NetClient implements System {
     const r = new RemotePlayer(info, vehicle)
     r.wrapSize = wrap
     r.groundAt = this.groundAt
+    r.iceSince = this.iceSince
     r.disposeEffects = this.attachEffects(vehicle)
     this.remotes.set(info.id, r)
     this.arrivals?.admit(info.id, vehicle, !isBotId(info.id))
@@ -2879,6 +2906,7 @@ export class NetClient implements System {
     const next = new RemotePlayer(info, v)
     next.wrapSize = this.wrapSize
     next.groundAt = this.groundAt
+    next.iceSince = this.iceSince
     if (extras.kind === info.kind) next.clearance = r.clearance
     if (Number.isFinite(r.delay)) next.delay = r.delay
     if (Number.isFinite(r.lastPushedAt)) next.lastPushedAt = r.lastPushedAt
@@ -2970,7 +2998,11 @@ export class NetClient implements System {
     const s = this.vehicleState(this.ctx.player)
     // A wave's timer runs in the physics step, which a pause stops: a paused rider is not waving (#889).
     if (this.ctx.player.kind === 'rey') s.hoverSub = false
-    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user', ...(this.tellJump() ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
+    // Parked on an ice slab (#1019) we go where it drifts: our own copy of it stands still while we are paused.
+    // Somebody else may be tipping it by now, so the word is our spot on it with nobody on it (WireState.onIce).
+    const place = this.ctx.terrain.icePlace?.(this.ctx.player), ride = place ? this.ctx.terrain.icePose?.(place, true) : null
+    if (ride) { s.p = ride.p; s.q = ride.q }
+    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, onIce: Boolean(ride), userPaused: this.pauseReason === 'user', ...(this.tellJump() ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
   }
 
@@ -2981,6 +3013,9 @@ export class NetClient implements System {
     if (!Number.isFinite(ground)) return null
     const floats = this.kind === 'hovercraft' || this.kind === 'jet'
     if (terrain.liquidKindAt?.(x, z) === 'lava') return null
+    // An ice floe (#1019) is footing for anything, wheels too, though the water round it is not.
+    const slab = terrain.floeTopAt?.(x, z) ?? -Infinity
+    if (slab > ground) return { surfaceY: slab, baseY: slab + this.ctx.player.restHeight() }
     const liquid = terrain.liquidHeightAt?.(x, z) ?? -Infinity
     const flooded = Number.isFinite(liquid) && liquid > ground + 0.15
     if (!floats && (flooded || (terrain.normalAt?.(x, z, this.spotNormal)?.y ?? 1) < 0.65)) return null
@@ -3219,6 +3254,8 @@ export class NetClient implements System {
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
+        this.roomFloes = msg.floes === true
+        this.floeSync.reset()
         this.roomHorn = msg.horn === true
         this.roomTunes = msg.tunes === true
         this.roomCreatures = Array.isArray(msg.creatures)

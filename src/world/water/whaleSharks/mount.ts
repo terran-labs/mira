@@ -7,6 +7,8 @@
  * plans the same families.
  */
 import * as THREE from 'three/webgpu'
+import { tropicWhaleLength } from '../../../../shared/faunaParams'
+import { drain, runSliced, type SliceStep } from '../../../core/sliced'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { isBotId } from '../../../../shared/protocol'
 import type { Game, System } from '../../../core/Game'
@@ -16,7 +18,7 @@ import { worldSeaKind } from '../../terrain/settings'
 import { waterTime } from '../seaWaves'
 import { emptyPlan, type WhaleSharkPlan } from './plan'
 import { setActiveWhaleSharks } from './active'
-import { planWorldWhaleSharks, whaleSharkOptions } from './world'
+import { planWorldWhaleSharkSteps, whaleSharkOptions } from './world'
 import { WhaleSharks } from './WhaleSharks'
 
 export interface WhaleSharkGameHooks {
@@ -38,19 +40,20 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
   let lastData: TerrainData | null = null
   const people: { id: number; x: number; y: number; z: number }[] = []
   const at = new THREE.Vector3()
-  const current = (): WhaleSharkPlan => {
+  const prepare = function* (): Generator<SliceStep, WhaleSharkPlan> {
     const data = hooks.data()
     const o = whaleSharkOptions()
     // The settled sea (the target of its glide), so a rising sea replans once, not every frame.
     const sea = { sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() }
-    const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${JSON.stringify(o)}`
+    const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${tropicWhaleLength.value}|${JSON.stringify(o)}`
     if (data && (data !== lastData || k !== key)) {
+      plan = yield* planWorldWhaleSharkSteps(data, sea, o)
       lastData = data
       key = k
-      plan = planWorldWhaleSharks(data, sea, o)
     }
     return plan
   }
+  const current = () => drain(prepare())
   const sharks = new WhaleSharks(game.scene, {
     plan: current,
     roomTime: () => waterTime(),
@@ -75,7 +78,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     // loaded shared desktop, 15 December 2026, alpine and archipelago seed 7).
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
       await yieldFrame('whale sharks')
-      current()
+      await runSliced(prepare())
     },
     fixedUpdate: (dt: number) => { if (!game.isPaused) sharks.fixedUpdate(dt) },
     renderUpdate: (dt: number) => { if (!game.isPaused) sharks.update(dt) },

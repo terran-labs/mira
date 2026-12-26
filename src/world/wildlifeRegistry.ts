@@ -23,6 +23,10 @@ export function defaultWildlifeBuffer(radius: number): number {
   return radius >= 0.52 ? 5.4 : 3.4
 }
 
+/** A family with one map mark can lend Search the same position.
+ * Bots and cameras still receive every individual. */
+export type FamilyMark = (x: number, z: number) => Readonly<{ x: number; y: number; z: number }> | undefined
+
 export type WildlifeVisitor = (
   x: number,
   y: number,
@@ -33,6 +37,7 @@ export type WildlifeVisitor = (
   label: string | undefined,
   admirable: boolean | undefined,
   notices: number,
+  familyMark?: FamilyMark,
 ) => void
 
 /**

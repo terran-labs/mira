@@ -68,7 +68,7 @@ import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shade
 import { resolvedQualityProfile } from '../../core/quality'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
-import { createMobileSeaSurface } from './mobileSea'
+import { createMobileSeaSurface, type SunkIce } from './mobileSea'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { createCanopyBed, type CanopyWorld } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
@@ -735,14 +735,20 @@ fn waterRoughnessF16(
  * off by their uniforms, so their five uniform arrays are never bound: a lead's water binds five
  * fewer uniform buffers per stage than the sea (WebGPU allows 12). Chop, ripples and every optic
  * stay. Off (every other caller): the graph is exactly as before.
+ *
+ * `sunk` (#1019): metres down to ice that lies in the water over the bed, for a phone, whose water
+ * sees only the bed. A desktop's water sees whatever is behind it and never asks.
+ *
+ * `least` (#1019): metres of water that a marked receiver (refraction.ts SurfaceOptics.marked) is taken to lie under at
+ * the least, seen from above where the frame copy is read. A lead's water passes its shelf's (seaIce.ts leadLipDepth).
  */
-export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false, still = false): WaterSurface {
+export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false, still = false, sunk?: SunkIce, least?: THREE.Node<'float'>): WaterSurface {
   if (resolvedQualityProfile() === 'mobile') {
     return createMobileSeaSurface(mode, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterBodyLiftedF16,
       chopLostBase, configureWaterBlending, filteredRoughness,
-    }, alpineAscentLake, calmLake, still)
+    }, alpineAscentLake, calmLake, still, sunk)
   }
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
@@ -2035,13 +2041,21 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const streamFrequency = uniform(riverCausticScale.value).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
   // A fall is a thin sheet, however long the sight line down it: its lip is not deep water.
   const sheet = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
+  // What a receiver marked in part is hidden by: a share of the cover, not of the metres, because water darkens so fast
+  // with its depth that half the metres hide nearly all.
+  const hiding = (distance: N, marked: N | undefined, cover: (metres: N) => N): N => least && marked
+    ? mix(cover(distance), cover(distance.max(sightPath(least.min(20), grazingHere))), marked)
+    : cover(distance)
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
-    opacity: distance => callWaterOpacity(float(0), foamOpacity, sheet(distance), extinction, opticalGrazing),
+    marked: least !== undefined,
+    opacity: (distance, marked) => hiding(distance, marked, metres => callWaterOpacity(float(0), foamOpacity, sheet(metres), extinction, opticalGrazing)),
+    // What `least` hides it hides evenly: the light loses its colours to the water it really came through. By the
+    // taken depth a pale shelf went through a glowing violet blue before it was gone.
     absorb: distance => absorbExtra(sheet(distance)),
     coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
     // Keep the bed's shore coverage over a hull just under the surface.
     // Receiver distance still drives the light transmitted through it.
-    coverageAt: distance => max(max(shoreClear, hermite(distance, 0, invShoreFade)), foamOpacity)
+    coverageAt: (distance, marked) => max(max(shoreClear, hiding(distance, marked, metres => hermite(metres, 0, invShoreFade))), foamOpacity)
       .mul(inAirSurface)
       // A stream is all there within a few centimetres of its edge: clear water shows its stones
       // because it is clear, not because it is missing. Its foam still thins out over the shallows.
