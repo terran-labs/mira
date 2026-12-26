@@ -16,15 +16,15 @@ export function volcanicMaterials(mobile: boolean) {
   const tint = attribute('color', 'vec3')
   const rb = tint.r.sub(tint.b)
   // Screen-space pre-filtering (#1318): soften the upper ramp shoulder and conserve
-  // energy as glowing seams narrow toward sub-pixel widths, preventing isolated pixels
-  // from spiking to peak HDR luminance and strobing bloom in motion.
+  // energy as glowing seams narrow toward sub-pixel widths, keeping mid-distance
+  // molten cracks vivid while preventing isolated pixels from strobing bloom in motion.
   const fw = fwidth(rb)
-  const filament = smoothstep(float(.42), float(.88).add(fw.mul(.55)), rb)
-  const subpixel = max(fw.sub(.32), float(0))
-  const aaEnergy = float(1).div(float(1).add(subpixel.mul(1.85)))
+  const filament = smoothstep(float(.42), float(.88).add(fw.mul(.35)), rb)
+  const subpixel = max(fw.sub(.45), float(0))
+  const aaEnergy = float(1).div(float(1).add(subpixel.mul(.85)))
   // Compensate night auto-exposure like lava and vehicle lamps so molten cracks keep
   // rich amber-orange glow at night instead of bleaching yellow-white into bloom flares.
-  const nightGain = hotExposureNode().mul(1.9)
+  const nightGain = hotExposureNode().mul(2.35)
   palette.fur.emissiveNode = vec3(1, .31, .047).mul(filament).mul(aaEnergy).mul(heat).mul(nightVisNode).mul(nightGain)
   return palette
 }
