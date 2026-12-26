@@ -136,17 +136,12 @@ export class TropicFlora implements System {
   /** Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through. */
   readonly pads = new FloatingPads(0, {
     level: () => this.layoutSea,
-    fits: (x, z, radius) => {
-      if (!hasLagoonDepth(this.ground, this.layoutSea, x, z, radius)) return false
-      // Between the four points that look at, where a spit could hide.
-      const r = (radius + 0.45) * Math.SQRT1_2
-      for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-        if (this.layoutSea - this.ground.heightAt(x + sx * r, z + sz * r) < 0.16) return false
-      }
-      if (this.taken?.overlaps(x, z, radius, 0)) return false
-      let clear = true
-      this.physics.forEachSolidTrunkNear(x, z, radius, () => { clear = false })
-      return clear
+    // The depth hasLagoonDepth plants a pad's rim with.
+    afloat: (x, z, level) => level - this.ground.heightAt(x, z) >= 0.16,
+    taken: (x, z, radius) => {
+      let met = !!this.taken?.overlaps(x, z, radius, 0)
+      if (!met) this.physics.forEachSolidTrunkNear(x, z, radius, () => { met = true })
+      return met
     },
   })
   private taken?: SceneryOccupancy

@@ -156,12 +156,15 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   const taken = structuralOccupancy(sampler.data), forest = forestOccupancy(sampler.data)
   const pads = new FloatingPads(size, {
     level,
-    fits(x, z, radius) {
-      if (!poolFits(sampler, level, x, z, level(x, z), radius / LOBE)) return false
-      if (taken.overlaps(x, z, radius, 0) || forest.overlaps(x, z, radius)) return false
-      let clear = true
-      physics.forEachSolidTrunkNear(x, z, radius, () => { clear = false })
-      return clear
+    // The depth a pad is planted with (poolFits), in the same pool.
+    afloat(x, z, height) {
+      const water = level(x, z)
+      return Math.abs(water - height) < .08 && water - sampler.heightAt(x, z) >= .35
+    },
+    taken(x, z, radius) {
+      let met = taken.overlaps(x, z, radius, 0) || forest.overlaps(x, z, radius)
+      if (!met) physics.forEachSolidTrunkNear(x, z, radius, () => { met = true })
+      return met
     },
   })
   const movers: PadMover[] = []
