@@ -948,6 +948,7 @@ export class ProceduralTerrain implements Terrain {
       const r = game.renderer as unknown as { backend?: { isWebGPUBackend?: boolean }; hasFeature?: (name: string) => boolean }
       return shaderF16Enabled.value && r?.backend?.isWebGPUBackend !== false && typeof r?.hasFeature === 'function' && r.hasFeature('shader-f16') === true
     }
+    this.cover.feet = () => this.mireFlora.feet
     this.clip?.look.setCoverShade(this.look.coverShade)
     const scene = game.scene
     const coverVehicles: THREE.Object3D[] = []
@@ -1223,7 +1224,7 @@ export class ProceduralTerrain implements Terrain {
       // Giant ferns and Astra living biome flora on jointed springs (issue 710, #802).
       this.cascadeFerns.stepSprings(f.player.body, dt, otherBodies)
       this.tropicFlora.stepSprings(f.player.body, dt, otherBodies)
-      this.mireFlora.stepSprings(f.player.body, dt, otherBodies)
+      this.mireFlora.stepSprings(f.player.body, dt, otherBodies, this.wheelsOf)
       this.starBlooms?.physics.stepSprings(f.player.body, dt, otherBodies)
       this.biomeFlora.stepSprings(f.player.body, dt, otherBodies)
       this.fireFlora?.stepSprings(f.player.body, dt, otherBodies, liveSea)

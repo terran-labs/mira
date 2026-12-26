@@ -233,12 +233,13 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP, fade = BARK_FADE }: { upright?: N; top?: number; fade?: N } = {}): void {
     const { soil, sand } = groundTones(look)
     const up = positionGeometry.y
+    const share = barkGroundShare(up, top, fade).mul(stateU.x).mul(wood)
     // The ground is taken to pass through the plant's own foot.
     const base = modelWorldMatrix.mul(vec4(positionLocal, 1)).y.sub(up)
     // The Mire's shore is its soil, near enough.
     const plain = tone(soil).distanceTo(tone(sand)) < 0.05
     const sandy = plain ? float(0) : smoothstep(SAND_LOW, SAND_HIGH, base.sub(stateU.y)).oneMinus().mul(SAND)
-    this.barkVertex = vec2(sandy, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood))
+    this.barkVertex = vec2(sandy, share)
     this.barkGround = vec4(plain ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), barkPlace.x), barkPlace.y)
     this.barkNight = upright.mul(dusk)
   }
