@@ -25,6 +25,7 @@ export class MireFlora implements System {
     private driver?: () => Vec3Like | undefined,
     private caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>,
     private game?: Game,
+    private drawn?: Water,
   ) {}
 
   get geckos() { return this.grove?.geckos }
@@ -74,7 +75,7 @@ export class MireFlora implements System {
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
       const grottos = this.grottos()
-      const work = prepareGrove(this.sampler, this.level, grottos)
+      const work = prepareGrove(this.sampler, this.level, grottos, this.drawn)
       const self = this
       await runSliced((function* () {
         while (revision === self.revision) {

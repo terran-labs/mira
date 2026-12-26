@@ -23,7 +23,7 @@ function cushion(random: () => number) {
   for (let j = 0; j < 3; j++) for (let k = 0; k < n; k++) {
     const a = k*2*PI/n
     const i = point(a, [.46,.86,1.06][j]*(1+.092*cos(5*a)), [.32,.18,-.14][j]+random()*.055,
-      j === 0 && k % 5 === 1 ? .28 : 0)
+      j === 0 && k % 5 === 1 ? .62 : 0)
     const next = k === n-1 ? i-n+1 : i+1
     if (j === 0) faces.push(0,next,i)
     else faces.push(i-n,next,i, i-n,next-n,next)
@@ -33,7 +33,7 @@ function cushion(random: () => number) {
     const h = .35 - .28*r*r
     const start = point(a-.067,r-.04,h-.12)
     point(a+.067,r-.04,h-.12)
-    point(a+.024,r+.069,h+.07+random()*.096,i%4 ? 0 : .55+random())
+    point(a+.024,r+.069,h+.09+random()*.11,i%3 ? 0 : 1.25+random())
     faces.push(start,start+1,start+2)
   }
   const g = new T.BufferGeometry()
@@ -57,7 +57,7 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
   const tip = attribute<'float'>('mossTip','float')
   const phase = attribute<'vec3'>('mossPhase','vec3')
   const hue = attribute<'vec3'>('mossHue','vec3')
-  mat.emissiveNode = hue.mul(tip.mul(phase.dot(wave)))
+  mat.emissiveNode = hue.mul(tip.pow(2).mul(phase.dot(wave)).mul(4.8))
   applyCurve(mat, 'instance')
   const geometry = cushion(random)
   const angles: number[] = [], hues: number[] = []

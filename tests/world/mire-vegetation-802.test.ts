@@ -101,7 +101,7 @@ it.each([1, 2])('has room for every plant, holds the glow when paused and releas
   for (const dispose of [...disposed, ...materials]) expect(dispose).toHaveBeenCalledOnce()
 })
 
-it('warms Mire grove behind entry cover and yields a count=1 precompile mesh', async () => {
+it('warms every Mire material behind the entry cover with hidden meshes', async () => {
   const scene = new T.Scene(), sampler = world(), camera = new T.PerspectiveCamera()
   let entered = false
   const flora = new MireFlora(scene, sampler, camera, () => entered, () => [], level, () => 1)
@@ -118,11 +118,11 @@ it('warms Mire grove behind entry cover and yields a count=1 precompile mesh', a
   const warm = [...flora.precompileMeshes()]
   // Every material the grove draws with, so none is built in view.
   const drawn: T.Mesh['material'][] = []
-  scene.traverse(m => { if (m instanceof T.Mesh && !warm.includes(m)) drawn.push(m.material) })
+  scene.traverse(m => { if (m instanceof T.Mesh) drawn.push(m.material) })
   expect(new Set(warm.map(m => m.material))).toEqual(new Set(drawn))
   expect(warm).toHaveLength(new Set(drawn).size)
   for (const mesh of warm) {
-    if (mesh instanceof T.InstancedMesh) expect(mesh.count).toBe(1)
+    if (mesh instanceof T.InstancedMesh && mesh.name === 'Mire flora warm-up') expect(mesh.count).toBe(1)
     expect(mesh.visible).toBe(false)
   }
   flora.dispose()

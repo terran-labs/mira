@@ -38,7 +38,7 @@ export function fitWall(site: Circle, rock: Mesh) {
   wall.end.copy(centre).addScaledVector(up, .18)
 }
 
-export function* circleSteps(sampler: HeightSampler, water: Water, plants: readonly Plant[]) {
+export function* circleSteps(sampler: HeightSampler, water: Water, plants: readonly Plant[], drawn?: Water) {
   const { data } = sampler, { size, cell } = data
   const sites: Circle[] = []
   if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
@@ -80,7 +80,7 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
       site.wall = { start, end, normal: new Vector3(side * c.dirZ, 0, -side * c.dirX), cave: c }
     }
   }
-  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  const ground = drawn ?? ((x: number, z: number) => sampler.heightAt(x, z))
   let reefs = 0
   // Follow a lily pool up onto its bank, checking the entire dance floor.
   for (const p of plants) {

@@ -22,6 +22,7 @@ import { materializationPointOf } from '../spawn'
 import { grow, species, type Kind } from './flora'
 import type { Game } from '../../../core/Game'
 import { drain } from '../../../core/sliced'
+import { geckoClicks } from '../../../audio/params'
 import { prepareVoices } from '../../../audio/GeckoBand'
 import { circleSteps } from './geckoSites'
 import { createGeckos } from './geckos'
@@ -150,19 +151,19 @@ export const MIRE_LOD = registerLodKind({
   reaches: () => [(view.small ? 18 : 40) * view.detail, (view.small ? 50 : 105) * view.detail],
 })
 
-export function* prepareGrove(sampler: HeightSampler, level: Water, grottos: readonly Site[]) {
+export function* prepareGrove(sampler: HeightSampler, level: Water, grottos: readonly Site[], drawn?: Water) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
   if (!isFeaturePermitted(resolveBiomeContext({ settings: sampler.data.settings }), 'fauna:mire-geckos')) {
     return { sites, enabled: false, circles: [], bank: new Map<string, AudioBuffer>(), searchMs: 0 }
   }
-  const search = circleSteps(sampler, level, sites)
+  const search = circleSteps(sampler, level, sites, drawn)
   let searchMs = 0
   for (;;) {
     const t = performance.now()
     const part = search.next()
     searchMs += performance.now() - t
-    if (part.done) return { sites, enabled: true, circles: part.value, searchMs, bank: yield* prepareVoices() }
+    if (part.done) return { sites, enabled: true, circles: part.value, searchMs, bank: yield* prepareVoices(geckoClicks.value) }
     yield
   }
 }

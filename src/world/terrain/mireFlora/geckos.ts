@@ -3,6 +3,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { geckoResident, geckoWildlife } from './geckoWildlife'
 import * as T from 'three/webgpu'
+import { GroundShade } from '../../creatures/groundShade'
 import { FaunaBatch } from '../../creatures/worldFauna/batch'
 import { geckoPalette, sculptGecko } from './geckoModel'
 import { nearestImage } from '../../../../shared/wrap'
@@ -86,10 +87,30 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     return actor
   })
   let under = sites[0]
-  batch.build(top,palette.fur,palette.polished,!mobile,(x,z) => under?.ground(x,z) ?? 0)
+  const ground = (x: number,z: number) => under?.ground(x,z) ?? 0
+  batch.build(top,palette.fur,palette.polished,!mobile,ground)
+  const toes = new GroundShade(Array.from({length: roles.length*4}, () =>
+    ({ x:0, z:0, long:.17, wide:.142, low:0, close:1.3 })),ground,mobile)
+  top.add(toes.mesh)
+  const contact = new T.Object3D()
+  function footShadows() {
+    toes.begin()
+    for (let i=0;i<roles.length;i++) {
+      const actor = cast[i], body = actor.root
+      contact.visible = body.visible && !body.userData.afloat && body.userData.level === 0
+      for (let k=0;k<4;k++) {
+        const {end,side,elbow,foot} = actor.legs[k]
+        const lift = actor.hips.position.y-.159 + (end>0 ? actor.chest.position.y-.034 : 0)
+        contact.position.set(end>0 ? .24 : -.39,lift+elbow.position.y+foot.position.y+.115,side*.39)
+          .applyQuaternion(body.quaternion).add(body.position)
+        toes.lay(i*4+k,contact,0,0)
+      }
+    }
+    toes.end()
+  }
   for (const mesh of top.children) {
     if (!(mesh instanceof T.SkinnedMesh)) continue
-    const actor = cast.find(a => mesh.skeleton.bones.some(b => b === a.hips))
+    const actor = cast.find(a => mesh.skeleton.bones.some(b => b.id === a.hips.id))
     if (actor) mesh.userData.geckoVoice = actor.root.userData.voice
   }
   const root = new T.Matrix4(), scale = new T.Vector3()
@@ -102,6 +123,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     if (used >= cast.length) return
     const actor = cast[used++], body = actor.root
     body.visible = true
+    body.userData.afloat = solo
     root.decompose(body.position, body.quaternion, body.scale)
     const d = Math.hypot(eye.x-body.position.x,eye.y-body.position.y,eye.z-body.position.z)/body.scale.x
     body.userData.level = d < 3.5 ? 0 : d < 10 ? 1 : 2
@@ -160,11 +182,12 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   const residents = [...stages.flatMap(s => s.players.map(p => p.resident)), ...climbs.map(c => c.resident)]
   const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
   return {
-    sites, stages, climbs, concert, searchMs, cast, batch,
+    sites, stages, climbs, concert, searchMs, cast, batch, footShadows,
     *warm(matrix: T.Matrix4, _camera: T.Camera) {
       if (wildlife.fields) yield* wildlife.fields.warm()
       yield moss.warm(matrix)
       yield* batch.warmMeshes(_camera)
+      yield toes.mesh
     },
     update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
       used = 0
@@ -215,12 +238,14 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         perform(Math.floor(phase)%roles.length,beat,t,turn,resident.alarm,feet,dart,true,eye)
       }
       batch.sync()
+      footShadows()
     },
     dispose() {
       for (const off of stop) off()
       concert.dispose()
       wildlife.dispose()
       moss.dispose()
+      toes.dispose()
       batch.dispose()
       palette.dispose()
       top.removeFromParent()
