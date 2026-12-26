@@ -41,15 +41,26 @@ export interface UnderwaterScatter {
 /** A tropical sea's: bright green-cyan in the sunlit shallows (the shipped look of every sea). */
 export const TROPICAL_SCATTER: UnderwaterScatter = { shallow: [.045, .76, .66], middle: [.016, .18, .66], abyss: [.025, .031, .17] }
 /**
- * A cold freshwater lake's (#762, the owner: "our current alpine lake water feels more like
- * turquoise beach water"): clear dark emerald to slate-teal, never glowing beach turquoise.
+ * A cold freshwater lake's (#762, #1328): clear sunlit glacial emerald-teal to slate-teal,
+ * distinctly cooler and more mineral than tropical reef cyan while staying brightly readable at
+ * high noon under Alpine's lower scene exposure.
  */
-// The first values (shallow .022/.14/.12) read near black above the bed at 1.8 m; half as much again
-// keeps the hue and reads as clear water.
-export const GLACIAL_SCATTER: UnderwaterScatter = { shallow: [.033, .21, .18], middle: [.015, .09, .12], abyss: [.006, .04, .08] }
+export const GLACIAL_SCATTER: UnderwaterScatter = { shallow: [.14, .58, .54], middle: [.055, .24, .30], abyss: [.02, .10, .16] }
 /** A cold freshwater lake's own water colours, linear (UnderwaterSettings shallow and deep). */
 export const GLACIAL_WATER: { shallow: readonly [number, number, number]; deep: readonly [number, number, number] } = {
-  shallow: [.022, .14, .12], deep: [.004, .028, .055],
+  shallow: [.10, .42, .39], deep: [.016, .085, .13],
+}
+
+/**
+ * Reference daytime tone-mapping exposure (Tropic noon ~0.21). Worlds with lower daytime
+ * `sky.exposure` (e.g. Alpine `0.2`, dropping to ~0.14 at noon under auto-exposure) lift
+ * underwater scatter and underside radiance so high-noon water never crushes to black, while
+ * Tropic (~0.21) and night (>0.21) remain unchanged at 1.
+ */
+export const UNDERWATER_REF_EXPOSURE = 0.21
+export function underwaterExposureScale(exposure: number | undefined): number {
+  if (typeof exposure !== 'number' || !Number.isFinite(exposure) || exposure <= 0) return 1
+  return Math.min(2.5, Math.max(1, UNDERWATER_REF_EXPOSURE / exposure))
 }
 
 /**

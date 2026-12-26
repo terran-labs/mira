@@ -2257,14 +2257,20 @@ export class AlienSkyMesh extends Mesh {
             sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
           })
           const mediumCol = vec3(0).toVar()
+          // Downwelling daylight brightens water viewed upward toward Snell's window instead of
+          // forming a flat dark ceiling (#1328); zero at night and under lava.
+          const upWaterGlow = smoothstep(float(-0.15), float(SNELL_EDGE_HI), viewDir.y)
+            .mul(0.55)
+            .mul(smoothstep(0.0, 0.25, sunDir.y))
+          const litWaterTint = this.underwaterTint.mul(float(1).add(upWaterGlow))
           if (inLava) {
             If(inLava, () => {
               mediumCol.assign(callLavaMediumGlow(cameraPosition, viewDir, this.underwaterTint, time))
             }).Else(() => {
-              mediumCol.assign(scatteredWater(this.underwaterTint, shafts))
+              mediumCol.assign(scatteredWater(litWaterTint, shafts))
             })
           } else {
-            mediumCol.assign(scatteredWater(this.underwaterTint, shafts))
+            mediumCol.assign(scatteredWater(litWaterTint, shafts))
           }
           outColor.assign(mix(baseOut, mediumCol, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
         }

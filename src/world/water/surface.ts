@@ -72,6 +72,7 @@ import { createMobileSeaSurface } from './mobileSea'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { createCanopyBed, type CanopyWorld } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
+import { underwaterExposureScale } from './waterEffectsMath'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1720,15 +1721,24 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     })
     return out
   })().toVar()
+  const underExposureScale = uniform(1).setGroup(renderGroup).onRenderUpdate((frame) => {
+    const exp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
+    return underwaterExposureScale(exp)
+  })
   const underside = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(faceDirection.lessThan(0), () => {
       const usx = sx.add(undersideRipple.x), usz = sz.add(undersideRipple.y)
       const underNormal = vec3(usx.negate(), 1, usz.negate()).mul(inverseSqrt(usx.mul(usx).add(usz.mul(usz)).add(1)))
+      // Calm alpine lakes wear dark forest-emerald absorption tones from above (#762); from below,
+      // total internal reflection mirrors sunlit water and gravel, so keep a luminous glacial
+      // floor and normalize for low daytime scene exposure (#1328).
+      const underShallow = (calm || clearLook) ? max(shallowColour, vec3(0.14, 0.56, 0.50)) : shallowColour
+      const underDeep = (calm || clearLook) ? max(deepColour, vec3(0.035, 0.16, 0.19)) : deepColour
       out.assign(undersideShade({
         lookUp: toCam.negate().mul(invDist), normal: underNormal,
         critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(undersideRipple.z),
-        sunDir, sunCol: sunLightCol, shallow: shallowColour, deep: deepColour, dayLight: liquidDaylightNode,
+        sunDir, sunCol: sunLightCol, shallow: underShallow, deep: underDeep, dayLight: liquidDaylightNode.mul(underExposureScale),
       }))
     })
     return out
