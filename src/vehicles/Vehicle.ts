@@ -573,7 +573,7 @@ export abstract class Vehicle implements System {
    * reveals such a vehicle (a remote arrival, the player's own switch, a covered warm-up) waits for
    * `waitForCoveredBody` first, so the stand-in is never shown and then replaced (#1025).
    */
-  readonly mountsUnseen: boolean = false
+  get mountsUnseen(): boolean { return false }
   /** True once the body the player should see is mounted. Vehicles built whole are always ready. */
   get bodyReady(): boolean { return true }
   /** Settles when the body has mounted, or will not: false when the stand-in stays. Never rejects. */

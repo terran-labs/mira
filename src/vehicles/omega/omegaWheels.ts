@@ -57,7 +57,9 @@ function wheelSurfaces(node: T.Object3D, width: number, fitWidth: boolean): Whee
   if (cached) return cached
 
   const baked = bakeGlbNode(node, null, 'omega-wheel')
-  const radialScale = OMEGA.wheelRadius / outerRadius(baked)
+  const radius = outerRadius(baked)
+  if (!(radius > 0 && Number.isFinite(radius))) throw new Error('Omega wheel has no usable tread')
+  const radialScale = OMEGA.wheelRadius / radius
   let axialScale = 1 / width
   if (fitWidth) {
     const box = new T.Box3().setFromObject(baked)
@@ -76,6 +78,7 @@ function wheelSurfaces(node: T.Object3D, width: number, fitWidth: boolean): Whee
   const distinctRoles: string[] = []
   for (const entry of raw) if (!distinctRoles.includes(entry.role)) distinctRoles.push(entry.role)
   const tyreIdx = distinctRoles.indexOf('tyre')
+  if (!fitWidth && tyreIdx < 0) throw new Error('Omega wheel has no tyre')
   let surfaces: WheelSurface[] = []
   if (tyreIdx >= 0 && distinctRoles.length >= 2 && distinctRoles.length <= 4) {
     const orderedRoles = ['tyre', ...distinctRoles.filter(r => r !== 'tyre')]
@@ -194,6 +197,9 @@ export class OmegaWheels {
 
   /** True once the shared industrial track-pod GLB has replaced the headless fallback links. */
   get hasGlbPods(): boolean { return this.glbPods.length > 0 }
+  get mounted(): boolean {
+    return this.gear === 'tracks' ? this.glbPods.length === this.count : this.mirrored && this.meshes.length > 0
+  }
 
   /**
    * Find each wheel surface's contact points now, at mounting, not on the first seated frame. Only

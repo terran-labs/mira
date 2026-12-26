@@ -1,5 +1,6 @@
 import { Group } from 'three/webgpu'
 import { CYBER_CONFIG } from './params'
+import { cyberVariant } from './cyberVariant'
 import { buildCyberHull } from './stockHull'
 import { aeroWheel, buildCyberSharedHardware } from './stockHardware'
 
@@ -19,7 +20,8 @@ function sharedBase() {
 /** Standard and variants share the immutable cabin, glass and lights. */
 export function stockCyberBase(): Group {
   if (!standard) {
-    const { scene, hardware } = sharedBase()
+    const { hardware, scene: source } = sharedBase()
+    const scene = source.clone()
     scene.add(...aeroWheel(), ...buildCyberHull(hardware))
     standard = scene
   }
@@ -29,9 +31,8 @@ export function stockCyberBase(): Group {
 /** Tracks takes its wheel scene from the separately loaded fleet pod. */
 export async function loadCyberShape(config: number): Promise<[base: Group, delta: Group | null, wheels: Group | null]> {
   if (config === CYBER_CONFIG.knobby || config === CYBER_CONFIG.tracks || config === CYBER_CONFIG.leviathan) {
-    const variant = import('./cyberVariant')
     const { scene, hardware } = sharedBase()
-    const { body, wheels } = (await variant).cyberVariant(config, hardware)
+    const { body, wheels } = cyberVariant(config, hardware)
     return [scene, body, wheels]
   }
   const stock = stockCyberBase()
