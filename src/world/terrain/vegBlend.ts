@@ -1016,7 +1016,8 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       // With no atlas to read, the ground is taken to pass through the plant's own foot.
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
       const lift = at.y.sub(floor)
-      up.assign((trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb))
+      const height = (trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb)
+      up.assign(mix(height, height.max(skirt ? 4 : 2), colour.distant(at.xz)))
       If(up.lessThan(skirt ? SKIRT.round : 1 + FOOT_RIBS), () => {
         seen.assign(vec4(colour.sample(at.xz), 1))
         lean.assign(footLean(ground.normal))

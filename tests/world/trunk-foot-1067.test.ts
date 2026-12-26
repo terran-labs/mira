@@ -275,6 +275,7 @@ describe('trunks rooted in the ground (#1067)', () => {
 
   // Bug: a fir's foot stood bright meadow green on the dark needle litter under its own crown.
   it('asks how much crown stands over the ground, so a foot in a wood is as dark as the forest floor', () => {
+    look.setLook(2, false, false, 80, false, true, 4)
     const asked = new Set<PropertyKey>()
     const watched = { on: reader.on, read: (xz: unknown) => new Proxy(reader.read(xz), { get: (r, k) => { asked.add(k); return Reflect.get(r, k) } }) }
     setFootGround({ reader: watched as unknown as GroundReader, look })
@@ -294,6 +295,7 @@ describe('trunks rooted in the ground (#1067)', () => {
       expect([...asked]).toContain('canopy')
     } finally {
       sample.mockRestore()
+      look.setLook(0, false, false, 10000)
       setFootGround({ reader, look }); mesh.geometry.dispose(); material.dispose()
     }
   })

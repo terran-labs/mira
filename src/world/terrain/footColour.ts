@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, array, float, mix, texture, uniform, uv, vec3, vec4, vertexIndex } from 'three/tsl'
+import { Fn, array, float, mix, smoothstep, texture, uniform, uv, vec3, vec4, vertexIndex } from 'three/tsl'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { GroundReader } from './clipmapField'
 import type { FootLayers, TerrainMaterial } from './material'
@@ -9,7 +9,9 @@ type N = any
 
 export interface FootGround {
   reader: GroundReader
-  look: Pick<TerrainMaterial, 'footGround'>
+  look: Pick<TerrainMaterial, 'footGround' | 'activeGroundBiomes'>
+  camera?: THREE.Camera
+  world?: () => object
   /** The mesh terrain has no height atlas. */
   heightAt?: (x: number, z: number) => number
 }
@@ -47,16 +49,30 @@ export class FootColour extends THREE.Node {
   readonly quad: THREE.QuadMesh
   private readonly paint = new THREE.NodeMaterial()
   private last = -Infinity
+  private world?: object
+  private turf: boolean
   private state?: THREE.RendererUtils.RendererState
   private disposed = false
 
-  constructor(private readonly ground: FootGround, layers: FootLayers) {
+  constructor(private readonly ground: FootGround, private readonly layers: FootLayers) {
     super('float')
     this.paint.name = 'Foot colour'
     this.paint.depthTest = this.paint.depthWrite = false
     const values = array as N
     this.paint.vertexNode = vec4(values([-1.0, -1.0, 3.0]).element(vertexIndex), values([3, -1, -1]).element(vertexIndex), 0, 1)
-    this.paint.fragmentNode = Fn(() => {
+    this.turf = this.usesTurf()
+    this.paint.fragmentNode = this.colourNode()
+    this.quad = new THREE.QuadMesh(this.paint)
+    this.quad.frustumCulled = false
+  }
+
+  private usesTurf(): boolean {
+    return !!this.layers.alpine && !!this.ground.look.activeGroundBiomes.turf
+  }
+
+  private colourNode() {
+    const { ground, layers } = this
+    return Fn(() => {
       const offset = uv().sub(0.5).mul(SIZE).toVar()
       const xz = this.centre.add(metres(offset)).toVar()
       const sample = ground.reader.read(xz)
@@ -64,11 +80,15 @@ export class FootColour extends THREE.Node {
       const at = vec3(xz.x, y, xz.y).toVar()
       return vec4(ground.look.footGround(at, sample, layers), 1)
     })()
-    this.quad = new THREE.QuadMesh(this.paint)
-    this.quad.frustumCulled = false
   }
 
   setup(): N { return float(1) }
+
+  /** Return distant roots to their usual bark before they would read a clamped border texel. */
+  distant(xz: N): N {
+    const d = xz.sub(this.centre).abs().toVar()
+    return smoothstep(75, 94, d.x.max(d.y))
+  }
 
   sample(xz: N): N {
     const delta = xz.sub(this.centre).toVar()
@@ -76,11 +96,23 @@ export class FootColour extends THREE.Node {
     return this.atlas.sample(st).level(float(0)).rgb.mul(this as N)
   }
 
-  updateBefore({ renderer, camera, time }: THREE.NodeFrame): undefined {
+  updateBefore(frame: THREE.NodeFrame): undefined {
+    const { renderer, time } = frame
+    // A shadow pass may draw a plant first. Keep the field under the player.
+    const camera = this.ground.camera ?? frame.camera
     if (!renderer || !camera || this.disposed) return
+    const turf = this.usesTurf()
+    if (this.turf !== turf) {
+      this.turf = turf
+      this.paint.fragmentNode = this.colourNode()
+      this.paint.needsUpdate = true
+      this.last = -Infinity
+    }
+    const world = this.ground.world?.()
     const x = Math.round(camera.position.x / STEP) * STEP, z = Math.round(camera.position.z / STEP) * STEP
     // Refresh a stationary view too: the sun, snow and the terrain under a plant can change.
-    if (this.centre.value.x === x && this.centre.value.y === z && time - this.last < 0.25) return
+    if (world === this.world && this.centre.value.x === x && this.centre.value.y === z && time - this.last < 0.25) return
+    this.world = world
     this.centre.value.set(x, z)
     this.floor.value = this.ground.heightAt?.(x, z) ?? 0
     this.last = time
