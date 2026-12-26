@@ -40,11 +40,16 @@ describe('planet recipes', () => {
       const settings = currentTerrainSettings()
       const d = sharedTerrain(seed, settings)
       const s = new HeightSampler(d)
-      // Flat spawn pads above the sea.
+      // Flat spawn pads above the sea. Tropic lands on a coastal beach (#1251), so keep ground
+      // strictly above the highest gale wave crest (`water.waveHeight / 2`) plus 2 m drop height.
+      const sea = Number(params.get('world.lavaAltitude')!.value)
+      const maxCrest = Number(params.get('water.waveHeight')!.value) / 2
+      const minPadY = p.id === 'archipelago' ? sea + maxCrest + 2 : 5
       for (let i = 0; i < 8; i++) {
         const sp = spawnPointAt(s, i)
         expect(s.normalAt(sp.x, sp.z, n).y, `${p.id} ${seed} pad ${i}`).toBeGreaterThan(0.99)
-        expect(sp.y).toBeGreaterThan(5)
+        expect(s.heightAt(sp.x, sp.z), `${p.id} ${seed} pad ${i} ground above max wave crest`).toBeGreaterThan(sea + maxCrest)
+        expect(sp.y).toBeGreaterThan(minPadY)
       }
       // A road from pad 0 to the summit, inside the grade cap.
       const road = d.roads.find((r) => r.kind === 'volcano')!
