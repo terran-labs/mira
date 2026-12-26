@@ -1,47 +1,69 @@
 import * as T from 'three/webgpu'
-import { attribute, uniform } from 'three/tsl'
+import { attribute, uniform, positionGeometry, vec3 } from 'three/tsl'
+import { fastNoise3 } from '../../../core/shaderF16'
 import type { Pulse } from '../../../audio/geckoJam'
 import { applyCurve } from '../../curve'
 import type { Circle } from './geckoSites'
 
 const { cos, sin, PI } = Math
-const count = 68
 
-/** One low mound, with its outer skirt buried and a fringe of fine upright shoots. */
+/** Elliptical cushions with analytic normals. Join each stalk and lantern with
+ * the same rings, so neither side ever shows an unlit cut through the tip. */
 function cushion(random: () => number) {
-  const vertices: number[] = [], colors: number[] = [], lights: number[] = [], faces: number[] = []
-  const green = new T.Color(0x215632), mint = new T.Color(0x77bb53)
-  function point(a: number, r: number, y: number, glow = 0) {
-    const i = vertices.length / 3
-    vertices.push(r*cos(a), y, r*sin(a))
-    colors.push(...green.clone().lerp(mint, Math.max(0,y)*random()*2.7).toArray())
+  const vertices: number[] = [], normals: number[] = [], colors: number[] = [], lights: number[] = [], faces: number[] = []
+  const green = new T.Color(0x17452d), mint = new T.Color(0x64a959)
+  const normal = new T.Vector3(), tint = new T.Color()
+  function point(x: number, y: number, z: number, glow: number) {
+    vertices.push(x,y,z)
+    normal.normalize().toArray(normals,normals.length)
+    tint.toArray(colors,colors.length)
     lights.push(glow)
-    return i
   }
-  const n = 14
-  point(0,0,.35)
-  for (let j = 0; j < 3; j++) for (let k = 0; k < n; k++) {
-    const a = k*2*PI/n
-    const i = point(a, [.46,.86,1.06][j]*(1+.092*cos(5*a)), [.32,.18,-.14][j]+random()*.055,
-      j === 0 && k % 5 === 1 ? .62 : 0)
-    const next = k === n-1 ? i-n+1 : i+1
-    if (j === 0) faces.push(0,next,i)
-    else faces.push(i-n,next,i, i-n,next-n,next)
+  // Rings progress downwards. Each sector shares its neighbours' normals.
+  function connect(n: number) {
+    const start = vertices.length/3-n
+    for (let i=0;i<n;i++) {
+      const here=start+i, next=start+(i+1)%n
+      faces.push(here-n,next,here,here-n,next-n,next)
+    }
   }
-  for (let i = 0; i < 64; i++) {
-    const a = i*2.4, r = .45+.54*Math.sqrt(random())
-    const h = .35 - .28*r*r
-    const start = point(a-.067,r-.04,h-.12)
-    point(a+.067,r-.04,h-.12)
-    point(a+.024,r+.069,h+.09+random()*.11,i%3 ? 0 : 1.25+random())
-    faces.push(start,start+1,start+2)
+  const n = 24
+  for (let j=0;j<=6;j++) {
+    const v = j*.30, radius = Math.max(.001,sin(v)), y = .321*cos(v)
+    for (let k=0;k<n;k++) {
+      const a = 2*PI*k/n
+      const r = radius*(1+radius*(.045*cos(3*a)+.03*sin(5*a)))
+      normal.set(r*cos(a),cos(v)/.321,r*sin(a))
+      tint.copy(green).lerp(mint,.14+.5*cos(v)+.12*sin(3*a)*radius)
+      point(r*cos(a),y,r*sin(a),0)
+    }
+    if (j) connect(n)
+  }
+  for (let i=0;i<12;i++) {
+    const a = 2.39996*i, r = .12+.78*Math.sqrt(random())
+    const x = r*cos(a), z = r*sin(a), h = .321*Math.sqrt(1-r*r)
+    const radius = .027+.021*random(), lift = .056+.105*random()
+    const glow = .7+random()*.55
+    for (const [j,[d,w,ny,power]] of [
+      [1,.01,1,1],[.6,.8,.6,1],[0,1,0,.9],[-.8,.59,-.56,.42],[-1,.24,0,0],[0,.36,0,0],
+    ].entries()) {
+      const base = j===5
+      tint.copy(green).lerp(mint,base ? .27 : .9)
+      for (let k=0;k<6;k++) {
+        const b = k*PI/3
+        normal.set(w*cos(b),ny,w*sin(b))
+        point(x+radius*w*cos(b)+(base ? 0 : .044*cos(a)),base ? h-.065 : h+lift+d*radius,
+          z+radius*w*sin(b)+(base ? 0 : .044*sin(a)),power*glow)
+      }
+      if (j) connect(6)
+    }
   }
   const g = new T.BufferGeometry()
   g.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
+  g.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
   g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   g.setAttribute('mossTip',new T.Float32BufferAttribute(lights,1))
   g.setIndex(faces)
-  g.computeVertexNormals()
   return g
 }
 
@@ -53,16 +75,25 @@ export function mossWave(beat: Pulse, out: T.Vector3) {
 
 export function createMoss(scene: T.Scene, sites: Circle[], random: () => number) {
   const wave = uniform(new T.Vector3())
-  const mat = new T.MeshStandardNodeMaterial({ name: 'Mire moss', vertexColors: true, roughness: .98, side: T.DoubleSide })
+  const mat = new T.MeshStandardNodeMaterial({ name: 'Mire moss', vertexColors: true, roughness: 1 })
   const tip = attribute<'float'>('mossTip','float')
   const phase = attribute<'vec3'>('mossPhase','vec3')
   const hue = attribute<'vec3'>('mossHue','vec3')
-  mat.emissiveNode = hue.mul(tip.pow(2).mul(phase.dot(wave)).mul(4.8))
+  mat.colorNode = vec3(fastNoise3(positionGeometry.mul(48)).mul(.28).add(.93))
+  mat.emissiveNode = hue.mul(tip.mul(phase.dot(wave)).mul(2.35))
   applyCurve(mat, 'instance')
   const geometry = cushion(random)
+  // Several unequal colonies grow out of the bank. Leave broad gaps and the vehicle approach open.
+  const colonies = [[-2.5,-.54,10],[1.57,-2.2,6],[2.31,.8,8],[-1.38,2.38,9],[.43,.05,5]]
+  const patches = colonies.flatMap(([x,z,n]) => Array.from({length:n}, (_,i) => {
+    const a = i*2.39996, spread = Math.sqrt(i)*.31
+    const u = x+spread*cos(a), v = z+spread*sin(a)
+    return { x:u,z:v, angle:Math.atan2(v,u), size:(i===0 ? .6 : .19+.31*random())*(n===5 ? .65 : 1) }
+  }))
+  const count = patches.length
   const angles: number[] = [], hues: number[] = []
   for (let j = 0; j < count; j++) {
-    const a = j*2.39996
+    const a = patches[j].angle
     angles.push(1,cos(a),sin(a))
     hues.push(...new T.Color(j%11 === 0 ? 0xae66ff : j%3 ? 0x46ffdc : 0xb6ff45).toArray())
   }
@@ -76,11 +107,10 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
     const rot = new T.Quaternion(), scale = new T.Vector3(), normal = new T.Vector3()
     const ground = site.ground
     for (let j = 0; j < count; j++) {
-      const a = j*2.39996, r = j < 12 ? .71*random() : 2.08+.72*random()
-      const x = r*cos(a), z = r*sin(a), w = .23+.32*random(), u = x+site.x, v = z+site.z
+      const {x,z,size:w,angle:a} = patches[j], u = x+site.x, v = z+site.z
       normal.set(ground(u-w,v)-ground(u+w,v),2*w,ground(u,v-w)-ground(u,v+w)).normalize()
       rot.setFromUnitVectors(up,normal).multiply(new T.Quaternion().setFromAxisAngle(up,a))
-      matrix.compose(new T.Vector3(x,ground(u,v)-site.y,z),rot,scale.set(w,w,w*.78))
+      matrix.compose(new T.Vector3(x,ground(u,v)-site.y-.015,z),rot,scale.set(w,w,w*.78))
       mesh.setMatrixAt(j,matrix)
     }
     scene.add(mesh)

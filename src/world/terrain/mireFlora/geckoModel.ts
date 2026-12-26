@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { attribute, mix as blend, uniform, uv, vec3, texture, positionGeometry, smoothstep } from 'three/tsl'
+import { useRoughEnvironment } from '../vegBlend'
 import { fixed, strand, type Hold } from '../../creatures/worldFauna/skin'
 import { Sculpt, scenery, joint, color, mix, smooth, sides, type Coat, type Socket, type Paint } from '../../creatures/worldFauna/sculpt'
 import { animalOutput } from '../../../fx/post/animalHistory'
@@ -29,10 +30,12 @@ export function geckoPalette(mobile: boolean): Coat['palette'] {
   map.generateMipmaps = true
   map.needsUpdate = true
   const fur = scenery(new T.MeshStandardNodeMaterial({ name: 'Mire scales', vertexColors: true,
-    roughness: .88, bumpMap: mobile ? null : map, bumpScale: .00032 }), mobile)
+    roughness: .97, bumpMap: mobile ? null : map, bumpScale: .00032 }), mobile)
+  useRoughEnvironment(fur)
   const polished = scenery(new T.MeshStandardNodeMaterial({ name: 'Gecko eyes', vertexColors: true, roughness: .16 }), mobile)
   // Each skinned mesh supplies its singer's throat pressure and colour.
-  const voice = uniform(new T.Vector4()).onObjectUpdate(({object}) => object?.userData.geckoVoice ?? new T.Vector4())
+  const quiet = new T.Vector4(0,0,0,0)
+  const voice = uniform(quiet).onObjectUpdate(({object}) => object?.userData.geckoVoice ?? quiet)
   const pigment = attribute<'vec3'>('color','vec3')
   const scales = texture(map,uv())
   const coat = blend(scales.rgb,vec3(2.9,.62,.085),scales.a.oneMinus().mul(pigment.g.sub(pigment.r).mul(2).clamp(0,1)))
@@ -43,16 +46,20 @@ export function geckoPalette(mobile: boolean): Coat['palette'] {
   const pit = p.x.sub(.708).pow(2).add(p.z.abs().sub(.082).pow(2))
   const nostril = smoothstep(.00005,.00019,pit).oneMinus().mul(smoothstep(.30,.314,p.y))
   fur.colorNode = coat.mul(lip.mul(.74).add(nostril.mul(.93)).oneMinus())
-  const pouch = pigment.b.sub(.95).mul(20).clamp(0,1).mul(pigment.r.oneMinus())
-  fur.emissiveNode = voice.xyz.mul(pouch).mul(voice.w.mul(5.8).add(.42))
+  // Radiance fades to zero before the pouch meets the jaw. Scales cast tiny shadows across it.
+  const radial = p.x.sub(.35).div(.151).abs().pow(2).add(p.z.div(.143).abs().pow(2))
+  const pouch = smoothstep(.01,1,radial).oneMinus().mul(smoothstep(.14,.24,p.y).oneMinus())
+  fur.emissiveNode = voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11))
   const iris = new Uint8Array(n*n*4)
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const a = x/64-1, b = y/64-1, r = Math.hypot(a,b), angle = Math.atan2(b,a)
+    const a = (x/64-1)*1.5, b = (y/64-1)*1.5, r = Math.hypot(a,b), angle = Math.atan2(b,a)
     const ray = .25*Math.sin(41*angle+2*r)+.16*Math.sin(67*angle-r)
     const tint = mix(color(0xffb74d),sea,.52+.38*b+ray)
     tint.lerp(color(0x083c38),smooth(r,.75,.93))
     tint.lerp(color(0x030c15),1-smooth(Math.hypot(a*2.6,b),.66,.71))
     tint.lerp(color(0xffffff),1-smooth(Math.hypot(a-.23,b-.4),.11,.15))
+    tint.lerp(jade, smooth(r,.96,1.12))
+    tint.lerp(dorsal, smooth(r,1.12,1.39)*.62)
     iris.set([255*tint.r,255*tint.g,255*tint.b,255],4*(y*n+x))
   }
   const lens = new T.DataTexture(iris,n,n)
@@ -61,6 +68,7 @@ export function geckoPalette(mobile: boolean): Coat['palette'] {
   lens.generateMipmaps = true
   lens.needsUpdate = true
   polished.map = lens
+  polished.roughnessNode = smoothstep(.29,.37,uv().sub(.5).length()).mul(.77).add(.18)
   fur.outputNode = polished.outputNode = animalOutput
   return { fur, polished, dispose() { lens.dispose(); map.dispose(); fur.dispose(); polished.dispose() } }
 }
@@ -80,9 +88,9 @@ const paint: Paint = (p, top, flank, t) => {
   const band = Math.sin(t * 59 + 1.4 * flank + .62 * Math.sin(8*flank))
   const skin = mix(jade, dorsal, .5 + .42 * band + .18 * top)
   const stripe = Math.abs(top - .45 - .14 * Math.sin(t * 38))
-  skin.lerp(sea, .86 * (1 - smooth(stripe, .01, .24)))
-  if (p.x > .26 && p.x < .455 && top < -.6) return color(0x16ceff)
-  return skin.lerp(cream, 1 - smooth(top, -.63, -.16))
+  skin.lerp(sea, .28 * (1 - smooth(stripe, .01, .39)))
+  if (top < -.42) skin.lerp(sea,.45*(1-smooth(Math.abs(p.x-.35),.015,.133)))
+  return skin.lerp(cream, .79*(1 - smooth(top, -.69, -.12)))
 }
 
 export function sculptGecko(ctx: Coat) {
@@ -150,20 +158,31 @@ export function sculptGecko(ctx: Coat) {
   for (const s of sides) {
     // A soft ridge rises out of the cheek, leaving a shallow window for the eye.
     const eye = (d: number, r: number) => [.544+d*.56,.318+d*.10,s*(.147+d*.822),r,r*1.04]
-    skin.over(head)
-    skin.loft([eye(-.086,0),eye(-.05,.088),eye(-.021,.091),eye(-.006,.083),
-      eye(.013,.073),eye(.02,.061),eye(.01,0)],(_,top,_w,t) => mix(jade,dorsal,smooth(top,-.8,.7)*(1-t*.4)),
-      {rings:12,nearRings:22, fixedUp:[0,1,0]})
-    eyes.loft([eye(-.014,0),eye(.005,.071),eye(.018,.07),eye(.028,.062),
-      eye(.036,.048),eye(.042,.025),eye(.044,0)],0xffffff,
-      { rings: 12, nearRings: 24, steps: 2, fixedUp: [0,1,0] })
+    // One uninterrupted surface from buried lid through dark limbus to cornea.
+    eyes.loft([eye(-.074,0),eye(-.045,.081),eye(-.021,.094),eye(.001,.087),
+      eye(.021,.076),eye(.026,.069),eye(.028,.064),eye(.033,.055),eye(.04,.036),eye(.044,0)],
+      0xffffff, {rings:12, nearRings:26, steps:2, fixedUp:[0,1,0]})
   }
   skin.finish(false,g => {
-    const {position:p,uv} = g.attributes
+    const {position:p,uv,normal} = g.attributes
+    const round = new V(), before = new V()
     for (let i=0;i<p.count;i++) {
       const x = p.getX(i), y = p.getY(i), z = Math.abs(p.getZ(i))
       // Project the rounded nose onto a plane so the scales do not converge on the pole.
-      if (x > .665) uv.setXY(i, 4 + p.getZ(i)*5, 4 + y*5)
+      if (x > .665) {
+        uv.setXY(i, 4 + p.getZ(i)*5, 4 + y*5)
+        round.set((x-.678)/.106**2,(y-.29)/.074**2,p.getZ(i)/.124**2).normalize()
+        before.fromBufferAttribute(normal,i).lerp(round,smooth(x,.665,.755)).normalize()
+        normal.setXYZ(i,before.x,before.y,before.z)
+      }
+      // Sink the cheek underneath the single lid before it can cut through the iris.
+      if (x > .4 && x < .69 && z > .087) {
+        const w = .822*(x-.544)-.56*(z-.147)
+        const along = .56*(x-.544)+.822*(z-.147)
+        const recess = (1-smooth(Math.hypot(w,y-.318),.057,.088))*Math.max(0,along-.004)
+        p.setX(i,x-.56*recess)
+        p.setZ(i,Math.sign(p.getZ(i))*(z-.822*recess))
+      }
       const pit = Math.hypot(x-.708,z-.082)
       if (pit < .019 && y > .30) {
         p.setY(i,y-.006*(1-pit/.019))
@@ -175,7 +194,7 @@ export function sculptGecko(ctx: Coat) {
     for (let i=0;i<p.count;i++) {
       const x = p.getX(i)-.544, z = Math.abs(p.getZ(i))-.147
       const a = (.82*x-.574*z)/.071, b = (p.getY(i)-.318-.10*(.56*x+.8*z))/.071
-      uv.setXY(i,.5+.5*a,.5+.5*b)
+      uv.setXY(i,.5+a/3,.5+b/3)
       if (level) c.setXYZ(i,.01,.032,.027)
     }
   })
