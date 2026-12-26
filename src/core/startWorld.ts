@@ -14,8 +14,6 @@ import { params, worldGravity, worldNameSeed, worldSeed } from '../../shared/par
 import { terrainGridStep } from '../../shared/previewParams'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed, worldLinkIsNewer } from '../world/planets'
-import { recommendedGridStep, terrainPlanetSize } from '../world/terrain/settings'
-import { deviceClassSync } from './device'
 import { readFlashSwitches } from './flashSwitches'
 import { noteNewerWorld } from './newerLink'
 import { linkSeed, prepareResume, type ResumeSnapshot } from './resume'
@@ -180,19 +178,13 @@ export function applyStartWorld(
       && params.get('terrain.alpineRelief')?.value === 0) {
     legacyAlpineHost = { room: exactPublicRoom(saved.room) ?? canonicalRoom(saved.room), seed: saved.seed }
   }
-  // Physical heightfield cell spacing (#1352 Phase 4): explicit ?gridStep=2 or ?gridStep=4 always
-  // overrides for this visit; otherwise only freshly created worlds on high-RAM desktop tiers opt
-  // into 2 m so existing saved worlds, share links, and phones stay bit-identical at 4 m.
+  // Physical heightfield cell spacing (#1352 Phase 4): because gridStep changes road/cave/base
+  // placement determinism across players in a room, it stays world-scoped and strictly opt-in via
+  // explicit ?gridStep=2 / ?gridStep=4 (or manual setting). Fresh worlds and public rooms stay at
+  // 4 m by default so Desktop hosts never force 1025x1025 onto joining phones or low-RAM clients.
   const gridStepOverride = readFlashSwitches('?' + query.toString()).gridStep
   if (gridStepOverride !== null) {
     params.set(terrainGridStep.def.id, gridStepOverride, 'preset')
-  } else if (source === 'fresh' && !saved) {
-    const tiered = recommendedGridStep({
-      deviceClass: deviceClassSync(),
-      qualityLevel: Number(params.get('gfx.quality')?.value ?? 3),
-      planetSize: terrainPlanetSize.value,
-    })
-    if (tiered !== terrainGridStep.value) params.set(terrainGridStep.def.id, tiered, 'preset')
   }
   return { saved, source, freshAlpineSelection }
 }

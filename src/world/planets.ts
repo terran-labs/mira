@@ -14,7 +14,6 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
 import { terrainGridStep } from '../../shared/previewParams'
-import { deviceClassSync } from '../core/device'
 import { flashSwitches } from '../core/flashSwitches'
 import { noteNewerWorld } from '../core/newerLink'
 import { randomNameSeed, seedName, worldName } from './worldName'
@@ -24,7 +23,7 @@ export * from './planetRecipes'
 // Imported for their side effect: they register the sliders the recipes set.
 import './sky/skyParams'
 import './curve'
-import { KIND_ALPINE, recommendedGridStep } from './terrain/settings'
+import { KIND_ALPINE } from './terrain/settings'
 import './weather/fog'
 import './weather/fogMap'
 import './weather/params'
@@ -109,15 +108,9 @@ export function applyPlanet(
   Object.assign(values, recipe.values)
   const sierra = options.fresh && recipe.id === 'alpine'
   if (sierra) Object.assign(values, freshAlpineSettings())
-  if (options.fresh) {
-    const targetPlanetSize = Number(values['terrain.planetSize'] ?? params.get('terrain.planetSize')?.value ?? 1)
-    values[terrainGridStep.def.id] = recommendedGridStep({
-      override: flashSwitches.gridStep,
-      deviceClass: deviceClassSync(),
-      qualityLevel: Number(params.get('gfx.quality')?.value ?? 3),
-      planetSize: targetPlanetSize,
-    })
-  } else if (flashSwitches.gridStep !== null) {
+  // Only apply an explicit ?gridStep=2 or ?gridStep=4 visit switch here; fresh worlds and public
+  // rooms stay at 4 m by default so Desktop hosts never force 2 m onto joining phones (#1352).
+  if (flashSwitches.gridStep !== null) {
     values[terrainGridStep.def.id] = flashSwitches.gridStep
   }
   if ((!sierra || ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] === undefined)

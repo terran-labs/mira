@@ -377,12 +377,13 @@ export interface GridStepTierInput {
 }
 
 /**
- * Tiered physical heightfield cell spacing for freshly created worlds (#1352 Phase 4).
+ * Capability predicate for opt-in 2 m physical heightfield eligibility (#1352 Phase 4).
  *
- * - Explicit `?gridStep=2` / `?gridStep=4` overrides always win.
- * - Phones, tablets, low-RAM devices (< 8 GiB), Minimal/Low/Medium quality, and 4 km tiles stay at 4 m.
- * - High-RAM Desktop at High, Cinematic, or Ultra (<= 2048 m tile) is eligible for 2 m.
- * - Existing saved worlds and sparse world links never call this and stay bit-identical at 4 m.
+ * Because `terrain.gridStep` is world-scoped (2 m shifts road/cave/base placement relative to 4 m),
+ * fresh public worlds stay at 4 m by default so Desktop hosts never push 1025x1025 grids onto
+ * joining phones or low-RAM clients. Callers use this helper to decide whether a local device is
+ * eligible for 2 m (explicit `?gridStep=2`/`4` always wins; phones, tablets, `< 8 GiB` RAM,
+ * Minimal/Low/Medium quality, and 4 km tiles return 4).
  */
 export function recommendedGridStep(input: GridStepTierInput = {}): 2 | 4 {
   if (input.override === 2 || input.override === 4) return input.override

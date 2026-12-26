@@ -94,7 +94,22 @@ describe('terrain.gridStep saved-world bit-exactness and tiering (#1352)', () =>
     expect(recommendedGridStep({ override: 4, hasBrowser: true, deviceClass: 'desktop', qualityLevel: 5, deviceMemory: 16 })).toBe(4)
   })
 
-  it('honours ?gridStep=2 and ?gridStep=4 in applyStartWorld while keeping legacy links at 4 m', () => {
+  it('honours ?gridStep=2 and ?gridStep=4 in applyStartWorld while never auto-tainting fresh rooms or legacy links', () => {
+    // Fresh visits and fresh planet creations stay at 4 m by default even on a 16 GiB Desktop Ultra
+    // browser so Desktop hosts never push world-scoped 2 m grids onto joining phones or low-RAM clients.
+    const prevWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = {}
+    try {
+      applyStartWorld(new URLSearchParams(''), null)
+      expect(terrainGridStep.value).toBe(4)
+
+      applyPlanet('ice', 827566, { fresh: true, source: 'preset' })
+      expect(terrainGridStep.value).toBe(4)
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window?: unknown }).window = prevWindow
+    }
+
     applyStartWorld(new URLSearchParams('planet=ice&seed=827566'), null)
     expect(terrainGridStep.value).toBe(4)
 
