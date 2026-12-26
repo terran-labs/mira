@@ -594,8 +594,8 @@ export class Shell implements System {
       <p class="lobby-unsupported" hidden>Mira needs WebGL 2. A current Safari, Chrome, Firefox or Edge will run it.</p>
       <div class="lobby-panels" hidden>
         <section data-panel="explore">${heading('Prepare to Explore')}
-          <form class="shell-form"><label for="shell-name">Player name</label><input id="shell-name" name="playerName" maxlength="24" autocomplete="nickname" placeholder="Explorer">
-          <label for="shell-room">Room</label><div class="input-action"><input id="shell-room" name="room" maxlength="64" autocomplete="off" placeholder="Public room"><button class="shell-invite" type="button">Copy invite</button></div>
+          <form class="shell-form"><div class="wi-pill-field shell-pill-field"><label class="wi-pill-label" for="shell-name">Name</label><input class="wi-pill-input" id="shell-name" name="playerName" maxlength="24" autocomplete="nickname" placeholder="Explorer"></div>
+          <div class="input-action"><div class="wi-pill-field shell-pill-field"><label class="wi-pill-label" for="shell-room">Room</label><input class="wi-pill-input" id="shell-room" name="room" maxlength="64" autocomplete="off" placeholder="Public room"></div><button class="shell-invite" type="button">Copy invite</button></div>
           <div class="shell-controls"><span><b>WASD / arrows</b> Drive</span><span><b>Space</b> Wings</span><span><b>Shift</b> Brake</span><span><b>L / click</b> Plasma Tag</span></div><p class="shell-touch-hint">Left thumb to drive. Right thumb for wings, brake and tag.</p>
           <button class="shell-play is-primary" type="submit">Enter World ›</button></form>${back}
         </section>

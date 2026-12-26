@@ -16,7 +16,7 @@ const mix = (id: string, label: string, value: number, lobbyGroup?: LobbySetting
   id: `audio.${id}`, label, lobbyGroup, group: 'Audio', scope: 'client', default: value, min: 0, max: 1, step: 0.01,
 })
 /** First in the Me card's Audio group: the one sound switch a player reaches for (moved from Players & session, 22 November 2026). */
-export const muted = defineParam({ id: 'audio.muted', label: 'Mute audio', group: 'Audio', scope: 'client', default: false })
+export const muted = defineParam({ id: 'audio.muted', label: 'Audio', group: 'Audio', scope: 'client', default: false })
 /**
  * Mute survives a reload (the owner, 15 December 2026, #739: "Reloading with audio muted should
  * leave audio muted"). It is read here, as the setting is defined and before anything can make a
@@ -33,7 +33,7 @@ export function storeMuted(on: boolean, storage: Pick<Storage, 'setItem' | 'remo
 if (storedMuted()) params.set(muted.def.id, true)
 params.onChange((id, value) => { if (id === muted.def.id) storeMuted(value === true) })
 /** Silences score and arrival music while keeping vehicle, world, and voice audio active. */
-export const musicMuted = defineParam({ id: 'audio.musicMuted', label: 'Mute music', group: 'Audio', scope: 'client', default: false })
+export const musicMuted = defineParam({ id: 'audio.musicMuted', label: 'Music', group: 'Audio', scope: 'client', default: false })
 export const masterVolume = mix('master', 'Master volume', 0.8)
 export const musicVolume = mix('music', 'Music volume', 0.22)
 export const effectsVolume = mix('effects', 'Effects volume', 0.7)

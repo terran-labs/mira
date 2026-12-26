@@ -231,16 +231,16 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     })
     assert.ok(whole >= 3, `${mode}: ${whole} whole rows in view`)
     await page.screenshot({ path: `${out}/${mode}-sound.png` })
-    // Mute is the standard switch: role and aria-checked agree with the setting, Space and
-    // Enter toggle it, and its label text toggles it too.
-    const muteSwitch = sound.getByRole('switch', { name: 'Mute audio' })
+    // Audio is the standard switch (ON = audible, OFF = muted): role and aria-checked reflect
+    // !audio.muted, Space and Enter toggle it, and its label text toggles it too.
+    const muteSwitch = sound.getByRole('switch', { name: 'Audio' })
     const muted = () => page.evaluate(() => window.mira.params.get('audio.muted').value)
     const wasMuted = await muted()
-    assert.equal(await muteSwitch.getAttribute('aria-checked'), String(wasMuted), `${mode}: mute aria-checked`)
+    assert.equal(await muteSwitch.getAttribute('aria-checked'), String(!wasMuted), `${mode}: audio aria-checked`)
     await muteSwitch.focus(); await page.keyboard.press('Space')
-    assert.equal(await muted(), !wasMuted, `${mode}: Space toggles`); assert.equal(await muteSwitch.getAttribute('aria-checked'), String(!wasMuted))
+    assert.equal(await muted(), !wasMuted, `${mode}: Space toggles`); assert.equal(await muteSwitch.getAttribute('aria-checked'), String(wasMuted))
     await page.keyboard.press('Enter')
-    assert.equal(await muted(), wasMuted, `${mode}: Enter toggles`); assert.equal(await muteSwitch.getAttribute('aria-checked'), String(wasMuted))
+    assert.equal(await muted(), wasMuted, `${mode}: Enter toggles`); assert.equal(await muteSwitch.getAttribute('aria-checked'), String(!wasMuted))
     if (!touch) { await sound.locator('.wi-row[data-id="audio.muted"] .wi-label').click(); assert.equal(await muted(), !wasMuted, `${mode}: the label toggles`); await page.evaluate((v) => window.mira.params.set('audio.muted', v), wasMuted) }
     assert.ok((await sound.locator('.wi-row[data-id="audio.muted"] .wi-hit').boundingBox()).height >= 44 - .5, `${mode}: the switch is a 44 px target`)
     await page.evaluate((value) => window.mira.params.set('audio.music', value), before)
@@ -275,9 +275,9 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     await tap(graphics.locator('.wi-auto .s3-switch-text'))
     assert.equal(await autoOn(), autoBefore)
 
-    // Play: "Bots may play with me", the personal setting a room hears as you join.
+    // Play: "Bots play with me", the personal setting a room hears as you join.
     await tap(panel.locator('.wi-card[data-section=play] .wi-head'))
-    const play = panel.getByRole('switch', { name: 'Bots may play with me' })
+    const play = panel.getByRole('switch', { name: 'Bots play with me' })
     await play.waitFor({ state: 'visible' })
     const playing = () => page.evaluate(() => window.mira.params.get('bots.playWithMe').value)
     const wasPlaying = await playing()

@@ -20,9 +20,16 @@
   /* Neutral: grey-white type and hairlines, near-black smoked glass, a soft white glow. */
   --s3-ink: #f4f4f4; --s3-dim: #e2e2e2; --s3-soft: #cfcfcf; --s3-accent: #e8e8e8; --s3-accent-2: #fbfbfb;
   --s3-line: rgb(232 232 232 / .42); --s3-line-quiet: rgb(232 232 232 / .18); --s3-panel: rgb(10 10 11 / .3);
-  /* "On" and chosen: a near-white fill with dark type or a dark knob, and a soft white glow.
-     (Was a pale blue fill: #c2c2c2 or #dbdbdb, with a cyan glow.) */
-  --s3-on-fill: #ececec; --s3-on-ink: #141416; --s3-on-glow: 0 0 10px rgb(255 255 255 / .22);
+  /* "On" and chosen: refined frosted fill and crisp ink without a loud outer bloom. */
+  --s3-on-fill: #ececec; --s3-on-ink: #141416; --s3-on-glow: 0 0 0 transparent;
+  /* Shared button interaction tokens: consistent frosted hover glow and tactile press everywhere.
+     Hover never moves a button vertically (zero translateY lift). */
+  --btn-hover-bg: rgb(255 255 255 / .09);
+  --btn-hover-border: rgb(255 255 255 / .56);
+  --btn-hover-glow: 0 0 10px rgb(255 255 255 / .12), inset 0 1px 0 rgb(255 255 255 / .16);
+  --btn-active-bg: rgb(255 255 255 / .16);
+  --btn-active-border: rgb(255 255 255 / .76);
+  --btn-active-glow: 0 0 12px rgb(255 255 255 / .18), inset 0 1px 2px rgb(0 0 0 / .2);
   --s3-radius: 16px; --s3-radius-small: 10px; --s3-warn: #ffb08a;
   --halo-r: 16px;
   /* A tight halo on strokes; a dark under-shadow on text. */
@@ -62,11 +69,12 @@
 /* Scoped to the in-game panels, so the lobby keeps its own buttons. Card headers and the
    editable numbers have their own rules below. :where keeps this just above exploration.css's
    all-buttons rule and below every specific rule here, such as .is-on. */
-.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)) { background: none; border: 1px solid var(--s3-line-quiet); border-radius: 999px; box-shadow: none; text-shadow: var(--halo-under); font-weight: 400; letter-spacing: .04em; -webkit-backdrop-filter: none; backdrop-filter: none; }
-.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)):hover { background: rgb(205 205 205 / .07); border-color: var(--s3-line); box-shadow: var(--halo-glow); }
+.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)) { background: none; border: 1px solid var(--s3-line-quiet); border-radius: 999px; box-shadow: none; text-shadow: var(--halo-under); font-weight: 400; letter-spacing: .04em; -webkit-backdrop-filter: none; backdrop-filter: none; transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease; }
+.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)):hover:not(:disabled) { background: var(--btn-hover-bg); border-color: var(--btn-hover-border); box-shadow: var(--btn-hover-glow); color: #fff; }
+.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)):active:not(:disabled) { background: var(--btn-active-bg); border-color: var(--btn-active-border); box-shadow: var(--btn-active-glow); transform: scale(.985); }
 .mira-shell.exploration-ui button:focus-visible, .mira-shell.exploration-ui input:focus-visible, .mira-shell.exploration-ui select:focus-visible { outline: 1px solid var(--s3-accent-2); outline-offset: 3px; }
-/* Fields draw as an underline; the top row's search (.wi-glass) is drawn as a card instead. */
-.mira-shell.exploration-ui .world-inspector :is(input:not([type=range]):not([type=checkbox]):not([type=color]):not(.wi-glass), select, textarea) { color: var(--s3-ink); background: none; border: 0; border-bottom: 1px solid var(--s3-line-quiet); border-radius: 0; box-shadow: none; }
+/* Fields draw as an underline; the top row's search (.wi-glass) and pillbox fields (.wi-pill-input) keep their own chrome. */
+.mira-shell.exploration-ui .world-inspector :is(input:not([type=range]):not([type=checkbox]):not([type=color]):not(.wi-glass):not(.wi-pill-input), select, textarea) { color: var(--s3-ink); background: none; border: 0; border-bottom: 1px solid var(--s3-line-quiet); border-radius: 0; box-shadow: none; }
 .mira-shell.exploration-ui select option { background: #101010; color: #f3f3f3; }
 
 /* ---------- Top block: navigation, search, actions ---------- */
@@ -78,8 +86,9 @@
 .mira-shell.exploration-ui .world-inspector .wi-top .wi-search { font: 400 13px/1.2 system-ui, sans-serif; letter-spacing: .04em; color: var(--s3-ink); border-bottom: 1px solid var(--s3-line-quiet); background: none; }
 .mira-shell.exploration-ui .world-inspector .wi-top .wi-search:focus { border-bottom-color: var(--s3-accent-2); box-shadow: 0 1px 0 rgb(205 205 205 / .35); }
 .mira-shell.exploration-ui .world-inspector .wi-search::placeholder { color: var(--s3-soft); }
-.mira-shell.exploration-ui .world-inspector .wi-actions button, .mira-shell.exploration-ui .world-inspector .wi-switch button { border: 1px solid var(--s3-line-quiet); border-radius: 999px; background: none; color: var(--s3-dim); font: 400 12px/1.3 system-ui, sans-serif; letter-spacing: .03em; text-shadow: var(--halo-under); }
-.mira-shell.exploration-ui .world-inspector .wi-actions button:hover, .mira-shell.exploration-ui .world-inspector .wi-switch button:hover { border-color: var(--s3-line); color: var(--s3-ink); background: rgb(205 205 205 / .06); }
+.mira-shell.exploration-ui .world-inspector .wi-actions button, .mira-shell.exploration-ui .world-inspector .wi-switch button { border: 1px solid var(--s3-line-quiet); border-radius: 999px; background: none; color: var(--s3-dim); font: 400 12px/1.3 system-ui, sans-serif; letter-spacing: .03em; text-shadow: var(--halo-under); transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease; }
+.mira-shell.exploration-ui .world-inspector .wi-actions button:hover:not(:disabled), .mira-shell.exploration-ui .world-inspector .wi-switch button:hover:not(:disabled) { border-color: var(--btn-hover-border); color: #fff; background: var(--btn-hover-bg); box-shadow: var(--btn-hover-glow); }
+.mira-shell.exploration-ui .world-inspector .wi-actions button:active:not(:disabled), .mira-shell.exploration-ui .world-inspector .wi-switch button:active:not(:disabled) { border-color: var(--btn-active-border); color: #fff; background: var(--btn-active-bg); box-shadow: var(--btn-active-glow); transform: scale(.985); }
 /* Selected is light, not a filled blob: a bright rim, a faint inner glow, white text. */
 .mira-shell.exploration-ui .world-inspector .is-on { color: #fff; background: rgb(205 205 205 / .08); border-color: rgb(230 230 230 / .85); box-shadow: inset 0 0 8px rgb(205 205 205 / .18), var(--halo-glow); }
 .mira-shell.exploration-ui .world-inspector .is-warning { color: var(--s3-warn); background: none; border-color: rgb(255 176 138 / .6); }
@@ -213,14 +222,17 @@ body #mira-build-notice:hover, body .build-banner:hover { border-color: rgb(230 
   background: var(--halo-fill); box-shadow: var(--halo-glow), inset 0 0 12px rgb(205 205 205 / .05);
   font: 500 12px/1 system-ui, sans-serif; letter-spacing: .22em; text-indent: .22em; text-transform: uppercase;
   color: var(--s3-ink); text-shadow: var(--halo-under); -webkit-backdrop-filter: none; backdrop-filter: none;
-  transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease, color .2s ease;
+  transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease, color .18s ease, transform .12s ease;
 }
 .mira-shell.exploration-ui .lobby-links.lobby-links button::before { content: none; }
 .mira-shell.exploration-ui .lobby-links.lobby-links button:is(:hover, :focus-visible) {
-  color: #fff; border-color: var(--s3-accent-2); background: rgb(205 205 205 / .07);
-  box-shadow: 0 0 10px rgb(205 205 205 / .22), inset 0 0 14px rgb(205 205 205 / .1); outline: none;
+  color: #fff; border-color: var(--btn-hover-border); background: var(--btn-hover-bg);
+  box-shadow: var(--btn-hover-glow); outline: none;
 }
-.mira-shell.exploration-ui .lobby-links.lobby-links button:active { background: rgb(205 205 205 / .13); }
+.mira-shell.exploration-ui .lobby-links.lobby-links button:active {
+  color: #fff; border-color: var(--btn-active-border); background: var(--btn-active-bg);
+  box-shadow: var(--btn-active-glow); transform: scale(.985);
+}
 @media (max-width: 700px), (max-height: 550px) {
   .mira-shell.exploration-ui .lobby-links.lobby-links { gap: 8px; }
   .mira-shell.exploration-ui .lobby-links.lobby-links button { min-height: 44px; min-width: 0; padding: 0 16px; font-size: 11px; letter-spacing: .16em; text-indent: .16em; }
@@ -282,7 +294,7 @@ html .mira-shell.exploration-ui[data-ui-frost="off"] :is(.lobby-panels, .in-play
 /* The same at the cards' own material rule (glass.css, --panel-material-filter), which outranked
    the rule above: at the lowest quality levels the in-play cards and the top row drew a 30 px
    backdrop blur each on every frame. Off there, with the dense backing instead (22 November 2026). */
-html[data-glass-material]:not([data-glass-material="flat"]) .mira-shell.exploration-ui[data-ui-frost="off"] > .world-inspector:not(.lobby-settings)
+html[data-glass-material]:not([data-glass-material="flat"], [data-glass-material="holodeck"]) .mira-shell.exploration-ui[data-ui-frost="off"] > .world-inspector:not(.lobby-settings)
 :is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .rail-command > input, .rail-command > button):not([data-glass-surface="shader"]) {
   background: rgb(14 14 15 / .94);
 }
@@ -401,7 +413,8 @@ body:has(> .mira-shell > .in-play-about[open]) > :is(.touch-controls, .mira-name
    gear's; hover and focus lift it, and a press lifts it most. */
 :root .mira-shell.exploration-ui .world-inspector .rail-command > button {
   position: relative; flex: 0 0 auto; display: grid; place-items: center; width: calc(var(--wi-head) + 2px); padding: 0; cursor: pointer;
-  box-shadow: 0 0 14px rgb(255 255 255 / .12), inset 0 0 10px rgb(255 255 255 / .08);
+  box-shadow: 0 0 10px rgb(255 255 255 / .08), inset 0 0 8px rgb(255 255 255 / .05);
+  transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease, color .16s ease, transform .12s ease;
 }
 .mira-shell.exploration-ui .world-inspector .rail-command .rail-icon { width: 26px; height: 26px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .mira-shell.exploration-ui .world-inspector .rail-command .rail-icon path {
@@ -409,14 +422,13 @@ body:has(> .mira-shell > .in-play-about[open]) > :is(.touch-controls, .mira-name
   transition: opacity .2s ease, filter .2s ease;
 }
 :root .mira-shell.exploration-ui .world-inspector .rail-command > button:is(:hover, :focus-visible) {
-  color: #fff; border-color: rgb(255 255 255 / .8); box-shadow: 0 0 18px rgb(255 255 255 / .26), inset 0 0 12px rgb(255 255 255 / .16);
+  color: #fff; border-color: var(--btn-hover-border); background: var(--btn-hover-bg); box-shadow: var(--btn-hover-glow);
 }
 .mira-shell.exploration-ui .world-inspector .rail-command > button:is(:hover, :focus-visible) .rail-icon path {
   filter: drop-shadow(0 0 1px rgb(0 0 0 / .8)) drop-shadow(0 0 3px rgb(255 255 255 / 1)) drop-shadow(0 0 11px rgb(255 255 255 / .8));
 }
-/* Pressed: the rim and the glyph's glow at their brightest; the tile stays dark so the line
-   keeps its contrast over a bright sky. */
-:root .mira-shell.exploration-ui .world-inspector .rail-command > button:active { color: #fff; border-color: #fff; background: rgb(0 0 0 / .3); box-shadow: 0 0 24px rgb(255 255 255 / .45), inset 0 0 14px rgb(255 255 255 / .2); }
+/* Pressed: unified frosted press feedback without moving on hover. */
+:root .mira-shell.exploration-ui .world-inspector .rail-command > button:active { color: #fff; border-color: var(--btn-active-border); background: var(--btn-active-bg); box-shadow: var(--btn-active-glow); transform: scale(.975); }
 .mira-shell.exploration-ui .world-inspector .rail-command > button:active .rail-icon path {
   filter: drop-shadow(0 0 1px rgb(0 0 0 / .8)) drop-shadow(0 0 4px rgb(255 255 255 / 1)) drop-shadow(0 0 14px rgb(255 255 255 / 1));
 }
@@ -475,10 +487,10 @@ html .mira-shell.exploration-ui .world-inspector .wi-world-actions button.panel-
   padding-top: 6px;
 }
 
-/* Slick procedural Halo-glass Phone Home button at the bottom of the Game card. */
+/* Slick procedural Halo-glass Phone Home button at the bottom of the Game card (#1329, #1353). */
 @keyframes wi-ph-wave {
-  0%, 100% { opacity: .35; transform: translateY(0); }
-  50% { opacity: 1; transform: translateY(-1px); }
+  0%, 100% { opacity: .35; }
+  50% { opacity: 1; }
 }
 @keyframes wi-ph-light {
   0%, 100% { opacity: .45; }
@@ -489,8 +501,17 @@ html .mira-shell.exploration-ui .world-inspector .wi-world-actions button.panel-
   100% { transform: scale(2.4); opacity: 0; }
 }
 @keyframes wi-ph-aurora {
-  0%, 100% { box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), inset 0 -1px 0 rgb(118 242 212 / .2), 0 4px 18px rgb(0 12 24 / .36), 0 0 16px rgb(126 232 255 / .24); }
-  50% { box-shadow: inset 0 1px 0 rgb(255 255 255 / .42), inset 0 -1px 0 rgb(186 146 255 / .28), 0 4px 22px rgb(0 14 28 / .42), 0 0 24px rgb(146 244 228 / .38); }
+  0%, 100% { box-shadow: inset 0 1px 0 rgb(255 255 255 / .28), inset 0 -1px 0 rgb(118 242 212 / .18), 0 0 14px rgb(126 232 255 / .2); }
+  50% { box-shadow: inset 0 1px 0 rgb(255 255 255 / .38), inset 0 -1px 0 rgb(186 146 255 / .24), 0 0 20px rgb(146 244 228 / .3); }
+}
+@keyframes wi-ph-press {
+  0% { transform: scale(1); }
+  32% {
+    transform: scale(.968);
+    border-color: rgb(222 250 255 / .95);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / .46), 0 0 18px rgb(156 242 255 / .36);
+  }
+  100% { transform: scale(1); }
 }
 
 html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home:not([hidden]) {
@@ -498,25 +519,34 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector bu
   overflow: hidden;
   isolation: isolate;
   width: 100%;
-  height: auto;
-  min-height: 48px;
-  margin: 12px 0 2px;
-  padding: 8px 12px;
+  height: 42px;
+  min-height: 42px;
+  margin: 10px 0 2px;
+  padding: 4px 12px;
   border-radius: 999px;
-  border: 1px solid rgb(164 232 255 / .44);
+  border: 1px solid rgb(164 232 255 / .42);
   background:
-    linear-gradient(125deg, rgb(84 208 255 / .18) 0%, rgb(158 124 255 / .15) 50%, rgb(104 242 212 / .18) 100%),
-    rgb(10 15 22 / .56);
+    linear-gradient(125deg, rgb(84 208 255 / .16) 0%, rgb(158 124 255 / .13) 50%, rgb(104 242 212 / .16) 100%),
+    rgb(10 15 22 / .54);
   color: #f4fbff;
-  font: 500 13px/1.25 system-ui, sans-serif;
-  letter-spacing: .06em;
+  font: 500 13px/1.2 system-ui, sans-serif;
+  letter-spacing: .05em;
   text-shadow: 0 1px 2px rgb(0 8 18 / .75);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / .26),
-    inset 0 -1px 0 rgb(110 218 255 / .14),
-    0 4px 16px rgb(0 8 18 / .32),
-    0 0 14px rgb(124 222 255 / .14);
-  transition: transform .18s cubic-bezier(.2, .8, .2, 1), border-color .2s ease, box-shadow .22s ease, background .22s ease;
+    inset 0 1px 0 rgb(255 255 255 / .22),
+    inset 0 -1px 0 rgb(110 218 255 / .12),
+    0 0 10px rgb(124 222 255 / .12);
+  transition: transform .14s cubic-bezier(.2, .8, .2, 1), border-color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+html:is([data-glass-material], *) .mira-shell.exploration-ui.has-touch .world-inspector button.panel-action.wi-phone-home:not([hidden]) {
+  height: 44px;
+  min-height: 44px;
+}
+@media (pointer: coarse) {
+  html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home:not([hidden]) {
+    height: 44px;
+    min-height: 44px;
+  }
 }
 html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home:not([hidden])::before {
   content: "";
@@ -524,33 +554,37 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector bu
   inset: -40% -30%;
   z-index: -1;
   pointer-events: none;
-  background: linear-gradient(108deg, transparent 36%, rgb(255 255 255 / .22) 50%, transparent 64%);
+  background: linear-gradient(108deg, transparent 36%, rgb(255 255 255 / .2) 50%, transparent 64%);
   transform: translateX(-62%);
-  transition: transform .55s cubic-bezier(.2, .8, .2, 1);
+  transition: transform .52s cubic-bezier(.2, .8, .2, 1);
 }
 html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home:not([hidden]):not(:disabled):is(:hover, :focus-visible) {
-  border-color: rgb(198 246 255 / .82);
+  border-color: rgb(198 246 255 / .78);
   background:
-    linear-gradient(125deg, rgb(96 220 255 / .28) 0%, rgb(174 140 255 / .24) 50%, rgb(118 248 220 / .28) 100%),
-    rgb(12 18 28 / .64);
+    linear-gradient(125deg, rgb(96 220 255 / .24) 0%, rgb(174 140 255 / .2) 50%, rgb(118 248 220 / .24) 100%),
+    rgb(12 18 28 / .62);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / .38),
-    inset 0 -1px 0 rgb(128 236 255 / .24),
-    0 6px 20px rgb(0 10 22 / .38),
-    0 0 22px rgb(138 234 255 / .3);
-  transform: translateY(-1px);
+    inset 0 1px 0 rgb(255 255 255 / .32),
+    inset 0 -1px 0 rgb(128 236 255 / .2),
+    0 0 16px rgb(138 234 255 / .24);
   color: #fff;
 }
 html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home:not([hidden]):not(:disabled):is(:hover, :focus-visible)::before {
   transform: translateX(62%);
 }
 html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home:not([hidden]):not(:disabled):active {
-  transform: translateY(0) scale(.985);
+  transform: scale(.972);
   border-color: #fff;
+  background:
+    linear-gradient(125deg, rgb(112 232 255 / .34) 0%, rgb(186 154 255 / .28) 50%, rgb(134 252 228 / .34) 100%),
+    rgb(14 22 34 / .68);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / .46),
-    0 2px 10px rgb(0 10 22 / .4),
-    0 0 26px rgb(164 244 255 / .42);
+    inset 0 1px 3px rgb(0 8 18 / .28),
+    0 0 20px rgb(164 244 255 / .36);
+}
+html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home.is-pressing:not([hidden]) {
+  animation: wi-ph-press .34s cubic-bezier(.22, .85, .36, 1);
 }
 html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home:not([hidden]):focus-visible {
   outline: 2px solid #e6fbff;
@@ -573,26 +607,25 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui.has-touch .world-in
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 30%, rgb(186 244 255 / .24), rgb(82 184 255 / .08) 70%, transparent);
-  border: 1px solid rgb(186 242 255 / .34);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .28), 0 0 10px rgb(120 224 255 / .18);
-  transition: transform .22s cubic-bezier(.2, .8, .2, 1), border-color .2s ease;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1);
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home:not(:disabled):hover .wi-phone-home-emblem {
-  transform: scale(1.06) rotate(-4deg);
-  border-color: rgb(214 250 255 / .68);
+.mira-shell.exploration-ui .world-inspector .wi-phone-home:not(:disabled):is(:active, .is-pressing) .wi-phone-home-emblem {
+  transform: scale(1.08);
 }
 .mira-shell.exploration-ui .world-inspector .wi-phone-home-icon {
-  width: 22px;
-  height: 19px;
+  width: 28px;
+  height: 24px;
   overflow: visible;
   fill: none;
   stroke: #e8faff;
   stroke-width: 1.35;
   stroke-linecap: round;
   stroke-linejoin: round;
-  filter: drop-shadow(0 0 4px rgb(138 232 255 / .45));
+  filter: drop-shadow(0 0 4px rgb(138 232 255 / .42));
 }
 .mira-shell.exploration-ui .world-inspector .wi-phone-home-icon .wi-ph-hull {
   fill: rgb(164 236 255 / .18);
@@ -601,12 +634,12 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui.has-touch .world-in
   fill: rgb(210 248 255 / .22);
 }
 .mira-shell.exploration-ui .world-inspector .wi-phone-home-icon .wi-ph-beam {
-  fill: rgb(132 244 226 / .16);
+  fill: rgb(132 244 226 / .18);
   stroke: none;
   opacity: .5;
   transition: opacity .22s ease;
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, :focus-visible, .is-busy) .wi-ph-beam {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, :focus-visible, :active, .is-pressing, .is-busy) .wi-ph-beam {
   opacity: 1;
 }
 .mira-shell.exploration-ui .world-inspector .wi-phone-home-icon .wi-ph-light {
@@ -618,10 +651,10 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui.has-touch .world-in
   stroke-width: 1.25;
   opacity: .6;
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, .is-busy) .wi-ph-wave-1 {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, :active, .is-pressing, .is-busy) .wi-ph-wave-1 {
   animation: wi-ph-wave 1.5s ease-in-out infinite;
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, .is-busy) .wi-ph-wave-2 {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, :active, .is-pressing, .is-busy) .wi-ph-wave-2 {
   animation: wi-ph-wave 1.5s ease-in-out .28s infinite;
 }
 .mira-shell.exploration-ui .world-inspector .wi-phone-home.is-busy .wi-ph-l1 {
@@ -659,7 +692,7 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui.has-touch .world-in
   opacity: 0;
   pointer-events: none;
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, .is-busy) .wi-phone-home-beacon::after {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, :active, .is-pressing, .is-busy) .wi-phone-home-beacon::after {
   animation: wi-ph-ripple 1.8s cubic-bezier(.15, .6, .35, 1) infinite;
 }
 

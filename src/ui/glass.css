@@ -70,6 +70,10 @@ html[data-glass-material="flat"] {
   --button-held-on-fill: color-mix(in srgb, white 44%, var(--interface-tint));
   --button-on-ring: inset 0 0 0 1.5px rgb(255 255 255 / .9);
 }
+html[data-glass-material="flat"] .liquid-glass:hover:not(:disabled) {
+  background: color-mix(in srgb, white 12%, var(--interface-tint));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .34), 0 0 10px rgb(255 255 255 / .09);
+}
 html[data-glass-material="flat"] .liquid-glass:is(:active, .held) { background: var(--button-held-fill); }
 html[data-glass-material="flat"] .liquid-glass:is([aria-pressed="true"], .is-current) { background: var(--button-on-fill); box-shadow: var(--button-on-ring); }
 html[data-glass-material="flat"] .liquid-glass:is([aria-pressed="true"], .is-current):is(:active, .held) { background: var(--button-held-on-fill); }
@@ -285,10 +289,11 @@ html .mira-shell.exploration-ui .drive-notices > .performance-recommendation[dat
 html[data-glass-material] .mira-shell.exploration-ui button.panel-action:not([hidden]) {
   appearance: none; display: inline-flex; align-items: center; justify-content: center; flex: none;
   box-sizing: border-box; width: auto; min-width: 0; height: 30px; min-height: 30px;
-  padding: 0 12px; border: 1px solid var(--s3-line-quiet); border-radius: 15px;
+  padding: 0 12px; border: 1px solid var(--s3-line-quiet); border-radius: 999px;
   background: transparent; color: white;
   font: 400 12px/1.3 system-ui, sans-serif; letter-spacing: .03em;
   text-shadow: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease;
 }
 /* On touch, a finger gets at least 44 px (the owner's 30 px look stays exactly as drawn): an
    invisible hit area centred on the button, 46 px tall and at least 44 px wide, so a point 22 px
@@ -300,8 +305,16 @@ html[data-glass-material] .mira-shell.exploration-ui.has-touch button.panel-acti
   content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 46px);
   transform: translate(-50%, -50%); background: none; pointer-events: auto;
 }
-html[data-glass-material] .mira-shell.exploration-ui button.panel-action:hover {
-  border-color: var(--s3-line);
+html[data-glass-material] .mira-shell.exploration-ui button.panel-action:not(.wi-phone-home):hover:not(:disabled) {
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
+}
+html[data-glass-material] .mira-shell.exploration-ui button.panel-action:not(.wi-phone-home):active:not(:disabled) {
+  border-color: var(--btn-active-border, rgb(255 255 255 / .76));
+  background: var(--btn-active-bg, rgb(255 255 255 / .16));
+  box-shadow: var(--btn-active-glow);
+  transform: scale(.985);
 }
 html[data-glass-material] .mira-shell.exploration-ui button.panel-action:focus-visible {
   outline: 2px solid white; outline-offset: 1px;
@@ -320,10 +333,10 @@ svg:not(:where(button *, summary *, .rail-search-icon, .s3-switch-field *)) {
 
 /* The glass face carries the ink contrast. Clear filters on the control and its ink:
    a shadow on the whole SVG still paints even when the path has no filter. */
-html:is([data-glass-material="liquid"], [data-glass-material="flat"]) .mira-shell :is(
+html:is([data-glass-material="liquid"], [data-glass-material="flat"], [data-glass-material="holodeck"]) .mira-shell :is(
   button:is(.liquid-glass, .wi-glass, .inspector-toggle),
   :is(.liquid-glass, .wi-glass, .lobby-sheet, .in-play-about, .exit-confirm-card, .join-card)
-    :is(button, summary, .s3-switch-field, .wi-row.is-switch),
+    :is(button:not(.wi-phone-home), summary, .s3-switch-field, .wi-row.is-switch),
   .rail-command > :is(.wi-search, .rail-search-icon)
 ) {
   &, & *, &::before, &::after, & *::before, & *::after, &::placeholder {
@@ -382,22 +395,285 @@ html[data-glass-material="liquid"] .mira-shell.exploration-ui :is(.update-banner
   background: var(--interface-tint); border: 0; box-shadow: none; text-shadow: none;
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass {
+html:is([data-glass-material="flat"], [data-glass-material="liquid"], [data-glass-material="holodeck"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass {
   border: 1px solid var(--s3-line-quiet); background: transparent; box-shadow: none;
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass.is-primary {
+html:is([data-glass-material="flat"], [data-glass-material="liquid"], [data-glass-material="holodeck"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass.is-primary {
   border-color: rgb(255 255 255 / .4); background: rgb(255 255 255 / .18);
 }
-html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass:hover {
-  border-color: var(--s3-line); background: rgb(255 255 255 / .1);
+html:is([data-glass-material="flat"], [data-glass-material="liquid"], [data-glass-material="holodeck"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass:hover {
+  border-color: var(--btn-hover-border, var(--s3-line)); background: var(--btn-hover-bg, rgb(255 255 255 / .1)); box-shadow: var(--btn-hover-glow, none);
 }
-html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass.is-primary:hover {
-  border-color: rgb(255 255 255 / .65); background: rgb(255 255 255 / .26);
+html:is([data-glass-material="flat"], [data-glass-material="liquid"], [data-glass-material="holodeck"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass.is-primary:hover {
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .65)); background: rgb(255 255 255 / .26); box-shadow: var(--btn-hover-glow, none);
 }
-html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass:is(:active, .held) {
-  background: rgb(255 255 255 / .24);
+html:is([data-glass-material="flat"], [data-glass-material="liquid"], [data-glass-material="holodeck"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass:is(:active, .held) {
+  background: var(--btn-active-bg, rgb(255 255 255 / .24));
 }
-html:is([data-glass-material="flat"], [data-glass-material="liquid"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass.is-primary:is(:active, .held) {
+html:is([data-glass-material="flat"], [data-glass-material="liquid"], [data-glass-material="holodeck"]) .mira-shell.exploration-ui .update-banner .update-banner-actions > button.liquid-glass.is-primary:is(:active, .held) {
   background: rgb(255 255 255 / .34);
+}
+
+/* ---------- Holodeck Glass Style (#1353, new default) ----------
+   Subtle, elegant glowing holographic surfaces matching the lobby biome banner: dark translucent
+   smoked-slate glass, fine micro-scanlines, delicate cool iridescent hairline edge, restrained
+   holographic hover glow, and crisp tactile press response across every panel, button, pillbox
+   input, and switch in both Lobby and in-world HUD. Pure CSS with zero WebGPU shader passes,
+   automatically shedding backdrop-filter blur on Minimal/Low tiers (<= 1) or [data-ui-frost="off"]. */
+html[data-glass-material="holodeck"] {
+  --holo-surface: var(--holo-fill, rgb(10 15 22 / .74));
+  --holo-sheen:
+    linear-gradient(155deg, rgb(164 224 252 / .075) 0%, rgb(132 232 218 / .028) 36%, transparent 58%, rgb(148 192 255 / .03) 100%),
+    repeating-linear-gradient(0deg, rgb(212 238 255 / .032) 0 1px, transparent 1px 3px);
+  --holo-edge: rgb(156 218 242 / .34);
+  --holo-edge-quiet: rgb(156 218 242 / .2);
+  --holo-edge-hover: rgb(192 238 255 / .68);
+  --holo-edge-active: rgb(224 248 255 / .9);
+  --holo-panel-glow:
+    0 12px 32px rgb(0 4 10 / .36),
+    0 0 14px rgb(120 208 244 / .1),
+    inset 0 1px 0 rgb(218 244 255 / .2),
+    inset 0 -1px 0 rgb(114 222 216 / .09);
+  --holo-control-glow:
+    0 4px 14px rgb(0 5 12 / .28),
+    0 0 10px rgb(120 208 244 / .1),
+    inset 0 1px 0 rgb(218 244 255 / .18);
+  --panel-material-fill: var(--holo-sheen), var(--holo-surface);
+  --panel-material-edge: var(--holo-edge);
+  --panel-material-shadow: var(--holo-panel-glow);
+  --panel-material-filter: none;
+  --holo-card-filter: none;
+  --holo-control-filter: none;
+  --button-held-fill: color-mix(in srgb, rgb(158 232 255) 26%, var(--holo-surface));
+  --button-on-fill: color-mix(in srgb, rgb(136 220 250) 20%, var(--holo-surface));
+  --button-held-on-fill: color-mix(in srgb, rgb(174 240 255) 36%, var(--holo-surface));
+  --button-on-ring: inset 0 0 0 1px rgb(198 242 255 / .76), 0 0 12px rgb(132 222 252 / .22);
+}
+/* Live backdrop blur ONLY on Medium+ tiers (>= 2) when frost is enabled. Minimal (0), Low (1),
+   ladder-shed, and [data-ui-frost="off"] keep --holo-*-filter: none with zero GPU blur cost. */
+html[data-glass-material="holodeck"]:not([data-gfx="0"], [data-gfx="1"], [data-drive-glass="shed"]):has(.mira-shell.exploration-ui:not([data-ui-frost="off"])) {
+  --holo-card-filter: var(--flat-card-blur, blur(18px) saturate(1.35));
+  --holo-control-filter: var(--flat-card-blur, blur(14px) saturate(1.25));
+  --panel-material-filter: var(--holo-card-filter);
+}
+html[data-glass-material="holodeck"]:is([data-gfx="0"], [data-gfx="1"], [data-drive-glass="shed"]),
+html[data-glass-material="holodeck"]:has(.mira-shell.exploration-ui[data-ui-frost="off"]) {
+  --holo-surface: rgb(10 15 22 / .9);
+  --holo-card-filter: none;
+  --holo-control-filter: none;
+  --panel-material-filter: none;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html[data-glass-material="holodeck"] {
+    --holo-surface: rgb(10 15 22 / .94);
+    --holo-card-filter: none;
+    --holo-control-filter: none;
+    --panel-material-filter: none;
+  }
+}
+
+/* Unified holographic tokens for all nested inspector, lobby, and modal controls. */
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui {
+  --s3-line: var(--holo-edge);
+  --s3-line-quiet: var(--holo-edge-quiet);
+  --s3-dim: rgb(220 232 242 / .86);
+  --s3-soft: rgb(188 208 224 / .78);
+  --btn-hover-bg: rgb(136 220 250 / .13);
+  --btn-hover-border: var(--holo-edge-hover);
+  --btn-hover-glow: 0 0 12px rgb(128 218 252 / .2), inset 0 1px 0 rgb(228 248 255 / .24);
+  --btn-active-bg: rgb(152 230 255 / .22);
+  --btn-active-border: var(--holo-edge-active);
+  --btn-active-glow: 0 0 16px rgb(152 232 255 / .3), inset 0 1px 2px rgb(0 8 18 / .24);
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector {
+  --s3-ink: #f4f9ff;
+  --s3-dim: rgb(220 232 242 / .88);
+  --s3-soft: rgb(188 208 224 / .8);
+  --s3-accent-2: #e8f7ff;
+  --s3-on-ink: #f4f9ff;
+  --s3-on-fill: rgb(124 214 246 / .28);
+}
+
+/* Standalone Holodeck buttons & controls (Lobby dock, HUD nav, touch controls, top rail). */
+html[data-glass-material="holodeck"] .liquid-glass {
+  background: var(--holo-sheen), var(--holo-surface);
+  border: 1px solid var(--holo-edge);
+  box-shadow: var(--holo-control-glow);
+  -webkit-backdrop-filter: var(--holo-control-filter, none);
+  backdrop-filter: var(--holo-control-filter, none);
+  color: #f4f9ff;
+  text-shadow: none;
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease;
+}
+html[data-glass-material="holodeck"] .liquid-glass::before,
+html[data-glass-material="holodeck"] .liquid-glass::after { content: none; }
+html[data-glass-material="holodeck"] .liquid-glass:not(.lobby-settings):not(.update-banner):not(.entry-warm-progress):hover:not(:disabled) {
+  background:
+    linear-gradient(135deg, rgb(120 214 250 / .16), rgb(132 232 218 / .1)),
+    var(--holo-sheen),
+    var(--holo-surface);
+  border-color: var(--holo-edge-hover);
+  box-shadow: 0 0 14px rgb(130 220 252 / .24), inset 0 1px 0 rgb(230 248 255 / .3);
+  color: #fff;
+}
+html[data-glass-material="holodeck"] .liquid-glass:not(.lobby-settings):not(.update-banner):not(.entry-warm-progress):is(:active, .held):not(:disabled) {
+  background: var(--button-held-fill);
+  border-color: var(--holo-edge-active);
+  box-shadow: var(--btn-active-glow);
+  transform: scale(.975);
+}
+html[data-glass-material="holodeck"] .liquid-glass:is([aria-pressed="true"], .is-current) {
+  background: var(--button-on-fill);
+  border-color: rgb(198 242 255 / .78);
+  box-shadow: var(--button-on-ring);
+}
+html[data-glass-material="holodeck"] .liquid-glass:is([aria-pressed="true"], .is-current):is(:active, .held) {
+  background: var(--button-held-on-fill);
+}
+
+/* Open & closed cards, Lobby Settings drawer, top rail commands, modals, and drive notices. */
+html[data-glass-material="holodeck"] #lobby-settings.liquid-glass {
+  background: var(--holo-sheen), var(--holo-surface);
+  border: 1px solid var(--holo-edge);
+  box-shadow: var(--holo-panel-glow);
+  -webkit-backdrop-filter: var(--holo-card-filter, none);
+  backdrop-filter: var(--holo-card-filter, none);
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+.wi-cards > .wi-card.is-open:not([data-glass-surface="shader"]) {
+  background: var(--holo-sheen), var(--holo-surface);
+  border: 1px solid var(--holo-edge);
+  box-shadow: var(--holo-panel-glow);
+  -webkit-backdrop-filter: var(--holo-card-filter, none);
+  backdrop-filter: var(--holo-card-filter, none);
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+:is(.wi-cards > .wi-card:not(.is-open), .rail-command > input, .rail-command > button, .rail-foot > button):not([data-glass-surface="shader"]) {
+  background: var(--holo-sheen), var(--holo-surface);
+  border: 1px solid var(--holo-edge);
+  box-shadow: var(--holo-control-glow);
+  -webkit-backdrop-filter: var(--holo-control-filter, none);
+  backdrop-filter: var(--holo-control-filter, none);
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+.wi-cards > .wi-card:not(.is-open):hover {
+  border-color: var(--holo-edge-hover);
+  box-shadow: 0 0 14px rgb(128 218 252 / .18), inset 0 1px 0 rgb(224 246 255 / .24);
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+.rail-command > button:is(:hover, :focus-visible) {
+  background: linear-gradient(135deg, rgb(120 214 250 / .16), rgb(132 232 218 / .1)), var(--holo-surface);
+  border-color: var(--holo-edge-hover);
+  box-shadow: 0 0 14px rgb(130 220 252 / .24), inset 0 1px 0 rgb(230 248 255 / .28);
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+.rail-command > button:is(:active, .held):not(:disabled) {
+  background: var(--button-held-fill);
+  border-color: var(--holo-edge-active);
+  box-shadow: var(--btn-active-glow);
+  transform: scale(.975);
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+.wi-cards > .wi-card > .wi-head:is(:active, .held) {
+  background: rgb(146 226 255 / .12);
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui :is(.lobby-panels, .modal-card, .report-sheet) {
+  background: var(--holo-sheen), var(--holo-surface);
+  border-color: var(--holo-edge);
+  box-shadow: var(--holo-panel-glow);
+  -webkit-backdrop-filter: var(--holo-card-filter, none);
+  backdrop-filter: var(--holo-card-filter, none);
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui .drive-notices > .performance-recommendation {
+  background: var(--holo-sheen), var(--holo-surface);
+  border: 1px solid var(--holo-edge);
+  box-shadow: var(--holo-panel-glow);
+  -webkit-backdrop-filter: var(--holo-card-filter, none);
+  backdrop-filter: var(--holo-card-filter, none);
+}
+
+/* Selected pills, segmented choices, pillbox text fields, and switches under Holodeck. */
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog)
+:is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button, .wi-config-picker > .wi-config-option):is(.is-on, [aria-checked="true"], [aria-pressed="true"]) {
+  background: linear-gradient(135deg, rgb(120 214 250 / .22), rgb(128 232 216 / .15));
+  border-color: rgb(198 242 255 / .82);
+  box-shadow: 0 0 12px rgb(128 218 252 / .2), inset 0 1px 0 rgb(232 250 255 / .3);
+  color: #fff;
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector .wi-cards
+:is(.wi-seg > button, .glass-stops > button):is(.is-on, [aria-pressed="true"], [aria-checked="true"]) {
+  background: linear-gradient(135deg, rgb(120 214 250 / .2), rgb(128 232 216 / .13));
+  outline: 1px solid rgb(196 242 255 / .78);
+  outline-offset: -1px;
+  box-shadow: 0 0 10px rgb(128 218 252 / .18), inset 0 1px 0 rgb(232 250 255 / .24);
+  color: #fff;
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector .wi-cards
+:is(.wi-seg > button, .glass-stops > button):hover:not(.is-on, [aria-pressed="true"], [aria-checked="true"], :disabled) {
+  background: var(--btn-hover-bg);
+  outline: 1px solid var(--holo-edge-hover);
+  outline-offset: -1px;
+  box-shadow: var(--btn-hover-glow);
+  color: #fff;
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card
+:is(.performance-cap-seg > button.is-on, .wi-resolution .wi-res-auto.is-on) {
+  background: linear-gradient(135deg, rgb(120 214 250 / .22), rgb(128 232 216 / .14));
+  border-color: rgb(196 242 255 / .72);
+  box-shadow: 0 0 10px rgb(128 218 252 / .16), inset 0 1px 0 rgb(232 250 255 / .26);
+  color: #fff;
+}
+html[data-glass-material="holodeck"] .mira-shell .wi-pill-field {
+  background: rgb(6 12 20 / .44);
+  border-color: var(--holo-edge-quiet);
+  box-shadow: inset 0 1px 2px rgb(0 4 10 / .32);
+}
+html[data-glass-material="holodeck"] .mira-shell .wi-pill-field > .wi-pill-label {
+  color: rgb(192 222 238 / .72);
+}
+html[data-glass-material="holodeck"] .mira-shell .wi-pill-field:hover {
+  border-color: var(--holo-edge-hover);
+  background: rgb(16 28 42 / .52);
+  box-shadow: var(--btn-hover-glow);
+}
+html[data-glass-material="holodeck"] .mira-shell .wi-pill-field:focus-within {
+  border-color: var(--holo-edge-active);
+  background: rgb(14 26 40 / .58);
+  box-shadow: 0 0 14px rgb(130 220 252 / .22), inset 0 1px 0 rgb(228 248 255 / .22);
+}
+html[data-glass-material="holodeck"] .mira-shell .world-inspector .wi-person-name > button.wi-name-roll {
+  border-left-color: rgb(164 224 248 / .22);
+  color: rgb(216 240 252 / .86);
+}
+html[data-glass-material="holodeck"] .mira-shell .world-inspector .wi-person-name > button.wi-name-roll:hover:not(:disabled) {
+  background: rgb(136 220 250 / .16);
+  color: #fff;
+}
+html[data-glass-material="holodeck"] .mira-shell .world-inspector .wi-person-name > button.wi-name-roll:active:not(:disabled) {
+  background: rgb(152 230 255 / .26);
+}
+html[data-glass-material="holodeck"] .mira-shell .s3-switch.s3-switch.s3-switch[type=checkbox] {
+  border-color: rgb(164 214 236 / .28);
+  background:
+    radial-gradient(circle at center, rgb(174 190 202 / .82) 0 calc(var(--sw-knob) - .5px), transparent var(--sw-knob)) left 1px center / calc(var(--sw-h) - 2px) 100% no-repeat,
+    rgb(6 10 16 / .56);
+}
+html[data-glass-material="holodeck"] .mira-shell .s3-switch.s3-switch.s3-switch[type=checkbox]:checked {
+  border-color: rgb(176 234 252 / .56);
+  background:
+    radial-gradient(circle at center, rgb(242 249 255 / .94) 0 calc(var(--sw-knob) - .5px), transparent var(--sw-knob)) right 1px center / calc(var(--sw-h) - 2px) 100% no-repeat,
+    rgb(122 214 246 / .28);
+  box-shadow: 0 0 6px rgb(126 218 248 / .14), inset 0 1px 0 rgb(228 248 255 / .22);
+}
+html[data-glass-material="holodeck"] .mira-shell .s3-switch.s3-switch.s3-switch[type=checkbox]:hover:not(:disabled) {
+  border-color: var(--holo-edge-hover);
+}
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui :is(.update-banner, .entry-warm-progress).liquid-glass,
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui :is(.update-banner, .entry-warm-progress).liquid-glass:is(:active, .held) {
+  background: var(--holo-sheen), var(--holo-surface);
+  border: 1px solid var(--holo-edge);
+  box-shadow: var(--holo-panel-glow);
+  -webkit-backdrop-filter: var(--holo-card-filter, none);
+  backdrop-filter: var(--holo-card-filter, none);
 }

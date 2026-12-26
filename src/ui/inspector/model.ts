@@ -104,7 +104,7 @@ export const RETIRED_CARDS: Readonly<Record<string, string>> = { you: 'game', ve
 export const SECTIONS: readonly SectionSpec[] = [
   card({ id: 'game', title: 'Game', blurb: '', scope: 'world', aliases: 'me', parts: [
     // The vehicle, colours and name are drawn at the top of Me by the inspector itself.
-    { title: 'Me', groups: ['Me', 'Privacy'], ids: ['bots.playWithMe', 'audio.muted', 'audio.musicMuted'], open: true, flat: true, static: true },
+    { title: 'Me', groups: ['Me', 'Privacy'], leadIds: ['audio.muted', 'audio.musicMuted', 'bots.playWithMe', 'net.shareLocation'], open: true, flat: true, static: true },
     { title: 'Game', ids: ['game.mode', 'race.auto'], open: true, flat: true, static: true },
   ] }),
   card({ id: 'world', title: 'World', blurb: 'The world and everything in it. Most of it is shared with the room.', scope: 'world', aliases: 'vehicles game', parts: [
@@ -255,6 +255,18 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
   return sections.filter(section => section.count > 0 || section.id === 'game')
 }
 
+/** Boolean params whose UI switch is inverted: `false` (audible) displays as checked/`on`, `true` (silenced) as unchecked/`muted` (#1353). */
+export const INVERTED_SWITCH_IDS: ReadonlySet<string> = new Set(['audio.muted', 'audio.musicMuted'])
+
+/** Map a stored boolean value to its rendered switch checked state and status word. */
+export function switchDisplayState(id: string, stored: boolean): { checked: boolean; word: 'on' | 'off' | 'muted' } {
+  if (INVERTED_SWITCH_IDS.has(id)) {
+    const on = !stored
+    return { checked: on, word: on ? 'on' : 'muted' }
+  }
+  return { checked: stored, word: stored ? 'on' : 'off' }
+}
+
 /** A number as a person would read it: no trailing noise, small values kept precise. */
 export function show(value: number | boolean, def?: Pick<PropertyDef, 'step'>): string {
   if (typeof value === 'boolean') return value ? 'on' : 'off'
@@ -269,10 +281,11 @@ export function describe(def: PropertyDef): string { return def.description ?? D
 export function limits(def: PropertyDef): string {
   if (def.display) def = shownDef(def)
   const parts: string[] = []
+  const inverted = INVERTED_SWITCH_IDS.has(def.id)
   if (def.limitsText) parts.push(def.limitsText)
   else if (typeof def.default === 'number' && def.min !== undefined && def.max !== undefined) parts.push(`${show(Math.min(def.min, def.max), def)} to ${show(Math.max(def.min, def.max), def)}`)
-  else if (typeof def.default === 'boolean') parts.push('on or off')
-  if (!def.limitsText) parts.push(`default ${show(def.default, def)}`)
+  else if (typeof def.default === 'boolean') parts.push(inverted ? 'on or muted' : 'on or off')
+  if (!def.limitsText) parts.push(`default ${typeof def.default === 'boolean' && inverted ? switchDisplayState(def.id, def.default).word : show(def.default, def)}`)
   parts.push(def.scope === 'world' ? 'shared with everyone in the room' : 'yours only')
   if (def.deferred) parts.push('applies when you let go')
   return parts.join(' · ')

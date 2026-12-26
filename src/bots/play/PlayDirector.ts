@@ -34,7 +34,7 @@ export const botsPlay = defineParam({ id: 'bots.play', label: 'Bots play with pe
  * The person's own "Bots may play with me": personal, sent to the room in the hello and as a
  * profile change, so the host's bots honour it. Saying stop in chat does the same for a session.
  */
-export const playWithMe = defineParam({ id: 'bots.playWithMe', label: 'Bots may play with me', group: 'Bots', scope: 'client', default: true })
+export const playWithMe = defineParam({ id: 'bots.playWithMe', label: 'Bots play with me', group: 'Bots', scope: 'client', default: true })
 // Kept across a reload, so the hello tells the next room the same answer (#975).
 rememberSettings([playWithMe])
 export const botsPlayRate = defineParam({ id: 'bots.playRate', label: 'Bot playful grabs an hour per person', group: 'Bots', scope: 'world', default: 3, min: 0, max: 30, step: 0.5 })

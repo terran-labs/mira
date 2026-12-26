@@ -238,9 +238,17 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
 .mira-shell .world-inspector .wi-pause-time .s3-switch { grid-area: 1 / 3; }
 .mira-shell .world-inspector .wi-pause-time .s3-switch-lock { grid-area: 1 / 2; }
 html .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home:not([hidden]) {
-  display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; align-items: center; gap: 10px;
-  box-sizing: border-box; width: 100%; height: auto; min-height: 48px; margin: 12px 0 2px; padding: 8px 12px;
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; align-items: center; gap: 8px;
+  box-sizing: border-box; width: 100%; height: 42px; min-height: 42px; margin: 10px 0 2px; padding: 4px 12px;
   text-align: center;
+}
+html .mira-shell.exploration-ui.has-touch .world-inspector button.panel-action.wi-phone-home:not([hidden]) {
+  height: 44px; min-height: 44px;
+}
+@media (pointer: coarse) {
+  html .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home:not([hidden]) {
+    height: 44px; min-height: 44px;
+  }
 }
 .mira-shell .world-inspector .wi-phone-home :is(.wi-phone-home-label, .wi-phone-home-size) { grid-area: 1 / 2; white-space: normal; }
 .mira-shell .world-inspector .wi-phone-home-size { visibility: hidden; }

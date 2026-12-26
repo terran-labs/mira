@@ -100,7 +100,6 @@ export class PerformancePanel {
   private readonly select: HTMLSelectElement
   private readonly capSelect: HTMLSelectElement
   private readonly capButtons: { hz: number; button: HTMLButtonElement }[]
-  private readonly levelMeterEl: HTMLElement
   private readonly diagnostics: HTMLDetailsElement
   private readonly levelOfEl: HTMLElement
   private readonly downBtn: HTMLButtonElement
@@ -158,7 +157,6 @@ export class PerformancePanel {
           <div class="wi-level-pick"><select class="wi-level-select" aria-label="Quality level" disabled></select><small class="wi-level-of"></small></div>
           <button type="button" class="wi-step" data-quality="up" aria-label="Raise quality level" data-tip="Raise quality">${STEP_GLYPH(true)}</button>
         </div>
-        <div class="performance-level-meter" aria-hidden="true">${QUALITY.map(() => '<span class="performance-level-seg"></span>').join('')}</div>
         <div class="performance-hero-meta">
           <p class="performance-quality" aria-live="polite"></p>
           <button type="button" data-quality="reset-all" data-resets-card disabled>Reset all to this level</button>
@@ -194,7 +192,6 @@ export class PerformancePanel {
       <textarea data-performance="copy-text" aria-label="Diagnostics report" rows="8" readonly hidden></textarea><dl></dl><p class="performance-recovery" role="status"></p>
       <button type="button" class="panel-action" data-performance="reload" hidden>Reload to recover</button></div></details>`
     this.select = this.element.querySelector('.wi-level-select')!
-    this.levelMeterEl = this.element.querySelector('.performance-level-meter')!
     this.diagnostics = this.element.querySelector('details')!
     this.levelOfEl = this.element.querySelector('.wi-level-of')!
     this.downBtn = this.element.querySelector<HTMLButtonElement>('[data-quality=down]')!
@@ -432,13 +429,6 @@ export class PerformancePanel {
   configureQuality(quality: QualitySource): void {
     this.qualityUnsubscribe?.(); this.quality = quality
     this.select.replaceChildren(...quality.qualityLevels.map(level => { const option = document.createElement('option'); option.value = String(level.index); option.textContent = level.name; return option }))
-    if (this.levelMeterEl) {
-      this.levelMeterEl.replaceChildren(...quality.qualityLevels.map(() => {
-        const seg = document.createElement('span')
-        seg.className = 'performance-level-seg'
-        return seg
-      }))
-    }
     this.select.disabled = false; this.auto.input.disabled = false
     const settable = !!quality.setResolution
     this.resolutionRange.disabled = !settable; this.resAutoBtn.disabled = !settable
@@ -560,13 +550,6 @@ export class PerformancePanel {
     if (document.activeElement !== this.select) this.select.value = String(state.level)
     this.syncFrameCap(state.frameCap)
     this.levelOfEl.textContent = `Level ${formatInt(position + 1)} of ${formatInt(levels.length)}`
-    if (this.levelMeterEl?.children) {
-      const segs = this.levelMeterEl.children
-      for (let i = 0; i < segs.length; i++) {
-        segs[i].classList.toggle('is-filled', i <= position)
-        segs[i].classList.toggle('is-current', i === position)
-      }
-    }
     this.downBtn.disabled = state.level <= first
     this.upBtn.disabled = state.level >= last
     this.auto.set(state.auto)

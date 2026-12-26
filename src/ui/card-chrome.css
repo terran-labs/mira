@@ -172,10 +172,11 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button) {
   min-height: var(--vehicle-option-height, 44px); height: auto; padding: 6px 6px; gap: 6px;
   display: flex; align-items: center; justify-content: center;
-  font-size: 13px; line-height: 1.15; border-radius: var(--glass-control-radius, 24px);
+  font-size: 13px; line-height: 1.15; border-radius: 999px;
   background: transparent; border: 1px solid var(--s3-line-quiet, rgb(255 255 255 / .24));
   outline: 1px solid transparent; outline-offset: -1px; color: var(--s3-ink);
   text-shadow: none; filter: none;
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button {
   flex: 1 1 0; min-width: 0;
@@ -194,7 +195,12 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
   inset: 0;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):hover:not(.is-on, [aria-checked="true"], [aria-pressed="true"], :disabled, [aria-disabled="true"], :focus-visible) {
-  background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .52); outline-color: transparent;
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09)); border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12)); outline-color: transparent; color: #fff;
+}
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--btn-active-bg, rgb(255 255 255 / .16)); border-color: var(--btn-active-border, rgb(255 255 255 / .76));
+  box-shadow: var(--btn-active-glow); transform: scale(.985);
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):is(.is-on, [aria-checked="true"], [aria-pressed="true"]) {
   background: rgb(255 255 255 / .22); border-color: rgb(255 255 255 / .88);
@@ -207,13 +213,19 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
 html .mira-shell.exploration-ui .play-help-dialog .wi-config-picker { gap: 8px; margin-top: 10px; }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option {
   flex: 1 1 0; min-width: 0; min-height: 38px; height: 38px; padding: 4px 10px;
-  font-size: 12.5px; line-height: 1.15; border-radius: var(--glass-control-radius, 24px);
+  font-size: 12.5px; line-height: 1.15; border-radius: 999px;
   background: transparent; border: 1px solid var(--s3-line-quiet, rgb(255 255 255 / .24));
   outline: 1px solid transparent; outline-offset: -1px; color: var(--s3-ink);
   text-shadow: none; filter: none;
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option:hover:not([aria-checked="true"], :focus-visible) {
-  background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .52); outline-color: transparent;
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09)); border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12)); outline-color: transparent; color: #fff;
+}
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option:active:not(:disabled) {
+  background: var(--btn-active-bg, rgb(255 255 255 / .16)); border-color: var(--btn-active-border, rgb(255 255 255 / .76));
+  box-shadow: var(--btn-active-glow); transform: scale(.985);
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option[aria-checked="true"] {
   background: rgb(255 255 255 / .22); border-color: rgb(255 255 255 / .88);
@@ -238,19 +250,26 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game
   }
 }
 
-/* ---- Actions (Default, Swatch pills, Randomize, Palette, Roll a name, Reset, Reset all, the
-   quality steps, Auto when off): one resting look, a solid hairline pill with no fill; the shared
-   outline under the pointer. Auto when on is a state, filled like a switch that is on (motion.css). ---- */
-html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(label.wi-swatch, .wi-randomize, .wi-palette, .wi-name-roll, [data-quality="reset-all"], .wi-step, .wi-res-auto:not(.is-on)) {
+/* ---- Actions (Swatch pills, Randomize, Palette, Reset all, Auto when off): one resting look,
+   a solid hairline capsule pill with unified frosted hover glow and tactile active press (#1353).
+   Integrated inner caps (.wi-name-roll inside .wi-person-name, .wi-step inside .wi-level) keep
+   their parent pillbox geometry instead of drawing a second outer border. ---- */
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(label.wi-swatch, .wi-randomize, .wi-palette, [data-quality="reset-all"], .wi-res-auto:not(.is-on)) {
   position: relative; box-sizing: border-box; background: transparent; box-shadow: none; text-shadow: inherit;
-  border: 1px solid var(--s3-line-quiet); border-radius: var(--glass-control-radius, 24px); outline: 1px solid transparent; outline-offset: -1px;
+  border: 1px solid var(--s3-line-quiet); border-radius: 999px; outline: 1px solid transparent; outline-offset: -1px;
   color: var(--s3-ink); text-decoration: none;
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease;
 }
-html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(label.wi-swatch, .wi-randomize, .wi-palette, .wi-name-roll, [data-quality="reset-all"], .wi-step, .wi-res-auto:not(.is-on)):hover:not(:disabled) {
-  border-color: transparent; background: transparent; outline: var(--control-hover-outline); outline-offset: -1px;
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(label.wi-swatch, .wi-randomize, .wi-palette, [data-quality="reset-all"], .wi-res-auto:not(.is-on)):hover:not(:disabled) {
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .56)); background: var(--btn-hover-bg, rgb(255 255 255 / .09));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12)); outline-color: transparent; color: #fff;
 }
-html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(label.wi-swatch, .wi-randomize, .wi-palette, .wi-name-roll, [data-quality="reset-all"], .wi-step, .wi-res-auto):focus-visible { outline: 2px solid white; outline-offset: 2px; }
-html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-randomize, .wi-palette, .wi-name-roll, [data-quality="reset-all"], .wi-step):disabled { opacity: .45; }
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(label.wi-swatch, .wi-randomize, .wi-palette, [data-quality="reset-all"], .wi-res-auto:not(.is-on)):active:not(:disabled) {
+  border-color: var(--btn-active-border, rgb(255 255 255 / .76)); background: var(--btn-active-bg, rgb(255 255 255 / .16));
+  box-shadow: var(--btn-active-glow); transform: scale(.985);
+}
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(label.wi-swatch, .wi-randomize, .wi-palette, [data-quality="reset-all"], .wi-res-auto):focus-visible { outline: 2px solid white; outline-offset: 2px; }
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-randomize, .wi-palette, [data-quality="reset-all"]):disabled { opacity: .45; }
 
 /* ---- The search field's magnifier (Shell.ts SEARCH_ICON): over the start of the field ---- */
 :root .mira-shell.exploration-ui .world-inspector .rail-command { position: relative; }

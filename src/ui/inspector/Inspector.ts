@@ -18,11 +18,11 @@ import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes
  * It is built from the parameter registry and knows no particular property: define one
  * anywhere and it appears. The data side is model.ts, which has no DOM and is tested alone.
  */
-import { params, worldGravity, type ParamValue } from '../../../shared/params'
+import { GLASS_LIQUID, params, worldGravity, type ParamValue } from '../../../shared/params'
 import { isMergedWorld, recipeIdForLook } from '../../../shared/recipes'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetWorld } from '../worldPermissions'
-import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
+import { buildTree, migrateOpenCards, CARD_ORDER, INVERTED_SWITCH_IDS, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, switchDisplayState, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
 import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
 import { effectiveDayLength } from '../../world/sky/dayCycle'
@@ -114,6 +114,11 @@ const PHONE_HOME_SVG = `<svg class="wi-phone-home-icon" viewBox="0 0 28 24" aria
   + `</svg>`
 
 export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElement, signal: AbortSignal): void {
+  let pressTimer: ReturnType<typeof setTimeout> | null = null
+  const clearPress = () => {
+    if (pressTimer !== null) { clearTimeout(pressTimer); pressTimer = null }
+    button.classList?.toggle('is-pressing', false)
+  }
   const sync = () => {
     const { busy, available } = phoneHome
     const hidden = !busy && !available, disabled = busy || !available
@@ -123,9 +128,14 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
     button.setAttribute?.('aria-busy', String(busy))
     setLiveText(label, busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
   }
-  signal.addEventListener('abort', phoneHome.subscribe(sync), { once: true })
+  signal.addEventListener('abort', () => { clearPress(); unsub() }, { once: true })
+  const unsub = phoneHome.subscribe(sync)
   button.addEventListener('click', () => {
     if (button.disabled || !phoneHome.available || phoneHome.busy) return
+    // Tactile press pulse when summoning friends (#1353).
+    clearPress()
+    button.classList?.toggle('is-pressing', true)
+    pressTimer = setTimeout(() => { pressTimer = null; button.classList?.toggle('is-pressing', false) }, 360)
     phoneHome.call()
     sync()
   }, { signal })
@@ -1143,9 +1153,9 @@ export class Inspector {
    * saves, Escape cancels. The dice beside it rolls a new generated name.
    */
   private nameEditor(): HTMLElement {
-    const row = document.createElement('div'); row.className = 'wi-person-name'; row.dataset.search = 'name player name identity rename me'
-    const label = document.createElement('label'); label.className = 'wi-name-label'; label.textContent = 'Name'
-    const input = document.createElement('input'); input.className = 'wi-name-input'; input.type = 'text'; input.maxLength = 24; input.spellcheck = false
+    const row = document.createElement('div'); row.className = 'wi-person-name wi-pill-field'; row.dataset.search = 'name player name identity rename me'
+    const label = document.createElement('label'); label.className = 'wi-name-label wi-pill-label'; label.textContent = 'Name'
+    const input = document.createElement('input'); input.className = 'wi-name-input wi-pill-input'; input.type = 'text'; input.maxLength = 24; input.spellcheck = false
     input.setAttribute('autocomplete', 'nickname'); input.enterKeyHint = 'done'; input.id = 'wi-player-name'; label.htmlFor = input.id
     input.value = this.options.playerName?.() ?? ''
     this.nameInput = input
@@ -1301,9 +1311,12 @@ export class Inspector {
       row.append(label, ticks, hint)
       sync = value => {
         const active = glassStyleChoice(Number(value)).value
-        stops[0].disabled = !liquidEligible()
-        hint.hidden = liquidEligible()
-        stops.forEach((button, i) => button.setAttribute('aria-pressed', String(glassStyles[i].value === active)))
+        const eligible = liquidEligible()
+        hint.hidden = eligible
+        stops.forEach((button, i) => {
+          if (glassStyles[i].value === GLASS_LIQUID) button.disabled = !eligible
+          button.setAttribute('aria-pressed', String(glassStyles[i].value === active))
+        })
       }
     } else if (def.id === 'hud.surfaceCoverage') {
       row.classList.add('glass-material-row', 'tint-row')
@@ -1371,11 +1384,12 @@ export class Inspector {
         }
       }
     } else if (typeof def.default === 'boolean') {
+      const inverted = INVERTED_SWITCH_IDS.has(def.id)
       label.textContent = def.label
       // The standard switch (switch.ts): role switch, aria-checked, Space and Enter toggle.
       const box = document.createElement('input'); box.setAttribute('aria-label', def.label)
       const set = bindSwitch(box, { signal: this.abort.signal })
-      box.addEventListener('change', () => params.set(def.id, box.checked, 'local'))
+      box.addEventListener('change', () => params.set(def.id, inverted ? !box.checked : box.checked, 'local'))
       // The track stays small; the label around it is the 44 px target a thumb can hit, and
       // the row's own label text toggles it too.
       const hit = document.createElement('label'); hit.className = 'wi-hit'; hit.append(box)
@@ -1384,7 +1398,13 @@ export class Inspector {
       const lock = document.createElement('span'); lock.className = 'wi-lock'; lock.textContent = 'host'; lock.hidden = true
       const word = document.createElement('span'); output.append(word, lock)
       row.classList.add('is-switch'); row.append(label, hit, output)
-      sync = value => { set(Boolean(value)); word.textContent = show(Boolean(value)); row.classList.toggle('is-checked', Boolean(value)) }
+      format = value => switchDisplayState(def.id, Boolean(value)).word
+      sync = value => {
+        const display = switchDisplayState(def.id, Boolean(value))
+        set(display.checked)
+        word.textContent = display.word
+        row.classList.toggle('is-checked', display.checked)
+      }
     } else {
       label.textContent = def.label
       // A display mapping (ParamDef.display) puts the slider, number and typing in display

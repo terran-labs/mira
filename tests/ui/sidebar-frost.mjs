@@ -20,7 +20,7 @@ for (const mode of ['desktop', 'phone']) {
   await rail.waitFor({ state: 'visible' })
   await page.evaluate(async () => { (await import('/src/ui/quality/ladder.ts')).setQualityChoice('full'); mira.game.quality.setAuto(false); mira.game.quality.setLevel(3) })
   await page.waitForFunction(() => Number(document.documentElement.dataset.gfx) > 0 && document.querySelector('.mira-shell').dataset.uiFrost === 'on' && !mira.game.isApplyingQuality && !document.querySelector('.quality-change-veil'), null, { timeout: 60000 })
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.glassMaterial), 'flat')
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.glassMaterial), 'holodeck')
   // The foot is no longer a glass surface: it holds one button, which carries its own backing.
   const surfaces = '.wi-cards > [data-section]'
   const readSurfaces = () => rail.locator(surfaces).evaluateAll(es => es.map(el => { const s = getComputedStyle(el); return { card: el.dataset.section || 'bottom', open: el.classList.contains('is-open'), background: s.backgroundColor, blur: s.backdropFilter || s.webkitBackdropFilter } }))

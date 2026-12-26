@@ -89,13 +89,13 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     // left over it, can stand over the header for a moment: dismiss it as moving away would.
     await page.evaluate(() => window.mira.shell.inspector.hideTooltip()); if (!touch) await page.mouse.move(1, 1)
     await (touch ? card.locator('.wi-head').tap() : card.locator('.wi-head').click()); await settle()
-    // Players & session: Connection diagnostics and Mute audio are switches too.
+    // Players & session: Connection diagnostics and Audio are switches too.
     const players = rail.locator('details.rail-players, [data-section=players]').first()
     if (await players.count()) {
       await players.evaluate(p => { if (p.tagName === 'DETAILS') p.open = true; else if (!p.classList.contains('is-open')) p.querySelector('.wi-head')?.click() })
       await shotRail('players-switches')
-      // Mute lives in the Me card since f1146c26, whether or not that card is open.
-      assert.equal(await rail.getByRole('switch', { name: 'Mute audio', includeHidden: true }).count() > 0, true, `${mode}: mute is a switch`)
+      // Audio lives in the Me card since f1146c26, whether or not that card is open.
+      assert.equal(await rail.getByRole('switch', { name: 'Audio', includeHidden: true }).count() > 0, true, `${mode}: audio is a switch`)
       await players.evaluate(p => { if (p.tagName === 'DETAILS') p.open = false; else p.querySelector('.wi-head')?.click() }); await settle()
     }
     // The Performance card, Auto quality on and off.

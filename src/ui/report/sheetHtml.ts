@@ -13,8 +13,10 @@ export function reportSheetHtml(): string {
   <div class="report-body">
     <div class="report-shot"><img class="report-thumb" alt="Screenshot of the game as it was paused"><span class="report-shot-wait">Capturing the view</span></div>
     <button type="button" class="panel-action report-save">Save picture</button>
-    <label class="report-label" for="report-what">What happened? <span>Optional</span></label>
-    <input id="report-what" class="report-what" type="text" maxlength="${SENTENCE_LIMIT}" autocomplete="off" enterkeyhint="done" placeholder="My buggy fell through the hill">
+    <div class="report-what-field wi-pill-field">
+      <label class="report-label wi-pill-label" for="report-what">Note</label>
+      <input id="report-what" class="report-what wi-pill-input" type="text" maxlength="${SENTENCE_LIMIT}" autocomplete="off" enterkeyhint="done" placeholder="What happened? (optional)">
+    </div>
     <p class="report-label" id="report-text-label">What will be posted</p>
     <pre id="report-text" class="report-text" tabindex="0" role="region" aria-labelledby="report-text-label"></pre>
     <p class="report-how"></p>

@@ -1,9 +1,16 @@
-import { GLASS_FLAT, GLASS_LIQUID, glassStyle, params, surfaceCoverage } from '../../shared/params'
+import { GLASS_FLAT, GLASS_HOLODECK, GLASS_LIQUID, glassStyle, params, surfaceCoverage } from '../../shared/params'
 import { flashSwitches } from '../core/flashSwitches'
 import { setFieldSwitch } from '../core/fieldSwitches'
 import { qualityLevel } from '../core/quality'
-export const glassStyles = [{ value: GLASS_LIQUID, label: 'Liquid' }, { value: GLASS_FLAT, label: 'Flat' }] as const
-export const glassStyleChoice = (value: number) => glassStyles[value === GLASS_LIQUID ? 0 : 1]
+export const glassStyles = [
+  { value: GLASS_HOLODECK, label: 'Holodeck' },
+  { value: GLASS_LIQUID, label: 'Liquid' },
+  { value: GLASS_FLAT, label: 'Flat' },
+] as const
+export const glassStyleChoice = (value: number) =>
+  value === GLASS_LIQUID ? glassStyles[1]
+  : value === GLASS_FLAT || value === 1 ? glassStyles[2]
+  : glassStyles[0]
 /**
  * The parameter registry's groups that tune the Liquid style: the Glass group (frost width, tint
  * strength, face brightness, rim highlight, outer hairline, backdrop saturation, press growth,
@@ -16,22 +23,28 @@ export const LIQUID_TUNING_GROUPS: readonly string[] = ['Glass', 'Clear lens']
 export const liquidQualityHint = 'Liquid glass needs Medium quality or higher'
 export const liquidEligible = () => qualityLevel.value >= 2
 export const liquidSelected = () => glassStyle.value === GLASS_LIQUID && liquidEligible()
+export const holodeckSelected = () => glassStyle.value === GLASS_HOLODECK
+/** Holodeck drops live backdrop blur automatically on Minimal and Low tiers (<= 1). */
+export const holodeckBlurEligible = (level = qualityLevel.value) => level >= 2
 const isAndroidUA = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)
 /**
  * On Android WebGPU, CSS backdrop-filter over a live WebGPU canvas forces Chrome's Skia
  * compositor to copy and sync the full swapchain texture every frame (~2 to 3 ms, -5 FPS).
  * Render Flat's frosted surfaces inside WebGPU GlassPost instead, matching Flat's exact look
  * while keeping desktop Chrome, iOS WebKit, WebGL, and ?ui=flat on CSS.
+ * Holodeck stays pure lightweight CSS with zero WebGPU glass passes.
  */
 export const flatShaderSelected = (isWebGPU = true, level = qualityLevel.value) =>
   isAndroidUA && isWebGPU && glassStyle.value === GLASS_FLAT && level >= 2 && visitStyle === null
 export const glassShaderSelected = (isWebGPU = true, level = qualityLevel.value) =>
   (glassStyle.value === GLASS_LIQUID && level >= 2) || flatShaderSelected(isWebGPU, level)
 
-/** The Diagnostics line while the stylesheets, not the shader, paint the glass (glass.css, --flat-control-filter). */
+/** The Diagnostics line while the stylesheets, not the shader, paint the glass (glass.css). */
 export function cssGlassLine(): string {
-  const filter = getComputedStyle(document.documentElement).getPropertyValue('--flat-control-filter').trim()
-  return `Glass: Flat, drawn by CSS, blur ${filter && filter !== 'none' ? 'on' : 'off'}; shader glass not in use`
+  const holo = holodeckSelected()
+  const filter = getComputedStyle(document.documentElement)
+    .getPropertyValue(holo ? '--holo-control-filter' : '--flat-control-filter').trim()
+  return `Glass: ${holo ? 'Holodeck' : 'Flat'}, drawn by CSS, blur ${filter && filter !== 'none' ? 'on' : 'off'}; shader glass not in use`
 }
 
 // The selected style starts shader preparation. The painted style changes only when a
@@ -41,7 +54,7 @@ let presentedBy: GlassRenderer | null = null
 let refreshFlatFill: (() => void) | undefined
 function paintStyle() {
   if (!liquidSelected()) presentedBy = null
-  const style = presentedBy ? 'liquid' : 'flat'
+  const style = presentedBy ? 'liquid' : holodeckSelected() ? 'holodeck' : 'flat'
   if (document.documentElement.dataset.glassMaterial !== style) {
     document.documentElement.dataset.glassMaterial = style
     refreshFlatFill?.()
@@ -145,7 +158,8 @@ export function restoreGlassMaterial(shortcut: boolean, flat = false) {
     const coverage = localStorage.getItem('mira.surfaceCoverage')
     if (coverage !== null && /^\d{1,3}$/.test(coverage)) savedTint = Number(coverage)
     const saved = localStorage.getItem(key)
-    if (saved === 'Liquid') savedStyle = GLASS_LIQUID
+    if (saved === 'Holodeck') savedStyle = GLASS_HOLODECK
+    else if (saved === 'Liquid') savedStyle = GLASS_LIQUID
     else if (saved === 'Flat' || saved === 'Frost') savedStyle = GLASS_FLAT
     else if (saved === null) {
       const legacy = localStorage.getItem('mira.glassMaterial.v1')
@@ -163,7 +177,15 @@ export function restoreGlassMaterial(shortcut: boolean, flat = false) {
   paintedTint = surfaceCoverage.value
   let frame = 0
   let lastFlatFill = ''
+  let lastHoloFill = ''
   let lastFrostFill = ''
+  function holoFill(percent: number) {
+    const safe = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0
+    const t = safe / 25, i = Math.min(3, Math.floor(t)), fraction = t - i
+    const [a] = flatFill[i], [b] = flatFill[i + 1]
+    const opacity = Math.min(0.96, a + (b - a) * fraction)
+    return `rgb(10 15 22 / ${opacity.toFixed(3)})`
+  }
   function paintFlatFill() {
     // Low tiers render a selected Liquid style with Flat's CSS face. Keep the
     // contrast floor in the paint path so the slider and saved tint stay put.
@@ -174,6 +196,11 @@ export function restoreGlassMaterial(shortcut: boolean, flat = false) {
     if (next !== lastFlatFill) {
       lastFlatFill = next
       document.documentElement.style.setProperty('--interface-tint', next)
+    }
+    const nextHolo = holoFill(tint)
+    if (nextHolo !== lastHoloFill) {
+      lastHoloFill = nextHolo
+      document.documentElement.style.setProperty('--holo-fill', nextHolo)
     }
   }
   function paintTint() {

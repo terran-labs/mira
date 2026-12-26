@@ -4,32 +4,38 @@
    Selectors carry .performance-card to outrank motion.css, theme-halo.css, and
    card-chrome.css cleanly without modifying shared inspector stylesheets. */
 
-/* ---------- Hero quality bar + 6-segment micro-meter + quiet status/reset ---------- */
+/* ---------- Hero quality pill bar + quiet status/reset (#1333, #1353) ---------- */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-hero {
   display: grid;
   gap: 0;
   margin: 4px 2px 0;
 }
 
+/* Matches the exact 44 px height and full capsule pill radius of Vehicle and Game pill buttons. */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level {
   display: grid;
   grid-template-columns: var(--wi-hit, 44px) minmax(0, 1fr) var(--wi-hit, 44px);
   align-items: stretch;
   gap: 0;
-  margin: 0;
+  box-sizing: border-box;
+  height: var(--wi-hit, 44px);
   min-height: var(--wi-hit, 44px);
+  margin: 0;
   border: 1px solid var(--s3-line-quiet);
-  border-radius: 13px;
-  background: rgb(255 255 255 / .038);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .08);
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
   overflow: hidden;
-  transition: border-color .16s ease, background-color .16s ease;
+  transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level:hover {
-  border-color: var(--s3-line);
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level:focus-within {
-  border-color: rgb(255 255 255 / .62);
+  border-color: rgb(255 255 255 / .76);
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
 }
 
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level .wi-step {
@@ -37,8 +43,8 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi
   place-items: center;
   align-self: stretch;
   width: var(--wi-hit, 44px);
-  height: var(--wi-hit, 44px);
-  min-height: var(--wi-hit, 44px);
+  height: 100%;
+  min-height: 0;
   margin: 0;
   padding: 0;
   border: 0;
@@ -51,19 +57,23 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi
   transition: background-color .14s ease, color .14s ease, opacity .14s ease;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level .wi-step[data-quality="down"] {
-  border-right: 1px solid rgb(255 255 255 / .09);
+  border-right: 1px solid rgb(255 255 255 / .12);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level .wi-step[data-quality="up"] {
-  border-left: 1px solid rgb(255 255 255 / .09);
+  border-left: 1px solid rgb(255 255 255 / .12);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level .wi-step:hover:not(:disabled) {
-  background: rgb(255 255 255 / .08);
-  border-color: rgb(255 255 255 / .14);
+  background: rgb(255 255 255 / .1);
+  border-color: rgb(255 255 255 / .18);
+  box-shadow: none;
   outline: 0;
   color: #fff;
+  transform: none;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level .wi-step:active:not(:disabled) {
-  background: rgb(255 255 255 / .14);
+  background: rgb(255 255 255 / .18);
+  box-shadow: none;
+  transform: none;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level .wi-step:focus-visible {
   outline: 2px solid #fff;
@@ -110,15 +120,15 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: var(--wi-hit, 44px);
-  min-height: var(--wi-hit, 44px);
+  height: 100%;
+  min-height: 0;
   padding: 0 28px;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
   color: #fff;
-  font: 500 15px/1 system-ui, sans-serif;
+  font: 500 14.5px/1 system-ui, sans-serif;
   letter-spacing: .04em;
   text-align: center;
   text-align-last: center;
@@ -137,7 +147,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi
   }
 }
 
-/* Visually replaced by the 6-segment micro-bar; kept live for screen readers and tests. */
+/* Kept live for screen readers and tests; hidden visually. */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level-of {
   position: absolute;
   width: 1px;
@@ -150,37 +160,14 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi
   white-space: nowrap;
 }
 
-/* 6-segment quality scale indicator */
-html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-level-meter {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 5px;
-  margin: 7px 1px 0;
-}
-html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-level-seg {
-  display: block;
-  height: 3px;
-  border-radius: 999px;
-  background: rgb(255 255 255 / .14);
-  transition: background-color .18s ease, box-shadow .18s ease;
-}
-html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-level-seg.is-filled {
-  background: rgb(255 255 255 / .72);
-}
-html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-level-seg.is-current {
-  background: #fff;
-  box-shadow: 0 0 8px rgb(255 255 255 / .42);
-}
-
-/* Quiet status line + sleek Reset control directly beneath the micro-bar */
+/* Quiet status line + sleek Reset control directly beneath the quality pill */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-hero-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-height: 24px;
-  margin: 7px 0 0;
+  margin: 6px 0 0;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-quality {
   flex: 1 1 auto;
@@ -218,9 +205,16 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .pe
   inset: calc((24px - var(--wi-hit, 44px)) / 2) -4px;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-hero-meta button[data-quality="reset-all"]:hover:not(:disabled) {
-  background: rgb(255 255 255 / .14);
-  border-color: rgb(255 255 255 / .68);
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09));
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
   outline: 0;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-hero-meta button[data-quality="reset-all"]:active:not(:disabled) {
+  background: var(--btn-active-bg, rgb(255 255 255 / .16));
+  border-color: var(--btn-active-border, rgb(255 255 255 / .76));
+  box-shadow: var(--btn-active-glow);
+  transform: scale(.985);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-hero-meta button[data-quality="reset-all"]:disabled {
   padding-inline: 2px;
@@ -332,9 +326,14 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .pe
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-cap-seg > button:hover:not(.is-on) {
   color: #fff;
-  background: rgb(255 255 255 / .07);
-  border-color: transparent;
-  box-shadow: none;
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09));
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-cap-seg > button:active {
+  background: var(--btn-active-bg, rgb(255 255 255 / .16));
+  border-color: var(--btn-active-border, rgb(255 255 255 / .76));
+  transform: scale(.985);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-cap-seg > button.is-on {
   color: #fff;
@@ -485,10 +484,16 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi
   inset: calc((24px - var(--wi-hit, 44px)) / 2) -4px;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-resolution .wi-res-auto:not(.is-on):hover:not(:disabled) {
-  border-color: var(--s3-line);
-  background: rgb(255 255 255 / .08);
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
   outline: 0;
   color: #fff;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-resolution .wi-res-auto:active:not(:disabled) {
+  background: var(--btn-active-bg, rgb(255 255 255 / .16));
+  border-color: var(--btn-active-border, rgb(255 255 255 / .76));
+  transform: scale(.985);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-resolution .wi-res-auto.is-on {
   color: var(--s3-on-ink, #141416);
@@ -602,7 +607,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .pe
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card :is(.wi-level, .wi-step, .performance-level-seg, .performance-cap-seg > button, .wi-res-auto, .wi-auto, .performance-res-head) {
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card :is(.wi-level, .wi-step, .performance-cap-seg > button, .wi-res-auto, .wi-auto, .performance-res-head) {
     transition: none;
   }
 }

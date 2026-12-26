@@ -19,6 +19,11 @@ Domain rules for panels, dialogs, lobby chrome, controls, and overlays. Root inv
 
 ## Motion, lobby, parameters, and assets
 
+- Never physically move a button upward on hover (no `translateY(-...)`, negative Y `translate`, `top`, or `margin-top` hover lift anywhere in `src/ui/`). Enforced by `tests/ui/ui-polish-consistency-1353.test.ts`.
+- Keep hover glow, border brightening, and tactile `:active` press feedback physically consistent across every button family using the shared tokens in `src/ui/theme-halo.css` and `src/ui/glass.css`.
+- Default Glass Style is `Holodeck` (`Holodeck | Liquid | Flat`): subtle dark translucent holographic surfaces with micro-scanlines, delicate iridescent hairline border glow, and zero WebGPU glass passes; automatically disables `backdrop-filter` blur on Minimal/Low tiers (`data-gfx="0"`, `data-gfx="1"`, `data-ui-frost="off"`, `data-drive-glass="shed"`).
+- Labeled text inputs use the unified pillbox field chrome (`.wi-pill-field`, `border-radius: 999px`): place the field label inside the left side of the pillbox in a smaller font than the user's input text, and integrate trailing field actions (such as Name's randomize dice) inside the right end behind a subtle vertical divider.
+- Keep toggle switches restrained and refined: no loud white outer bloom on `:checked`.
 - No slide animations, and nothing already on screen jumps when another element appears. Lobby planet cards and the Mira wordmark dissolve in place (`docs/ART-STYLE.md` Section 6); orbits ease to a stop on hover/tap and resume without jumping.
 - Expose adjustable controls on `shared/params.ts`. Register lobby-only URL switches in `src/ui/brand/wordmarkFlags.ts` (shipped switches stay permanently).
 - Zero bitmap asset requests in ordinary play. Curated Welcome/About WebP stills load strictly after deliberate About entry, with zero requests beforehand (`tests/ops/no-bitmaps.test.ts`, `tests/ui/about-in-play.mjs`).

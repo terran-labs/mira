@@ -95,7 +95,10 @@ export class ColorPaletteModal {
             <button type="button" class="cp-randomize" title="Pick a new pair of colors">${DICE_GLYPH}<span>Randomize</span></button>
           </div>
           <form class="cp-save-row" novalidate>
-            <input type="text" class="cp-label-input" maxlength="${MAX_PALETTE_LABEL}" placeholder="Optional name" aria-label="Palette name" autocomplete="off" spellcheck="false">
+            <div class="cp-label-field wi-pill-field">
+              <label class="wi-pill-label" for="cp-label-input">Name</label>
+              <input id="cp-label-input" type="text" class="cp-label-input wi-pill-input" maxlength="${MAX_PALETTE_LABEL}" placeholder="Optional" aria-label="Palette name" autocomplete="off" spellcheck="false">
+            </div>
             <button type="submit" class="cp-save-btn">+ Save current</button>
           </form>
           <p class="cp-status" role="status" aria-live="polite"></p>

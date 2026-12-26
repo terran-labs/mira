@@ -50,7 +50,7 @@ describe('#1329 Settings & Game panel cleanup', () => {
       ['Game', true, true],
     ])
     const defs: PropertyDef[] = [
-      { id: 'bots.playWithMe', label: 'Bots may play with me', group: 'Bots', scope: 'client', default: true },
+      { id: 'bots.playWithMe', label: 'Bots play with me', group: 'Bots', scope: 'client', default: true },
       { id: 'game.mode', label: 'Mode', group: 'Game', scope: 'world', default: 0, min: 0, max: 2, step: 1 },
     ]
     const gameNode = buildTree(defs).find(s => s.id === 'game')!
@@ -98,9 +98,10 @@ describe('#1329 Settings & Game panel cleanup', () => {
     lifetime.abort()
   })
 
-  it('aligns Name inside .wi-group with --reset-slot and keeps Phone home SVG procedural', () => {
+  it('uses unified pillbox chrome for Name and keeps Phone home SVG procedural', () => {
     const meCss = readFileSync('src/ui/inspector/me-card.css', 'utf8')
-    expect(meCss).toMatch(/\.wi-group\s+\.wi-person-name\s*\{[^}]*padding-inline-start:\s*var\(--reset-slot/)
+    expect(meCss).toMatch(/\.wi-pill-field\s*\{[^}]*border-radius:\s*999px/)
+    expect(meCss).toMatch(/\.wi-person-name\s*>\s*button\.wi-name-roll\s*\{[^}]*border-left:\s*1px solid/)
     const inspectorTs = readFileSync('src/ui/inspector/Inspector.ts', 'utf8')
     expect(inspectorTs).not.toContain("'🚀'")
     expect(inspectorTs).toContain('wi-phone-home-icon')

@@ -756,3 +756,35 @@ fails on any model request. This supersedes, from the release that ships veh/gen
 the entries above that kept the hovercraft and tank in model-based form for the candidate,
 that named the vehicle models as the one dated exception, and that kept the live models for
 the noon release.
+
+## Saturday 26 December, 8:39am Pacific: global no-hover-lift button rule and unified pillbox inputs (#1353)
+
+**Decided** by the owner during the dev build playtest (`77e24871f`): never move any button
+upward on the screen when hovered; make frosted hover glow and press response physically
+consistent across every button in the UI; match the Settings quality selector to the 44 px pill
+height and capsule radius without step dashes underneath; put field labels inside the left of
+unified pillbox text inputs in a smaller font than user input (with Name's dice integrated
+inside the right end behind a vertical divider); keep switch ON states subtle and elegant;
+rename `Mute audio` / `Mute music` to `Audio` / `Music` with ON = audible and OFF = `muted`;
+shorten `Bots may play with me` to `Bots play with me` on one line with `Show my location to
+other players` directly underneath; and keep Phone Home slightly shorter with a larger
+borderless UFO icon and a tactile press animation.
+
+**What it changes.** Standing UI rules in `src/ui/AGENTS.md` and a blocking style scan in
+`tests/ui/ui-polish-consistency-1353.test.ts` forbid vertical hover lift on any button across
+`src/ui/`.
+
+## Saturday 26 December, 8:57am Pacific: Holodeck default Glass Style (#1353)
+
+**Decided** by the owner after reviewing the lobby buttons, Lobby Settings drawer, and Alpine
+holographic world banner: replace the proposed Crystal style with **Holodeck** (`Holodeck | Liquid | Flat`),
+making `Holodeck` the first and default Glass Style across both Lobby and in-world UI. Use
+subtle, elegant glowing holographic surfaces (dark translucent glass, fine micro-scanlines,
+delicate iridescent hairline borders, consistent hover glow and press feel across every button,
+icon, pillbox input, and switch) with zero WebGPU glass passes and automatic `backdrop-filter`
+blur removal on Minimal and Low tiers (`data-gfx="0"`, `data-gfx="1"`, `data-ui-frost="off"`,
+`data-drive-glass="shed"`).
+
+**What it changes.** `GLASS_HOLODECK = 3` becomes the default in `shared/params.ts` and first
+option in `src/ui/glassMaterial.ts`; `html[data-glass-material="holodeck"]` styles all lobby and
+in-world chrome uniformly in CSS without adding shader cost.

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { GLASS_FLAT, GLASS_LIQUID, params, surfaceCoverage } from '../../shared/params'
+import { GLASS_FLAT, GLASS_HOLODECK, GLASS_LIQUID, params, surfaceCoverage } from '../../shared/params'
 import { qualityLevel } from '../../src/core/quality'
 import { glassStyle } from '../../src/ui/inspector/params'
-import { defaultTint, glassStyles, liquidSelected, presentLiquid, restoreGlassMaterial, setGlassForVisit } from '../../src/ui/glassMaterial'
+import { defaultTint, glassShaderSelected, glassStyles, holodeckBlurEligible, holodeckSelected, liquidSelected, presentLiquid, restoreGlassMaterial, setGlassForVisit } from '../../src/ui/glassMaterial'
 
 describe('the saved interface material', () => {
   let stop: () => void
@@ -33,7 +33,7 @@ describe('the saved interface material', () => {
   })
   it('preserves Liquid across a drop, reload and return to Medium', () => {
     stop = restoreGlassMaterial(false)
-    expect(document.documentElement.dataset.glassMaterial).toBe('flat')
+    expect(document.documentElement.dataset.glassMaterial).toBe('holodeck')
     params.set(glassStyle.def.id, 0)
     for (const level of [1, 0]) {
       params.set(qualityLevel.def.id, level)
@@ -81,12 +81,22 @@ describe('the saved interface material', () => {
     stop = restoreGlassMaterial(false)
     expect(document.documentElement.dataset.glassMaterial).toBe('flat')
   })
-  it('uses Flat 65% for fresh visits and keeps the public numeric IDs', () => {
+  it('uses Holodeck 65% for fresh visits, lists Holodeck | Liquid | Flat, and disables blur on low tiers', () => {
     stop = restoreGlassMaterial(false)
-    expect(glassStyles).toEqual([{ value: 0, label: 'Liquid' }, { value: 2, label: 'Flat' }])
-    expect(glassStyle.value).toBe(2)
+    expect(glassStyles).toEqual([
+      { value: GLASS_HOLODECK, label: 'Holodeck' },
+      { value: GLASS_LIQUID, label: 'Liquid' },
+      { value: GLASS_FLAT, label: 'Flat' },
+    ])
+    expect(glassStyle.value).toBe(GLASS_HOLODECK)
+    expect(holodeckSelected()).toBe(true)
     expect(surfaceCoverage.value).toBe(65)
-    expect(document.documentElement.dataset.glassMaterial).toBe('flat')
+    expect(document.documentElement.dataset.glassMaterial).toBe('holodeck')
+    expect(glassShaderSelected(true, 3)).toBe(false)
+    expect(holodeckBlurEligible(0)).toBe(false)
+    expect(holodeckBlurEligible(1)).toBe(false)
+    expect(holodeckBlurEligible(2)).toBe(true)
+    expect(holodeckBlurEligible(3)).toBe(true)
   })
   it('migrates a named Frost save and retains its stored tint', () => {
     storage.set('mira.glassMaterial.v2', 'Frost')

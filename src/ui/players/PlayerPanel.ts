@@ -445,13 +445,21 @@ export class PlayerPanel {
       reasons.append(b)
     }
 
+    const noteField = document.createElement('div')
+    noteField.className = 'pp-report-note-field wi-pill-field'
+    const noteLabel = document.createElement('label')
+    noteLabel.className = 'wi-pill-label'
+    noteLabel.textContent = 'Note'
     const note = Object.assign(document.createElement('input'), {
       type: 'text',
-      className: 'pp-report-note',
+      id: `pp-report-note-${p.id}`,
+      className: 'pp-report-note wi-pill-input',
       maxLength: MAX_REPORT_NOTE_LENGTH,
       placeholder: 'Optional short note',
     })
+    noteLabel.htmlFor = note.id
     note.setAttribute('aria-label', 'Optional short note')
+    noteField.append(noteLabel, note)
 
     const disclosure = Object.assign(document.createElement('p'), {
       className: 'pp-why pp-report-disclosure',
@@ -471,7 +479,7 @@ export class PlayerPanel {
       textContent: 'Send report',
     })
     actions.append(cancel, send)
-    form.append(reasons, note, disclosure, actions)
+    form.append(reasons, noteField, disclosure, actions)
     section.append(status, form)
 
     const setOpen = (open: boolean) => {

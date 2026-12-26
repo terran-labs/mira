@@ -80,7 +80,10 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
 .mira-shell input:not(.mira-advanced *)[type=radio], .mira-shell input:not(.mira-advanced *)[type=checkbox] { accent-color: var(--s3-accent); width: 20px; height: 20px; margin: 0; vertical-align: middle; }
 .mira-shell select:not(.mira-advanced *) { width: 100%; }
 .mira-shell output:not(.mira-advanced *) { float: right; color: var(--s3-accent); }
-.shell-form { max-width: 450px; margin: 0 auto; }
+.shell-form { max-width: 450px; margin: 0 auto; display: grid; gap: 10px; }
+.mira-shell .shell-pill-field.wi-pill-field { flex: 1 1 auto; min-width: 0; }
+.mira-shell .shell-pill-field > label.wi-pill-label { display: inline-flex; align-items: center; margin: 0; padding: 0 6px 0 16px; font-size: 11.5px; }
+.mira-shell .shell-pill-field > input.wi-pill-input { min-height: 0; height: 100%; padding: 0 14px 0 6px; border: 0; border-radius: 0; background: transparent; font-size: 16px; box-shadow: none; }
 .input-action { display: flex; align-items: stretch; gap: 8px; }
 .input-action input { min-width: 0; }
 .input-action button { flex-shrink: 0; font-size: 16px; }

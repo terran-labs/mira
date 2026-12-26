@@ -342,9 +342,9 @@ export const botFlipBoldness = defineParam({
 })
 
 /** Numeric IDs also appear in exported personal settings. ID 1 is reserved for legacy Frost. */
-export const GLASS_LIQUID = 0, GLASS_FLAT = 2
+export const GLASS_LIQUID = 0, GLASS_FLAT = 2, GLASS_HOLODECK = 3
 export const glassStyle = defineParam<number>({
-  id: 'hud.glass', label: 'Style', group: 'Interface', scope: 'client', default: GLASS_FLAT, min: GLASS_LIQUID, max: GLASS_FLAT, step: 1,
+  id: 'hud.glass', label: 'Style', group: 'Interface', scope: 'client', default: GLASS_HOLODECK, min: GLASS_LIQUID, max: GLASS_HOLODECK, step: 1,
 })
 export const surfaceCoverage = defineParam<number>({
   id: 'hud.surfaceCoverage', label: 'Tint', group: 'Interface', scope: 'client', default: 65, min: 0, max: 100, step: 1,

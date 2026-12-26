@@ -142,24 +142,41 @@ html .mira-shell.exploration-ui:not(.is-playing) .world-inspector.lobby-settings
 /* No rule between the sections: each heading row is its own divider, the same space apart (the
    owner, 17 December 2026, #747). */
 html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-settings .wi-card + .wi-card:not([hidden]) { border-top: 0; border-image: none; }
-/* Player Name is a row like the section headings under it: the same type, height and inset as
-   GRAPHICS or SOUND, the name itself at the right where their summaries stand (#747). */
-html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name {
-  display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; flex: 0 0 auto; box-sizing: border-box;
-  min-height: var(--wi-head, 44px); margin: 0; padding: 0 11px;
-  font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase;
-  /* The heading keeps one line; the field takes the rest, and drops below it only where even its
-     narrowest no longer fits beside it (a very narrow screen or a large text zoom). */
-  white-space: nowrap;
-  color: var(--s3-ink); text-shadow: var(--halo-under); border: 0;
+/* Player Name uses the unified pillbox text field (#1353): smaller inline left label inside the
+   capsule border and larger editable input beside it, matching Game -> Me. */
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name.wi-pill-field {
+  flex: 0 0 auto;
+  width: calc(100% - 20px);
+  height: 44px;
+  min-height: 44px;
+  margin: 4px 10px 8px;
+  padding: 0;
+  border-radius: 999px;
 }
-html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input {
-  flex: 1 1 7em; min-width: 7em; max-width: 100%; height: auto; min-height: 44px; margin: 0; padding: 0 2px;
-  font: 400 15px/1.2 system-ui, sans-serif; letter-spacing: normal; text-transform: none; text-align: right;
-  color: var(--s3-ink); background: none; border: 0; border-bottom: 1px solid transparent; border-radius: 0; box-shadow: none;
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name.wi-pill-field > .wi-pill-label {
+  font-size: 11.5px;
+  letter-spacing: .04em;
+  text-transform: none;
+  padding: 0 6px 0 16px;
 }
-html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input:is(:hover, :focus) { border-bottom-color: var(--s3-line); outline: none; }
-html[data-focus-by="keyboard"] .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input:focus { outline: 2px solid var(--theme-focus-ring, white); outline-offset: 2px; }
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name.wi-pill-field > input.wi-pill-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 0 16px 0 6px;
+  font: 400 15px/1.2 system-ui, sans-serif;
+  text-align: left;
+  border: 0;
+  border-bottom: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+html[data-focus-by="keyboard"] .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name.wi-pill-field:focus-within {
+  outline: 2px solid var(--theme-focus-ring, white);
+  outline-offset: 2px;
+}
 /* The stack scrolls under the fixed header, whose scroll-revealed rule stays hidden at top
    and fades in once scrolled (card-chrome.css); a card's body does not scroll under its own
    heading here, so it has none (the owner, 22 November 2026: no rule under the Glass heading). */
@@ -184,10 +201,21 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
   position: absolute; right: 0; bottom: 0; z-index: 1; box-sizing: border-box;
   display: flex; align-items: center; justify-content: flex-start; gap: 10px;
   width: var(--gear-width, 148px); height: var(--gear-height, 44px); min-height: 0; margin: 0; padding: 0 16px 0 14px;
-  border: 0; border-radius: var(--glass-control-radius, 24px); background: transparent; box-shadow: none; text-shadow: none;
+  border: 1px solid transparent; border-radius: var(--glass-control-radius, 24px); background: transparent; box-shadow: none; text-shadow: none;
   color: #fff; font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase; text-align: left; cursor: pointer;
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .12s ease;
 }
-.mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-settings-foot:hover { background: transparent; box-shadow: none; }
+.mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-settings-foot:hover {
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09));
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .46));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
+}
+.mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-settings-foot:active {
+  background: var(--btn-active-bg, rgb(255 255 255 / .16));
+  border-color: var(--btn-active-border, rgb(255 255 255 / .72));
+  box-shadow: var(--btn-active-glow);
+  transform: scale(.975);
+}
 .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-settings-foot:focus-visible { outline: 2px solid white; outline-offset: -3px; }
 .world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon { width: 16px; height: 16px; flex: none; overflow: visible; }
 .world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -207,17 +235,32 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
   height: 44px;
   margin: 0;
   padding: 0;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 50%;
   background: none;
   box-shadow: none;
   color: var(--s3-ink);
-  opacity: .78;
+  opacity: .82;
   cursor: pointer;
   pointer-events: auto;
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, opacity .16s ease, transform .12s ease;
 }
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:hover, :focus-visible) { opacity: 1; }
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:hover:not(:disabled) {
+  opacity: 1;
+  color: #fff;
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09));
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .52));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
+}
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:active:not(:disabled) {
+  opacity: 1;
+  color: #fff;
+  background: var(--btn-active-bg, rgb(255 255 255 / .16));
+  border-color: var(--btn-active-border, rgb(255 255 255 / .76));
+  box-shadow: var(--btn-active-glow);
+  transform: scale(.94);
+}
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:focus, :focus-visible) { opacity: 1; outline: none; box-shadow: none; }
 .lobby-mute-icon { width: 20px; height: 20px; overflow: visible; }
 .lobby-mute-icon path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .lobby-gear-dock.is-open .lobby-quick-controls,
