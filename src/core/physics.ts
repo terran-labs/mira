@@ -105,5 +105,8 @@ export function createWorld(gravityY: number): RAPIER.World {
   const g = Number.isFinite(gravityY) ? gravityY : 9.81
   const world = new RAPIER.World({ x: 0, y: -g, z: 0 })
   world.timestep = FIXED_DT
+  // Vehicles enable CCD; allowing up to 3 substeps lets Rapier finish the remainder of a step
+  // along a curved ramp or terrain surface instead of clamping displacement to a tiny first TOI (#1362).
+  world.integrationParameters.maxCcdSubsteps = 3
   return world
 }

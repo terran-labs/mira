@@ -540,7 +540,8 @@ export function monumentColliderDesc(
   } else {
     desc = RAPIER.ColliderDesc.cuboid(hx * s, hy * s, hz * s)
   }
-  desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.8)
+  desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(spec.friction ?? 0.8)
+  if (spec.friction !== undefined) desc.setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
   // The yaw about +Y, then the spec's own turn.
   const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2)
   const q = spec.q ?? [0, 0, 0, 1]

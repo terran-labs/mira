@@ -379,8 +379,9 @@ function addRampDeck(
           return curbObsPaint
         }, { smoothAlong: true, capStart: true, capEnd: true })
         // One welded trimesh (FIX_INTERNAL_EDGES) matches the flared guardrail 1:1 with zero
-        // inter-segment seam snags and stays well within the structure collider budget (#484, #1326).
-        b.solidMesh(curbFirst)
+        // inter-segment seam snags and slick obsidian glancing friction so off-center entries
+        // deflect cleanly onto the deck at speed (#484, #1326, #1362).
+        b.solidMesh(curbFirst, 0.08)
       }
     }
   }
@@ -486,15 +487,15 @@ function buildSpineRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: num
   const riseNeg = crestY - gNeg
   const risePos = crestY - gPos
 
-  const easeIn = 0.32
-  const easeOut = 0.32
+  const easeIn = 0.36
+  const easeOut = 0.30
   const spineY = (z: number): number => {
     const u = Math.max(0, Math.min(1, 1 - Math.abs(z) / outerZ))
     const h = smoothBridgeCurve(u, easeIn, easeOut)
     return z <= 0 ? gNeg + riseNeg * h : gPos + risePos * h
   }
 
-  // Dense C2 sampling across both symmetric halves keeps adjacent deck slope steps <= 3 deg.
+  // Smooth C2 entry keeps funnel mouth flat, launch <= 30 deg, and slice steps <= 2.5 deg (#1326, #1362).
   const halfUs = bridgeCurveUs(easeIn, easeOut, 20, 2, 20)
   const samples: RampSample[] = []
   for (let i = 0; i < halfUs.length; i++) {
@@ -561,9 +562,9 @@ function buildSkyOverlook(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: n
   const span = deckStartZ - entryZ
 
   // Smooth C2 ascent from 0 deg at ground entry to 0 deg flush onto the hex sky deck.
-  const easeIn = 0.32
-  const easeOut = 0.32
-  const us = bridgeCurveUs(easeIn, easeOut, 16, 2, 16)
+  const easeIn = 0.48
+  const easeOut = 0.30
+  const us = bridgeCurveUs(easeIn, easeOut, 18, 2, 16)
   const rampSamples: RampSample[] = us.map(u => ({
     z: entryZ + span * u,
     y: entryY + rise * smoothBridgeCurve(u, easeIn, easeOut),
@@ -676,24 +677,24 @@ function buildSplitKickers(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: 
   b.drape(15.5, 13.0, ground, C.paving, C.rim, C.inlay)
   const laneOffX = d.f(5.4, 6.2)
   const halfW = d.f(4.2, 4.8)
-  const zBack = -17.5
+  const zBack = -19.5
   const zLip = -2.0
   const riseH = d.f(5.0, 6.2)
 
   // Left lane launches +Z; right lane launches -Z.
-  const kickerSegs = 24
+  const kickerSegs = 18
   for (const lane of [-1, 1] as const) {
     const cx = lane * laneOffX
     const dir = lane < 0 ? 1 : -1
     const z0 = zBack * dir
     const z3 = zLip * dir
-    const g0 = Math.min(ground(cx - halfW, z0), ground(cx, z0), ground(cx + halfW, z0)) - 0.08
+    const g0 = Math.min(ground(cx - halfW, z0), ground(cx, z0), ground(cx + halfW, z0)) - 0.04
     const topY = Math.max(g0 + riseH, ground(cx, z3) + 4.2)
     const rise = topY - g0
     const ordered: RampSample[] = Array.from({ length: kickerSegs + 1 }, (_, i) => {
       const u = i / kickerSegs
-      // Smooth concave kicker: 0 deg tangent at entry, ~1.45x launch lip slope, <= 3 deg steps.
-      const h = u * u * (1.55 - 0.55 * u)
+      // Constant-curvature quadratic kicker: 0 deg tangent at entry, cuts peak entry G-load >2x (#1362).
+      const h = u * u
       return { z: z0 + (z3 - z0) * u, y: g0 + rise * h }
     })
     if (dir < 0) ordered.reverse()

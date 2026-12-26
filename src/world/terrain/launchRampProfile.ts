@@ -22,7 +22,9 @@ export function launchRampProfile(ground: GroundFn, next: () => number) {
   const apexGround = Math.max(ground(-halfW, endZ), ground(0, endZ), ground(halfW, endZ))
   const riseBase = 8.2 + (10.6 - 8.2) * next()
   const rawTop = Math.max(riseBase, apexGround + 6.4)
-  const baseY = entryGround - 0.55
+  // Shallow 4 cm toe burial keeps the 0 deg entry tangent flush with the ground instead of
+  // hiding it 55 cm underground and emerging at an 8.6 deg kink (#1362).
+  const baseY = entryGround - 0.04
   const totalRise = rawTop - baseY
   const spanZ = endZ - startZ
   const samples = Array.from({ length: LAUNCH_SEGMENTS + 1 }, (_, i) => {

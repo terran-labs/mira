@@ -313,6 +313,33 @@ function castTerrainRay(
   )
 }
 
+function castTerrainRayAndNormal(
+  world: RAPIER.World,
+  ox: number, oy: number, oz: number,
+  dx: number, dy: number, dz: number,
+  maxToi: number,
+  solid: boolean,
+  excludeBody?: RAPIER.RigidBody,
+  filterPredicate?: (collider: RAPIER.Collider) => boolean,
+): RAPIER.RayColliderIntersection | null {
+  if (typeof world.castRayAndGetNormal !== 'function') return null
+  if (!sharedCastRay) sharedCastRay = new RAPIER.Ray({ x: ox, y: oy, z: oz }, { x: dx, y: dy, z: dz })
+  else {
+    sharedCastRay.origin.x = ox; sharedCastRay.origin.y = oy; sharedCastRay.origin.z = oz
+    sharedCastRay.dir.x = dx; sharedCastRay.dir.y = dy; sharedCastRay.dir.z = dz
+  }
+  return world.castRayAndGetNormal(
+    sharedCastRay,
+    maxToi,
+    solid,
+    RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+    WORLD_CLIP_GROUPS,
+    undefined,
+    excludeBody,
+    filterPredicate,
+  )
+}
+
 /**
  * Overhead 3D clearance (m) above `(x, y, z)` against `GROUP_TERRAIN` (cave ceilings, Space Base
  * overpasses, bridges, arches, and rock overhangs, #554). Ignores Rapier `HeightField` colliders
@@ -1326,14 +1353,122 @@ export class ChaseCamera implements System {
     const moving = this.steady.lengthSq() > 0.25
     if (!turning && !moving) return 1
     const radius = Math.min(0.35, Math.max(0.18, camClearance.value * 0.35)) + Math.max(0, camRockLookahead.value)
+    const pivotOverTarget = this.target ? Math.max(1.2, this.pivot.y - this.target.position.y) : 1.5
+    const maxClimb = 14
+    // Measure overhead ceiling clearance once at the vehicle's own pivot (known open space),
+    // never at rockPivot (which may lie inside or under a rising ramp deck, #1362). Under open
+    // sky this is Infinity; inside a cave or under a bridge it bounds upward probes below the roof.
+    const pivotCeil = castCeilingClearance(world, this.pivot.x, this.pivot.y, this.pivot.z, maxClimb, vehicle?.body)
+    const ceilCapY = Number.isFinite(pivotCeil) ? this.pivot.y + Math.max(0, pivotCeil - 0.3) : Infinity
     let least = 1
     for (let i = 1; i <= ROCK_AHEAD_SAMPLES; i++) {
       const t = look * i / ROCK_AHEAD_SAMPLES
       const pitch = clamp(this.shownPitch + this.pitchRate * t, -Math.PI * 0.49, Math.PI * 0.49)
       this.aheadRotation.setFromEuler(this.aheadEuler.set(pitch, this.shownYaw + this.yawRate * t, this.shownRoll))
       this.rockPivot.copy(this.pivot).addScaledVector(this.steady, t)
+      // Do not project rockPivot straight into a rising drivable ramp or through a solid wall (#1362):
+      // on a drivable ramp (normal.y >= 0.45), lift rockPivot onto the deck (or along its launch
+      // slope past a lip) where the vehicle will actually travel; on a vertical wall, stop before it.
+      const stepDx = this.rockPivot.x - this.pivot.x
+      const stepDy = this.rockPivot.y - this.pivot.y
+      const stepDz = this.rockPivot.z - this.pivot.z
+      const stepLen = Math.sqrt(stepDx * stepDx + stepDy * stepDy + stepDz * stepDz)
+      const probeTop = Math.min(ceilCapY, Math.max(this.pivot.y, this.rockPivot.y) + maxClimb)
+      if (stepLen > 1e-3) {
+        const invStep = 1 / stepLen
+        const pathHit = castTerrainRayAndNormal(
+          world,
+          this.pivot.x, this.pivot.y, this.pivot.z,
+          stepDx * invStep, stepDy * invStep, stepDz * invStep,
+          stepLen,
+          true,
+          vehicle?.body,
+          NOT_HEIGHTFIELD,
+        )
+        if (pathHit) {
+          if (pathHit.normal.y >= 0.45) {
+            const probeSpan = probeTop - (this.rockPivot.y - 0.5)
+            const topHit = probeSpan > 0.1
+              ? castTerrainRayAndNormal(
+                  world,
+                  this.rockPivot.x, probeTop, this.rockPivot.z,
+                  0, -1, 0,
+                  probeSpan,
+                  true,
+                  vehicle?.body,
+                  NOT_HEIGHTFIELD,
+                )
+              : null
+            if (topHit && topHit.timeOfImpact > 0.05 && topHit.normal.y >= 0.45) {
+              const deckTopY = probeTop - topHit.timeOfImpact
+              this.rockPivot.y = Math.max(this.rockPivot.y, Math.min(ceilCapY, deckTopY + pivotOverTarget))
+            } else {
+              // Past a ramp launch lip into open air: project along the struck ramp surface slope.
+              const hitX = this.pivot.x + stepDx * invStep * pathHit.timeOfImpact
+              const hitY = this.pivot.y + stepDy * invStep * pathHit.timeOfImpact
+              const hitZ = this.pivot.z + stepDz * invStep * pathHit.timeOfImpact
+              const remX = this.rockPivot.x - hitX
+              const remZ = this.rockPivot.z - hitZ
+              const slopeRise = Math.max(0, (-pathHit.normal.x * remX - pathHit.normal.z * remZ) / Math.max(0.45, pathHit.normal.y))
+              const projectedY = Math.min(ceilCapY, hitY + Math.min(maxClimb, slopeRise) + pivotOverTarget)
+              this.rockPivot.y = Math.max(this.rockPivot.y, projectedY)
+            }
+          } else {
+            const safeDist = Math.max(0, pathHit.timeOfImpact - 0.4)
+            this.rockPivot.set(
+              this.pivot.x + stepDx * invStep * safeDist,
+              this.pivot.y + stepDy * invStep * safeDist,
+              this.pivot.z + stepDz * invStep * safeDist,
+            )
+          }
+        } else {
+          // Even when pivot -> rockPivot skims just above a rising drivable deck, keep rockPivot
+          // at least pivotOverTarget above the deck so the wider rock-lookahead ball never grazes it.
+          const deckTopProbe = Math.min(ceilCapY, this.rockPivot.y + 2.0)
+          const deckSpan = deckTopProbe - (this.rockPivot.y - pivotOverTarget)
+          const deckHit = deckSpan > 0.1
+            ? castTerrainRayAndNormal(
+                world,
+                this.rockPivot.x, deckTopProbe, this.rockPivot.z,
+                0, -1, 0,
+                deckSpan,
+                true,
+                vehicle?.body,
+                NOT_HEIGHTFIELD,
+              )
+            : null
+          if (deckHit && deckHit.timeOfImpact > 0.05 && deckHit.normal.y >= 0.45) {
+            const deckTopY = deckTopProbe - deckHit.timeOfImpact
+            if (deckTopY <= this.rockPivot.y + 1.5 && deckTopY + pivotOverTarget > this.rockPivot.y) {
+              this.rockPivot.y = Math.min(ceilCapY, deckTopY + pivotOverTarget)
+            }
+          }
+        }
+      }
       this.rockLens.set(0, 0, distance).applyQuaternion(this.aheadRotation).add(this.rockPivot)
       this.rockLens.y += this.lift
+      // Keep rockLens clear of a drivable ramp or bridge deck below the projected pivot height
+      // (matching smartArmLift) without ever lifting over an overhead arch or cave roof.
+      const lensProbeTop = Math.min(ceilCapY, this.rockPivot.y + 0.5)
+      const lensProbeSpan = lensProbeTop - (this.rockLens.y - radius)
+      if (lensProbeSpan > 0.1) {
+        const lensDeckHit = castTerrainRayAndNormal(
+          world,
+          this.rockLens.x, lensProbeTop, this.rockLens.z,
+          0, -1, 0,
+          lensProbeSpan,
+          true,
+          vehicle?.body,
+          NOT_HEIGHTFIELD,
+        )
+        if (lensDeckHit && lensDeckHit.timeOfImpact > 0.05 && lensDeckHit.normal.y >= 0.45) {
+          const lensDeckY = lensProbeTop - lensDeckHit.timeOfImpact
+          if (lensDeckY <= this.rockPivot.y) {
+            const minLensY = Math.min(ceilCapY, lensDeckY + radius + 0.15)
+            if (minLensY > this.rockLens.y) this.rockLens.y = minLensY
+          }
+        }
+      }
       const full = this.rockPivot.distanceTo(this.rockLens)
       if (full > 1e-3 && clipCameraAgainstWorld(world, this.rockPivot, this.rockLens, radius, this.rockOut, vehicle?.body, NOT_HEIGHTFIELD)) {
         least = Math.min(least, this.rockOut.distanceTo(this.rockPivot) / full)
