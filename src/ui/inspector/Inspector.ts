@@ -2278,9 +2278,12 @@ export class Inspector {
           let hits = 0
           // A group inside a group (Liquid glass in Interface) counts towards both; its rows are
           // not searched while the group is absent.
-          for (const row of fold.querySelectorAll<HTMLElement>('.wi-row')) {
+          // High-res distance is a hand-built .wi-row with data-search and no parameter ID.
+          // It was matched above and counts with the other hand-built controls below.
+          for (const row of fold.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
             if (row.closest('.wi-group.is-absent')) continue
-            const def = this.rows.get(row.dataset.id!)!.def
+            const def = this.rows.get(row.dataset.id!)?.def
+            if (!def) continue
             const hit = headingHit || (brief ? def.label.toLowerCase() === key : matches(haystack(row, () =>
               `${def.label} ${def.group} ${def.id} ${row.dataset.where ?? ''} ${describe(def)} ${settingWords(def.id)}`)))
             hide(row, words.length > 0 && !hit); if (hit) hits++
