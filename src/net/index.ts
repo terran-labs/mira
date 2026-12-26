@@ -583,6 +583,7 @@ export class NetClient implements System {
   private sendTimer = 0
   private pingTimer = 0
   private pingsSent = 0
+  private lastPingAt = -Infinity
   private lastFire = -Infinity
   private lastPester = -Infinity
   /** performance.now() at the start of the latest frame, to spot local main thread stalls. */
@@ -594,7 +595,7 @@ export class NetClient implements System {
     interval: HEARTBEAT_MS,
     send: () => this.sendHeartbeat(),
     // Whatever we measured while paused (or before) says nothing about now: start over.
-    resumed: () => { for (const r of this.remotes.values()) r.buffer.restartEstimate() },
+    resumed: () => this.onResumed(),
   })
   private readonly marker: TagMarker
   /** The guard and lava rescue built around the vehicle we drive; see LocalSeat.ts. */
@@ -1002,7 +1003,7 @@ export class NetClient implements System {
     // switch, a suspended background tab can kill the socket on this side only).
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.hiddenAt = performance.now() }, { signal })
     document.addEventListener('freeze', () => { this.frozenAt = performance.now() }, { signal })
-    document.addEventListener('resume', () => { this.frozenAt = performance.now() }, { signal })
+    document.addEventListener('resume', () => { this.frozenAt = performance.now(); this.resyncClock() }, { signal })
 
     // The original fired with the mouse; nothing else uses a canvas click yet.
     const canvas = game.renderer.domElement
@@ -1198,6 +1199,7 @@ export class NetClient implements System {
     this.busyRetries = 0
     this.clock.reset()
     this.pingsSent = 0
+    this.lastPingAt = -Infinity
     this.wasHost = false
     if (this.bots) this.bots.remote = true
     this.syncBotPlayerCount()
@@ -1753,9 +1755,7 @@ export class NetClient implements System {
     this.pingTimer -= dt
     if (this.conn.state === 'open' && this.pingTimer <= 0) {
       // Quick pings at first to sync the clock, then a slow heartbeat.
-      this.pingTimer = this.pingsSent < 5 ? 0.25 : 2
-      this.pingsSent++
-      this.send({ type: 'ping', t: performance.now() })
+      this.sendPing()
     }
     this.updateBotRole()
     const koth = !this.outsideWorld && this.mode === MODE_KOTH
@@ -3056,9 +3056,31 @@ export class NetClient implements System {
   /** Why the game is paused, as the pause state reports it; null while running or unknown. */
   private pauseReason: 'user' | 'hidden' | null = null
 
+  private sendPing(): void {
+    const now = performance.now()
+    this.lastPingAt = now
+    this.pingTimer = this.pingsSent < 5 ? 0.25 : 2
+    this.pingsSent++
+    this.send({ type: 'ping', t: now })
+  }
+
+  /** Trigger an immediate fast ping burst after waking from a pause, hidden tab, or OS sleep (#948). */
+  private resyncClock(): void {
+    if (performance.now() - this.lastPingAt < 100 && this.pingsSent > 0 && this.pingsSent <= 5) return
+    this.pingsSent = 0
+    this.pingTimer = 0
+    if (this.conn.state === 'open') this.sendPing()
+  }
+
+  private onResumed(): void {
+    for (const r of this.remotes.values()) r.buffer.restartEstimate()
+    this.resyncClock()
+  }
+
   /** Fallback for a page that never calls setPaused: a hidden page counts as paused. */
   private onVisibility(): void {
     this.heartbeat.visibility(document.hidden)
+    if (!document.hidden) this.resyncClock()
   }
 
   private sendHeartbeat(): void {
@@ -3425,7 +3447,13 @@ export class NetClient implements System {
         break
       }
       case 'pong':
-        this.clock.pong(msg.t, msg.serverTime)
+        if (this.clock.pong(msg.t, msg.serverTime)) {
+          // Local clock stepped (e.g. device sleep paused performance.now(), #948): restart remote
+          // latency estimates so pre-snap negative ages cannot pin autoDelay high, and refine RTT fast.
+          for (const r of this.remotes.values()) r.buffer.restartEstimate()
+          this.pingsSent = Math.min(this.pingsSent, 1)
+          this.pingTimer = Math.min(this.pingTimer, 0.25)
+        }
         break
       case 'join':
         longFrames.event('network.join')
@@ -3924,6 +3952,7 @@ export class NetClient implements System {
     this.clearPendingReports('failed')
     this.clock.reset()
     this.pingsSent = 0
+    this.lastPingAt = -Infinity
     let failed = false
     let first: unknown
     const step = (fn: () => void) => {
