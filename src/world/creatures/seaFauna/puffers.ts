@@ -135,11 +135,26 @@ function place(d: Dweller, sea: SwimSea, t: number, out: THREE.Vector3) {
   return spot
 }
 
-function makeFish({ group, coat }: SeaStage, i: number): Puffer {
+/** The parts of the stage a circle needs. SolarForge draws one without the rest (vignettes/tropicReef.ts). */
+type CircleStage = Pick<SeaStage, 'group' | 'coat' | 'later'>
+
+function makeFish({ group, coat, later }: CircleStage, i: number): Puffer {
   const nest = new THREE.Group()
   nest.name = `Pufferfish circle ${i}`
   nest.visible = false
   group.add(nest)
+  later(() => sandCircle(coat, nest, i))
+
+  const root = new THREE.Group()
+  root.name = `Pufferfish ${i}`
+  root.visible = false
+  group.add(root)
+  const joints = pufferJoints(root, PUFFER_SCALE)
+  later(() => pufferSkin(coat, joints))
+  return { root, nest, joints, company: 0, hover: new THREE.Vector3(), flutter: 0 }
+}
+
+function sandCircle(coat: SeaStage['coat'], nest: THREE.Group, i: number) {
   const sand = new Sculpt(coat, nest, 'Sand circle')
   // Low ridges from the hub to the rim, each a little different, and a raised hub.
   const seed = 0x863 + i * 97
@@ -154,14 +169,6 @@ function makeFish({ group, coat }: SeaStage, i: number): Puffer {
   }
   sand.oval([0, 0, 0], [NEST_HUB * 1.1, 0.02, NEST_HUB * 1.1], SAND, 0, 14)
   sand.finish()
-
-  const root = new THREE.Group()
-  root.name = `Pufferfish ${i}`
-  root.visible = false
-  group.add(root)
-  const joints = pufferJoints(root, PUFFER_SCALE)
-  pufferSkin(coat, joints)
-  return { root, nest, joints, company: 0, hover: new THREE.Vector3(), flutter: 0 }
 }
 
 function hide(f: Puffer) {
@@ -170,7 +177,7 @@ function hide(f: Puffer) {
   f.hover.setScalar(0)
 }
 
-export function* sandCircles(stage: SeaStage) {
+export function* sandCircles(stage: CircleStage) {
   const fish: ReturnType<typeof makeFish>[] = []
   for (let i = 0; i < PUFFER_NESTS.count; i++) { fish.push(makeFish(stage, i)); yield }
   const asked = new THREE.Vector3()

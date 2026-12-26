@@ -5,7 +5,9 @@
  * An animal is followed live. Sources know kinds, not individuals, so the marker holds on to the
  * one nearest where it last was; that is the same animal, or one walking beside it. While none can
  * be found (it dived, or the world has not placed it yet) the marker waits at its last place and
- * takes hold again when one of its kind appears. A bot that has left is let go.
+ * takes hold again when one of its kind appears. A bot that has left is let go. An ice slab adrift
+ * is followed the same way. Only a changed setting can take one away: the marker goes on to the nearest
+ * large slab left, and is let go when there is none.
  *
  * Pure: no renderer and no DOM.
  */
@@ -29,8 +31,13 @@ export type CreatureTracker = (kind: string, visit: (x: number, y: number, z: nu
 export interface GuidePoint { x: number; y: number; z: number }
 
 /** Move a listed animal to where it is now: the nearest of its kind to where it was listed. */
-export function followFind(find: WorldFind, track: CreatureTracker, size: number): void {
+export function followFind(find: WorldFind, track: CreatureTracker, size: number, from?: { x: number; z: number }): void {
   if (!find.live) return
+  if (find.familyMark && from) {
+    const p = find.familyMark(from.x, from.z)
+    if (p) { find.x = wrapCoord(p.x, size); find.y = p.y; find.z = wrapCoord(p.z, size) }
+    return
+  }
   const { x, z } = find
   let best = HOLD_REACH
   track(find.live, (ax, ay, az) => {
@@ -76,6 +83,7 @@ export class Waypoint {
     const t = this.target
     if (!t || this.arrived) return false
     if (!t.live || !find.live) return t.id === find.id
+    if (t.familyMark) return t.familyMark === find.familyMark
     return t.live === find.live && wrapDistance(this.at.x, this.at.z, find.x, find.z, this.size) < HERD
   }
 
@@ -110,7 +118,12 @@ export class Waypoint {
       this.shown = Math.max(0, this.shown - step / ARRIVE_FADE)
       if (this.shown === 0) { this.end('arrived'); return }
     }
-    if (t.live) {
+    if (t.familyMark) {
+      // A family can switch to a different adult beyond HOLD_REACH.
+      // Point at the mark itself, never at the empty water in between.
+      followFind(t, this.track, size, player)
+      this.at.x = t.x; this.at.y = t.y; this.at.z = t.z
+    } else if (t.live) {
       this.sinceLook += step
       if (this.sinceLook >= TRACK_EVERY) {
         this.lost += this.sinceLook; this.sinceLook = 0
@@ -133,7 +146,7 @@ export class Waypoint {
     this.distance = toGo(t, flat, this.offset.y)
     this.below = isBelow(t, flat, this.offset.y, this.below)
     if (this.arrived) return
-    this.dwell = this.distance <= t.radius ? this.dwell + step : 0
+    this.dwell = this.distance <= t.radius && (t.there?.(player) ?? true) ? this.dwell + step : 0
     if (this.dwell >= ARRIVE_DWELL) this.arrived = true
   }
 }

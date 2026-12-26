@@ -140,7 +140,14 @@ class GearWarm implements System {
 
   async warmCovered(warm: CoveredWarm): Promise<void> {
     for (const look of this.looks) {
-      const key = `gear:${look.group.id}:${Number(mayHaveWaterSplit())}`
+      const batches = look.batches?.()
+      let batchKey = ''
+      if (batches) {
+        const ids: number[] = []
+        for (const mesh of batches) ids.push(mesh.id)
+        batchKey = `:${ids.join(',')}`
+      }
+      const key = `gear:${look.group.id}:${Number(mayHaveWaterSplit())}${batchKey}`
       if (warm.prepared?.(key)) continue
       await warm.yieldFrame('Preparing gear effects')
       if (!this.looks.has(look)) continue

@@ -9,7 +9,8 @@ import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { GlacialFlora } from '../../src/world/terrain/glacialFlora/GlacialFlora'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { FESTIVE_CAMP_LAYOUT } from '../../src/world/yetiCamp/celebration'
-import { wrapDelta } from '../../shared/wrap'
+import { campClearing } from '../../src/world/yetiCamp/life/site'
+import { nearestImage, wrapDelta } from '../../shared/wrap'
 import { glacialFissure } from '../../src/world/flora/glacialFissure'
 import { glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -52,6 +53,16 @@ it('leaves drivable gaps between small groups of Glacial plants on the public me
   }
   expect(groups).toBeGreaterThan(1)
   expect(planGlacialFlora(new HeightSampler({ ...data, settings: { ...data.settings, look: 2 } }))).toEqual([])
+})
+
+it.each([2, 33, 34])('keeps moved flowers out of the drive to the fire on ice %i', seed => {
+  const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+  sealSeam(data)
+  applyRealHoleOpenings(data)
+  const ground = new HeightSampler(data)
+  const plants = planGlacialFlora(ground).map(glacialFootprint)
+  const site = planResidents(data, ground, 1, undefined, undefined, plants).gathering!
+  expect(campClearing(data.size, plants)(site)).toBe(true)
 })
 
 it.each([526290, 1, 13])('keeps every arrival open and the same plants solid after rebuilding ice %i', seed => {
@@ -103,7 +114,10 @@ it.each([526290, 1, 13])('keeps every arrival open and the same plants solid aft
       }
     }
     expect(drawn.length).toBeGreaterThan(0)
-    const positions = new Set(solid.map(p => p.map(Math.fround).join()))
+    // A camera near the seam draws the closest tile copy of each collider.
+    // Plant data and instance matrices each store single precision coordinates.
+    const near = (v: number, eye: number) => Math.fround(nearestImage(Math.fround(v), eye, data.size))
+    const positions = new Set(solid.map(([x, y, z]) => [near(x, h.x), Math.fround(y), near(z, h.z)].join()))
     for (const p of drawn) expect(positions.has(p.join())).toBe(true)
     return { drawn, solid, hearth: h }
   }

@@ -25,6 +25,8 @@
  * No browser or Node dependencies: the client, the Node server and the Worker share it.
  */
 
+import { cleanKind, type WireVehicleKind } from './protocol'
+
 /** A patient person earned a visit: the animal walks over, looks and comes back. */
 export const CREATURE_VISIT = 1
 /** A vehicle is passing: the animal walks a few paces aside and back. Never fear. */
@@ -33,8 +35,9 @@ export const CREATURE_ASIDE = 2
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
 export const CREATURE_PLANS = {
   sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4,
-  // 5 belongs to Bigfoot in the Alpine treeline.
+  alpineBigfoot: 5,
   mireWaft: 6,
+  tropicWhales: 7,
   fireChime: 8,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
@@ -54,10 +57,13 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.glacialYeti]: [YETI_WALKERS],
   // Glacial's polar bears (#1012): a mother with two cubs, and a lone bear.
   [CREATURE_PLANS.glacialBears]: BEAR_GROUPS,
+  [CREATURE_PLANS.alpineBigfoot]: [1],
   // One singer at one of Fire's ash words.
   [CREATURE_PLANS.fireChime]: [1],
   // Only the first gardener leaves its mushroom to welcome a visitor.
   [CREATURE_PLANS.mireWaft]: [1],
+  // Only the two adults stand watch. The calf stays below.
+  [CREATURE_PLANS.tropicWhales]: [2],
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */
@@ -74,20 +80,28 @@ export const CREATURE_TRIP_MAX = 60
  * time the vehicle has gone, forty metres off and more.
  */
 export const GOAT_TRIP_MAX = 90
+/** Bigfoot can have the whole meadow still to cross after giving way. */
+export const BIGFOOT_ASIDE_SECONDS = 150
 /**
  * A goat stands aside until the vehicle has gone, however long that takes, and may be asked again by
  * another: this many trips may follow one another, for this many seconds in all.
  */
 export const CREATURE_CHAIN_MOST = 6, CREATURE_CHAIN_SECONDS = 180
+/** Only the latest trip in a bounded chain can be interrupted, by a record naming its start. */
+export const creatureFollows = (chain: readonly Pick<CreatureEvent, 'start' | 'end'>[], e: Pick<CreatureEvent, 'start' | 'end' | 'after'>): boolean => {
+  const last = chain[chain.length - 1]
+  return last !== undefined && e.after === last.start && e.start < last.end && chain.length < CREATURE_CHAIN_MOST && e.end - chain[0].start <= CREATURE_CHAIN_SECONDS
+}
 /**
  * Live trips one person or bot may hold at once. More than one because a vehicle passing a
  * family close and fast makes each of them step aside (three deer in the Sierra, and up to six of
  * Glacial's ten walking Yeti stand within ASIDE_NEAR of one line through their file, #1012; the
  * four goats of a band on a shelf fit within that); a visitor is standing still, so cannot also
- * be the fast vehicle. Any beyond this still step aside on the passing player's own screen
- * (world/creatures/events.ts).
+ * be the fast vehicle. The room declines any beyond this.
  */
 export const CREATURE_LIVE_PER_PERSON = 6
+/** A driver may hold one animal aside for at most a minute in any two minutes (#1250). */
+export const ASIDE_WINDOW = 120, ASIDE_BUDGET = 60
 // What starts a trip, shared by the fauna that decides one (world/creatures/visit.ts,
 // creatures/worldFauna) and the room that checks the person concerned is really there.
 /** A visitor stands VISIT_NEAR to VISIT_FAR metres from the animal, which stops VISIT_KEEPS short. */
@@ -119,13 +133,11 @@ const REACH_SLACK = 3
  * What each kind of trip may be, shared by the client that plans it and the room that checks it:
  *  - `least`: the fewest seconds it stands at the far end, so the shortest trip there can be;
  *  - `most`: the longest trip the room holds an animal for;
- *  - `cooldown`: seconds after it ends before the same person may claim that animal again;
+ *  - `cooldown`: wait before another claim involving a visit, in seconds;
  *  - `reach`: the farthest its target can be from the person or vehicle concerned, metres, plus
  *    `reachSeconds` times that vehicle's speed.
- * A visit's cool-down lets another player have the fawn; an aside's stops a client chaining
- * them to keep an animal, since the room cannot see the vehicle that passed. A refused step
- * aside still happens on the near player's own screen (world/creatures/events.ts), so the
- * animal never stands in a vehicle's path.
+ * A visit's cool-down lets another player have the fawn. Steps aside can repeat as soon
+ * as the animal returns, within the driver's rolling budget.
  */
 export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most: number; cooldown: number; reach: number; reachSeconds: number }>> = {
   // A visitor stands at most VISIT_FAR from the animal, which walks toward them and stops short:
@@ -148,12 +160,11 @@ export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most
  */
 export function creatureTripReach(e: Pick<CreatureEvent, 'plan' | 'kind'>, speed: number): number {
   const { reach, reachSeconds } = CREATURE_TRIP_LIMITS[e.kind]
-  if (e.plan !== CREATURE_PLANS.alpineGoats || e.kind !== CREATURE_ASIDE) return reach + speed * reachSeconds
+  if (!saysFrom(e.plan, e.kind)) return reach + speed * reachSeconds
   return Math.min(GOAT_ASIDE_FAR, GOAT_ASIDE_MAX + speed * GOAT_AHEAD_MAX) + GOAT_ASIDE_WALK + REACH_SLACK + speed * reachSeconds
 }
 /**
- * Seconds after an animal's last trip before the same person may claim it afresh. Short for a goat that
- * made way: a driver who turns round on a shelf is back sooner than a deer's cool-down is over.
+ * Seconds after an animal's last trip before the same person may claim it afresh. Goats have their own rule.
  */
 export const creatureCooldown = (e: Pick<CreatureEvent, 'plan' | 'kind'>) => saysFrom(e.plan, e.kind) ? 5 : CREATURE_TRIP_LIMITS[e.kind].cooldown
 export const CREATURE_REVISIT_COOLDOWN = CREATURE_TRIP_LIMITS[CREATURE_VISIT].cooldown
@@ -167,7 +178,7 @@ export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'
   if (!Number.isFinite(e.start) || !Number.isFinite(e.end) || !Number.isFinite(now)) return false
   const limits = CREATURE_TRIP_LIMITS[e.kind]
   const length = e.end - e.start
-  const most = e.plan === CREATURE_PLANS.alpineGoats ? GOAT_TRIP_MAX : limits.most
+  const most = tripLimit(e.plan, e.kind, limits.most)
   return length >= limits.least && length <= most && e.end - now >= limits.least
 }
 
@@ -188,15 +199,24 @@ export interface CreatureEvent {
   z: number
   /** The person, or bot, the trip concerns: whose client sent it. */
   who: number
-  /** A goat's step aside: where it sets off from in whole quarter metres, and the start of the trip it breaks off, or 0. */
+  /** For a Chime, the vehicle the room saw at acceptance. Never part of a proposal. */
+  chimeVehicle?: WireVehicleKind
+  /** Where a moving animal sets off from in whole quarter metres and the start of the trip it breaks off, or 0. */
   from?: readonly [number, number]
   after?: number
 }
 
 export type CreatureEventWire = [number, number, number, number, number, number, number, number, number, number?, number?, number?]
 
-/** Whether a record is one that says where its animal sets off from. */
-const saysFrom = (plan: number, kind: number) => plan === CREATURE_PLANS.alpineGoats && kind === CREATURE_ASIDE
+/** Bigfoot uses the same moving departure and return as the goats. */
+const saysFrom = (plan: number, kind: number) => kind === CREATURE_ASIDE &&
+  (plan === CREATURE_PLANS.alpineGoats || plan === CREATURE_PLANS.alpineBigfoot)
+
+function tripLimit(plan: number | undefined, kind: number, ordinary: number): number {
+  if (plan === CREATURE_PLANS.alpineGoats) return GOAT_TRIP_MAX
+  if (plan === CREATURE_PLANS.alpineBigfoot && kind === CREATURE_ASIDE) return BIGFOOT_ASIDE_SECONDS
+  return ordinary
+}
 
 /** One animal, across plans: what the room holds at most one live record for. */
 export const creatureKey = (e: Pick<CreatureEvent, 'plan' | 'group' | 'member'>) => e.plan * 65536 + e.group * 256 + e.member
@@ -221,7 +241,7 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   const shape = CREATURE_PLAN_SHAPES[plan]
   if (!shape || group >= shape.length || member >= shape[group]) return null
   if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) return null
-  if (!(end > start) || end - start > (plan === CREATURE_PLANS.alpineGoats ? GOAT_TRIP_MAX : CREATURE_TRIP_MAX)) return null
+  if (!(end > start) || end - start > tripLimit(plan, kind, CREATURE_TRIP_MAX)) return null
   if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x as number) > QUARTER_LIMIT || Math.abs(z as number) > QUARTER_LIMIT) return null
   if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
   const e: CreatureEvent = { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
@@ -231,4 +251,14 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   if (Math.hypot(e.x - (fromX as number), e.z - (fromZ as number)) > 4 * GOAT_ASIDE_WALK) return null
   if (typeof after !== 'number' || !(after >= 0) || !(after < start)) return null
   return { ...e, from: [fromX as number, fromZ as number], after }
+}
+
+/** Only the room supplies a name. An older room still gives a valid trip. */
+export function agreedCreatureEvent(raw: unknown, vehicle: unknown): CreatureEvent | null {
+  const e = decodeCreatureEvent(raw)
+  if (e?.plan === CREATURE_PLANS.fireChime && e.kind === CREATURE_VISIT) {
+    const kind = cleanKind(vehicle)
+    if (kind) e.chimeVehicle = kind
+  }
+  return e
 }

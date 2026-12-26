@@ -24,10 +24,12 @@ export function graniteMaterial(instanced = true, readSnowLine: () => number = (
   const pixel = max(sx.length(), sy.length()).toVar()
   const near = float(1).sub(smoothstep(8, 47, distance))
   const ao = attribute('aStoneAo', 'float')
-  const lake = instanced ? attribute('aStoneWaterY', 'float') : float(0)
-  // Tangent plane of the terrain triangle under this stone, in world coordinates.
-  const ground = attribute('aStoneGround', 'vec4')
-  const clearance = instanced ? p.dot(ground.xyz).add(ground.w) : ao
+  // Its lake's level, and the tangent plane of the terrain triangle under it, in world coordinates (`ShoreBoulders`).
+  // The ground's normal is one long and points up, so its x and z give the rest.
+  const site = attribute<'vec4'>('aStoneSite', 'vec4')
+  const lake = instanced ? site.w : float(0)
+  const up = vec3(site.x, float(1).sub(site.xy.dot(site.xy)).max(0).sqrt(), site.y)
+  const clearance = instanced ? p.dot(up).add(site.z) : ao
   const contact = smoothstep(-0.025, 0.19, clearance)
   const cut = attribute('aStoneJoint', 'vec4')
   const broad = fastNoise3(p.mul(0.43)).toVar()

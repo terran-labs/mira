@@ -134,8 +134,19 @@ export const waterSceneCopy = uniform(0).setGroup(renderGroup).onRenderUpdate(fr
   refractionOn(frame.renderer as never) ? 1 : 0,
 )
 
+/**
+ * The alpha a marked receiver writes (SurfaceOptics.marked). Far below 0, because light drawn over it adds its whole
+ * alpha however faint it is: over a mark of 0 a headlamp's cone cut a pale disc out of a crack's dark water (#1019).
+ * The mark is whole from MARK_WHOLE on, so about thirty lights may lie over it. Below that it counts by its share, so a
+ * hull's smoothed edge and thin glass over a marked thing keep their share of the picture.
+ */
+export const WATER_MARK = -256
+const MARK_WHOLE = -224
+/** Water this opaque skips the light from behind it. */
+const OPAQUE = 0.998
+
 interface SurfaceOptics {
-  opacity: (distance: N) => N
+  opacity: (distance: N, marked?: N) => N
   absorb: (distance: N) => N
   /** The water's own share where nothing behind it is known (sky, far plane). */
   coverage: N
@@ -143,7 +154,13 @@ interface SurfaceOptics {
    * The water's own share given the measured metres of water to the object seen behind it (#731):
    * the shore fade on that path can increase the surface coverage for a grazing view.
    */
-  coverageAt?: (distance: N) => N
+  coverageAt?: (distance: N, marked?: N) => N
+  /**
+   * Tell `opacity` and `coverageAt` how much of what is seen has marked itself, 0 to 1: an opaque thing drawn before
+   * the water marks itself by writing alpha WATER_MARK while `waterSceneCopy` is on. It comes with the colour, so it
+   * costs no read.
+   */
+  marked?: boolean
   /**
    * Light on the bed seen through the water at world `point` under `depth` metres (caustics.ts:
    * the caustic web and the bank's contact shade), a multiplier. 1 when absent.
@@ -276,10 +293,15 @@ export function refractThrough(
               const cover = optics.coverage.toVar()
               If(hasReceiver.greaterThan(0.5), () => {
                 const distance = sampleView.sub(positionView).length().toVar()
-                if (optics.coverageAt) cover.assign(optics.coverageAt(distance))
-                const opacity = optics.opacity(distance).toVar()
-                If(opacity.lessThan(0.998), () => {
-                  const seen = colour.sample(sampleUv).level(float(0)).rgb
+                const copied = optics.marked ? colour.sample(sampleUv).level(float(0)).toVar() : undefined
+                const marked = copied ? copied.a.div(MARK_WHOLE).clamp(0, 1).toVar() : undefined
+                if (optics.coverageAt) cover.assign(optics.coverageAt(distance, marked))
+                // Over a marked receiver the skip has to be reached, not jumped to: the last 0.2% of white ice drew a line
+                // across a crack's near black water.
+                const through = optics.opacity(distance, marked)
+                const opacity = (copied ? through.div(OPAQUE).min(1) : through).toVar()
+                If(opacity.lessThan(copied ? 1 : OPAQUE), () => {
+                  const seen = copied ? copied.rgb : colour.sample(sampleUv).level(float(0)).rgb
                   const sampleDist = sampleView.length().toVar()
                   const point = cameraWorldMatrix.mul(vec4(sampleView, 1)).xyz
                   const ray = cameraWorldMatrix.mul(vec4(sampleView.div(sampleDist.max(1e-6)), 0)).xyz

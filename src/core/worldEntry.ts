@@ -64,7 +64,7 @@ export function freshVehicle(
  * to a spawn pad: the player has not gone anywhere (the owner's rule of 18 November 2026,
  * see AGENTS.md). A sea-level glide is not a rebuild and moves nobody.
  */
-export function reseatPosition(at: { x: number; y?: number; z: number }, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow'>, clearance = SPAWN_CLEARANCE): THREE.Vector3 {
+export function reseatPosition(at: { x: number; y?: number; z: number }, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'floeTopAt'>, clearance = SPAWN_CLEARANCE): THREE.Vector3 {
   const x = Number.isFinite(at.x) ? at.x : 0
   const z = Number.isFinite(at.z) ? at.z : 0
   const safeClearance = Number.isFinite(clearance) ? clearance : SPAWN_CLEARANCE
@@ -72,7 +72,10 @@ export function reseatPosition(at: { x: number; y?: number; z: number }, terrain
   const rawGround = terrain.supportBelow && at.y !== undefined && Number.isFinite(at.y) ? terrain.supportBelow(x, at.y, z) : terrain.heightAt(x, z)
   const ground = Number.isFinite(rawGround) ? rawGround : 0
   const liquid = terrain.liquidHeightAt?.(x, z) ?? -Infinity
-  return new THREE.Vector3(x, Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) + safeClearance, z)
+  // On an ice floe (#1019) it stays on it: seated at the water it would be inside the slab. One in the water under a slab stays there.
+  const slab = terrain.floeTopAt?.(x, z) ?? -Infinity
+  const onSlab = slab > ground && at.y !== undefined && at.y > slab - 0.5
+  return new THREE.Vector3(x, Math.max(ground, onSlab ? slab : -Infinity, Number.isFinite(liquid) ? liquid : -Infinity) + safeClearance, z)
 }
 
 /** The heading a vehicle faces, from its forward axis on the ground (its up axis when nose-down). */
@@ -92,7 +95,7 @@ export function headingOf(r: { x: number; y: number; z: number; w: number }): nu
  * Put the player's vehicle on a rebuilt terrain: a different world starts at the designated
  * materialization pad, the same world re-seats it in place (`reseatPosition`).
  */
-export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'spawnPoint' | 'materializationPoint'>, entered: boolean, slot: number): void {
+export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'floeTopAt' | 'spawnPoint' | 'materializationPoint'>, entered: boolean, slot: number): void {
   if (entered) {
     const s = terrain.materializationPoint?.() ?? terrain.spawnPoint(slot)
     vehicle.teleport(reseatPosition(s.position, terrain, vehicle.restHeight()), s.heading)

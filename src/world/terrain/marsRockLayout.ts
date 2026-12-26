@@ -11,11 +11,11 @@
 import { wrapCoord } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
-import { LOOK_MARS } from './marsRegolith'
 import { fbm, hash2, subSeed } from './noise'
 import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 export interface MarsRock {
   x: number
@@ -74,7 +74,7 @@ function gridIndex(data: TerrainData, x: number, z: number): number {
  * Returns an empty array for any non-Mars planet (`look !== 9`).
  */
 export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsRock[] {
-  if (Math.round(data.settings.look) !== LOOK_MARS) return []
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:mars-rocks')) return []
 
   const worldSize = data.size
   const half = worldSize * 0.5

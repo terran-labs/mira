@@ -29,11 +29,14 @@ const WET_CONTACT_MARGIN = 0.15
 /**
  * The grip multiplier for a tyre touching the ground at (x, z), at height `y` where known: inside a
  * cave the floor is rock (terrain.groundAt, #724), a floating sea-ice sheet uses `surface.grip.seaIce`
- * (#1277), and an elevated dry bridge/arch/deck above water keeps dry grip rather than inheriting the
+ * (#1277) and so does a slab adrift, which sheds that grip as it tips (#1019), and an elevated dry bridge/arch/deck above water keeps dry grip rather than inheriting the
  * underwater bed's wetness. 1 where nothing is known.
  */
 export function gripAt(terrain: Terrain, x: number, z: number, y?: number): number {
-  const onSeaIce = terrain.isSeaIceAt !== undefined && terrain.isSeaIceAt(x, z, y)
+  // Asked here and not inside isSeaIceAt, which also places Search's marks: those must not follow a slab.
+  const slab = y !== undefined && terrain.slabGripAt !== undefined ? terrain.slabGripAt(x, y, z) : 0
+  const onSlab = Number.isFinite(slab) && slab > 0
+  const onSeaIce = onSlab || (terrain.isSeaIceAt !== undefined && terrain.isSeaIceAt(x, z, y))
   let raw: number | undefined
   if (onSeaIce) {
     raw = seaIceGrip.value
@@ -44,6 +47,7 @@ export function gripAt(terrain: Terrain, x: number, z: number, y?: number): numb
     raw = kind !== undefined ? surfaceGrip[kind]?.value : 1
   }
   let g = Number.isFinite(raw) && raw > 0 ? raw : 1
+  if (onSlab) g *= slab
   const liquidKindAt = terrain.liquidKindAt
   if (liquidKindAt !== undefined && liquidKindAt.call(terrain, x, z) === 'water') {
     let wet = true

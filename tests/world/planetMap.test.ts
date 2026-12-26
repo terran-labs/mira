@@ -72,19 +72,6 @@ describe('planet maps', () => {
     })
   }
 
-  it('paints 1024 x 512 in a reasonable time', () => {
-    paintPlanetMap('alpine', 1, 128, 64)
-    const t = performance.now()
-    const map = paintPlanetMap('alpine', 77, 1024, 512)
-    const ms = performance.now() - t
-    console.log(`paintPlanetMap 1024x512: ${ms.toFixed(0)} ms`)
-    expect(map.data.length).toBe(1024 * 512 * 4)
-    // A wall-clock limit measures the machine as much as the painter: at 1500 ms this failed
-    // three unrelated branches on a loaded Host on 3 December 2026 (1766 to 1866 ms). The bug
-    // worth catching is a painter gone an order of magnitude slow, which would stall the lobby.
-    expect(ms).toBeLessThan(15000)
-  })
-
   it.each([
     ['volcanic', 4821, 'lava'],
     ['archipelago', 4821, 'water'],

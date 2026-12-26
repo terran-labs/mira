@@ -15,10 +15,11 @@ import { CYBER_CONFIG } from '../../vehicles/cyber/params'
 import { isSafeGround, type BotTerrain } from '../BotBrain'
 import { roadPaths, roadWaypoint } from '../navigation'
 import { freeSpirit, jetCruiseSpeed, jetForwardFlight, roadSpeed } from '../params'
-import type { DriveGoal, Navigator, NavPoint, Pilot, PilotPose, PilotStatus, Route } from '../pilot/types'
+import type { DriveGoal, Navigator, NavPoint, Pilot, PilotPose, PilotStatus, Route, StandingThing } from '../pilot/types'
 import { planningBudget, type PlanningBudget } from '../nav/budget'
 import { hashString, seededRandom } from '../random'
 import { nearestImage } from '../../../shared/wrap'
+import { hullOf } from '../../world/terrain/seaShaft'
 import { SolidAvoidBuffer, solidAvoidMargin } from './obstacleSteer'
 import {
   WildlifeAvoidBuffer, wildlifeBrakePad, wildlifeVehiclePad,
@@ -37,6 +38,12 @@ export interface Activity {
   leader: Vehicle | null
   /** Mind time at which it gives up or finishes, seconds. */
   until: number
+}
+
+/** Whether a route that falls short still ends within 25 m of `to`. */
+function endsNear({ points }: Route, to: NavPoint): boolean {
+  const end = points[points.length - 1]
+  return !!end && (end.x - to.x) * (end.x - to.x) + (end.z - to.z) * (end.z - to.z) <= 625
 }
 
 /** True when `v` is a Cyber Leviathan capable of deploying the 3x3 solar array (#695). */
@@ -103,6 +110,14 @@ const SWERVES = [0, 0.3, -0.3, 0.6, -0.6, 1, -1, 1.5, -1.5]
 const SWERVE_COS = SWERVES.map(a => Math.cos(a))
 const SWERVE_SIN = SWERVES.map(a => Math.sin(a))
 const FLIGHT_LOOK_REACHES = [12, 25, 45, 70] as const
+/** How far round a flying bot the standing things are listed for its pilot, m: room to climb over the tallest base on wings. */
+const STANDING_REACH = 420
+/** How far beyond its edge a standing thing is kept clear of, m; the route planner (nav/grid.ts) keeps the same. */
+const STANDING_MARGIN = 14
+/** The same for one part of a base, a rock or a pier, m: a jet's half span and a little. */
+const PART_MARGIN = 7
+/** Rocks, piers and the monument are listed this far round, m: as far as a pilot reads the ground ahead. */
+const SOLID_REACH = 260
 const FLEE_TURNS = [0, 0.7, -0.7, 1.4, -1.4] as const
 const FLEE_COS = FLEE_TURNS.map(a => Math.cos(a))
 const FLEE_SIN = FLEE_TURNS.map(a => Math.sin(a))
@@ -130,6 +145,13 @@ export class Mind {
   private waypoint: NavPoint | null = null
   private waypointTime = 0
   private swerveSide = 1
+  private backFromTree = 0
+  private backUntil = 0
+  private backSide = 1
+  private passageSpeed = Infinity
+  private progressX = 0
+  private progressZ = 0
+  private checkProgress = 0
   private lastKind: ActivityKind = 'pause'
   private passSide = 1
   private bestDistance = Infinity
@@ -157,6 +179,8 @@ export class Mind {
   private readonly normal = new Vector3()
   private readonly avoidBuf: { x: number; y: number; z: number }[] = []
   private readonly avoidPool: { x: number; y: number; z: number }[] = []
+  private readonly standing: StandingThing[] = []
+  private standingTime = -Infinity
   private readonly followDest: NavPoint = { x: 0, z: 0 }
   private readonly fleeDest: NavPoint = { x: 0, z: 0 }
   private readonly cavernGoal: NavPoint = { x: 0, z: 0 }
@@ -253,6 +277,8 @@ export class Mind {
     a.kind = 'pause'; a.destination = null; a.leader = null; a.until = 0
     this.activitySeq++
     this.route = null; this.waypoint = null; this.troubleFor = 0; this.bestDistance = Infinity; this.deciding = null
+    this.backFromTree = this.checkProgress = 0
+    this.solidObs.resetPassage()
     this.pilot.reset()
   }
 
@@ -283,6 +309,7 @@ export class Mind {
       const wrap = this.terrain.wrapSize
       const sx = wrap ? Math.round(jx / wrap) * wrap : 0, sz = wrap ? Math.round(jz / wrap) * wrap : 0
       const rjx = jx - sx, rjz = jz - sz
+      this.standingTime = -Infinity
       if ((sx || sz) && rjx * rjx + rjz * rjz < 900) this.shiftPlan(sx, sz)
       else this.reset()
     }
@@ -416,10 +443,14 @@ export class Mind {
       if (this.deciding?.next().done) this.deciding = null
     }
 
+    let treeLimit = Infinity
+    let controlRecovery = false
     const goal = this.goal
     goal.special = false; goal.stopWithin = undefined; goal.altitude = undefined
     goal.keepWings = false; goal.targetAltitudeY = undefined; goal.matchSpeed = undefined; goal.avoidPeers = undefined
     goal.reverse = false
+    goal.placeAt = undefined; goal.rests = false
+    if (this.pilot.profile.flies) goal.standing = this.standingNear(here)
     const invFlatF = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
     const fwdX = this.forward.x * invFlatF, fwdZ = this.forward.z * invFlatF
     // What is behind matters to a pilot that backs out of trouble: look two lengths back and
@@ -434,6 +465,7 @@ export class Mind {
     const act = this.activity
     this.wildlifeObs.count = 0
     if (act.kind === 'pause') {
+      goal.placeAt = 0; goal.rests = true
       goal.x = here.x + this.forward.x * 10; goal.z = here.z + this.forward.z * 10; goal.speed = 0; goal.stopWithin = 1e6
       if (!this.pilot.profile.flies) this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize)
     } else if (act.kind === 'donut') {
@@ -459,6 +491,10 @@ export class Mind {
         this.followDest.z = wrap ? nearestImage(rawL.z, here.z, wrap) : rawL.z
         target = this.followDest
       }
+      if (this.pilot.profile.flies && target !== here) {
+        goal.placeAt = Math.hypot(target.x - here.x, target.z - here.z)
+        goal.rests = act.kind === 'hold'
+      }
       this.aimFor(here, target, speed, dt)
       let aimX = this.waypoint?.x ?? target.x, aimZ = this.waypoint?.z ?? target.z
       if (act.kind === 'weave') {
@@ -470,6 +506,7 @@ export class Mind {
         }
       }
       goal.speed = this.cruiseSpeed(act, distance)
+      this.passageSpeed = Infinity
       let clear: { x: number; z: number; swerved: boolean } | null
       if (act.kind === 'retreat') {
         if (!this.pilot.profile.flies) this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize)
@@ -478,9 +515,10 @@ export class Mind {
       } else {
         clear = this.steerClear(here, aimX, aimZ, speed, fwdX, fwdZ)
       }
-      // If a ground vehicle is crawling nose-first right against a solid trunk or boulder,
-      // back out immediately instead of grinding full forward throttle into it for 1.5 s.
-      const nosePinned = !this.pilot.profile.flies && speed < 2.2 && !goal.noReverse
+      // In a grove the forward safety envelope can overlap both sides of
+      // a passable opening. Only a contact or lack of progress calls for reverse.
+      const inPassage = this.passageSpeed < Infinity
+      const nosePinned = !inPassage && !this.pilot.profile.flies && speed < 2.2 && !goal.noReverse
         ? this.solidObs.nearestAhead(fwdX, fwdZ, 3.25)
         : null
       const wildlifeHold = !clear && this.wildlifeObs.count > 0 && this.wildlifeObs.hasWithin(16)
@@ -504,6 +542,44 @@ export class Mind {
         }
         goal.speed = wildlifeHold ? WILDLIFE_GENTLE_SPEED : 4
         if (!this.pilot.profile.flies && !wildlifeHold && (nosePinned || speed < 2.5)) goal.reverse = true
+      }
+      const atRest = (act.kind === 'follow' && distance < (followSpeed < 2.5 ? 3 : 6))
+        || (act.kind === 'hold' && distance < this.holdRadius * 0.6)
+      if (inPassage && !atRest) {
+        const hull = hullOf(body)
+        const forward = v.x * fwdX + v.z * fwdZ
+        const gap = this.solidObs.trunkGap(fwdX, fwdZ, hull.halfWidth, hull.halfLength)
+        const wheeled = this.vehicle.kind !== 'hovercraft'
+        if (!wheeled || goal.noReverse || this.time > this.backUntil) this.backFromTree = 0
+        if (!this.checkProgress || (here.x - this.progressX) ** 2 + (here.z - this.progressZ) ** 2 >= 1) {
+          this.progressX = here.x; this.progressZ = here.z
+          this.checkProgress = this.time + 2
+        }
+        if (wheeled && !goal.noReverse && !this.backFromTree &&
+            (this.time >= this.checkProgress || (gap < 0.25 && this.vehicle.touchingSolid(true)))) {
+          this.solidObs.abandonPassage(this.time)
+          this.backSide = -this.swerveSide
+          this.backFromTree = 2 * hull.halfLength
+          this.backUntil = this.time + 2
+        }
+        if (this.backFromTree > 0) {
+          this.checkProgress = 0
+          this.backFromTree = Math.max(0, this.backFromTree + Math.min(0, forward) * dt)
+          this.swerveSide = this.backSide
+          goal.x = here.x - fwdX * 8 - fwdZ * this.backSide * 5
+          goal.z = here.z - fwdZ * 8 + fwdX * this.backSide * 5
+          goal.reverse = true
+          goal.speed = 4
+        } else {
+          // Mind owns recovery here. The pilot's shorter timeout would
+          // otherwise interrupt an open turn. Leave room for pedal response.
+          controlRecovery = wheeled
+          const room = Math.max(0, gap - 0.3 - 0.15 * speed)
+          treeLimit = Math.min(this.passageSpeed, Math.max(1.5, Math.sqrt(8 * room)))
+          goal.speed = Math.min(goal.speed, treeLimit)
+        }
+      } else {
+        this.checkProgress = this.backFromTree = 0
       }
       this.troubleFor = clear || wildlifeHold ? Math.max(0, this.troubleFor - dt) : this.troubleFor + dt
       if (act.kind === 'follow' && !this.contact && act.leader && followSpeed < 2.5 && !this.pilot.profile.flies) {
@@ -765,7 +841,17 @@ export class Mind {
         goal.speed = Math.min(goal.speed, wg.speedLimit)
       }
     }
+    // A deliberate stop is never a failed gap. Let the animal guard
+    // decide whether backing away is safe before inhibiting pilot recovery.
+    if (wildlifeYielding || act.kind === 'pause' || goal.speed === 0 && treeLimit !== 0) {
+      this.checkProgress = this.backFromTree = 0
+      treeLimit = Infinity
+    } else if (controlRecovery && !goal.reverse) goal.noReverse = true
     const status = this.pilot.drive(goal, input, dt)
+    if ((treeLimit === 0 || speed > treeLimit + 0.15) && input.y >= 0) {
+      input.y = 0
+      input.brakes = true
+    }
     // Bypass ground-pilot coast hysteresis near wildlife so bots always stay < 3.5 m/s within 10 m,
     // whether driving forward or backing out (#795).
     if (!this.pilot.profile.flies && wildlifeSpeedLimit < Infinity && speed > wildlifeSpeedLimit + 0.2) {
@@ -1028,6 +1114,26 @@ export class Mind {
     return target
   }
 
+  /** Whether the planner can deliver the drive to `target`. It is a whole search, or two: ask for one bot at a time. */
+  hasRoadTo(target: NavPoint): boolean {
+    const { navigator } = this.options, half = (this.terrain.wrapSize ?? 0) / 2
+    if (!navigator) return true
+    // The planner's map ends at the world's seam, and a road to a place beyond it is planned to the edge. So ask again
+    // from where that comes out on the other side, or a cave with a ridge in front of it over there passes for reachable.
+    const over = (to: number, end: number) => half > 0 && Math.abs(to) > half ? -Math.sign(to) * (half - 2) : end
+    const home = (to: number) => half > 0 && Math.abs(to) > half ? to - Math.sign(to) * half * 2 : to
+    let from: NavPoint = this.vehicle.body.translation(), to = target
+    for (let leg = 0; leg < 2; leg++) {
+      const route = navigator.route(from, to, this.pilot.profile), end = route?.points[route.points.length - 1]
+      if (!route || !end) return false
+      if (endsNear(route, to)) return true
+      if (!route.reached) return false
+      from = { x: over(to.x, end.x), y: end.y, z: over(to.z, end.z) }
+      to = { x: home(to.x), y: to.y, z: home(to.z) }
+    }
+    return false
+  }
+
   /** Refresh the look ahead point: along a planned route, else along the roads, else direct. */
   private aimFor(here: { x: number; y: number; z: number }, target: NavPoint, speed: number, dt: number): void {
     // Look further ahead the faster it goes, as a driver does: a near aim point at speed
@@ -1045,8 +1151,7 @@ export class Mind {
         this.routeTime = this.activity.kind === 'follow' ? (this.route?.reached === false ? 3.5 : 1.5) : 4
         // The planner says there is no way there: do not spend a minute proving it by driving.
         if (this.route && !this.route.reached && this.activity.kind !== 'follow' && this.activity.kind !== 'retreat') {
-          const end = this.route.points[this.route.points.length - 1]
-          if (!end || (end.x - routeTarget.x) * (end.x - routeTarget.x) + (end.z - routeTarget.z) * (end.z - routeTarget.z) > 625) { this.abandoned++; this.activity.until = 0 }
+          if (!endsNear(this.route, routeTarget)) { this.abandoned++; this.activity.until = 0 }
         }
       }
       const points = this.route?.points
@@ -1129,18 +1234,23 @@ export class Mind {
     let parkedReady = false
     if (!profile.flies) {
       // Collect local solid obstacles and native wildlife up front so guards stay fresh even if all swerves fail.
-      this.solidObs.collect(this.terrain, here.x, here.z, trunkCheckLen + 2.5, this.trunkMargin)
+      this.solidObs.collect(this.terrain, here.x, here.z, Math.max(18, trunkCheckLen + 2.5), this.trunkMargin)
       this.wildlifeObs.collect(here.x, here.y, here.z, wildlifeReach + 12, this.wildlifePad, this.terrain.wrapSize)
     }
+    const hull = !profile.flies && this.solidObs.trees ? hullOf(this.vehicle.body) : null
+    const passage = hull ? this.solidObs.passage(this.time, fwdX, fwdZ, ux, uz, hull.halfWidth, hull.halfLength) : null
     let straightTrunkBlocked = false
     let straightWildlifeBlocked = false
     let bestPartialScore = -Infinity, bestCx = ux, bestCz = uz, bestSwerve = 0, bestHit = 0
-    for (let si = 0; si < SWERVES.length; si++) {
-      const swerve = SWERVES[si]
+    // A passage still has to clear the usual ground, parked car and wildlife guards.
+    for (let si = passage ? -1 : 0; si < SWERVES.length; si++) {
+      const swerve = si < 0 ? 0 : SWERVES[si]
       // Try the side it last chose first, so it does not dither between two ways round.
       // Rotate unit (ux, uz) by precomputed cos/sin to avoid atan2 + 16 trig calls per step.
       let cx: number, cz: number
-      if (swerve === 0) {
+      if (si < 0 && passage) {
+        cx = passage.x; cz = passage.z
+      } else if (swerve === 0) {
         cx = ux; cz = uz
       } else {
         const cs = SWERVE_COS[si], sn = SWERVE_SIN[si] * this.swerveSide
@@ -1182,6 +1292,13 @@ export class Mind {
         if (this.wildlifeObs.count > 0 && this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach) < Infinity) {
           if (swerve === 0) straightWildlifeBlocked = true
           continue
+        }
+        if (si < 0 && passage) {
+          this.passageSpeed = passage.speed
+          this.clearOut.x = here.x + cx * 6
+          this.clearOut.z = here.z + cz * 6
+          this.clearOut.swerved = true
+          return this.clearOut
         }
         const straightHit = this.solidObs.firstHit(cx, cz, trunkCheckLen)
         const trunkHit = this.solidObs.arcHit(fwdX, fwdZ, cx, cz, trunkCheckLen)
@@ -1328,6 +1445,42 @@ export class Mind {
     // flank rolls a wheeled vehicle. Reject ground tilted past the descent limit any way.
     if (profile.liquid === 'blocked' && this.terrain.normalAt(bx, bz, this.normal).y < this.minNormalY) return NaN
     return bSurf
+  }
+
+  /**
+   * The space bases, arches, rocks and the like a flying bot may cross soon, for its pilot to climb over or
+   * go round (#1208): the terrain under them says nothing of them. A base it only passes is one hill.
+   * A base it is in, or that its place is in (somebody to keep up with, a hill to hold, a sight), is its
+   * separate towers, decks and roads, each at its own height, so that it comes down between them.
+   */
+  private standingNear(here: { x: number; y: number; z: number }): readonly StandingThing[] {
+    if (this.time < this.standingTime) return this.standing
+    this.standingTime = this.time + 0.5
+    this.standing.length = 0
+    const a = this.activity, wrap = this.terrain.wrapSize
+    const place = a.kind === 'hold' || a.kind === 'follow' || a.kind === 'visit' ? a.destination : null
+    let among = false
+    for (const o of this.terrain.staticObstacles?.() ?? []) {
+      if (o.groundOnly && !among) continue
+      const x = wrap ? nearestImage(o.x, here.x, wrap) : o.x, z = wrap ? nearestImage(o.z, here.z, wrap) : o.z
+      const whole = Boolean(o.airOnly && !o.groundOnly), far = whole || Boolean(o.groundOnly)
+      const r = o.radius + (whole ? STANDING_MARGIN : PART_MARGIN), reach = (far ? STANDING_REACH : SOLID_REACH) + r
+      const dx = x - here.x, dz = z - here.z, apart = dx * dx + dz * dz
+      if (whole) among = false
+      if (apart > reach * reach) continue
+      const under = here.y < o.topY
+      if (whole) {
+        const leaving = dx * this.forward.x + dz * this.forward.z < 0
+        among = under && apart < (leaving ? r * r : o.radius * o.radius)
+        if (!among && place) {
+          const px = (wrap ? nearestImage(place.x, x, wrap) : place.x) - x, pz = (wrap ? nearestImage(place.z, z, wrap) : place.z) - z
+          among = px * px + pz * pz < r * r
+        }
+        if (among) continue
+      } else if (under && apart < o.radius * o.radius) continue
+      this.standing.push({ x, z, r, topY: o.topY, far })
+    }
+    return this.standing
   }
 
   /** True if terrain or liquid surface at (x, z) exceeds `ceiling`, short-circuiting on ground height. */

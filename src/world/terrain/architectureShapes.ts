@@ -25,7 +25,7 @@ export interface RampSample {
 
 const SKIRT_PROFILE: Profile = [[-1, -1], [1, -1], [0.92, 1], [-0.92, 1]]
 const COLLAR_PROFILE: Profile = [[-1, -1], [1, -1], [0.74, 1], [-0.74, 1]]
-const CURB_PROFILE: Profile = [[-1, -1], [1, -1], [0.75, 1], [-0.75, 1]]
+const CURB_PROFILE: Profile = [[-1.0, -1], [1.0, -1], [0.76, 1], [-0.76, 1]]
 const BAR_PYLON = bar(1, 1, 0.22, 0.07)
 const BAR_PYLON_COLLAR = bar(1, 1, 0.2, 0.05)
 const BAR_LAUNCH_FIN = bar(0.7, 1.0, 0.16, 0.05)
@@ -89,9 +89,39 @@ function launchGuardSection(ground: GroundFn, sample: RampSample, halfW: number,
 }
 
 /**
+ * Smooth C2 monotonic S-curve on u in [0, 1] with zero slope and zero curvature at both ends
+ * (`h(0)=0, h'(0)=h''(0)=0` and `h(1)=1, h'(1)=h''(1)=0`), easing into a steady launch climb
+ * over `[easeIn, 1 - easeOut]` and rounding smoothly over the crest.
+ */
+function smoothBridgeCurve(u: number, easeIn: number, easeOut: number): number {
+  const sMax = 1 / (1 - 0.5 * (easeIn + easeOut))
+  if (u <= 0) return 0
+  if (u >= 1) return 1
+  if (u <= easeIn) {
+    const t = u / easeIn
+    return sMax * easeIn * (t * t * t * (1 - 0.5 * t))
+  }
+  if (u <= 1 - easeOut) {
+    return 0.5 * sMax * easeIn + sMax * (u - easeIn)
+  }
+  const t = (1 - u) / easeOut
+  return 1 - sMax * easeOut * (t * t * t * (1 - 0.5 * t))
+}
+
+/** Sample positions on [0, 1] with denser slices through the curved entry and crest transitions. */
+function bridgeCurveUs(easeIn: number, easeOut: number, nIn: number, nMid: number, nOut: number): number[] {
+  const us: number[] = []
+  for (let i = 0; i < nIn; i++) us.push((easeIn * i) / nIn)
+  const midSpan = 1 - easeIn - easeOut
+  for (let i = 0; i < nMid; i++) us.push(easeIn + (midSpan * i) / nMid)
+  for (let i = 0; i <= nOut; i++) us.push(1 - easeOut + (easeOut * i) / nOut)
+  return us
+}
+
+/**
  * Emit a chamfered, inlaid drivable ramp/bridge deck along `samples` (in local +Z order)
  * with fitted colliders aligned to each segment's top surface and optional
- * solid under-skirts / beveled curb rails.
+ * solid under-skirts / funnel-flared beveled guardrails.
  */
 function addRampDeck(
   b: ShapeBuilder,
@@ -107,6 +137,12 @@ function addRampDeck(
     curbStartIdx?: number
     curbEndIdx?: number
     curbHeight?: number
+    funnelStart?: boolean
+    funnelEnd?: boolean
+    funnelFlare?: number
+    funnelLen?: number
+    taperStart?: boolean
+    taperEnd?: boolean
     inlayGlow?: number
     primaryLaunch?: boolean
   } = {},
@@ -131,6 +167,24 @@ function addRampDeck(
     if (e === 5) return deckPaint
     return bodyPaint
   }
+  const hasFunnel = !!(opts.funnelStart || opts.funnelEnd)
+  const flareOut = opts.funnelFlare ?? 1.85
+  const flareLen = opts.funnelLen ?? 7.2
+  const z0All = samples[0].z
+  const z1All = samples[samples.length - 1].z
+  const smooth01 = (t: number): number => t * t * (3 - 2 * t)
+  const clamp01 = (t: number): number => Math.max(0, Math.min(1, t))
+  // S-curve funnel: stays wide while the rail rises cleanly out of the terrain near t=0,
+  // then curves smoothly inward at a shallow ~16-22 deg glancing angle onto the straight deck.
+  const flareEase = (t: number): number => 1 - smooth01(t)
+  const deckHalfWAt = (z: number): number => {
+    if (!hasFunnel) return halfW
+    const tStart = opts.funnelStart ? clamp01((z - z0All) / flareLen) : 1
+    const tEnd = opts.funnelEnd ? clamp01((z1All - z) / flareLen) : 1
+    const amt = (opts.funnelStart ? flareEase(tStart) : 0) + (opts.funnelEnd ? flareEase(tEnd) : 0)
+    return halfW + flareOut * amt
+  }
+
   if (opts.primaryLaunch) {
     // Short segments follow the planet bend in the renderer. Preserve each original
     // slope break, with closer samples on the buried approach where the guards meet soil.
@@ -160,87 +214,173 @@ function addRampDeck(
     // see the same triangles as the renderer, including the sloped edges and launch lip.
     b.solidMesh(first)
   } else {
-    b.sweep(frames, profile, paint, { capStart: true, capEnd: true })
-    b.hulls(frames, profile, -Infinity, 1)
+    const deckSections = hasFunnel ? samples.map(s => rampHullProfile(deckHalfWAt(s.z), deckThick)) : null
+    const first = b.idx.length
+    b.sweep(
+      frames,
+      deckSections ? deckSections[0] : profile,
+      paint,
+      deckSections
+        ? { smoothAlong: true, capStart: true, capEnd: true, sectionAt: i => deckSections[i] }
+        : { smoothAlong: true, capStart: true, capEnd: true },
+    )
+    // One welded trimesh (FIX_INTERNAL_EDGES) keeps high-speed wheels and skids from catching
+    // on inter-slice hull seams while matching the drawn deck surface 1:1 (#484, #1326).
+    b.solidMesh(first)
   }
 
   // Solid tapered structural foundation skirt rooted deeply underneath elevated segments.
   if (!opts.openUnder && samples.length >= 3) {
     const crestAtStart = samples[0].y > samples[samples.length - 1].y + 0.5
-    const loIdx = crestAtStart ? 0 : 1
-    const hiIdx = crestAtStart ? samples.length - 2 : samples.length - 1
-    const footMin = Math.min(
-      anchorY(ground, centerX, samples[loIdx].z, halfW, 5),
-      anchorY(ground, centerX, samples[hiIdx].z, halfW, 5),
-    )
-    const skirtFrames: Frame[] = []
-    for (let i = loIdx; i <= hiIdx; i++) {
-      const s = samples[i]
-      const gHere = Math.max(ground(centerX - halfW * 0.5, s.z), ground(centerX, s.z), ground(centerX + halfW * 0.5, s.z))
-      const topY = Math.min(s.y - deckThick * 0.65, gHere + Math.max(0.1, s.y - gHere - 0.5))
-      const botY = footMin
-      const midY = (topY + botY) * 0.5
-      const hy = Math.max(0.4, (topY - botY) * 0.5)
-      const zSkirt = (crestAtStart && i === loIdx) ? s.z + 0.8
-        : (!crestAtStart && i === hiIdx) ? s.z - 0.8
-        : s.z
-      skirtFrames.push({
-        // Keep the foundation cap behind the crest lip on whichever end holds the crest (#592).
-        o: [centerX, midY, zSkirt],
-        u: [Math.max(1.2, halfW - 1.1), 0, 0],
-        v: [0, hy, 0],
-      })
-    }
-    // A matte footing follows the cross slope and disappears into the soil at both edges.
-    if (!opts.primaryLaunch) {
-      const width = halfW + 0.8
-      const collar: Frame[] = []
-      for (let i = loIdx; i <= hiIdx; i++) {
-        const rawZ = samples[i].z
-        // Offset both collar caps off the deck and foundation skirt Z planes (#592).
-        const z = (crestAtStart && i === loIdx) ? rawZ + 0.55
-          : (!crestAtStart && i === hiIdx) ? rawZ - 0.55
-          : (crestAtStart && i === hiIdx) ? rawZ + 0.35
-          : (!crestAtStart && i === loIdx) ? rawZ - 0.35
-          : rawZ
-        const left = ground(centerX - width, z), right = ground(centerX + width, z)
-        collar.push({ o: [centerX, (left + right) / 2 - 0.2, z], u: [width, (right - left) / 2, 0], v: [0, 0.45, 0] })
+    const zFirst = samples[0].z, zLast = samples[samples.length - 1].z
+    const span = Math.max(1e-3, zLast - zFirst)
+    const sampleDeckY = (z: number): number => {
+      if (z <= samples[0].z) return samples[0].y
+      const last = samples[samples.length - 1]
+      if (z >= last.z) return last.y
+      for (let i = 0; i < samples.length - 1; i++) {
+        const a = samples[i], c = samples[i + 1]
+        if (z <= c.z) {
+          const t = (z - a.z) / Math.max(1e-6, c.z - a.z)
+          return a.y + (c.y - a.y) * t
+        }
       }
-      const collarPaint: Paint = { c: mixc(C.rim, C.body, 0.45), gloss: 0.04 }
-      b.sweep(collar, COLLAR_PROFILE, () => collarPaint, { smoothAlong: true, capStart: true, capEnd: true })
-      // It stands up to half a metre proud beside the deck: solid where it is drawn (#484).
-      b.hulls(collar, COLLAR_PROFILE, -Infinity)
+      return last.y
     }
-    if (skirtFrames.length >= 2) {
+    // Support only the elevated ~75% of the ramp body, keeping foundation skirts and collars
+    // offset cleanly behind every deck cap (#592) and strictly monotonic in Z.
+    const zSkirtLo = crestAtStart ? zFirst + 0.8 : zFirst + span * 0.25
+    const zSkirtHi = crestAtStart ? zLast - span * 0.25 : zLast - 0.8
+    const zCollarLo = crestAtStart ? zFirst + 0.55 : zFirst + span * 0.25 + 0.35
+    const zCollarHi = crestAtStart ? zLast - span * 0.25 - 0.35 : zLast - 0.55
+
+    if (zSkirtHi > zSkirtLo + 0.5) {
+      const steps = 6
+      const footMin = Math.min(
+        anchorY(ground, centerX, zSkirtLo, halfW, 5),
+        anchorY(ground, centerX, zSkirtHi, halfW, 5),
+      )
+      const skirtFrames: Frame[] = []
+      for (let k = 0; k <= steps; k++) {
+        const z = zSkirtLo + ((zSkirtHi - zSkirtLo) * k) / steps
+        const dy = sampleDeckY(z)
+        const gHere = Math.max(ground(centerX - halfW * 0.5, z), ground(centerX, z), ground(centerX + halfW * 0.5, z))
+        const topY = Math.min(dy - deckThick * 0.65, gHere + Math.max(0.1, dy - gHere - 0.5))
+        const botY = footMin
+        const midY = (topY + botY) * 0.5
+        const hy = Math.max(0.4, (topY - botY) * 0.5)
+        skirtFrames.push({
+          o: [centerX, midY, z],
+          u: [Math.max(1.2, halfW - 1.1), 0, 0],
+          v: [0, hy, 0],
+        })
+      }
+      const skirtFirst = b.idx.length
       const skirtSidePaint: Paint = { c: C.body, gloss: 0.14, course: 1 }
       const skirtObsPaint: Paint = { c: C.obsidian, gloss: 0.55 }
       b.sweep(skirtFrames, SKIRT_PROFILE, e => (e === 1 || e === 3 ? skirtSidePaint : skirtObsPaint), { capStart: true, capEnd: true })
-      b.hulls(skirtFrames, SKIRT_PROFILE, -Infinity)
+      b.solidMesh(skirtFirst)
+    }
+
+    // A matte footing follows the cross slope and disappears into the soil at both edges.
+    if (!opts.primaryLaunch && zCollarHi > zCollarLo + 0.5) {
+      const steps = 6
+      const width = halfW + 0.8
+      const collar: Frame[] = []
+      for (let k = 0; k <= steps; k++) {
+        const z = zCollarLo + ((zCollarHi - zCollarLo) * k) / steps
+        const left = ground(centerX - width, z), right = ground(centerX + width, z)
+        collar.push({ o: [centerX, (left + right) / 2 - 0.2, z], u: [width, (right - left) / 2, 0], v: [0, 0.45, 0] })
+      }
+      const collarFirst = b.idx.length
+      const collarPaint: Paint = { c: mixc(C.rim, C.body, 0.45), gloss: 0.04 }
+      b.sweep(collar, COLLAR_PROFILE, () => collarPaint, { smoothAlong: true, capStart: true, capEnd: true })
+      // It stands up to half a metre proud beside the deck: solid where it is drawn (#484).
+      b.solidMesh(collarFirst)
     }
   }
 
-  // Low outward-beveled edge curbs keeping high-speed vehicles centered without narrowing the lane.
+  // Outward-beveled, funnel-flared guardrails seated flush along the flared deck edges: entry ends
+  // widen smoothly outward at a shallow glancing angle and taper cleanly into the terrain so
+  // incoming traffic never meets a 90-degree face or drops off the deck edge.
   if (!opts.primaryLaunch && opts.curbs !== false) {
-    const i0 = opts.curbStartIdx ?? 1
+    const i0 = opts.curbStartIdx ?? 0
     const i1 = opts.curbEndIdx ?? samples.length - 1
-    const ch = opts.curbHeight ?? 0.42
+    const ch = opts.curbHeight ?? 0.52
+    const taperLen = 2.6
     if (i1 > i0) {
-      const curbObsPaint: Paint = { c: C.obsidian, gloss: 0.72 }
-      for (const side of [-1, 1]) {
-        const cx = centerX + side * (halfW + 0.28)
-        const cFrames: Frame[] = []
+      const curbObsPaint: Paint = { c: C.obsidian, gloss: 0.74 }
+      const curbInnerPaint: Paint = { c: mixc(C.obsidian, C.body, 0.14), gloss: 0.68 }
+      const startInset = i0 === 0 ? Math.min(0.14, 0.25 * (samples[1].z - samples[0].z)) : 0
+      const endInset = i1 === samples.length - 1 ? Math.min(0.14, 0.25 * (samples[i1].z - samples[i1 - 1].z)) : 0
+      const zMin = samples[i0].z + startInset
+      const zMax = samples[i1].z - endInset
+
+      for (const side of [-1, 1] as const) {
+        const stations: { x: number; midY: number; hy: number; z: number; hw: number }[] = []
         for (let i = i0; i <= i1; i++) {
-          // Inset curb end caps off deck start/end planes so curb and deck caps never coplanar-overlap (#592).
-          const z = i === 0 ? samples[i].z + 0.08
-            : i === samples.length - 1 ? samples[i].z - 0.08
-            : samples[i].z
-          cFrames.push({ o: [cx, samples[i].y + ch * 0.35 - 0.12, z], u: [0.34, 0, 0], v: [0, ch * 0.65, 0] })
+          const z = i === i0 ? zMin : i === i1 ? zMax : samples[i].z
+          const dStart = Math.max(0, z - zMin)
+          const dEnd = Math.max(0, zMax - z)
+          const tStart = opts.funnelStart ? clamp01(dStart / flareLen) : 1
+          const tEnd = opts.funnelEnd ? clamp01(dEnd / flareLen) : 1
+          const localHalfW = deckHalfWAt(z)
+          const cx = centerX + side * (localHalfW + 0.28)
+          const deckY = samples[i].y
+          const gHere = ground(cx, z)
+
+          const funnelT = Math.min(tStart, tEnd)
+          const inFunnel = funnelT < 1
+          const riseSmooth = smooth01(clamp01(funnelT / 0.22))
+          let topY: number
+          let botY: number
+          if (inFunnel) {
+            const blendDeck = smooth01(funnelT)
+            const buriedTop = Math.min(deckY, gHere) - 0.04
+            const fullTop = deckY + ch * 0.90
+            // Buried -0.04 m below terrain/deck at the flared mouth, rising smoothly to wheel-guiding height.
+            topY = buriedTop * (1 - riseSmooth) + fullTop * riseSmooth
+            const deckBot = deckY - 0.34
+            const groundBot = Math.min(deckBot, gHere - 0.95)
+            botY = deckBot * blendDeck + groundBot * (1 - blendDeck)
+          } else {
+            let endScale = 1
+            if (opts.taperStart && dStart < taperLen) endScale = Math.min(endScale, smooth01(dStart / taperLen))
+            if (opts.taperEnd && dEnd < taperLen) endScale = Math.min(endScale, smooth01(dEnd / taperLen))
+            topY = deckY + 0.03 + (ch * 0.90 - 0.03) * endScale
+            botY = deckY - 0.34
+          }
+          if (botY > topY - 0.24) botY = topY - 0.24
+          const hw = 0.26 + 0.10 * riseSmooth
+          stations.push({ x: cx, midY: (topY + botY) * 0.5, hy: (topY - botY) * 0.5, z, hw })
         }
+
+        const cFrames: Frame[] = stations.map((p, k) => {
+          const prev = stations[Math.max(0, k - 1)]
+          const next = stations[Math.min(stations.length - 1, k + 1)]
+          const tx = next.x - prev.x
+          const tz = next.z - prev.z
+          const len = Math.hypot(tx, tz) || 1
+          // Horizontal normal perpendicular to the flared rail path in XZ.
+          const nx = tz / len
+          const nz = -tx / len
+          return {
+            o: [p.x, p.midY, p.z],
+            u: [nx * p.hw, 0, nz * p.hw],
+            v: [0, p.hy, 0],
+          }
+        })
+
+        const innerEdge = side > 0 ? 3 : 1
+        const curbFirst = b.idx.length
         b.sweep(cFrames, CURB_PROFILE, (e, t) => {
-          if (e === 2) return { c: C.inlay, glow: 0.45 + 0.35 * t, gloss: 0.4 }
+          if (e === 2) return { c: C.inlay, glow: 0.48 + 0.36 * Math.sin(Math.PI * t), gloss: 0.42 }
+          if (e === innerEdge) return curbInnerPaint
           return curbObsPaint
-        }, { capStart: true, capEnd: true })
-        b.hulls(cFrames, CURB_PROFILE, -Infinity)
+        }, { smoothAlong: true, capStart: true, capEnd: true })
+        // One welded trimesh (FIX_INTERNAL_EDGES) matches the flared guardrail 1:1 with zero
+        // inter-segment seam snags and stays well within the structure collider budget (#484, #1326).
+        b.solidMesh(curbFirst)
       }
     }
   }
@@ -325,34 +465,57 @@ function buildSpineRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: num
   const crestHalfL = d.f(3.2, 4.4)
   const rampSpan = d.f(15.5, 18.0)
   const outerZ = crestHalfL + rampSpan
-  const gNegRaw = Math.min(ground(-halfW, -outerZ), ground(0, -outerZ), ground(halfW, -outerZ))
-  const gPosRaw = Math.min(ground(-halfW, outerZ), ground(0, outerZ), ground(halfW, outerZ))
+  const funnelFlare = 2.35
+  const funnelLen = 8.6
+  const mouthHalfW = halfW + funnelFlare
+  const gNegRaw = Math.min(
+    ground(-mouthHalfW, -outerZ), ground(-halfW, -outerZ), ground(0, -outerZ), ground(halfW, -outerZ), ground(mouthHalfW, -outerZ),
+  )
+  const gPosRaw = Math.min(
+    ground(-mouthHalfW, outerZ), ground(-halfW, outerZ), ground(0, outerZ), ground(halfW, outerZ), ground(mouthHalfW, outerZ),
+  )
   const gMin = Math.min(gNegRaw, gPosRaw)
   const gCenter = ground(0, 0)
-  const crestY = Math.max(gMin + d.f(5.8, 7.0), gCenter + 5.6)
+  const deckThick = 0.90
+  // Keep underside clearance >= 5.55 m above gCenter at z = 0 for every vehicle including Leviathans.
+  const crestY = Math.max(gMin + d.f(5.5, 6.4), gCenter + 5.55 + deckThick)
 
-  const gNeg = gNegRaw - 0.55
-  const gPos = gPosRaw - 0.55
+  // Shallow 1.2 cm ground burial avoids a floating toe while keeping ground emergence under ~2.8 deg.
+  const gNeg = gNegRaw - 0.012
+  const gPos = gPosRaw - 0.012
   const riseNeg = crestY - gNeg
   const risePos = crestY - gPos
 
-  const samples: RampSample[] = [
-    { z: -outerZ, y: gNeg },
-    { z: -(crestHalfL + rampSpan * 0.64), y: gNeg + riseNeg * 0.24 },
-    { z: -(crestHalfL + rampSpan * 0.28), y: gNeg + riseNeg * 0.68 },
-    { z: -crestHalfL, y: crestY },
-    { z: crestHalfL, y: crestY },
-    { z: crestHalfL + rampSpan * 0.28, y: gPos + risePos * 0.68 },
-    { z: crestHalfL + rampSpan * 0.64, y: gPos + risePos * 0.24 },
-    { z: outerZ, y: gPos },
-  ]
+  const easeIn = 0.32
+  const easeOut = 0.32
+  const spineY = (z: number): number => {
+    const u = Math.max(0, Math.min(1, 1 - Math.abs(z) / outerZ))
+    const h = smoothBridgeCurve(u, easeIn, easeOut)
+    return z <= 0 ? gNeg + riseNeg * h : gPos + risePos * h
+  }
+
+  // Dense C2 sampling across both symmetric halves keeps adjacent deck slope steps <= 3 deg.
+  const halfUs = bridgeCurveUs(easeIn, easeOut, 20, 2, 20)
+  const samples: RampSample[] = []
+  for (let i = 0; i < halfUs.length; i++) {
+    const z = -outerZ * (1 - halfUs[i])
+    samples.push({ z, y: spineY(z) })
+  }
+  for (let i = halfUs.length - 2; i >= 0; i--) {
+    const z = outerZ * (1 - halfUs[i])
+    samples.push({ z, y: spineY(z) })
+  }
 
   // Underpass must remain open at (z=0), so build deck with openUnder: true and place piers flanking the tunnel.
-  addRampDeck(b, C, ground, samples, 0, halfW, 1.35, {
+  addRampDeck(b, C, ground, samples, 0, halfW, deckThick, {
     openUnder: true,
-    curbStartIdx: 1,
-    curbEndIdx: samples.length - 2,
-    curbHeight: 0.4,
+    curbStartIdx: 0,
+    curbEndIdx: samples.length - 1,
+    curbHeight: 0.82,
+    funnelStart: true,
+    funnelEnd: true,
+    funnelFlare,
+    funnelLen,
     inlayGlow: 0.68,
   })
 
@@ -362,8 +525,10 @@ function buildSpineRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: num
   const pierBodyPaint: Paint = { c: C.body, gloss: 0.16, course: 1 }
   for (const sz of [-pierZ, pierZ]) {
     const foot = anchorY(ground, 0, sz, halfW, 5)
-    const targetSample = sz < 0 ? samples[2].y : samples[5].y
-    const pierTop = Math.max(gCenter + 1.5, targetSample - 0.85)
+    // Sample the lower outer edge of the pier (+1.9 m in |z|) so the pier embeds cleanly
+    // into the smooth deck underside without ever poking through the driving surface.
+    const outerEdgeZ = Math.sign(sz) * (Math.abs(sz) + 1.9)
+    const pierTop = Math.min(spineY(outerEdgeZ) - deckThick * 0.55, spineY(sz) - deckThick * 0.85)
     if (pierTop > foot + 1) {
       const pierFrames = [
         level(0, foot, sz, halfW - 0.6, 2.2, 0),
@@ -376,9 +541,9 @@ function buildSpineRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: num
     }
   }
 
-  // Twin sentinel dorsal fins framing the high bridge crest laterally.
+  // Twin sentinel dorsal fins framing the bridge flanks clear of the transverse underpass (|z| <= 3.8).
   for (const side of [-1, 1]) {
-    addBeaconPylon(b, C, ground, side * (halfW + 1.9), 0, crestY + d.f(5.5, 8.0), 1.05, 1.85, side < 0 ? 'right' : 'left')
+    addBeaconPylon(b, C, ground, side * (halfW + 2.2), side * 6.5, crestY + d.f(5.5, 8.0), 1.05, 1.85, side < 0 ? 'right' : 'left')
   }
 }
 
@@ -389,22 +554,29 @@ function buildSkyOverlook(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: n
   const entryZ = -18.5
   const deckStartZ = 4.5
   const deckEndZ = 18.5
-  const entryY = Math.min(ground(-halfW, entryZ), ground(0, entryZ), ground(halfW, entryZ)) - 0.55
+  const entryY = Math.min(ground(-halfW, entryZ), ground(0, entryZ), ground(halfW, entryZ)) - 0.08
   const midGround = Math.max(ground(-halfW, deckStartZ), ground(0, deckStartZ), ground(halfW, deckStartZ))
   const deckY = Math.max(entryY + d.f(6.2, 7.8), midGround + 5.0)
   const rise = deckY - entryY
+  const span = deckStartZ - entryZ
 
-  const rampSamples: RampSample[] = [
-    { z: entryZ, y: entryY },
-    { z: entryZ + 6.5, y: entryY + rise * 0.20 },
-    { z: entryZ + 14.5, y: entryY + rise * 0.62 },
-    { z: deckStartZ, y: deckY },
-  ]
-  addRampDeck(b, C, ground, rampSamples, 0, halfW, 1.45, {
+  // Smooth C2 ascent from 0 deg at ground entry to 0 deg flush onto the hex sky deck.
+  const easeIn = 0.32
+  const easeOut = 0.32
+  const us = bridgeCurveUs(easeIn, easeOut, 16, 2, 16)
+  const rampSamples: RampSample[] = us.map(u => ({
+    z: entryZ + span * u,
+    y: entryY + rise * smoothBridgeCurve(u, easeIn, easeOut),
+  }))
+  addRampDeck(b, C, ground, rampSamples, 0, halfW, 1.35, {
     openUnder: false,
-    curbStartIdx: 1,
+    curbStartIdx: 0,
     curbEndIdx: rampSamples.length - 1,
-    curbHeight: 0.4,
+    curbHeight: 0.42,
+    funnelStart: true,
+    taperEnd: true,
+    funnelFlare: 1.65,
+    funnelLen: 5.8,
     inlayGlow: 0.72,
   })
 
@@ -509,27 +681,32 @@ function buildSplitKickers(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: 
   const riseH = d.f(5.0, 6.2)
 
   // Left lane launches +Z; right lane launches -Z.
+  const kickerSegs = 24
   for (const lane of [-1, 1] as const) {
     const cx = lane * laneOffX
     const dir = lane < 0 ? 1 : -1
     const z0 = zBack * dir
-    const z1 = (zBack + 4.8) * dir
-    const z2 = (zBack + 10.2) * dir
     const z3 = zLip * dir
-    const g0 = Math.min(ground(cx - halfW, z0), ground(cx, z0), ground(cx + halfW, z0)) - 0.55
+    const g0 = Math.min(ground(cx - halfW, z0), ground(cx, z0), ground(cx + halfW, z0)) - 0.08
     const topY = Math.max(g0 + riseH, ground(cx, z3) + 4.2)
     const rise = topY - g0
-    const ordered: RampSample[] = [
-      { z: z0, y: g0 },
-      { z: z1, y: g0 + rise * 0.20 },
-      { z: z2, y: g0 + rise * 0.56 },
-      { z: z3, y: topY },
-    ]
+    const ordered: RampSample[] = Array.from({ length: kickerSegs + 1 }, (_, i) => {
+      const u = i / kickerSegs
+      // Smooth concave kicker: 0 deg tangent at entry, ~1.45x launch lip slope, <= 3 deg steps.
+      const h = u * u * (1.55 - 0.55 * u)
+      return { z: z0 + (z3 - z0) * u, y: g0 + rise * h }
+    })
     if (dir < 0) ordered.reverse()
     addRampDeck(b, C, ground, ordered, cx, halfW, 1.35, {
-      curbStartIdx: dir > 0 ? 1 : 0,
-      curbEndIdx: dir > 0 ? 3 : 2,
-      curbHeight: 0.36,
+      curbStartIdx: 0,
+      curbEndIdx: ordered.length - 1,
+      curbHeight: 0.38,
+      funnelStart: dir > 0,
+      funnelEnd: dir < 0,
+      taperStart: dir < 0,
+      taperEnd: dir > 0,
+      funnelFlare: 1.05,
+      funnelLen: 5.4,
       inlayGlow: 0.72,
     })
   }

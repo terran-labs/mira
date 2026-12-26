@@ -13,7 +13,7 @@
  */
 import { longFrames } from '../../core/longFrames'
 import { drain, type SliceStep } from '../../core/sliced'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import { realHoleState } from './caves/realHoles'
 import type { TerrainData } from './generate'
 
@@ -116,7 +116,7 @@ export function createTerrainCollider(
       buildHeightfieldDesc(data, COLLIDER_MARGIN, sx, sz, true).setTranslation(sx * data.cell, 0, sz * data.cell),
     )
     collider.clearShapeCache()
-    return collider
+    return markTerrainFloor(collider)
   } finally {
     longFrames.end('terrain.collider.create', spanStart)
   }
@@ -138,7 +138,7 @@ export function createGridCollider(
     buildHeightfieldDesc(data, COLLIDER_MARGIN, sx, sz, false, heights).setTranslation(sx * data.cell, 0, sz * data.cell).setFriction(friction),
   )
   collider.clearShapeCache()
-  return collider
+  return markTerrainFloor(collider)
 }
 
 /** Cells per side of one canonical collider chunk when real terrain openings are active (caves/realHoles.ts). */
@@ -272,7 +272,7 @@ function createChunkCollider(
       .setTranslation(tx, 0, tz)
     const collider = world.createCollider(desc)
     collider.clearShapeCache()
-    return collider
+    return markTerrainFloor(collider)
   }
   const desc = RAPIER.ColliderDesc.trimesh(
     spec.trimesh.verts, spec.trimesh.idx, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
@@ -280,7 +280,7 @@ function createChunkCollider(
     .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
     .setFriction(1)
     .setTranslation(tx, 0, tz)
-  return world.createCollider(desc)
+  return markTerrainFloor(world.createCollider(desc))
 }
 
 function tileKey(tileX: number, tileZ: number): number {

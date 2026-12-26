@@ -28,16 +28,17 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, property, renderGroup, roughness, select, smoothstep, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
+  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, metalness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, property, renderGroup, roughness, select, smoothstep, specularColor, specularColorBlended, specularF90, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegRootBlend, vegSeat } from '../../../shared/previewParams'
 import { dimGainHere, dimMinimumLight, dimReflectance } from '../sky/dimLightNodes'
 import { outdoorMinimum } from './alpineCliffs/surface'
-import { skyAccessLight } from './caves/skyAccessNodes'
-import type { GroundReader } from './clipmapField'
-import type { FootLayers, TerrainMaterial } from './material'
+import { nightIblLevelU, skyAccessLight } from './caves/skyAccessNodes'
+import { FootColour, type FootGround } from './footColour'
+import type { FootLayers } from './material'
+import { withPoolHeadlight } from '../../vehicles/effects/poolLight'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -659,6 +660,27 @@ function tipDirect(tip: N, lightDirection: N, lightColor: N): N {
 }
 
 /**
+ * Add the player's active fallback headlight pool (when real SpotLights are off on phone
+ * Low/Medium/High and desktop Low/Medium) using the exact same Lambert + wrapped tip lighting
+ * as a real HeadlightSpot (#1179). Uniform-guarded to skip 100% by day and on desktop High/Ultra.
+ */
+function addPoolHeadlightToPlant(tip: N, builder: THREE.NodeBuilder): void {
+  const { reflectedLight } = (builder as unknown as { context: { reflectedLight: { directDiffuse: N } } }).context
+  withPoolHeadlight((lightDir, lightCol) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      reflectedLight.directDiffuse.addAssign(mattePlantDirectF16({
+        tip, backStrength: blendU.w, nView: normalView, lightDir,
+        lightCol, diffRgb: diffuseColor.rgb, viewDir: positionViewDirection,
+      }))
+      return
+    }
+    const lambert = normalView.dot(lightDir).clamp().mul(lightCol).mul(diffuseColor.rgb).mul(1 / Math.PI)
+    reflectedLight.directDiffuse.addAssign(lambert.add(tipDirect(tip, lightDir, lightCol)))
+  })
+}
+
+/**
  * The standard lighting, plus what a thin leaf does with a direct light (the sun, a moon, a
  * headlight): toward its tip it catches light the ground's normal turns away from, and glows
  * when the light is behind it. `tip` is 0 at the root and 1 at the tip, so a root is lit
@@ -672,6 +694,11 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
     super.direct(input, builder)
     const { lightDirection, lightColor, reflectedLight } = input
     reflectedLight.directDiffuse.addAssign(tipDirect(this.tip, lightDirection, lightColor))
+  }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    addPoolHeadlightToPlant(this.tip, builder)
   }
 }
 
@@ -701,6 +728,7 @@ export class MattePlantLighting extends THREE.LightingModel {
   override indirect(builder: THREE.NodeBuilder): void {
     const { irradiance, iblIrradiance, reflectedLight } = (builder as unknown as { context: { irradiance: N; iblIrradiance: N; reflectedLight: N } }).context
     reflectedLight.indirectDiffuse.addAssign(irradiance.add(iblIrradiance).mul(diffuseColor.rgb).mul(1 / Math.PI))
+    addPoolHeadlightToPlant(this.tip, builder)
   }
 }
 
@@ -728,7 +756,7 @@ class EnvironmentIrradiance extends THREE.EnvironmentNode {
       this.updateBeforeType = env.isMaterialReferenceNode ? 'object' : 'render'
       env = pmrem
     }
-    const irradiance = env.context({ getUV: () => normalWorld, getTextureLevel: () => float(1) }).mul(Math.PI).mul(materialEnvIntensity)
+    const irradiance = env.context({ getUV: () => normalWorld, getTextureLevel: () => float(1) }).mul(Math.PI).mul(materialEnvIntensity).mul(nightIblLevelU)
     const context = (builder as unknown as { context: { iblIrradiance: N; radiance: N } }).context
     const sample: N = isolate(irradiance)
     context.iblIrradiance.addAssign(sample)
@@ -743,12 +771,48 @@ export function usePlantLighting(material: THREE.MeshStandardNodeMaterial, tip: 
 }
 
 /**
- * The lighting above with one sample of the environment instead of two: exact for a plant at
- * roughness 1 (see EnvironmentIrradiance), and within 1/255 where a root shows soil at about 0.9.
+ * Roughness band over which porous matte dielectric world materials (dry cliffs, rock, soil, turf,
+ * basalt, bark, foliage) taper their dielectric Fresnel specular (`F0 = 0.04`, `F90 = 1.0`) to 0
+ * (#1322, #1035). Smooth/wet/icy/glassy/crystalline surfaces (`roughness <= MATTE_SPECULAR_FROM`,
+ * including wet shores `0.14..0.26`, glacial ice `0.18..0.34`, wet boulders `0.42`, obsidian glass
+ * `0.11..0.45`, and cavern crystals `0.06..0.28`) keep 100% reflection; dry matte rock and ground
+ * (`roughness >= MATTE_SPECULAR_TO`, e.g. Alpine PBR cliffs `0.72..0.96`, outcrops `0.84`, turf
+ * `0.80..0.96`) drop untinted white-silver grazing Fresnel to 0 while metallic surfaces stay intact.
+ */
+export const MATTE_SPECULAR_FROM = 0.45
+export const MATTE_SPECULAR_TO = 0.72
+
+/** Pure CPU mirror of the porous-matte dielectric specular weight in `useMatteDielectricSpecular` (#1322). */
+export function matteDielectricSpecular(r: number): number {
+  if (!Number.isFinite(r)) return 0
+  const t = clamp01((r - MATTE_SPECULAR_FROM) / (MATTE_SPECULAR_TO - MATTE_SPECULAR_FROM))
+  return 1 - t * t * (3 - 2 * t)
+}
+
+/**
+ * Attenuate dielectric `specularColor` and grazing `specularF90` on matte roughness pixels using
+ * Three.js's canonical `KHR_materials_specular` setup formula, preserving metallic reflectance and
+ * leaving `setupLightingModel` untouched so `TerminatorSunLightNode`'s standard-direct path and
+ * snow subsurface lighting stay intact (#1322).
+ */
+export function useMatteDielectricSpecular(material: THREE.MeshStandardNodeMaterial): void {
+  if ((material as { isMeshPhysicalNodeMaterial?: boolean }).isMeshPhysicalNodeMaterial) return
+  material.setupSpecular = function (this: THREE.MeshStandardNodeMaterial) {
+    const dielectricSpec = float(1).sub(smoothstep(MATTE_SPECULAR_FROM, MATTE_SPECULAR_TO, roughness))
+    specularColor.assign(vec3(0.04).mul(dielectricSpec))
+    specularColorBlended.assign(mix(specularColor, diffuseColor.rgb, metalness))
+    specularF90.assign(mix(dielectricSpec, float(1), metalness))
+  }
+}
+
+/**
+ * The lighting above with one sample of the environment instead of two: irradiance only and matte
+ * dielectric specular damping so grass blades never take white grazing sky Fresnel (#762, #1322).
  */
 export function useRoughPlantLighting(material: THREE.MeshStandardNodeMaterial, tip: N): void {
   material.setupLightingModel = () => new PlantLighting(tip)
-  plantEnvironment(material, true)
+  plantEnvironment(material, false)
+  useMatteDielectricSpecular(material)
 }
 
 /** The material's environment (its own or the scene's) as EnvironmentIrradiance. */
@@ -761,10 +825,11 @@ function plantEnvironment(material: THREE.MeshStandardNodeMaterial, reflection: 
 
 /**
  * Adaptive single-sample prefiltered environment lookup for mixed-roughness world materials
- * (terrain, stone, rock, architecture): always takes the irradiance cubemap sample once, and
- * skips the second specular PMREM lookup plus reflection/world-matrix transform on matte pixels
- * (`roughness >= threshold`), while keeping exact Three.js specular PMREM reflections on wet,
- * snowy, metallic, paved, or polished surfaces (`roughness < threshold`).
+ * (terrain, stone, rock, architecture): always takes the irradiance cubemap sample once, skips
+ * specular PMREM `radiance` completely on matte dielectric pixels (`roughness >= MATTE_SPECULAR_TO`)
+ * so twilight/night sky reflections never wash dark rock, cliffs, or turf silver-grey (#1322), and
+ * keeps full Three.js specular PMREM reflections on wet shores, ice, obsidian glass, crystals, and
+ * metals.
  */
 class AdaptiveRoughEnvironment extends THREE.EnvironmentNode {
   constructor(envNode: N, private readonly threshold = 0.84) { super(envNode) }
@@ -781,19 +846,24 @@ class AdaptiveRoughEnvironment extends THREE.EnvironmentNode {
       env = pmrem
     }
     const irradianceBase: N = isolate(
-      env.context({ getUV: () => normalWorld, getTextureLevel: () => float(1) }).mul(materialEnvIntensity),
+      env.context({ getUV: () => normalWorld, getTextureLevel: () => float(1) }).mul(materialEnvIntensity).mul(nightIblLevelU),
     )
     const context = (builder as unknown as { context: { iblIrradiance: N; radiance: N } }).context
     context.iblIrradiance.addAssign(irradianceBase.mul(Math.PI))
+    const specWeight = mix(float(1).sub(smoothstep(MATTE_SPECULAR_FROM, MATTE_SPECULAR_TO, roughness)), float(1), metalness)
     const radiance = Fn(() => {
-      const out = vec3(irradianceBase).toVar()
-      If(roughness.lessThan(this.threshold), () => {
-        const r = roughness.toVar()
-        const r2 = r.mul(r)
-        const r4 = r2.mul(r2)
-        const refl = positionViewDirection.negate().reflect(normalView)
-        const uv = mix(refl, normalView, r4).normalize().transformDirection(cameraWorldMatrix)
-        out.assign(env.context({ getUV: () => uv, getTextureLevel: () => r }).mul(materialEnvIntensity))
+      const out = vec3(0).toVar()
+      If(specWeight.greaterThan(0.001), () => {
+        If(roughness.lessThan(this.threshold), () => {
+          const r = roughness.toVar()
+          const r2 = r.mul(r)
+          const r4 = r2.mul(r2)
+          const refl = positionViewDirection.negate().reflect(normalView)
+          const uv = mix(refl, normalView, r4).normalize().transformDirection(cameraWorldMatrix)
+          out.assign(env.context({ getUV: () => uv, getTextureLevel: () => r }).mul(materialEnvIntensity))
+        }).Else(() => {
+          out.assign(irradianceBase)
+        })
       })
       return out
     })()
@@ -804,30 +874,35 @@ class AdaptiveRoughEnvironment extends THREE.EnvironmentNode {
 
 /**
  * Single-sample prefiltered environment lookup for matte materials (roughness >= 0.85):
- * reuses the irradiance cubemap sample for diffuse reflection, halving PMREM fetches and
- * skipping world-space reflection transforms within 1/255 of the two-sample path.
+ * feeds diffuse irradiance without grazing sky specular reflection (#1322), halving PMREM fetches
+ * and keeping matte bark, pebbles, ferns, and fur free of silver Fresnel washout.
  */
 export function useRoughEnvironment(material: THREE.MeshStandardNodeMaterial): void {
-  plantEnvironment(material, true)
+  plantEnvironment(material, false)
+  useMatteDielectricSpecular(material)
 }
 
 /**
- * Adaptive PMREM environment lookup: reuses irradiance on matte pixels (`roughness >= threshold`)
- * and runs the full specular PMREM lookup only where `roughness < threshold`.
+ * Adaptive PMREM environment lookup: skips specular PMREM `radiance` on matte dielectric pixels
+ * (`roughness >= MATTE_SPECULAR_TO`), runs full specular PMREM lookup on glossy/wet/icy/metallic
+ * surfaces, and tapers dielectric Fresnel specular smoothly over `MATTE_SPECULAR_FROM..MATTE_SPECULAR_TO`
+ * (#1322).
  */
 export function useAdaptiveRoughEnvironment(material: THREE.MeshStandardNodeMaterial, threshold = 0.84): void {
   material.setupEnvironment = function (this: THREE.MeshStandardNodeMaterial, builder: THREE.NodeBuilder) {
     const env = this.envNode ?? (builder as unknown as { environmentNode?: N }).environmentNode ?? null
     return env ? new AdaptiveRoughEnvironment(env, threshold) : null
   } as THREE.MeshStandardNodeMaterial['setupEnvironment']
+  useMatteDielectricSpecular(material)
 }
 
 /**
  * The sky's irradiance at the normal and no reflection: for foliage whose normals are baked to
- * face out of a crown, where a reflection turns every sky-facing spray grey (issue 762).
+ * face out of a crown, where a reflection turns every sky-facing spray grey (issue 762, #1322).
  */
 export function usePlantIrradiance(material: THREE.MeshStandardNodeMaterial): void {
   plantEnvironment(material, false)
+  useMatteDielectricSpecular(material)
 }
 
 /** Give a plant material pure matte diffuse lighting (MattePlantLighting) for mobile GPUs. */
@@ -872,13 +947,16 @@ export const bedShareNode = (height: N, band: number): N => Fn(() => {
 // Trunks, root flares and the bases of large plants (#1067)
 // ---------------------------------------------------------------------------------------
 
-/** What a foot asks for the ground: where it is and how it leans, and what it is painted there. */
-export interface FootGround { reader: GroundReader; look: Pick<TerrainMaterial, 'footGround'> }
-
+export type { FootGround } from './footColour'
 let footGround: FootGround | null = null
+const footColours = new Map<string, FootColour>()
 
 /** The terrain whose ground plants take from here on. Set before its plants are made; labs and tests have none. */
-export function setFootGround(ground: FootGround | null): void { footGround = ground }
+export function setFootGround(ground: FootGround | null): void {
+  for (const field of footColours.values()) field.dispose()
+  footColours.clear()
+  footGround = ground
+}
 export function currentFootGround(): FootGround | null { return footGround }
 
 /** x: 1 while plants blend into the ground, y: how high its colour reaches up a trunk (metres), z: how dark the join is, nothing by night. */
@@ -906,6 +984,12 @@ const FOOT_SHADE = 0.25
 const FOOT_ROUGH = 0.9
 /** What a leaf that touches the ground takes of a trunk's climb: about 3 cm. */
 const FOOT_LEAF = 0.12
+/**
+ * A broad flat foot (`FootOptions.skirt`), as shares of `terrain.vegFootHeight`, from the look accepted for the
+ * Mire's lobed plants (#568): all ground to `full`; the ground's light turned into the plant's own round by `round`;
+ * the crease shaded from `full`, deepest at `crease` and gone by `clear`. None at the rim, or the rim would show.
+ */
+const SKIRT = { full: 0.16, round: 2.2, crease: 0.8, clear: 3.2, shade: 1.2 }
 /** How fast a bough gets its bark back past `FootOptions.trunk`: this many metres of height for each metre out. */
 const BOUGH_LIFT = 3
 
@@ -921,6 +1005,12 @@ export interface FootOptions {
    * in the shape's own frame). Wood further out is a bough passing over the ground and keeps its bark.
    */
   trunk?: N
+  /**
+   * For a foot that spreads out flat over the ground, wider than a trunk's flare. A trunk meets the ground at an angle
+   * and shows where it ends; a rim lying nearly level reads as a patch laid on the ground if it is shaded where they
+   * meet. Every height is then the setting's own, whatever the foot's width.
+   */
+  skirt?: boolean
   /** For plants of several kinds in one material: true at a vertex whose kind takes its foot from the ground. The others keep their own colour and light down to the root. */
   takes?: N
 }
@@ -943,7 +1033,7 @@ const footGlow: N = property('float', 'FootGlow')
  * ice was beige by day beside blue shade, and black at night. Soil lies a little higher in the grooves than on the
  * ribs, and the ground's colour is darker right at the join, as where any two things touch.
  *
- * The ground is worked out per vertex and only for vertices at the foot; a pixel pays one mix. A vertex
+ * Only vertices at the foot read the shared ground colour. A pixel pays one mix. A vertex
  * higher up has no ground to give, so what the foot's vertices found is carried weighted by whether they
  * found it and divided back per pixel: a triangle from the foot to a ring far up the trunk still holds
  * the foot's own colour, not a fade to black.
@@ -963,9 +1053,13 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const from = footGround
   const m = material as N
   if (!from || m.rootedIn) return
-  const { layers, reach = 1, wood, trunk, takes } = options
+  const { layers, reach = 1, wood, trunk, takes, skirt = false } = options
+  const full = skirt ? SKIRT.full : FOOT_FULL, ribbed = skirt ? 0 : FOOT_RIBS, round = skirt ? SKIRT.round : 1
   // An own property, so two materials that differ only here never share a compiled shader.
-  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ? 'trunk' : ''}:${takes ? 'some' : ''}`
+  const key = Object.keys(layers).sort().join('+')
+  m.rootedIn = `${key}:${reach}:${trunk ? 'trunk' : ''}:${takes ? 'some' : ''}:${skirt ? 'skirt' : ''}`
+  const colour = footColours.get(key) ?? new FootColour(from, layers)
+  footColours.set(key, colour)
   /** The ground's colour, and its weight: 1 where a vertex found it and 0 elsewhere. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
@@ -986,10 +1080,10 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     skyAt.assign(0)
     const radius = positionGeometry.xz.length().toVar()
     // By the trunk's width, never the plant's height: 0.6 of the setting on a stem, 1.6 on a wide root flare.
-    const thick = radius.mul(2).add(0.5).clamp(0.6, 1.6)
+    const thick = skirt ? float(1) : radius.mul(2).add(0.5).clamp(0.6, 1.6)
     const climb = footU.y.mul(reach).mul(wood ? mix(float(FOOT_LEAF), thick, float(wood).clamp(0, 1)) : thick).toVar()
     // Up the crown the shape's own height will do: it only says the bark there is far above the ground.
-    up.assign(positionGeometry.y.max(climb.mul(2)).div(climb))
+    up.assign(positionGeometry.y.max(climb.mul(skirt ? 4 : 2)).div(climb))
     // A crown's vertices stop here: nothing far up the shape can touch the ground.
     const near = footU.x.greaterThan(0.5).and(positionGeometry.y.lessThan(footU.y.mul(4).add(1.5)))
     If(takes ? near.and(takes) : near, () => {
@@ -997,9 +1091,10 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       // With no atlas to read, the ground is taken to pass through the plant's own foot.
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
       const lift = at.y.sub(floor)
-      up.assign((trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb))
-      If(up.lessThan(1 + FOOT_RIBS), () => {
-        seen.assign(vec4(from.look.footGround(vec3(at.x, floor, at.z), ground, layers), 1))
+      const height = (trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb)
+      up.assign(mix(height, height.max(skirt ? 4 : 2), colour.distant(at.xz)))
+      If(up.lessThan(skirt ? SKIRT.round : 1 + FOOT_RIBS), () => {
+        seen.assign(vec4(colour.sample(at.xz), 1))
         lean.assign(footLean(ground.normal))
         skyAt.assign(ground.occlusion)
       })
@@ -1009,14 +1104,14 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
 
   // The light's share: from the climb alone, as three may ask for the normal before the bark's colour is there to read.
   // A new node each time: three works a shared one out once, inside the first branch that asks.
-  const turned = (): N => smoothstep(FOOT_FULL, 1, up)
+  const turned = (to = round): N => smoothstep(full, to, up)
   // Bark with a night fill of its own leaves the foot to the one below (`fillBarkToGround`).
-  m.footOwn = turned
+  m.footOwn = () => turned()
   m.setupNormal = function rootedNormal(this: N, builder: unknown) {
     const bark = vec3(Object.getPrototypeOf(this).setupNormal.call(this, builder))
     return Fn(() => {
       const out = bark.toVar()
-      If(seen.w.greaterThan(1e-4).and(up.lessThan(1)), () => {
+      If(seen.w.greaterThan(1e-4).and(up.lessThan(round)), () => {
         const above = cameraViewMatrix.mul(vec4(footTowardU.mul(lean.div(seen.w)).add(vec3(0, 1, 0)).normalize(), 0)).xyz
         // The sliver keeps bark that faces straight down from cancelling it half way.
         out.assign(mix(above, out, turned()).add(vec3(0, 0, 1e-5)).normalize())
@@ -1031,17 +1126,21 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     If(seen.w.greaterThan(1e-4), () => {
       // The bark's own tone says where it is a groove and where a rib. A mean bark is about 0.35 on this scale.
       const ribs = diffuseColor.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).sqrt().sub(0.35).mul(5).clamp(-1, 1)
-      const own = smoothstep(FOOT_FULL, 1, up.add(ribs.mul(FOOT_RIBS)))
-      const shade = smoothstep(0, 1, up).oneMinus().mul(footU.z).oneMinus()
+      const own = smoothstep(full, 1, up.add(ribs.mul(ribbed)))
+      const shade = skirt ? float(1) : smoothstep(0, 1, up).oneMinus().mul(footU.z).oneMinus()
       // Mixed as the eye sees brightness, near enough. Mixed as light, pale ground on dark bark stays pale to the
       // top of the climb and stops there: a sock.
       const blend = mix(seen.xyz.div(seen.w).mul(shade).sqrt(), diffuseColor.rgb.max(0).sqrt(), own).toVar('footBlend')
       diffuseColor.assign(vec4(blend.mul(blend), diffuseColor.a))
     })
+    if (skirt) {
+      const crease = smoothstep(SKIRT.full, SKIRT.crease, up).mul(smoothstep(SKIRT.crease, SKIRT.clear, up).oneMinus())
+      diffuseColor.rgb.mulAssign(crease.mul(footU.z.mul(SKIRT.shade)).oneMinus())
+    }
   }
   // Round the finished light and not in the lighting model, which the shadows compare with three's own (terminatorNodes.ts).
   m.setupLighting = function rootedLighting(this: N, builder: unknown) {
-    const onFoot = (): N => seen.w.greaterThan(1e-4).and(up.lessThan(1))
+    const onFoot = (): N => seen.w.greaterThan(1e-4).and(up.lessThan(round))
     // Ground takes half of the dim-light rule and a plant all of it (dimLight.ts). Every light the rule reaches is
     // multiplied by this one number, so the foot sets it to its ground's before they fall: whatever cuts or tints
     // that light, a hill's shade or a low sun, does the same to both.
@@ -1064,7 +1163,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   /** The sky's light the foot gets: its ground's, which a cliff beside it can halve. */
   const open = (): N => select(seen.w.greaterThan(1e-4), mix(sky.div(seen.w.max(1e-4)), float(1), turned()), float(1))
   m.aoNode = m.aoNode ? open().mul(m.aoNode) : open()
-  m.roughnessNode = mix(FOOT_ROUGH, float(m.roughnessNode ?? materialRoughness), turned())
+  m.roughnessNode = mix(FOOT_ROUGH, float(m.roughnessNode ?? materialRoughness), turned(1))
   if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(footGlow)
   m.needsUpdate = true
 }

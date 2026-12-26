@@ -226,6 +226,8 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
     24
   )
   addShoulders?.(p)
+  // Inner rim barrel: x runs +w*0.8 -> face (-w*0.8), so dx < 0 gives radially inward normals
+  // visible from both the outboard spoke dish and inboard under-body angles (#1280).
   spin(
     p,
     'wheel',
@@ -237,15 +239,20 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
     [24, 12, 24],
     0,
     0,
-    true
+    false
   )
+  // Closed solid hub backing dish: outboard face (-X, visible through spokes) and inboard back
+  // face (+X, visible from under-body angles) seated cleanly inside the inner rim barrel (#1280).
   spin(
     p,
     'matte',
     [
-      [rim - 0.03, face + 0.05],
+      [0, face + 0.055],
       [0.095, face + 0.1],
-      [0, face + 0.055]
+      [rim - 0.028, face + 0.05],
+      [rim - 0.026, face + 0.082],
+      [0.095, face + 0.128],
+      [0, face + 0.088]
     ],
     12
   )

@@ -37,12 +37,17 @@ import { seaLevel } from '../seaLevel'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { lavaSurfaceAt } from './lava'
 import { hash2, subSeed } from './noise'
-import { DANCE_WINDOW_S, buildCrabRoute, danceAt, danceFloor, dancePose, walkPlan, type CrabPlanPoint, type CrabRoute } from './crabPlan'
+import {
+  CRAB_RADIUS, DANCE_WINDOW_S, FOLLOW_RATE, buildCrabRoute, crabPlace, danceAt, danceFloor, dancePose, limitCrabLead, walkPlan,
+  type CrabPlanPoint, type CrabRoute,
+} from './crabPlan'
 import { CRAB_FAR, CRAB_NEAR, crabShape, type CrabDetail } from './crabShape'
 import { nightVisNode } from './bioGlow'
 import { ScorchMarks } from '../../gear/impact/ScorchMarks'
+import { warmGear } from '../../gear/warm'
 import { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { seaFrozen } from './seaIce'
@@ -244,13 +249,17 @@ export function buildSpaceCrabColonies(
   sea: number,
   seaKind: number,
   maxCrabs: number = MAX_SPACE_CRABS,
+  frozen = false,
 ): SpaceCrabColonies {
   const none: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
+  const ctx = resolveBiomeContext({ settings: data.settings, sea, seaKind, seaFrozen: frozen })
   if (
+    !isFeaturePermitted(ctx, 'fauna:space-crabs') ||
     !hasMarineEcosystem(data) ||
     data.settings.dry > 0 ||
     hasMarsOceans(data.settings) ||
     seaKind !== 1 ||
+    frozen ||
     !Number.isFinite(sea) ||
     maxCrabs <= 0
   ) {
@@ -363,6 +372,12 @@ export function buildSpaceCrabColonies(
     }
   }
 
+  // Use the complete cast, including neighbours outside the camera's range or quality cap.
+  for (const home of out) {
+    const route = routes[home.colony!]
+    route.places ??= []
+    route.places.push(crabPlace(route, home, out, size))
+  }
   return { seeds: out, routes, colonySeeds, members }
 }
 
@@ -601,7 +616,7 @@ export function stepSpaceCrabAgent(
     const px = size > 0 ? nearestImage(plan.x, agent.x, size) : plan.x
     const pz = size > 0 ? nearestImage(plan.z, agent.z, size) : plan.z
     const dx = px - agent.x, dz = pz - agent.z
-    const wantX = plan.vx + dx * 1.5, wantZ = plan.vz + dz * 1.5
+    const wantX = plan.vx + dx * FOLLOW_RATE, wantZ = plan.vz + dz * FOLLOW_RATE
     const want = Math.min(CRAB_CATCH_UP_SPEED, Math.hypot(wantX, wantZ))
     // In a dance the claws pump on the shared beat; on a walk they rest.
     const clawTarget = plan.dance > 0.01 ? plan.dance * (0.3 + 0.45 * (1 - plan.beat) * (1 - plan.beat)) : 0
@@ -920,6 +935,7 @@ export class SpaceCrabs implements System {
   private readonly near: CrabBatch
   private readonly far: CrabBatch
   private readonly marks = new ScorchMarks({ dark: worldCrabBurrowMark, name: 'crab burrow' })
+  private readonly unwarm: () => void
   private readonly unregisterPrepassSkip: (() => void)[] = []
   private readonly unsubscribeTerrain: (() => void) | undefined
   private readonly unsubscribeParam: () => void
@@ -952,6 +968,7 @@ export class SpaceCrabs implements System {
   private floors: ({ window: number; ok: boolean; x: number; z: number } | undefined)[] = []
   private colonies: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
   private builtSeaKind = -1
+  private builtSeaFrozen = false
   private builtEnabled = -1
   /** The crabs' own time, used until the room's clock is shared, and the burrow marks' clock. */
   private ownTime = 0
@@ -983,6 +1000,9 @@ export class SpaceCrabs implements System {
     // `ScorchMarks` already attaches `marks.beyond` as a child of `marks.mesh` via `attachWaterHalf`.
     // Adding only `marks.mesh` keeps `marks.beyond` parented cleanly so hiding `marks.mesh` hides both.
     game.scene.add(this.marks.mesh)
+    // Pre-warm both water halves behind the loading and quality veils so the first mid-play burrow
+    // never compiles the `crab burrow` shader or its `fx-beyond-water` pipeline during play (#1203).
+    this.unwarm = warmGear(game, [], undefined, () => [this.marks.mesh])
 
     this.groundQuery = {
       size: terrain.data?.size ?? terrain.size ?? 2048,
@@ -1001,7 +1021,7 @@ export class SpaceCrabs implements System {
       const agents = this.agents
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i]
-        const r = 0.45 * a.scale
+        const r = CRAB_RADIUS * a.scale
         if (bounded) {
           const wx = wrap > 0 ? nearestImage(a.x, refX, wrap) : a.x
           const wz = wrap > 0 ? nearestImage(a.z, refZ, wrap) : a.z
@@ -1029,15 +1049,17 @@ export class SpaceCrabs implements System {
     const data = this.terrain.data
     const sea = seaLevel()
     const seaKind = Math.round(worldSeaKind.value)
+    const frozen = seaFrozen()
     const enabled = worldSpaceCrabs.value > 0.5 ? 1 : 0
     this.builtSeaKind = seaKind
+    this.builtSeaFrozen = frozen
     this.builtEnabled = enabled
     this.near.geometry.instanceCount = 0
     this.far.geometry.instanceCount = 0
     // Expire any previous world's burrow marks immediately so old beach dents never appear on a new planet.
     this.ownTime += CRAB_MARK_LIFE_S + 1
     this.marks.update(this.ownTime)
-    if (!data || !enabled) {
+    if (!data || !enabled || frozen) {
       this.agents = []
       this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
       this.memberSeeds = []
@@ -1051,7 +1073,7 @@ export class SpaceCrabs implements System {
     // The colour the owner was shown and liked ("super cute") was the palette's linear colour squared: the
     // first material applied it twice by accident. Kept on purpose, applied once.
     for (let i = 0; i < 3; i++) { const c = pal[i % pal.length]; this.palette[i].set(c.r * c.r, c.g * c.g, c.b * c.b) }
-    this.colonies = buildSpaceCrabColonies(data, sea, seaKind, MAX_SPACE_CRABS)
+    this.colonies = buildSpaceCrabColonies(data, sea, seaKind, MAX_SPACE_CRABS, frozen)
     this.agents = createSpaceCrabAgents(this.colonies.seeds, look)
     // Each colony's members' seeds in member order, for the dance floor.
     this.memberSeeds = this.colonies.members.map(() => [])
@@ -1081,18 +1103,19 @@ export class SpaceCrabs implements System {
       this.floors[c] = floor
     }
     if (dance && dance.share > 0 && floor?.ok) {
-      const h = route.home, n = route.xs.length
-      const i0 = Math.max(0, h - 1), i1 = Math.min(n - 1, h + 1)
-      let tx = route.xs[i1] - route.xs[i0], tz = route.zs[i1] - route.zs[i0]
-      const tl = Math.hypot(tx, tz) || 1
-      tx /= tl; tz /= tl
+      // The seaward normal gives a full dance floor even on a one-point route.
+      const sx = route.seaX[route.home], sz = route.seaZ[route.home]
+      const place = route.places?.[a.member]
       const d = this.dancer
-      dancePose(dance.figure, a.member, members, dance.into, floor.x, floor.z, tx, tz, route.seaX[h], route.seaZ[h], d)
+      dancePose(dance.figure, place?.slot ?? a.member, members, dance.into, floor.x, floor.z, sz, -sx, sx, sz, d, place)
+      // The figure holds its first pose while the dancers gather.
+      if (dance.into === 0) d.vx = d.vz = 0
       const s = dance.share
       p.x += (d.x - p.x) * s; p.z += (d.z - p.z) * s
       p.vx += (d.vx - p.vx) * s; p.vz += (d.vz - p.vz) * s
       p.dance = s; p.figure = d.figure; p.beat = d.beat; p.danceYaw = d.danceYaw
     }
+    limitCrabLead(route, a.member, p)
     return p
   }
 
@@ -1109,8 +1132,9 @@ export class SpaceCrabs implements System {
   update(dt: number): void {
     if (this.game.isPaused) return
     const seaKind = Math.round(worldSeaKind.value)
+    const frozen = seaFrozen()
     const enabled = worldSpaceCrabs.value > 0.5 ? 1 : 0
-    if (seaKind !== this.builtSeaKind || enabled !== this.builtEnabled) this.rebuild()
+    if (seaKind !== this.builtSeaKind || frozen !== this.builtSeaFrozen || enabled !== this.builtEnabled) this.rebuild()
 
     const level = levelNumber(qualityLevel.value)
     const cap = QUALITY_CAPS[level] ?? 0
@@ -1213,6 +1237,7 @@ export class SpaceCrabs implements System {
       this.game.scene.remove(mesh)
       mesh.geometry.dispose()
     }
+    this.unwarm()
     this.marks.dispose()
     this.material.dispose()
     this.agents = []

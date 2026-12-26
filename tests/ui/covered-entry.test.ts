@@ -1377,3 +1377,63 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
   expect(idxFar).toBeGreaterThan(idxNear)
   expect(idxCpu).toBeGreaterThan(idxFar)
 })
+
+it('skips full-fleet Minimal relief sweep when Minimal shares the base PostChain target (#1252)', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const runCase = async (minimalKey: string) => {
+    const scene = new Scene()
+    const calls: Array<{ level: number; allLooks: boolean }> = []
+    let activeLevel = -1
+    const backend = {
+      device: { queue: { onSubmittedWorkDone: async () => {} } },
+      createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+        promises?.push(Promise.resolve())
+      },
+      draw: vi.fn(),
+    }
+    const postChain = {
+      render: vi.fn(() => { backend.createRenderPipeline({ object: {}, scene, pipeline: {}, geometry: {} }, null) }),
+      coveredVariantKey: (preset: { level: number; shed?: boolean }) =>
+        preset.level === 0 ? minimalKey : preset.level === 1 ? 'base' : `${preset.level}:${preset.shed ? 's' : 'f'}`,
+      warmCovered: async (warm: CoveredWarm, preset: { level: number }) => {
+        activeLevel = preset.level
+        await warm.yieldFrame('Preparing relief')
+        warm.draw()
+      },
+    }
+    const game = Object.assign(Object.create(Game.prototype), {
+      systems: [{
+        drawReliefFleet(allLooks: boolean, submit: (roots: readonly unknown[]) => void) {
+          if (activeLevel >= 0) calls.push({ level: activeLevel, allLooks })
+          submit([])
+        },
+      }],
+      scene,
+      backend: 'webgpu',
+      postChain,
+      quality: {
+        governor: { level: 3, auto: true, levelPinned: false },
+        renderPreset: (level: number) => ({ level, value: () => (level <= 1 ? 0 : 2) }),
+        markVehicleShadingWarmed: vi.fn(),
+      },
+      renderer: {
+        render: vi.fn(),
+        _nodes: { nodeFrame: { frameId: 0 } },
+        backend,
+      },
+    })
+    const run = game.precompile()
+    await vi.runAllTimersAsync()
+    await run
+    return calls.filter(c => c.level === 0)
+  }
+
+  const sharedBase = await runCase('base')
+  expect(sharedBase.length).toBeGreaterThan(0)
+  expect(sharedBase.every(c => c.allLooks === false)).toBe(true)
+
+  const directOff = await runCase('off')
+  expect(directOff.length).toBeGreaterThan(0)
+  expect(directOff.every(c => c.allLooks === true)).toBe(true)
+})

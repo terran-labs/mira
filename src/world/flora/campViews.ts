@@ -4,10 +4,12 @@ import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
 import { campArrivalSlots, MEET_CAMERA_BACK, meetCampApproach } from '../creatures/meet'
 import type { WorldPlant } from '../creatures/plantClearance'
 import { SEA_LEVEL } from '../terrain/generate'
-import { GLACIAL_GROVE, type PlacedGlacialPlant } from '../terrain/glacialFlora/glacialPlacement'
-import { campPlantings, type CampPlanting } from '../terrain/glacialFlora/plantFootprints'
+import { GLACIAL_GROVE, glacialPlantStack, type PlacedGlacialPlant } from '../terrain/glacialFlora/glacialPlacement'
+import { campPlantings, glacialFootprint, type CampPlanting } from '../terrain/glacialFlora/plantFootprints'
+import { stacksClash } from '../terrain/plantSpace'
 import type { HeightSampler } from '../terrain/sampler'
 import { FESTIVE_CAMP_LAYOUT } from '../yetiCamp/celebration'
+import { campClearing } from '../yetiCamp/life/site'
 
 type Point = { x: number; z: number }
 
@@ -59,9 +61,6 @@ function movePatches(site: YetiGathering, sampler: HeightSampler, plants: readon
     const x = wrapDelta(h.x, p.x, size), z = wrapDelta(h.z, p.z, size)
     if (x*x + z*z < 150**2) nearby.push({ x, z, i, r: p.reach })
   }
-  // The longest 2514 outing reaches less than 30 m from the fire. Keep
-  // even the edge of a moved crown beyond the walk and the widest coat.
-  const walkRadius = 32
   const gap = GLACIAL_GROVE.minRadius ** 2
   const moves = new Map<number, PlacedGlacialPlant>()
   const seen = new Set<number>()
@@ -82,13 +81,13 @@ function movePatches(site: YetiGathering, sampler: HeightSampler, plants: readon
     const angle = Math.atan2(site.approach.z, site.approach.x) + side*Math.PI/2
     const others = nearby.filter(p => !patch.includes(p))
     search: for (let ring = 0; ring < 9; ring++) {
-      const radius = Math.max(walkRadius + root.r, d) + ring*4
+      const radius = Math.max(24, d) + ring*4
       for (let step = 0; step < 24; step++) {
         const turn = angle + Math.ceil(step/2) * (step%2 ? -side : side) * Math.PI/12
         const dx = radius*Math.cos(turn) - root.x, dz = radius*Math.sin(turn) - root.z
         if (patch.some(p => {
           const x = p.x + dx, z = p.z + dz
-          return x*x + z*z < (walkRadius + p.r)**2 || blocks(x, z, p.r) ||
+          return x*x + z*z < (16 + p.r)**2 || blocks(x, z, p.r) ||
             others.some(q => (x-q.x)**2 + (z-q.z)**2 < gap)
         })) continue
         const next: PlacedGlacialPlant[] = []
@@ -98,6 +97,11 @@ function movePatches(site: YetiGathering, sampler: HeightSampler, plants: readon
           next.push(plant)
         }
         if (next.length !== patch.length) continue
+        // A gap between sight lines can still be in the buggy's path.
+        // Keep the same clearance for leaves that the original site passed.
+        if (!campClearing(size, next.map(glacialFootprint))(site)) continue
+        const stacks = next.map(glacialPlantStack)
+        if (stacks.some((s, i) => stacks.some((t, j) => j < i && stacksClash(s, t, size)))) continue
         patch.forEach((p, i) => {
           p.x += dx
           p.z += dz
@@ -110,14 +114,17 @@ function movePatches(site: YetiGathering, sampler: HeightSampler, plants: readon
   return moves
 }
 
-// Keep the original survey for repeat entries. Release the candidate checks after use.
-export function clearCampViews(site: YetiGathering, sampler: HeightSampler, plants: readonly WorldPlant[]) {
+// Repeat surveys use the original planting for site selection, then the
+// settled plants for the walks. Release the placement grids after use.
+export function* clearCampViews(site: YetiGathering, sampler: HeightSampler, plants: readonly WorldPlant[]) {
   const layout = campPlantings.get(plants[0])
-  if (!layout?.move || layout.plants.length !== plants.length) return
+  if (!layout || layout.plants.length !== plants.length) return false
+  if (!layout.move) return !!layout.survey
   const blocks = sightLines(site, sampler)
+  yield
   const moves = movePatches(site, sampler, plants, layout.move, blocks)
   layout.move = undefined
-  if (!moves.size) return
+  if (!moves.size) return false
   const survey = plants.slice()
   layout.survey = survey
   for (const [i, p] of moves) {
@@ -127,4 +134,5 @@ export function clearCampViews(site: YetiGathering, sampler: HeightSampler, plan
   }
   layout.changed?.()
   layout.changed = undefined
+  return true
 }

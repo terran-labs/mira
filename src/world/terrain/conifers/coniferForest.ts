@@ -21,7 +21,7 @@ import { geometryFromRaw } from './rawGeometry'
 import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
 import { takePreparedVariants } from './coniferPrep'
 export { CONIFER_VARIANTS, coniferVariant, type ConiferKind, type ConiferVariantDef } from './coniferVariants'
-import { bakeImpostors, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms } from './coniferImpostor'
+import { bakeImpostors, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms, type TwigEdges } from './coniferImpostor'
 
 export const coniferHeroReach = defineParam({
   id: 'trees.coniferHeroReach', label: 'Full detail conifers out to, metres', group: 'Graphics', scope: 'client',
@@ -43,6 +43,11 @@ export const coniferDeepCrowns = defineParam({
 export const coniferImpostorViews = defineParam({
   id: 'trees.coniferImpostorViews', label: 'Views blended per distant conifer', group: 'Graphics', scope: 'client',
   default: 3, min: 2, max: 3, step: 1,
+})
+/** How far the painted sprays break the blocky edge of a distant tree into twigs (#1256). 0 is the plain edge. */
+export const coniferTwigEdges = defineParam({
+  id: 'trees.coniferTwigEdges', label: 'Twigs on distant tree edges', group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 export const coniferMidReach = defineParam({
   id: 'trees.coniferMidReach', label: 'Mesh conifers out to, metres (impostors beyond)', group: 'Graphics', scope: 'client',
@@ -68,7 +73,14 @@ export const CONIFER_HANDOVER_BAND = 20
  * A seventh is the desktop's own ratio. What it costs the look: a tree changes form across 6 m of
  * driving in place of 20, a quicker dissolve.
  */
-export const CONIFER_PHONE_BAND = { share: 1 / 7, least: 6 } as const
+/**
+ * A phone's handover band: a sixth of its mesh reach, 8 m at the least and the desktop's 20 m at
+ * the most (#1109). Across it the distant picture arrives in full over the first half while the 3D
+ * mesh stays whole, then the 3D mesh dissolves out over the second half while the picture is whole.
+ * Eight metres gives 4 m per half on Medium (42 m reach) without dragging a whole grove into both
+ * forms at once (20 m did, on 24 December 2026).
+ */
+export const CONIFER_PHONE_BAND = { share: 1 / 6, least: 8 } as const
 export function coniferHandoverBand(mobile: boolean, midReach: number): number {
   if (!mobile) return CONIFER_HANDOVER_BAND
   return Math.min(CONIFER_HANDOVER_BAND, Math.max(CONIFER_PHONE_BAND.least, midReach * CONIFER_PHONE_BAND.share))
@@ -152,7 +164,7 @@ export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Bui
     return def.form === 'redwood' ? redwoodTree(def.age ?? 'giant', def.seed, 'bake') : base
   })
   try {
-    return bakeImpostors(renderer, meshes, sprays, frame, upright)
+    return bakeImpostors(renderer, meshes, sprays, frame, upright, undefined, pictured.map((_, i) => !!CONIFER_VARIANTS[i].fitted))
   } finally {
     meshes.forEach((mesh, i) => { if (mesh !== pictured[i].base) mesh.dispose() })
   }
@@ -305,8 +317,9 @@ export class ConiferForest {
       for (const mesh of [detail, this.mid[i], this.midShadow[i], this.farOf[i]]) if (mesh) mesh.userData.coniferTrunk = v.trunk
       // A mesh-only variant stays a mesh out to its own reach and has nothing beyond.
       if (v.meshOnly) for (const mesh of [detail, this.mid[i], this.midShadow[i]]) mesh.userData.coniferReach = v.meshOnly
-      // An upright tree's meshes leave over the second half of the band (coniferMaterial.ts leavesLate).
-      if (CONIFER_VARIANTS[i].upright) {
+      // Every pictured tree's mesh leaves over the second half of the handover band while its
+      // impostor arrives in full over the first half, so one of the two is always whole (#1109).
+      if (!v.meshOnly) {
         for (const mesh of [detail, this.mid[i], this.midShadow[i], this.farOf[i]]) if (mesh) mesh.userData.coniferLate = true
       }
     })
@@ -349,7 +362,8 @@ export class ConiferForest {
     }
     geometry.instanceCount = pictures
     if (!impostorCache.material) {
-      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views)
+      const twigs: TwigEdges = { sprays, tiles: impostorCache.atlas.variants.map((_, v) => CONIFER_VARIANTS[v].twig), strength: () => coniferTwigEdges.value }
+      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views, undefined, twigs)
       prepare?.(impostorCache.material)
     }
     const material = impostorCache.material
@@ -414,6 +428,10 @@ export class ConiferForest {
     CONIFER_FADE.near.value = this.impostor ? midReach : 1e9
     CONIFER_FADE.band.value = view.band
     const reach = midReach + view.band
+    // Keep mesh instances 0.25 m past the dissolve end so the shader's 1/8 m quantized distance
+    // reaches 100% dissolved before the CPU drops the slot (#1109).
+    const meshMargin = 0.25
+    const meshGather = reach + meshMargin
     // Shadows dissolve by fragment distance over the last stretch of the shadow reach; a
     // tree casts while any of it can reach inside it (see the caster test below).
     // Past the mesh reach there is nothing to cast, so shadows end there at the latest.
@@ -423,11 +441,11 @@ export class ConiferForest {
     CONIFER_FADE.shadowBand.value = Math.max(4, Math.min(SHADOW_BAND, shadowReach * SHADOW_BAND_SHARE))
     // A variant with a far mesh (a giant redwood) is gathered out to its own reach where that
     // lies past the level's: there it draws the far mesh, and its impostor starts beyond.
-    let gather = reach
+    let gather = meshGather
     for (let v = 0; v < this.variants.length; v++) {
       const ownReach = this.farOf[v] ? this.variants[v].farReach : this.variants[v].meshOnly
-      const own = this.impostor && ownReach > midReach ? ownReach + view.band : 0
-      this.limits[v] = Math.max(reach, own)
+      const own = this.impostor && ownReach > midReach ? ownReach + view.band + meshMargin : 0
+      this.limits[v] = Math.max(meshGather, own)
       gather = Math.max(gather, own)
     }
     const span = Math.ceil(gather / CELL)
@@ -480,7 +498,7 @@ export class ConiferForest {
       // Past the mesh reach a giant draws its far mesh, which fades in over the band the full
       // mesh fades out over; nothing else is gathered out there.
       const far = this.farOf[variant]
-      if (far && dist > midReach && this.limits[variant] > reach) {
+      if (far && dist > midReach && this.limits[variant] > meshGather) {
         let list = this.wanted.get(far)
         if (!list) this.wanted.set(far, list = [])
         list.push(i)
@@ -488,7 +506,7 @@ export class ConiferForest {
       }
       const v = this.variants[variant]
       // A mesh-only variant keeps its one mesh out to its own reach.
-      if (dist > reach && !v.meshOnly) continue
+      if (dist > meshGather && !v.meshOnly) continue
       // The shader fades shadows by fragment distance, so a tree whose centre is past the
       // reach still casts from its near side until all of it is past.
       const shadow = view.shadows && dist - v.radius * Math.max(d[o + 4], d[o + 5]) - v.centerY * d[o + 5] < shadowReach

@@ -7,6 +7,10 @@ import { mushroomBendNode } from './mushroomBendNode'
 import { forestOccupancy } from './forest'
 import { structuralOccupancy, SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
+import { mushroomStack, seatFamilySteps, type PlantSpace } from './plantSpace'
+import { drain, type SliceStep } from '../../core/sliced'
+import { canopySpace } from './plantOrder'
+import { grottoVariantFor, resolveBiomeContext } from '../biomeCanon'
 /**
  * Mushroom grottos on land (#37; the owner, 3 December 2026: keep the procedural mushroom
  * designs for above-ground grottos, strictly on land).
@@ -61,12 +65,11 @@ import { retire } from '../../core/retire'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
-import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './glacialFields'
+import { glacialFieldPhases, sampleGlacialField } from './glacialFields'
 import { glacialGroundColour } from './glacialGround'
 import { iceGills, iceSurface } from './grottoFrost'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
-import { hasMarineEcosystem } from './worldTraits'
 import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, grottoStemRadius, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
 import { hash2 } from './noise'
@@ -96,9 +99,18 @@ const fall = (lo: number, hi: number, x: N): N => float(1).sub(hermite(x, lo, 1 
 /** Metres a grotto's middle keeps from each thing that has its own ground. */
 export const GROTTO_CLEAR = { architectures: 110, arches: 70, caves: 70, spawns: 70, routeAnchors: 50, monument: 90, road: 16 } as const
 
-export interface GrottoPlant { x: number; y: number; z: number; scale: number; yaw: number; variant: number; tone: number }
+export interface GrottoPlant {
+  x: number; y: number; z: number; scale: number; yaw: number; variant: number; tone: number
+  /** A young mushroom's place among its stand's young as planted, before any removal (issue 1016). Absent on the grown. */
+  youngRank?: number
+}
 /** `style` is the formation (0 elder grove, 1 fairy ring, 2 table stand); `species` an index into GROTTO_SPECIES. */
-export interface GrottoSite { x: number; z: number; style: number; species: number; plants: GrottoPlant[] }
+export interface GrottoSite {
+  x: number; z: number; style: number; species: number; plants: GrottoPlant[]
+  /** Mushrooms and young mushrooms the layout planted here, before any was removed for cutting through another kind (issue 1016). */
+  planned?: number
+  youngPlanned?: number
+}
 
 /** The formation every site is held to at `world.grottos` 2 to 4; at 1 they are mixed. */
 const FORMATION_OF_TREATMENT: Record<number, number> = { 2: 1, 3: 2, 4: 0 }
@@ -114,16 +126,21 @@ const TABLE_SCALES = [2.5, 1.9, 1.5] as const
  * and `wet(x, z)` whether liquid lies there: no mushroom is planted in liquid or within
  * 1.2 m above its line.
  */
-export function buildGrottoLayout(
+export function buildGrottoLayout(...args: Parameters<typeof grottoLayoutSteps>): GrottoSite[] {
+  return drain(grottoLayoutSteps(...args))
+}
+
+export function* grottoLayoutSteps(
   data: TerrainData, heightAt: (x: number, z: number) => number, slopeAt: (x: number, z: number) => number,
   liquidTop: (x: number, z: number) => number, wet: (x: number, z: number) => boolean,
   treatment: number, seed: number, density: number,
-): GrottoSite[] {
+  /** A mushroom that cuts through a taller plant first looks for room within its stand. */
+  higher?: PlantSpace,
+): Generator<SliceStep, GrottoSite[]> {
   const sites: GrottoSite[] = []
-  if (!(treatment >= 1) || !hasMarineEcosystem(data)) return sites
-  // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn mushroom grottos.
-  const look = Math.round(data.settings.look)
-  if (look === 7 || look === 9) return sites
+  if (!(treatment >= 1)) return sites
+  // Biome Canon (#1296): frost-crystal ice fungi on Glacial; woodland stands on Mire, Tropic & legacy Alpine only.
+  if (grottoVariantFor(resolveBiomeContext({ settings: data.settings })) === 'none') return sites
   const structures = structuralOccupancy(data)
   const trees = forestOccupancy(data)
   const want = Math.round(2 + 10 * Math.max(0, Math.min(1, density)))
@@ -141,6 +158,7 @@ export function buildGrottoLayout(
     return data.roadDist[iz * data.resolution + ix]
   }
   for (let k = 0; k < 900 && sites.length < want; k++) {
+    if (k % 48 === 0) yield
     const h = hash2(k, 61, base), g = hash2(k, 67, base)
     const x = (unit(h, 0) - 0.5) * data.size * 0.96, z = (unit(h, 11) - 0.5) * data.size * 0.96
     const y = heightAt(x, z)
@@ -226,7 +244,34 @@ export function buildGrottoLayout(
       const small = 4 + Math.round(2 * r(1))
       for (let i = 0; i < small; i++) { const a = r(30 + i) * Math.PI * 2, d = 5 + 4.5 * r(30 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.4 + 0.5 * r(40 + i), 10 + i) }
     }
-    if (plants.length >= 4) sites.push({ x, z, style, species: kind, plants })
+    if (plants.length >= 4) {
+      let young = 0
+      for (const p of plants) if (p.scale < SOLID_SCALE) p.youngRank = young++
+      sites.push({ x, z, style, species: kind, plants, planned: plants.length, youngPlanned: young })
+    }
+  }
+  // Resolve clashes after planting so the stand count, species and original rolls stay fixed.
+  if (higher?.count) {
+    for (const site of sites) {
+      const build = GROTTO_SPECIES[site.species], planted = site.plants
+      const stackOf = (p: GrottoPlant) => mushroomStack(site.style, p, data.seed, build.girth, build.tall)
+      let extent = 0
+      for (const p of planted) extent = Math.max(extent, Math.hypot(wrap(p.x - site.x), wrap(p.z - site.z)))
+      site.plants = yield* seatFamilySteps(planted, higher, stackOf,
+        (plant, px, pz) => {
+          const py = heightAt(px, pz)
+          if (!dry(px, pz, py) || Math.hypot(wrap(px - site.x), wrap(pz - site.z)) > extent) return null
+          const radius = SceneryCatalog.mushroom.radius * plant.scale * build.girth
+          if (trees.overlaps(px, pz, radius, SceneryCatalog.mushroom.clearance) || structures.overlaps(px, pz, radius)) return null
+          return { ...plant, x: px, y: py, z: pz }
+        },
+        // `put`'s own distance between two stems.
+        (plant, px, pz, other) => {
+          const dx = wrap(other.x - px), dz = wrap(other.z - pz), minR = 0.5 * (other.scale + plant.scale) * build.girth + 0.4
+          return dx * dx + dz * dz < minR * minR
+        },
+        2 * extent)
+    }
   }
   return sites
 }
@@ -458,6 +503,8 @@ export class Grottos implements System {
     private readonly liquidTop: (x: number, z: number) => number,
     private readonly wet: (x: number, z: number) => boolean,
     private readonly lazyStands = false,
+    private readonly canopy?: () => PlantSpace | undefined,
+    defer = false,
   ) {
     this.group.name = 'grottos'
     this.material.name = 'grotto-mushrooms'
@@ -726,7 +773,7 @@ export class Grottos implements System {
     Object.assign(this.material, { stationaryPositionHistory: pattern.w.greaterThan(0) })
     applyCurve(this.material, 'instance')
     scene.add(this.group)
-    this.rebuild()
+    if (!defer) this.rebuild()
   }
 
   setDrawDistance(metres: number): void { this.drawDistance = Math.max(200, Math.min(effectiveSubsystemCeiling(900), metres)) }
@@ -734,13 +781,15 @@ export class Grottos implements System {
   /** What is planted now, for capture tools and tests. */
   layout(): readonly GrottoSite[] { return this.sites }
 
-  private settingsChanged(): boolean {
+  /** A dependent planting can put the whole change behind the loading veil. */
+  onLayoutChange?: (replant: () => boolean) => void
+  private layoutPending = false
+
+  private layoutChanged(): boolean {
     if (seaSettled()) this.seaQ = Math.round(seaLevel() * 10)
     const treatment = Math.round(worldGrottos.value)
     const seaKey = treatment > 0 ? this.seaQ : -1e9
-    return mushroomSpringUpgrade.value !== this.builtUpgrade
-      || scenerySpringPhysics.value !== this.builtSpring
-      || treatment !== this.builtTreatment
+    return treatment !== this.builtTreatment
       || Math.round(worldGrottoSeed.value) !== this.builtGrottoSeed
       || worldGrottoDensity.value !== this.builtDensity
       // Object.is: until the sea has first come to rest both are NaN, and NaN !== NaN is always true.
@@ -811,9 +860,13 @@ export class Grottos implements System {
   private rebuilding = false
   /** The terrain or a grotto setting changed: plant for the world as it is now. */
   rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<SliceStep, void> {
     if (this.rebuilding) return
     this.rebuilding = true
-    try { this.plant() } finally { this.rebuilding = false }
+    try { yield* this.plant() } finally { this.rebuilding = false }
   }
 
   /** Lazily build InstancedMesh LODs `builtMaxLod + 1 .. targetMaxLod` for one stand (#151). */
@@ -992,14 +1045,16 @@ export class Grottos implements System {
     this.unbuiltPhysicsCount++
   }
 
-  private plant(): void {
+  private *plant(): Generator<SliceStep, void> {
     this.clear()
     this.recordBuiltSettings()
     this.syncX = this.syncZ = NaN
     const treatment = Math.round(worldGrottos.value)
     if (treatment < 1) { this.group.visible = false; return }
     const data = this.sampler.data
-    const ice = Math.round(data.settings.look) === LOOK_GLACIAL
+    const variant = grottoVariantFor(resolveBiomeContext({ settings: data.settings }))
+    if (variant === 'none') { this.group.visible = false; return }
+    const ice = variant === 'frost-crystal'
     // A change of planet can keep the seed. Discard frosted shades on the way out too.
     if (data.seed !== this.builtSeed || ice !== this.icy) {
       for (const g of this.geometries.values()) g.dispose()
@@ -1012,10 +1067,12 @@ export class Grottos implements System {
       this.setFinish(ice)
     }
     const n = new THREE.Vector3()
-    this.sites = buildGrottoLayout(
+    this.sites = yield* grottoLayoutSteps(
       data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
+      this.canopy?.() ?? canopySpace(data, seaLevel(), { sampler: this.sampler, liquid: this.liquidTop, wet: this.wet }),
     )
+    yield
     if (!this.sites.length) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)
     const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0
@@ -1331,7 +1388,25 @@ export class Grottos implements System {
   private readonly cullSphere = new THREE.Sphere()
 
   update(): void {
-    if (!this.rebuilding && this.settingsChanged()) { this.rebuild(); return }
+    if (!this.rebuilding && !this.layoutPending) {
+      if (this.layoutChanged()) {
+        if (!this.onLayoutChange) { this.rebuild(); return }
+        const data = this.sampler.data
+        this.layoutPending = true
+        this.onLayoutChange(() => {
+          this.layoutPending = false
+          // The slider may have returned or the terrain already rebuilt while the veil rose.
+          if (this.sampler.data !== data || !this.layoutChanged()) return false
+          this.rebuild()
+          return true
+        })
+        return
+      }
+      if (mushroomSpringUpgrade.value !== this.builtUpgrade || scenerySpringPhysics.value !== this.builtSpring) {
+        this.rebuild()
+        return
+      }
+    }
     if (!this.stands.length) return
     const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const cam = this.camera
@@ -1421,7 +1496,9 @@ export class Grottos implements System {
         // The young are thinned for a weaker device; the grown, which can be hit, are always drawn.
         let young = 0
         let maxWant = -1
-        const youngShown = Math.round(s.youngTotal * qualityShare)
+        // By the stand as planted, and each young mushroom by its planted place among the young
+        // (issue 1016): removing one never changes which of the others a weaker device draws.
+        const youngShown = Math.round((s.site.youngPlanned ?? s.youngTotal) * qualityShare)
         const plants = s.site.plants
         const bed = s.site === this.planted
         const offX = x - s.x - camX, offZ = z - s.z - camZ
@@ -1429,7 +1506,7 @@ export class Grottos implements System {
         for (let i = 0; i < plants.length; i++) {
           const pl = plants[i]
           let want = -1
-          if (bed || pl.scale >= SOLID_SCALE || young++ < youngShown || this.tended.includes(pl)) {
+          if (bed || pl.scale >= SOLID_SCALE || (pl.youngRank ?? young++) < youngShown || this.tended.includes(pl)) {
             // Distance for its size: a mushroom twice as tall holds each level twice as far.
             const now = s.level[i] < 0 ? -1 : s.level[i]
             if (c) {

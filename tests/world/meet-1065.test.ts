@@ -129,6 +129,36 @@ describe('the link', () => {
     expect(guest).toEqual([])
     expect([linkHour('22.5'), linkHour(''), linkHour(null), linkHour('noon'), linkHour('25')]).toEqual([22.5, undefined, undefined, undefined, undefined])
   })
+
+  // On entering a room the whole search ran in one frame, 131 ms at worst on a fast machine (25 December 2026).
+  it('looks for a start in pieces, asks the world no more often for it, and finishes at once when it is wanted sooner', async () => {
+    const asked = vi.fn(), slices = 40
+    const terrain: LinkWorld['terrain'] = { size: 2048, wrapSize: 2048, meetStart: () => { throw Error('asked in one go') }, *meetSteps(_animal, _aspect, others) { asked(others?.length ?? 0); for (let i = 0; i < slices; i++) yield; return start } }
+    const here = (more: Partial<LinkWorld> = {}): LinkWorld => ({ ...world(() => start), terrain, ...more }), open = () => { asked.mockClear(); return readLinkStart(new URLSearchParams('meet=yeti'), () => {}) }
+    const ready = open()
+    await ready.look(here(), false)
+    expect(asked).toHaveBeenCalledTimes(3) // Where it is now, and twice more as the hour is set.
+    expect(ready.take(here())).toBe(start)
+    expect(asked).toHaveBeenCalledTimes(3)
+    expect(ready.look(here(), false), 'it is taken once').toBeUndefined()
+    const soon = open(), under = soon.look(here(), false)
+    expect(soon.take(here())).toBe(start)
+    await under
+    expect(asked, 'the look that was under way is finished, not begun again').toHaveBeenCalledTimes(3)
+    // The last look holds for those it had heard of. Whoever has moved or come since is asked about again.
+    const friend = { x: 5, y: 0, z: 5 }
+    for (const [others, times] of [[[friend], 1], [[{ ...friend, x: 5.2 }], 1], [[friend, { x: 30, y: 0, z: 0 }], 2]] as const) {
+      asked.mockClear()
+      await soon.look(here({ others: [friend], lifting: true }), true)
+      expect(soon.again(here({ others, lifting: true }))).toBe(start)
+      expect(asked).toHaveBeenCalledTimes(times)
+    }
+    expect(open().look(here(), true), 'nothing to look for again before it is taken').toBeUndefined()
+    // The first in a room leaves it while their start is looked for. That look sets no hour in the next one.
+    const hours: number[] = [], moved = open(), left = moved.look({ ...world(() => start, hours), terrain }, false)
+    await Promise.all([left, moved.look({ ...world(() => start, [], false), terrain }, false)])
+    expect(hours).toEqual([])
+  })
 })
 
 describe('on Glacial', () => {

@@ -20,9 +20,9 @@ import * as THREE from 'three/webgpu'
 import { Fn, attribute, cameraViewMatrix, cos, float, normalize, sin, vec3, vec4 } from 'three/tsl'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { perlin } from '../../terrain/noise'
-import { nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { GroundShade } from '../groundShade'
+import type { SeaStage } from './family'
 import { wrapCoord } from '../../../../shared/wrap'
 import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
@@ -180,14 +180,14 @@ interface Octopus {
 }
 
 /** The octopuses and their dens, a piece at a time (#866). */
-export function* octopusSteps(group: THREE.Group, coat: Coat): Generator<SliceStep, Octopus[]> {
+export function* octopusSteps(group: THREE.Group, coat: Coat, later: SeaStage['later'] = sculpt => sculpt()): Generator<SliceStep, Octopus[]> {
   const octopuses: Octopus[] = []
   for (let i = 0; i < OCTOPUSES; i++) {
     const den = new THREE.Group()
     den.name = `Octopus den ${i}`
     den.visible = false
     group.add(den)
-    octopusDen(coat, den)
+    later(() => octopusDen(coat, den))
     yield
 
     const root = new THREE.Group()
@@ -195,7 +195,7 @@ export function* octopusSteps(group: THREE.Group, coat: Coat): Generator<SliceSt
     root.visible = false
     group.add(root)
     const joints = octopusJoints(root, 1)
-    octopusSkin(coat, joints, 0)
+    later(() => octopusSkin(coat, joints, 0))
     octopuses.push({ root, den, joints, pose: newSwimPose(), shy: 0, rust: 0, slot: -1, visitor: NaN, x: 0, z: 0, coats: [] })
     yield
   }
@@ -238,12 +238,9 @@ export class ReefDwellers {
     this.shade = new GroundShade(this.octopuses.flatMap(() => [
       { x: -.105, z: 0, long: .218, wide: .167, low: -.064, close: 1 },
       { x: .025, z: 0, long: .32, wide: .294, low: -.055, close: .82 },
-    ]), (x,z) => bed.y + (x-this.bedX)*bed.sx + (z-this.bedZ)*bed.sz, mobile)
+    ]), (x,z) => bed.y + (x-this.bedX)*bed.sx + (z-this.bedZ)*bed.sz, mobile, true)
     const shade = this.shade.mesh
     shade.name = 'Octopus shade'
-    const material = shade.material as THREE.MeshBasicNodeMaterial
-    const opacity = material.opacityNode as THREE.Node<'float'>
-    material.opacityNode = float(opacity).mul(nightVisNode.oneMinus())
     registerAcrossWater(shade, 'below')
     group.add(shade)
     this.meshes.push(shade)

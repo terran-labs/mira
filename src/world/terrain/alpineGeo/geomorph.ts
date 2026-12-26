@@ -98,6 +98,10 @@ export const GEOMORPH = {
   /** Erosion filter: couloir spacings (metres, each dividing the tile) and depth per metre of spacing. */
   gullySpacings: [64, 32, 16] as readonly number[],
   gullyDepth: 0.3,
+  /** Steep pit grading (#1157): maximum 4-connected escape grade out of mountain depressions, and
+   * maximum opposing-wall pinch grade before talus fills a razor-narrow V-cleft floor. */
+  pitEscapeSlope: 0.3,
+  pitPinchSlope: 0.65,
 } as const
 
 type Tuning = { -readonly [K in keyof typeof GEOMORPH]: (typeof GEOMORPH)[K] extends readonly number[] ? readonly number[] : number }
@@ -928,6 +932,196 @@ function apronField(relief: Float64Array, n: number, cell: number, seed: number,
   return out
 }
 
+/**
+ * Fill razor-narrow V-cleft floors where BOTH opposite walls climb steeper than `pinchSlope`
+ * directly out of a single-cell bottom (#1157). Leaves monotonic cliffs, ridges, peaks,
+ * gentle valleys and all seed cells (pads, central horn, valley floor) untouched.
+ */
+function softenVPinches(
+  heights: Float32Array,
+  resolution: number,
+  cell: number,
+  seedMask: Uint8Array,
+  pinchSlope: number,
+  passes: number,
+) {
+  const span = resolution - 1
+  const orthDrop = pinchSlope * cell
+  const diagDrop = pinchSlope * cell * SQRT2
+  const next = new Float32Array(span * span)
+  for (let p = 0; p < passes; p++) {
+    let changed = 0
+    for (let j = 0; j < span; j++) {
+      const row = j * resolution
+      const up = (j === 0 ? span - 1 : j - 1) * resolution
+      const dn = (j === span - 1 ? 0 : j + 1) * resolution
+      const sRow = j * span
+      for (let i = 0; i < span; i++) {
+        const s = sRow + i
+        const k = row + i
+        const y = heights[k]
+        if (seedMask[s]) { next[s] = y; continue }
+        const l = i === 0 ? span - 1 : i - 1
+        const r = i === span - 1 ? 0 : i + 1
+        let target = y
+        const ew = Math.min(heights[row + l], heights[row + r]) - orthDrop
+        if (ew > target) target = ew
+        const ns = Math.min(heights[up + i], heights[dn + i]) - orthDrop
+        if (ns > target) target = ns
+        const d1 = Math.min(heights[up + l], heights[dn + r]) - diagDrop
+        if (d1 > target) target = d1
+        const d2 = Math.min(heights[up + r], heights[dn + l]) - diagDrop
+        if (d2 > target) target = d2
+        if (target > y) {
+          next[s] = Math.fround(target)
+          changed++
+        } else {
+          next[s] = y
+        }
+      }
+    }
+    if (changed === 0) break
+    for (let j = 0; j < span; j++) {
+      const row = j * resolution
+      const sRow = j * span
+      for (let i = 0; i < span; i++) heights[row + i] = next[sRow + i]
+    }
+  }
+}
+
+/**
+ * Grade inescapable steep pits created by geomorph erosion (#1157) without touching cliffs,
+ * peaks, ridges, broad drivable bowls, arrival pads, the central horn or the valley floor.
+ *
+ * 1. Softens tight V-cleft pinches where opposing walls climb steeper than `pinchSlope`.
+ * 2. Runs a 4-connected slope-limited Priority-Flood DAG from untouched valley/pad/keep seeds:
+ *    each geomorph-modified cell u is raised only if ALL already-visited 4-neighbors v require
+ *    climbing steeper than `maxSlope` to reach (`F(u) = max(h(u), min_v(F(v) - maxSlope * cell))`).
+ *    Every modified cell is guaranteed a cycle-free 4-connected escape path of grade <= `maxSlope`.
+ */
+function gradeSteepPits(
+  heights: Float32Array,
+  resolution: number,
+  cell: number,
+  seedMask: Uint8Array,
+  maxSlope: number,
+  pinchSlope: number,
+) {
+  const span = resolution - 1
+  const total = span * span
+
+  if (pinchSlope > 0) softenVPinches(heights, resolution, cell, seedMask, pinchSlope, 3)
+
+  const closed = new Uint8Array(total)
+  const popped = new Uint8Array(total)
+  const heapIdx = new Int32Array(total)
+  const heapVal = new Float64Array(total)
+  let heapLen = 0
+
+  const push = (idx: number, val: number) => {
+    let i = heapLen++
+    while (i > 0) {
+      const p = (i - 1) >> 1
+      const pv = heapVal[p]
+      if (pv < val || (pv === val && heapIdx[p] < idx)) break
+      heapIdx[i] = heapIdx[p]
+      heapVal[i] = pv
+      i = p
+    }
+    heapIdx[i] = idx
+    heapVal[i] = val
+  }
+
+  // Mark all seed cells closed; push only boundary seeds adjacent to a non-seed cell (exact parity).
+  let anyNonSeed = false
+  for (let j = 0; j < span; j++) {
+    const sRow = j * span
+    const upS = (j === 0 ? span - 1 : j - 1) * span
+    const dnS = (j === span - 1 ? 0 : j + 1) * span
+    const hRow = j * resolution
+    for (let i = 0; i < span; i++) {
+      const s = sRow + i
+      if (!seedMask[s]) { anyNonSeed = true; continue }
+      closed[s] = 1
+      const l = i === 0 ? span - 1 : i - 1
+      const r = i === span - 1 ? 0 : i + 1
+      if (!seedMask[sRow + l] || !seedMask[sRow + r] || !seedMask[upS + i] || !seedMask[dnS + i]) {
+        push(s, heights[hRow + i])
+      }
+    }
+  }
+  if (!anyNonSeed) return
+
+  // Degenerate fallback if the entire tile was modified with zero seeds: seed the lowest cell.
+  if (heapLen === 0) {
+    let minS = 0, minH = heights[0]
+    for (let j = 0; j < span; j++) {
+      const hRow = j * resolution, sRow = j * span
+      for (let i = 0; i < span; i++) {
+        const y = heights[hRow + i]
+        if (y < minH) { minH = y; minS = sRow + i }
+      }
+    }
+    closed[minS] = 1
+    push(minS, minH)
+  }
+
+  const dropStep = maxSlope * cell
+  while (heapLen > 0) {
+    const s = heapIdx[0]
+    const spillVal = heapVal[0]
+    const lastIdx = heapIdx[--heapLen]
+    const lastVal = heapVal[heapLen]
+    if (heapLen > 0) {
+      let i = 0
+      const half = heapLen >> 1
+      while (i < half) {
+        let c = (i << 1) + 1
+        const r = c + 1
+        if (r < heapLen && (heapVal[r] < heapVal[c] || (heapVal[r] === heapVal[c] && heapIdx[r] < heapIdx[c]))) c = r
+        if (lastVal < heapVal[c] || (lastVal === heapVal[c] && lastIdx < heapIdx[c])) break
+        heapIdx[i] = heapIdx[c]
+        heapVal[i] = heapVal[c]
+        i = c
+      }
+      heapIdx[i] = lastIdx
+      heapVal[i] = lastVal
+    }
+
+    const ci = s % span
+    const cj = (s - ci) / span
+    const l = ci === 0 ? span - 1 : ci - 1
+    const r = ci === span - 1 ? 0 : ci + 1
+    const u = cj === 0 ? span - 1 : cj - 1
+    const d = cj === span - 1 ? 0 : cj + 1
+    const hRow = cj * resolution
+    const sRow = cj * span
+    const ck = hRow + ci
+
+    if (!seedMask[s]) {
+      let bestFloor = Infinity
+      if (popped[sRow + r]) { const f = heights[hRow + r] - dropStep; if (f < bestFloor) bestFloor = f }
+      if (popped[sRow + l]) { const f = heights[hRow + l] - dropStep; if (f < bestFloor) bestFloor = f }
+      if (popped[d * span + ci]) { const f = heights[d * resolution + ci] - dropStep; if (f < bestFloor) bestFloor = f }
+      if (popped[u * span + ci]) { const f = heights[u * resolution + ci] - dropStep; if (f < bestFloor) bestFloor = f }
+      if (bestFloor < Infinity && heights[ck] < bestFloor) {
+        heights[ck] = Math.fround(bestFloor)
+      }
+    }
+
+    popped[s] = 1
+
+    const nsR = sRow + r
+    if (!closed[nsR]) { closed[nsR] = 1; const nh = heights[hRow + r]; push(nsR, nh > spillVal ? nh : spillVal) }
+    const nsL = sRow + l
+    if (!closed[nsL]) { closed[nsL] = 1; const nh = heights[hRow + l]; push(nsL, nh > spillVal ? nh : spillVal) }
+    const nsD = d * span + ci
+    if (!closed[nsD]) { closed[nsD] = 1; const nh = heights[d * resolution + ci]; push(nsD, nh > spillVal ? nh : spillVal) }
+    const nsU = u * span + ci
+    if (!closed[nsU]) { closed[nsU] = 1; const nh = heights[u * resolution + ci]; push(nsU, nh > spillVal ? nh : spillVal) }
+  }
+}
+
 /** Reshape the mountains of `grid` in place. Returns the coarse lattice for tools. */
 export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tuning: Partial<Tuning> = {}) {
   const T: Tuning = { ...GEOMORPH, ...tuning }
@@ -1170,6 +1364,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const floorUp = upsample(floor, fineN, upsampleRows)
   const sourceUp = upsample(source, fineN, upsampleRows)
   const excessUp = upsample(excess, fineN, upsampleRows)
+  // Seed mask for steep-pit grading: 1 on untouched valley/pad/keep/sea cells, 0 on modified mountains.
+  const pitSeedMask = new Uint8Array(span * span)
+  pitSeedMask.fill(1)
 
   for (let j = 0; j < span; j++) {
     const z = j * cell - half
@@ -1230,11 +1427,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       const carved = floorUp[u] + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
       const weight = pad * smoothstep(1, 10, peak) * maskW
       if (weight <= 0) continue
-      heights[k] = Math.fround(original + (carved - original) * weight)
+      const hNext = Math.fround(original + (carved - original) * weight)
+      heights[k] = hNext
+      if (hNext > 1) pitSeedMask[u] = 0
     }
   }
+  lap('compose')
+  gradeSteepPits(heights, resolution, cell, pitSeedMask, T.pitEscapeSlope, T.pitPinchSlope)
   for (let j = 0; j < resolution; j++) heights[j * resolution + span] = heights[j * resolution]
   for (let i = 0; i < resolution; i++) heights[span * resolution + i] = heights[i]
-  lap('compose')
+  lap('pitGrade')
   return { fineN, floor, relief: newRelief }
 }

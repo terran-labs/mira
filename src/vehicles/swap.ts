@@ -23,7 +23,8 @@ import { MiraBuggy } from './MiraBuggy'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
-import { boardingPosition, canTransfer, OmegaTransfer } from './rey/omegaTransfer'
+import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
+import { vehicleSpace } from './rey/vehicleSpace'
 import { seabedFloor, type Materialize } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
 
@@ -86,7 +87,7 @@ function swapRestHeight(kind: string, config = 0): number {
   return REST_HEIGHT[key] ?? 0.7
 }
 
-export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidKindAt' | 'supportBelow'>, config = 0): SwapPlacement {
+export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidKindAt' | 'supportBelow' | 'floeTopAt'>, config = 0): SwapPlacement {
   const t = pose.position, r = pose.rotation
   // Heading from the nose projected on the ground; from the roof when the nose points
   // straight up or down. The same rule as Vehicle.uprightRescue.
@@ -114,6 +115,30 @@ export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrai
 
 export interface PlayerSwapPose extends SwapPose {
   atRest: boolean
+}
+
+/** Rey stands upright on a bank. A slight downhill slide counts as a moving
+ * swap even with no input, so use foot support to decide when to align. */
+function alignWheelSwap(rey: Rey, pose: PlayerSwapPose, terrain: Terrain, position: THREE.Vector3, rotation: THREE.Quaternion): void {
+  if (rey.zorbed || rey.isHoverboarding || rey.isGliding || (!pose.atRest && !rey.wheelsGrounded)) return
+  const { x, y, z } = pose.position
+  const ground = terrain.heightAt(x, z)
+  // normalAt describes the exterior. Keep the original pose on other supports,
+  // including a cave floor, a bridge or the surface of a liquid.
+  if (!(Math.abs(y - rey.restHeight() - ground) <= .24) || (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > ground
+    || (terrain.supportBelow?.(x, y, z) ?? ground) !== ground) return
+
+  // The free space check may have moved the vehicle, or turned the truck round
+  // to put its door beside Rey. Align it where it lands, facing that way.
+  const up = terrain.normalAt(position.x, position.z, new THREE.Vector3())
+  if (!(up.y > .5) || !Number.isFinite(up.x + up.y + up.z)) return
+  // Intersect the vertical heading plane with the bank. Projecting the nose
+  // onto the slope directly would turn the vehicle on diagonal approaches.
+  const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(rotation)
+  const right = new THREE.Vector3(-nose.z, 0, nose.x).normalize()
+  const back = new THREE.Vector3().crossVectors(right, up).normalize()
+  right.crossVectors(up, back)
+  rotation.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, back))
 }
 
 const hasMotion = ({ x, y, z }: SwapPose['linvel']): boolean => x !== 0 || y !== 0 || z !== 0
@@ -340,17 +365,25 @@ export function createVehicleSwapper(
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
-        // With the arrival effect available, put the active body at the actual
-        // boarding mark. A failed ground check keeps the ordinary in-place swap.
         const effect = presentation?.materialize
-        if (animateTransfer && effect) {
-          const entering = previous instanceof Rey && !previous.isGliding && !previous.isHoverboarding
-          const truck = entering ? next : previous
-          const mark = truck instanceof Omega && truck.craft.sculpted && truck.craft.level === 0 && !truck.underwaterSeal
-            ? boardingPosition(pose, rotation, entering, swapRestHeight(baseKind, cfg), terrain) : null
-          if (mark) position.copy(mark)
+        if (previous instanceof Rey && baseKind !== 'rey') {
+          const climb = !!(animateTransfer && effect && next instanceof Omega && next.craft.sculpted
+            && next.craft.level === 0 && !next.underwaterSeal && !previous.isGliding && !previous.isHoverboarding)
+          const mark = vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, climb)
+          if (!mark) {
+            next.setParked(true)
+            return previous
+          }
+          position.copy(mark.at)
+          rotation.copy(mark.facing)
+          if (effect) animateTransfer = mark.climb
+        } else if (animateTransfer && effect && previous instanceof Omega && next instanceof Rey) {
+          const mark = previous.craft.sculpted && previous.craft.level === 0 && !previous.underwaterSeal
+            ? vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, true) : null
+          if (mark?.climb) position.copy(mark.at)
           else animateTransfer = false
         }
+        if (previous instanceof Rey && next.getWaterWheels().length > 0) alignWheelSwap(previous, pose, terrain, position, rotation)
         next.teleport(position, place.heading)
         next.setParked(false)
         // Teleport resets the cached controller. Seed the exact pose and interpolation before
@@ -365,9 +398,9 @@ export function createVehicleSwapper(
         next.setColors(previous.colors.body, previous.colors.accent, previous.colors.trim)
         next.wind.copy(previous.wind)
         Object.assign(next.input, previous.input)
-        if (baseKind !== prevBaseKind || (baseKind === 'cyber' && cfg !== 0)) {
+        if (baseKind !== prevBaseKind || baseKind === 'cyber') {
           // Vehicle-specific Space abilities (Hovercraft Sub, Buggy Wings, Jet Flight, Omega Roof,
-          // Cyber thrusters) must not bleed across different vehicle kinds on swap.
+          // Cyber thrusters) must not bleed across vehicle kinds, or between Cyber builds (#970), on swap.
           game.input.state.special = false
           next.input.special = false
           KEEP_SPECIAL_ON_EXIT.delete(game.input.state)
@@ -444,7 +477,7 @@ export function createVehicleSwapper(
     },
     drawCoveredMinimal(draw) {
       // An idle buggy can have no sparks during entry. The first live emission
-      // must also have a pipeline for Minimal's direct-to-canvas target.
+      // must also have a pipeline at Minimal.
       const player = slot.current
       if (player instanceof MiraBuggy) player.drawCoveredMotorSparks(draw)
       else if (player instanceof Cyber) player.drawCoveredParts(draw)

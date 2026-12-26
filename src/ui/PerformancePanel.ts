@@ -1,4 +1,5 @@
 import { downloadShot } from './screenshot'
+import './performance-panel.css'
 import { formatDecimal, formatInt } from './formatNumber'
 import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
@@ -25,9 +26,9 @@ const hide = (element: HTMLElement, hidden: boolean) => { if (element.hidden !==
 
 /** The level row and Auto drive these; they never appear as rows of their own. */
 const LEVEL_IDS = ['gfx.quality', 'gfx.auto', 'gfx.level']
-const qualityGlyph = (path: string) => `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`
-/** The two stepper glyphs are mirror images about the centre of their view box. */
-const CHEVRONS = (up: boolean) => qualityGlyph(up ? 'M3 7.5l5-4 5 4M3 12.5l5-4 5 4' : 'M3 3.5l5 4 5-4M3 8.5l5 4 5-4')
+const qualityGlyph = (path: string) => `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`
+/** Crisp centered minus / plus glyphs inside the integrated quality level bar. */
+const STEP_GLYPH = (up: boolean) => qualityGlyph(up ? 'M3.5 8h9M8 3.5v9' : 'M3.5 8h9')
 const KEEP_GLYPH = qualityGlyph('M3 8.5l3 3 7-7')
 const SWITCH_GLYPH = qualityGlyph('M8 3.5v9m-4-4 4 4 4-4')
 
@@ -52,6 +53,19 @@ export function statusLines(s: { name: string; auto?: boolean; pinned?: boolean;
     s.easing ? '' : 'Full resolution and post budget',
   ].filter(Boolean).join(' · ')
   return [main, detail]
+}
+
+/**
+ * Quiet single-line status tucked below the quality bar: omits the level name when Auto is
+ * unpinned (the hero bar right above already shows it) and keeps active easing concise.
+ */
+export function compactStatusLine(s: { name: string; auto?: boolean; pinned?: boolean; easing?: string | null; targetFps?: number }): string {
+  const fps = s.targetFps && Number.isFinite(s.targetFps) && s.targetFps > 0 ? formatInt(s.targetFps) : ''
+  const easing = s.easing === 'post' ? 'post trimmed' : s.easing === 'resolution' ? 'resolution scaled' : s.easing === 'terrain' ? 'terrain trimmed' : ''
+  if (s.auto === false) return [s.name ? `Manual · ${s.name}` : 'Manual', fps ? `capped at ${fps} fps` : ''].filter(Boolean).join(' · ')
+  const lead = s.pinned && s.name ? `Pinned at ${s.name}` : s.auto ? 'Auto' : s.name
+  const pace = fps ? (easing ? `${fps} fps` : `aiming for ${fps} fps`) : ''
+  return [lead, pace, easing].filter(Boolean).join(' · ')
 }
 
 /**
@@ -85,6 +99,8 @@ export class PerformancePanel {
   private syncDistance?: () => void
   private readonly select: HTMLSelectElement
   private readonly capSelect: HTMLSelectElement
+  private readonly capButtons: { hz: number; button: HTMLButtonElement }[]
+  private readonly levelMeterEl: HTMLElement
   private readonly diagnostics: HTMLDetailsElement
   private readonly levelOfEl: HTMLElement
   private readonly downBtn: HTMLButtonElement
@@ -136,30 +152,49 @@ export class PerformancePanel {
   constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement, private readonly profiler?: FrameProfiler) {
     const signal = this.abort.signal
     this.element.className = 'performance-card'
-    this.element.innerHTML = `<div class="wi-level" role="group" aria-label="Quality level">
-        <button type="button" class="wi-step" data-quality="down" aria-label="Lower quality level" data-tip="Lower quality">${CHEVRONS(false)}</button>
-        <div class="wi-level-pick"><select class="wi-level-select" aria-label="Quality level" disabled></select><small class="wi-level-of"></small></div>
-        <button type="button" class="wi-step" data-quality="up" aria-label="Raise quality level" data-tip="Raise quality">${CHEVRONS(true)}</button></div>
-      <div class="wi-level-tools"><button type="button" data-quality="reset-all" data-resets-card disabled>Reset all to this level</button>
-        <label class="wi-framecap"><span>Frame rate cap</span><select class="wi-framecap-select" aria-label="Frame rate cap">${FRAME_CAP_CHOICES.map(hz => `<option value="${hz}">${hz > 0 ? hz : 'Max'}</option>`).join('')}</select></label></div>
-      <div class="wi-resolution" role="group" aria-label="Render resolution">
-        <span class="wi-label">Render resolution</span>
-        <input type="range" min="50" max="100" step="5" aria-label="Render resolution, percent of native" disabled>
-        <output class="wi-res-value"></output>
-        <button type="button" class="wi-res-auto" aria-pressed="true" disabled>Auto</button>
-        <small class="wi-res-size"></small></div>
+    this.element.innerHTML = `<div class="performance-hero">
+        <div class="wi-level" role="group" aria-label="Quality level">
+          <button type="button" class="wi-step" data-quality="down" aria-label="Lower quality level" data-tip="Lower quality">${STEP_GLYPH(false)}</button>
+          <div class="wi-level-pick"><select class="wi-level-select" aria-label="Quality level" disabled></select><small class="wi-level-of"></small></div>
+          <button type="button" class="wi-step" data-quality="up" aria-label="Raise quality level" data-tip="Raise quality">${STEP_GLYPH(true)}</button>
+        </div>
+        <div class="performance-level-meter" aria-hidden="true">${QUALITY.map(() => '<span class="performance-level-seg"></span>').join('')}</div>
+        <div class="performance-hero-meta">
+          <p class="performance-quality" aria-live="polite"></p>
+          <button type="button" data-quality="reset-all" data-resets-card disabled>Reset all to this level</button>
+        </div>
+      </div>
+      <div class="performance-primary">
+        <div class="wi-framecap">
+          <span class="wi-label">Frame rate cap</span>
+          <div class="performance-cap-seg" role="group" aria-label="Frame rate cap">${FRAME_CAP_CHOICES.map(hz => `<button type="button" data-framecap="${hz}" aria-pressed="false">${hz > 0 ? hz : 'Max'}</button>`).join('')}</div>
+          <select class="wi-framecap-select" aria-label="Frame rate cap">${FRAME_CAP_CHOICES.map(hz => `<option value="${hz}">${hz > 0 ? hz : 'Max'}</option>`).join('')}</select>
+        </div>
+        <div class="wi-resolution" role="group" aria-label="Render resolution">
+          <div class="performance-res-head">
+            <span class="wi-label">Render resolution</span>
+            <span class="performance-res-readout">
+              <output class="wi-res-value"></output>
+              <button type="button" class="wi-res-auto" aria-pressed="true" disabled>Auto</button>
+            </span>
+          </div>
+          <input type="range" min="50" max="100" step="5" aria-label="Render resolution, percent of native" disabled>
+          <small class="wi-res-size"></small>
+        </div>
+      </div>
       <div class="wi-terrain-detail"></div>
-      <p class="performance-quality wi-blurb" aria-live="polite"></p><p class="performance-quality-detail"></p>
       <div class="wi-fine"></div>
       <div class="wi-registry"></div>
       <details class="wi-group performance-diagnostics"><summary><span>Diagnostics</span><small></small></summary>
       <div class="performance-body">
+      <p class="performance-quality-detail"></p>
       <svg class="performance-chart" viewBox="0 0 288 64" role="img" aria-label="Frame time history"><path d="M0 63H288"/><polyline class="performance-frame-line" fill="none"/><polyline class="performance-thermal-line" fill="none" stroke="rgba(255, 168, 92, 0.85)" stroke-width="1.25"/></svg>
       <p class="performance-history"></p><p class="performance-long-frames" style="user-select:text"></p><div class="performance-blank-frames"><small data-performance="blank-count"></small></div><details class="wi-group wi-subgroup performance-field-switches"><summary><span>Field switches</span><small></small></summary><div class="field-switch-rows"></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-switch-link">Copy link with these switches</button><button type="button" class="panel-action" data-performance="reload-switches" hidden>Reload with these switches</button></div></details><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-hitch">Copy Hitch Log</button><button type="button" class="panel-action" data-performance="download-hitch">Download Hitch JSON</button></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-report">Copy diagnostics</button><button type="button" class="panel-action" data-performance="run-check">Run performance check</button><button type="button" class="panel-action" data-performance="report-bug">Report a bug</button></div>
       <span data-performance="copy-status" role="status"></span>
       <textarea data-performance="copy-text" aria-label="Diagnostics report" rows="8" readonly hidden></textarea><dl></dl><p class="performance-recovery" role="status"></p>
       <button type="button" class="panel-action" data-performance="reload" hidden>Reload to recover</button></div></details>`
-    this.select = this.element.querySelector('select')!
+    this.select = this.element.querySelector('.wi-level-select')!
+    this.levelMeterEl = this.element.querySelector('.performance-level-meter')!
     this.diagnostics = this.element.querySelector('details')!
     this.levelOfEl = this.element.querySelector('.wi-level-of')!
     this.downBtn = this.element.querySelector<HTMLButtonElement>('[data-quality=down]')!
@@ -215,8 +250,21 @@ export class PerformancePanel {
     this.select.addEventListener('change', () => this.quality?.setLevel(Number(this.select.value)), { signal })
     // The frame-rate cap (gfx.frameCap): 30, 60, 90 or the display's maximum. The controller paces the loop and retargets the governor.
     this.capSelect = this.element.querySelector<HTMLSelectElement>('.wi-framecap-select')!
-    this.capSelect.value = String(frameCapHz())
-    this.capSelect.addEventListener('change', () => params.set(frameCap.def.id, Number(this.capSelect.value), 'local'), { signal })
+    this.capButtons = Array.from(this.element.querySelectorAll<HTMLButtonElement>('.performance-cap-seg > button'), button => ({
+      hz: Number(button.dataset.framecap),
+      button,
+    }))
+    const applyFrameCap = (hz: number) => {
+      params.set(frameCap.def.id, hz, 'local')
+      this.syncFrameCap(hz)
+    }
+    this.syncFrameCap(frameCapHz())
+    this.capSelect.addEventListener('change', () => applyFrameCap(Number(this.capSelect.value)), { signal })
+    for (const { hz, button } of this.capButtons) {
+      button.addEventListener('click', () => applyFrameCap(hz), { signal })
+    }
+    const offCap = params.onChange(id => { if (id === frameCap.def.id) this.syncFrameCap(frameCapHz()) })
+    signal.addEventListener('abort', offCap, { once: true })
     this.auto = createSwitch('Auto quality', { className: 'wi-auto', signal, onChange: on => this.quality?.setAuto(on) })
     this.auto.input.disabled = true
     // Record blank frames: a 16 by 8 copy of each drawn frame, for black flashes (core/blankFrames.ts).
@@ -240,7 +288,7 @@ export class PerformancePanel {
     signal.addEventListener('abort', offBlank, { once: true })
     this.renderBlankFrames()
     this.buildFieldSwitches(signal)
-    this.element.querySelector('.wi-level-tools')!.prepend(this.auto.element)
+    this.element.querySelector('.performance-primary')!.prepend(this.auto.element)
     // Auto quality and render resolution are built here, not by the row builder, so they take
     // the shared reset themselves (resetControl.ts): both default to Auto.
     this.autoReset = resetButton(() => this.quality?.setAuto(true))
@@ -384,6 +432,13 @@ export class PerformancePanel {
   configureQuality(quality: QualitySource): void {
     this.qualityUnsubscribe?.(); this.quality = quality
     this.select.replaceChildren(...quality.qualityLevels.map(level => { const option = document.createElement('option'); option.value = String(level.index); option.textContent = level.name; return option }))
+    if (this.levelMeterEl) {
+      this.levelMeterEl.replaceChildren(...quality.qualityLevels.map(() => {
+        const seg = document.createElement('span')
+        seg.className = 'performance-level-seg'
+        return seg
+      }))
+    }
     this.select.disabled = false; this.auto.input.disabled = false
     const settable = !!quality.setResolution
     this.resolutionRange.disabled = !settable; this.resAutoBtn.disabled = !settable
@@ -440,9 +495,10 @@ export class PerformancePanel {
       const auto = this.fineRow(autoTerrainDetail.def)
       auto.dataset.search = 'auto terrain detail distance'
       const name = 'Advanced LOD'
-      const advanced = inspector.fold(name, terrainAdvancedRows.length, this.foldOpen.get(name) ?? false)
+      const advanced = inspector.fold(name, terrainAdvancedRows.length + 2, this.foldOpen.get(name) ?? false)
+      advanced.append(distance.row, auto)
       for (const { param, label, ...options } of terrainAdvancedRows) advanced.append(this.fineRow({ ...param.def, label }, options))
-      terrain.append(distance.row, auto, advanced)
+      terrain.append(advanced)
     }
     const groups = new Map<string, PropertyDef[]>()
     for (const id of this.fineIds()) {
@@ -488,11 +544,29 @@ export class PerformancePanel {
     this.renderQualityDom(state)
   }
 
+  private syncFrameCap(hz: number): void {
+    if (document.activeElement !== this.capSelect) this.capSelect.value = String(hz)
+    if (!this.capButtons) return
+    for (const { hz: choice, button } of this.capButtons) {
+      const on = choice === hz
+      button.classList.toggle('is-on', on)
+      button.setAttribute('aria-pressed', String(on))
+    }
+  }
+
   private renderQualityDom(state: QualityState): void {
     const levels = this.quality?.qualityLevels ?? [], first = levels[0]?.index ?? 0, last = levels.at(-1)?.index ?? 0
+    const position = levels.findIndex(level => level.index === state.level)
     if (document.activeElement !== this.select) this.select.value = String(state.level)
-    if (document.activeElement !== this.capSelect) this.capSelect.value = String(state.frameCap)
-    this.levelOfEl.textContent = `Level ${formatInt(levels.findIndex(level => level.index === state.level) + 1)} of ${formatInt(levels.length)}`
+    this.syncFrameCap(state.frameCap)
+    this.levelOfEl.textContent = `Level ${formatInt(position + 1)} of ${formatInt(levels.length)}`
+    if (this.levelMeterEl?.children) {
+      const segs = this.levelMeterEl.children
+      for (let i = 0; i < segs.length; i++) {
+        segs[i].classList.toggle('is-filled', i <= position)
+        segs[i].classList.toggle('is-current', i === position)
+      }
+    }
     this.downBtn.disabled = state.level <= first
     this.upBtn.disabled = state.level >= last
     this.auto.set(state.auto)
@@ -551,10 +625,10 @@ export class PerformancePanel {
     const auto = state?.auto ?? snapshot?.quality.auto
     const pinned = state?.pinned ?? snapshot?.levelPinned
     const easing = state?.easing ?? (snapshot && snapshot.quality.rung > 0 ? snapshot.quality.kind : null)
-    // The plain facts first; the technical ones on a quieter second line. Nothing is dropped.
-    const [main, detail] = statusLines({ name, auto, pinned, easing, pixelRatio: snapshot?.quality.pixelRatio, post: snapshot?.quality.post, targetFps: snapshot?.quality.targetFps })
-    // Once a second in play (each published snapshot): the text node is edited, not replaced.
-    setLiveText(this.qualityEl, main)
+    const targetFps = snapshot?.quality.targetFps
+    const [, detail] = statusLines({ name, auto, pinned, easing, pixelRatio: snapshot?.quality.pixelRatio, post: snapshot?.quality.post, targetFps })
+    // Concise live line under the quality bar; raw technical telemetry sits inside Diagnostics.
+    setLiveText(this.qualityEl, compactStatusLine({ name, auto, pinned, easing, targetFps }))
     setLiveText(this.qualityDetailEl, detail)
 
   }

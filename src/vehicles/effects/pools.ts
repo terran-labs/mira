@@ -57,6 +57,12 @@ import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
 import { rideNearFade } from './rideLamp'
+import {
+  POOL_BEAM_COLOUR, POOL_CORE, POOL_CORE_POWER, POOL_INV_DIST_MAX, POOL_MAX_SHAPE, POOL_PEAK, POOL_REFERENCE,
+  clearActivePoolLight, setActivePoolLight,
+} from './poolLight'
+
+export { POOL_CORE, POOL_CORE_POWER, POOL_PEAK, POOL_REFERENCE }
 
 type N = any // TSL node
 
@@ -81,18 +87,8 @@ export const POOL_ORDER = 1, POOL_ORDER_BEYOND_WATER = POOL_ORDER - 32
 /** Pools beyond this distance from the camera are not drawn; they fade over the last FADE_FAR m. */
 export const POOL_RANGE = 220
 const FADE_FAR = 40
-/** Light added at the pool's brightest point at strength 1, times the ground's colour. Tuned by frames. */
-export const POOL_PEAK = 5
-/** The spot equation's value (spread fall times the ground facing the lamp over distance) that POOL_PEAK is for: 3 m ahead. */
-export const POOL_REFERENCE = .067
-/**
- * The lamp's own colour added in the hot centre, as a share of POOL_PEAK: where a real beam is
- * strong the lit ground saturates toward the beam's warm white; the edges keep the ground's
- * colour. Applied to the pool's shape raised to POOL_CORE_POWER, so it stays in the core.
- */
-export const POOL_CORE = 0.6, POOL_CORE_POWER = 2
 /** The beam's warm white, as the real spot lights use. */
-const BEAM = new T.Color(1, 0.9965517, 0.875)
+const BEAM = POOL_BEAM_COLOUR
 
 /** One vehicle's pool to draw this frame. */
 export interface PoolSource {
@@ -105,6 +101,8 @@ export interface PoolSource {
   /** The local driver's Ride view only (rideLamp.ts): metres from the lamp where its light starts and is full. */
   readonly near0?: number
   readonly near1?: number
+  /** True for the player's own fallback pool when real SpotLights are off (#1179). */
+  readonly local?: boolean
 }
 
 /** The colour of the surface a pool lies on; `beneath` when it lies on the bed under water, `inCave` on a cave's floor, `onIce` on ice whose edge is nearer than the place. */
@@ -201,6 +199,7 @@ export class GroundPools {
    */
   update(sources: readonly PoolSource[], camera: T.Vector3, heightAt: (x: number, z: number) => number, tintAt: TintAt, cell = 4, origin = 0, groundAt?: (x: number, z: number) => number, caveAt?: CaveAt, iceAt?: IceAt): void {
     let n = 0, vertexCount = 0, indexCount = 0
+    let localUpdated = false
     const d = this.data, indices = this.indices
     const hasGroundAt = groundAt !== undefined
     for (let si = 0; si < sources.length; si++) {
@@ -247,6 +246,10 @@ export class GroundPools {
         cachedTanSpread = cachedSinSpread / cachedCosSpread
       }
       const cosSpread = cachedCosSpread, sinSpread = cachedSinSpread
+      if (s.local === true) {
+        setActivePoolLight(lx, ly, lz, cosSpread, ax, ay, az, reach, strength, near0, near1)
+        localUpdated = true
+      }
       // Pitch local axis (0, lay, laz) down by pose.spread about +X, then rotate by o.quaternion.
       const lowLocalY = lay * cosSpread + laz * sinSpread
       const lowLocalZ = -lay * sinSpread + laz * cosSpread
@@ -333,6 +336,7 @@ export class GroundPools {
         n++
       }
     }
+    if (!localUpdated) clearActivePoolLight()
     if (!n) {
       if (this.empty) {
         this.drawn = 0
@@ -360,6 +364,7 @@ export class GroundPools {
   }
 
   dispose(): void {
+    clearActivePoolLight()
     this.mesh.removeFromParent(); this.beyond.removeFromParent(); this.mesh.dispose(); this.beyond.dispose(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose()
   }
 }
@@ -437,8 +442,12 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
               })
               rangeGain.assign(mix(float(1), slope.z, far).pow2().mul(mix(float(1), under, depthMix)))
             })
-            const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(rangeGain).mul(1 / POOL_REFERENCE), 0, 1.5).toVar() as N
-            out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
+            const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(POOL_INV_DIST_MAX))).mul(rangeGain).mul(1 / POOL_REFERENCE), 0, POOL_MAX_SHAPE).toVar() as N
+            if (POOL_CORE > 0) {
+              out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
+            } else {
+              out.assign(vPoolBase.mul(shape).mul(st))
+            }
           })
         })
       })

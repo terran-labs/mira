@@ -72,6 +72,8 @@ export interface PartSpec {
   aliases?: string
   /** One list of rows, with no fold per group (a short section, or one made of single rows). */
   flat?: boolean
+  /** Static internal section: renders a flat non-collapsible heading instead of a <details> fold. */
+  static?: boolean
   /** Shown names for groups inside this section; groups given the same name share one fold. */
   titles?: Readonly<Record<string, string>>
 }
@@ -102,8 +104,8 @@ export const RETIRED_CARDS: Readonly<Record<string, string>> = { you: 'game', ve
 export const SECTIONS: readonly SectionSpec[] = [
   card({ id: 'game', title: 'Game', blurb: '', scope: 'world', aliases: 'me', parts: [
     // The vehicle, colours and name are drawn at the top of Me by the inspector itself.
-    { title: 'Me', groups: ['Me', 'Privacy'], ids: ['bots.playWithMe', 'audio.muted', 'audio.musicMuted'], open: true, flat: true },
-    { title: 'Game', ids: ['game.mode', 'race.auto'], open: true, flat: true },
+    { title: 'Me', groups: ['Me', 'Privacy'], ids: ['bots.playWithMe', 'audio.muted', 'audio.musicMuted'], open: true, flat: true, static: true },
+    { title: 'Game', ids: ['game.mode', 'race.auto'], open: true, flat: true, static: true },
   ] }),
   card({ id: 'world', title: 'World', blurb: 'The world and everything in it. Most of it is shared with the room.', scope: 'world', aliases: 'vehicles game', parts: [
     { title: 'This world', leadIds: ['sun.timeOfDay', 'world.gravity'], groups: ['World'], open: true, flat: true },
@@ -117,7 +119,7 @@ export const SECTIONS: readonly SectionSpec[] = [
     { title: 'Modes and rules', groups: ['Game', 'Tag'], aliases: 'game', titles: { Game: 'Hill and room' } },
   ] }),
   // Below PerformancePanel's level, Auto and fine rows, above its Diagnostics.
-  card({ id: 'performance', title: SETTINGS_TITLE, blurb: 'This device: how the game is drawn, heard and controlled. Yours only.', scope: 'client', aliases: 'performance rendering me', parts: [
+  card({ id: 'performance', title: SETTINGS_TITLE, blurb: '', scope: 'client', aliases: 'performance rendering me', parts: [
     { title: 'Graphics', groups: ['Graphics'] },
     { title: 'Post effects', groups: ['Post'] },
     { title: 'Light', groups: ['Light'] },
@@ -178,7 +180,7 @@ export function migrateOpenCards(saved: unknown): string[] {
 }
 
 export interface GroupNode { name: string; properties: PropertyDef[] }
-export interface PartNode { title: string; open: boolean; aliases: string; flat: boolean; titles: Readonly<Record<string, string>>; groups: GroupNode[]; count: number }
+export interface PartNode { title: string; open: boolean; aliases: string; flat: boolean; static: boolean; titles: Readonly<Record<string, string>>; groups: GroupNode[]; count: number }
 export interface SectionNode extends Omit<SectionSpec, 'parts'> { groups: readonly string[]; tree: GroupNode[]; parts: PartNode[]; count: number }
 
 /**
@@ -188,7 +190,7 @@ export interface SectionNode extends Omit<SectionSpec, 'parts'> { groups: readon
  * Lobby-only settings are left out: this tree is the in-play sidebar's.
  */
 export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
-  const sections = SECTIONS.map(spec => ({ ...spec, tree: [] as GroupNode[], parts: spec.parts.map(part => ({ title: part.title, open: !!part.open, aliases: part.aliases ?? '', flat: !!part.flat, titles: part.titles ?? {}, groups: [] as GroupNode[], count: 0 })), count: 0 }))
+  const sections = SECTIONS.map(spec => ({ ...spec, tree: [] as GroupNode[], parts: spec.parts.map(part => ({ title: part.title, open: !!part.open, aliases: part.aliases ?? '', flat: !!part.flat, static: !!part.static, titles: part.titles ?? {}, groups: [] as GroupNode[], count: 0 })), count: 0 }))
   const tankAvailable = isVehicleAvailable('tank')
   for (let di = 0; di < defs.length; di++) {
     const def = defs[di]
@@ -204,7 +206,7 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
       const parts = sections[sIdx].parts
       pIdx = -1
       for (let i = 0; i < parts.length; i++) if (parts[i].title === def.group) { pIdx = i; break }
-      if (pIdx < 0) pIdx = parts.push({ title: def.group, open: false, aliases: '', flat: false, titles: {}, groups: [], count: 0 }) - 1
+      if (pIdx < 0) pIdx = parts.push({ title: def.group, open: false, aliases: '', flat: false, static: false, titles: {}, groups: [], count: 0 }) - 1
     }
     const section = sections[sIdx], part = section.parts[pIdx]
     let group: GroupNode | undefined

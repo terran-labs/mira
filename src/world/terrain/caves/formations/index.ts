@@ -14,6 +14,7 @@ import {
   paletteForCavern,
 } from './types'
 import { type SpeleothemSite, buildSpeleothems, planSpeleothems } from './speleothems'
+import { isFeaturePermitted, resolveBiomeContext } from '../../../biomeCanon'
 
 export {
   WONDER_MODE_STONE,
@@ -62,10 +63,13 @@ export function planCavernWonders(
   volume: CavernVolume,
 ): CavernWondersPlan {
   const palette = paletteForCavern(data.settings.look, c)
-  // Calcite in the hot basalt passages reads as a luminous orange spike
-  // under lava bounce. Leave those vaults as exposed host rock.
+  // Calcite in hot basalt/obsidian passages reads as a luminous orange spike
+  // under lava bounce. Leave molten vaults as exposed host rock (#1296).
   const density = caveDripstoneDensity.value
-  if (density <= 0 || data.settings.look === 0) return { placement: c, palette, speleothems: [] }
+  const hotChamber = (c.volcanicGlow ?? 0) > 0 || Boolean(c.magmaPool)
+  if (density <= 0 || hotChamber || !isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:cave-dripstone')) {
+    return { placement: c, palette, speleothems: [] }
+  }
   const buckets = indexCavernRockSurface(c, volume)
   const sites = planSpeleothems(c, buckets)
   return { placement: c, palette, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }

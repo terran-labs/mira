@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { defaultForChannel, params } from '../../shared/params'
 import type { System } from '../../src/core/Game'
-import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
 import { ReyDriver } from '../../src/vehicles/drivers/ReyDriver'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
@@ -15,6 +15,13 @@ import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { boardingPosition } from '../../src/vehicles/rey/omegaTransfer'
 import { reyBootSize } from '../../src/vehicles/rey/params'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { AstraFloraPhysics } from '../../src/world/terrain/astraFloraPhysics'
+import { grow as ice } from '../../src/world/terrain/glacialFlora/glacialSpecies'
+import { grow as mire } from '../../src/world/terrain/mireFlora/flora'
+import { plantedSolidWithin } from '../../src/world/terrain/plantedSolids'
+import { hullOf } from '../../src/world/terrain/seaShaft'
+import { timberOf, timberSite } from '../../src/world/terrain/timber'
+import { grow as tropic } from '../../src/world/terrain/tropicFlora/tropicSpecies'
 import { capturePlayerSwap, createVehicleSwapper, swapPlacement } from '../../src/vehicles/swap'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -129,6 +136,7 @@ describe('Rey and Omega on stacked ground', () => {
     const { rey, omega, terrain, enter, land, exit, materialize, dispose } = await fixture()
     try {
       terrain.heightAt = () => 30
+      terrain.meetClear = () => { throw Error('The tree on the hill cannot block the cave') }
       terrain.supportBelow = (_x, y) => y < 25 ? 0 : 30
       const { x, z } = rey.body.translation()
       enter()
@@ -141,6 +149,7 @@ describe('Rey and Omega on stacked ground', () => {
       expect(rey.body.translation().y).toBeLessThan(3)
       expect(rey.rig.object.parent).toBe(rey.object)
       materialize.cancel(rey)
+      terrain.meetClear = () => true
       rey.snapPose(new T.Vector3(x, 30 + rey.restHeight(), z), new T.Quaternion())
       enter()
       expect(omega.boarding).toBe(true)
@@ -190,6 +199,78 @@ describe('Rey and Omega on stacked ground', () => {
 })
 
 describe('Rey in the cabin and on foot', () => {
+  it('keeps the climb on an open bank and stays in place if a tree blocks the exit', async () => {
+    const { rey, omega, terrain, game, enter, land, exit, dispose } = await fixture()
+    try {
+      const { x, z } = rey.body.translation()
+      const angle = 8 * Math.PI / 180
+      terrain.heightAt = (_, at) => (at - z) * Math.tan(angle)
+      markTerrainFloor(game.world.createCollider(RAPIER.ColliderDesc.cuboid(20, .5, 20)
+        .setRotation(new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -angle))
+        .setTranslation(x, -.5 / Math.cos(angle), z)))
+      game.world.step()
+      rey.snapPose(new T.Vector3(x, rey.restHeight(), z), new T.Quaternion())
+      rey.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      enter()
+      expect(omega.boarding).toBe(true)
+      land()
+      const truck = omega.body.translation()
+      terrain.meetClear = () => false
+      exit()
+      expect(rey.body.translation()).toMatchObject({ x: truck.x, z: truck.z })
+      expect(rey.rig.object.parent).toBe(rey.object)
+    } finally { dispose() }
+  })
+
+  it.each(['fig', 'Crown', 'bristlecone'])('keeps the arriving truck clear of a %s beside Rey', async kind => {
+    const { rey, omega, terrain, game, enter, dispose } = await fixture()
+    const grove = new AstraFloraPhysics(game.world, 1024)
+    try {
+      const wood = kind === 'fig' ? timberOf(tropic, 1, 803)
+        : kind === 'Crown' ? timberOf(mire, 'crown') : timberOf(ice, 'bristlecone')
+      const start = new T.Vector3().copy(rey.body.translation())
+      const facing = new T.Quaternion().copy(rey.body.rotation())
+      const tree = (side: number) => {
+        const site = timberSite({ x: 0, y: 0, z: 0, yaw: 0 }, wood, 1)
+        const p = new T.Vector3(side * (site.radius + .9), 0, 0).applyQuaternion(facing).add(start)
+        return { ...site, x: p.x, z: p.z }
+      }
+      const trees = kind === 'bristlecone' ? [tree(1), tree(-1)] : [tree(1)]
+      grove.setSites(1024, trees, [])
+      terrain.meetClear = (x, z, r) => !plantedSolidWithin(x, z, r)
+      enter()
+      const position = new T.Vector3().copy(omega.body.translation())
+      const turn = new T.Quaternion().copy(omega.body.rotation())
+      const { halfLength, halfWidth } = hullOf(omega.body)
+      for (const t of trees) {
+        const local = new T.Vector3(t.x, position.y, t.z).sub(position).applyQuaternion(turn.clone().invert())
+        expect(Math.hypot(Math.max(0, Math.abs(local.x) - halfWidth),
+          Math.max(0, Math.abs(local.z) - halfLength))).toBeGreaterThan(t.radius)
+      }
+      const step = start.sub(position).applyQuaternion(turn.invert())
+      if (trees.length === 1) {
+        expect(omega.boarding).toBe(true)
+        expect(step.x).toBeLessThan(-halfWidth)
+        expect(Math.abs(step.z)).toBeLessThan(halfLength)
+      } else {
+        expect(Math.abs(step.z)).toBeGreaterThan(halfLength / 2)
+        expect(omega.boarding).toBe(false)
+      }
+    } finally { grove.dispose(); dispose() }
+  })
+
+  it('keeps Rey on foot when no nearby space fits the truck', async () => {
+    const { rey, omega, terrain, enter, dispose } = await fixture()
+    try {
+      terrain.meetClear = () => false
+      const start = rey.body.translation()
+      enter()
+      expect(rey.body.isEnabled()).toBe(true)
+      expect(rey.body.translation()).toEqual(start)
+      expect(omega.body.isEnabled()).toBe(false)
+    } finally { dispose() }
+  })
+
   it('also replaces the loading driver if the detailed shell fails to mount', () => {
     const body = new OmegaBody()
     try {

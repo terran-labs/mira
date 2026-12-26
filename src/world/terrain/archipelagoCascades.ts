@@ -4,6 +4,7 @@ import { perlin, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolyline, sq, visitNearPolyline } from './raster'
 import { FORD_DEPTH, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { KIND_VOLCANIC } from './settings'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 export const ARCHIPELAGO_LOOK = 3
 const SHELF_CLEARANCE = 6
@@ -42,7 +43,7 @@ function pickShelves(data: TerrainData, river: LavaRiver): Shelf[] {
 export const archipelagoCascadesPass: TerrainPass = {
   name: 'archipelagoCascades',
   run(data) {
-    if (data.settings.look !== ARCHIPELAGO_LOOK || !data.settings.archipelagoCascades) return
+    if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:archipelago-cascades') || !data.settings.archipelagoCascades) return
     const courses = data.lava.rivers.map(river => ({ river, shelves: pickShelves(data, river) }))
     const best = courses.reduce<typeof courses[number] | undefined>((chosen, course) =>
       !chosen || course.shelves.length > chosen.shelves.length ? course : chosen, undefined)

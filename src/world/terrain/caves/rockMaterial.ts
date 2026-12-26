@@ -12,7 +12,8 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, normalGeometry, normalView, normalViewGeometry, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, normalGeometry, normalView, normalViewGeometry, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec3 } from 'three/tsl'
+import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -160,14 +161,23 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const a0 = cavernData.x
   const light = cavernData.y
   const glow = cavernData.z
-  const volcanic = cavernData.w
-  // The cavity fill (#602) has its own vertex value. It must never share one with the mask: the GPU
-  // blends vertex values across each triangle, so a packed value unpacked with floor() steps into
-  // contour lines wherever two corners differ. Arches carry no fill and their material never reads it.
-  const fill = isArch ? float(0) : attribute('caveFill', 'float')
-  // Where the rock's sky light is the mouth's (#644); arches carry none.
-  const mouthW = isArch ? float(0) : attribute('caveMouth', 'float')
-  const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
+  // Only the Yeti hall writes negative volcanic weights. Attenuate
+  // the outside light without changing the colour of the fire at night.
+  const volcanic = cavernData.w.max(0)
+  const dayCover = float(1).add(cavernData.w.min(0).mul(smoothstep(.001, .055, sunOnGround.g)))
+  // Keep fill, mouth light and unsigned glow in separate channels of
+  // one varying. Three scalar locations overflow Ultra's 16 input limit.
+  const caveLight = varying(vec3(
+    isArch ? float(0) : attribute('caveFill', 'float'),
+    isArch ? float(0) : attribute('caveMouth', 'float'),
+    abs(glow),
+  ), 'vCaveLight')
+  const fill = caveLight.x, mouthW = caveLight.y
+  // Frost fills sediment seams. Sample the same rock at metre scale
+  // in all three world axes so the flat floor has grain without stripes.
+  const frost = biomeA.y.mul(archOn.select(float(0), float(1)))
+  const stone = stoneLook(p, { scale: stoneU.x.add(frost.mul(.64)), relief: stoneU.y,
+    bedding: stoneU.z.mul(float(1).sub(frost.mul(.92))), silt: stoneU.w })
   // The split edge must reach full ground albedo, roughness and relief together.
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0))).toVar()
   const exteriorStoneFade = inside
@@ -249,12 +259,16 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         // Organic crystalline rime frost and blue-ice glazing on Glacial caves (lit only, never self-luminous).
         const frostW = biomeA.y.mul(inside).toVar()
         If(frostW.greaterThan(0.001), () => {
-          const rimeWarp = sin(p.x.mul(0.47).add(p.z.mul(0.39))).mul(1.9).add(cos(p.y.mul(0.61).sub(p.x.mul(0.29))).mul(1.3))
-          const rimePatch = smoothstep(0.28, 0.86, sin(p.z.mul(0.33).add(rimeWarp)).mul(cos(p.x.mul(0.29).sub(p.y.mul(0.41)).add(rimeWarp.mul(0.6)))).mul(0.5).add(0.5))
-          const iceVeins = smoothstep(0.72, 0.96, bandFine.mul(0.6).add(bandBroad.mul(0.4)))
-          const ledgeRime = smoothstep(-0.15, 0.82, ny).mul(0.32).add(rimePatch.mul(0.26)).add(iceVeins.mul(0.18))
-          const frostTone = mix(biomeB.xyz.mul(0.82), vec3(0.82, 0.92, 1.0), rimePatch)
-          rockCol.assign(mix(rockCol, frostTone, ledgeRime.clamp(0, 0.65).mul(frostW)))
+          const chips = fastNoise3(p.mul(2.6)).toVar()
+          // Long, gently dipping ice sheets. Fine fractures stop at the
+          // snow line rather than stretching across the floor.
+          const layer = fastNoise3(p.mul(vec3(.106, .45, .13))).add(chips.mul(.064)).toVar()
+          const seam = float(1).sub(smoothstep(.002, .019, abs(layer))).mul(veinPatch)
+          const ledge = smoothstep(.53, .95, ny)
+          const glass = mix(vec3(.27, .42, .54), vec3(.36, .55, .69), smoothstep(-.42, .45, layer))
+          const snow = vec3(.78, .87, .94).mul(chips.mul(.12).add(.94))
+          const relief = mix(glass.add(seam.mul(.11)), snow, ledge).mul(stoneGain)
+          rockCol.assign(mix(rockCol, relief, frostW.mul(.91)))
         })
       })
       const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, inside)))
@@ -263,7 +277,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // weathering matching clipmap `weathered`, while interior rock (inside = 1) scales albedo by
       // cave depth occlusion `light` as before (#662, #762).
       const exteriorWeathered = float(1).sub(float(1).sub(light).mul(0.24))
-      outCol.assign(blended.mul(mix(exteriorWeathered, light, inside)))
+      outCol.assign(blended.mul(mix(exteriorWeathered, light, inside)).mul(dayCover))
     })
     return outCol
   })(), vec3(0.5))
@@ -284,7 +298,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const dampFloor = smoothstep(0.28, 0.92, ny)
       const seepage = smoothstep(0.45, 0.90, sin(p.x.mul(0.37).add(p.z.mul(0.31))).mul(cos(p.y.mul(0.65).sub(p.x.mul(0.19)))).mul(0.5).add(0.5))
       const frostGlint = biomeA.y.mul(0.42)
-      const wetW = dampFloor.mul(0.55).add(seepage.mul(0.35)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
+      const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.35)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
       baseRough.assign(mix(baseRough, float(0.34), wetW))
     })
     return baseRough
@@ -292,8 +306,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade))))
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
-    const g = glow.mul(lavaGlow).toVar()
-    // Positive glow only: warm magma cavern bounce on hot lava springs (#660 removes cyan water-spring emissive).
+    // Interpolate intensity separately from the signed colour. A triangle
+    // spanning firelit snow and blue ice otherwise has a black seam.
+    const g = caveLight.z.mul(lavaGlow).toVar()
     If(g.greaterThan(0.001), () => {
       // Fade interior magma bounce past 120..260 m so distant mountain caves never
       // read as a bright floating disc across a dark valley at night (#615).
@@ -301,7 +316,14 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const distFade = float(1).sub(smoothstep(120 * 120, 260 * 260, dCam.dot(dCam))).toVar()
       If(distFade.greaterThan(0.001), () => {
         const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
-        out.assign(vec3(1.25, 0.28, 0.03).mul(g).mul(pulse).mul(distFade))
+        // Warm golden campfire bounce on Glacial Yeti home caverns (#1272); molten magma orange on hot worlds.
+        const blend = smoothstep(-.04, .05, glow)
+        const ice = mix(vec3(.36, .79, 1.44), vec3(1.58, .76, .36), blend)
+        const glowHue = mix(vec3(1.25, .28, .03), ice, biomeA.y)
+        const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
+        const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
+          .add(float(1).sub(dayCover).mul(blend).mul(2.1))
+        out.assign(glowHue.mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
       })
     })
     // Subtle glowing ember hairline fractures in localized deep volcanic basalt pockets (#805, distance-faded #615).
@@ -347,6 +369,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const within = caveInside(access).mul(select(archOn, float(0), float(1)))
     const { form, floor: openFloor } = outdoorMinimum(normalView)
     out.addAssign(mix(openFloor, caveMinimumRadiance.mul(form), within))
+    // Ice scatters cool skylight between the lantern pools, even where
+    // their warm contribution cancels the blue of the shaft.
+    out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form))
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce
@@ -366,7 +391,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const received = light.mul(skyLum).add(sunShare.mul(sunLum))
       const target = sunLum.mul(kneeShare).max(1e-5)
       const shortfall = float(1).sub(smoothstep(0.5, 1, received.div(target)))
-      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(shortfall).mul(reach).mul(1 / Math.PI)))
+      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(dayCover).mul(bounce).mul(floorWeight).mul(shortfall).mul(reach).mul(1 / Math.PI)))
     })
     // Daylight reflected upward off a cold water spring's sunlit mouth and water surface onto its
     // curved rock walls and overhead vault (#660). Driven strictly by `sunOnGround` (zero at night

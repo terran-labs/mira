@@ -65,6 +65,16 @@ describe('entry tint', () => {
     ])
   })
 
+  it.each(['buggy', 'omega'] as const)('keeps Rey in the room if the %s will not fit', kind => {
+    // Rey is already active. The menu would filter Rey from a non-creator's saved choices.
+    const { shell } = entry('rey', { ...sanitizeVehicleChoice(null), vehicleKind: 'rey' })
+    const toast = vi.fn()
+    Object.assign(shell, { vehicleSwap: () => ({ kind: 'rey' }), toast })
+    shell['switchVehicle'](kind, 0)
+    expect(shell.vehicleKind).toBe('rey')
+    expect(toast).toHaveBeenCalledOnce()
+  })
+
   it('takes the vehicle a link named out of the address when the player changes to another (#1181)', () => {
     const { shell } = entry('hovercraft'), dropVehicle = vi.fn()
     Object.assign(shell, {

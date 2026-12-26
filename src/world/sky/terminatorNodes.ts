@@ -508,7 +508,8 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const sss = mat?.__miraSubsurface
     const isStandardDirect = !sss
       && (mat?.setupLightingModel === MeshStandardNodeMaterial.prototype.setupLightingModel
-        || mat?.setupLightingModel === MeshPhysicalNodeMaterial.prototype.setupLightingModel)
+        || mat?.setupLightingModel === MeshPhysicalNodeMaterial.prototype.setupLightingModel
+        || (mat?.setupLightingModel as { frontFacesOnly?: boolean } | undefined)?.frontFacesOnly === true)
       && !mat?.clearcoatNormalNode && !mat?.clearcoatNormalMap
     const hasLandShade = Boolean((self.shadowNode as { land?: boolean } | null)?.land)
     const lightColor = shadowed && (isStandardDirect || sss)

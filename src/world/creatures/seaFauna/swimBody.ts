@@ -2,6 +2,7 @@
  * rest frame. Only a few frames along the spine change in play. Three blends them
  * in the ordinary skinning shader, for the shadow as well as the coloured draw. */
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { joint, smooth, type Coat, type Paint } from '../worldFauna/sculpt'
 import { grip, restOf, type Shares } from '../worldFauna/skin'
 
@@ -134,13 +135,18 @@ interface SwimOptions {
 }
 
 export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Paint, fins: Fin[], options: SwimOptions = {}) {
+  return drain(swimBodySteps(ctx, body, profile, paint, fins, options))
+}
+
+/** Keep vertex order and bone weights identical on a pieced or immediate build. */
+export function* swimBodySteps(ctx: Coat, body: Swimmer, profile: Section[], paint: Paint, fins: Fin[], options: SwimOptions = {}) {
   const { flank } = options
   const detail: Detail[] = options.detail ?? [ctx.mobile ? [24,2,8] : [32,3,11], [20,1,7], [12,1,4]]
   const { root } = body
   const bones = [...body.spine]
   if (options.flex) bones.push(options.flex.bone)
   for (const fin of fins) if (fin.arm && fin.tip) bones.push(fin.arm, fin.tip)
-  const build = (around: number, steps: number, spans: number, level: number) => {
+  function* build(around: number, steps: number, spans: number, level: number): Generator<SliceStep, THREE.BufferGeometry> {
     const coat = level === 2 && options.farPaint ? options.farPaint : paint
     const positions: number[] = [], colors: number[] = [], slots: number[] = [], weights: number[] = [], indices: number[] = []
     const shares: Shares = new Map(), p = new THREE.Vector3()
@@ -209,9 +215,12 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
       return { fin, low: centre-radius, high: centre+radius, start: fin.from*steps, end: fin.to*steps }
     })
     const quad = (a: number,b: number,c: number,d: number) => indices.push(a,b,c, a,c,d)
-    for (let i = 0; i < count; i++) for (let j = 0; j < around; j++) {
-      if (holes.some(h => i >= h.start && i < h.end && wrap(j - h.low) < h.high - h.low)) continue
-      quad(vertex(i,j),vertex(i,j+1),vertex(i+1,j+1),vertex(i+1,j))
+    for (let i = 0; i < count; i++) {
+      if (i % 4 === 0) yield
+      for (let j = 0; j < around; j++) {
+        if (holes.some(h => i >= h.start && i < h.end && wrap(j - h.low) < h.high - h.low)) continue
+        quad(vertex(i,j),vertex(i,j+1),vertex(i+1,j+1),vertex(i+1,j))
+      }
     }
     for (const i of [0,count]) {
       const [x,y] = rows[i], pole = point(x,y,0,coat(p.set(x,y,0),0,0,i/count))
@@ -222,6 +231,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
     // Walk each opening in the winding of the removed faces. Extruding this
     // exact rim leaves no buried cap, duplicate seam or gap when a blade turns.
     for (const { fin, low, high, start, end } of holes) {
+      yield
       let last: number[] = []
       for (let j = low; j < high; j++) last.push(vertex(start,j))
       for (let i = start; i < end; i++) last.push(vertex(i,high))
@@ -260,6 +270,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
       const tip = point(x,y,z,fin.paint(p.set(x,y,z),0,0,1),fin,1)
       for (let k = 0; k < n; k++) indices.push(last[k],last[(k+1)%n],tip)
     }
+    yield
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(positions,3))
     g.setAttribute('color', new THREE.Float32BufferAttribute(colors,3))
@@ -271,11 +282,15 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
     g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(slots,4))
     g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights,4))
     g.setIndex(indices)
+    yield
     g.computeVertexNormals()
     return g
   }
   if (!ctx.batch) throw new Error('A swimming skin needs a fauna batch')
-  const levels = ctx.batch.worn ? [] : detail.map(([around,steps,spans],level) => build(around,steps,spans,level))
+  const levels: THREE.BufferGeometry[] = []
+  if (!ctx.batch.worn) for (const [level, [around, steps, spans]] of detail.entries()) {
+    levels.push(yield* build(around, steps, spans, level))
+  }
   ctx.batch.add(root, false, levels, { root, frame: new THREE.Matrix4(), bones, rests: bones.map(b => restOf(b,root)) })
   return root
 }

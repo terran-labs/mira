@@ -307,7 +307,7 @@ function shadeLeanBed(p: Node, out: Node, view: BedView, origin: Node, bed: Node
     colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film).mul(rockTint))
     if (view.dapple) {
       colour.mulAssign(mix(vec3(1), vec3(0.58, 0.73, 0.75), smoothstep(0.02, 1.3, depth).mul(view.dapple)))
-      const wet = smoothstep(0.05, 0.4, depth).mul(smoothstep(2, 4, depth).oneMinus())
+      const wet = smoothstep(0.05, 0.4, depth).mul(smoothstep(2, 4, depth).oneMinus()).mul(smoothstep(0, 0.25, bed.x))
       colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.32).add(1))
     }
     out.assign(mix(out, colour, weight))
@@ -422,7 +422,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
         if (view.dapple) {
           // The depth of the water over it cools and dims the stones too, as absorption does on desktop.
           colour.mulAssign(mix(vec3(1), vec3(0.58, 0.73, 0.75), smoothstep(0.02, 1.3, depth).mul(view.dapple)))
-          const wet = smoothstep(0.05, 0.4, depth).mul(float(1).sub(smoothstep(2, 4, depth)))
+          const wet = smoothstep(0.05, 0.4, depth).mul(float(1).sub(smoothstep(2, 4, depth))).mul(smoothstep(0, 0.25, bed.x))
           colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.65).add(1))
         }
         out.assign(mix(out, max(colour, 0), weight))

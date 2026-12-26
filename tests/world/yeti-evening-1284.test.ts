@@ -2,12 +2,18 @@ import { expect, it } from 'vitest'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
 import { outsideTrack } from '../../src/world/creatures/glacialFauna/yetiPassage'
+import { glacialFissure } from '../../src/world/flora/glacialFissure'
+import { glacialFieldPhases } from '../../src/world/terrain/glacialFields'
+import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { sunDayLength } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { MAX_ROOM_PLAYERS } from '../../shared/protocol'
+import { campArrivalSlots, meetCampApproach } from '../../src/world/creatures/meet'
+import { SEA_LEVEL, generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 
@@ -23,19 +29,74 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
     sealSeam(data)
     applyRealHoleOpenings(data)
     const sampler = new HeightSampler(data)
-    const plans = planResidents(data, sampler)
-    const { seats } = plans.gathering!
+    const plants = planGlacialFlora(sampler).map(glacialFootprint)
+    const plans = planResidents(data, sampler, 1, undefined, undefined, plants)
+    const { seats, hearth } = plans.gathering!
     const group = plans.yeti!.group
-    // Check the whole timetable, including a local family that only turns.
+    // Some camps have no meadow paths. They still have hall visitors.
     // These three hosts never leave their places to forage.
     for (const i of [0, 3, 5]) {
       const m = group.members[i]
       expect(Math.hypot(m.x - seats[i].x, m.z - seats[i].z)).toBeLessThan(.01)
       expect(m.legs.every(leg => leg.still)).toBe(true)
     }
+    // Even the shortest automatic day leaves time to sit down in the hall.
+    sunDayLength.value = 720
+    plans.syncCamp!()
+    const { access, trip } = plans.hall!
+    expect(trip.active).toBe(true)
+    sunDayLength.value = 1200
+    plans.syncCamp!()
+    expect(trip.active).toBe(true)
+    const visitors = group.members.flatMap((_, i) => trip.includes(i) ? [i] : [])
+    expect(visitors.length).toBeGreaterThanOrEqual(3)
+    // A visitor who joins during lunch must find everyone on their own
+    // seat inside. Nobody turns back until the whole file is in the hall.
+    const inHall = group.cycle + plans.campRest!.arrive / 2 - group.phase
+    const occupied = new Set<number>()
+    let latest = 0, earliest = Infinity
+    const way: { x: number; z: number }[] = []
+    trip.reserveBank(way, access, hearth)
+    const site = plans.gathering!, { size } = data
+    const camp = { ...site, seated: true }, up = { x: 0, y: 1, z: 0 }
+    const ground = {
+      size, heightAt: (x: number, z: number) => sampler.heightAt(x, z),
+      upAt: (x: number, z: number) => sampler.normalAt(x, z, up).y,
+      liquidHeightAt: () => SEA_LEVEL, lavaAt: () => false,
+    }
+    const hero = meetCampApproach(camp, ground)
+    const starts = campArrivalSlots(camp, ground, { home: hearth.x, way }, undefined, hero, MAX_ROOM_PLAYERS)
+    expect(hero).toBeDefined()
+    expect(starts.length).toBe(MAX_ROOM_PLAYERS)
+    for (const i of visitors) {
+      const legs = group.members[i].legs.filter(l => !l.still)
+      expect(legs).toHaveLength(2)
+      const [out, back] = legs, pose = newCreaturePose(2)
+      creaturePose(plans.yetiPlan, 0, i, inHall, access.floorAt, pose)
+      const seat = access.seats.findIndex(s => Math.hypot(s.x-pose.x, s.z-pose.z) < .01)
+      expect(seat).toBeGreaterThanOrEqual(0)
+      expect(pose.rest).toBeGreaterThan(.9)
+      occupied.add(seat)
+      latest = Math.max(latest, out.start + out.pre + out.move + out.post)
+      earliest = Math.min(earliest, (back.turn ?? back).start)
+      const path = out.path, radius = coatRadius(i)
+      const line = Array.from(path.x, (x, k) => ({ x, z: path.z[k] }))
+      for (const p of line) {
+        if (!access.clear(p.x, p.z, radius + .05)) throw Error(`Blocked aisle for visitor ${i}`)
+      }
+      for (const p of plants) {
+        if (Math.hypot(p.x-hearth.x, p.z-hearth.z) > path.length + 10 + p.reach) continue
+        if (distanceToPolyline(line, false, p.x, p.z) < radius + p.reach) throw Error(`Visitor ${i} walked through a plant`)
+      }
+      const snow = line.filter(p => !access.inside(p.x, p.z))
+      for (const p of starts) expect(distanceToPolyline(snow, false, p.x, p.z)).toBeGreaterThanOrEqual(radius + 2.6)
+    }
+    expect(occupied.size).toBe(visitors.length)
+    expect(earliest).toBeGreaterThan(latest)
     // Every waiting disc must be outside every other transfer, including
     // the outside bend for a parked truck. Check segments, not just samples.
     const file = group.members.flatMap((m, i) => {
+      if (trip.includes(i)) return []
       const into = m.legs.find(l => !l.still && l.to === group.stops.length - 1)
       if (!into) return []
       return [{ i, into, leave: m.legs[0], last: m.legs.at(-1)!, wait: { x: into.path.x[0], z: into.path.z[0] } }]
@@ -66,10 +127,35 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
         }
       }
     }
+    // A path that clears the trunk can still trample an entire flower bed.
+    // Check the exact segments against the scaled leaf spread, including
+    // the trips beyond the wait and the feet on the way home.
+    const nearby = plants.filter(p => Math.hypot(p.x-hearth.x, p.z-hearth.z) < 70)
+    const phases = glacialFieldPhases(seed)
+    let picked = false
+    for (const { i } of file) {
+      const legs = group.members[i].legs.filter(l => !l.still)
+      for (const path of new Set(legs.map(l => l.path))) {
+        const line = Array.from(path.x, (x, k) => ({ x, z: path.z[k] }))
+        for (const p of nearby) {
+          const gap = distanceToPolyline(line, false, p.x, p.z) - p.reach - coatRadius(i)
+          if (gap < -1e-8) throw Error(`Walker ${i} crossed foliage at ${p.x}, ${p.z}`)
+        }
+        for (const p of line) if (glacialFissure(p.x, p.z, data.size, phases))
+          throw Error(`Walker ${i} crossed a crack at ${p.x}, ${p.z}`)
+      }
+      // A walker can wait at the plant itself or take a private leg to it.
+      const out = legs[legs.length > 2 ? 1 : 0].path, k = out.n - 1
+      picked ||= nearby.some(p => {
+        const dx = p.x - out.x[k], dz = p.z - out.z[k], d = Math.hypot(dx, dz)
+        return !p.trunkRadius && d - p.reach - coatRadius(i) < .2 && dx*out.hx[k] + dz*out.hz[k] > .99*d
+      })
+    }
+    if (seed === 526290) expect(picked, 'The public family forages facing a real plant').toBe(true)
     const dusk = group.cycle + plans.campRest!.arrive - group.phase
     // A long visit includes the previous foraging leg. A late walker
     // could get trapped outside the waiting group for the entire evening.
-    const joins = [130, 110, 120, 150, 140, 100, 90, 75, 60, 45, 30, 15]
+    const joins = [1200, 130, 110, 120, 150, 140, 100, 90, 75, 60, 45, 30, 15]
     if ([58, 91, 2, 13, 16, 526290].includes(seed)) joins.push(200, 300, 450, 600, 750, 900, 1000)
     // Include the departure past neighbors who have no recent steps to retrace.
     if (seed === 22 || seed === 28) joins.push(170, 250, 350, 520, 680, 820, 1150)
@@ -91,7 +177,7 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
           for (const one of family.yeti) {
             family.advance(one, shown, shown, [], [])
             const { pose: p, index: i } = one
-            if (fps > 4 && tick % (fps / 10) === 0) {
+            if (before === 1200 || fps > 4 && tick % (fps / 10) === 0) {
               creaturePose(plans.yetiPlan, 0, i, shown, one.ground, expected)
               if (Math.hypot(p.x - expected.x, p.z - expected.z) > 1e-6)
                 throw Error(`Walker ${i} left the room plan at ${tick / fps} s, ${fps} fps, joined ${before} s before dusk`)

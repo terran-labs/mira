@@ -4,7 +4,7 @@ import { drain } from '../../../core/sliced'
 import { createOpaqueStoneMaterial, solidGeometry } from '../../../world/terrain/BenthicReef'
 import { REEF_KIND, buildReefShape } from '../../../world/terrain/reefShapes'
 import { ReefDwellers } from '../../../world/creatures/seaFauna/dwellers'
-import type { SeaFrame, SeaStage } from '../../../world/creatures/seaFauna/family'
+import type { SeaFrame } from '../../../world/creatures/seaFauna/family'
 import { sandCircles } from '../../../world/creatures/seaFauna/puffers'
 import { seaSkin } from '../../../world/creatures/seaFauna/skin'
 import type { TropicSeaPlan } from '../../../world/creatures/seaFauna/world'
@@ -38,7 +38,7 @@ export default {
     const group = new THREE.Group(), palette = seaSkin(mobile), batch = new FaunaBatch()
     const coat = { mobile, batch, palette, random: randomStream(1065) }
     const reef = new ReefDwellers(group, coat, mobile)
-    const circles = drain(sandCircles({ group, coat, mobile } as SeaStage))
+    const circles = drain(sandCircles({ group, coat, later: sculpt => sculpt() }))
     batch.build(group, palette.fur, palette.polished, !mobile)
     reef.built()
     const stone = createOpaqueStoneMaterial({ isPolyp: 1, roughBias: .25, name: 'benthic-polyp' })

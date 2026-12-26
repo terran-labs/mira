@@ -9,7 +9,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics, createWorld, FIXED_DT, RAPIER } from '../../src/core/physics'
-import { partVertex, type PartHull } from '../../src/world/terrain/landParting'
+import { addPartingPlants, clearLandHulls, partInMeshes, partingRows, partVertex, publishLandHulls, refreshPartingKeys, type PartHull } from '../../src/world/terrain/landParting'
 import { buildFernGeometry } from '../../src/world/terrain/ArchipelagoFerns'
 import { buildSucculentGeometries } from '../../src/world/terrain/SucculentGroves'
 import { treeShape } from '../../src/world/terrain/trees'
@@ -137,5 +137,43 @@ describe('a fern stand is drivable jungle (#571)', () => {
       expect(slowest, 'it held the vehicle back').toBeLessThan(5)
       expect(through, 'and the vehicle came out the far side').toBe(true)
     } finally { world.free() }
+  })
+})
+
+describe('the fern a hull stands on lies down, whichever level it is drawn at (#1015)', () => {
+  it('finds the plant again when it changes place in a mesh after the hulls are published', () => {
+    const world = createWorld(9.81)
+    // Six plants 20 m apart, the car on the third.
+    const plants = Array.from({ length: 6 }, (_, i) => ({ x: i * 20, y: 0, z: 0, reach: 4, keys: [] as number[] }))
+    const meshes = [0, 1].map(() => new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), 6))
+    const moved = partInMeshes(meshes, plants)
+    const stop = addPartingPlants(() => plants)
+    // What the shader does: the rows whose key is this mesh's patch and this instance's place.
+    const rootOf = (level: number, place: number) => partingRows().find(row => row.key === meshes[level].userData.partPatch * 4096 + place)?.x
+    try {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(40, 1.25, 0))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(1.15, 0.95, 2.4), body)
+      for (let i = 0; i < 6; i++) moved(0, i, i)
+      publishLandHulls([body], 1000)
+      expect(partingRows()).toHaveLength(1)
+      expect(rootOf(0, 2)).toBe(40)
+
+      // It moves to the first place of the near mesh, and fades in as the far mesh's fourth.
+      moved(0, 0, -1); moved(0, 2, 0); moved(1, 2, 3)
+      refreshPartingKeys()
+      expect(partingRows()).toHaveLength(2)
+      expect(rootOf(0, 0)).toBe(40)
+      expect(rootOf(1, 3)).toBe(40)
+      expect(rootOf(0, 2)).toBeUndefined()
+
+      moved(0, 2, -1)
+      refreshPartingKeys()
+      expect(partingRows()).toHaveLength(1)
+      expect(rootOf(1, 3)).toBe(40)
+    } finally {
+      stop()
+      clearLandHulls()
+      world.free()
+    }
   })
 })

@@ -362,17 +362,19 @@ function moldedFlare(parts: StockParts, spec: OmegaShapeSpec, arch: readonly Arc
 }
 
 function mudguard(parts: StockParts, foot: ArchPoint, side: number, lip: number, width: number, height: number,
-  rearAtHeight?: (z: number) => number) {
+  rearAtHeight?: (z: number) => number, maxOutX = Infinity, minY = -Infinity) {
   const [y, z] = foot
   const outline: Section = [[-0.42, -0.5], [0.36, -0.5], [0.50, -0.18], [0.5, 0.25],
     [0.38, 0.5], [-0.37, 0.5], [-0.5, 0.22], [-0.5, -0.23]]
+  // Keep the mudguard flush under the bumper corner / fender arch rather than overhanging into empty air (#1280).
+  const clampedLip = Math.min(lip, maxOutX)
   parts.rings('matte', [0, 0.14, 0.53, 0.88, 1].map(t => {
     const w = width * mix(0.86, 0.96, t) * (1 - 0.23 * smooth(t, 0.82, 1))
     const depth = mix(0.017, 0.009, t)
     const heightAtRing = z + (0.08 - t) * height
-    const foreAtRing = Math.min(y - 0.028 - 0.040 * t, rearAtHeight?.(heightAtRing) ?? Infinity)
+    const foreAtRing = Math.max(minY, Math.min(y - 0.028 - 0.040 * t, rearAtHeight?.(heightAtRing) ?? Infinity))
     return outline.map(([x, fore]): Point => [
-      side * (lip - width * 0.53 + x * w - smooth(t, 0.58, 1) * 0.014),
+      side * (clampedLip - width * 0.53 + x * w - smooth(t, 0.58, 1) * 0.014),
       foreAtRing + fore * depth,
       heightAtRing,
     ])
@@ -524,8 +526,8 @@ function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
       // The front bumper owns the last section ahead of the opening.
       const exposed = front ? arch.filter(([y]) => y < 2.09) : arch
       moldedFlare(parts, spec, exposed, side, front, lip)
-      if (!tracks) mudguard(parts, arch[0], side, lip, offroad ? 0.3 : 0.25, front ? 0.22 : 0.25,
-        front ? undefined : rearFlapLimit)
+      if (!tracks) mudguard(parts, arch[0], side, lip, front ? (offroad ? 0.28 : 0.25) : 0.24, front ? 0.22 : 0.25,
+        front ? undefined : rearFlapLimit, front ? Infinity : 1.024, front ? -Infinity : rear + 0.024)
     }
     const margin = tracks || offroad ? 0.24 : 0.08
     const y0 = arches[0][0][0] - margin,

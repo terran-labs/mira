@@ -62,6 +62,53 @@ export function drain<T>(job: Iterator<SliceStep, T>): T {
 }
 
 /**
+ * A job left for later, that whoever needs it first does (#1113): a covered entry while its shaders compile, a few
+ * milliseconds a frame in play, or `now`, all at once. The others find it done.
+ */
+export class LateJob {
+  private inPlay?: Promise<void>
+  constructor(private job: Iterator<SliceStep, void> | undefined) {}
+
+  get done(): boolean { return !this.job }
+
+  /** One piece. False once there is none left. A job that throws is given up, not tried again. */
+  private step(): boolean {
+    const job = this.job
+    if (!job) return false
+    let more = false
+    try { more = !job.next().done } finally { if (!more) this.job = undefined }
+    return more
+  }
+
+  /** What is left of it, inside another job. */
+  *steps(): Generator<SliceStep, void> { while (this.step()) yield }
+
+  now(): void { while (this.step()) { /* to the end */ } }
+
+  /** For `System.warmCpuDuringBatch`: the page gets a turn whenever this has held it for `sliceMs`. */
+  async covered(yieldFrame: (label: string) => Promise<void>, label: string, sliceMs = 8): Promise<void> {
+    let start = performance.now()
+    while (this.step()) {
+      if (performance.now() - start < sliceMs) continue
+      await yieldFrame(label)
+      start = performance.now()
+    }
+  }
+
+  /** For play that opened without it, after an entry that ran out of time. Asked every frame, begun once. */
+  sliced(budgetMs = 2): Promise<void> {
+    return this.inPlay ??= runSliced(this.steps(), budgetMs).catch(error => { console.error('A late job failed', error) })
+  }
+
+  /** It is no longer wanted. */
+  drop(): void {
+    const job = this.job
+    this.job = undefined
+    job?.return?.()
+  }
+}
+
+/**
  * A job that puts things in the world as it goes. It keeps `made.drop` up to date with how to take
  * them back, and that runs when the job is closed early or throws.
  */
