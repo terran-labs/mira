@@ -62,6 +62,7 @@ describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
 
   it.each([
     ['WebGL2', T.GLSLNodeBuilder, false, false],
+    ['WebGL2 fallback', T.GLSLNodeBuilder, false, true],
     ['WebGPU', T.WGSLNodeBuilder, false, false],
     ['WebGPU f16', T.WGSLNodeBuilder, true, false],
     ['Desktop HDR', T.WGSLNodeBuilder, false, true],
@@ -85,7 +86,7 @@ describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
     if (half) expect(shader).toContain('enable f16')
     // The desktop history store must round before conversion to a half
     // attachment. The legacy shaders must still compile without that WGSL.
-    expect(shader.includes('quantizeToF16')).toBe(hdr)
+    expect(shader.includes('quantizeToF16')).toBe(hdr && Builder === T.WGSLNodeBuilder)
     // Colour, depth and history. No wildlife sampler or extra neighbour fetch.
     expect(shader.match(/:\s*texture_|uniform\s+(?:\w+\s+)?sampler2D\b/g)).toHaveLength(3)
     expect(shader.match(/:\s*sampler\b/g)?.length ?? 0).toBeLessThanOrEqual(2)

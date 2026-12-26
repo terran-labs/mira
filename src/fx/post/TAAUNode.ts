@@ -503,11 +503,12 @@ export class TAAUNode extends Node {
       return max(s0.mul(cw0).add(s1.mul(cw1)).add(s2.mul(cw2)).add(s3.mul(cw3)).add(s4.mul(cw4)).mul(invSumW), vec3(0))
     })
 
-    const hdr = this.hdr
-    const depthHistory = hdr && !builder.renderer.reversedDepthBuffer
-    const resolveHalf = hdr ? taauResolveHdrF16 : taauResolveF16
     const useZeroToOneDepth = builder.renderer.coordinateSystem === WebGPUCoordinateSystem || builder.renderer.reversedDepthBuffer === true
     const resolve = Fn((_: unknown[], b: N) => {
+      // A graph can be compiled with a different backend from its creator.
+      const hdr = this.hdr && typeof b.enableDirective === 'function'
+      const depthHistory = hdr && !b.renderer.reversedDepthBuffer
+      const resolveHalf = hdr ? taauResolveHdrF16 : taauResolveF16
       const useF16 = useShaderF16(b)
       if (useF16) enableF16(b)
       const uvNode = uv().toVar()

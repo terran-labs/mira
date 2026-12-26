@@ -2634,7 +2634,7 @@ export class PostChain {
             const s = color.sample(vec2(p.x, vNbrUv.w)).level(float(0)).rgb.toVar()
             const w = color.sample(vec2(vNbrUv.x, p.y)).level(float(0)).rgb.toVar()
             const e = color.sample(vec2(vNbrUv.y, p.y)).level(float(0)).rgb.toVar()
-            if (spec.hdrTaau) {
+            if (spec.hdrTaau && typeof ctx.builder.enableDirective === 'function') {
               out.assign(hdrSharpen({ cIn: out, nIn: n, sIn: s, wIn: w, eIn: e, strength: u.sharpen, exposure: u.exposure }))
             } else if (useShaderF16(ctx.builder)) {
               enableF16(ctx.builder)
