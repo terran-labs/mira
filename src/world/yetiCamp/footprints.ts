@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, cameraPosition, min, mix, modelViewMatrix, normalViewGeometry, positionWorld, smoothstep, storage, uint, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { params } from '../../../shared/params'
+import { sunDayLength, sunNightShare } from '../sky/dayParams'
 import { wrapDelta } from '../../../shared/wrap'
 import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
 import type { CreatureMember, CreaturePath } from '../creatures/plan'
@@ -186,8 +188,7 @@ function snowAt(ctx: Snow) {
   }
 }
 
-export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members: readonly CreatureMember[],
-  webgpu: boolean, warmth?: THREE.Node<'vec3'>) {
+function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]) {
   const trails = foragingTrails(ctx, site, members)
   if (!trails.length) return
   const { approach: a, hearth: h } = site
@@ -249,11 +250,6 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
   geometry.setAttribute('soleAxis', new THREE.Float32BufferAttribute(axes, 4))
   geometry.setIndex(indices)
-  const mesh = new THREE.Mesh(geometry, snowIndent(webgpu, warmth))
-  mesh.name = 'Yeti foraging trails'
-  camp.add(mesh)
-  registerAcrossWater(mesh, 'above')
-
   const surface = ctx.drawnGround
   // Only moving clipmap strips need continuous re-seating. Keep distant
   // stretches out of that work even while the nearest step is under the lens.
@@ -279,8 +275,39 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
   seat(h.x, h.z, 0, positions.count)
   geometry.computeBoundingSphere()
   const reach = geometry.boundingSphere!.center.length() + geometry.boundingSphere!.radius
+  return { geometry, reach, runs, seat }
+}
+
+export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members: readonly CreatureMember[],
+  webgpu: boolean, warmth?: THREE.Node<'vec3'>, syncCamp?: () => void) {
+  let tracks = trackGeometry(ctx, site, members)
+  if (!tracks) return
+  const mesh = new THREE.Mesh(tracks.geometry, snowIndent(webgpu, warmth))
+  mesh.name = 'Yeti foraging trails'
+  camp.add(mesh)
+  registerAcrossWater(mesh, 'above')
+
+  // The room can shorten the provisional day after camp construction and
+  // cancel an outing. Keep the warmed material and replace only the snow.
+  // Pausing the sun for a picture should leave the day's tracks intact.
+  const unsubscribe = syncCamp && params.onChange(id => {
+    if (id !== sunDayLength.def.id && id !== sunNightShare.def.id) return
+    if (sunDayLength.value === 0) return
+    syncCamp()
+    tracks = trackGeometry(ctx, site, members)
+    if (!tracks) {
+      mesh.visible = false
+      return
+    }
+    mesh.geometry.dispose()
+    mesh.geometry = tracks.geometry
+  })
+
+  const surface = ctx.drawnGround
   return {
     update(distance: number, eye: THREE.Vector3) {
+      if (!tracks) return
+      const { reach, runs, seat } = tracks
       mesh.visible = distance < reach + fadeEnd
       if (!mesh.visible || !surface) return
       const { x, z } = camp.position
@@ -291,8 +318,9 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
       }
     },
     dispose() {
+      unsubscribe?.()
       unregisterAcrossWater(mesh)
-      geometry.dispose()
+      mesh.geometry.dispose()
       mesh.material.dispose()
     },
   }

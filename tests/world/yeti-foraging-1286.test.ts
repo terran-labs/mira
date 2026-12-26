@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { beforeAll, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { sunDayLength } from '../../src/world/sky/dayParams'
 import { wrapDelta } from '../../shared/wrap'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
@@ -22,7 +24,7 @@ function publicMeadow() {
   const plants = planGlacialFlora(sampler).map(glacialFootprint)
   const ctx = { data, sampler, plants, liquidHeightAt: () => SEA_LEVEL }
   const plans = planResidents(data, sampler, 1, undefined, undefined, plants)
-  return { ctx, site: plans.gathering!, plan: plans.yetiPlan, members: plans.yeti!.group.members }
+  return { ctx, syncCamp: plans.syncCamp!, site: plans.gathering!, plan: plans.yetiPlan, members: plans.yeti!.group.members }
 }
 
 let meadow: ReturnType<typeof publicMeadow>
@@ -102,6 +104,35 @@ it('leaves the walkers’ own footprints in both directions and circles flowers 
       }
     }
   } finally { layer.dispose() }
+})
+
+it('drops cancelled walks when the room supplies a shorter day after camp construction', () => {
+  const { ctx, site, members, syncCamp } = meadow
+  const original = sunDayLength.value
+  const camp = new THREE.Group()
+  const setDay = (seconds: number) => params.set(sunDayLength.def.id, seconds)
+  setDay(1620)
+  syncCamp()
+  const layer = addFootprints(camp, ctx, site, members, true, undefined, syncCamp)!
+  const mesh = camp.children[0] as THREE.Mesh
+  const positions = () => mesh.geometry.getAttribute('position').array
+  const before = positions()
+  try {
+    setDay(1035)
+    const settled = positions()
+    expect(settled).not.toEqual(before)
+    const reference = new THREE.Group()
+    const short = addFootprints(reference, ctx, site, members, true)!
+    try {
+      expect(settled).toEqual((reference.children[0] as THREE.Mesh).geometry.getAttribute('position').array)
+    } finally { short.dispose() }
+    setDay(0)
+    expect(positions()).toBe(settled)
+  } finally {
+    layer.dispose()
+    setDay(original)
+    syncCamp()
+  }
 })
 
 it.each([true, false])('follows drawn snow in one mesh with no texture sampling (WebGPU %s)', webgpu => {
