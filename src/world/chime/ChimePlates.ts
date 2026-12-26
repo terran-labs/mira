@@ -8,7 +8,7 @@
  *
  * Sites are read from the generated world (sites.ts), the same for every player.
  *
- * Cost: one draw a plate (glass and stand are one shape), one more for the grains of the nearest
+ * Cost: one draw a plate (drum and plinth are one shape), one more for the grains of the nearest
  * few. How many grains and how many plates carry them are PRESET_TABLE rows (chime.ashGrains,
  * chime.grainPlates). Plates and stands are solid; nothing about them moves a vehicle.
  *
@@ -28,7 +28,7 @@ import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
 import { chimeStage } from '../../audio/song/chimeStage'
-import { resonanceStones } from './stone'
+import { resonanceStones, stoneMaterials } from './stone'
 import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
 import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlates } from './params'
 import { AshPlate } from './plate'
@@ -67,6 +67,7 @@ export class ChimePlates implements System {
   private geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry }[] = []
   private standing: Standing[] = []
   private words: number[][] = []
+  private stoneLook?: ReturnType<typeof stoneMaterials>
   private court?: ReturnType<typeof resonanceStones>
   private size = 0
   private ownTime = 0
@@ -124,7 +125,8 @@ export class ChimePlates implements System {
             .setTranslation(at.x, at.y + (TABLE_HEIGHT - SKIRT_DEPTH)/2, at.z)))
         }
         if (site.sanctuary && index === SITE_PLATES - 1) {
-          this.court = resonanceStones(site, ({ centre, turn, radius, height }) => {
+          this.stoneLook ??= stoneMaterials()
+          this.court = resonanceStones(site, this.stoneLook, ({ centre, turn, radius, height }) => {
             if (world) colliders.push(world.createCollider(RAPIER.ColliderDesc.cylinder(height/2, radius)
               .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.35)
               .setRotation(turn).setTranslation(centre.x, centre.y, centre.z)))
@@ -154,13 +156,14 @@ export class ChimePlates implements System {
 
   update(dt: number): void {
     if (!this.standing.length || !this.look) return
-    this.ownTime += Number.isFinite(dt) && dt > 0 ? dt : 0
+    dt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.ownTime += dt
     const room = this.hooks.roomTime?.()
     const now = room !== undefined && Number.isFinite(room) ? room : this.ownTime
     this.look.setFrame(Number(chimeGlow.value), now)
     const cam = this.game.camera.position
     const choir = chimeStage.part?.choir
-    this.court?.update(cam, this.size, now, choir?.pulse ?? 0)
+    this.court?.update(cam, this.size, now, choir?.pulse ?? 0, dt)
     const byDistance = this.byDistance
     byDistance.length = 0
     for (const s of this.standing) {
@@ -229,6 +232,8 @@ export class ChimePlates implements System {
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()
     this.clear()
+    this.stoneLook?.dispose()
+    this.stoneLook = undefined
     this.look?.dispose()
     this.look = null
     this.root.parent?.remove(this.root)

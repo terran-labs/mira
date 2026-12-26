@@ -201,7 +201,7 @@ const ASH = [0.46, 0.45, 0.43] as const
 /** The foot: the same glass left rough, a shade lighter so it is a shape and not a hole at dusk. */
 const FOOT_GLASS = [0.03, 0.029, 0.031] as const, FOOT_LIGHT = [0.0075, 0.0072, 0.0078] as const
 /** The ember in the crest of the rolled rim, and the light the ash itself holds, so a sign reads pale on dark glass by night as by day. */
-const RIM_EMBER = [1.35, 0.35, 0.055] as const, ASH_EMBER = [1.48, 0.83, 0.33] as const
+const RIM_EMBER = [.14, .042, .009] as const, ASH_EMBER = [.22, .13, .061] as const
 
 export interface ChimeLook {
   readonly plate: THREE.MeshStandardNodeMaterial

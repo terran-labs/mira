@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Mesh, Scene, Vector3 } from 'three/webgpu'
+import { Mesh, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, createWorld } from '../../src/core/physics'
 import { ChimePlates } from '../../src/world/chime/ChimePlates'
@@ -10,6 +10,10 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { GameAudio } from '../../src/audio'
+import { chimeStage } from '../../src/audio/song/chimeStage'
+import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
+import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
 
 const settings = (id: string) => settingsForRecipe(PLANETS.find(p => p.id === id)!)
@@ -23,7 +27,36 @@ describe('Chime sanctuary', () => {
     }
   })
 
-  it.each([1,4])('supports every level ash bed and leaves an open drive through the forks on Fire %i', async seed => {
+  it('leaves a parked driver alone for an entire song and answers a remote horn without audio', () => {
+    const data = generateTerrain(982014, settings('volcanic'))
+    const place = singerPlace(data)!
+    const site = chimeSites(data)[place.site]
+    const choir = new Choir(site, data.size, data.seed, place.site)
+    const ground = new HeightSampler(data)
+    const x = site.x + 5 * Math.sin(site.yaw), z = site.z + 5 * Math.cos(site.yaw)
+    const car = { id: 7, x, y: ground.heightAt(x,z) + 1, z, vx: 0, vz: 0, radius: 1.5 }
+    const camera = new PerspectiveCamera()
+    camera.position.set(x,car.y,z)
+    const game = { scene: new Scene(), camera, add() {}, remove() {} } as unknown as Game
+    const cast = mountChime(game, ground, data.size, place, { seed: data.seed, choir })
+    const hits: number[] = []
+    setWorldVehicles(() => [car])
+    setVehicleDeflector(id => { hits.push(id); return true })
+    try {
+      for (let frame = 0; frame <= 30 * 30; frame++) cast.update(frame / 30)
+      expect(hits).toEqual([])
+      expect(chimeStage.part?.choir).toBe(choir)
+      const silent = Object.create(GameAudio.prototype) as GameAudio
+      silent.remoteHornDown(car.id, () => car, 392)
+      expect(choir.pitches).toEqual([196, 490, 588])
+    } finally {
+      setWorldVehicles(() => [])
+      setVehicleDeflector(() => false)
+      cast.dispose()
+    }
+  })
+
+  it.each([1,4,982014])('supports every level ash bed and leaves an open drive through the forks on Fire %i', async seed => {
     await initPhysics()
     const data = generateTerrain(seed, settings('volcanic'))
     const sampler = new HeightSampler(data), scene = new Scene(), world = createWorld(9.81)
@@ -80,14 +113,23 @@ describe('Chime sanctuary', () => {
       song.horn(12,{...site,x:site.x+100},392)
       expect(writing(14).key).toBe(before)
       song.horn(12,site,392)
+      song.horn(13.2,site,440)
+      expect(song.writing(14).notes).toEqual([196,490,588])
       const answer = song.perform(14,[],chimeCue(10.58,14,3))
       expect(answer?.gain).toBeGreaterThan(0)
       expect(writing(14).key).not.toBe(before)
       expect(writing(14).data.every(Number.isFinite)).toBe(true)
+      song.horn(16,site,440)
+      expect(song.writing(18).notes).toEqual([220,550,660])
       const car = {...site,id:7,vx:0,vz:0}
       song.perform(23,[car])
       expect(song.perform(25,[car])?.plate).toBe(3)
       expect(writing(27).count).toBeGreaterThan(1)
+
+      const materials = () => scene.getObjectByName('Chime Sanctuary')!.children.map(m => (m as Mesh).material)
+      const original = materials()
+      plates.rebuild()
+      materials().forEach((material,i) => expect(material).toBe(original[i]))
     } finally {
       plates.dispose()
       expect(world.colliders.len()).toBe(0)

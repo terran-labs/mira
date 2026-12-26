@@ -5,6 +5,8 @@ import { chimeCue, type ChimeCue } from '../creatures/obsidianFauna/chimeEncount
 import type { ChimeSite } from './sites'
 import { pitchOf, wordFor } from './figure'
 
+const REPLY_SECONDS = 4
+
 /** Bass, middle and treble are shared by the skins, the ash and the
  * three spatial voices. The two children take turns leading the treble. */
 export class Choir {
@@ -23,7 +25,7 @@ export class Choir {
 
   horn(now: number, at: Pick<WorldPerson,'x'|'y'|'z'> | undefined, hz: number) {
     if (!at || !Number.isFinite(now + hz) || hz < 80 || hz > 1200 || !this.close(at, 25)) return
-    if (this.echo && now - this.echo.start < 1) return
+    if (this.echo && now < this.echo.start + REPLY_SECONDS) return
     this.echo = { start: now, notes: [hz*.5, hz*1.25, hz*1.5] }
   }
 
@@ -50,7 +52,7 @@ export class Choir {
         if (!this.echo) this.echo = { start: now, notes: [this.chord[0], this.chord[1]*1.5, this.chord[2]*.75] }
       }
     }
-    if (this.echo && now >= this.echo.start+4) this.echo = undefined
+    if (this.echo && now >= this.echo.start + REPLY_SECONDS) this.echo = undefined
     if (this.echo) cue = chimeCue(this.echo.start,now,3)
     this.pulse = Math.max(cue?.gain ?? 0, passing ? .6 : 0)
     return cue
@@ -58,7 +60,7 @@ export class Choir {
 
   /** The master retains a note until the next attack, then relaxes in the rest. */
   writing(now: number) {
-    if (this.echo && now >= this.echo.start + 1.42 && now < this.echo.start+4) {
+    if (this.echo && now >= this.echo.start + 1.42 && now < this.echo.start + REPLY_SECONDS) {
       return { at: this.echo.start+1.42, notes: this.echo.notes }
     }
     const start = Math.floor(now / 30)*30, t = now-start

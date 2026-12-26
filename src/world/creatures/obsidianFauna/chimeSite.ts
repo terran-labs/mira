@@ -44,7 +44,7 @@ export const CHIME_CAST: CastFamily = {
     const place = singerPlace(ctx.data)
     if (!place) return { update() {}, dispose() {} }
     const site = chimeSites(ctx.data)[place.site]
-    const choir = new Choir(site, ctx.data.size, ctx.data.seed, place.site)
+    const choir = site.sanctuary ? new Choir(site, ctx.data.size, ctx.data.seed, place.site) : undefined
     return yield* mountChimeSteps(ctx.game, ctx.sampler, ctx.data.size, place, {
       seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt, choir,
     })
@@ -71,7 +71,7 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
   let built = false
   try {
     for (const seat of choir?.seats.slice(1) ?? []) {
-      const actor = yield* chimeSteps(mobile, seat.age)
+      const actor = yield* chimeSteps(mobile, seat.age, singer.surface)
       const cos = Math.cos(seat.yaw), sin = Math.sin(seat.yaw)
       const field = new Group()
       field.position.set(seat.x,seat.y,seat.z)

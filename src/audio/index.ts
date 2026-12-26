@@ -1052,12 +1052,12 @@ export class GameAudio implements System {
       if (!this.song && songStage.circles.some(c => c.burning && c.singers.some(s => s.seated))) {
         this.song = new SongVoice(this.context, this.ambientBus, this.engine?.noise)
       }
-      if (!this.musicSilenced && !this.chime && chimeStage.present) this.chime = new ChimeSong(this.context, this.ambientBus)
+      if (!this.chime && chimeStage.present) this.chime = new ChimeSong(this.context, this.ambientBus)
     }
     if (!this.song && !this.chime) return
     const room = dayNow(), size = this.worldSize()
     this.song?.update(songStage.circles, this.position, hear, now, room, worldVolume.value, transmission, size)
-    this.chime?.update(this.position, hear && !this.musicSilenced && !this.silenced, now, room, worldVolume.value, transmission, size, this.motion.throttle)
+    this.chime?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size, this.motion.throttle)
     this.followFireSong(now, !!this.song?.nearby || !!this.chime?.nearby)
   }
 
@@ -1645,8 +1645,8 @@ export class GameAudio implements System {
    * longest a room passes on, whichever comes first.
    */
   remoteHornDown(from: number, at: () => Position | undefined, hz: number, voice = 0): void {
-    if (this.context?.state !== 'running' || this.paused || !this.enabled) return
     chimeStage.part?.choir?.horn(dayNow(), at(), heardHorn(hz))
+    if (this.context?.state !== 'running' || this.paused || !this.enabled) return
     this.holdHorn(from, heardHorn(hz), voice, HORN_HOLD_MS / 1000, at)
   }
   /** They let go, having held it for `ms`: it sounds that long here however the messages were delayed on the way. */

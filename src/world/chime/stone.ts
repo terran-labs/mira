@@ -8,12 +8,18 @@ import type { ChimeSite } from './sites'
 type Piece = { centre: T.Vector3; turn: T.Quaternion; radius: number; height: number }
 const up = new T.Vector3(0, 1, 0)
 
-export function resonanceStones(site: ChimeSite, solid: (piece: Piece) => void) {
+export function stoneMaterials() {
+  const dark = new T.MeshStandardNodeMaterial({ color: 0x302837, roughness: .36, metalness: .36, flatShading: true })
+  const gold = new T.MeshStandardNodeMaterial({ color: 0xffc875, emissive: 0xff842c, roughness: .25 })
+  applyCurve(dark, 'instance')
+  applyCurve(gold, 'instance')
+  return { dark, gold, dispose() { dark.dispose(); gold.dispose() } }
+}
+
+export function resonanceStones(site: ChimeSite, { dark, gold }: ReturnType<typeof stoneMaterials>, solid: (piece: Piece) => void) {
   const { stones } = site.sanctuary!
   const group = new T.Group()
   group.name = 'Chime Sanctuary'
-  const dark = new T.MeshStandardNodeMaterial({ color: 0x302837, roughness: .36, metalness: .36, flatShading: true })
-  const gold = new T.MeshStandardNodeMaterial({ color: 0xffc875, emissive: 0xff842c, roughness: .25 })
   const rock: T.Matrix4[] = [], light: T.Matrix4[] = []
   const pivot = new T.Vector3(site.x, site.y, site.z)
   const yaw = new T.Quaternion().setFromAxisAngle(up, site.yaw)
@@ -64,7 +70,6 @@ export function resonanceStones(site: ChimeSite, solid: (piece: Piece) => void) 
   }
   const shape = new T.CylinderGeometry(1,1,1,8)
   function instances(rows: T.Matrix4[], material: T.MeshStandardNodeMaterial) {
-    applyCurve(material, 'instance')
     const mesh = new T.InstancedMesh(shape,material,rows.length)
     rows.forEach((matrix,i) => mesh.setMatrixAt(i,matrix))
     mesh.castShadow = material === dark
@@ -74,20 +79,21 @@ export function resonanceStones(site: ChimeSite, solid: (piece: Piece) => void) 
   }
   const meshes = [instances(rock,dark), instances(light,gold)]
   group.position.copy(pivot)
+  let level = 0
   return {
     group, meshes,
-    update(eye: T.Vector3, size: number, seconds: number, pulse: number) {
+    update(eye: T.Vector3, size: number, seconds: number, pulse: number, dt: number) {
       group.position.x = nearestImage(site.x, eye.x, size)
       group.position.z = nearestImage(site.z, eye.z, size)
       group.visible = group.position.distanceToSquared(eye) < 420**2
-      gold.emissiveIntensity = .32 + pulse * (1.8 + .46*Math.sin(seconds*11))
+      // Reach 95 percent in half a second at any frame rate.
+      level += (pulse - level) * (1 - Math.exp(-6 * dt))
+      gold.emissiveIntensity = .12 + level * (.54 + .12*Math.sin(seconds*11))
     },
     dispose() {
       group.removeFromParent()
       for (const mesh of meshes) mesh.dispose()
       shape.dispose()
-      dark.dispose()
-      gold.dispose()
     },
   }
 }

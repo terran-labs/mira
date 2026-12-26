@@ -263,10 +263,13 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
   const distance = (p: { x: number; z: number }) => wrapDistance(from.x, from.z, p.x, p.z, size)
   yield
   const beside = singerSearch(data, sampler)
+  // A row and its caller fit more places than the full ring of stones.
+  let fallback: { site: ChimeSite; singer: SingerPlace } | undefined
   let home: SingerPlace | undefined, chosen: ChimeSite | undefined
   for (const [i, site] of sites.entries()) {
     const p = beside(site, i)
     if (!p || (home && distance(p) >= distance(home))) continue
+    if (!fallback || distance(p) < distance(fallback.singer)) fallback = { site, singer: p }
     const candidate = court(site, p)
     if (candidate) { home = p; chosen = candidate }
   }
@@ -274,6 +277,10 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
   // a nearer replacement in a different slot leaves an empty second court.
   const finish = () => {
     if (home && chosen) sites[home.site] = chosen
+    else if (fallback) {
+      home = fallback.singer
+      sites[home.site] = fallback.site
+    }
     return { sites, home }
   }
   const original = home ? distance(home) : Infinity
@@ -301,6 +308,7 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     if (!site) continue
     const near = beside(site, index)
     if (!near || distance(near) < 145 || distance(near) >= original) continue
+    if (!fallback || distance(near) < distance(fallback.singer)) fallback = { site, singer: near }
     const candidate = court(site, near)
     if (!candidate) continue
     sites[index] = candidate
