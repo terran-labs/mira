@@ -1,6 +1,6 @@
 # Orchestrator state
 
-Production release verified on 25 December 2026 at 7:56 PM PST. The lane notes below are from the previous state record.
+Production release verified on 25 December 2026 at 9:03 PM PST. The lane notes below are from the previous state record.
 
 ## Authority
 
@@ -13,7 +13,7 @@ for two minutes). A failed live check rolls back by itself; then stop and report
 
 ## Production
 
-Mira v26.12.2514 has served https://mira.cc/ since 7:56 PM PST on 25 December 2026. Release 3567 promoted frozen beta `20261225-191234-4a5f198a6` on the owner's approval, “Promote v26.12.2514 at ~8:00 PM PST, then update to v26.12.2515.” Source commit `4a5f198a677a9d6eda783778c1c7a8afbd910207` and Worker version `16cc206e-56d4-46cf-901b-676aff0a19bb`. All seven production checks passed for these exact bytes on the M5 on their first run, both public addresses passed seven smoke checks each, and the frozen version was verified in R2. On a Pixel 11 Pro this build holds 60 frames a second beside the Yeti campfire at Medium and High, and Alpine takes about a second longer to load than in v26.12.2513. The previous production release was v26.12.2512.
+Mira v26.12.2515 has served https://mira.cc/ since 9:03 PM PST on 25 December 2026. Release 3568 promoted frozen beta `20261225-201931-dea4a3ad6` on the owner's approval, “Got it, and approve v26.12.2515 (de15bc598) to prod once beta + M5 pass.” Source commit `dea4a3ad6803529e97c80eadd47e27f30101fa17` and Worker version `951c0bf2-51dc-49f8-ad7b-274913fa8687`. All seven production checks passed for these exact bytes on the M5 on their first run, both public addresses passed seven smoke checks each, and the frozen version was verified in R2. On a Pixel 11 Pro the longest frame while Glacial loads is no longer than in v26.12.2514 and nothing stalled in the first ten seconds of play; the first playable frame came about 0.3 seconds later, in conditions that were not equal. The previous production release was v26.12.2514.
 
 Previous state record: v26.11.3006 (release-3006, promoted from beta 20261130-093707-59f0c555 on the owner's approval of 30 November for this batch: "Once you've truly implemented and tested everything, then yes, you are authorized for a new production promotion." Now spent. Everything since 2807 across 26 betas, including underwater headlights and grapples, buggy water and roof grip, lobby twins and overflow rooms (off by default), universe lifecycle, 12-vehicle cap, touch gear switcher, Zorb lights and minimap dots, water emergence splash, scroll header rules, wet lens drops off, jet thrust-vectored loops and hover momentum, accent thrust, dramatic tunable ripples and ripple-carried wakes, soft shoreline, nested World panel, steady stars), source 59f0c555,
 frozen copy 20261130-093707-59f0c555, Worker version 419f8347, at https://mira.cc/ since 30 November 10:10 PST. Betas 2900 to 3005 were folded in.
