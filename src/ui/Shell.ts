@@ -81,7 +81,8 @@ import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
 import { LobbySpotlight, type SpotlightResult } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
-import { mountFullscreen } from './fullscreen'
+import { preventPanelZoom } from './panelZoom'
+import { fullscreenButton } from './fullscreen'
 import { WorldGuide } from './finder/WorldGuide'
 import { GuideArrow } from '../world/guide/GuideArrow'
 import { isBelow, offsetTo, toGo, whereWord } from '../world/guide/worldIndex'
@@ -610,8 +611,8 @@ export class Shell implements System {
       <p class="lobby-unsupported" hidden>Mira needs WebGL 2. A current Safari, Chrome, Firefox or Edge will run it.</p>
       <div class="lobby-panels" hidden>
         <section data-panel="explore">${heading('Prepare to Explore')}
-          <form class="shell-form"><label for="shell-name">Player name</label><input id="shell-name" name="playerName" maxlength="24" autocomplete="nickname" placeholder="Explorer">
-          <label for="shell-room">Room</label><div class="input-action"><input id="shell-room" name="room" maxlength="64" autocomplete="off" placeholder="Public room"><button class="shell-invite" type="button">Copy invite</button></div>
+          <form class="shell-form"><div class="wi-pill-field shell-pill-field"><label class="wi-pill-label" for="shell-name">Name</label><input class="wi-pill-input" id="shell-name" name="playerName" maxlength="24" autocomplete="nickname" placeholder="Explorer"></div>
+          <div class="input-action"><div class="wi-pill-field shell-pill-field"><label class="wi-pill-label" for="shell-room">Room</label><input class="wi-pill-input" id="shell-room" name="room" maxlength="64" autocomplete="off" placeholder="Public room"></div><button class="shell-invite" type="button">Copy invite</button></div>
           <div class="shell-controls"><span><b>WASD / arrows</b> Drive</span><span><b>Space</b> Wings</span><span><b>Shift</b> Brake</span><span><b>L / click</b> Plasma Tag</span></div><p class="shell-touch-hint">Left thumb to drive. Right thumb for wings, brake and tag.</p>
           <button class="shell-play is-primary" type="submit">Enter World ›</button></form>${back}
         </section>
@@ -634,6 +635,7 @@ export class Shell implements System {
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
     <div class="pause-actions" role="group" aria-label="Paused" hidden>
       <div class="pause-captures">
+        <button type="button" class="pause-photo liquid-glass" aria-label="Open Live Photo Camera" data-tip="Compose freely while the world keeps moving (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
         <button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics (B copies to clipboard)">${pauseIcon(BUGSHOT_ICON)}<span>Bugshot</span></button>
         <button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span>Ultrashot</span></button>
         <button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span>Screenshot <kbd class="keycap">S</kbd></span></button>
@@ -642,17 +644,12 @@ export class Shell implements System {
           <span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span>
         </div>
       </div>
-      <div class="pause-lower">
-        <div class="pause-utility">
-          <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
-          <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span>Welcome</span></button>
-          <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
-          <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
-          <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
-        </div>
-        <div class="pause-photo-row">
-          <button type="button" class="pause-photo liquid-glass" aria-label="Open Live Photo Camera" data-tip="Compose freely while the world keeps moving (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
-        </div>
+      <div class="pause-utility">
+        <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
+        <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span>Welcome</span></button>
+        <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
+        <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
+        <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
       </div>
     </div>
     <div class="live-photo-bar" role="group" aria-label="Live Photo Camera" hidden>
@@ -758,6 +755,7 @@ export class Shell implements System {
     // Below them, the contextual help: the vehicle's keys and situational prompts (ContextHelp.ts, issue 82).
     this.help = new ContextHelp(this.element, action => this.helpAction(action))
     const signal = this.abort.signal
+    preventPanelZoom(this.element, signal)
     this.followPointer(signal)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     setNativeGameState(false, 'none')
@@ -793,6 +791,7 @@ export class Shell implements System {
       closePanels: () => this.returnToDriving(),
       singlePanel: () => this.touch.layout || this.mqCompact.matches,
       phonePanels: () => this.touch.layout,
+      cursorCaptured: () => document.pointerLockElement === this.game.canvas,
       rememberOpen: 'mira.sidebar.open',
       // Under the Control tips switch: bring every tip back, for a player who wants them again.
       groupActions: group => {
@@ -1073,7 +1072,7 @@ export class Shell implements System {
     search.insertAdjacentHTML('afterend', SEARCH_TOOLS)
     bindSearchClear(command, search, signal)
     const pause = command.querySelector<HTMLButtonElement>('.rail-pause')!
-    mountFullscreen(pause, railIcon('M5 10V5h5m4 0h5v5m0 4v5h-5m-4 0H5v-5'), signal)
+    pause.before(fullscreenButton('rail', signal))
     // Under the stack, only what docks there now and then: the update chip and a slow-frames
     // recommendation (PerformancePanel). Empty, it takes no space.
     const foot = document.createElement('div'); foot.className = 'rail-foot'
@@ -3025,15 +3024,15 @@ export class Shell implements System {
       this.element.classList.toggle('is-panels', wanted)
       this.element.querySelector('.inspector-toggle')!.setAttribute('aria-pressed', String(wanted))
     }
+    const locked = this.started && !this.menuVisible && !this.game.input.suspended && this.drivingView
     // Keep hidden in-play inspector and HUD controls synchronously inert while paused so Tab from
     // .pause-veil lands directly on .pause-actions instead of invisible fading controls.
     this.inspector.element.inert = this.userPaused || !this.inspector.open
     this.gearSelector.element.inert = this.userPaused
     for (const sel of ['.hud-navigation', '.hud-accessories', '.hud-chat'] as const) {
       const el = this.element.querySelector<HTMLElement>(sel)
-      if (el) el.inert = this.userPaused
+      if (el) el.inert = this.userPaused || locked
     }
-    const locked = this.started && !this.menuVisible && !this.game.input.suspended && this.drivingView
     this.interfaceVeil.update(this.started && !this.menuVisible && !this.game.input.suspended)
     if (this.lastFocusLocked !== locked) {
       this.lastFocusLocked = locked
@@ -5636,7 +5635,7 @@ export class Shell implements System {
    */
   private glass(signal: AbortSignal): void {
     const buttons = [...this.element.querySelectorAll<HTMLElement>('button'), ...this.touch.element.querySelectorAll<HTMLElement>('button')]
-    for (const button of buttons) if (!button.matches('.link-button, .pause-veil, .lobby-version, .lobby-close, .card-close, .welcome-ring-dot, .lobby-links *, .mira-advanced *, .world-inspector *, .performance-recommendation *, .race-controls *, .update-banner-actions *, .exit-confirm-actions *, .join-view *, .gear-selector *, .hud-accessories *, .hud-chat *, .hud-help *')) button.classList.add('liquid-glass')
+    for (const button of buttons) if (!button.matches('.link-button, .pause-veil, .lobby-version, .lobby-close, .card-close, .welcome-ring-dot, .lobby-links *, .lobby-quick-controls *, .mira-advanced *, .world-inspector *, .performance-recommendation *, .race-controls *, .update-banner-actions *, .exit-confirm-actions *, .join-view *, .gear-selector *, .hud-accessories *, .hud-chat *, .hud-help *')) button.classList.add('liquid-glass')
     // Touch screens have no hover, so there is nothing to face.
     if (!matchMedia('(hover: hover)').matches) return
     // Upper left, where the light strikes at rest (glass.css).

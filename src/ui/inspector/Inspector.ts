@@ -1,3 +1,4 @@
+import { hudScanAllowed, scanHud } from '../hudScan'
 import { DEFAULT_TRIM } from '../../../shared/protocol'
 import { formatInt } from '../formatNumber'
 import { bindMuteButton } from '../muteToggle'
@@ -7,7 +8,7 @@ import { configOption, createTintControls, DICE_GLYPH, vehicleOption } from '../
 import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, liquidQualityHint } from '../glassMaterial'
 import { CARD_CLOSE } from '../cardClose'
 import { setLiveText } from '../liveText'
-import { modeChoices } from '../modeAvailability'
+import { modeChoices, modeName } from '../modeAvailability'
 import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes'
 /**
  * The world inspector: every property of the world and of your own settings, in play, as a
@@ -18,11 +19,11 @@ import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes
  * It is built from the parameter registry and knows no particular property: define one
  * anywhere and it appears. The data side is model.ts, which has no DOM and is tested alone.
  */
-import { params, worldGravity, type ParamValue } from '../../../shared/params'
+import { GLASS_LIQUID, params, worldGravity, type ParamValue } from '../../../shared/params'
 import { isMergedWorld, recipeIdForLook } from '../../../shared/recipes'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetWorld } from '../worldPermissions'
-import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
+import { buildTree, migrateOpenCards, CARD_ORDER, INVERTED_SWITCH_IDS, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, switchDisplayState, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
 import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
 import { effectiveDayLength } from '../../world/sky/dayCycle'
@@ -114,20 +115,70 @@ const PHONE_HOME_SVG = `<svg class="wi-phone-home-icon" viewBox="0 0 28 24" aria
   + `</svg>`
 
 export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElement, signal: AbortSignal): void {
-  const sync = () => {
-    const { busy, available } = phoneHome
-    const hidden = !busy && !available, disabled = busy || !available
-    if (button.hidden !== hidden) button.hidden = hidden
-    if (button.disabled !== disabled) button.disabled = disabled
-    button.classList?.toggle('is-busy', busy)
-    button.setAttribute?.('aria-busy', String(busy))
-    setLiveText(label, busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
+  let lastBusy: boolean | undefined
+  // The visit can end before its acknowledgement finishes (e.g. a terrain rebuild).
+  // Reserve a short cooldown for accepted calls, never across a world exit.
+  let cooldown: ReturnType<typeof setTimeout> | undefined
+  let phase: ReturnType<typeof setTimeout> | undefined
+  let fade: Animation | undefined
+  const stop = () => {
+    clearTimeout(phase)
+    fade?.cancel(); fade = undefined
+    button.classList?.toggle('is-pressing', false)
+    button.classList?.toggle('is-signalling', false)
   }
-  signal.addEventListener('abort', phoneHome.subscribe(sync), { once: true })
+  const sync = () => {
+    const { available } = phoneHome
+    if (!available && cooldown) {
+      clearTimeout(cooldown)
+      cooldown = undefined
+    }
+    const busy = phoneHome.busy || cooldown !== undefined
+    button.hidden = !busy && !available
+    button.disabled = busy || !available
+    button.setAttribute?.('aria-busy', String(busy))
+    button.setAttribute?.('aria-label', busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
+    button.classList?.toggle('is-busy', busy)
+    // Availability updates must not cancel the typing or restart the beacon.
+    if (lastBusy === busy) return
+    const entering = busy && lastBusy === false
+    lastBusy = busy
+    stop()
+    const signalFriends = () => {
+      button.classList?.toggle('is-pressing', false)
+      button.classList?.toggle('is-signalling', true)
+    }
+    if (!entering || !label.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setLiveText(label, busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
+      if (busy) signalFriends()
+      return
+    }
+    cooldown = setTimeout(() => { cooldown = undefined; sync() }, 5000)
+    button.classList.toggle('is-pressing', true)
+    let remaining = PHONE_HOME_READY.length
+    const backspace = () => {
+      if (--remaining > 0) {
+        setLiveText(label, PHONE_HOME_READY.slice(0, remaining))
+        phase = setTimeout(backspace, 80)
+        return
+      }
+      setLiveText(label, PHONE_HOME_BUSY)
+      // Craft preparation can stall the animation timeline. Finish on the same
+      // clock as the backspaces, restoring the fully opaque label before the beacon.
+      const duration = 240
+      fade = label.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: 'ease-out' })
+      phase = setTimeout(() => {
+        fade?.cancel(); fade = undefined
+        signalFriends()
+      }, duration)
+    }
+    phase = setTimeout(backspace, 1100)
+  }
+  signal.addEventListener('abort', () => { clearTimeout(cooldown); stop(); unsub() }, { once: true })
+  const unsub = phoneHome.subscribe(sync)
   button.addEventListener('click', () => {
     if (button.disabled || !phoneHome.available || phoneHome.busy) return
     phoneHome.call()
-    sync()
   }, { signal })
   button.addEventListener('keydown', event => {
     if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
@@ -210,6 +261,7 @@ export interface InspectorOptions {
    * Asked at every change, so turning the phone counts.
    */
   phonePanels?(): boolean
+  cursorCaptured?(): boolean
   /** Phones: the open panel's X closes the panels and goes back to driving, as Close panels did. */
   closePanels?(): void
   /** A localStorage key: which cards are open is kept there and restored on the next visit. */
@@ -251,7 +303,7 @@ interface RowReset {
 }
 interface RowChoices {
   name: string
-  options: readonly { value: number; label: string; glyph?: string }[]
+  options: readonly { value: number; label: string; glyph?: string; description?: string }[]
   selected?(value: number): number
   /** Left out, every option is offered. Given, an option's button shows only while this is true for the row's current value. */
   offered?(value: number, current: number, left: number | null): boolean
@@ -401,6 +453,8 @@ export class Inspector {
    */
   private readonly flagged: HTMLElement | null
   private visibilityMotion?: Animation
+  private cursorHidden = false
+  private scan?: ReturnType<typeof scanHud>
   private visibilityInitialized = false
   private editable = true
   private armed?: ReturnType<typeof setTimeout>
@@ -589,11 +643,25 @@ export class Inspector {
   get open(): boolean { return this.shown }
   set open(value: boolean) {
     if (this.visibilityInitialized && value === this.shown) return
-    const animate = this.visibilityInitialized && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    const phone = !!this.options.phonePanels?.()
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const animate = this.visibilityInitialized && !reduced
+    const cursorHidden = !value && !!this.options.cursorCaptured?.()
+    const cursorChange = cursorHidden !== this.cursorHidden && !phone
+    this.cursorHidden = cursorHidden
     this.visibilityInitialized = true
     this.shown = value
-    this.visibilityMotion?.cancel()
-    this.visibilityMotion = undefined
+    const shell = this.flagged
+    const sweep = animate && cursorChange && shell && shell.matches('.is-playing:not(.glass-lite, .is-paused, .is-live-photo)')
+      && !document.documentElement.classList.contains('glass-lite')
+      && hudScanAllowed(document.documentElement.dataset, shell.dataset, reduced)
+      && typeof KeyframeEffect !== 'undefined' && 'pseudoElement' in KeyframeEffect.prototype
+    if (!sweep || !this.scan) {
+      this.scan?.cancel()
+      this.scan = undefined
+      this.visibilityMotion?.cancel()
+      this.visibilityMotion = undefined
+    }
     if (value) {
       this.ensureBuilt()
       this.park(false)
@@ -606,24 +674,26 @@ export class Inspector {
     this.element.style.pointerEvents = value ? '' : 'none'
     if (!value) this.hideTooltip()
     this.element.hidden = false; this.flag()
-    const phone = !!this.options.phonePanels?.()
     // Show panels always opens the list (the owner's call, 19 November 2026). The stack is
     // hidden here, so closing the card shows nothing; the Y key and the Chat row open their
     // card straight after this.
     if (value && phone) this.collapseAll()
     this.syncSingle()
     if (!animate) { this.element.hidden = !value; this.flag(); this.park(!value); return }
+    if (sweep && this.scan) { this.scan.reverse(value); return }
     // Phones: the stack grows out of the Show panels control (transform-origin is set beside
     // it in phone-panels.css) and goes back into it, quicker. Transform and opacity only, so
     // the compositor runs it and the game canvas is never laid out again.
     const frames = phone
       ? [{ opacity: 0, transform: 'translateY(24px) scale(.94)' }, { opacity: 1, transform: 'none' }]
+      : cursorChange ? [{ opacity: 0 }, { opacity: 1 }]
       : [{ opacity: 0, transform: 'translateX(20px)' }, { opacity: 1, transform: 'translateX(0)' }]
     const duration = phone ? (value ? PHONE_PANEL_MS.show : PHONE_PANEL_MS.hide) : 180
     if (phone && value) this.arrive()
     // Hold the transparent endpoint until the finish handler hides the panel.
     // Otherwise Liquid can present the resting opacity for one frame as Chat closes.
-    const motion = this.element.animate(value ? frames : [...frames].reverse(), {
+    if (sweep) this.scan = scanHud(shell, this.element, value)
+    const motion = this.scan?.motion ?? this.element.animate(value ? frames : [...frames].reverse(), {
       duration, easing: phone && !value ? 'cubic-bezier(.4,0,.8,.4)' : 'cubic-bezier(.2,.8,.2,1)',
       fill: value ? 'none' : 'forwards',
     })
@@ -631,7 +701,9 @@ export class Inspector {
     motion.onfinish = () => {
       if (this.visibilityMotion !== motion) return
       this.element.hidden = !this.shown; this.flag()
-      if (!value) motion.cancel()
+      this.scan?.cancel()
+      this.scan = undefined
+      if (!this.shown) motion.cancel()
       this.visibilityMotion = undefined
       this.park(!this.shown)
     }
@@ -710,7 +782,19 @@ export class Inspector {
     for (let i = 0; i < rows.length; i++) {
       const entry = rows[i]!
       const text = entry.extra ? entry.extra.summary() : this.options.summary(entry.id) || entry.fallback
-      if (text !== entry.lastText) { entry.lastText = text; setLiveText(entry.sum, text) }
+      if (text === entry.lastText) continue
+      entry.lastText = text
+      setLiveText(entry.sum, text)
+      if (entry.id === 'game') {
+        const vehicle = this.options.vehicles()
+        const model = vehicle.options.find(v => v.id === vehicle.current)?.label
+        const variant = vehicle.configs?.find(v => v.id === vehicle.config)?.name
+        const current = [model, variant].filter(Boolean).join(' · ')
+        const mode = modeName(Number(params.get('game.mode')?.value ?? 2))
+        for (const summary of entry.sum.closest('.wi-card')!.querySelectorAll<HTMLElement>('.wi-fold-value')) {
+          setLiveText(summary, summary.dataset.group === 'Vehicle' ? current : summary.dataset.group === 'Mode' ? mode : this.options.playerName?.() ?? '')
+        }
+      }
     }
     // The stored hour is the day clock's anchor; the row shows the hour now (dayCycle.ts).
     const clock = this.clockRow
@@ -871,8 +955,7 @@ export class Inspector {
   }
   /**
    * A card's sections, each a fold (open for a new player only where the spec says so). A
-   * section of several groups holds one closed fold per group. Game's Me section starts with
-   * the vehicle, its colours and the name. Each row knows its scope (data-scope) and where it
+   * section of several groups holds one closed fold per group. Game has its own vehicle and name controls. Each row knows its scope (data-scope) and where it
    * now lives, including the card names it had before, so a search for those still finds it.
    */
   private fillParts(section: SectionNode, body: HTMLElement): void {
@@ -886,8 +969,15 @@ export class Inspector {
     }
     for (const part of section.parts) {
       const groups = part.groups.filter(group => !LIQUID_TUNING_GROUPS.includes(group.name))
-      const container = part.static ? this.staticGroup(part.title) : this.fold(part.title, part.count, part.open)
-      if (section.id === 'game' && part.title === 'Me') container.append(this.vehicleControl, this.nameControl)
+      const container = this.fold(part.title, part.count, part.open)
+      if (section.id === 'game') {
+        const value = document.createElement('span')
+        value.className = 'wi-fold-value'
+        value.dataset.group = part.title
+        container.querySelector('summary > small')!.replaceWith(value)
+        if (part.title === 'Vehicle') container.append(this.vehicleControl)
+        if (part.title === 'Player & Audio') container.append(this.nameControl)
+      }
       const where = `${part.title} ${part.aliases}`
       const fill = (into: HTMLElement, group: GroupNode) => {
         const handling = this.presetRow(group.name); if (handling) into.append(handling)
@@ -947,15 +1037,6 @@ export class Inspector {
     summary.querySelector('span')!.textContent = name; summary.querySelector('small')!.textContent = String(count)
     fold.append(summary)
     return fold
-  }
-  /** A static, non-collapsible internal section heading over its rows (#1329). */
-  private staticGroup(name: string): HTMLDivElement {
-    const group = document.createElement('div'); group.className = 'wi-group wi-static-group'; group.dataset.group = name
-    const heading = document.createElement('div'); heading.className = 'wi-group-heading'
-    heading.setAttribute('role', 'heading'); heading.setAttribute('aria-level', '4')
-    const title = document.createElement('span'); title.textContent = name
-    heading.append(title); group.append(heading)
-    return group
   }
   /**
    * The Liquid style's tuning (frost width, tint strength, the lens and the rest), as one
@@ -1180,9 +1261,9 @@ export class Inspector {
    * saves, Escape cancels. The dice beside it rolls a new generated name.
    */
   private nameEditor(): HTMLElement {
-    const row = document.createElement('div'); row.className = 'wi-person-name'; row.dataset.search = 'name player name identity rename me'
-    const label = document.createElement('label'); label.className = 'wi-name-label'; label.textContent = 'Name'
-    const input = document.createElement('input'); input.className = 'wi-name-input'; input.type = 'text'; input.maxLength = 24; input.spellcheck = false
+    const row = document.createElement('div'); row.className = 'wi-person-name wi-pill-field'; row.dataset.search = 'name player name identity rename me'
+    const label = document.createElement('label'); label.className = 'wi-name-label wi-pill-label'; label.textContent = 'Name'
+    const input = document.createElement('input'); input.className = 'wi-name-input wi-pill-input'; input.type = 'text'; input.maxLength = 24; input.spellcheck = false
     input.setAttribute('autocomplete', 'nickname'); input.enterKeyHint = 'done'; input.id = 'wi-player-name'; label.htmlFor = input.id
     input.value = this.options.playerName?.() ?? ''
     this.nameInput = input
@@ -1338,9 +1419,12 @@ export class Inspector {
       row.append(label, ticks, hint)
       sync = value => {
         const active = glassStyleChoice(Number(value)).value
-        stops[0].disabled = !liquidEligible()
-        hint.hidden = liquidEligible()
-        stops.forEach((button, i) => button.setAttribute('aria-pressed', String(glassStyles[i].value === active)))
+        const eligible = liquidEligible()
+        hint.hidden = eligible
+        stops.forEach((button, i) => {
+          if (glassStyles[i].value === GLASS_LIQUID) button.disabled = !eligible
+          button.setAttribute('aria-pressed', String(glassStyles[i].value === active))
+        })
       }
     } else if (def.id === 'hud.surfaceCoverage') {
       row.classList.add('glass-material-row', 'tint-row')
@@ -1385,6 +1469,11 @@ export class Inspector {
           const icon = document.createElementNS(svgNS, 'svg'); icon.setAttribute('viewBox', '0 0 20 20'); icon.setAttribute('aria-hidden', 'true'); icon.setAttribute('focusable', 'false')
           const path = document.createElementNS(svgNS, 'path'); path.setAttribute('d', option.glyph); icon.append(path)
           const text = document.createElement('span'); text.textContent = option.label
+          if (option.description) {
+            const detail = document.createElement('small')
+            detail.textContent = option.description
+            text.append(detail)
+          }
           button.append(icon, text)
         } else {
           button.textContent = option.label
@@ -1408,20 +1497,26 @@ export class Inspector {
         }
       }
     } else if (typeof def.default === 'boolean') {
+      const inverted = INVERTED_SWITCH_IDS.has(def.id)
       label.textContent = def.label
       // The standard switch (switch.ts): role switch, aria-checked, Space and Enter toggle.
       const box = document.createElement('input'); box.setAttribute('aria-label', def.label)
       const set = bindSwitch(box, { signal: this.abort.signal })
-      box.addEventListener('change', () => params.set(def.id, box.checked, 'local'))
-      // The track stays small; the label around it is the 44 px target a thumb can hit, and
-      // the row's own label text toggles it too.
-      const hit = document.createElement('label'); hit.className = 'wi-hit'; hit.append(box)
-      label.addEventListener('click', () => { if (!box.disabled) box.click() })
-      // Shown only while a guest is held by the host's lock, so a locked switch never reads as off.
+      box.addEventListener('change', () => params.set(def.id, inverted ? !box.checked : box.checked, 'local'))
+      // A single native label owns the entire row. A live reset sits above it as a sibling.
+      const hit = document.createElement('label'); hit.className = 'wi-hit'
       const lock = document.createElement('span'); lock.className = 'wi-lock'; lock.textContent = 'host'; lock.hidden = true
-      const word = document.createElement('span'); output.append(word, lock)
-      row.classList.add('is-switch'); row.append(label, hit, output)
-      sync = value => { set(Boolean(value)); word.textContent = show(Boolean(value)); row.classList.toggle('is-checked', Boolean(value)) }
+      const word = document.createElement('span'); word.className = 's3-switch-word'
+      const state = document.createElement('span'); state.className = 'wi-switch-state'; state.append(word, lock)
+      hit.append(label, box, state)
+      row.classList.add('is-switch'); row.append(hit)
+      format = value => switchDisplayState(def.id, Boolean(value)).word
+      sync = value => {
+        const display = switchDisplayState(def.id, Boolean(value))
+        set(display.checked)
+        word.textContent = display.word
+        row.classList.toggle('is-checked', display.checked)
+      }
     } else {
       label.textContent = def.label
       // A display mapping (ParamDef.display) puts the slider, number and typing in display
@@ -1701,7 +1796,7 @@ export class Inspector {
       // Every fold a row sits in counts it, so a section of subgroups sums its subgroups' rows.
       const card = row.closest<HTMLElement>('.wi-card')
       for (let el = row.parentElement; el && el !== card && el !== this.element; el = el.parentElement)
-        if (el.tagName === 'DETAILS') folds.set(el, [...folds.get(el) ?? [], row])
+        if (el.tagName === 'DETAILS' && card?.dataset.section !== 'game') folds.set(el, [...folds.get(el) ?? [], row])
       if (card) cards.set(card, [...cards.get(card) ?? [], row])
     }
     const changedIn = (rows: HTMLElement[]) => rows.filter(row => this.resettable(row, this.resets.get(row)!))
@@ -1903,7 +1998,8 @@ export class Inspector {
    */
   private openPanel(card: HTMLElement): void {
     this.panelMotion?.(); this.glideStop?.(); this.settle()
-    const animate = this.open && !this.element.hidden && !this.reduced
+    // Settings keeps the surrounding headers in place. Do not animate duplicate copies.
+    const animate = this.open && !this.element.hidden && !this.reduced && card.dataset.section !== 'performance'
     const from = card.getBoundingClientRect()
     const ghosts = animate ? this.ghostList(card, from) : null
     this.showOnly(card)
@@ -1928,7 +2024,7 @@ export class Inspector {
     this.panelMotion?.(); this.glideStop?.(); this.settle()
     const stack = this.element.querySelector<HTMLElement>('.wi-cards')!
     const land = () => { this.toggle(card, false); stack.scrollTop = this.listScroll; this.syncSingle() }
-    if (!this.open || this.element.hidden || this.reduced) { land(); return }
+    if (!this.open || this.element.hidden || this.reduced || card.dataset.section === 'performance') { land(); return }
     const fold = Math.round(PHONE_PANEL_MS.back * 0.45), settle = PHONE_PANEL_MS.back - fold
     const head = card.querySelector<HTMLElement>(':scope > .wi-head')!, r = getComputedStyle(card).borderTopLeftRadius
     // The open card is often far taller than the screen (the stack scrolls): fold from the
@@ -2363,7 +2459,7 @@ export class Inspector {
     if (this.revealFrame) { cancelAnimationFrame(this.revealFrame); this.revealFrame = 0 }
     this.fitQueued = false
     this.contentWatch?.disconnect()
-    this.panelMotion?.(); this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()
+    this.panelMotion?.(); this.glideStop?.(); this.scan?.cancel(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()
     clearTimeout(this.armed); clearTimeout(this.tooltipTimer)
     for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear()
     this.tooltip.remove(); this.element.remove(); this.placeholder.remove(); this.flagged?.classList.remove('has-inspector')
