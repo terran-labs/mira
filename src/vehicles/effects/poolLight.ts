@@ -171,30 +171,35 @@ export const poolLightActiveNode: N = uPoolParams.x.greaterThan(1e-5)
 
 // Pure typed TSL function compiled once per shader and shared across consumers.
 // Kept in f32 because world coordinates and squared reach (~2500) overflow f16.
+// Pass renderGroup uniforms as explicit parameters so WGSLNodeBuilder binds them in
+// main()'s render struct rather than referencing an undeclared member in a helper Fn.
 // Returns vec4(lightDirWorld.xyz, scalarIrradiance).
-const evalPoolLightFn = Fn(([worldPos]: [N]) => {
+const evalPoolLightFn = Fn(([worldPos, lamp, axis, params]: [N, N, N, N]) => {
   const out = vec4(0, 1, 0, 0).toVar()
-  const toLamp = uPoolLamp.xyz.sub(worldPos).toVar()
+  const toLamp = lamp.xyz.sub(worldPos).toVar()
   const distSq = dot(toLamp, toLamp).toVar()
-  const dRatio2 = distSq.mul(uPoolAxis.w).toVar()
+  const dRatio2 = distSq.mul(axis.w).toVar()
   If(dRatio2.lessThan(float(1)), () => {
     const invDist = inverseSqrt(max(distSq, float(1e-10))).toVar()
     const l = toLamp.mul(invDist).toVar()
-    const cosAng = dot(l.negate(), uPoolAxis.xyz).toVar()
-    If(cosAng.greaterThan(uPoolLamp.w), () => {
-      const spotT = clamp(cosAng.sub(uPoolLamp.w).mul(uPoolParams.y), 0, 1).toVar()
+    const cosAng = dot(l.negate(), axis.xyz).toVar()
+    If(cosAng.greaterThan(lamp.w), () => {
+      const spotT = clamp(cosAng.sub(lamp.w).mul(params.y), 0, 1).toVar()
       const spot = spotT.mul(spotT).mul(float(3).sub(spotT.mul(2)))
       const cutBase = float(1).sub(dRatio2.mul(dRatio2)).toVar()
       const cutoff = cutBase.mul(cutBase)
       const dist = distSq.mul(invDist)
-      const nearFade = smoothstep(uPoolParams.z, uPoolParams.w, dist)
+      const nearFade = smoothstep(params.z, params.w, dist)
       const atten = spot.mul(cutoff).mul(min(invDist, float(POOL_INV_DIST_MAX))).mul(nearFade)
-      out.assign(vec4(l, uPoolParams.x.mul(atten)))
+      out.assign(vec4(l, params.x.mul(atten)))
     })
   })
   return out
 }, {
   worldPos: 'vec3',
+  lamp: 'vec4',
+  axis: 'vec4',
+  params: 'vec4',
   return: 'vec4',
 })
 
@@ -230,7 +235,7 @@ export function withPoolHeadlight(
   const albedo = options?.albedo ?? diffuseColor.rgb
   const asPainted = options?.asPainted ?? false
   If(poolLightActiveNode, () => {
-    const hit = evalPoolLightFn(worldPos).toVar()
+    const hit = evalPoolLightFn(worldPos, uPoolLamp, uPoolAxis, uPoolParams).toVar()
     If(hit.w.greaterThan(1e-5), () => {
       const lightDir = cameraViewMatrix.mul(vec4(hit.xyz, 0)).xyz.normalize().toVar()
       const lightCol = poolLightColorNode(hit.w, albedo, asPainted).toVar()
