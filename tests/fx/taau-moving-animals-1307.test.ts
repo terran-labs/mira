@@ -56,10 +56,10 @@ describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
     const inputs = [color, depth].map(node => vi.spyOn(node, 'build').mockReturnValue(''))
     try { temporal.setup({ renderer }) } finally { inputs.forEach(spy => spy.mockRestore()) }
     const quad = new T.QuadMesh(temporal['_resolveMaterial'])
-    const builder = new Builder(quad, renderer)
+    const builder = new Builder(quad, renderer) as unknown as { build(): void; fragmentShader: string }
     Object.assign(builder, { scene: new T.Scene(), camera })
     builder.build()
-    const shader = builder.fragmentShader!
+    const shader = builder.fragmentShader
     if (half) expect(shader).toContain('enable f16')
     // Colour, depth and history. No wildlife sampler or extra neighbour fetch.
     expect(shader.match(/:\s*texture_|uniform\s+(?:\w+\s+)?sampler2D\b/g)).toHaveLength(3)
