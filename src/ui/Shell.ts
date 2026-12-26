@@ -78,6 +78,7 @@ import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
 import { LobbySpotlight, type SpotlightResult } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
+import { mountFullscreen } from './fullscreen'
 import { WorldGuide } from './finder/WorldGuide'
 import { GuideArrow } from '../world/guide/GuideArrow'
 import { isBelow, offsetTo, toGo, whereWord } from '../world/guide/worldIndex'
@@ -1037,7 +1038,7 @@ export class Shell implements System {
     this.lobbySettings.about.addEventListener('click', () => this.openLobbySheet(this.aboutSheet), { signal })
     this.lobbySettings.keep.addEventListener('click', () => this.openLobbySheet(this.keepSheet), { signal })
     // Settings opens its own right-hand card (LobbySettings handles its button).
-    // The top row (the owner, 17 November 2026): exactly three controls, side by side with no
+    // The top row (the owner, 17 November 2026): controls side by side with no
     // plate around them, sized like a card's title row so the row reads as the first of the
     // stack. Search takes the free width. The world's name is in the World card's summary.
     const command = document.createElement('div'); command.className = 'rail-command'
@@ -1045,6 +1046,8 @@ export class Shell implements System {
     const search = railTop.querySelector<HTMLInputElement>('.wi-search')!; search.classList.add('wi-glass'); command.prepend(search)
     search.insertAdjacentHTML('afterend', SEARCH_TOOLS)
     bindSearchClear(command, search, signal)
+    const pause = command.querySelector<HTMLButtonElement>('.rail-pause')!
+    mountFullscreen(pause, railIcon('M5 10V5h5m4 0h5v5m0 4v5h-5m-4 0H5v-5'), signal)
     // Under the stack, only what docks there now and then: the update chip and a slow-frames
     // recommendation (PerformancePanel). Empty, it takes no space.
     const foot = document.createElement('div'); foot.className = 'rail-foot'
@@ -1188,7 +1191,7 @@ export class Shell implements System {
     // may have left one captured; showing the panels lets it go.
     const toggle = this.element.querySelector<HTMLButtonElement>('.inspector-toggle')!
     toggle.addEventListener('click', () => { if (this.inspector.open) { this.touchPanels = false; this.syncPanels() } else this.showPanels() }, { signal })
-    command.querySelector('.rail-pause')!.addEventListener('click', () => { if (this.userPaused) this.requestResume(); else this.requestPause() }, { signal })
+    pause.addEventListener('click', () => { if (this.userPaused) this.requestResume(); else this.requestPause() }, { signal })
     const pauseVeil = this.element.querySelector<HTMLElement>('.pause-veil')!
     this.pauseOrbit = new PauseOrbitController({
       isPaused: () => this.userPaused && !this.aboutOpen && !this.reportSheet?.isOpen && !this.exitAsking,
