@@ -275,7 +275,10 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  if(!Number.isFinite(p.x+p.y+p.z))return
  const safeDt=Number.isFinite(dt)&&dt>0?dt:0
  const type=liquidKind(terrain,p.x,p.z)
- state.stuck=false;state.skipping=0
+ // Only a water step in the skim band can renew the hold. A dry or high exit
+ // returns early below and must leave the next jump free of water control.
+ const previousSkim=state.skimT
+ state.stuck=false;state.skipping=0;state.skimT=0
  ageWheelSkips(state.wheelSkips,safeDt)
  if(state.heat>0)state.heat=Math.max(0,state.heat-safeDt/Math.max(1e-3,lavaCoolingTime.value))
  else if(!Number.isFinite(state.heat))state.heat=0
@@ -369,7 +372,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
    let flatOut=0
    if(input.y>=1)flatOut=1
    else if(input.y>.9){const u=(input.y-.9)*10;flatOut=u*u*(3-2*u)}
-   state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,state.skimT-safeDt):0)
+   state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,previousSkim-safeDt):0)
    if(state.skimT>0&&flatOut>0){
     const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
     const hiSkim=a*top,minSkim=(a-.05)*top

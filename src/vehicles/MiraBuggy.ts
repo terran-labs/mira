@@ -1139,6 +1139,7 @@ export class MiraBuggy extends Vehicle {
     this.updateInput(dt, speedSq, horizSpeedSq)
     if (this.zorbed) {
       this.isInverted = false
+      resetAirGyroState(this.airGyro)
       this.contactNormals.resetAll()
       this.brakes = false
       this.handbrake = false
@@ -1153,6 +1154,8 @@ export class MiraBuggy extends Vehicle {
       this.steerFront = smoothWheelSteer(this.steerFront, 0, dt)
       this.steerRear = smoothWheelSteer(this.steerRear, 0, dt)
       for (let i = 0; i < this.wheelCount; i++) {
+        this.wheelEffects[i].grounded = false
+        this.wheelEffects[i].slip = 0
         const wheel = this.wheels[i]
         this.steer[i] = (wheel.front ? this.steerFront : this.steerRear) * wheel.steerShare
       }
@@ -1718,11 +1721,6 @@ export class MiraBuggy extends Vehicle {
     )
     const creepBlocked = this.creep && getClearance() <= AIR_ROLL_CLEARANCE_LO
     const rawThrottle = Math.abs(this.input.y) > THROTTLE_DEADZONE ? this.input.y : 0
-    // Bypass input smoothing only on deliberate mid-air throttle steps or reversals (e.g. coast -> W/S
-    // or W -> S) where raw and smoothed diverge meaningfully, preserving smooth ground-to-crest ramp-in (#692).
-    const gyroThrottle = rawThrottle !== 0 && (rawThrottle * smoothed.y <= 0 || Math.abs(rawThrottle - smoothed.y) > 0.15)
-      ? rawThrottle
-      : smoothed.y
     const gyroAirborne = grounded === 0 && !creepBlocked && !roofGrounded && this.wingState < 0.5 && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
     // Arming (#712): the raw pedals decide what is held; an input changed with the wheels off the
     // ground reaches the gyro on that step. Held unchanged from takeoff, it reads as coasting.
@@ -1730,9 +1728,17 @@ export class MiraBuggy extends Vehicle {
     BUGGY_ARM_IN.brakes = this.brakes || this.handbrake
     stepAirArming(this.airGyro, gyroAirborne, dt, BUGGY_ARM_IN)
     const armed = armedAirInput(this.airGyro, BUGGY_ARM_IN, BUGGY_ARM_OUT)
-    const armedThrottle = armed.throttle !== 0 ? gyroThrottle : 0
+    const armedThrottle = armed.throttle
     const gyroCommand = armed.brakes || Math.abs(armedThrottle) > THROTTLE_DEADZONE
-    stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
+    // The tire solver needed a provisional motor speed before probing the road.
+    // With no tire load, start from the same wheel speed and use the accepted
+    // pedal instead. Ground smoothing can still be driving forward on reversal.
+    if (nextGen && gyroAirborne && !this.input.brakes && this.airGyro.forwardArmed && this.input.z === 0) {
+      this.motorSpeed = prevMotorSpeed
+      this.drivetrain(dt, armedThrottle, vl.z)
+      this.motorStep = this.liquidState.wheelSpeed = this.motorSpeed
+    }
+    stepAirGyroState(this.airGyro, gyroAirborne, dt, !this.input.brakes && armedThrottle !== 0)
     // An armed command acts inside the airtime grace too; the grace still keeps coasting roll quiet.
     if (gyroAirborne && (this.airGyro.airTime > AIR_GYRO_GRACE || gyroCommand)) {
       this.applyAirborneGyro(dt, smoothed, armedThrottle, armed.brakes, prevMotorSpeed, wv, getClearance)
