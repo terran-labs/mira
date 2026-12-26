@@ -19,6 +19,7 @@
  * It is a look. Nothing here moves the ground, a collider or where lava burns.
  */
 import * as THREE from 'three/webgpu'
+import { longFrames } from '../../core/longFrames'
 import { drain, type SliceStep } from '../../core/sliced'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { Fn, If, Loop, float, floor, fract, max, min, mix, renderGroup, sin, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
@@ -249,9 +250,109 @@ export const BANK_NEAR_CELL = 0.5, BANK_FAR_CELL = 4
 export const BANK_NEAR_REACH = 12, BANK_FAR_REACH = 28
 /** The near field is used inside this distance of the camera, the far one out to the second. */
 export const BANK_NEAR_RANGE = 52, BANK_FAR_RANGE = 440
-const HYSTERESIS = 16
+/**
+ * Roll the toroidal window every 4 texels (2.0 m near, 16.0 m far) and at most one axis per frame
+ * during continuous driving (#1350). Keeps >= 61.5 m of valid near field ahead of the camera
+ * (well past BANK_NEAR_RANGE = 52 m) while cutting per-update work from 7,936 texels to 1,024.
+ */
+export const BANK_ROLL_HYSTERESIS = 4
+const HYSTERESIS = BANK_ROLL_HYSTERESIS
 /** Texels along a tile's side: a window is written a tile at a time. */
 const TILE = 16
+/** Segments grouped under one AABB slice for fast spatial rejection (#1350). */
+const SLICE_SEGS = 16
+/** Reusable flat scratch capacities for per-tile disc and segment stamping (zero per-tile allocations). */
+const DISC_STRIDE = 4
+const SEG_STRIDE = 12
+
+interface BankSlice {
+  cx: number
+  cz: number
+  hx: number
+  hz: number
+  half: number
+  count: number
+  /** Stride 8: [ax, az, sx, sz, len2, ay, dy, 0] in continuous coordinates around (cx, cz). */
+  segs: Float64Array
+}
+
+interface PreparedSources {
+  readonly sources: BankSources
+  readonly discs: readonly BankDisc[]
+  readonly slices: readonly BankSlice[]
+  readonly worldSize: number
+  /** Largest feature half-extent (disc radius or strip half-width + half segment span), for wrap-safety checks. */
+  readonly maxExtent: number
+}
+
+const preparedCache = new WeakMap<BankSources, PreparedSources>()
+
+function prepareSources(sources: BankSources): PreparedSources {
+  const cached = preparedCache.get(sources)
+  if (cached) return cached
+  const size = sources.worldSize, wrap = size > 0, halfSize = size * 0.5, invSize = wrap ? 1 / size : 0
+  const slices: BankSlice[] = []
+  let maxExtent = 0
+  for (let i = 0; i < sources.discs.length; i++) {
+    if (sources.discs[i].radius > maxExtent) maxExtent = sources.discs[i].radius
+  }
+  const tmp = new Float64Array(SLICE_SEGS * 8)
+  for (let si = 0; si < sources.strips.length; si++) {
+    const strip = sources.strips[si], pts = strip.points, halfW = strip.half
+    if (halfW > maxExtent) maxExtent = halfW
+    let i = 0
+    while (i + 1 < pts.length) {
+      let count = 0
+      let anchorX = 0, anchorZ = 0
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+      while (i + 1 < pts.length && count < SLICE_SEGS) {
+        const a = pts[i], c = pts[i + 1]
+        i++
+        const sx = c.x - a.x, sz = c.z - a.z, len2 = sx * sx + sz * sz
+        if (len2 < 1e-12) continue
+        const segExt = halfW + Math.max(Math.abs(sx), Math.abs(sz)) * 0.5
+        if (segExt > maxExtent) maxExtent = segExt
+        let ax = a.x, az = a.z
+        if (count === 0) {
+          anchorX = ax + sx * 0.5
+          anchorZ = az + sz * 0.5
+        } else if (wrap) {
+          const mx = ax + sx * 0.5 - anchorX
+          if (mx > halfSize || mx < -halfSize) ax -= size * Math.round(mx * invSize)
+          const mz = az + sz * 0.5 - anchorZ
+          if (mz > halfSize || mz < -halfSize) az -= size * Math.round(mz * invSize)
+        }
+        const bx = ax + sx, bz = az + sz
+        if (ax < minX) minX = ax
+        if (bx < minX) minX = bx
+        if (ax > maxX) maxX = ax
+        if (bx > maxX) maxX = bx
+        if (az < minZ) minZ = az
+        if (bz < minZ) minZ = bz
+        if (az > maxZ) maxZ = az
+        if (bz > maxZ) maxZ = bz
+        const o = count * 8
+        tmp[o] = ax; tmp[o + 1] = az; tmp[o + 2] = sx; tmp[o + 3] = sz
+        tmp[o + 4] = len2; tmp[o + 5] = a.y; tmp[o + 6] = c.y - a.y; tmp[o + 7] = 0
+        count++
+      }
+      if (count > 0) {
+        slices.push({
+          cx: (minX + maxX) * 0.5,
+          cz: (minZ + maxZ) * 0.5,
+          hx: (maxX - minX) * 0.5 + halfW,
+          hz: (maxZ - minZ) * 0.5 + halfW,
+          half: halfW,
+          count,
+          segs: tmp.slice(0, count * 8),
+        })
+      }
+    }
+  }
+  const prepared: PreparedSources = { sources, discs: sources.discs, slices, worldSize: size, maxExtent }
+  preparedCache.set(sources, prepared)
+  return prepared
+}
 
 const half = (v: number) => THREE.DataUtils.toHalfFloat(v)
 const BYTE_TO_HALF = Uint16Array.from({ length: 256 }, (_, b) => half(b / 255))
@@ -351,6 +452,10 @@ class BankWindow {
   private oz = NaN
   private readonly hit: BankHit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   private readonly far: number
+  private stripDiscs: BankDisc[] = []
+  private stripSlices: BankSlice[] = []
+  private tileDiscBuf = new Float64Array(16 * DISC_STRIDE)
+  private tileSegBuf = new Float64Array(64 * SEG_STRIDE)
   /** Counts the writings begun and the clears: a writing that another overtook stops. */
   private turn = 0
   /** A writing was stopped halfway: the texture has not been told of what it wrote. */
@@ -496,13 +601,23 @@ class BankWindow {
    * `local`: the #685 trial (lavaContact.ts), which changes the level a texel holds inside lava. Each
    * window keeps the mode it was written in and rewrites itself whole when that changes.
    */
-  update(sources: BankSources, x: number, z: number, local = false): number {
+  update(sources: BankSources, x: number, z: number, local = false, deferIncremental = false): number {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
     if (local !== this.local) { this.local = local; this.clear() }
     const nx = Math.floor(x / this.cell) - FIELD_N / 2, nz = Math.floor(z / this.cell) - FIELD_N / 2
     const known = Number.isFinite(this.ox) && Number.isFinite(this.oz)
-    if (known && Math.abs(nx - this.ox) < HYSTERESIS && Math.abs(nz - this.oz) < HYSTERESIS) return 0
-    return drain(this.moveSteps(sources, nx, nz))
+    const adx = known ? Math.abs(nx - this.ox) : Infinity
+    const adz = known ? Math.abs(nz - this.oz) : Infinity
+    if (known && adx < HYSTERESIS && adz < HYSTERESIS) return 0
+    // During continuous driving (neither axis jumped a full tile), roll one axis per frame so
+    // diagonal movement never rasterizes and uploads two strips in the same frame (#1350).
+    let tx = nx, tz = nz
+    if (known && adx < TILE && adz < TILE) {
+      if (deferIncremental) return 0
+      if (adx >= adz) tz = this.oz
+      else tx = this.ox
+    }
+    return drain(this.moveSteps(sources, tx, tz))
   }
   /** `update` in pieces of a tile (#1343). Left halfway, or overtaken by an `update`, it counts for nothing and the window is written whole. */
   *fillSteps(sources: BankSources, x: number, z: number, local = false): Generator<SliceStep, void> {
@@ -528,12 +643,13 @@ class BankWindow {
         else if (dz < 0) rects.push([x0, nz, x1, oz - 1])
       }
     }
+    const prepared = prepareSources(sources)
     let written = 0, changed = false
     for (const [ix0, iz0, ix1, iz1] of rects) {
-      const near = this.within(sources, ix0, iz0, ix1, iz1)
+      this.collectStrip(prepared, ix0, iz0, ix1, iz1)
       let anew = untold
       for (let z0 = iz0; z0 <= iz1; z0 += TILE) for (let x0 = ix0; x0 <= ix1; x0 += TILE) {
-        if (this.stamp(near, x0, z0, Math.min(ix1, x0 + TILE - 1), Math.min(iz1, z0 + TILE - 1))) anew = true
+        if (this.stamp(prepared, x0, z0, Math.min(ix1, x0 + TILE - 1), Math.min(iz1, z0 + TILE - 1))) anew = true
         yield
         if (turn !== this.turn) return written
       }
@@ -545,29 +661,218 @@ class BankWindow {
     if (changed) this.commitDirty()
     return written
   }
-  /** The sources within reach of a rectangle of texels. */
-  private within(sources: BankSources, ix0: number, iz0: number, ix1: number, iz1: number): BankSources {
+  /** Gather discs and pre-sliced river chunks overlapping a strip into reusable scratch arrays. */
+  private collectStrip(prepared: PreparedSources, ix0: number, iz0: number, ix1: number, iz1: number): void {
     const { cell, reach } = this
-    return nearSources(sources, (ix0 + ix1 + 1) * 0.5 * cell, (iz0 + iz1 + 1) * 0.5 * cell, (ix1 - ix0 + 1) * 0.5 * cell + reach, (iz1 - iz0 + 1) * 0.5 * cell + reach)
+    const cx = (ix0 + ix1 + 1) * 0.5 * cell, cz = (iz0 + iz1 + 1) * 0.5 * cell
+    const hx = (ix1 - ix0 + 1) * 0.5 * cell + reach, hz = (iz1 - iz0 + 1) * 0.5 * cell + reach
+    const size = prepared.worldSize, wrap = size > 0, halfSize = size * 0.5, invSize = wrap ? 1 / size : 0
+    const outDiscs = this.stripDiscs
+    outDiscs.length = 0
+    const discs = prepared.discs
+    for (let i = 0; i < discs.length; i++) {
+      const d = discs[i]
+      let dx = d.x - cx
+      if (wrap && (dx > halfSize || dx < -halfSize)) dx -= size * Math.round(dx * invSize)
+      if (Math.abs(dx) >= hx + d.radius) continue
+      let dz = d.z - cz
+      if (wrap && (dz > halfSize || dz < -halfSize)) dz -= size * Math.round(dz * invSize)
+      if (Math.abs(dz) < hz + d.radius) outDiscs.push(d)
+    }
+    const outSlices = this.stripSlices
+    outSlices.length = 0
+    const slices = prepared.slices
+    for (let i = 0; i < slices.length; i++) {
+      const sl = slices[i]
+      let dx = sl.cx - cx
+      if (wrap && (dx > halfSize || dx < -halfSize)) dx -= size * Math.round(dx * invSize)
+      if (Math.abs(dx) >= hx + sl.hx) continue
+      let dz = sl.cz - cz
+      if (wrap && (dz > halfSize || dz < -halfSize)) dz -= size * Math.round(dz * invSize)
+      if (Math.abs(dz) < hz + sl.hz) outSlices.push(sl)
+    }
   }
-  /** Write one tile; whether a texel is another than before. Its texels ask only the lava within reach of the tile (#1343). */
-  private stamp(sources: BankSources, ix0: number, iz0: number, ix1: number, iz1: number): boolean {
+  /** Write one tile using pre-unwrapped flat disc/segment arrays; bit-identical to `bankAt` (#1350). */
+  private stamp(prepared: PreparedSources, ix0: number, iz0: number, ix1: number, iz1: number): boolean {
+    const cell = this.cell, reach = this.reach, far = this.far
+    const d32 = this.data32
+    const sDiscs = this.stripDiscs, sSlices = this.stripSlices
+    if (sDiscs.length === 0 && sSlices.length === 0) {
+      let changed = false
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const row = (iz & FIELD_MASK) * FIELD_N
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const w = (row + (ix & FIELD_MASK)) * 2
+          if (d32[w] !== far || d32[w + 1] !== 0) { d32[w] = far; d32[w + 1] = 0; changed = true }
+        }
+      }
+      return changed
+    }
+    const tcx = (ix0 + ix1 + 1) * 0.5 * cell, tcz = (iz0 + iz1 + 1) * 0.5 * cell
+    const thx = (ix1 - ix0 + 1) * 0.5 * cell, thz = (iz1 - iz0 + 1) * 0.5 * cell
+    const hx = thx + reach, hz = thz + reach
+    const size = prepared.worldSize, wrap = size > 0, halfSize = size * 0.5, invSize = wrap ? 1 / size : 0
+    // Tiny synthetic wrapping worlds where a feature could wrap differently inside one tile fall back to bankAt.
+    if (wrap && size <= 2 * (Math.max(thx, thz) + reach + prepared.maxExtent) + 1) {
+      return this.stampFallback(prepared.sources, ix0, iz0, ix1, iz1)
+    }
+    let discCount = 0
+    for (let i = 0; i < sDiscs.length; i++) {
+      const disc = sDiscs[i]
+      let dx = disc.x - tcx
+      const kx = wrap && (dx > halfSize || dx < -halfSize) ? Math.round(dx * invSize) : 0
+      dx -= size * kx
+      if (Math.abs(dx) >= hx + disc.radius) continue
+      let dz = disc.z - tcz
+      const kz = wrap && (dz > halfSize || dz < -halfSize) ? Math.round(dz * invSize) : 0
+      dz -= size * kz
+      if (Math.abs(dz) >= hz + disc.radius) continue
+      const o = discCount * DISC_STRIDE
+      if (o + DISC_STRIDE > this.tileDiscBuf.length) {
+        const next = new Float64Array(this.tileDiscBuf.length * 2)
+        next.set(this.tileDiscBuf)
+        this.tileDiscBuf = next
+      }
+      this.tileDiscBuf[o] = disc.x - size * kx
+      this.tileDiscBuf[o + 1] = disc.z - size * kz
+      this.tileDiscBuf[o + 2] = disc.radius
+      this.tileDiscBuf[o + 3] = disc.surface
+      discCount++
+    }
+    let segCount = 0
+    for (let i = 0; i < sSlices.length; i++) {
+      const sl = sSlices[i]
+      let sdx = sl.cx - tcx
+      const kx = wrap && (sdx > halfSize || sdx < -halfSize) ? Math.round(sdx * invSize) : 0
+      sdx -= size * kx
+      if (Math.abs(sdx) >= hx + sl.hx) continue
+      let sdz = sl.cz - tcz
+      const kz = wrap && (sdz > halfSize || sdz < -halfSize) ? Math.round(sdz * invSize) : 0
+      sdz -= size * kz
+      if (Math.abs(sdz) >= hz + sl.hz) continue
+      const shiftX = -size * kx, shiftZ = -size * kz
+      const segs = sl.segs, halfW = sl.half, hxHalf = hx + halfW, hzHalf = hz + halfW
+      for (let k = 0; k < sl.count; k++) {
+        const so = k * 8
+        let ax = segs[so] + shiftX, az = segs[so + 1] + shiftZ
+        const sx = segs[so + 2], sz = segs[so + 3]
+        if (wrap) {
+          const mx = ax + sx * 0.5 - tcx
+          if (mx > halfSize || mx < -halfSize) ax -= size * Math.round(mx * invSize)
+          const mz = az + sz * 0.5 - tcz
+          if (mz > halfSize || mz < -halfSize) az -= size * Math.round(mz * invSize)
+        }
+        const bx = ax + sx, bz = az + sz
+        const minX = ax < bx ? ax : bx, maxX = ax > bx ? ax : bx
+        if (minX - tcx >= hxHalf || maxX - tcx <= -hxHalf) continue
+        const minZ = az < bz ? az : bz, maxZ = az > bz ? az : bz
+        if (minZ - tcz >= hzHalf || maxZ - tcz <= -hzHalf) continue
+        const o = segCount * SEG_STRIDE
+        if (o + SEG_STRIDE > this.tileSegBuf.length) {
+          const next = new Float64Array(this.tileSegBuf.length * 2)
+          next.set(this.tileSegBuf)
+          this.tileSegBuf = next
+        }
+        const buf = this.tileSegBuf
+        buf[o] = ax; buf[o + 1] = az; buf[o + 2] = sx; buf[o + 3] = sz
+        buf[o + 4] = segs[so + 4]; buf[o + 5] = halfW; buf[o + 6] = segs[so + 5]; buf[o + 7] = segs[so + 6]
+        buf[o + 8] = minX - halfW; buf[o + 9] = maxX + halfW; buf[o + 10] = minZ - halfW; buf[o + 11] = maxZ + halfW
+        segCount++
+      }
+    }
+    if (discCount === 0 && segCount === 0) {
+      let changed = false
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const row = (iz & FIELD_MASK) * FIELD_N
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const w = (row + (ix & FIELD_MASK)) * 2
+          if (d32[w] !== far || d32[w + 1] !== 0) { d32[w] = far; d32[w + 1] = 0; changed = true }
+        }
+      }
+      return changed
+    }
+    const d = this.data, localMode = this.local
+    const discBuf = this.tileDiscBuf, segBuf = this.tileSegBuf
+    let changed = false
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const row = (iz & FIELD_MASK) * FIELD_N, wz = (iz + 0.5) * cell
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const wx = (ix + 0.5) * cell
+        let best = reach, found = false
+        let outDirX = 0, outDirZ = 0, outSurface = 0
+        let inside = 0, insideSurface = -Infinity
+        for (let di = 0; di < discCount; di++) {
+          const doff = di * DISC_STRIDE
+          const r = discBuf[doff + 2], span = best + r
+          const dx = discBuf[doff] - wx
+          if (dx >= span || dx <= -span) continue
+          const dz = discBuf[doff + 1] - wz
+          if (dz >= span || dz <= -span) continue
+          const c2 = dx * dx + dz * dz
+          if (c2 >= span * span) continue
+          const centre = Math.sqrt(c2), dist = centre > r ? centre - r : 0
+          const surf = discBuf[doff + 3]
+          if (centre < r) {
+            const depth = r - centre
+            if (surf > insideSurface || (surf === insideSurface && depth > inside)) { inside = depth; insideSurface = surf }
+          }
+          if (dist >= best) continue
+          best = dist; found = true
+          const inv = centre > 1e-6 ? 1 / centre : 0
+          outDirX = dx * inv; outDirZ = dz * inv; outSurface = surf
+        }
+        for (let si = 0; si < segCount; si++) {
+          const soff = si * SEG_STRIDE
+          if (wx < segBuf[soff + 8] - best || wx > segBuf[soff + 9] + best || wz < segBuf[soff + 10] - best || wz > segBuf[soff + 11] + best) continue
+          const ax = segBuf[soff] - wx, az = segBuf[soff + 1] - wz
+          const sx = segBuf[soff + 2], sz = segBuf[soff + 3]
+          let t = -(ax * sx + az * sz) / segBuf[soff + 4]
+          if (t < 0) t = 0
+          else if (t > 1) t = 1
+          const px = ax + sx * t, pz = az + sz * t
+          const halfW = segBuf[soff + 5], span = best + halfW
+          const c2 = px * px + pz * pz
+          if (c2 >= span * span) continue
+          const centre = Math.sqrt(c2), dist = centre > halfW ? centre - halfW : 0
+          if (centre < halfW) {
+            const depth = halfW - centre, level = segBuf[soff + 6] + segBuf[soff + 7] * t
+            if (level > insideSurface || (level === insideSurface && depth > inside)) { inside = depth; insideSurface = level }
+          }
+          if (dist >= best) continue
+          best = dist; found = true
+          const inv = centre > 1e-6 ? 1 / centre : 0
+          outDirX = px * inv; outDirZ = pz * inv; outSurface = segBuf[soff + 6] + segBuf[soff + 7] * t
+        }
+        const cellIdx = row + (ix & FIELD_MASK)
+        if (!found) {
+          const w = cellIdx * 2
+          if (d32[w] !== far || d32[w + 1] !== 0) { d32[w] = far; d32[w + 1] = 0; changed = true }
+          continue
+        }
+        const o = cellIdx * 4
+        const h0 = half(best), h1 = half(outDirX), h2 = half(outDirZ), h3 = half(localMode && inside > 0 ? insideSurface : outSurface)
+        if (d[o] !== h0 || d[o + 1] !== h1 || d[o + 2] !== h2 || d[o + 3] !== h3) {
+          d[o] = h0; d[o + 1] = h1; d[o + 2] = h2; d[o + 3] = h3
+          changed = true
+        }
+      }
+    }
+    return changed
+  }
+  private stampFallback(sources: BankSources, ix0: number, iz0: number, ix1: number, iz1: number): boolean {
     const d = this.data, cell = this.cell, hit = this.hit, reach = this.reach, far = this.far
-    const local = this.within(sources, ix0, iz0, ix1, iz1)
-    const none = local.strips.length === 0 && local.discs.length === 0
     let changed = false
     for (let iz = iz0; iz <= iz1; iz++) {
       const row = (iz & FIELD_MASK) * FIELD_N, wz = (iz + 0.5) * cell
       for (let ix = ix0; ix <= ix1; ix++) {
         const o = (row + (ix & FIELD_MASK)) * 4
-        if (none || !bankAt(local, (ix + 0.5) * cell, wz, reach, hit)) {
+        if (!bankAt(sources, (ix + 0.5) * cell, wz, reach, hit)) {
           if (d[o] !== far || d[o + 1] !== 0 || d[o + 2] !== 0 || d[o + 3] !== 0) {
             d[o] = far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0
             changed = true
           }
           continue
         }
-        // The level: with the #685 trial on, the visible body's inside lava (not whichever came first).
         const h0 = half(hit.distance), h1 = half(hit.dirX), h2 = half(hit.dirZ), h3 = half(this.local && hit.inside! > 0 ? hit.insideSurface! : hit.surface)
         if (d[o] !== h0 || d[o + 1] !== h1 || d[o + 2] !== h2 || d[o + 3] !== h3) {
           d[o] = h0; d[o + 1] = h1; d[o + 2] = h2; d[o + 3] = h3
@@ -583,43 +888,6 @@ class BankWindow {
     const f = THREE.DataUtils.fromHalfFloat
     return { distance: f(this.data[o]), dirX: f(this.data[o + 1]), dirZ: f(this.data[o + 2]), surface: f(this.data[o + 3]) }
   }
-}
-
-/** The sources that can reach a rectangle (centre, half extents), each strip cut to the stretches that can. */
-function nearSources(sources: BankSources, cx: number, cz: number, hx: number, hz: number): BankSources {
-  const size = sources.worldSize, wrap = size > 0, invSize = wrap ? 1 / size : 0, halfSize = size * 0.5
-  const discs: BankDisc[] = []
-  for (let i = 0; i < sources.discs.length; i++) {
-    const d = sources.discs[i]
-    let dx = d.x - cx
-    if (wrap && (dx > halfSize || dx < -halfSize)) dx -= size * Math.round(dx * invSize)
-    if (Math.abs(dx) >= hx + d.radius) continue
-    let dz = d.z - cz
-    if (wrap && (dz > halfSize || dz < -halfSize)) dz -= size * Math.round(dz * invSize)
-    if (Math.abs(dz) < hz + d.radius) discs.push(d)
-  }
-  const strips: BankStrip[] = []
-  for (let si = 0; si < sources.strips.length; si++) {
-    const strip = sources.strips[si], pts = strip.points, hxHalf = hx + strip.half, hzHalf = hz + strip.half
-    let run: { x: number; y: number; z: number }[] | null = null
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const a = pts[i], c = pts[i + 1]
-      let ax = a.x - cx
-      if (wrap && (ax > halfSize || ax < -halfSize)) ax -= size * Math.round(ax * invSize)
-      const bx = ax + (c.x - a.x)
-      let reaches = (ax < bx ? ax : bx) < hxHalf && (ax > bx ? ax : bx) > -hxHalf
-      if (reaches) {
-        let az = a.z - cz
-        if (wrap && (az > halfSize || az < -halfSize)) az -= size * Math.round(az * invSize)
-        const bz = az + (c.z - a.z)
-        reaches = (az < bz ? az : bz) < hzHalf && (az > bz ? az : bz) > -hzHalf
-      }
-      if (reaches) { if (!run) run = [a]; run.push(c) }
-      else if (run) { strips.push({ points: run, half: strip.half }); run = null }
-    }
-    if (run) strips.push({ points: run, half: strip.half })
-  }
-  return { strips, discs, worldSize: size }
 }
 
 // What shaders read. One world is drawn at a time: its field publishes itself here, so the
@@ -967,6 +1235,7 @@ export class LavaBankField {
   get current(): BankSources { return this.sources }
   setSources(sources: BankSources): void {
     this.sources = sources
+    prepareSources(sources)
     this.near.clear(); this.far.clear()
   }
   /** Sync layer 2 (Fire's eruption history, #685) whenever the loaded history changes. */
@@ -1046,7 +1315,14 @@ export class LavaBankField {
     bankMap.value = this.texture
     activeBankUpload = this.boundUpload
     const local = lavaContactLocal.value === true
-    return this.near.update(this.sources, cameraX, cameraZ, local) + this.far.update(this.sources, cameraX, cameraZ, local)
+    const start = longFrames.start()
+    const nearWritten = this.near.update(this.sources, cameraX, cameraZ, local)
+    // If near just performed an incremental driving strip roll, let far roll on the next frame
+    // (16 ms later, well inside its 72 m margin) so both layers never stack in one frame (#1350).
+    const farWritten = this.far.update(this.sources, cameraX, cameraZ, local, nearWritten > 0 && nearWritten < FIELD_N * TILE)
+    const written = nearWritten + farWritten
+    if (written > 0) longFrames.end('terrain.lavaBanks', start)
+    return written
   }
   dispose(): void {
     if (activeBankField === this) activeBankField = null
