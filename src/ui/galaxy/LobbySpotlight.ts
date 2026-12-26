@@ -1,4 +1,5 @@
 import { bindSearchState, rankedActions, settingWords, type SearchAction } from '../searchVocabulary'
+import { fillPlayGuide } from '../welcome/welcome'
 import { CARD_CLOSE } from '../cardClose'
 import { SEARCH_TOOLS, bindSearchClear } from '../searchField'
 import { foldPublicSearch, PUBLIC_SEARCH_QUERY_MAX, publicPlayerQuery } from '../../../shared/publicSearch'
@@ -57,6 +58,10 @@ export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | '
   return ranked.sort((a, b) => a.rank - b.rank).slice(0, 12).map(entry => entry.item)
 }
 
+function actionResult(action: SearchAction): SpotlightResult {
+  return { kind: 'action', action, id: action.id, label: action.label, detail: action.detail ?? '', activate: action.activate }
+}
+
 export class LobbySpotlight {
   readonly element = document.createElement('dialog')
   private readonly input: HTMLInputElement
@@ -83,6 +88,7 @@ export class LobbySpotlight {
     dialog.setAttribute('aria-labelledby', 'lobby-spotlight-title')
     dialog.innerHTML = `<header data-scroll-header-rule>
       <h2 id="lobby-spotlight-title">Search Mira</h2>
+      <button type="button" class="spotlight-back"><span aria-hidden="true">‹</span> Back to Search</button>
       <button type="button" class="card-close" aria-label="Close search">${CARD_CLOSE}</button>
       <div class="world-inspector spotlight-inspector"><div class="rail-command">
         <input class="wi-search wi-glass" type="search" role="combobox" aria-label="Search Mira" aria-autocomplete="list"
@@ -92,6 +98,7 @@ export class LobbySpotlight {
       </div></div>
     </header>
     <div class="lobby-spotlight-scroll" data-scroll-header-body>
+      <div class="spotlight-guide welcome-body" tabindex="0" role="region" aria-label="Playing Mira"></div>
       <div id="lobby-spotlight-results" role="grid" aria-label="Search results" hidden></div>
       <p role="status" class="lobby-spotlight-status"></p>
       <button type="button" class="panel-action lobby-spotlight-refresh" hidden>Refresh results</button>
@@ -103,6 +110,10 @@ export class LobbySpotlight {
     this.refresh = dialog.querySelector('.lobby-spotlight-refresh')!
     this.refresh.addEventListener('click', () => { this.input.focus(); this.search() }, { signal })
     dialog.querySelector('.card-close')!.addEventListener('click', () => this.close(), { signal })
+    dialog.addEventListener('wheel', event => {
+      if (event.ctrlKey) event.preventDefault()
+    }, { passive: false, signal })
+    dialog.addEventListener('gesturestart', event => event.preventDefault(), { passive: false, signal })
     dialog.addEventListener('cancel', event => {
       event.preventDefault()
       if (!this.composing) this.close()
@@ -153,6 +164,32 @@ export class LobbySpotlight {
     this.input.focus({ preventScroll: true })
   }
 
+  showHelp(): void {
+    if (!this.open || this.element.dataset.guide) return
+    const back = this.element.querySelector<HTMLButtonElement>('.spotlight-back')!
+    fillPlayGuide(this.element.querySelector<HTMLElement>('.spotlight-guide')!)
+    this.switchGuide(true)
+    back.onclick = () => {
+      this.switchGuide(false)
+      this.input.focus({ preventScroll: true })
+    }
+    back.focus({ preventScroll: true })
+  }
+
+  private switchGuide(show: boolean): void {
+    const dialog = this.element
+    const height = dialog.offsetHeight
+    if (show) dialog.dataset.guide = 'open'
+    else delete dialog.dataset.guide
+    dialog.querySelector('h2')!.textContent = show ? 'Help & Controls' : 'Search Mira'
+    dialog.querySelector('.card-close')!.setAttribute('aria-label', show ? 'Close help' : 'Close search')
+    dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
+    // Search fits its results. Measure both natural heights so short queries animate back too.
+    if (height && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      dialog.animate([{ height: height + 'px' }, { height: dialog.offsetHeight + 'px' }], { duration: 220, easing: 'ease-out' })
+    }
+  }
+
   close(restoreFocus = true): void {
     if (!this.open) return
     this.cancelSearch()
@@ -160,6 +197,7 @@ export class LobbySpotlight {
     this.savedWorlds = []
     this.settings = []
     this.element.close()
+    if (this.element.dataset.guide) this.switchGuide(false)
     this.restoreControls()
     this.render([], '')
     this.options.closed?.()
@@ -186,14 +224,15 @@ export class LobbySpotlight {
     const query = this.input.value.trim()
     this.restoreControls()
     const settings = this.settings
+    const commands = this.options.actions?.() ?? []
     if (!query) {
       const quick = ['audio.master', 'audio.music', 'frame-cap'].flatMap(id => settings.filter(item => item.id === id))
+      const help = commands.find(action => action.id === 'help')
+      if (help) quick.push(actionResult(help))
       this.render(quick, '')
       return
     }
-    const actions = rankedActions(this.options.actions?.() ?? [], query).map((action): SpotlightResult => ({
-      kind: 'action', action, id: action.id, label: action.label, detail: action.detail ?? '', activate: action.activate,
-    }))
+    const actions = rankedActions(commands, query).map(actionResult)
     const matches = [...actions, ...(this.options.places?.(query) ?? []), ...rankSpotlightResults(settings, query), ...rankSpotlightResults(this.savedWorlds, query)]
     const request = this.request = new AbortController()
     this.render(matches, 'Searching public worlds…')
@@ -231,7 +270,9 @@ export class LobbySpotlight {
       this.rows = []
       this.list.replaceChildren()
     }
-    for (const [kind, title] of Object.entries(GROUPS)) {
+    const empty = !this.input.value.trim()
+    const groups = empty ? { setting: 'Quick settings', action: 'Help' } : GROUPS
+    for (const [kind, title] of Object.entries(groups)) {
       if (keepSettings && local(kind as SpotlightResult['kind'])) continue
       const matches = items.filter(item => item.kind === kind)
       if (!matches.length) continue
@@ -241,9 +282,9 @@ export class LobbySpotlight {
       group.setAttribute('aria-label', title)
       if (!local(kind as SpotlightResult['kind'])) group.dataset.directory = ''
       const heading = document.createElement('h3')
-      heading.textContent = kind === 'setting' && !this.input.value.trim() ? 'Quick settings' : title
+      heading.textContent = title
       heading.setAttribute('aria-hidden', 'true')
-      group.append(heading)
+      if (!empty || kind !== 'action') group.append(heading)
       for (const item of matches) {
         const index = this.rows.length
         const row = document.createElement('div')
@@ -274,6 +315,7 @@ export class LobbySpotlight {
           const button = document.createElement('button')
           button.type = 'button'
           button.className = 'spotlight-destination'
+          if (item.action) button.dataset.searchAction = item.action.id
           const label = document.createElement('span')
           if (item.action) bindSearchState(item.action, button, label, this.actionBindings!.signal)
           else label.textContent = item.label
@@ -311,6 +353,7 @@ export class LobbySpotlight {
   private async activate(index: number): Promise<void> {
     const result = this.results[index]
     if (!result || result.action?.disabled?.()) return
+    if (result.action?.id === 'help' || result.action?.id === 'scope') { result.activate(); return }
     if (result.control) { result.activate(); return }
     if (result.confirm) {
       if (this.validation) return

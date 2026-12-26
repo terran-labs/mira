@@ -18,6 +18,9 @@ it('offers commands for the current scene and runs the registered control behind
   }) as { searchCommands(): SearchAction[]; menuVisible: boolean }
   const actions = shell.searchCommands()
   const first = (q: string) => rankedActions(actions, q)[0]
+  for (const q of ['help', 'controls', 'keys', 'keybinds', 'shortcuts', 'how to play', 'manual', 'guide'])
+    expect(first(q).label).toBe('Help & Controls')
+  for (const q of ['T', 'scope', 'snipe zoom', 'quick ride']) expect(first(q).detail).toContain('Hold T')
   expect(first('ufo')).toBe(callFriends)
   expect(first('fly').id).toBe('jet')
   first('airplane').activate()
@@ -46,7 +49,7 @@ it.each([
   ['hovercraft', 'boat|float|ufo|glide'], ['buggy-syn3h', 'dune buggy'], ['cyber', 'ev|cybertruck|tracks|pickup'],
   ['omega', 'suv|hummer|4x4|offroad'], ['behemoth', 'monster truck|lifted'], ['leviathan', '6x6|six wheel'],
   ['standard', 'stock'], ['palette', 'paint|livery|skin|color'], ['randomize', 'random paint'],
-  ['flip', 'unstuck|upside down|rollover|recover'], ['zorb', 'bubble|shield|hamster ball'], ['horn', 'honk|beep'],
+  ['flip', 'unstuck|upside down|rollover|recover'], ['zorb', 'bubble|shield|hamster ball'], ['horn', 'h|horn key|honk|beep'],
   ['roof', 'sunroof|convertible'], ['crab', 'sideways|diagonal'], ['bungee', 'tow|rope|pull|grapple'],
   ['yoink', 'fling'], ['daydream', 'autopilot|cinematic|cruise'], ['pause', 'menu'],
   ['photo', 'camera|free cam|freecam|drone|selfie'], ['shot', 'picture|snap|capture'],
@@ -54,7 +57,7 @@ it.each([
   ['explore', 'free roam|sandbox|chill'], ['tag', 'laser|chase|plasma tag'], ['king of the hill', 'koth|hill|arena|crown'],
   ['race', 'race|racing|time trial'], ['fullscreen', 'full screen|f11|maximize'], ['music', 'songs|radio|soundtrack'],
   ['audio', 'mute|unmute|quiet|silence'], ['invite', 'qr|coop|link|multiplayer'], ['chat', 'message|talk|say'],
-  ['leave', 'exit|home|lobby|galaxy|main menu'], ['about', 'welcome|keys|controls|how to play'],
+  ['leave', 'exit|home|lobby|galaxy|main menu'], ['about', 'welcome|about'], ['help', 'help|keys|controls|how to play|guide|shortcuts|keybinds|manual'],
 ])('maps player terms to %s', (id, queries) => {
   const run = vi.fn()
   const action = command(id, 'Example', run)

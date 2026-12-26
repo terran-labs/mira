@@ -379,6 +379,7 @@ export interface CinematicCamera {
   readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number } | null
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
+  readonly isScopeHeld?: boolean
   readonly livePhotoActive?: boolean
   enterLivePhoto?(): boolean
   exitLivePhoto?(blendSeconds?: number): boolean
@@ -1524,10 +1525,18 @@ export class Shell implements System {
   private get lobbySheets(): LobbySheet[] { return [this.aboutSheet, this.keepSheet, this.updatesSheet] }
   /** Build from live choices. The same commands serve the rail and Search Mira. */
   private searchCommands(): SearchAction[] {
+    const showGuide = () => {
+      // The sidebar shares these commands with the already open Search dialog.
+      if (this.lobbySpotlight.open || this.openSearch(this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!)) {
+        this.lobbySpotlight.showHelp()
+      }
+    }
     const actions: SearchAction[] = [
       { id: PORTAL_SEARCH_ID, label: PORTAL_TITLE, detail: PORTAL_SEARCH_DETAIL,
         match: matchesPortalSearch, activate: () => this.openPortalFromSearch() },
       command('settings', 'Settings', () => this.playing ? this.showCard('performance') : this.lobbySettings.open()),
+      command('help', 'Help & Controls', showGuide),
+      command('scope', 'Quick Ride Scope', showGuide, 'Hold T and scroll to zoom'),
       command('about', 'Welcome / About', () => this.playing ? this.openAbout() : this.showLobbyAbout()),
       command('updates', 'Updates', () => this.showUpdates()),
       command('invite', 'Invite players', () => this.openJoin()),
@@ -3722,7 +3731,7 @@ export class Shell implements System {
       this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!.focus()
       return
     }
-    if (!editing && plainKey && this.started && !this.menuVisible && !event.repeat && (event.code === 'KeyH' || event.key === '?')) { event.preventDefault(); this.toggleHelp(); return }
+    if (!editing && plainKey && this.started && !this.menuVisible && !event.repeat && event.key === '?') { event.preventDefault(); this.toggleHelp(); return }
     if (!editing && plainKey && this.started && !this.menuVisible && !this.userPaused && !event.repeat && event.code === INTERFACE_KEY && this.capturesCursor) { event.preventDefault(); setInterfaceMode(nextInterfaceMode(interfaceMode.value)); return }
     // A drive key outside any field means the player wants to drive: resume if paused, and
     // capture the cursor (a key press is a gesture). This is also the keyboard-only way back.
@@ -5782,7 +5791,7 @@ export class Shell implements System {
   /**
    * The controls card, in the lower left so it never covers the vehicle. After Play it is the
    * short version: it leaves after five seconds or on the first key, click or touch, but stays
-   * at least a second and a half so an eager driver still gets to read it. H or ? opens the
+   * at least a second and a half so an eager driver still gets to read it. ? opens the
    * full list, which stays for its whole time because the player asked for it.
    */
   showHelp(full = true): void {
@@ -5797,14 +5806,14 @@ export class Shell implements System {
     renderHelp(hint.querySelector('div')!, this.activeVehicleKind, touch, !full, this.hasSeveralGear, Boolean(this.hoverSubModeParam?.value))
     hint.classList.remove('is-tips', 'is-fading'); this.tipsShown = ''
     hint.classList.toggle('is-full', full); this.touch.highlight(null)
-    fillHelpLine(hint.querySelector('small')!, touch ? '' : full ? 'H or ?: hide' : 'H: all controls')
+    fillHelpLine(hint.querySelector('small')!, touch ? '' : '?: hide')
     hint.hidden = false; clearTimeout(this.helpTimer); this.helpInput?.abort(); this.helpInput = undefined
     const hide = () => this.hideHelp()
     this.helpTimer = setTimeout(hide, full ? 8500 : 5000)
     if (full) return
     const shown = performance.now(), input = this.helpInput = new AbortController()
     const dismiss = (event: Event) => {
-      if (event instanceof KeyboardEvent && (event.repeat || event.code === 'KeyH' || event.key === '?')) return
+      if (event instanceof KeyboardEvent && (event.repeat || event.key === '?')) return
       input.abort(); clearTimeout(this.helpTimer)
       this.helpTimer = setTimeout(hide, Math.max(0, 1500 - (performance.now() - shown)))
     }
@@ -5883,7 +5892,7 @@ export class Shell implements System {
   private portraitQuery?: MediaQueryList | null
   /**
    * Every frame: draw the tips the lessons give, in the controls card's place, unless the full
-   * sheet (H) or a stuck hint holds it. On touch the lines name the on-screen buttons.
+   * sheet (?) or a stuck hint holds it. On touch the lines name the on-screen buttons.
    */
   updateTips(dt: number, input: Omit<TipInput, 'touch' | 'tagAllowed'>): void {
     const touch = this.touch.inUse
@@ -5953,7 +5962,7 @@ export class Shell implements System {
       return row
     }))
     const foot = card.querySelector('small')!; foot.replaceChildren()
-    if (!touch) foot.append(keycap(keyFor('help')), ' all controls')
+    if (!touch) foot.append(keycap('?'), ' vehicle controls')
     card.classList.remove('is-full', 'is-fading'); card.classList.add('is-tips'); card.hidden = false
   }
   /**
@@ -6346,6 +6355,12 @@ export class Shell implements System {
     this.mobileNudge.sync()
   }
 
+  private updateCockpitZoom(): void {
+    const visible = cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended
+    const mode = this.cinematic?.isScopeHeld ? CAMERA_MODE.ride : normalizeCameraMode(camMode.value)
+    this.cockpitZoom.update(visible, mode, this.game.camera.fov)
+  }
+
   update(dt = 0): void {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (this.linkCard) this.openLinkCard()
@@ -6367,7 +6382,7 @@ export class Shell implements System {
     this.touch.setHoverSub(subEnabled, subActive, canDive)
     this.touch.setJetThrottleLatch(hover?.kind === 'jet' && !hover.zorbed ? hover.throttleLatchState : null)
     this.touch.update()
-    this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, normalizeCameraMode(camMode.value), this.game.camera.fov)
+    this.updateCockpitZoom()
     const now = performance.now()
     this.updateSkyTooltip(now)
     const mapAdmin = confirmedMapAdmin()
