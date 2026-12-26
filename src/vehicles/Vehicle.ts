@@ -37,7 +37,8 @@ import { FIXED_DT, TIMBER_GROUPS, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIE
 import type { Terrain } from '../world/Terrain'
 import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
-import { detailDistances, shadowFar, type VehicleDetail } from './skins/mergeStatic'
+import { detailDistances, shadowFar, vehicleShadowFar, type VehicleDetail } from './skins/mergeStatic'
+import { VehicleShadowFade } from './shadowFade'
 import type { VehicleKind } from './index'
 import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, type ZorbShield, acquireZorbShield, releaseZorbShield, zorbSpeed } from './zorb'
 
@@ -288,6 +289,9 @@ export abstract class Vehicle implements System {
   private hiddenReasons = 0
   private readonly visualDetails=new Set<VehicleDetail>()
   private readonly visualDetailList: VehicleDetail[] = []
+  private readonly shadowFade = new VehicleShadowFade()
+  /** Past its shadow's reach: the shadow is dissolving or gone. */
+  private shadowGone = false
   private remoteShadowOff = false
   private shadowChildCount = -1
   private shadowStructure = -1
@@ -1474,9 +1478,8 @@ export abstract class Vehicle implements System {
       const level = graphicsLevel.value
       for (let i = 0; i < details.length; i++) details[i]!(distance, remote, level)
     }
-    if (!this.isLocal || this.remoteShadowOff) {
-      this.applyRemoteShadow(!this.isLocal && !vehicleDetail.holdNear && shadowFar(distance, true, this.remoteShadowOff))
-    }
+    this.shadowGone = !this.isLocal && !vehicleDetail.holdNear && shadowFar(distance, true, this.shadowGone, this.shadowReach())
+    this.applyRemoteShadow(!this.shadowFade.step(safeDt, this.shadowGone))
     const luminous = fxLuminousEnergy.value
     if (luminous !== this.lastLuminousEnergy) {
       this.lastLuminousEnergy = luminous
@@ -1486,19 +1489,29 @@ export abstract class Vehicle implements System {
     this.updateZorbShield(safeDt,distance)
   }
 
-  /** Distance-cull shadow casting on remote/bot vehicles without touching authored non-casters. */
+  /** Metres within which another player's vehicle of this kind casts a shadow. */
+  protected shadowReach(): number { return vehicleShadowFar.value }
+
+  /**
+   * Stop a remote or bot vehicle casting once its shadow has dissolved, without touching authored
+   * non-casters, and put the fade on every part, new ones too. The player's own vehicle wears the
+   * fade like the rest, but which of its parts cast is the ride view's to change.
+   */
   private applyRemoteShadow(off: boolean): void {
     const children = this.object.children.length
     // A detail model built or swapped in below the top level (a jet's medium and far models)
     // changes the walk's structure version, not the child count: either sends this round again,
     // so a model shown after the cut casts no shadow either.
     const version = this.matrixWalk.structureVersion
-    if (off === this.remoteShadowOff && (!off || (children === this.shadowChildCount && version === this.shadowStructure))) return
+    if (off === this.remoteShadowOff && children === this.shadowChildCount && version === this.shadowStructure) return
+    const casting = off || this.remoteShadowOff
     this.remoteShadowOff = off
     this.shadowChildCount = children
     this.shadowStructure = version
     this.object.traverse(o => {
       if (!(o instanceof THREE.Mesh)) return
+      this.shadowFade.wear(o)
+      if (!casting) return
       let authored = this.authoredShadow.get(o)
       if (authored === undefined) { authored = o.castShadow; this.authoredShadow.set(o, authored) }
       if (authored) o.castShadow = !off

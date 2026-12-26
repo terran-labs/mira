@@ -807,12 +807,10 @@ export class MiraBuggySkin implements BuggySkin {
     this.object.add(wingGroup)
     this.setColors(this.bodyColor, this.accentColor, this.hasTrim ? this.trimColor : undefined)
     this.setWings(this.wingInput[0], this.wingInput[1], this.wingInput[2])
-    const shadows:THREE.Mesh[]=[];this.object.traverse(o=>{if(o instanceof THREE.Mesh&&o.castShadow)shadows.push(o)})
     let lastDetail: 0 | 1 | 2 = 0
     let prevDetail: -1 | 0 | 1 | 2 = -1
     let prevStruts: boolean | null = null
     let prevFineSub: boolean | null = null
-    let prevCast: boolean | null = null
     let prevTyreCast: boolean | null = null
     this.detachDetail=registerVehicleDetail(this.object,(distance,remote,level)=>{
       this.isRemote = remote
@@ -842,14 +840,11 @@ export class MiraBuggySkin implements BuggySkin {
 
       // Sparks are a close-up detail; other players' buggies only show them nearby.
       this.sparksAllowed=!remote||distance<(isMobile?14:level===2?40:20)
-      const cast=!remote||distance<(level===2?(isMobile?14:20):0)
-      const tyreCast = cast && (!remote || !isMobile)
-      if (cast !== prevCast || tyreCast !== prevTyreCast) {
-        prevCast = cast
+      // How far the rest casts, and how its shadow leaves, is the vehicle's: MiraBuggy.shadowReach.
+      const tyreCast = !remote || !isMobile
+      if (tyreCast !== prevTyreCast) {
         prevTyreCast = tyreCast
-        for (let i = 0; i < shadows.length; i++) {
-          shadows[i].castShadow = shadows[i] === this.tyreBatch ? tyreCast : cast
-        }
+        this.tyreBatch!.castShadow = tyreCast
       }
     })
     const reduced = [midBody, farBody, this.midTyres, this.midArms]
