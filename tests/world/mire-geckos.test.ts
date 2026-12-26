@@ -167,10 +167,11 @@ it('stretches the skin above a sloping bank and keeps each singer planted', () =
         })
         expect(bounds.isEmpty()).toBe(false)
         expect(clearance).toBeGreaterThan(0)
-        return { feet, width: bounds.max.z-bounds.min.z }
+        return { feet, skin: bounds.getSize(new T.Vector3()) }
       }
       const rest = at(note.at-.23), full = at(note.at)
-      expect(full.width).toBeGreaterThan(rest.width)
+      expect(full.skin.z).toBeGreaterThan(rest.skin.z)
+      expect(full.skin.y).toBeGreaterThan(rest.skin.y)
       for (const [j,foot] of full.feet.entries()) {
         expect(foot.distanceTo(rest.feet[j])).toBeLessThan(1e-5)
       }

@@ -195,8 +195,11 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     const fill = singer ? beat.belly[role] : 0
     body.userData.pressure = fill
     const tuck = singer ? .036 : 0
-    actor.belly.position.x = .225-tuck*.5
-    actor.belly.scale.set(singer ? .92 : 1, singer ? 1.24+.26*fill : 1, singer ? 1.34+1.08*fill : 1)
+    // Grow the extra depth upwards around the lowest skin, .192 below the
+    // joint in the rest mesh. This keeps the same clearance over the bank.
+    const dome = .38*fill
+    actor.belly.position.set(.225-tuck*.5,.058+.192*dome,0)
+    actor.belly.scale.set(singer ? .92 : 1, singer ? 1.24+.26*fill+dome : 1, singer ? 1.34+.83*fill : 1)
     const action = performanceAt(beat,role,0)
     const sway = solo ? .22*sin(2*time) : beat.sway*(i%2 ? 1 : -1)
     const lift = solo ? 0 : singer ? .14*action.hop : action.hop
@@ -221,7 +224,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       const dy = floor+tap-lean-(end > 0 ? .034*hit : 0)
       const dz = (end > 0 ? .021 : -.042)*sway
       // Spread the elbows around the pouch without sliding the planted pads.
-      const spread = side*.145*fill
+      const spread = side*.105*fill
       leg.elbow.position.set(-end*.105+(end>0?tuck:0),-.023+dy*.4,side*.161+dz*.5+spread)
       leg.foot.position.set(end*.18,-.092+dy*.6,side*.025+dz*.5-spread)
     }
