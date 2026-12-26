@@ -22,9 +22,9 @@ interface Chart {
 // The plan checks every second. A heavy swimmer changes its slope over
 // several seconds, even when many neighbours pass in the same instant.
 const KNOT = 2
-// Allow a metre a second for the pass itself, leaving room for the
+// Allow less than a metre a second for the pass itself, leaving room for the
 // ordinary climb along the route and the rise and fall of the stroke.
-const RATE = 1
+const RATE = .85
 const REACH = 32 // knots each way, enough to ease across the full water column
 const COUNT = 2 * REACH + 1
 const charts = new WeakMap<WhaleSharkPlan, Chart>()

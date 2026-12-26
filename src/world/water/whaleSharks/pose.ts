@@ -263,7 +263,8 @@ function placeAt(
     let d = tau - ringLeg.start
     if (d < -plan.cycle / 2) d += plan.cycle
     else if (d > plan.cycle / 2) d -= plan.cycle
-    const a = TAU * (ringSlots(fam, ringLeg)[mi] + ringLeg.spin * d)
+    const slots = ringSlots(fam, ringLeg)
+    const a = TAU * (slots.start[mi] + slots.spin * d)
     const R = ringLeg.ringR * m.ringR
     const ry = ringLeg.y + m.ringY + Math.sin(sw * 0.8) * 0.5
     const px = ccx + Math.cos(a) * R, pz = ccz + Math.sin(a) * R
@@ -271,7 +272,7 @@ function placeAt(
     fzp += (pz - fzp) * ring
     fyp += (ry - fyp) * ring
     // Heading: the ring's tangent, the way it turns, blended with the formation's.
-    const turn = ringLeg.spin >= 0 ? 1 : -1
+    const turn = slots.spin >= 0 ? 1 : -1
     const hx = frame.fx + (-Math.sin(a) * turn - frame.fx) * ring
     const hz = frame.fz + (Math.cos(a) * turn - frame.fz) * ring
     const hl = Math.sqrt(hx * hx + hz * hz) || 1
@@ -332,7 +333,8 @@ function breach(plan: WhaleSharkPlan, length: number, e: WhaleSharkEvent, u: num
   const surge = BREACH_SURGE * length * (smooth(0.15, 0.42, u) - smooth(0.6, 1.0, u))
   out.x += fx * surge
   out.z += fz * surge
-  const y0 = out.y
+  // The launch starts and ends at the same submerged height as the swim.
+  const y0 = Math.min(out.y, plan.sea - 1 - .12 * length)
   const rise = smooth(0.28, 0.4, u), fall = smooth(0.4, 0.72, u)
   const dip = 2 * bell(Math.min(1, u / 0.3))
   out.y = y0 + (top - y0) * (rise - fall) - dip
@@ -384,16 +386,17 @@ const familyCaches = new WeakMap<WhaleSharkFamily, Map<string, Placed[]>>()
  * least total move, so the family closes into its ring without anyone crossing it. The adults
  * share the outer ring evenly, the young the inner. Cached per stop.
  */
-const slotCache = new WeakMap<WhaleSharkLeg, Float64Array>()
-function ringSlots(fam: WhaleSharkFamily, leg: WhaleSharkLeg): Float64Array {
-  let slots = slotCache.get(leg)
-  if (slots) return slots
+interface Orbit { start: Float64Array; spin: number }
+const slotCache = new WeakMap<WhaleSharkLeg, Orbit>()
+function ringSlots(fam: WhaleSharkFamily, leg: WhaleSharkLeg): Orbit {
+  const cached = slotCache.get(leg)
+  if (cached) return cached
   const k = fam.legs.indexOf(leg), L = fam.legs.length
   const prev = fam.legs[(k - 1 + L) % L]
   const [fx, fz] = prev.kind === 'travel' ? travelEnd(prev, true) : [0, 1]
   const rx = fz, rz = -fx
   const n = fam.members.length
-  slots = new Float64Array(n)
+  const start = new Float64Array(n)
   for (const adult of [true, false]) {
     const group: { mi: number; bearing: number }[] = []
     fam.members.forEach((m, mi) => {
@@ -407,10 +410,18 @@ function ringSlots(fam: WhaleSharkFamily, leg: WhaleSharkLeg): Float64Array {
     let sx = 0, sz = 0
     group.forEach((g, i) => { const off = TAU * (g.bearing - i / group.length); sx += Math.cos(off); sz += Math.sin(off) })
     const turn = Math.atan2(sz, sx) / TAU
-    group.forEach((g, i) => { slots![g.mi] = posMod(turn + i / group.length, 1) })
+    group.forEach((g, i) => { start[g.mi] = posMod(turn + i / group.length, 1) })
   }
-  slotCache.set(leg, slots)
-  return slots
+  // Finish facing the outgoing route. An arbitrary final angle can
+  // swap the two leaders through the centre as they form up. Change
+  // the total by at most half a turn, shared over the entire stop.
+  const next = fam.legs[(k + 1) % L]
+  const [nx, nz] = next.kind === 'travel' ? travelEnd(next, false) : [fx, fz]
+  const bend = (Math.atan2(fx, fz) - Math.atan2(nx, nz)) / TAU
+  const turns = Math.round(leg.spin * leg.duration - bend) + bend
+  const orbit = { start, spin: turns / leg.duration }
+  slotCache.set(leg, orbit)
+  return orbit
 }
 
 function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number, interest: WhaleSharkInterest | null): Placed[] {
