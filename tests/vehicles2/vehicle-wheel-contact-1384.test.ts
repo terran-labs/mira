@@ -17,6 +17,7 @@ for (const target of ['buggy', 'hovercraft', 'jet'] as const) pairs.push(['buggy
 // centreline while the other stays on the lane. Only the target can lift a tyre above it.
 it.each(pairs)('%s build %i rolls onto and off a %s', (kind, config, base) => {
   const { world, game, terrain } = harness(9.81, false)
+  // Keep the target in the remote proxy mode throughout the crossing.
   const lower = createVehicle(game, terrain, base, new Vector3(), Math.PI)
   lower.isLocal = false
   lower.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true)
@@ -34,6 +35,7 @@ it.each(pairs)('%s build %i rolls onto and off a %s', (kind, config, base) => {
     .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
   const car = createVehicle(game, terrain, kind, new Vector3(0, 5, 9), 0, config)
   try {
+    car.botDriven = config === 1
     const wheels = car.getWaterWheels()
     const front = wheels.findIndex(w => w.z < 0 && w.x > 0)
     const wheel = wheels[front]
@@ -47,6 +49,7 @@ it.each(pairs)('%s build %i rolls onto and off a %s', (kind, config, base) => {
         rest = car.getWaterWheels()[front].y
         game.input.state.y = .45
       }
+      lower.body.setNextKinematicTranslation({ x: 0, y: 0, z: -tick * FIXED_DT * .25 })
       car.fixedUpdate(FIXED_DT)
       const contact = car.getWheelEffects!()[front]
       const w = car.getWaterWheels()[front]
@@ -66,9 +69,11 @@ it.each(pairs)('%s build %i rolls onto and off a %s', (kind, config, base) => {
     }
     expect(supported).toBeGreaterThan(0)
     expect(compressed).toBe(true)
+    // A flexing sidewall may compress, but the rim must stay clear.
     expect(lowest).toBeGreaterThan(-.25)
     expect(car.body.translation().z).toBeLessThan(-5)
     expect(lower.body.translation().y).toBe(0)
+    expect(lower.body.translation().z).toBeLessThan(0)
   } finally {
     car.dispose(); lower.dispose(); world.free()
   }
@@ -83,6 +88,7 @@ it.each(['omega', 'cyber', 'buggy'] as const)('%s exchanges momentum with a dyna
   try {
     const w = car.getWaterWheels().find(w => w.z < 0 && w.x > 0)!
     car.body.setTranslation({ x: -w.x, y: 21 + car.restHeight(), z: -w.z }, true)
+    car.botDriven = true
     world.step()
     lower.fixedUpdate(FIXED_DT)
     expect(lower.wheelsGrounded).toBe(0)

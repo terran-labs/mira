@@ -2,7 +2,8 @@ import { GROUP_VEHICLE, type RAPIER } from '../../core/physics'
 
 /** Only chassis contacts need a second body. Moving terrain already has its own reference frame. */
 export function supportingVehicle(collider: RAPIER.Collider | null): RAPIER.RigidBody | null {
-  return collider && (collider.collisionGroups?.() >>> 16) === GROUP_VEHICLE ? collider.parent() : null
+  const membership = (collider?.collisionGroups?.() ?? 0) >>> 16
+  return membership === GROUP_VEHICLE ? collider!.parent() : null
 }
 
 /**

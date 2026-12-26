@@ -3,6 +3,7 @@ import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
+import { reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { RAPIER, WHEEL_ANY_GROUPS } from '../core/physics'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
@@ -266,9 +267,11 @@ export class Tank extends Vehicle {
       }
       const w1=hit!.witness1,px=w1.x,py=w1.y,pz=w1.z
       const rx=f(f(px)-comX),ry=f(f(py)-comY),rz=f(f(pz)-comZ)
-      const pvX=f(vxF+f(f(wy*rz)-f(wz*ry)))
-      const pvY=f(vyF+f(f(wz*rx)-f(wx*rz)))
-      const pvZ=f(vzF+f(f(wx*ry)-f(wy*rx)))
+      const target = supportingVehicle(hit!.collider)
+      const surface = target?.velocityAtPoint(w1)
+      const pvX=f(vxF+f(f(wy*rz)-f(wz*ry))) - (surface?.x ?? 0)
+      const pvY=f(vyF+f(f(wz*rx)-f(wx*rz))) - (surface?.y ?? 0)
+      const pvZ=f(vzF+f(f(wx*ry)-f(wy*rx))) - (surface?.z ?? 0)
       let lvx=r00*pvX+r10*pvY+r20*pvZ
       let lvy=r01*pvX+r11*pvY+r21*pvZ
       let lvz=r02*pvX+r12*pvY+r22*pvZ
@@ -285,10 +288,13 @@ export class Tank extends Vehicle {
       this.podBelt[i]=beltSpeed
       if(!driven)continue
       // Replaces joint/contact support with a damped spring. Force formula below stays original.
-      const support=Math.max(0,(SPRING_LENGTH-hit!.time_of_impact)*SPRING-(pvX*nx+pvY*ny+pvZ*nz)*DAMPER)
+      const speed = pvX*nx+pvY*ny+pvZ*nz
+      const load=Math.max(0,(SPRING_LENGTH-hit!.time_of_impact)*SPRING-speed*DAMPER)
+      const support=vehicleLoad(target, load, speed, this.bodyMass(), this.podBelt.length, dt, 9.81)
       if(support>0){
         const sfx=nx*support,sfy=ny*support,sfz=nz*support
         const srx=px-comRawX,sry=py-comRawY,srz=pz-comRawZ
+        reactAt(target,w1,sfx,sfy,sfz,dt)
         sumFx+=sfx;sumFy+=sfy;sumFz+=sfz
         sumTx+=sry*sfz-srz*sfy;sumTy+=srz*sfx-srx*sfz;sumTz+=srx*sfy-sry*sfx
       }
@@ -305,6 +311,7 @@ export class Tank extends Vehicle {
       const forceY=sy*lat+ny*10+fy*fwd
       const forceZ=sz*lat+nz*10+fz*fwd
       const arx=px+r01*gripHeight-comRawX,ary=py+r11*gripHeight-comRawY,arz=pz+r21*gripHeight-comRawZ
+      reactAt(target,w1,forceX,forceY,forceZ,dt)
       sumFx+=forceX;sumFy+=forceY;sumFz+=forceZ
       sumTx+=ary*forceZ-arz*forceY;sumTy+=arz*forceX-arx*forceZ;sumTz+=arx*forceY-ary*forceX
     }

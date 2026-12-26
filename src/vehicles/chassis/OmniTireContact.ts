@@ -490,19 +490,20 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
   for (let c = 0; c < count; c++) {
     const nx = cNx[c], ny = cNy[c], nz = cNz[c]
     const lrx = cLrx[c], lry = cLry[c], lrz = cLrz[c]
+    const target = cTarget[c]
+    const invTargetMass = target?.invMass() ?? 0
     let gSum = 0
     for (let k = 0; k < count; k++) {
       const nDot = nx * cNx[k] + ny * cNy[k] + nz * cNz[k]
-      const gck = nDot * invMass + lrx * cILrx[k] + lry * cILry[k] + lrz * cILrz[k]
+      const sharedMass = target && target === cTarget[k] ? invTargetMass : 0
+      const gck = nDot * (invMass + sharedMass) + lrx * cILrx[k] + lry * cILry[k] + lrz * cILrz[k]
       if (gck > 0) gSum += gck
     }
-    const target = cTarget[c]
-    if (target) gSum += target.invMass() * count
     const mEff = gSum > 1e-8 ? 1 / gSum : 0
     cMEff[c] = mEff
 
     const rx = cRx[c], ry = cRy[c], rz = cRz[c]
-    const surface = cTarget[c]?.velocityAtPoint({ x: cPx[c], y: cPy[c], z: cPz[c] })
+    const surface = target?.velocityAtPoint({ x: cPx[c], y: cPy[c], z: cPz[c] })
     const pvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
     const pvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
     const pvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
