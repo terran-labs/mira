@@ -3417,7 +3417,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
     // nose is real metres of relief. Combine uniform-scaled heights before dFdx/dFdy (linearity) to halve derivatives.
-    const bedRelief = glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
+    // Fallen sandstone already has tilted beds from marsWallRelief.
+    // Projecting the cliff's horizontal ledges onto it draws a stripe at the foot.
+    const bedRelief = withMars ? uGeologyRelief.mul(float(1).sub(marsSurface.y))
+      : glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
     let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
     if (ascentStone) terrainHeight = terrainHeight.add(ascentStone.z.mul(uCliffRelief).mul(uRelief))
     // Ledge steps and joint grooves on exposed Sierra granite (#762).
