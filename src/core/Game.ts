@@ -58,6 +58,7 @@ function restorePrecompileDrawRanges(saved: SavedDrawRange[]): void {
 import * as THREE from 'three/webgpu'
 import { canCreateWebGL2, NoGraphicsError, webgpuUsable } from './graphicsSupport'
 import { type EntryStep, installRenderDiagnostics, recordCoveredVehicleDraw, recordEntryStep, recordEntryWarmIssue, recordStartupGameDraw, recordStartupPhase, recordStartupPrecompile, showRendererLost, startupTiming, timeStartup } from './diagnostics'
+import { reportEntry } from '../net/analytics'
 import { shaderWorkCount } from './diagnosticShaders'
 import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
@@ -1768,6 +1769,7 @@ export class Game {
       if (label !== undefined) progress?.(label)
     }
     this.preparingWorld = true
+    let finished = false
     try {
       const work = this.warmEntry(stop.signal, () => deadline, phase, () => {
         hardDeadline = performance.now() + sceneryBudget
@@ -1782,7 +1784,10 @@ export class Game {
       } else if (!result.ok) {
         recordEntryWarmIssue(result.reason === 'timeout' || performance.now() >= deadline ? 'Entry warm-up timed out' : 'Entry warm-up failed')
         if (result.reason === 'rejected') console.warn('Covered entry warm-up failed', result.error)
-      } else this.incompleteEntryLevel = undefined
+      } else {
+        this.incompleteEntryLevel = undefined
+        finished = true
+      }
     } finally {
       this.preparingWorld = false
       // A skin load or frame callback may settle after the overlay has gone.
@@ -1791,6 +1796,7 @@ export class Game {
       const end = performance.now()
       recordEntryStep('precompile exit', end)
       recordStartupPrecompile(end - start)
+      reportEntry(finished ? 'done' : 'giveup', end - start, this.backend)
       try { performance.measure('mira:precompile', { start, end }) } catch { /* Older engines. */ }
     }
   }

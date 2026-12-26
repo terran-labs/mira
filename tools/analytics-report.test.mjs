@@ -140,3 +140,52 @@ test('invite rates compare sampled counts over the same window (#252)', () => {
   assert.match(report, /Invited arrivals reaching play: 50\.00%/)
   assert.match(format(summarize({}), 'today'), /Invites per session: n\/a/)
 })
+
+// Bug (#1134): entry warm-up counts unweighted, missing >15s or give-up splits by phone/desktop and
+// WebGPU/WebGL 2, leaking into Health, or omitting the mid-load tab-close caveat.
+test('entry warm-up counts >15s and give-ups weighted by sample interval, split by device and backend (#1134)', () => {
+  const r = summarize({
+    client: [
+      { kind: 'entry_done', device: 'desktop', backend: 'webgpu', seconds: 8, si: 10 }, // fast, weight 10
+      { kind: 'entry_done', device: 'desktop', backend: 'webgpu', seconds: 15, si: 2 }, // exactly 15s -> NOT over 15s
+      { kind: 'entry_done', device: 'phone', backend: 'webgpu', seconds: 18, si: 3 }, // >15s, weight 3
+      { kind: 'entry_done', device: 'phone', backend: 'webgl2', seconds: 22, si: 4 }, // >15s, weight 4
+      { kind: 'entry_giveup', device: 'phone', backend: 'webgl2', seconds: 30, si: 2 }, // >15s + gave up, weight 2
+      { kind: 'entry_giveup', device: 'desktop', backend: 'webgl2', seconds: 6, si: 1 }, // gave up <=15s (e.g. device lost)
+      { kind: 'ws_fail', device: 'desktop', backend: 'webgpu', seconds: 2, si: 5 }, // remains in Health
+    ],
+  })
+  assert.equal(r.entries.total, 22)
+  assert.equal(r.entries.finished, 19)
+  assert.equal(r.entries.over15s, 9) // 3 + 4 + 2
+  assert.equal(r.entries.gaveUp, 3) // 2 + 1
+  assert.deepEqual(Object.fromEntries(r.entries.byDevice), {
+    desktop: { total: 13, finished: 12, over15s: 0, gaveUp: 1 },
+    phone: { total: 9, finished: 7, over15s: 9, gaveUp: 2 },
+  })
+  assert.deepEqual(Object.fromEntries(r.entries.byBackend), {
+    webgpu: { total: 15, finished: 15, over15s: 3, gaveUp: 0 },
+    webgl2: { total: 7, finished: 4, over15s: 6, gaveUp: 3 },
+  })
+  assert.deepEqual(Object.fromEntries(r.entries.byDeviceBackend), {
+    'desktop / webgpu': { total: 12, finished: 12, over15s: 0, gaveUp: 0 },
+    'phone / webgl2': { total: 6, finished: 4, over15s: 6, gaveUp: 2 },
+    'phone / webgpu': { total: 3, finished: 3, over15s: 3, gaveUp: 0 },
+    'desktop / webgl2': { total: 1, finished: 0, over15s: 0, gaveUp: 1 },
+  })
+  // Entry events stay out of Health while real health events remain.
+  assert.equal(r.health.find(([k]) => k === 'entry_done' || k === 'entry_giveup'), undefined)
+  assert.deepEqual(r.health.find(([k]) => k === 'ws_fail'), ['ws_fail', 5])
+
+  const text = format(r, 'since 24h, production')
+  assert.match(text, /Entries: 22 \(19 finished, 9 over 15 s, 3 gave up\)\./)
+  assert.match(text, /Entries by device:/)
+  assert.match(text, /phone\s+9 entries, 9 over 15 s, 2 gave up/)
+  assert.match(text, /desktop\s+13 entries, 0 over 15 s, 1 gave up/)
+  assert.match(text, /Entries by backend:/)
+  assert.match(text, /webgpu\s+15 entries, 3 over 15 s, 0 gave up/)
+  assert.match(text, /webgl2\s+7 entries, 6 over 15 s, 3 gave up/)
+  assert.match(text, /Entries by device and backend:/)
+  assert.match(text, /phone \/ webgl2\s+6 entries, 6 over 15 s, 2 gave up/)
+  assert.match(text, /pages closed while still loading are not counted\./)
+})

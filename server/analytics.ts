@@ -321,7 +321,8 @@ export const PRESENCE_SNAPSHOT_MS = 60_000
 // ---------------------------------------------------------------------------------------------
 // Client posts: crashes and health events (POST /e).
 
-export const CLIENT_EVENTS = ['arrive', 'physics_retry', 'physics_fail', 'ws_fail'] as const
+export const CLIENT_EVENTS = ['arrive', 'physics_retry', 'physics_fail', 'ws_fail', 'entry_done', 'entry_giveup'] as const
+export const ENTRY_MAX_SECONDS = 999
 export const CRASH_TYPES = ['device_lost', 'error', 'rejection', 'physics_wasm', 'ws_connect'] as const
 /** Per key (the anonymous id, or the page's own random key) per isolate, per minute. */
 export const CLIENT_POSTS_PER_KEY_PER_MINUTE = 10
@@ -370,6 +371,14 @@ export function cleanClientPost(body: unknown, rawKey: unknown, geo: Geo, channe
     if (kind === 'arrive') {
       if (!facts.ref) return null
       return { key, row: { event: 'client', common, extra: { vehicle: kind, ref: facts.ref } } }
+    }
+    if (kind === 'entry_done' || kind === 'entry_giveup') {
+      // Automated browsers carry auto: 1 (clientFacts, #759) and are excluded from entry timing (#1134).
+      if (b.auto === 1 || b.auto === true) return null
+      if (typeof b.attempt !== 'number' || !Number.isInteger(b.attempt) || b.attempt < 0 || b.attempt > ENTRY_MAX_SECONDS) {
+        return null
+      }
+      return { key, row: { event: 'client', common, extra: { vehicle: kind, seconds: b.attempt } } }
     }
     const attempt = Number.isInteger(b.attempt) && (b.attempt as number) >= 0 && (b.attempt as number) < 1000 ? (b.attempt as number) : 0
     return { key, row: { event: 'client', common, extra: { vehicle: kind, seconds: attempt } } }

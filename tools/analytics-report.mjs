@@ -16,6 +16,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 export const DATASET = 'mira_events'
+export const ENTRY_SLOW_SECONDS = 15
 const API = 'https://api.cloudflare.com/client/v4'
 
 /** "24h", "7d", "90m" or a date: the window's start as an SQL expression (UTC). */
@@ -166,6 +167,21 @@ export function summarize(rows, firstSeen = new Map()) {
     }
   }
   const playedByRef = new Map()
+  const emptyEntry = () => ({ total: 0, finished: 0, over15s: 0, gaveUp: 0 })
+  const bumpEntry = (bucket, kind, seconds, weight) => {
+    bucket.total += weight
+    if (kind === 'entry_done') bucket.finished += weight
+    else bucket.gaveUp += weight
+    if (Number.isFinite(seconds) && seconds > ENTRY_SLOW_SECONDS) bucket.over15s += weight
+  }
+  const entryTotals = emptyEntry()
+  const entryByDevice = new Map(), entryByBackend = new Map(), entryByDeviceBackend = new Map()
+  const bumpMap = (map, key, kind, seconds, weight) => {
+    const k = key || '(none)'
+    let b = map.get(k)
+    if (!b) { b = emptyEntry(); map.set(k, b) }
+    bumpEntry(b, kind, seconds, weight)
+  }
   for (const r of rows.client ?? []) {
     if (r.kind === 'arrive') {
       if (!r.ref) continue
@@ -176,7 +192,25 @@ export function summarize(rows, firstSeen = new Map()) {
       }
       continue
     }
+    if (r.kind === 'entry_done' || r.kind === 'entry_giveup') {
+      const weight = w(r)
+      const seconds = Number(r.seconds)
+      const device = r.device || '(none)'
+      const backend = r.backend || '(none)'
+      bumpEntry(entryTotals, r.kind, seconds, weight)
+      bumpMap(entryByDevice, device, r.kind, seconds, weight)
+      bumpMap(entryByBackend, backend, r.kind, seconds, weight)
+      bumpMap(entryByDeviceBackend, `${device} / ${backend}`, r.kind, seconds, weight)
+      continue
+    }
     add(health, r.kind, w(r))
+  }
+  const sortEntries = (m) => [...m].sort((a, b) => (b[1].total - a[1].total) || a[0].localeCompare(b[0]))
+  const entries = {
+    ...entryTotals,
+    byDevice: sortEntries(entryByDevice),
+    byBackend: sortEntries(entryByBackend),
+    byDeviceBackend: sortEntries(entryByDeviceBackend),
   }
   const campaignTags = new Set([...arrivedByRef.keys(), ...sessionsByRef.keys()])
   const campaigns = [...campaignTags].map((ref) => {
@@ -206,7 +240,7 @@ export function summarize(rows, firstSeen = new Map()) {
     medianSeconds: weightedMedian(ends.map((r) => [Number(r.seconds), w(r)])),
     worlds: top(worlds).map(([k, s]) => [k, s, worldSessions.get(k) ?? 0]), vehicles: top(vehicles),
     continents: top(continents), countries: top(countries, 20), devices: top(devices), backends: top(backends),
-    roomKinds: top(kinds), refs: top(refs), campaigns, crashes: top(crashes, 20), health: top(health), days,
+    roomKinds: top(kinds), refs: top(refs), campaigns, entries, crashes: top(crashes, 20), health: top(health), days,
   }
 }
 
@@ -217,6 +251,10 @@ const rate = (a, b, percent = false) => b ? (a / b * (percent ? 100 : 1)).toFixe
 
 export function format(r, window) {
   const invites = r.invites ?? { shown: 0, qr: 0, copied: 0, arrival: 0, play: 0 }
+  const entries = r.entries ?? { total: 0, finished: 0, over15s: 0, gaveUp: 0, byDevice: [], byBackend: [], byDeviceBackend: [] }
+  const entryLines = (rows) => rows.length
+    ? rows.map(([k, e]) => `  ${k.padEnd(28)} ${n(e.total)} entries, ${n(e.over15s)} over ${ENTRY_SLOW_SECONDS} s, ${n(e.gaveUp)} gave up`)
+    : ['  (none)']
   return [
     `Mira analytics, ${window}`,
     `Players now: ${n(r.concurrentNow)} connected, ${n(r.activeNow)} active. Peak: ${n(r.peak)} connected.`,
@@ -238,6 +276,11 @@ export function format(r, window) {
       : ['  (none)']),
     'Unique and returning players by day:', ...(r.days.length ? r.days.map((d) => `  ${d.day}  ${n(d.uniques)} unique, ${n(d.returning)} seen on an earlier day`) : ['  (none)']),
     ...table('Health', r.health), ...table('Crashes by type and version', r.crashes),
+    `Entries: ${n(entries.total)} (${n(entries.finished)} finished, ${n(entries.over15s)} over ${ENTRY_SLOW_SECONDS} s, ${n(entries.gaveUp)} gave up).`,
+    'Entries by device:', ...entryLines(entries.byDevice),
+    'Entries by backend:', ...entryLines(entries.byBackend),
+    'Entries by device and backend:', ...entryLines(entries.byDeviceBackend),
+    'Entry figures count only pages that finish preparing or give up; pages closed while still loading are not counted.',
     'Crash and health rows are reported by clients to an open endpoint and are not authenticated: read them as indications.',
     'Each row carries its channel; this report shows one channel at a time (--channel).',
   ].join('\n')

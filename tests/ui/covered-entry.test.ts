@@ -9,6 +9,7 @@ import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdenti
 import { QualityController, vehicleShading } from '../../src/core/quality'
 import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_SOFT_MS, type CoveredWarm, type System } from '../../src/core/Game'
 import { startupReportLines } from '../../src/core/diagnostics'
+import { defaultReportTransport, setReportContext, setReportTransport } from '../../src/net/analytics'
 import { WaterfallMist } from '../../src/world/water/mist'
 import { worldName } from '../../src/world/worldName'
 import { Shell } from '../../src/ui/Shell'
@@ -1376,4 +1377,66 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
   expect(events.slice(0, idxNear)).toContain('post:1:f')
   expect(idxFar).toBeGreaterThan(idxNear)
   expect(idxCpu).toBeGreaterThan(idxFar)
+})
+
+// Bug (#1134): Game.precompile failing to report first-entry duration/outcome once per page,
+// conflating clean finish vs timeout give-up, or reporting from webdriver browsers.
+it('reports first entry_done or entry_giveup once per page from Game.precompile and skips webdriver (#1134)', async () => {
+  vi.useFakeTimers()
+  const sent: Record<string, unknown>[] = []
+  setReportContext(() => ({}))
+  try {
+    // Clean finish on WebGPU: emits entry_done once, ignores a second precompile on the same page.
+    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome', maxTouchPoints: 0 })
+    setReportTransport((body) => { sent.push(JSON.parse(body)) })
+    const okGame = Object.assign(Object.create(Game.prototype), {
+      backend: 'webgpu',
+      renderer: {},
+      warmEntry: () => new Promise<void>(resolve => setTimeout(resolve, 4_200)),
+    })
+    const first = okGame.precompile()
+    await vi.advanceTimersByTimeAsync(4_200)
+    await first
+    const second = okGame.precompile()
+    await vi.advanceTimersByTimeAsync(4_200)
+    await second
+    expect(sent).toHaveLength(1)
+    expect(sent[0].kind).toBe('entry_done')
+    expect(sent[0].attempt).toBe(4)
+    expect(sent[0].backend).toBe('webgpu')
+
+    // Timeout give-up on WebGL 2: emits entry_giveup with >= 15 whole seconds and never throws on failing transport.
+    sent.length = 0
+    setReportTransport((body) => { sent.push(JSON.parse(body)) })
+    const stuckGame = Object.assign(Object.create(Game.prototype), {
+      backend: 'webgl',
+      renderer: {},
+      warmEntry: () => new Promise<void>(() => {}),
+    })
+    const timedOut = stuckGame.precompile()
+    await vi.runAllTimersAsync()
+    await timedOut
+    expect(sent).toHaveLength(1)
+    expect(sent[0].kind).toBe('entry_giveup')
+    expect(Number(sent[0].attempt)).toBeGreaterThanOrEqual(15)
+    expect(sent[0].backend).toBe('webgl2')
+
+    // Automated browser (navigator.webdriver === true) reports nothing.
+    sent.length = 0
+    vi.stubGlobal('navigator', { webdriver: true, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome', maxTouchPoints: 0 })
+    setReportTransport((body) => { sent.push(JSON.parse(body)) })
+    const autoRun = okGame.precompile()
+    await vi.advanceTimersByTimeAsync(4_200)
+    await autoRun
+    expect(sent).toHaveLength(0)
+
+    // Throwing transport never delays or breaks Game.precompile.
+    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome', maxTouchPoints: 0 })
+    setReportTransport(() => { throw new Error('transport down') })
+    const safeRun = okGame.precompile()
+    await vi.advanceTimersByTimeAsync(4_200)
+    await expect(safeRun).resolves.toBeUndefined()
+  } finally {
+    setReportTransport(defaultReportTransport)
+  }
 })

@@ -22,6 +22,7 @@ declare const __MIRA_BUILD__: string | undefined
 
 export const CRASHES_PER_PAGE = 5
 export const EVENTS_PER_PAGE = 10
+export const ENTRY_MAX_SECONDS = 999
 const AID_KEY = 'mira.aid'
 const REF_KEY = 'mira.ref'
 const REF_ARRIVED_KEY = 'mira.ref.arrived'
@@ -126,7 +127,7 @@ export function clientFacts(backend: 'webgpu' | 'webgl' | string | undefined): {
 // ---------------------------------------------------------------------------------------------
 // Reports to /e
 
-export type ClientEvent = 'arrive' | 'physics_retry' | 'physics_fail' | 'ws_fail'
+export type ClientEvent = 'arrive' | 'physics_retry' | 'physics_fail' | 'ws_fail' | 'entry_done' | 'entry_giveup'
 export type CrashKind = 'device_lost' | 'error' | 'rejection' | 'physics_wasm' | 'ws_connect'
 
 /** What the game can say about where it is, read when a report is made. Never throws out. */
@@ -134,7 +135,7 @@ export interface ReportContext { backend?: string; recipe?: string; vehicle?: st
 let context: () => ReportContext = () => ({})
 export function setReportContext(read: () => ReportContext): void { context = read }
 
-let crashes = 0, events = 0
+let crashes = 0, events = 0, entrySent = false
 const stacksSent = new Set<string>()
 /** The rate key travels in the address (?k=), so the server can limit before reading a body. */
 type Send = (body: string, key: string, privatePost?: boolean) => void
@@ -173,11 +174,15 @@ export function setReportTransport(fn: Send): void {
   send = fn
   crashes = 0
   events = 0
+  entrySent = false
   arrivedNoStorage = false
   invited = false
   inviteCount = 0
   stacksSent.clear()
 }
+
+/** Tests. */
+export function resetEntryReport(): void { entrySent = false }
 
 export function reportInvite(kind: InviteEvent): void {
   try {
@@ -211,6 +216,10 @@ function base(c: ReportContext): { key: string; body: Record<string, unknown> } 
 /** A health or tagged-arrival event (bounded per page). */
 export function reportEvent(kind: ClientEvent, attempt = 0, ref?: string): void {
   try {
+    if (kind === 'entry_done' || kind === 'entry_giveup') {
+      reportEntry(kind === 'entry_done' ? 'done' : 'giveup', Number.isFinite(attempt) ? attempt * 1000 : 0)
+      return
+    }
     if (events >= EVENTS_PER_PAGE) return
     events++
     const { key, body } = base(readContext())
@@ -221,6 +230,27 @@ export function reportEvent(kind: ClientEvent, attempt = 0, ref?: string): void 
     }
     const safeAttempt = Number.isFinite(attempt) ? Math.max(0, Math.round(attempt)) : 0
     send(JSON.stringify({ ...body, type: 'event', kind, attempt: safeAttempt }), key)
+  } catch { /* never affects play */ }
+}
+
+/**
+ * First entry warm-up duration (whole seconds) and outcome, posted at most once per page (#1134).
+ * Automated browsers (navigator.webdriver === true) are excluded using the same signal as
+ * clientFacts (#759). Never awaited, never retried, never throws.
+ */
+export function reportEntry(outcome: 'done' | 'giveup', durationMs: number, backendOverride?: string): void {
+  try {
+    if (entrySent) return
+    if (typeof navigator !== 'undefined' && navigator.webdriver === true) return
+    entrySent = true
+    const c = readContext()
+    const ctx = backendOverride && !c.backend ? { ...c, backend: backendOverride } : c
+    const { key, body } = base(ctx)
+    const seconds = Number.isFinite(durationMs)
+      ? Math.min(ENTRY_MAX_SECONDS, Math.max(0, Math.round(durationMs / 1000)))
+      : 0
+    const kind: ClientEvent = outcome === 'done' ? 'entry_done' : 'entry_giveup'
+    send(JSON.stringify({ ...body, type: 'event', kind, attempt: seconds }), key)
   } catch { /* never affects play */ }
 }
 
