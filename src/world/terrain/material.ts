@@ -2145,7 +2145,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const glass = mix(dust, float(0.19).add(pat.x.mul(0.09)), polish)
       const rough = mix(mix(glass, float(0.68), pat.w), float(0.97), pat.y)
       const ember = hermite(pat.y, 0.7, 1 / 0.3).mul(hermite(mid.add(fine.mul(0.35)), 0.12, 4))
-        .mul(pat.w.mul(0.78).add(0.22)).mul(pat.z)
+        .mul(float(pat.w).mul(0.78).add(0.22)).mul(float(pat.z))
       out.assign(vec4(rough, 0, ember, polish))
     })
     return out
