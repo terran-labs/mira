@@ -55,6 +55,8 @@ export interface IceWorld {
 export interface IceRoute {
   pts: Float64Array
   length: number
+  /** The short segments at turns are not a full step long. */
+  distances: Float64Array
 }
 
 /** Metres between route samples. */
@@ -133,8 +135,8 @@ export interface FoxRound {
   stay: number
   /** Metres the pair keeps behind the last penguin while trailing. */
   keep: number
-  /** Metres the second fox runs behind the first. */
-  lag: number
+  /** Off the end of the slide, where both can watch without blocking the lane. */
+  lookout: number
 }
 
 export interface IcePlan {
@@ -173,7 +175,7 @@ function direction(seed: number, stream: number, out: [number, number]): [number
 
 /** A straight route between points, every ROUTE_STEP metres, on the ground. */
 export function straightRoute(world: IceWorld, points: readonly (readonly [number, number])[]): IceRoute {
-  const xs: number[] = []
+  const xs: number[] = [], distances: number[] = []
   let length = 0
   for (let i = 0; i < points.length - 1; i++) {
     const [ax, az] = points[i], [bx, bz] = points[i + 1]
@@ -183,20 +185,25 @@ export function straightRoute(world: IceWorld, points: readonly (readonly [numbe
     for (let k = i === 0 ? 0 : 1; k <= n; k++) {
       const u = k / n, x = ax + dx * u, z = az + dz * u
       xs.push(x, world.ground(x, z), z)
+      distances.push(length + d * u)
     }
     length += d
   }
-  return { pts: Float64Array.from(xs), length }
+  return { pts: Float64Array.from(xs), distances: Float64Array.from(distances), length }
 }
 
 /** The point `s` metres along a route, interpolated; heading (unit) into hx, hz. */
 export function routeAt(route: IceRoute, s: number, out: { x: number; y: number; z: number; hx: number; hz: number }): void {
   const p = route.pts, n = p.length / 3
   if (n < 2) { out.x = p[0] ?? 0; out.y = p[1] ?? 0; out.z = p[2] ?? 0; out.hx = 1; out.hz = 0; return }
-  // Samples are evenly spaced along each straight piece; map s by the route's own spacing.
-  const step = route.length / (n - 1)
-  const f = Math.max(0, Math.min(n - 1.000001, s / (step > 0 ? step : 1)))
-  const i = Math.floor(f), u = f - i
+  const d = route.distances
+  let i = 0, hi = n - 1
+  while (hi - i > 1) {
+    const mid = (i + hi) >> 1
+    if (d[mid] <= s) i = mid
+    else hi = mid
+  }
+  const u = Math.max(0, Math.min(1, (s - d[i]) / (d[hi] - d[i] || 1)))
   const a = i * 3, b = a + 3
   out.x = p[a] + (p[b] - p[a]) * u
   out.y = p[a + 1] + (p[b + 1] - p[a + 1]) * u
@@ -217,8 +224,7 @@ function routeClear({ clear }: IceWorld, { pts }: IceRoute, room: number): boole
   return true
 }
 
-/** Check between the stops too. The birds fan out at the brow, keep
- * separate slide lanes and file back in over the first four metres. */
+/** Check the way round both bends as well as the stops. */
 function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRoute, members: PenguinMember[]): boolean {
   const { leads } = world
   if (!world.clear && !leads?.count) return true
@@ -229,22 +235,13 @@ function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRout
     (!leads?.count || !nearestLead(leads, x, z, r + RAGGED_AMP * leads.ragged, near))
     && world.clear?.(x, z, r) !== false
   const gap = members[members.length - 1].gap
-  const spread = Math.max(...members.map(m => Math.abs(m.across)))
-  // Half a sample on each side closes the gaps between successive checks.
-  const room = .3 + ROUTE_STEP / 2
-  const lane = .6 * spread, stop = Math.hypot(.6 * gap, lane)
+  const room = .35 + ROUTE_STEP / 2
   if (!clear(up.pts[0], up.pts[2], gap + room)) return false
   for (const route of [up, slide, back]) {
-    const pts = route.pts
-    for (let i = 0; i < pts.length; i += 3) {
-      const along = i * route.length / (pts.length - 3)
-      let width = route === slide ? lane : 0
-      // The slide starts three metres to the side. Cover the turn from
-      // the last huddle spot until every bird has reached its own lane.
-      if (route === up && route.length - along <= 3) width = spread + .12
-      if (route === slide && along <= PENGUIN_SLIDE + ROUTE_STEP) width = Math.max(lane, 1.5)
-      if (route === back && along <= 4 + ROUTE_STEP) width = stop
-      if (!clear(pts[i], pts[i + 2], width + room)) return false
+    for (let i = 0; i < route.distances.length; i++) {
+      // Home is where they take a step sideways and bow to a neighbour.
+      const mill = route === back && route.length - route.distances[i] < gap + 1
+      if (!clear(route.pts[i*3], route.pts[i*3+2], room + (mill ? .3 : 0))) return false
     }
   }
   return true
@@ -300,9 +297,14 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
     if (!flatIce(world, home[0], home[1]) || !flatIce(world, runout[0], runout[1])) continue
     const bend: [number, number] = [(runout[0] + home[0]) / 2 + sx * 9, (runout[1] + home[1]) / 2 + sz * 9]
     if (!flatIce(world, bend[0], bend[1])) continue
-    const up = straightRoute(world, [home, [foot[0], foot[1]], [bx, bz]])
+    // Continue the uphill queue across the brow to the head of the slide.
+    // Coming home, round the outside of the bend so the first bird starts
+    // uphill beside the last few in line, never straight back through them.
+    const up = straightRoute(world, [home, foot, [bx, bz], brow])
     const slide = straightRoute(world, [brow, [foot[0] + sx * 3, foot[1] + sz * 3], runout])
-    const back = straightRoute(world, [runout, bend, home])
+    const byHome = (out: number, side: number): [number, number] =>
+      [home[0] + dir[0]*out + sx*side, home[1] + dir[1]*out + sz*side]
+    const back = straightRoute(world, [runout, bend, byHome(0, 4), byHome(1.5, 2.5), byHome(1.5, 1), home])
     // Never across an open lead (#892): every sample on the ice or the land.
     if (![up, slide, back].every(r => dryRoute(world, r))) continue
     const count = PENGUIN_FILE_MOST - 3 + (hash2(attempt, 4, seed) % 4)
@@ -310,13 +312,13 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
     let follow = 0
     for (let m = 0; m < count; m++) {
       const h = hash2(m, 5, seed)
-      // The huddle at the brow: a loose crescent a step or two back from the edge.
-      const across = (m - (count - 1) / 2) * 0.55 + (unit(h) - 0.5) * 0.3
-      const back = 0.6 + 1.4 * unit(hash2(m, 6, seed))
-      if (m > 0) follow += 0.7 + 2.2 * unit(hash2(m, 7, seed))
+      // Nobody can set off down the slide before walking the distance
+      // ahead of them in the queue. Leave a little hesitation as well.
+      const gap = m ? m * PENGUIN_GAP + .06 * unit(h) : 0
+      if (m) follow += (gap - members[m-1].gap) / PENGUIN_WALK + .15 + .6 * unit(hash2(m, 7, seed))
       members.push({
-        scale: 0.93 + 0.14 * unit(hash2(m, 8, seed)), gap: m * PENGUIN_GAP + 0.25 * unit(hash2(m, 9, seed)),
-        back, across, follow, phase: 100 * unit(hash2(m, 10, seed)),
+        scale: 0.93 + 0.14 * unit(hash2(m, 8, seed)), gap,
+        back: gap, across: (m % 2 ? 1 : -1) * (.13 + .13 * unit(hash2(m, 6, seed))), follow, phase: 100 * unit(hash2(m, 10, seed)),
       })
     }
     if (!fileClear(world, up, slide, back, members)) continue
@@ -372,30 +374,28 @@ function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number
   const f = index % Math.max(1, files.length)
   const file = files[f]
   if (!file) return undefined
-  const keep = 9
-  const lastGap = file.members[file.members.length - 1].gap
-  // Where trailing starts (behind the file at the runout) and ends (short of home).
-  const start: [number, number] = [file.back.pts[0], file.back.pts[2]]
+  const keep = 11, lookout = 3
+  // Beyond the runout, on the extension of the slide, until the last
+  // penguin has walked past. At home leave the whole queue room to bow.
+  const [dx, dz] = file.down
+  const start: [number, number] = [file.runout[0] + dx*lookout, file.runout[1] + dz*lookout]
   const endAt = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
   routeAt(file.back, Math.max(0, file.back.length - keep), endAt)
   const end: [number, number] = [endAt.x, endAt.z]
-  const dir: [number, number] = [0, 0]
+  // Place the games on the outside of the return walk. In this frame
+  // the slide is at zero and the homeward queue ends three metres out.
+  const sign = (file.home[1]-start[1])*dx - (file.home[0]-start[0])*dz < 0 ? -1 : 1
+  const length = (file.home[0]-start[0])*dx + (file.home[1]-start[1])*dz
   for (let attempt = 0; attempt < 24; attempt++) {
-    direction(seed, attempt, dir)
-    const cx = file.home[0] + dir[0] * 30, cz = file.home[1] + dir[1] * 30
-    const r = 12 + 10 * unit(hash2(attempt, 1, seed))
-    // A ring without trigonometry: corners of a hexagon from fixed ratios, a little wobbled.
-    const k = 0.866
-    const corners: [number, number][] = [[1, 0], [0.5, k], [-0.5, k], [-1, 0], [-0.5, -k]]
+    const width = 14 + 19*unit(hash2(attempt, 1, seed))
+    const outward = 8 + 12*unit(hash2(attempt, 2, seed))
     const stops: [number, number][] = [end]
     let ok = true
-    for (let i = 0; i < corners.length && ok; i++) {
-      const wob = 0.8 + 0.4 * unit(hash2(attempt, 10 + i, seed))
-      const x = cx + corners[i][0] * r * wob, z = cz + corners[i][1] * r * wob
-      if (world.clear && !world.clear(x, z, 1)) ok = false
-      stops.push([x, z])
+    for (const [along, across] of [[length, width], [length+outward, width+6],
+      [length/2, width+outward], [-outward, width+5], [-4, 10]]) {
+      const u = along + 4*unit(hash2(attempt, stops.length+10, seed))
+      stops.push([start[0]+dx*u-dz*sign*across, start[1]+dz*u+dx*sign*across])
     }
-    if (!ok) continue
     stops.push(start)
     for (let i = 0; i < stops.length - 1 && ok; i++) {
       const [ax, az] = stops[i], [bx, bz] = stops[i + 1]
@@ -405,7 +405,7 @@ function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number
     if (!ok) continue
     const route = straightRoute(world, stops)
     // Nor over anybody else's ground on the way from one stop to the next.
-    if (!dryRoute(world, route) || !routeClear(world, route, .6)) continue
+    if (!dryRoute(world, route) || !routeClear(world, route, 1.2) || stops.slice(1, -1).some(([x,z]) => world.clear?.(x,z,4) === false)) continue
     const at: number[] = []
     let s = 0
     for (let i = 0; i < stops.length - 1; i++) {
@@ -422,7 +422,7 @@ function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number
     if (!(stay >= 9)) continue
     return {
       file: f, route, stops: at, scales: [0.95 + 0.1 * unit(hash2(attempt, 2, seed)), 0.9 + 0.1 * unit(hash2(attempt, 3, seed))],
-      ring, trot, stay, keep, lag: 3.5,
+      ring, trot, stay, keep, lookout,
     }
   }
   return undefined
@@ -557,9 +557,9 @@ function* nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlan
   const { wx, wz, up: rise } = round, { members } = old, lastGap = members[members.length - 1].gap
   const at = (along: number, side: number) => spot(round, along, side)
   const home = at(-.5, -1), foot = at(5, -1), brow = at(7, 1.5), runout = at(-3, 1.5)
-  const up = straightRoute(world, [home, foot, at(7, -1)])
+  const up = straightRoute(world, [home, foot, at(7, -1), brow])
   const slide = straightRoute(world, [brow, at(5, 1.5), runout])
-  const back = straightRoute(world, [runout, at(-7, .6), at(-7, -.6), home])
+  const back = straightRoute(world, [runout, at(-6, 1.5), at(-7, .6), at(-7, -.4), at(-6, -1), home])
   const cascade = members[members.length - 1].follow + slide.length / (PENGUIN_SLIDE * 0.75) + 1.5
   const walkUp = (up.length + lastGap) / PENGUIN_WALK, walkBack = (back.length + lastGap) / PENGUIN_WALK
   const { dither, mill } = old, period = walkUp + dither + cascade + walkBack + mill
