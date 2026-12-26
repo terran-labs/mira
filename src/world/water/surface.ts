@@ -46,7 +46,7 @@ import { NO_BED, type WaterBed } from './bed'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
-import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from './drawnSurface'
+import { mediumHere, seaUnderAtLensVar, undersideVisibility, undersideVisibilityCpu, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { REFRACT_DEPTH, refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
@@ -455,14 +455,16 @@ export function configureWaterFog(material: THREE.NodeMaterial): void {
 }
 
 /**
- * Symmetric visibility weight for a double-sided, depthWrite-off water sheet (#702).
+ * Visibility weight for a double-sided, depthWrite-off water sheet (#702, #1348).
  * By the Intermediate Value Theorem on a single-valued wave heightfield, air rays only meet
  * front-facing (`faceSign > 0`) wave tops first and water rays only meet back-facing (`faceSign < 0`)
  * undersides first; `inWater` is the per-pixel near-plane medium in `[0, 1]`.
+ * The underside stays hidden across the air side of the waterline feather (`inWater <= 0.5`) so
+ * grazing back faces never paint a pale strip or bright dashes over the air-side waves.
  */
 export function waterFaceVisibility(faceSign: 1 | -1, inWater: number): number {
   const w = Math.max(0, Math.min(1, inWater))
-  return faceSign > 0 ? 1 - w : w
+  return faceSign > 0 ? 1 - w : undersideVisibilityCpu(w)
 }
 
 export function configureWaterBlending(material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial): void {
@@ -1996,13 +1998,20 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // frames keep each face visible on its own side (#702).
   const inWaterSurface = mediumHere(cameraInWaterNode, 1)
   const inAirSurface = float(1).sub(inWaterSurface)
+  const inUndersideSurface = undersideVisibility(inWaterSurface)
   material.opacityNode = Fn(() => {
     const out = float(0).toVar()
     If(faceDirection.greaterThan(0), () => {
       If(waterSceneCopy.lessThan(0.5), () => { out.assign(surfaceOpacity.mul(inAirSurface)) })
         .Else(() => { out.assign(inAirSurface) })
     }).Else(() => {
-      out.assign(mix(float(1), underWindowOpacity, window).mul(inWaterSurface))
+      const underOp = mix(float(1), underWindowOpacity, window)
+      if (refractInGraph) {
+        If(waterSceneCopy.lessThan(0.5), () => { out.assign(underOp.mul(inUndersideSurface)) })
+          .Else(() => { out.assign(underOp) })
+      } else {
+        out.assign(underOp.mul(inUndersideSurface))
+      }
     })
     return out
   })()

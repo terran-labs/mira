@@ -34,7 +34,7 @@ function buildWithF16(
 }
 
 describe('underwater camera hides front-facing outside wave tops (#702)', () => {
-  it('masks front and back water faces symmetrically against per-pixel medium', () => {
+  it('hides front-facing wave tops underwater and keeps the underside off the air side (#702, #1348)', () => {
     // Camera in air: only front-facing wave tops are visible; back-facing underside is hidden.
     expect(waterFaceVisibility(1, 0)).toBe(1)
     expect(waterFaceVisibility(-1, 0)).toBe(0)
@@ -43,13 +43,20 @@ describe('underwater camera hides front-facing outside wave tops (#702)', () => 
     expect(waterFaceVisibility(1, 1)).toBe(0)
     expect(waterFaceVisibility(-1, 1)).toBe(1)
 
-    // Split-waterline feather band: smooth complementary cross-fade and safe clamping.
-    for (const w of [0.1, 0.25, 0.5, 0.75, 0.9]) {
-      const front = waterFaceVisibility(1, w)
+    // Air side of the split-waterline feather (inWater <= 0.5): front face feathers softly while
+    // the underside stays strictly hidden so grazing back faces never draw over air-side waves.
+    for (const w of [0.1, 0.25, 0.5]) {
+      expect(waterFaceVisibility(1, w)).toBeCloseTo(1 - w, 6)
+      expect(waterFaceVisibility(-1, w)).toBe(0)
+    }
+    // Water side of the split-waterline feather (inWater > 0.5): underside eases smoothly from 0 to 1.
+    let prevBack = 0
+    for (const w of [0.6, 0.75, 0.9]) {
+      expect(waterFaceVisibility(1, w)).toBeCloseTo(1 - w, 6)
       const back = waterFaceVisibility(-1, w)
-      expect(front).toBeCloseTo(1 - w, 6)
-      expect(back).toBeCloseTo(w, 6)
-      expect(front + back).toBeCloseTo(1, 6)
+      expect(back).toBeGreaterThan(prevBack)
+      expect(back).toBeLessThan(1)
+      prevBack = back
     }
     expect(waterFaceVisibility(1, -0.5)).toBe(1)
     expect(waterFaceVisibility(1, 1.5)).toBe(0)
