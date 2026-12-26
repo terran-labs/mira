@@ -398,8 +398,8 @@ describe('Live Desert procedural vegetation (#802)', () => {
       // A different vertex format makes WebGPU compile again as the cover lifts.
       for (const plant of sys.group.children) {
         if (!(plant instanceof THREE.InstancedMesh) || !plant.instanceColor) continue
-        for (const [name, attribute] of Object.entries(plant.geometry.attributes)) {
-          expect(warmMeshes[0].geometry.getAttribute(name)?.itemSize, name).toBe(attribute.itemSize)
+        for (const name of Object.keys(plant.geometry.attributes)) {
+          expect(warmMeshes[0].geometry.getAttribute(name)?.itemSize, name).toBe(plant.geometry.getAttribute(name).itemSize)
         }
       }
 

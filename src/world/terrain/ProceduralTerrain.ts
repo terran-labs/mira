@@ -663,10 +663,12 @@ export class ProceduralTerrain implements Terrain {
       }
       return this.fireFloraImport
     }
+    let fireExposed = false
     const buildFireFlora = () => {
       if (this.disposed || this.data.settings.look !== 0 || !isFloraActive()) return
       if (this.fireFlora !== undefined || !this.fireFloraMod) return
       const { liquid, banks } = fireBaseGround(this.sampler)
+      fireExposed = false
       this.fireFlora = this.fireFloraMod.createFireFlora(game.scene, game.renderer, this.sampler,
         liquid, banks, this.sunDirScratch, game.world, this.grottos.layout())
     }
@@ -688,10 +690,12 @@ export class ProceduralTerrain implements Terrain {
     const warmTerrainMeshes = function* (this: ProceduralTerrain): Iterable<THREE.Mesh> {
       if (this.clip) yield* (this.meshes.group.children as THREE.Mesh[])
       if (this.starBlooms) yield* this.starBlooms.precompileMeshes(game.camera)
-      if (this.fireFlora) yield* this.fireFlora.precompileMeshes(game.camera)
+      if (this.fireFlora) {
+        yield* this.fireFlora.precompileMeshes(game.camera)
+        fireExposed = true
+      }
     }.bind(this)
     this.lodSystem = game.add({
-      prepareEntryMaterials: startFireFloraLoad,
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
       prepareCoveredDraw: () => {
         if (this.disposed) return
@@ -706,6 +710,11 @@ export class ProceduralTerrain implements Terrain {
         await this.clip?.field.warmCavity(yieldFrame)
         if (this.disposed) return
         ensureStarBlooms()
+      },
+      // The forest and its impostors can finish loading after the first world sweep.
+      // Include them in discovery before the batch closes, alongside the obsidian grove.
+      warmCovered: async warm => {
+        if (this.disposed || (this.fireFlora && fireExposed)) return
         const data = this.data
         const modPromise = prefetchFireFlora()
         if (modPromise) {
@@ -713,7 +722,8 @@ export class ProceduralTerrain implements Terrain {
           if (this.disposed || this.data !== data || !mod) return
           if (this.fireFlora === null) this.fireFlora = undefined
           buildFireFlora()
-          await yieldFrame('Fire flora')
+          await warm.yieldFrame('Fire flora')
+          if (this.fireFlora && !fireExposed) warm.draw()
         }
       },
       // Behind the veil of a settings change: a change of light, giving the browser its turn between slices.
