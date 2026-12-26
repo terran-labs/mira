@@ -881,7 +881,7 @@ export const DAYDREAM_ORBIT_HOLD_SECONDS = 11
 const MOUSE_LOOK_CONTROL_SECONDS = .4
 const ESCAPE_PITCHES = [0.1, -0.1, 0.23, -0.23, 0.42, -0.42, 0.7, -0.7, -1, -1.28, -1.53]
 const ESCAPE_YAWS = [0.14, -0.14, 0.28, -0.28]
-const LAST_RESORT_YAWS = [Math.PI / 2, -Math.PI / 2, Math.PI]
+const LAST_RESORT_YAWS = [0, 0.65, -0.65, Math.PI / 2, -Math.PI / 2, Math.PI]
 
 /** Camera clearance in the vehicle's own axes. A world AABB changes size as the car
  * turns and is particularly bad on a grade. Cache the solid shapes, then include the
@@ -892,6 +892,7 @@ class ChaseHull {
   private readonly solids = new THREE.Box3()
   private readonly part = new THREE.Box3()
   private readonly bounds = new THREE.Box3()
+  private readonly padded = new THREE.Box3()
   private readonly transform = new THREE.Matrix4()
   private readonly inverse = new THREE.Quaternion()
   private readonly local = new THREE.Vector3()
@@ -924,13 +925,18 @@ class ChaseHull {
     const ball = vehicle.zorb?.active ? vehicle.zorb.radius : 0
     this.bounds.min.set(-p.beam, -vehicle.restHeight(), -p.nose)
     this.bounds.max.set(p.beam, top + ROOF_OVER_EYE, Math.max(p.tail, hitch.z))
-    this.bounds.union(this.solids).expandByScalar(margin)
+    this.bounds.union(this.solids)
     if (ball > 0) {
-      this.bounds.expandByPoint(this.point.setScalar(ball + margin))
-      this.bounds.expandByPoint(this.point.setScalar(-ball - margin))
+      this.bounds.expandByPoint(this.point.setScalar(ball))
+      this.bounds.expandByPoint(this.point.setScalar(-ball))
     }
+    this.padded.copy(this.bounds).expandByScalar(margin)
     this.inverse.copy(vehicle.object.quaternion).invert()
     this.local.copy(vehicle.object.position)
+  }
+
+  clearance(eye: THREE.Vector3): number {
+    return this.bounds.distanceToPoint(this.point.subVectors(eye, this.local).applyQuaternion(this.inverse))
   }
 
   /** First safe distance along a boom. Cast backwards from beyond the farthest
@@ -939,9 +945,9 @@ class ChaseHull {
     const ray = this.ray
     ray.origin.subVectors(pivot, this.local).applyQuaternion(this.inverse)
     ray.direction.copy(direction).applyQuaternion(this.inverse).negate()
-    const far = ray.origin.length() + this.bounds.getSize(this.point).length()
+    const far = ray.origin.length() + this.padded.getSize(this.point).length()
     ray.origin.addScaledVector(ray.direction, -far)
-    return ray.intersectBox(this.bounds, this.point) ? Math.max(0, far - ray.origin.distanceTo(this.point)) : 0
+    return ray.intersectBox(this.padded, this.point) ? Math.max(0, far - ray.origin.distanceTo(this.point)) : 0
   }
 }
 
@@ -1449,13 +1455,13 @@ export class ChaseCamera implements System {
     const c = Math.cos(b)
     const dir = this.trialDir.set(Math.sin(a) * c, -Math.sin(b), Math.cos(a) * c)
     const min = this.hull.exit(this.pivot, dir)
-    const end = this.trialEnd.copy(this.pivot).addScaledVector(dir, Math.max(min, length))
+    const end = this.trialEnd.copy(this.pivot).addScaledVector(dir, Math.max(min + 0.01, length))
     const sub = !!vehicle.subLavaCamera
-    const test = constrainCamera(this.terrain, this.pivot, end, radius, 0.12, this.trial, sub, underwater)
-    const along = test.sub(this.pivot).dot(dir)
-    test.copy(this.pivot).addScaledVector(dir, Math.max(0, along))
-    clipCameraAgainstWorld(world, this.pivot, test, radius, this.worldClipOut, vehicle.body)
-    const reach = this.pivot.distanceTo(this.worldClipOut)
+    clipCameraAgainstWorld(world, this.pivot, end, radius, this.worldClipOut, vehicle.body)
+    const room = this.pivot.distanceTo(this.worldClipOut)
+    if (room < min || room < radius) return
+    const test = constrainCamera(this.terrain, this.pivot, this.worldClipOut, radius, 0.12, this.trial, sub, underwater)
+    const reach = Math.min(room, test.sub(this.pivot).dot(dir))
     if (reach < min || reach < radius) return
     let ahead = reach
     if (forecast) {
@@ -1504,15 +1510,10 @@ export class ChaseCamera implements System {
       }
     }
     if (best.score === -Infinity) {
-      // No rear corridor. Look straight down from the roof or back from
-      // the open side of an alcove instead of forcing a lens through rock.
-      for (const side of LAST_RESORT_YAWS) this.tryBoom(vehicle, -this.shownPitch, side, length, radius, false, underwater)
+      this.escapeCorner(vehicle, radius, underwater, length)
+      if (best.score === -Infinity) return
     }
-    if (best.score === -Infinity) {
-      camera.position.copy(this.pivot)
-      return
-    }
-    if (!reset && !manual) {
+    if (!reset && !manual && Math.abs(best.yaw) < 0.5) {
       const time = blocked ? camRockPullTime.value : 0.42
       const pitch = this.damp(this.escapePitch, best.pitch, this.escapeRates, 0, time, dt, false)
       const yaw = this.damp(this.escapeYaw, best.yaw, this.escapeRates, 1, time, dt, false)
@@ -1544,10 +1545,52 @@ export class ChaseCamera implements System {
       if (this.arm !== next) this.armRate[0] = 0
     }
     const pitch = clamp(this.shownPitch + best.pitch, -1.53, 1.53)
-    this.rotation.setFromEuler(this.euler.set(pitch, this.shownYaw + best.yaw, this.shownRoll, 'YXZ'))
-    this.lastRotPitch = NaN
-    this.desired.set(0, 0, length).applyQuaternion(this.rotation).add(this.pivot)
+    this.desired.set(0, 0, length).applyQuaternion(this.aheadRotation.setFromEuler(
+      this.aheadEuler.set(pitch, this.shownYaw + best.yaw, this.shownRoll, 'YXZ'))).add(this.pivot)
+    if (!manual || !direct) {
+      this.rotation.copy(this.aheadRotation)
+      this.lastRotPitch = NaN
+    }
     camera.position.lerpVectors(this.pivot, this.desired, this.arm)
+  }
+
+  /** Floor, breach and rock corrections run after the spring. Recheck the
+   * actual lens there, including paused orbit. Never push through a wall
+   * to satisfy the hull constraint. */
+  private protectLens(vehicle: CameraVehicle, underwater: boolean): void {
+    const camera = this.game.camera
+    const factor = nearCornerFactor(camera.fov, camera.aspect)
+    const near = Math.min(camera.near, camRockNearMin.value)
+    const gap = this.hull.clearance(camera.position) - camRockSkin.value
+    if (gap >= near * factor) {
+      camera.near = Math.min(camera.near, gap / factor)
+      return
+    }
+    const length = Math.max(this.distance + this.offset, 1)
+    this.escapeCorner(vehicle, near * factor + camRockSkin.value, underwater, length)
+    if (this.best.score === -Infinity) return
+    const yaw = this.shownYaw + this.best.yaw, pitch = this.shownPitch + this.best.pitch
+    camera.quaternion.setFromEuler(this.euler.set(pitch, yaw, 0, 'YXZ'))
+    camera.near = near
+    camera.position.set(0, 0, this.best.reach).applyQuaternion(camera.quaternion).add(this.pivot)
+    this.arm = this.best.reach / length
+    this.armRate[0] = 0
+    if (camRockHold.value > 0) this.holdLens(vehicle.object, vehicle)
+  }
+
+  /** Backed into an alcove. Try the space over the roof, then open sides
+   * from the vehicle's centre, with the same minimum near plane as #713. */
+  private escapeCorner(vehicle: CameraVehicle, radius: number, underwater: boolean, length: number): void {
+    this.hull.prepare(vehicle, radius)
+    this.best.score = -Infinity
+    this.pivot.copy(vehicle.object.position)
+    this.pivot.y += 0.3
+    this.tryBoom(vehicle, -1.53 - this.shownPitch, 0, length, radius, false, underwater)
+    if (this.best.score > -Infinity) return
+    for (const side of LAST_RESORT_YAWS) {
+      this.tryBoom(vehicle, -this.shownPitch, side, length, radius, false, underwater)
+      this.tryBoom(vehicle, -0.55 - this.shownPitch, side, length, radius, false, underwater)
+    }
   }
 
   /**
@@ -1635,6 +1678,10 @@ export class ChaseCamera implements System {
     camera.fov = camFov.value
     camera.near = Math.min(0.5, clearance / 2)
     if (camRockHold.value > 0) this.holdLens(target, vehicle)
+    if (unified && typeof vehicle?.standingPlan === 'function') {
+      this.hull.prepare(vehicle, 0)
+      this.protectLens(vehicle, allowUnderwater)
+    }
     if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
       this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
       camera.updateProjectionMatrix()
@@ -2596,6 +2643,7 @@ export class ChaseCamera implements System {
       camera.position.y += correction
     }
     if (!first && mode !== CAMERA_MODE.roam && camRockHold.value > 0) this.holdLens(target, vehicle, unified && !reset && worldClipped && narrowPillar && this.narrowHoldTime < 0.22)
+    if (corridor) this.protectLens(corridor, allowUnderwater)
     if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
       this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
       camera.updateProjectionMatrix()

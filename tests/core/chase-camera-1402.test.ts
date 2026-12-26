@@ -100,7 +100,7 @@ describe('Orbit clearance and continuity (#1402)', () => {
     const v = createVehicle(game, terrain, 'buggy', new THREE.Vector3(0, 1, 0))
     const tail = v.standingPlan().tail
     const wall = tail + 0.2
-    world.createCollider(RAPIER.ColliderDesc.cuboid(8, 4, 1).setTranslation(0, 4, wall + 1)
+    world.createCollider(RAPIER.ColliderDesc.cuboid(20, 20, 1).setTranslation(0, 20, wall + 1)
       .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
     world.step()
     const chase = new ChaseCamera(game, terrain)
