@@ -67,9 +67,10 @@ describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
     expect(shader.match(/\b(?:textureLoad|texelFetch)\(/g)).toHaveLength(5)
     // The override must be conditional. All ordinary coverage, including zero,
     // must retain exactly the preceding temporal result.
-    const guard = shader.match(/if\s*\(([^{};]*?\.w[^{};]*?<\s*0\.0\s*\)*)\s*\{([^{}]+)\}/)
-    expect(guard?.[1].match(/\.w\b/g)).toHaveLength(5)
-    expect(guard?.[2]).toMatch(/\b(\w+)\s*=\s*mix\(\s*\1\s*,/)
+    const guard = shader.replace(/\s/g, '').match(/if\(([^{};]+<0\.0\)+)\{([^{}]+)\}/)
+    expect(guard?.[1], shader.slice(-900)).toBeDefined()
+    expect(new Set(guard![1].match(/\w+\.[wa]\b/g)).size).toBe(5)
+    expect(guard![2]).toMatch(/(\w+)=mix\(\1,/)
     temporal.dispose()
   })
 })
