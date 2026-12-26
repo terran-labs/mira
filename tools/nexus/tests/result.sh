@@ -56,11 +56,11 @@ CAVE_OK="$(cave "$A" "$TREE")"; CAVE_OTHER="$(cave "$(printf 'c%.0s' $(seq 1 40)
 printf '| alpine 7 | 9.81 | 12 | 60 | 3 | 31 |\n' >> "$CAVE"
 python3 -I "$SRC/nexus-result.py" report cave-drive-report "$A" 1 "$CAVE" 55 > /dev/null
 CAVE_BAD="$(cave "$A" "$TREE")"
-echo "$CAVE_OK"; echo "$CAVE_OTHER"; echo "$CAVE_BAD"
 ok "a report is written under its own name for the commit" '[ -f "$C" ] && grep -q "NEXUS REPORT RESULT $C" "$H/out2.txt"'
 ok "the promotion reads it as NOTE, counted from its table, with the job" '[[ "$CAVE_OK" == "NOTE  cave-drive-report"*"2 worlds, 100 drives, 0 stopped short (53.0 s)"*"[Nexus job test-job, "*"(report only)" ]]'
 ok "a report for another commit reads LOOK and is not counted" '[[ "$CAVE_OTHER" == "LOOK  cave-drive-report"*"did not run"*"the Nexus report is for commit"* ]]'
 ok "a report with drives that stopped short reads LOOK" '[[ "$CAVE_BAD" == "LOOK  cave-drive-report"*"3 stopped short"* ]]'
+[ $FAILED = 0 ] || printf '%s\n' "$CAVE_OK" "$CAVE_OTHER" "$CAVE_BAD"
 echo "RESULT TEST $([ $FAILED = 0 ] && echo PASS || echo FAIL)"
 export HOME="$REAL_HOME"
 [ $FAILED = 0 ]

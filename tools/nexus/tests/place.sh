@@ -32,6 +32,9 @@ git -C "$H/mira" update-ref refs/remotes/origin/feat/900 "$C"
 python3 -I -c 'import json, sys; from pathlib import Path; w = Path(sys.argv[1]); j = json.load(open(next(w.glob("*.json")))); [(w / f"x{i}.json").write_text(json.dumps({**j, "id": f"x{i}", "name": f"900-x{i}", "branch": "feat/900"})) for i in range(4)]' "$W"
 A --by t1 capture "$C" 900-x1 -- 'node newer' > "$H/tenth.txt"; [ -e "$W/x1.json" ] && echo "$(grep -c 'nothing was added' "$H/said.txt")" > "$H/kept.txt"; rm "$W"/x[0-3].json
 git -C "$H/mira" update-ref -d refs/remotes/origin/feat/900
+# A commit in a job's name is not its issue.
+issues() { python3 -I -c 'import json, sys; print(*json.load(open(sys.argv[1]))["issues"])' "$W/$1.json"; }
+{ issues "$(A --by t3 run "$C" bf1099-8392bd6ee-reach -- 'node 1')"; issues "$(A --by t3 run "$C" pixel-eb719bc17 -- 'node 2')"; issues "$(A --by t3 run "$C" 904-look-1012 -- 'node 3')"; } > "$H/issues.txt"
 # Lending.
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
 Q closed add m5 > "$H/unknown.txt"; Q beat m5 ready; Q closed add M5 > "$H/closed.txt"; Q lend m5 capture > "$H/lent.txt"; Q list | grep '^M5' > "$H/list.txt"; Q closed remove m5 > /dev/null; Q lend m5 capture > "$H/open.txt"
@@ -46,6 +49,7 @@ ok 'the same name on the same branch: the place goes on once, and the mark is lo
 ok 'the record of ends names both, for every kind of replacement' '[ "$(grep -c "NEXUS REPLACED $one by $two\|NEXUS REPLACED $same by the newer $again" "$H/mira-queue/ended.jsonl")" = 2 ]'
 ok 'a full issue takes a job that replaces one of its own, and no other' '[ ! -s "$H/ninth.txt" ] && [ -s "$H/instead.txt" ] && [ "$(ls "$W" "$H/mira-queue/running" | grep -c capture)" = 8 ]'
 ok 'a refused job withdraws nothing, not even an older one of its own name' '[ ! -s "$H/tenth.txt" ] && [ "$(cat "$H/kept.txt")" = 1 ]'
+ok 'a commit in a name is not read as an issue' '[ "$(tr "\n" "," < "$H/issues.txt")" = "1099,,904 1012," ]'
 ok 'the list takes no machine that nobody knows, and the letters may be large' 'grep -q "no machine here is called m5, so nothing was changed" "$H/unknown.txt"'
 ok 'a machine on the list `closed` gets nothing, and `list` says so' '! grep -q "{" "$H/lent.txt" && grep -q "M5: CLOSED, it gets no new job" "$H/list.txt" && [ "$(cat "$H/closed.txt")" = "closed: m5" ]'
 ok 'once it is off the list it gets jobs again' 'grep -q "\"host\": \"m5\"" "$H/open.txt"'

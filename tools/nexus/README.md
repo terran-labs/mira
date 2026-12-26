@@ -183,7 +183,8 @@ The report never decides a promotion; somebody reads its line first. Held by `te
   oldest first. The list says who set the mark and when.
 - `next by age`: any job that has waited three hours. It goes right behind the marked ones, the oldest first. What cannot
   wait for a mark's turn is the coordinator's decision: a branch on the list `urgent`, or a thread on the list
-  `operator`, whose jobs may be marked `first`. Held by `tests/mark.sh`.
+  `operator`, whose jobs may be marked `first`. Held by `tests/mark.sh`. While a marked film waits for its place, no more than
+  two captures run, so it starts when enough of them have ended. Held by `tests/film.sh`.
 - `to accept`: its issue or its own id is on the `accept` list. `to accept by age` is any job that has waited 90
   minutes.
 - `in turn`: everything else. It counts as 30 minutes younger than it is, so accepted work that arrives
@@ -235,7 +236,8 @@ take 9 seconds in the middle case and 25 in the slowest tenth (148 captures, 24 
     add capture <commit> 954-storm --limit 1800 -- 'node tools/a.mjs && node tools/b.mjs'
 
 `--limit` is the time the command has, in seconds: 900 without it, and 10800 (three hours) at most. The command can read it as `MIRA_HEAVY_TIMEOUT_S`, and the moment
-it will be stopped, in epoch seconds, as `MIRA_HEAVY_DEADLINE`. Setting up the worktree does not count. A stopped job starts from zero, so ask for enough.
+it will be stopped, in epoch seconds, as `MIRA_HEAVY_DEADLINE`. Setting up the worktree does not count. A stopped job starts from zero, so ask for enough. At its limit a job is asked to
+stop, and what still runs ten seconds later is ended for certain, with everything it started. Held by `tests/limit.sh`.
 
 ## The gate: when no new job starts
 
@@ -525,6 +527,8 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS
+    bash tools/nexus/tests/limit.sh "$PWD/tools/nexus/nexus-queue.py"   # ends LIMIT TEST PASS 4/4
+    bash tools/nexus/tests/film.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends FILM TEST PASS 4/4
     bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # ends ALL TEST PASS 49/49 on Nexus, 44/44 elsewhere; its seven refuse to run alone
 
 Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` there) and install it:

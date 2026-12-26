@@ -36,6 +36,7 @@ made target; ln -s "$O/target" "$O/a-link"; touch "$O/target/capture.log"
 ln -s "$H/elsewhere/file" "$O/link-in/new"; old link-in                                     # a link that the archive does not have
 # Whoever has a folder open here has it until the test ends that process itself (`kill` near the end). At 400 s it was gone before its turn on a slow
 # Mac, and "one in use stays" was red without a fault in the cleaning.
+USER_PID=""; trap '[ -z "$OPEN$USER_PID" ] || kill $OPEN $USER_PID 2>/dev/null; nexus_test_folder_goes' EXIT  # also when this test is stopped half way
 (cd "$O/open" && exec sleep 7200) & OPEN=$!
 A="$(ls "$R" | cksum)"
 # Nothing goes without the list of what threads keep, and nothing while it is not whole.
@@ -141,7 +142,7 @@ tidy --all > "$H/c2.txt"; ok 'what a cache has written within a day stays, by wh
 ok 'older ones go, and nothing beside the caches' '[ ! -e "$H/.tmp/node-compile-cache/old" ] && [ -e "$H/.tmp/other/old" ]'
 dd if=/dev/zero of="$B/${WHOLE:0:9}/node_modules/big" bs=1m count=20 2>/dev/null; dd if=/dev/zero of="$H/lane-things" bs=1m count=30 2>/dev/null; tidy --all > "$H/c3.txt"
 ok 'our home folder is measured with everything in it, and without the packages of the builds' 'python3 -I -c "import json, sys; s = json.load(open(sys.argv[1])); sys.exit(not (0.028 < s[\"kinds\"][\"lane-things\"] < 0.032 and s[\"kinds\"][\"mira-builds\"] < 0.01 and s[\"home\"] > 0.03))" "$Q/space.json"'
-kill "$OPEN" "$USER_PID"; wait "$OPEN" "$USER_PID" 2>/dev/null; made late
+kill "$OPEN" "$USER_PID"; wait "$OPEN" "$USER_PID" 2>/dev/null; OPEN="" USER_PID=""; made late
 # The worker does it by itself. It is stopped once the cleaning has said so: a cleaning takes a second on Nexus and most of a minute on a slow Mac.
 rm -f "$Q"/waiting/*.json "$Q"/running/*.json; cp "$HERE"/*.py "$H/mira-runner/"; printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
 ( for _ in $(seq 600); do grep -q "^removed .* folders" "$H/work.log" 2>/dev/null && break; sleep 0.5; done; python3 -I "$H/mira-runner/nexus-queue.py" drain ) > /dev/null 2>&1 &

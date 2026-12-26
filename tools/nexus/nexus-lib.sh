@@ -22,6 +22,17 @@ die() { say "ERROR: $*"; exit 2; }
 
 # killtree <pid>: a process we started and its descendants, by recorded PID only.
 killtree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do killtree "$c"; done; kill "$1" 2>/dev/null || true; }
+# endtree <pid>: the same, and KILL for whichever of them still runs END_WAITS_S later. A capture that ignored the first stood
+# still for half an hour after its five minutes on 25 December 2026. A process is known by its number and the moment it began,
+# so a number that has gone to somebody else's process meanwhile is left alone.
+born() { echo $(ps -o lstart= -p "$1" 2>/dev/null); }  # without quotes: one space between its words
+tree_of() { local c at; at="$(born "$1")"; [ -z "$at" ] || echo "$1 $at"; for c in $(pgrep -P "$1" 2>/dev/null); do tree_of "$c"; done; }
+still() { local p at; while read -r p at; do [ -n "$p" ] && [ "$(born "$p")" = "$at" ] && echo "$p"; done <<< "$1"; return 0; }
+endtree() {
+  local all left end; all="$(tree_of "$1")"; end=$((SECONDS + ${END_WAITS_S:-10})); killtree "$1"
+  while left="$(still "$all")"; [ -n "$left" ] && [ "$SECONDS" -lt "$end" ]; do sleep 1; done
+  [ -z "$left" ] || { say "did not stop when asked, ended for certain: $(echo $left)"; kill -9 $left 2>/dev/null || true; }
+}
 
 # deadline <seconds>: tells what starts from here on when it will be stopped, in epoch seconds, as MIRA_HEAVY_DEADLINE. Whatever
 # can stop a job lowers it and nothing raises it, so a production tier sees the limit that will really meet it (#1103).
@@ -32,7 +43,7 @@ limit() {
   local max="$1" pid end; shift
   "$@" & pid=$!; end=$((SECONDS + max))
   while kill -0 "$pid" 2>/dev/null; do
-    [ "$SECONDS" -lt "$end" ] || { say "stopped after $max s: $*"; killtree "$pid"; wait "$pid" 2>/dev/null; return 124; }
+    [ "$SECONDS" -lt "$end" ] || { say "stopped after $max s: $*"; endtree "$pid"; wait "$pid" 2>/dev/null; return 124; }
     sleep 1
   done
   wait "$pid"

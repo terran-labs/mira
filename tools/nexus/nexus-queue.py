@@ -255,7 +255,8 @@ def describe(job):
     job['branch'] = refs[0] if refs else None
     name = args[2] if kind == 'cost' else args[1] if kind in ('capture', 'film', 'run') else ''
     job['name'] = name
-    numbers = re.findall(r'(?<!\d)\d{3,4}(?!\d)', '' if re.match(r'\d{4}-\d{6}-', name) else name) or re.findall(r'(?<!\d)\d{3,4}(?!\d)', job['branch'] or '')
+    said = re.sub(r'(?<![0-9a-z])[0-9a-f]{7,40}(?![0-9a-z])', '', name)  # a commit in a name is no issue: 8392bd6ee was read as #8392
+    numbers = re.findall(r'(?<!\d)\d{3,4}(?!\d)', '' if re.match(r'\d{4}-\d{6}-', name) else said) or re.findall(r'(?<!\d)\d{3,4}(?!\d)', job['branch'] or '')
     job['issues'] = numbers
     return job
 
@@ -1316,10 +1317,11 @@ def say_release_waits(jid):
     sys.exit(3)
 
 
-def room(kind, live, fresh, box, memory):
+def room(kind, live, fresh, box, memory, film=False):
     """'yes' when one more job of this kind fits now beside the kinds in `live`, 'enough' when there are as many
     of its kind as may run together, 'full' when the box has too little left. `fresh` are those started so
-    recently that the idle cores do not show them yet."""
+    recently that the idle cores do not show them yet. `film`: one that somebody marked waits for its place, so no
+    more captures start than may run beside it. Until 26 December 2026 each that ended made room for the next capture."""
     n = live.count
     if n('cost'):
         return 'enough'
@@ -1327,7 +1329,7 @@ def room(kind, live, fresh, box, memory):
     captures = MOST['capture'] if box.gpu < 10 else 3 if box.gpu < 40 else 2 if box.gpu < 70 else 1
     if kind == 'film' and (n('capture') > BESIDE_FILM or box.gpu >= 40):
         return 'enough'
-    most = min(captures, BESIDE_FILM) if kind == 'capture' and n('film') else captures if kind == 'capture' else MOST[kind]
+    most = min(captures, BESIDE_FILM) if kind == 'capture' and (film or n('film')) else captures if kind == 'capture' else MOST[kind]
     if n(kind) >= most:
         return 'enough'
     if sum(GIB[k] for k in live) + GIB[kind] > memory:
@@ -1543,6 +1545,7 @@ def work(hours, memory):
                 gate = None
                 GATE.unlink(missing_ok=True)
             ahead = False  # does a job that goes before this one still wait?
+            film = False  # does a marked film wait for its place among the captures?
             for job in order:
                 kind = job['type']
                 if cost_next and job['id'] != cost_next['id'] and not (for_night(cost_next) and (operators(job) or rank(job, accept)[0][0] == 0)):
@@ -1608,7 +1611,9 @@ def work(hours, memory):
                         continue
                     aside.pop(jid, None)
                 else:
-                    fits = room(kind, kinds, fresh, box, memory)
+                    fits = room(kind, kinds, fresh, box, memory, film)
+                    if kind == 'film' and fits != 'yes' and (job.get('first') or job.get('next')):
+                        film = True
                     if fits == 'full' and rank(job, accept)[0][0] == 0 and kinds.count(kind) < MOST[kind]:
                         fits = 'yes'  # a release does not wait for idle cores
                     if fits == 'full' and time.time() - job['added'] > 600:
