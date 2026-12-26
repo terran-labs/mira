@@ -1,7 +1,7 @@
 import { graniteBench } from './alpineGranite'
 import { alpineLakesideApproach } from './alpineLakeside'
 import { alpineTurnout } from './alpineTurnout'
-import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyApproach } from './alpineValley'
+import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyApproach, isLegacyAlpineSave } from './alpineValley'
 import type { TerrainData, TerrainPass } from './generate'
 import { alpineIceLine, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, type LavaPool } from './lava'
@@ -952,6 +952,7 @@ export const alpineAscentPass: TerrainPass = {
     data.alpineAscent = { crest, lookout, lake, frozenShore: null, road, route, stations, length: stations[stations.length - 1], branches: [], lookoutStation }
     addRidges(data, sampler, data.alpineAscent)
     data.alpineAscent.frozenShore = placeFrozenShore(data, sampler, data.alpineAscent)
+    if (isLegacyAlpineSave(data)) return
     // Close all ascent spur turnarounds and any open stock rim tip after ridge and shore
     // placement so ridge conflict checks see the original surveyed roads (#1325).
     if (reveal || fallback?.addedRoad) addTurnaroundLoop(data, sampler, road, crest)

@@ -532,12 +532,14 @@ describe('Glacial residents (#1012)', () => {
     // A change to the planting can open a full walk in a former stay at home world.
     const settings = settingsForRecipe(planetById('ice')!)
     function findCamp() {
-      for (let seed = 1; seed <= 24; seed++) {
+      // Seed 57 is a verified stay-at-home Glacial world; fall back to 1..96 if planting changes.
+      const order = [57, ...Array.from({ length: 96 }, (_, i) => i + 1).filter(s => s !== 57)]
+      for (const seed of order) {
         const land = generateTerrain(seed, settings)
         const snow = new HeightSampler(land)
         if (planResidents(land, snow).gathering?.local) return { data: land, sampler: snow }
       }
-      throw Error('No family staying home among the first 24 worlds')
+      throw Error('No family staying home among the first 96 worlds')
     }
     const camp = findCamp()
     const camera = new THREE.PerspectiveCamera()

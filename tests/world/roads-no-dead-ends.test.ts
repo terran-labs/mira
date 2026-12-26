@@ -158,16 +158,16 @@ describe('zero dead-end roads across all biomes (#1325)', () => {
     }
   }, 180000)
 
-  it('has zero dead-end roads on non-massif classic worlds and the surveyed Alpine ascent valley', () => {
+  it('has zero dead-end roads on non-massif classic worlds and Alpine Sierra rev 2 worlds', () => {
     for (const recipe of ['volcanic', 'alpine', 'badlands'] as const) {
       applyPlanet(recipe, 17)
       const data = generateTerrain(17, { ...currentTerrainSettings(), massifStyle: 0 })
       expect(findDeadEnds(data), `${recipe} massifStyle=0 dead ends`).toEqual([])
     }
-    applyPlanet('alpine', ALPINE_VALLEY_SEED)
-    params.set('terrain.alpineAscent', 1)
-    params.set('terrain.alpineRelief', 0)
-    const ascent = generateTerrain(ALPINE_VALLEY_SEED, currentTerrainSettings())
-    expect(findDeadEnds(ascent), 'Alpine 373048 ascent dead ends').toEqual([])
+    for (const seed of [ALPINE_VALLEY_SEED, 777]) {
+      applyPlanet('alpine', seed, { fresh: true })
+      const sierra = generateTerrain(seed, currentTerrainSettings())
+      expect(findDeadEnds(sierra), `Alpine Sierra seed ${seed} dead ends`).toEqual([])
+    }
   }, 120000)
 })

@@ -26,7 +26,7 @@
 import {
   FOOT_RING, ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
 } from './generate'
-import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive } from './alpineValley'
+import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, isLegacyAlpineSave } from './alpineValley'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
@@ -1542,15 +1542,18 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   profile(points, false, SPAWN_LEVEL, summitHeight)
   const main: Road = { kind: 'volcano', points, width: ROAD_WIDTH, closed: false, fords: [] }
   const last = points[points.length - 1]
-  points = [{ ...last }]
   const side = turns % 2 === 0 ? 1 : -1
-  curve(u, side * 0.11 * R, u + 0.035 * R, side * 0.2 * R, u + 0.06 * R, side * 0.29 * R)
-  if (alpineAscentActive(data)) {
-    // The surveyed Alpine ascent valley extends and closes the summit rim in alpineAscentPass.
+  const uSummit = u
+  const legacySave = isLegacyAlpineSave(data)
+  points = [{ ...last }]
+  if (legacySave || alpineAscentActive(data)) {
+    curve(u, side * 0.11 * R, u + 0.035 * R, side * 0.2 * R, u + 0.06 * R, side * 0.29 * R)
+    // Frozen pre-Sierra Alpine saves keep their bit-exact ground; active Alpine ascent closes rim in alpineAscentPass.
     profile(points, false, last.y)
   } else {
     // Close the summit overlook into a continuous loop back onto the upper climb so the
     // massif summit never terminates in a dead end (#1325).
+    curve(u, side * 0.11 * R, u + 0.035 * R, side * 0.2 * R, u + 0.06 * R, side * 0.29 * R)
     const apex = points[points.length - 1]
     const sideX = -hand * v.gentleZ * side
     const sideZ = hand * v.gentleX * side
@@ -1593,10 +1596,14 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
       }
       profile(points, false, last.y, rejoinPt.y)
     } else {
-      // Compact level summit turnaround loop strictly above the lower switchback, keeping
-      // outbound and return legs at matching summit elevation to avoid shoulder crossfall.
+      // Smooth G1-continuous summit teardrop staying within the 0.29*R overlook extent and
+      // u <= uSummit + 0.185*R with wide (>= 40 m) outbound/return separation and zero apex kink.
+      points = [{ ...last }]
+      u = uSummit; w = 0
+      curve(uSummit - 0.01 * R, side * 0.143 * R, uSummit, side * 0.266 * R, uSummit + 0.055 * R, side * 0.289 * R)
       const outLen = points.length
-      curve(u + 0.08 * R, side * 0.38 * R, u + 0.13 * R, side * 0.18 * R, u + 0.05 * R, side * 0.08 * R)
+      const apexY = points[outLen - 1].y
+      curve(uSummit + 0.13 * R, side * 0.32 * R, uSummit + 0.185 * R, side * 0.174 * R, uSummit + 0.105 * R, side * 0.077 * R)
       const back = points[points.length - 1]
       const dBack = Math.sqrt(sq(last.x - back.x) + sq(last.z - back.z))
       const steps = Math.max(4, Math.ceil(dBack / STEP))
@@ -1604,10 +1611,13 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
         const t = j / steps
         const rx = back.x + (last.x - back.x) * t
         const rz = back.z + (last.z - back.z) * t
-        points.push({ x: rx, z: rz, y: last.y })
+        points.push({ x: rx, z: rz, y: j === steps ? last.y : s.heightAt(rx, rz) })
       }
+      const retLen = Math.max(1, points.length - outLen)
       for (let j = outLen; j < points.length; j++) {
-        points[j].y = last.y + Math.max(-4, Math.min(2, points[j].y - last.y)) * 0.35
+        const frac = (j - outLen + 1) / retLen
+        const targetY = apexY + (last.y - apexY) * frac
+        points[j].y = targetY + Math.max(-2, Math.min(2, points[j].y - targetY)) * 0.25
       }
       profile(points, false, last.y, last.y)
     }
@@ -1620,7 +1630,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   data.layout.spillway = { dirX: sx, dirZ: sz }
   const clearance = Math.max(48, R * 0.34)
   const ring = footRoad(data, s)
-  const mustOpenFoot = data.settings.dry === 0 && !hasMarsOceans(data.settings)
+  const mustOpenFoot = legacySave || (data.settings.dry === 0 && !hasMarsOceans(data.settings))
   const arc = mustOpenFoot ? openRimSpillway(ring, v.x, v.z, sx, sz, clearance) : null
   const foot = arc ? { ...arc, kind: 'plain' as const } : ring
   alignCrossing(main, foot)
@@ -1628,6 +1638,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
     !mustOpenFoot || road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
   const rawApproaches = approachRoads(data, s, foot).filter(outsideOutlet)
   const hills = hillRoads(data, s, foot, rawApproaches, main).filter(outsideOutlet)
+  if (legacySave) return [main, rim, foot, ...rawApproaches, ...hills]
   const approaches = trimApproachesToNetwork(data, rawApproaches, hills, foot)
   const footLoops = arc ? closeArcEndsWithLoops(data, s, foot, v.x, v.z, sx, sz, clearance, 22, [main, ...approaches, ...hills]) : []
   return [main, rim, foot, ...footLoops, ...approaches, ...hills]
@@ -1726,10 +1737,11 @@ export const roadsPass: TerrainPass = {
     }
     const rimFull = rimRoad(data, s)
     const main = volcanoRoad(data, s, rimFull)
+    const legacySave = isLegacyAlpineSave(data)
     let rim = rimFull
     let rimLoops: Road[] = []
     data.layout.spillway = null
-    if (data.settings.dry === 0 && !hasMarsOceans(data.settings)) {
+    if (data.settings.dry === 0 && (legacySave || !hasMarsOceans(data.settings))) {
       const ringR = rimRoadRadius(data)
       const gapClearance = Math.max(ROAD_FLAT_HALF + ROAD_SHOULDER + 15.6, Math.min(ROAD_FLAT_HALF + ROAD_SHOULDER + 25.6, ringR * 0.85))
       const spillway = chooseSpillway(data, main, gapClearance)
@@ -1738,7 +1750,9 @@ export const roadsPass: TerrainPass = {
         if (breached) {
           rim = breached
           data.layout.spillway = spillway
-          rimLoops = closeArcEndsWithLoops(data, s, rim, data.layout.volcano.x, data.layout.volcano.z, spillway.dirX, spillway.dirZ, gapClearance, 11)
+          if (!legacySave) {
+            rimLoops = closeArcEndsWithLoops(data, s, rim, data.layout.volcano.x, data.layout.volcano.z, spillway.dirX, spillway.dirZ, gapClearance, 11)
+          }
         }
       }
     }
@@ -1746,7 +1760,7 @@ export const roadsPass: TerrainPass = {
     alignCrossing(main, foot)
     const rawApproaches = approachRoads(data, s, foot)
     const hills = hillRoads(data, s, foot, rawApproaches, main)
-    const approaches = trimApproachesToNetwork(data, rawApproaches, hills, foot)
+    const approaches = legacySave ? rawApproaches : trimApproachesToNetwork(data, rawApproaches, hills, foot)
     data.roads = [main, rim, ...rimLoops, foot, ...approaches, ...hills]
     flattenRoads(data, data.roads)
   },
