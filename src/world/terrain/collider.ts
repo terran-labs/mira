@@ -20,6 +20,16 @@ import type { TerrainData } from './generate'
 /** Cells of wrapped ground past each edge of the tile: 32 cells, 128 m at 4 m cells. */
 export const COLLIDER_MARGIN = 32
 
+/** Wrapped collider margin in cells keeping a constant 128 m physical band across 4 m and 2 m grids. */
+export function colliderMarginFor(cell: number): number {
+  return Math.max(COLLIDER_MARGIN, Math.round((COLLIDER_MARGIN * 4) / (cell > 0 ? cell : 4)))
+}
+
+/** Real-hole collider chunk side in cells keeping a constant 128 m physical chunk across 4 m and 2 m grids. */
+function holeChunkFor(cell: number): number {
+  return Math.max(HOLE_CHUNK, Math.round((HOLE_CHUNK * 4) / (cell > 0 ? cell : 4)))
+}
+
 const TRANSPOSE_TILE = 32
 let scratchZRows = new Int32Array(0)
 let scratchXCols = new Int32Array(0)
@@ -89,7 +99,7 @@ function buildHeightfieldDesc(
  * many cells from the origin, read from the periodic grid, so the collider can follow a
  * vehicle anywhere on a wrapping world.
  */
-export function heightfieldDesc(data: TerrainData, margin = COLLIDER_MARGIN, shiftX = 0, shiftZ = 0): RAPIER.ColliderDesc {
+export function heightfieldDesc(data: TerrainData, margin = colliderMarginFor(data.cell), shiftX = 0, shiftZ = 0): RAPIER.ColliderDesc {
   // Rapier's JS ColliderDesc holds a reference to `cols` until `world.createCollider(desc)` copies
   // it into WASM memory, so callers holding multiple descriptors get a dedicated Float32Array.
   return buildHeightfieldDesc(data, margin, shiftX, shiftZ, false)
@@ -113,7 +123,7 @@ export function createTerrainCollider(
     // `desc.shape` (which references `scratchCols`) on the JS Collider wrapper. Clear that cache so
     // `collider.shape` reconstructs cleanly from WASM and never aliases a later recenter's buffer.
     const collider = world.createCollider(
-      buildHeightfieldDesc(data, COLLIDER_MARGIN, sx, sz, true).setTranslation(sx * data.cell, 0, sz * data.cell),
+      buildHeightfieldDesc(data, colliderMarginFor(data.cell), sx, sz, true).setTranslation(sx * data.cell, 0, sz * data.cell),
     )
     collider.clearShapeCache()
     return markTerrainFloor(collider)
@@ -135,7 +145,7 @@ export function createGridCollider(
   const sx = Math.round(cx / data.cell)
   const sz = Math.round(cz / data.cell)
   const collider = world.createCollider(
-    buildHeightfieldDesc(data, COLLIDER_MARGIN, sx, sz, false, heights).setTranslation(sx * data.cell, 0, sz * data.cell).setFriction(friction),
+    buildHeightfieldDesc(data, colliderMarginFor(data.cell), sx, sz, false, heights).setTranslation(sx * data.cell, 0, sz * data.cell).setFriction(friction),
   )
   collider.clearShapeCache()
   return markTerrainFloor(collider)
@@ -190,11 +200,12 @@ function getChunkSpecs(data: TerrainData, state: NonNullable<ReturnType<typeof r
   const cached = chunkSpecsCache.get(state)
   if (cached) return cached
   const n = data.resolution, period = n - 1, cell = data.cell, half = data.size / 2
+  const holeChunk = holeChunkFor(cell)
   const skinByCell = getSkinByCell(data, state)
   const specs: ChunkSpec[] = []
-  for (let bz = 0; bz < period; bz += HOLE_CHUNK) {
-    for (let bx = 0; bx < period; bx += HOLE_CHUNK) {
-      const cx = Math.min(HOLE_CHUNK, period - bx), cz = Math.min(HOLE_CHUNK, period - bz)
+  for (let bz = 0; bz < period; bz += holeChunk) {
+    for (let bx = 0; bx < period; bx += holeChunk) {
+      const cx = Math.min(holeChunk, period - bx), cz = Math.min(holeChunk, period - bz)
       const halfX = (cx * cell) / 2, halfZ = (cz * cell) / 2
       const baseX = -half + bx * cell + halfX
       const baseZ = -half + bz * cell + halfZ
@@ -310,7 +321,7 @@ function* chunkWindowSteps(
   const { data, specs, active } = meta
   const period = data.resolution - 1
   const size = data.size
-  const m = Math.min(COLLIDER_MARGIN, period)
+  const m = Math.min(colliderMarginFor(data.cell), period)
   const reqHalf = size / 2 + m * data.cell + 1e-4
   const minX = centreX - reqHalf, maxX = centreX + reqHalf
   const minZ = centreZ - reqHalf, maxZ = centreZ + reqHalf

@@ -172,6 +172,8 @@ function combinedSurfaceField(data: TerrainData, caverns: readonly CavernPlaceme
 }
 
 const LATTICE = 4
+/** Sub-cell lattice divisions keeping a 1 m cave-lip bisection spacing across 4 m (4) and 2 m (2) cells. */
+const latticeFor = (cell: number): number => Math.max(2, Math.min(LATTICE, Math.round(cell)))
 /** How far above and below the surface a cell is probed for rock that stands proud or air that opens it. */
 const PROBE = 0.05
 /**
@@ -199,8 +201,9 @@ function cellChanged(
   const local = { s: 0, t: 0 }
   toLocal(c, x0 + cell / 2, z0 + cell / 2, local)
   if (planDistance(c, local.s, local.t) > 14) return false
-  for (let j = 0; j <= LATTICE; j++) for (let i = 0; i <= LATTICE; i++) {
-    const x = x0 + i * cell / LATTICE, z = z0 + j * cell / LATTICE
+  const lattice = latticeFor(cell)
+  for (let j = 0; j <= lattice; j++) for (let i = 0; i <= lattice; i++) {
+    const x = x0 + i * cell / lattice, z = z0 + j * cell / lattice
     if (surfaceField(data, c, x, z, -PROBE, sample) < 0) return true // air under the surface: an opening
     if (surfaceField(data, c, x, z, PROBE, sample) > 0) return true // rock over the surface: a collar
   }
@@ -350,13 +353,14 @@ function assembleSkinForCells(
     else { idx.push(pq, q, r); idx.push(pq, r, pr) }
   }
 
+  const lattice = latticeFor(cell)
   for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
     const ci = iz * cells + ix
     if (!isMine(ci)) continue
     const x0 = -half + ix * cell, z0 = -half + iz * cell
     if (globalChanged[ci]) {
-      const step = cell / LATTICE
-      for (let j = 0; j < LATTICE; j++) for (let i = 0; i < LATTICE; i++) {
+      const step = cell / lattice
+      for (let j = 0; j < lattice; j++) for (let i = 0; i < lattice; i++) {
         const a = vertex(x0 + i * step, z0 + j * step), b = vertex(x0 + (i + 1) * step, z0 + j * step)
         const d = vertex(x0 + i * step, z0 + (j + 1) * step), e = vertex(x0 + (i + 1) * step, z0 + (j + 1) * step)
         // The terrain's split of a cell (mesh.ts, sampler.ts): (a, d, b) and (b, d, e).
@@ -364,11 +368,11 @@ function assembleSkinForCells(
       }
     } else if (globalRing1[ci]) {
       // Inner ring cell: fan from its centre so it shares 1 m lattice vertices with any changed
-      // neighbour and only the 4 m corners with outer ring cells (zero T-junctions).
+      // neighbour and only the cell corners with outer ring cells (zero T-junctions).
       const ring: number[] = []
       const edge = (fx0: number, fz0: number, fx1: number, fz1: number, nx: number, nz: number) => {
         const neighbourChanged = nx >= 0 && nz >= 0 && nx < cells && nz < cells && globalChanged[nz * cells + nx] === 1
-        const steps = neighbourChanged ? LATTICE : 1
+        const steps = neighbourChanged ? lattice : 1
         for (let k = 0; k < steps; k++) {
           const t = k / steps
           ring.push(vertex(x0 + (fx0 + (fx1 - fx0) * t) * cell, z0 + (fz0 + (fz1 - fz0) * t) * cell))

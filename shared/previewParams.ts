@@ -74,6 +74,16 @@ export const clipmapSpacing = defineParam<number>({
   id: 'terrain.clipmapSpacing', label: 'Finest terrain grid target (m)', group: 'Terrain', scope: 'client',
   default: 2, min: 0.5, max: 4, step: 0.5,
 })
+/**
+ * Physical heightfield grid spacing in metres (#1352 Phase 4): 4 is the standard 513x513 grid for
+ * a 2048 m world (default for saved worlds, phones, and low-RAM devices); 2 doubles linear
+ * resolution to 1025x1025 across terrain generation, Rapier collision, clipmap atlas, and RTIN
+ * chunks so visual and physical ground agree on finer ridges, crests, and dunes.
+ */
+export const terrainGridStep = defineParam<number>({
+  id: 'terrain.gridStep', label: 'Heightfield cell spacing (m): 4 standard, 2 high detail', group: 'Terrain', scope: 'world', deferred: true,
+  default: 4, min: 2, max: 4, step: 2,
+})
 export const microDisplacement = defineParam<number>({
   id: 'terrain.microDisplacement', label: 'Close terrain relief', group: 'Terrain', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,

@@ -939,23 +939,33 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const now = performance.now(); timings[`alpineGeomorph.${name}`] = now - mark; mark = now
   }
   const span = resolution - 1
-  // The 8 m, 16 m and 32 m lattices: the tile must divide evenly with positive spacing.
-  if (span <= 0 || span % 8 !== 0 || !(cell > 0) || !(size > 0)) return null
-  const fineN = span / 2
+  // Keep the geomorphology pyramid on the physical 8 m, 16 m and 32 m lattices across 4 m and 2 m grids.
+  const fineStride = Math.max(2, Math.round(8 / (cell > 0 ? cell : 4)))
+  if (span <= 0 || span % (fineStride * 4) !== 0 || !(cell > 0) || !(size > 0)) return null
+  const fineN = span / fineStride
   const fineCount = fineN * fineN
-  const fineCell = cell * 2
+  const fineCell = cell * fineStride
   const half = size / 2
 
   // Reusable local scratch buffers (released as soon as alpineGeomorph returns).
   const fineScratch = new Float64Array(fineCount)
-  const upsampleRows = new Float64Array(fineN * span)
+  const upsampleRows = new Float64Array((span >> 1) * span)
+  const upsampleToSpan = (src: Float64Array): Float64Array => {
+    let cur = src
+    let curN = fineN
+    while (curN < span) {
+      cur = upsample(cur, curN, upsampleRows)
+      curN <<= 1
+    }
+    return cur
+  }
 
   // The crag field on the 8 m lattice.
   const source = new Float64Array(fineCount)
   for (let j = 0; j < fineN; j++) {
-    const srcRow = (j << 1) * resolution
+    const srcRow = (j * fineStride) * resolution
     const dstRow = j * fineN
-    for (let i = 0; i < fineN; i++) source[dstRow + i] = heights[srcRow + (i << 1)]
+    for (let i = 0; i < fineN; i++) source[dstRow + i] = heights[srcRow + i * fineStride]
   }
 
   // 1. Floor and uplift.
@@ -1088,8 +1098,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   // octaves so erosionFilter skips cells that compose leaves untouched (exact bit-for-bit parity).
   const apronMask = fineScratch
   for (let k = 0; k < fineCount; k++) apronMask[k] = smoothstep(0.5, 3, apron[k])
-  const apronUp = upsample(apronMask, fineN, upsampleRows)
-  const footprintUp = upsample(footprint, fineN, upsampleRows)
+  const apronUp = upsampleToSpan(apronMask)
+  const footprintUp = upsampleToSpan(footprint)
 
   const padClear = options.padClear
   const clear2 = padClear * padClear
@@ -1161,15 +1171,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     }
   }
 
-  // The erosion filter's broadest octave on the 8 m lattice; the finer ones on the 4 m grid.
+  // The erosion filter's broadest octave on the 8 m lattice; the finer ones on the target grid.
   erosionFilter(newRelief, fineN, fineCell, size, seed + 101, T, T.gullySpacings.slice(0, 1))
-  const reliefUp = upsample(newRelief, fineN, upsampleRows)
+  const reliefUp = upsampleToSpan(newRelief)
   erosionFilter(reliefUp, span, cell, size, seed + 101, T, T.gullySpacings.slice(1), composeNeed)
   lap('erosionFilter')
 
-  const floorUp = upsample(floor, fineN, upsampleRows)
-  const sourceUp = upsample(source, fineN, upsampleRows)
-  const excessUp = upsample(excess, fineN, upsampleRows)
+  const floorUp = upsampleToSpan(floor)
+  const sourceUp = upsampleToSpan(source)
+  const excessUp = upsampleToSpan(excess)
 
   for (let j = 0; j < span; j++) {
     const z = j * cell - half

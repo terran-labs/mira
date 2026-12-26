@@ -20,7 +20,7 @@
  */
 import type { TerrainData } from '../generate'
 import { ROAD_DIST_CAP } from '../generate'
-import { AO_LEAST, CAVITY_FULL_SLOPE, CAVITY_RADII } from '../cavity'
+import { AO_LEAST, CAVITY_FULL_SLOPE, cavityRadiiFor } from '../cavity'
 import { smoothstep } from '../noise'
 import type { SliceStep } from '../../../core/sliced'
 import {
@@ -95,7 +95,8 @@ function bakePatchCavityAo(data: TerrainData, g: CavernPlacement['ground']): Flo
   const ao = new Float32Array(gNx * gNz)
   const row = data.resolution, n = row - 1
   const maxR = (n - 1) >> 1
-  const pad = Math.min(12, maxR)
+  const radii = cavityRadiiFor(data.cell)
+  const pad = Math.min(radii[radii.length - 1][0], maxR)
   if (pad < 1 || gNx <= 0 || gNz <= 0) return ao.fill(1)
   const w = gNx + pad * 2, h = gNz + pad * 2
   const stride = w + 1
@@ -123,7 +124,7 @@ function bakePatchCavityAo(data: TerrainData, g: CavernPlacement['ground']): Flo
     }
   }
   const occluded = new Float32Array(gNx * gNz)
-  for (const [r, share] of CAVITY_RADII) {
+  for (const [r, share] of radii) {
     const radius = Math.min(r, pad)
     if (radius < 1) continue
     const span = 2 * radius + 1

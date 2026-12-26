@@ -24,13 +24,18 @@ import type { TerrainData } from '../generate'
 export const CHUNK_CELLS = 64
 /** Vertical error bounds of the levels, metres, coarse to fine. */
 export const RTIN_LEVELS: readonly number[] = [8, 4, 2, 1]
-/**
- * Maximum triangle leg length (in grid cells) on the finest level: 4 cells (16 m at 4 m grid).
- * Keeping finest-level triangles within 16 m lets clipmapField.ts defer the deep 60 m hide sink
- * past 16 m inside the clipmap's exact boundary, so no exterior boundary-straddling cliff triangle
- * is ever pulled downward on approach (#762).
- */
+/** Maximum triangle leg length (in grid cells) on the finest level: 4 cells (16 m at 4 m grid). */
 export const MAX_FINEST_CELLS = 4
+
+/** RTIN chunk side in cells preserving a 256 m physical chunk across 4 m (64 cells) and 2 m (128 cells) grids. */
+export function chunkCellsFor(cell: number): number {
+  return Math.max(CHUNK_CELLS, Math.round((CHUNK_CELLS * 4) / (cell > 0 ? cell : 4)))
+}
+
+/** Finest-level max triangle leg in cells preserving a 16 m collar across 4 m (4 cells) and 2 m (8 cells) grids. */
+export function maxFinestCellsFor(cell: number): number {
+  return Math.max(MAX_FINEST_CELLS, Math.round((MAX_FINEST_CELLS * 4) / (cell > 0 ? cell : 4)))
+}
 /** `insetFrame.w` for every vertex: the atlas's full share (clipmapField.ts packs share + 2 * ao code). */
 const FULL_SHARE = 1 + 2 * 255
 
@@ -79,8 +84,10 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
   const row = data.resolution, period = row - 1, cell = data.cell, half = data.size / 2
   const h = data.heights
   const at = (i: number, j: number) => h[(((j % period) + period) % period) * row + (((i % period) + period) % period)]
-  const per = Math.max(1, Math.round(period / CHUNK_CELLS))
+  const targetChunkCells = chunkCellsFor(cell)
+  const per = Math.max(1, Math.round(period / targetChunkCells))
   const cells = period / per
+  const finestMaxLeg = maxFinestCellsFor(cell)
   const size = cells + 1
   // The triangle hierarchy of one chunk (shared by all: it depends on size alone).
   const numSmallest = (size - 1) * (size - 1) * 2
@@ -157,7 +164,7 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
       const chunk: RtinChunk = { ci, cj, x0: -half + gi0 * cell, z0: -half + gj0 * cell, yMin, yMax, levels: [] }
       for (let li = 0; li < levels.length; li++) {
         const bound = levels[li]
-        const maxLeg = li === levels.length - 1 ? MAX_FINEST_CELLS : 0
+        const maxLeg = li === levels.length - 1 ? finestMaxLeg : 0
         const level = meshChunk(local, errors, index, size, bound, cell, (x, y) => normalAt(at, gi0 + x, gj0 + y, cell),
           chunkHoles ? (x, y) => holesIn(x, y, x + 1, y + 1) : null, maxLeg)
         bytes += level.positions.byteLength + level.frame.byteLength + level.indices.byteLength

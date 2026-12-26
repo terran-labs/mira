@@ -93,6 +93,8 @@ export interface FlashSwitches {
   airVolume0: boolean
   /** Procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762). */
   pbrRocks0: boolean
+  /** Physical heightfield cell spacing override for this visit (2 m or 4 m, #1352). */
+  gridStep: 2 | 4 | null
   /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
   capture: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
@@ -123,6 +125,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
   const q = new URLSearchParams(search)
   const post = q.get('post')
   const shadowMap = q.get('shadowMap')
+  const gridStep = q.get('gridStep')
   return {
     blank: on(q, 'blank'),
     shadows0: on(q, 'shadows', '0'),
@@ -153,6 +156,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     shadowEvery2: on(q, 'shadowUpdate', '2'),
     airVolume0: on(q, 'airVolume', '0'),
     pbrRocks0: on(q, 'pbrRocks', '0'),
+    gridStep: gridStep === '2' ? 2 : gridStep === '4' ? 4 : null,
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
     meet: q.get('meet') || undefined,
@@ -202,6 +206,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.shadowEvery2) out.push('shadowUpdate=2')
   if (s.airVolume0) out.push('airVolume=0')
   if (s.pbrRocks0) out.push('pbrRocks=0')
+  if (s.gridStep) out.push('gridStep=' + s.gridStep)
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.meet !== undefined) out.push('meet=' + s.meet)

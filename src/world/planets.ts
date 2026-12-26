@@ -13,6 +13,9 @@ import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
+import { terrainGridStep } from '../../shared/previewParams'
+import { deviceClassSync } from '../core/device'
+import { flashSwitches } from '../core/flashSwitches'
 import { noteNewerWorld } from '../core/newerLink'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
@@ -21,7 +24,7 @@ export * from './planetRecipes'
 // Imported for their side effect: they register the sliders the recipes set.
 import './sky/skyParams'
 import './curve'
-import { KIND_ALPINE } from './terrain/settings'
+import { KIND_ALPINE, recommendedGridStep } from './terrain/settings'
 import './weather/fog'
 import './weather/fogMap'
 import './weather/params'
@@ -32,9 +35,9 @@ import '../fx/params'
 import '../../shared/obsidianFloraParams'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
-// Space bases reset with the recipe: a saved world that has them off must not pass that on to the
-// next world picked in the same visit (#542).
-const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases']
+// Space bases and heightfield spacing reset with the recipe: a previous world must not leak them
+// onto the next world picked in the same visit (#542, #1352).
+const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases', terrainGridStep.def.id]
 const ALPINE_SIERRA_REVISION = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
 /** Use the previous biome when selecting a recipe, including after relief slider edits. */
 export function hasAlpineWorldSettings(): boolean {
@@ -106,6 +109,17 @@ export function applyPlanet(
   Object.assign(values, recipe.values)
   const sierra = options.fresh && recipe.id === 'alpine'
   if (sierra) Object.assign(values, freshAlpineSettings())
+  if (options.fresh) {
+    const targetPlanetSize = Number(values['terrain.planetSize'] ?? params.get('terrain.planetSize')?.value ?? 1)
+    values[terrainGridStep.def.id] = recommendedGridStep({
+      override: flashSwitches.gridStep,
+      deviceClass: deviceClassSync(),
+      qualityLevel: Number(params.get('gfx.quality')?.value ?? 3),
+      planetSize: targetPlanetSize,
+    })
+  } else if (flashSwitches.gridStep !== null) {
+    values[terrainGridStep.def.id] = flashSwitches.gridStep
+  }
   if ((!sierra || ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] === undefined)
       && options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)) {
     values['sun.timeOfDay'] = wrapHour(options.timeOfDay)

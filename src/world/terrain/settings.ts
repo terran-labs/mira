@@ -5,8 +5,9 @@
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
-  riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
+  riverSeating, terrainCaves, terrainGridStep, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
+import type { DeviceClass } from '../../../shared/device'
 import { floraLivingArrival } from '../../../shared/livingArrivalParams'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
@@ -253,6 +254,8 @@ export interface TerrainSettings {
   isles: number
   /** The tile as a power of two: 1024 × 2^planetSize metres (0, 1, 2 are 1, 2, 4 km). */
   planetSize: number
+  /** Physical heightfield cell spacing in metres: 4 standard (513x513 at 2 km), 2 high detail (1025x1025 at 2 km). */
+  gridStep?: number
   /** 0..1 share of the land in forest. */
   treeCover: number
   /** 1 when rivers ford the roads and reach the sea (water worlds only). */
@@ -308,6 +311,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   landforms: terrainLandforms,
   isles: terrainIsles,
   planetSize: terrainPlanetSize,
+  gridStep: terrainGridStep,
   treeCover: terrainTreeCover,
   fords: terrainFords,
   hillRoads: terrainHillRoads,
@@ -350,6 +354,53 @@ export function isLandlocked(settings: Pick<TerrainSettings, 'landlocked' | 'kin
   return Number(settings.landlocked) > 0 || (settings.kind === KIND_ALPINE && alpineRevision(settings) >= 2)
 }
 
+/** Validated physical heightfield spacing in metres (`2` or `4`). Omitted / saved worlds stay at `4`. */
+export function terrainCellStep(settings?: Pick<TerrainSettings, 'gridStep'>): 2 | 4 {
+  const raw = Number(settings?.gridStep ?? 4)
+  return Number.isFinite(raw) && Math.round(raw) <= 2 ? 2 : 4
+}
+
+export interface GridStepTierInput {
+  /** Explicit URL/field switch override (`?gridStep=2` or `?gridStep=4`). Wins over automatic tiering. */
+  override?: 2 | 4 | null
+  deviceClass?: DeviceClass
+  /** Quality level `0..5` (3 = High, 4 = Cinematic, 5 = Ultra). */
+  qualityLevel?: number
+  /** `navigator.deviceMemory` in GiB when exposed by the browser. */
+  deviceMemory?: number
+  /** `navigator.hardwareConcurrency` fallback when `deviceMemory` is unavailable (Safari/Firefox). */
+  hardwareConcurrency?: number
+  /** `terrain.planetSize` exponent (`<= 1` is `<= 2048 m`; 4 km worlds stay at 4 m unless forced). */
+  planetSize?: number
+  /** True only in a real browser environment so Node/unit tests default deterministically to 4 m. */
+  hasBrowser?: boolean
+}
+
+/**
+ * Tiered physical heightfield cell spacing for freshly created worlds (#1352 Phase 4).
+ *
+ * - Explicit `?gridStep=2` / `?gridStep=4` overrides always win.
+ * - Phones, tablets, low-RAM devices (< 8 GiB), Minimal/Low/Medium quality, and 4 km tiles stay at 4 m.
+ * - High-RAM Desktop at High, Cinematic, or Ultra (<= 2048 m tile) is eligible for 2 m.
+ * - Existing saved worlds and sparse world links never call this and stay bit-identical at 4 m.
+ */
+export function recommendedGridStep(input: GridStepTierInput = {}): 2 | 4 {
+  if (input.override === 2 || input.override === 4) return input.override
+  const hasBrowser = input.hasBrowser ?? (typeof window !== 'undefined' && typeof navigator !== 'undefined')
+  if (!hasBrowser) return 4
+  if (input.deviceClass !== 'desktop') return 4
+  const level = Number(input.qualityLevel ?? 0)
+  if (!Number.isFinite(level) || level < 3) return 4
+  const planetSize = Number(input.planetSize ?? 1)
+  if (!Number.isFinite(planetSize) || planetSize > 1.001) return 4
+  const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }) : undefined
+  const mem = input.deviceMemory !== undefined ? input.deviceMemory : nav?.deviceMemory
+  if (typeof mem === 'number' && Number.isFinite(mem)) return mem >= 8 ? 2 : 4
+  const cores = input.hardwareConcurrency !== undefined ? input.hardwareConcurrency : nav?.hardwareConcurrency
+  if (typeof cores === 'number' && Number.isFinite(cores)) return cores >= 8 ? 2 : 4
+  return 4
+}
+
 export function defaultTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.def.default,
@@ -389,6 +440,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     landforms: terrainLandforms.def.default,
     isles: terrainIsles.def.default,
     planetSize: terrainPlanetSize.def.default,
+    gridStep: terrainGridStep.def.default,
     treeCover: terrainTreeCover.def.default,
     fords: terrainFords.def.default,
     hillRoads: terrainHillRoads.def.default,
@@ -437,6 +489,7 @@ export function currentTerrainSettings(): TerrainSettings {
     landforms: terrainLandforms.value,
     isles: terrainIsles.value,
     planetSize: terrainPlanetSize.value,
+    gridStep: terrainGridStep.value,
     treeCover: terrainTreeCover.value,
     fords: terrainFords.value,
     hillRoads: terrainHillRoads.value,

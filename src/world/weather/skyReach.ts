@@ -163,7 +163,8 @@ function begun(data: SkyLand): WideSky {
   let wide = begunAlready(data)
   if (!wide) {
     const size = (data.resolution - 1) * data.cell, { sea, curve } = inForce()
-    wide = { size, near: SKY_NEAR_CELLS * data.cell, bend: skyBend(size, curve), sea, ground: skyGround(data), share: new Float32Array(SKY_CELLS * SKY_CELLS), done: 0, ordinary: 1 }
+    const near = Math.max(SKY_NEAR_CELLS * data.cell, SKY_NEAR_CELLS * 4)
+    wide = { size, near, bend: skyBend(size, curve), sea, ground: skyGround(data), share: new Float32Array(SKY_CELLS * SKY_CELLS), done: 0, ordinary: 1 }
     WIDE.set(data.heights, wide)
   }
   return wide
