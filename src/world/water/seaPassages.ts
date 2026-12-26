@@ -35,20 +35,19 @@ export function* chartPassages(data: TerrainData, plan: WhaleSharkPlan): Generat
   for (const family of plan.families) {
     const length = Math.max(...family.members.map(m => m.length))
     const width = Math.max(...family.members.map(m => Math.abs(m.slotX))) + length
-    // Two crescent tails can pass one above the other in transit. At
-    // a shared vent the adults and young circle on separate rings, and
-    // another family can be crossing both rings at once. Reserve the
-    // extra tiers only near stops, not along the entire migration.
-    const margin = length * .65
+    // A layer has room for both tips of a swept tail and its pitch.
+    // Two families can meet along a route. At a shared vent the adults
+    // and young circle on separate rings below a passing family.
+    const layer = length * .65
     for (const leg of family.legs) {
       if (leg.kind === 'linger') {
-        stamp(leg.x, leg.z, width + leg.ringR * 2, plan.sea - leg.y + 3 * margin)
+        stamp(leg.x, leg.z, width + leg.ringR * 2, plan.sea - leg.y + 3 * layer)
         continue
       }
       for (let k = 1; k < leg.cum.length; k++) {
         const count = Math.ceil((leg.cum[k] - leg.cum[k - 1]) / (cell / 2))
         const x = leg.path[2 * k - 2], z = leg.path[2 * k - 1]
-        const d = plan.sea - Math.min(leg.pathY[k - 1], leg.pathY[k]) + margin
+        const d = plan.sea - Math.min(leg.pathY[k - 1], leg.pathY[k]) + 2 * layer
         for (let a = 0; a <= count; a++) {
           const f = a / Math.max(1, count)
           stamp(x + f * (leg.path[2 * k] - x), z + f * (leg.path[2 * k + 1] - z), width + cell / 4, d)

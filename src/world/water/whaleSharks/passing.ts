@@ -18,6 +18,10 @@ interface Chart {
   samples: Map<number, Sounding>
   dives: Map<number, Float64Array>
 }
+// The plan checks every second. A heavy swimmer changes its slope over
+// several seconds, even when many neighbours pass in the same instant.
+const KNOT = 3
+const EASE = 10
 const charts = new WeakMap<WhaleSharkPlan, Chart>()
 
 // Distances from the middle, half-width, height above and below, all in
@@ -92,17 +96,16 @@ function dive(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample): Fl
     surface[i] = Math.min(0, p.y - (plan.sea - 1 - .12 * length))
     limit[i] = Infinity
   }
-  // Hold the crossing for two seconds on either side, then ease back over
-  // twelve. A young animal can be passing several adults at a shared
-  // stop. Start early enough for the last swimmer to descend gradually.
+  // Keep full clearance through the nearest two knots and ease toward
+  // it on both sides. A young animal can pass several adults at a stop.
   const requests: { upper: number; required: number; weight: number }[][] = []
-  for (let d = -13; d <= 13; d++) {
-    const u = Math.min(1, (14 - Math.abs(d)) / 12)
+  for (let d = 1 - KNOT - EASE; d < KNOT + EASE; d++) {
+    const u = Math.min(1, (KNOT + EASE - Math.abs(d)) / EASE)
     const w = u * u * (3 - 2 * u)
     const here = sounding(plan, chart, t + d, sample)
     // The whole spline span must fit over a shelf. Start levelling off
     // before a shallower cell instead of clipping a dive at its boundary.
-    if (Math.abs(d) <= 3) for (let i = 0; i < bodies.length; i++) {
+    if (Math.abs(d) <= 2 * KNOT) for (let i = 0; i < bodies.length; i++) {
       const space = bodies[i].p.y - here.bodies[i].bed
       limit[i] = Math.min(limit[i], Math.max(0, space - .25))
     }
@@ -145,17 +148,9 @@ export function passingDepth(plan: WhaleSharkPlan, fi: number, mi: number, t: nu
     const index = plan.families.map(f => { const first = n; n += f.members.length; return first })
     charts.set(plan, chart = { index, samples: new Map(), dives: new Map() })
   }
-  const i = chart.index[fi] + mi, k = Math.floor(t), u = t - k, v = 1 - u
-  // Average each knot with its neighbours. This also eases a third
-  // swimmer down when the two above are already passing each other.
-  let prev = dive(plan, chart, k - 2, sample)[i], cur = dive(plan, chart, k - 1, sample)[i]
-  let sum = 0
-  for (let j = 0; j < 4; j++) {
-    const next = dive(plan, chart, k + j, sample)[i]
-    const w = j === 0 ? v ** 3 : j === 1 ? 4 - 6 * u * u + 3 * u ** 3 : j === 2 ? 4 - 6 * v * v + 3 * v ** 3 : u ** 3
-    sum += w * (prev + cur + next)
-    prev = cur
-    cur = next
-  }
-  return sum / 18
+  const i = chart.index[fi] + mi, k = KNOT * Math.floor(t / KNOT), u = (t - k) / KNOT, v = 1 - u
+  return (v ** 3 * dive(plan, chart, k - KNOT, sample)[i]
+    + (4 - 6 * u * u + 3 * u ** 3) * dive(plan, chart, k, sample)[i]
+    + (4 - 6 * v * v + 3 * v ** 3) * dive(plan, chart, k + KNOT, sample)[i]
+    + u ** 3 * dive(plan, chart, k + 2 * KNOT, sample)[i]) / 6
 }
