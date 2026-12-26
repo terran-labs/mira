@@ -16,7 +16,7 @@ import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { clearance, footprints, gather, makeRoom } from './traffic'
-import { court } from './court'
+import { court, courtMaterials } from './court'
 import { period, play, scatter, schedule } from './games'
 import { desert, territories, type Site } from './habitat'
 import { basilisk, morphs, scales } from './model'
@@ -24,7 +24,7 @@ import { attention, newPose, stand, visit, watch, type Strike } from './motion'
 
 function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,{update:(seconds:number)=>void;dispose:()=>void}> {
   const {game,sampler,data:{size}}=ctx
-  const sites=[...territories(ctx)]
+  const sites=yield* territories(ctx)
   if (!sites.length) return { update(){},dispose(){} }
   yield
   const mobile=resolvedQualityProfile()==='mobile'
@@ -32,6 +32,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const drawn=ctx.drawnGround?.heightAt ?? ground
   const top=joint(game.scene,'Desert Lizards')
   const batch=new FaunaBatch(), palette=scales(mobile)
+  const materials=courtMaterials(mobile)
   const coat={batch,palette,mobile,random:randomStream(ctx.data.seed)}
   const drop:(()=>void)[]=[]
   let disposed=false
@@ -41,12 +42,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     for (const fn of drop) fn()
     batch.dispose()
     palette.dispose()
+    materials.dispose()
     top.removeFromParent()
     top.clear()
   }
   made.drop=dispose
   function group(site:Site) {
-    const arena=court(top,site,drawn,mobile,ctx.drawnGround)
+    const arena=court(top,site,drawn,mobile,materials,ctx.drawnGround)
     drop.push(arena.dispose)
     const animals=Array.from({length:4},(_,i)=>{
       const root=joint(top,'Desert lizard '+i)
@@ -155,7 +157,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   function* warm() {
     if (disposed) return
     yield* batch.warmMeshes(game.camera)
-    yield* groups[0].arena.warm()
+    for (const g of groups) yield* g.arena.warm()
     yield* guards.warm()
   }
   const cover={precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){}}

@@ -16,7 +16,7 @@ import type { Game } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { matchbook, play, scatter, schedule, toss, winner } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
-import { newPose, stand, visit, watch } from '../../src/world/creatures/drylandFauna/lizards/motion'
+import { lap, track, newPose, stand, visit, watch } from '../../src/world/creatures/drylandFauna/lizards/motion'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
@@ -28,17 +28,45 @@ const games=schedule(5)
 const site={x:0,y:1,z:0,dx:1,dz:0,seed:5,shore:true}
 
 describe('Desert lizards',()=>{
+  it.each([558900,856324,540219])('finds both kinds of court on Desert seed %i',seed=>{
+    const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
+    const search=territories({data,sampler,stillWater,liquidHeightAt:stillWater})
+    let maxMs=0, slices=0
+    for (;;) {
+      const start=performance.now(), step=search.next()
+      maxMs=Math.max(maxMs,performance.now()-start)
+      slices++
+      if (!step.done) continue
+      const pad=data.layout.spawns[0]
+      const sites=step.value.map(home=>{
+        let wet=0
+        for (let j=0;j<1000;j++) {
+          const a=track(lap*j/1000), p=world(home,a.u,a.v)
+          if (sampler.heightAt(p.x,p.z)<=stillWater(p.x,p.z)) wet++
+        }
+        return {x:home.x,z:home.z,metres:Math.hypot(home.x-pad.x,home.z-pad.z),wet:wet/1000}
+      })
+      console.info('Court survey',JSON.stringify({seed,maxMs,slices,sites}))
+      expect(sites).toHaveLength(2)
+      expect(sites[0].wet).toBeGreaterThan(0)
+      expect(sites[1].wet).toBe(0)
+      break
+    }
+  })
+
   it.each([1,2])('plans both habitats and keeps the feet and tail above water on profile %i',profile=>{
     const settings=settingsForRecipe(PLANETS.find(p=>p.id==='desert')!)
     const data=sharedTerrain(856324,settings), sampler=new HeightSampler(data)
-    const ctx={data,sampler,...faunaGround(sampler,0),liquidHeightAt:()=>0}
-    const sites=[...territories(ctx)]
+    const {stillWater}=faunaGround(sampler,0)
+    const ctx={data,sampler,stillWater,liquidHeightAt:stillWater}
+    const sites=drain(territories(ctx))
     expect(sites.map(s=>s.shore)).toEqual([true,false])
-    expect([...territories(ctx)]).toEqual(sites)
+    expect(drain(territories(ctx))).toEqual(sites)
     for (const look of [2,4,6]) {
       const other={...data,settings:{...settings,look}}
       expect(LIZARDS.matches(other)).toBe(false)
-      expect([...territories({...ctx,data:other})]).toEqual([])
+      expect(drain(territories({...ctx,data:other}))).toEqual([])
     }
     const before=wildlifeSourceCount(), scene=new T.Scene(), camera=new T.PerspectiveCamera()
     camera.position.set(sites[0].x,sites[0].y+1,sites[0].z)
@@ -52,6 +80,11 @@ describe('Desert lizards',()=>{
       scene.updateMatrixWorld(true)
       const top=scene.getObjectByName('Desert Lizards')!
       console.info('Triangles per lizard',top.userData.fauna.batch.triangles.map((n:number)=>n/8))
+      const courts=top.userData.fauna.groups.map((g:{arena:{warm:()=>Generator<T.Mesh>}})=>[...g.arena.warm()])
+      for (const [index,mesh] of courts[0].entries()) {
+        expect(mesh.material).toBe(courts[1][index].material)
+        if (mesh instanceof T.InstancedMesh) expect(mesh.instanceColor).toBeTruthy()
+      }
       const { animals }=top.userData.fauna.groups[0]
       const {root,rig}=animals[0]
       wildlifeHorn(sites[0])
@@ -82,13 +115,14 @@ describe('Desert lizards',()=>{
     expect(scene.children).toHaveLength(0)
   })
 
-  it.each([MiraBuggy,Omega])('never overlaps or pushes a parked %s over a whole game cycle',async Vehicle=>{
+  it.each([['Buggy',MiraBuggy],['Omega',Omega]] as const)('never overlaps or pushes a parked %s over a whole game cycle',async (_,Vehicle)=>{
     await initPhysics()
     const bed=harness(), car=new Vehicle(bed.game,bed.terrain,new T.Vector3(0,1,0),0)
     const plan=car.standingPlan()
     const data=sharedTerrain(856324,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data)
-    const ctx={data,sampler,...faunaGround(sampler,0),liquidHeightAt:()=>0}
+    const {stillWater}=faunaGround(sampler,0)
+    const ctx={data,sampler,stillWater,liquidHeightAt:stillWater}
     const scene=new T.Scene(), camera=new T.PerspectiveCamera()
     let clock=0, bounces=0
     setDayClock(()=>clock)
@@ -100,12 +134,12 @@ describe('Desert lizards',()=>{
       let edge=0
       while(edge<22) {
         const q=world(bank,edge,0)
-        if(sampler.heightAt(q.x,q.z)<=0) break
+        if(sampler.heightAt(q.x,q.z)<=ctx.stillWater(q.x,q.z)) break
         edge+=.1
       }
       for(const [u,v,heading] of [[10,3.6,.4],[0,0,1.1],[edge,0,-.74]]) {
         const q=world(bank,u,v)
-        const parked={id:1,...plan,...q,heading,y:Math.max(0,sampler.heightAt(q.x,q.z))+.7}
+        const parked={id:1,...plan,...q,heading,y:Math.max(ctx.stillWater(q.x,q.z),sampler.heightAt(q.x,q.z))+.7}
         setWorldVehicles(()=>[parked])
         camera.position.set(q.x,parked.y+2,q.z+4)
         const c=Math.cos(heading),s=Math.sin(heading)

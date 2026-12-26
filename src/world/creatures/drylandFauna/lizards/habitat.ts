@@ -27,15 +27,16 @@ type Habitat = Pick<WorldFaunaContext,'data'|'sampler'|'clear'|'bare'|'stillWate
 
 export function* territories(ctx: Habitat) {
   const { data, sampler } = ctx
-  if (!desert(data)) return
+  const sites:Site[]=[]
+  if (!desert(data)) return sites
   const pad = data.layout.spawns[0]
-  if (!pad) return
+  if (!pad) return sites
   const { seed, size, lava } = data
   const water = ctx.stillWater ?? ctx.liquidHeightAt
   const clear = ctx.bare ?? ctx.clear
   const height = (x: number,z: number) => sampler.heightAt(x,z)
   const dry = (x: number,z: number) => height(x,z) > water(x,z)
-  function siteAt(x: number,z: number,dx: number,dz: number,shore: boolean) {
+  function* siteAt(x: number,z: number,dx: number,dz: number,shore: boolean) {
     if (Math.max(Math.abs(x),Math.abs(z)) > size/2-28 || !dry(x,z)) return
     if (data.spaceBases?.some(b => Math.hypot(b.x-x,b.z-z)<b.footprintRadius+25)) return
     const y = height(x,z)
@@ -48,6 +49,7 @@ export function* territories(ctx: Habitat) {
     }
     let wet = 0, last = y
     for (let i=0;i<=96;i++) {
+      if (i%16===0) yield
       const {u,v} = circuit(i*Math.PI/48), p = world(site,u,v)
       const floor = height(p.x,p.z), w = water(p.x,p.z)
       const h = Math.max(floor,w)
@@ -66,6 +68,7 @@ export function* territories(ctx: Habitat) {
     search: for (const center of from) {
       const inland = 'radius' in center
       for (let i=0;i<80;i++) {
+        yield
         const a = i*2.399963 + (seed%137)
         let dx = Math.cos(a), dz = Math.sin(a)
         let x = center.x, z = center.z
@@ -76,6 +79,7 @@ export function* territories(ctx: Habitat) {
             if (dry(x,z) || !dry(x+dx*hi,z+dz*hi)) continue
           } else {
             for (hi=24;hi<size*.6;hi+=24) {
+              if (hi%384===0) yield
               if (!dry(x+dx*hi,z+dz*hi)) break
               lo = hi
             }
@@ -90,10 +94,12 @@ export function* territories(ctx: Habitat) {
           if (inland) { dx=-dx; dz=-dz }
         }
         for (const d of shore ? [-7,-11,-15] : [36,58,83,118]) {
-          const site = siteAt(x+d*dx,z+d*dz,dx,dz,shore)
-          if (site) { yield site; break search }
+          yield
+          const site = yield* siteAt(x+d*dx,z+d*dz,dx,dz,shore)
+          if (site) { sites.push(site); break search }
         }
       }
     }
   }
+  return sites
 }

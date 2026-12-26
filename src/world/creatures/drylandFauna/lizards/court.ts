@@ -8,9 +8,15 @@ import { square, toss, type Match } from './games'
 const jade=0x12c1a1, coral=0xf76026, quartz=0xffedae, basalt=0x2a2234
 const sides=[-1,1]
 
+export function courtMaterials(mobile:boolean) {
+  const sand=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1}),mobile)
+  const stone=scenery(new T.MeshStandardNodeMaterial({roughness:.92}),mobile)
+  return {sand,stone,dispose(){ sand.dispose(); stone.dispose() }}
+}
+
 /** The courts share three draws. A low ridge on each side of a
  * darker trench makes a scratch legible even in overhead sun. */
-export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean, drawn?:WorldFaunaContext['drawnGround']) {
+export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materials:ReturnType<typeof courtMaterials>,drawn?:WorldFaunaContext['drawnGround']) {
   const group=joint(top,'Lizard Games')
   const field=joint(group,'Sand court',site.x,0,site.z)
   field.rotation.y=-Math.atan2(site.dz,site.dx)
@@ -53,8 +59,8 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean, drawn?
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  const grooves=new T.Mesh(geometry,scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1}),mobile))
-  const stone=scenery(new T.MeshStandardNodeMaterial({ roughness:.36 }),mobile)
+  const grooves=new T.Mesh(geometry,materials.sand)
+  const stone=materials.stone
   const pebbles=new T.InstancedMesh(new T.SphereGeometry(1,16,10),stone,64)
   // Pierced, rounded sandstone slabs. The high ends face outwards.
   const slab=new T.Shape()
@@ -73,6 +79,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean, drawn?
   const rims=new T.InstancedMesh(new T.TorusGeometry(1,.055,5,26,5.48).rotateX(-Math.PI/2),stone,24)
   const impacts=Array.from({length:12},()=>({x:0,y:0,z:0,time:-Infinity}))
   let cursor=0
+  rims.setColorAt(0,tint.set(0xbaf6ff))
   rims.frustumCulled=false
   rims.visible=false
   top.add(rims)
@@ -211,12 +218,11 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean, drawn?
     pebbles.instanceMatrix.needsUpdate=true
     pebbles.instanceColor!.needsUpdate=true
   }
-  function* warm() { yield* meshes }
+  function* warm() { yield* meshes; yield rims }
   function dispose() {
     for (const mesh of meshes) mesh.geometry.dispose()
     rims.removeFromParent(); rims.geometry.dispose(); rims.dispose()
     boards.dispose(); pebbles.dispose()
-    grooves.material.dispose(); stone.dispose()
     group.removeFromParent()
   }
   return { group,draw,warm,dispose,strike,foam }
