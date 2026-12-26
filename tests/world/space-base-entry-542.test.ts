@@ -23,6 +23,7 @@ import { wrapDistance } from '../../shared/wrap'
 import { cleanRecipeId } from '../../shared/recipes'
 import { createNavigator } from '../../src/bots/nav/grid'
 import { GROUND, terrainOf } from '../bots/nav/fixtures'
+import { checkBaseRoutes } from './spaceBaseRoutes'
 
 beforeAll(initPhysics)
 
@@ -223,12 +224,19 @@ it.each(lobbyOrbitPlanets())('sets a full room down together, on level clear gro
   } finally { bases.dispose(); world.free() }
 }, 15000)
 
+// Mire paved the very lane picked for the pad. Include the merged Obsidian recipe
+// here and reuse the other worlds below to check every planet without rebuilding it.
+it.each(['swamp', 'obsidian'])('keeps the arrival off roads and elevated routes connected on %s 886002 (#1379)', id => {
+  checkBaseRoutes(generateTerrain(886002, settingsForRecipe(planetById(id)!)))
+})
+
 // #1119: only the landing was asked for a clear view. The second to join public Ice faced a column ten metres away.
 const FRIENDS = 8
 const views = lobbyOrbitPlanets().flatMap(recipe => [[recipe, canonicalSeed(cleanRecipeId(recipe.id)!)], [recipe, 7]] as const)
   .concat(([['ares', 102488], ['badlands', 45190]] as const).map(([id, seed]) => [planetById(id)!, seed] as const))
 it.each(views)('gives the first friends who join as clear a view as the first arrival: $0.label, seed $1', (recipe, seed) => {
   const data = generateTerrain(seed, settingsForRecipe(recipe)), sampler = new HeightSampler(data)
+  checkBaseRoutes(data)
   const { x: px, z: pz, heading } = materializationPointOf(sampler), places = arrivalPlacesOf(sampler)
   if (!places) throw Error('Not entered at its base')
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), bases = new SpaceBaseSystem(new Scene(), world, sampler)

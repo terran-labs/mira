@@ -802,6 +802,33 @@ function emitRibbon(
     m.addQuad('shell', lB0, lT0, lT1, lB1, true)
     m.addQuad('shell', rT0, rB0, rB1, rT1, true)
 
+    // A launch has no receiving deck. Mark the last three panels on their actual
+    // slope and close the exposed end with a light visible from the ground (#1379).
+    if (openTip && !m.clearanceOnly && i >= count - 3) {
+      const stripe = (role: ArchMaterialRole, start: number, depth: number, lift: number) => {
+        const at = (side: number, t: number): V3 => [
+          p0[0] + (p1[0] - p0[0]) * t + side * (rT1[0] - p1[0]),
+          p0[1] + (p1[1] - p0[1]) * t + lift,
+          p0[2] + (p1[2] - p0[2]) * t + side * (rT1[2] - p1[2]),
+        ]
+        const tip = start + 0.49
+        for (const side of [-0.77, 0.77]) {
+          const wing = at(side, start), nose = at(0, tip)
+          const back = at(side, start + depth), front = at(0, tip + depth)
+          if (side < 0) m.addQuad(role, wing, nose, front, back)
+          else m.addQuad(role, nose, wing, back, front)
+        }
+      }
+      stripe('trim', 0.06, 0.36, 0.025)
+      if (lod <= 1) stripe('glow', 0.17, 0.14, 0.045)
+      if (i === count - 1) {
+        m.addQuad('trim', lB1, lT1, rT1, rB1)
+        m.addBeam('glow', lT1, rT1, 0.18, false)
+        m.addBeam('glow', lT0, lT1, 0.18, false)
+        m.addBeam('glow', rT0, rT1, 0.18, false)
+      }
+    }
+
     // Keep the fitted footprint through a join where the deck replaces the ribbon top.
     // The donor approach still defines the opening in the recipient's guard.
     m.addGuardApproach(i, road.approach[i])
