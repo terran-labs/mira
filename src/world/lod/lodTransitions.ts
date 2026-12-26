@@ -41,7 +41,7 @@ export const lodHysteresis = defineParam({
  * Here and not with the plants, whose code loads after the saved settings have been read.
  */
 export const fireFarDots = defineParam({
-  id: 'fire.farDots', label: "Detail of Fire's distant plants, dots across", group: 'Graphics', scope: 'client',
+  id: 'fire.farDots', label: 'Detail of volcanic distant plants, dots across', group: 'Graphics', scope: 'client',
   default: 80, min: 48, max: 80, step: 32, choices: [48, 80], deferred: true,
 })
 
