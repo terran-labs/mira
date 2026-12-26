@@ -19,7 +19,7 @@ import { sharedTerrain } from './sharedTerrain'
 // reach farther than its farthest contributor. For a close call use the
 // shader's actual weights so empty corners of a box never fail the test.
 function silhouette(meshes: THREE.SkinnedMesh[]) {
-  const boxes = new Map<THREE.Object3D, THREE.Box3>()
+  const boxes = new Map<THREE.Object3D, { box: THREE.Box3; points: number[] }>()
   const point = new THREE.Vector3(), world = new THREE.Matrix4()
   for (const mesh of meshes) {
     const { position, skinWeight, skinIndex } = mesh.geometry.attributes
@@ -27,16 +27,19 @@ function silhouette(meshes: THREE.SkinnedMesh[]) {
     for (let i = 0; i < position.count; i++) for (let j = 0; j < 4; j++) {
       if (!skinWeight.getComponent(i, j)) continue
       const k = skinIndex.getComponent(i, j), bone = bones[k]
-      if (!boxes.has(bone)) boxes.set(bone, new THREE.Box3())
-      boxes.get(bone)!.expandByPoint(point.fromBufferAttribute(position, i).applyMatrix4(boneInverses[k]))
+      if (!boxes.has(bone)) boxes.set(bone, { box: new THREE.Box3(), points: [] })
+      const { box, points } = boxes.get(bone)!
+      point.fromBufferAttribute(position, i).applyMatrix4(boneInverses[k])
+      box.expandByPoint(point)
+      points.push(point.x, point.y, point.z)
     }
   }
-  const parts = [...boxes].map(([bone, box]) => ({
-    bone, c: box.getCenter(new THREE.Vector3()), r: box.getSize(new THREE.Vector3()).multiplyScalar(.5),
+  const parts = [...boxes].map(([bone, { box, points }]) => ({
+    bone, points: new Float64Array(points), c: box.getCenter(new THREE.Vector3()), r: box.getSize(new THREE.Vector3()).multiplyScalar(.5),
   }))
-  return (x: number, z: number, exact: boolean) => {
+  return (x: number, z: number, detail: number) => {
     let far = -Infinity
-    if (exact) {
+    if (detail === 2) {
       for (const mesh of meshes) {
         const place = skinPlacer(mesh, world)
         for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
@@ -44,11 +47,16 @@ function silhouette(meshes: THREE.SkinnedMesh[]) {
           far = Math.max(far, point.x * x + point.z * z)
         }
       }
-    } else for (const { bone, c, r } of parts) {
+    } else for (const { bone, c, r, points } of parts) {
       const e = bone.matrixWorld.elements
       const u = e[0]*x + e[2]*z, v = e[4]*x + e[6]*z, w = e[8]*x + e[10]*z
-      far = Math.max(far, e[12]*x + e[14]*z + u*c.x + v*c.y + w*c.z +
-        Math.abs(u)*r.x + Math.abs(v)*r.y + Math.abs(w)*r.z)
+      const origin = e[12]*x + e[14]*z
+      const bound = origin + u*c.x + v*c.y + w*c.z + Math.abs(u)*r.x + Math.abs(v)*r.y + Math.abs(w)*r.z
+      if (bound <= far) continue
+      if (!detail) { far = bound; continue }
+      for (let k = 0; k < points.length; k += 3) {
+        far = Math.max(far, origin + u*points[k] + v*points[k+1] + w*points[k+2])
+      }
     }
     return far
   }
@@ -109,10 +117,11 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
         const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz)
         const x = dx / d, z = dz / d
         // A separating plane covers every triangle, including the hair tips.
-        let gap = -support[j](-x, -z, false) - support[i](x, z, false)
+        let gap = -support[j](-x, -z, 0) - support[i](x, z, 0)
+        if (gap < .05) gap = -support[j](-x, -z, 1) - support[i](x, z, 1)
         if (gap < .05) {
           refined++
-          gap = -support[j](-x, -z, true) - support[i](x, z, true)
+          gap = -support[j](-x, -z, 2) - support[i](x, z, 2)
         }
         if (gap < minimum) worst = `${i} and ${j} at ${t}, centres ${d}`
         minimum = Math.min(minimum, gap)
