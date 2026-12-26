@@ -4,6 +4,8 @@ import { params } from '../../../shared/params'
 import { sunDayLength, sunNightShare } from '../sky/dayParams'
 import { wrapDelta } from '../../../shared/wrap'
 import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
+import type { Hall } from '../creatures/glacialFauna/yetiHallWalk'
+import type { ResidentPlans } from '../creatures/glacialFauna/residents'
 import type { CreatureMember, CreaturePath } from '../creatures/plan'
 import { newCreaturePose, pathSeat, walkPose } from '../creatures/pose'
 import { coatRadius } from '../creatures/glacialFauna/yetiCrowd'
@@ -153,14 +155,19 @@ function snowAt(ctx: Snow) {
   const phases = glacialFieldPhases(seed)
   const normal = new THREE.Vector3()
   const minY = 1 / Math.hypot(1, YETI_MAX_SLOPE)
-  return (x: number, z: number) => {
-    if (ctx.sampler.heightAt(x, z) <= ctx.liquidHeightAt(x, z) || ctx.sampler.normalAt(x, z, normal).y < minY) return false
+  return (x: number, z: number, access?: Hall) => {
+    // Only visiting walkers use the cut apron. The outdoor heightfield
+    // continues over the aisle, where their soles are on the floor below.
+    if (access?.inside(x, z)) return false
+    const y = ctx.sampler.heightAt(x, z)
+    if (access && access.floorAt(x, z) < y) return false
+    if (y <= ctx.liquidHeightAt(x, z) || ctx.sampler.normalAt(x, z, normal).y < minY) return false
     if (sampleGlacialField(x, z, size, phases) < .5) return false
     return !glacialFissure(x, z, size, phases)
   }
 }
 
-function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[], keepEmpty = false) {
+function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[], hall?: ResidentPlans['hall'], keepEmpty = false) {
   const trails = foragingTrails(ctx, site, members)
   if (!trails.length && !keepEmpty) return
   const { approach: a, hearth: h } = site
@@ -175,7 +182,7 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
   const ring = Math.max(0, ...seats.map(s => Math.hypot(s.x, s.z))) + 2.5
   const stamped: { x: number; z: number; scale: number }[] = []
   const kept = new Set<Step>()
-  function stamp(step: Step) {
+  function stamp(step: Step, access?: Hall) {
     const r = Math.hypot(step.x, step.z)
     // Beside a parked car the outermost seats shift away from the lane.
     if (r < 1.72 || (r < ring && (step.z < 0 || Math.abs(step.x) > 1.35))) return false
@@ -183,13 +190,14 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
     if (Math.abs(step.x) < 4 && step.z <= shelterFront + .4 && step.z >= shelterBack - .4) return false
     if (sleds.some(s => Math.hypot(step.x - s.across, step.z - s.along) < 1.4 * s.size)) return false
     const dx = Math.cos(step.heading) * step.scale, dz = Math.sin(step.heading) * step.scale
-    // Sample both sides from the heel to the toes before committing a print.
+    // Check the full quad at the entrance so even a corner stays off the sill.
     const onSnow = (u: number, v: number) => {
       const x = step.x + v * dx - u * dz, z = step.z + v * dz + u * dx
-      return snow(h.x + x * a.z + z * a.x, h.z - x * a.x + z * a.z)
+      return snow(h.x + x * a.z + z * a.x, h.z - x * a.x + z * a.z, access)
     }
-    if (!onSnow(0, .15) || !onSnow(-.15, -.09 - step.drag) || !onSnow(.15, -.09 - step.drag) ||
-      !onSnow(-.15, .39) || !onSnow(.15, .39)) return false
+    const edge = access ? .2 : .15, heel = (access ? -.21 : -.09) - step.drag, toe = access ? .42 : .39
+    if (!onSnow(0, .15) || !onSnow(-edge, heel) || !onSnow(edge, heel) ||
+      !onSnow(-edge, toe) || !onSnow(edge, toe)) return false
     const x = step.x + .15 * dx, z = step.z + .15 * dz
     if (stamped.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (.29 * (step.scale + p.scale)) ** 2)) return false
     stamped.push({ x, z, scale: step.scale })
@@ -198,12 +206,15 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
   }
   // Advance to the next clear print on each leg in turn. Never revisit
   // a rejected step or spend the budget twice on a shared footprint.
-  const walks = trails.map(({ steps }) => steps.values())
+  const walks = trails.map(({ steps, member }) => ({
+    steps: steps.values(),
+    access: hall?.trip.active && hall.trip.includes(members.indexOf(member)) ? hall.access : undefined,
+  }))
   while (walks.length && kept.size < printBudget) {
     for (let i = walks.length - 1; i >= 0 && kept.size < printBudget; i--) {
-      const walk = walks[i]
-      let next = walk.next()
-      while (!next.done && !stamp(next.value)) next = walk.next()
+      const { steps, access } = walks[i]
+      let next = steps.next()
+      while (!next.done && !stamp(next.value, access)) next = steps.next()
       if (next.done) walks.splice(i, 1)
     }
   }
@@ -257,11 +268,11 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
 }
 
 export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members: readonly CreatureMember[],
-  webgpu: boolean, warmth?: THREE.Node<'vec3'>, syncCamp?: () => void) {
+  webgpu: boolean, warmth?: THREE.Node<'vec3'>, { syncCamp, hall }: Pick<ResidentPlans, 'syncCamp' | 'hall'> = {}) {
   if (!members.length || ctx.data.settings.look !== LOOK_GLACIAL || !ctx.liquidHeightAt) return
   // A camp may open at a stopped dusk with no outings. Keep the same vertex
   // layout ready for warmup and listen for the clock starting again.
-  let tracks = trackGeometry(ctx, site, members, !!syncCamp)
+  let tracks = trackGeometry(ctx, site, members, hall, !!syncCamp)
   if (!tracks) return
   const mesh = new THREE.Mesh(tracks.geometry, snowIndent(webgpu, warmth))
   mesh.name = 'Yeti foraging trails'
@@ -276,7 +287,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
     if (id !== sunDayLength.def.id && id !== sunNightShare.def.id) return
     if (sunDayLength.value === 0) return
     syncCamp()
-    tracks = trackGeometry(ctx, site, members)
+    tracks = trackGeometry(ctx, site, members, hall)
     if (!tracks) {
       mesh.visible = false
       return

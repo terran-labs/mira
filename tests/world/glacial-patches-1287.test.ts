@@ -9,7 +9,7 @@ import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { GlacialFlora } from '../../src/world/terrain/glacialFlora/GlacialFlora'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { FESTIVE_CAMP_LAYOUT } from '../../src/world/yetiCamp/celebration'
-import { wrapDelta } from '../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../shared/wrap'
 import { glacialFissure } from '../../src/world/flora/glacialFissure'
 import { glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -103,7 +103,10 @@ it.each([526290, 1, 13])('keeps every arrival open and the same plants solid aft
       }
     }
     expect(drawn.length).toBeGreaterThan(0)
-    const positions = new Set(solid.map(p => p.map(Math.fround).join()))
+    // A camera near the seam draws the closest tile copy of each collider.
+    // Plant data and instance matrices each store single precision coordinates.
+    const near = (v: number, eye: number) => Math.fround(nearestImage(Math.fround(v), eye, data.size))
+    const positions = new Set(solid.map(([x, y, z]) => [near(x, h.x), Math.fround(y), near(z, h.z)].join()))
     for (const p of drawn) expect(positions.has(p.join())).toBe(true)
     return { drawn, solid, hearth: h }
   }
