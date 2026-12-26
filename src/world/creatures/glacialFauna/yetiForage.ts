@@ -117,7 +117,10 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
     for (const length of [15, 10, 6]) for (let j = -5; j <= 5; j++) {
       const hx = Math.cos(dir + j*.235), hz = Math.sin(dir + j*.235)
       const x = gate.x + length*hx, z = gate.z + length*hz
-      const score = height(x + 10*hx, z + 10*hz) - height(x,z) - .08*length
+      // A second lookout beside the first one would keep both walkers
+      // in the shared aisle almost to the end of their outings.
+      const spread = Math.min(10, ...chosen.map(r => Math.hypot(x-r.goal.x, z-r.goal.z)))
+      const score = height(x + 10*hx, z + 10*hz) - height(x,z) - .08*length - spread
       views.push({ x, z, hx, hz, score })
     }
     const rank = (a: Goal, b: Goal) => a.score - b.score
@@ -129,8 +132,12 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
       if (d < 3 || dx*Math.cos(dir)+dz*Math.sin(dir) < -.2*d) continue
       // Ease away from the trodden path, bow round the patch and finish
       // facing the leaves. Try either side before giving up this goal.
-      for (const bend of [.14, -.14, .34, -.34, 0]) {
-        const mid = { x: gate.x + .45*dx - bend*dz, z: gate.z + .45*dz + bend*dx }
+      const bends = [.14, -.14, .34, -.34, 0].map(bend => {
+        const x = gate.x + .45*dx - bend*dz, z = gate.z + .45*dz + bend*dx
+        const free = chosen.every(r => misses(r.path, { x, z }, r.radius + radius + 1))
+        return { x, z, free }
+      })
+      for (const mid of bends.sort((a, b) => Number(b.free) - Number(a.free))) {
         const lead = Math.min(3, d*.27)
         const near = { x: x-lead*hx, z: z-lead*hz }
         // On the far side, turn round the outside of the patch first.
@@ -146,7 +153,7 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
         // Decide where to wait after every trail has been drawn. Friends
         // can share the beginning, but each needs the last stretch alone.
         return () => {
-          for (let length = Math.min(d*.68, d-5); length >= 1.5; length -= 1) {
+          for (let length = d-3; length >= 1; length -= .5) {
             const split = path.n - 1 - Math.floor(length/path.ds)
             if (chosen.every(r => r.path === path || separate(path, split, r.path, radius+r.radius)))
               return { back: part(path, 0, split), forage: part(path, split, path.n-1) }
