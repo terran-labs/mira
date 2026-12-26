@@ -42,7 +42,7 @@ function coveredSkin(mesh: THREE.SkinnedMesh, bare: THREE.BufferGeometry, target
   const probes: { vertex: number; panel: number; face: number; weights: THREE.Vector3; sign: number }[] = []
   const point = new V(), hit = new V(), normal = new V(), ray = new THREE.Ray()
   for (const vertex of new Set(bare.index!.array.subarray(0, bare.userData.bodyLocks.start))) {
-    const bone = mesh.skeleton.bones[skinIndex.getX(vertex)]
+    const bone: THREE.Object3D = mesh.skeleton.bones[skinIndex.getX(vertex)]
     const panel = 1 + target.bones.arms.findIndex(a => a.upper === bone || a.lower === bone || a.foot === bone)
     const { axis, triangles, bounds } = panels[panel]
     point.fromBufferAttribute(position, vertex)
@@ -80,7 +80,7 @@ function exposedRoots(mesh: THREE.SkinnedMesh, bare: THREE.BufferGeometry, targe
   const shown = new Set(mesh.geometry.index!.array.subarray(0, mesh.geometry.drawRange.count))
   let missing = 0
   for (let i = start; i < end; i += 3) {
-    const bone = mesh.skeleton.bones[skinIndex.getX(index[i])]
+    const bone: THREE.Object3D = mesh.skeleton.bones[skinIndex.getX(index[i])]
     const arm = target.bones.arms.findIndex(a => a.upper === bone || a.lower === bone || a.foot === bone)
     const { bounds } = panels[arm + 1]
     const y = (position.getY(index[i]) + position.getY(index[i + 1])) / 2
