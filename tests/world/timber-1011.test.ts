@@ -119,6 +119,7 @@ it.each([[1, 30], [1, 16], [.6, 30]])('figs stop the Buggy without launching it 
       const car = new MiraBuggy(h.game, h.terrain, new Vector3(0, 1, from), 0)
       car.isLocal = false
       h.step(car, 40)
+      let touched = false
       const rest = car.body.translation().y
       for (let i = 0; i < 300; i++) {
         car.input.y = throttle
@@ -127,8 +128,12 @@ it.each([[1, 30], [1, 16], [.6, 30]])('figs stop the Buggy without launching it 
         impact = Math.max(impact, -car.body.linvel().z)
         rise = Math.max(rise, p.y - rest)
         upright = Math.min(upright, 1 - 2 * (q.x * q.x + q.z * q.z))
-        closest = Math.min(closest, p.z)
+        touched ||= car.touchingSolid(true)
+        // The trunk line spans the full root spread. A glancing hit can
+        // deflect a Buggy metres outside that span and past the tree.
+        if (Math.abs(p.x) <= site.radius) closest = Math.min(closest, p.z)
       }
+      expect(touched, 'no wood contact at heading ' + k * 30).toBe(true)
     } finally {
       h.world.free()
     }
