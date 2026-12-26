@@ -27,8 +27,8 @@ import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type Plum
 import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
-import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
-import type { CyberThrusterMode } from './Cyber'
+import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, CYBER_THRUSTER_SPEC, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
+import type { ThrusterOut } from '../chassis/ThrusterPack'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
@@ -56,24 +56,15 @@ export function cyberWheelKind(config: number): 'aero' | 'baja' | 'track' {
   return 'aero'
 }
 
-/**
- * Cold-gas thruster outlets on Cyber configs 0..2 (omitted on 6x6 Leviathan),
- * synced to the 4 rear diffuser bells and 4 flush belly VTOL nozzles in cyber-*.glb v4.3.
- */
+type Jets = Pick<ThrusterOut, 'pitch' | 'roll' | 'yaw' | 'boost' | 'belly' | 'retro'>
 const CYBER_THRUSTER_FITTINGS: PlumeFittings = {
-  nozzles: [
-    { x: -0.60, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
-    { x: -0.20, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
-    { x: 0.20, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
-    { x: 0.60, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
-  ],
-  ports: [
-    { x: -0.60, y: 0.40 - CYBER_SHAPE.ground, z: -0.997, r: 0.115 },
-    { x: 0.60, y: 0.40 - CYBER_SHAPE.ground, z: -0.997, r: 0.115 },
-    { x: -0.60, y: 0.40 - CYBER_SHAPE.ground, z: 0.889, r: 0.115 },
-    { x: 0.60, y: 0.40 - CYBER_SHAPE.ground, z: 0.889, r: 0.115 },
-  ],
+  nozzles: CYBER_THRUSTER_SPEC.rear, ports: CYBER_THRUSTER_SPEC.lift,
 }
+const IDLE_JETS: Jets = { pitch: 0, roll: 0, yaw: 0, belly: 0, boost: 0, retro: 0 }
+const BUMPER_PORTS = [...CYBER_THRUSTER_SPEC.yaw, ...CYBER_THRUSTER_SPEC.retro]
+const BUMPER_FITTING: PlumeFittings = { nozzles: [{ x: 0, y: 0, z: 0, r: 0.065 }], ports: [] }
+const BUMPER_SHAPE: PlumeShape = { main: 19, port: 0, ports: 'cone' }
+let bumperGeometry: T.BufferGeometry | undefined
 const CYBER_THRUSTER_SHAPE: PlumeShape = { main: 9.2, port: 8.2, ports: 'cone' }
 const CYBER_COLD_GAS_LOOK: ThrusterLook = {
   hue: 196, length: 1.05, brightness: 1.35, heat: 0.72,
@@ -378,8 +369,7 @@ export class CyberSkin implements BuggySkin {
   get currentLinkages(): CyberLinkages | null { return this.linkages }
   /** The Leviathan's 3 x 3 book-fold photovoltaic tonneau (cyber.solarArray); unbuilt on the other configs. */
   readonly solar: SolarTonneau
-  private lastThrustLevel = 0
-  private lastThrustMode: CyberThrusterMode = 'off'
+  private readonly bumperPlumes: JetPlume[] = []
   private lastTyreScale: [number, number] = [1, 1]
   private detach?: () => void
   private detachDetail: () => void = () => {}
@@ -423,8 +413,7 @@ export class CyberSkin implements BuggySkin {
     if (typeof window !== 'undefined') this.solar.object.visible = false
     this.object.add(this.solar.object)
 
-    // Cold-gas thruster plumes (configs 0..2; omitted on 6x6 Leviathan).
-    if (config !== CYBER_CONFIG.leviathan) {
+    if (config === CYBER_CONFIG.standard) {
       const plume = new JetPlume(CYBER_THRUSTER_FITTINGS, cyberPlumeGeometry(), CYBER_THRUSTER_SHAPE)
       plume.mesh.name = 'cyber-cold-gas-plume'
       plume.setLook(CYBER_COLD_GAS_LOOK)
@@ -432,6 +421,19 @@ export class CyberSkin implements BuggySkin {
       this.object.add(plume.mesh)
       this.plume = plume
       this.coveredExtraMeshes.push(plume.mesh, plume.beyond)
+
+      bumperGeometry ??= createPlumeGeometry(BUMPER_FITTING, BUMPER_SHAPE)
+      shareable.add(bumperGeometry)
+      for (const port of BUMPER_PORTS) {
+        const jet = new JetPlume(BUMPER_FITTING, bumperGeometry, BUMPER_SHAPE)
+        jet.mesh.name = port.dir[0] ? 'cyber-yaw' : 'cyber-retro'
+        jet.mesh.position.set(port.x, port.y, port.z)
+        jet.mesh.rotation.y = Math.atan2(-port.dir[0], -port.dir[2])
+        jet.setLook(CYBER_COLD_GAS_LOOK)
+        jet.mesh.visible = false
+        this.bumperPlumes.push(jet)
+        this.object.add(jet.mesh)
+      }
     }
 
     this.setLights(false, false)
@@ -610,6 +612,7 @@ export class CyberSkin implements BuggySkin {
           'Shared_Window', 'Shared_FrontLight', 'Shared_RearLight',
           'Shared_Interior', 'Shared_Trim', 'Shared_Seats', 'Shared_DriverSeat', 'Shared_Screen',
           ...(six ? [] : ['Shared_Thruster']),
+          ...(this.config === CYBER_CONFIG.standard ? ['Standard_BumperJets'] : []),
         ]
         for (const name of sharedNames) appendNode(baseScene.getObjectByName(name), invBase, group, false, sharedCarry)
       }
@@ -900,11 +903,13 @@ export class CyberSkin implements BuggySkin {
     if (typeof window === 'undefined') return
     const plumeMesh = this.plume?.mesh
     if (plumeMesh) plumeMesh.removeFromParent()
+    for (const jet of this.bumperPlumes) jet.mesh.removeFromParent()
     try {
       // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
       this.detach = applySharedPlainShowroom(this.object)
     } finally {
       if (plumeMesh) this.object.add(plumeMesh)
+      for (const jet of this.bumperPlumes) this.object.add(jet.mesh)
     }
   }
 
@@ -1125,47 +1130,35 @@ export class CyberSkin implements BuggySkin {
     }
   }
 
-  setThrusters(level: number, mode: CyberThrusterMode, steerX: number, steerY: number, dt: number, water?: PlumeWater): void {
+  setThrusters(jets: Jets | null, dt: number, water?: PlumeWater): void {
     const plume = this.plume
     if (!plume) return
-    const safeLevel = Number.isFinite(level) ? Math.max(0, Math.min(2, level)) : 0
-    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
-    const safeSteerX = Number.isFinite(steerX) ? Math.max(-1, Math.min(1, steerX)) : 0
-    const safeSteerY = Number.isFinite(steerY) ? Math.max(-1, Math.min(1, steerY)) : 0
-    const eased = this.lastThrustLevel + (safeLevel - this.lastThrustLevel) * Math.min(1, safeDt * (safeLevel > this.lastThrustLevel ? 22 : 12))
-    this.lastThrustLevel = eased < 1e-3 && safeLevel === 0 ? 0 : eased
-    if (safeLevel > 0) this.lastThrustMode = mode
-    else if (this.lastThrustLevel === 0) this.lastThrustMode = 'off'
-    const active = this.lastThrustLevel
-    if (active <= 0) {
-      plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
-      plume.setVector(0, 0, 0)
-    } else if (this.lastThrustMode === 'boost') {
-      // The rear bells alone push forward.
-      plume.setLevels(active * 1.1, active * 1.45, 0, 0, 0.9, 0.5)
-      plume.setVector(0, 0, 0)
-    } else if (this.lastThrustMode === 'both') {
-      // Both rear bells and belly VTOL nozzles fire together for diagonal vector thrust.
-      plume.setLevels(active * 1.1, active * 1.45, active * 1.25, active * 1.5, 0.9, 0.95)
-      plume.setVector(-safeSteerY * 0.25, -safeSteerX * 0.25, 0)
-    } else if (this.lastThrustMode === 'attitude') {
-      // Short puffs from the belly nozzles.
-      plume.setLevels(0, 0, active * 0.55, active * 0.75, 0.5, 0.55)
-      plume.setVector(-safeSteerY * 0.2, -safeSteerX * 0.2, 0)
-    } else {
-      // The belly nozzles lift.
-      plume.setLevels(0, 0, active * 1.25, active * 1.5, 0.6, 0.95)
-      plume.setVector(-safeSteerY * 0.25, -safeSteerX * 0.25, 0)
+    const { pitch, roll, yaw, belly, boost, retro } = jets ?? IDLE_JETS
+    // Positive torque about X lifts the nose, positive Z lifts the right side.
+    // The four existing per-port uniforms control both cone length and light.
+    const attitude = Math.max(Math.abs(pitch), Math.abs(roll))
+    const base = Math.max(belly, attitude * 0.78)
+    const gain = belly ? 0.75 : 1
+    const frontLeft = (pitch - roll) * gain, frontRight = (pitch + roll) * gain
+    plume.setPortPush(frontLeft, frontRight, -frontRight, -frontLeft, true)
+    plume.setLevels(boost * 1.85, boost * 1.6, base * 1.65, base * 1.65, 0.95, 0.95)
+    if (water) plume.setWater(water, dt)
+    for (let i = 0; i < this.bumperPlumes.length; i++) {
+      const jet = this.bumperPlumes[i], port = BUMPER_PORTS[i]
+      // For left yaw, exhaust to the right at the front and left at the rear.
+      const power = port.dir[0] ? yaw * Math.sign(port.dir[0] * port.z) : retro
+      if (!(power > 0) && !jet.mesh.visible) continue
+      jet.mesh.visible = power > 0
+      jet.setLevels(power * 1.4, power * 1.85, 0, 0)
+      jet.setWater(water, dt)
     }
-    if (water && (active > 0 || safeDt > 0)) plume.setWater(water, safeDt)
   }
 
   drawCoveredParts(draw: () => void): void {
     const prevBody = this.body.visible, prevL1 = this.lod1.visible, prevL2 = this.lod2.visible, prevW = this.wheelsGroup.visible
     this.body.visible = true; this.lod1.visible = true; this.lod2.visible = true; this.wheelsGroup.visible = true
     const plume = this.plume
-    const prevLevel = this.lastThrustLevel
-    const prevMode = this.lastThrustMode
+    const previous = plume?.levels
     if (plume) plume.setLevels(1, 1.2, 1.2, 1.4, 0.9, 0.95)
     // Config 0 is the only Cyber variant warmed during covered boot, so temporarily mount the
     // procedural solar tonneau here too when enabled on this channel: swapping to Leviathan and
@@ -1181,10 +1174,7 @@ export class CyberSkin implements BuggySkin {
     } finally {
       detachSolar?.()
       if (tempSolar) this.solar.setEnabled(false)
-      if (plume) {
-        if (prevLevel <= 0) plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
-        else this.setThrusters(prevLevel, prevMode, 0, 0, 0)
-      }
+      if (previous) plume?.setLevels(...previous, 0.95, 0.95)
       this.body.visible = prevBody; this.lod1.visible = prevL1; this.lod2.visible = prevL2; this.wheelsGroup.visible = prevW
     }
   }
@@ -1194,6 +1184,8 @@ export class CyberSkin implements BuggySkin {
     this.disposed = true
     this.unlistenWrap()
     this.clearGeometry()
+    for (const jet of this.bumperPlumes) jet.dispose()
+    this.bumperPlumes.length = 0
     this.plume?.dispose()
     this.plume = null
     this.solar.dispose()

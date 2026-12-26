@@ -134,6 +134,7 @@ export class Input {
   private notifyClear(): void {
     this.crabTapUntil = 0
     this.endHorn()
+    if (this.physicalSpecial) this.physicalSpecial = 'cancelled'
     for (const fn of this.clearListeners) fn()
   }
   /** Set true by UI code (chat, text fields) to stop driving while typing. */
@@ -300,7 +301,7 @@ export class Input {
       if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
       if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
       if (e.code === 'Space') {
-        this.pressSpecial()
+        this.pressSpecial(true)
         e.preventDefault()
       }
       if (e.code === 'KeyZ') this.toggleZorb()
@@ -321,7 +322,7 @@ export class Input {
       // may be up already: let go of them all, here and in the camera, or the vehicle drives on (#952).
       if (e.code === 'MetaLeft' || e.code === 'MetaRight') this.releaseHeld()
     })
-    // Optional Mouse 4 / 5 side thumb buttons mirror Q / E directional air roll (#778) during active play.
+    // Optional Mouse 4 / 5 side thumb buttons mirror Q / E (Cyber yaw) during active play.
     listen<PointerEvent>(target as unknown as EventTarget, 'pointerdown', (e) => {
       if (e.button !== 3 && e.button !== 4) return
       if (this.suspended || this.typing) return
@@ -493,7 +494,7 @@ export class Input {
       s.brakes = s.brakes || Boolean(pad.buttons[1]?.pressed)
       s.fire = s.fire || Boolean(pad.buttons[0]?.pressed)
       const specialDown = Boolean(pad.buttons[3]?.pressed)
-      if (specialDown && !this.padSpecialWasDown) this.pressSpecial()
+      if (specialDown && !this.padSpecialWasDown) this.pressSpecial(true)
       this.padSpecialWasDown = specialDown
     } else {
       this.padSpecialWasDown = false
@@ -521,6 +522,7 @@ export class Input {
    * input (the menus) keeps the toggles; this does not.
    */
   releaseAll(preserveHeld = false): void {
+    this.physicalSpecial = null
     this.cancelThrottle()
     if (preserveHeld) {
       for (const code of this.keys) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
@@ -619,12 +621,14 @@ export class Input {
    * from the vehicle (zorb.ts, `hold`), and stows whatever it set when the ball closes, so to
    * change the vehicle's mode the player turns the Zorb off first.
    */
-  pressSpecial(): void {
+  pressSpecial(physical = false): void {
+    this.physicalSpecial = physical && !this.state.zorb ? 'pressed' : null
     this.cancelThrottle()
     this.state.special = !this.state.special
   }
 
   toggleZorb(): void {
+    this.physicalSpecial = null
     this.cancelThrottle()
     this.state.zorb = !this.state.zorb
     if (this.state.zorb) this.state.special = false
@@ -638,4 +642,13 @@ export class Input {
   private mouseRollRight = false
   private brakeWasDown = false
   private padSpecialWasDown = false
+  private physicalSpecial: 'pressed' | 'cancelled' | null = null
+
+  /** Only hold-based vehicles call this. Remember the press at event time so a tap
+   * between physics steps cannot leave Space toggled on. Touch owns its release. */
+  syncHeldSpecial(): void {
+    if (!this.physicalSpecial || this.state.zorb) return
+    this.state.special = this.physicalSpecial === 'pressed' && this.specialHeld()
+    if (!this.state.special) this.physicalSpecial = null
+  }
 }
