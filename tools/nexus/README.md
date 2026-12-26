@@ -183,8 +183,8 @@ The report never decides a promotion; somebody reads its line first. Held by `te
   oldest first. The list says who set the mark and when.
 - `next by age`: any job that has waited three hours. It goes right behind the marked ones, the oldest first. What cannot
   wait for a mark's turn is the coordinator's decision: a branch on the list `urgent`, or a thread on the list
-  `operator`, whose jobs may be marked `first`. Held by `tests/mark.sh`. While a marked film waits for its place, no more than
-  two captures run, so it starts when enough of them have ended. Held by `tests/film.sh`.
+  `operator`, whose jobs may be marked `first`. Held by `tests/mark.sh`. While a marked film waits for its place, no capture
+  behind it starts beside two others, so it begins when enough of them have ended. Held by `tests/film.sh`.
 - `to accept`: its issue or its own id is on the `accept` list. `to accept by age` is any job that has waited 90
   minutes.
 - `in turn`: everything else. It counts as 30 minutes younger than it is, so accepted work that arrives

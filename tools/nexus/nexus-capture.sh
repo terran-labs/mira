@@ -89,10 +89,8 @@ if [ "$SERVER" != none ]; then
   # from before 22 November 2026 takes its port from another name, and is captured as it always was.
   if [ -n "$READY" ] && [ -z "${MIRA_NO_ROOM_SERVER:-}" ] && grep -q 'server/dev.ts' "$WT/vite.config.ts" 2>/dev/null && grep -q MIRA_ROOM_PORT "$WT/vite.config.ts" && ! room "$ROOM_WAIT_S"; then
     say "the room server on port $MIRA_ROOM_PORT is silent after $ROOM_WAIT_S s, so the server starts once more. What ran:"; kin "$SERVER_PID" | cut -c1-200
-    OLD=$SERVER_PID; SERVER_PID=""; killtree "$OLD"  # cleared first: finish waits for it without a limit
-    for _ in $(seq 20); do kill -0 "$OLD" 2>/dev/null || break; sleep 0.5; done
-    # Ours, started above: left running it would lose its checkout under its feet and stay for good.
-    ! kill -0 "$OLD" 2>/dev/null || { kill -9 "$OLD"; die "NO ROOM SERVER on port $MIRA_ROOM_PORT, and the server $OLD did not end when asked. The capture did not start: this says nothing about the commit"; }
+    # Ours, started above, and ended for certain: left running it would lose its checkout under its feet and stay for good.
+    endtree "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""
     serve
     room "$ROOM_LAST_S" || {
       RAN="$(kin "$SERVER_PID")"; cut -c1-200 <<< "$RAN"; tail -20 "$NEXUS_OUT/server.log"
