@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
 import type { System } from '../../src/core/Game'
-import { createVehicle, type VehicleKind } from '../../src/vehicles'
+import { createVehicle, isVehicleAvailable, type VehicleKind } from '../../src/vehicles'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
@@ -86,7 +86,7 @@ describe('standing switch and Rey boarding slope hold (#1345)', () => {
     { from: 'cyber', to: 'buggy', config: 0, degrees: 25 },
     { from: 'buggy', to: 'jet', config: 0, degrees: 25 },
     { from: 'buggy', to: 'hovercraft', config: 0, degrees: 25 },
-    { from: 'buggy', to: 'tank', config: 0, degrees: 25 },
+    ...(isVehicleAvailable('tank') ? [{ from: 'buggy' as const, to: 'tank' as const, config: 0, degrees: 25 }] : []),
     { from: 'buggy', to: 'rey', config: 0, degrees: 25 },
   ]
 
@@ -99,14 +99,22 @@ describe('standing switch and Rey boarding slope hold (#1345)', () => {
         expect(next.standHold).toBe(true)
         const start = { ...next.body.translation() }
         let maxTravel = 0
-        for (let i = 0; i < Math.round(7 / FIXED_DT); i++) {
+        let settlePos: { x: number; z: number } | null = null
+        let driftAfterSettle = 0
+        const settleStep = Math.round(3 / FIXED_DT)
+        const totalSteps = Math.round(7 / FIXED_DT)
+        for (let i = 0; i < totalSteps; i++) {
           b.frame()
           const p = next.body.translation()
           maxTravel = Math.max(maxTravel, Math.hypot(p.x - start.x, p.z - start.z))
+          if (i === settleStep) settlePos = { x: p.x, z: p.z }
+          else if (settlePos) driftAfterSettle = Math.max(driftAfterSettle, Math.hypot(p.x - settlePos.x, p.z - settlePos.z))
         }
         const v = next.body.linvel()
         const endSpeed = Math.hypot(v.x, v.z)
+        if (maxTravel >= 0.8) console.log(`TRACE ${from}->${to}:${config} deg=${degrees} h=${heading.toFixed(2)} atRest=${pose.atRest} maxTravel=${maxTravel.toFixed(3)} driftAfter3s=${driftAfterSettle.toFixed(4)} endSpeed=${endSpeed.toFixed(4)}`)
         expect(next.standHold, `${from}->${to}:${config} h=${heading}`).toBe(true)
+        expect(driftAfterSettle, `${from}->${to}:${config} h=${heading} drift after settle`).toBeLessThan(0.05)
         expect(maxTravel, `${from}->${to}:${config} h=${heading} travel`).toBeLessThan(1.0)
         expect(endSpeed, `${from}->${to}:${config} h=${heading} endSpeed`).toBeLessThan(0.1)
       } finally { b.dispose() }
@@ -179,13 +187,16 @@ describe('standing switch and Rey boarding slope hold (#1345)', () => {
       expect(omega.standHold).toBe(false)
       const afterDrive = omega.body.translation()
       expect(Math.hypot(afterDrive.x - settled.x, afterDrive.z - settled.z)).toBeGreaterThan(3)
-      // Release throttle while rolling fast downhill: normal coasting continues freely.
+      // Release throttle while rolling fast downhill: normal coasting continues freely (not arrested by standHold).
       b.game.input.state.y = 0
       const speedBeforeCoast = Math.hypot(omega.body.linvel().x, omega.body.linvel().z)
       expect(speedBeforeCoast).toBeGreaterThan(4)
+      const coastStart = { ...omega.body.translation() }
       for (let i = 0; i < Math.round(2 / FIXED_DT); i++) b.frame()
       expect(omega.standHold).toBe(false)
-      expect(Math.hypot(omega.body.linvel().x, omega.body.linvel().z)).toBeGreaterThan(speedBeforeCoast)
+      const afterCoast = omega.body.translation()
+      expect(Math.hypot(afterCoast.x - coastStart.x, afterCoast.z - coastStart.z)).toBeGreaterThan(20)
+      expect(Math.hypot(omega.body.linvel().x, omega.body.linvel().z)).toBeGreaterThan(10)
     } finally { b.dispose() }
   })
 })
