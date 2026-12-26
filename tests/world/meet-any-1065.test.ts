@@ -8,7 +8,7 @@ import * as THREE from 'three/webgpu'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
-import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_BERTH, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
+import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_BERTH, MEET_CAMERA_BACK, MEET_CAMERA_UP, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
@@ -191,7 +191,16 @@ describe('a link to an animal', () => {
           expect(start?.position, `${name}, ${i}, ${aspect.toFixed(2)}: no start in the public world of ${MEET[name].planet}`).toBeDefined()
           if (!start?.position) continue
           // A family at its fire has no lens of its own: its visitor arrives behind the vehicle and drives up to it (#1275).
-          if (!start.pose && start.note === 'the family at its fire') { shown[name] = (shown[name] ?? 0) + 1; continue }
+          if (!start.pose && start.note === 'the family at its fire') {
+            const { position: car, look } = start, yaw = look ?? start.heading, eye = { x: car.x + Math.sin(yaw) * MEET_CAMERA_BACK, y: car.y + MEET_CAMERA_UP, z: car.z + Math.cos(yaw) * MEET_CAMERA_BACK, yaw, pitch: 0, near: .1 }
+            const inView = Array.from({ length: 10 }, (_, k) => ask(now + MEET_LATER, k ? `${name}:${k}` : name)).filter(one => {
+              const at = one && meetThrough(eye, one.x, one.y + .5, one.z, aspect, size)
+              return at && at.ahead > 0 && at.at > 0 && at.at < 1 && at.up > 0 && at.up < 1
+            })
+            expect(inView.length, `${name}, ${i}, ${aspect.toFixed(2)}: nobody of the family in the picture`).toBeGreaterThan(0)
+            shown[name] = (shown[name] ?? 0) + 1
+            continue
+          }
           if (!start.pose) continue
           // The one the lens goes with, as the cover lifts; a family at its fire is pictured by its fire.
           const at = start.follow ? ask(now + MEET_LATER, start.follow)! : { ...start.animal, tall: 0 }, say = `${name}, ${i}, ${aspect.toFixed(2)}`
