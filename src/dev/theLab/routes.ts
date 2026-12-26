@@ -1,4 +1,4 @@
-export const sections = ['In This Build', 'Scenes', 'Planets', 'Alpine', 'Atmosphere', 'Vehicles', 'NPCs', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects', 'UFO Studies'] as const
+export const sections = ['In This Build', 'Hidden Gems', 'Scenes', 'Planets', 'Alpine', 'Atmosphere', 'Vehicles', 'NPCs', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects', 'UFO Studies'] as const
 export type Section = (typeof sections)[number]
 
 export const NPC_STUDIES = [{ id: 'omega-pilot', label: 'Rey, Omega pilot' }] as const
@@ -10,6 +10,7 @@ export function npcStudyFromQuery(query: URLSearchParams) {
 
 export function sectionFromQuery(query: URLSearchParams): Section | undefined {
   const requested = query.get('section') ?? query.get('tab')
+  if (requested === 'hidden-gems') return 'Hidden Gems'
   return sections.find((section) => section.toLowerCase() === requested?.toLowerCase())
 }
 export function sectionLink(section: Section, query: URLSearchParams, settings?: Record<string, string>): string {
