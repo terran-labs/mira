@@ -5,7 +5,7 @@
 // wrong number while `living-docs.mjs check` passes.
 import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { axisTable, levelsTable, phoneSceneTable, presetsTable, PRESET_ROWS, releaseChecksTable, testLimitsTable } from '../../tools/living-docs.mjs'
+import { axisTable, levelsTable, mobileLevelsTable, mobilePresetsTable, phoneSceneTable, presetsTable, PRESET_ROWS, releaseChecksTable, testLimitsTable } from '../../tools/living-docs.mjs'
 import { defaultFrameCap, defaultMaxPixelRatio, FRAME_CAP_CHOICES, GOVERNOR, LEVELS, MOBILE_LEVELS, presetCell, presetTaauScale, RESOLUTION_LADDER } from '../../src/core/quality'
 import { MAX_WORLD_BOTS } from '../../shared/params'
 
@@ -22,6 +22,15 @@ describe('the generated performance tables match src/core/quality.ts', () => {
     })
   })
 
+  it('mobile levels: one row per phone level with its budget', () => {
+    const rows = cells(mobileLevelsTable(source))
+    expect(rows).toHaveLength(MOBILE_LEVELS.length)
+    MOBILE_LEVELS.forEach((level, i) => {
+      const bots = level.bots === MAX_WORLD_BOTS ? 'all' : String(level.bots)
+      expect(rows[i]).toEqual([`${i} ${level.name}`, String(level.pixelRatio), String(level.targetFps), String(level.particles), String(level.shadows), bots, String(level.drawDistance), String(level.detail), level.postTier])
+    })
+  })
+
   it('presets: each quoted row is the value the level sets, or the parameter default', () => {
     const rows = cells(presetsTable(source, PRESET_ROWS))
     PRESET_ROWS.forEach((id, i) => {
@@ -31,6 +40,18 @@ describe('the generated performance tables match src/core/quality.ts', () => {
         expect(rows[i][level + 1]).toBe(value === undefined ? 'default' : String(value))
       }
     })
+  })
+
+  it('mobile presets: each overridden phone row matches presetCell for the mobile profile', () => {
+    const rows = cells(mobilePresetsTable(source, PRESET_ROWS))
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) {
+      const id = row[0].slice(1, -1)
+      for (let level = 0; level < 6; level++) {
+        const value = presetCell(id, level as 0 | 1 | 2 | 3 | 4 | 5, 'mobile')
+        expect(row[level + 1], `${id} mobile level ${level}`).toBe(value === undefined ? 'default' : String(value))
+      }
+    }
   })
 
   it('phone scene: each level draws its own row, upscaled unless it has a native temporal pass', () => {

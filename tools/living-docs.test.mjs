@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { axisTable, fill, levelsTable, presetsTable, problems, PRODUCTION_CHECK_TOOLS, releaseChecksTable, testLimitsTable } from './living-docs.mjs'
+import { axisTable, fill, levelsTable, mobileLevelsTable, mobilePresetsTable, presetsTable, problems, PRODUCTION_CHECK_TOOLS, releaseChecksTable, testLimitsTable } from './living-docs.mjs'
 import { BROWSER_CORE_TIMEOUT_S, CAVE_REPORT_TIMEOUT_S, MIN_PRODUCTION_TIMEOUT_S, REQUIRED_BETA_CHECKS, REQUIRED_PRODUCTION_CHECKS, SWEEPS_TIMEOUT_S, TIER_TIMEOUT_DEFAULTS } from './release-tiers.mjs'
 
 // The tier runner's own source: the generators read it as text, the tests compare with its exports.
@@ -22,6 +22,23 @@ test('the level table is read from the LEVELS literal', () => {
   assert.match(table, /\| 5 F \| 2\.25 \| 60 \| 960 \| 1 \| all \|/)
   assert.throws(() => levelsTable('export const LEVELS = [\n  { name: \'Only\' },\n]'), /six graphics levels/)
   assert.throws(() => levelsTable(`export const LEVELS = [\n${Array(6).fill("  { name: 'X', pixelRatio: 1 },").join('\n')}\n]`), /has no targetFps/)
+})
+
+test('the phone level table and override rows are read from MOBILE_LEVELS and MOBILE_PRESET_OVERRIDES', () => {
+  const level = (name, ratio, bots, tier = 'lite') => `  { name: '${name}', pixelRatio: ${ratio}, targetFps: 60, shadows: 1, shading: 2, particles: 720, bots: ${bots}, drawDistance: 1200, detail: 0.75, postTier: '${tier}' },`
+  const ratios = [0.8, 0.85, 0.9, 1.25, 1.25, 1.35]
+  const source = [
+    `export const MOBILE_LEVELS: readonly LevelBudget[] = [\n${['A', 'B', 'C', 'D', 'E', 'F'].map((n, i) => level(n, ratios[i], i === 5 ? 'MAX_WORLD_BOTS' : 4, i === 4 ? 'lite' : 'full')).join('\n')}\n]`,
+    "const PRESET_TABLE = {\n  'post.clouds': [0, 0, 0, D, D, D],\n  'gfx.fogBanks': [0, 1, 2, 2, 2, 2],\n}",
+    "const MOBILE_PRESET_OVERRIDES = {\n  'post.clouds': [0, 0, 0, 0, D, D],\n}",
+  ].join('\n')
+  const levels = mobileLevelsTable(source)
+  assert.match(levels, /\| 4 E \| 1\.25 \| 60 \| 720 \| 1 \| 4 \| 1200 \| 0\.75 \| lite \|/)
+  assert.match(levels, /\| 5 F \| 1\.35 \| 60 \| 720 \| 1 \| all \|/)
+  const overrides = mobilePresetsTable(source, ['post.clouds', 'gfx.fogBanks'])
+  assert.match(overrides, /\| `post\.clouds` \| 0 \| 0 \| 0 \| 0 \| default \| default \|/)
+  assert.ok(!overrides.includes('gfx.fogBanks'))
+  assert.throws(() => mobilePresetsTable('const PRESET_TABLE = {}', ['post.clouds']), /MOBILE_PRESET_OVERRIDES not found/)
 })
 
 test('preset rows name the parameter default plainly and follow a named row', () => {

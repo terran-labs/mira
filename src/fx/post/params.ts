@@ -337,7 +337,7 @@ export const postVolumetricFogLook = defineParam({ id: 'post.volumetricFogLook',
 export const postVolumetricFogSteps = defineParam({ id: 'post.volumetricFogSteps', label: 'Volumetric fog march steps (0 off)', group: g, scope: c, default: 12, min: 0, max: 24, step: 4, deferred: true })
 /**
  * The froxel volume (issue 403, stage 2a; froxelFog.ts): headlights scattering in the mist, in three
- * dimensions. The preview switch: 0 in production, 1 in the beta. A level owns whether it runs
+ * dimensions. On by default (1) on beta and production (#680). A level owns whether it runs
  * through post.froxelSlices.
  */
 export const postFroxelFog = defineParam({ id: 'post.froxelFog', label: 'Headlight beams as light in the mist (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 1, deferred: true })

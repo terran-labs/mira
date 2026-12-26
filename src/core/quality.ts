@@ -265,8 +265,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // an aurora. Minimal and Low draw no aurora at all (AURORA_MIN_LEVEL, src/world/sky/aurora.ts).
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
-  // reads the land's shadow and the weather map, two more reads a step on every sky pixel. None
-  // at Minimal, Low and Medium, whose sky takes few steps. Default is 1.
+  // under the cloud deck reads the land's shade at its two ends and, under cloud, the weather map
+  // once: at most three texture reads a step on sky pixels (8 to 12 steps at High to Ultra on
+  // desktop; Cinematic and Ultra only on phones at 8 to 10 steps). Default is 1.
   'sky.limbShafts': [0, 0, 0, D, D, D],
   // The arrival's cloud (src/vehicles/effects/Materialize.ts): the coarse cloud at Minimal, the full
   // one with its second layer of noise from High. The phone profile stops at the standard cloud.
@@ -396,9 +397,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
  * Mobile and tablet overrides on top of PRESET_TABLE. Every key not listed here inherits its
- * Desktop PRESET_TABLE row unchanged. On Fold 8 Zone 3 (461 to 500 MHz GPU), raymarched clouds
- * cost ~2.7 ms GPU and 24 draw calls at High, so Mobile High uses the procedural sky dome clouds
- * and introduces volumetric raymarched clouds at Cinematic and Ultra.
+ * Desktop PRESET_TABLE row unchanged. On a Galaxy Z Fold8 in Chrome at sustained thermal status 2
+ * (461 MHz GPU, 3 to 4 December 2026, docs/research/fold-frame-rate.md), volumetric clouds cost
+ * 5.9 ms GPU at High, so Mobile High uses the procedural sky dome clouds and introduces volumetric
+ * raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
@@ -483,7 +485,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'light.headlights': [false, false, false, false, true, true],
   // Issue 445: a phone's High was carrying beta previews the desktop table places there, and its
   // Medium saved almost nothing over High, so a level drop bought no headroom for resolution.
-  // Shafts in the planet's air: up to 12 texture reads a sky pixel. Cinematic and Ultra only.
+  // Shafts in the planet's air: at most three texture reads per sky ray step (up to 24 to 30 reads
+  // at 8 to 10 steps). Cinematic and Ultra only.
   'sky.limbShafts': [0, 0, 0, 0, D, D],
   // Mountains shading the world: from High, so Medium is cheaper than High in every lit pixel.
   'light.landShadow': [0, 0, 0, D, D, D],

@@ -37,20 +37,35 @@ function arrayLiteral(source, name) {
   return cells == null ? null : cells.split(',').map(cell => cell.trim()).filter(Boolean)
 }
 
-/** The graphics level table, from LEVELS in src/core/quality.ts. */
-export function levelsTable(source) {
-  const body = /export const LEVELS[^=]*=\s*\[([\s\S]*?)\n\]/.exec(source)?.[1]
-  if (!body) throw new Error('LEVELS not found in src/core/quality.ts')
+function parseLevelsTable(source, constName, label) {
+  const body = new RegExp(`export const ${constName}[^=]*=\\s*\\[([\\s\\S]*?)\\n\\]`).exec(source)?.[1]
+  if (!body) throw new Error(`${constName} not found in src/core/quality.ts`)
   const rows = [...body.matchAll(/\{([^}]*)\}/g)].map(([, fields]) =>
     Object.fromEntries([...fields.matchAll(/(\w+):\s*('[^']*'|[\w.]+)/g)].map(([, key, value]) => [key, value.replace(/'/g, '')])))
-  if (rows.length !== 6) throw new Error(`Expected six graphics levels, found ${rows.length}`)
+  if (rows.length !== 6) throw new Error(`Expected six graphics levels in ${constName}, found ${rows.length}`)
   const columns = ['name', 'pixelRatio', 'targetFps', 'particles', 'shadows', 'bots', 'drawDistance', 'detail', 'postTier']
-  for (const row of rows) for (const key of columns) if (!(key in row)) throw new Error(`Level ${row.name ?? '?'} has no ${key}; the LEVELS literal changed shape`)
+  for (const row of rows) for (const key of columns) if (!(key in row)) throw new Error(`Level ${row.name ?? '?'} has no ${key}; the ${constName} literal changed shape`)
   // MAX_WORLD_BOTS (shared/params.ts) is every bot the world allows; the table says so in words.
   const bots = value => value === 'MAX_WORLD_BOTS' ? 'all' : value
-  const head = '| Level | Start pixel ratio | Target fps | Particles | Shadows | Bots | Draw distance (m) | Detail scale | Post chain |\n|---|---|---|---|---|---|---|---|---|'
+  const head = `| ${label} | Start pixel ratio | Target fps | Particles | Shadows | Bots | Draw distance (m) | Detail scale | Post chain |\n|---|---|---|---|---|---|---|---|---|`
   return [head, ...rows.map((r, i) =>
     `| ${i} ${r.name} | ${r.pixelRatio} | ${r.targetFps} | ${r.particles} | ${r.shadows} | ${bots(r.bots)} | ${r.drawDistance} | ${r.detail} | ${r.postTier} |`)].join('\n')
+}
+
+/** The desktop graphics level table, from LEVELS in src/core/quality.ts. */
+export function levelsTable(source) { return parseLevelsTable(source, 'LEVELS', 'Level') }
+
+/** The phone and tablet graphics level table, from MOBILE_LEVELS in src/core/quality.ts. */
+export function mobileLevelsTable(source) { return parseLevelsTable(source, 'MOBILE_LEVELS', 'Phone level') }
+
+function parsePresetRow(source, section, id) {
+  const value = new RegExp(`'${id.replace(/\./g, '\\.')}':\\s*(\\[[^\\]]*\\]|\\w+)`).exec(section)?.[1]
+  if (!value) return null
+  const cells = value.startsWith('[') ? value.slice(1, -1).split(',').map(cell => cell.trim()) : arrayLiteral(source, value)
+  if (!cells) throw new Error(`${id} refers to ${value}, which is not an array literal in the file`)
+  const values = cells.map(cell => cell === 'D' ? 'default' : cell)
+  if (values.length !== 6) throw new Error(`${id} does not have six values`)
+  return values
 }
 
 /**
@@ -59,16 +74,34 @@ export function levelsTable(source) {
  * parameter's own default.
  */
 export function presetsTable(source, ids) {
+  const start = source.indexOf('const PRESET_TABLE')
+  const end = source.indexOf('const MOBILE_PRESET_OVERRIDES')
+  const section = start >= 0 ? source.slice(start, end > start ? end : undefined) : source
   const head = '| Setting | Minimal | Low | Medium | High | Cinematic | Ultra |\n|---|---|---|---|---|---|---|'
   const rows = ids.map(id => {
-    const value = new RegExp(`'${id.replace(/\./g, '\\.')}':\\s*(\\[[^\\]]*\\]|\\w+)`).exec(source)?.[1]
-    if (!value) throw new Error(`${id} not found in PRESET_TABLE`)
-    const cells = value.startsWith('[') ? value.slice(1, -1).split(',').map(cell => cell.trim()) : arrayLiteral(source, value)
-    if (!cells) throw new Error(`${id} refers to ${value}, which is not an array literal in the file`)
-    const values = cells.map(cell => cell === 'D' ? 'default' : cell)
-    if (values.length !== 6) throw new Error(`${id} does not have six values`)
+    const values = parsePresetRow(source, section, id)
+    if (!values) throw new Error(`${id} not found in PRESET_TABLE`)
     return `| \`${id}\` | ${values.join(' | ')} |`
   })
+  return [head, ...rows].join('\n')
+}
+
+/**
+ * Rows of PRESET_ROWS that MOBILE_PRESET_OVERRIDES changes for phones and tablets.
+ * Keys omitted from MOBILE_PRESET_OVERRIDES inherit their desktop PRESET_TABLE row unchanged.
+ */
+export function mobilePresetsTable(source, ids) {
+  const start = source.indexOf('const MOBILE_PRESET_OVERRIDES')
+  if (start < 0) throw new Error('MOBILE_PRESET_OVERRIDES not found in src/core/quality.ts')
+  const end = source.indexOf('\n}', start)
+  const section = source.slice(start, end > start ? end + 2 : undefined)
+  const head = '| Setting (phone override) | Minimal | Low | Medium | High | Cinematic | Ultra |\n|---|---|---|---|---|---|---|'
+  const rows = []
+  for (const id of ids) {
+    const values = parsePresetRow(source, section, id)
+    if (values) rows.push(`| \`${id}\` | ${values.join(' | ')} |`)
+  }
+  if (!rows.length) throw new Error('No MOBILE_PRESET_OVERRIDES rows matched PRESET_ROWS')
   return [head, ...rows].join('\n')
 }
 
@@ -125,7 +158,7 @@ export function phoneSceneTable(source) {
     ...drawn.map((r, i) => `| ${i} ${r.name} | ${r.ratio} | ${r.share} | ${(r.pixels / drawn[2].pixels).toFixed(2)} |`)].join('\n')
 }
 
-export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'fauna.residentNear', 'fauna.residentMid', 'water.mireNightGlow', 'bases.nightLights', 'water.rippleSize', 'water.riverStones', 'sky.limbShafts', 'post.clouds', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'fauna.residentNear', 'fauna.residentMid', 'water.mireNightGlow', 'bases.nightLights', 'water.rippleSize', 'water.riverStones', 'gfx.fogBanks', 'post.shafts', 'sky.limbShafts', 'post.clouds', 'post.cloudScale', 'post.cloudSteps', 'post.cloudLightTaps', 'post.cloudHighRes', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.viewLut', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.taauScale', 'post.gi']
 
 /** A whole number constant, `NAME = 5400` or `name: 60_000`, from a source text. */
 function numberIn(source, name, where) {
@@ -205,7 +238,9 @@ const GENERATORS = {
   releaseChecks: () => releaseChecksTable(read('tools/release-tiers.mjs'), JSON.parse(read('ops/browser-core.json')), read),
   buildSize: () => limitsTable(),
   levels: () => levelsTable(read('src/core/quality.ts')),
+  mobileLevels: () => mobileLevelsTable(read('src/core/quality.ts')),
   presets: () => presetsTable(read('src/core/quality.ts'), PRESET_ROWS),
+  mobilePresets: () => mobilePresetsTable(read('src/core/quality.ts'), PRESET_ROWS),
   axis: () => axisTable(read('src/core/quality.ts')),
   phoneScene: () => phoneSceneTable(read('src/core/quality.ts')),
   terrainRings: () => {

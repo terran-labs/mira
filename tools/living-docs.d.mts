@@ -2,7 +2,9 @@
 export interface LivingDocument { path: string; purpose?: string; generated?: string[]; watches?: string[] }
 export declare function registry(root?: string): LivingDocument[]
 export declare function levelsTable(source: string): string
+export declare function mobileLevelsTable(source: string): string
 export declare function presetsTable(source: string, ids: readonly string[]): string
+export declare function mobilePresetsTable(source: string, ids: readonly string[]): string
 export declare function axisTable(source: string): string
 export declare function phoneSceneTable(source: string): string
 export declare const PRESET_ROWS: readonly string[]
