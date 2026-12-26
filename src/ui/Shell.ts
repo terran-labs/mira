@@ -2220,6 +2220,7 @@ export class Shell implements System {
       if (!entering) return
       await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
+      await this.onSettleWorldArrival?.()
       prepared = true
     } catch (error) {
       console.warn('World preparation failed; entering anyway.', error)
@@ -2321,6 +2322,7 @@ export class Shell implements System {
       const prepareStart = performance.now()
       await this.waitForEntryWorld(rejoined || exactSeed !== undefined)
       await this.warmEntryGraphics()
+      await this.onSettleWorldArrival?.()
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
       this.onPrepareWorldArrival?.()
       if (ground) ground.staged = false
@@ -2498,6 +2500,8 @@ export class Shell implements System {
       this.openMenu()
     }
   }
+  /** The last look for where to arrive, under the cover and in pieces. */
+  onSettleWorldArrival?: () => Promise<void> | undefined
   /** Start the visible arrival after the world is ready to draw. */
   onPrepareWorldArrival?: () => void
   onCancelWorldArrival?: () => void
