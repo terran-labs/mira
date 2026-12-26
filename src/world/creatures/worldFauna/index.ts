@@ -44,7 +44,7 @@ import { muleDeerSteps, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
 import type { Arrival } from '../arrival'
-import type { Whereabouts } from '../meet'
+import { memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
@@ -1461,7 +1461,15 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   }
   shown = Number.NaN
   update(0)
-  return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
+  return {
+    update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater,
+    // The doe is as tall as she is drawn with her head up, 1.41 m in the middle of 16 worlds; her skeleton alone says 1.1.
+    // For `?meet=mule-deer`: the doe who leads, and by `mule-deer:1` and on her fawn and the buck.
+    whereabouts(animal, t) {
+      const which = memberOf(animal,'mule-deer'), at = which === undefined ? undefined : planWhereabouts(plan,0,which,t,land)
+      return at && { ...at, ...(which ? {} : { tall: 1.41 }), about: () => ({ home: at.x, way: planWay(plan,0,t,land) }) }
+    },
+  }
 }
 
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
