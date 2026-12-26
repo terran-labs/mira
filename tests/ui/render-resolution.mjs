@@ -30,11 +30,21 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     await row.evaluate(r => r.scrollIntoView({ block: 'center' })); await page.waitForTimeout(600)
     const state = () => page.evaluate(() => { const s = window.mira.game.quality.getQualityState(), c = document.querySelector('canvas'); return { resolution: s.resolution, pixelRatio: s.pixelRatio, dpr: s.devicePixelRatio, css: [c.clientWidth, c.clientHeight], buffer: [c.width, c.height] } })
 
+    const checkAutoReadout = async () => {
+      const readout = row.locator('.wi-res-size')
+      assert.ok(await readout.isVisible(), `${mode}: current scale visible with the slider hidden`)
+      const { text, percent } = await readout.evaluate(el => {
+        const { pixelRatio, devicePixelRatio } = window.mira.game.quality.getQualityState()
+        return { text: el.innerText, percent: Math.round(100 * pixelRatio / devicePixelRatio) }
+      })
+      assert.ok(text.startsWith(`${percent}% · `), `${mode}: Auto shows the current rendering percentage`)
+    }
     const before = await state()
     assert.equal(before.resolution, null, `${mode}: Auto by default`)
     const autoSwitch = row.getByRole('switch', { name: 'Auto resolution' })
     assert.equal(await autoSwitch.getAttribute('aria-checked'), 'true')
     assert.equal(await row.locator('.wi-res-manual').isHidden(), true, `${mode}: manual slider hidden while Auto resolution is on`)
+    await checkAutoReadout()
     await page.screenshot({ path: `${out}/${mode}-auto.png` })
 
     // Turn Auto resolution off to reveal manual resolution mode.
@@ -69,6 +79,7 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     await page.waitForTimeout(300)
     assert.equal((await state()).resolution, null, `${mode}: Auto again`)
     assert.equal(await row.locator('.wi-res-manual').isHidden(), true, `${mode}: manual slider hidden again`)
+    await checkAutoReadout()
     assert.equal(await page.evaluate(k => localStorage.getItem(k), 'mira.graphics.resolution'), null)
     assert.deepEqual(errors, [], `${mode}: no page errors`)
     console.log(`${mode}: ok ${JSON.stringify({ before, at75 })}`)

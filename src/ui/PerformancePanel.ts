@@ -172,8 +172,8 @@ export class PerformancePanel {
               <output class="wi-res-value"></output>
             </div>
             <input type="range" min="50" max="100" step="5" aria-label="Render resolution, percent of native" disabled>
-            <small class="wi-res-size"></small>
           </div>
+          <small class="wi-res-size"></small>
         </div>
         <div class="wi-framecap">
           <span class="wi-label">Frame rate cap</span>
@@ -202,7 +202,7 @@ export class PerformancePanel {
     this.resManualEl = this.resRow.querySelector<HTMLElement>('.wi-res-manual')!
     this.resolutionRange = this.resManualEl.querySelector<HTMLInputElement>('input')!
     this.resValueEl = this.resManualEl.querySelector<HTMLElement>('.wi-res-value')!
-    this.resSizeEl = this.resManualEl.querySelector<HTMLElement>('.wi-res-size')!
+    this.resSizeEl = this.resRow.querySelector<HTMLElement>('.wi-res-size')!
     this.qualityEl = this.element.querySelector<HTMLElement>('.performance-quality')!
     this.qualityDetailEl = this.element.querySelector<HTMLElement>('.performance-quality-detail')!
     this.fineHostEl = this.element.querySelector<HTMLElement>('.wi-fine')!
@@ -282,6 +282,11 @@ export class PerformancePanel {
     this.resAutoSwitch.input.disabled = true
     this.resAutoSwitch.set(true)
     this.resRow.prepend(this.resAutoSwitch.element)
+    // Rotating or resizing can change the buffer dimensions without changing the quality rung.
+    window.addEventListener('resize', () => {
+      if (this.cardVisible) this.renderResolution()
+      else this.qualityDirty = true
+    }, { signal })
     // Record blank frames: a 16 by 8 copy of each drawn frame, for black flashes (core/blankFrames.ts).
     this.blankSwitch = createSwitch('Record blank frames', { className: 'wi-blank-frames', signal, onChange: on => { params.set(recordBlankFrames.def.id, on); this.renderBlankFrames() } })
     this.blankSwitch.set(recordBlankFrames.value)
@@ -606,14 +611,16 @@ export class PerformancePanel {
     this.resRow.classList.toggle('is-auto', autoOn)
     this.resAutoSwitch?.set(autoOn)
     if (this.resManualEl) this.resManualEl.hidden = autoOn
-    this.resValueEl.textContent = `${formatInt(percent)}%`
+    const scale = `${formatInt(percent)}%`
+    this.resValueEl.textContent = scale
     this.resolutionReset.set({ changed: state.resolution !== null, defaultText: 'on', name: 'Auto resolution' })
     const [width, height] = renderSize(innerWidth, innerHeight, ratio)
-    let detail = autoOn ? ' · set by Auto' : ''
+    let detail = ''
     if (preview === undefined && state.resolution !== null && ratio < topRatio(dpr, state.resolution) - 0.005) {
       detail = ` · Auto reduced from ${formatInt(Math.round(state.resolution * 100))}%`
     }
-    this.resSizeEl.textContent = `${formatInt(width)} × ${formatInt(height)} px${detail}`
+    const size = `${formatInt(width)} × ${formatInt(height)} px`
+    this.resSizeEl.textContent = autoOn ? `${scale} · ${size}` : size + detail
   }
 
   private levelName(index: number): string {

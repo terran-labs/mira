@@ -54,7 +54,19 @@ it('hides the manual slider when Auto resolution is on and restores live Auto re
   expect(panel.resolutionRange.value).toBe('67')
   // A native range with a five-point step would snap 67 to 65.
   expect((67 - Number(panel.resolutionRange.min)) % Number(panel.resolutionRange.step)).toBe(0)
-  expect(panel.resSizeEl.textContent).toContain('set by Auto')
+  expect(panel.resSizeEl.textContent).toBe(`67% · 780 × ${formatInt(1688)} px`)
+
+  // A governor change can move below the manual slider's minimum without a toggle.
+  panel.state.pixelRatio = 1.25
+  panel.renderResolution()
+  expect(panel.resManualEl.hidden).toBe(true)
+  expect(panel.resSizeEl.textContent).toBe(`42% · 487 × ${formatInt(1055)} px`)
+  panel.state.resolution = 0.75
+  panel.state.pixelRatio = 2.25
+  panel.renderResolution()
+  expect(panel.resManualEl.hidden).toBe(false)
+  expect(panel.resValueEl.textContent).toBe('75%')
+  expect(panel.resSizeEl.textContent).toBe(`877 × ${formatInt(1899)} px`)
 })
 
 it('places Auto quality, Auto resolution (with conditional manual slider), and Frame rate cap in exact order (#1353)', () => {
