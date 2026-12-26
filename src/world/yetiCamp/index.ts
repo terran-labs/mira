@@ -20,7 +20,7 @@ import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './langu
 import { createCampObjects } from './objects'
 import { createCampCelebration } from './celebration'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
-import { createYetiCaveVillage } from './cave'
+import { caveVillageSteps } from './cave'
 import { glacialDeclinationAt } from './sky'
 
 const fireLook = defineParam({
@@ -50,6 +50,8 @@ export function* yetiCampSteps({ data, sampler, game, drawnGround }: WorldFaunaC
     hearth.z - x * approach.x + z * approach.z,
   ) - hearth.y
   const stones = yield* hearthSteps({ seed, mobile, ground })
+  const caveVillage = yield* caveVillageSteps({ data, sampler, game }, family)
+  if (caveVillage) yield
   const camp = new THREE.Group()
   camp.name = 'Yeti camp'
   camp.rotation.y = Math.atan2(approach.x, approach.z)
@@ -78,9 +80,10 @@ export function* yetiCampSteps({ data, sampler, game, drawnGround }: WorldFaunaC
   // the hearth only changes uniforms on materials prepared at entry.
   const meshes: THREE.Mesh[] = []
   camp.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
-  // Thriving illuminated interior Yeti cavern village & natural rock convection chimney (#1272).
-  const caveVillage = createYetiCaveVillage({ data, sampler, game }, family)
-  if (caveVillage) meshes.push(...caveVillage.meshes)
+  if (caveVillage) {
+    caveVillage.mount()
+    meshes.push(...caveVillage.meshes)
+  }
   const warm = { precompileMeshes: () => meshes, precompileQualityMeshes: () => meshes, dispose() {} }
   game.add?.(warm, 'Yeti camp warm-up')
 

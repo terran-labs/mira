@@ -271,6 +271,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       made.rig = built.rig
       made.yeti = { ...built, look: yetiLookAtRest(), age: v.age, carries: false }
       caveVillagerBodies.push(made)
+      yield
     }
   }
   for (const one of residents.bears) {

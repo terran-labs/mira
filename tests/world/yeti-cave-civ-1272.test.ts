@@ -38,7 +38,8 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createChimneyPlume } from '../../src/world/yetiCamp/cave/chimneyPlume'
 import { interiorVillageSolids } from '../../src/world/yetiCamp/cave/solids'
-import { createInteriorVillageObjects, planInteriorVillage } from '../../src/world/yetiCamp/cave/village'
+import { drain } from '../../src/core/sliced'
+import { interiorVillageSteps, planInteriorVillage } from '../../src/world/yetiCamp/cave/village'
 import { harness } from '../vehicles2/harness'
 
 beforeAll(initPhysics)
@@ -211,7 +212,7 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
 
     // GPU budget: 3 merged draw calls per LOD, zero textures, zero scene lights, all finite attributes.
     const ground = (_lx: number, lz: number) => floorAt(yc, s.hearthS + lz) + FLOOR_LIFT - hearthBaseY
-    const village = createInteriorVillageObjects(yc, data.seed, false, ground)!
+    const village = drain(interiorVillageSteps(yc, data.seed, false, ground))!
     expect(village).not.toBeNull()
     for (const detail of [0, 1, 2] as const) {
       village.update(10, detail)

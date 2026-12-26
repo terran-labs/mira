@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, normalGeometry, normalView, normalViewGeometry, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, normalGeometry, normalView, normalViewGeometry, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -301,8 +301,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade))))
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
-    const g = abs(glow).mul(lavaGlow).toVar()
-    // Negative glow is confined to cold glacial passages.
+    // Interpolate intensity separately from the signed colour. A triangle
+    // spanning firelit snow and blue ice otherwise has a black seam.
+    const g = varying(abs(glow)).mul(lavaGlow).toVar()
     If(g.greaterThan(0.001), () => {
       // Fade interior magma bounce past 120..260 m so distant mountain caves never
       // read as a bright floating disc across a dark valley at night (#615).
@@ -311,7 +312,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       If(distFade.greaterThan(0.001), () => {
         const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
         // Warm golden campfire bounce on Glacial Yeti home caverns (#1272); molten magma orange on hot worlds.
-        const ice = glow.lessThan(0).select(vec3(.36, .79, 1.44), vec3(1.58, .76, .36))
+        const blend = smoothstep(-.04, .05, glow)
+        const ice = mix(vec3(.36, .79, 1.44), vec3(1.58, .76, .36), blend)
         const glowHue = mix(vec3(1.25, .28, .03), ice, biomeA.y)
         const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
         const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))

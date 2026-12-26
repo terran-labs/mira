@@ -602,15 +602,16 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const nbx = nb.x * nbInv, nby = nb.y * nbInv, nbz = nb.z * nbInv
             const aligned = nX * nbx + nY * nby + nZ * nbz
             const home = c.yetiSanctuary
-            let surfaceFade = 0
+            let surfaceFade = 0, snowCap = 0
             if (home && !onFloor && !underFloor) {
               const atVent = y > home.hearthY + 12 &&
                 Math.hypot(s - home.hearthS, t - home.hearthT) < home.chimneyRadius + 6
               // The steep entrance has more vertical cover than the ridge.
-              // Let wet rock show just beneath the rolled bank of snow.
-              surfaceFade = atVent
-                ? 1 - smoothstep(.28, 1.25, Math.abs(y - original))
-                : 1 - smoothstep(1.45, 5.5, Math.abs(y - original))
+              // Roll the snow down the first metres of the flue, carrying
+              // the bank normal across the thin, steep cut at its crest.
+              const depth = Math.abs(y - original)
+              if (atVent) snowCap = 1 - smoothstep(.65, 2.6, depth)
+              surfaceFade = atVent ? 1 - smoothstep(1.2, 3.4, depth) : 1 - smoothstep(1.45, 5.5, depth)
             } else if (isOutlet && !onFloor && !underFloor) {
               surfaceFade = (1 - smoothstep(.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
             }
@@ -619,7 +620,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // A full skin value transfers the triangle to HoleSkin. Keep
             // the bevel in the rock mesh even when it has pure snow colour.
             skin = Math.max(skin, c.yetiSanctuary ? .95 * surfaceFade : surfaceFade)
-            const normalBlend = Math.max(hillSkin, surfaceFade * smoothstep(-0.05, 0.7, aligned))
+            const normalBlend = Math.max(hillSkin, snowCap, surfaceFade * smoothstep(-0.05, 0.7, aligned))
             nX += (nbx - nX) * normalBlend; nY += (nby - nY) * normalBlend; nZ += (nbz - nZ) * normalBlend
             const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
             nX *= invL; nY *= invL; nZ *= invL
@@ -727,7 +728,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const low = 1 - smoothstep(2, 7.5, y - floorY)
             const lamp = (.2 + .14 * low) / (1 + .042 * jamb * jamb) * (1 - smoothstep(7, 18, jamb))
             const recess = smoothstep(-.6, 2.2, distIn) * smoothstep(1, 5, original - y)
-            const spill = .105 * low * (1 - smoothstep(5, 15, Math.abs(s - c.portal - 3)))
+            const spill = .105 * low * (1 - smoothstep(4, 19, Math.abs(s - c.portal - 3)))
+              * (1 - smoothstep(c.tunnelHalf * .85, c.tunnelHalf * 2.3, throat))
             const heat = hallGlow * (1 - shaft) + lamp + spill
             vGlow[v] = (heat - ice * smoothstep(1, 9, distIn)) * rockMask * recess
             const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask

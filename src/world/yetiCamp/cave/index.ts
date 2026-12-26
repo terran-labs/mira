@@ -10,27 +10,29 @@ import * as THREE from 'three/webgpu'
 import { faunaRange, residentMid, residentNear, residentsOn } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
+import type { SliceStep } from '../../../core/sliced'
 import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
 import { FLOOR_LIFT, floorAt, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
 import type { WorldFaunaContext } from '../../creatures/worldFauna'
 import type { GlacialResidentsHandle } from '../../creatures/glacialFauna'
-import { createCampFire } from '../fire'
+import { createCampFire, hearthSteps } from '../fire'
 import { createChimneyPlume } from './chimneyPlume'
-import { createInteriorVillageObjects } from './village'
+import { interiorVillageSteps } from './village'
 
 export interface YetiCaveVillageHandle {
   readonly root: THREE.Group
+  mount(): void
   readonly meshes: readonly THREE.Mesh[]
   update(roomSeconds: number, night: number, look: 1 | 2 | 3): void
   dispose(): void
 }
 
-export function createYetiCaveVillage(
+export function* caveVillageSteps(
   { data, sampler, game }: Pick<WorldFaunaContext, 'data' | 'sampler' | 'game'>,
   family?: GlacialResidentsHandle,
-): YetiCaveVillageHandle | null {
+): Generator<SliceStep, YetiCaveVillageHandle | null> {
   const cavern: CavernPlacement | undefined = findYetiHomeCavern(data)
   const s = cavern?.yetiSanctuary
   if (!cavern || !s) return null
@@ -45,15 +47,14 @@ export function createYetiCaveVillage(
   root.name = 'Yeti cave civilization'
   root.rotation.y = Math.atan2(cavern.dirX, cavern.dirZ)
 
-  const village = createInteriorVillageObjects(cavern, data.seed, mobile, ground, (x, z) => sampler.heightAt(x, z))
+  const village = yield* interiorVillageSteps(cavern, data.seed, mobile, ground, (x, z) => sampler.heightAt(x, z))
   if (!village) return null
 
-  const fire = createCampFire({
-    seed: data.seed ^ 0x1272f,
-    mobile,
-    ground,
-    worldSize: size,
-  })
+  yield
+  const seed = data.seed ^ 0x1272f
+  const stones = yield* hearthSteps({ seed, mobile, ground })
+  const fire = createCampFire({ seed, mobile, ground, stones, worldSize: size })
+  yield
   // Slightly fuller interior village hearth glow scale.
   fire.root.scale.setScalar(1.18)
 
@@ -61,11 +62,7 @@ export function createYetiCaveVillage(
   const chimney = createChimneyPlume(data.seed, shaftHeight, s.chimneyRadius, mobile)
 
   root.add(village.root, fire.root, chimney.mesh)
-  // Warm all interior village huts, rugs, tapestries, and indoor Yeti coats with zero extra scene lights!
-  fire.warm(village.root, 28)
-  if (family?.group) fire.warm(family.group, 22)
   markStaticCurveTree(root)
-  game.scene.add(root)
 
   const meshes: THREE.Mesh[] = []
   root.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
@@ -106,6 +103,12 @@ export function createYetiCaveVillage(
   return {
     root,
     meshes,
+    // Publish only once both fires are ready. Reverse this order on disposal.
+    mount() {
+      fire.warm(village.root, 28)
+      if (family?.group) fire.warm(family.group, 22)
+      game.scene.add(root)
+    },
     update,
     dispose() {
       if (disposed) return

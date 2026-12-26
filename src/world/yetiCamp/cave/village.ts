@@ -1,5 +1,6 @@
 /** Three meshes per detail level. Each household shares the same materials
  * and adds no lights or texture samplers. */
+import type { SliceStep } from '../../../core/sliced'
 import * as THREE from 'three/webgpu'
 import { attribute, diffuseColor, float, normalGeometry, positionGeometry, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
@@ -905,13 +906,13 @@ export interface InteriorVillageObjects {
   dispose(): void
 }
 
-export function createInteriorVillageObjects(
+export function* interiorVillageSteps(
   cavern: CavernPlacement,
   seed: number,
   mobile: boolean,
   ground: Ground,
   heightAt?: (x: number, z: number) => number,
-): InteriorVillageObjects | null {
+): Generator<SliceStep, InteriorVillageObjects | null> {
   const plan = planInteriorVillage(cavern)
   if (!plan || !cavern.yetiSanctuary) return null
   const ramp = planApproachRamp(cavern, heightAt)
@@ -959,7 +960,10 @@ export function createInteriorVillageObjects(
     .add(1.0)
   lanternMat.emissiveNode = vec3(gColor).mul(float(2.15)).mul(flicker)
 
-  const levels = ([0, 1, 2] as const).map(detail => {
+  // Build every distance before the covered draw, including hidden huts.
+  const levels: THREE.Mesh[][] = []
+  for (const detail of [0, 1, 2] as const) {
+    yield
     const c = new Camp(ground, detail, mobile, phase)
     const glow = new GlowSurface()
     for (const hut of plan.huts) {
@@ -983,19 +987,24 @@ export function createInteriorVillageObjects(
       }
       if (hut.kind === 'dome') buildDomeHut(c, glow, hut, phase + hut.index * 1.13)
       else buildAFrameHut(c, glow, hut, phase + hut.index * 1.37, glyphLines)
+      yield
     }
     for (let i = 0; i < plan.posts.length; i++) {
       buildTotemPost(c, glow, plan.posts[i], phase + i * 0.93)
     }
-    buildHearthPlaza(c, plan, phase, cavern.yetiSanctuary!.side)
+    yield
+    buildHearthPlaza(c, plan, phase, cavern.yetiSanctuary.side)
+    yield
     buildOverheadGarlands(c, glow, plan, phase)
+    yield
     if (ramp && heightAt) buildApproachRamp(c, glow, ramp, cavern, heightAt, phase)
 
-    const meshes = [
-      new THREE.Mesh(c.frame.geometry(), timber),
-      new THREE.Mesh(c.wool.geometry(), wool),
-      new THREE.Mesh(glow.geometry(), lanternMat),
-    ]
+    yield
+    const meshes: THREE.Mesh[] = [new THREE.Mesh(c.frame.geometry(), timber)]
+    yield
+    meshes.push(new THREE.Mesh(c.wool.geometry(), wool))
+    yield
+    meshes.push(new THREE.Mesh(glow.geometry(), lanternMat))
     const labels = ['timber', 'wool', 'lanterns'] as const
     for (let i = 0; i < meshes.length; i++) {
       const m = meshes[i]
@@ -1005,8 +1014,8 @@ export function createInteriorVillageObjects(
       m.receiveShadow = !mobile && i < 2
       root.add(m)
     }
-    return meshes
-  })
+    levels.push(meshes)
+  }
 
   const nearTris = levels[2].reduce((sum, m) => sum + (m.geometry.index?.count ?? 0) / 3, 0)
   let shown: 0 | 1 | 2 = 0

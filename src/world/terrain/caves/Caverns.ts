@@ -918,10 +918,29 @@ export class Caverns implements System {
   }
 
   private *farEntrySteps(c: CavernPlacement): Generator<SliceStep, void> {
-    const volume = yield* cavernVolumeSteps(this.sampler.data, c, 2)
+    const data = this.sampler.data
+    const volume = yield* cavernVolumeSteps(data, c, 2, c.yetiSanctuary ? 2 : undefined)
     yield
-    this.addFarEntry(c, volume)
+    const entry = this.addFarEntry(c, volume)
     yield
+    // The meet link opens beside this hall. Finish both distances under
+    // cover so driving through the door never starts a mesh build.
+    if (c.yetiSanctuary && this.lazyNear) {
+      const near = yield* cavernVolumeSteps(data, c, 1, 2)
+      yield
+      const plan = planCavernWonders(data, c, near)
+      yield
+      const prepared = this.prepareNearMeshes(entry, near, plan, c.centreX, c.centreZ)
+      let attached = false
+      try {
+        yield
+        this.attachNear(entry, near, plan, c.centreX, c.centreZ, false, undefined, prepared)
+        attached = true
+      } finally {
+        if (!attached) this.disposePrepared(prepared)
+      }
+      yield
+    }
   }
 
   private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
@@ -1013,9 +1032,8 @@ export class Caverns implements System {
     const caverns = data.caverns ?? []
     this.hasVolcanoChamber = caverns.some(c => isVolcanoChamber(c) || (c.volcanicGlow ?? 0) > 0)
     if (this.deferFar && caverns.length > 1) {
-      // Build ONLY the spawn-nearest cavern's 2 m far volume synchronously so precompileMeshes()
-      // immediately has real cavern-ground-2m + cavern-rock-2m; defer remaining caverns into
-      // warmCpuDuringBatch() (#151).
+      // Warm the spawn and the Yeti arrival in slices. Defer the rest
+      // until shader compilation (#151).
       const spawn = data.layout.spawns?.[0]
       const refX = spawn ? spawn.x : 0
       const refZ = spawn ? spawn.z : 0
@@ -1032,7 +1050,9 @@ export class Caverns implements System {
       }
       yield* this.farEntrySteps(caverns[nearestIdx])
       for (let i = 0; i < caverns.length; i++) {
-        if (i !== nearestIdx) this.pendingFar.push(caverns[i])
+        if (i === nearestIdx) continue
+        if (caverns[i].yetiSanctuary) yield* this.farEntrySteps(caverns[i])
+        else this.pendingFar.push(caverns[i])
       }
     } else {
       for (const c of caverns) yield* this.farEntrySteps(c)
