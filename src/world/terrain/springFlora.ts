@@ -320,7 +320,9 @@ export class SpringFlora {
 
   /** `sprungPlantWithin`, of this stand's own plants. The index holds a plant in every cell within 65 m of it (`register`). */
   solidWithin(x: number, z: number, r: number): boolean {
-    for (const { x: px, z: pz, chain, mushroom } of this.index.candidates(x, z)) {
+    for (const plant of this.index.candidates(x, z)) {
+      const { x: px, z: pz, chain, mushroom } = plant
+      if (!mushroom && !plant.visible()) continue
       const wide = chain ? chain.soft ? 0 : plantChainReach(chain, CAR_HIGH) : mushroom && !smallMushroom(mushroom) ? mushroom.stem : 0
       if (wide > 0 && Math.hypot(wrapDelta(x, px, this.size), wrapDelta(z, pz, this.size)) < r + wide) return true
     }
