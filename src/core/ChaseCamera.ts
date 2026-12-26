@@ -6,7 +6,7 @@ import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
 import { localBox } from '../world/water/vehicleWaterFx'
 import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from '../vehicles/effects/rideVisibility'
 import type { Game, System } from './Game'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, FIXED_DT } from './physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, FIXED_DT, isTerrainFloor } from './physics'
 import { CameraDirector } from './CameraDirector'
 import { CHASE_DISTANCE, CHASE_OFFSET, CHASE_RISE, ROOF_MARGIN, ROOF_OVER_EYE } from './chaseStand'
 import type { CameraPathPlayer, CameraPathSpec, CameraPose } from './CameraPath'
@@ -285,6 +285,10 @@ const clipRay = { origin: clipOrigin, dir: clipDir }
 let sharedCastRay: RAPIER.Ray | null = null
 
 const NOT_HEIGHTFIELD = (collider: RAPIER.Collider): boolean => collider.shapeType() !== RAPIER.ShapeType.HeightField
+// Extrapolating straight through the base of a climb can start a forecast
+// inside a frozen river. Treat tagged ice like a heightfield here only.
+// The present boom and the final lens still collide with the actual mesh.
+const FORECAST_ROCK = (collider: RAPIER.Collider): boolean => NOT_HEIGHTFIELD(collider) && !isTerrainFloor(collider)
 
 function castTerrainRay(
   world: RAPIER.World,
@@ -1389,7 +1393,8 @@ export class ChaseCamera implements System {
       this.rockLens.set(0, 0, distance).applyQuaternion(this.aheadRotation).add(this.rockPivot)
       this.rockLens.y += this.lift
       const full = this.rockPivot.distanceTo(this.rockLens)
-      if (full > 1e-3 && clipCameraAgainstWorld(world, this.rockPivot, this.rockLens, radius, this.rockOut, vehicle?.body, NOT_HEIGHTFIELD)) {
+      const filter = vehicle?.standingPlan && !this.tunnel ? FORECAST_ROCK : NOT_HEIGHTFIELD
+      if (full > 1e-3 && clipCameraAgainstWorld(world, this.rockPivot, this.rockLens, radius, this.rockOut, vehicle?.body, filter)) {
         const clear = this.rockOut.distanceTo(this.rockPivot) / full
         if (clear < least) {
           least = clear
@@ -1486,7 +1491,8 @@ export class ChaseCamera implements System {
     let ahead = reach
     if (forecast) {
       end.copy(this.obstaclePivot).addScaledVector(dir, reach)
-      if (clipCameraAgainstWorld(world, this.obstaclePivot, end, radius, this.trial, vehicle.body, NOT_HEIGHTFIELD)) {
+      const filter = this.tunnel ? NOT_HEIGHTFIELD : FORECAST_ROCK
+      if (clipCameraAgainstWorld(world, this.obstaclePivot, end, radius, this.trial, vehicle.body, filter)) {
         ahead = Math.max(min, this.trial.distanceTo(this.obstaclePivot))
       }
     }

@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { ChaseCamera, nearCornerFactor } from '../../src/core/ChaseCamera'
-import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import { harness } from '../vehicles2/harness'
@@ -20,7 +20,7 @@ const builds = kinds.flatMap(kind => {
 
 /** Real vehicle shapes with a prescribed drive, independent of tyre and thrust tuning.
  * The world casts below check the placed camera, not the solver's reported arm. */
-function drive(kind: VehicleKind, config: number, degrees: number, aspect: number) {
+function drive(kind: VehicleKind, config: number, degrees: number, aspect: number, cutPortal = false) {
   const { world, game, terrain } = harness(0, false)
   const camera = new THREE.PerspectiveCamera(80, aspect, 0.5, 2000)
   Object.assign(game, { camera })
@@ -34,6 +34,12 @@ function drive(kind: VehicleKind, config: number, degrees: number, aspect: numbe
   const rest = v.restHeight()
   const roof = rest + (v.ridePosition?.position.y ?? 1) + 0.95
   if (!degrees) {
+    if (cutPortal) {
+      // A height sample near a cut can return the mountainside above the
+      // lane. The swept lens must follow the open mesh through both lips.
+      terrain.isInsideEnclosureAt = (_, y, z) => z < 0 && z > -24 && y < roof
+      terrain.viewHeightAt = (_, z) => z < 1 && z > -25 ? roof + 7 : 0
+    }
     // The brow spans z = 0 to -24. The driver's line clears it but a high boom does not.
     place(RAPIER.ColliderDesc.cuboid(30, 1, 12).setTranslation(0, roof + 1, -12))
     params.set('camera.distance', 12)
@@ -93,6 +99,37 @@ function drive(kind: VehicleKind, config: number, degrees: number, aspect: numbe
 }
 
 describe('Orbit clearance and continuity (#1402)', () => {
+  it('stays in the lane when terrain samples report the top of the tunnel', () => {
+    drive('buggy', 0, 0, 16 / 9, true)
+  })
+
+  it('keeps a clear rear view on approach to a steep ice sheet', () => {
+    const { world, game, terrain } = harness(0)
+    const camera = new THREE.PerspectiveCamera(80, 16 / 9, 0.5, 2000)
+    Object.assign(game, { camera })
+    const rot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 4)
+    markTerrainFloor(world.createCollider(RAPIER.ColliderDesc.cuboid(30, 0.1, 30)
+      .setRotation(rot).setTranslation(0, -0.15, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))))
+    terrain.heightAt = (_, z) => Math.max(0, -z)
+    const v = createVehicle(game, terrain, 'buggy', new THREE.Vector3(0, 1, 30))
+    world.step()
+    const chase = new ChaseCamera(game, terrain)
+    try {
+      chase.setVehicle(v)
+      for (let i = 0; i <= 45; i++) {
+        v.object.position.z = 30 - i * 0.6
+        v.body.setLinvel({ x: 0, y: 0, z: -36 }, true)
+        chase.update(1 / 60)
+      }
+      // The driver is still on level ground with open sky behind them.
+      expect(camera.position.z - v.object.position.z).toBeGreaterThan(2 * v.standingPlan().tail)
+    } finally {
+      chase.dispose()
+      v.dispose()
+      world.free()
+    }
+  })
+
   it('clears the roof with a wall against the spare, then returns behind the car', () => {
     const { world, game, terrain } = harness(0)
     const camera = new THREE.PerspectiveCamera(80, 16 / 9, 0.5, 2000)
