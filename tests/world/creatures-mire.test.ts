@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { faunaRange, faunaShield } from '../../shared/faunaParams'
@@ -7,6 +7,7 @@ import { drain } from '../../src/core/sliced'
 import type { Game, System } from '../../src/core/Game'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { Arrival } from '../../src/world/creatures/arrival'
+import * as curve from '../../src/world/curve'
 import { MIRE_CAST, type MireFamily } from '../../src/world/creatures/mireFauna'
 import { planMire } from '../../src/world/creatures/mireFauna/bank'
 import { loafShift } from '../../src/world/creatures/mireFauna/models/capybara'
@@ -177,7 +178,10 @@ it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shie
     {kind:'lantern',x:x-4,y,z:z+4,yaw:0,scale:1},
   ]
   camera.position.set(x,y+2,z)
+  const owners = vi.spyOn(curve,'setCurveOwner')
   const family = drain(MIRE_CAST.create(ctx))
+  const pivots = new Map(owners.mock.calls)
+  owners.mockRestore()
   const drawn = () => family.roots.filter(r=>r.name.startsWith('Tree frog') && r.visible)
   const count = () => {
     let n = 0
@@ -202,6 +206,21 @@ it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shie
     camera.position.copy(at).y++
     family.update(2)
     expect(rider.visible).toBe(true)
+    // Detached coats and eyes at every distance must bend with their
+    // own blade, including across the seam. Bank frogs keep their bend.
+    const origins = new Set<T.Object3D>()
+    for (const root of family.roots.filter(r=>r.name.startsWith('Tree frog'))) {
+      const meshes = root.parent!.children.filter(m=>m instanceof T.SkinnedMesh && m.name.startsWith(root.name+','))
+      expect(meshes.length).toBeGreaterThan(0)
+      const pivot = pivots.get(meshes[0])
+      for (const mesh of meshes) expect(pivots.get(mesh)).toBe(pivot)
+      if (root.name.includes('ripple')) {
+        expect(pivot?.userData.rigidCurveRoot).toBe(true)
+        expect(pivot!.getWorldPosition(new T.Vector3()).distanceTo(root.getWorldPosition(new T.Vector3()))).toBeLessThan(5)
+        origins.add(pivot!)
+      } else expect(pivot).toBeUndefined()
+    }
+    expect(origins.size).toBe(3)
     emitDisturbance(at.x,at.y,at.z,.1,9,DISTURBANCE_LASER)
     family.update(2.02)
     const flash = scene.getObjectByName('creature-zorb-shield')!

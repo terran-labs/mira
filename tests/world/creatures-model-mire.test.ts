@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { curveRadius, rigidCurveMatrix } from '../../src/world/curve'
 import { FaunaBatch, type Bend } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import {
@@ -328,15 +329,16 @@ function checkLeaf(root: THREE.Group, leaf: THREE.BufferGeometry, at: THREE.Matr
 // each drawn leaf's own space so a frog left at the resting height fails.
 it('rides the spring at both ends of a hop and keeps its own time', () => {
   const ctx = sample(false)
-  const site = {kind:'ripple' as const,x:14,y:3,z:-18,scale:.83,yaw:.72,radius:5}
+  const site = {kind:'ripple' as const,x:14,y:18,z:-18,scale:.83,yaw:.72,radius:5}
   const grove = lobeGrove(new THREE.Scene(),[site],2048,new THREE.MeshBasicMaterial(),
     {field:new LodField(MIRE_LOD,1),masked:false})
-  const item = grove.items[0], {root,pose} = frog(ctx,undefined,0)
+  const item = grove.items[0], {root,pose,pivot} = frog(ctx,undefined,0)
   const top = new THREE.Group()
-  top.add(root)
+  top.add(root,pivot!)
   ctx.batch.build(top,ctx.palette.fur,ctx.palette.polished,false)
   const frame = (t: number): Moment => ({t,now:1_800_000_000+t,night:1,ground:()=>0,visitors:[],size:2048})
   try {
+    const origins: THREE.Vector3[] = []
     for (const [index,t] of [1,5].entries()) {
       const leaf = item.leaves[index+2]
       const onLeaf = () => {
@@ -356,9 +358,32 @@ it('rides the spring at both ends of a hop and keeps its own time', () => {
       const mesh = item.cups[0].mesh, at = new THREE.Matrix4()
       mesh.getMatrixAt(index+2,at)
       checkLeaf(root,mesh.geometry,at,frogSeats.ripple[index])
+      // A flat-world test missed toes buried a centimetre deep in the game.
+      // Projection must preserve every foot's contact with the drawn face.
+      const origin = new THREE.Vector3().setFromMatrixPosition(at)
+      origins.push(origin)
+      const rider = pivot!.getWorldPosition(new THREE.Vector3())
+      for (const distance of [5,40]) {
+        const bend = new THREE.Vector3(site.x+distance,site.z,1/curveRadius(2048,.75))
+        const blade = rigidCurveMatrix(bend,origin,new THREE.Matrix4())
+        const skin = rigidCurveMatrix(bend,rider,new THREE.Matrix4())
+        const expected = new THREE.Vector3()
+        const feet = new Set<THREE.Object3D>()
+        let slip = 0
+        nearSkin(root,(p,mesh,i)=>{
+          const bone = mesh.skeleton.bones[mesh.geometry.attributes.skinIndex.getX(i)]
+          if (!bone.name.endsWith(' foot')) return
+          feet.add(bone)
+          expected.copy(p).applyMatrix4(blade)
+          slip = Math.max(slip,p.applyMatrix4(skin).distanceTo(expected))
+        })
+        expect(feet.size).toBe(4)
+        expect(slip).toBeLessThan(.0001)
+      }
     }
     pose(frame(3.285),item)
     const mid = root.position.clone()
+    expect(pivot!.position.distanceTo(origins[0].lerp(origins[1],.5))).toBeLessThan(.0001)
     pose(frame(0),item)
     expect(mid.y-root.position.y).toBeGreaterThan(.05)
     pose({...frame(3.285),visitors:[{...site,id:1}]},item)

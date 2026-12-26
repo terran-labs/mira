@@ -381,6 +381,10 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
   root.rotation.order = 'YXZ'
   const world = new Vector3(0,1,0)
   const bank = plant && bankHop(plant,i,world)
+  // The planet bends each blade about its instance origin. Bending the
+  // frog vertex by vertex instead can bury its feet a centimetre deep.
+  const pivot = plant ? undefined : new Group()
+  if (pivot) pivot.userData.rigidCurveRoot = true
   const up = new Vector3(), ahead = new Vector3(), right = new Vector3(), basis = new Matrix4()
   const touch = new Vector3(), normal = new Vector3(), swing = new Quaternion()
   function ride({ p, leaves }: MireCup, u: number) {
@@ -391,6 +395,12 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
       normal.copy(tilt).transformDirection(basis)
       if (!j) { root.position.copy(touch); up.copy(normal) }
       else { root.position.lerp(touch,u); up.lerp(normal,u).normalize() }
+      // Carry the bend between the two moving blades along with the hop.
+      if (pivot) {
+        touch.setFromMatrixPosition(basis)
+        if (!j) pivot.position.copy(touch)
+        else pivot.position.lerp(touch,u)
+      }
     }
     // Direction from the first lip to the next in the resting plant.
     // Bending the other leaf must not turn a seated frog.
@@ -432,5 +442,5 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
     p.blink = blink(frame.now+i)
     model.pose(p,frame.now)
   }
-  return {root,pose}
+  return {root,pose,pivot}
 }

@@ -4,7 +4,7 @@ import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { orTakenBack, type SliceStep } from '../../../core/sliced'
-import { markStaticCurveTree } from '../../curve'
+import { markStaticCurveTree, setCurveOwner } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
@@ -84,6 +84,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   for (const { root } of family) root.userData.onLegs = true
   yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,(x,z) => sampler.heightAt(x,z))
   yield* frogBatch.buildSteps(top,skin.fur,palette.polished,!mobile)
+  for (const {root,pivot} of frogs) if (pivot) {
+    top.add(pivot)
+    frogBatch.setCurveOwner(root,pivot)
+  }
   const triangles = batch.triangles.map((n,i) => n+frogBatch.triangles[i])
   markStaticCurveTree(top)
 
@@ -108,7 +112,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     root.userData.shieldBounds = bounds
     const actor = { x:0,y:0,z:0,radius:bounds.radius,naturalEscape:false }
     return {
-      root, small, bounds, actor, field:createCreatureShieldState(), onPad:i>=padStart, active:true,
+      root, small, bounds, actor, field:createCreatureShieldState(), active:true,
+      pivot:'pivot' in animal ? animal.pivot : undefined,
       firstSight:small ? 0 : ctx.arrival?.firstSight(i<family.length ? 'capybaras' : 'great blue heron') ?? 0,
       open:wings && spread && (() => { shieldBetween(folded,spread,wings.open(),bounds); actor.radius = bounds.radius }),
       label:small ? 'Tree frogs' : i<family.length ? 'Capybaras' : 'Great blue herons',
@@ -157,13 +162,15 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       }
       if (field.pulseSeq !== a.pulse && root.visible && faunaShield.value && !a.visual) {
         a.visual = pool.pop() ?? new CreatureShieldVisual(scene)
+        // A pooled flash may have belonged to a different leaf last time.
+        setCurveOwner(a.visual.mesh,a.pivot ?? top)
         a.visual.activateFromPool()
       }
       a.pulse = field.pulseSeq
       if (!a.visual) continue
       // The pulse also emits its sound here. Use the same image as the frog.
-      const x = a.onPad ? nearestImage(actor.x,camera.position.x,data.size) : actor.x+top.position.x
-      const z = a.onPad ? nearestImage(actor.z,camera.position.z,data.size) : actor.z+top.position.z
+      const x = a.pivot ? nearestImage(actor.x,camera.position.x,data.size) : actor.x+top.position.x
+      const z = a.pivot ? nearestImage(actor.z,camera.position.z,data.size) : actor.z+top.position.z
       a.visual.update(dt,last,field,x,actor.y,z,
         bounds.rx,bounds.ry,bounds.rz,root.rotation.y,mobile)
       if (!a.visual.mesh.visible || !root.visible || !faunaShield.value) {
@@ -224,7 +231,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       const p = a.root.position
       // A pad can be on a different bank across the seam. Keep the
       // registry in world coordinates and only wrap the drawn frog.
-      if (a.onPad) {
+      if (a.pivot) {
+        const origin = a.pivot.position
+        origin.x = nearestImage(origin.x,eye.x,data.size)-top.position.x
+        origin.z = nearestImage(origin.z,eye.z,data.size)-top.position.z
         p.x = nearestImage(p.x,eye.x,data.size)-top.position.x
         p.z = nearestImage(p.z,eye.z,data.size)-top.position.z
       }

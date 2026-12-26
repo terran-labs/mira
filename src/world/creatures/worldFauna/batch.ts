@@ -18,7 +18,7 @@ import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
-import { overHorizon } from '../../curve'
+import { overHorizon, setCurveOwner } from '../../curve'
 import { footprintOf, GroundShade, type Footprint } from '../groundShade'
 import type { Ground } from './sculpt'
 import { skinPlacer } from './skin'
@@ -247,6 +247,13 @@ export class FaunaBatch {
     if (mould?.sculpted) levels = mould.parts[this.next++]
     else mould?.parts.push(levels)
     this.parts.push({ anchor, glossy, levels, bend, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false, mould })
+  }
+
+  /** After build, carry an animal on a rigid surface. Its detached coat
+   * and eyes are siblings of the skeleton, so each needs the same pivot. */
+  setCurveOwner(root: THREE.Object3D, pivot: THREE.Object3D): void {
+    const animal = this.animals.find(a => a.root === root)
+    if (animal) for (const mesh of animal.meshes) if (mesh) setCurveOwner(mesh, pivot)
   }
 
   /** Bones in every skeleton of this batch, once built. */
