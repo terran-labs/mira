@@ -1107,93 +1107,120 @@ const tidalArch: Design = (b, C, ground, seed, R) => {
 }
 
 /**
- * 4 Ice, the Spire: a pale fluted tusk on a stepped plinth, its flutes winding on the way to a
- * lit point. Beside it an arm of leaning crystal needles falls away in height like the
- * overtones of one note. The seed sets the flutes, their winding, how slender the tusk is,
- * the plinth's steps, and the needles' number, lean and orbit.
+ * 4 Ice, the Spire. A glacier cut across the grain, with six deep flutes opening into
+ * diamonds below the broken crown. Shorter columns break away at its corners. They all
+ * grow out of one basalt foot, leaving the outer dial clear to drive around.
  */
 const spire: Design = (b, C, ground, seed, R) => {
   const d = dice(seed)
-  const flutes = d.i(5, 8) * 2, twist = d.sign() * d.f(1.2, 3.4), top = d.f(39, 47), r0 = d.f(2.4, 3.2)
-  const tiers = d.i(2, 4), count = d.i(5, 9), arms = count >= 6 && d.f(0, 1) < 0.5 ? 2 : 1
-  const step = d.f(0.42, 0.7) * d.sign(), tallest = d.f(11, 16), leanOut = Math.tan(rad(d.f(10, 24))), leanRound = Math.tan(rad(d.f(-14, 14)))
-  const start = d.f(0, Math.PI * 2)
-  b.drape(R, 11.9, ground, C.paving, C.rim, C.inlay)
-  const tierRadius = (k: number): number => r0 + 1 + 0.8 * (tiers - k)
-  const plinthDeep = anchorY(ground, 0, 0, tierRadius(0) + 1.2, 5.5)
-  const plinthLift = Math.max(0, collarY(ground, 0, 0, tierRadius(0)) + 0.3)
-  const plinthProf = polygon(flutes)
-  const plinth: [number, number][] = [[tierRadius(0) + 0.5, plinthDeep]]
-  for (let k = 0; k < tiers; k++) {
-    const r = tierRadius(k), y = plinthLift + 0.8 * (k + 1)
-    const botR = k === 0 ? tierRadius(0) + 0.5 : r + 0.3
-    const botY = k === 0 ? plinthDeep : y - 0.8
-    if (k > 0) plinth.push([r + 0.3, y - 0.8])
-    plinth.push([r + 0.2, y - 0.18], [r, y])
-    b.hulls([level(0, botY, 0, botR, botR), level(0, y - 0.18, 0, r + 0.2, r + 0.2), level(0, y, 0, r, r)], plinthProf, -Infinity)
-  }
-  b.sweep(plinth.map(([r, y]) => level(0, y, 0, r, r)), plinthProf, () => ({ c: mixc(C.paving, C.pale, 0.35), gloss: 0.06, course: 0.5 }), { capEnd: true })
+  const turn = d.f(-0.2, 0.2), cut = d.sign() * d.f(1.05, 1.55)
+  const height = d.f(39, 43), width = d.f(3.45, 3.85)
+  const basalt = mixc(C.obsidian, rgb(0x1e384c), 0.65), blue = rgb(0x13618a)
+  const ice = rgb(0x76d8ed), frost = rgb(0xd9f6ff), snow = rgb(0xf1fbff)
+  const joint: Paint = { c: basalt, gloss: 0.38, course: 0.55 }
+  const rime: Paint = { c: snow, gloss: 0.09 }
+  b.drape(R, 11.9, ground, mixc(C.paving, blue, 0.18), C.rim, C.inlay)
 
-  const taper = (t: number): number => (1 - t) * (1 + 0.4 * t)
-  /** A fluted taper to a point, leaning by `slope` metres a metre of height, lit near the tip. */
-  const tusk = (
-    foot: V3, slope: readonly [number, number], y0: number, y1: number,
-    base: number, sides: number, depth: number, turn0: number, turn: number, rings: number,
-  ): { frames: Frame[]; profile: Profile } => {
-    const frames: Frame[] = []
-    for (let i = 0; i <= rings; i++) {
-      const t = i / rings, y = y0 + (y1 - y0) * t, r = Math.max(0.002, base * taper(t))
-      frames.push(level(foot[0] + slope[0] * y, y, foot[2] + slope[1] * y, r, r, turn0 + t * turn))
+  // Bury the whole foot below the low side and bring its snow shelf above the high side.
+  const deep = anchorY(ground, 0, 0, 6.8)
+  const sill = clamp(collarY(ground, 0, 0, 6.8), 0, 4) + 1.55
+  const start = b.idx.length
+  const foot = [
+    [6.55, deep], [6.55, sill - 0.83], [6.34, sill - 0.58], [6.19, sill - 0.55],
+    [6.19, sill - 0.44], [6.32, sill - 0.4], [6.29, sill - 0.23], [5.93, sill],
+  ].map(([r, y]) => level(0, y, 0, r, r, turn))
+  b.sweep(foot, polygon(12), (_, t, seg) => {
+    if (seg === 3) return { c: C.inlay, glow: 0.34, gloss: 0.65 }
+    if (seg === 6 || t === 1) return rime
+    if (seg === 1 || seg === 5) return { c: mixc(blue, frost, 0.18), gloss: 0.55 }
+    return joint
+  }, { capStart: true, capEnd: true })
+
+  // One side of the hexagon, mirrored round the floor of a recessed frost seam.
+  // Varying its throat across sections makes a real lozenge with shadowed reveals.
+  const flute = (w: number): Profile => {
+    const half = [[-0.49, 0.98], [-0.43, 1.025], [-w - 0.08, 1], [-w, 0.875], [-w + 0.04, 0.855]]
+    const face = [...half, ...half.slice().reverse().map(([x, z]) => [-x, z])]
+    const section: [number, number][] = []
+    for (let i = 0; i < 6; i++) {
+      const a = -i * Math.PI / 3, c = Math.cos(a), s = Math.sin(a)
+      for (const [x, z] of face) section.push([x * c - z * s, x * s + z * c])
     }
-    const profile = polygon(sides * 2, depth)
-    b.sweep(frames, profile, (_e, t) => {
-      const lit = Math.max(0, (t - 0.86) / 0.14)
-      return { c: mixc(mixc(C.pale, C.body, 0.14 * (1 - t)), C.inlay, lit * 0.8), glow: lit, gloss: 0.1 + 0.4 * lit }
-    }, { smoothAlong: true })
-    return { frames, profile }
+    return section
   }
-  const base = plinthLift + 0.8 * tiers - 0.4
-  const tuskPos0 = b.idx.length
-  const mainTusk = tusk([0, 0, 0], [0, 0], base, top, r0, flutes, 0.76, 0, twist, 48)
-  // Exact fluted surface mesh plus solid inner core hulls so vehicles cannot tunnel inside (#491).
-  b.solidMesh(tuskPos0)
-  const coreProf = polygon(flutes)
-  b.hulls(mainTusk.frames.map(f => ({ o: f.o, u: mul(f.u, 0.73), v: mul(f.v, 0.73) })), coreProf, -Infinity, 12)
-
-  // Mid-spire crystalline collar band emphasizing vertical proportion against snow horizons.
-  const haloY = base + (top - base) * 0.54
-  const haloR = r0 * taper(0.54) * 1.48
-  const haloBand = [
-    level(0, haloY - 0.45, 0, haloR * 0.75, haloR * 0.75, twist * 0.54),
-    level(0, haloY, 0, haloR, haloR, twist * 0.54),
-    level(0, haloY + 0.5, 0, haloR * 0.75, haloR * 0.75, twist * 0.54),
+  // Height, apothem, half-width of the seam, dip of the bed, fraction of entrained frost.
+  // The last two beds share the same steep cleavage plane, with a bevel to catch the sun.
+  const beds = [
+    [sill - 0.7, width, 0.08, 0, 0], [sill + 0.42, width, 0.09, 0.07, 0.04],
+    [sill + 1.8, width * 0.96, 0.2, 0.09, 0.18], [sill + 3.5, width, 0.08, 0.12, 0.07],
+    [height * 0.32, width * 0.92, 0.062, 0.43, 0.46],
+    [height * 0.34, width * 0.92, 0.062, 0.43, 0.15],
+    [height * 0.49, width * 0.87, 0.07, -0.24, 0.52],
+    [height * 0.62, width * 0.91, 0.095, 0, 0.22],
+    [height * 0.72, width * 0.94, 0.295, 0, 0.62],
+    [height * 0.83, width * 0.9, 0.07, 0.21 * cut, 0.28],
+    [height - 2, width * 0.78, 0.064, cut, 0.78],
+    [height - 0.5, width * 0.78, 0.064, cut, 0.47],
+    [height, width * 0.72, 0.065, cut, 1],
   ]
-  const haloPos0 = b.idx.length
-  b.sweep(haloBand, polygon(flutes, 0.72), () => ({ c: mixc(C.pale, C.obsidian, 0.25), gloss: 0.35 }), { capStart: true, capEnd: true })
-  b.solidMesh(haloPos0)
+  const trunk = beds.map(([y, r, , dip]) => {
+    const f = level(0, y, 0, r, r, turn)
+    return { ...f, u: [f.u[0], dip * r, f.u[2]] as V3 }
+  })
+  const sections = beds.map(([, , w]) => flute(w))
+  b.sweep(trunk, sections[0], (edge, t, seg) => {
+    if (edge < 0) return t === 1 ? rime : joint
+    const e = edge % 10, side = Math.floor(edge / 10)
+    const k = beds[Math.round(t * (beds.length - 1))][4]
+    if (seg === beds.length - 2) return rime
+    if (e === 3 || e === 5) return { c: C.inlay, glow: seg === 7 || seg === 8 ? 1 : 0.45, gloss: 0.7 }
+    if (e === 4) return { c: C.obsidian, gloss: 0.8 }
+    if (e === 2 || e === 6) return { c: mixc(basalt, blue, 0.25 + k * 0.6), gloss: 0.68 }
+    if (e === 9 || seg === 0) return joint
+    if (e === 0 || e === 8) return { c: mixc(ice, frost, k), gloss: 0.32 }
+    const shade = (e === 1 ? 0.15 : 0.35) + (side % 3) * 0.1
+    return { c: mixc(mixc(blue, ice, shade), frost, k * 0.88), gloss: 0.53 - k * 0.32 }
+  }, { sectionAt: i => sections[i], capStart: true, capEnd: true })
 
-  const orbit = tierRadius(0) + d.f(1.2, 2)
-  for (let k = 0; k < count; k++) {
-    const arm = k % arms, n = Math.floor(k / arms)
-    const a = start + arm * Math.PI + n * step, r = orbit + (n * 1.6 * arms) / count, h = tallest / (1 + 0.38 * n)
-    const er: V3 = [Math.cos(a), 0, Math.sin(a)], et: V3 = [-Math.sin(a), 0, Math.cos(a)]
-    const out = leanOut * (1 + 0.12 * n), round = leanRound + 0.08 * n
-    const slope: [number, number] = [er[0] * out + et[0] * round, er[2] * out + et[2] * round]
-    const foot: V3 = [er[0] * r, 0, er[2] * r]
-    const needleDeep = anchorY(ground, foot[0], foot[2], 1.8, 5)
-    // Each needle anchors below its local terrain while preserving full trunk girth above ground.
-    const girth = 0.34 + h * 0.022, t0 = Math.min(0.85, -needleDeep / (h - needleDeep)), wide = girth / Math.max(0.15, taper(t0))
-    const needle = tusk(foot, slope, needleDeep, h, wide, 4, 0.72, a, 0.9, 14)
-    b.hulls(needle.frames, needle.profile, -Infinity, 2)
-    const colTop = Math.max(0.75, collarY(ground, foot[0], foot[2], 1.4) + 0.65)
-    const collar = [
-      level(foot[0], needleDeep, foot[2], girth * 1.4, girth * 1.4, a),
-      level(foot[0], colTop, foot[2], girth * 1.1, girth * 1.1, a),
+  // A shorter flanking prism on each corner. Their crowns split along inclined planes,
+  // leaving snow on the ledges and blue ice exposed beneath the white upper lip.
+  const shoulder: Profile = [
+    [-0.54, -1], [0.54, -1], [1, -0.31], [0.93, 0.58], [0.7, 0.9],
+    [0.13, 1], [-0.48, 0.92], [-0.91, 0.55], [-1, -0.38],
+  ]
+  const heights = [0.76, 0.32, 0.49, 0.63, 0.24, 0.42]
+  const offset = d.i(0, 5)
+  for (let i = 0; i < 6; i++) {
+    const a = turn + (i + 0.5) * Math.PI / 3
+    const h = sill + (height - sill) * (heights[(i + offset) % 6] + d.f(-0.045, 0.045))
+    const spread = d.f(0.52, 1.55), breadth = d.f(1.27, 1.73)
+    const slope = d.f(-0.68, 0.68), rake = d.f(0.68, 1.45)
+    const prism = (y: number, scale: number, dip: number): Frame => {
+      const r = width + 0.54 + spread * (y - sill) / (h - sill)
+      const f = level(-Math.sin(a) * r, y, Math.cos(a) * r, breadth * scale, 1.48 * scale, a)
+      return { o: f.o, u: [f.u[0], slope * dip * breadth * scale, f.u[2]], v: [f.v[0], -rake * dip * 1.48 * scale, f.v[2]] }
+    }
+    const band = sill + (h - sill) * 0.52
+    const frames = [
+      prism(sill - 0.8, 1, 0), prism(sill + 0.65, 1, 0.14), prism(band, 0.86, 0.38),
+      prism(band + 0.28, 0.88, 0.38), prism(h - 0.83, 0.8, 1),
+      prism(h - 0.25, 0.8, 1), prism(h, 0.68, 1),
     ]
-    b.sweep(collar, polygon(6), () => ({ c: mixc(C.paving, C.pale, 0.4), gloss: 0.14, course: 0.6 }), { capEnd: true })
-    // Collars are wider than the needles' colliders: solid where they are drawn (#484).
-    b.hulls(collar, polygon(6), -Infinity)
+    b.sweep(frames, shoulder, (e, t, seg) => {
+      if (seg === 5 || t === 1) return rime
+      if (seg === 0 || e < 0 || e === 1 || e === 8) return joint
+      if (seg === 2) return { c: mixc(blue, ice, 0.7), gloss: 0.54, glow: 0.035 }
+      if (e === 3 || e === 6) return { c: mixc(ice, frost, 0.25 + t * 0.7), gloss: 0.31 }
+      const tint = e === 4 ? ice : blue
+      return { c: mixc(mixc(basalt, tint, 0.15 + 0.83 * t), frost, seg === 4 ? 0.52 : 0), gloss: 0.48 }
+    }, { capStart: true, capEnd: true })
   }
+
+  // Weld the drawn triangles, including every recess and cap. The two inscribed solids
+  // back the shell against tunnelling without bridging a flute or blocking the dial.
+  b.solidMesh(start)
+  b.cyl(0, 0, deep, sill, 5.68)
+  b.cyl(0, 0, sill, height - 5, width * 0.64)
 }
 
 /**
