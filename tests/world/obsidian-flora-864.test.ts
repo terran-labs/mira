@@ -288,7 +288,15 @@ describe('the setting', () => {
     await vi.waitFor(() => expect(scene.children.length).toBe(1), { timeout: 20_000, interval: 1 })
     flora.rebuild()
     expect(scene.children.length).toBe(0)
-    await flora.warmCpuDuringBatch(async () => {})
+    // The first world sweep can run before the sliced build has a mesh to submit.
+    flora.prepareCoveredDraw()
+    expect([...flora.precompileMeshes()]).toHaveLength(0)
+    const draw = vi.fn(() => [...flora.precompileMeshes()])
+    const warm = { draw, yieldFrame: async () => {} }
+    await flora.warmCovered(warm)
+    expect(draw.mock.results[0].value).toHaveLength(2)
+    await flora.warmCovered(warm)
+    expect(draw).toHaveBeenCalledTimes(1)
     expect(scene.children.length).toBe(1)
     expect([...flora.precompileMeshes()].length).toBe(2)
     flora.dispose()

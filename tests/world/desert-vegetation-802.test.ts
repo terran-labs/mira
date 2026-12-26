@@ -395,6 +395,13 @@ describe('Live Desert procedural vegetation (#802)', () => {
       expect(sys.active).toBe(true)
       expect(sys.plantCount).toBeGreaterThan(80)
       const matBeforeReveal = sys.materialHandle
+      // A different vertex format makes WebGPU compile again as the cover lifts.
+      for (const plant of sys.group.children) {
+        if (!(plant instanceof THREE.InstancedMesh) || !plant.instanceColor) continue
+        for (const [name, attribute] of Object.entries(plant.geometry.attributes)) {
+          expect(warmMeshes[0].geometry.getAttribute(name)?.itemSize, name).toBe(attribute.itemSize)
+        }
+      }
 
       // 4. Handoff gap (progress removed before is-playing arrives while overlay is inert) retains warmed resources.
       progressMounted = false

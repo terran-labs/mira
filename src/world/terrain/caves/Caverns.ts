@@ -795,9 +795,9 @@ export class Caverns implements System {
     const receiveShadow = !isMobile
     // Every world's carved caverns wear the terrain's own ground graph on their floor and outer rock
     // (the clipmap's material, as insets: one shared pipeline), so a cave's rim matches its hill's
-    // texture, shadow and fog on every planet (#762). Without a clipmap the provider gives null and
-    // the cave keeps its own rock material. A spring outlet's pilot keeps its own.
-    const meshGround = !outletPilot ? this.groundMaterial() : null
+    // texture, shadow and fog on every planet (#762). This also gives the Alpine outlet its cliff
+    // bands and snow (#572) without compiling a second terrain shader just for the outlet.
+    const meshGround = this.groundMaterial()
     const ground = meshGround
       ? new THREE.Mesh(insetGeometry('cavern-ground', volume.ground.positions, volume.ground.normals, volume.ground.indices, this.sampler, wx, wz, volume.ground.ao), meshGround)
       : new THREE.Mesh(groundGeometry(volume, useCaveRock, useCavityAO), useCaveRock ? this.caveRock.material : this.look.material)
@@ -1329,7 +1329,7 @@ export class Caverns implements System {
       yield* this.farEntrySteps(caverns[nearestIdx])
       for (let i = 0; i < caverns.length; i++) {
         if (i === nearestIdx) continue
-        if (caverns[i].yetiSanctuary || caverns[i].outletPilot) yield* this.farEntrySteps(caverns[i])
+        if (caverns[i].yetiSanctuary || (caverns[i].outletPilot && !this.groundMaterial())) yield* this.farEntrySteps(caverns[i])
         else this.pendingFar.push(caverns[i])
       }
     } else {

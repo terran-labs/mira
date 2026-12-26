@@ -691,6 +691,7 @@ export class ProceduralTerrain implements Terrain {
       if (this.fireFlora) yield* this.fireFlora.precompileMeshes(game.camera)
     }.bind(this)
     this.lodSystem = game.add({
+      prepareEntryMaterials: startFireFloraLoad,
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
       prepareCoveredDraw: () => {
         if (this.disposed) return
