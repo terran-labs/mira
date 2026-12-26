@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { materialOpacity, normalView, normalWorld, positionViewDirection, smoothstep, vec3 } from 'three/tsl'
 import { nearestImage } from '../../../../shared/wrap'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { scenery, smooth } from '../worldFauna/sculpt'
@@ -9,19 +10,13 @@ import { BELUGA_RADIUS, RING_TIMES, belugaTime, type BelugaHome } from './beluga
 function bubbleTube(mobile: boolean): THREE.BufferGeometry {
   const g = new THREE.TorusGeometry(1, .058, 8, mobile ? 40 : 64)
   const p = g.getAttribute('position'), n = g.getAttribute('normal')
-  const colors = new THREE.BufferAttribute(new Float32Array(4*p.count), 4)
   for (let i = 0; i < p.count; i++) {
     const t = Math.atan2(p.getY(i), p.getX(i))
     const r = 1 + .019*Math.sin(3*t) + .012*Math.sin(5*t + .8)
     const bead = Math.sin(11*t + 2*Math.sin(3*t))
-    const w = .057 + .009*bead
+    const w = .078 + .009*bead
     p.setXYZ(i, r*Math.cos(t) + w*n.getX(i), r*Math.sin(t) + w*n.getY(i), .035*Math.cos(3*t) + w*n.getZ(i))
-    const edge = 1 - Math.abs(n.getZ(i))
-    const glint = Math.max(0, n.getY(i)*.8 + Math.abs(n.getZ(i))*.6)**5
-    const light = .28 + .56*edge + .74*glint + .09*bead
-    colors.setXYZW(i, .74*light, .96*light, light, .43 + .44*edge + .12*glint)
   }
-  g.setAttribute('color', colors)
   return g
 }
 
@@ -38,8 +33,14 @@ export class BelugaRings {
     this.geometry = bubbleTube(mobile)
     this.meshes = RING_TIMES.map(() => {
       const material = scenery(new THREE.MeshBasicNodeMaterial({
-        transparent: true, vertexColors: true, depthWrite: false,
+        transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
       }), mobile)
+      // The tube rolls over on its way up. Reflect the surface on
+      // the upper lip in world space, leaving water through its centre.
+      const rim = smoothstep(.12, .85, normalView.dot(positionViewDirection).abs()).oneMinus()
+      const silver = smoothstep(.14, .91, normalWorld.y)
+      material.colorNode = vec3(.73, .91, 1).add(silver.mul(.64))
+      material.opacityNode = materialOpacity.mul(rim.mul(.55).add(silver.mul(.34)).add(.055))
       const mesh = new THREE.Mesh(this.geometry, material)
       mesh.name = 'Beluga bubble ring'
       mesh.visible = false

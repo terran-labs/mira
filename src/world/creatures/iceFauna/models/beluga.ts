@@ -283,8 +283,9 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
     farPaint:tusk ? (p,top)=>mix(cream,slate,smooth(top+.24*smooth(p.x,.48,1.32),-.38,.28)) : undefined,
     // Offset the two flanks continuously through the spine. Negative U
     // separates this coat from the unmarked ice animals sharing its draw.
-    middleUV:!!tusk,
-    nearUV:tusk ? (x,y,z)=>[x+.31*z+shift-5,transverse(y,z)] : undefined,
+    middleUV:true,
+    // Positive V marks the beluga for the wet film above the ice water.
+    nearUV:tusk ? (x,y,z)=>[x+.31*z+shift-5,transverse(y,z)] : (x,y)=>[x,y+3],
     flex:melon && [
       {bone:vent,weight:(x,y,z)=>.94*smooth(y,.27,.32)*(1-smooth(Math.abs(x-crownX),.038,.083))
         *(1-smooth(Math.abs(z),.047,.126))},
@@ -313,9 +314,10 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
       const s = Math.sign(z), slope = height*cheek/(radius**2-height**2)
       const r = Math.hypot(x/.037,y/.025)
       const lid = smooth(r,.73,1)
-      const shade = iris.clone().multiplyScalar(.15+.66*smooth(r,.28,.61))
+      const shade = iris.clone().multiplyScalar((tusk ? 1 : .62)*(.15+.66*smooth(r,.28,.61)))
       shade.lerp(tusk ? pewter : shadow,lid*(.44+.37*smooth(y,0,.021)))
-      shade.lerp(cream,.92*(1-smooth(Math.hypot(x-.009,y-.009),.002,.009)))
+      const glint = tusk ? Math.hypot(x-.009,y-.009) : Math.hypot(x-.024,y-.009)
+      shade.lerp(cream,.92*(1-smooth(glint,.002,tusk ? .009 : .012)))
       color.setXYZ(i,shade.r,shade.g,shade.b)
       position.setZ(i,z+s*(-.2*x+slope*y))
       const nz = normal.getZ(i)*s
@@ -346,6 +348,12 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
       swimWave(body,phase,wave,turn,-limit*signed(p.headYaw/limit),.21*rise-down,-.52*rise)
       head.rotation.x = .45*signed(p.headRoll/.45)
       if (!tusk) {
+        // Leave the flukes seaward in the deep water. Distribute the
+        // bend over the trunk, independently of the two neck joints.
+        const lift = p.shelfRise ?? 0
+        body.spine[3].rotation.z -= .76*lift
+        body.spine[4].rotation.z -= .61*lift
+        body.spine[5].rotation.z -= .15*lift
         // Deep in the nod, roll both joints about a point lower in the throat.
         // Each takes half the pitch. This gives the inside skin room to fold
         // while the skull, eyes and lips keep their shape.
@@ -355,7 +363,9 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
         head.position.set(headX+dx,dy,0)
       }
       const blink = unit(p.blink)
-      eyes.scale.set(1-.1*blink,1-.94*blink,1-.032*blink)
+      // From the bank the driver sees the eyes almost edge on.
+      const facing = tusk ? 0 : smooth(down, .7, 1)
+      eyes.scale.set((1+.19*facing)*(1-.1*blink),(1+.25*facing)*(1-.94*blink),(1+.027*facing)*(1-.032*blink))
       // Lead the turn with the eyes. The two pupils slide opposite ways
       // along the cheeks and settle as the nose catches up.
       const glance = signed(p.headYaw/limit)

@@ -7,7 +7,7 @@
  *
  * Draws: two FaunaBatches. The penguins and seals wear the ice skin (skin.ts: the land coat with no
  * hair texture), the foxes the land animals' fur coat; both share one polished material for eyes. So
- * the family adds one material, the skin. The narwhals' breath is one more draw, only while one of
+ * the family adds one material, the skin. The whales' breath is one more draw, only while one of
  * them breathes out in range (`WhaleBreath`, shared with the great whales). Everything is built and
  * added under the loading cover.
  *
@@ -54,7 +54,7 @@ import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
 import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentFloeHomes, floeHomesSteps, type FloeHomes } from '../../terrain/floes/mount'
-import { BELUGA_CALF, BELUGA_NOTICE, belugaAt, planBelugaSteps, type BelugaHome } from './belugas'
+import { BELUGA_BLOW, BELUGA_CALF, BELUGA_NOTICE, belugaAt, belugaTime, planBelugaSteps, type BelugaHome } from './belugas'
 import { BelugaRings } from './belugaRings'
 import { belugaSteps, buildBeluga, buildBelugaCalf } from './models/beluga'
 import type { IceModelBuild } from './models/types'
@@ -130,7 +130,7 @@ const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_OPEN = 2.78
  * A narwhal's breath, metres high at scale 1: the great whales' cloud (`WhaleBreath`) at a narwhal's size. And where its
  * one blowhole is on the body, metres at scale 1.
  */
-const PUFF_HEIGHT = 1.8, PUFF_MOST = 3, BLOWHOLE = new THREE.Vector3(1.12, .37, 0)
+const BELUGA_PUFF = 1.15, PUFF_HEIGHT = 1.8, PUFF_MOST = 3, BLOWHOLE = new THREE.Vector3(1.12, .37, 0)
 
 /** The Glacial world. */
 export function isGlacial(data: Pick<TerrainData, 'settings'>): boolean {
@@ -508,6 +508,24 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         if (!puffs) sunOver(a.body.x, a.body.z)
         mist.add(vent, eye, blowTurn, sun, since, pose.blowhole, high, 1, glide)
         puffs++
+      }
+    }
+    // Use a free slot in the narwhals' cloud. Reconstruct the vent
+    // before the nod, so the puff does not follow the turning head.
+    if (family && belugas[0].root.visible && puffs < PUFF_MOST) {
+      const since = belugaTime(family, shown) - BELUGA_BLOW
+      if (since > 0 && since < breathLife(BELUGA_PUFF)) {
+        const { body, pose } = blew, half = BREATH_BURST * breathLife(BELUGA_PUFF) / 2
+        belugaAt(family, 0, shown - since + half, body, pose, people, vehicles)
+        blowTurn.setFromEuler(blowAngles.set(body.roll, body.yaw, body.pitch, 'YZX'))
+        vent.set(1.12, .344, 0).applyQuaternion(blowTurn)
+        vent.x += body.x + Math.round((eye.x - body.x)/size)*size
+        vent.z += body.z + Math.round((eye.z - body.z)/size)*size
+        vent.y += body.y + lift
+        if (vent.y > family.sea + lift && pose.blowhole > 0) {
+          sunOver(body.x, body.z)
+          mist.add(vent, eye, blowTurn, sun, since, pose.blowhole, BELUGA_PUFF, 1)
+        }
       }
     }
     mist.draw()

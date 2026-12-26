@@ -7,7 +7,7 @@ import type { FloePlan } from '../../terrain/floes/plan'
 import type { TerrainData } from '../../terrain/generate'
 import { LOOK_GLACIAL } from '../../terrain/glacialFields'
 import { subSeed } from '../../terrain/noise'
-import { leadEdgeAt, leadOpenAt, RAGGED_AMP, SHELF_DROP, type LeadPlan } from '../../terrain/seaLeads'
+import { leadEdgeAt, leadOpenAt, shelfSampler, RAGGED_AMP, SHELF_DROP, type LeadPlan } from '../../terrain/seaLeads'
 import { SEA_BODY } from '../../water/localSurface'
 import { waterBodiesForData, waterPropertiesAt } from '../../water/waterProperties'
 import { strokePhase } from '../seaFauna/swimBody'
@@ -30,10 +30,11 @@ export const RING_TIMES = [12, 14.25] as const
 export const BELUGA_RADIUS = 17
 const R = BELUGA_RADIUS, ROOM = R + 3, DEPTH = 3.55
 // The spyhop and the slope check use the same vertical travel.
-const WAIT_DEPTH = 2.24, STAND = .30
+const WAIT_DEPTH = 2.24, STAND = -.65
+export const BELUGA_BLOW = 1.2
 // Equal steps along the four sides of a square. Normalising these
 // headings leaves only a few metres between candidates in a small basin.
-const SIDE = 16
+const SIDE = 48
 const NOBODY: readonly WorldPerson[] = []
 const TAU = 2 * Math.PI
 
@@ -55,20 +56,22 @@ function apart(x: number, z: number, size: number, pod: NarwhalPod | null, floes
   return true
 }
 
-/** Swim up the slope only as the tail rises off the bottom. Check the
- * approach and both sides of the flukes. A second, smaller reservation
- * covers the whole excursion beyond the deep circle. */
-function climb(leads: LeadPlan, world: IceWorld, pod: NarwhalPod | null, floes: FloePlan | undefined,
-  x: number, z: number, nx: number, nz: number, advance: number): boolean {
-  const mid = R + advance/2
-  if (!apart(x + mid*nx, z + mid*nz, leads.size, pod, floes, advance/2 + 4)) return false
-  for (let i = 0; i <= 10; i++) {
-    const up = i/10, reach = R + up*advance
+/** The chest comes up first, with the flukes trailing back down the
+ * slope. A sphere round the whole body would put her tail under the
+ * bank. Follow the belly, the stock and both sides of the flukes on
+ * the same shelf triangles that hold the car. */
+function climb(top: (x: number, z: number) => number, sea: number, x: number, z: number,
+  nx: number, nz: number, advance: number): boolean {
+  const start = WAIT_DEPTH + .72
+  const steps = Math.ceil(advance)
+  for (let i = steps; i >= 0; i--) {
+    const up = i/steps, reach = R + up*advance
     const px = x + nx*reach, pz = z + nz*reach
-    // Allow for the collider grid interpolating the ragged shelf.
-    const need = WAIT_DEPTH + 2.5 + .35 - (WAIT_DEPTH + STAND)*up
-    for (let side = -1; side <= 1; side++) {
-      if (leadDepthAt(leads, world, px - side*nz, pz + side*nx, leads.cell) < need) return false
+    const deep = start + (1.64 - start)*up
+    if (sea - top(px, pz) < deep) return false
+    for (const side of [-1,1]) {
+      if (sea - top(px - side*.55*nz, pz + side*.55*nx) < deep - .21 ||
+          sea - top(px - nx - side*.64*nz, pz - nz + side*.64*nx) < deep) return false
     }
   }
   return true
@@ -83,7 +86,8 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
   const { size, sea, caps, cell } = leads
   const water = waterBodiesForData(data, sea)
   const inset = ROOM + RAGGED_AMP * leads.ragged + cell + DEPTH * leads.shelf / SHELF_DROP
-  let home: BelugaHome | null = null, best = Infinity, nearest = Infinity
+  const top = shelfSampler(data, leads)
+  let home: BelugaHome | null = null, best = Infinity, nearest = 12
   // Sample each round end. Use the endpoint furthest
   // along the bearing so the length of a lead never hides the bank.
   for (let i = 0; i < caps.length; i += 5) {
@@ -97,26 +101,32 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
       const len = Math.sqrt(u*u + v*v), nx = u/len, nz = v/len
       const end = (caps[i + 2] - caps[i])*nx + (caps[i + 3] - caps[i + 1])*nz > 0 ? i + 2 : i
       const x = wrapCoord(caps[end] + nx*(r - inset), size), z = wrapCoord(caps[end + 1] + nz*(r - inset), size)
-      // Stop at the first car length of solid ice, with a clear run in.
-      let back = 0
-      while (back <= 8 && leadEdgeAt(leads, x + nx*(inset + back), z + nz*(inset + back)) < 2.75) back += .5
-      if (back > 8) continue
+      // Put the centre of the car on dry ice. The unbroken lip of
+      // the shelf must also carry both front wheels at ice level.
+      let back = -RAGGED_AMP*leads.ragged
+      while (back <= 7 && leadEdgeAt(leads, x + nx*(inset + back), z + nz*(inset + back)) < .4) back += .25
+      if (back > 7) continue
       const bankX = wrapCoord(x + nx*(inset + back), size), bankZ = wrapCoord(z + nz*(inset + back), size)
       const d = wrapDistance(arrival?.x ?? 0, arrival?.z ?? 0, bankX, bankZ, size)
-      if ((nearest <= 18 && d >= best) || !flatIce(world, bankX, bankZ) ||
-        !flatIce(world, bankX + nx*6, bankZ + nz*6)) continue
+      if (!flatIce(world, bankX, bankZ) || !flatIce(world, bankX + nx*6, bankZ + nz*6)) continue
+      const frontX = bankX - 1.5*nx, frontZ = bankZ - 1.5*nz
+      if (top(frontX - nz, frontZ + nx) < sea - .02 || top(frontX + nz, frontZ - nx) < sea - .02) continue
       if (leadOpenAt(leads, x, z, DEPTH) < ROOM - .001 || !apart(x, z, size, pod, floes)) continue
       const deepX = x - R*nx, deepZ = z - R*nz
       const depth = leadDepthAt(leads, world, deepX, deepZ, cell)
       const zone = waterPropertiesAt(water, deepX, deepZ, { body: SEA_BODY, level: sea, depth })
       if (!zone?.habitat.whales || zone.class !== 'ocean' || zone.temperature !== 'cold' || zone.salinityProxy !== 1) continue
-      // Prefer a close bank near the landing. Outside the preferred
-      // distance, take the shortest view available up to 24 metres.
+      // The ride camera is about 1.6 m high. Even the top of the
+      // nodding head is under a metre up. Keep its sight line on the
+      // water behind her, well short of the opposite bank or a floe.
       const start = inset + back - R
-      for (let gap = Math.max(14, Math.ceil(start - 10)); gap <= Math.min(24, Math.max(nearest, 18)); gap++) {
-        if (gap > start || (gap === nearest && d >= best)) break
+      const mid = R + (start - 7)/2
+      if (!apart(x + mid*nx, z + mid*nz, size, pod, floes, (start - 7)/2 + 4)) continue
+      for (let gap = 7; gap <= nearest; gap += .25) {
+        if (gap >= start || (gap === nearest && d >= best)) break
         const advance = start - gap
-        if (!climb(leads, world, pod, floes, x, z, nx, nz, advance)) continue
+        if (sea - top(bankX - nx*gap, bankZ - nz*gap) < 1.64) continue
+        if (!climb(top, sea, x, z, nx, nz, advance)) continue
         nearest = gap
         best = d
         home = { x, z, nx, nz, bankX, bankZ, advance, size, sea, offset: (subSeed(world.seed, 1298) >>> 0) % BELUGA_PERIOD }
@@ -199,14 +209,14 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
     const vx = wrapDelta(b.x, v.x, size), vz = wrapDelta(b.z, v.z, size)
     const along = Math.max(0, Math.min(home.advance*rise, vx*nx + vz*nz))
     const gap = Math.hypot(vx - nx*along, vz - nz*along) - (v.hull ?? v.radius ?? 2)
-    duck = Math.max(duck, smooth(gap, 10, 3)*smooth(Math.abs(v.y - sea), 10, 4))
+    duck = Math.max(duck, smooth(gap, 4.5, 2.75)*smooth(Math.abs(v.y - sea), 10, 4))
   }
   const up = (1 - duck)*(1 - noise)
   const watch = rise*up
-  const show = watch*(.88 + .12*quiet)
+  const show = watch*(.96 + .04*quiet)
   // The clock carries her up the slope even with a passing engine.
   // Otherwise pressing the accelerator can send her ten metres back.
-  const approach = home.advance*rise*(1 - duck)
+  const approach = (home.advance - 4*noise)*rise*(1 - duck)
   b.x = wrapCoord(b.x + nx*approach, size)
   b.z = wrapCoord(b.z + nz*approach, size)
   const air = m === 0 ? pulse(s,39,44,46,51) : pulse(s,1 + m*4,5 + m*4,7 + m*4,12 + m*4)
@@ -237,10 +247,11 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
   p.stroke = .14 + .58*(1 - hold) + .13*show
   p.bend = .19*(1 - hold)
   p.arch = .07*push
-  p.flipperL = .4 + .24*hold + .17*show
-  p.flipperR = .4 + .24*hold - .13*show
+  p.shelfRise = watch
+  p.flipperL = .4 + .24*hold - .28*watch
+  p.flipperR = .4 + .24*hold - .32*watch
   p.melon = push + .2*show
   p.purse = push
-  p.blowhole = smooth(Math.max(breath, show), .8, 1)
+  p.blowhole = Math.max(smooth(breath, .8, 1), pulse(s, BELUGA_BLOW - .2, BELUGA_BLOW, 1.7, 1.9)*show)
   return up
 }

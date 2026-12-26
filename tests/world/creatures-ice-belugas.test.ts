@@ -5,7 +5,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { setSeaLeads } from '../../src/world/terrain/seaIce'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
-import { Group, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import { Group, Object3D, PerspectiveCamera, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { AcrossSurface, trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { buildBeluga } from '../../src/world/creatures/iceFauna/models/beluga'
@@ -23,7 +23,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { narwhalWater, planWorldFloes } from '../../src/world/terrain/floes/mount'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { iceTopAt, leadEdgeAt } from '../../src/world/terrain/seaLeads'
+import { iceTopAt, leadEdgeAt, shelfSampler } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { sharedTerrain } from './sharedTerrain'
@@ -52,6 +52,7 @@ function replay(seed: number) {
   const b = [newBody(), newBody(), newBody()], p = b.map(() => newWhalePose())
   const car = { ...visitor, vx: 12 }
   const other = newBody(), q = newWhalePose()
+  const top = shelfSampler(data, leads)
   let shelf = Infinity, slab = Infinity, spacing = Infinity, horn = Infinity, hop = -Infinity, ring = 0
   for (let i = 0; i <= 4*BELUGA_PERIOD; i++) {
     const t = 1800000000 + i/4
@@ -65,8 +66,13 @@ function replay(seed: number) {
       if (other.y + 2.5 >= sea) throw Error('Surfaced under a hull')
       const r = m === 2 ? 1.67 : 2.5
       for (let j = 0; j < m; j++) spacing = Math.min(spacing, wrapDistance(a.x, a.z, b[j].x, b[j].z, size) - r - 2.5)
-      const bed = Math.max(iceTopAt(data, tops!, a.x, a.z), sampler.heightAt(a.x, a.z))
-      shelf = Math.min(shelf, a.y - bed - r, -leadEdgeAt(leads, a.x, a.z) - r)
+      const ice = iceTopAt(data, tops!, a.x, a.z)
+      if (top(a.x, a.z) !== ice) throw Error('The planner disagrees with the shelf collider')
+      // On the slope her flukes trail out in deeper water. Test the
+      // actual posed skin there below, and the whole sphere on the swim.
+      const bed = Math.max(ice, sampler.heightAt(a.x, a.z))
+      if (m || !p[m].shelfRise) shelf = Math.min(shelf, a.y - bed - r)
+      shelf = Math.min(shelf, -leadEdgeAt(leads, a.x, a.z) - r)
       for (let k = 0; k < floes.count; k++) slab = Math.min(slab,
         wrapDistance(a.x, a.z, floes.homeX[k], floes.homeZ[k], size) - floes.radius[k] - floes.amp[k] - r)
       if (!m) {
@@ -80,6 +86,31 @@ function replay(seed: number) {
       }
     }
   }
+  const batch = new FaunaBatch(), palette = materials(false), group = new Group()
+  try {
+    const { root, model } = buildBeluga({ mobile: false, palette, batch, random: randomStream(1) })
+    group.add(root)
+    batch.build(group, palette.fur, palette.polished, false)
+    root.userData.level = 0
+    batch.sync()
+    const skin = group.children.find((o): o is SkinnedMesh =>
+      o instanceof SkinnedMesh && o.visible && o.material === palette.fur)!
+    const pt = new Vector3(), pos = skin.geometry.attributes.position
+    for (let i = -20; i <= 48; i++) {
+      const t = i/4 - home.offset
+      belugaAt(home, 0, t, other, q, [visitor])
+      root.rotation.set(other.roll, other.yaw, other.pitch, 'YZX')
+      model.pose(q, t)
+      group.updateMatrixWorld(true)
+      for (let j = 0; j < pos.count; j++) {
+        skin.getVertexPosition(j, pt).applyMatrix4(skin.matrixWorld)
+        const x = other.x + pt.x, z = other.z + pt.z, y = other.y + pt.y
+        shelf = Math.min(shelf, y - Math.max(iceTopAt(data, tops!, x, z), sampler.heightAt(x, z)))
+        if (pos.getX(j) > 0 && Math.abs(pos.getZ(j)) > .5 && y >= sea)
+          throw Error('A flipper came out of the water')
+      }
+    }
+  } finally { batch.dispose(); palette.dispose() }
   // Cover the other pod's entire round as well, against the whole disc
   // the family uses, so a different relative clock cannot hide a crossing.
   const reach = BELUGA_RADIUS + home.advance
@@ -97,7 +128,7 @@ it('keeps the calf, the bank and the other pod clear through the round, even for
     expect(result, 'a family on the open public ice').toBeTruthy()
     const { home, shelf, slab, spacing, horn, hop, ring } = result!
     const gap = wrapDistance(home.x, home.z, home.bankX, home.bankZ, home.size) - BELUGA_RADIUS - home.advance
-    expect(gap).toBeLessThanOrEqual(24.001)
+    expect(gap).toBeLessThanOrEqual(12.001)
     expect(Math.min(shelf, slab, spacing, horn)).toBeGreaterThan(0)
     expect(hop).toBeGreaterThan(0)
     expect(ring).toBeGreaterThan(0)
@@ -107,7 +138,7 @@ it('keeps the calf, the bank and the other pod clear through the round, even for
 it('shows the face to a parked driver between rising and sinking', () => {
   // Read the nose on the rig. A requested nod can exceed the neck's reach.
   const home = { x: 0, z: 0, nx: .6, nz: .8, size: 2048, sea: 0, offset: 0, advance: 9,
-    bankX: .6*(BELUGA_RADIUS + 9 + 18), bankZ: .8*(BELUGA_RADIUS + 9 + 18) }
+    bankX: .6*(BELUGA_RADIUS + 9 + 8), bankZ: .8*(BELUGA_RADIUS + 9 + 8) }
   const visitor = { id: 1, x: home.bankX, y: home.sea + 1, z: home.bankZ, hull: 2 }
   const palette = materials(false), batch = new FaunaBatch()
   const b = newBody(), p = newWhalePose()
@@ -120,7 +151,7 @@ it('shows the face to a parked driver between rising and sinking', () => {
       const t = s - home.offset
       belugaAt(home, 0, t, b, p, [visitor])
       const gap = wrapDistance(home.bankX, home.bankZ, b.x, b.z, home.size)
-      expect(gap).toBeLessThanOrEqual(18.001)
+      expect(gap).toBeLessThanOrEqual(8.001)
       expect(b.pitch).toBeGreaterThan(Math.PI/3)
       root.rotation.set(b.roll, b.yaw, b.pitch, 'YZX')
       model.pose(p, t)

@@ -1,5 +1,12 @@
-import { Fn, If, abs, attribute, cos, fwidth, materialColor, max, min, positionGeometry, sin, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, attribute, cos, fwidth, materialColor, max, min, positionGeometry, positionWorld, renderGroup, sin, uniform, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { seaLevel } from '../../../seaLevel'
 import { blotches } from '../../swim/mantle'
+
+// A lead is still water. Only the skin that has cleared the surface
+// takes on the grey of a wet coat, leaving the submerged white alone.
+const water = uniform(0).setGroup(renderGroup).onRenderUpdate(() => seaLevel())
+export const belugaFilm = Fn(() =>
+  smoothstep(1.8, 2.2, uv().y).mul(smoothstep(-.04, .09, positionWorld.y.sub(water))))
 
 // The pod, seals and penguins share one coat. The pod marks negative U,
 // seals and penguins mark separate bands of negative V.
@@ -66,5 +73,6 @@ export const iceColour = Fn(() => {
       .mul(smoothstep(.27,1.14,u).oneMinus()).mul(smoothstep(.026,.089,pixel).oneMinus()).mul(back)
     result.mulAssign(vec4(pigment.sub(1).mul(strength).add(1),1))
   })
+  result.mulAssign(vec4(vec3(.36,.32,.3).mul(belugaFilm()).oneMinus(),1))
   return result
 })
