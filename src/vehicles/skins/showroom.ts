@@ -205,7 +205,8 @@ params.onChange(id => { if (id.startsWith('gfx.') || id.startsWith('post.')) cov
 /** Record the real close-up draws while preserving the renderer objects that performed them. */
 export function drawCoveredShowroom(root: T.Object3D, scene: T.Scene, camera: T.Camera, draw: () => void): void {
   const quality = effectiveQuality(), revision = coveredRevision, level = graphicsLevel.value, environment = scene.environment
-  const context = { quality, revision, level, environment }
+  const fogNode = (scene as T.Scene & { fogNode?: unknown }).fogNode ?? null
+  const context = { quality, revision, level, environment, fogNode }
   const restore: (() => void)[] = [], submitted = new Map<T.Mesh, { geometry: T.BufferGeometry; material: T.Material; shadowDrawn: boolean }>()
   root.traverseVisible(object => {
     if (!(object instanceof T.Mesh) || Array.isArray(object.material) || !paintOf.has(object)) return
@@ -2488,7 +2489,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         }
         const set = tiers[tier]!, group = new T.Group(), seen = new Set<string>()
         group.name = 'Showroom warm'; group.scale.setScalar(WARM_SCALE)
-        const context = { quality, revision: coveredRevision, level, environment: scene.environment }
+        const fogNode = (scene as T.Scene & { fogNode?: unknown }).fogNode ?? null
+        const context = { quality, revision: coveredRevision, level, environment: scene.environment, fogNode }
         const shadowsOn = params.get('gfx.shadowQuality')?.value !== 0
         for (const e of entries) {
           if (reducedDetail.has(e.mesh)) continue
