@@ -64,7 +64,9 @@ it.each([false,true])('the beluga can look down from a spyhop without folding th
     top.add(root)
     batch.build(top,palette.fur,palette.polished,false)
     const pose = (headPitch: number, headYaw = 0, headRoll = 0) => {
-      model.pose({ ...newWhalePose(), headPitch, headYaw, headRoll },0)
+      // The leading edge of a flipper shares the last row of the neck.
+      // Keep both paddles out as they are when the whale stands upright.
+      model.pose({ ...newWhalePose(), flipperL:.81, flipperR:.51, headPitch, headYaw, headRoll },0)
       top.updateMatrixWorld(true)
     }
     const head = root.getObjectByName('head')!
