@@ -43,10 +43,10 @@ describe('planet in flight', () => {
   it('draws a rigid pivot exactly on its terrain vertex through both spread and limb transitions', () => {
     for (const height of [110, 619, 1012]) {
       updateCurve(eye.set(0, height, 0), size)
-      const bend = copyCurveState(new Vector3())
-      const radius = 1 / bend.z
+      const radius = 1 / curveFactor()
       const e = limbEase({ radius, height, halfTile: size / 2, relief: 600, strength: 0.5, startDegrees: 60 })
       setLimbEase(e.gain, e.from, e.to)
+      const bend = copyCurveState(new Vector3())
       for (const d of [10, LIMB_EASE_CLEAR, 220, 450, 650, 980]) for (const h of [-10, 0, 125, 600]) {
         const root = new Vector3(d * 0.6, h, d * 0.8)
         const terrain = root.clone().add(offset(root.x, h, root.z))

@@ -176,11 +176,12 @@ export function limbEasedHeight(y: any, t: any) {
 }
 /** How far below its height a flat point (x, y, z) is drawn by the outline ease, metres; 0 below the sphere. */
 export function limbDrop(bend: Vector3, x: number, y: number, z: number): number {
-  const gain = limbState.x
+  const limb = projectionOf(bend)
+  const gain = limb.x
   if (!(gain > 0) || !(y > 0) || !(bend.z > 0)) return 0
   const dx = x - bend.x, dz = z - bend.y
   const t = Math.sqrt(dx * dx + dz * dz) * bend.z
-  const s = Math.min(1, Math.max(0, (t - limbState.y) / (limbState.z - limbState.y)))
+  const s = Math.min(1, Math.max(0, (t - limb.y) / (limb.z - limb.y)))
   return y * gain * s * s * (3 - 2 * s)
 }
 
@@ -314,8 +315,18 @@ export function horizonState(): { x: number; z: number; invR: number; R: number;
 }
 const horizonStateOut = { x: 0, z: 0, invR: 0, R: 0, eyeAngleMargin: 0, seaHorizonAngle: 0 }
 
-/** Snapshot the bend anchor and curvature before the next frame moves the camera. */
-export function copyCurveState(out: Vector3): Vector3 { return out.copy(state) }
+// A saved anchor also needs its frame's relief and lateral spread. Reuse
+// the snapshot for each caller's scratch vector, as for the bend itself.
+const projections = new WeakMap<Vector3, Vector4>()
+function projectionOf(bend: Vector3): Vector4 {
+  return bend === state ? limbState : projections.get(bend) ?? limbState
+}
+export function copyCurveState(out: Vector3): Vector3 {
+  const saved = projections.get(out)
+  if (saved) saved.copy(limbState)
+  else projections.set(out, limbState.clone())
+  return out.copy(state)
+}
 
 /**
  * Where a world point is drawn, relative to where it really is: the same mapping the
@@ -336,15 +347,16 @@ export function curveOffsetAt(bend: Vector3, x: number, y: number, z: number, ou
   const drop = limbDrop(bend, x, y, z)
   const t = Math.min(d * invR, Math.PI)
   const r = 1 / invR + y - drop
-  const k = lateralRadius(r, y - drop, d) * Math.sin(t) / d - 1
+  const k = lateralRadius(bend, r, y - drop, d) * Math.sin(t) / d - 1
   out.x = dx * k
   out.z = dz * k
   out.y = r * (Math.cos(t) - 1) - drop
   return out
 }
 
-function lateralRadius(r: number, h: number, d: number): number {
-  return limbState.w && h > 0 ? r - h * limbState.w * fanWeight(d * d) : r
+function lateralRadius(bend: Vector3, r: number, h: number, d: number): number {
+  const damping = projectionOf(bend).w
+  return damping && h > 0 ? r - h * damping * fanWeight(d * d) : r
 }
 
 /** How far below its true height a point on the sea surface at (x, z) is drawn, in metres. */
@@ -456,7 +468,7 @@ export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): M
     // The outline ease lowers a rigid object as a whole by its pivot's share.
     const drop = limbDrop(bend, pivot.x, pivot.y, pivot.z)
     const r = 1 / invR + pivot.y - drop
-    const ok = lateralRadius(r, pivot.y - drop, d) * s * invD - 1
+    const ok = lateralRadius(bend, r, pivot.y - drop, d) * s * invD - 1
     offsetPivot.set(dx * ok, r * k - drop, dz * ok)
   } else {
     offsetPivot.set(0, 0, 0)
