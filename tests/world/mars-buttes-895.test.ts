@@ -15,6 +15,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { generateTerrain, SPAWN_BLEND_RADIUS } from '../../src/world/terrain/generate'
 import { MARS_OUTCROP_RECIPE as mars, plantMarsButtes, refreshMarsGround } from '../../src/world/terrain/marsButtes'
+import { buildMarsScreeBoulderGeometry } from '../../src/world/terrain/marsBeds'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -54,6 +55,22 @@ it('isolates Mars buttes and yardangs strictly to Mars (zero bleed onto other bi
   const base = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
   for (const look of [0, 1, 2, 3, 4, 5, 6, 7, 8, 10]) {
     expect(mars.matches({ ...base, settings: { ...base.settings, look } }), `look ${look}`).toBe(false)
+  }
+})
+
+it('sculpts fallen Mars scree boulders without flat-faceted polygonal faces', () => {
+  for (const [detail, limit] of [[2, 0.03], [1, 0.05]] as const) {
+    for (const seed of [4, 373048, 894493]) {
+      for (let i = 0; i < 6; i++) {
+        const g = buildMarsScreeBoulderGeometry(seed, i, detail)
+        try {
+          const flat = rockFlatness(g.getAttribute('position') as THREE.BufferAttribute, g.index!.array, [2.2, 1.3, 1.8])
+          expect(flat.seen, `detail ${detail} seed ${seed} boulder ${i}`).toBeLessThanOrEqual(limit)
+        } finally {
+          g.dispose()
+        }
+      }
+    }
   }
 })
 

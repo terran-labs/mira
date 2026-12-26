@@ -24,6 +24,7 @@ import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
 import { buildKnob } from '../../src/world/terrain/alpineCliffs/meadow'
 import { bankStoneGeometry } from '../../src/world/terrain/LavaBankRocks'
 import { buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
+import { buildMarsScreeBoulderGeometry } from '../../src/world/terrain/marsBeds'
 import { buildPebbleGeometry } from '../../src/world/terrain/marsPebbleShapes'
 import { REEF_KIND, buildReefShape } from '../../src/world/terrain/reefShapes'
 
@@ -78,6 +79,18 @@ function* rocks(): Generator<{ rock: string; what: string; level: Level; flat: F
     yield { rock: 'lava bank stone', what: level, level, flat: measured(bankStoneGeometry(detail)) }
     yield { rock: 'mars slab', what: level, level, flat: measured(buildMarsRockGeometry(0, detail)) }
     yield { rock: 'mars ventifact', what: level, level, flat: measured(buildMarsRockGeometry(1, detail)) }
+  }
+  // Mars butte scree boulders (#895): wind-worn stratified sandstone boulders around mesa feet,
+  // held to the same non-faceted standard with zero exceptions.
+  for (const [detail, level] of [[2, 'near'], [1, 'mid']] as const) {
+    for (const [seed, index] of [[4, 0], [4, 3], [373048, 1], [894493, 5]] as const) {
+      yield {
+        rock: 'mars butte scree boulder',
+        what: `seed ${seed} #${index} ${level}`,
+        level,
+        flat: measured(buildMarsScreeBoulderGeometry(seed, index, detail), [2.2, 1.3, 1.8]),
+      }
+    }
   }
   // A pebble blends four shapes, up to the whole of one; each is measured whole. The limits are
   // those of a granite cobble with as many triangles (80 and 20).

@@ -221,7 +221,10 @@ function createMaterial(mobile: boolean) {
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const a = dy.cross(normalView), b = normalView.cross(dx)
   const det = dx.dot(a)
-  const slope = a.mul(relief.dFdx()).add(b.mul(relief.dFdy())).mul(det.sign())
+  const dRx = relief.dFdx(), dRy = relief.dFdy()
+  const quadClean = smoothstep(0.08, 0.36, det.abs().div(max(dx.dot(dx), dy.dot(dy)).max(1e-8)))
+    .mul(float(1).sub(smoothstep(0.45, 1.2, max(dRx.abs(), dRy.abs()).div(max(dx.length(), dy.length()).max(1e-4)))))
+  const slope = a.mul(dRx).add(b.mul(dRy)).mul(det.sign()).mul(quadClean)
   material.normalNode = normalView.mul(det.abs().max(1e-8)).sub(slope).normalize()
   applyCurve(material)
   return { material }
@@ -262,8 +265,10 @@ export function refreshMarsGround(outcrops: TerrainOutcroppings, ground: THREE.M
         const sand = bed.getY(i) === 0 && bed.getW(i) === 0 ? bed.getZ(i) : 0
         // Lighting normalizes this vector. Length two marks bare rock,
         // with any excess carrying its local bedding offset in metres.
+        // Smooth transition across cover in [0, 0.99] lets buried boulder collars
+        // and scree slopes blend gently into drifted sand with no hard step.
         const cover = bed.getW(i)
-        const stone = cover === 1 ? 2 + 10 * bed.getZ(i) : cover >= 0.5 ? 1 + cover : 1
+        const stone = cover >= 0.99 ? 2 + 10 * bed.getZ(i) : 1 + cover
         const slope = stone * (1 - 0.65 * sand)
         frame.setXYZW(i, normal.getX(i) * slope, normal.getY(i) * stone, normal.getZ(i) * slope, 2 * ao + atlas)
       }

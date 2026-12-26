@@ -87,7 +87,7 @@ export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: Groun
       const shelfWidth = max(float(0.10), worldFoot.mul(0.35)).toVar()
       const paleBand = hermite(sin(unevenBed.mul(3.14159).add(0.9)), 0.55, 1 / 0.38).mul(invHermite(bedEdge, 0.04, float(1).div(shelfWidth)))
       const shelfMask = paleBand.mul(shelfRes).mul(hermite(mid, -0.15, 1 / 0.6))
-      stratCol.assign(mix(stratCol, color(MARS_COLORS.sulfateVein), shelfMask.mul(0.40)))
+      stratCol.assign(mix(stratCol, color(MARS_COLORS.sulfateVein), shelfMask.mul(0.26)))
     })
     // Crisp undercut bed-parting shadow beneath resistant ledges, smoothly widened by worldFoot.
     const partRes = resolved(0.48).mul(invHermite(camDist, 75, 1 / 165)).toVar()
@@ -173,12 +173,12 @@ export function marsRockRoughness(
   slab: GroundNode,
 ): GroundNode {
   const regolithR = mix(float(MARS_DUST_ROUGHNESS), float(MARS_SAND_ROUGHNESS), ms.z)
-  // Keep weathered Martian basalt and sandstone slabs realistically matte-mineral so low sun and
-  // grazing sunset sky never produce plastic highlights or silvery clay edges on vertical faces.
-  const basaltTarget = mix(float(MARS_BASALT_ROUGHNESS + 0.14), float(0.86), slab.mul(0.85))
+  // Keep weathered Martian basalt, sandstone walls, and scree boulders realistically chalky-matte
+  // so low sun and grazing sunset sky never produce plastic highlights or pale vertical corner smears.
+  const basaltTarget = mix(float(MARS_BASALT_ROUGHNESS + 0.27), float(0.90), slab.mul(0.75))
   const targetR = mix(regolithR, basaltTarget, ms.w.mul(0.86))
   const dustBoost = ms.y.max(0).mul(0.04)
-  const grainVar = mid.mul(0.05).add(fine.mul(0.06)).mul(slab.mul(0.6).add(0.4))
+  const grainVar = mid.mul(0.045).add(fine.mul(0.055)).mul(slab.mul(0.55).add(0.45))
   return targetR.add(dustBoost).add(grainVar).clamp(MARS_ROUGHNESS_MIN, MARS_ROUGHNESS_MAX)
 }
 

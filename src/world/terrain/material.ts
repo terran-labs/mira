@@ -3522,10 +3522,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const r1 = sy.cross(n).toVar()
       const r2 = n.cross(sx)
       const det = sx.dot(r1).toVar()
-      // On Mars overhangs, a 2x2 quad straddling a sharp lip or depth jump has tiny |det| relative to
-      // sx/sy length; damping bump perturbation on that 1-pixel quad eliminates white dashed bevel fringes.
+      // On Mars overhangs and rock silhouettes, a 2x2 quad straddling a sharp lip or depth jump has
+      // tiny |det| or huge |dH| relative to sx/sy; damping bump perturbation on that 1-pixel quad
+      // eliminates bright white glints and pale vertical edge fringes without softening rock faces.
       const quadClean = withMars
-        ? smoothstep(0.05, 0.28, det.abs().div(max(sx.dot(sx), sy.dot(sy)).max(1e-8)))
+        ? smoothstep(0.08, 0.36, det.abs().div(max(sx.dot(sx), sy.dot(sy)).max(1e-8)))
+            .mul(float(1).sub(smoothstep(0.45, 1.2, max(dH.x.abs(), dH.y.abs()).div(max(sx.length(), sy.length()).max(1e-4)))))
         : float(1)
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y))).mul(quadClean)
       out.assign(det.abs().mul(n).sub(grad).normalize())

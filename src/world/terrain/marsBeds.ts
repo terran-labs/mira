@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { HeightSampler } from './sampler'
-import { MARS_BEDS, marsStrataStep } from './marsRegolith'
+import { MARS_BEDS, MARS_WIND, marsStrataStep } from './marsRegolith'
 import { hash2, smoothstep } from './noise'
 import { matchMarsRimNormals } from './marsRunout'
 import type { OutcropArchetype, TerrainOutcropping } from './TerrainOutcroppings'
@@ -28,8 +29,73 @@ const courses = [
 
 const tau = Math.PI * 2
 
-// Intersect rays with the joints bounding a standing block. Planes that
-// retreat past one another leave a rounded arris rather than a knife edge.
+interface SphereTemplate {
+  positions: Float32Array
+  indices: Uint16Array
+}
+
+const sphereTemplates = new Map<number, SphereTemplate>()
+
+function unitSphereTemplate(detail: number): SphereTemplate {
+  const cached = sphereTemplates.get(detail)
+  if (cached) return cached
+  const raw = new THREE.IcosahedronGeometry(1, detail)
+  raw.deleteAttribute('uv')
+  raw.deleteAttribute('normal')
+  const merged = mergeVertices(raw, 1e-4)
+  raw.dispose()
+  const positions = new Float32Array(merged.getAttribute('position').array)
+  const indices = new Uint16Array(merged.index!.array)
+  merged.dispose()
+  const tpl = { positions, indices }
+  sphereTemplates.set(detail, tpl)
+  return tpl
+}
+
+/**
+ * Sculpt one wind-worn stratified Martian sandstone scree boulder on a smooth merged icosphere.
+ * Keeps genuine geological shoulders and bedding ribs while staying strictly below the art-style
+ * flatness ceiling (docs/ART-STYLE.md section 3: zero flat-faceted polygonal wedges).
+ */
+export function buildMarsScreeBoulderGeometry(seed: number, index: number, detail = 2): THREE.BufferGeometry {
+  const tpl = unitSphereTemplate(detail)
+  const rand = (k: number) => hash2(index, 910 + k, seed) / 0x100000000
+  const ax = 0.90 + 0.24 * rand(1)
+  const ay = 0.86 + 0.14 * rand(2)
+  const az = 0.82 + 0.20 * rand(3)
+  const dip = (rand(4) - 0.5) * 0.42
+  const cd = Math.cos(dip), sd = Math.sin(dip)
+  const p1 = tau * rand(5), p2 = tau * rand(6), p3 = tau * rand(7)
+  const p4 = tau * rand(8), p5 = tau * rand(9), p6 = tau * rand(10)
+
+  const verts = new Float32Array(tpl.positions.length)
+  for (let i = 0; i < tpl.positions.length; i += 3) {
+    const ux = tpl.positions[i], uy = tpl.positions[i + 1], uz = tpl.positions[i + 2]
+    // Tilted bedding coordinate so subtle strata shoulders wrap across tumbled boulders.
+    const by = uy * cd + ux * sd
+    const bx = ux * cd - uy * sd
+    // Keep worst-case harmonic curvature strictly positive (max sum of A*k^2 < 0.85) so no
+    // random phase alignment can create a flat inflection patch on any seed (rockFlatness < 3%).
+    const lobe = 1.0
+      + 0.105 * Math.sin(bx * 1.65 + p1) * Math.cos(uz * 1.45 + by * 1.05 + p2)
+      + 0.058 * Math.sin(by * 1.95 + bx * 1.65 + p3)
+      + 0.034 * Math.cos(uz * 2.1 - bx * 1.75 + p4)
+    const strata = 0.015 * Math.sin(by * 3.8 + 0.3 * Math.sin(bx * 1.6 + p5) + p6)
+    const rad = Math.max(0.68, lobe + strata)
+    // Tuck only the buried lower hemisphere so the exposed crown keeps genuine rounded curvature.
+    const sy = uy < 0 ? uy * 0.55 : uy
+    verts[i] = ux * ax * rad
+    verts[i + 1] = sy * ay * rad
+    verts[i + 2] = uz * az * rad
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(verts, 3))
+  g.setIndex(new THREE.BufferAttribute(new Uint16Array(tpl.indices), 1))
+  g.computeVertexNormals()
+  return g
+}
+
+// Intersect rays with the joints bounding a standing yardang.
 function jointPlan(site: TerrainOutcropping, seed: number) {
   const rand = (k: number) => hash2(k, 35, seed) / 0x100000000
   const phase = tau * rand(0)
@@ -61,17 +127,127 @@ function jointPlan(site: TerrainOutcropping, seed: number) {
   return { phase, collapse, flank, head, tilt, section }
 }
 
+/** Smooth minimum of two positive distances so main mesa and outlier aprons join seamlessly. */
+function smin(a: number, b: number, k: number): number {
+  const h = Math.max(0, k - Math.abs(a - b)) / k
+  return Math.min(a, b) - h * h * k * 0.25
+}
+
+/** Distance from point (px, pz) to closed polygon segment loop, returning 0 inside the loop. */
+function distOutsidePoly(px: number, pz: number, poly: readonly [number, number][]): number {
+  let inside = false
+  let minSq = Infinity
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i], [xj, zj] = poly[j]
+    if ((zi > pz) !== (zj > pz) && px < ((xj - xi) * (pz - zi)) / (zj - zi) + xi) inside = !inside
+    const dx = xj - xi, dz = zj - zi
+    const lenSq = dx * dx + dz * dz
+    const t = lenSq > 1e-10 ? THREE.MathUtils.clamp(((px - xi) * dx + (pz - zi) * dz) / lenSq, 0, 1) : 0
+    const qx = px - (xi + t * dx), qz = pz - (zi + t * dz)
+    const dSq = qx * qx + qz * qz
+    if (dSq < minSq) minSq = dSq
+  }
+  return inside ? 0 : Math.sqrt(minSq)
+}
+
+/** Distance from point (px, pz) to a line segment (ax, az)-(bx, bz). */
+function distToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax, dz = bz - az
+  const lenSq = dx * dx + dz * dz
+  const t = lenSq > 1e-10 ? THREE.MathUtils.clamp(((px - ax) * dx + (pz - az) * dz) / lenSq, 0, 1) : 0
+  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz))
+}
+
+interface MesaRingSpec {
+  h: number
+  rScale: number
+  ribAmp: number
+  ledgeJut: number
+  light: number
+  cap: number
+}
+
+// Monument Valley / Gale Crater sedimentary mesa profile:
+// Broad flared basal rock pediment emerging from a graceful concave talus skirt ->
+// tall, near-vertical craggy fractured cliff walls with one lower-mid undercut overhang and
+// natural tapering sandstone benches (zero stacked horizontal sawtooth folds) ->
+// crisp weathered sandstone caprock rim and stratified plateau.
+const MESA_RINGS_LOD0: readonly MesaRingSpec[] = [
+  { h: 0.00, rScale: 1.24, ribAmp: 0.028, ledgeJut: 0.00, light: 0.54, cap: 0 },
+  { h: 0.14, rScale: 1.11, ribAmp: 0.044, ledgeJut: 0.00, light: 0.76, cap: 0 },
+  { h: 0.25, rScale: 1.01, ribAmp: 0.056, ledgeJut: 0.012, light: 0.90, cap: 0 },
+  { h: 0.34, rScale: 0.96, ribAmp: 0.062, ledgeJut: 0.018, light: 0.95, cap: 0 },
+  // Primary recessed shale parting + genuine overhanging sandstone bench
+  { h: 0.37, rScale: 0.915, ribAmp: 0.056, ledgeJut: -0.024, light: 0.48, cap: 0 },
+  { h: 0.415, rScale: 0.910, ribAmp: 0.058, ledgeJut: -0.020, light: 0.56, cap: 0 },
+  { h: 0.44, rScale: 0.945, ribAmp: 0.066, ledgeJut: 0.032, light: 0.96, cap: 0 },
+  { h: 0.55, rScale: 0.920, ribAmp: 0.064, ledgeJut: 0.010, light: 0.94, cap: 0 },
+  // Subtle mid bedding step (tapering inward naturally, not a deep sawtooth fold)
+  { h: 0.58, rScale: 0.892, ribAmp: 0.058, ledgeJut: -0.010, light: 0.64, cap: 0 },
+  { h: 0.62, rScale: 0.888, ribAmp: 0.060, ledgeJut: 0.006, light: 0.84, cap: 0 },
+  { h: 0.66, rScale: 0.882, ribAmp: 0.062, ledgeJut: 0.014, light: 0.95, cap: 0 },
+  { h: 0.77, rScale: 0.862, ribAmp: 0.060, ledgeJut: 0.008, light: 0.94, cap: 0 },
+  // Subtle upper bedding recess + crisp resistant caprock cornice
+  { h: 0.80, rScale: 0.842, ribAmp: 0.054, ledgeJut: -0.010, light: 0.64, cap: 0 },
+  { h: 0.83, rScale: 0.844, ribAmp: 0.056, ledgeJut: 0.004, light: 0.84, cap: 0 },
+  { h: 0.86, rScale: 0.854, ribAmp: 0.060, ledgeJut: 0.014, light: 0.97, cap: 0 },
+  { h: 0.955, rScale: 0.844, ribAmp: 0.056, ledgeJut: 0.006, light: 0.96, cap: 0.35 },
+  { h: 0.988, rScale: 0.826, ribAmp: 0.048, ledgeJut: 0.002, light: 0.98, cap: 0.90 },
+  { h: 1.00, rScale: 0.785, ribAmp: 0.042, ledgeJut: 0.00, light: 0.95, cap: 1.00 },
+]
+
+const MESA_RINGS_LOD1: readonly MesaRingSpec[] = [
+  { h: 0.00, rScale: 1.24, ribAmp: 0.026, ledgeJut: 0.00, light: 0.54, cap: 0 },
+  { h: 0.24, rScale: 1.03, ribAmp: 0.050, ledgeJut: 0.01, light: 0.86, cap: 0 },
+  { h: 0.40, rScale: 0.915, ribAmp: 0.054, ledgeJut: -0.018, light: 0.54, cap: 0 },
+  { h: 0.45, rScale: 0.942, ribAmp: 0.058, ledgeJut: 0.024, light: 0.95, cap: 0 },
+  { h: 0.60, rScale: 0.890, ribAmp: 0.054, ledgeJut: -0.008, light: 0.72, cap: 0 },
+  { h: 0.66, rScale: 0.882, ribAmp: 0.056, ledgeJut: 0.010, light: 0.95, cap: 0 },
+  { h: 0.81, rScale: 0.844, ribAmp: 0.052, ledgeJut: -0.008, light: 0.74, cap: 0 },
+  { h: 0.86, rScale: 0.854, ribAmp: 0.054, ledgeJut: 0.010, light: 0.96, cap: 0 },
+  { h: 0.975, rScale: 0.832, ribAmp: 0.046, ledgeJut: 0.002, light: 0.98, cap: 0.90 },
+  { h: 1.00, rScale: 0.785, ribAmp: 0.038, ledgeJut: 0.00, light: 0.95, cap: 1.00 },
+]
+
+const MESA_RINGS_LOD2: readonly MesaRingSpec[] = [
+  { h: 0.00, rScale: 1.24, ribAmp: 0.024, ledgeJut: 0, light: 0.55, cap: 0 },
+  { h: 0.30, rScale: 0.99, ribAmp: 0.042, ledgeJut: 0, light: 0.88, cap: 0 },
+  { h: 0.58, rScale: 0.90, ribAmp: 0.044, ledgeJut: 0, light: 0.84, cap: 0 },
+  { h: 0.84, rScale: 0.86, ribAmp: 0.042, ledgeJut: 0, light: 0.92, cap: 0 },
+  { h: 0.975, rScale: 0.835, ribAmp: 0.036, ledgeJut: 0, light: 0.98, cap: 0.90 },
+  { h: 1.00, rScale: 0.78, ribAmp: 0.028, ledgeJut: 0, light: 0.96, cap: 0.92 },
+]
+
+const MESA_RINGS_LOD3: readonly MesaRingSpec[] = [
+  { h: 0.00, rScale: 1.24, ribAmp: 0.020, ledgeJut: 0, light: 0.55, cap: 0 },
+  { h: 0.36, rScale: 0.96, ribAmp: 0.034, ledgeJut: 0, light: 0.86, cap: 0 },
+  { h: 0.78, rScale: 0.87, ribAmp: 0.034, ledgeJut: 0, light: 0.92, cap: 0 },
+  { h: 0.975, rScale: 0.83, ribAmp: 0.028, ledgeJut: 0, light: 0.98, cap: 0.90 },
+  { h: 1.00, rScale: 0.77, ribAmp: 0.020, ledgeJut: 0, light: 0.96, cap: 0.92 },
+]
+
+const MESA_RINGS: readonly (readonly MesaRingSpec[])[] = [
+  MESA_RINGS_LOD0, MESA_RINGS_LOD1, MESA_RINGS_LOD2, MESA_RINGS_LOD3,
+]
+
 export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: OutcropArchetype): THREE.BufferGeometry {
   const seed = hash2(Math.round(site.x * 128), Math.round(site.z * 128), sampler.data.seed)
   const plan = jointPlan(site, seed)
   const yardang = site.archetype === 2
   const vertices: number[] = [], surface: number[] = [], indices: number[] = []
+
   function point(x: number, y: number, z: number, light: number, wall: number, apron = 0, cap = 0) {
     vertices.push(x, y, z)
     // Four normalized bytes keep material masks smaller than the old float pair.
-    surface.push(Math.round(255 * light), Math.round(255 * wall), Math.round(255 * apron), Math.round(255 * cap))
+    surface.push(
+      Math.round(255 * THREE.MathUtils.clamp(light, 0, 1)),
+      Math.round(255 * THREE.MathUtils.clamp(wall, 0, 1)),
+      Math.round(255 * THREE.MathUtils.clamp(apron, 0, 1)),
+      Math.round(255 * THREE.MathUtils.clamp(cap, 0, 1)),
+    )
   }
-  // One welded surface per stone. The two fans close the last courses.
+
+  // One welded closed tube surface per shell. The two pole hubs close bottom and top.
   function close(first: number, n: number, splitTop = false) {
     const bottom = vertices.length / 3 - (splitTop ? 1 : 2), last = bottom - n
     for (let i = 0; i < n; i++) {
@@ -93,7 +269,53 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
   const floor = (site.skirtBottomY - site.y) / site.sy
   let wallEnd = 0
   const rimVertices: number[] = []
-  const stoneFeet: number[] = []
+
+  // Append one sculpted wind-worn Martian boulder buried smoothly into the local sand surface.
+  function emitScreeBoulder(
+    cx: number, cz: number,
+    worldRadius: number, worldHeight: number,
+    yaw: number,
+    detail: number,
+    boulderIndex: number,
+    surfaceAt: (lx: number, lz: number) => number,
+    strataPhase: number,
+  ) {
+    const boulder = buildMarsScreeBoulderGeometry(seed, boulderIndex, detail)
+    const bPos = boulder.getAttribute('position')
+    const bIdx = boulder.index!.array
+    const c = Math.cos(yaw), s = Math.sin(yaw)
+    const centerSand = surfaceAt(cx, cz)
+    const rLx = worldRadius / site.sx, rLz = worldRadius / site.sz
+    const downSand = Math.min(
+      centerSand,
+      surfaceAt(cx + rLx, cz), surfaceAt(cx - rLx, cz),
+      surfaceAt(cx, cz + rLz), surfaceAt(cx, cz - rLz),
+    )
+    const hLocal = worldHeight / site.sy
+    // Anchor deeply into the downhill sand slope so the boulder never hovers on steep talus.
+    const baseY = downSand + hLocal * 0.06
+    const first = vertices.length / 3
+    for (let v = 0; v < bPos.count; v++) {
+      const lx0 = bPos.getX(v) * worldRadius
+      const ly0 = bPos.getY(v) * worldHeight
+      const lz0 = bPos.getZ(v) * worldRadius
+      const wx = (c * lx0 - s * lz0) / site.sx
+      const wz = (s * lx0 + c * lz0) / site.sz
+      const px = cx + wx, pz = cz + wz
+      const py = baseY + ly0 / site.sy
+      const localSand = surfaceAt(px, pz)
+      const aboveFrac = smoothstep(-0.08, 0.24, (py - localSand) / Math.max(hLocal, 1e-4))
+      // Smooth collar transition: buried foot adopts sand/dust response; body carries rock strata.
+      const light = 0.84 + 0.16 * aboveFrac
+      const wall = aboveFrac
+      const cover = aboveFrac
+      const bedOffset = cover >= 0.99 ? strataPhase : (1 - cover) * 0.65
+      point(px, py, pz, light, wall, bedOffset, cover)
+    }
+    for (let k = 0; k < bIdx.length; k++) indices.push(first + bIdx[k])
+    boulder.dispose()
+  }
+
   if (yardang) {
     const n = [32, 28, 16, 12][lod]
     const sides = Array.from({ length: n }, (_, i) => {
@@ -126,476 +348,305 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     point(-plan.head, 1.006, 0, 1, 1, 0, 0.65)
     close(0, n)
 
-    // Scatter angular broken sandstone debris down the two chutes. Sample each foot in world space so
-    // the fragments sit in the actual ground, including on the downhill side.
-    for (let i = 0; i < [16, 10, 4, 0][lod]; i++) {
+    // Scatter sculpted wind-worn sandstone boulders down the two yardang chutes.
+    const boulderCount = [8, 4, 0, 0][lod]
+    for (let i = 0; i < boulderCount; i++) {
       const rand = (j: number) => hash2(i, j, seed) / 0x100000000
-      const big = i < 6
-      const a = (i % 3 ? plan.collapse : plan.flank) + (rand(1) - 0.5) * 1.48
+      const big = i < 4
+      const a = (i % 2 ? plan.collapse : plan.flank) + (rand(1) - 0.5) * 1.45
       const { u, v, toe } = plan.section(a)
-      const d = Math.min(1.14, toe + rand(2) * (big ? 0.16 : 0.33))
+      const d = Math.min(1.08, toe + rand(2) * (big ? 0.14 : 0.26))
       const x = u * d, z = v * d * (1 - 0.44 * u)
-      const span = (big ? 0.078 + 0.085 * rand(3) : 0.028 + 0.042 * rand(3)) * Math.sqrt(site.sx * site.sz)
-      const yaw = a + rand(4) - 0.5, c = Math.cos(yaw), s = Math.sin(yaw)
-      const height = span * (0.19 + 0.22 * rand(5)) / site.sy
-      const base = ground(x, z)
-      const first = vertices.length / 3
-      const count = big ? [10, 8, 6][lod] : 6
-      const steps = big ? [4, 3, 2][lod] : 2
-      for (let k = 0; k < steps; k++) {
-        const t = k / (steps - 1)
-        for (let j = 0; j < count; j++) {
-          const angle = tau * j / count
-          const r = span * (0.98 - 0.29 * t * t) * (1 + 0.12 * Math.sin(3 * angle + i) + 0.07 * Math.cos(5 * angle + t))
-          const w = 0.62 * Math.cos(angle) * r, l = Math.sin(angle) * r
-          const px = x + (c * w - s * l) / site.sx, pz = z + (s * w + c * l) / site.sz
-          const y = base + height * (t + 0.13 * Math.sin(2 * angle + i) - 0.33 * w / span)
-          point(px, k ? y : Math.min(ground(px, pz), base) - height, pz, 0.65 + 0.35 * t, 1, 0, k ? 1 : 0.6)
-        }
-      }
-      point(x, base - height * 1.2, z, 0.6, 0)
-      point(x, base + height * 1.09, z, 1, 1, 0, 1)
-      close(first, count)
+      const span = (big ? 0.075 + 0.065 * rand(3) : 0.038 + 0.038 * rand(3)) * Math.sqrt(site.sx * site.sz)
+      if (Math.hypot(x * site.sx, z * site.sz) + span * 1.45 > site.radius) continue
+      const yaw = a + rand(4) * tau
+      const bh = span * (0.42 + 0.24 * rand(5))
+      const detail = lod === 0 && big ? 2 : 1
+      emitScreeBoulder(x, z, span, bh, yaw, detail, i, ground, 0.2 + 0.5 * rand(6))
     }
   } else {
     const unit = (i: number) => hash2(i, 84, seed) / 0x100000000
     const wear = unit(202)
-    const original = site.archetype === 1 ? 1 : 0.72 + 0.24 * unit(26)
-    const height = Math.min(site.radius / 2.04, site.sy * original * (1 - 0.28 * smoothstep(0.69, 1, wear)))
+    const original = site.archetype === 1 ? 1 : 0.74 + 0.22 * unit(26)
+    const height = Math.min(site.radius / 2.04, site.sy * original * (1 - 0.24 * smoothstep(0.69, 1, wear)))
     const summit = height / site.sy
-    // Work in tower heights on two joint sets, up to 19 degrees off
-    // square. Every bed and both sides of a split inherit the same lines.
-    const shear = (unit(19) - 0.5) * 0.68
-    const dipX = (unit(16) - 0.5) * 0.058, dipZ = (unit(17) - 0.5) * 0.054
+    const dipX = (unit(16) - 0.5) * 0.048, dipZ = (unit(17) - 0.5) * 0.044
     const dip = (x: number, z: number) => dipX * x + dipZ * z
-    // Each axis has a wide face next to several narrower ribs. Only
-    // exposed edges need geometry, even where a joint crosses the bench.
-    const grid = (width: number, offset: number) => {
-      const wide = offset === 42 ? 1 + Math.floor(2 * unit(offset)) : Math.floor(4 * unit(offset))
-      const spans = Array.from({ length: 4 }, (_, i) =>
-        i === wide ? 4 : i === (wide + 1) % 4 ? 1 : 1.25 + unit(offset + i + 1) * 1.25)
-      const total = spans.reduce((sum, v) => sum + v, 0)
-      const lines = [-width / 2]
-      for (const span of spans) lines.push(lines[lines.length - 1] + width * span / total)
-      return lines
-    }
-    const xs = grid(1.34 + 0.22 * unit(26), 32), zs = grid(1.04 + 0.21 * unit(28), 42)
-    const breach = unit(55) < 0.5 ? 1 : 2
-    const front = unit(56) < 0.5 ? 0 : 3
-    const absent = new Set([front * 4 + breach, (3 - front) * 4 + (3 - breach),
-      front * 4 + (breach === 1 ? 3 : 0)])
-    if (unit(70) < 0.6) absent.add((3 - front) * 4 + (breach === 1 ? 0 : 3))
-    type Corner = { x: number; z: number }
-    const outline: Corner[] = []
-    const occupied = (i: number, j: number) => i >= 0 && i < 4 && j >= 0 && j < 4 && !absent.has(j * 4 + i)
-    const next = new Map<number, number>()
-    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
-      if (!occupied(i, j)) continue
-      const a = j * 5 + i
-      if (!occupied(i, j - 1)) next.set(a, a + 1)
-      if (!occupied(i + 1, j)) next.set(a + 1, a + 6)
-      if (!occupied(i, j + 1)) next.set(a + 6, a + 5)
-      if (!occupied(i - 1, j)) next.set(a + 5, a)
-    }
-    let vertex = next.keys().next().value!
-    for (let k = 0; k < next.size; k++) {
-      outline.push({ x: xs[vertex % 5], z: zs[Math.floor(vertex / 5)] })
-      vertex = next.get(vertex)!
-    }
-    const towerSide = unit(57) < 0.5 ? 1 : -1
-    const towerX = towerSide * (xs[4] + 0.25 + 0.1 * unit(59))
-    const towerZ = (unit(58) - 0.5) * 0.54
-    const w = 0.088 + 0.046 * unit(60), d = 0.1 + 0.07 * unit(61)
-    const tower = [{ x: towerX - w, z: towerZ - d }, { x: towerX + w, z: towerZ - d },
-      { x: towerX + w, z: towerZ + d }, { x: towerX - w, z: towerZ + d }]
+    const toLocalX = (x: number) => x * height / site.sx
+    const toLocalZ = (z: number) => z * height / site.sz
 
-    // The surface rises almost vertically through the resistant beds.
-    // Round only the last few centimetres where each ledge catches light.
-    const ledge = 0.53 + 0.05 * unit(62)
-    const bedHeights = [0, 0.27, 0.398, ledge, ledge + 0.067, 0.86 + 0.05 * unit(63), 1]
-    const bevel = Math.min(0.01, 0.16 / height)
-    const localX = (x: number, z: number) => (x + shear * z) * height / site.sx
-    const localZ = (z: number) => z * height / site.sz
-    function wall(path: Corner[], last: number, detached: boolean) {
-      const edges = path.map(({ x, z }, i) => {
-        const end = path[(i + 1) % path.length]
-        const dx = Math.sign(end.x - x), dz = Math.sign(end.z - z)
-        return { x, z, dx, dz, length: Math.hypot(end.x - x, end.z - z) }
-      })
-      const first = vertices.length / 3
-      const rim: THREE.Vector2[] = []
-      const rand = (i: number, key: number) => hash2(i, key + (detached ? 500 : 100), seed) / 0x100000000
-      const block = edges.map(({ length }, i) => ({
-        lean: (rand(i, 3) < 0.18 ? -1 : 1) * (0.053 + 0.115 * rand(i, 4)),
-        fault: (rand(i, 5) - 0.5) * Math.min(0.032, 0.5 / height),
-        missing: 0.025 + 0.105 * rand(i, 6) ** 2,
-        turn: length * (rand(i, 8) - 0.5) * 0.13,
-      }))
-      const shoulder = unit(74) < 0.5 ? 1 : -1
-      const ring = (bed: number, h: number, erosion: number, light: number, cap = false) => {
-        const start = vertices.length / 3
-        const setback = edges.map((_, i) => {
-          // Neighbouring courses shear in opposite directions. At a
-          // broken corner a single missing slab goes farther back.
-          const sign = (i + bed) % 2 ? 1 : -1
-          const slip = sign * Math.min(0.024, (0.055 + 0.24 * rand(i, 100 + bed)) / height)
-          const lost = bed === 2 + Math.floor(rand(i, 10) * 5) && rand(i, 11) < 0.28
-          const across = Math.min(edges[(i + 1) % edges.length].length, edges[(i + edges.length - 1) % edges.length].length)
-          const pinch = smoothstep(0.18, 0.8, rand(i, 40 + bed))
-          const lean = (Math.max(h, 0.25) - 0.59) * block[i].lean
-          return THREE.MathUtils.clamp(0.02 + lean + slip + (lost ? 0.062 : 0) + erosion * pinch, -0.033, across * 0.31)
-        })
-        for (const [i, edge] of edges.entries()) {
-          const { x, z, dx, dz, length } = edge
-          const before = (i + edges.length - 1) % edges.length, prev = edges[before]
-          const turn = prev.dx * dz - prev.dz * dx
-          const open = !turn && rand(i, 7) < 0.42
-          const width = Math.min(prev.length, length)
-          const radius = Math.min(0.13 * width, bevel * (0.22 + rand(i, 12 + bed)) + erosion * 0.22)
-          const sx = x - dz * setback[i] - (turn ? prev.dz * setback[before] : 0)
-          const sz = z + dx * setback[i] + (turn ? prev.dx * setback[before] : 0)
-          // A joint displaces the whole sequence. Above the upper
-          // parting, broken slabs lower one shoulder of the skyline.
-          const emit = (px: number, pz: number, shade: number, spall = 0) => {
-            const end = block[i]
-            const shift = end.turn * spall
-            px -= dz * shift
-            pz += dx * shift
-            px += 0.018 * Math.sin(pz * 10 + bed * 0.4 + plan.phase)
-            pz += 0.015 * Math.sin(px * 13 - bed * 0.6)
-            const chip = 0.009 * Math.sin(px * 23 + pz * 15) + 0.003 * Math.sin(pz * 34 - px * 12)
-            const collapse = 0.096 * smoothstep(0.25, 0.72, shoulder * px)
-            const notch = shade < 0.5 ? 0.065 : 0
-            const drop = (collapse + end.missing + notch + spall * 0.025) * smoothstep(0.52, 1, h)
-            const y = h ? (h + dip(px, pz) + end.fault + chip - drop) * summit : floor
-            // Mark exposed caprock vertices as rock so flat mesa roofs never receive dune ripples.
-            point(localX(px, pz), y, localZ(pz), light * shade, cap ? 0.85 : 1, 0, cap ? 0.85 : 0)
-            if (cap || !h) rim.push(new THREE.Vector2(px, pz))
-          }
-          if (turn && lod < 2) {
-            const nick = turn < 0 ? 0 : radius * 2.8 * rand(i, 61 + bed) ** 4
-            emit(sx - prev.dx * (radius + nick), sz - prev.dz * (radius + nick), 1)
-            emit(sx + dx * radius, sz + dz * radius, 0.96)
-          } else if (open && lod < 2) {
-            const depth = Math.min(0.085, width * 0.30) * (0.48 + rand(i, bed + 20) * 0.52)
-            emit(x - prev.dz * setback[before] - dx * radius, z + prev.dx * setback[before] - dz * radius, 1)
-            emit(sx - dz * depth, sz + dx * depth, 0.31)
-            emit(sx + dx * radius, sz + dz * radius, 1)
-          } else emit(sx, sz, 1)
-          if (lod === 0 && length > 0.22) {
-            // Hollow out the exposed part of a bed between its two
-            // intact shoulders. Short faces have room for one chip.
-            const hollow = rand(i, bed + 30) ** 2 * 0.052
-            const count = length > 0.36 ? 3 : 1
-            for (let j = 1; j <= count; j++) {
-              const f = j / (count + 1)
-              const after = (i + 1) % edges.length, following = edges[after]
-              const bend = dx * following.dz - dz * following.dx
-              const lo = turn * setback[before] + radius
-              const hi = length - bend * setback[after] - 0.15 * Math.min(length, following.length)
-              const along = lo + (hi - lo) * (f + 0.08 * (rand(i, 51 + j) - 0.5))
-              const scoop = Math.sin(Math.PI * f) ** 4
-              const inset = setback[i] + hollow * scoop
-              emit(x + dx * along - dz * inset, z + dz * along + dx * inset, 1 - 3 * hollow * scoop, f - 0.5)
-            }
-          }
-        }
-        const n = vertices.length / 3 - start
-        if (cap || !h) {
-          for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(rim, [])) {
-            indices.push(start + a, start + (cap ? c : b), start + (cap ? b : c))
-          }
-          rim.length = 0
-        }
-        if (start > first) for (let i = 0; i < n; i++) {
-          const a = start + i, b = start + (i + 1) % n
-          indices.push(a - n, a, b - n, b - n, a, b)
-        }
+    // Organic asymmetric mesa elongation and craggy multi-lobed promontory/couloir plan.
+    // Replaces both 90-degree crates and soft amoeba contours with Monument Valley ridge geology.
+    const ex = 1.02 + 0.14 * unit(26)
+    const ez = 0.80 + 0.14 * unit(28)
+    const p0 = tau * unit(30), p1 = tau * unit(31), p2 = tau * unit(32)
+    const p3 = tau * unit(33), p4 = tau * unit(34), p5 = tau * unit(35)
+    const gullyCount = 3 + (unit(36) < 0.45 ? 1 : 0)
+    const gullies = Array.from({ length: gullyCount }, (_, i) => ({
+      angle: p0 + (tau * (i + 0.38 * (unit(40 + i) - 0.5))) / gullyCount,
+      width: 0.24 + 0.13 * unit(50 + i),
+      depth: 0.17 + 0.13 * unit(60 + i),
+    }))
+
+    // Angular-organic promontory contour: ridged weathered spurs and deep eroded couloirs
+    // without either 90-degree Cartesian crate corners or chubby round blobs.
+    const ridgeWave = (x: number) => 1 - 2 * Math.abs(Math.sin(x))
+    const mesaRadius = (angle: number) => {
+      const aw = angle + 0.24 * Math.sin(2 * angle + p0) + 0.13 * Math.cos(3 * angle + p1)
+      let r = 0.77
+        + 0.14 * Math.cos(2 * aw + p2)
+        + 0.11 * ridgeWave(1.5 * aw + p3)
+        + 0.065 * ridgeWave(2.5 * aw + p4)
+        + 0.04 * Math.cos(5 * aw + p5)
+      for (const g of gullies) {
+        const da = Math.atan2(Math.sin(angle - g.angle), Math.cos(angle - g.angle))
+        r -= g.depth * Math.exp(-(da * da) / (2 * g.width * g.width))
       }
-      ring(1, 0, 0, 0.5)
-      for (let k = 1; k <= last; k++) {
-        const h = bedHeights[k], low = bedHeights[k - 1]
-        const recess = 0.017 + 0.018 * marsStrataStep((site.y + low * height) * MARS_BEDS.perMetre)
-        if (lod === 0 && k > 1) {
-          ring(k, low + bevel, recess, 0.45)
-          ring(k, low + 2 * bevel, 0.007, 0.63)
-          ring(k, low + 3 * bevel, 0, 0.9)
+      return THREE.MathUtils.clamp(r, 0.50, 0.96)
+    }
+
+    const mesaPoint = (angle: number, rMul: number, ribShift = 0): [number, number] => {
+      const r = mesaRadius(angle) * rMul + ribShift
+      return [Math.cos(angle) * r * ex, Math.sin(angle) * r * ez]
+    }
+
+    // Pick the strongest promontory angle for a craggy fluted outlier spire
+    // bridged to the main mesa by a continuous low talus saddle (zero floating pillars).
+    let bestAngle = 0, bestRadius = -1
+    for (let k = 0; k < 32; k++) {
+      const a = (tau * k) / 32
+      const r = mesaRadius(a)
+      if (r > bestRadius) { bestRadius = r; bestAngle = a }
+    }
+    const outlierAngle = bestAngle + (unit(65) - 0.5) * 0.20
+    const promTip = mesaPoint(outlierAngle, 0.92)
+    const outRad = 0.145 + 0.038 * unit(67)
+    const rawOutDist = bestRadius * 1.15 + 0.10 + 0.06 * unit(66)
+    const maxOutDist = (1.46 - outRad * 1.55) / Math.max(ex, ez)
+    const outDist = Math.min(rawOutDist, maxOutDist)
+    const outX = Math.cos(outlierAngle) * outDist * ex
+    const outZ = Math.sin(outlierAngle) * outDist * ez
+    const outSummit = summit * (0.64 + 0.18 * unit(68))
+    const op1 = tau * unit(69), op2 = tau * unit(70)
+    const outlierRadius = (a: number) => outRad * (
+      1.0 + 0.18 * ridgeWave(a + op1) + 0.13 * Math.sin(3 * a + op2) + 0.08 * ridgeWave(2.5 * a - op1)
+    )
+
+    // --- 1. Main Organic Craggy Layered Mesa Shell ---
+    const mainSegs = [52, 26, 14, 10][lod]
+    const ringSpecs = MESA_RINGS[lod]
+    const mainFirst = vertices.length / 3
+    const shoulder = unit(74) < 0.5 ? 1 : -1
+
+    for (let ri = 0; ri < ringSpecs.length; ri++) {
+      const spec = ringSpecs[ri]
+      const strataJut = spec.h > 0.05 && spec.h < 0.96
+        ? (marsStrataStep((site.y + spec.h * height) * MARS_BEDS.perMetre) - 0.5) * 0.026
+        : 0
+      const bedStep = Math.floor(spec.h * 6)
+      for (let j = 0; j < mainSegs; j++) {
+        const a = (tau * j) / mainSegs
+        // Crisp ridged vertical rock buttress fins and angular sandstone ribs (zero pillowy smoothness).
+        const fluted = ridgeWave(3.5 * a + p2 + bedStep * 0.18) * 0.52
+          + ridgeWave(5.5 * a - p4 - bedStep * 0.24) * 0.32
+          + Math.sin(13 * a + p1 + ri * 0.28) * 0.16
+        // Modulate overhang ledges unevenly around the perimeter so overhangs jut out along
+        // promontories and step cleanly instead of forming uniform horizontal rubber tires.
+        const localLedge = spec.ledgeJut * (0.45 + 0.55 * Math.sin(2 * a + p3 + bedStep * 1.1))
+        const rib = fluted * spec.ribAmp + localLedge
+        const [x, z] = mesaPoint(a, spec.rScale, rib + strataJut)
+        const collapse = 0.088 * smoothstep(0.18, 0.72, shoulder * x) * smoothstep(0.55, 1, spec.h)
+        const stepShelf = 0.014 * ridgeWave(3 * x + 2.5 * z + p3) + 0.008 * Math.sin(x * 13 - z * 11)
+        const y = spec.h === 0 ? floor : (spec.h + dip(x, z) + stepShelf - collapse) * summit
+        // Deepen shade inside gully hollows and vertical flute crevices for authentic canyon relief.
+        let gullyShade = 1 - Math.max(0, -fluted) * 0.16
+        for (const g of gullies) {
+          const da = Math.atan2(Math.sin(a - g.angle), Math.cos(a - g.angle))
+          gullyShade -= 0.14 * Math.exp(-(da * da) / (2 * g.width * g.width))
         }
-        if (lod === 0 || (lod === 1 && k === last)) ring(k, h - bevel, 0, 0.97)
-        if (lod < 2 || k === last || k === 3 || (k === 5 && lod === 2)) ring(k, h, bevel, 1, k === last)
-        if (lod === 1 && k < last) ring(k, h + bevel, recess, 0.51)
+        point(toLocalX(x), y, toLocalZ(z), spec.light * gullyShade, spec.cap > 0.5 ? 0.90 : 1, 0, spec.cap)
       }
     }
-    wall(outline, 6, false)
-    wall(tower, unit(66) < 0.5 ? 4 : 5, true)
 
-    // Stepped weathered upper caprock terrace aligned with the mesa's own conjugate joint grid
-    // (xs/zs + shear) so aerial views read as eroded sedimentary strata, never a flat plate or round lump.
-    if (lod < 2) {
-      const capCells: [number, number][] = []
-      for (let j = 1; j <= 2; j++) for (let i = 1; i <= 2; i++) {
-        if (occupied(i, j)) capCells.push([i, j])
+    // Craggy terraced sedimentary caprock plateau: exposed rocky rim benches and wind-scoured
+    // ironstone strata bands (varying bed.z with cover = 1 so aerial views show concentric layered
+    // sedimentary rock beds across the mesa roof rather than a uniform tan top).
+    const capInnerRings: readonly [number, number][] = lod === 0
+      ? [[0.64, 0.028], [0.44, 0.068], [0.22, 0.054]]
+      : lod === 1
+        ? [[0.56, 0.036], [0.28, 0.058]]
+        : []
+    for (let ci = 0; ci < capInnerRings.length; ci++) {
+      const [frac, baseRise] = capInnerRings[ci]
+      for (let j = 0; j < mainSegs; j++) {
+        const a = (tau * j) / mainSegs
+        const jagged = 1 + 0.12 * ridgeWave(2 * a + p4 + ci) + 0.07 * Math.cos(5 * a + p1 - ci)
+        const [x, z] = mesaPoint(a, frac * jagged)
+        const collapse = 0.084 * smoothstep(0.18, 0.72, shoulder * x)
+        const crag = 0.032 * ridgeWave(2.8 * x - 2.2 * z + p2) + 0.018 * Math.sin(x * 9.5 + z * 8.4 + p5)
+        const y = (1.0 + baseRise + dip(x, z) + crag - collapse) * summit
+        const terraceShade = ci === 1 ? 0.78 : 0.92
+        const strataShift = THREE.MathUtils.clamp(0.14 + 0.24 * ci + 0.14 * Math.sin(3 * a + p2), 0.05, 0.85)
+        point(toLocalX(x), y, toLocalZ(z), terraceShade, 1, strataShift, 1)
       }
-      if (capCells.length > 0) {
-        const [ci, cj] = capCells[Math.floor(unit(240) * capCells.length)]
-        // Span 1-2 adjoining intact interior cells along the joint axes, inset safely inside the cap rim.
-        const x0 = xs[ci] + (xs[ci + 1] - xs[ci]) * (0.14 + 0.08 * unit(241))
-        const x1 = xs[ci + 1] - (xs[ci + 1] - xs[ci]) * (0.12 + 0.08 * unit(242))
-        const z0 = zs[cj] + (zs[cj + 1] - zs[cj]) * (0.14 + 0.08 * unit(243))
-        const z1 = zs[cj + 1] - (zs[cj + 1] - zs[cj]) * (0.12 + 0.08 * unit(244))
-        const xm = x0 + (x1 - x0) * (0.44 + 0.14 * unit(245))
-        const zm = z0 + (z1 - z0) * (0.44 + 0.14 * unit(246))
-        // Place the fan hub strictly inside the intact quadrant [x0..xm, z0..zm] so the L-shape is always star-convex.
-        const cx = x0 + (xm - x0) * 0.55, cz = z0 + (zm - z0) * 0.55
-        // L-shaped broken sandstone remnant terrace with a stepped notch cut along a cross-joint.
-        const capPoly: [number, number][] = [
-          [x0, z0], [x1, z0], [x1, zm], [xm, zm], [xm, z1], [x0, z1],
+    }
+    point(0, floor - 0.03, 0, 0.5, 1, 0, 0)
+    const hubRise = lod < 2 ? 0.074 : 0.024
+    point(0, (1.0 + hubRise + dip(0, 0)) * summit, 0, 0.88, 1, 0.62, 1)
+    close(mainFirst, mainSegs)
+
+    // --- 2. Connected Craggy Fluted Outlier Spire ---
+    const outSegs = [18, 10, 8, 6][lod]
+    const outSpecs: readonly [number, number, number, number][] = lod === 0
+      ? [
+          [0.00, 1.38, 0.55, 0], [0.20, 1.16, 0.78, 0], [0.40, 1.00, 0.92, 0],
+          [0.45, 0.93, 0.54, 0], [0.51, 0.96, 0.95, 0], [0.72, 0.88, 0.94, 0],
+          [0.77, 0.82, 0.56, 0], [0.83, 0.85, 0.96, 0], [0.96, 0.80, 0.98, 0.90],
+          [1.00, 0.68, 0.96, 0.92],
         ]
-        const capRise = (0.042 + 0.032 * unit(247)) * summit
-        const capFirst = vertices.length / 3
-        const capLevels = [0, 0.82, 1]
-        for (const t of capLevels) {
-          const inset = t > 0.9 ? 0.08 : t === 0 ? -0.04 : 0
-          for (let k = 0; k < capPoly.length; k++) {
-            const [ox, oz] = capPoly[k]
-            const px = ox + (cx - ox) * inset + 0.012 * Math.sin(oz * 14 + k)
-            const pz = oz + (cz - oz) * inset + 0.012 * Math.cos(ox * 13 - k)
-            const y = t === 0
-              ? (0.78 + dip(px, pz)) * summit
-              : (0.985 + dip(px, pz) + 0.006 * Math.sin(px * 21 + pz * 17)) * summit + capRise * t
-            point(localX(px, pz), y, localZ(pz), t === 0 ? 0.65 : t > 0.9 ? 0.96 : 0.76, 1, 0, 0.85)
-          }
-        }
-        point(localX(cx, cz), (0.75 + dip(cx, cz)) * summit, localZ(cz), 0.6, 1, 0, 0.85)
-        point(localX(cx, cz), (0.985 + dip(cx, cz)) * summit + capRise * 1.03, localZ(cz), 1, 1, 0, 0.85)
-        close(capFirst, capPoly.length)
+      : lod === 1
+        ? [[0.00, 1.38, 0.55, 0], [0.34, 1.06, 0.86, 0], [0.64, 0.91, 0.88, 0], [0.92, 0.82, 0.96, 0.90], [1.00, 0.68, 0.96, 0.92]]
+        : [[0.00, 1.38, 0.55, 0], [0.45, 0.98, 0.88, 0], [0.90, 0.82, 0.96, 0.90], [1.00, 0.66, 0.96, 0.92]]
+
+    const outFirst = vertices.length / 3
+    for (let ri = 0; ri < outSpecs.length; ri++) {
+      const [h, rs, light, cap] = outSpecs[ri]
+      for (let j = 0; j < outSegs; j++) {
+        const a = (tau * j) / outSegs
+        const r = outlierRadius(a) * rs * (1 + 0.06 * ridgeWave(2 * a + ri * 0.4 + op2))
+        const x = outX + Math.cos(a) * r
+        const z = outZ + Math.sin(a) * r
+        const y = h === 0 ? floor : (h + dip(x, z) * 0.8 + 0.01 * Math.sin(a * 3 + op1)) * outSummit
+        point(toLocalX(x), y, toLocalZ(z), light, cap > 0.5 ? 0.90 : 1, 0, cap)
       }
     }
+    point(toLocalX(outX), floor - 0.03, toLocalZ(outZ), 0.5, 1, 0, 0)
+    point(toLocalX(outX), (1.035 + dip(outX, outZ) * 0.8) * outSummit, toLocalZ(outZ), 0.95, 0.92, 0, 0.92)
+    close(outFirst, outSegs)
     wallEnd = indices.length
 
-    // Feed the apron from inside the wall, including the backs of alcoves.
-    // A crest in front of the rock leaves an exposed pyramid on the fan.
-    const falls = Array.from(absent, cell => {
-      const i = cell % 4, j = Math.floor(cell / 4)
-      const x = (xs[i] + xs[i + 1]) / 2, z = (zs[j] + zs[j + 1]) / 2
-      return { x: x + shear * z, z, direction: j ? 1 : -1, width: xs[i + 1] - xs[i] }
+    // --- 3. Wide Graceful Concave Flared Talus Skirt & Wind-Drifted Sand Apron ---
+    const polyN = 44
+    const mainBasePoly: [number, number][] = Array.from({ length: polyN }, (_, k) =>
+      mesaPoint((tau * k) / polyN, 0.96))
+    const outPolyN = 14
+    const outBasePoly: [number, number][] = Array.from({ length: outPolyN }, (_, k) => {
+      const a = (tau * k) / outPolyN
+      const r = outlierRadius(a) * 0.96
+      return [outX + Math.cos(a) * r, outZ + Math.sin(a) * r]
     })
-    const fans = outline.map(({ x, z }, i) => {
-      const b = outline[(i + 1) % outline.length]
-      const dx = b.x - x + shear * (b.z - z), dz = b.z - z
-      const inset = 0.095 / Math.hypot(dx, dz)
-      const u = x + shear * z - dz * inset, v = z + dx * inset
-      const h = ground((u + dx / 2) * height / site.sx, localZ(v + dz / 2)) / summit
-      const rise = Math.min(3.6 / height, 0.25) * (0.79 + 0.21 * unit(130 + i))
-      return { u, v, dx, dz, peak: h + rise }
-    })
-    const foot = vertices.length / 3
-    // Reuse the near shell's 616 samples. Spend fewer beneath the rock
-    // and beyond the toe, with more around each visible contour.
-    const segments = [56, 22, 12, 10][lod], rows = [11, 8, 5, 4][lod]
-    const radii = lod === 0 ? [2, 1.5, 1.31, 1.16, 1.03, 0.91, 0.8, 0.69, 0.58, 0.46, 0.31, 0]
-      : Array.from({ length: rows + 1 }, (_, i) => 2 * (1 - i / rows))
-    const apron = (x: number, z: number, perimeter: boolean) => {
-      let relief = -Infinity
-      for (const { u, v, dx, dz, peak } of fans) {
-        const t = THREE.MathUtils.clamp(((x - u) * dx + (z - v) * dz) / (dx * dx + dz * dz), 0, 1)
-        const a = x - u - t * dx, b = z - v - t * dz
-        const fan = peak - 0.56 * Math.sqrt(a * a + b * b + 0.05 ** 2)
-        // Round the valley between adjoining slopes without steepening either.
-        const overlap = Math.max(0, 0.09 - Math.abs(fan - relief))
-        relief = Math.max(relief, fan) + overlap * overlap / 0.36
-      }
-      const px = x * height / site.sx, pz = localZ(z)
-      const land = ground(px, pz)
-      const excess = (summit * relief - land) / summit
-      const blend = perimeter ? 0 : smoothstep(0, 0.18, excess)
-      const fill = Math.max(0, excess + 0.13)
-      const rise = excess > 0.13 ? excess : fill * fill / 0.52
-      // Bury the tail. At the actual intersection the light and normal
-      // have already handed back to the terrain, including far meshes.
-      const y = land + summit * (perimeter ? -0.055 : rise - 0.012 * (1 - blend))
-      if (perimeter || blend < 1) rimVertices.push(vertices.length / 3)
-      point(px, y, pz, 1 - 0.07 * blend, 0, blend)
-    }
-    for (let row = 0; row < rows; row++) {
-      const r = radii[row]
-      for (let j = 0; j < segments; j++) {
-        const a = tau * j / segments
-        apron(r * Math.cos(a), r * Math.sin(a), !row)
-      }
-    }
-    point(0, floor - 0.03, 0, 0.6, 0)
-    apron(0, 0, false)
-    close(foot, segments)
 
-    // Start each fall at an empty cell. The first slabs lean together,
-    // then smaller chips spread wider as the fall runs out. Project onto
-    // the actual fan triangles so a small chip cannot float over a gully.
-    const seat = (x: number, z: number) => {
-      const angle = ((Math.atan2(z, x) / tau + 1) % 1) * segments
-      const i = Math.min(segments - 1, Math.floor(angle)), j = (i + 1) % segments
-      // Intersect the radial line with the chord, then use barycentric
-      // weights within the same diagonal used by close().
-      const step = tau / segments, theta = (angle - i) * step
-      const radial = Math.hypot(x, z) * Math.cos(theta - step / 2) / Math.cos(step / 2)
-      let row = 0
-      while (row < rows - 1 && radial < radii[row + 1]) row++
-      const high = radii[row], low = radii[row + 1]
-      const f = THREE.MathUtils.clamp((high - radial) / (high - low), 0, 1)
-      const w = Math.sin(theta) / (Math.sin(theta) + Math.sin(step - theta)) * (high + (low - high) * f)
-      const y = (k: number) => vertices[(foot + row * segments + k) * 3 + 1]
-      if (!low) return y(i) * (1 - f - w / high) + y(j) * (w / high) + y(segments + 1) * f
-      if (w <= (1 - f) * high) return y(i) * (1 - f - w / high) + y(j) * (w / high) + y(i + segments) * f
-      const b = (w - (1 - f) * high) / low
-      return y(j) * (1 - f) + y(i + segments) * (f - b) + y(j + segments) * b
+    // Transform world MARS_WIND into mesa-local XZ so leeward sand ramps drift naturally downwind.
+    const windLocalX = MARS_WIND[0] * cos - MARS_WIND[1] * sin
+    const windLocalZ = MARS_WIND[0] * sin + MARS_WIND[1] * cos
+
+    const evalApron = (x: number, z: number) => {
+      const px = toLocalX(x), pz = toLocalZ(z)
+      const land = ground(px, pz)
+      const dMain = distOutsidePoly(x, z, mainBasePoly)
+      const dOut = distOutsidePoly(x, z, outBasePoly)
+      const dSaddle = distToSegment(x, z, promTip[0], promTip[1], outX, outZ)
+      const dRock = smin(dMain, dOut, 0.22)
+      const a = Math.atan2(z / ez, x / ex)
+      const rNorm = Math.hypot(x, z)
+      const windDot = rNorm > 1e-4 ? (x * windLocalX + z * windLocalZ) / rNorm : 0
+      const leeward = smoothstep(-0.25, 0.85, windDot)
+
+      let gullyFan = 0
+      for (const g of gullies) {
+        const da = Math.atan2(Math.sin(a - g.angle), Math.cos(a - g.angle))
+        gullyFan = Math.max(gullyFan, Math.exp(-(da * da) / (2 * (g.width * 1.3) ** 2)))
+      }
+
+      // Wide sweeping concave skirt (~0.78..1.04 * height) that stays low and graceful at the toe
+      // while rising smoothly ~22%-28% up the cliff foot so the rock walls dominate the skyline.
+      const maxEdge = Math.max(0.26, 1.94 - rNorm + dRock)
+      const reach = Math.min(maxEdge, 0.78 + 0.16 * leeward + 0.12 * gullyFan)
+      const u = THREE.MathUtils.clamp(dRock / Math.max(reach, 0.22), 0, 1)
+      const mainProfile = Math.pow(1 - u, 2.75) * (1 + 0.25 * u)
+
+      const saddleU = THREE.MathUtils.clamp(dSaddle / 0.46, 0, 1)
+      const saddleProfile = Math.pow(1 - saddleU, 2.5) * 0.68
+
+      const profile = Math.max(mainProfile, saddleProfile)
+      const fanRib = (0.018 * Math.sin(a * 11 + p3) + 0.012 * Math.cos(a * 17 - p5)) * (1 - u) * Math.sin(Math.PI * u)
+      const peakFrac = 0.21 + 0.055 * gullyFan + 0.035 * leeward
+      const rise = Math.max(0, profile * peakFrac + fanRib)
+      const edgeFade = 1 - smoothstep(1.56, 1.93, rNorm)
+      const finalRise = rise * edgeFade
+      return { px, pz, land, y: land + finalRise * summit, profile: profile * edgeFade, rise: finalRise }
     }
-    // Each alcove feeds one or two narrow runs. Four thick slabs lead
-    // the fall. Concentrate the splinters around their downhill ends.
-    const count = [15 * falls.length, 7 * falls.length, 3, 0][lod]
-    for (let i = 0; i < count; i++) {
-      const rand = (key: number) => hash2(i, 800 + key, seed) / 0x100000000
-      const fan = i % falls.length
-      const { x, z, direction, width } = falls[fan]
-      const rank = Math.floor(i / falls.length)
-      const slab = rank < 4, chip = rank >= 7
-      // At middle distance give spare triangles to the larger splinters.
-      // Each has two five-sided rings and two caps.
-      if (lod === 1 && !slab && indices.length / 3 + 20 > 2500) break
-      const track = rank === 0 ? 0 : rank === 1 || (rank > 3 && rand(1) < 0.36) ? -1 : 1
-      const drift = (unit(180 + fan) - 0.5) * 0.43
-      const run = slab ? [0.08, 0.26, 0.32, 0.51][rank] + (rand(2) - 0.5) * 0.08 :
-        0.21 + (chip ? 0.55 : 0.44) * (1 - rand(2) ** 1.6)
-      const spread = drift * run + track * (0.065 + 0.15 * run) + (rand(3) - 0.5) * (slab ? 0.07 : 0.19)
-      const u = x + spread, v = z + direction * run
-      const radius = slab ? Math.min(width * 0.67, [0.159, 0.129, 0.107, 0.098][rank] * (0.9 + 0.2 * rand(4))) :
-        (chip ? 0.012 + 0.024 * rand(4) ** 2 : 0.038 + 0.05 * rand(4) ** 2) * (1.2 - run * 0.68)
-      if (Math.hypot(u, v) + radius * 1.6 > 1.97) continue
-      const px = u * height / site.sx, pz = localZ(v)
-      const thickness = summit * Math.min(slab ? 1 - bedHeights[5] : 0.94 / height, radius * (0.83 + 0.42 * rand(5)))
-      const base = Math.max(ground(px, pz), seat(u, v)) - thickness * (0.18 + 0.14 * rand(6))
-      const yaw = (rand(7) - 0.5) * 1.83 + (slab && rank % 2 ? Math.PI : 0)
-      const c = Math.cos(yaw), s = Math.sin(yaw)
-      const lean = (rand(8) - 0.5) * 0.36
-      const drag = direction * (0.12 + rand(9) * 0.35)
-      const first = vertices.length / 3
-      const depth = 0.51 + 0.30 * rand(11)
-      const broken = !lod && slab
-      const seam = 0.42 + 0.18 * rand(55)
-      const start = tau * rand(56)
-      const worn = (v: number) => Math.sign(v) * Math.abs(v) ** 0.63
-      // A joint leaves a straight face. Across from it one corner is
-      // missing and a bite interrupts the short edge. Paired points at
-      // either end of the fracture let a layer end halfway across the top.
-      const q = rand(57) * 0.48 - 0.28, r = rand(58) * 0.44 - 0.25
-      const gap = 0.035 + 0.045 * rand(59)
-      const outline = slab ? [
-        [-0.95, -0.86], [q, -0.86], [q + gap, -0.86], [0.74 + 0.18 * rand(60), -0.86],
-        ...(rank < 2 ? [[0.98, -0.35 - 0.18 * rand(61)]] : []),
-        [0.48 + 0.2 * rand(62), -0.12 + 0.23 * rand(63)], [0.89, 0.43 + 0.35 * rand(64)],
-        ...(rank === 1 ? [[0.48, 0.93]] : []),
-        [r + gap, 0.8], [r, 0.84], ...(rank < 3 ? [[-0.52, 0.95]] : []),
-        [-0.92, 0.15 + 0.45 * rand(65)],
-      ] : []
-      // At middle distance drop the narrow split but keep every outside
-      // corner and its bevel. Without it the cap shades like a dome.
-      const right = outline.length - (rank < 3 ? 4 : 3)
-      const bite = rank < 2 ? 5 : 4
-      const keep = !slab || broken ? null : lod === 1
-        ? outline.map((_, k) => k).filter(k => k !== 1 && k !== 2 && k !== right)
-        : [0, 3, bite + 1, outline.length - 1]
-      const corners = keep?.length ?? (broken ? outline.length : chip ? 4 : 5)
-      const drop = 0.09 + rand(66) * 0.12
-      const lost = rand(67) < 0.5
-      const rim = Array.from({ length: corners }, (_, j) => {
-        const k = keep ? keep[j] : j
-        const angle = start + (k + 0.22 * (rand(12 + k) - 0.5)) * tau / corners
-        const a = slab ? outline[k][0] : worn(Math.cos(angle)) * (0.83 + 0.16 * rand(20 + k))
-        const b = slab ? outline[k][1] * depth : worn(Math.sin(angle)) * depth * (0.86 + 0.13 * rand(30 + k))
-        const split = slab && (k >= 2 && k <= right) === lost
-        const crack = split && (k === 1 || k === 2 || k === right || k === right + 1)
-        return { a, b, split, crack, nick: rand(40 + k) - 0.5 }
-      })
-      // Carry the bed plane through the buried edge. Resetting it to
-      // world Y there squeezed several metres of relief into the foot.
-      const phase = 2 + rand(68) * 3.8
-      const bedShift = (tilt: number) => THREE.MathUtils.clamp((phase - tilt * site.sy) / 10, 0, 1)
-      // Keep the vertical slab sides crisp up to 91% height before the top chamfer so vertex
-      // normals stay steep instead of bending upward and reflecting sunset sky down the side face.
-      const levels = slab
-        ? lod >= 2 ? [0, 1] : broken && rank < 2 ? [0, seam, 0.91, 1] : [0, 0.91, 1]
-        : lod ? [0, 1] : chip ? [0, 0.91] : [0, 0.72, 0.96]
-      stoneFeet.push(first, corners)
-      for (const h of levels) for (const { a, b, split, crack, nick } of rim) {
-        const setback = h > 0.93 ? (slab ? 0.062 + nick * 0.06 : 0.15 + nick * 0.13) :
-          h === 0 ? -0.07 : h === seam ? 0.048 : 0
-        const scale = radius * (1 - setback)
-        const dx = (c * a - s * b) * scale, dz = (s * a + c * b) * scale
-        const bx = px + dx * height / site.sx, bz = pz + localZ(dz)
-        const sand = Math.max(ground(bx, bz), seat(u + dx, v + dz))
-        const level = h - (split && h >= 0.91 ? drop : 0)
-        const tilt = (a * scale * lean - dz * drag) * summit
-        const y = base + thickness * (level + nick * 0.068) + tilt
-        const by = h ? Math.max(sand + thickness * (0.24 * level), y) : sand - thickness * (0.09 + 0.08 * nick)
-        // Sand gathers against the sheltered end. Keep wall=1 continuously into the sand so no
-        // atlas or pale sand band bleeds upward onto the exposed lower side of a fallen stone.
-        const dusty = h === seam && dz * direction < -radius * 0.3
-        const shade = dusty ? 0.89 : h === 1 && crack ? 0.29 : h === seam ? 0.42 : h === 0.91 || h === 0.72 ? 0.74 : 0.97
-        point(bx, by, bz, shade, 1, slab ? bedShift(tilt) : 0, dusty ? 0.5 : 1)
+
+    const apronSegs = [56, 28, 14, 10][lod]
+    const apronFrac: readonly number[] = lod === 0
+      ? [1.0, 0.88, 0.76, 0.65, 0.55, 0.45, 0.36, 0.27, 0.18, 0.09]
+      : lod === 1
+        ? [1.0, 0.82, 0.65, 0.48, 0.32, 0.16]
+        : lod === 2
+          ? [1.0, 0.74, 0.48, 0.22]
+          : [1.0, 0.66, 0.32]
+
+    // Trace the combined outer envelope of the mesa + outlier along each ray so apron rings
+    // hug the organic contour and concentrate detail across the visible flared talus slope.
+    const apronOuter = 1.94
+    const foot = vertices.length / 3
+    for (let row = 0; row < apronFrac.length; row++) {
+      const f = apronFrac[row]
+      const perimeter = row === 0
+      for (let j = 0; j < apronSegs; j++) {
+        const a = (tau * j) / apronSegs
+        const x = apronOuter * f * Math.cos(a)
+        const z = apronOuter * f * Math.sin(a)
+        const sample = evalApron(x, z)
+        const sandBlend = perimeter ? 0 : smoothstep(0.01, 0.52, sample.profile)
+        const collarRock = perimeter ? 0 : smoothstep(0.68, 0.98, sample.profile) * 0.22
+        const y = perimeter ? sample.land - 0.045 * summit : sample.y - 0.008 * summit * (1 - sandBlend)
+        if (perimeter || sandBlend < 0.98) rimVertices.push(vertices.length / 3)
+        // Outer and mid apron keep bed.y = 0, bed.w = 0, bed.z = sandBlend so the ground clipmap
+        // renders exact wind-rippled Martian dune sand right up the concave ramp into the rock foot.
+        const light = 1 - 0.11 * smoothstep(0.45, 0.96, sample.profile)
+        point(sample.px, y, sample.pz, light, collarRock * 0.4, sandBlend, collarRock)
       }
-      if (broken) {
-        const top = vertices.length / 3 - corners
-        point(px, base - thickness * 0.45, pz, 0.76, 1, slab ? bedShift(0) : 0, 1)
-        close(first, corners, true)
-        // A shallow dogleg in the break. Fan each half out from its
-        // own edge, keeping the short exposed riser between them.
-        const leftEdge = top + corners + 1, rightEdge = leftEdge + 1
-        const bend = (rand(69) - 0.5) * 0.16
-        for (const k of [1, 2]) {
-          const a = ((q + r) * 0.5 + bend + (k - 1) * gap) * radius
-          const h = rim[k].split ? 1 - drop : 1
-          const tilt = (lean - s * drag) * a * summit
-          const y = base + thickness * h + tilt
-          point(px + c * a * height / site.sx, y, pz + localZ(s * a), rim[k].split ? 0.30 : 0.90, 1, bedShift(tilt), 1)
-        }
-        for (let k = 0; k < corners; k++) {
-          if (k === 1 || k === right) continue
-          const hub = k > 1 && k < right ? rightEdge : leftEdge
-          const a = top + k, b = top + (k + 1) % corners
-          if (k !== corners - 1 && k !== right - 1) {
-            indices.push(hub, b, a)
-            continue
-          }
-          // Shallow spall flake in the sheared bedding plane (avoid deep pinched pyramid dents).
-          const pit = vertices.length / 3
-          const mid = (j: number) => (vertices[3 * hub + j] + vertices[3 * a + j] + vertices[3 * b + j]) / 3
-          const y = mid(1) - thickness * (0.008 + 0.012 * rand(70 + k))
-          const offset = (surface[4 * hub + 2] + surface[4 * a + 2] + surface[4 * b + 2]) / (3 * 255)
-          point(mid(0), y, mid(2), rim[k].split ? 0.88 : 0.76, 1, offset, 1)
-          indices.push(hub, b, pit, b, a, pit, a, hub, pit)
-        }
-        indices.push(top + 1, leftEdge, top + 2, top + 2, leftEdge, rightEdge,
-          leftEdge, top + right + 1, rightEdge, rightEdge, top + right + 1, top + right)
-        continue
-      }
-      if (corners === 4) {
-        // The small pieces close across the diagonal, leaving the saved
-        // cap vertices for the split faces on the parent stone.
-        const top = first + corners
-        indices.push(first, first + 1, first + 2, first, first + 2, first + 3,
-          top, top + 2, top + 1, top, top + 3, top + 2)
-        for (let a = first; a < top; a++) {
-          const b = a === first + 3 ? first : a + 1
-          indices.push(a, a + 4, b, b, a + 4, b + 4)
-        }
-        continue
-      }
-      point(px, base - thickness * 0.45, pz, 0.76, 1, slab ? bedShift(0) : 0, 1)
-      const crown = slab ? 1 - drop / 2 : 1.025
-      const y = base + thickness * crown
-      point(px, y, pz, 1, 1, slab ? bedShift(0) : 0, 1)
-      close(first, corners)
+    }
+    // Keep the buried apron hub distinct from the main mesa bottom hub (floor - 0.03)
+    // so Rapier FIX_INTERNAL_EDGES preserves an exact 1:1 collider vertex count.
+    point(0, floor - 0.05, 0, 0.55, 0)
+    const centerSample = evalApron(0, 0)
+    point(0, centerSample.y, 0, 0.88, 0.1, 1, 0.2)
+    close(foot, apronSegs)
+
+    // --- 4. Wind-Worn Sculpted Sandstone Scree Boulders ---
+    // Nestled and partially buried across the flared talus chutes and cliff toes.
+    const apronHeightAtLocal = (lx: number, lz: number) => {
+      const hx = lx * site.sx / height, hz = lz * site.sz / height
+      const s = evalApron(hx, hz)
+      return Math.max(s.land, s.y)
+    }
+
+    const boulderTotal = lod === 0 ? 16 : lod === 1 ? 6 : 0
+    for (let i = 0; i < boulderTotal; i++) {
+      const rand = (k: number) => hash2(i, 820 + k, seed) / 0x100000000
+      const hero = i < 6
+      // Distribute boulders evenly around all gully chutes and around the apron perimeter so
+      // every cliff approach encounters natural wind-worn sandstone scree nestled into the sand.
+      const angle = i < 8
+        ? gullies[i % gullies.length].angle + (rand(1) - 0.5) * 0.72
+        : (tau * (i - 8) / 8) + (rand(1) - 0.5) * 0.45
+      const [wxWall, wzWall] = mesaPoint(angle, 1.00)
+      const dirX = Math.cos(angle), dirZ = Math.sin(angle)
+      const runOut = hero ? (0.14 + 0.28 * rand(2)) : (0.20 + 0.44 * rand(2))
+      const hx = wxWall + dirX * runOut
+      const hz = wzWall + dirZ * runOut
+      const bRadius = (hero ? (0.105 + 0.068 * rand(3)) : (0.052 + 0.044 * rand(3))) * height
+      if (Math.hypot(hx, hz) + (bRadius * 1.45) / height > 1.90) continue
+      const bHeight = bRadius * (0.72 + 0.28 * rand(4))
+      const yaw = angle + (rand(5) - 0.5) * tau
+      const detail = lod === 0 && hero ? 2 : 1
+      const strataPhase = 0.15 + 0.65 * rand(6)
+      emitScreeBoulder(toLocalX(hx), toLocalZ(hz), bRadius, bHeight, yaw, detail, i, apronHeightAtLocal, strataPhase)
     }
   }
+
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
   g.setAttribute('marsBed', new THREE.Uint8BufferAttribute(surface, 4, true))
@@ -603,31 +654,11 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
   g.computeVertexNormals()
   if (wallEnd) shadeOverhangs(g, site, wallEnd)
   if (rimVertices.length) matchMarsRimNormals(g, rimVertices, site, sampler)
-  // Only the sand fan meets the ground tangentially. On a steep stone,
-  // an upward rim normal makes the relief gradient singular and reflects
-  // a band of sky. Bisect the two side faces without the buried cap.
-  const normal = g.getAttribute('normal')
-  const edge = new THREE.Vector3(), previous = new THREE.Vector3()
-  const scale = new THREE.Vector3(site.sx, site.sy, site.sz)
-  for (let i = 0; i < stoneFeet.length; i += 2) {
-    const first = stoneFeet[i], count = stoneFeet[i + 1]
-    for (let k = -1; k < count; k++) {
-      const a = 3 * (first + (k + count) % count), b = 3 * (first + (k + 1) % count)
-      edge.set((vertices[b + 2] - vertices[a + 2]) * site.sz, 0, (vertices[a] - vertices[b]) * site.sx).normalize()
-      if (k >= 0) {
-        previous.add(edge).multiply(scale).normalize()
-        normal.setXYZ(first + k, previous.x, 0, previous.z)
-      }
-      previous.copy(edge)
-    }
-  }
   return g
 }
 
-// Give the underside its own weight even when it meets a much longer
-// wall. At the outer lip a normal taken from the underside alone can
-// point through the bevel. Then the terrain bump gradient divides by a
-// near-zero projected area and lights isolated pixels on the shaded side.
+// Give the underside of recessed shale partings clean downward-biased normals without pinching
+// adjacent cliff faces or producing grazing specular artefacts on ledge lips.
 function shadeOverhangs(g: THREE.BufferGeometry, site: TerrainOutcropping, end: number) {
   const p = g.getAttribute('position'), normal = g.getAttribute('normal'), index = g.index!.array
   const sum = new Map<number, THREE.Vector3>()
@@ -647,8 +678,6 @@ function shadeOverhangs(g: THREE.BufferGeometry, site: TerrainOutcropping, end: 
   }
   const scale = new THREE.Vector3(site.sx, site.sy, site.sz)
   for (const n of sum.values()) n.divide(scale).normalize()
-  // Keep the shared normal inside the bevel's visible hemisphere. Only
-  // the bordering faces constrain it. An interior underside stays down.
   for (let i = 0; i < end; i += 3) {
     if (!sum.has(index[i]) && !sum.has(index[i + 1]) && !sum.has(index[i + 2])) continue
     a.fromBufferAttribute(p, index[i])
