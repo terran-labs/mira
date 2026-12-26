@@ -7,7 +7,7 @@ import * as THREE from 'three/webgpu'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { Omega, OMEGA_MASS } from '../../src/vehicles/omega/Omega'
 import { OMEGA } from '../../src/vehicles/omega/omegaBody'
-import { OMEGA_BUILDS, omegaMainCollider, omegaSkidWedges, omegaSpareCollider } from '../../src/vehicles/omega/omegaChassis'
+import { OMEGA_BUILDS, omegaContactHull, omegaMainCollider, omegaSkidWedges, omegaSpareCollider } from '../../src/vehicles/omega/omegaChassis'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { Hovercraft } from '../../src/vehicles/Hovercraft'
 import { harness } from './harness'
@@ -127,7 +127,16 @@ describe('Omega chassis collider alignment (issue 656)', () => {
       const mainSpec = omegaMainCollider(extra)
       expect(mainSpec.half[0]).toBeCloseTo(1.02, 5)
       const [frontWedge, rearWedge] = omegaSkidWedges(extra)
-      expect(frontWedge.length).toBe(8 * 3)
+      // A nose-low truck must meet the slope on its slick skid before the grippy sill.
+      for (const degrees of [10, 25, 45, 55]) {
+        const slope = Math.tan(degrees * Math.PI / 180)
+        const lowest = (points: Float32Array) => {
+          let y = Infinity
+          for (let i = 0; i < points.length; i += 3) y = Math.min(y, points[i + 1] + points[i + 2] * slope)
+          return y
+        }
+        expect(lowest(frontWedge)).toBeLessThan(lowest(omegaContactHull(extra)))
+      }
       expect(rearWedge.length).toBe(8 * 3)
     } finally {
       omega.dispose()

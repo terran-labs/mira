@@ -124,6 +124,10 @@ const HUB_Y = OMEGA.groundY + OMEGA.wheelRadius
 const G0 = 9.81
 /** The suspension, the brush and the hub motors: the shared chassis's (src/vehicles/chassis/), as the first truck had them. */
 const SUSPENSION = DEFAULT_SUSPENSION
+/** Start damping above the normal wheel load, reaching full strength at the spring limit. */
+const LANDING_LOAD = 1.5
+/** Pitch damping per second at full compression, about half the pitch rate per physics step. */
+const LANDING_DAMPING = 26
 const BRUSH = DEFAULT_BRUSH
 const MOTOR = DEFAULT_MOTOR
 /** A ray that hits something steeper than this (the up axis's share of the normal) has found a wall, not ground. */
@@ -388,13 +392,17 @@ export class Omega extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
-    for (const wedge of omegaSkidWedges(extra)) {
+    // The nose slides along a bank like the Buggy's skid. Keep the rear's
+    // grip for climbing and rocking off the tail (#642).
+    const skids = omegaSkidWedges(extra)
+    for (const wedge of skids) {
+      const front = wedge === skids[0]
       game.world.createCollider(
         RAPIER.ColliderDesc.convexHull(wedge)!
           .setDensity(0)
-          .setFriction(0.35)
+          .setFriction(front ? 0 : 0.35)
           .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-          .setRestitution(0.15)
+          .setRestitution(front ? 0 : 0.15)
           .setCollisionGroups(Vehicle.chassisGroups()),
         this.body,
       )
@@ -884,7 +892,7 @@ export class Omega extends Vehicle {
 
     const sideClimbing = !pods && (this.omniTireContacts > 0 || this.omniContactHold > 0)
     const suspGroundMin = pods ? GROUND_MIN : omniSuspensionGroundMin(GROUND_MIN, sideClimbing)
-    let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
+    let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0, peakLoad = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
       const groundYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, STEER), -trackMaxYaw, trackMaxYaw) * (wheel.front ? driftFront : 1)
@@ -1013,6 +1021,7 @@ export class Omega extends Vehicle {
         ? suspensionLoad(squeeze, travel, vN, RATES, share, radius, dt, SUSPENSION)
         : droopLoad(-squeeze, droop, share, G0)
       this.load[i] = support
+      peakLoad = Math.max(peakLoad, support)
       if (squeeze > travel) bump = Math.max(bump, Math.min(1, (squeeze - travel) * 6))
 
       // The tyre (chassis brushForce). Sideways it is always a brush; along itself it drives, creeps, drifts, coasts or holds.
@@ -1081,6 +1090,16 @@ export class Omega extends Vehicle {
       if (driftForceProbe) driftForceProbe(wheel.front, gx, gz, FWD.x * along, FWD.z * along)
       fx += gx; fy += gy; fz += gz
       tx += arm.y * gz - arm.z * gy; ty += arm.z * gx - arm.x * gz; tz += arm.x * gy - arm.y * gx
+    }
+    // A hard front landing can throw the tail down so fast that the rear stop
+    // kicks the truck over its nose (#1369). Dissipate pitch about the truck's
+    // own axle as the suspension bottoms. Leave free flight and recovery alone.
+    if (driven && grounded && r11 > OMNI_SUSPENSION_HANDOFF) {
+      const load = peakLoad / (share * G0)
+      const compression = Math.max(bump, clamp((load - LANDING_LOAD) / (SUSPENSION.loadMax - LANDING_LOAD), 0, 1))
+      const pitchRate = avx * r00 + avy * r10 + avz * r20
+      const damping = -pitchRate * this.inertia.x * compression * Math.min(LANDING_DAMPING, 1 / dt)
+      tx += r00 * damping; ty += r10 * damping; tz += r20 * damping
     }
     this.wheelsGrounded = grounded
     this.landedThisStep = wasAirborne && grounded > 0
