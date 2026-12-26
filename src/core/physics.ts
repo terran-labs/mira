@@ -19,13 +19,13 @@ export { RAPIER }
 export const FIXED_HZ = 50
 export const FIXED_DT = 1 / FIXED_HZ
 
-/** Collision group bits. */
+/** Collision group bits, one meaning each. `tests/core/collision-bits-1011.test.ts` lists them all, and those kept in other files. */
 export const GROUP_TERRAIN = 0x0001
 export const GROUP_VEHICLE = 0x0002
 export const GROUP_LIQUID = 0x0004
 export const GROUP_PROJECTILE = 0x0008
 /** A wheel, track, skirt or landing gear feeling for ground to stand on. Only ever a probe: no collider is one. */
-export const GROUP_WHEEL = 0x0010
+export const GROUP_WHEEL = 0x0040
 /** Someone on foot, beside being a vehicle like any other: what only they are stopped by filters for this. */
 export const GROUP_WALKER = 0x0020
 export const GROUP_ALL = 0xffff
