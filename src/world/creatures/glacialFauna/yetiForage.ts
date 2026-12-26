@@ -142,7 +142,7 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
         const near = { x: x-lead*hx, z: z-lead*hz }
         // On the far side, turn round the outside of the patch first.
         // Otherwise the final tangent makes a hairpin through the leaves.
-        const route = [mid]
+        const route: Point[] = [mid]
         if (hx*dx + hz*dz < 0) {
           const sweep = Math.sign(dx*hz - dz*hx) * 5
           route.push({ x: near.x - hx*2 + hz*sweep, z: near.z - hz*2 - hx*sweep })
@@ -170,7 +170,7 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
       const { x, z, hx, hz, ds } = path
       for (let k = 0; k < path.n; k++) {
         if (glacialFissure(x[k], z[k], size, phases)) return false
-        if (k % 8 === 0 && meadow.clear && !meadow.clear(x[k], z[k], radius + 4*ds)) return false
+        if ((k % 8 === 0 || k === path.n-1) && meadow.clear && !meadow.clear(x[k], z[k], radius + 4*ds)) return false
         // Preserve the turns inside the surveyed camp. Outside, reject
         // bends tighter than this walker's turning circle.
         if (k >= 6 && (x[k]-h.x)**2 + (z[k]-h.z)**2 > 10**2 &&
