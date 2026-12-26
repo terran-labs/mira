@@ -26,7 +26,7 @@ export interface Shore {
   park: { x: number; z: number }
   perch: SandSeat
   lagoon: { x: number; z: number }
-  /** The middle of the air the birds on the wing keep to. `y` is the ground or the water it flies over, or higher where trees stand. */
+  /** The middle of the air the frigatebirds keep to. `y` is the ground or the water it flies over, or higher where trees stand. */
   sky: { x: number; y: number; z: number; /** The way an arriving driver looks there, a heading. */ facing: number }
   sea: number
 }
@@ -46,17 +46,6 @@ const strand = 140
 export const crownTop = { sunscroll: 15.5, 'cathedral-fig': 10.5 } as const
 /** How far its boughs reach. */
 const boughs = 7.7
-/** Over the ground, metres: up here only the trees and the buildings still count. */
-const aloft = 13
-
-type Air = (x: number, z: number, r: number, y?: number) => boolean
-const around = new WeakMap<Shore, Air>()
-const trees = new WeakMap<Shore, (x: number, z: number, r: number) => number>()
-/** Whether the air over a circle is free of trees, plants and buildings, from the ground up or at the height `y`.
- * Over a landing pad or a road it is, though nobody may nest there. */
-export const openAround = (shore: Shore) => around.get(shore)
-/** The top of the highest tree over a circle, minus infinity where there is none. */
-export const crownsAround = (shore: Shore) => trees.get(shore)
 
 /** Search outwards from the landing area. All players use the settled sea and
  * the collider triangles, independent of the waves, the clock and draw quality. */
@@ -72,8 +61,7 @@ export function* findShore(
   // The forest index omits the Tropic canopy. Include the prop roots
   // at the ends of the fig's boughs and the full spread of the ferns.
   const flora = plantedTropicFlora(data, sea)
-  // What stands up into the air. A visitor is parked on a landing pad, and that is where a tern comes to look.
-  // A building counts at every height, for it may have a tower.
+  // What stands up into the air. A building counts at every height, for it may have a tower.
   const tall = new SceneryOccupancy(size), low = new SceneryOccupancy(size)
   const stands = (x: number, z: number, radius: number, category: string) => tall.register({ x, z, radius, clearance: 0, category })
   if (data.monument) stands(data.monument.x, data.monument.z, data.monument.radius, 'monument')
@@ -83,7 +71,7 @@ export function* findShore(
   const reserve = (x: number, z: number, radius: number) => {
     for (const index of [structures, low]) index.register({ x, z, radius, clearance: 0, category: 'plant' })
   }
-  // The trees have a height of their own, for a tern may fly over them.
+  // The trees have a height of their own, for a bird may fly over them.
   const canopy = flora?.canopy ?? [], crowns = new SceneryOccupancy(size)
   for (const { x, z, scale } of canopy) for (const index of [structures, crowns]) {
     index.register({ x, z, radius: boughs * scale, clearance: 0, category: 'plant' })
@@ -103,8 +91,6 @@ export function* findShore(
     !structures.overlaps(x, z, r) && plants.circle(x, z, r) && (ctx.clear?.(x, z, r) ?? true)
   const clear = (x: number, z: number, r: number) =>
     !low.overlaps(x, z, r) && plants.circle(x, z, r) && (ctx.clear?.(x, z, r) ?? true)
-  const air: Air = (x, z, r, y = -Infinity) =>
-    !tall.overlaps(x, z, r) && (y >= Math.max(sea, height(x, z)) + aloft || clear(x, z, r)) && crown(x, z, r) <= y
   yield
   const high = sea + WAVE_MAX_AMPLITUDE
   const height = (x: number, z: number) => sampler.heightAt(x, z)
@@ -277,7 +263,5 @@ export function* findShore(
   }
   // Bare sand near the arrival, just over the highest wave. Failing that any level ground over the beach.
   const half = Math.round(n / 2)
-  const shore = (yield* scan(.05, bare, Math.min(half, Math.round(strand / cell)))) ?? (yield* scan(2, 5, half))
-  if (shore) { around.set(shore, air); trees.set(shore, crown) }
-  return shore
+  return (yield* scan(.05, bare, Math.min(half, Math.round(strand / cell)))) ?? (yield* scan(2, 5, half))
 }

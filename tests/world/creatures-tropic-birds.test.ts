@@ -1,6 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
-import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
-import { creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, VISIT_FAR, type CreatureEvent } from '../../shared/creatureEvents'
+import { Euler, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { WAVE_MAX_AMPLITUDE } from '../../shared/water/waves'
@@ -9,9 +8,7 @@ import { roomSeconds } from '../../src/core/clock'
 import { updateCurve } from '../../src/world/curve'
 import { meetReply, type MeetGround } from '../../src/world/creatures/meet'
 import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
-import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { flight, glide, gliders, skyHeights, skySweep, lingers, weave, type Look } from '../../src/world/creatures/tropicBirds/flight'
-import { createLooks, rests, steep } from '../../src/world/creatures/tropicBirds/look'
+import { flight, glide, gliders, lean, skyHeights, skySweep } from '../../src/world/creatures/tropicBirds/flight'
 import { beside, notices } from '../../src/world/creatures/tropicBirds/motion'
 import { circuit, couples, crownTop, findShore } from '../../src/world/creatures/tropicBirds/shore'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -23,7 +20,6 @@ import { fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { plantedTropicFlora, tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
@@ -33,8 +29,8 @@ import { sharedTerrain } from './sharedTerrain'
 
 const publicSeed = canonicalSeed('archipelago')
 const day = 1_800_000_000
-afterEach(() => { setDayClock(roomSeconds); setCreatureRoom(undefined); resetCreatureEvents() })
-/** The tern on the wing, after the pairs of boobies and the tern on its lookout. */
+afterEach(() => { setDayClock(roomSeconds) })
+/** The first frigatebird, after the pairs of boobies and the tern on its lookout. */
 const flier = 2 * couples + 1
 
 function world(seed: number) {
@@ -94,7 +90,7 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
     for (const [b] of p.pairs.slice(0, i)) expect(wrapDistance(a.x, a.z, b.x, b.z, data.size)).toBeGreaterThan(1.9)
   })
   expect(structures.overlaps(p.lagoon.x, p.lagoon.z, circuit)).toBe(false)
-  // No tree and no hill where the tern weaves, or it flies over their tops.
+  // No tree and no hill where the frigatebirds fly, or they fly over the tops.
   expect(canopy.every(s => wrapDistance(s.x, s.z, p.sky.x, p.sky.z, data.size) >= skySweep + s.scale * 7.7
     || s.y + s.scale * crownTop[s.kind] < p.sky.y + skyHeights[0] - 1)).toBe(true)
   for (let i = 0; i < 64; i++) for (const r of [4, 8, skySweep]) {
@@ -200,7 +196,7 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
   function list() {
     const entries: { id: string; x: number; z: number; range: number }[] = []
     forEachWildlife((x, _y, z, _r, _b, id, _label, _show, range) => {
-      if (id === 'booby' || id === 'lagoon-tern') entries.push({ id, x, z, range })
+      if (id === 'booby' || id === 'lagoon-tern' || id === 'frigatebird') entries.push({ id, x, z, range })
     })
     return entries
   }
@@ -216,7 +212,7 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
       expect(at).toBeDefined()
       expect(birds.whereabouts(name, now + 17)).toEqual(at)
       const family = before.filter(e => e.id === name)
-      expect(family).toHaveLength(name === 'booby' ? 2 * birds.plan()!.pairs.length : 2)
+      expect(family).toHaveLength(name === 'booby' ? 2 * birds.plan()!.pairs.length : 1)
       expect(family.every(e => e.range === notices)).toBe(true)
       expect(family.some(e => wrapDistance(e.x, e.z, at.x, at.z, size) < .5)).toBe(true)
     }
@@ -306,7 +302,7 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     birds.update(6)
     expect(first.visible).toBe(false)
     expect(list()).toEqual([])
-    // Down, for one of them weaves overhead.
+    // Down, for the frigatebirds pass overhead.
     camera.lookAt(camera.position.clone().add(new Vector3(.1, -1, 0)))
     camera.updateMatrixWorld(true)
     birds.update(7)
@@ -324,7 +320,7 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
   expect(game.scene.children).toHaveLength(0)
 }, 30_000)
 
-it('knows how high the trees are that the terns fly over', () => {
+it('knows how high the trees are that the birds fly over', () => {
   for (const [kind, top] of [crownTop.sunscroll, crownTop['cathedral-fig']].entries()) {
     const leaves = grow(kind, 0)
     leaves.computeBoundingBox()
@@ -341,96 +337,36 @@ it('keeps the frigatebirds in the air that was looked for, without a jump and ap
       expect(Math.hypot(f.x, f.z)).toBeLessThanOrEqual(skySweep)
       expect(f.y).toBeGreaterThanOrEqual(skyHeights[0])
       expect(f.y).toBeLessThanOrEqual(skyHeights[1])
-      if (k) expect(Math.hypot(f.x - last[i].x, f.y - last[i].y, f.z - last[i].z)).toBeLessThan(.3)
+      if (k) {
+        expect(Math.hypot(f.x - last[i].x, f.y - last[i].y, f.z - last[i].z)).toBeLessThan(.3)
+        expect(Math.abs(f.bank - last[i].bank)).toBeLessThan(.04)
+      }
       Object.assign(last[i], f)
     })
     now.forEach((f, i) => now.slice(0, i).forEach(g => expect(Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z)).toBeGreaterThan(2.5)))
   }
 })
 
-it('keeps the tern on the wing in its own air, without a jump', () => {
-  const f = flight(), last = weave(day, flight())
-  for (let k = 1; k < 1800; k++) {
-    weave(day + k / 30, f)
-    expect(Math.hypot(f.x, f.z)).toBeLessThanOrEqual(skySweep)
-    expect(f.y).toBeGreaterThanOrEqual(skyHeights[0] - 1e-6)
-    expect(f.y).toBeLessThanOrEqual(skyHeights[1] + 1e-6)
-    expect(Math.hypot(f.x - last.x, f.y - last.y, f.z - last.z)).toBeLessThan(.4)
-    Object.assign(last, f)
-  }
-})
-
-it('sends a tern to look at a parked driver, the same bird for everybody, and home again', () => {
-  const ctx = world(publicSeed), size = ctx.data.size
-  const search = findShore(ctx, seaLevel())
-  let step = search.next()
-  while (!step.done) step = search.next()
-  const shore = step.value!, start = materializationPointOf(ctx.sampler)
-  const heightAt = (x: number, z: number) => ctx.sampler.heightAt(x, z)
-  const { canopy } = tropicFloraAt(ctx.data, seaLevel())
-  const guest = { id: 7, x: start.x, y: heightAt(start.x, start.z) + .7, z: start.z, heading: start.heading, hull: 2.1 }
-  const sent: CreatureEvent[] = []
-  setCreatureRoom({ active: () => true, speaksFor: id => id === 7, send: e => { sent.push(e) } })
-  const alice = createLooks(size, heightAt), bob = createLooks(size, heightAt)
-  let t = day
-  const play = (looks: typeof alice, until: number) => {
-    let seen: Look | undefined
-    for (; t < until && !seen; t += 1 / 30) seen = looks(t, shore, [guest], true, false)
-    return seen
-  }
-  // Nobody is asked for before the car has stood a while, and nothing is played before the room answers.
-  expect(play(alice, day + 2.8)).toBeUndefined()
-  expect(sent).toHaveLength(0)
-  expect(play(alice, day + 8)).toBeUndefined()
-  expect(sent).toHaveLength(1)
-  const e = decodeCreatureEvent(encodeCreatureEvent(sent[0]))!
-  expect(e).toEqual(sent[0])
-  expect(creatureTripFits(e)).toBe(true)
-  expect(wrapDistance(e.x / 4, e.z / 4, guest.x, guest.z, size)).toBeLessThan(VISIT_FAR)
-  t = e.start - .2
-  receiveCreatureEvent(e)
-  const look = play(alice, e.end)!
-  t = e.start - .2
-  resetCreatureEvents([e])
-  const other = play(bob, e.end)!
-  const f = flight(), g = flight(), last = flight(), hx = -Math.sin(guest.heading), hz = -Math.cos(guest.heading)
-  {
-    weave(look.start, last)
-    let hovered = 0
-    for (let s = look.start; s < look.end; s += 1 / 60) {
-      look.at(s, f)
-      expect(other.at(s, g)).toEqual(f)
-      expect(Object.values(f).every(Number.isFinite)).toBe(true)
-      expect(Math.hypot(f.x - last.x, f.y - last.y, f.z - last.z)).toBeLessThan(.3)
-      expect(Math.cos(f.heading - last.heading)).toBeGreaterThan(Math.cos(.12))
-      expect(Math.abs(f.attention - last.attention)).toBeLessThan(.02)
-      expect(Math.abs(f.y - last.y) * 60).toBeLessThan(steep + .5)
-      Object.assign(last, f)
-      expect(canopy.every(c => wrapDistance(c.x, c.z, shore.sky.x + f.x, shore.sky.z + f.z, size) > c.scale * 7.7
-        || c.y + c.scale * crownTop[c.kind] < shore.sky.y + f.y)).toBe(true)
-      if (f.attention < 1) continue
-      hovered += 1 / 60
-      const dx = wrapDelta(guest.x, shore.sky.x + f.x, size), dz = wrapDelta(guest.z, shore.sky.z + f.z, size)
-      const off = Math.hypot(dx, shore.sky.y + f.y - guest.y, dz)
-      expect(off).toBeGreaterThan(2.8)
-      expect(off).toBeLessThan(7)
-      // Left of the way ahead, not in it, and with its wings open to the driver behind.
-      expect(dx * hz - dz * hx).toBeGreaterThan(1)
-      expect(Math.cos(f.heading) * hx + Math.sin(f.heading) * hz).toBeLessThan(-.8)
+it('leans a frigatebird into its turn, dark underside to the driver, and brings it level again far off', () => {
+  // The driver looks along -Z, from the south of the birds and below them.
+  const f = flight(), next = flight(), down = new Vector3(), turned = new Euler(), sight = new Vector3()
+  let always = Infinity
+  for (let k = 0; k < 400; k++) {
+    let most = 0
+    for (let i = 0; i < gliders; i++) {
+      const t = day + k / 30
+      glide(i, t, 0, f); glide(i, t + .01, 0, next)
+      most = Math.max(most, f.bank)
+      if (f.z < -5) expect(f.bank).toBe(0)
+      if (f.bank < lean - 1e-6) continue
+      // Toward the inside of the turn.
+      expect(Math.sin(next.heading - f.heading)).toBeGreaterThan(0)
+      down.set(0, -1, 0).applyEuler(turned.set(f.bank, -f.heading, 0, 'YZX'))
+      sight.set(-f.x, -(f.y + 3), 39 - f.z).normalize()
+      expect(down.dot(sight)).toBeGreaterThan(.3)
     }
-    expect(hovered).toBeCloseTo(lingers, 0)
-    weave(look.end, g)
-    expect(Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z)).toBeLessThan(.3)
-    expect(Math.cos(f.heading - g.heading)).toBeGreaterThan(Math.cos(.12))
+    always = Math.min(always, most)
   }
-  // Not again for some minutes, whoever they looked at.
-  t = e.end + .1
-  expect(play(bob, e.start + rests - 1)).toBeUndefined()
-  expect(sent).toHaveLength(1)
-  // A client that hears of it late does not start it halfway in the picture. Behind the cover it may.
-  t = e.start + 5
-  resetCreatureEvents([e])
-  expect(createLooks(size, heightAt)(t, shore, [guest], true, false)).toBeUndefined()
-  resetCreatureEvents([e])
-  expect(createLooks(size, heightAt)(t, shore, [guest], true, true)?.start).toBe(look.start)
-}, 30_000)
+  // At every moment one of them leans almost all the way.
+  expect(always).toBeGreaterThan(.95 * lean)
+})

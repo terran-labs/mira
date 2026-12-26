@@ -19,9 +19,8 @@ import { isTropicSea } from '../seaFauna/world'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, type ShieldEllipsoid } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
-import { gliders, type Look } from './flight'
-import { createLooks } from './look'
-import { beside, dancer, glider, night, notices, tern, type Resident } from './motion'
+import { gliders } from './flight'
+import { beside, dancer, glider, notices, tern, type Resident } from './motion'
 import { couples, findShore, type Shore } from './shore'
 
 function create(ctx: WorldFaunaContext) {
@@ -95,7 +94,6 @@ function create(ctx: WorldFaunaContext) {
       batch.alike(male, () => dancer(coat, false, i)), batch.alike(female, () => dancer(coat, true, i)),
     ]).flat(),
     batch.alike(whiteTern, () => tern(coat)),
-    batch.alike(whiteTern, () => tern(coat, true)),
     ...Array.from({ length: gliders }, (_, i) => batch.alike(sailor, () => glider(coat, i))),
   ]
   const roots = birds.map(b => b.root)
@@ -107,7 +105,7 @@ function create(ctx: WorldFaunaContext) {
   const fields = new SeaFields(scene, size, mobile)
   const fits = new Map<string, ShieldEllipsoid>()
   const residents = birds.map((b, i) => {
-    const shape = i < 2 * couples ? `booby ${i % 2}` : i < 2 * couples + 2 ? `tern ${i === 2 * couples}` : 'glider'
+    const shape = i < 2 * couples ? `booby ${i % 2}` : i === 2 * couples ? 'tern' : 'glider'
     const bounds = fits.get(shape) ?? batch.fitEllipsoid(b.root, b.fit, .025)!
     fits.set(shape, bounds)
     b.root.userData.shieldBounds = bounds
@@ -118,10 +116,8 @@ function create(ctx: WorldFaunaContext) {
       here: false,
       /** The room time its joints are at. */
       posed: NaN,
-      /** The one on the wing. */
-      visitor: i === 2 * couples + 1,
       /** A large bird high in the sky must not blink out there: it is drawn until it is this wide, metres a point. */
-      sails: i > 2 * couples + 1 ? b.model.span / 8 : 0,
+      sails: i > 2 * couples ? b.model.span / 8 : 0,
     }
   })
   function* warm(): Iterable<Mesh> {
@@ -139,13 +135,12 @@ function create(ctx: WorldFaunaContext) {
 
   const view = { x: 0, y: 0, z: 0, size, reach: 1 }
   const frame: SeaFrame = { t: dayNow(), dt: 0, now: NaN, view, people: [], vehicles: [], bodies: [] }
-  let placed: Shore | undefined, look: Look | undefined
-  const looks = createLooks(size, (x, z) => sampler.heightAt(x, z))
+  let placed: Shore | undefined
   function move(p: Shore | undefined) {
     placed = p
     if (!p) return
     for (const b of residents) {
-      b.here = b.place(p, frame.t, size, look)
+      b.here = b.place(p, frame.t, size)
       b.posed = NaN
       if (!b.here) continue
       b.standingY = b.root.position.y
@@ -195,13 +190,8 @@ function create(ctx: WorldFaunaContext) {
       frame.t = dayNow()
       frame.people = worldPeople()
       frame.vehicles = worldVehicles()
-      const watched = !!game.worldInView && introduced && faunaRange.value > 0
-      look = p && looks(frame.t, p, frame.people, watched && night(p.sky.x, frame.t, size) < .3, !watched)
       move(p)
-    } else if (p !== placed) {
-      look = undefined
-      move(p)
-    }
+    } else if (p !== placed) move(p)
     view.reach = faunaRange.value
     camera.getWorldPosition(eye)
     if (!p) introduced = false
@@ -237,7 +227,7 @@ function create(ctx: WorldFaunaContext) {
       const d = at.distanceTo(eye)
       root.visible = d < drawnTo(b.sails)
       if (root.visible && b.posed !== frame.t) {
-        b.pose(p!, frame.t, size, frame.people, look)
+        b.pose(p!, frame.t, size, frame.people)
         b.posed = frame.t
       }
       // Keep the shared seats on the collider. Only the picture follows
@@ -246,9 +236,7 @@ function create(ctx: WorldFaunaContext) {
         ? ctx.drawnGround.heightAt(at.x, at.z) - sampler.heightAt(at.x, at.z) : 0
       at.y = b.standingY + sand
       root.userData.level = d < model.near * scale ? 0 : d < model.mid * scale ? 1 : 2
-      // A tern that comes to a car of its own accord must not push it away.
-      if (look && b.visitor) fields.release(b.field)
-      else fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y + sand,
+      fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y + sand,
         nearestImage(centre.z, eye.z, size), root.rotation.y, frame, !root.visible)
     }
     batch.sync()
@@ -282,7 +270,7 @@ function create(ctx: WorldFaunaContext) {
     const p = plan()
     return introduced && p ? beside(p, animal, size) : undefined
   }
-  return { roots, triangles: batch.triangles, looking: () => look, plan, prepare, update, dispose, whereabouts }
+  return { roots, triangles: batch.triangles, plan, prepare, update, dispose, whereabouts }
 }
 
 export const TROPIC_SHORE_BIRDS = { id: 'tropic-shore-birds', matches: isTropicSea, create } as const
