@@ -14,7 +14,7 @@ import { plantGlacialErratics, glacialErraticClearsArrival } from '../../src/wor
 import { SIERRA_BANK_THICKET_MAX, SIERRA_BANK_THICKET_SLOT, sierraBankThicketSites, sierraShoreOpen } from '../../src/world/terrain/glacialShore'
 import { plantShoreBoulders, SHORE_BOULDER_CAP, SHORE_COBBLE_CAP, SHORE_SOLID_CAP } from '../../src/world/terrain/shoreBoulderLayout'
 import { buildShoreStoneGeometry, SHORE_DETAIL, ShoreBoulders } from '../../src/world/terrain/ShoreBoulders'
-import { validateShaderMesh } from '../lib/shaderScope'
+import { countVertexBuffers, validateShaderMesh } from '../lib/shaderScope'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
 import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
@@ -292,8 +292,14 @@ describe('Alpine lake shore stones', () => {
         expect(new Set(arr.map(m => m.material)).size).toBe(1)
         expect(casters.length).toBe(new Set(boulders.map(s => s.form)).size)
         expect(new Set(casters.map(m => m.material)).size).toBe(1)
-        expect(arr[0].geometry.getAttribute('aStoneWaterY')).toBeDefined()
+        expect(arr[0].geometry.getAttribute('aStoneSite')).toBeDefined()
         expect(validateShaderMesh(arr[0])).toEqual([])
+        // Cinematic and Ultra add each stone's pose a frame ago. Past eight buffers WebGPU draws nothing (#1015), and past
+        // eight attributes three builds every mesh a shader of its own.
+        for (const m of arr) {
+          expect(countVertexBuffers(m).count + 1, m.name).toBeLessThanOrEqual(8)
+          expect(Object.keys(m.geometry.attributes).length + 2, m.name).toBeLessThanOrEqual(8)
+        }
       } finally {
         shore.dispose()
       }
