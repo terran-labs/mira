@@ -24,7 +24,11 @@ describe('wind-carved snow (#1281)', () => {
       for (const [builder, lang] of [[T.WGSLNodeBuilder, 'wgsl'], [T.GLSLNodeBuilder, 'glsl']] as const) {
         const { vertex, fragment } = buildStages(mesh, builder)
         expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
-        expect(fragment).not.toMatch(/\b(?:texture_\w+|sampler\w*)\b/)
+        // GLSL emits default sampler precision even when the shader binds nothing.
+        const binding = lang === 'wgsl'
+          ? /\bvar\s+\w+\s*:\s*(?:texture_|sampler)/
+          : /\buniform\s+(?:(?:lowp|mediump|highp)\s+)?[iu]?sampler/
+        expect(fragment).not.toMatch(binding)
       }
     } finally {
       mesh.geometry.dispose()
