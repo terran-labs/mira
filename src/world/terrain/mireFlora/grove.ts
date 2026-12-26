@@ -130,13 +130,14 @@ function batch(kind: Kind, tier: Tier, capacity: number, material: T.Material) {
   mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
   mesh.frustumCulled = false
   mesh.receiveShadow = true
+  mesh.userData.floats = kind === 'lotus' || kind === 'pad'
   mesh.visible = false
   mesh.count = 0
   return { mesh, cost: geo.index!.count / 3, dirty: false }
 }
 
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
-  waves: Water = level, world?: RAPIER.World) {
+  world?: RAPIER.World) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
   const size = sampler.data.size, atlas = paintVeins(802), skin = surface(atlas)
@@ -278,7 +279,8 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         if (p.floating) {
           const water = level(p.x, p.z)
           if (water !== p.y && !poolFits(sampler, level, p.x, p.z, water, p.scale)) continue
-          if (dt > 0) item.y = waves(p.x + pad!.ox, p.z + pad!.oz) + .035
+          // At rest here: the drawn waves lift it where it is drawn (surface.ts).
+          if (dt > 0) item.y = water + .035
         }
         let tier = d < hero * hero && heroes > 0 ? 0 : d < mid * mid ? 1 : 2
         if (tier === 0 && remaining - tiers[0].cost < (small ? 32000 : 185000)) tier++

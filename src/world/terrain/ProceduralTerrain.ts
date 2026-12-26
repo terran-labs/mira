@@ -887,7 +887,7 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
-      this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
+      this.plantWaterAt, () => this.sunDirScratch.y, game.world), 'Mire flora')
     yield
     this.obsidianFlora = game.add(new ObsidianFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(),
       () => ({

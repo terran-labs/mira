@@ -17,7 +17,7 @@ export class MireFlora implements System {
   constructor(
     private scene: Scene, private sampler: HeightSampler, private camera: Camera,
     private entered: () => boolean, private grottos: () => readonly Site[],
-    private level: Water, private waves: Water, private sun: () => number,
+    private level: Water, private sun: () => number,
     private world?: RAPIER.World,
   ) {}
 
@@ -65,7 +65,7 @@ export class MireFlora implements System {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
-      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world)
+      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.world)
     }).catch(err => {
       if (revision === this.revision) {
         this.ready = true

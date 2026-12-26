@@ -131,7 +131,7 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
     const sampler = new HeightSampler(data)
     const scene = new THREE.Scene()
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    const grove = createGrove(scene, sampler, () => 0, [], () => 0, world)
+    const grove = createGrove(scene, sampler, () => 0, [], world)
     expect(grove).not.toBeNull()
     try {
       // Lily pads and lotuses slide aside instead (floating-pads-1011.test.ts).

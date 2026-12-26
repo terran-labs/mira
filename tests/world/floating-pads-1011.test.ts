@@ -140,7 +140,7 @@ describe.each(['archipelago', 'swamp'] as const)('on the public %s', planet => {
     const sea = seaLevel(), sampler = new HeightSampler(sharedTerrain(seed, currentTerrainSettings()))
     SIZE_NOW = sampler.data.size
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    const host = planet === 'swamp' ? createGrove(new Scene(), sampler, () => sea, [], () => sea, world)!
+    const host = planet === 'swamp' ? createGrove(new Scene(), sampler, () => sea, [], world)!
       : new TropicFlora(new Scene(), sampler, new PerspectiveCamera(), undefined, world)
     try {
       if (host instanceof TropicFlora) host.getLayout()
