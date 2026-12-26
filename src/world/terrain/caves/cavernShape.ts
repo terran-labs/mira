@@ -386,7 +386,10 @@ export function cavernMagmaPoolSurfaceAt(
 export function springBed(c: CavernPlacement, x: number, z: number, floor: number): number {
   const p = c.mineralPool
   if (!p) return floor
-  const d = Math.hypot(x - p.x, z - p.z) / p.radius
+  const dx = x - p.x, dz = z - p.z
+  if (dx * dx + dz * dz >= p.radius ** 2) return floor
+  const bankNoise = noise3(dx * 0.32, 1, dz * 0.32, c.seed)
+  const d = Math.hypot(dx, dz) / (p.radius * (0.86 + bankNoise * 0.14))
   if (d >= 1) return floor
   const bank = smoothstep(0.18, 1, d)
   return (p.surface - 0.85) * (1 - bank) + floor * bank

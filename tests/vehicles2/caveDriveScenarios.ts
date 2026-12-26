@@ -22,6 +22,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
 import { type CavernPlacement, centreline, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
+import { supportBelowAt } from '../../src/world/terrain/caves/realHoles'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { harness } from './harness'
 
@@ -134,6 +135,8 @@ export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: nu
   const terrain = h.terrain as unknown as Record<string, unknown>
   terrain.size = m.data.size
   terrain.heightAt = (x: number, z: number) => m.ground.heightAt(x, z)
+  if (cross) terrain.supportBelow = (x: number, y: number, z: number) =>
+    supportBelowAt(m.data, x, y, z, m.ground.heightAt(x, z)).y
   terrain.normalAt = (x: number, z: number, out: THREE.Vector3) => m.ground.normalAt(x, z, out)
   terrain.liquidHeightAt = () => -Infinity
   terrain.liquidKindAt = () => null

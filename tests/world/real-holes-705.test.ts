@@ -120,7 +120,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     for (const [planet, seed, extra] of [
       ['alpine', 373048, { alpineRevision: 2 }],
       ['volcanic', 1, {}],
-      ['archipelago', 42, {}],
+      ['archipelago', 7, {}],
     ] as const) {
       applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
       params.set(terrainCaves.def.id, 1)

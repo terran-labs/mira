@@ -942,7 +942,7 @@ export abstract class Vehicle implements System {
       // A terrain that cannot name its liquid has one wherever its surface is above the ground.
       if (this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z)) continue
       const surface = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
-      if (!Number.isFinite(surface) || surface <= this.terrain.heightAt(x, z)) continue
+      if (!Number.isFinite(surface) || surface <= this.groundUnder(x, t.y, z)) continue
       if (t.y <= surface + Vehicle.LIQUID_UPRIGHT_MARGIN) return true
     }
     return false

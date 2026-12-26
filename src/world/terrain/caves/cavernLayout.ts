@@ -735,6 +735,17 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
       if (d >= CAVERN_REACH) continue
       const i = iz * n + ix
       const before = data.heights[i]
+      if (c.through && c.loops?.length && !c.yetiSanctuary && !isPreSierraSavedAlpine(data.settings)) {
+        // The real opening restores the saved hillside. Ease its outer track
+        // into both thresholds too, otherwise a lip comes back on restore.
+        const out = Math.max(-local.s, local.s - c.length)
+        const mix = smoothstep(-5, -1, out) * smoothstep(23, 9, out)
+          * smoothstep(c.tunnelHalf + 5, 3.5, Math.abs(local.t))
+        if (mix > 0) {
+          const grade = floorAt(c, local.s) - Math.max(0, out) * 0.19
+          heights[(iz - iz0) * nx + ix - ix0] = before + (grade - before) * mix
+        }
+      }
       // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
       // No ring where the hill is no higher than the floor: nothing is roofed over there.
       const floor = floorAt(c, local.s) - magmaBasinDrop(c, wx, wz)
