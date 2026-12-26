@@ -1129,7 +1129,7 @@ export class Cyber extends Vehicle {
       } else if (brakes) {
         this.motorSpeed = moveToward(this.motorSpeed, 0, 50 * dt)
       } else {
-        this.motorSpeed *= Math.max(0, 1 - 1.5 * dt)
+        this.motorSpeed *= Math.max(0, 1 - 0.45 * dt)
       }
     }
     this.liquidState.wheelSpeed = this.motorSpeed
