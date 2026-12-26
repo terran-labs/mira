@@ -87,9 +87,10 @@ it('subscribes once, shares F3 state, lowers via the governor and disposes liste
  expect(seen).toEqual([false,true]);expect(Object.isFrozen(c.getPerformanceSnapshot().quality)).toBe(true)
  params.set('gfx.auto',false)
  for(let i=0;i<400;i++)c.frame(metrics(50))
- // A first visit with no adapter information starts at High, so the offer is Medium.
- expect(c.getPerformanceSnapshot().recommendation?.targetLevel).toBe(2)
- expect(c.lowerRecommendedTier()).toBe(true);expect(c.governor.level).toBe(2);expect(c.governor.levelPinned).toBe(true);expect(c.governor.auto).toBe(false)
+ // The offer is one level under the one in force.
+ const lower=c.governor.level-1
+ expect(c.getPerformanceSnapshot().recommendation?.targetLevel).toBe(lower)
+ expect(c.lowerRecommendedTier()).toBe(true);expect(c.governor.level).toBe(lower);expect(c.governor.levelPinned).toBe(true);expect(c.governor.auto).toBe(false)
  expect(c.lowerRecommendedTier()).toBe(false)
  c.ignoreRecommendation();expect(entries.get('mira.performance.ignore')).toBe('1')
  unsub();const n=seen.length;c.toggleDiagnostics();expect(seen).toHaveLength(n)

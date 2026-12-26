@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { sanitize, terrainLodRadius } from '../../shared/params'
-import { autoQuality, buildLadder, GOVERNOR, LEVELS, QualityGovernor, RUNG_TIMING, type GovernorChange, type GovernorOptions, type QualityLevel, type RungSettings } from '../../src/core/quality'
+import { autoQuality, buildLadder, GOVERNOR, LEVELS, QualityGovernor, RESOLUTION_LADDER, RUNG_TIMING, type GovernorChange, type GovernorOptions, type QualityLevel, type RungSettings } from '../../src/core/quality'
 
 const VSYNC = 1000 / 60
 /** Frame interval for a scene: the display floor, or the render cost when it is slower. */
@@ -68,15 +68,18 @@ describe('quality ladder', () => {
     expect(shipped.settings.pixelRatio).toBeLessThan(1)
   })
   it('sheds only what creates no pipeline: the post budget, then resolution down the axis; above the start, resolution alone', () => {
-    // Cinematic on a 2x display with the automatic ceiling at 2: one boost rung above its 1.5, then the start, then the axis below.
-    expect(buildLadder(4, 2, false, null, 2).map(r => r.kind)).toEqual(['resolution', 'base', 'resolution', 'resolution', 'resolution', 'resolution', 'resolution'])
-    expect(buildLadder(4, 2, false, null, 2).map(r => r.pixelRatio)).toEqual([2, 1.5, 1.25, 1, 0.85, 0.7, 0.6])
-    expect(buildLadder(4, 2, true, null, 2).map(r => r.kind)).toEqual(['resolution', 'base', 'post', 'resolution', 'resolution', 'resolution', 'resolution', 'resolution'])
-    expect(buildLadder(4, 2, true, null, 2).map(r => r.post)).toEqual([1, 1, 0, 0, 0, 0, 0, 0])
+    // Cinematic on a 2x display with the automatic ceiling at 2: boost rungs above its start, then the start, then the axis below.
+    const axis = (top: number) => [top, ...RESOLUTION_LADDER.filter(r => r < top)]
+    const plain = buildLadder(4, 2, false, null, 2), post = buildLadder(4, 2, true, null, 2)
+    expect(plain.map(r => r.pixelRatio)).toEqual(axis(2))
+    expect(plain.map(r => r.kind)).toEqual(plain.map(r => r.pixelRatio === LEVELS[4].pixelRatio ? 'base' : 'resolution'))
+    const start = post.findIndex(r => r.kind === 'base')
+    expect(post.map(r => r.kind)).toEqual([...plain.slice(0, start + 1).map(r => r.kind), 'post', ...plain.slice(start + 1).map(r => r.kind)])
+    expect(post.map(r => r.post)).toEqual(post.map((_, i) => i <= start ? 1 : 0))
     // The display bounds the ratio: on a display of ratio 1 every level starts at 1, with nothing above.
-    expect(buildLadder(5, 1).map(r => r.pixelRatio)).toEqual([1, 0.85, 0.7, 0.6])
+    expect(buildLadder(5, 1).map(r => r.pixelRatio)).toEqual(axis(1))
     // The automatic ceiling bounds it the same way: a phone held to 1.5 starts Ultra at 1.5.
-    expect(buildLadder(5, 3, false, null, 1.5).map(r => r.pixelRatio)).toEqual([1.5, 1.25, 1, 0.85, 0.7, 0.6])
+    expect(buildLadder(5, 3, false, null, 1.5).map(r => r.pixelRatio)).toEqual(axis(1.5))
   })
   it('starts every level at its full budget', () => {
     for (const level of ALL) {

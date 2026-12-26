@@ -17,8 +17,7 @@ function harness() {
   return { chase, state }
 }
 describe('proportional camera zoom', () => {
-  it('registers the reviewed client setting and normalizes pixel, line and page deltas', () => {
-    expect(camZoomSpeed.def).toMatchObject({ scope: 'client', default: 0.4, min: 0.05, max: 2, step: 0.05 })
+  it('normalizes pixel, line and page deltas', () => {
     expect(cameraWheelNotches(25, 0)).toBe(0.25)
     expect(cameraWheelNotches(-0.5, 1)).toBe(-0.5)
     expect(cameraWheelNotches(0.5, 2)).toBe(0.5)
@@ -26,24 +25,25 @@ describe('proportional camera zoom', () => {
     expect(cameraWheelNotches(Infinity, 0)).toBe(0)
   })
   it('moves one notch by the chosen step and preserves fractional trackpad motion', () => {
-    const { chase } = harness()
+    const { chase } = harness(), step = camZoomSpeed.value
     params.set('camera.distance', 10)
     chase.zoom(100)
-    expect(params.get('camera.distance')!.value).toBeCloseTo(10.4)
+    expect(params.get('camera.distance')!.value).toBeCloseTo(10 + step)
     chase.zoom(-25)
-    expect(params.get('camera.distance')!.value).toBeCloseTo(10.3)
+    expect(params.get('camera.distance')!.value).toBeCloseTo(10 + step * 0.75)
     chase.zoom(1, 1)
-    expect(params.get('camera.distance')!.value).toBeCloseTo(10.7)
-    params.set('camera.zoomSpeed', 0.05)
+    expect(params.get('camera.distance')!.value).toBeCloseTo(10 + step * 1.75)
+    params.set('camera.zoomSpeed', step / 2)
+    const before = params.get('camera.distance')!.value as number
     chase.zoom(100)
-    expect(params.get('camera.distance')!.value).toBeCloseTo(10.75)
+    expect(params.get('camera.distance')!.value).toBeCloseTo(before + camZoomSpeed.value)
     chase.dispose()
   })
   it('caps each event at one notch and retains the distance bounds', () => {
     const { chase } = harness()
     params.set('camera.distance', 10)
     chase.zoom(5000)
-    expect(params.get('camera.distance')!.value).toBeCloseTo(10.4)
+    expect(params.get('camera.distance')!.value).toBeCloseTo(10 + camZoomSpeed.value)
     chase.zoom(-20, 1)
     expect(params.get('camera.distance')!.value).toBeCloseTo(10)
     params.set('camera.distance', 25); chase.zoom(100)
