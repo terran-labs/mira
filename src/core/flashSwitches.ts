@@ -68,6 +68,7 @@ export interface FlashSwitches {
   post: 'base' | 'off' | null
   samples1: boolean
   samples4: boolean
+  stockUpscaler: boolean
   lowRest: boolean
   freeze: boolean
   uiFlat: boolean
@@ -131,6 +132,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     post: post === 'base' || post === 'off' ? post : null,
     samples1: on(q, 'samples'),
     samples4: on(q, 'samples', '4'),
+    stockUpscaler: on(q, 'upscaler', 'stock'),
     lowRest: on(q, 'lowrest'),
     freeze: on(q, 'freeze'),
     // The post chain draws the Liquid glass; without it the interface takes Flat glass.
@@ -181,6 +183,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.post) out.push('post=' + s.post)
   if (s.samples1) out.push('samples=1')
   if (s.samples4) out.push('samples=4')
+  if (s.stockUpscaler) out.push('upscaler=stock')
   if (s.lowRest) out.push('lowrest=1')
   if (s.freeze) out.push('freeze=1')
   if (s.uiFlat) out.push('ui=flat')

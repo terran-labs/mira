@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PerspectiveCamera, Vector2, Vector3 } from 'three/webgpu'
+import { PerspectiveCamera, Vector2, Vector3, WebGPUCoordinateSystem } from 'three/webgpu'
 import { TAAUNode } from '../../src/fx/post/TAAUNode'
 
 describe('TAAU', () => {
@@ -50,6 +50,27 @@ describe('TAAU', () => {
     const sampled = node.getTextureNode().sample(offsetUv).level(float(0))
     expect(sampled.uvNode).toBe(offsetUv)
     expect(sampled.levelNode).toBeTruthy()
+    node.dispose()
+  })
+
+  it('compares depths through the previous lens when the chase camera changes its near plane', () => {
+    const cam = new PerspectiveCamera(60, 16 / 9, 0.5, 20000)
+    cam.coordinateSystem = WebGPUCoordinateSystem
+    cam.updateMatrixWorld()
+    const node = new TAAUNode({}, {}, null, cam, 0.67, true)
+    const point = new Vector3(0, 0, -8)
+    node.setViewOffset(1072, 603)
+    node.clearViewOffset()
+    const last = point.clone().project(cam)
+    node['_validHistory'] = true
+    cam.near = 0.1
+    cam.position.z = 1
+    cam.updateMatrixWorld()
+    node.setViewOffset(1072, 603)
+    node.clearViewOffset()
+    const expected = point.clone().project(cam).applyMatrix4(node['_reprojMatrix'].value)
+    expect(expected.z).toBeCloseTo(last.z, 10)
+    expect((1 - expected.z) * node['_previousDepthScale'].value).toBeCloseTo(1 / 8 - 1 / cam.far, 8)
     node.dispose()
   })
 

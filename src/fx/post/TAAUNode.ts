@@ -117,8 +117,9 @@ fn taauCatmullBlendF16(
 // Fused 5-tap YCoCg neighborhood variance box + history clamp + luminance-weighted anti-flicker
 // resolve in hardware f16. Keeps centered variance accumulation in f32 so 60,000-nit solar disc
 // borders never overflow f16 or lose precision, while keeping all 6 YCoCg transforms, min/max
-// bounds, clamping, and final blend in native vec3<f16> registers with zero f16<->f32 round-trips.
-const taauResolveF16 = wgslFn(`
+// bounds and clamping in half precision. On desktop, finish in f32 so the
+// history store is the only rounding step after the blend.
+const resolveF16 = (hdr: boolean) => wgslFn(`
 fn taauResolveF16(
   curIn: vec3<f32>, n0In: vec3<f32>, n1In: vec3<f32>, n2In: vec3<f32>, n3In: vec3<f32>,
   histIn: vec3<f32>, motionIn: f32
@@ -168,10 +169,24 @@ fn taauResolveF16(
   let clampedHist = max(vec3<f16>(r, g, b), vec3<f16>(0.0h));
 
   let alpha = mix(0.08, 0.28, motionIn);
-  let numCur = alpha * (max(f32(hy.x), 0.0) + 1.0);
+  ${hdr ? `let hist = vec3<f32>(clampedHist);
+  let numCur = alpha * (max(hist.r, max(hist.g, hist.b)) + 1.0);
+  let numHist = (1.0 - alpha) * (max(curIn.r, max(curIn.g, curIn.b)) + 1.0);
+  return mix(hist, curIn, numCur / (numCur + numHist));` : `let numCur = alpha * (max(f32(hy.x), 0.0) + 1.0);
   let numHist = (1.0 - alpha) * (f32(yC.x) + 1.0);
   let blendCur = f16(numCur / max(numCur + numHist, 1e-5));
-  return vec3<f32>(mix(clampedHist, c, blendCur));
+  return vec3<f32>(mix(clampedHist, c, blendCur));`}
+}
+`)
+
+const taauResolveF16 = resolveF16(false)
+const taauResolveHdrF16 = resolveF16(true)
+
+// Some Metal attachment stores truncate, biasing every update toward black.
+// Make the value representable before handing it to the half-float target.
+const roundHistory = wgslFn(`
+fn roundHistory(rgb: vec3<f32>) -> vec3<f32> {
+  return quantizeToF16(clamp(rgb, vec3<f32>(0), vec3<f32>(65504)));
 }
 `)
 
@@ -203,6 +218,7 @@ export class TAAUNode extends Node {
   private readonly _sceneOffsetUv = uniform(new Vector2())
   private readonly _curProjInv = new Matrix4()
   private readonly _reprojMatrix = uniform(new Matrix4())
+  private readonly _previousDepthScale = uniform(1)
   private readonly _savedProj = new Matrix4()
   private readonly _savedView = new Matrix4()
   private _reprojIsIdentity = true
@@ -218,7 +234,7 @@ export class TAAUNode extends Node {
   private readonly _resolveMaterial: NodeMaterial
   private readonly _textureNode: N
 
-  constructor(beautyNode: N, depthNode: N, velocityNode: N | null, camera: Camera, renderScale = 1) {
+  constructor(beautyNode: N, depthNode: N, velocityNode: N | null, camera: Camera, renderScale = 1, private readonly hdr = false) {
     super('vec4')
     this.beautyNode = beautyNode
     this.depthNode = depthNode
@@ -323,6 +339,9 @@ export class TAAUNode extends Node {
     // invert/multiplies on CPU and skip depth load + reprojection on GPU via _stationary.
     const sp = this._savedProj.elements, cp = this._originalProjectionMatrix.elements
     const sv = this._savedView.elements, cv = this.camera.matrixWorldInverse.elements
+    // For a perspective projection, (1 - depth) / |P[14]| = 1/z - 1/far.
+    // Use the previous lens here. The chase camera can change its near plane.
+    if (this.hdr) this._previousDepthScale.value = 1 / Math.max(Math.abs(sp[14]), 1e-6)
     let same = true
     for (let i = 0; i < 16; i++) {
       if (sp[i] !== cp[i] || sv[i] !== cv[i]) { same = false; break }
@@ -484,6 +503,9 @@ export class TAAUNode extends Node {
       return max(s0.mul(cw0).add(s1.mul(cw1)).add(s2.mul(cw2)).add(s3.mul(cw3)).add(s4.mul(cw4)).mul(invSumW), vec3(0))
     })
 
+    const hdr = this.hdr
+    const depthHistory = hdr && !builder.renderer.reversedDepthBuffer
+    const resolveHalf = hdr ? taauResolveHdrF16 : taauResolveF16
     const useZeroToOneDepth = builder.renderer.coordinateSystem === WebGPUCoordinateSystem || builder.renderer.reversedDepthBuffer === true
     const resolve = Fn((_: unknown[], b: N) => {
       const useF16 = useShaderF16(b)
@@ -497,23 +519,28 @@ export class TAAUNode extends Node {
       const current = this.beautyNode.sample(currentUv).level(float(0)).toVar()
       const currentRgb = max(current.rgb, vec3(0)).toVar()
       const blended = vec3(currentRgb).toVar()
-      // Guard reprojection, 4-tap neighborhood loads, and Catmull-Rom history fetches behind _hasHistory.
+      const lowSize: N = vec2(this.beautyNode.size()).toVar()
+      const lowMax: N = lowSize.sub(vec2(1, 1)).toVar()
+      const baseTexel: N = ivec2(clamp(currentUv.mul(lowSize).floor() as N, vec2(0, 0), lowMax)).toVar()
+      // Keep the distance from the far plane in history alpha. Storing depth
+      // directly in half precision would round distant surfaces to the sky.
+      const depth = depthHistory ? this.depthNode.load(baseTexel).r.toVar() : null
       If(this._hasHistory.greaterThan(0.5), () => {
-        const lowSize: N = vec2(this.beautyNode.size()).toVar()
-        const lowMax: N = lowSize.sub(vec2(1, 1)).toVar()
-        const baseTexel: N = ivec2(clamp(currentUv.mul(lowSize).floor() as N, vec2(0, 0), lowMax)).toVar()
         const lowMaxI: N = ivec2(lowMax).toVar()
         const bx = baseTexel.x, by = baseTexel.y
         const historyUv = vec2(uvNode).toVar()
         const validUv = float(1).toVar()
         const velUv = vec2(0).toVar()
+        const previous = depthHistory ? this._reprojMatrix.mul(
+          vec4(vec2(uvNode.x, uvNode.y.oneMinus()).mul(2).sub(1), depth, 1),
+        ).toVar() : null
         let x0: N = null, x1: N = null, y0: N = null, y1: N = null
         if (this.velocityNode) {
           x0 = bx.sub(int(1)).max(int(0)).toVar(); x1 = bx.add(int(1)).min(lowMaxI.x).toVar()
           y0 = by.sub(int(1)).max(int(0)).toVar(); y1 = by.add(int(1)).min(lowMaxI.y).toVar()
           // 5-tap closest-depth velocity dilation on the low-res depth buffer (frontmost object owns the edge).
           const bestTexel: N = ivec2(baseTexel).toVar()
-          const bestDepth: N = this.depthNode.load(baseTexel).r.toVar()
+          const bestDepth: N = float(depth ?? this.depthNode.load(baseTexel).r).toVar()
           for (const t of [ivec2(x0, y0), ivec2(x1, y0), ivec2(x0, y1), ivec2(x1, y1)] as N[]) {
             const tPos: N = t.toVar()
             const d: N = this.depthNode.load(tPos).r.toVar()
@@ -529,14 +556,13 @@ export class TAAUNode extends Node {
           const hOff = abs(hUv.sub(0.5)).toVar()
           validUv.assign(max(hOff.x, hOff.y).lessThanEqual(0.5).select(float(1), float(0)))
         } else {
-          // Zero-MRT single-matrix camera reprojection from center low-res depth; skip depth load,
-          // mat4*vec4, divide, and motion sqrt completely when camera is stationary.
+          // A fixed camera needs no UV reprojection without motion vectors.
           If(this._stationary.lessThan(0.5), () => {
-            const centerDepth: N = this.depthNode.load(baseTexel).r
+            const centerDepth: N = depth ?? this.depthNode.load(baseTexel).r
             const clipPos = useZeroToOneDepth
               ? vec4(vec2(uvNode.x, uvNode.y.oneMinus()).mul(2.0).sub(1.0), centerDepth, 1.0)
               : vec4(vec3(uvNode.x, uvNode.y.oneMinus(), centerDepth).mul(2.0).sub(1.0), 1.0)
-            const hUv = getScreenPositionFromClip(this._reprojMatrix.mul(clipPos)).toVar()
+            const hUv = getScreenPositionFromClip(previous ?? this._reprojMatrix.mul(clipPos)).toVar()
             historyUv.assign(hUv)
             velUv.assign(uvNode.sub(hUv))
             const hOff = abs(hUv.sub(0.5)).toVar()
@@ -596,7 +622,7 @@ export class TAAUNode extends Node {
             }).Else(() => {
               hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
             })
-            blended.assign(taauResolveF16({
+            blended.assign(resolveHalf({
               curIn: currentRgb, n0In: n0, n1In: n1, n2In: n2, n3In: n3, histIn: hOut, motionIn: motion,
             }))
           } else {
@@ -639,16 +665,31 @@ export class TAAUNode extends Node {
             })
             const histRgb: N = hOut
             const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc).toVar()
-            const clampedHistRgb = yCoCgToRgb(histYcc)
+            const rgb = yCoCgToRgb(histYcc)
+            const clampedHistRgb = hdr ? max(rgb, vec3(0)).toVar() : rgb
 
-            // Luminance-weighted anti-flicker blend using already-computed YCoCg luma.
-            // Algebraically equivalent to wCur = alpha/(1+lCur), wHist = (1-alpha)/(1+lHist),
-            // cutting 3 per-pixel divisions down to 1.
+            // With peak RGB these weights blend (rgb, 1) / (1 + peak)
+            // and undo that map in one division. The other paths use luma.
+            const peak = (v: N) => max(v.r, max(v.g, v.b))
+            const histLight = hdr ? peak(clampedHistRgb) : max(histYcc.x, float(0))
+            const curLight = hdr ? peak(currentRgb) : curYcc.x
             const alpha = mix(float(0.08), float(0.28), motion).toVar()
-            const numCur = alpha.mul(max(histYcc.x, float(0)).add(1.0)).toVar()
-            const numHist = float(1.0).sub(alpha).mul(curYcc.x.add(1.0))
+            const numCur = alpha.mul(histLight.add(1.0)).toVar()
+            const numHist = float(1.0).sub(alpha).mul(curLight.add(1.0))
             const blendCur = numCur.div(max(numCur.add(numHist), float(1e-5)))
             blended.assign(mix(clampedHistRgb, currentRgb, blendCur))
+          }
+          if (depthHistory) {
+            // A much nearer surface occupied this footprint in the last frame.
+            // Fade the rejection with inverse distance so that distant trees
+            // flickering across the sky still benefit from temporal filtering.
+            If(velDotSq.greaterThan(1e-9), () => {
+              const old = this._historyTexNode.sample(historyUv).level(float(0)).a
+              const expected = previous.z.div(max(previous.w, float(1e-6))).oneMinus()
+              const gap = old.mul(2 / 3).sub(expected).mul(this._previousDepthScale)
+              const reveal = clamp(gap.mul(25), 0, 1)
+              blended.assign(mix(blended, currentRgb, reveal.mul(0.65)))
+            })
           }
           // A wing can cross several pixels while the camera stands still.
           // Use the same five reads on both precision paths. The neighbours
@@ -662,7 +703,7 @@ export class TAAUNode extends Node {
         })
       })
 
-      return vec4(blended, 1.0)
+      return vec4(hdr ? roundHistory({ rgb: blended }) : blended, depthHistory ? depth.oneMinus() : 1.0)
     })
 
     this._resolveMaterial.fragmentNode = resolve()
@@ -680,6 +721,6 @@ export class TAAUNode extends Node {
   }
 }
 
-export function taau(beautyNode: N, depthNode: N, velocityNode: N | null, camera: Camera, renderScale = 1): TAAUNode {
-  return new TAAUNode(beautyNode, depthNode, velocityNode, camera, renderScale)
+export function taau(beautyNode: N, depthNode: N, velocityNode: N | null, camera: Camera, renderScale = 1, hdr = false): TAAUNode {
+  return new TAAUNode(beautyNode, depthNode, velocityNode, camera, renderScale, hdr)
 }

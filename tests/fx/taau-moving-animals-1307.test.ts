@@ -61,17 +61,19 @@ describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
   })
 
   it.each([
-    ['WebGL2', T.GLSLNodeBuilder, false],
-    ['WebGPU', T.WGSLNodeBuilder, false],
-    ['WebGPU f16', T.WGSLNodeBuilder, true],
-  ] as const)('%s uses only the existing five colour samples and keeps the original blend outside wildlife', (_, Builder, half) => {
+    ['WebGL2', T.GLSLNodeBuilder, false, false],
+    ['WebGPU', T.WGSLNodeBuilder, false, false],
+    ['WebGPU f16', T.WGSLNodeBuilder, true, false],
+    ['Desktop HDR', T.WGSLNodeBuilder, false, true],
+    ['Desktop HDR f16', T.WGSLNodeBuilder, true, true],
+  ] as const)('%s uses only the existing five colour samples and keeps the original blend outside wildlife', (_, Builder, half, hdr) => {
     const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
     Object.assign(renderer, { _bindings: undefined, hasCompatibility: () => false })
     Object.assign(renderer.backend, { renderer })
     renderer.hasFeature = name => half && name === 'shader-f16'
     const camera = new T.PerspectiveCamera()
     const color = texture(new T.Texture()), depth = texture(new T.DepthTexture(1, 1))
-    const temporal = taau(color, depth, null, camera, 0.75)
+    const temporal = taau(color, depth, null, camera, 0.75, hdr)
     // The producer passes normally build in the parent graph. Compile just the actual resolve.
     const inputs = [color, depth].map(node => vi.spyOn(node, 'build').mockReturnValue(''))
     try { temporal.setup({ renderer }) } finally { inputs.forEach(spy => spy.mockRestore()) }
@@ -81,6 +83,9 @@ describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
     builder.build()
     const shader = builder.fragmentShader
     if (half) expect(shader).toContain('enable f16')
+    // The desktop history store must round before conversion to a half
+    // attachment. The legacy shaders must still compile without that WGSL.
+    expect(shader.includes('quantizeToF16')).toBe(hdr)
     // Colour, depth and history. No wildlife sampler or extra neighbour fetch.
     expect(shader.match(/:\s*texture_|uniform\s+(?:\w+\s+)?sampler2D\b/g)).toHaveLength(3)
     expect(shader.match(/:\s*sampler\b/g)?.length ?? 0).toBeLessThanOrEqual(2)

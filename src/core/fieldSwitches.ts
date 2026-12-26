@@ -33,7 +33,7 @@
 import { flashPins, flashSwitches, pinnedParams, pins, regateSunShadows, type FlashSwitches } from './flashSwitches'
 import type { ParamValue } from '../../shared/params'
 
-export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
+export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'stockUpscaler' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
   | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'capture' | 'meet'
 
@@ -89,6 +89,7 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'shadowEvery2', name: 'shadowUpdate', value: '2', values: '`2`', label: 'Every second frame', note: 'Draw the sun shadow maps every second frame instead of every frame.', live: true, group: 'Sun shadows', row: true, choice: 'Shadow map refresh' },
   { key: 'samples1', name: 'samples', value: '1', values: '`1`', label: 'No multisampling', note: 'Draw the scene without multisampling. Antialias is fixed when the renderer is made.', live: false, group: 'Renderer', row: true },
   { key: 'samples4', name: 'samples', value: '4', values: '`4`', label: 'Multisampling on', note: 'Force 4x multisampling on phones and tablets where single-sample passes and TAAU are used by default. Antialias is fixed when the renderer is made.', live: false, group: 'Renderer', row: true },
+  { key: 'stockUpscaler', name: 'upscaler', value: 'stock', values: '`stock`', label: 'Original upscaler', note: 'Use the original temporal filter and sharpening on desktop WebGPU at High and above.', live: false, group: 'Renderer', row: true },
   { key: 'webgl', name: 'webgl', value: '1', values: 'present, any value', label: 'WebGL 2 instead of WebGPU', note: 'Start on WebGL 2 instead of WebGPU. The backend is chosen when the renderer is made.', live: false, group: 'Renderer', row: true },
   // How the frame reaches the screen (WebKit's canvas presentation, core/Game.ts).
   { key: 'canvasOpaque', name: 'canvasAlpha', value: 'opaque', values: '`opaque`', label: 'Opaque canvas', note: 'Configure the canvas opaque instead of premultiplied, so the browser composites the frame without blending. The canvas is configured when the renderer is made.', live: false, group: 'Renderer', row: true },

@@ -103,6 +103,7 @@ import type { FogBanksInput, FogLayers } from '../../world/weather/fog'
 import { motionBlurred, VehicleMotion } from './motion'
 import { params, type Param, type ParamValue } from '../../../shared/params'
 import type { CoveredWarm } from '../../core/Game'
+import { flashSwitches } from '../../core/flashSwitches'
 import { autoQuality, resolvedQualityProfile, type QualityLevel, type QualityProfile } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
@@ -154,6 +155,35 @@ fn vignetteMulF16(p: vec2<f32>, aspect: f32, vignette: f32) -> f32 {
     vMask = smoothstep(0.32h, 0.9h, sqrt(q2));
   }
   return f32(1.0h - f16(vignette) * vMask);
+}
+`)
+
+// The field switch applies to the whole visit, including prewarmed graphs.
+const stockUpscaler = flashSwitches.stockUpscaler
+
+// Condition all five taps with exposure and a common divisor per colour.
+// Carry its reciprocal as w so the inverse is RGB/w, stable even when a
+// sun pixel rounds to white. One weight for RGB keeps highlights neutral.
+const hdrSharpen = wgslFn(`
+fn hdrSharpen(cIn: vec3<f32>, nIn: vec3<f32>, sIn: vec3<f32>, wIn: vec3<f32>, eIn: vec3<f32>, strength: f32, exposure: f32) -> vec3<f32> {
+  let lo = min(cIn, min(min(nIn, sIn), min(wIn, eIn)));
+  let hi = max(cIn, max(max(nIn, sIn), max(wIn, eIn)));
+  if (dot(hi - lo, vec3<f32>(1)) <= 0.003) { return cIn; }
+
+  let inv = 1.0 / max(0.0001, exposure);
+  let c = vec4<f32>(cIn, 1) / (inv + max(cIn.r, max(cIn.g, cIn.b)));
+  let n = vec4<f32>(nIn, 1) / (inv + max(nIn.r, max(nIn.g, nIn.b)));
+  let s = vec4<f32>(sIn, 1) / (inv + max(sIn.r, max(sIn.g, sIn.b)));
+  let w = vec4<f32>(wIn, 1) / (inv + max(wIn.r, max(wIn.g, wIn.b)));
+  let e = vec4<f32>(eIn, 1) / (inv + max(eIn.r, max(eIn.g, eIn.b)));
+  let mn = min(c, min(min(n, s), min(w, e)));
+  let mx = max(c, max(max(n, s), max(w, e)));
+  let ratio = max(mn, vec4<f32>(0)) / max(mx, vec4<f32>(1e-6));
+  // Bounding the lobe by min(w)/max(w) keeps the denominator positive
+  // even at maximum strength. Normalisation cancels in the division.
+  let k = -0.22 * strength * min(sqrt(min(ratio.r, min(ratio.g, ratio.b))), ratio.a);
+  let sharp = c + k * (n + s + w + e);
+  return clamp(sharp.rgb / sharp.a, vec3<f32>(0), hi * 1.08);
 }
 `)
 
@@ -499,6 +529,7 @@ interface GraphSpec {
   aaMode: number
   velocityMrt: boolean
   taauScale: number
+  hdrTaau: boolean
   sharpenOn: boolean
   motionOn: boolean
   composeOn: boolean
@@ -590,7 +621,7 @@ export class PostChain {
     aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
     debug: 0, giOn: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, paintedDeck: 0,
     cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudBeforeTaau: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, froxelMist: 0, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
-    sharpenOn: false, motionOn: false, composeOn: false,
+    hdrTaau: false, sharpenOn: false, motionOn: false, composeOn: false,
   }
   private scope: GraphScope | null = null
   private generation = 0
@@ -1515,6 +1546,7 @@ export class PostChain {
     const aaMode = aa.aaMode, taauScale = aa.taauScale
     const sharpenOn = effects && debug === 0 && !(vPostTemporal && rawAAMode === 0) && Number(vPostSharpen) > 0
     const temporalOn = aa.temporalOn
+    const hdrTaau = temporalOn && webgpu && activeLevel >= 3 && !stockUpscaler && resolvedQualityProfile() === 'desktop'
     const cloudBeforeTaau = (cloudsOn || fog.steps > 0 || froxelSlices > 0) && debug === 0 && postValue(P.postCloudBeforeTaau, preset)
       && renderer.getOutputBufferType?.() === THREE.HalfFloatType
     const rawVelocityMrt = temporalOn && aaMode !== 3
@@ -1525,7 +1557,7 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}|${temporalOn}${hdrTaau ? 'hdr' : ''}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
     const paintedDeck = paintedDeckBuildId()
     if (!preset) {
       const s = this.liveSpec
@@ -1534,7 +1566,7 @@ export class PostChain {
       s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudBeforeTaau = cloudBeforeTaau
       s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.froxelMist = froxelMist; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
-      s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn; s.paintedDeck = paintedDeck
+      s.taauScale = taauScale; s.hdrTaau = hdrTaau; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn; s.paintedDeck = paintedDeck
       if (this.canReuseLatchedDrop(s, activeLevel, flatGlass, renderer.outputColorSpace)) {
         const latched = this.latchedDropSpec!
         const liveTaauScale = temporalOn
@@ -1547,7 +1579,7 @@ export class PostChain {
       }
       return s
     }
-    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
+    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, hdrTaau, sharpenOn, motionOn, composeOn, paintedDeck }
   }
 
   /**
@@ -2174,7 +2206,7 @@ export class PostChain {
     if (temporalOn) {
       // Use zero-copy ping-pong TAAUNode for both native 1.0x Cinematic/Ultra (with Velocity MRT)
       // and sub-resolution TAAU, avoiding Three TRAANode's two full-screen copyTextureToTexture blits.
-      temporalNode = taau(color, depth, velocity ? scenePass.getTextureNode('velocity') : null, camera, isTaau ? taauScale : 1)
+      temporalNode = taau(color, depth, velocity ? scenePass.getTextureNode('velocity') : null, camera, isTaau ? taauScale : 1, spec.hdrTaau)
       color = temporalNode.getTextureNode()
       disposables.push(temporalNode)
     }
@@ -2602,7 +2634,9 @@ export class PostChain {
             const s = color.sample(vec2(p.x, vNbrUv.w)).level(float(0)).rgb.toVar()
             const w = color.sample(vec2(vNbrUv.x, p.y)).level(float(0)).rgb.toVar()
             const e = color.sample(vec2(vNbrUv.y, p.y)).level(float(0)).rgb.toVar()
-            if (useShaderF16(ctx.builder)) {
+            if (spec.hdrTaau) {
+              out.assign(hdrSharpen({ cIn: out, nIn: n, sIn: s, wIn: w, eIn: e, strength: u.sharpen, exposure: u.exposure }))
+            } else if (useShaderF16(ctx.builder)) {
               enableF16(ctx.builder)
               out.assign(rcasCombineF16({ cIn: out, nIn: n, sIn: s, wIn: w, eIn: e, sharpenIn: u.sharpen }))
             } else {
