@@ -17,13 +17,20 @@ import { drain, type SliceStep } from '../../core/sliced'
 import type { RAPIER } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { wrapDelta } from '../../../shared/wrap'
+import { faunaCelebration } from '../../../shared/faunaParams'
 import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
+import { resolveActiveCelebration, type CelebrationCycle, type CelebrationId } from '../creatures/celebrations'
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
+import {
+  applySpaceBaseHolidayPalette,
+  createSpaceBaseHolidayUniforms,
+  type SpaceBaseHolidayUniforms,
+} from './baseHolidayLamps'
 import { BEACON_KEY, BEACON_MIN_HEIGHT, basesNightLights, nightLevel } from './baseNight'
 import { ARRIVAL_COURT_RADIUS, buildArrivalCourtPlan } from './arrivalCourt'
 import {
@@ -130,6 +137,11 @@ export class SpaceBaseSystem implements System {
   // Night lighting (baseNight.ts): 0 by day or with the setting off.
   private readonly night = uniform(0).setGroup(renderGroup)
   private nightSky = 0
+  // Modest celebration-palette holiday lamps on active calendar nights (#1282, #1088, #1264).
+  private readonly holiday: SpaceBaseHolidayUniforms = createSpaceBaseHolidayUniforms()
+  private lastCelebrationMode = Number.NaN
+  private lastCelebrationMinute = -1
+  private cachedCelebration: CelebrationCycle | null = null
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
@@ -166,10 +178,11 @@ export class SpaceBaseSystem implements System {
     deferBuild = false,
   ) {
     this.group.name = 'space-bases'
-    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, this.night)
-    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, this.night)
+    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, this.night, this.holiday)
+    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, this.night, this.holiday)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
+    this.syncCelebration()
     this.scene.add(this.group)
     if (!deferBuild) this.rebuild()
   }
@@ -221,6 +234,59 @@ export class SpaceBaseSystem implements System {
     this.glowGain.value = 1.45 - d * 0.83
     this.nightSky = nightLevel(d)
     this.night.value = this.nightSky * basesNightLights.value
+    this.syncCelebration()
+  }
+
+  /**
+   * Sync modest space-base holiday lamps (#1282) from the global #1264 celebration calendar.
+   * Zero allocations on steady frames: only re-queries the calendar when `fauna.celebration`
+   * changes, once per minute in auto mode, or when an explicit `date` is passed by tests.
+   */
+  syncCelebration(date?: Date): CelebrationCycle | null {
+    if (date !== undefined) {
+      this.cachedCelebration = resolveActiveCelebration(date).primary
+      this.lastCelebrationMode = Math.round(faunaCelebration.value)
+      this.lastCelebrationMinute = -1
+    } else {
+      const mode = Math.round(faunaCelebration.value)
+      if (mode < 0) {
+        this.cachedCelebration = null
+        this.lastCelebrationMode = mode
+      } else if (mode > 0) {
+        if (mode !== this.lastCelebrationMode) {
+          this.cachedCelebration = resolveActiveCelebration().primary
+          this.lastCelebrationMode = mode
+        }
+      } else {
+        const minute = Math.floor(Date.now() / 60_000)
+        if (mode !== this.lastCelebrationMode || minute !== this.lastCelebrationMinute) {
+          this.cachedCelebration = resolveActiveCelebration(new Date()).primary
+          this.lastCelebrationMode = mode
+          this.lastCelebrationMinute = minute
+        }
+      }
+    }
+    applySpaceBaseHolidayPalette(this.holiday, this.cachedCelebration, this.night.value)
+    return this.cachedCelebration
+  }
+
+  /** Read-only snapshot of the current holiday lamp uniform state (for tests and diagnostics). */
+  holidayLampState(): {
+    readonly activeId: CelebrationId | null
+    readonly strength: number
+    readonly primary: THREE.Color
+    readonly secondary: THREE.Color
+    readonly accent: THREE.Color
+    readonly glow: THREE.Color
+  } {
+    return {
+      activeId: this.holiday.activeId,
+      strength: this.holiday.strength.value,
+      primary: this.holiday.primary.value,
+      secondary: this.holiday.secondary.value,
+      accent: this.holiday.accent.value,
+      glow: this.holiday.glow.value,
+    }
   }
 
   /** Total active draw calls emitted by currently active space bases (at most 4 per station). */
@@ -869,6 +935,7 @@ export class SpaceBaseSystem implements System {
     if (this.entries.length === 0) return
     if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
     this.night.value = this.nightSky * basesNightLights.value
+    this.syncCelebration()
     this.place()
   }
 
