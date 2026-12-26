@@ -179,9 +179,12 @@ function ringCentre(plan: WhaleSharkPlan, fam: WhaleSharkFamily, leg: WhaleShark
   if (leg.partner < 0) return
   const other = plan.families[leg.partner]
   const theirs = other?.legs.find(l => l.partner === fam.index)
+  // Only a confined inlet needs both rings to orbit one waypoint.
+  if (theirs && (theirs.x !== leg.x || theirs.z !== leg.z)) return
   const sep = (leg.ringR + (theirs?.ringR ?? leg.ringR) + 8) / 2
   let d = tau - leg.start
   if (d < -plan.cycle / 2) d += plan.cycle
+  else if (d > plan.cycle / 2) d -= plan.cycle
   // One slow turn of the pair about the stop through the meeting; both partners see the same angle.
   if (leg.side < 0) d += MEET_LAG
   const theta = TAU * d / Math.max(60, leg.duration) + (leg.side > 0 ? 0 : Math.PI)

@@ -646,14 +646,31 @@ export function* planWhaleSharkSteps(world: WhaleSharkWorld, o: WhaleSharkPlanOp
     const vents = pool.filter(s => s.kind === 'vent')
     const from = vents.length ? vents : pool
     const stop = from[Math.floor(draw(seed, f, 5) * from.length)]
-    meetOf.set(f, { partner: f + 1, stop, side: 1 })
-    meetOf.set(f + 1, { partner: f, stop, side: -1 })
+    // Approach on opposite sides. The travel routes, rings and the
+    // reservation on the sea floor must agree on the same two centres.
+    const sides: Stop[] = []
+    for (let k = 0; k < 8; k++) {
+      const a = Math.PI * k / 8
+      const r = Math.max(grid.cell * .75, o.adultLength * 1.75)
+      const pair = [-1, 1].map(sign => {
+        const x = wrapCoord(stop.x + sign * r * Math.cos(a), size)
+        const z = wrapCoord(stop.z + sign * r * Math.sin(a), size)
+        const cell = cellOf(grid, size, x, z)
+        return { x, z, cell, kind: stop.kind, bed: sea - grid.depth[cell] }
+      })
+      if (pair.every(s => label[s.cell] === oceanOf[f] && grid.safe[s.cell])) {
+        sides.push(...pair)
+        break
+      }
+    }
+    meetOf.set(f, { partner: f + 1, stop: sides[0] ?? stop, side: 1 })
+    meetOf.set(f + 1, { partner: f, stop: sides[1] ?? stop, side: -1 })
   }
   // The partners share the middle of the meeting. Only one family changes formation at a time.
   const meetAt = (f: number): number => draw(seed, Math.min(f, meetOf.get(f)?.partner ?? f), 6) * period
 
-  // Avoid putting a third party in the very water where two pods
-  // are changing formation. A small inlet may have no other stop.
+  // Keep the paired itineraries separate elsewhere too. A lone pod
+  // can still visit a gathering, but should not become a third party.
   const booked = new Map<number, number>()
   for (const { stop } of meetOf.values()) booked.set(stop.cell, 2)
   for (const fam of families) {
@@ -664,7 +681,7 @@ export function* planWhaleSharkSteps(world: WhaleSharkWorld, o: WhaleSharkPlanOp
     const stops = ext.stops.filter(s => s.cell !== meet?.stop.cell)
     for (let k = 0; k < stops.length; k++) {
       const stop = stops[k]
-      if ((booked.get(stop.cell) ?? 0) >= 2) {
+      if ((booked.get(stop.cell) ?? 0) >= (meet ? 1 : 2)) {
         let best = Infinity
         for (const other of pool) {
           if (booked.has(other.cell) || stops.includes(other)) continue
