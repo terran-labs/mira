@@ -82,17 +82,17 @@ else
 fi
 echo "Version: $VERSION${MODE:+ ($MODE)}"
 node tools/release-notes.mjs check "$VERSION" || finish "the release notes are not for $VERSION; nothing released (see the fix above)"
+# A beta's unit suite ran on Nexus (#1050). Check this local receipt before the network accepted-list
+# query, the gap, the dry run and the gate; release.sh asks again before it freezes.
+if [ "$MODE" = "--beta" ] && [ -z "${MIRA_BETA_SUITE_ON_MAC:-}${MIRA_SKIP_TIER:-}" ]; then
+  node tools/release-tiers.mjs suite-result || finish "no passing Nexus suite result for this commit; nothing released (see above)"
+fi
+
 # A beta carries every accepted tip, or names the ones it leaves behind (tools/accepted.mjs, #1063).
 if [ "$MODE" = "--beta" ]; then
   node tools/accepted.mjs check; rc=$?
   [ "$rc" -ne 1 ] || finish "the train leaves accepted work behind; nothing released (see TRAIN CHECK above)"
   [ "$rc" -eq 0 ] || finish "the accepted list could not be read; nothing released (see TRAIN CHECK above)"
-fi
-
-# A beta's unit suite ran on Nexus (#1050). Without a pass for this exact commit nothing below can end in a
-# release, so it is asked before the gap, the dry run and the gate; release.sh asks again before it freezes.
-if [ "$MODE" = "--beta" ] && [ -z "${MIRA_BETA_SUITE_ON_MAC:-}${MIRA_SKIP_TIER:-}" ]; then
-  node tools/release-tiers.mjs suite-result || finish "no passing Nexus suite result for this commit; nothing released (see above)"
 fi
 
 # The gap after the last release, so queued builder jobs can run between releases.
