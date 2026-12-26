@@ -130,9 +130,8 @@ export class ScorchMarks {
     const collapsedPos: N = positionLocal.mul(liveBool.select(float(1), float(0)))
     const makeMaterial = (half: 'near' | 'far' | 'auto') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? `${label} beyond water` : label, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
-      m.positionNode = burrow.select(
-        collapsedPos.add(vec3(0, uv().x.mul(float(1).sub(uv().y)).mul(detail.z), 0)), collapsedPos,
-      )
+      const lift: N = detail.z.mul(uv().x).mul(float(1).sub(uv().y))
+      m.positionNode = collapsedPos.add(vec3(0, burrow.select(lift, 0), 0))
       m.blending = T.CustomBlending; m.blendSrc = T.OneFactor; m.blendDst = T.OneMinusSrcAlphaFactor
       // Guard 10-wave-sine waterHalfWeight, atan, 3 sines, 2 simplex noises, and exp behind active
       // scorch life and inscribed disc (rSq < 1.0) so outer corners and expired slots skip all math.

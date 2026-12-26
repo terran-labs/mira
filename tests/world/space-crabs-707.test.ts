@@ -22,6 +22,7 @@ import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
+import { CrabBurrows } from '../../src/world/terrain/CrabBurrows'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import {
   CRAB_BEACH_MAX_H,
@@ -175,10 +176,12 @@ describe('Procedural beach space crabs (#707)', () => {
     expect(crab.burrowProgress).toBe(1)
 
     // Vehicle leaves: crab stays buried briefly, then enters PEEK, then returns to FORAGE!
+    const mouth = [crab.x, crab.z]
     let sawPeek = false
     let maxPeek = 0
     for (let i = 0; i < 320; i++) {
       stepSpaceCrabAgent(crab, 1 / 60, 0, ground, [], [])
+      if (crab.burrowProgress > 0) expect([crab.x, crab.z]).toEqual(mouth)
       if (crab.state === CRAB_PEEK) {
         sawPeek = true
         if (crab.peekAmount > maxPeek) maxPeek = crab.peekAmount
@@ -304,6 +307,41 @@ describe('Procedural beach space crabs (#707)', () => {
     } finally {
       crabs.dispose()
     }
+  })
+
+  it('seats the whole opening on creased sand, keeps it while occupied and rejects wet or obstructed sites', () => {
+    const marks = new CrabBurrows({ value: 1 }, 9)
+    const crab = makeTestCrab(.1, -.2)
+    const beach = { ...flatBeachGround(), renderHeightAt: (x: number, z: number) => 1 + .1 * Math.abs(x - z) }
+    const seat = () => marks.seat(beach, undefined, 0)
+    try {
+      for (const bad of [{ meetClear: () => false }, { liquidHeightAt: () => 2 }, { heightAt: () => 4 }]) {
+        marks.dive({ ...crab }, crab.x, crab.z, 2.4, { ...beach, ...bad }, 0)
+        seat()
+        expect(marks.mesh.visible).toBe(false)
+      }
+      for (let t = 0; t <= 20; t++) {
+        marks.update(t)
+        marks.dive(crab, crab.x, crab.z, 2.4, beach, 0)
+        seat()
+        expect(marks.mesh.visible).toBe(true)
+      }
+      const matrix = new THREE.Matrix4()
+      const { position, uv, scorchGlow } = marks.mesh.geometry.attributes
+      for (let i = 0; i < marks.mesh.count; i++) {
+        marks.mesh.getMatrixAt(i, matrix)
+        for (let j = 0; j < position.count; j++) {
+          const p = new THREE.Vector3().fromBufferAttribute(position, j).applyMatrix4(matrix)
+          const lift = uv.getX(j) * (1 - uv.getY(j)) * scorchGlow.getZ(i)
+          const gap = p.y + lift - beach.renderHeightAt(p.x, p.z)
+          expect(gap).toBeGreaterThan(0)
+          expect(gap).toBeLessThan(.01)
+        }
+      }
+      marks.update(31)
+      seat()
+      expect(marks.mesh.visible).toBe(false)
+    } finally { marks.dispose() }
   })
 
   it('builds smooth crab geometry within <= 6 vertex buffers, places itself (no instance matrix), colours itself once, and compiles across WGSL f16/f32 and GLSL ES 3.00', () => {
