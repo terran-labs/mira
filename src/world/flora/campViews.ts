@@ -5,10 +5,11 @@ import { campArrivalSlots, MEET_CAMERA_BACK, meetCampApproach } from '../creatur
 import type { WorldPlant } from '../creatures/plantClearance'
 import { SEA_LEVEL } from '../terrain/generate'
 import { GLACIAL_GROVE, glacialPlantStack, type PlacedGlacialPlant } from '../terrain/glacialFlora/glacialPlacement'
-import { campPlantings, type CampPlanting } from '../terrain/glacialFlora/plantFootprints'
+import { campPlantings, glacialFootprint, type CampPlanting } from '../terrain/glacialFlora/plantFootprints'
 import { stacksClash } from '../terrain/plantSpace'
 import type { HeightSampler } from '../terrain/sampler'
 import { FESTIVE_CAMP_LAYOUT } from '../yetiCamp/celebration'
+import { campClearing } from '../yetiCamp/life/site'
 
 type Point = { x: number; z: number }
 
@@ -96,6 +97,9 @@ function movePatches(site: YetiGathering, sampler: HeightSampler, plants: readon
           next.push(plant)
         }
         if (next.length !== patch.length) continue
+        // A gap between sight lines can still be in the buggy's path.
+        // Keep the same clearance for leaves that the original site passed.
+        if (!campClearing(size, next.map(glacialFootprint))(site)) continue
         const stacks = next.map(glacialPlantStack)
         if (stacks.some((s, i) => stacks.some((t, j) => j < i && stacksClash(s, t, size)))) continue
         patch.forEach((p, i) => {

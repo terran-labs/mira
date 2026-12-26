@@ -9,6 +9,7 @@ import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { GlacialFlora } from '../../src/world/terrain/glacialFlora/GlacialFlora'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { FESTIVE_CAMP_LAYOUT } from '../../src/world/yetiCamp/celebration'
+import { campClearing } from '../../src/world/yetiCamp/life/site'
 import { wrapDelta } from '../../shared/wrap'
 import { glacialFissure } from '../../src/world/flora/glacialFissure'
 import { glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
@@ -52,6 +53,16 @@ it('leaves drivable gaps between small groups of Glacial plants on the public me
   }
   expect(groups).toBeGreaterThan(1)
   expect(planGlacialFlora(new HeightSampler({ ...data, settings: { ...data.settings, look: 2 } }))).toEqual([])
+})
+
+it.each([2, 33, 34])('keeps moved flowers out of the drive to the fire on ice %i', seed => {
+  const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+  sealSeam(data)
+  applyRealHoleOpenings(data)
+  const ground = new HeightSampler(data)
+  const plants = planGlacialFlora(ground).map(glacialFootprint)
+  const site = planResidents(data, ground, 1, undefined, undefined, plants).gathering!
+  expect(campClearing(data.size, plants)(site)).toBe(true)
 })
 
 it.each([526290, 1, 13])('keeps every arrival open and the same plants solid after rebuilding ice %i', seed => {
