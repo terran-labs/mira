@@ -41,7 +41,7 @@ import type { TerrainData } from './generate'
 import { wrapDelta } from '../../../shared/wrap'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
-import { graniteFace, graniteGrain, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
+import { graniteFace, graniteGrain, lakeBedMean, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
 import {
   alpinePlantSoil, ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrAlpineSurface, pbrPackVersion, pbrRocksActive,
   type PbrAlpineSurfaceResult,
@@ -635,6 +635,7 @@ export interface TerrainMaterial {
   /**
    * Level underwater bed colour (`normalY = 1, rockMask = 0`, below sea level): omits cliff,
    * basalt, alpine tundra, snow, and lava branches mathematically absent on every planet's seabed.
+   * Under a Sierra lake it is the lake's own dark silt, darkened with depth (#1237).
    */
   groundBedColour(at: GroundNode): GroundNode
   /**
@@ -2516,6 +2517,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const makeKalraithObsidian = () => evalKalraithObsidian(p).toVarying('vKalraithObs')
   /** Runtime gate (0 off, 1 Kalraith) so cave-rock-lava shares one pipeline across Volcanic & Obsidian (#690). */
   const uKalraithObs = uniform(0)
+  /**
+   * 1 on a Sierra world (Alpine with the granite ascent), whose lake bed is dark wet silt and cobbles
+   * (graniteRock.ts sierraLakeBed, or the PBR cobble bed), not the soil and pale shore strand
+   * groundBedColour gives other seabeds (#1237). In the render group: other materials read it.
+   */
+  const uSierraLakeBed = uniform(0).setGroup(renderGroup)
   let curKalraithObs: GroundNode = float(0)
 
   /**
@@ -4097,6 +4104,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextMars = Math.round(look) === LOOK_MARS
       const nextKalraith = Math.round(look) === LOOK_KALRAITH
       uKalraithObs.value = nextKalraith ? 1 : 0
+      uSierraLakeBed.value = nextSierra ? 1 : 0
       const nextBadlands = Math.round(look) === LOOK_BADLANDS
       const nextLeanMobile = wantLeanMobile()
       const nextGraniteGrain = wantGraniteGrain()
@@ -4320,6 +4328,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           col.assign(col.mul(slow.y.mul(0.1).mul(uMacro).add(1)).mul(vec3(float(1).add(warm), 1, float(1).sub(warm))))
           col.assign(mineralAccent(at, col, float(0), big, mid, slow))
         }
+        // A Sierra lake's bed is its dark wet silt, darker with depth (#1237). Without this, pondweed
+        // rooted two metres down faded at its foot into the pale shore strand and stood on white blocks.
+        If(uSierraLakeBed.greaterThan(0.5), () => {
+          const above = aboveWaterAt(at).toVar()
+          const submerged = float(1).sub(smoothstep(-0.18, 0.06, above))
+          col.assign(mix(col, lakeBedMean(above.negate(), mid, grit), submerged))
+        })
         return col
       })()
     },
