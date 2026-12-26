@@ -3,7 +3,9 @@ import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
-import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { lodLevelMesh, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
+import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import {
   AstraFloraPhysics,
   cachedAstraChainShape,
@@ -17,14 +19,14 @@ import type { HeightSampler, Vec3Like } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
-import { grow, species, type Kind, type Tier } from './flora'
+import { grow, species, type Kind } from './flora'
 import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
 import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 export type Water = (x: number, z: number) => number
-export type Site = { x: number; z: number }
+export type Site = { x: number; z: number; plants?: readonly unknown[] }
 type Plant = Site & { y: number; kind: Kind; scale: number; yaw: number; floating: boolean }
 const tau = 2 * Math.PI
 /** The widest a pad or lotus is drawn, metres at a scale of 1. */
@@ -122,36 +124,55 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
   })
 }
 
-function batch(kind: Kind, tier: Tier, capacity: number, material: T.Material) {
-  const geo = grow(kind, tier, 802)
-  const mesh = new T.InstancedMesh(geo, material, capacity)
-  mesh.name = 'Mire flora ' + kind + ' ' + ['hero', 'mid', 'far'][tier]
-  mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
-  mesh.frustumCulled = false
-  mesh.receiveShadow = true
-  mesh.visible = false
-  mesh.count = 0
-  return { mesh, cost: geo.index!.count / 3, dirty: false }
-}
+/**
+ * How far each plant's wood reaches where it meets the ground, in metres at a scale of 1: the
+ * widest root of its widest level. The ground cover grows outside it, so no cattail comes up
+ * through a flare. The lotus and the pad float.
+ */
+export const FOOT = { spire: 1.95, crown: 1.75, lantern: .4, ripple: 1.35, catcher: 3.55 } as const
+
+const levels = ['hero', 'mid', 'far'] as const
+/**
+ * The Mire plants' levels (issue 1015): each plant's own distance for its own size, one with a
+ * crown's reach (`CROWN`, metres) being 1. Before, near shapes were dealt out nearest first from a count and a triangle
+ * allowance, so a plant changed shape because of what else was in view.
+ */
+const CROWN = 4.2
+const view = { detail: 1, small: false }
+export const MIRE_LOD = registerLodKind({
+  id: 'mire.flora', levels, transition: 'dither', shadow: 'none',
+  reaches: () => [(view.small ? 18 : 40) * view.detail, (view.small ? 50 : 105) * view.detail],
+})
 
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
   world?: RAPIER.World) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
-  const size = sampler.data.size, atlas = paintVeins(802), skin = surface(atlas)
+  const size = sampler.data.size, atlas = paintVeins(802)
+  const masked = solidMask(resolvedQualityProfile() === 'mobile'), skin = surface(atlas, masked)
   // Pads and lotuses ride the drawn water, which the land plants' shader has no need to read.
-  const afloat = surface(atlas, skin), floats = (kind: Kind) => kind === 'lotus' || kind === 'pad'
-  const batches = new Map<Kind, ReturnType<typeof batch>[]>()
+  const afloat = surface(atlas, masked, skin), floats = (kind: Kind) => kind === 'lotus' || kind === 'pad'
+  const batches = new Map<Kind, { levels: LodLevelMesh[]; bounds: T.Sphere }>()
   for (const kind of species) {
     const capacity = sites.filter(p => p.kind === kind).length
     if (!capacity) continue
-    const tiers = ([0, 1, 2] as const).map(i => batch(kind, i, capacity, (floats(kind) ? afloat : skin).material))
-    batches.set(kind, tiers)
+    const mat = (floats(kind) ? afloat : skin).material
+    const tiers = ([0, 1, 2] as const).map(i => lodLevelMesh(grow(kind, i, 802), mat, capacity,
+      'Mire flora ' + kind + ' ' + levels[i], { tinted: false, masked }))
+    const shape = tiers[0].mesh.geometry
+    shape.computeBoundingSphere()
+    batches.set(kind, { levels: tiers, bounds: shape.boundingSphere! })
     for (const b of tiers) scene.add(b.mesh)
   }
-  const all = [...batches.values()].flat()
-  const items = sites.map(p => ({ p, tiers: batches.get(p.kind)!, x: p.x, z: p.z, d: 0, y: p.y, tilt: new T.Quaternion(), wasTilted: false,
-    pad: p.floating ? newPad(p.x, p.z, LOBE * p.scale) : undefined as Pad | undefined }))
+  const all = [...batches.values()].flatMap(b => b.levels)
+  const items = sites.map((p, index) => {
+    const { levels: tiers, bounds } = batches.get(p.kind)!
+    return {
+      p, index, tiers, bounds, size: bounds.radius * p.scale / CROWN, x: p.x, z: p.z, d: 0, y: p.y,
+      tilt: new T.Quaternion(), pad: p.floating ? newPad(p.x, p.z, LOBE * p.scale) : undefined as Pad | undefined,
+    }
+  })
+  const field = new LodField(MIRE_LOD, items.length)
   const physics = new AstraFloraPhysics(world, size)
   const springPlants: SpringPlantSite[] = []
   // Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through.
@@ -205,11 +226,13 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     bucket.push(item)
   }
   const ordered: typeof items = []
-  const matrix = new T.Matrix4(), scale = new T.Vector3()
+  const matrix = new T.Matrix4(), sphere = new T.Sphere()
   const warmMeshes: T.InstancedMesh[] = []
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
     sites, skin, afloat,
+    /** Each plant's level and hand-over, in the order of `sites`. */
+    field,
     get floraSprings() { return physics.floraSprings },
     get springPlantCount() { return physics.springPlantCount },
     colliderCount() { return physics.activeTrunkColliderCount },
@@ -242,15 +265,17 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       }
       yield* warmMeshes
     },
-    update(dt: number, eye: Vec3Like, sun: number) {
+    update(dt: number, eye: Vec3Like, sun: number, fov = LOD_REFERENCE_FOV, frustum?: T.Frustum) {
       if (dt > 0) {
         skin.seconds.value += dt
         skin.daylight.value = T.MathUtils.clamp(sun * 5, 0, 1)
       }
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
-      const hero = small ? 15 : 36, mid = small ? 43 : 88, far = small ? 111 : 210
-      const farSq = far * far
-      for (const b of all) { b.mesh.count = 0; b.dirty = false }
+      const far = small ? 111 : 210, farSq = far * far
+      view.small = small
+      view.detail = qualityBudget(resolvedQualityProfile()).detail
+      const reaches = MIRE_LOD.reaches(), zoom = lodViewFactor(fov)
+      for (const b of all) b.mesh.count = 0
       ordered.length = 0
       const visit = (list: typeof items) => {
         for (let i = 0; i < list.length; i++) {
@@ -276,37 +301,26 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
           }
         }
       }
-      // Near plants get first claim. Reserve part of the budget for distant
-      // silhouettes instead of letting a handful of detailed crowns empty the horizon.
+      // Nearest first, so near leaves hide far ones before those are shaded. Order only: no level
+      // depends on it.
       ordered.sort((a, b) => a.d - b.d)
-      let remaining = small ? 69000 : 550000, heroes = small ? 3 : 20
+      field.begin()
       for (const item of ordered) {
-        const { p, d, x, z, tiers, pad } = item
+        const { p, x, z, pad } = item, distance = Math.sqrt(item.d)
         if (p.floating) {
           const water = level(p.x, p.z)
           if (water !== p.y && !poolFits(sampler, level, p.x, p.z, water, p.scale)) continue
           // At rest here: the drawn waves lift it where it is drawn (surface.ts).
           if (dt > 0) item.y = water + .035
         }
-        let tier = d < hero * hero && heroes > 0 ? 0 : d < mid * mid ? 1 : 2
-        if (tier === 0 && remaining - tiers[0].cost < (small ? 32000 : 185000)) tier++
-        if (tier === 1 && remaining - tiers[1].cost < (small ? 18000 : 85000)) tier++
-        const b = tiers[tier], { mesh } = b
-        if (remaining < b.cost) break
-        remaining -= b.cost
-        if (!tier) heroes--
-        const i = mesh.count++, m = mesh.instanceMatrix.array, k = i * 16
-        const tilted = !!pad?.moving || item.tilt.w < 0.9999995 || item.tilt.x !== 0 || item.tilt.z !== 0
-        if (!tilted && !item.wasTilted && m[k + 12] === Math.fround(x) && m[k + 13] === Math.fround(item.y) && m[k + 14] === Math.fround(z)) continue
-        item.wasTilted = tilted
-        mesh.setMatrixAt(i, composeTiltedMatrix(matrix, x, item.y - .12 * (pad?.sink ?? 0), z, p.yaw + (pad?.turn ?? 0),
-          p.scale, p.scale, p.scale, item.tilt))
-        b.dirty = true
+        // The last stretch before the end of the reach shrinks a plant into the ground or the water.
+        const scale = p.scale * lodEdge(distance, far)
+        composeTiltedMatrix(matrix, x, item.y - .12 * (pad?.sink ?? 0), z, p.yaw + (pad?.turn ?? 0), scale, scale, scale, item.tilt)
+        if (frustum && !frustum.intersectsSphere(sphere.copy(item.bounds).applyMatrix4(matrix))) continue
+        field.step(item.index, distance * zoom / item.size, dt, reaches)
+        placeLod(item.tiers, field, item.index, matrix, null)
       }
-      for (const b of all) {
-        b.mesh.visible = b.mesh.count > 0
-        if (b.dirty) b.mesh.instanceMatrix.needsUpdate = true
-      }
+      for (const b of all) uploadLod(b)
     },
     dispose() {
       physics.dispose()
