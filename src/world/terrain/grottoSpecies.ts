@@ -13,6 +13,7 @@
  * shader, no pipeline and no mesh the game did not already have.
  */
 import { hash2 } from './noise'
+import { LOOK_GLACIAL } from './glacialFields'
 import { rgb, type RGB } from './reefShapes'
 
 /** How a dome is marked. Each is a strength 0..1 the material mixes in; a species may carry two. */
@@ -135,11 +136,8 @@ const ICE_PAINT = [
 
 function frostSpecies(s: GrottoSpecies, index: number): GrottoSpecies {
   const [cap, rim, glow] = ICE_PAINT[index]
-  const m = s.marking
   return {
     ...s, stem: rgb(0xc9e1ec), cap: rgb(cap), rim: rgb(rim), gill: rgb(0x95bed3), glow: rgb(glow), mark: rgb(0xf0fbff),
-    // Rime catches on the radial ribs and in fine flecks instead of broad warts.
-    marking: { spots: 0, bands: m.bands * 0.5, ribs: m.ribs + m.spots * 0.55, speckle: 0.5 + m.speckle * 0.5 },
   }
 }
 
@@ -154,7 +152,7 @@ export function grottoSpeciesFor(index: number, look: number): GrottoSpecies {
   if (!cached) {
     const s = GROTTO_SPECIES[specIdx]
     const g = BIOME_GRADE[lookIdx]
-    cached = lookIdx === 4 ? frostSpecies(s, specIdx)
+    cached = lookIdx === LOOK_GLACIAL ? frostSpecies(s, specIdx)
       : { ...s, stem: grade(s.stem, g), cap: grade(s.cap, g), rim: grade(s.rim, g), gill: grade(s.gill, g), mark: grade(s.mark, g) }
     speciesCache[cacheIdx] = cached
   }

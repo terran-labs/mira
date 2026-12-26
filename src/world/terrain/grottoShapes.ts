@@ -109,9 +109,9 @@ export interface GrottoContactProfile {
 export const GROTTO_CAP_WEDGES = 16
 
 /** The finest draw mesh and its contact samples come from one run of the generator. */
-export function buildGrottoContactShape(style: number, variant: number, seed: number) {
+export function buildGrottoContactShape(style: number, variant: number, seed: number, ice = false) {
   let profile!: GrottoContactProfile
-  const shape = generateShroom(style, variant, seed, GROTTO_LODS - 1, samples => { profile = samples })
+  const shape = generateShroom(style, variant, seed, GROTTO_LODS - 1, ice, samples => { profile = samples })
   return { shape, profile }
 }
 
@@ -138,11 +138,11 @@ function hullMesh(points: readonly V3[]): { vertices: Float32Array, indices: Uin
  * The mushroom of `style` and `variant` for a world's grotto `seed`.
  * `detail` is the level of detail, 0 the lightest to GROTTO_LODS - 1. The same inputs always give the same shape.
  */
-export function buildGrottoShroom(style: number, variant: number, seed: number, detail = GROTTO_LODS - 1): SolidMesh {
-  return generateShroom(style, variant, seed, detail)
+export function buildGrottoShroom(style: number, variant: number, seed: number, detail = GROTTO_LODS - 1, ice = false): SolidMesh {
+  return generateShroom(style, variant, seed, detail, ice)
 }
 
-function generateShroom(style: number, variant: number, seed: number, detail: number,
+function generateShroom(style: number, variant: number, seed: number, detail: number, ice: boolean,
   saveProfile?: (profile: GrottoContactProfile) => void): SolidMesh {
   const L = LOD[Math.max(0, Math.min(GROTTO_LODS - 1, detail | 0))]
   const { s, B, V, d, capR, stemR, capHigh, neckHeight } = proportions(style, variant, seed)
@@ -166,11 +166,14 @@ function generateShroom(style: number, variant: number, seed: number, detail: nu
     // A skirt where it enters the ground, a waist, and an opening under the cap.
     r: stemR * (1 + 1.5 * Math.exp(-t * 8) - 0.2 * Math.sin(Math.PI * t) + 0.24 * t * t * t),
     // Darker toward the ground, where the cap's shade and the damp are.
-    c: shade(0.5 + 0.5 * ease(Math.min(1, t * 2.2))),
+    c: shade(ice ? 1 : 0.5 + 0.5 * ease(Math.min(1, t * 2.2))),
   }))
   const flutes = d.i(5, 7), fp = d.f(0, TAU)
   // Zone 0 at the foot, rising short of the gills' 1 at the neck.
-  b.loft(stemRings, L.stem, {
+  // The two close ice meshes need a round silhouette against the lit gills.
+  // Only the stalk's skin changes. The spring and hulls use the same path and cap.
+  const sides = ice && detail >= 2 ? L.stem * 2 : L.stem
+  b.loft(stemRings, sides, {
     // The flutes need two segments a flute to be drawn at all.
     radial: (a) => 1 + (L.stem >= flutes * 2 ? 0.035 : 0) * Math.cos(flutes * a + fp),
     bio: { along: i => 0.65 * (i / stemN) ** 2, organ: neckHeight },
