@@ -42,6 +42,7 @@ class Gusts {
   private readonly slots = Array.from({ length: full.side ** 2 }, () => ({ x: NaN, z: NaN, cycle: NaN }))
   private readonly points = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 3), 3)
   private readonly shapes = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 4), 4)
+  private readonly centres = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 2), 2)
 
   constructor() {
     const indices = []
@@ -54,6 +55,7 @@ class Gusts {
     this.geometry.setIndex(indices)
     this.geometry.setAttribute('position', this.points.setUsage(T.DynamicDrawUsage))
     this.geometry.setAttribute('strand', this.shapes.setUsage(T.DynamicDrawUsage))
+    this.geometry.setAttribute('gustCentre', this.centres.setUsage(T.DynamicDrawUsage))
   }
 
   reset() { for (const slot of this.slots) slot.x = NaN }
@@ -86,11 +88,12 @@ class Gusts {
         for (let edge = 0; edge < 2; edge++) {
           this.points.setXYZ(k + edge, px, Number.isFinite(y) ? y : 0, pz)
           this.shapes.setXYZW(k + edge, u, edge, phase, dry ? height : 0)
+          this.centres.setXY(k + edge, cx, cz)
         }
       }
       changed = true
     }
-    if (changed) this.points.needsUpdate = this.shapes.needsUpdate = true
+    if (changed) this.centres.needsUpdate = this.points.needsUpdate = this.shapes.needsUpdate = true
     this.geometry.setDrawRange(0, side * side * steps * 6)
   }
 }
@@ -101,8 +104,8 @@ class SnowLight {
   readonly hearth = uniform(new T.Vector4())
   readonly lamp = uniform(new T.Vector4())
   readonly axis = uniform(new T.Vector4())
-  readonly sky = uniform(new T.Color())
-  readonly sun = uniform(new T.Color())
+  readonly sky = uniform(new T.Vector3())
+  readonly sun = uniform(new T.Vector3())
   readonly direction = uniform(new T.Vector3())
   private camp?: T.Object3D
   private spot?: HeadlightSpot
@@ -128,8 +131,8 @@ class SnowLight {
       this.axis.value.set(d.x, d.y, d.z, Math.cos(spot.angle))
       this.lamp.value.set(p.x, p.y, p.z, Math.min(1, spot.intensity / 100))
     }
-    this.sky.value.copy(sky.horizonColor).multiplyScalar(.48).addScalar(.004)
-    this.sun.value.copy(sky.sunColor)
+    this.sky.value.setFromColor(sky.horizonColor).multiplyScalar(.48).addScalar(.004)
+    this.sun.value.setFromColor(sky.sunColor)
     this.direction.value.copy(sky.lightDirection)
   }
 
@@ -140,8 +143,8 @@ class SnowLight {
     const cone = beam.dot(this.axis.xyz).div(beam.length().max(.01))
     const headlight = smoothstep(this.axis.w, 1, cone).mul(this.lamp.w).div(beam.dot(beam).mul(.015).add(1))
     const forward = p.sub(cameraPosition).normalize().dot(this.direction).clamp()
-    return varying(vec3(this.sky).mul(vec3(.72, .92, 1.26))
-      .add(vec3(this.sun).mul(forward.pow(4).mul(.57).add(.22)))
+    return varying(this.sky.mul(vec3(.72, .92, 1.26))
+      .add(this.sun.mul(forward.pow(4).mul(.57).add(.22)))
       .add(vec3(1, .49, .14).mul(warmth)).add(vec3(1, .98, .87).mul(headlight)))
   }
 }
@@ -182,7 +185,8 @@ export class Spindrift implements System {
     m.positionNode = p
     m.colorNode = this.lighting.at(p)
     const dist = p.sub(cameraPosition).length()
-    const fade = smoothstep(2, 5, dist).mul(smoothstep(.6, 1, dist.div(this.radius)).oneMinus())
+    const cellDistance = attribute('gustCentre', 'vec2').sub(cameraPosition.xz).length()
+    const fade = smoothstep(2, 5, dist).mul(smoothstep(.7, 1, cellDistance.max(dist).div(this.radius)).oneMinus())
     const a = varying(vec4(u, v, phase, fade.mul(gust).mul(shape.w.clamp())))
     const x = a.x.mul(13).add(a.z.mul(81)).sub(this.flow)
     const y = a.y.mul(2).sub(1)
