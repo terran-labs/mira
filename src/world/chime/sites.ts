@@ -198,8 +198,10 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     // The two front forks carry a vault. Leave the east side open for
     // the singer's two walks and a clear lane straight through the gate.
     const stones: Stone[] = []
+    // Keep the eastern pair of forks inside the caller's parking arc.
+    // A fork on the arc costs two friends their places within earshot.
     for (const side of [-1, 1]) {
-      for (const [u, v, height, fork] of [[5.8,11,8,1],[11.8,7.8,3.3,0],[12,-7,4.4,0],[7.2,-12,7,1],[2.6,-14,5.1,0]]) {
+      for (const [u, v, height, fork] of [[7.2,7.5,8,1],[13.8,6.1,3.3,0],[13.8,-6.1,4.4,0],[7.2,-7.5,7,1],[2.6,-15.3,5.1,0]]) {
         const p = point(side*u, v)
         if (!clear(p)) return
         stones.push({ ...p, height, radius: fork ? 1 : .73, fork: !!fork })
