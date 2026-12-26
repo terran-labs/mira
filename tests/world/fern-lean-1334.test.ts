@@ -75,6 +75,7 @@ describe('Grove fern smooth parting & zero-flip invariants (#1334)', () => {
     const speed = 10 // m/s driving straight along +Z over fern at (0, 0, 0)
     const floor = 0.4
     let maxStepJump = 0
+    let maxDepartureStepJump = 0
     let maxFloorOver = 0
     let maxSunk = 0
     let maxCentroidBackwardAfterPass = 0
@@ -103,7 +104,10 @@ describe('Grove fern smooth parting & zero-flip invariants (#1334)', () => {
         maxSunk = Math.max(maxSunk, Math.min(ry, 0) - at.y)
         if (under) maxFloorOver = Math.max(maxFloorOver, at.y - (floor - 0.05))
         const jump = Math.hypot(at.x - prev[i * 3], at.y - prev[i * 3 + 1], at.z - prev[i * 3 + 2])
-        if (step > 0) maxStepJump = Math.max(maxStepJump, jump)
+        if (step > 0) {
+          maxStepJump = Math.max(maxStepJump, jump)
+          if (passedUnder && z > 1.2) maxDepartureStepJump = Math.max(maxDepartureStepJump, jump)
+        }
         sumZ += at.z
       }
       prev.set(cur)
@@ -118,8 +122,11 @@ describe('Grove fern smooth parting & zero-flip invariants (#1334)', () => {
     expect(passedUnder).toBe(true)
     expect(maxSunk, 'no vertex driven under ground').toBeLessThanOrEqual(1e-6)
     expect(maxFloorOver, 'under hull, every vertex clears hull floor').toBeLessThanOrEqual(1e-3)
-    // Per-frame tip jump at 10 m/s stays smoothly bounded (no single-frame 180-deg flip across crown).
-    expect(maxStepJump, 'smooth per-frame vertex displacement').toBeLessThan(0.45)
+    // Entry fold stays within the rate-limited arc bound (derived from layPressRate; catches single-frame snaps like the 1.49 m unsmoothed jump).
+    const maxSmoothEntryJump = FERN_LEAN.far * REACH * Math.PI * (FERN_LEAN.layPressRate * FIXED_DT) * 1.15
+    expect(maxStepJump, 'smooth rate-limited per-frame vertex displacement').toBeLessThan(maxSmoothEntryJump)
+    // Departure/recovery after clearing the rear bumper stays calm and continuous (zero whip-back snap).
+    expect(maxDepartureStepJump, 'calm departure/recovery per-frame vertex displacement').toBeLessThan(0.15)
     // Centroid stays forward / upright after clearing the rear bumper, never whipping backward.
     expect(maxCentroidBackwardAfterPass, 'no rear-bumper backward whip').toBeGreaterThan(-0.08)
     // Fully recovered upright after the drive.
