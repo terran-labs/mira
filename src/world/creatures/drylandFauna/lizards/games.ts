@@ -53,11 +53,12 @@ function ring(i:number,r=.63) {
   return sit(Math.cos(a)*r,Math.sin(a)*r,a+Math.PI)
 }
 
-function blend(m:Move,from:Move,f:number) {
+export function blend(m:Move,from:Move,f:number) {
   if (f>=1) return
   const k=ease(f)
   m.u=from.u+(m.u-from.u)*k
   m.v=from.v+(m.v-from.v)*k
+  m.hop=from.hop+(m.hop-from.hop)*k
   m.heading=from.heading+angleDiff(m.heading-from.heading)*k
   m.speed=Math.max(m.speed*k,5*Math.sin(Math.PI*k))
 }

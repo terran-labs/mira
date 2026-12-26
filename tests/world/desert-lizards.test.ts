@@ -153,7 +153,7 @@ describe('Desert lizards',()=>{
             for (const {p} of group.animals) {
               const dx=p.x-q.x,dz=p.z-q.z, z=dx*s+dz*c
               least=Math.min(least,Math.max(Math.abs(dx*c-dz*s)-plan.beam,z-plan.tail,-z-plan.nose))
-              if (u===0 && p.speed!==0) throw Error('parked guest caused a sprint')
+              if (u===0 && n>hz && p.speed!==0) throw Error('parked guest caused a sprint')
             }
           }
           expect(least).toBeGreaterThan(.55)

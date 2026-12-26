@@ -15,12 +15,12 @@ import { guardBodies } from '../../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
-import { clearance, footprints, gather, makeRoom } from './traffic'
+import { clearance, footprints, gather, makeRoom, stride } from './traffic'
 import { court, courtMaterials } from './court'
-import { chaseSeconds, courtStart, period, play, schedule, tagRound } from './games'
+import { blend, chaseSeconds, courtStart, period, play, schedule, tagRound } from './games'
 import { desert, territories, type Site } from './habitat'
 import { basilisk, morphs, scales } from './model'
-import { attention, newPose, stand, visit, watch, type Strike } from './motion'
+import { attention, newPose, stand, visit, watch, type Move, type Strike } from './motion'
 
 function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,{update:(seconds:number)=>void;dispose:()=>void}> {
   const {game,sampler,data:{size}}=ctx
@@ -57,10 +57,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const p=newPose()
       rig.pose(p)
       root.userData.onLegs=true
-      return { root,rig,p }
+      return { root,rig,p, drawn:undefined as Move|undefined, from:undefined as Move|undefined }
     })
     const games=schedule(site.seed)
     let start=-Infinity, horn=-Infinity, invited=-Infinity, frozen=-Infinity, near=false, last=-Infinity
+    let mode='game', changed=-Infinity
     let lastSound=0, now=0, rushing=false
     const reaches=[0,0]
     const mark=()=>site
@@ -117,6 +118,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (!watching) frozen=-Infinity
       else if (!Number.isFinite(frozen)) frozen=t-offset
       const clock=extra ? Math.floor(invited/period)*period+1+elapsed : watching ? frozen : t-offset
+      const next=watching ? 'guest' : extra ? 'invited' : 'game'
+      const continuous=t>=last && t-last<.2
+      if (mode!==next || (extra && invited>changed)) {
+        mode=next
+        changed=t
+        for (const a of animals) a.from=continuous ? a.drawn : undefined
+      }
       const match=play(games,clock)
       const audible=!watching && t>last && t-last<.2
       if (audible && match.sound && lastSound!==match.sound)
@@ -128,6 +136,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         if (watching) gather(move,watching,i,t)
         else if (match.game!=='chase' && move.speed<4) watch(move,visitor,age,t+i)
         makeRoom(move,hulls)
+        if (continuous && a.drawn) {
+          if (a.from && t>=changed && t-changed<.5) blend(move,a.from,(t-changed)*2)
+          stride(move,a.drawn,t-last,hulls)
+        }
+        a.drawn=move
         stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined)
         const x=p.x+offsetX,z=p.z+offsetZ
         const dist=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)

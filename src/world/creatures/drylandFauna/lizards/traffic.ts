@@ -57,6 +57,9 @@ export function makeRoom(m:Move,hulls:readonly Hull[]) {
       m.v+=side*fade*push
     }
   }
+  keepClear(m,hulls)
+}
+function keepClear(m:Move,hulls:readonly Hull[]) {
   // A moving bumper, or several parked side by side, can still cover
   // the destination. Pick the closest clear edge in the car's own axes.
   if (!hulls.some(h=>clearance(h,m.u,m.v)<margin)) return
@@ -75,4 +78,37 @@ export function makeRoom(m:Move,hulls:readonly Hull[]) {
   }
   if (!Number.isFinite(best)) offer(Math.max(...hulls.map(h=>h.u+h.halfU))+1,m.v)
   m.u=u; m.v=v
+}
+
+// A handoff target can be moving at full sprint. Limit the distance
+// covered, including the catch-up after the blend ends. Keep a little
+// of the 30 m/s budget for the rise over the sand and the landing.
+export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[]) {
+  if (!dt) { Object.assign(m,previous); keepClear(m,hulls); return }
+  const limit=28*dt
+  const gap=Math.hypot(m.u-previous.u,m.v-previous.v,m.hop-previous.hop)
+  if (gap>limit) {
+    const k=limit/gap
+    m.u=previous.u+(m.u-previous.u)*k
+    m.v=previous.v+(m.v-previous.v)*k
+    m.hop=previous.hop+(m.hop-previous.hop)*k
+    m.speed=28
+  }
+  // The straight line between two clear positions may cut through the
+  // guest. Slide along the side we came from, never across the hull.
+  for (const h of hulls) {
+    if (clearance(h,m.u,m.v)>=margin) continue
+    const x=(previous.u-h.u)*h.c-(previous.v-h.v)*h.s
+    const z=(previous.u-h.u)*h.s+(previous.v-h.v)*h.c
+    const a=(m.u-h.u)*h.c-(m.v-h.v)*h.s
+    const b=(m.u-h.u)*h.s+(m.v-h.v)*h.c
+    if (Math.abs(x)-h.beam>=Math.abs(z)-h.length) {
+      const shift=Math.sign(x)*(h.beam+margin+.001)-a
+      m.u+=h.c*shift; m.v-=h.s*shift
+    } else {
+      const shift=Math.sign(z)*(h.length+margin+.001)-b
+      m.u+=h.s*shift; m.v+=h.c*shift
+    }
+  }
+  keepClear(m,hulls)
 }
