@@ -112,25 +112,38 @@ describe('animals sculpted while the shaders compile', () => {
 
   it('shows no mountain bird before it has its place', async () => {
     const s = stage(true, 'alpine'), family = eaglesOf(s), camera = s.game.camera
+    // Every piece of the work takes a whole frame's time, so that there is a look after each.
+    let ms = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => ms += 20)
+    const look = () => {
+      let shown = 0
+      s.game.scene.traverseVisible(o => {
+        if (!(o instanceof THREE.SkinnedMesh) || o.name === 'Wildlife warm-up') return
+        let root: THREE.Object3D = o.skeleton.bones[0]
+        while (root.parent && root.parent !== o.parent) root = root.parent
+        expect(root.position.lengthSq(), `${o.name} is shown where it was made`).toBeGreaterThan(0)
+        shown++
+      })
+      return shown
+    }
     try {
-      // Beside the eagle, so that its horizon does not hide it.
+      // Beside the place they are made at, where nothing would hide one shown too early.
+      const made = s.game.scene.getObjectByName('Wildlife warm-up')!.parent!
+      camera.position.copy(made.position).add(new THREE.Vector3(3, 3, 0))
+      camera.updateMatrixWorld(true)
+      let frame = 0
+      for (let still = 0, had = 0; frame < 2000 && !(had && still > 20); still++) {
+        family.update(1 + ++frame / 60)
+        look()
+        const now = skins(s.game.scene).animals.length
+        if (now !== had) { had = now; still = 0 }
+        await new Promise(done => setTimeout(done))
+      }
       forEachWildlife((x, y, z, _r, _b, id) => { if (id === 'alpine-golden-eagle') camera.position.set(x + 5, y + 5, z) })
       camera.updateMatrixWorld(true)
-      let frames = 0, seen = 0
-      const end = performance.now() + 20_000
-      while (!seen && performance.now() < end) {
-        family.update(1 + ++frames / 60)
-        s.game.scene.traverseVisible(o => {
-          if (!(o instanceof THREE.SkinnedMesh) || o.name === 'Wildlife warm-up') return
-          let root: THREE.Object3D = o.skeleton.bones[0]
-          while (root.parent && root.parent !== o.parent) root = root.parent
-          expect(root.position.lengthSq(), `${o.name} at frame ${frames}`).toBeGreaterThan(0)
-          seen++
-        })
-        await new Promise(done => setTimeout(done, 4))
-      }
-      expect(seen).toBeGreaterThan(0)
-    } finally { family.dispose() }
+      family.update(1 + ++frame / 60)
+      expect(look()).toBeGreaterThan(0)
+    } finally { clock.mockRestore(); family.dispose() }
   }, 30_000)
 
   it('stops work on a world that is left, and does each piece once whoever asks', async () => {
