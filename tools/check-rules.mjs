@@ -9,6 +9,8 @@ const omega = new Set(['base', 'standard', 'behemoth', 'leviathan', 'tracks']
   .map(name => `src/vehicles/omega/meshes/omega-${name}.glb`))
 const guarded = /^(?:src\/core\/|tools\/lib\/|tests\/helpers\/|tools\/(?:bench-abba|check-rules)\.mjs$)/
 const binary = /^(?:src|public)\/.*\.(?:glb|fbx|blend|mp4|mov|webm|avi|gif)$/i
+// Match tests/core/agents-docs-hygiene.test.ts so both CI checks protect against truncation.
+const GUIDE_BYTES = { root: 12 * 1024, scoped: 8 * 1024, map: 8 * 1024 }
 
 // Match bare paths, Markdown links, inline code and path#export references.
 // Installed runner commands and external URLs aren't checkout paths.
@@ -38,7 +40,9 @@ export function checkRules(root = fileURLToPath(new URL('../', import.meta.url))
     return result.program
   }
 
-  const refs = references(read('llms.txt'))
+  const map = read('llms.txt')
+  if (Buffer.byteLength(map) > GUIDE_BYTES.map) errors.push(`llms.txt: exceeds ${GUIDE_BYTES.map} bytes`)
+  const refs = references(map)
   if (!refs.length) errors.push('llms.txt: missing repository map')
   for (const [file, name] of refs) {
     const dir = file.endsWith('/') ? file : file + '/'
@@ -54,7 +58,7 @@ export function checkRules(root = fileURLToPath(new URL('../', import.meta.url))
   for (const file of files) {
     if (binary.test(file) && !omega.has(file)) errors.push(`${file}: forbidden tracked asset`)
     if (/(^|\/)AGENTS\.md$/.test(file)) {
-      const cap = file === 'AGENTS.md' ? 12288 : 8192
+      const cap = file === 'AGENTS.md' ? GUIDE_BYTES.root : GUIDE_BYTES.scoped
       if (statSync(join(root, file)).size > cap) errors.push(`${file}: exceeds ${cap} bytes`)
     }
     if (!guarded.test(file) || !/\.[cm]?[jt]s$/.test(file)) continue

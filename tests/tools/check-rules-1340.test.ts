@@ -61,9 +61,15 @@ describe('repository rules', () => {
     expect(errors.sort()).toEqual(files.map(file => file + ': forbidden tracked asset').sort())
   })
 
-  it('measures the root and scoped guides in bytes', () => {
-    expect(check({ 'AGENTS.md': 'x'.repeat(12288), 'src/AGENTS.md': 'x'.repeat(8192) })).toEqual([])
-    expect(check({ 'AGENTS.md': 'x'.repeat(12289), 'src/AGENTS.md': 'é'.repeat(4097) })).toHaveLength(2)
+  it.each([
+    ['AGENTS.md', 12288],
+    ['src/ui/AGENTS.md', 8192],
+    ['llms.txt', 8192],
+  ] as const)('accepts %s at its byte limit and rejects one byte more', (file, limit) => {
+    const prefix = 'AGENTS.md '
+    const exact = prefix + 'é'.repeat((limit - Buffer.byteLength(prefix)) / 2)
+    expect(check({ [file]: exact })).toEqual([])
+    expect(check({ [file]: exact + 'x' })).toEqual([`${file}: exceeds ${limit} bytes`])
   })
 })
 
