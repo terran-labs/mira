@@ -257,7 +257,9 @@ describe('Glacial residents (#1012)', () => {
     if (!yeti || !gathering || !syncCamp) throw Error('The Glacial family has no route to camp')
     const day = sunDayLength.value, hour = sunTimeOfDay.value
     const residents = new Residents(plans, sampler, data.size)
+    const departures = residents.yeti.map(one => one.member.legs.find(l => !l.still)?.path)
     try {
+      expect(departures.filter(Boolean)).toHaveLength(7)
       sunDayLength.value = 0
       const shift = hourWhere(yeti.x, data.size, BASE) - hour
       sunTimeOfDay.value = (19 - shift + 24) % 24
@@ -270,7 +272,21 @@ describe('Glacial residents (#1012)', () => {
       }
       sunTimeOfDay.value = (12 - shift + 24) % 24
       syncCamp()
-      expect(residents.yeti.filter(one => one.member.legs.some(l => !l.still))).toHaveLength(7)
+      // At fixed noon there is no trip through the entrance. A walker
+      // without a private loop stays out at its own destination.
+      for (const one of residents.yeti) {
+        const out = departures[one.index]
+        const seat = gathering.seats[one.index]
+        const pose = newCreaturePose(one.member.spec.species.legs.length)
+        creaturePose(one.plan, one.group, one.index, BASE, one.ground, pose)
+        if (!out) expect(apart(pose.x, pose.z, seat.x, seat.z)).toBeLessThan(.01)
+        else {
+          expect(apart(pose.x, pose.z, seat.x, seat.z)).toBeGreaterThan(one.member.spec.species.radius * one.member.spec.scale)
+          if (!one.member.legs.some(l => !l.still))
+            expect(apart(pose.x, pose.z, out.x.at(-1)!, out.z.at(-1)!)).toBeLessThan(.01)
+        }
+      }
+      expect(residents.yeti.some(one => one.member.legs.some(l => !l.still))).toBe(true)
     } finally {
       sunDayLength.value = day
       sunTimeOfDay.value = hour
