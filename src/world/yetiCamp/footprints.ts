@@ -12,7 +12,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { rng, smoothstep as ease } from '../terrain/noise'
 import { shelterBack, shelterFront, sleds } from './layout'
 
-type Site = Pick<YetiGathering, 'hearth' | 'approach' | 'seed'>
+type Site = Pick<YetiGathering, 'hearth' | 'approach' | 'seed' | 'seats'>
 type Snow = Pick<WorldFaunaContext, 'data' | 'plants' | 'sampler' | 'drawnGround' | 'liquidHeightAt'>
 type Step = { x: number; z: number; heading: number; side: number; scale: number; depth: number; drag: number }
 type Trail = { steps: Step[]; target?: THREE.Vector3 }
@@ -98,12 +98,12 @@ export function foragingTrails(ctx: Snow, site: Site): Trail[] {
       if (walkable(young)) trails.push({ target, steps: young })
     }
   }
-  // Short everyday trips remain even where there is no safe path to a bloom.
+  // The family sits between the shelter and the hearth. Keep the short
+  // trips in the front opening and let them diverge beyond the seats.
   for (const side of [-1, 1]) {
-    const path = [point(side, shelterFront + .5), point(2.4 * side, -3), point(3.3 * side, -.4),
-      point(2.9 * side, 3.5), point(1.4 * side, 6), point(2 * side, 9)]
-    if (side < 0) path.reverse()
-    trails.push({ steps: walk(new THREE.CatmullRomCurve3(path), side < 0 ? child : 1) })
+    const path = [point(.3 * side, 2.1), point(.32 * side, 4), point(1.35 * side, 6.7)]
+    if (side > 0) path.reverse()
+    trails.push({ steps: walk(new THREE.CatmullRomCurve3(path), side > 0 ? child : 1) })
   }
   return trails
 }
@@ -200,8 +200,17 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: 
   const { approach: a, hearth: h } = site
   const snow = snowAt(ctx)
   const pos: number[] = [], coords: number[] = [], axes: number[] = [], indices: number[] = []
-  for (const { steps } of trails) for (const step of steps) {
-    if (Math.hypot(step.x, step.z) < 1.72) continue
+  const seats = site.seats.map(s => {
+    const dx = wrapDelta(h.x, s.x, ctx.data.size), dz = wrapDelta(h.z, s.z, ctx.data.size)
+    return point(dx * a.z - dz * a.x, dx * a.x + dz * a.z)
+  })
+  // Start the longer trails outside the ring, including room for the family
+  // to step out for a parked car. Leave a coat and a whole sole at each seat.
+  const ring = Math.max(0, ...seats.map(s => s.length())) + 2.5
+  for (const { steps, target } of trails) for (const step of steps) {
+    const r = Math.hypot(step.x, step.z)
+    if (r < (target ? ring : 1.72)) continue
+    if (r < ring && seats.some(s => Math.hypot(step.x - s.x, step.z - s.z) < 1.5 + .47 * step.scale)) continue
     if (Math.abs(step.x) < 4 && step.z <= shelterFront + .4 && step.z >= shelterBack - .4) continue
     if (sleds.some(s => Math.hypot(step.x - s.across, step.z - s.along) < 1.4 * s.size)) continue
     const dx = Math.cos(step.heading) * step.scale, dz = Math.sin(step.heading) * step.scale

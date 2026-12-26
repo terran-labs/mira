@@ -39,11 +39,27 @@ it('leads the family around real blooms on public Glacial', () => {
   const off = { ...data, settings: { ...data.settings, look: 2 } }
   expect(addFootprints(camp, { ...ctx, data: off }, site, true)).toBeUndefined()
   expect(camp.children).toHaveLength(0)
+
+  // Check the actual mesh, including the toe edge. A clear path centre can
+  // still leave a print underneath a sitter after the alternating offsets.
+  const layer = addFootprints(camp, ctx, site, true)!
+  try {
+    const p = (camp.children[0] as THREE.Mesh).geometry.getAttribute('position')
+    let nearest = Infinity, byFire = false
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i)
+      if (Math.hypot(x, z) < 4) byFire = true
+      const wx = h.x + x * a.z + z * a.x, wz = h.z - x * a.x + z * a.z
+      for (const seat of site.seats) nearest = Math.min(nearest, Math.hypot(delta(wx, seat.x), delta(wz, seat.z)))
+    }
+    expect(byFire).toBe(true)
+    expect(nearest).toBeGreaterThan(1.5)
+  } finally { layer.dispose() }
 })
 
 it.each([true, false])('follows drawn snow in one mesh with no texture sampling (WebGPU %s)', webgpu => {
   const data = generateTerrain(526290, settingsForRecipe(planetById('ice')!), { resolution: 65 })
-  const site = { hearth: { x: -580.5, y: 12, z: -199.48 }, approach: { x: .6, z: .8 }, seed: data.seed }
+  const site = { seats: [], hearth: { x: -580.5, y: 12, z: -199.48 }, approach: { x: .6, z: .8 }, seed: data.seed }
   const camp = new THREE.Group()
   camp.position.set(-580.5, 12, -199.48)
   let lift = 0
