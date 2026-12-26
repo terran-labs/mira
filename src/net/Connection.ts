@@ -126,9 +126,12 @@ export class Connection {
   private backoff = 500
   private timer: ReturnType<typeof setTimeout> | null = null
   private stopped = false
+  /** True when the browser reports offline and retries are paused until the window 'online' event. */
+  waitingForOnline = false
   private listeningOnline = false
   private readonly onOnline = (): void => {
-    if (this.stopped || this.state !== 'closed' || !this.timer) return
+    if (this.stopped || this.state !== 'closed' || (!this.timer && !this.waitingForOnline)) return
+    this.waitingForOnline = false
     this.backoff = 500
     this.connect()
   }
@@ -142,6 +145,7 @@ export class Connection {
 
   open(): void {
     this.stopped = false
+    this.waitingForOnline = false
     this.backoff = 500
     this.attachOnline()
     this.connect()
@@ -151,6 +155,7 @@ export class Connection {
     // Closing our own socket is rare and deliberate; say where from, for the drop diagnostics.
     if (this.ws) console.info('Mira: closing the room connection', new Error().stack?.split('\n').slice(2, 5).join(' | '))
     this.stopped = true
+    this.waitingForOnline = false
     this.backoff = 500
     this.detachOnline()
     this.clearTimer()
@@ -233,6 +238,15 @@ export class Connection {
       console.info('Mira: replacing the room connection', new Error().stack?.split('\n').slice(2, 5).join(' | '))
       try { previous.close() } catch { /* already closing */ }
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.state = 'closed'
+      this.retryAt = 0
+      this.waitingForOnline = true
+      this.failedInARow++
+      this.guard('failed', () => this.onFailedAttempt(this.failedInARow))
+      return
+    }
+    this.waitingForOnline = false
     this.state = 'connecting'
     let targetUrl: string
     try {
@@ -315,6 +329,12 @@ export class Connection {
     this.state = 'closed'
     if (this.stopped) return
     this.clearTimer()
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.retryAt = 0
+      this.waitingForOnline = true
+      return
+    }
+    this.waitingForOnline = false
     this.retryAt = performance.now() + this.backoff
     this.timer = setTimeout(() => {
       this.timer = null
