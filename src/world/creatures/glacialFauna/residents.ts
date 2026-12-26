@@ -16,25 +16,25 @@ import { ASIDE_NEAR, ASIDE_SPEED, BEAR_GROUPS, CREATURE_ASIDE, CREATURE_PLANS, C
 import { wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
-import { buildGrid, type CreatureActivity, type CreatureGroup, type CreatureMember, type CreaturePlan, type GroupSpec } from '../plan'
+import { buildGridSteps, type CreatureActivity, type CreatureGroup, type CreatureMember, type CreaturePlan, type GroupSpec } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { planStepAside, planVisit, visitPlay, visitPose } from '../visit'
 import type { WorldPerson } from '../../people'
 import type { TerrainData } from '../../terrain/generate'
-import { planGlacialFlora } from '../../terrain/glacialFlora/glacialPlacement'
+import { glacialFloraPlanSteps } from '../../terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
-import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidents, yetiHomeSteps, type ResidentHome, type ResidentSurvey } from './habitat'
+import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidentSteps, yetiHomeSteps, type ResidentHome, type ResidentSurvey } from './habitat'
 import { campRoundSteps, localRound } from './yetiRound'
 import { campPassage, reserveSeats, seatFamily } from './yetiPassage'
 import { yetiCrowd } from './yetiCrowd'
-import { atFire, gatheringSites, nearbySites, type YetiGathering, type YetiPoint } from './yetiLife'
+import { atFire, type YetiGathering, type YetiPoint } from './yetiLife'
 import { YETI_BASE_MIN_EDGE } from './yetiVista'
 import { yetiGroup } from './yetiSpecies'
-import { campClearing } from '../../yetiCamp/life/site'
+import { campClearing, gatheringSiteSteps, nearbySiteSteps } from '../../yetiCamp/life/site'
 
 export interface ResidentPlans {
   /** The family's home, and each bear group's, where the ground allowed one. */
@@ -65,8 +65,9 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
 /** `planResidents`, a piece at a time (#866). */
 export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
-  plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint), leads?: LeadPlan | null): Generator<SliceStep, ResidentPlans> {
-  const survey = surveyResidents(data, sampler, clear, plants, leads)
+  plants?: readonly WorldPlant[], leads?: LeadPlan | null): Generator<SliceStep, ResidentPlans> {
+  plants ??= (yield* glacialFloraPlanSteps(sampler)).map(glacialFootprint)
+  const survey = yield* surveyResidentSteps(data, sampler, clear, plants, leads)
   yield
   const yeti = yield* yetiHomeSteps(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   yield
@@ -91,8 +92,9 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
       original = false
       return false
     }
-    for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
+    for (const site of gatheringSiteSteps(data.seed, yeti, world, data, accept)) {
       yield
+      if (!site) continue
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
       seatFamily(site, world.ground)
@@ -104,8 +106,10 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
     if (!round) {
       let attempts = 0
       // A route search plans ten walkers. Bound the extra work at entry.
-      for (const { site, clearRound } of nearbySites(data.seed, yeti, world, data)) {
+      for (const candidate of nearbySiteSteps(data.seed, yeti, world, data)) {
         yield
+        if (!candidate) continue
+        const { site, clearRound } = candidate
         if (!clearSite(site) || !accessible(site)) continue
         local ??= site
         if (!clearRound) continue
@@ -123,8 +127,10 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
       }
       if (!round && !local) {
         const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
-        for (const { site } of nearbySites(data.seed, yeti, world, data, 'outer')) {
+        for (const candidate of nearbySiteSteps(data.seed, yeti, world, data, 'outer')) {
           yield
+          if (!candidate) continue
+          const { site } = candidate
           const { x, z } = site.hearth
           if (!clearSite(site) || !accessible(site) || !reachable(survey.reach, data.size, x, z)) continue
           if (survey.apart(x, z, pad.x, pad.z) <= RESIDENT_PAD_CLEAR ||
@@ -135,7 +141,7 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
           yeti.z = z
           yeti.kind = 'open'
           yeti.spec = yetiGroup(site.hearth, linger)
-          yeti.group.grid = buildGrid(world, { ...yeti.spec, home: { x, z, radius: 10 } })
+          yeti.group.grid = yield* buildGridSteps(world, { ...yeti.spec, home: { x, z, radius: 10 } })
           local = site
           break
         }
