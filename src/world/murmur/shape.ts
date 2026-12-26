@@ -47,8 +47,8 @@ const STEP_BACK = 0.12
 /** Share of the birds on the outline and edges, packed close enough to make one dark line. The rest fill the faces. */
 const EDGE_SHARE = 0.8
 
-/** Width over height. A broad deck tips into view before a full wingspan fills the picture. */
-const TILT_FROM = 2, TILT_FULL = 3
+/** Width over height. First face a broad stern squarely, then lift a full wingspan into plan view. */
+const REAR_FROM = 2, REAR_FULL = 2.4, WINGS_FROM = 2.6, WINGS_FULL = 3
 
 /** Budget of triangles weighed per slice before `pause` is awaited. */
 const SLICE = 40000
@@ -148,20 +148,33 @@ export async function sampleVehicleShape(
     many[n * 3 + 2] = (a.z + (b.z - a.z) * s + (c.z - a.z) * t - centre.z) / half
     if (pause && ++sinceYield >= SLICE / 4) { sinceYield = 0; await pause() }
   }
-  const tilt = THREE.MathUtils.clamp((extent.x / extent.y - TILT_FROM) / (TILT_FULL - TILT_FROM), 0, 1)
-  if (tilt > 0) {
-    // Unwind the side view as the deck turns towards the driver. At full tilt the nose
-    // points up the picture and the wings are level. Pick visible surfaces from above
-    // so the fuselage hides the landing gear underneath it.
-    const sight = new THREE.Vector3(...SIGHT)
-    const across = new THREE.Vector3().crossVectors(sight, new THREE.Vector3(0, 1, 0)).normalize()
-    const turn = Math.atan2(sight.x, -sight.z)
-    const pitch = Math.PI / 2 + Math.atan(sight.y)
-    const pose = new THREE.Matrix4().makeRotationAxis(across, pitch * tilt)
-      .multiply(new THREE.Matrix4().makeRotationY(-turn * tilt))
-    for (let n = 0; n < many.length; n += 3) a.fromArray(many, n).applyMatrix4(pose).toArray(many, n)
+  const aspect = extent.x / extent.y
+  const rear = THREE.MathUtils.smoothstep(aspect, REAR_FROM, REAR_FULL)
+  if (!rear) return { points: drawn(many, random) }
+
+  // Cancel the side view and the driver's upward gaze. For wings, lift the nose another
+  // quarter turn so the tips are level and the fuselage occludes the landing gear.
+  const wings = THREE.MathUtils.smoothstep(aspect, WINGS_FROM, WINGS_FULL)
+  const sight = new THREE.Vector3(...SIGHT)
+  const across = new THREE.Vector3().crossVectors(sight, new THREE.Vector3(0, 1, 0)).normalize()
+  const turn = Math.atan2(sight.x, -sight.z) * rear
+  const pitch = Math.atan(sight.y) * rear + Math.PI / 2 * wings
+  const pose = new THREE.Matrix4().makeRotationAxis(across, pitch)
+    .multiply(new THREE.Matrix4().makeRotationY(-turn))
+  for (let n = 0; n < many.length; n += 3) a.fromArray(many, n).applyMatrix4(pose).toArray(many, n)
+
+  const points = drawn(many, random)
+  // In the stern view the canopy can be a whole deck length behind the lip. Keep a
+  // shallow relief so pitching over a dune cannot pull the two outlines apart.
+  const compress = (rear - wings) * .95
+  if (compress > 0) {
+    sight.normalize()
+    for (let n = 0; n < points.length; n += 3) {
+      a.fromArray(points, n)
+      a.addScaledVector(sight, -a.dot(sight) * compress).toArray(points, n)
+    }
   }
-  return { points: drawn(many, random) }
+  return { points }
 }
 
 /**
