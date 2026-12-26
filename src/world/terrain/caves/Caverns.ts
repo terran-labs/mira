@@ -23,7 +23,7 @@ import { longFrames } from '../../../core/longFrames'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import { registerPrePassSkip } from '../../../core/prePassSkip'
-import { resolvedQualityProfile } from '../../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import { wrapDelta } from '../../../../shared/wrap'
@@ -1549,6 +1549,9 @@ export class Caverns implements System {
       yield entry.far.rock
       yield* outerOf(entry.far.rock)
     }
+    // On lower mobile tiers, defer this separate pipeline until the first
+    // nearby gallery. The remote rock and its culling need no minerals.
+    if (resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2) return
     const planned = this.sampler.data.caverns ?? []
     const dripstone = caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0
     if (planned.length && (dripstone || planned.some(hasMinerals))) yield this.findWarmMesh()

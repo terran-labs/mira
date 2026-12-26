@@ -12,12 +12,13 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, normalGeometry, normalView, normalViewGeometry, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, color, cos, diffuseColor, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { stoneLook } from '../BenthicReef'
+import { KALRAITH_OBSIDIAN_COLORS as glass } from '../regionalGeology'
 import { terrainLook } from '../settings'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
@@ -197,6 +198,21 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Share one groundColourPair pass (with slow/big macro noise in vertex varyings and one
   // emitted post-blend tail) across cave interiors, collar blends, and natural arches.
   // Rebuild colorNode if active ground biome flags (snow/alpine/lava) toggle across world switches.
+  // Keep volcanic glass out of the shader graph entirely on cold worlds.
+  // Local metres preserve fine striae across wrapped copies of a ridge.
+  const hot = () => !isArch && !!look.activeGroundBiomes?.lava
+  const q = positionLocal
+  const shear = sin(q.x.mul(0.54).add(q.z.mul(0.36))).add(q.y.mul(1.34))
+  const facets = fastNoise3(q.mul(vec3(.45, 1.9, .38)))
+  const grain = sin(shear.mul(12).add(facets.mul(2.8))).mul(.5).add(.5)
+  const polished = smoothstep(-.4, .55, facets.add(grain.mul(.35)))
+  const glassW = biomeA.z.mul(inside).mul(smoothstep(.15, .86, fill))
+  const warp = fastNoise3(q.mul(.69)).mul(.76).add(fastNoise3(q.mul(2.25)).mul(.18))
+  const a = vec3(1.42, 1.85, .31), b = vec3(.17, -1.61, 1.53)
+  const joint = vec2(q.dot(a).add(warp), q.dot(b).sub(warp))
+  const hotZone = smoothstep(-.12, .42, fastNoise3(q.mul(.23)))
+  const gapWidth = hotZone.mul(.12).add(.06)
+  const surfaceGap = min(abs(sin(joint.x)), abs(sin(joint.y)))
   const buildColorNode = () => skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
@@ -241,6 +257,13 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
           const wallMask = float(1).sub(smoothstep(0.55, 0.92, ny)).mul(0.55).add(0.45)
           rockCol.assign(mix(rockCol, rockCol.mul(0.55).add(canyonTone.mul(0.45)), canyonW.mul(wallMask).mul(0.42)))
         })
+        if (hot()) {
+          const cleft = mix(color(glass.facetDeep), color(glass.rockLight), polished)
+          const band = mix(cleft, color(glass.facetEdge), smoothstep(.91, 1, grain).mul(.34))
+          const crust = float(1).sub(smoothstep(gapWidth, gapWidth.add(.16), surfaceGap)).mul(hotZone)
+          const bevel = band.mul(stoneGain).mul(float(1).sub(crust.mul(.78)))
+          rockCol.assign(mix(rockCol, bevel, glassW.mul(.92)))
+        }
         // Damp moss and mineral streaks on Alpine, Tropic, and Mire cave ledges and walls.
         const mossW = biomeA.x.mul(inside).toVar()
         If(mossW.greaterThan(0.001), () => {
@@ -281,15 +304,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     })
     return outCol
   })(), vec3(0.5))
-  material.colorNode = buildColorNode()
   material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(light, float(1), inside)), float(1))
-  material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`
-  const stopBiome = (look.onGroundBiomeChange ?? look.onSnowChange)?.(() => {
-    material.colorNode = buildColorNode()
-    material.needsUpdate = true
-  })
-  if (stopBiome) material.addEventListener('dispose', stopBiome)
-  material.roughnessNode = skipInNormalsPrePass(Fn(() => {
+  const buildRoughness = () => skipInNormalsPrePass(Fn(() => {
     const baseRough = select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside)).toVar()
     // Wet-floor mineral sheen, damp seepage streaks, and glacial ice glints inside caves (#805):
     // lowers roughness so headlights and crystals catch rich specular highlights without breaking #715 darkness.
@@ -302,10 +318,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.66)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
       baseRough.assign(mix(baseRough, float(0.19), wetW))
     })
+    if (hot()) baseRough.assign(mix(baseRough, mix(float(.34), float(.125), polished), glassW))
     return baseRough
   })(), float(1))
   material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade))))
-  material.emissiveNode = skipInNormalsPrePass(Fn(() => {
+  const buildEmission = () => skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     // Interpolate intensity separately from the signed colour. A triangle
     // spanning firelit snow and blue ice otherwise has a black seam.
@@ -327,26 +344,38 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         out.assign(glowHue.mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
       })
     })
-    // Subtle glowing ember hairline fractures in localized deep volcanic basalt pockets (#805, distance-faded #615).
-    const emberW = biomeA.z
-    If(archOn.not().and(emberW.greaterThan(0.001)).and(inside.greaterThan(0.35)), () => {
-      const dCam = p.sub(cameraPosition)
-      const distFade = float(1).sub(smoothstep(90 * 90, 200 * 200, dCam.dot(dCam))).toVar()
-      const deepMask = smoothstep(0.84, 0.38, light)
-      If(distFade.greaterThan(0.001).and(deepMask.greaterThan(0.001)), () => {
-        const wallMask = float(1).sub(smoothstep(0.48, 0.86, abs(normalGeometry.y)))
-        const warpA = sin(p.z.mul(1.37).add(p.y.mul(0.91))).mul(0.85).add(cos(p.x.mul(2.15).sub(p.z.mul(1.73))).mul(0.35))
-        const warpB = cos(p.x.mul(1.29).sub(p.y.mul(1.13))).mul(0.85).add(sin(p.z.mul(2.31).add(p.y.mul(1.67))).mul(0.35))
-        const ridgeA = smoothstep(0.980, 0.998, abs(sin(p.x.mul(1.42).add(p.y.mul(1.85)).add(warpA))))
-        const ridgeB = smoothstep(0.980, 0.998, abs(sin(p.z.mul(1.53).sub(p.y.mul(1.61)).add(warpB))))
-        const crack = max(ridgeA, ridgeB.mul(0.85))
-        const pocketA = sin(p.x.mul(0.23).sub(p.z.mul(0.19))).mul(cos(p.y.mul(0.29).add(p.x.mul(0.14))))
-        const pocketB = sin(p.z.mul(0.41).add(p.y.mul(0.33)))
-        const pocket = smoothstep(0.58, 0.92, pocketA.mul(0.6).add(pocketB.mul(0.4)).mul(0.5).add(0.5))
-        const pulse = sin(clock.mul(1.3).add(p.x.mul(0.35)).add(p.z.mul(0.29))).mul(0.22).add(0.78)
-        out.addAssign(vec3(1.18, 0.24, 0.025).mul(crack.mul(pocket).mul(wallMask).mul(deepMask).mul(emberW).mul(pulse).mul(distFade).mul(0.42)))
+    if (hot()) {
+      // Look through a fractured crust along the tangent component of
+      // the eye ray. Test the lip, halfway down, and the recessed seam.
+      const cam = cameraPosition.sub(p)
+      const fade = float(1).sub(smoothstep(90 * 90, 200 * 200, cam.dot(cam)))
+      const wall = float(1).sub(smoothstep(.56, .94, abs(normalGeometry.y)))
+      const weight = glassW.mul(wall).mul(fade)
+      If(weight.greaterThan(.001), () => {
+        const eye = cam.normalize()
+        const facing = eye.dot(normalGeometry).clamp(0, 1)
+        const ray = normalGeometry.mul(facing).sub(eye).div(facing.max(.28))
+        const step = vec2(ray.dot(a), ray.dot(b)).mul(.052)
+        const gap = (uv: typeof joint) => {
+          const d = abs(sin(uv))
+          return min(d.x, d.y)
+        }
+        const lip = surfaceGap
+        const mid = gap(joint.add(step))
+        const deep = gap(joint.add(step.mul(2)))
+        const field = hotZone
+        const width = gapWidth
+        const opening = float(1).sub(smoothstep(width, width.add(.04), lip))
+        const shaft = float(1).sub(smoothstep(.05, .18, mid))
+        const core = float(1).sub(smoothstep(.015, .115, deep))
+        const bevel = float(1).sub(smoothstep(.018, .13, abs(lip.sub(width))))
+        const fire = opening.mul(shaft).mul(core.mul(1.3).add(.16))
+        const rim = bevel.mul(float(1).sub(facing).mul(.33).add(.07)).mul(polished.add(.35))
+        const pulse = sin(clock.mul(1.28).add(shear)).mul(.085).add(.915)
+        const glow = vec3(1.32, .269, .028).mul(fire).add(vec3(.95, .22, .05).mul(rim))
+        out.addAssign(glow.mul(weight).mul(field).mul(pulse))
       })
-    })
+    }
     // Sunlight bounced in through a dry cavern's mouth (#602). The sunlit ground in front of the mouth
     // and the first metres of rock throw light deeper in. Its size is a multiple (light.caveBounce)
     // of the sunlight on open ground; its colour mixes the rock's and the outside ground's
@@ -413,6 +442,18 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     })
     return out
   })(), vec3(0))
+  material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`
+  const refresh = () => {
+    material.colorNode = buildColorNode()
+    material.roughnessNode = buildRoughness()
+    material.emissiveNode = buildEmission()
+  }
+  refresh()
+  const stopBiome = (look.onGroundBiomeChange ?? look.onSnowChange)?.(() => {
+    refresh()
+    material.needsUpdate = true
+  })
+  if (stopBiome) material.addEventListener('dispose', stopBiome)
   // The sky a cavern's rock sees (#644): from just outside the portal on the mouth's own rock
   // (caveMouth, 0 on open ground), a share of
   // its sky ambient takes the hue of the horizon its mouth looks at, at the ambient's own
