@@ -1468,8 +1468,8 @@ export class GameAudio implements System {
     return IMPACT_SURFACE[surface]
   }
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
-    if (terrain !== this.terrain) this.terrain?.alienBase?.silence()
     if (terrain !== this.terrain) {
+      this.terrain?.alienBase?.silence()
       this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
       this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
       if (this.ascentAmbience) this.ascentAmbience.active = false

@@ -65,8 +65,8 @@ export class MoonAlienBase implements System {
     const range = this.camera.position.distanceTo(position)
     const answer = this.reply
     this.reply = false
-    if (range >= 155 || gain <= 0 || this.sound?.bus !== music) this.silence()
-    if (range >= 155 || gain <= 0) return
+    if (range >= 155 || gain <= 0) return this.silence()
+    if (this.sound && this.sound.bus !== music) this.silence()
     this.sound ??= new Resonance(ctx, music)
     this.sound.update(position, this.flight, gain * Math.min(1, (155 - range) / 65), answer)
   }

@@ -112,7 +112,8 @@ export function sculpture(ground: (x: number, z: number) => number) {
     for (const m of meshes) {
       if (m.material !== carapace) {
         unregisterAcrossWater(m)
-        ;(m.material as T.Material).dispose()
+        const material = m.material as T.Material
+        material.dispose()
       }
       m.geometry.dispose()
     }

@@ -1,6 +1,10 @@
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
+import { params } from '../../shared/params'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { harness } from '../vehicles2/harness'
+import { followRoute } from './spaceBaseDriver'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { findRank, placeFinds } from '../../src/world/guide/worldIndex'
@@ -88,6 +92,26 @@ it('orbits clear of the ground and answers a stationary driver without changing 
   expect(f.pitch).toBe(220)
   f.step(.7, park, ground)
   expect(f.strength).toBeGreaterThan(0)
+})
+
+it.each(['buggy', 'omega', 'cyber'] as const)('%s drives from open regolith onto the court', kind => {
+  const ground = moon(), gravity = Number(params.get('world.gravity')!.value)
+  const h = harness(gravity, false)
+  const base = buildAlienBase(new T.Scene(), h.world, ground, new T.PerspectiveCamera(), moonMarkerSite(ground.data))!
+  try {
+    const { x, y, z } = base.site
+    createTerrainCollider(h.world, ground.data, x, z)
+    Object.assign(h.terrain, {
+      size: ground.data.size, heightAt: ground.heightAt.bind(ground), normalAt: ground.normalAt.bind(ground),
+      liquidHeightAt: () => -Infinity, liquidKindAt: () => null,
+    })
+    const start = z + lip + 12
+    const fault = followRoute(h, [[x, ground.heightAt(x, start), start], [x, y, z]], 'alien court', kind, 0, gravity)
+    expect(fault).toBeNull()
+  } finally {
+    base.dispose()
+    h.world.free()
+  }
 })
 
 it('Rapier hits each blade, the level deck and a continuous buried lip across the seam', () => {
