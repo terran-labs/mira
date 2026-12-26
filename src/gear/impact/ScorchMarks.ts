@@ -139,13 +139,17 @@ export class ScorchMarks {
     // Carry per-instance life/heat/darkness and close-grain fade in one vec4 varying so expired
     // scorches and outer quad corners skip atan, 3 sines, 2 simplex noises, and exp per fragment.
     const heatV: N = heat.toVar()
-    const vScorch: N = vec4(heatV, fade.mul(dark), closeGrain, s.z).toVarying('vScorch')
+    const lamp = burrow && uniform(options.burrows?.lamp ?? new T.Vector3())
+    const sun = burrow && uniform(options.burrows?.sun ?? new T.Vector3())
+    // On sand the grain channel carries the strength of the overhead light.
+    const grain = burrow && lamp && sun
+      ? burrow.select(smoothstep(.35, .9, sun.y).mul(float(1).sub(lamp.z)), closeGrain)
+      : closeGrain
+    const vScorch: N = vec4(heatV, fade.mul(dark), grain, s.z).toVarying('vScorch')
     // Burrow slots use the glow triplet for centre XZ and the fourth corner's
     // height correction. The radius replaces per-impact darkness in state.w.
     const detail: N = attribute('scorchGlow', 'vec3')
-    const vHole = burrow && Fn(() => {
-      const lamp = uniform(options.burrows?.lamp ?? new T.Vector3())
-      const sun = uniform(options.burrows?.sun ?? new T.Vector3())
+    const vHole = burrow && lamp && sun && Fn(() => {
       const result = vec4(0).toVar()
       If(burrow.and(liveBool), () => {
         const p = positionLocal.xz.sub(detail.xy)
@@ -255,8 +259,11 @@ export class ScorchMarks {
         }
         if (burrow && vHole) {
           If(burrow, () => {
-            const opacity = burrowShade(vHole.xy, vHole.zw, vScorch.w)
-            out.assign(vec4(0, 0, 0, opacity.mul(vScorch.y).min(.985).mul(waterHalfWeight(positionWorld, half))))
+            const opacity = burrowShade(vHole.xy, vHole.zw, vScorch.w).mul(vScorch.y).min(.985).toVar()
+            // Bright sand clips before the shaded wall does. Attenuate the
+            // reflected light a second time in the deep, sunlit recess.
+            const shade = opacity.add(opacity.mul(float(1).sub(opacity)).mul(vScorch.z)).min(.985)
+            out.assign(vec4(0, 0, 0, shade.mul(waterHalfWeight(positionWorld, half))))
           }).ElseIf(hotOrDark, scorch)
         } else If(hotOrDark, scorch)
         return out
