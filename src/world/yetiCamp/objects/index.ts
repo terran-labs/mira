@@ -63,6 +63,7 @@ export function createCampObjects({ seed, mobile, ground, glyph }: CampOptions) 
   let shown = 0
   return {
     root,
+    contactGeometry: levels[2].map(m => m.geometry),
     update(_seconds: number, _night: number, detail: 0 | 1 | 2, _look: 1 | 2 | 3) {
       if (shown === detail) return
       for (const mesh of levels[shown]) mesh.visible = false
