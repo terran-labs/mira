@@ -39,6 +39,8 @@ export class MushroomTrip {
   strength = 0
   /** Seconds this trip drew when it started; 0 while there is none. */
   duration = 0
+  private scale = 0
+  private nextScale = 0
 
   constructor(private readonly random: () => number = Math.random) {}
 
@@ -46,18 +48,19 @@ export class MushroomTrip {
     return this.remaining > 0
   }
 
-  /**
-   * Start a trip of a newly drawn length. A touch while one is running changes nothing: the
-   * trip keeps its one curve, so its strength can never jump, and the next touch after it ends
-   * starts a new one.
-   */
+  /** A young cap on the way to an elder must not mask it. Of any larger fungi
+   * touched, save just the largest until this curve reaches zero. */
   trigger(relativeScale = 1): void {
-    if (this.remaining > 0) return
+    const share = relativeScale > 0 ? Math.min(1, relativeScale) : 0
+    if (this.active) {
+      if (share > this.scale && share > this.nextScale) this.nextScale = share
+      return
+    }
+    this.scale = share
     const shortest = mushroomTripShortest()
     const r = this.random()
     const roll = shortest + (mushroomTripLongest() - shortest) * (r > 0 ? (r < 1 ? r : 1) : 0)
     // Keep even a tiny cap perceptible at the shortest supported setting.
-    const share = relativeScale > 0 ? Math.min(1, relativeScale) : 0
     this.duration = Math.max(mushroomTripMin.def.min!, roll * share)
     this.elapsed = 0
     this.remaining = this.duration
@@ -73,8 +76,10 @@ export class MushroomTrip {
     this.elapsed += dt
     const rem = this.duration - this.elapsed
     if (!(rem > 0)) {
-      this.elapsed = this.remaining = this.strength = this.duration = 0
-      return false
+      const next = this.nextScale
+      this.reset()
+      if (next > 0) this.trigger(next)
+      return this.active
     }
     this.remaining = rem
     this.strength = mushroomTripEnvelope(this.elapsed / this.duration)
@@ -83,6 +88,7 @@ export class MushroomTrip {
 
   reset(): void {
     this.elapsed = this.remaining = this.strength = this.duration = 0
+    this.scale = this.nextScale = 0
   }
 }
 

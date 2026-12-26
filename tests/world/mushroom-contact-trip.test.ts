@@ -1,10 +1,9 @@
 /** Mushroom trips from physical contact (#801), the strength curve (#999) and size scaling (#1300). */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import * as THREE from 'three/webgpu'
 import { Color, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { mushroomSpringUpgrade, mushroomTripMax, mushroomTripMin, mushroomTripShape, scenerySpringPhysics } from '../../shared/previewParams'
-import { FIXED_DT, RAPIER, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { createVehicle } from '../../src/vehicles'
 import { applyPlanet } from '../../src/world/planets'
@@ -169,7 +168,7 @@ describe('mushroom contact trip (#801)', () => {
         last = trip.duration
         trip.step(last / 2)
         expect(trip.strength).toBeCloseTo(1)
-        trip.trigger(1)
+        trip.trigger(share)
         expect(trip.duration).toBe(last)
         expect(trip.step(last / 2)).toBe(false)
       }
@@ -180,6 +179,31 @@ describe('mushroom contact trip (#801)', () => {
       expect(trip.duration).toBeGreaterThanOrEqual(floor)
       expect(trip.duration).toBeLessThanOrEqual(max)
     }
+  })
+
+  it('lets only the largest of several bigger mushrooms start a new trip at zero', () => {
+    let rolls = 0
+    const trip = new MushroomTrip(() => rolls++ === 0 ? 0 : 1)
+    trip.trigger(0.25)
+    const duration = trip.duration
+    trip.step(duration * 0.75)
+    const { elapsed, remaining, strength } = trip
+    for (const scale of [0.2, 0.25, 0.6, 1, 0.8, 1]) trip.trigger(scale)
+    expect(rolls).toBe(1)
+    expect(trip).toMatchObject({ duration, elapsed, remaining, strength })
+    expect(trip.step(remaining)).toBe(true)
+    expect(rolls).toBe(2)
+    expect(trip).toMatchObject({ elapsed: 0, strength: 0, duration: mushroomTripLongest() })
+    trip.trigger(0.25)
+    trip.trigger(1)
+    expect(trip.step(trip.duration)).toBe(false)
+    expect(rolls).toBe(2)
+
+    trip.trigger(0.25)
+    trip.trigger(0.5)
+    trip.reset()
+    trip.trigger(0.25)
+    expect(trip.step(trip.duration)).toBe(false)
   })
 
   it.each([
@@ -197,8 +221,10 @@ describe('mushroom contact trip (#801)', () => {
     params.set(mushroomTripMin.def.id, mushroomTripMax.value)
     const full = mushroomTripLongest()
     const sampler = new HeightSampler(sharedTerrain(seed, currentTerrainSettings()))
-    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
-    const grottos = new Grottos(new THREE.Scene(), world, sampler, undefined, () => 0,
+    const h = harness(0, false)
+    const { world } = h
+    const rey = createVehicle(h.game, h.terrain, 'rey', new Vector3(0, 2, 0))
+    const grottos = new Grottos(h.game.scene, world, sampler, undefined, () => 0,
       (x, z) => sampler.heightAt(x, z) < 0, true)
     try {
       const plants = grottos.layout().flatMap(s => s.plants).sort((a, b) => a.scale - b.scale)
@@ -206,12 +232,11 @@ describe('mushroom contact trip (#801)', () => {
       const young = plants[0], grown = plants.find(p => p.scale >= SOLID_SCALE)!
       expect(young.scale).toBeLessThan(SOLID_SCALE)
       expect(grown).toBeDefined()
-      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
-      world.createCollider(RAPIER.ColliderDesc.ball(0.28), body)
+      const body = rey.body
       const touch = () => springs ? grottos.interact(body, FIXED_DT) : grottos.checkColliderContacts(body)
       for (const plant of [young, grown, largest]) {
         grottos.syncColliders(plant.x, plant.z)
-        body.setTranslation({ x: plant.x, y: plant.y + 0.45, z: plant.z }, true)
+        rey.teleport(new Vector3(plant.x, plant.y + rey.bottomOffset, plant.z))
         world.step()
         touch()
         const trip = mushroomTripFor(body.handle)
@@ -226,6 +251,7 @@ describe('mushroom contact trip (#801)', () => {
         touch()
       }
     } finally {
+      rey.dispose()
       grottos.dispose()
       world.free()
     }
