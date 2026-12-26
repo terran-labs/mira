@@ -207,15 +207,22 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const grain = sin(shear.mul(12).add(facets.mul(2.8))).mul(.5).add(.5)
   const polished = smoothstep(-.4, .55, facets.add(grain.mul(.35)))
   const glassW = biomeA.z.mul(inside).mul(smoothstep(.15, .86, fill))
-  const warp = fastNoise3(q.mul(.69)).mul(.76).add(fastNoise3(q.mul(2.25)).mul(.18))
-  const a = vec3(1.42, 1.85, .31), b = vec3(.17, -1.61, 1.53)
+  const warp = fastNoise3(q.mul(.69)).mul(1.24).add(fastNoise3(q.mul(3.4)).mul(.22))
+  const a = vec3(1.16, 1.38, .31), b = vec3(.17, -1.29, 1.03)
   // Offset the cross faults independently so cracks split and taper
   // instead of crossing at the same angle all the way around the vault.
-  const offset = fastNoise3(q.mul(.39)).mul(1.85).add(facets.mul(.22))
-  const joint = vec2(q.dot(a).add(warp), q.dot(b).add(offset).sub(warp.mul(.45)))
+  const offset = fastNoise3(q.mul(.41)).mul(2.46).add(facets.mul(.39))
+  const joint = vec2(q.dot(a).add(warp).add(offset.mul(.34)), q.dot(b).add(offset).sub(warp.mul(.68)))
   const hotZone = smoothstep(-.12, .42, fastNoise3(q.mul(.23)))
-  const gapWidth = hotZone.mul(.12).add(.06)
-  const surfaceGap = min(abs(sin(joint.x)), abs(sin(joint.y)))
+  const gapWidth = hotZone.mul(.089).add(.042).add(facets.mul(.048)).max(.024)
+  // Cross faults pinch shut where the bed changes. Use the same taper
+  // in the lip and both depth samples to avoid a lattice of glowing lines.
+  const pinch = smoothstep(-.46, .17, offset.add(warp.mul(.53))).mul(.36)
+  const gap = (uv: THREE.Node<'vec2'>) => {
+    const d = abs(sin(uv))
+    return min(d.x, d.y.add(pinch))
+  }
+  const surfaceGap = gap(joint)
   const buildColorNode = () => skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
@@ -321,7 +328,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.66)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
       baseRough.assign(mix(baseRough, float(0.19), wetW))
     })
-    if (hot()) baseRough.assign(mix(baseRough, mix(float(.34), float(.125), polished), glassW))
+    if (hot()) {
+      const ledge = smoothstep(.58, .96, normalGeometry.y)
+      const gloss = mix(float(.37), float(.16), polished).add(ledge.mul(.26))
+      baseRough.assign(mix(baseRough, gloss, glassW))
+    }
     return baseRough
   })(), float(1))
   material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade))))
@@ -359,14 +370,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const facing = eye.dot(normalGeometry).clamp(0, 1)
         const ray = normalGeometry.mul(facing).sub(eye).div(facing.max(.28))
         const step = vec2(ray.dot(a), ray.dot(b)).mul(.052)
-        const gap = (uv: THREE.Node<'vec2'>) => {
-          const d = abs(sin(uv))
-          return min(d.x, d.y)
-        }
         const lip = surfaceGap
         const mid = gap(joint.add(step))
         const deep = gap(joint.add(step.mul(2)))
-        const field = hotZone
+        const field = hotZone.mul(smoothstep(-.68, -.13, facets))
         const width = gapWidth
         const opening = float(1).sub(smoothstep(width, width.add(.04), lip))
         const shaft = float(1).sub(smoothstep(.05, .18, mid))
