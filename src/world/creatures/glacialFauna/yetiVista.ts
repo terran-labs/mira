@@ -4,6 +4,7 @@
  * Pure deterministic math on the generated terrain and world-scoped defaults only: never reads
  * client graphics settings, so every player in a room settles the family in the exact same meadow.
  */
+import type { SliceStep } from '../../../core/sliced'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { spaceBaseTop } from '../../architecture/baseFootprint'
 import { curveParam } from '../../curveParam'
@@ -145,19 +146,7 @@ export function curvedSightline(
   return { dist, targetDeg, skylineDeg, marginDeg: targetDeg - skylineDeg }
 }
 
-/** Evaluate whether `(x, z)` offers an open snowy meadow framed by mountains and a distant space base. */
-export function evaluateMeadowVista(
-  data: TerrainData,
-  land: (x: number, z: number) => number,
-  x: number,
-  z: number,
-  phases: GlacialFieldPhases = glacialFieldPhases(data.seed),
-): MeadowVista {
-  const { size } = data
-  const h = land(x, z)
-  const bend = worldCurveBend(size)
-  const eyeY = h + 2.5
-
+function meadowGround(land: (x: number, z: number) => number, x: number, z: number, h = land(x, z)) {
   let flat = 0, total = 0, nearRise45 = 0, nearWall75 = 0, dry28 = 0
   for (let k = 0; k < SECTORS; k++) {
     const ca = SECTOR_COS[k], sa = SECTOR_SIN[k]
@@ -175,6 +164,22 @@ export function evaluateMeadowVista(
     if (dy75 > nearWall75) nearWall75 = dy75
   }
   const openness = dry28 < 10 ? (flat / total) * 0.5 : flat / total
+  return { h, openness, nearRise45, nearWall75 }
+}
+
+/** Evaluate whether `(x, z)` offers an open snowy meadow framed by mountains and a distant space base. */
+export function evaluateMeadowVista(
+  data: TerrainData,
+  land: (x: number, z: number) => number,
+  x: number,
+  z: number,
+  phases: GlacialFieldPhases = glacialFieldPhases(data.seed),
+  ground = meadowGround(land, x, z),
+): MeadowVista {
+  const { size } = data
+  const { h, openness, nearRise45, nearWall75 } = ground
+  const bend = worldCurveBend(size)
+  const eyeY = h + 2.5
 
   const snow = (
     sampleGlacialField(x, z, size, phases) * 2
@@ -273,7 +278,7 @@ export interface VistaSiteCandidate {
  * Collect and score open-meadow Glacial Yeti home candidates across the planet and around any
  * Glacial space bases, enforcing generous clearance from launch ramps, architectures, and monuments.
  */
-export function collectYetiMeadowCandidates(
+export function* yetiMeadowSteps(
   data: TerrainData,
   land: (x: number, z: number) => number,
   roadDist: (x: number, z: number) => number,
@@ -281,7 +286,7 @@ export function collectYetiMeadowCandidates(
   seed: number,
   trunks?: ReturnType<typeof plantClearance>,
   free?: (x: number, z: number, radius: number) => boolean,
-): VistaSiteCandidate[] {
+): Generator<SliceStep, VistaSiteCandidate[]> {
   const { size } = data, half = size / 2
   const phases = glacialFieldPhases(data.seed)
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
@@ -292,18 +297,21 @@ export function collectYetiMeadowCandidates(
     const h = land(wx, wz)
     if (!(h > SEA_LEVEL + 3.5)) return
     if (!yetiStructuresClear(data, wx, wz)) return
-    const vista = evaluateMeadowVista(data, land, wx, wz, phases)
-    if (vista.openness < 0.78 || vista.nearRise45 > 12) return
+    // Reject enclosed ground before surveying the distant skyline.
+    const ground = meadowGround(land, wx, wz, h)
+    if (ground.openness < 0.78 || ground.nearRise45 > 12) return
+    const vista = evaluateMeadowVista(data, land, wx, wz, phases, ground)
     // Prefer open treeless snowy meadows with actual < 7 deg flat camp aprons clear of rocks/obstacles
     // so both the camp clearing (radius 11 m + 14.5 m obstacle apron) and the 10-walker round fit cleanly.
     let clearingScore = 0
     {
       let openSpots = 0
-      for (let dx = -30; dx <= 30; dx += 15) {
-        for (let dz = -30; dz <= 30; dz += 15) {
+      // Eight clear spots already earn the full bonus.
+      for (let dx = -30; dx <= 30 && openSpots < 8; dx += 15) {
+        for (let dz = -30; dz <= 30 && openSpots < 8; dz += 15) {
           if (dx * dx + dz * dz > 34 * 34) continue
           const sx = wx + dx, sz = wz + dz
-          const sh = land(sx, sz)
+          const sh = dx || dz ? land(sx, sz) : h
           if (!(sh > SEA_LEVEL + 1.2)) continue
           const gx = 2 * Math.max(Math.abs(land(sx + 0.5, sz) - sh), Math.abs(land(sx - 0.5, sz) - sh))
           const gz = 2 * Math.max(Math.abs(land(sx, sz + 0.5) - sh), Math.abs(land(sx, sz - 0.5) - sh))
@@ -336,6 +344,7 @@ export function collectYetiMeadowCandidates(
     for (const r of RING_RADII) {
       if (r < minR) continue
       for (let k = 0; k < RING_STEPS; k++) {
+        if (k % 16 === 0) yield
         const a = (k / RING_STEPS) * Math.PI * 2
         consider(b.x + Math.cos(a) * r, b.z + Math.sin(a) * r, luck(idx++, 11))
       }
@@ -347,6 +356,7 @@ export function collectYetiMeadowCandidates(
   for (let j = 0; j < cells; j++) {
     for (let i = 0; i < cells; i++) {
       const k = j * cells + i
+      if (k % 32 === 0) yield
       const x = -half + (i + 0.2 + 0.6 * luck(k, 12)) * patch
       const z = -half + (j + 0.2 + 0.6 * luck(k, 13)) * patch
       consider(x, z, luck(k, 14))
