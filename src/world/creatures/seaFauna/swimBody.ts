@@ -115,6 +115,10 @@ function section(rows: number[][], at: number) {
 }
 
 type Detail = [around: number, steps: number, spans: number]
+interface Flex {
+  bone: THREE.Group
+  weight: (x: number, y: number, z: number) => number
+}
 interface SwimOptions {
   /** Broad coat tones when the patterned skin is out of range. */
   farPaint?: Paint
@@ -131,7 +135,9 @@ interface SwimOptions {
   contour?: (p: THREE.Vector3, top: number, side: number, level: number) => void
   detail?: [Detail, Detail, Detail]
   /** Local movement within the continuous surface, such as a beluga's melon. */
-  flex?: { bone: THREE.Group, weight: (x: number, y: number, z: number) => number }
+  flex?: Flex | Flex[]
+  /** Spend fewer rings between landmarks. Always keep the poles and every fin root. */
+  keepRow?: (level: number, row: number, steps: number) => boolean
 }
 
 export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Paint, fins: Fin[], options: SwimOptions = {}) {
@@ -144,7 +150,8 @@ export function* swimBodySteps(ctx: Coat, body: Swimmer, profile: Section[], pai
   const detail: Detail[] = options.detail ?? [ctx.mobile ? [24,2,8] : [32,3,11], [20,1,7], [12,1,4]]
   const { root } = body
   const bones = [...body.spine]
-  if (options.flex) bones.push(options.flex.bone)
+  const flex = !options.flex ? [] : Array.isArray(options.flex) ? options.flex : [options.flex]
+  for (const part of flex) bones.push(part.bone)
   for (const fin of fins) if (fin.arm && fin.tip) bones.push(fin.arm, fin.tip)
   function* build(around: number, steps: number, spans: number, level: number): Generator<SliceStep, THREE.BufferGeometry> {
     const coat = level === 2 && options.farPaint ? options.farPaint : paint
@@ -160,10 +167,13 @@ export function* swimBodySteps(ctx: Coat, body: Swimmer, profile: Section[], pai
         if (wing < 1) along(body, x, 1 - wing, shares)
         shares.set(fin.arm, wing * (1 - tip))
         shares.set(fin.tip, wing * tip)
-      } else if (options.flex && !fin) {
-        const weight = options.flex.weight(x,y,z)
-        if (weight > 0) shares.set(options.flex.bone,weight)
-        if (weight < 1) along(body,x,1-weight,shares)
+      } else if (flex.length && !fin) {
+        let left = 1
+        for (const part of flex) {
+          const weight = Math.min(left, part.weight(x,y,z))
+          if (weight > 0) { shares.set(part.bone, weight); left -= weight }
+        }
+        if (left > 0) along(body,x,left,shares)
       } else along(body, x, 1, shares)
       grip(shares, bones, slots, weights)
       return id
@@ -215,12 +225,16 @@ export function* swimBodySteps(ctx: Coat, body: Swimmer, profile: Section[], pai
       return { fin, low: centre-radius, high: centre+radius, start: fin.from*steps, end: fin.to*steps }
     })
     const quad = (a: number,b: number,c: number,d: number) => indices.push(a,b,c, a,c,d)
+    let previous = 0
     for (let i = 0; i < count; i++) {
       if (i % 4 === 0) yield
+      if (options.keepRow && i+1 < count && !options.keepRow(level,i+1,steps)
+        && !holes.some(h => i+1 >= h.start && i+1 <= h.end)) continue
       for (let j = 0; j < around; j++) {
         if (holes.some(h => i >= h.start && i < h.end && wrap(j - h.low) < h.high - h.low)) continue
-        quad(vertex(i,j),vertex(i,j+1),vertex(i+1,j+1),vertex(i+1,j))
+        quad(vertex(previous,j),vertex(previous,j+1),vertex(i+1,j+1),vertex(i+1,j))
       }
+      previous = i+1
     }
     for (const i of [0,count]) {
       const [x,y] = rows[i], pole = point(x,y,0,coat(p.set(x,y,0),0,0,i/count))
