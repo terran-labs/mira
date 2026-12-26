@@ -16,7 +16,7 @@
  * joining a room that already runs changes nothing: the hour is the room's.
  */
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
-import { MEET, MEET_ANIMALS, meetAnimal } from './creatures/meet'
+import { directMeet, MEET, MEET_LINKS, meetAnimal } from './meetLinks'
 import { drain, runSliced, type SliceStep } from '../core/sliced'
 import { currentHour, dayNow } from './sky/dayCycle'
 import { hourWhere } from './sky/hourWhere'
@@ -65,6 +65,8 @@ export interface LinkWorld {
 export interface LinkStart {
   /** The link names a start of its own. */
   readonly asks: boolean
+  /** A vehicle invitation enters without opening a lobby card. */
+  readonly direct?: ReturnType<typeof directMeet>
   /** The planet whose card the lobby opens by itself. Undefined for a link that names a room or a world of its own, or no animal of its planet. */
   readonly card?: RecipeId
   /**
@@ -98,27 +100,28 @@ const whom = (others: LinkWorld['others'] = []): string => others.map(one => `${
 
 /** Read the link once. `reloaded`: this page is a reload, and not a visit that has just opened the link. `log` is the console. */
 export function readLinkStart(query: URLSearchParams, log: (line: string) => void = line => console.info(line), reloaded = false): LinkStart {
-  const raw = query.get('meet'), animal = meetAnimal(raw), asked = linkHour(query.get('time'))
-  if (raw && !animal) log(`[meet] "${raw}" is not an animal this link knows (${MEET_ANIMALS.join(', ')}); starting at the pad`)
+  const raw = query.get('meet'), direct = directMeet(query), animal = meetAnimal(raw), asked = linkHour(query.get('time'))
+  const destination = direct?.vehicle ?? animal
+  if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
   let taken = false, restored = false, used = false
   // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
   const own = ['room', 'seed', 'world'].some(key => query.has(key)), its = animal && MEET[animal]
-  const planet = own || !its ? undefined : cleanRecipeId(query.get('planet')?.trim().toLowerCase()) ?? its.planet
-  const card = its && planet === its.planet ? planet : undefined
+  const planet = direct?.planet ?? (own || !its ? undefined : cleanRecipeId(query.get('planet')?.trim().toLowerCase()) ?? its.planet)
+  const card = direct?.planet ?? (its && planet === its.planet ? planet : undefined)
   /** Null: no room for one more. Undefined: the pad, or the start as it is. */
   type Found = { start: MeetStart | null | undefined }
   /** One question to the world, a view at a time where it can. */
   const ask = function* ({ terrain, aspect, others, mine }: LinkWorld, slot: number | undefined): Generator<SliceStep, ReturnType<NonNullable<Terrain['meetStart']>>> {
-    const steps = terrain.meetSteps?.(animal!, aspect, others, slot, mine)
-    if (!steps) return terrain.meetStart?.(animal!, aspect, others, slot, mine)
+    const steps = terrain.meetSteps?.(destination!, aspect, others, slot, mine)
+    if (!steps) return terrain.meetStart?.(destination!, aspect, others, slot, mine)
     for (;;) { const step = steps.next(); if (step.done) return step.value; yield step.value }
   }
   const taking = function* (world: LinkWorld): Generator<SliceStep, Found | undefined> {
     const { terrain, opens, setHour, planet: at, slot } = world
-    if (planet !== undefined && at !== undefined && at !== planet) { log(`[meet] the link's ${animal} is on another planet; starting at the pad`); return undefined }
+    if (planet !== undefined && at !== undefined && at !== planet) { log(`[meet] the link's ${destination} is on another planet; starting at the pad`); return undefined }
     // Where it is depends on nobody's number: the visitor's own place is looked for once, when the hour is set.
     let start = yield* ask(world, opens ? undefined : slot)
-    if (!start) { log(`[meet] no ${animal} lives in this world; starting at the pad`); return { start: undefined } }
+    if (!start) { log(`[meet] no start for ${destination} in this world; starting at the pad`); return { start: undefined } }
     let light = 'the hour is left alone, this room was already running'
     if (opens) {
       const hour = asked ?? start.hour ?? LINK_HOUR
@@ -130,7 +133,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       }
       light = `it is ${hour.toFixed(1)} by the sun there`
     }
-    const a = start.animal, where = `${animal} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}`
+    const a = start.animal, where = `${destination} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}`
     if (!start.position) { log(`[meet] ${where}; nowhere within reach of it to start; starting at the pad; ${light}`); return { start: undefined } }
     log(`[meet] ${where}; starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}; ${light}`)
     return { start: start as MeetStart }
@@ -150,7 +153,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   /** Nobody asks for it any more: it goes no further, and sets no hour in a room they may be in by then. */
   const drop = (look: Look | undefined): void => { look?.job.return?.() }
   const begin = (kind: Kind, world: LinkWorld): Look | undefined => {
-    if (animal === undefined || (kind === 'take' ? taken : !used)) return undefined
+    if (destination === undefined || (kind === 'take' ? taken : !used)) return undefined
     const steps = kind === 'take' ? taking(world) : asking(world)
     const look: Omit<Look, 'job'> = { kind, others: world.others, since: performance.now() }
     return Object.assign(look, { job: (function* () { look.found = yield* steps })() })
@@ -165,12 +168,12 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     return look?.found
   }
   return {
-    asks: animal !== undefined,
-    card,
-    says: on => card !== undefined && on === card && !taken ? `${its!.lives} here.` : undefined,
+    asks: destination !== undefined,
+    direct, card,
+    says: on => its && on === card && !taken ? `${its.lives} here.` : undefined,
     orSaved: saved => {
       // Restored already, the later of the two arrival paths asks again and is told the same.
-      if (animal !== undefined && !restored && (taken || !reloaded)) return false
+      if (destination !== undefined && !restored && (taken || !reloaded)) return false
       const back = saved()
       // Spent: a later arrival of this visit never takes the player from where they are to the animal.
       if (back) restored = taken = true
