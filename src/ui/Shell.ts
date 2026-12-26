@@ -1,6 +1,7 @@
 import { postAAMode, postTaauPreset, postTemporal } from "../fx/post/params"
 import { localHourOr } from "../world/sky/localHour"
 import { cameraMediumFor } from "../world/water/underwater"
+import { activeWhaleSharks } from "../world/water/whaleSharks/active"
 import { onRescue } from "../core/rescueLog"
 import { composeBugshot, bugshotSections } from "./bugshot"
 import { formatInt } from './formatNumber'
@@ -5780,11 +5781,11 @@ export class Shell implements System {
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
     nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; wedged: boolean; liftOff: boolean; toFly: boolean; jetIntro: boolean
-    subMode: 'dive' | 'sub' | null
+    subMode: 'dive' | 'sub' | null; whaleSharkInvite: boolean
   } = {
     init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
     nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, sunk: null, wedged: false, liftOff: false, toFly: false, jetIntro: false,
-    subMode: null,
+    subMode: null, whaleSharkInvite: false,
   }
   private learnedCount = 0
   private wasMaterializing = false
@@ -5821,16 +5822,17 @@ export class Shell implements System {
     const liftOff = this.liftOffUntil > 0
     const toFly = this.telemetry.speed < 8 && this.telemetry.altitude < 12
     const jetIntro = jetTouch && this.jetIntro.pending(dt, !this.inspector.open)
+    const whaleSharkInvite = Boolean(on && !this.menuVisible && !grappleAttached && activeWhaleSharks?.inviteActive)
     const c = this.helpStateCache
     if (
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
       c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
-      c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode
+      c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode || c.whaleSharkInvite !== whaleSharkInvite
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
       c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
       c.sunk = sunk; c.wedged = wedged; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
-      c.subMode = subMode
+      c.subMode = subMode; c.whaleSharkInvite = whaleSharkInvite
       this.learnedCount = performed.size
       this.cachedHelpEntries = helpEntries({ ...c, performed })
     }

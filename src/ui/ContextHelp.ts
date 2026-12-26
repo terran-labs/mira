@@ -70,6 +70,8 @@ export interface HelpState {
   readonly tipsDisabled?: boolean
   readonly toFly?: boolean
   readonly subMode?: 'dive' | 'sub' | null
+  /** True while a nearby whale shark has greeted the player and is inviting a grapple tow (#1150). */
+  readonly whaleSharkInvite?: boolean
 }
 
 /** E up and Q down, as Jet.ts JET_LIFT_KEYS (1) sets them; not imported, to keep the jet out of the HUD's bundle. */
@@ -92,6 +94,8 @@ const CAPS_ZORB = ['ZORB'] as const
 const CAPS_WINGS = ['WINGS'] as const
 const CAPS_U = ['U'] as const
 const CAPS_FLIP = ['FLIP'] as const
+const CAPS_G = ['G'] as const
+const CAPS_GRAPPLE = ['GRAPPLE'] as const
 
 /** The jet's keys on a keyboard, in order. Pull back (S) is nose up in flight (Input.poll: y is W minus S). */
 export const JET_KEYS: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
@@ -148,6 +152,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_WINGS : CAPS_SPACE, text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   else if (s.wedged) out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Rolls you clear' : 'Zorb rolls you clear', action: 'zorb' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_FLIP : CAPS_U, text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
+  if (s.whaleSharkInvite && !s.grappleAttached) out.push({ id: 'whale-shark-tow', kind: 'prompt', priority: 23, caps: s.touch ? CAPS_GRAPPLE : CAPS_G, text: 'Hook on for a tow' })
   if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {
     if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 31, caps: s.touch ? CAPS_ARROWS : CAPS_EQ, text: 'Surface / dive' })
     out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 32, caps: s.touch ? CAPS_MODE : CAPS_SP, text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
