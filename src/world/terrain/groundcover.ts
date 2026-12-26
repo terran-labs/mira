@@ -28,7 +28,6 @@
  */
 import { RUT_HALF_TRACK } from './ruts'
 import { plateClearings, singerClearings } from '../chime/sites'
-import { shapedGround } from '../architecture/baseFootprint'
 import { captureGroundCoverReach, effectiveGroundCoverGridN } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'

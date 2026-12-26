@@ -1023,12 +1023,12 @@ export function nearestCavern(data: TerrainData): number {
   return nearest
 }
 
-/** The same volume in pieces of about `sliceMs`. */
 /** Keep the enlarged Yeti hall's rendered and solid surfaces identical on the worker and the page. */
 export function nearVoxel(c: CavernPlacement): number {
   return c.yetiSanctuary ? 1.6 : 1
 }
 
+/** The same volume in pieces of about `sliceMs`. */
 export function* cavernVolumeSteps(data: TerrainData, c: CavernPlacement, voxel = 1, sliceMs = 8): Generator<SliceStep, CavernVolume> {
   const stepper = createCavernVolumeStepper(data, c, voxel)
   for (;;) {
