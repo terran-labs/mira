@@ -55,7 +55,7 @@ import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } f
 import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { activeFloes } from '../../terrain/floes/mount'
 import type { FloePlan } from '../../terrain/floes/plan'
-import { BELUGA_CALF, belugaAt, planBelugaSteps, type BelugaHome } from './belugas'
+import { BELUGA_CALF, BELUGA_NOTICE, belugaAt, planBelugaSteps, type BelugaHome } from './belugas'
 import { BelugaRings } from './belugaRings'
 import { buildBeluga } from './models/beluga'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
@@ -86,6 +86,8 @@ export interface IceFaunaHandle {
   plan(): IcePlan
   /** Where the first penguin, seal or fox is at room time `t`, and where the narwhals next show themselves (`cast.ts`). */
   whereabouts(animal: string, t: number): Whereabouts | undefined
+  /** Open water and the bank facing the spyhop, where they fit. */
+  belugaHome(): Readonly<BelugaHome> | null
   /** Where and when the pod next crosses tusks, even outside the camera's draw range. */
   nextNarwhalMeeting(now: number): ReturnType<typeof nextNarwhalMeeting>
   /** Triangles in the batched animals at the near, middle and far levels. */
@@ -572,6 +574,16 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   // Search and the arrow need every member of the plan, even beyond the
   // horizon. The update already places them before culling. Only a query
   // before the first frame of a new plan needs to read the routes here.
+  // Map and pinned Search hits follow the adult watching the bank.
+  // Asking for her beyond the horizon must never advance the drawn pose.
+  const guideBody = newBody(), guidePose = newWhalePose()
+  const belugaMark = (): IceBody | undefined => {
+    current()
+    if (!family || !(faunaRange.value > 0)) return
+    const t = Number.isFinite(shown) ? shown : dayNow()
+    belugaAt(family, 0, t, guideBody, guidePose, worldPeople(), worldVehicles())
+    return guideBody
+  }
   const unregisterWildlife = registerWildlifeSource(visit => {
     if (!(faunaRange.value > 0)) return
     const p = current(), ready = placedPlan === p, t = Number.isFinite(shown) ? shown : dayNow()
@@ -595,6 +607,10 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       if (!ready) foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, t, a.body, a.pose)
       visit(a.body.x, a.body.y, a.body.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true, CURIOUS_RANGE)
     }
+    if (family) for (let m = 0; m < belugas.length; m++) {
+      belugaAt(family, m, t, guideBody, guidePose, worldPeople(), worldVehicles())
+      visit(guideBody.x, guideBody.y, guideBody.z, m === 2 ? 1.4 : 2.1, 5, 'belugas', 'a beluga', true, m === 0 ? BELUGA_NOTICE : 0, belugaMark)
+    }
     if (pod && leadsNow) for (let m = 0; m < pod.members.length; m++) {
       const a = narwhals[m]
       if (!ready) narwhalAt(pod, m, leadsNow, world, data.cell, t, a.body, a.pose)
@@ -603,6 +619,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   })
   // The seals on the minimap, where they were last drawn or, out of range, where the plan has them.
   const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'seal', groupId: 0x1ce }
+  const whiteWhale: WildlifeMark = { x: 0, z: 0, kind: 'beluga', groupId: 1298 }
   const markBody = newBody(), markPose = newSealPose()
   const unregisterMarks = registerWildlifeMarkSource(emit => {
     if (!(faunaRange.value > 0)) return
@@ -613,11 +630,14 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       else { sealAt(p.seals[i], i, world, t, markBody, markPose); mark.x = markBody.x; mark.z = markBody.z; mark.heading = markBody.yaw }
       emit(mark)
     }
+    const at = belugaMark()
+    if (at) { whiteWhale.x = at.x; whiteWhale.z = at.z; whiteWhale.heading = at.yaw; emit(whiteWhale) }
   })
 
   const handle: IceFaunaHandle = {
     update,
     plan: current,
+    belugaHome() { current(); return family },
     // The first of each kind, placed by the same pose functions that draw it, at any room time.
     whereabouts(animal, t) {
       const p = current(), body = newBody(), file = p.files[0]
@@ -646,7 +666,10 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         return { x, y, z, hx: Math.cos(yaw), hz: -Math.sin(yaw), keep: MEET_BIG, tall: SEAL_TALL * scale, long: SEAL_LONG * scale, about: () => ({ home: x, way }) }
       }
       if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
-      else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
+      else if (animal === 'beluga' && family) {
+        belugaAt(family, 0, t, body, newWhalePose(), worldPeople(), worldVehicles())
+        return { x: body.x, y: body.y, z: body.z, hx: family.nx, hz: family.nz, long: 4, tall: 1.3, within: BELUGA_NOTICE }
+      } else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
         // A pod shows itself when its two adults cross tusks at the far end of their loop, and when one comes up to breathe. So they
         // are met at the crossing when that is on or near in time, and at the next breath of any of the adults when it is not.
         // Nothing is moved: these are the plan's own places.

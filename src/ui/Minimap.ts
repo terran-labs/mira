@@ -490,6 +490,10 @@ export class Minimap {
     'M-1.6 -.5 Q-3.8 -2.8 -6.4 -4.8 Q-8.2 -6.2 -9.2 -8.4 M-4.4 -3.2 L-3.4 -6.8 M-6.4 -4.8 L-6.2 -8.8')
   private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
+  // Beluga lifting its rounded forehead to a bubble ring.
+  private readonly beluga = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-6 7 C-5 4 -6.8 1 -5.4 -3.4 C-4.1 -7.7 1.2 -7.6 2 -4.1 Q2.4 -2.9 3.7 -2.9 ' +
+    'Q5.2 -2.6 4.3 -1.2 Q3.3 .2 1.6 1.1 Q.2 2.3 .6 3.6 Q3.9 3 4.3 6 Q.9 5.1 .2 6.9Z')
   // A seal lounging on the ice, seen from the side: round head lifted, plump body, hind flippers (#863).
   private readonly seal = typeof Path2D === 'undefined' ? null : new Path2D(
     'M6.6 -2.4 A2.2 2 0 1 0 2.8 -1.2 Q1 -.4 -1.8 0 Q-5 .6 -6.4 2 L-8.4 1 L-7.8 3 L-8.6 4.6 L-6.2 3.6 Q-2 4.8 2.8 3.6 Q5.6 2.6 6.2 .2 Q7.2 -.8 6.6 -2.4Z')
@@ -1462,6 +1466,28 @@ export class Minimap {
         ctx.stroke(this.bearHead)
         ctx.fillStyle = '#e8b982'
         ctx.fill(this.bearHead)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'beluga') {
+      if (this.beluga) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = '#163753'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.beluga)
+        ctx.fillStyle = '#f6fcff'
+        ctx.fill(this.beluga)
+        ctx.fillStyle = '#163753'
+        ctx.beginPath()
+        ctx.arc(-1.6, -1.45, 1.05, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.beginPath()
+        ctx.arc(6, -6.5, 1.8, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.strokeStyle = '#adf9ff'
+        ctx.lineWidth = 1.1
+        ctx.stroke()
       }
       ctx.restore()
       return

@@ -1,10 +1,16 @@
 import { expect, it, afterEach } from 'vitest'
-import { Group, Object3D } from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { creatureFinds } from '../../src/world/guide/worldIndex'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { setSeaLeads } from '../../src/world/terrain/seaIce'
+import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { Group, Object3D, PerspectiveCamera, Scene } from 'three/webgpu'
 import { AcrossSurface, trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { BelugaRings } from '../../src/world/creatures/iceFauna/belugaRings'
 import { wrapDistance } from '../../shared/wrap'
-import { iceWorldOf } from '../../src/world/creatures/iceFauna'
+import { createIceFauna, iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { BELUGA_PERIOD, RING_TIMES, belugaAt, planBelugaSteps, planBelugas } from '../../src/world/creatures/iceFauna/belugas'
 import { narwhalAt, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
@@ -114,4 +120,45 @@ it('keeps the rings under the lead, behind the surface from the bank and in fron
     expect(top).toBeLessThan(0)
   } finally { rings.dispose() }
   for (const mesh of rings.meshes) expect(trackedAcrossWater().has(mesh)).toBe(false)
+})
+
+it('points the map and Search at the same beluga beyond the horizon and clears both with the lead', () => {
+  const seed = 526290
+  applyPlanet('ice', seed)
+  snapSeaLevel()
+  const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), keeper = new LeadKeeper()
+  keeper.sync(data, 1, true)
+  const leads = keeper.plan, camera = new PerspectiveCamera()
+  camera.position.y = 10000
+  const game = { scene: new Scene(), camera } as unknown as Game
+  const marks = () => {
+    const found: { x: number; z: number }[] = []
+    forEachWildlifeMark(m => { if (m.kind === 'beluga') found.push({ x: m.x, z: m.z }) })
+    return found
+  }
+  const results = () => creatureFinds([forEachWildlife], camera.position, data.size).filter(e => e.name === 'Beluga')
+  let clock = 1800000000
+  setDayClock(() => clock)
+  setSeaLeads(true, (x,z) => leadEdgeAt(leads,x,z), null, leads)
+  const fauna = createIceFauna({ data, game, sampler })
+  try {
+    for (const d of [0, 25, 55]) {
+      clock = 1800000000 + d
+      fauna.update(d)
+      const at = fauna.whereabouts('beluga', clock)!
+      expect(marks()).toEqual([{ x: at.x, z: at.z }])
+      const found = results()
+      expect(found).toHaveLength(1)
+      expect(found[0]).toMatchObject({ x: at.x, z: at.z })
+      expect(found[0].words).toContain('white whale')
+    }
+    setSeaLeads(false, () => Infinity, null)
+    expect(marks()).toHaveLength(0)
+    expect(results()).toHaveLength(0)
+    expect(fauna.whereabouts('beluga', clock)).toBeUndefined()
+  } finally {
+    fauna.dispose()
+    setSeaLeads(false, () => Infinity, null)
+    setDayClock(() => Date.now()/1000)
+  }
 })
