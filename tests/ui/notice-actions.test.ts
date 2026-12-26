@@ -37,7 +37,7 @@ it('renders both recovery controls with centered icons and stationary feedback b
   const css = styles[0].textContent!.replace(/\/\*[\s\S]*?\*\//g, '')
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
   const declarations = (selector: string) => rules.filter(([, list]) => list.split(',').some(s => s.trim() === selector))
-    .map(([, body]) => body).join(' ')
+    .map(([, , body]) => body).join(' ')
   const base = declarations('.mira-notice-action')
   expect(base).toMatch(/display:\s*inline-flex\b/)
   expect(base).toMatch(/align-items:\s*center\b/)

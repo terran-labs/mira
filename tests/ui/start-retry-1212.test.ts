@@ -29,7 +29,11 @@ function open(o: { store: Map<string, string> | null; answer: (url: string) => A
   const buttons: { textContent: string; click(): void }[] = []
   const element = () => {
     const pressed: (() => void)[] = []
-    return { textContent: '', type: '', className: '', focus() {}, addEventListener: (_: string, f: () => void) => { pressed.push(f) }, click: () => pressed.forEach(f => f()) }
+    return {
+      textContent: '', type: '', className: '', focus() {},
+      set innerHTML(markup: string) { this.textContent = markup.replace(/<[^>]*>/g, '') },
+      addEventListener: (_: string, f: () => void) => { pressed.push(f) }, click: () => pressed.forEach(f => f()),
+    }
   }
   const shell = { classList: { contains: (name: string) => name === 'is-playing' && Boolean(o.playing) } }
   let running = false
