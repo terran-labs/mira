@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GRUS, HIGH_ROCK, PBR_ROCK, TALUS } from './rockCover'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
-  Fn, If, Loop, cameraPosition, color, cos, dot, float, floor, int, inverseSqrt, max, min, mix, pow, renderGroup, select, sin, smoothstep, texture, uniform, vec2, vec3, vec4,
+  Fn, If, Loop, cameraPosition, color, cos, dot, float, floor, int, inverseSqrt, max, min, mix, pow, renderGroup, select, sin, smoothstep, step, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { onFieldSwitches } from '../../core/fieldSwitches'
@@ -440,6 +440,93 @@ export const HEX_TILING = {
   invStdCap: 1.45, // Keeps 3-way hex junctions crisp without dark/bright contrast overshoot
 } as const
 
+// --- Lean mobile banded stochastic anti-tiling (#1323 mobile-High optimization) ---
+// Zero-loop, zero-trig (cos/sin/inverseSqrt/pow-free) 2-tap max albedo + 1-tap dominant normal
+// anti-tiling for phones (`resolvedQualityProfile() === 'mobile'`). Uses an isotropic 2D value
+// noise + shared mid/broad scalar field to partition the meadow into C1-continuous organic bands,
+// each with a trig-free rational-circle 360-deg rotation and random UV offset, variance-preserving
+// polynomial contrast blending, and distance early-outs (>145 m normal, >200 m albedo).
+export const MOBILE_TILING = {
+  noiseScale: 0.28, // ~3.57 m organic cell size, incommensurate with turfUvScale (0.42)
+  noiseAmp: 8.0,
+  midAmp: 3.5,
+  broadAmp: 5.0,
+  deadband: 0.22, // Pure 1-tap core across ~45% of meadow; smooth C1 2-tap transition across ~55%
+  invStdQuad: 2.6274170000, // 1 + u*(1 + 2.627417*u) for u=w*(1-w): matches 1/sqrt(w^2+(1-w)^2) within 1.2%, 0 inverseSqrt
+  srgbLinA: 0.72, // c*c*(0.72 + 0.28*c) matches c^2.2 within 0.0003 at TURF_MEAN_LUMA with 0 pow()
+  srgbLinB: 0.28,
+  normFadeNear: 55,
+  normFadeFar: 145,
+  seamFadeHi: 0.50,
+  seamFadeLo: 0.18,
+} as const
+
+/** CPU mirror of the lean mobile 2D value noise + band field (#1323). */
+export function mobileBandFieldCpu(px: number, pz: number, mid: number, broad: number): number {
+  const fract = (x: number) => x - Math.floor(x)
+  const sx = px * MOBILE_TILING.noiseScale
+  const sz = pz * MOBILE_TILING.noiseScale
+  const ix = Math.floor(sx), iz = Math.floor(sz)
+  const fx = sx - ix, fz = sz - iz
+  const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz)
+  const base = ix * 0.1031 + iz * 0.11369
+  const hashQ = (v: number) => {
+    const q = fract(v)
+    return fract(q * (q + 33.33) * (q + q))
+  }
+  const h00 = hashQ(base)
+  const h10 = hashQ(base + 0.1031)
+  const h01 = hashQ(base + 0.11369)
+  const h11 = hashQ(base + 0.21679)
+  const vn = (h00 + (h10 - h00) * ux) + ((h01 + (h11 - h01) * ux) - (h00 + (h10 - h00) * ux)) * uz
+  return vn * MOBILE_TILING.noiseAmp + mid * MOBILE_TILING.midAmp + broad * MOBILE_TILING.broadAmp
+}
+
+/** CPU mirror of the trig-free rational-circle per-band transform [ox, oy, cos, sin] (#1323). */
+export function mobileBandTransformCpu(k: number): readonly [number, number, number, number] {
+  const fract = (x: number) => x - Math.floor(x)
+  const ks = k + 19.19
+  let p0 = fract(ks * 0.1031)
+  let p1 = fract(ks * 0.1030)
+  let p2 = fract(ks * 0.0973)
+  const d = p0 * (p1 + 33.33) + p1 * (p2 + 33.33) + p2 * (p0 + 33.33)
+  p0 += d
+  p1 += d
+  p2 += d
+  const ox = fract((p0 + p1) * p2)
+  const oy = fract((p0 + p2) * p1)
+  const h2 = fract((p1 + p2) * p0)
+  const t = h2 * 2 - 1
+  const t2 = t * t
+  const inv = (ox >= 0.5 ? 1 : -1) / (1 + t2)
+  return [ox, oy, (1 - t2) * inv, 2 * t * inv]
+}
+
+/** CPU mirror of lean mobile band weights and C0-continuous normal seam attenuation (#1323). */
+export function mobileBandWeightsCpu(band: number): {
+  kDom: number
+  kSec: number
+  wSec: number
+  invStd: number
+  seamMask: number
+} {
+  const smoothstep = (e0: number, e1: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)))
+    return t * t * (3 - 2 * t)
+  }
+  const bi = Math.floor(band)
+  const bf = band - bi
+  const bw = smoothstep(MOBILE_TILING.deadband, 1 - MOBILE_TILING.deadband, bf)
+  const hiDom = bw >= 0.5
+  const kDom = hiDom ? bi + 1 : bi
+  const kSec = hiDom ? bi : bi + 1
+  const wSec = hiDom ? 1 - bw : bw
+  const u = wSec * (1 - wSec)
+  const invStd = 1 + u * (1 + u * MOBILE_TILING.invStdQuad)
+  const seamMask = smoothstep(MOBILE_TILING.seamFadeHi, MOBILE_TILING.seamFadeLo, wSec)
+  return { kDom, kSec, wSec, invStd, seamMask }
+}
+
 /** CPU mirror of the GPU trig-free hash for anti-tiling invariant tests (#1323). */
 export function hexHash32Cpu(vx: number, vy: number): readonly [number, number, number] {
   const fract = (x: number) => x - Math.floor(x)
@@ -533,6 +620,43 @@ const hexPickViFn = Fn(([sb, idx]: [GroundNode, GroundNode]) => {
   const step1 = select(sb.z.greaterThanEqual(sb.w), vec2(1, 0), vec2(0, 1))
   return sb.xy.add(select(idx.equal(0), vec2(0, 0), select(idx.equal(1), step1, vec2(1, 1))))
 }, { sb: 'vec4', idx: 'int', return: 'vec2' })
+
+/** Vectorized 4-corner trig-free 2D value noise + branchless band weights (kDom, kSec, wSec) (#1323). */
+const mobileBandFn = Fn(([xz, midIn, broadIn]: [GroundNode, GroundNode, GroundNode]) => {
+  const p = xz.mul(MOBILE_TILING.noiseScale)
+  const i = vec2(floor(p)).toVar()
+  const f = p.sub(i).toVar()
+  const u = f.mul(f).mul(vec2(3).sub(f.mul(2))).toVar()
+  const base = i.x.mul(0.1031).add(i.y.mul(0.11369))
+  const q = vec4(base, base.add(0.1031), base.add(0.11369), base.add(0.21679)).fract().toVar()
+  const h = q.mul(q.add(33.33)).mul(q.add(q)).fract()
+  const vn = mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y)
+  const band = vn.mul(MOBILE_TILING.noiseAmp).add(midIn.mul(MOBILE_TILING.midAmp)).add(broadIn.mul(MOBILE_TILING.broadAmp)).toVar()
+  const bi = floor(band).toVar()
+  const bw = smoothstep(MOBILE_TILING.deadband, 1 - MOBILE_TILING.deadband, band.sub(bi)).toVar()
+  const hi = step(0.5, bw).toVar()
+  return vec3(bi.add(hi), bi.add(float(1).sub(hi)), mix(bw, float(1).sub(bw), hi))
+}, { xz: 'vec2', midIn: 'float', broadIn: 'float', return: 'vec3' })
+
+/** Trig-free per-band random UV offset (xy) + exact unit-circle 360-deg rotation (zw = cos, sin) (#1323). */
+const mobileBandTransformFn = Fn(([k]: [GroundNode]) => {
+  const ks = k.add(19.19)
+  const p3 = vec3(ks).mul(vec3(0.1031, 0.1030, 0.0973)).fract().toVar()
+  p3.addAssign(dot(p3, vec3(p3.y, p3.z, p3.x).add(33.33)))
+  const h = vec3(p3.x.add(p3.y).mul(p3.z), p3.x.add(p3.z).mul(p3.y), p3.y.add(p3.z).mul(p3.x)).fract().toVar()
+  const t = h.z.mul(2).sub(1).toVar()
+  const t2 = t.mul(t).toVar()
+  const inv = step(0.5, h.x).mul(2).sub(1).div(t2.add(1)).toVar()
+  return vec4(h.x, h.y, float(1).sub(t2).mul(inv), t.mul(2).mul(inv))
+}, { k: 'float', return: 'vec4' })
+
+/** Fast mobile turf linear luminance without pow()/exp2()/log2() transcendentals (#1323). */
+const turfLumaFastFn = Fn(([s]: [GroundNode]) =>
+  luma(s.mul(s).mul(vec3(MOBILE_TILING.srgbLinA).add(s.mul(MOBILE_TILING.srgbLinB)))),
+{ s: 'vec3', return: 'float' })
+
+const sampleTurfLumaFast = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, dy: GroundNode) =>
+  turfLumaFastFn(packNode.sample(uv).depth(int(LAYER_TURF_ALBEDO)).grad(dx, dy).xyz)
 
 function alpineTurf(
   turfLuma: GroundNode, y: GroundNode, top: GroundNode, hollow: GroundNode,
@@ -708,18 +832,48 @@ export function pbrAlpineSurface(
   const bankPebble = smoothstep(0.12, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5)))
     .mul(float(0.26).add(slope.mul(1.3)).add(float(1).sub(smoothstep(0.0, 2.2, yW)).mul(0.45))).clamp(0, 0.72).toVar()
 
+  const mobile = resolvedQualityProfile() === 'mobile'
   const cellToUv = float(HEX_TILING.turfUvScale / HEX_TILING.turfLatticeScale)
   const cellToMicro = float(HEX_TILING.turfMicroScale / HEX_TILING.turfLatticeScale)
 
   const colMask = Fn(() => {
     const outCol = vec3(0.12, 0.19, 0.09).toVar()
 
-    // 1. Layer 3 (+ close Layer 2 pebble grit on rich tiers): stochastic hex-tiled turf (#1323)
-    // with per-hex random offset + rotation, exact rotated analytic gradients, and variance-
+    // 1. Layer 3 (+ close Layer 2 pebble grit on rich tiers): stochastic anti-tiled turf (#1323)
+    // with per-patch random offset + rotation, exact rotated analytic gradients, and variance-
     // preserving luma blending around TURF_MEAN_LUMA. Skipped on pure cliff rock (rockMask >= 0.995).
     const turfLuma = float(TURF_MEAN_LUMA).toVar()
     if (meanTone) {
       turfLuma.assign(luma(albedo(packNode, xz.mul(HEX_TILING.turfUvScale).add(warp2.mul(0.28)), vec2(0), vec2(0), int(LAYER_TURF_ALBEDO))))
+    } else if (mobile) {
+      // Lean mobile path: zero-loop, trig-free 2-tap max albedo (1 tap on ~45% pure band cores,
+      // 0 taps past turfGrainFar) so Pixel 11 Pro High stays lean while breaking grass tiling.
+      If(rockMask.lessThan(0.995), () => {
+        const lumaRaw = float(TURF_MEAN_LUMA).toVar()
+        const grainGone = camD.sub(float(turfGrainU.x)).mul(float(turfGrainU.y)).clamp(0, 1).toVar()
+        If(grainGone.lessThan(0.99), () => {
+          const grainSpread = grainGone.mul(grainGone).mul(TURF_FAR_SPREAD).add(1).toVar()
+          const baseUv = xz.mul(HEX_TILING.turfUvScale).toVar()
+          const dux = dxzX.mul(HEX_TILING.turfUvScale).mul(grainSpread).toVar()
+          const duy = dxzY.mul(HEX_TILING.turfUvScale).mul(grainSpread).toVar()
+          const mb = mobileBandFn(xz, float(mid), float(broad)).toVar()
+          const trDom = mobileBandTransformFn(mb.x).toVar()
+          const uvDom = rot2Fn(baseUv, trDom.zw).add(trDom.xy)
+          const lDom = sampleTurfLumaFast(packNode, uvDom, rot2Fn(dux, trDom.zw), rot2Fn(duy, trDom.zw)).toVar()
+          const wSec = mb.z
+          If(wSec.greaterThan(0.001), () => {
+            const trSec = mobileBandTransformFn(mb.y).toVar()
+            const uvSec = rot2Fn(baseUv, trSec.zw).add(trSec.xy)
+            const lSec = sampleTurfLumaFast(packNode, uvSec, rot2Fn(dux, trSec.zw), rot2Fn(duy, trSec.zw))
+            const blended = mix(lDom, lSec, wSec)
+            const u = wSec.mul(float(1).sub(wSec)).toVar()
+            const invStd = float(1).add(u.mul(u.mul(MOBILE_TILING.invStdQuad).add(1)))
+            lDom.assign(float(TURF_MEAN_LUMA).add(blended.sub(TURF_MEAN_LUMA).mul(invStd)))
+          })
+          lumaRaw.assign(mix(lDom, float(TURF_MEAN_LUMA), smoothstep(0.85, 0.99, grainGone)).clamp(0.002, 0.95))
+        })
+        turfLuma.assign(lumaRaw.mul(float(1).add(float(mid).mul(0.12)).add(float(broad).mul(0.08))).clamp(0.002, 0.95))
+      })
     } else {
       If(rockMask.lessThan(0.995), () => {
         const grainGone = camD.sub(float(turfGrainU.x)).mul(float(turfGrainU.y)).clamp(0, 1)
@@ -901,22 +1055,40 @@ export function pbrAlpineSurface(
     // so the normals pre-pass skips albedo taps completely while matching every hex rotation.
     const outNorm = vec3(0).toVar()
     const outRough = float(0.9).toVar()
-    If(rockMask.lessThan(0.995), () => {
-      const grainGone = camD.sub(float(turfGrainU.x)).mul(float(turfGrainU.y)).clamp(0, 1)
-      const normSpread = grainGone.mul(grainGone).mul(24).add(1).toVar()
-      const microFade = rich ? closeGroundFade.mul(float(1).sub(smoothstep(0.82, 0.95, rockMask))).toVar() : float(0)
-      const sb = hexSkewBaseFn(xz, vec2(float(mid), float(broad))).toVar()
-      const hw = hexBaryWeightsFn(sb.zw).toVar()
-      const baseUv = xz.mul(HEX_TILING.turfUvScale).toVar()
-      const dux = dxzX.mul(HEX_TILING.turfUvScale).mul(normSpread).toVar()
-      const duy = dxzY.mul(HEX_TILING.turfUvScale).mul(normSpread).toVar()
-      const nrAcc = vec3(0).toVar()
-      Loop({ start: 0, end: 3, type: 'int', condition: '<', name: 'hexNrm' } as never, (inputs: unknown) => {
-        const { hexNrm } = inputs as { hexNrm: GroundNode }
-        const wi = select(hexNrm.equal(0), hw.x, select(hexNrm.equal(1), hw.y, hw.z)).toVar()
-        If(wi.greaterThan(0), () => {
-          const vi = hexPickViFn(sb, hexNrm).toVar()
-          const tr = hexVertexTransformFn(vi).toVar()
+    if (mobile) {
+      const mobileNormFade = float(1).sub(smoothstep(MOBILE_TILING.normFadeNear, MOBILE_TILING.normFadeFar, camD)).toVar()
+      If(rockMask.lessThan(0.995).and(mobileNormFade.greaterThan(0.01)), () => {
+        const grainGone = camD.sub(float(turfGrainU.x)).mul(float(turfGrainU.y)).clamp(0, 1)
+        const normSpread = grainGone.mul(grainGone).mul(24).add(1).toVar()
+        const mb = mobileBandFn(xz, float(mid), float(broad)).toVar()
+        const trDom = mobileBandTransformFn(mb.x).toVar()
+        const uvDom = rot2Fn(xz.mul(HEX_TILING.turfUvScale), trDom.zw).add(trDom.xy)
+        const dux = dxzX.mul(HEX_TILING.turfUvScale).mul(normSpread)
+        const duy = dxzY.mul(HEX_TILING.turfUvScale).mul(normSpread)
+        const nr = sampleNormRoughGrad(packNode, uvDom, rot2Fn(dux, trDom.zw), rot2Fn(duy, trDom.zw), int(LAYER_TURF_NORM)).toVar()
+        const nDom = rot2T(nr.xy.mul(2).sub(1), trDom.z, trDom.w)
+        const seamMask = smoothstep(MOBILE_TILING.seamFadeHi, MOBILE_TILING.seamFadeLo, mb.z)
+        const normWeight = mobileNormFade.mul(seamMask).toVar()
+        outNorm.assign(vec3(nDom.x, 0, nDom.y).mul(1.25).mul(normWeight))
+        outRough.assign(mix(float(0.9), float(nr.z).clamp(0.80, 0.96), normWeight))
+      })
+    } else {
+      If(rockMask.lessThan(0.995), () => {
+        const grainGone = camD.sub(float(turfGrainU.x)).mul(float(turfGrainU.y)).clamp(0, 1)
+        const normSpread = grainGone.mul(grainGone).mul(24).add(1).toVar()
+        const microFade = rich ? closeGroundFade.mul(float(1).sub(smoothstep(0.82, 0.95, rockMask))).toVar() : float(0)
+        const sb = hexSkewBaseFn(xz, vec2(float(mid), float(broad))).toVar()
+        const hw = hexBaryWeightsFn(sb.zw).toVar()
+        const baseUv = xz.mul(HEX_TILING.turfUvScale).toVar()
+        const dux = dxzX.mul(HEX_TILING.turfUvScale).mul(normSpread).toVar()
+        const duy = dxzY.mul(HEX_TILING.turfUvScale).mul(normSpread).toVar()
+        const nrAcc = vec3(0).toVar()
+        Loop({ start: 0, end: 3, type: 'int', condition: '<', name: 'hexNrm' } as never, (inputs: unknown) => {
+          const { hexNrm } = inputs as { hexNrm: GroundNode }
+          const wi = select(hexNrm.equal(0), hw.x, select(hexNrm.equal(1), hw.y, hw.z)).toVar()
+          If(wi.greaterThan(0), () => {
+            const vi = hexPickViFn(sb, hexNrm).toVar()
+            const tr = hexVertexTransformFn(vi).toVar()
             const uvR = hexRotUvFn(vi, baseUv, tr, cellToUv)
             const nr = sampleNormRoughGrad(packNode, uvR, rot2Fn(dux, tr.zw), rot2Fn(duy, tr.zw), int(LAYER_TURF_NORM)).toVar()
             const nBase = rot2T(nr.xy.mul(2).sub(1), tr.z, tr.w)
@@ -935,11 +1107,12 @@ export function pbrAlpineSurface(
             } else {
               nrAcc.addAssign(vec3(nBase.x, nBase.y, rBase).mul(wi))
             }
+          })
         })
+        outNorm.assign(vec3(nrAcc.x.mul(hw.w), 0, nrAcc.y.mul(hw.w)).mul(1.25).mul(detailFade))
+        outRough.assign(nrAcc.z.clamp(0.80, 0.96))
       })
-      outNorm.assign(vec3(nrAcc.x.mul(hw.w), 0, nrAcc.y.mul(hw.w)).mul(1.25).mul(detailFade))
-      outRough.assign(nrAcc.z.clamp(0.80, 0.96))
-    })
+    }
 
     if (rich) {
       If(closeGroundFade.mul(bankPebble).greaterThan(0.01).and(rockMask.lessThan(0.95)), () => {
