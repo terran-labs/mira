@@ -459,7 +459,8 @@ export function crossingFixture(data: TerrainData, base: CavernPlacement, floor:
     ...base, x, z, y: floor, exitY: floor, dirX, dirZ, length, bend: 0,
     portal: 3, exitPortal: length - 5.5, apron: 10, exitApron: 10,
     centreX: cx, centreZ: cz, clearRadius: length / 2 + 12,
-    seed: (base.seed ^ 0x5a5a5a) >>> 0, branches: undefined, hasCrystals: false, chamberS: length,
+    seed: (base.seed ^ 0x5a5a5a) >>> 0, branches: undefined, loops: undefined, subBranches: undefined, chambers: undefined,
+    mineralPool: undefined, skylights: undefined, hasCrystals: false, chamberS: length,
   }
   return out
 }

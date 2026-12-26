@@ -243,7 +243,7 @@ describe('cavern interior wonders (#805 Track B)', () => {
           expect(o.userData.easterEggMotif).toBeUndefined()
         }
       })
-      expect(built[0].drawCalls).toBeLessThanOrEqual(1)
+      expect(built[0].drawCalls).toBe(1 + Number(!!c0.mineralPool))
 
       caverns.dispose()
       expect(caverns.wonderMeshes()).toHaveLength(0)

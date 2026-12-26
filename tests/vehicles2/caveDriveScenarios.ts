@@ -19,7 +19,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { createTerrainColliders } from '../../src/world/terrain/collider'
 import { type CavernPlacement, centreline, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
@@ -121,11 +121,11 @@ export function terrainMouths(planet: string, seed: number): { mouths: Mouth[]; 
 }
 
 /** Drives one vehicle in from the apron; returns how far past the portal it got (m, may be negative). */
-export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number): number {
+export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number, cross = false): number {
   const exit = m.exit
   const h = harness(gravity, false)
   const c = m.cave
-  createTerrainCollider(h.world, m.data, c.centreX, c.centreZ)
+  createTerrainColliders(h.world, m.data, c.centreX, c.centreZ)
   const vol = buildCavernVolume(m.data, c, 1)
   h.world.createCollider(
     RAPIER.ColliderDesc.trimesh(vol.collider.vertices, vol.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
@@ -155,11 +155,12 @@ export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: nu
 
   const local = { s: 0, t: 0 }
   let best = -Infinity
-  for (let i = 0; i < Math.round(SECONDS * 50); i++) {
+  const seconds = cross ? SECONDS + c.length / DRIVE_PACE : SECONDS
+  for (let i = 0; i < Math.round(seconds * 50); i++) {
     const p = v.body.translation()
     toLocal(c, p.x, p.z, local)
     best = Math.max(best, exit ? (c.exitPortal ?? c.length) - local.s : local.s - c.portal)
-    if (best >= PAST_PORTAL) break
+    if (cross ? local.s >= c.length + 5 : best >= PAST_PORTAL) break
     // Steer for a point on the centre line 8 m ahead.
     const ahead = exit ? local.s - 8 : local.s + 8
     toWorld(c, ahead, centreline(c, ahead), w)
