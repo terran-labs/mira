@@ -588,7 +588,7 @@ export interface InteriorVillageObjects {
   root: THREE.Group
   plan: InteriorVillagePlan
   stats: { drawCalls: number; triangles: number }
-  update(seconds: number, detail: 0 | 1 | 2, night?: number): void
+  update(seconds: number, detail: 0 | 1 | 2, night?: number, eye?: THREE.Vector3): void
   dispose(): void
 }
 
@@ -723,8 +723,8 @@ export function* interiorVillageSteps(
     root, exterior,
     plan,
     stats: { drawCalls: 3, triangles: Math.round(nearTris) },
-    update(seconds: number, detail: 0 | 1 | 2, night = 1) {
-      bank?.update(seconds, night)
+    update(seconds: number, detail: 0 | 1 | 2, night = 1, eye?: THREE.Vector3) {
+      bank?.update(seconds, night, eye)
       woolShade.value = .33 + .67 * night
       glowClock.value = seconds % 4096
       if (shown === detail) return

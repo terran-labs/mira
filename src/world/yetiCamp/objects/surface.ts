@@ -17,6 +17,7 @@ class Surface {
   constructor(private readonly wool: boolean) {}
 
   get vertexCount() { return this.positions.length / 3 }
+  get indexCount() { return this.indices.length }
 
   panel(cols: number, rows: number, shape: Shape, dye?: Dye, closed = false) {
     const start = this.vertexCount
