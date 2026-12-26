@@ -43,7 +43,6 @@ describe('MireFlora offline dynamic import resilience', () => {
         () => true,
         () => [],
         () => 0,
-        () => 0,
         () => 1,
       )
       flora.prepareCoveredDraw()
