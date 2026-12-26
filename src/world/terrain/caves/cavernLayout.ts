@@ -158,7 +158,7 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
 
 /** The best hillside for a cavern on this world, or null where none qualifies. */
 export function findCavernSite(data: TerrainData, existing: readonly CavernPlacement[] = []): CavernPlacement | null {
-  const village = data.settings.look === LOOK_GLACIAL && data.settings.yetiCavern === 1 && !publicYetiMeadow(data.seed)
+  const village = data.settings.look === LOOK_GLACIAL && !publicYetiMeadow(data.seed)
   return surveyHillsides(data, existing, village ? 8 : 20)
 }
 

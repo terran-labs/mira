@@ -14,6 +14,8 @@
  */
 import * as THREE from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { groundRoseOver, safeResumePosition, type ResumeSnapshot } from '../../src/core/resume'
+import { reseatPosition } from '../../src/core/worldEntry'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { LEVIATHAN_ENVELOPE } from '../../src/world/architecture/grammar'
 import { planCaveVillagers } from '../../src/world/creatures/glacialFauna/caveVillagers'
@@ -29,7 +31,7 @@ import {
 } from '../../src/world/terrain/caves/cavernShape'
 import { nearVoxel } from '../../src/world/terrain/caves/Caverns'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { applyRealHoleOpenings, realHoleSkinFor, surfaceField } from '../../src/world/terrain/caves/realHoles'
+import { applyRealHoleOpenings, realHoleSkinFor, supportBelowAt, surfaceField } from '../../src/world/terrain/caves/realHoles'
 import { buildAccessGrid, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import {
   YETI_HALL_MIN_HEIGHT, YETI_HALL_MIN_RADIUS,
@@ -56,6 +58,36 @@ function buildGlacial(seed: number) {
 }
 
 describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
+  it('resumes a buried buggy on the new snow and under the roof at the same horizontal position', () => {
+    const { data, sampler } = buildGlacial(25)
+    const cave = findYetiHomeCavern(data)!
+    const hall = cave.yetiSanctuary!
+    const terrain = {
+      size: data.size,
+      heightAt: (x: number, z: number) => sampler.heightAt(x, z),
+      supportBelow: (x: number, y: number, z: number) => supportBelowAt(data, x, y, z, sampler.heightAt(x, z)).y,
+    }
+    const check = (x: number, z: number, surface: number) => {
+      const saved: ResumeSnapshot = {
+        version: 1, savedAt: Date.now(), room: 'lobby', seed: data.seed, wasHost: true, world: {},
+        kind: 'buggy', colors: { body: '#123456', accent: '#abcdef' }, p: [x, surface - 1, z],
+        q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], wingsOpen: false, special: false, cameraMode: 2, timeOfDay: 10,
+      }
+      expect(safeResumePosition(saved, terrain)).toBe(true)
+      expect(groundRoseOver(saved, terrain)).toBe(true)
+      const seated = reseatPosition({ x, y: saved.p[1], z }, terrain, 1)
+      expect([seated.x, seated.z]).toEqual([x, z])
+      expect(seated.y).toBeCloseTo(surface + 1)
+      expect(groundRoseOver({ ...saved, p: [x, seated.y, z] }, terrain)).toBe(false)
+    }
+    const ramp = toWorld(cave, -19, 0, { x: 0, z: 0 })
+    check(ramp.x, ramp.z, sampler.heightAt(ramp.x, ramp.z))
+    const lane = toWorld(cave, hall.hallS, centreline(cave, hall.hallS), { x: 0, z: 0 })
+    const floor = floorAt(cave, hall.hallS) + FLOOR_LIFT
+    expect(sampler.heightAt(lane.x, lane.z)).toBeGreaterThan(floor + 2)
+    check(lane.x, lane.z, floor)
+  })
+
   it.each([526290, 1, 7, 25, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
     const { data, sampler } = buildGlacial(seed)
     const yc = findYetiHomeCavern(data)

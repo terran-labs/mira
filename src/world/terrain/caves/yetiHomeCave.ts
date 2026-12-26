@@ -340,7 +340,7 @@ export function upgradeGlacialYetiHomeCave(
   placed: readonly CavernPlacement[],
   carve: (data: TerrainData, c: CavernPlacement) => void,
 ): CavernPlacement | null {
-  if (!data.settings.yetiCavern || data.settings.look !== LOOK_GLACIAL || !data.settings.caves || placed.length === 0) return null
+  if (data.settings.look !== LOOK_GLACIAL || !data.settings.caves || placed.length === 0) return null
 
   const sampler = new HeightSampler(data)
   const reach = drivableReach(data, sampler)

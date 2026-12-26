@@ -7,7 +7,6 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { spaceBaseTop } from '../../architecture/baseFootprint'
 import type { HeightSampler } from '../../terrain/sampler'
-import { canonicalSeed } from '../../../../shared/publicWorldIdentity'
 import { curveParam } from '../../curveParam'
 
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
@@ -19,7 +18,7 @@ const FLOOD_STEP = 8
 
 // Nymlineth's public landmark and bearing from #1276. Its ground height
 // is read from the terrain. Plant density must never choose its address.
-export const publicYetiMeadow = (seed: number) => seed === canonicalSeed('ice')
+export const publicYetiMeadow = (seed: number) => seed === 526290
   ? { x: -580.5, z: -199.4774941164094, outX: 0, outZ: -1 } : undefined
 
 /** The steepest a vehicle is asked to climb to reach a home, rise over run. */

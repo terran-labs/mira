@@ -22,6 +22,7 @@ import { proposeCreatureTrip, receiveCreatureEvent, resetCreatureEvents, setCrea
 import { reachable, surveyResidents, type ResidentSurvey } from '../../src/world/creatures/glacialFauna/habitat'
 import { planResidents, Residents, type Resident, type ResidentPlans } from '../../src/world/creatures/glacialFauna/residents'
 import { gatheringAt } from '../../src/world/creatures/glacialFauna/yetiLife'
+import * as rounds from '../../src/world/creatures/glacialFauna/yetiRound'
 import { campRound } from '../../src/world/creatures/glacialFauna/yetiRound'
 import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
@@ -525,18 +526,9 @@ describe('Glacial residents (#1012)', () => {
   })
 
   it('greets a parked driver with one wave at noon even when the family stays home', () => {
-    // Saved Glacial worlds can have a family with no walking route. Fresh
-    // worlds reserve a clearing and may have a walk on every sampled seed.
-    const settings = { ...settingsForRecipe(planetById('ice')!), yetiCavern: 0 }
-    function findCamp() {
-      for (let seed = 1; seed <= 24; seed++) {
-        const land = generateTerrain(seed, settings)
-        const snow = new HeightSampler(land)
-        if (planResidents(land, snow).gathering?.local) return { data: land, sampler: snow }
-      }
-      throw Error('No family staying home among the first 24 worlds')
-    }
-    const camp = findCamp()
+    // Exercise the fallback even when every sampled meadow has a walking route.
+    const noRoute = vi.spyOn(rounds, 'campRoundSteps').mockImplementation(function* () { return undefined })
+    const camp = { data, sampler }
     const camera = new THREE.PerspectiveCamera()
     const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
     const day = sunDayLength.value, hour = sunTimeOfDay.value
@@ -568,6 +560,7 @@ describe('Glacial residents (#1012)', () => {
       expect(waves(12, 0)).toBe(1)
       expect(waves(20, 20)).toBe(0)
     } finally {
+      noRoute.mockRestore()
       family?.dispose()
       sunDayLength.value = day
       sunTimeOfDay.value = hour

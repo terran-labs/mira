@@ -8,10 +8,10 @@
  */
 import { afterAll, beforeEach, expect, it } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
-import { ALPINE_RIVER_BANKS_VERSION } from '../../shared/worldLinkVersion'
+import { currentLinkVersion } from '../../shared/worldLinkVersion'
 import { applyPlanet, applyWorldLink, currentPlanet, encodeWorld } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 /** Links as players shared them on v26.12.2307. */
@@ -43,7 +43,7 @@ it('gives the river banks setting to a fresh Alpine world and its link, and neve
   applyPlanet('alpine', 894493, { fresh: true, nameSeed: 0, source: 'preset' })
   expect(currentTerrainSettings().alpineRiverBanks).toBe(1)
   const fresh = encodeWorld()
-  expect(fresh).toContain(`v=${ALPINE_RIVER_BANKS_VERSION}`)
+  expect(fresh).toContain(`v=${currentLinkVersion()}`)
   // Opened straight after the fresh world, the older link still turns the banks off, and stays unmarked when shared on.
   applyWorldLink(SHARED[0])
   expect(currentTerrainSettings().alpineRiverBanks).toBe(0)
@@ -52,24 +52,9 @@ it('gives the river banks setting to a fresh Alpine world and its link, and neve
   expect(currentTerrainSettings().alpineRiverBanks).toBe(1)
 })
 
-it('keeps the old Glacial ground after visiting and sharing a new cave village', () => {
-  applyPlanet('ice', 526290, { fresh: true, nameSeed: 0, source: 'preset' })
-  expect(currentTerrainSettings().yetiCavern).toBe(1)
-  const fresh = encodeWorld()
-  for (const old of ['ice.526290', 'ice.526290~v=1']) {
-    applyWorldLink(old)
-    const settings = currentTerrainSettings()
-    expect(settings.yetiCavern).toBe(0)
-    // A vehicle parked by the old fire and a vehicle inside the original
-    // tunnel must still have the same ground under their wheels (#827).
-    const terrain = generateTerrain(worldSeed.value, settings)
-    const ground = new HeightSampler(terrain)
-    expect(ground.heightAt(668.7820474281351, 701.6026154869882)).toBeCloseTo(18.16467163, 5)
-    expect(ground.heightAt(-534, -198)).toBeCloseTo(8.57996702, 5)
-    expect(ground.heightAt(-502, -200)).toBeCloseTo(11.67053986, 5)
-    expect(terrain.caverns?.some(c => c.yetiSanctuary)).toBe(false)
-    expect(encodeWorld()).toBe('ice.526290')
-    applyWorldLink(fresh)
-    expect(currentTerrainSettings().yetiCavern).toBe(1)
-  }
+it.each(['ice.526290', 'ice.526290~v=1'])('brings the village to an existing Glacial link %s', link => {
+  expect(applyWorldLink(link)).not.toBeNull()
+  const data = generateTerrain(worldSeed.value, currentTerrainSettings())
+  expect(data.caverns?.some(c => c.yetiSanctuary)).toBe(true)
+  expect(encodeWorld()).toBe('ice.526290')
 })

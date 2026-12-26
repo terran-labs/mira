@@ -200,16 +200,6 @@ describe('Glacial camp (#1087)', () => {
     } finally { sunDayLength.value = day }
   })
 
-  it('keeps a saved vehicle beside the original public camp on legacy Glacial ground', () => {
-    const data = generateTerrain(seed, { ...settingsForRecipe(planetById('ice')!), yetiCavern: 0 })
-    const sampler = new HeightSampler(data)
-    const survey = surveyResidents(data, sampler, obstacles(data, sampler).clear)
-    const family = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, 1))
-    const { hearth } = gatheringAt(seed, family, survey.worldAt(false), data)!
-    expect(data.caverns?.some(c => c.yetiSanctuary)).toBe(false)
-    expect(Math.hypot(hearth.x - 674.148611, hearth.y - 18.187174, hearth.z - 712.335742)).toBeLessThan(.001)
-  })
-
   it('leaves the fire, every seat and the view from behind a parked vehicle on open land', () => {
     const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
     const sampler = new HeightSampler(data)

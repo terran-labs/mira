@@ -5,7 +5,7 @@
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
-  riverSeating, terrainCaves, yetiCavern, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
+  riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
@@ -216,7 +216,6 @@ export interface TerrainSettings {
   waterwaysV2?: number
   /** 1: caves are welded into their slopes and a prototype cavern is cut (previewParams.ts terrainCaves). */
   caves: number
-  yetiCavern?: number
   /** 1: terrain-excavated underwater sea caves and coastal tide-grottos on ocean worlds (#705). */
   seaCaves?: number
   volcanoHeight: number
@@ -280,7 +279,6 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   archipelagoCascades: terrainArchipelagoCascades,
   waterwaysV2: terrainWaterwaysV2,
   caves: terrainCaves,
-  yetiCavern,
   seaCaves: worldSeaCaves,
   volcanoHeight: terrainVolcanoHeight,
   volcanoRadius: terrainVolcanoRadius,
@@ -361,7 +359,6 @@ export function defaultTerrainSettings(): TerrainSettings {
     archipelagoCascades: terrainArchipelagoCascades.def.default,
     waterwaysV2: terrainWaterwaysV2.def.default,
     caves: terrainCaves.def.default,
-    yetiCavern: yetiCavern.def.default,
     seaCaves: worldSeaCaves.def.default,
     volcanoHeight: terrainVolcanoHeight.def.default,
     volcanoRadius: terrainVolcanoRadius.def.default,
@@ -409,7 +406,6 @@ export function currentTerrainSettings(): TerrainSettings {
     archipelagoCascades: terrainArchipelagoCascades.value,
     waterwaysV2: terrainWaterwaysV2.value,
     caves: terrainCaves.value,
-    yetiCavern: yetiCavern.value,
     seaCaves: worldSeaCaves.value,
     volcanoHeight: terrainVolcanoHeight.value,
     volcanoRadius: terrainVolcanoRadius.value,

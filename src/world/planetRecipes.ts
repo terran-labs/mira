@@ -124,7 +124,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     blurb: 'Opaline glaciers flow between gray, cratered highlands. Below the frozen summit, a hard sea of ice stretches beneath a low winter sun.',
     swatch: [0xb8d3d7, 0x6a6a6e], accent: 0x7cc4f0, body: { size: 0.5, heat: 0.05, density: 1.2 },
     values: {
-      ...planetWeather('ice'), 'terrain.yetiCavern': 1,
+      ...planetWeather('ice'),
       ...SKY_PRESETS['Glacial haze'], 'sky.aurora': 1.45, 'sky.meteors': 1.1, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,
       'terrain.kind': 2, 'terrain.look': 4, 'terrain.snowLine': 0.03, 'world.seaKind': 1, 'world.lavaAltitude': 0,
       'terrain.islandRadius': 800, 'terrain.coastWobble': 0.24,

@@ -61,7 +61,7 @@ function builtDiscs(data: TerrainData): { x: number; z: number; r: number }[] {
   return [
     ...(data.caves ?? []).map(c => ({ x: c.x, z: c.z, r: c.clearRadius + 4 })),
     ...(data.arches ?? []).map(a => ({ x: a.x, z: a.z, r: a.halfSpan + 2 * a.pierRadius })),
-    ...(data.settings.yetiCavern ? data.architectures ?? [] : []).map(a => ({ x: a.x, z: a.z, r: a.radius * a.scale + 10 })),
+    ...(data.architectures ?? []).map(a => ({ x: a.x, z: a.z, r: a.radius * a.scale + 10 })),
     ...(data.spaceBases ?? []).map(b => ({ x: b.x, z: b.z, r: Math.max(b.footprintRadius, b.gradeRadius ?? 0) + 8 })),
     ...(data.inlandLakes ?? []).map(l => ({ x: l.x, z: l.z, r: l.radius + 4 })),
     ...(data.monument ? [{ x: data.monument.x, z: data.monument.z, r: data.monument.radius + 6 }] : []),
