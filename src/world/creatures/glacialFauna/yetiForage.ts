@@ -102,7 +102,7 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
       const dx = p.x-gate.x, dz = p.z-gate.z, d = Math.hypot(dx, dz)
       if (d > 36 || d < p.reach + radius + 2) continue
       const angle = Math.atan2(dz, dx)
-      for (const side of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+      for (const side of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
         const hx = Math.cos(angle + side * .36), hz = Math.sin(angle + side * .36)
         const reach = p.reach + radius + .07
         const x = p.x - hx*reach, z = p.z - hz*reach
@@ -132,7 +132,15 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
       for (const bend of [.14, -.14, .34, -.34, 0]) {
         const mid = { x: gate.x + .45*dx - bend*dz, z: gate.z + .45*dz + bend*dx }
         const lead = Math.min(3, d*.27)
-        const path = track([...approach, mid, { x: x-lead*hx, z: z-lead*hz }, goal])
+        const near = { x: x-lead*hx, z: z-lead*hz }
+        // On the far side, turn round the outside of the patch first.
+        // Otherwise the final tangent makes a hairpin through the leaves.
+        const route = [mid]
+        if (hx*dx + hz*dz < 0) {
+          const sweep = Math.sign(dx*hz - dz*hx) * 5
+          route.push({ x: near.x - hx*2 + hz*sweep, z: near.z - hz*2 - hx*sweep })
+        }
+        const path = track([...approach, ...route, near, goal])
         if (!clear(path) || !safe(path)) continue
         chosen.push({ path, radius, goal })
         // Decide where to wait after every trail has been drawn. Friends
