@@ -1,4 +1,5 @@
-import { Vector3 } from 'three/webgpu'
+import { Raycaster, Vector3, type Mesh } from 'three/webgpu'
+import type { CavernPlacement } from '../caves/cavernShape'
 import { wrapDistance } from '../../../../shared/wrap'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { centreline, chamberCentreS, floorAt, groundBefore, hasChamber, hasLiftedRockFloor, rockField, toLocal, toWorld } from '../caves/cavernShape'
@@ -11,7 +12,29 @@ export interface Circle {
   kind: 'reef' | 'cave'
   x: number; y: number; z: number
   ground: Water
-  wall?: Perch
+  wall?: Perch & { cave: CavernPlacement; meshId?: number }
+}
+
+/** Surface nets smooth away small cavities. Seat both ends on the drawn wall
+ * once per level and retain only its id so a distant mesh can be evicted. */
+export function fitWall(site: Circle, rock: Mesh) {
+  const wall = site.wall
+  if (!wall || wall.meshId === rock.id) return
+  wall.meshId = rock.id
+  const c = wall.cave, side = Math.sign(c.bend || 1)
+  const dx = rock.position.x - c.centreX, dz = rock.position.z - c.centreZ
+  const ray = new Raycaster(new Vector3(), new Vector3(-side * c.dirZ, 0, side * c.dirX), 0, 38)
+  ray.ray.origin.set(site.x + dx, site.y + 1.75, site.z + dz)
+  const hit = ray.intersectObject(rock, false)[0]
+  if (!hit?.face) return
+  const normal = wall.normal.copy(hit.face.normal)
+  if (normal.dot(ray.ray.direction) > 0) normal.negate()
+  const centre = hit.point.addScaledVector(normal, .012)
+  centre.x -= dx
+  centre.z -= dz
+  const up = new Vector3(0, 1, 0).projectOnPlane(normal).normalize()
+  wall.start.copy(centre).addScaledVector(up, -.18)
+  wall.end.copy(centre).addScaledVector(up, .18)
 }
 
 export function circles(sampler: HeightSampler, water: Water, plants: readonly Plant[]) {
@@ -52,7 +75,7 @@ export function circles(sampler: HeightSampler, water: Water, plants: readonly P
     }
     const start = wall(y + 1.5), end = wall(y + 1.94)
     if (start && end && start.distanceTo(end) < .7) {
-      site.wall = { start, end, normal: new Vector3(side * c.dirZ, 0, -side * c.dirX) }
+      site.wall = { start, end, normal: new Vector3(side * c.dirZ, 0, -side * c.dirX), cave: c }
     }
   }
   const ground = (x: number, z: number) => sampler.heightAt(x, z)

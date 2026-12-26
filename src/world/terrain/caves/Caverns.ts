@@ -583,6 +583,12 @@ export class Caverns implements System {
     return true
   }
 
+  /** Small clinging animals need the actual triangles as the near level arrives. */
+  interiorRock(placement: CavernPlacement): THREE.Mesh | undefined {
+    const entry = this.entries.find(e => e.placement === placement)
+    return entry?.near?.rock ?? entry?.far.rock
+  }
+
   private disposePrepared(prepared: PreparedNearMeshes | null): void {
     if (!prepared) return
     prepared.near.ground.geometry.dispose()

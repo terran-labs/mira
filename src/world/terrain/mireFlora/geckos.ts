@@ -10,7 +10,7 @@ import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import type { Perch } from './flora'
 import type { Plant, Water } from './grove'
-import { circles } from './geckoSites'
+import { circles, fitWall, type Circle } from './geckoSites'
 
 const { sin, cos, PI } = Math
 const tau = PI * 2
@@ -32,13 +32,14 @@ export function performanceAt(beat: Pulse, role: Role, angle: number) {
 
 /** One batch for all the moving parts, including the cushions. Bright instance
  * colours carry light in the cave without allocating a point light per singer. */
-export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Water, items: Host[]) {
+export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Water, items: Host[],
+  caves?: Pick<import('../caves/Caverns').Caverns, 'interiorRock'>) {
   const { size, seed } = sampler.data
   const sites = circles(sampler, level, items.map(i => i.p))
   const concert = new GeckoConcert(sites, size)
   const random = rng(seed ^ 1388)
-  const climbs: { perch: Perch; host?: Host; phase: number }[] = []
-  for (const site of sites) if (site.wall) climbs.push({ perch: site.wall, phase: random() * tau })
+  const climbs: { perch: Perch; host?: Host; site?: Circle; phase: number }[] = []
+  for (const site of sites) if (site.wall) climbs.push({ site, perch: site.wall, phase: random() * tau })
   for (const host of items) {
     const paths = host.tiers[0].mesh.geometry.userData.perches as Perch[] | undefined
     if (!paths?.length || random() > .42) continue
@@ -206,7 +207,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
           gecko(i, beat, seconds, 0, false, distance < 18)
         }
       }
-      for (const { host, phase, perch } of climbs) {
+      for (const { host, phase, perch, site } of climbs) {
         if (mesh.count > 1940) break
         const origin = host?.p ?? perch.start
         const x = nearestImage(origin.x, eye.x, size), z = nearestImage(origin.z, eye.z, size)
@@ -215,7 +216,13 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
         if (host) {
           const { scale: s, yaw, y } = host.p
           composeTiltedMatrix(parent, x, y, z, yaw, s, s, s, host.tilt)
-        } else parent.makeTranslation(x - origin.x, 0, z - origin.z)
+        } else {
+          parent.makeTranslation(x - origin.x, 0, z - origin.z)
+          if (site?.wall && caves) {
+            const rock = caves.interiorRock(site.wall.cave)
+            if (rock) fitWall(site, rock)
+          }
+        }
         const t = seconds + phase
         const dart = .5 + .5 * Math.tanh(9 * sin(t * .67))
         base.lerpVectors(perch.start, perch.end, dart).applyMatrix4(parent)

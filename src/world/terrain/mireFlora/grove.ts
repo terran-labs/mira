@@ -147,7 +147,7 @@ export const MIRE_LOD = registerLodKind({
 })
 
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
-  world?: RAPIER.World) {
+  world?: RAPIER.World, caves?: Pick<import('../caves/Caverns').Caverns, 'interiorRock'>) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
   const size = sampler.data.size, atlas = paintVeins(802)
@@ -175,7 +175,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     }
   })
   const field = new LodField(MIRE_LOD, items.length)
-  const geckos = createGeckos(scene, sampler, level, items)
+  const geckos = createGeckos(scene, sampler, level, items, caves)
   const physics = new AstraFloraPhysics(world, size)
   const springPlants: SpringPlantSite[] = []
   // Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through.

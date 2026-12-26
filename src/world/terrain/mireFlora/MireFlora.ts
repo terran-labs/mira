@@ -22,6 +22,7 @@ export class MireFlora implements System {
     private level: Water, private sun: () => number,
     private world?: RAPIER.World,
     private driver?: () => Vec3Like | undefined,
+    private caves?: Pick<import('../caves/Caverns').Caverns, 'interiorRock'>,
   ) {}
 
   get geckos() { return this.grove?.geckos }
@@ -70,7 +71,7 @@ export class MireFlora implements System {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
-      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.world)
+      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.world, this.caves)
     }).catch(err => {
       if (revision === this.revision) {
         this.ready = true

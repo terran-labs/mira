@@ -6,6 +6,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { performanceAt } from '../../src/world/terrain/mireFlora/geckos'
+import { fitWall } from '../../src/world/terrain/mireFlora/geckoSites'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
@@ -34,6 +35,22 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
     else expect(sites.some(s => s.wall === c.perch)).toBe(true)
   }
   expect(sites.some(s => s.kind === 'cave' && s.wall)).toBe(true)
+  const site = sites.find(s => s.wall)!
+  const wall = site.wall!, c = wall.cave
+  const out = wall.normal.clone()
+  const rock = new T.Mesh(new T.PlaneGeometry(10, 10), new T.MeshBasicMaterial({ side: T.DoubleSide }))
+  rock.position.set(c.centreX + sampler.data.size, 0, c.centreZ)
+  rock.geometry.lookAt(out)
+  rock.geometry.translate(site.x - c.centreX - 4 * out.x, site.y + 2, site.z - c.centreZ - 4 * out.z)
+  rock.updateMatrixWorld()
+  fitWall(site, rock)
+  for (const point of [wall.start, wall.end]) {
+    const depth = (site.x - point.x) * out.x + (site.z - point.z) * out.z
+    expect(depth).toBeCloseTo(4, 1)
+    expect(depth).toBeLessThan(4)
+  }
+  rock.geometry.dispose()
+  rock.material.dispose()
   expect(sites.some(s => s.kind === 'reef')).toBe(true)
   const size = sampler.data.size
   const finds = placeFinds({ size, heightAt: (x, z) => sampler.heightAt(x, z), geckoRaves: sites })
