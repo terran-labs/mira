@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { normalViewGeometry, positionViewDirection, vec3 } from 'three/tsl'
+import { attribute, mix, normalViewGeometry, positionGeometry, positionViewDirection, smoothstep, vec3 } from 'three/tsl'
+import { fastNoise3 } from '../../../core/shaderF16'
 import { nearestImage } from '../../../../shared/wrap'
 import { GeckoConcert } from '../../../audio/GeckoBand'
 import { pulse, roles, type Pulse, type Role } from '../../../audio/geckoJam'
@@ -47,9 +48,20 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
   const n = normalViewGeometry
   const rim = n.dot(positionViewDirection).abs().oneMinus().max(0).pow(3)
   const light = n.dot(vec3(-.39, .76, .52)).mul(.46).add(.62)
-  mat.colorNode = vec3(light).add(vec3(.12, .48, .57).mul(rim))
+  // An iris is painted on the eye itself. Two concentric shells intersect
+  // in a sawtooth at this resolution, particularly on the phone.
+  const tissue = attribute<'float'>('geckoTissue', 'float')
+  const grain = fastNoise3(positionGeometry.mul(tissue.mul(10).add(4)))
+  const fleck = smoothstep(.19, .42, grain)
+  const mottled = vec3(light).mul(grain.mul(.65).add(.94))
+    .add(vec3(.35, .51, .17).mul(fleck)).add(vec3(.12, .48, .57).mul(rim))
+  const iris = mix(vec3(.7, 1, 1.3), vec3(.012, .021, .052), smoothstep(.48, .56, positionGeometry.z))
+  mat.colorNode = mix(mix(vec3(light), mottled, tissue.clamp(0, 1)), iris.add(rim.mul(.19)), smoothstep(2, 3, tissue))
   applyCurve(mat, 'instance')
-  const mesh = new T.InstancedMesh(new T.SphereGeometry(1, 10, 7), mat, 2048)
+  const mesh = new T.InstancedMesh(new T.SphereGeometry(1, 12, 8), mat, 2048)
+  const tissueData = new T.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count), 1)
+  tissueData.setUsage(T.StreamDrawUsage)
+  mesh.geometry.setAttribute('geckoTissue', tissueData)
   mesh.name = 'Mire geckos and luminous moss'
   mesh.frustumCulled = mesh.visible = false
   mesh.count = 0
@@ -73,10 +85,11 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
   const base = new T.Vector3(), parent = new T.Matrix4(), gaze = new T.Vector3()
   const bounds = new T.Sphere()
   let frame = root
-  function bulb(x: number, y: number, z: number, rx: number, ry: number, rz: number, hex: number, gain = 1, pitch = 0, yaw = 0) {
+  function bulb(x: number, y: number, z: number, rx: number, ry: number, rz: number, hex: number, gain = 1, pitch = 0, yaw = 0, part = 0) {
     q.setFromEuler(angles.set(pitch, yaw, 0, 'YXZ'))
     local.compose(pos.set(x, y, z), q, scale.set(rx, ry, rz))
     mesh.setMatrixAt(mesh.count, m.multiplyMatrices(frame, local))
+    tissueData.setX(mesh.count, part)
     mesh.setColorAt(mesh.count++, color.setHex(hex).multiplyScalar(gain))
   }
   function limb(x: number, y: number, z: number, a: number, b: number, c: number, r: number, hex: number) {
@@ -85,6 +98,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
     q.setFromUnitVectors(up, axis.normalize())
     local.compose(pos.set((x+a)/2, (y+b)/2, (z+c)/2), q, scale.set(r, length * .56 + r * .48, r))
     mesh.setMatrixAt(mesh.count, m.multiplyMatrices(frame, local))
+    tissueData.setX(mesh.count, 1)
     mesh.setColorAt(mesh.count++, color.setHex(hex))
   }
   function gecko(i: number, beat: Pulse, time: number, turn: number, solo = false, detail = true) {
@@ -94,7 +108,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
     const bob = solo ? .014 * sin(3 * time) : hop
     const hip = .068 * sway
     frame = root
-    bulb(hip, .205 + bob, -.08, .237, .17, .467, back, 1, 0, -hip * 2)
+    bulb(hip, .205 + bob, -.08, .237, .17, .467, back, 1, 0, -hip * 2, 1)
     bulb(hip, .155 + bob, .025, .212, .104, .4, 0xafffbb)
     // Bands break up the outline as the tail curls back toward the hip.
     let x = hip, y = .198 + bob, z = -.38
@@ -126,16 +140,15 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
     head.makeRotationY(turn + sway * .28).setPosition(0, .365 + bob + lift, .327).premultiply(root)
     frame = head
     const puff = solo ? 1 + .08 * sin(time * 3) : throat
-    bulb(0, -.137, .087, .123 * puff, .1 * puff, .122 * puff, accent, solo ? .75 : .65 + 2.45 * beat[role])
-    bulb(0, .058, .082, .326, .215, .292, back)
+    bulb(0, -.161, .139, .126 * puff, .112 * puff, .134 * puff, accent, solo ? .75 : .65 + 3.3 * beat[role])
+    bulb(0, .058, .082, .326, .215, .292, back, 1, 0, 0, 1)
     bulb(0, -.023, .211, .273, .062, .212, 0x301740)
     bulb(0, -.06 - (solo ? 0 : jaw), .193, .263, .056, .208, 0xbbffbe, 1, solo ? 0 : jaw * 2)
-    bulb(0, .046, .216, .29, .122, .216, back)
+    bulb(0, .046, .216, .29, .122, .216, back, 1, 0, 0, 1)
     for (const side of [-1, 1]) {
       const ex = side * .212
-      bulb(ex, .146, .173, .147, .151, .144, back)
-      bulb(ex, .146, .207, .133, .138, .136, accent, 1.29)
-      bulb(ex, .148, .23, .125, .13, .133, 0x0b1421)
+      bulb(ex, .146, .163, .147, .151, .144, back, 1, 0, 0, 1)
+      bulb(ex, .148, .23, .134, .139, .136, accent, 1.17, -.12, .19 * side, 3)
       bulb(ex - .031, .211, .339, .029, .026, .023, 0xefffff, 2)
       bulb(ex + .036, .163, .358, .012, .011, .01, 0x8dfbff)
       bulb(side * .092, .094, .412, .018, .013, .014, 0x092324)
@@ -154,7 +167,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
     })
     const players = roles.map((role, i) => {
       const a = tau * i / roles.length, x = 1.48 * sin(a), z = -1.48 * cos(a)
-      return { x, y: floor(x, z), z, a, role }
+      const n = new T.Vector3(floor(x - .5, z) - floor(x + .5, z), 1,
+        floor(x, z - .5) - floor(x, z + .5)).normalize()
+      return { x, y: floor(x, z), z, a, role, tilt: new T.Matrix4().makeRotationFromQuaternion(new T.Quaternion().setFromUnitVectors(up, n)) }
     })
     return { site, pads, players }
   })
@@ -179,14 +194,15 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
         for (const pad of pads) {
           const { x, y, z, a, radius: r, hue } = pad
           const { glow } = performanceAt(beat, 'bass', a)
-          bulb(x, y, z, r, r * .53, r * .91, 0x146a59, .65 + glow * .26)
+          bulb(x, y, z, r, r * .53, r * .91, 0x219269, .55 + glow * .4, 0, 0, 2)
           for (let j = 0; j < (distance > 22 ? 1 : 5); j++) {
             const u = a + j * 2.4
-            bulb(x + .52*r*cos(u), y + .41*r, z + .52*r*sin(u), .32*r, .28*r, .31*r, hue, glow)
+            bulb(x + .52*r*cos(u), y + .41*r, z + .52*r*sin(u), .33*r, (.19 + .1*sin(4*u))*r, .38*r,
+              hue, glow * (1.05 + .34 * cos(u)), .29, u, 2)
           }
         }
         for (const [i, p] of players.entries()) {
-          root.makeRotationY(-p.a).setPosition(x + p.x, site.y + p.y, z + p.z)
+          root.makeRotationY(-p.a).premultiply(p.tilt).setPosition(x + p.x, site.y + p.y, z + p.z)
           gecko(i, beat, seconds, 0, false, distance < 18)
         }
       }
@@ -217,6 +233,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
       mesh.visible = mesh.count > 0
       if (mesh.visible) {
         mesh.instanceMatrix.needsUpdate = true
+        tissueData.needsUpdate = true
         mesh.instanceColor!.needsUpdate = true
       }
     },

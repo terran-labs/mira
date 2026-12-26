@@ -148,9 +148,9 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
           spill: Math.max(0, f - .55) / .45 * (1 - t) ** 2,
         }
       }
-      if (tier === 0 && i < 4) {
+      if (tier === 0 && (tall ? i >= 12 && i < 16 : i >= 14 && i < 18)) {
         // The raised keel of the real blade, sampled at its mesh vertices.
-        const start = petal(.25, .5).p, end = petal(.25, 8 / 12).p
+        const start = petal(.25, 7 / 12).p, end = petal(.25, 9 / 12).p
         const across = petal(.3125, 7 / 12).p.sub(petal(.1875, 7 / 12).p)
         const normal = across.cross(end.clone().sub(start)).normalize()
         if (normal.y < 0) normal.negate()
