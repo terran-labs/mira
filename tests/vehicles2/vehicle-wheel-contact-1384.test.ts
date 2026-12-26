@@ -48,7 +48,7 @@ it.each(pairs)('%s build %i rolls onto and off a %s', (kind, config, base) => {
         game.input.state.y = .45
       }
       car.fixedUpdate(FIXED_DT)
-      const contact = car.getWheelEffects()[front]
+      const contact = car.getWheelEffects!()[front]
       const w = car.getWaterWheels()[front]
       hub.set(w.x, w.y, w.z).applyQuaternion(rotation.copy(car.body.rotation())).add(car.body.translation())
       ray.origin.x = hub.x; ray.origin.z = hub.z

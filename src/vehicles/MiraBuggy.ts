@@ -830,17 +830,8 @@ export class MiraBuggy extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
-    // The original ridge is a single line. Give the force field its crown
-    // width and the deck its shoulders without changing the skid or inertia.
-    const roof = this.chassis === BUGGY_CHASSIS ? new Float32Array([
-      ...this.parts.pieces.upper,
-      -.3, 1.02, .08, .3, 1.02, .08,
-      -.36, .92, -.32, .36, .92, -.32,
-      -.42, .67, -.8, .42, .67, -.8,
-      -.36, .92, .65, .36, .92, .65,
-    ]) : this.parts.pieces.upper
     this.roof = world.createCollider(
-      RAPIER.ColliderDesc.convexHull(roof)!
+      RAPIER.ColliderDesc.convexHull(this.parts.pieces.upper)!
         .setDensity(0)
         .setFriction(buggyRoofGrip.value)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Max)
