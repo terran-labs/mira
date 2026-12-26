@@ -1,10 +1,71 @@
-import { perlin, smoothstep } from './noise'
-import type { TerrainLayout } from './generate'
+import { clamp01, perlin, smoothstep } from './noise'
+import type { TerrainLayout, Volcano } from './generate'
+import { LOOK_KALRAITH, LOOK_OBSIDIAN } from './regionalGeology'
+import type { TerrainSettings } from './settings'
 import { canyonOffset } from './massifCanyon'
 import { graniteBench } from './alpineGranite'
 
 function length(x: number, z: number): number {
   return Math.sqrt(x * x + z * z)
+}
+
+/** Only the breached Fire massif, including saved Obsidian worlds. Mars shares
+ * the horseshoe but has a different basin and drainage. */
+export function hasGlassCrown(layout: TerrainLayout, settings: TerrainSettings): boolean {
+  return layout.massif === 1 && !settings.dry && (settings.look === LOOK_KALRAITH || settings.look === LOOK_OBSIDIAN)
+}
+
+export function crownReach(v: Volcano): number {
+  return v.calderaRadius + 0.28 * v.radius
+}
+
+/** Fractured caldera on the native collision grid. Work in unit directions so
+ * each joint runs from the lake out along the flank with no angular seam. */
+export function crownHeight(
+  layout: TerrainLayout, ux: number, uz: number, r: number, roughness: number, ground: number,
+): number {
+  const v = layout.volcano, rc = v.calderaRadius, R = v.radius
+  const u = ux * v.gentleX + uz * v.gentleZ
+  const w = uz * v.gentleX - ux * v.gentleZ
+  // Leave daylight over the approach and follow the actual winding overflow.
+  const downstream = Math.max(0, -u * r)
+  const bank = Math.abs(w * r + canyonOffset(downstream, R, layout.seeds.gully))
+  const breach = smoothstep(0, -0.5, u) * smoothstep(0.75 * rc, 0.21 * rc, bank)
+  const gate = (1 - breach) * smoothstep(0.85, 0.37, u)
+  // Taper into the original flank as the side springs begin. Carrying the
+  // full-height fins down to the springs cuts cliffs across their channels.
+  const blend = gate * smoothstep(crownReach(v), rc + 0.11 * R, r)
+  if (blend === 0) return ground
+
+  const seed = layout.seeds.rim
+  const sector = perlin(u * 2.3, w * 2.3, seed)
+  const slip = perlin(u * 6, w * 6, seed + 1)
+  const run = (r - rc) / R
+  // Two joint sets shear past one another. Broad fault blocks set the skyline,
+  // narrower dikes continue out beyond the horns into the talus.
+  const shear = run * (0.28 + sector * 0.52)
+  const a = u - w * shear, b = w + u * shear
+  const joint = Math.abs(perlin(a * 4.7, b * 4.7, seed + 2))
+  const fin = Math.max(0, 1 - 3.2 * Math.abs(perlin(a * 10, b * 10, seed + 3)))
+  const horn = Math.max(0, 1 - 2.1 * joint)
+  const crest = 0.115 + 0.086 * sector + 0.045 * slip
+  const offset = run - crest
+  const spine = clamp01(1 - Math.abs(offset) * (offset < 0 ? 9 : 5))
+  const shoulder = clamp01(1 - Math.abs(offset) * (offset < 0 ? 5.6 : 3.1))
+  const broken = 0.5 + roughness
+  const block = (0.23 + w * 0.075 + sector * 0.17) * shoulder
+  const teeth = broken * (0.30 * horn * spine + 0.13 * fin * shoulder)
+
+  // Each block slipped by a different distance. The two exposed treads are
+  // several grid cells wide and end in steep scarps above the submerged shore.
+  const wall = r / rc + 0.10 * slip + 0.06 * sector
+  const shelf = (0.038 + 0.026 * sector) * smoothstep(0.68, 0.79, wall)
+    + (0.057 + 0.024 * slip + 0.021 * fin) * smoothstep(0.91, 1.03, wall)
+  const face = clamp01((wall - 1.10) * 3.5)
+  const ledges = shelf * smoothstep(0.35, 0.13, run)
+  const relief = ledges + face * (block + teeth)
+  const rock = v.floorHeight + v.height * relief
+  return ground + blend * (rock - ground)
 }
 
 /** Coordinates follow the seeded ascent flank. Distances scale with the footprint so
