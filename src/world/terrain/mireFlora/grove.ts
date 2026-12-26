@@ -25,7 +25,7 @@ import { drain } from '../../../core/sliced'
 import { geckoClicks } from '../../../audio/params'
 import { prepareVoices } from '../../../audio/GeckoBand'
 import { circleSteps } from './geckoSites'
-import { createGeckos } from './geckos'
+import { createGeckoSteps } from './geckos'
 import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
 import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
@@ -168,7 +168,11 @@ export function* prepareGrove(sampler: HeightSampler, level: Water, grottos: rea
   }
 }
 
-export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
+export function createGrove(...args: Parameters<typeof createGroveSteps>) {
+  return drain(createGroveSteps(...args))
+}
+
+export function* createGroveSteps(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
   world?: RAPIER.World, caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>,
   prepared = drain(prepareGrove(sampler, level, grottos)), game?: Game) {
   if (!prepared) return null
@@ -198,7 +202,22 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     }
   })
   const field = new LodField(MIRE_LOD, items.length)
-  const geckos = createGeckos(scene, sampler, prepared.enabled ? items : [], prepared, caves, game)
+  const geckoMeter = { longestMs: 0, totalMs: 0 }
+  const work = createGeckoSteps(scene, sampler, prepared.enabled ? items : [], prepared, caves, game)
+  let geckos: typeof work extends Generator<unknown,infer Result> ? Result : never
+  for (;;) {
+    yield
+    const start = performance.now()
+    const step = work.next()
+    const elapsed = performance.now() - start
+    geckoMeter.longestMs = Math.max(geckoMeter.longestMs, elapsed)
+    geckoMeter.totalMs += elapsed
+    if (step.done) {
+      geckos = step.value
+      break
+    }
+    if (step.value) yield step.value
+  }
   const physics = new AstraFloraPhysics(world, size)
   const springPlants: SpringPlantSite[] = []
   // Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through.
@@ -257,7 +276,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   const warmMeshes: T.InstancedMesh[] = []
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
-    sites, skin, afloat, geckos,
+    sites, skin, afloat, geckos, geckoMeter,
     /** Each plant's level and hand-over, in the order of `sites`. */
     field,
     get floraSprings() { return physics.floraSprings },

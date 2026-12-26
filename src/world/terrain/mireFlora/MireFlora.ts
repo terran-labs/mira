@@ -70,7 +70,7 @@ export class MireFlora implements System {
     this.ready = false
     if (Math.round(this.sampler.data.settings.look) !== LOOK_MIRE) return undefined
     const revision = this.revision
-    const task = import('./grove').then(async ({ createGrove, prepareGrove }) => {
+    const task = import('./grove').then(async ({ createGroveSteps, prepareGrove }) => {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
@@ -81,7 +81,9 @@ export class MireFlora implements System {
         while (revision === self.revision) {
           const part = work.next()
           if (part.done) {
-            self.grove = createGrove(self.scene, self.sampler, self.level, grottos, self.world, self.caves, part.value, self.game)
+            const grove = yield* createGroveSteps(self.scene, self.sampler, self.level, grottos, self.world, self.caves, part.value, self.game)
+            if (revision === self.revision) self.grove = grove
+            else grove?.dispose()
             return
           }
           yield

@@ -1,4 +1,4 @@
-import { Raycaster, Vector3, type Mesh } from 'three/webgpu'
+import { Ray, Triangle, Vector3, type Mesh } from 'three/webgpu'
 import type { CavernPlacement } from '../caves/cavernShape'
 import { wrapDistance } from '../../../../shared/wrap'
 import { LOOK_MIRE } from '../SucculentGroves'
@@ -12,7 +12,7 @@ export interface Circle {
   kind: 'reef' | 'cave'
   x: number; y: number; z: number
   ground: Water
-  wall?: Perch & { cave: CavernPlacement; meshId?: number }
+  wall?: Perch & { cave: CavernPlacement; meshId?: number; fitMs?: number }
 }
 
 /** Surface nets smooth away small cavities. Seat both ends on the drawn wall
@@ -21,18 +21,37 @@ export function fitWall(site: Circle, rock: Mesh) {
   const wall = site.wall
   if (!wall || wall.meshId === rock.id) return
   wall.meshId = rock.id
-  rock.updateWorldMatrix(true, false)
+  const before = performance.now()
   const c = wall.cave, side = Math.sign(c.bend || 1)
-  const dx = rock.position.x - c.centreX, dz = rock.position.z - c.centreZ
-  const ray = new Raycaster(new Vector3(), new Vector3(-side * c.dirZ, 0, side * c.dirX), 0, 38)
-  ray.ray.origin.set(site.x + dx, site.y + 1.75, site.z + dz)
-  const hit = ray.intersectObject(rock, false)[0]
-  if (!hit?.face) return
-  const normal = wall.normal.copy(hit.face.normal)
-  if (normal.dot(ray.ray.direction) > 0) normal.negate()
-  const centre = hit.point.addScaledVector(normal, .012)
-  centre.x -= dx
-  centre.z -= dz
+  // The rock is translated by whole worlds. Its vertices stay relative to the
+  // cavern centre, so this horizontal ray is identical in every wrapped copy.
+  const ray = new Ray(new Vector3(site.x-c.centreX,site.y+1.75,site.z-c.centreZ),
+    new Vector3(-side*c.dirZ,0,side*c.dirX))
+  const { index, attributes: { position } } = rock.geometry
+  const count = index?.count ?? position.count, y = ray.origin.y
+  const a = new Vector3(), b = new Vector3(), d = new Vector3(), hit = new Vector3()
+  const centre = new Vector3(), normal = wall.normal
+  let distance = 38*38
+  for (let i=0;i<count;i+=3) {
+    const u = index ? index.array[i] : i, v = index ? index.array[i+1] : i+1, w = index ? index.array[i+2] : i+2
+    const low = position.getY(u), mid = position.getY(v), high = position.getY(w)
+    if (Math.min(low,mid,high)>y || Math.max(low,mid,high)<y) continue
+    a.fromBufferAttribute(position,u)
+    b.fromBufferAttribute(position,v)
+    d.fromBufferAttribute(position,w)
+    if (!ray.intersectTriangle(a,b,d,false,hit)) continue
+    const r = hit.distanceToSquared(ray.origin)
+    if (r >= distance) continue
+    distance = r
+    centre.copy(hit)
+    Triangle.getNormal(a,b,d,normal)
+  }
+  wall.fitMs = performance.now()-before
+  if (distance === 38*38) return
+  if (normal.dot(ray.direction) > 0) normal.negate()
+  centre.addScaledVector(normal,.012)
+  centre.x += c.centreX
+  centre.z += c.centreZ
   const up = new Vector3(0, 1, 0).projectOnPlane(normal).normalize()
   wall.start.copy(centre).addScaledVector(up, -.18)
   wall.end.copy(centre).addScaledVector(up, .18)

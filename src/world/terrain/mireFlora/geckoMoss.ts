@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { attribute, uniform, positionGeometry, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import type { Pulse } from '../../../audio/geckoJam'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { applyCurve } from '../../curve'
 import type { Circle } from './geckoSites'
 
@@ -9,7 +10,7 @@ const { cos, sin, PI } = Math
 
 /** Elliptical cushions with analytic normals. Join each stalk and lantern with
  * the same rings, so neither side ever shows an unlit cut through the tip. */
-function cushion(random: () => number) {
+function cushion(tips: number[][], mobile: boolean, far: boolean) {
   const vertices: number[] = [], normals: number[] = [], colors: number[] = [], lights: number[] = [], faces: number[] = []
   const green = new T.Color(0x17452d), mint = new T.Color(0x64a959)
   const normal = new T.Vector3(), tint = new T.Color()
@@ -27,9 +28,9 @@ function cushion(random: () => number) {
       faces.push(here-n,next,here,here-n,next-n,next)
     }
   }
-  const n = 24
-  for (let j=0;j<=6;j++) {
-    const v = j*.30, radius = Math.max(.001,sin(v)), y = .321*cos(v)
+  const n = far ? 8 : mobile ? 16 : 24, rings = far ? 2 : mobile ? 4 : 6
+  for (let j=0;j<=rings;j++) {
+    const v = j*1.8/rings, radius = Math.max(.001,sin(v)), y = .321*cos(v)
     for (let k=0;k<n;k++) {
       const a = 2*PI*k/n
       const r = radius*(1+radius*(.045*cos(3*a)+.03*sin(5*a)))
@@ -39,23 +40,22 @@ function cushion(random: () => number) {
     }
     if (j) connect(n)
   }
-  for (let i=0;i<12;i++) {
-    const a = 2.39996*i, r = .12+.78*Math.sqrt(random())
+  const sides = far ? 3 : mobile ? 4 : 6
+  // Keep every point of light. At a distance just the two caps survive.
+  const profile = far ? [[1,.01,1,1],[0,1,0,.9],[-1,.01,-1,.42]]
+    : [[1,.01,1,1],[.6,.8,.6,1],[0,1,0,.9],[-.8,.59,-.56,.42],[-1,.24,0,0],[0,.36,0,0]]
+  for (const [a,r,radius,lift,glow] of tips) {
     const x = r*cos(a), z = r*sin(a), h = .321*Math.sqrt(1-r*r)
-    const radius = .027+.021*random(), lift = .056+.105*random()
-    const glow = .7+random()*.55
-    for (const [j,[d,w,ny,power]] of [
-      [1,.01,1,1],[.6,.8,.6,1],[0,1,0,.9],[-.8,.59,-.56,.42],[-1,.24,0,0],[0,.36,0,0],
-    ].entries()) {
+    for (const [j,[d,w,ny,power]] of profile.entries()) {
       const base = j===5
       tint.copy(green).lerp(mint,base ? .27 : .9)
-      for (let k=0;k<6;k++) {
-        const b = k*PI/3
+      for (let k=0;k<sides;k++) {
+        const b = k*PI*2/sides
         normal.set(w*cos(b),ny,w*sin(b))
         point(x+radius*w*cos(b)+(base ? 0 : .044*cos(a)),base ? h-.065 : h+lift+d*radius,
           z+radius*w*sin(b)+(base ? 0 : .044*sin(a)),power*glow)
       }
-      if (j) connect(6)
+      if (j) connect(sides)
     }
   }
   const g = new T.BufferGeometry()
@@ -73,7 +73,7 @@ export function mossWave(beat: Pulse, out: T.Vector3) {
     .5*beat.bass*cos(beat.wave), .5*beat.bass*sin(beat.wave))
 }
 
-export function createMoss(scene: T.Scene, sites: Circle[], random: () => number) {
+export function* createMoss(scene: T.Scene, sites: Circle[], random: () => number, mobile: boolean) {
   const wave = uniform(new T.Vector3())
   const mat = new T.MeshStandardNodeMaterial({ name: 'Mire moss', vertexColors: true, roughness: 1 })
   const tip = attribute<'float'>('mossTip','float')
@@ -82,7 +82,10 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
   mat.colorNode = vec3(fastNoise3(positionGeometry.mul(48)).mul(.28).add(.93))
   mat.emissiveNode = hue.mul(tip.mul(phase.dot(wave)).mul(2.35))
   applyCurve(mat, 'instance')
-  const geometry = cushion(random)
+  mat.maskNode = lodDitherKeep(uniform(1).onObjectUpdate(({object}) => Number(object?.userData.fade ?? 1)))
+  const tips = Array.from({length:12}, (_,i) => [2.39996*i, .12+.78*Math.sqrt(random()),
+    .027+.021*random(), .056+.105*random(), .7+random()*.55])
+  const geometry = cushion(tips,mobile,false), far = cushion(tips,mobile,true)
   // Several unequal colonies grow out of the bank. Leave broad gaps and the vehicle approach open.
   const colonies = [[-2.5,-.54,10],[1.57,-2.2,6],[2.31,.8,8],[-1.38,2.38,9],[.43,.05,5]]
   const patches = colonies.flatMap(([x,z,n]) => Array.from({length:n}, (_,i) => {
@@ -99,7 +102,11 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
   }
   geometry.setAttribute('mossHue', new T.InstancedBufferAttribute(new Float32Array(hues),3))
   geometry.setAttribute('mossPhase', new T.InstancedBufferAttribute(new Float32Array(angles),3))
-  const pads = sites.map(site => {
+  far.setAttribute('mossHue', geometry.getAttribute('mossHue'))
+  far.setAttribute('mossPhase', geometry.getAttribute('mossPhase'))
+  const pads: T.InstancedMesh[] = []
+  for (const site of sites) {
+    yield
     const mesh = new T.InstancedMesh(geometry,mat,count)
     mesh.name = 'Gecko moss'
     mesh.visible = mesh.frustumCulled = false
@@ -114,13 +121,16 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
       mesh.setMatrixAt(j,matrix)
     }
     scene.add(mesh)
-    return mesh
-  })
+    pads.push(mesh)
+  }
   const warm = new T.InstancedMesh(geometry,mat,1)
   warm.visible = warm.frustumCulled = false
   scene.add(warm)
   return {
     pads, wave,
+    detail(mesh: T.InstancedMesh, distance: number) {
+      mesh.geometry = distance > (mesh.geometry === far ? 14 : 16) ? far : geometry
+    },
     warm(matrix: T.Matrix4) {
       warm.setMatrixAt(0,matrix)
       warm.instanceMatrix.needsUpdate = true
@@ -129,6 +139,7 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
     dispose() {
       for (const mesh of [...pads,warm]) { mesh.removeFromParent(); mesh.dispose() }
       geometry.dispose()
+      far.dispose()
       mat.dispose()
     },
   }

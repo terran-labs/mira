@@ -1,3 +1,4 @@
+import { kRate } from './kRate'
 import { loop, mouth, rate, score, voiceKey } from './geckoJam'
 import { nearestImage } from '../../shared/wrap'
 
@@ -25,6 +26,8 @@ export class GeckoBand {
   private readonly gain: GainNode
   private readonly filter: BiquadFilterNode
   private readonly pan: StereoPannerNode
+  private lastNear = 0
+  private lastPan = 0
   private through = 0
   private cheerUntil = -1
   private cheeringFrom = Infinity
@@ -33,6 +36,7 @@ export class GeckoBand {
     this.gain.gain.value = 0
     this.filter = context.createBiquadFilter()
     this.pan = context.createStereoPanner()
+    kRate(this.gain.gain, this.pan.pan, this.filter.frequency, this.filter.detune, this.filter.Q, this.filter.gain)
     this.filter.connect(this.pan).connect(this.gain).connect(output)
   }
   cheering(t: number) { return t >= this.cheeringFrom && t < this.cheerUntil }
@@ -44,10 +48,16 @@ export class GeckoBand {
   mix(near: number, pan: number, until: number, room = this.context.currentTime) {
     const ctx = this.context, now = ctx.currentTime
     // Allow the answering trio to land on top of a kick without clipping.
-    this.gain.gain.setTargetAtTime(.73 * near, now, .08)
+    if (Math.abs(near - this.lastNear) > .001 || !!near !== !!this.lastNear) {
+      this.lastNear = near
+      this.gain.gain.setTargetAtTime(.73 * near, now, .08)
+      this.filter.frequency.setTargetAtTime(Math.min(ctx.sampleRate * .45, 380 + near ** 2 * 10200), now, .09)
+    }
     if (!near) return
-    this.pan.pan.setTargetAtTime(pan, now, .065)
-    this.filter.frequency.setTargetAtTime(Math.min(ctx.sampleRate * .45, 380 + near ** 2 * 10200), now, .09)
+    if (Math.abs(pan - this.lastPan) > .001) {
+      this.lastPan = pan
+      this.pan.pan.setTargetAtTime(pan, now, .065)
+    }
     // Skip the missed notes after a stall. Never replay a backlog of clicks.
     // Carry the horizon in room seconds so small clock corrections cannot double a note.
     const end = room + (until - now)

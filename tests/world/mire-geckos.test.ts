@@ -32,7 +32,8 @@ it.each(['alpine', 'ice'] as const)('does not create geckos or moss materials on
 it('anchors climbers to actual plants and cave rock and makes every band searchable', () => {
   const sources = wildlifeSourceCount(), marks = wildlifeMarkSourceCount()
   const scene = new T.Scene(), sampler = terrain('swamp')
-  const grove = createGrove(scene, sampler, () => 0, [])!
+  const game = { scene, isPaused: false }
+  const grove = createGrove(scene, sampler, () => 0, [], undefined, undefined, undefined, game as import('../../src/core/Game').Game)!
   const { climbs, sites, stages } = grove.geckos
   let registered = 0, mapped = 0
   forEachWildlife((_x,_y,_z,r,buffer,id) => {
@@ -81,6 +82,24 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
     grove.update(.12, site, 1)
     expect(pads.instanceMatrix.version).toBe(version)
   }
+  // Put the second gig just down the road and aim at it. List order must never steal the stage.
+  const [first,second] = stages
+  Object.assign(first.site,{x:second.site.x+12,y:second.site.y,z:second.site.z})
+  const { concert, cast } = grove.geckos
+  let seconds = 0
+  concert.clock = () => ({seconds,cheering:false})
+  grove.geckos.update(.016,second.site,true)
+  expect(first.pads.visible).toBe(false)
+  expect(second.pads.visible).toBe(true)
+  const downbeat = cast[0].sac.scale.x
+  game.isPaused = true
+  seconds += 2*step
+  grove.geckos.update(.12,second.site,true)
+  expect(cast[0].sac.scale.x).toBe(downbeat)
+  game.isPaused = false
+  grove.geckos.update(.016,second.site,true)
+  expect(cast[0].sac.scale.x).toBeCloseTo(performanceAt(pulse(seconds,false),'bass',0).throat)
+  expect(cast[0].sac.scale.x).toBeLessThan(downbeat)
   grove.dispose()
   expect(wildlifeSourceCount()).toBe(sources)
   expect(wildlifeMarkSourceCount()).toBe(marks)

@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
-import { worldVehicles } from '../../people'
+import { worldVehicles, type WorldPerson } from '../../people'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { guardBodies } from '../../creatures/volcanicFauna/guards'
@@ -13,7 +13,8 @@ export function geckoResident(x: number, y: number, z: number, scale = 1) {
   const root = new T.Group()
   root.position.set(x,y,z)
   const radius = .94*scale
-  return { root, alarm: 0, bounds: { radius, offsetX: 0, offsetY: .17*scale,
+  root.visible = false
+  return { root, welcome: 0, close: undefined as WorldPerson | undefined, bounds: { radius, offsetX: 0, offsetY: .17*scale,
     rx: radius, ry: .49*scale, rz: .72*scale } }
 }
 export type Resident = ReturnType<typeof geckoResident>
@@ -21,6 +22,11 @@ export type Resident = ReturnType<typeof geckoResident>
 export function geckoWildlife(game: Game | undefined, residents: Resident[], sites: Circle[], size: number, mobile: boolean) {
   const tile = new T.Vector3()
   const fields = game && residents.length ? guardBodies(game,residents,size,mobile) : undefined
+  // Bin visitors, not every resident. A 30 m query checks just the local cell,
+  // including cars across the wrapping seam.
+  const cells = Math.max(1, Math.floor(size/30))
+  const cell = (x: number) => ((Math.floor(x*cells/size)%cells)+cells)%cells
+  const bins = new Map<number,WorldPerson[]>(), moving: WorldPerson[] = []
   const unregister = registerWildlifeSource(visit => {
     if (!faunaRange.value) return
     for (const { root, bounds } of residents) {
@@ -35,20 +41,43 @@ export function geckoWildlife(game: Game | undefined, residents: Resident[], sit
   })
   return {
     fields,
-    update(dt: number, now: number) {
+    approach(dt: number) {
       fields?.finishWarm()
-      const vehicles = worldVehicles()
-      for (const r of residents) {
-        r.root.visible = faunaRange.value > 0
-        r.alarm = Math.max(0,r.alarm - dt*2)
-        const p = r.root.position
-        for (const v of vehicles) {
-          const dx = nearestImage(v.x,p.x,size)-p.x, dz = nearestImage(v.z,p.z,size)-p.z
-          if (dx*dx+dz*dz+(p.y-v.y)**2 > ((v.radius ?? 1)+4)**2) continue
-          if (dx*(v.vx ?? 0)+dz*(v.vz ?? 0) < -5) r.alarm = 1
+      for (const bin of bins.values()) bin.length = 0
+      moving.length = 0
+      for (const v of worldVehicles()) {
+        if (v.driving || (v.vx ?? 0)**2 + (v.vz ?? 0)**2 > .09) moving.push(v)
+        const x = cell(v.x), z = cell(v.z)
+        for (let i=-1;i<=1;i++) for (let j=-1;j<=1;j++) {
+          const key = (x+i+cells)%cells + cells*((z+j+cells)%cells)
+          let bin = bins.get(key)
+          if (!bin) bins.set(key,bin=[])
+          bin.push(v)
         }
       }
-      if (!game?.isPaused) fields?.update(dt,now,vehicles,tile)
+      for (const r of residents) {
+        r.root.visible = false
+        r.welcome = Math.max(0,r.welcome-dt*2)
+        const last = r.close
+        r.close = undefined
+        const p = r.root.position, nearby = bins.get(cell(p.x)+cells*cell(p.z))
+        if (!nearby?.length || !faunaRange.value) continue
+        let nearest = Infinity
+        for (const v of nearby) {
+          const dx = nearestImage(v.x,p.x,size)-p.x, dz = nearestImage(v.z,p.z,size)-p.z
+          const d2 = dx*dx+dz*dz+(p.y-v.y)**2
+          if (d2 > 900) continue
+          r.root.visible = true
+          if (d2 > ((v.hull ?? v.radius ?? 1)+r.bounds.radius+2)**2 || d2 >= nearest) continue
+          nearest = d2
+          if (last?.id !== v.id && dx*(v.vx ?? 0)+dz*(v.vz ?? 0)<-3) r.welcome = 1
+          r.close = v
+        }
+      }
+    },
+    contact(dt: number, now: number) {
+      // A motionless hull cannot receive a shove from a moving shield.
+      if (!game?.isPaused) fields?.update(dt,now,moving,tile)
     },
     dispose() { fields?.dispose(); unregister(); unmark() },
   }

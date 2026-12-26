@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { attribute, mix as blend, uniform, uv, vec3, texture, positionGeometry, smoothstep } from 'three/tsl'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { useRoughEnvironment } from '../vegBlend'
 import { fixed, strand, type Hold } from '../../creatures/worldFauna/skin'
 import { Sculpt, scenery, joint, color, mix, smooth, sides, type Coat, type Socket, type Paint } from '../../creatures/worldFauna/sculpt'
@@ -8,9 +9,10 @@ import { animalOutput } from '../../../fx/post/animalHistory'
 const V = T.Vector3
 
 /** Staggered rows of scales. The same relief is mip filtered away as the animal recedes. */
-export function geckoPalette(mobile: boolean): Coat['palette'] {
+export function* geckoPalette(mobile: boolean): Generator<void, Coat['palette']> {
   const n = 128, pixels = new Uint8Array(n*n*4)
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (!x && y%8 === 0) yield
     const a = (x + 4 * (Math.floor(y/8) % 2)) % 8 - 3.5, b = y % 8 - 3.5
     const shade = 248 - 61 * smooth(Math.hypot(a, b), 1, 4.8)
     pixels.set([shade, shade, shade, 255], (y*n+x)*4)
@@ -49,17 +51,23 @@ export function geckoPalette(mobile: boolean): Coat['palette'] {
   // Radiance fades to zero before the pouch meets the jaw. Scales cast tiny shadows across it.
   const radial = p.x.sub(.35).div(.151).abs().pow(2).add(p.z.div(.143).abs().pow(2))
   const pouch = smoothstep(.01,1,radial).oneMinus().mul(smoothstep(.14,.24,p.y).oneMinus())
-  fur.emissiveNode = voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11))
+  // At middle distance the batch folds the cornea into the coat. Keep the reflected pin of sky.
+  const glint = smoothstep(.54,.82,pigment.r).mul(smoothstep(.83,.94,pigment.b))
+    .mul(smoothstep(.45,.49,p.x)).mul(smoothstep(.28,.34,p.y))
+  fur.emissiveNode = voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11)).add(glint.mul(.56))
+  const fade = uniform(1).onObjectUpdate(({object}) => Number(object?.userData.geckoRoot?.fade ?? 1))
+  fur.maskNode = polished.maskNode = lodDitherKeep(fade)
+  const gold = color(0xffb74d), rim = color(0x083c38), black = color(0x030c15), white = color(0xffffff)
   const iris = new Uint8Array(n*n*4)
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (!x && y%8 === 0) yield
     const a = (x/64-1)*1.5, b = (y/64-1)*1.5, r = Math.hypot(a,b), angle = Math.atan2(b,a)
     const ray = .25*Math.sin(41*angle+2*r)+.16*Math.sin(67*angle-r)
-    const tint = mix(color(0xffb74d),sea,.52+.38*b+ray)
-    tint.lerp(color(0x083c38),smooth(r,.75,.93))
-    tint.lerp(color(0x030c15),1-smooth(Math.hypot(a*2.6,b),.66,.71))
-    tint.lerp(color(0xffffff),1-smooth(Math.hypot(a-.23,b-.4),.11,.15))
-    tint.lerp(jade, smooth(r,.96,1.12))
-    tint.lerp(dorsal, smooth(r,1.12,1.39)*.62)
+    const tint = mix(gold,sea,.52+.38*b+ray)
+    tint.lerp(rim,smooth(r,.84,.97))
+    tint.lerp(black,1-smooth(Math.hypot(a*2.6,b),.66,.71))
+    tint.lerp(white,1-smooth(Math.hypot(a-.23,b-.4),.11,.15))
+    tint.lerp(dorsal, smooth(r,.97,1.055))
     iris.set([255*tint.r,255*tint.g,255*tint.b,255],4*(y*n+x))
   }
   const lens = new T.DataTexture(iris,n,n)
@@ -93,7 +101,7 @@ const paint: Paint = (p, top, flank, t) => {
   return skin.lerp(cream, .79*(1 - smooth(top, -.69, -.12)))
 }
 
-export function sculptGecko(ctx: Coat) {
+export function* sculptGecko(ctx: Coat) {
   const root = new T.Group()
   root.userData.bellyShade = true
   root.name = 'Mire gecko'
@@ -133,6 +141,7 @@ export function sculptGecko(ctx: Coat) {
   const skin = new Sculpt(ctx, root, 'Gecko skin',false,body)
   skin.loft(profile, paint, { rings: 16, nearRings: ctx.mobile ? 21 : 26, steps: 3, grain: 1.8, fixedUp: [0,1,0], sockets: legs.map(l => l.socket) })
   for (const { socket, side: s, end: e, x, shoulder, elbow, foot } of legs) {
+    yield
     skin.over(strand(root,shoulder,[
       { bone: elbow, at: new V(x-.105*e,.118,.311*s),way: new V(.25*e,-.5,s),soft:.068 },
       { bone: foot, at: new V(x+.035*e,.055,.331*s),way: new V(e,-.55,0),soft:.046 },
@@ -159,11 +168,11 @@ export function sculptGecko(ctx: Coat) {
     // A soft ridge rises out of the cheek, leaving a shallow window for the eye.
     const eye = (d: number, r: number) => [.544+d*.56,.318+d*.10,s*(.147+d*.822),r,r*1.04]
     // One uninterrupted surface from buried lid through dark limbus to cornea.
-    eyes.loft([eye(-.074,0),eye(-.045,.081),eye(-.021,.094),eye(.001,.087),
-      eye(.021,.076),eye(.026,.069),eye(.028,.064),eye(.033,.055),eye(.04,.036),eye(.044,0)],
+    eyes.loft([eye(-.074,0),eye(-.045,.074),eye(-.021,.082),eye(.001,.079),
+      eye(.021,.074),eye(.026,.069),eye(.028,.064),eye(.033,.055),eye(.04,.036),eye(.044,0)],
       0xffffff, {rings:12, nearRings:26, steps:2, fixedUp:[0,1,0]})
   }
-  skin.finish(false,g => {
+  yield* skin.finishSteps(false,g => {
     const {position:p,uv,normal} = g.attributes
     const round = new V(), before = new V()
     for (let i=0;i<p.count;i++) {
@@ -189,13 +198,18 @@ export function sculptGecko(ctx: Coat) {
       }
     }
   })
-  eyes.finish(false,(g,level) => {
+  yield* eyes.finishSteps(false,(g,level) => {
     const {position:p,uv, color:c} = g.attributes
     for (let i=0;i<p.count;i++) {
       const x = p.getX(i)-.544, z = Math.abs(p.getZ(i))-.147
       const a = (.82*x-.574*z)/.071, b = (p.getY(i)-.318-.10*(.56*x+.8*z))/.071
       uv.setXY(i,.5+a/3,.5+b/3)
-      if (level) c.setXYZ(i,.01,.032,.027)
+      if (level) {
+        const r = Math.hypot(a,b)
+        const tint = mix(color(0x082421),dorsal,smooth(r,.81,1.03))
+        if (b>.16 && b<.83 && Math.abs(a-.2)<.39) tint.setHex(0xc6fff1)
+        c.setXYZ(i,tint.r,tint.g,tint.b)
+      }
     }
   })
   return { root, hips, chest, neck, skull, sac, jaw, tail: tail.slice(1), legs }
