@@ -179,7 +179,7 @@ export class AstraFloraPhysics {
     const woody = new Map<SpringPlantSite, number>()
     const sprung = scenerySpringPhysics.value > 0 && plantChainContact.value > 0
     for (const p of springPlants) {
-      if (p.wood && p.wood.height * p.scale >= 2 && p.wood.struts.some(s => s.role === 'trunk')) {
+      if (p.wood && (p.bow || p.wood.height * p.scale >= 2) && p.wood.struts.some(s => s.role === 'trunk')) {
         const site = timberSite(p, p.wood, p.girth, p.scale)
         // The approach still sees the full width. Only the inner fibres are
         // rigid. If springs are disabled keep the ordinary hard trunk instead.

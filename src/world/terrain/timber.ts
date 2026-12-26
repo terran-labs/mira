@@ -142,7 +142,7 @@ type Site = { y: number; height: number; radius: number; timber?: Timber }
 
 export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: number) {
   const parts = site.timber?.core
-    ? [{ x: 0, z: 0, dx: 0, dz: 0, r: site.timber.core, bottom: -1, top: 2.5 }]
+    ? [{ x: 0, z: 0, dx: 0, dz: 0, r: site.timber.core, bottom: -1, top: Math.min(2.5, site.height) }]
     : site.timber ? woodPieces(site.timber)
     : [{ x: 0, z: 0, dx: 0, dz: 0, r: site.radius, bottom: -1, top: site.height }]
   for (const { x, z, dx, dz, r, bottom, top } of parts) {
