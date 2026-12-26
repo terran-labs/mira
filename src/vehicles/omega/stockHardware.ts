@@ -1,7 +1,7 @@
 import { ShapeUtils, Vector2, Vector3 } from 'three/webgpu'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, hermite, quarterBulge, stockSpec, xPlan } from './stockShell'
-import { CARGO_SAIL_BELT_Y, fixedRoofZ, glassX, planSweep, stockCrown } from './stockTrim'
+import { CARGO_SAIL_BELT_Y, fixedRoofZ, glassX, planSweep, SCREEN_CORNER_Y, stockCrown } from './stockTrim'
 import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Z, REAR_GLASS_WIPER_Y } from './omegaGlb'
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -357,7 +357,7 @@ function greenhouse(p: StockParts, hybrid: boolean) {
     }
     p.rings(
       'gloss',
-      steps(7).map(t => frontPillarSection(t).map(([x, y, z]): Point => [side * x, y, z])),
+      [0, 0.85, 1].map(t => frontPillarSection(t).map(([x, y, z]): Point => [side * x, y, z])),
       40,
     )
     const slab = (outline: number[][]) =>
@@ -374,7 +374,7 @@ function greenhouse(p: StockParts, hybrid: boolean) {
     ])
     p.rings(
       'gloss',
-      steps(13).map((t) => {
+      [0, 1].map((t) => {
         const y = mix(0.82, CARGO_SAIL_BELT_Y, t), z = 0.465
         return [
           [0, -0.008],
@@ -409,9 +409,12 @@ function greenhouse(p: StockParts, hybrid: boolean) {
 }
 
 function frontPillarSection(t: number): Point[] {
-  const z = mix(0.455, 0.933, t)
-  const front = mix(1.12, 0.715, t), rear = mix(0.812, 0.652, t)
-  const outer = glassX(z) + 0.014, shoulder = mix(0.865, 0.76, t)
+  // Bury the last section inside the header, with the outboard arris
+  // following the rake of the side glass right into the fixed rail.
+  const z = mix(0.455, 0.912, t)
+  const front = mix(1.158, SCREEN_CORNER_Y - 0.018, t), rear = mix(0.8, 0.581, t)
+  const outer = glassX(z) + 0.014 - Math.max(0, t - 0.85) * 0.035
+  const shoulder = mix(0.865, 0.76, t)
   return [
     [outer, rear, z],
     [outer, front + 0.038 - 0.02 * t, z],
@@ -462,7 +465,6 @@ function interior(p: StockParts, dashboard: StockParts, structure: StockParts) {
   )
   // Keep the welded tub behind the trim when Ride fades the body.
   structure.rings('cabin', tub)
-  p.box('matte', [1.04, 1.32, 0.68], [0, 1.68, -0.14])
   // Bridge the dash to the underside of the windshield sill. The outer
   // sections reach back beside the dash, inboard of the door glass slot.
   const cowlHalf = [
