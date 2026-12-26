@@ -55,7 +55,7 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     assert.ok(resizes <= 1, `${mode}: one resize on release, saw ${resizes}`)
     assert.equal(await page.evaluate(k => localStorage.getItem(k), 'mira.graphics.resolution'), '0.75', `${mode}: remembered`)
     assert.match(await row.locator('.wi-res-size').innerText(), new RegExp(`^${at75.buffer[0].toLocaleString('en-US')} × ${at75.buffer[1].toLocaleString('en-US')} px$`), `${mode}: shows the render size`)
-    assert.match(await perf.locator('.performance-quality-detail').innerText(), /Pixel ratio \d/)
+    assert.match(await perf.locator('.performance-quality-detail').textContent(), /Pixel ratio \d/)
     await row.evaluate(r => r.scrollIntoView({ block: 'center' })); await page.waitForTimeout(300)
     await page.screenshot({ path: `${out}/${mode}-75.png` })
 
