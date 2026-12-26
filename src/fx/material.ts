@@ -353,8 +353,8 @@ export function lavaShorelineChill(
 // per createLavaMaterial() so lavaSea and lavaRiver traverse lavaNoiseF16 in identical order
 // and emit raw byte-identical WGSL FS + VS modules (1 shared WebGPU render pipeline, #151).
 const makeLavaShoreChillFn = () => Fn(
-  ([baseCol, coolN, worldXZ, contactPulse, shelfPulse, qIn, withCracks, hotC, amberC, bankCrustC, crustFloorC, shoreEmberC]: [
-    Node<'vec3'>, Node<'float'>, Node<'vec2'>, Node<'float'>, Node<'float'>, Node<'vec2'>, Node<'float'>,
+  ([baseCol, coolN, worldXZ, contactPulse, shelfPulse, qIn, withCracks, seaContact, hotC, amberC, bankCrustC, crustFloorC, shoreEmberC]: [
+    Node<'vec3'>, Node<'float'>, Node<'vec2'>, Node<'float'>, Node<'float'>, Node<'vec2'>, Node<'float'>, Node<'float'>,
     Node<'vec3'>, Node<'vec3'>, Node<'vec3'>, Node<'vec3'>, Node<'vec3'>,
   ]) => {
     const out = vec3(baseCol).toVar()
@@ -376,10 +376,15 @@ const makeLavaShoreChillFn = () => Fn(
           crackEmber.assign(mix(hotC.mul(0.45), amberC.mul(0.85), cLine).mul(cLine))
         })
       })
-      const crustBase = max(bankCrustC, crustFloorC.mul(0.42)).mul(grain).toVar()
+      // On sea/pool shores (seaContact -> 1), match terrain shoreGlow(h = 0) (#685).
+      // On elevated flowing lava rivers (seaContact -> 0), cool smoothly into dark charred volcanic
+      // basalt crust matching bankGround (#160c0a) without an undimmed bright-orange seam (#1319).
+      const crustBase = max(bankCrustC, crustFloorC.mul(mix(float(0.18), float(0.42), seaContact))).mul(grain).toVar()
       const [ceR, ceG, ceB] = LAVA_SHORE_CHILL.contactEmber
-      const contactCol = crustBase.add(vec3(ceR, ceG, ceB).mul(contactPulse))
-      const crustShelf = crustBase.add(shoreEmberC.mul(shelfPulse).mul(sBroad.mul(0.35).add(0.55)))
+      const riverEmber = shoreEmberC.mul(0.06).mul(contactPulse)
+      const contactCol = crustBase.add(mix(riverEmber, vec3(ceR, ceG, ceB).mul(contactPulse), seaContact))
+      const shelfGain = mix(float(0.28), float(1.0), seaContact)
+      const crustShelf = crustBase.add(shoreEmberC.mul(shelfPulse).mul(shelfGain).mul(sBroad.mul(0.35).add(0.55)))
       const crustPatch = hermite(sBroad.mul(0.65).add(sFine.mul(0.35)), 0.28, 1 / 0.44).mul(float(1).sub(contactLock.mul(0.88)))
       const shoreCol = mix(contactCol, crustShelf, crustPatch).add(crackEmber)
       out.assign(mix(baseCol, shoreCol, shoreCrust))
@@ -397,6 +402,7 @@ const makeLavaShoreChillFn = () => Fn(
     { name: 'shelfPulse', type: 'float' },
     { name: 'qIn', type: 'vec2' },
     { name: 'withCracks', type: 'float' },
+    { name: 'seaContact', type: 'float' },
     { name: 'hotC', type: 'vec3' },
     { name: 'amberC', type: 'vec3' },
     { name: 'bankCrustC', type: 'vec3' },
@@ -1071,7 +1077,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const coolN = coolArg.div(sScale).toVar()
       If(faceDirection.greaterThan(0).and(coolN.lessThan(5.4)), () => {
         const pulse = sin(clock.mul(0.9).add(positionWorld.x.mul(0.13)).add(positionWorld.z.mul(0.11))).mul(0.12).add(0.95).toVar()
-        out.assign(lavaShoreChillFn(out, coolN, positionWorld.xz, pulse, pulse, q, float(1), hotCol, amberCol, bankCrustCol, crustFloorCol, shoreEmberCol) as unknown as Node<'vec3'>)
+        const seaContact = float(1).sub(flowAmt).clamp(0, 1)
+        out.assign(lavaShoreChillFn(out, coolN, positionWorld.xz, pulse, pulse, q, float(1), seaContact, hotCol, amberCol, bankCrustCol, crustFloorCol, shoreEmberCol) as unknown as Node<'vec3'>)
       })
     }
     return out
@@ -1092,7 +1099,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       })
       const flowAmt = float(1).sub(settle).toVar()
       const edgeAttr = attribute<'float'>('edge', 'float')
-      const cool = min(depthIn, edgeAttr.mul(0.26).add(settle.mul(6))).toVar()
+      const cool = min(depthIn, edgeAttr.mul(0.19).add(settle.mul(6))).toVar()
       const sScale = mix(float(LAVA_SHORE_CHILL.riverScale), float(1), settle).toVar()
       const flowDir = vec2(stillDirection).toVar()
       const excess = vec3(0, 0, 0).toVar()
@@ -1107,7 +1114,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       return shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, hullRim, hullCore, crackBand)
     }
     const coolVal = shoreDepthNode
-      ? (river ? min(depthIn, attribute<'float'>('edge', 'float').mul(0.26)) : depthIn)
+      ? (river ? min(depthIn, attribute<'float'>('edge', 'float').mul(0.19)) : depthIn)
       : float(0)
     const sScaleVal = float(river ? LAVA_SHORE_CHILL.riverScale : 1)
     return shade(river ? uv() : positionWorld.xz, direction, flowOffset, vec3(0, 0, 0), depthIn, coolVal, sScaleVal, bubble, hullRim, hullCore, crackBand)
@@ -1316,7 +1323,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // never show a bright-orange polygon seam from hills or flight altitude (#685).
       if (lavaShoreChillFn) {
         If(ff.greaterThan(0.001).and(faceDirection.greaterThan(0)).and(depthHere.lessThan(5.4)), () => {
-          far.assign(lavaShoreChillFn(far, depthHere, positionWorld.xz, float(0.95), float(1), vec2(0, 0), float(0), hotCol, amberCol, bankCrustCol, crustFloorCol, shoreEmberCol) as unknown as Node<'vec3'>)
+          far.assign(lavaShoreChillFn(far, depthHere, positionWorld.xz, float(0.95), float(1), vec2(0, 0), float(0), float(1), hotCol, amberCol, bankCrustCol, crustFloorCol, shoreEmberCol) as unknown as Node<'vec3'>)
         })
       }
       const out = vec3(far).toVar()

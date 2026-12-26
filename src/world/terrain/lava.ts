@@ -833,6 +833,9 @@ function carveRiverChannelV2(
   const wetHalf = r.width * 0.5
   // Its own world setting: worlds made before it keep the banks they were made with.
   const alpineBanks = data.settings.kind === KIND_ALPINE && (data.settings.alpineRevision ?? 0) >= 2 && data.settings.alpineRiverBanks === 1
+  // Volcanic lava chutes incise into steep flanks and build natural containment levees (#1319).
+  const volcanicBanks = data.settings.kind === KIND_VOLCANIC
+  const steepBanks = alpineBanks || volcanicBanks
   const bankCrestOuter = wetHalf + Math.max(5.5, cell * 1.45)
   const maxReach = bankCrestOuter + 28
   const bankSeed = subSeed(data.seed, 91)
@@ -924,7 +927,7 @@ function carveRiverChannelV2(
     const headMask = smoothstep(0.5, 3, seg)
     const steepExtra = Math.min(0.7, slopeShoulder * Math.min(1.2, slope) * 0.24) * (1 - onRoad) * headMask
     // Leave room for the crossfall between the sampled bed and the two banks.
-    const incision = alpineBanks ? steepExtra * 0.65 * roadProtect : 0
+    const incision = steepBanks ? steepExtra * (volcanicBanks ? 0.75 : 0.65) * roadProtect : 0
     const bedTarget = surface - floor - steepExtra - incision + CHANNEL_DEPTH * out * out
     if (d <= localWetHalf + 0.65) {
       let cutTarget = surface <= 0 ? Math.min(bedTarget, h[i]) : bedTarget
@@ -944,12 +947,12 @@ function carveRiverChannelV2(
     }
 
     // 2. Both-side natural bank containment on low cross-sloped flanks.
-    const bankStart = localWetHalf - (alpineBanks ? Math.min(cell * 0.28, localWetHalf * 0.28) : 0.15)
+    const bankStart = localWetHalf - (steepBanks ? Math.min(cell * 0.28, localWetHalf * 0.28) : 0.15)
     if (d <= bankStart || roadProtect <= 0) { finishSeam(); continue }
 
-    // A steep Alpine reach still needs shoulders. Keep the original mask on
+    // A steep Alpine or Volcanic reach still needs shoulders. Keep the original mask on
     // legacy saves and cap new fill so an exposed cliff cannot grow a dam.
-    const fallMask = alpineBanks ? 1 : 1 - smoothstep(0.72, 0.95, slope)
+    const fallMask = steepBanks ? 1 : 1 - smoothstep(0.72, 0.95, slope)
     const seaMask = smoothstep(0.35, 1.45, surface)
     const tribMask = r.tributary && seg >= pts.length - 3 ? 0 : 1
     let basinMask = 1
@@ -977,7 +980,7 @@ function carveRiverChannelV2(
 
     const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
     const bankCrest = surface + 1.2 + 0.35 * bankNoise
-    const deficit = alpineBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
+    const deficit = steepBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
     if (deficit <= 0) { finishSeam(); continue }
 
     const bankTailOuter = localCrestOuter + Math.min(28, Math.max(12, deficit * 2.2))

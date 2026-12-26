@@ -752,6 +752,75 @@ export function refineRiverPolyline(
     }
   }
 
+  // Curvature-limited smoothing + centripetal Catmull-Rom arc-length resampling for volcanic lava flows (#1319).
+  // Eliminates sharp dogleg kinks injected by discrete lateral valley relaxation while preserving road clearance.
+  if (ctx.volcanic && sampled.length >= 4) {
+    const startFreeze = Math.max(1, skipStartRoadChecks)
+    const endFreeze = seaMouth ? Math.max(startFreeze + 1, sampled.length - 3) : sampled.length - 1
+    for (let pass = 0; pass < 6; pass++) {
+      const prevCopy = sampled.map(p => ({ x: p.x, z: p.z }))
+      for (let i = startFreeze; i < endFreeze; i++) {
+        const a = prevCopy[i - 1], b = prevCopy[i], c = prevCopy[i + 1]
+        const [d0x, d0z] = normalize2(b.x - a.x, b.z - a.z)
+        const [d1x, d1z] = normalize2(c.x - b.x, c.z - b.z)
+        const dot = d0x * d1x + d0z * d1z
+        const w = dot < 0.94 ? 0.55 : 0.28
+        const midX = (a.x + c.x) * 0.5
+        const midZ = (a.z + c.z) * 0.5
+        const candX = b.x + (midX - b.x) * w
+        const candZ = b.z + (midZ - b.z) * w
+        if (Math.abs(candX) > half - 12 || Math.abs(candZ) > half - 12) continue
+        if (i >= skipStartRoadChecks && withinRoads(ctx.hardRoads, candX, candZ, hardClear + 0.5)) continue
+        sampled[i].x = candX
+        sampled[i].z = candZ
+      }
+    }
+    // Resample smoothed curve uniformly at STEP metres using Catmull-Rom interpolation.
+    const dense: { x: number; z: number }[] = [sampled[0]]
+    const m = sampled.length
+    for (let i = 0; i < m - 1; i++) {
+      const p0 = sampled[i > 0 ? i - 1 : 0]
+      const p1 = sampled[i]
+      const p2 = sampled[i + 1]
+      const p3 = sampled[i + 2 < m ? i + 2 : m - 1]
+      const subs = 4
+      for (let k = 1; k <= subs; k++) {
+        const t = k / subs
+        const t2 = t * t, t3 = t2 * t
+        const x = 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3)
+        const z = 0.5 * ((2 * p1.z) + (-p0.z + p2.z) * t + (2 * p0.z - 5 * p1.z + 4 * p2.z - p3.z) * t2 + (-p0.z + 3 * p1.z - 3 * p2.z + p3.z) * t3)
+        dense.push({ x, z })
+      }
+    }
+    const uniformPts: { x: number; z: number }[] = [dense[0]]
+    let carryU = 0
+    for (let i = 1; i < dense.length; i++) {
+      const a = dense[i - 1], b = dense[i]
+      const dx = b.x - a.x, dz = b.z - a.z
+      const segLen = Math.hypot(dx, dz)
+      if (segLen < 1e-4) continue
+      let dist = STEP - carryU
+      while (dist <= segLen) {
+        const t = dist / segLen
+        uniformPts.push({ x: a.x + dx * t, z: a.z + dz * t })
+        dist += STEP
+      }
+      carryU = segLen - (dist - STEP)
+    }
+    const endP = sampled[m - 1]
+    const lastU = uniformPts[uniformPts.length - 1]
+    if (Math.hypot(endP.x - lastU.x, endP.z - lastU.z) > 2) uniformPts.push({ x: endP.x, z: endP.z })
+    else { lastU.x = endP.x; lastU.z = endP.z }
+    let roadSafe = true
+    for (let i = skipStartRoadChecks; i < uniformPts.length; i++) {
+      if (withinRoads(ctx.hardRoads, uniformPts[i].x, uniformPts[i].z, hardClear)) { roadSafe = false; break }
+    }
+    if (roadSafe && uniformPts.length >= 4) {
+      sampled.length = 0
+      for (const q of uniformPts) sampled.push(q)
+    }
+  }
+
   // Final hard-road clearance, ford carriageway height, and non-self-overlap validation across all refined points.
   let monoY = s.heightAt(sampled[0].x, sampled[0].z) - 1.0
   const fordHalf = ROAD_FLAT_HALF + 2
