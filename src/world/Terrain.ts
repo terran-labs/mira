@@ -268,7 +268,7 @@ export interface Terrain {
   seaLeadRevision?(): number
   /**
    * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
-   * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.
+   * summit tarns, oases, rivers, and spring pools ('inland'), or null on dry ground.
    */
   liquidBodyAt?(x: number, z: number): LiquidBody | null
   /** A lake can use the ocean wave surface without supporting marine life. */
@@ -281,7 +281,7 @@ export interface Terrain {
   surfaceAt?(x: number, z: number): SurfaceKind
   /**
    * What the ground is made of at a point with its height (#724): 'rock' inside any cave (cavern of
-   * every kind, spring hood), where the heightfield alone would name the hill's ground; otherwise
+   * every kind), where the heightfield alone would name the hill's ground; otherwise
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
@@ -296,7 +296,7 @@ export interface Terrain {
    * Glacial land snow/ice (`surface.grip.ice`).
    */
   isSeaIceAt?(x: number, z: number, y?: number): boolean
-  /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
+  /** True inside any enclosed space at (x, y, z): a cavern of any kind (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
    * Index of this world's look into the ground palettes (terrain/palettes.ts), so wheel

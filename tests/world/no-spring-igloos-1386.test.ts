@@ -13,12 +13,12 @@ import type { Game, System } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
-import { drapedRivers } from '../../src/world/water/falls'
+import { confluenceLine, drapedRivers, receivingWater } from '../../src/world/water/falls'
 import { worldSpringCaves } from '../../src/world/terrain/springCaveLayout'
 import { sharedTerrain } from './sharedTerrain'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { currentTerrainSettings, hasMarsOceans } from '../../src/world/terrain/settings'
 
 beforeAll(initPhysics)
 afterEach(() => {
@@ -37,7 +37,10 @@ describe('open river sources (#1386)', () => {
         applyPlanet(id, seed, { fresh: true, nameSeed: seed === 856324 ? 625311224 : 1 })
         params.set(worldSpringCaves.def.id, seed !== 1)
         const settings = currentTerrainSettings()
-        if (settings.dry) continue
+        if (settings.dry || hasMarsOceans(settings)) {
+          expect(sharedTerrain(seed, settings).lava.rivers).toHaveLength(0)
+          continue
+        }
         const scene = new THREE.Scene(), physics = createWorld(9.81)
         const game = {
           scene, world: physics, camera: new THREE.PerspectiveCamera(), canvas: {}, input: { state: emptyInput() },
@@ -49,6 +52,7 @@ describe('open river sources (#1386)', () => {
           const data = terrain.data, ground = new HeightSampler(data)
           expect(worldEnclosures(data).length).toBe(data.caverns?.length ?? 0)
           const lines = drapedRivers(data.lava, ground, -Infinity, true)
+          const still = receivingWater(data.lava, -Infinity, true)
           for (const [i, r] of data.lava.rivers.entries()) {
             if (r.overflow) continue
             checked++
@@ -59,6 +63,10 @@ describe('open river sources (#1386)', () => {
             expect(lines[i][0], at).toMatchObject({ x: source.x, z: source.z })
             expect(lines[i][0].y, at).toBeCloseTo(source.surface, 3)
             expect(ground.heightAt(source.x, source.z), at).toBeLessThan(source.surface)
+            // The first cross-section must merge into the pool before the ribbon starts.
+            const start = confluenceLine(lines[i], still, still)[0]
+            expect(start.blend, at).toBe(1)
+            expect(start.fade, at).toBe(0)
             if (route.kind === 'portal') {
               expect(data.caverns?.some(c => c.kind === 'spring-outlet' && Math.hypot(c.centreX - source.x, c.centreZ - source.z) <= c.clearRadius), at).toBe(true)
               continue
@@ -76,16 +84,20 @@ describe('open river sources (#1386)', () => {
             const ray = new RAPIER.Ray({ x: source.x, y: source.surface + 0.2, z: source.z }, { x: 0, y: 1, z: 0 })
             expect(physics.castRay(ray, 32, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS), at).toBeNull()
           }
+          const shells: string[] = []
           scene.traverse(o => {
-            expect(o.name).not.toMatch(/^spring-cave|hoodVolume/)
-            if (o instanceof THREE.Mesh) expect(o.geometry.name).not.toMatch(/^spring-cave|hoodVolume/)
+            for (const name of [o.name, o instanceof THREE.Mesh ? o.geometry.name : '']) {
+              if (/^spring-cave|hoodVolume/.test(name)) shells.push(name)
+            }
           })
+          expect(shells).toEqual([])
         } finally {
           terrain.dispose()
           physics.free()
         }
       }
-      if (!currentTerrainSettings().dry) expect(checked).toBeGreaterThan(0)
+      const settings = currentTerrainSettings()
+      if (!settings.dry && !hasMarsOceans(settings)) expect(checked).toBeGreaterThan(0)
     }, 60_000)
   }
 

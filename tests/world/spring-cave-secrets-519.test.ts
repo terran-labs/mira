@@ -123,6 +123,8 @@ describe('legacy spring pools (#519)', () => {
     const geom = new THREE.BoxGeometry(1, 1, 1)
     const count = geom.getAttribute('position').count
     geom.setAttribute('cavernData', new THREE.BufferAttribute(new Float32Array(count * 4), 4))
+    geom.setAttribute('caveFill', new THREE.BufferAttribute(new Float32Array(count), 1))
+    geom.setAttribute('caveMouth', new THREE.BufferAttribute(new Float32Array(count), 1))
     const mesh = new THREE.Mesh(geom, rock.material)
     try {
       const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)

@@ -542,7 +542,7 @@ export class Caverns implements System {
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera | undefined,
     private readonly look: TerrainMaterial,
-    /** The world's cave rock (rockMaterial.ts), shared with the spring caves. Not owned here. */
+    /** The world's cave rock (rockMaterial.ts). Not owned here. */
     private readonly caveRock: CaveRock,
     private readonly lazyNear: boolean = Boolean(camera),
     /** Defer non-nearest cavern far volumes from synchronous boot into warmCpuDuringBatch() (#151). */

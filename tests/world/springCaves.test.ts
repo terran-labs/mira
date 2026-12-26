@@ -20,8 +20,8 @@ afterEach(() => {
 
 const TEST_BIOMES = ['volcanic', 'alpine', 'desert', 'archipelago', 'ice', 'badlands', 'swamp', 'obsidian'] as const
 
-describe('mountain spring caves (#132)', () => {
-  it('deterministically places caves on wet/volcanic river springs and places none on dry worlds', () => {
+describe('mountain spring reservations (#132)', () => {
+  it('deterministically places headwaters on water and lava rivers and places none on dry worlds', () => {
     let biomesWithCaves = 0
     for (const biome of TEST_BIOMES) {
       applyPlanet(biome, 1)
@@ -55,12 +55,14 @@ describe('mountain spring caves (#132)', () => {
       for (const seed of [1, 3]) {
         applyPlanet(biome, seed)
         const settings = currentTerrainSettings()
-        const d = sharedTerrain(seed, settings)
-        const withoutCaves = generateTerrain(seed, settings, {
-          passes: defaultPasses().filter((p) => p.name !== 'springCaves'),
-        })
+        // Compare a single terrain pass. Omitting it would move later features (including
+        // real cavern cuts) and attribute those unrelated height changes to the spring.
+        const passes = defaultPasses()
+        const index = passes.findIndex(p => p.name === 'springCaves')
+        const d = generateTerrain(seed, settings, { passes: passes.slice(0, index) })
+        const before = d.heights.slice()
+        passes[index].run(d)
         const s = new HeightSampler(d)
-        const sBefore = new HeightSampler(withoutCaves)
         const caves = d.caves ?? []
         for (let i = 0; i < caves.length; i++) {
           const c = caves[i]
@@ -79,14 +81,13 @@ describe('mountain spring caves (#132)', () => {
               const ix = Math.max(0, Math.min(d.resolution - 1, cix + dx))
               const iz = Math.max(0, Math.min(d.resolution - 1, ciz + dz))
               const idx = iz * d.resolution + ix
-              // Pillar 2 two-tier vaulted caverns (#569) raise dry granite shore walkways up to surfaceY + 0.95 m
-              // and carve the central interior spring pool basin down to surfaceY - 2.6 m.
+              // Allow a low bank around the pool while keeping the bed within its depth budget.
               const maxAllowed = c.outletHalfWidth !== undefined
-                ? Math.max(withoutCaves.heights[idx], c.surfaceY + 1.1)
-                : withoutCaves.heights[idx]
+                ? Math.max(before[idx], c.surfaceY + 1.1)
+                : before[idx]
               const minAllowed = c.outletHalfWidth !== undefined
-                ? Math.min(withoutCaves.heights[idx], minNearbyFloor, c.surfaceY - 2.7)
-                : Math.min(withoutCaves.heights[idx], minNearbyFloor)
+                ? Math.min(before[idx], minNearbyFloor, c.surfaceY - 2.7)
+                : Math.min(before[idx], minNearbyFloor)
               expect(d.heights[idx]).toBeLessThanOrEqual(maxAllowed + 1e-5)
               expect(d.heights[idx]).toBeGreaterThanOrEqual(minAllowed - 1e-4)
             }
@@ -109,7 +110,7 @@ describe('mountain spring caves (#132)', () => {
     }
   })
 
-  it('clears trees and shrubs outside each cave clearing radius', () => {
+  it('keeps trees and shrubs clear of each source', () => {
     for (const biome of ['volcanic', 'alpine', 'archipelago', 'desert'] as const) {
       applyPlanet(biome, 1)
       const d = sharedTerrain(1, { ...currentTerrainSettings(), treeCover: 1 })

@@ -101,7 +101,7 @@ function cavernInset(c: CavernPlacement): TerrainInset {
   }
 }
 
-/** Distance in plan from (dx, dz), relative to the mouth, to a spring cave's vault and chamber. */
+/** Distance in plan from (dx, dz), relative to the mouth, to a spring outlet and pool. */
 function springCavePlan(c: SpringCavePlacement, dx: number, dz: number): number {
   // Along the stream: from the rear chamber wall (depthBack upstream) to the brow (depthFront down).
   const along = dx * c.dirX + dz * c.dirZ

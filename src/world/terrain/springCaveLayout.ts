@@ -181,15 +181,15 @@ function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRive
 
   const { cell, heights, resolution, size } = data
   const [outX, outZ] = hasConnector ? normalize2(mouth.x - head.x, mouth.z - head.z) : [dx, dz]
+  const length = Math.hypot(head.x - mouth.x, head.z - mouth.z)
   const rise = ground.heightAt(head.x - radius * outX, head.z - radius * outZ) - head.y
-  const cleft = data.settings.kind === KIND_VOLCANIC || rise > 0.5 * (radius + Math.hypot(head.x - mouth.x, head.z - mouth.z))
+  const cleft = data.settings.kind === KIND_VOLCANIC || rise > 0.5 * (radius + length)
   river.headwater = { kind: cleft ? 'cleft' : 'tarn', mouth, dirX: outX, dirZ: outZ }
 
   // Cut only the wet core and a bank transition. The uphill rock and both shoulders keep
   // their own relief and material. A steep bank narrows toward the bed, a bench spreads
   // out into a tarn. Keep the water disc's edge buried even on the low side of a slope.
   const half = Math.max(cell, cave?.outletHalfWidth ?? river.width / 2)
-  const length = Math.hypot(head.x - mouth.x, head.z - mouth.z)
   const seed = cave?.seed ?? data.seed
   visitNearPolyline(data, [head, mouth], false, radius + cell * 2, (i, distance) => {
     const road = smoothstep(ROAD_SHOULDER_EDGE, ROAD_SHOULDER_EDGE + cell, data.roadDist[i])
@@ -314,8 +314,7 @@ export const springCavesPass: TerrainPass = {
 
       if (v2) {
         if (!hasSpringHeadwaterSupport(s, p0.x, p0.z, dirX, dirZ, p0.y, chamberRadius, chamberHeight, poolCenterBack, halfWidth)) {
-          // On water worlds, step down cleanly to a Pillar 2 minimum vaulted cavern (chamberRadius >= 13.5)
-          // and re-verify hillside support; narrow volcanic cones fall back to open-air lava springs.
+          // Try a smaller hillside footprint. Narrow volcanic cones use a short vent instead.
           if (hot) continue
           const compactRadius = 13.5
           const compactBack = 16.5
@@ -373,8 +372,7 @@ export const springCavesPass: TerrainPass = {
         continue
       }
 
-      // If a hillside road runs near the back of a deep chamber, step down to a compact
-      // (still Omega Leviathan-sized) chamber rather than dropping the spring cave.
+      // Shorten the cut near a hillside road.
       let poolX = p0.x - dirX * poolCenterBack
       let poolZ = p0.z - dirZ * poolCenterBack
       if (!pointClearOfRoads(poolX, poolZ, roadClear + chamberRadius * 0.45)) {
