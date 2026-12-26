@@ -241,10 +241,13 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
   const v = body.linvel(point)
   const speed = v.x * nx + v.z * nz
   const inward = Math.max(0, speed)
-  const load = Math.min(1, Math.max(depth / travel, .42 - clearance / (2 * core)))
+  // The foot's push fades once the bark is clear of the hull, or a car
+  // held on the throttle stands off from a stalk that has bent away.
+  const foot = depth / travel
+  const load = Math.min(1, Math.max(foot * THREE.MathUtils.clamp((.25 - clearance) / .2, 0, 1), .42 - clearance / (2 * core)))
   // A fast hull needs the whole stroke for damping, even on the side
   // where the wood leans into its path. The damper cannot push at rest.
-  const stroke = Math.max(load, 1 - clearance / travel)
+  const stroke = Math.max(foot, load, 1 - clearance / travel)
   if (!load && !(stroke && inward)) return false
   // Let the bark compress by up to five centimetres. Spread braking
   // over the approach so the last fraction of a step cannot take it all.

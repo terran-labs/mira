@@ -38,7 +38,7 @@ import { sharedTerrain } from './sharedTerrain'
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
-interface Planting { sites: { x: number; z: number; kind: string }[]; sync(x: number, z: number): void; done(): void }
+interface Planting { sites: readonly { x: number; z: number; kind: string }[]; sync(x: number, z: number): void; done(): void }
 /** Every planter with trunks of its own, set out as the game sets it out. */
 const planters: Record<string, { planet: RecipeId; bows: readonly string[]; plant(world: RAPIER.World, sampler: HeightSampler): Planting }> = {
   Tropic: { planet: 'archipelago', bows: ['sunscroll'], plant: (world, sampler) => {
