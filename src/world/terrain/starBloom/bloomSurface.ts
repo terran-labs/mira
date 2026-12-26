@@ -107,7 +107,9 @@ export function bloomSurface(atlas: T.Texture) {
   const facing = N.dot(positionViewDirection)
   material.normalNode = N.mul(facing.sign())
   const rim = facing.abs().saturate().oneMinus().pow(2.3)
-  const coord = attribute('vein', 'vec3')
+  // Carry the pulse phase beside vein UV and bark weight. Reading both source attributes
+  // in the fragment costs two more interstage locations on r188.
+  const coord = varying(vec4(attribute('vein', 'vec3'), phase.add(motion.w.mul(.24))))
   const leaf = coord.z.max(0), bark = coord.z.negate().max(0)
   // Petals are thin and people park under them: the whole flower takes some of the night's light on its far side.
   material.bark(bark, MIRE_LOOK, daylight.oneMinus(), { upright: bark.mul(.45).add(.55) })
@@ -118,7 +120,7 @@ export function bloomSurface(atlas: T.Texture) {
   const shimmer = sin(facing.abs().mul(9).add(coord.y.mul(5))).mul(.5).add(.5)
   const pearl = mix(vec3(.15, .92, 1), vec3(1, .34, .75), shimmer)
   const back = smoothstep(-.1, .4, facing.negate())
-  const pulse = sin(seconds.mul(2.8).add(phase).sub(coord.y.mul(5)).add(motion.w.mul(.24))).mul(.26).add(.8)
+  const pulse = sin(seconds.mul(2.8).add(coord.w).sub(coord.y.mul(5))).mul(.26).add(.8)
   // By day all of it glows a little, as it shipped. At night the mesh says what small part keeps its light.
   const own = attribute('pigment', 'vec3'), keep = attribute('night', 'vec2'), night = keep.y.max(0), dusk = daylight.oneMinus()
   const intensity = plant.w.mul(.3).add(1)

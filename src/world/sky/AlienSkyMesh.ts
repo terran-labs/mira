@@ -2450,6 +2450,9 @@ export class AlienSkyMesh extends Mesh {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
       if (!cached) {
+        // Construct the LUT shader before entering the dome's TSL stack. Otherwise r188
+        // appends the LUT raymarch to the very fragment shader it replaces.
+        if (f.useViewLut) ensureViewLut()
         cached = buildSkyColorNode(
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,

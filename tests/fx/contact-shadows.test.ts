@@ -259,7 +259,7 @@ describe('contact shadow inputs', () => {
     // flipY); every depth load in the march must take that flip, or it reads the mirrored row.
     const glsl = fragment(renderer(true), GLSLNodeBuilder)
     const loads = glsl.match(/texelFetch\(/g)?.length ?? 0
-    const flips = glsl.match(/int\(\s*textureSize\(\s*\w+,\s*0\s*\)\.y\s*\)\s*-\s*int\(/g)?.length ?? 0
+    const flips = glsl.match(/int\(\s*textureSize\(\s*\w+,\s*0\s*\)\.y\s*\)\s*-\s*(?:int\(\s*)?\w+\.y\s*\)?\s*\)\s*-\s*1\b/g)?.length ?? 0
     expect(loads).toBe(6) // the centre's depth and normal, and four depth texels per step
     expect(flips).toBe(loads)
   })

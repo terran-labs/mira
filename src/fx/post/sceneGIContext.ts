@@ -5,7 +5,7 @@ import { QuadMesh, type Node, type NodeBuilder } from 'three/webgpu'
  * indirectDiffuse.a is coverage. Zero keeps the scene's own sky and ground fill. */
 export function sceneGIContext(ao: Node<'float'>, gi: Node<'vec3'>) {
   return context({
-    ao: Fn((_, builder: NodeBuilder) => builder.object instanceof QuadMesh ? float(1) : ao)(),
-    indirectDiffuse: Fn((_, builder: NodeBuilder) => builder.object instanceof QuadMesh ? vec4(0) : vec4(gi, 0))(),
+    ao: Fn((_: unknown[], builder: NodeBuilder) => builder.object instanceof QuadMesh ? float(1) : ao)(),
+    indirectDiffuse: Fn((_: unknown[], builder: NodeBuilder) => builder.object instanceof QuadMesh ? vec4(0) : vec4(gi, 0))(),
   })
 }
