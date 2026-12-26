@@ -186,7 +186,7 @@ export class PortalGun implements System {
       if (id === portalAllowed.def.id && !portalAllowed.value) this.clearAll()
       // Putting the tool away closes this player's own pair for everyone: they would have no way
       // left to close it (#1038). Other players' pairs stay.
-      if (id === gatewayGunOffered.def.id && !gatewayGunOffered.value) this.clearOwn()
+      if (id === gatewayGunOffered.def.id && !gatewayGunOffered.value && this.state !== 'idle') this.clearOwn()
     })
 
     const unsubClear = game.input?.onClear?.(() => { this.fireWas = false })
@@ -331,11 +331,9 @@ export class PortalGun implements System {
     return true
   }
 
-  /** Close the local player's portal pair and broadcast clear. */
+  /** Close the local player's portal pair and always notify the room so no peer keeps a stale pair (#987). */
   clearOwn(): void {
     const owner = this.hooks.self()
-    const pair = this.pairs.get(owner)
-    if (!pair || (!pair.a && !pair.b)) return
     this.forgetOwner(owner)
     this.nextTouchSlot = 0
     this.hooks.send?.({ slot: 'clear' })
@@ -395,6 +393,12 @@ export class PortalGun implements System {
     if (pair.a) this.removePortalMesh(pair.a)
     if (pair.b) this.removePortalMesh(pair.b)
     this.pairs.delete(owner)
+  }
+
+  /** Forget vehicle crossing history across a same-world terrain rebuild so re-seating cannot cross a ring (#987). */
+  resetCrossingTracking(): void {
+    this.hasPrevPos = false
+    this.lastVehicleBody = -1
   }
 
   /** Clear every portal in the room (world rebuild / seed switch / portal.allowed = false). */
