@@ -6,8 +6,9 @@ import { attribute, diffuseColor, float, normalGeometry, positionGeometry, sin, 
 import { applyCurve } from '../../curve'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
-import { rockField, FLOOR_LIFT, type CavernPlacement, toWorld } from '../../terrain/caves/cavernShape'
-import { approachPosts, cavernOffsetToHearthLocal, planInteriorVillage, type InteriorHutPlan, type InteriorPostPlan, type InteriorVillagePlan } from './layout'
+import { rockField, FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
+import { approachLightSteps } from './approachLights'
+import { planInteriorVillage, type InteriorHutPlan, type InteriorPostPlan, type InteriorVillagePlan } from './layout'
 import { VISITOR_SIGN } from '../../visitorSign'
 import { yetiGlyph } from '../language'
 import { ash, bark, Camp, cord, cos, fleece, path, PI, sin as mSin, V } from '../objects/surface'
@@ -548,39 +549,6 @@ function buildOverheadGarlands(c: Camp, glow: GlowSurface, plan: InteriorVillage
   }
 }
 
-/** Set each lantern on the actual drift, including the rounded shoulders. */
-function approachLanterns(c: Camp, glow: GlowSurface, cavern: CavernPlacement,
-  heightAt: (x: number, z: number) => number, phase: number) {
-  const home = cavern.yetiSanctuary!
-  const point = { x: 0, z: 0 }
-  for (const { sideSign, li, s, t } of approachPosts(cavern)) {
-    toWorld(cavern, s, t, point)
-    const { lx, lz } = cavernOffsetToHearthLocal(s - home.hearthS, t - home.hearthT)
-    const base = new V(lx, heightAt(point.x, point.z) - home.hearthY - FLOOR_LIFT, lz)
-    if (li === 2) {
-      // From the meadow the portal can be off the edge of a narrow phone
-      // view. A pair of high lamps marks the start of the climb above the flowers.
-      const top = base.clone().add(new V(0, 3.25, 0))
-      c.rod([base.clone().add(new V(0, -.4, 0)), top], .16, pineWarm)
-      const arm = top.clone().add(new V(0, .2, 1.65))
-      c.rod([top, arm], .11, bark)
-      c.rod([top.clone().add(new V(0, -.75, 0)), top.clone().lerp(arm, .45)], .075, pineWarm)
-      addIceLantern(c, glow, top.clone().add(new V(0, .52, 0)), .43, phase)
-      const lamp = arm.clone().add(new V(0, -.76, 0))
-      c.rod([arm, lamp], .035, cord)
-      addIceLantern(c, glow, lamp, .36, phase + 1.7)
-      continue
-    }
-    const top = base.clone().add(new V(0, 1.22, 0))
-    c.rod([base.clone().add(new V(0, -0.5, 0)), top], 0.14, pineWarm)
-    const armTip = top.clone().add(new V(-sideSign * 0.45, 0.08, 0))
-    c.rod([top, armTip], 0.05, bark)
-    const lanternPos = armTip.clone().add(new V(0, -0.34, 0))
-    c.rod([armTip, lanternPos.clone().add(new V(0, 0.16, 0))], 0.02, cord)
-    addIceLantern(c, glow, lanternPos, 0.22, phase + li * 1.7 + sideSign * 0.9)
-  }
-}
-
 /** Follow the visitor sign on the banners. Fit each stroke to the low
  * wall, skipping a panel entirely where a side passage cuts through. */
 function* wallSigns(cave: CavernPlacement) {
@@ -657,11 +625,8 @@ export function* interiorVillageSteps(
     .div(towardFire.dot(towardFire).mul(.005).add(1))
   wool.emissiveNode = vec3(.63, .29, .115).mul(bounce).mul(diffuseColor.rgb)
 
-  // Keep the exposed posts at outdoor brightness. The huts are behind
-  // several metres of rock, even when the sun is high.
-  let daylight = 1
-  timber.colorNode = vec3(uniform(1).onObjectUpdate(({ object }) => object?.parent === exterior ? 1 : daylight))
   const woolShade = uniform(1)
+  timber.colorNode = vec3(woolShade)
   wool.colorNode = (wool.colorNode as THREE.Node<'vec3'>).mul(woolShade)
   const signs = yield* wallSigns(cavern)
   const scoredIce = new THREE.Color(0x81a2bc)
@@ -691,18 +656,9 @@ export function* interiorVillageSteps(
   // The lanterns on the bank must remain visible when the cave is hidden.
   const exterior = new THREE.Group()
   exterior.name = 'Snow approach'
-  if (heightAt && cavern.yetiSanctuary.snowApproach) {
-    yield
-    const bank = new Camp(ground, 2, mobile, phase)
-    const lights = new GlowSurface()
-    approachLanterns(bank, lights, cavern, heightAt, phase)
-    const posts = new THREE.Mesh(bank.frame.geometry(), timber)
-    const lanterns = new THREE.Mesh(lights.geometry(), lanternMat)
-    posts.name = 'Lantern posts'
-    lanterns.name = 'Lanterns'
-    posts.receiveShadow = !mobile
-    exterior.add(posts, lanterns)
-  }
+  const bank = heightAt && cavern.yetiSanctuary.snowApproach
+    ? yield* approachLightSteps(exterior, cavern, seed, mobile, heightAt)
+    : null
 
   // Build every distance before the covered draw, including hidden huts.
   const levels: THREE.Mesh[][] = []
@@ -768,7 +724,8 @@ export function* interiorVillageSteps(
     plan,
     stats: { drawCalls: 3, triangles: Math.round(nearTris) },
     update(seconds: number, detail: 0 | 1 | 2, night = 1) {
-      daylight = woolShade.value = .33 + .67 * night
+      bank?.update(seconds, night)
+      woolShade.value = .33 + .67 * night
       glowClock.value = seconds % 4096
       if (shown === detail) return
       for (const m of levels[shown]) m.visible = false
@@ -776,6 +733,7 @@ export function* interiorVillageSteps(
       shown = detail
     },
     dispose() {
+      bank?.dispose()
       exterior.removeFromParent()
       for (const mesh of exterior.children) if (mesh instanceof THREE.Mesh) mesh.geometry.dispose()
       exterior.clear()

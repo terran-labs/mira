@@ -1,6 +1,8 @@
 import * as THREE from 'three/webgpu'
 import type { Ground } from '../../creatures/worldFauna/sculpt'
 
+  get vertexCount() { return this.positions.length / 3 }
+
 export const V = THREE.Vector3
 export const { sin, cos, PI } = Math
 export const bark = new THREE.Color(0x694737), ash = new THREE.Color(0x716861)
