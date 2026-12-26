@@ -189,7 +189,10 @@ describe('a link to an animal', () => {
           const now = T + i * 97, ask = (t: number, who: string = name) => fauna?.whereabouts?.(who, t), start = meetReply(name, ask, now, ground, aspect)
           // The card's button promises a start beside it.
           expect(start?.position, `${name}, ${i}, ${aspect.toFixed(2)}: no start in the public world of ${MEET[name].planet}`).toBeDefined()
-          if (!start?.position || !start.pose) continue
+          if (!start?.position) continue
+          // A family at its fire has no lens of its own: its visitor arrives behind the vehicle and drives up to it (#1275).
+          if (!start.pose && start.note === 'the family at its fire') { shown[name] = (shown[name] ?? 0) + 1; continue }
+          if (!start.pose) continue
           // The one the lens goes with, as the cover lifts; a family at its fire is pictured by its fire.
           const at = start.follow ? ask(now + MEET_LATER, start.follow)! : { ...start.animal, tall: 0 }, say = `${name}, ${i}, ${aspect.toFixed(2)}`
           const feet = meetThrough(start.pose, at.x, at.y, at.z, aspect, size), head = meetThrough(start.pose, at.x, at.y + (at.tall ?? 0), at.z, aspect, size)

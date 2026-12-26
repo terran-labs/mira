@@ -76,7 +76,7 @@ export interface MeetCamp {
   /** From the fire toward the visitor, a unit vector over the ground. */
   approach: { x: number; z: number }
   parking: { x: number; z: number }
-  /** True when everybody sits there as the visitor first sees them. */
+  /** True when the one asked for sits there as the visitor first sees it. */
   seated: boolean
 }
 
