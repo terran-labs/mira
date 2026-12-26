@@ -95,6 +95,14 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 **Decided** by the owner, asked whether another player's portal should be able to carry your vehicle: "Keep: any gateway carries anyone". The choice reads in full: "Playful, matches the grapple. Add it to the rule's list of exceptions."
 **What it changes.** `AGENTS.md` section 3 names the portal gun beside the grapple and the tow cord, as something that may move a player. It holds for a player who does not have the portal gun, which is not open to every player yet (`#1075`).
 
+## Wednesday 23 December (10:23 PM PST): a same-world rebuild leaves the vehicle alone (`#945`)
+
+**Decided** by the owner on an Open Question card. Question: "When a world rebuilds under you, should the game leave your vehicle exactly where it is?" Answer, 23 December 2026: "Yes, leave it alone".
+
+**Why.** A terrain slider or seed moved by any player in an unlocked room rebuilds the terrain on every client, and the rebuild set each player's vehicle on the ground or the liquid's surface, level and at rest. A jet at 200 m was parked on the ground, a moving vehicle stopped dead, one on a base deck ended under the deck and one sunk on a sea bed was lifted to the surface. That is the game moving a player who has not gone anywhere, against the rule of 18 November 2026.
+
+**What it changes.** `seatAfterRebuild` (`src/core/worldEntry.ts`) leaves the vehicle's pose, velocity and modes untouched on a same-world rebuild, and raises only a vehicle the new ground would bury, straight up and just far enough to stand on it. Ground that drops away lets the vehicle fall by physics. The sentence in `AGENTS.md` under "nothing but physics moves a player" that allowed a re-seat onto the ground or the liquid's surface is replaced. Held by `tests/vehicles2/rebuild-keeps-pose-945.test.ts`. Entering a different world still starts at the pad.
+
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 
 **Decided** by the owner as a standing order: "NEVER hold back a beta because a player is in it."

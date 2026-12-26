@@ -1059,6 +1059,24 @@ export abstract class Vehicle implements System {
   }
 
   /**
+   * Raise the body by `dy` metres where it is, for ground that was rebuilt higher than the
+   * vehicle stands (core/worldEntry.ts seatAfterRebuild, #945). Rotation, velocity, modes and
+   * every controller's state are kept, and the drawn position moves with the body, so nothing
+   * but the height changes. A teleport is the opposite: a fresh start, level and at rest.
+   */
+  liftBy(dy: number): void {
+    if (!Number.isFinite(dy) || dy === 0) return
+    const t = this.body.translation()
+    const fv = this.forceScratch ?? SHIFT_SCRATCH
+    fv.x = t.x; fv.y = t.y + dy; fv.z = t.z
+    this.body.setTranslation(fv, true)
+    this.prevPos.y += dy
+    this.currPos.y += dy
+    if (this.swapStillPos) this.swapStillPos.y += dy
+    this.object.position.y += dy
+  }
+
+  /**
    * Move with the ground this vehicle rests on, which went on without it while its game stood still
    * (an ice slab, #1019: Floes.ts `carry`). The drawn pose, the effects and cached world positions go
    * along, so to the driver nothing has moved against the ice.
