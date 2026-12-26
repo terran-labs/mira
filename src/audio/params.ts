@@ -1,4 +1,14 @@
-import { defineParam, params, voiceDuck, voiceVolume, type LobbySettingsGroup } from '../../shared/params'
+import {
+  defineParam,
+  params,
+  planetaryAmbienceDensity,
+  planetaryAmbienceVolume,
+  surfaceFoleyVolume,
+  voiceDuck,
+  voiceVolume,
+  type LobbySettingsGroup,
+} from '../../shared/params'
+export { planetaryAmbienceDensity, planetaryAmbienceVolume, surfaceFoleyVolume }
 import { rememberSettings } from '../core/rememberedSettings'
 import { localStore } from '../core/safeStorage'
 import { deviceClassSync } from '../core/device'
@@ -151,6 +161,7 @@ export const landmarkAnswer = defineParam({ id: 'audio.landmarkAnswer', label: '
 rememberSettings([
   musicMuted, masterVolume, musicVolume, effectsVolume, engineVolume, dirtVolume, slipVolume, windVolume,
   worldVolume, cuesVolume, remoteVolume, voiceVolume, voiceDuck,
+  surfaceFoleyVolume, planetaryAmbienceVolume,
   splashVolume, footstepVolume, impactVolume, scrapeVolume, landmarkVolume, baseHumVolume, wildlifeVolume, yetiVolume,
   leadVolume, leadDaylight, leadLobby,
 ])
