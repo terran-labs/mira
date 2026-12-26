@@ -47,17 +47,17 @@ export const fireFarDots = defineParam({
 
 /**
  * Whether kinds that are solid today hand over through a screen mask. The mask discards pixels, and
- * on a phone that gives up some of the hidden surface removal its GPU does for free. So a phone
- * draws it only for a kind whose cost was timed on one (docs/PERFORMANCE-STANDARDS.md, section 4).
- * Kinds with leaf cutouts discard already and always hand over.
+ * on a phone that gives up some of the hidden surface removal its GPU does for free, so phones
+ * leave it off. Lava stones were timed there and stay off too: their change cannot be seen
+ * (docs/PERFORMANCE-STANDARDS.md, section 4). Kinds with leaf cutouts discard already and always
+ * hand over.
  */
 export const lodSolidMask = defineParam({
-  id: 'lod.solidMask', label: 'Solid shapes fade between levels (0 on phones only where timed, 1 always, 2 never)', group: 'Graphics', scope: 'client',
+  id: 'lod.solidMask', label: 'Solid shapes fade between levels (0 not on phones, 1 always, 2 never)', group: 'Graphics', scope: 'client',
   default: 0, min: 0, max: 2, step: 1,
 })
-/** `timed`: this kind's fade was timed on a phone and is cheap enough to draw there. */
-export function solidMask(mobile: boolean, timed = false): boolean {
-  return lodSolidMask.value === 1 || (lodSolidMask.value === 0 && (timed || !mobile))
+export function solidMask(mobile: boolean): boolean {
+  return lodSolidMask.value === 1 || (lodSolidMask.value === 0 && !mobile)
 }
 
 /** How a kind shows a switch. Every one of them spreads the change over the fade. */
