@@ -2098,41 +2098,44 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const phase = along.toVar()
     If(d.lessThan(LOOK_REACH).and(camDist.lessThan(505)), () => {
       const foot = footSq.sqrt().toVar()
-      const aa = foot.clamp(0.018, 0.46).toVar()
-      const lip = d.sub(edge - 0.84).toVar()
+      const aa = foot.clamp(0.005, 0.46).toVar()
+      // Reuse the local geology down to hand-sized inclusions. Finer aggregate
+      // breaks up both the polish and the cuts only while it spans several pixels.
+      const grains = float(0).toVar()
+      If(foot.lessThan(0.068), () => {
+        grains.assign(mx_noise_float(pN.mul(8)).mul(seen(foot, 0.12)))
+        If(foot.lessThan(0.018), () => {
+          grains.addAssign(mx_noise_float(pN.mul(31)).mul(seen(foot, 0.032)).mul(0.68))
+        })
+      })
+      const deposit = fine.mul(0.52).add(mid.mul(0.78)).add(grains.mul(0.39)).toVar()
+      const lip = d.sub(edge - 0.76).add(grains.mul(0.035)).toVar()
       const kerb = smoothstep(aa.negate(), aa, lip).toVar()
-      const cover = float(1).sub(smoothstep(float(edge).sub(aa), float(edge).add(aa), d))
-      const reveal = phase.y.mul(invHermite(foot, 0.09, 5)).toVar()
-      // Past the phase field only the outer few metres of distance are reliable.
-      // Keep a course of ash by the kerb and vary the glass with the local rock.
-      const ash = hermite(d, edge - 2.45, 1.5).mul(invHermite(d, edge - 1.24, 2))
-      const tone = mid.mul(0.58).add(fine.mul(0.36)).add(0.36).add(ash.mul(0.36)).clamp(0.04, 0.94).toVar()
+      const verge = d.add(deposit.mul(0.32))
+      const cover = float(1).sub(smoothstep(float(edge - 0.17).sub(aa), float(edge + 0.18).add(aa), verge))
+      const reveal = phase.y.mul(invHermite(foot, 0.04, 7)).toVar()
+      // Wind carries fines across the shoulders in broken patches. Keep this
+      // broad signal as the phase field gives out below an airborne camera.
+      const ash = hermite(lip.add(deposit.mul(0.73)), -2.4, 0.7).mul(invHermite(lip, -0.4, 2))
+      const tone = deposit.mul(0.68).add(0.35).add(ash.mul(0.33)).clamp(0.02, 0.98).toVar()
       const cut = float(0).toVar()
       If(reveal.greaterThan(0.001), () => {
-        // Eight 2 m stones per phase. Stagger the joints, clipping the corners of each
-        // slab. Double the frequency for short kerb blocks. Both wrap exactly at ±pi.
-        const course = d.mul(4.5 / (edge - 0.84)).add(0.5).toVar()
+        // Eight staggered blocks per phase, with a slight shear and chipped
+        // edges. Both the blocks and the shorter kerbs wrap exactly at ±pi.
+        const course = d.mul(4.5 / (edge - 0.76)).add(0.5).add(deposit.mul(0.07)).toVar()
         const row = floor(course).toVar()
-        const s = phase.x.mul(8 / (2 * Math.PI)).toVar()
-        const u = s.add(row.mul(0.5)).fract().sub(0.5).mul(2).toVar()
+        const s = phase.x.mul(8 / (2 * Math.PI)).add(grains.mul(0.016)).toVar()
         const v = course.fract().sub(0.5).toVar()
-        const x = float(1).sub(u.abs()).toVar()
-        const y = float(0.5).sub(v.abs()).toVar()
-        const face = min(min(x, y), x.add(y).sub(0.115).mul(0.707))
+        const u = s.add(row.mul(0.46)).add(v.mul(0.13)).add(fine.mul(0.06)).toVar()
+        const cross = float(0.5).sub(u.fract().sub(0.5).abs()).mul(2)
         const block = float(0.5).sub(s.mul(2).fract().sub(0.5).abs())
-        const gap = mix(face, block, kerb).toVar()
-        const id = floor(s.add(row.mul(0.5))).mul(0.125).fract()
-        const shade = sin(id.mul(23).add(row.mul(4.2))).mul(0.44).add(0.5).toVar()
-        // Crescent chips on the glass face. Fade the narrowest marks first.
-        const arc = vec2(u.add(shade), v.sub(0.58)).length().sub(0.72).add(fine.mul(0.055)).abs()
-        const chip = invHermite(arc, 0.003, 52).mul(invHermite(foot, 0.007, 38))
-          .mul(hermite(shade, 0.6, 3)).mul(invHermite(u.abs(), 0.12, 3)).mul(float(1).sub(kerb))
-        const bevel = float(1).sub(smoothstep(0, aa.add(0.067), gap)).mul(float(0.06).div(aa).min(1))
-        cut.assign(max(bevel, chip.mul(0.24)).mul(reveal))
-        tone.assign(mix(tone, mix(shade, sin(floor(s.mul(2)).mul(Math.PI * 0.75)).mul(0.4).add(0.5), kerb), reveal))
+        const gap = mix(min(cross, float(0.5).sub(v.abs())), block, kerb)
+        const shade = sin(floor(u).mul(Math.PI * 0.75).add(row.mul(4.2)))
+        const hairline = float(1).sub(smoothstep(0, aa.add(0.013), gap))
+        cut.assign(hairline.mul(float(0.013).div(aa).min(1)).mul(reveal))
+        tone.assign(tone.add(shade.mul(0.095).mul(reveal)).clamp(0, 1))
       })
-      // This continuous rebate and the kerb survive beyond the rolling phase field.
-      const rebate = float(1).sub(smoothstep(0, aa.add(0.095), lip.abs())).mul(float(0.1).div(aa).min(1))
+      const rebate = float(1).sub(smoothstep(0, aa.add(0.042), lip.abs())).mul(float(0.06).div(aa).min(1))
       out.assign(vec4(tone, max(cut, rebate), cover.mul(roadFade).mul(float(1).sub(pad)), kerb))
     })
     return out
@@ -2142,11 +2145,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const out = vec4(0.8, 0, 0, 0).toVar()
     const pat = pattern.toVar()
     If(pat.z.greaterThan(0.001), () => {
-      const wheel = roadDist.sub(RUT_HALF_TRACK).add(fine.mul(0.08)).abs()
-      const polish = invHermite(wheel, 0.17, 2.6).mul(texBlend).mul(rutPadFade).toVar()
-      const dust = float(0.79).sub(weight.mul(0.12)).sub(pat.x.mul(0.17))
-      const glass = mix(dust, float(0.19).add(pat.x.mul(0.09)), polish)
-      const rough = mix(mix(glass, float(0.68), pat.w), float(0.97), pat.y)
+      // Far from the rolling road field, the vertex distance overestimates
+      // the centreline. Broaden the worn band without drawing a second pair.
+      const far = float(1).sub(texBlend).toVar()
+      const wheel = roadDist.sub(RUT_HALF_TRACK).sub(far.mul(0.56)).add(fine.mul(0.18)).abs()
+      const polish = float(1).sub(smoothstep(0.12, far.mul(0.62).add(0.72), wheel))
+        .mul(rutPadFade).mul(invHermite(camDist, 145, 1 / 85)).mul(pat.x.mul(-0.38).add(1)).toVar()
+      const dust = float(0.91).sub(weight.mul(0.05)).sub(pat.x.mul(0.13))
+      const glass = mix(dust, float(0.31).add(pat.x.mul(0.13)), polish)
+      const rough = mix(mix(glass, float(0.73), pat.w), float(0.93), pat.y.mul(0.65))
       // Retain partial coverage as the rebate narrows below one pixel.
       const ember = float(pat.y).mul(float(pat.y)).mul(hermite(mid.add(fine.mul(0.35)), 0.06, 4))
         .mul(float(pat.w).mul(0.78).add(0.22)).mul(float(pat.z))
@@ -2156,14 +2163,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })().toVar()
 
   const basaltColour = (ground: GroundNode, pat: GroundNode, aux: GroundNode, grit: GroundNode) => {
-    const stone = mix(color(0x131318), color(0x393745), pat.x)
-    const ash = mix(color(0x403935), routePal.passLight, float(0.12))
-    const dusty = mix(stone, ash, float(0.32).sub(weight.mul(0.17)))
-    const worn = mix(dusty, stone.mul(vec3(0.54, 0.61, 0.72)), aux.w)
-    const kerb = mix(color(0x484144), color(0x726861), pat.x)
-    const bevel = pat.y.mul(float(1).sub(pat.y)).mul(1.65)
-    const slab = mix(worn, kerb, pat.w).mul(grit.mul(0.75).add(1).add(bevel))
-    return mix(ground, mix(slab, routePal.joint.mul(0.48), hermite(pat.y, 0.38, 1 / 0.52)), pat.z)
+    // The sky already provides the highlights. Keep the diffuse return low,
+    // especially on Fire where the sun and lava both light the upper faces.
+    const stone = mix(vec3(0.0011, 0.0013, 0.0018), vec3(0.007, 0.008, 0.01), pat.x)
+    const dust = mix(stone, vec3(0.010, 0.009, 0.008), pat.x.mul(pat.x).mul(0.46))
+    const worn = mix(dust, stone.mul(vec3(0.48, 0.55, 0.65)), aux.w)
+    const kerb = mix(vec3(0.005, 0.005, 0.006), vec3(0.021, 0.019, 0.018), pat.x)
+    const slab = mix(worn, kerb, pat.w).mul(grit.mul(0.32).add(1))
+    return mix(ground, slab.mul(float(1).sub(pat.y.mul(0.32))), pat.z)
   }
 
   let curLookPat: GroundNode = vec4(0, 0, 0, 0)
@@ -3472,9 +3479,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
     if (includeBasalt) {
       // A little caldera light on the exposed kerb tops. Reserve hot amber for the incisions.
-      const face = curLookPat.z.mul(float(1).sub(curLookPat.y))
+      const face = curLookPat.z.mul(float(1).sub(curLookPat.y.mul(0.42)))
       const rim = curLookPat.w.mul(curLookPat.x.mul(0.8).add(0.7))
-      const scattered = vec3(0.011, 0.013, 0.017).mul(curLookPat.x).mul(float(1).sub(curLookAux.w))
+      const scattered = vec3(0.019, 0.021, 0.025).mul(curLookPat.x).mul(float(1).sub(curLookAux.w))
       em = vec3(0.031, 0.016, 0.011).mul(rim).add(scattered).mul(face)
         .add(vec3(0.37, 0.078, 0.009).mul(curLookAux.z))
     }
@@ -3790,7 +3797,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // biomes and all off-road Alpine pixels skip lookRecess and resolved(1.2) completely.
           If(uLookOn.greaterThan(0.5).and(curLookPat.y.greaterThan(0.001)), () => {
             if (basalt) {
-              roadMicro.subAssign(curLookPat.y.mul(curLookPat.z).mul(0.035).mul(resolved(1.2)))
+              roadMicro.subAssign(curLookPat.y.mul(curLookPat.z).mul(0.004).mul(resolved(0.18)))
             } else {
               const lookRecess = curLookPat.y.mul(mix(curLookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(curLookAux.y))
               roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
