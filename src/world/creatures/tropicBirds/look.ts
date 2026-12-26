@@ -3,12 +3,14 @@ import { isBotId } from '../../../../shared/protocol'
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { creatureRoom, takeCreatureEvent } from '../events'
-import { beside, comes, flight, glide, gliders, hoverHeight, lingers, lookFrom, type Look } from './flight'
+import { beside, comes, flight, glide, gliders, hoverHeight, lingers, lookFrom, weaves, type Look } from './flight'
 import { crownsAround, openAround, type Shore } from './shore'
 
 const plan = CREATURE_PLANS.tropicTerns
 /** A visitor has stood this long, seconds, and the terns have not looked at anybody for so long. */
 export const waits = 3, rests = 240
+/** So long after one way was not free the next is tried, seconds: the frigatebirds have flown on by then. At most so often. */
+const again = .4, tries = 12
 /** From further off than this the terns do not come, metres. */
 const notice = 85
 /** No tern climbs or sinks faster than this on its way, metres a second. Steeper, it would come down on its nose. */
@@ -18,7 +20,7 @@ export const steep = 6
  * agrees it, and every client plays the same flight. */
 export function createLooks(size: number, heightAt: (x: number, z: number) => number) {
   let look: Look | undefined, of: Shore | undefined
-  let parked: { id: number; x: number; z: number; since: number; tried: number } | undefined
+  let parked: { id: number; x: number; z: number; since: number; tried: number; next: number } | undefined
   // When this client last knew the terns to look at somebody, and when it last asked.
   let last = -Infinity, asked = -Infinity
   const probe = flight(), other = flight()
@@ -57,16 +59,19 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
       && Math.abs(p.y - Math.max(shore.sea, heightAt(p.x, p.z))) < 4)
     if (!guest || !day) { parked = undefined; return }
     if (!parked || parked.id !== guest.id || now < parked.since || wrapDistance(parked.x, parked.z, guest.x, guest.z, size) > 2) {
-      parked = { id: guest.id, x: guest.x, z: guest.z, since: now, tried: 0 }
+      parked = { id: guest.id, x: guest.x, z: guest.z, since: now, tried: 0, next: 0 }
       return
     }
-    if (now - parked.since < waits || now < last + rests || now < asked + 30 || parked.tried >= 6) return
-    // One try a frame, each in less of a hurry and a little further off. Always on the left: the buttons are on the right.
+    if (now - parked.since < waits || now < last + rests || now < asked + 30 || now < parked.next || parked.tried >= tries) return
+    // Each try in less of a hurry than the last, or a little further off. Always on the left: the buttons are on the right.
+    parked.next = now + again
     const n = parked.tried++, h = guest.heading!, a = h + beside
     const off = Math.min(7, Math.max(4.5, (guest.hull ?? 2.1) + 1) + .3 * (n % 2))
     const x = toQuarters(wrapCoord(guest.x - off * Math.sin(a), size)), z = toQuarters(wrapCoord(guest.z - off * Math.cos(a), size))
     const far = wrapDistance(shore.sky.x, shore.sky.z, x / 4, z / 4, size)
-    const travel = Math.min(comes[1], Math.max(comes[0], Math.round(2 * far / 6) / 2) * [1, 1.3, 1.6][n >> 1])
+    // From high up it takes its time: 5 m/s down at the most, where nothing stands in between.
+    const drop = shore.sky.y + weaves - hoverHeight - ground(shore, x / 4, z / 4)
+    const travel = Math.min(comes[1], Math.round(2 * Math.max(comes[0], far / 6, 1.875 * drop / 5) * [1, 1.3, 1.6][(n >> 1) % 3]) / 2)
     const start = Math.ceil(now * 2) / 2 + CREATURE_EVENT_LEAD
     const e: CreatureEvent = { plan, group: 0, member: 0, kind: CREATURE_VISIT, start, end: start + 2 * travel + lingers, x, z, who: guest.id }
     const trip = build(shore, e, guest)

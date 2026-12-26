@@ -24,10 +24,13 @@ export const flight = (): Flight => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax
 /** Nobody that flies here leaves this circle, metres. */
 export const skySweep = 12
 /** The lowest and the highest any of them flies over `Shore.sky`, metres. */
-export const skyHeights = [6.5, 13.5] as const
+export const skyHeights = [4.7, 13.5] as const
 
 /** Radius in metres and seconds a round. */
 const rounds = [[3.5, 5.5], [1.2, 3.7]] as const
+
+/** How high it weaves, metres: under the frigatebirds, which pass their near end 7.5 m up. */
+export const weaves = 5.2
 
 /** Two circles at once: a tern that has nobody to look at weaves about. */
 export function weave(t: number, out: Flight): Flight {
@@ -41,9 +44,9 @@ export function weave(t: number, out: Flight): Flight {
     out.ax -= r * w * w * c; out.az -= r * w * w * s
   }
   const w = turn / 5.3, b = turn * mod(t, 5.3) / 5.3
-  out.y = 7.1 + .6 * Math.sin(b)
-  out.vy = .6 * w * Math.cos(b)
-  out.ay = -.6 * w * w * Math.sin(b)
+  out.y = weaves + .5 * Math.sin(b)
+  out.vy = .5 * w * Math.cos(b)
+  out.ay = -.5 * w * w * Math.sin(b)
   out.heading = Math.atan2(out.vz, out.vx)
   out.attention = 0
   return out
