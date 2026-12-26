@@ -348,7 +348,11 @@ function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCave
       toLocal(c, i * cell - half, j * cell - half, p)
       if (p.s < startS || p.s > 0 || roadDist[k] <= 10) continue
       const u = 1 - p.s / startS
-      const fill = bottom + rise * u - heights[k]
+      // Round the last ten metres into the sill. A straight grade meets
+      // the steeper natural slope just below the opening and launches cars.
+      const crest = 10, run = Math.max(0, -p.s - cell)
+      const drop = run < crest ? run * run / (2 * crest) : run - crest / 2
+      const fill = bottom + rise * (1 - drop / (-startS - cell - crest / 2)) - heights[k]
       if (fill <= 0) continue
       const offset = Math.abs(p.t - startT * (1 - u))
       // Spread deep drifts farther into the hillside and keep the old road level.
