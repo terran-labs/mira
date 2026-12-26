@@ -125,6 +125,7 @@ import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
 import { FIRE_BANK_MARGIN, fireSiteSteps } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
+import { timberImpact } from './timber'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
 import { plantedSolidWithin } from './plantedSolids'
@@ -164,6 +165,7 @@ export function collectGroundCoverVehicles(scene: THREE.Scene, out: THREE.Object
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
 export interface SeamVehicle {
+  readonly zorbed?: boolean
   body: RAPIER.RigidBody
   shiftBy(dx: number, dz: number): void
   /** The body's snapshot (Vehicle.state, bodyState.ts), read instead of the body where present. */
@@ -1228,6 +1230,10 @@ export class ProceduralTerrain implements Terrain {
       }
     } else {
       this.grottos.checkColliderContacts(f.player.body, otherBodies)
+    }
+    timberImpact(this.game.world, f.player.body, dt, f.player.zorbed)
+    for (const v of others) {
+      if (v !== f.player && v.body.isValid()) timberImpact(this.game.world, v.body, dt, v.zorbed)
     }
     otherBodies.length = 0
   }
@@ -2873,7 +2879,7 @@ export class ProceduralTerrain implements Terrain {
     x: number,
     z: number,
     queryRadius: number,
-    visit: (ox: number, oz: number, radius: number) => void,
+    visit: (ox: number, oz: number, radius: number, core?: number) => void,
   ): void {
     const springs = Boolean(scenerySpringPhysics.value)
     const rocksOn = this.marsRocks.active

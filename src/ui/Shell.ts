@@ -1856,6 +1856,12 @@ export class Shell implements System {
       try {
         const worn = this.chosenTint
         const next = config ? this.vehicleSwap(kind, config) : this.vehicleSwap(kind)
+        // A blocked boarding leaves Rey on foot. Reloading would discard that spot.
+        if (canonical !== 'rey' && next?.kind === 'rey') {
+          saveVehicleChoice(this.choice)
+          this.toast?.('No room here. Try a clearer spot.', { key: 'vehicle', durationMs: 2600 })
+          return
+        }
         if (next && family(next.kind) === canonical) {
           this.choice.vehicleKind = kind
           this.choice.vehicleConfigs = savedConfigs

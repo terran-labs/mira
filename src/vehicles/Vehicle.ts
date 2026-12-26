@@ -32,7 +32,7 @@ import { localBox } from '../world/water/vehicleWaterFx'
 import { setPadAir } from '../world/terrain/padMovers'
 import type { Game, System } from '../core/Game'
 import { type InputState, emptyInput } from '../core/Input'
-import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
+import { FIXED_DT, TIMBER_GROUPS, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
@@ -1220,14 +1220,17 @@ export abstract class Vehicle implements System {
    * another hull. Rapier lists contacts from 2 cm off, and still lists the one a hull has just
    * bounced from. It walks every contact, so ask when something has happened, not on every step.
    */
-  touchingSolid(): boolean {
+  touchingSolid(timberOnly = false): boolean {
     const world = this.game.world, body = this.body
     let touching = false
     for (let i = 0; i < body.numColliders() && !touching; i++) {
       const collider = body.collider(i)
       world.contactPairsWith(collider, other => {
         if (touching || other.parent()?.handle === body.handle) return
-        world.contactPair(collider, other, manifold => { if (manifold.numContacts() > 0) touching = true })
+        if (timberOnly && (collider.isSensor() || other.collisionGroups() !== TIMBER_GROUPS)) return
+        world.contactPair(collider, other, manifold => {
+          if (timberOnly ? manifold.numSolverContacts() > 0 : manifold.numContacts() > 0) touching = true
+        })
       })
     }
     return touching

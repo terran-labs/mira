@@ -22,6 +22,9 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { plantChainContact } from '../../src/world/terrain/plantChain'
 import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
 import { createGrove } from '../../src/world/terrain/mireFlora/grove'
+import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
+import { BUMPER } from '../../src/world/terrain/hardParts'
+import { timberOf } from '../../src/world/terrain/timber'
 import { BiomeFloraSystem } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import { buildFireFloraPhysics } from '../../src/world/terrain/fireFlora/FireFlora'
 import { fireSites } from '../../src/world/terrain/fireFlora/layout'
@@ -134,6 +137,29 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
       // Lily pads and lotuses slide aside instead (floating-pads-1011.test.ts).
       expect(grove!.springPlantCount).toBe(grove!.sites.filter(s => !s.floating).length)
       expect(grove!.floraSprings).toBeDefined()
+      // A spring can sway even if the grove forgot to stream the solid roots.
+      // Probe each rib at bumper height. Some of the ribs also overlap the trunk.
+      const bumper = new RAPIER.Ball(0.01)
+      const vehicle = groups(GROUP_VEHICLE, GROUP_ALL)
+      for (const kind of ['spire', 'crown'] as const) {
+        const tree = grove!.sites.find(s => s.kind === kind)!
+        expect(tree).toBeDefined()
+        for (let frame = 0; frame < 30; frame++) grove!.syncColliders(tree.x, tree.z)
+        world.step()
+        const roots = timberOf(growMire, kind).struts.filter(s => s.role === 'root')
+        expect(roots.length).toBeGreaterThan(0)
+        for (const { points } of roots) {
+          const y = BUMPER / tree.scale
+          let i = 4
+          while (i < points.length && points[i + 1] < y) i += 4
+          expect(i).toBeLessThan(points.length)
+          const a = new THREE.Vector3().fromArray(points, i - 4)
+          const b = new THREE.Vector3().fromArray(points, i)
+          const point = a.lerp(b, (y - a.y) / (b.y - a.y)).multiplyScalar(tree.scale)
+            .applyAxisAngle(new THREE.Vector3(0, 1, 0), tree.yaw).add(new THREE.Vector3(tree.x, tree.y, tree.z))
+          expect(world.intersectionWithShape(point, new THREE.Quaternion(), bumper, undefined, vehicle)).toBeTruthy()
+        }
+      }
       const landPlant = grove!.sites.find(s => !s.floating)
       expect(landPlant).toBeDefined()
       const body = makeDynamicVehicle(world, landPlant!.x - 3.5, landPlant!.y + 1.2, landPlant!.z, 10, 0)

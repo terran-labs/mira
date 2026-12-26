@@ -3,6 +3,7 @@
  * Report the two layouts using the same seed and ground. Times include placement
  * and exclude the independent pair count and terrain generation.
  */
+import { pathToFileURL } from 'node:url'
 import { canonicalNameSeed, canonicalSeed } from '../shared/publicWorldIdentity'
 import { params } from '../shared/params'
 import { glacialGroves } from '../shared/previewParams'
@@ -27,7 +28,7 @@ import { HeightSampler } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 import { buildTropicFloraLayout, tropicCanopyStack } from '../src/world/terrain/tropicFlora/tropicLayout'
 
-function plan(data: TerrainData, sea: number, unfiltered: boolean) {
+export function plan(data: TerrainData, sea: number, unfiltered: boolean) {
   const sampler = new HeightSampler(data)
   const normal = { x: 0, y: 1, z: 0 }
   const height = (x: number, z: number) => sampler.heightAt(x, z)
@@ -182,11 +183,13 @@ function census(planet: string, groves?: number) {
   }
 }
 
-const requested = process.argv.slice(2)
-const worlds = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp', 'ares']
-for (const planet of requested.length ? requested : worlds) {
-  if (planet === 'ice') {
-    census(planet, 0)
-    census(planet, 1)
-  } else census(planet)
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const requested = process.argv.slice(2)
+  const worlds = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp', 'ares']
+  for (const planet of requested.length ? requested : worlds) {
+    if (planet === 'ice') {
+      census(planet, 0)
+      census(planet, 1)
+    } else census(planet)
+  }
 }

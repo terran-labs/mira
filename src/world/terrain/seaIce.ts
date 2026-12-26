@@ -13,7 +13,7 @@ import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor,
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { params, surfaceSeaIceFriction } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import { COLLIDER_MARGIN, createGridCollider } from './collider'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
@@ -61,12 +61,12 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
     const cz = Number.isFinite(centreZ) ? centreZ : 0
     const y = Number.isFinite(level) ? level : 0
     const extent = (data.resolution - 1 + 2 * COLLIDER_MARGIN) * data.cell
-    return world.createCollider(
+    return markTerrainFloor(world.createCollider(
       RAPIER.ColliderDesc.cuboid(extent / 2, SLAB, extent / 2)
         .setTranslation(cx, y - SLAB, cz)
         .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
         .setFriction(friction),
-    )
+    ))
   } finally {
     longFrames.end('terrain.collider.ice', spanStart)
   }

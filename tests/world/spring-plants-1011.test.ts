@@ -1,10 +1,5 @@
-/**
- * Three plants give under a bumper and press back: the Tropic's Sunscroll, the Mire's star-bloom and Fire's tree fern
- * (issue 1011). Each has a firm heart; every other tree keeps the solid it had.
- *
- * The bugs this catches: a stem that stops a car dead, throws it, holds it fast or stands inside its bonnet, and a
- * change that quietly gives another tree this wood. Big trees built this way threw cars.
- */
+/** A vehicle meets solid wood or a stem that gives and presses back.
+ * Visit the actual planters so a forgotten trunk cannot become a ghost. */
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { PerspectiveCamera, Quaternion, Scene, Texture, Vector3 } from 'three/webgpu'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
@@ -40,37 +35,37 @@ afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
 interface Planting { sites: readonly { x: number; z: number; kind: string }[]; sync(x: number, z: number): void; done(): void }
 /** Every planter with trunks of its own, set out as the game sets it out. */
-const planters: Record<string, { planet: RecipeId; bows: readonly string[]; plant(world: RAPIER.World, sampler: HeightSampler): Planting }> = {
-  Tropic: { planet: 'archipelago', bows: ['sunscroll'], plant: (world, sampler) => {
+const planters: Record<string, { planet: RecipeId; wood: readonly string[]; plant(world: RAPIER.World, sampler: HeightSampler): Planting }> = {
+  Tropic: { planet: 'archipelago', wood: ['cathedral-fig', 'sunscroll'], plant: (world, sampler) => {
     const flora = new TropicFlora(new Scene(), sampler, new PerspectiveCamera(), undefined, world)
     return { sites: flora.getLayout().canopy, sync: (x, z) => flora.syncColliders(x, z), done: () => flora.dispose() }
   } },
-  'Mire grove': { planet: 'swamp', bows: [], plant: (world, sampler) => {
+  'Mire grove': { planet: 'swamp', wood: ['crown', 'spire'], plant: (world, sampler) => {
     const grove = createGrove(new Scene(), sampler, () => 0, [], world)!
     return { sites: grove.sites.filter(p => !p.floating), sync: (x, z) => grove.syncColliders(x, z), done: () => grove.dispose() }
   } },
-  'Mire star-blooms': { planet: 'swamp', bows: ['star-bloom'], plant: (world, sampler) => {
+  'Mire star-blooms': { planet: 'swamp', wood: ['star-bloom'], plant: (world, sampler) => {
     const blooms = createStarBlooms(new Scene(), sampler, () => 0, [], () => new Texture(), world)!
     return { sites: blooms.sites.map(p => ({ ...p, kind: 'star-bloom' })), sync: (x, z) => blooms.physics.syncColliders(x, z), done: () => blooms.dispose() }
   } },
-  Desert: { planet: 'desert', bows: [], plant: (world, sampler) => {
+  Desert: { planet: 'desert', wood: ['Ember Harp', 'Sunvault'], plant: (world, sampler) => {
     const plants = new BiomeFloraSystem(new Scene(), world, sampler, new PerspectiveCamera())
     plants.update(1 / 60)
     return { sites: plants.layout().sites.map(p => ({ x: p.x, z: p.z, kind: p.species })), sync: (x, z) => plants.syncColliders(x, z), done: () => plants.dispose() }
   } },
-  Fire: { planet: 'volcanic', bows: ['fern'], plant: (world, sampler) => {
+  Fire: { planet: 'volcanic', wood: ['araucaria', 'cycad', 'fern'], plant: (world, sampler) => {
     const { size } = sampler.data, sites = fireSites(sampler, () => -100, { worldSize: size, discs: [], strips: [] })
     const shapes = fireSpecies.map(kind => growFire(kind, 1, 802)) as Parameters<typeof buildFireFloraPhysics>[1] & ReturnType<typeof growFire>[]
     const physics = buildFireFloraPhysics(sites.map((p, index) => ({ p, index, variant: 0, x: p.x, z: p.z, d: 0, tilt: new Quaternion(), wasTilted: false })), shapes, world, size)
     return { sites, sync: (x, z) => physics.syncColliders(x, z), done: () => { physics.dispose(); for (const g of shapes) g.dispose() } }
   } },
-  Glacial: { planet: 'ice', bows: [], plant: (world, sampler) => {
+  Glacial: { planet: 'ice', wood: ['bristlecone'], plant: (world, sampler) => {
     const flora = new GlacialFlora(new Scene(), sampler, new PerspectiveCamera(), world)
     return { sites: flora.placements, sync: (x, z) => flora.syncColliders(x, z), done: () => flora.dispose() }
   } },
 }
 
-it.each(Object.entries(planters))('%s: only the plants that bow are made of this wood', (_, { planet, bows, plant }) => {
+it.each(Object.entries(planters))('%s: the planted trunks and spring cores stop a hull', (_, { planet, wood, plant }) => {
   const seed = canonicalSeed(planet)
   applyPlanet(planet, seed)
   snapSeaLevel()
@@ -78,33 +73,37 @@ it.each(Object.entries(planters))('%s: only the plants that bow are made of this
   const planted = plant(world, new HeightSampler(sharedTerrain(seed, currentTerrainSettings())))
   try {
     const met = new Set<string>()
-    // Stand beside one of each kind, and ask every piece of this wood round there whose it is.
+    // A nearby fig can use the whole first step on its roots. Stay beside
+    // each plant until the stand has finished adding pieces.
     for (const kind of new Set(planted.sites.map(p => p.kind))) {
       const at = planted.sites.find(p => p.kind === kind)!
       planted.sync(at.x, at.z)
+      let count = 0
+      do {
+        count = world.colliders.len()
+        planted.sync(at.x, at.z)
+      } while (world.colliders.len() > count)
       world.forEachCollider(c => {
-        if (c.collisionGroups() !== TIMBER_GROUPS) return
+        if (c.parent() || c.collisionGroups() !== TIMBER_GROUPS) return
         const { x, z } = c.translation()
-        const near = planted.sites.map(p => ({ kind: p.kind, d: Math.hypot(p.x - x, p.z - z) })).sort((a, b) => a.d - b.d)[0]
-        // One beyond the world's edge stands a world's width from where it was planted.
-        if (near.d < 1) met.add(near.kind)
+        if (Math.hypot(at.x - x, at.z - z) < 1) met.add(kind)
       })
     }
-    expect([...met].sort()).toEqual([...bows])
+    expect([...met].sort()).toEqual([...wood])
   } finally {
     planted.done()
     world.free()
   }
 })
 
-it('a forest tree is met as it was: a round post along its lean', () => {
+it('forest trunks present upright sides that cannot act as ramps', () => {
   const kinds = [SPECIES.conifer, SPECIES.alpineFir, SPECIES.broadleaf, SPECIES.palm, SPECIES.snag, SPECIES.redwoodYoung, SPECIES.aspen, SPECIES.willow]
   const trees = new Float32Array(kinds.length * TREE_STRIDE)
   kinds.forEach((species, i) => { trees[i * TREE_STRIDE + 3] = 1; trees[i * TREE_STRIDE + 4] = species })
   for (const i of kinds.keys()) {
     const out = [{}, {}] as unknown as NonNullable<Parameters<typeof treeSolidsOf>[5]>
     expect(treeSolidsOf({ trees, treeOriginalSlots: undefined, seed: 1 }, i, 0, 0, false, out)).toBe(1)
-    expect(out[0].shape).toBe('capsule')
+    expect(out[0].shape).toBe('cylinder')
   }
 })
 

@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
@@ -20,8 +20,9 @@ function bank(degrees: number) {
   const normal = new T.Vector3(0, 1, 0).applyQuaternion(slope)
   terrain.heightAt = (x, z) => -(x * normal.x + z * normal.z) / normal.y
   terrain.normalAt = (_x, _z, out) => out.copy(normal)
-  world.createCollider(RAPIER.ColliderDesc.cuboid(300, .5, 300).setRotation(slope)
-    .setTranslation(-normal.x / 2, -normal.y / 2, -normal.z / 2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  // The bank is ground, as in the game, not a wall the arriving vehicle must keep clear of.
+  markTerrainFloor(world.createCollider(RAPIER.ColliderDesc.cuboid(300, .5, 300).setRotation(slope)
+    .setTranslation(-normal.x / 2, -normal.y / 2, -normal.z / 2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))))
   world.step()
   Object.assign(game, { add() {}, remove() {} })
   const rey = new Rey(game, terrain, new T.Vector3(0, 1, 0))

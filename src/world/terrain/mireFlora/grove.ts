@@ -1,3 +1,4 @@
+import { growTimber, timberOf } from '../timber'
 import { PlantSpace, kindProfile, landKinds, plantStack, seatInOrder, stemSpacing } from '../plantSpace'
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
@@ -123,7 +124,7 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
 }
 
 function batch(kind: Kind, tier: Tier, capacity: number, material: T.Material) {
-  const geo = grow(kind, tier, 802)
+  const geo = tier === 0 ? growTimber(grow, kind) : grow(kind, tier, 802)
   const mesh = new T.InstancedMesh(geo, material, capacity)
   mesh.name = 'Mire flora ' + kind + ' ' + ['hero', 'mid', 'far'][tier]
   mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
@@ -186,6 +187,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       scale: p.scale,
       radius,
       shape,
+      wood: timberOf(grow, p.kind),
       wake: radius + 14,
       tilt: item.tilt,
     })
