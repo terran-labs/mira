@@ -13,6 +13,7 @@ import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefPro
 import { realHoleState } from './caves/realHoles'
 import { insetHoleCells, insetSinkLevels } from './terrainInsets'
 import { ROAD_DIST_CAP } from './generate'
+import { crownReach, hasGlassCrown } from './massif'
 import { drain, type SliceStep } from '../../core/sliced'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
@@ -54,7 +55,8 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   const invCell = 1 / cell
   const hasCaves = Boolean(data.settings?.caves && ((data.caverns && data.caverns.length > 0) || (data.caves && data.caves.length > 0)))
   const hasBases = Boolean(data.spaceBases && data.spaceBases.length > 0)
-  if (hasCaves || hasBases) {
+  const crown = data.layout && data.settings && hasGlassCrown(data.layout, data.settings)
+  if (hasCaves || hasBases || crown) {
     weldedMask = new Uint8Array(n * n)
     const stampWeldedDisk = (wx: number, wz: number, radius: number) => {
       const cx = (wx + halfSize) * invCell, cz = (wz + halfSize) * invCell
@@ -100,6 +102,11 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
           if (qx * qx + qz * qz <= r2) weldedMask![idx] = 1
         }
       }
+    }
+    if (crown) {
+      // Keep the sharp breaks on Rapier's triangles, without bicubic or micro offsets.
+      const v = data.layout.volcano
+      stampWeldedDisk(v.x, v.z, crownReach(v) + 2 * cell)
     }
     if (hasCaves) {
       const stampBox = (cx: number, cz: number, reach: number) => {

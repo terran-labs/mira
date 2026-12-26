@@ -45,7 +45,7 @@ import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
-import { massifRelief } from './massif'
+import { crownHeight, crownReach, hasGlassCrown, massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import type { FireHistory } from './fireHistory'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
@@ -1412,6 +1412,9 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   const rho = rimRadius(v)
   if ((L.massif && !s.dry && r < rc * 1.35) || (!L.massif && r < rho * 2.2)) {
     h = evalSummit(L, s, v, S, ux, uz, r, gentle, rc, rho, h)
+  }
+  if (L.massif === 1 && r < crownReach(v) && hasGlassCrown(L, s)) {
+    h = crownHeight(L, ux, uz, r, s.roughness, h)
   }
 
   // --- Spawn pads: flat ground near the coast --------------------------------------------
