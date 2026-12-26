@@ -910,7 +910,8 @@ export class Cyber extends Vehicle {
     // friction circle at road speed, retaining the motor and brake force limits.
     const cornerGrip = build.is6x6 ? cyberLeviathanCornerGrip.value : cyberCornerGrip.value
     const blend = build.isTracks || brakes ? 0 : THREE.MathUtils.smoothstep(forward, 10, 28)
-    const sideScale = grip / THREE.MathUtils.lerp(grip, cornerGrip, blend)
+    const extraGrip = (cornerGrip / grip - 1) * blend
+    const staticLoad = share * Math.max(1, gravity)
     const creepCurvature = this.creep && this.hubZ > 1e-4
       ? (Math.tan(this.steer[0]) - Math.tan(this.steer[n - 1])) / (2 * this.hubZ)
       : 0
@@ -1090,7 +1091,10 @@ export class Cyber extends Vehicle {
         this.windS[i] *= BRAKE_OUT.sideKeep
         this.windF[i] *= BRAKE_OUT.alongKeep
       } else {
-        const keep = frictionCircle(side * sideScale, along, cap)
+        // A landing can put many times the wheel's weight through the bump stop.
+        // Only the normal running load earns extra bite, never the impact impulse.
+        const sideScale = 1 + extraGrip * (staticLoad / Math.max(staticLoad, support))
+        const keep = frictionCircle(side / sideScale, along, cap)
         if (keep < 1) {
           side *= keep; along *= keep
           this.windS[i] *= keep; this.windF[i] *= keep
