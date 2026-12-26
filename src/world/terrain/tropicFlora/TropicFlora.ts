@@ -1,4 +1,4 @@
-import { clearLandChainPatch, landChainKey, landChainPatch, setLandChainLean } from '../chainSlots'
+import { clearLandChainPatch, landChainPatch, showStemBend } from '../chainSlots'
 import { timberSite, timberOf, growTimber } from '../timber'
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
@@ -559,14 +559,7 @@ export class TropicFlora implements System {
       const { mesh, cost } = tiers[lod]
       const slot = mesh.count++
       const patch = mesh.userData.chainPatch
-      if (patch !== undefined && this.fernNeck > 0) {
-        const sinHalf = Math.hypot(tilt.x, tilt.z)
-        if (sinHalf > 1e-5) {
-          const k = 2 * Math.atan2(sinHalf, tilt.w) / sinHalf
-          setLandChainLean(landChainKey(patch, slot), -tilt.z * k, tilt.x * k,
-            this.fernNeck * site.scale, this.fernNeck, position, motion)
-        }
-      }
+      if (patch !== undefined) showStemBend(patch, slot, tilt, this.fernNeck, site.scale, position, motion)
       composeTiltedMatrix(
         this.matrix,
         position.x,

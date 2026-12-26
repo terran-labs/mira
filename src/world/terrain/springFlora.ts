@@ -185,18 +185,25 @@ function wakeStem(world: RAPIER.World, entry: Active) {
   // Probe the same taper in half-metre slices without adding solids. No
   // inclined face can kick the nose up and wheels still find the soil.
   entry.bark = []
-  for (let y = .25; y < 2.5; y += .5) {
+  // A low flower ends at its throat. Never extend the last flare through the petals.
+  const top = Math.min(2.5, points[points.length - 3] * scale)
+  // Keep the short flower's flared rim separate from its narrow middle.
+  const bands = top < 2.5 ? (points.length / 4 - 1) : 5
+  const half = top / (2 * bands)
+  for (let slice = 0; slice < bands; slice++) {
+    const y = (2 * slice + 1) * half
     let i = 0
     while (i + 8 < points.length && points[i + 5] * scale < y) i += 4
     const f = (y / scale - points[i + 1]) / (points[i + 5] - points[i + 1])
     const at = (j: number) => THREE.MathUtils.lerp(points[i + j], points[i + j + 4], f) * girth
     const x = at(0), z = at(2)
     const centre = new THREE.Vector3(x * c + z * s, y, z * c - x * s)
-    entry.bark.push({ centre, bent: new THREE.Vector3(), band: new RAPIER.Cylinder(.25, at(3)) })
+    const radius = top < 2.5 ? Math.max(points[i + 3], points[i + 7]) * girth : at(3)
+    entry.bark.push({ centre, bent: new THREE.Vector3(), band: new RAPIER.Cylinder(half, radius) })
   }
   poseStem(entry, world)
-  entry.pressure = world.createCollider(RAPIER.ColliderDesc.cylinder(1.75, core)
-    .setTranslation(0, .75, 0).setSensor(true), entry.hinge)
+  entry.pressure = world.createCollider(RAPIER.ColliderDesc.cylinder((top + 1) / 2, core)
+    .setTranslation(0, (top - 1) / 2, 0).setSensor(true), entry.hinge)
 }
 
 // The foot gives a stable load for a parked bumper. Limit the remaining
@@ -245,7 +252,7 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
   const press = sceneryStemStrength.value * (22 * load + 8 * load ** 3)
   const brake = inward * (4 * stroke + Math.sqrt(stroke) * inward / Math.max(.05, 2 * remaining))
   // Do not spend more room than is left at the bonnet in this step.
-  const take = Math.min(Math.max((press + brake) * dt, speed - remaining / dt), speed + Math.min(1.15, load * 2))
+  const take = Math.min(Math.max((press + brake) * dt, speed - remaining / dt), speed + Math.min(1, load * 2))
   // Both views see the impact and the sustained pressure. Only the owner
   // applies the level return impulse. Never add lift or steering torque.
   // The bumper loads the lower stem. Using the distant crown as the

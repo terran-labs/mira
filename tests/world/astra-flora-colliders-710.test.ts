@@ -22,6 +22,9 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { plantChainContact } from '../../src/world/terrain/plantChain'
 import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
 import { createGrove } from '../../src/world/terrain/mireFlora/grove'
+import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
+import { BUMPER } from '../../src/world/terrain/hardParts'
+import { timberOf } from '../../src/world/terrain/timber'
 import { BiomeFloraSystem } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import { buildFireFloraPhysics } from '../../src/world/terrain/fireFlora/FireFlora'
 import { fireSites } from '../../src/world/terrain/fireFlora/layout'
@@ -133,6 +136,29 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
     try {
       expect(grove!.springPlantCount).toBe(grove!.sites.length)
       expect(grove!.floraSprings).toBeDefined()
+      // A spring can sway even if the grove forgot to stream the solid roots.
+      // Probe each rib where it first rises to bumper height, outside the trunk.
+      const bumper = new RAPIER.Ball(0.01)
+      const vehicle = groups(GROUP_VEHICLE, GROUP_ALL)
+      for (const kind of ['spire', 'crown'] as const) {
+        const tree = grove!.sites.find(s => s.kind === kind)!
+        expect(tree).toBeDefined()
+        for (let frame = 0; frame < 30; frame++) grove!.syncColliders(tree.x, tree.z)
+        world.step()
+        const roots = timberOf(growMire, kind).struts.filter(s => s.role === 'root')
+        expect(roots.length).toBeGreaterThan(0)
+        for (const { points } of roots) {
+          const y = BUMPER / tree.scale
+          let i = 4
+          while (i < points.length && points[i + 1] < y) i += 4
+          expect(i).toBeLessThan(points.length)
+          const a = new THREE.Vector3().fromArray(points, i - 4)
+          const b = new THREE.Vector3().fromArray(points, i)
+          const point = a.lerp(b, (y - a.y) / (b.y - a.y)).multiplyScalar(tree.scale)
+            .applyAxisAngle(new THREE.Vector3(0, 1, 0), tree.yaw).add(new THREE.Vector3(tree.x, tree.y, tree.z))
+          expect(world.intersectionWithShape(point, new THREE.Quaternion(), bumper, undefined, vehicle)).toBeTruthy()
+        }
+      }
       const landPlant = grove!.sites.find(s => !s.floating)
       expect(landPlant).toBeDefined()
       const body = makeDynamicVehicle(world, landPlant!.x - 3.5, landPlant!.y + 1.2, landPlant!.z, 10, 0)
@@ -243,6 +269,16 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
       }
       expect(body.translation().x, 'vehicle must not ghost through Fire Araucaria trunk').toBeLessThan(pine!.x + 1.5)
       world.removeRigidBody(body)
+
+      // A bumper should feel the tree fern before it reaches the rigid core.
+      const fern = records.find(r => r.p.kind === 'fern')!
+      const f = fern.p
+      const bumper = makeDynamicVehicle(world, f.x, f.y + 1, f.z + 1.9 + 0.55 * f.scale, 0, 0)
+      world.step()
+      physics.stepSprings(bumper, 1 / 60)
+      expect(bumper.linvel().z).toBeGreaterThan(0)
+      expect(fern.tilt.w).toBeLessThan(1)
+      world.removeRigidBody(bumper)
 
       const cycadBody = makeDynamicVehicle(world, cycad!.x - 3.0, cycad!.y + 1.0, cycad!.z, 10, 0)
       for (let i = 0; i < 30; i++) {

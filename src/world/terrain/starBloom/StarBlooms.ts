@@ -8,14 +8,17 @@ import type { HeightSampler, Vec3Like } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
-import { bloomGeometry } from './bloomGeometry'
+import type { RAPIER } from '../../../core/physics'
+import { AstraFloraPhysics, cachedAstraChainShape } from '../astraFloraPhysics'
+import { clearLandChainPatch, landChainPatch, showStemBend } from '../chainSlots'
+import { bloomGeometry, bloomStem } from './bloomGeometry'
 import { bloomSurface, paintVeins } from './bloomSurface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 type Site = { x: number; z: number }
 type WaterLevel = (x: number, z: number) => number
 
-/** Visual vegetation only. Reservations are local to this planting and never enter physics. */
+/** Placement stays independent of camera distance and the state of the flower. */
 export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: readonly Site[]) {
   const { data } = sampler
   const sites: (Site & { y: number; yaw: number; scale: number; phase: number; response: number })[] = []
@@ -62,7 +65,7 @@ const levels = ['hero', 'mid', 'far'] as const
 
 /** Construct only on world entry. All tiers share one shader, atlas and clock. */
 export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: WaterLevel,
-  grottos: readonly Site[], paint = paintVeins) {
+  grottos: readonly Site[], paint = paintVeins, world?: RAPIER.World) {
   const sites = bloomSites(sampler, water, grottos)
   if (!sites.length) return null
   const size = sampler.data.size
@@ -73,6 +76,7 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
     const pose = new T.InstancedBufferAttribute(new Float32Array(sites.length * 4), 4)
     geometry.setAttribute('bloomPose', pose)
     const mesh = new T.InstancedMesh(geometry, surface.material, sites.length)
+    mesh.userData.chainPatch = landChainPatch()
     mesh.name = 'Mire star-bloom ' + level
     mesh.receiveShadow = true
     // The batch can straddle a tile boundary. Cull each plant by range below.
@@ -82,12 +86,21 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
     scene.add(mesh)
     return { mesh, pose, count: 0, moved: false, changed: false }
   })
+  const physics = new AstraFloraPhysics(world, size)
+  const shape = cachedAstraChainShape('mire:star-bloom', tiers[1].mesh.geometry)
+  const wood = bloomStem()
+  const plants = sites.map(p => ({ p, tilt: new T.Quaternion() }))
+  physics.setSites(size, [], plants.map(({ p, tilt }) => ({
+    ...p, girth: p.scale, radius: 2.5 * p.scale, shape, tilt, wood, bow: true,
+  })))
+  const root = new T.Vector3()
   const translation = new T.Matrix4()
   const warmPos = new T.Vector3()
   const warmScale = new T.Vector3(0.001, 0.001, 0.001)
   const warmQuat = new T.Quaternion()
   return {
     sites,
+    physics,
     surface,
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
       // Warm every real LOD tier mesh directly (hero, mid, far) so Three.js WebGPU builds
@@ -116,10 +129,11 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       }
       const validPlayer = player && Number.isFinite(player.x + player.y + player.z) ? player : undefined
       for (const tier of tiers) {
+        clearLandChainPatch(tier.mesh.userData.chainPatch)
         tier.count = 0
         tier.moved = tier.changed = false
       }
-      for (const p of sites) {
+      for (const { p, tilt } of plants) {
         const x = nearestImage(p.x, eye.x, size), z = nearestImage(p.z, eye.z, size)
         const d = Math.hypot(x - eye.x, p.y + 2 - eye.y, z - eye.z)
         if (safeDt > 0) {
@@ -132,6 +146,7 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
         const tier = tiers[d < hero ? 0 : d < mid ? 1 : 2]
         const { mesh, pose } = tier
         const i = tier.count++
+        showStemBend(mesh.userData.chainPatch, i, tilt, shape.neck, p.scale, root.set(x, p.y, z))
         if (pose.getZ(i) !== Math.fround(p.phase) || pose.getY(i) === 0 ||
             mesh.instanceMatrix.array[i * 16 + 12] !== Math.fround(x) ||
             mesh.instanceMatrix.array[i * 16 + 14] !== Math.fround(z)) {
@@ -151,7 +166,9 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       }
     },
     dispose() {
+      physics.dispose()
       for (const { mesh } of tiers) {
+        clearLandChainPatch(mesh.userData.chainPatch)
         mesh.removeFromParent()
         mesh.dispose()
         mesh.geometry.dispose()

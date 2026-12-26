@@ -621,7 +621,7 @@ export class ProceduralTerrain implements Terrain {
     const isFloraActive = () => !game.isPreEntry?.() && (!isCoveredIdle() || isEntryWarming())
     const ensureStarBlooms = () => {
       if (this.starBlooms !== undefined || !isFloraActive()) return
-      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.plantWaterAt, this.grottos.layout())
+      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.plantWaterAt, this.grottos.layout(), undefined, game.world)
     }
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
@@ -1190,6 +1190,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos.syncColliders(px, pz, otherBodies)
     this.tropicFlora.syncColliders(px, pz)
     this.mireFlora.syncColliders(px, pz)
+    this.starBlooms?.physics.syncColliders(px, pz)
     this.badlandsFlora.syncColliders(px, pz)
     this.biomeFlora.syncColliders(px, pz)
     this.fireFlora?.syncColliders(px, pz)
@@ -1208,6 +1209,7 @@ export class ProceduralTerrain implements Terrain {
       this.cascadeFerns.stepSprings(f.player.body, dt, otherBodies)
       this.tropicFlora.stepSprings(f.player.body, dt, otherBodies)
       this.mireFlora.stepSprings(f.player.body, dt, otherBodies)
+      this.starBlooms?.physics.stepSprings(f.player.body, dt, otherBodies)
       this.biomeFlora.stepSprings(f.player.body, dt, otherBodies)
       this.fireFlora?.stepSprings(f.player.body, dt, otherBodies)
       this.glacialFlora.stepSprings(f.player.body, dt, otherBodies)
@@ -2976,6 +2978,7 @@ export class ProceduralTerrain implements Terrain {
       || (this.cascadeFerns?.floraSprings?.hasBody(bodyHandle) ?? false)
       || (this.tropicFlora?.floraSprings?.hasBody(bodyHandle) ?? false)
       || (this.mireFlora?.floraSprings?.hasBody(bodyHandle) ?? false)
+      || (this.starBlooms?.physics.floraSprings?.hasBody(bodyHandle) ?? false)
       || (this.biomeFlora?.floraSprings?.hasBody(bodyHandle) ?? false)
       || (this.fireFlora?.floraSprings?.hasBody(bodyHandle) ?? false)
       || (this.glacialFlora?.floraSprings?.hasBody(bodyHandle) ?? false)
@@ -2989,6 +2992,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.cascadeFerns?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
     if (this.tropicFlora?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
     if (this.mireFlora?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
+    if (this.starBlooms?.physics.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
     if (this.biomeFlora?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
     if (this.fireFlora?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
     if (this.glacialFlora?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
@@ -3007,6 +3011,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.cascadeFerns?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
     if (this.tropicFlora?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
     if (this.mireFlora?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
+    if (this.starBlooms?.physics.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
     if (this.biomeFlora?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
     if (this.fireFlora?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
     if (this.glacialFlora?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
@@ -3020,6 +3025,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.cascadeFerns?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
     if (this.tropicFlora?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
     if (this.mireFlora?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
+    if (this.starBlooms?.physics.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
     if (this.biomeFlora?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
     if (this.fireFlora?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
     if (this.glacialFlora?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
@@ -3032,6 +3038,7 @@ export class ProceduralTerrain implements Terrain {
       + (this.cascadeFerns?.floraSprings?.blast(at, radius, strength) ?? 0)
       + (this.tropicFlora?.floraSprings?.blast(at, radius, strength) ?? 0)
       + (this.mireFlora?.floraSprings?.blast(at, radius, strength) ?? 0)
+      + (this.starBlooms?.physics.floraSprings?.blast(at, radius, strength) ?? 0)
       + (this.biomeFlora?.floraSprings?.blast(at, radius, strength) ?? 0)
       + (this.fireFlora?.floraSprings?.blast(at, radius, strength) ?? 0)
       + (this.glacialFlora?.floraSprings?.blast(at, radius, strength) ?? 0)
@@ -3052,6 +3059,7 @@ export class ProceduralTerrain implements Terrain {
       + (this.cascadeFerns?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
       + (this.tropicFlora?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
       + (this.mireFlora?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
+      + (this.starBlooms?.physics.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
       + (this.biomeFlora?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
       + (this.fireFlora?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
       + (this.glacialFlora?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
@@ -3075,6 +3083,7 @@ export class ProceduralTerrain implements Terrain {
       this.cascadeFerns?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
       this.tropicFlora?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
       this.mireFlora?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
+      this.starBlooms?.physics.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
       this.biomeFlora?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
       this.fireFlora?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
       this.glacialFlora?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,

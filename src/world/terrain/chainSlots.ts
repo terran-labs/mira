@@ -65,6 +65,15 @@ export function setLandChainLean(key: number, x: number, z: number, neck: number
   roots[slot].set(root.x, root.y, root.z, Math.max(1e-3, unitNeck))
 }
 
+// All three growers publish the same root-relative bend, including across the seam.
+export function showStemBend(patch: number, slot: number, tilt: THREE.Quaternion, neck: number, scale: number,
+  root: { x: number; y: number; z: number }, motion?: { vx: number; vz: number }) {
+  const sinHalf = Math.hypot(tilt.x, tilt.z)
+  if (sinHalf <= 1e-5 || neck <= 0) return
+  const k = 2 * Math.atan2(sinHalf, tilt.w) / sinHalf
+  setLandChainLean(landChainKey(patch, slot), -tilt.z * k, tilt.x * k, neck * scale, neck, root, motion)
+}
+
 /** Free every slot whose key belongs to `patch` (a mesh rebuilt or removed). */
 export function clearLandChainPatch(patch: number): void {
   for (const [key, slot] of slotOf) {
@@ -84,10 +93,10 @@ export function landChainLeanOf(key: number): THREE.Vector4 | undefined {
  * `material.stationaryPositionHistory` to `stationaryHistory(material)` alongside, so an upright
  * plant keeps its temporal history and only a bending one rejects it.
  */
-export function landChainPosition(frond?: N): N {
+export function landChainPosition(frond?: N, placed: N = positionLocal, localY: N = positionGeometry.y): N {
   const patch = (uniform(-1) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.chainPatch as number | undefined) ?? -1)
   return Fn((_: unknown[], builder: N) => {
-    const p = positionLocal.toVar()
+    const p = placed.toVar()
     If(patch.greaterThanEqual(0), () => {
       const key = patch.mul(4096).add(float(instanceIndex)).toVar()
       const found = vec4(0, 0, 0, -1).toVar(), root = vec4(0, 0, 0, 1).toVar()
@@ -108,7 +117,7 @@ export function landChainPosition(frond?: N): N {
         const dir = found.xy.div(max(angle, 1e-6)).toVar()
         // The neck's tip direction at the instance's height scale (neck metres over the unit neck).
         const column = vec3(dir.x.mul(sin(angle)), cos(angle), dir.y.mul(sin(angle))).mul(found.z.div(root.w))
-        curveOntoSpring(p, positionGeometry.y.div(root.w).clamp(0, 1), root.w, true, { column, root: root.xyz.sub(modelPosition), tilted: false })
+        curveOntoSpring(p, localY.div(root.w).clamp(0, 1), root.w, true, { column, root: root.xyz.sub(modelPosition), tilted: false })
         if (rate) {
           // Leave the attachment still. Tips trail by about 60 ms.
           p.subAssign(rate.mul(frond).mul(found.z).mul(.06))
