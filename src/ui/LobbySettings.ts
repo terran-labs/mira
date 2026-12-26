@@ -43,6 +43,7 @@ import { channel, type Channel } from '../core/channel'
 import { communityNav } from './communityLinks'
 import { PLACEMENTS, placementOf } from './brand/wordmarkScene'
 import { introMode } from './galaxy/opening'
+import { fullscreenButton } from './fullscreen'
 import { bindMuteButton } from './muteToggle'
 import { SEARCH_ARIA_SHORTCUTS, SEARCH_SHORTCUTS_TEXT } from './searchShortcut'
 
@@ -230,7 +231,7 @@ export class LobbySettings {
     this.search.innerHTML = '<svg class="lobby-mute-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l4.5 4.5 M17.5 10.75a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0Z"/></svg>'
     const quick = document.createElement('div')
     quick.className = 'lobby-quick-controls'
-    quick.append(this.search, this.mute)
+    quick.append(this.search, this.mute, fullscreenButton('lobby', signal))
     this.dock.append(quick, this.menu, this.menuPanel)
 
     const nav = communityNav(this.version)
@@ -304,15 +305,20 @@ export class LobbySettings {
     this.foot.addEventListener('click', () => this.close(), { signal })
     addEventListener('resize', () => { if (this.shown) this.anchor() }, { signal })
 
-    const nameRow = document.createElement('label')
-    nameRow.className = 'lobby-player-name'
-    nameRow.textContent = 'Player Name'
+    const nameRow = document.createElement('div')
+    nameRow.className = 'lobby-player-name wi-pill-field'
+    const nameLabel = document.createElement('label')
+    nameLabel.className = 'wi-pill-label'
+    nameLabel.textContent = 'Name'
     const name = this.nameInput
+    name.id = 'lobby-player-name'
+    name.className = 'wi-pill-input'
     name.type = 'text'
     name.setAttribute('autocomplete', 'nickname')
     name.maxLength = MAX_NAME_LENGTH
     name.value = options.playerName?.() ?? ''
-    nameRow.append(name)
+    nameLabel.htmlFor = name.id
+    nameRow.append(nameLabel, name)
     head.after(nameRow)
     cards.dataset.scrollHeaderBody = ''
     const commitName = () => {
@@ -373,7 +379,7 @@ export class LobbySettings {
     signal.addEventListener('abort', params.onChange(id => { if (id === material.def.id) this.syncLiquid(true) }))
     // Play: whether the bots may play with you, set before you join a world.
     const play = document.createElement('div')
-    this.inspector.addCard('play', 'Play', play, () => `Bots may play with me: ${params.get(playWithMe.def.id)?.value ? 'yes' : 'no'}`, {
+    this.inspector.addCard('play', 'Play', play, () => `Bots play with me: ${params.get(playWithMe.def.id)?.value ? 'yes' : 'no'}`, {
       fill: () => { play.replaceChildren(this.inspector.row(playWithMe.def as PropertyDef)) },
     })
     if (options.host) {
@@ -492,7 +498,7 @@ export class LobbySettings {
     add(this.nameInput, 'player-name', 'Player Name', 'Settings', 'rename identity')
     add(panel.querySelector('.wi-level-select'), 'quality', 'Quality level', 'Graphics')
     add(panel.querySelector('.wi-framecap-select'), 'frame-cap', 'Frame rate cap', 'Graphics', 'fps')
-    add(panel.querySelector('.wi-resolution'), 'resolution', 'Render resolution', 'Graphics')
+    add(panel.querySelector('.wi-resolution'), 'resolution', 'Auto resolution', 'Graphics', 'render resolution scale')
     if (this.options.inRoom?.()) add(panel.querySelector('.host-lock'), 'host-lock', 'Lock shared sliders', 'Room')
     for (const row of panel.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
       const id = row.dataset.id!, def = params.get(id)?.def
