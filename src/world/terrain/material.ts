@@ -17,7 +17,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
-  normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
+  normalGeometry, normalView, normalViewGeometry, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -42,7 +42,7 @@ import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
 import { graniteFace, graniteGrain, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
 import {
-  ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrAlpineSurface, pbrPackVersion, pbrRocksActive,
+  alpinePlantSoil, ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrAlpineSurface, pbrPackVersion, pbrRocksActive,
   type PbrAlpineSurfaceResult,
 } from './pbrTerrainPacks'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
@@ -645,7 +645,8 @@ export interface TerrainMaterial {
     at: GroundNode,
     normalY: GroundNode,
     rockMask: GroundNode,
-    opts?: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean },
+    opts?: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean; readonly turf?: boolean },
+    plantGround?: GroundNode,
   ): { col: GroundNode; roughness: GroundNode }
   /**
    * The ground a plant's foot stands in (#1067), at a point that is not one of the terrain's own pixels:
@@ -671,7 +672,7 @@ export interface TerrainMaterial {
   /** Active biome flags for ground helpers (`''`, `'-snow'`, `'-alpine'`, `'-lava'`). */
   readonly groundBiomeKey: string
   /** Active ground-helper biome flags for subscribing consumers (GroundCover, cave-rock). */
-  readonly activeGroundBiomes: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean }
+  readonly activeGroundBiomes: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean; readonly turf?: boolean }
   /** Subscribe to biome snow flag transitions (for dependent materials such as cave-rock). */
   onSnowChange(listener: () => void): () => void
   /** Subscribe to ground-helper biome flag transitions (snow, alpine, lava). */
@@ -2395,6 +2396,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeSierra = false
   let biomeGranitic = false
   let biomePbrRocks = pbrRocksActive('alpine')
+  const plantTurf = () => biomeAlpine && biomeGranitic && biomePbrRocks
   let curAscentGranite: GroundNode | null = null
   let curPbrAlpine: PbrAlpineSurfaceResult | null = null
   // Sierra granite's stains, joints and ledges (#762): colour multiplier xyz, relief metres w.
@@ -3149,6 +3151,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })()
   let curKerbMarkerEmissive: GroundNode = vec3(0)
   material.userData.ownNightMinimum = true
+  // Expose the unperturbed geometric normal so grazing vehicle headlights blend cleanly without
+  // screen-space bump-normal zebra/diffractive streaks (#1278).
+  ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = clipmap?.viewNormal ?? normalViewGeometry
   const caveGroundMinimum: GroundNode = Fn(() => {
     const out = vec3(0).toVar()
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
@@ -3855,6 +3860,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (biomeGranitic) {
         if (nextPbr) void ensureTerrainPbrPackLoaded('alpine')
         rebuild()
+        if (biomeAlpine) for (const fn of groundBiomeListeners) fn()
       }
     }
   })
@@ -4076,6 +4082,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextWetShore = wantWetShore(nextLava)
       const snowChanged = nextSnow !== biomeSnow
       const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava
+        || plantTurf() !== (nextAlpine && nextGranitic && biomePbrRocks)
       biomeLava = nextLava
       biomeSeam = nextSeam
       biomeSnow = nextSnow
@@ -4292,10 +4299,30 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         return col
       })()
     },
-    groundSurface(at, normalY, rockMask, opts = { alpine: true, snow: true, lava: true }) {
+    groundSurface(at, normalY, rockMask, opts = { alpine: true, snow: true, lava: true }, plantGround) {
+      if (opts.turf && plantGround) {
+        // Same natural turf as the land. Reuse the three noise fields and
+        // the lake height, skipping the generic cliff, gravel and snow mix.
+        const atN = shadeAt(at).toVar()
+        const broad = mx_noise_float(atN.mul(0.012)).toVar()
+        const mid = mx_noise_float(atN.mul(0.09)).toVar()
+        const fine = mx_noise_float(atN.mul(0.7)).toVar()
+        const packed = max(rockMask.negate(), 0).toVar()
+        const hollow = floor(packed).mul(1 / 255).toVar()
+        const canopy = packed.fract().mul(2)
+        const sunward = smoothstep(0.08, 0.83, plantGround.xyz.dot(sunDir)).mul(sunDaylight).toVar()
+        const water = inlandWaterAt(at).toVar()
+        const yW = mix(at.y, water.y, water.x).toVar()
+        const top = mix(summit, zTop, zOn).toVar()
+        const col = alpinePlantSoil(at.y, yW, top, hollow, canopy, broad, mid, fine, sunward)
+        return { col, roughness: float(0.9) }
+      }
       // Default opts keep all biomes active for non-subscribing callers across world switches;
       // subscribing consumers (GroundCover) pass look.activeGroundBiomes and rebuild on change.
-      const g = ground(at, normalY, rockMask, false, opts)
+      // Alpine plants store cavity and canopy below zero in the rock channel.
+      // Neither field is basalt when the photographic pack is off.
+      const rock = opts.alpine && plantGround ? max(rockMask, 0) : rockMask
+      const g = ground(at, normalY, rock, false, opts)
       // As buildRoughness zones natural ground: soil 0.9, basalt 0.52, cliff rock 0.8, snow 0.42.
       let roughness: GroundNode = mix(float(0.9), float(0.52), g.rockAmount)
       roughness = mix(roughness, float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
@@ -4458,10 +4485,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     },
     get hasSnow() { return biomeSnow },
     get groundBiomeKey() {
-      return `${biomeSnow ? '-snow' : ''}${biomeAlpine ? '-alpine' : ''}${biomeLava ? '-lava' : ''}`
+      return `${biomeSnow ? '-snow' : ''}${biomeAlpine ? '-alpine' : ''}${biomeLava ? '-lava' : ''}${plantTurf() ? '-turf' : ''}`
     },
     get activeGroundBiomes() {
-      return { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava }
+      return { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava, turf: plantTurf() }
     },
     onSnowChange(listener) {
       snowListeners.add(listener)

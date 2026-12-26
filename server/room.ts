@@ -57,7 +57,7 @@ import {
   MODE_TAG,
   MAX_NAME_LENGTH,
   RENAME_INTERVAL_MS,
-  CLOSE_ROOM_UNAVAILABLE, MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
+  CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
   PROTOCOL_VERSION,
   STATE_BYTES,
   type WireState,
@@ -715,7 +715,7 @@ export class Room {
   connect(peer: Peer, channel = this.worldChannel): void {
     const cap = Math.max(32, this.maxPlayers * 2)
     if (this.pending.size >= cap) {
-      peer.close(4001, 'busy')
+      peer.close(CLOSE_BUSY, 'busy')
       return
     }
     this.peerChannels.set(peer, channel)

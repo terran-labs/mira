@@ -24,7 +24,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
-import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine } from './core/publicWorlds'
+import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, lookupPublicWorld, publicWorldClaim, PublicWorldError } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
@@ -91,6 +91,7 @@ import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
+import { applyCelebrationQuery } from './world/creatures/celebrations'
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
@@ -113,6 +114,7 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
+  applyCelebrationQuery(location.search)
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const reloaded = navigation?.type === 'reload'
   // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts): a visit that opens the link starts beside them and not on the pad. A
@@ -129,6 +131,8 @@ async function main(): Promise<void> {
       // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
       opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
+      slot: sessionNetwork?.slot,
+      ...(again ? { mine: slot.current.body.translation() } : {}),
       aspect: game.camera.aspect,
       planet: currentPlanet().id,
       others,
@@ -811,6 +815,8 @@ async function main(): Promise<void> {
       colors: tint,
       name,
       room: target.room,
+      meet: linkStart.asks,
+      meetFallbackRoom: linkStart.asks && !query.has('room') && linkStart.card ? publicRoomFor(linkStart.card) : undefined,
       proposeAlpineCreation,
       // Only automatic requests can fall through to a parallel universe.
       onJoinStatus: message => {
@@ -980,7 +986,7 @@ async function main(): Promise<void> {
     if (isDefaultRoom(asked) && (shell.enteringSavedWorld || namesItsOwnWorld(query, worldSeed.value))) return
     const planetId = galaxyId.split('~')[0] || currentPlanet().id
     const target = joinRoom(asked, planetId)
-    preconnectRoom(target.room)
+    preconnectRoom(target.room, linkStart.asks)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
   shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {
@@ -1050,7 +1056,10 @@ async function main(): Promise<void> {
   })
   game.add(whaleSharks, 'Whale sharks')
   // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
-  const skyFloor = mountSkyFloor(game, { data: () => (terrain as unknown as { data?: TerrainData }).data ?? null })
+  const skyFloor = mountSkyFloor(game, {
+    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    placed: site => terrain.setSkyFloor?.(site),
+  })
   game.add(skyFloor, 'Sky floor')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []

@@ -213,6 +213,10 @@ export interface PlayerColors {
   trim?: string
 }
 
+/** Max automatic overflow retries for viral `?meet=` arrivals before falling back locally (#1274). */
+const MEET_OVERFLOW_RETRIES = 6
+const MEET_BUSY_RETRIES = 5
+
 /** The join status a full room leaves (onJoinStatus): the room refused us, nothing is wrong. */
 export const ROOM_FULL_STATUS = 'No room available. Playing locally with bots.'
 
@@ -227,6 +231,10 @@ export interface NetContext {
   name?: string
   /** Room name from the URL (?room=name). No parameter is the public room, internally 'lobby'. */
   room: string
+  /** True when arriving via a `?meet=<animal>` link: enables burst retry resilience and meet routing (#1274). */
+  meet?: boolean
+  /** Canonical public base room to fall back to via `assign=1&meet=1` if a stale directory row fails (#1274). */
+  meetFallbackRoom?: string
   /** Only the initial hello may propose Sierra for this named room. */
   proposeAlpineCreation?: boolean
   /**
@@ -538,6 +546,8 @@ export class NetClient implements System {
     /** Milliseconds waited so far, and when that was last counted (padWaitOver). */
     waited: number
     counted: number
+    /** True when the room host adjusted solar time before reveal, so `?meet=` re-checks camp seating (#1274). */
+    clockChanged?: boolean
   } | null = null
   /**
    * World settings changed here while the connection was down, newest value each: the socket
@@ -922,15 +932,21 @@ export class NetClient implements System {
     this.conn.onClose = (code) => {
       if (code === CLOSE_REPLACED) this.onReplaced()
       else if (code === CLOSE_EJECTED) { this.conn.close(); try { this.onDisconnect(false) } finally { this.stoppedHere('You were ejected from this world.') } }
-      else if (code === CLOSE_ROOM_UNAVAILABLE) this.stopExactJoin('This public planet is no longer available.')
+      else if (code === CLOSE_ROOM_UNAVAILABLE) {
+        if (!this.fallbackMeetExactJoin()) this.stopExactJoin('This public planet is no longer available.')
+      }
       else if (code === CLOSE_BUSY) {
         this.busyRetries++
+        const maxFastBusy = this.ctx.meet ? MEET_BUSY_RETRIES : 2
         if (this.busyRetries > 2 && createdPublicRoom(this.ctx.room)) {
           this.stopExactJoin('This public planet could not be reached. Try again from the galaxy.')
           return
         }
         this.onDisconnect(true)
-        if (this.busyRetries <= 2) this.conn.reconnectSoon(250)
+        if (this.busyRetries <= maxFastBusy) {
+          const delay = this.ctx.meet ? 180 + Math.round(Math.random() * 160) : 250
+          this.conn.reconnectSoon(delay)
+        }
       }
       else this.onDisconnect()
     }
@@ -1119,6 +1135,8 @@ export class NetClient implements System {
     if (this.bots) this.bots.remote = true
     this.syncBotPlayerCount()
     this.ctx.room = nextRoom
+    this.ctx.meet = false
+    this.ctx.meetFallbackRoom = undefined
     this.assignedRoom = this.loadAssignedSeat(nextRoom)
     this.uiDirty = true
     this.resetLocalMatchState(true)
@@ -1154,7 +1172,46 @@ export class NetClient implements System {
   }
 
   private wsUrl(): string {
-    return roomWsUrl(this.ctx.room, this.assignedRoom, this.refusedRoom)
+    return roomWsUrl(this.ctx.room, this.assignedRoom, this.refusedRoom, this.ctx.meet === true)
+  }
+
+  /**
+   * If a `?meet=` visitor clicked a stale canonical room row in the lobby directory that just filled
+   * or emptied, transparently redirect to server-side seat assignment instead of stranding them (#1274).
+   */
+  private fallbackMeetExactJoin(refused?: string | null): boolean {
+    const fallback = this.ctx.meetFallbackRoom
+    if (!fallback || createdPublicRoom(this.ctx.room) || exactPublicBase(this.ctx.room) !== fallback) return false
+    if (this.overflowRetries >= MEET_OVERFLOW_RETRIES) return false
+    const failed = refused ?? exactPublicRoom(this.ctx.room)
+    this.ctx.room = fallback
+    this.ctx.meet = true
+    this.refusedRoom = failed
+    this.assignedRoom = null
+    this.clearAssignedSeat(canonicalRoom(fallback))
+    const delay = this.overflowRetries === 0 ? 150 : 180 + Math.round(Math.random() * 180)
+    this.overflowRetries++
+    this.conn.reconnectSoon(delay)
+    return true
+  }
+
+  /** Known occupants for pre-reveal `?meet=` clock resync (#1274). */
+  private meetClockOccupants(): MaterializationOccupant[] {
+    const occupants: MaterializationOccupant[] = []
+    for (const [id, r] of this.remotes) {
+      const heard = this.shown(id) ? undefined : r.buffer.newest?.p
+      const p = heard ? { x: heard[0], y: heard[1], z: heard[2] } : r.vehicle.body.translation()
+      if (Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) {
+        occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
+      }
+    }
+    for (const b of this.bots?.vehicles ?? []) {
+      const p = b.body.translation()
+      if (Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) {
+        occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
+      }
+    }
+    return occupants
   }
 
   get connected(): boolean {
@@ -3040,7 +3097,8 @@ export class NetClient implements System {
     if (!pending) return
     this.pendingPadStack = null
     // Whoever opened the same link before is mostly heard from only now, and a link's start keeps clear of them, its lens too.
-    const again = this.besideStart && pending.occupants.some(o => o.human) ? this.askedStart(pending.occupants, true) : undefined
+    // Also re-check if the room host just adjusted the solar hour before reveal (#1274).
+    const again = this.besideStart && (pending.occupants.some(o => o.human) || pending.clockChanged) ? this.askedStart(pending.occupants, true) : undefined
     const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
@@ -3276,6 +3334,16 @@ export class NetClient implements System {
         params.set(msg.id, msg.value, 'remote')
         if (msg.id.startsWith('map.')) this.mapTimer = 0
         if (msg.from === 0) this.event(`Shared sliders are locked by the host`)
+        // Co-arriving `?meet=` guest in a fresh overflow room: if the room opener sets the camp hour
+        // before we have revealed the world, re-evaluate our start so we arrive at the campfire too (#1274).
+        if ((msg.id === 'sun.timeOfDay' || msg.id === 'sun.dayEpoch') && this.besideStart !== undefined && !this.isHost) {
+          if (this.pendingPadStack) this.pendingPadStack.clockChanged = true
+          else {
+            const occupants = this.meetClockOccupants()
+            const again = this.askedStart(occupants, true)
+            if (again) this.placePlayerAtMaterialization(again, occupants)
+          }
+        }
         break
       case 'fire':
         if (this.players.has(msg.from)) {
@@ -3432,16 +3500,19 @@ export class NetClient implements System {
       case 'error':
         if (msg.message === 'busy' || msg.message === 'room unavailable') break
         if (msg.message === 'room is full') {
-          if (isDefaultRoom(this.ctx.room) && this.overflowRetries < 2) {
+          const maxRetries = this.ctx.meet ? MEET_OVERFLOW_RETRIES : 2
+          if (isDefaultRoom(this.ctx.room) && this.overflowRetries < maxRetries) {
             const base = canonicalRoom(this.ctx.room)
             // Overflow rooms always include msg.room (server/room.ts); an omitted room means the base room refused.
             this.refusedRoom = (msg as { room?: string }).room ?? base
             this.assignedRoom = null
             this.clearAssignedSeat(base)
+            const delay = this.overflowRetries === 0 ? 150 : 180 + Math.round(Math.random() * 180)
             this.overflowRetries++
-            this.conn.reconnectSoon(150)
+            this.conn.reconnectSoon(delay)
             break
           }
+          if (this.fallbackMeetExactJoin((msg as { room?: string }).room)) break
           if (exactPublicBase(this.ctx.room)) this.stopExactJoin('This public planet is full. Choose another planet in the galaxy.')
           else this.onRoomFull()
           break
@@ -4059,10 +4130,11 @@ function loadSavedPublicSeat(room: string): string | null {
 }
 
 /** Build the room WebSocket URL shared by NetClient.wsUrl() and preconnectRoom() (#151). */
-export function roomWsUrl(room: string, assignedRoom: string | null = loadSavedPublicSeat(room), refusedRoom: string | null = null): string {
+export function roomWsUrl(room: string, assignedRoom: string | null = loadSavedPublicSeat(room), refusedRoom: string | null = null, meet = false): string {
   if (!isDefaultRoom(room)) return serverUrl(room)
   const base = canonicalRoom(room)
   const extra: Record<string, string> = { assign: '1' }
+  if (meet) extra.meet = '1'
   if (assignedRoom && assignedRoom !== refusedRoom && (assignedRoom === base || assignedRoom.startsWith(`${base}#`))) {
     extra.prefer = assignedRoom
   }
@@ -4071,8 +4143,8 @@ export function roomWsUrl(room: string, assignedRoom: string | null = loadSavedP
 }
 
 /** Start the room WebSocket handshake early after Play is clicked, overlapping the galaxy dive (#151). */
-export function preconnectRoom(room: string): boolean {
-  return preconnectRoomSocket(roomWsUrl(room))
+export function preconnectRoom(room: string, meet = false): boolean {
+  return preconnectRoomSocket(roomWsUrl(room, undefined, null, meet))
 }
 
 export { closePreconnectedSocket }

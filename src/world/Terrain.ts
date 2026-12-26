@@ -196,9 +196,10 @@ export interface Terrain {
   /**
    * A start beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts). Undefined when none lives here, and
    * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height;
-   * `others` are the people who stand somewhere already.
+   * `others` are the people who stand somewhere already, `slot` the visitor's own number in the room, and `mine` where their
+   * vehicle stands when it is asked once more: it stays there while the place is clear.
    */
-  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
@@ -261,6 +262,12 @@ export interface Terrain {
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
+  /**
+   * True when (x, z) (at contact height `y` when known) rests on a floating sea-ice sheet / glacier
+   * floe rather than land ice (#1277). Lets tyres read `surface.grip.seaIce` independently of
+   * Glacial land snow/ice (`surface.grip.ice`).
+   */
+  isSeaIceAt?(x: number, z: number, y?: number): boolean
   /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
@@ -305,6 +312,8 @@ export interface Terrain {
    * Each entry carries an optional subtype (`kind`) and `#rrggbb` tint for 3-tier minimap rendering.
    */
   landmarks?(): readonly TerrainLandmark[]
+  /** Where the whales' sky floor has its centre stone (#1089), or null for a world without one. `landmarks()` lists it, for the map and Search. */
+  setSkyFloor?(at: { x: number; z: number } | null): void
   /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
   geography?(): readonly GeographyPlace[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
@@ -329,6 +338,12 @@ export interface Terrain {
    * saved spot at entry (terrain/treeClearance.ts), not for each frame.
    */
   forEachTreeSolidNear?(x: number, z: number, reach: number, visit: (solid: Readonly<import('./terrain/trees').TreeSolid>) => void): void
+  /**
+   * Every solid granite rock with stone within `reach` of (x, z) (cliffs, meadow rocks and their
+   * loose blocks), able to say what its own surface holds. For a saved spot at entry
+   * (terrain/rockClearance.ts), not for each frame.
+   */
+  rocksNear?(x: number, z: number, reach: number): readonly import('./terrain/graniteBoulders/rockShell').RockShell[]
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**

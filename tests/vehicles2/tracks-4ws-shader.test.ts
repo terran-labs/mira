@@ -123,13 +123,15 @@ describe('Shared track pod mounting across Cyber and Omega', () => {
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.tracks)
     skin.attachGlbAssets(cyberBase, trackPod, cyberTracksDelta)
     const cyberWheels = skin.object.getObjectByName('cyber-wheels')!
-    expect(cyberWheels.children).toHaveLength(4)
+    const cyberPods = cyberWheels.children.filter(c => c.name !== 'cyber-linkages')
+    expect(cyberPods).toHaveLength(4)
+    expect(cyberWheels.getObjectByName('cyber-linkages')).toBeDefined()
     skin.setWheel(0, new THREE.Vector3(-0.955, 0, -1.924), 0, -2.0) // left (-X), forward roll (spin < 0)
     skin.setWheel(1, new THREE.Vector3(0.955, 0, -1.924), 0, -2.0)  // right (+X), forward roll (spin < 0)
     skin.object.updateMatrixWorld(true)
 
-    const leftBeltC = cyberWheels.children[0].getObjectByName('Track_Belt') as THREE.Mesh
-    const rightBeltC = cyberWheels.children[1].getObjectByName('Track_Belt') as THREE.Mesh
+    const leftBeltC = cyberPods[0].getObjectByName('Track_Belt') as THREE.Mesh
+    const rightBeltC = cyberPods[1].getObjectByName('Track_Belt') as THREE.Mesh
     expect(leftBeltC).toBeDefined()
     expect(rightBeltC).toBeDefined()
     // Mirrored left pod must carry opposite local trackScroll sign so both sides roll backward on the ground when driving forward.
