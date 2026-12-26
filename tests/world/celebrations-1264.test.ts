@@ -213,8 +213,8 @@ describe('Live festive Glacial Yeti village camp & wardrobe invariants (#1264)',
           expect(z > 0 && Math.abs(x) < 3.9, `approach clear at ${x.toFixed(2)}, ${z.toFixed(2)}`).toBe(false)
           expect(r < 4.1, `seat ring clear at ${x.toFixed(2)}, ${z.toFixed(2)}`).toBe(false)
 
-          // Verify compact packed present hut sits firmly on terrain at (-5.55, 3.45).
-          if (Math.hypot(x + 5.55, z - 3.45) < 1.6) {
+          const hut = FESTIVE_CAMP_LAYOUT.presentHut
+          if (Math.hypot(x - hut.x, z - hut.z) < 1.6) {
             presentHutVerts++
             const h = y - slopeGround(x, z)
             presentHutLow = Math.min(presentHutLow, h)

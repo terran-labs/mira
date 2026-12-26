@@ -14,6 +14,7 @@ import { featured, type FeaturedDesign } from './featuredBase'
 import { fitFeaturedSite } from './fitFeaturedSite'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from '../terrain/generate'
+import { poolLayoutDiscs } from '../terrain/lava'
 import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
 import { normalize2, withinPolyline } from '../terrain/raster'
 import { HeightSampler } from '../terrain/sampler'
@@ -71,7 +72,7 @@ function sampleRoadDist(data: TerrainData, x: number, z: number): number {
   return data.roadDist[iz * data.resolution + ix]
 }
 
-function liquidClear(data: TerrainData, x: number, z: number, pad: number): boolean {
+function liquidClear(data: TerrainData, pools: ReturnType<typeof poolLayoutDiscs>, x: number, z: number, pad: number): boolean {
   const size = data.size
   const v = data.layout.volcano
   const lake = data.lava.lake
@@ -87,7 +88,6 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number): bool
     const r = v.radius * 0.96 + pad * 0.5
     if (dx * dx + dz * dz < r * r) return false
   }
-  const pools = data.lava.pools
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i]
     const dx = wrapDelta(x, p.x, size)
@@ -222,9 +222,10 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
     const half = size * 0.5
     const dry = data.settings.dry > 0
     const look = Math.max(0, Math.min(9, Math.round(data.settings.look)))
+    const pools = poolLayoutDiscs(data)
     const groundFree = (x: number, z: number): boolean => {
       if (sampleRoadDist(data, x, z) < 8) return false
-      if (!liquidClear(data, x, z, 4)) return false
+      if (!liquidClear(data, pools, x, z, 4)) return false
       const mon = data.monument
       if (mon && Math.hypot(wrapDelta(x, mon.x, size), wrapDelta(z, mon.z, size)) < mon.radius + 8) return false
       for (const a of data.architectures ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.radius + 6) return false
@@ -343,7 +344,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
             }
           }
           if (roadHit) continue
-          if (!liquidClear(data, cx, cz, plinthRadius + tier.liqPad)) continue
+          if (!liquidClear(data, pools, cx, cz, plinthRadius + tier.liqPad)) continue
 
           // Clear of monument, natural arches, spring caves, secondary architectures, and sibling space bases
           const mon = data.monument

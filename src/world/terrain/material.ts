@@ -3060,7 +3060,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (useSnowSss()) {
       useSubsurfaceLighting(material, base.snow.mul(float(1).sub(curRoadPad.paved)).mul(SNOW_SHARE), SNOW_TINT, true)
     } else {
-      material.setupLightingModel = THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
+      material.setupLightingModel = rich && curGlacial
+        ? curGlacial.setupLightingModel
+        : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }
   }
@@ -4330,11 +4332,30 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return { col: g.col, roughness }
     },
     footGround(at, reading, layers) {
-      const n = vec3(reading.normal), rock = float(reading.rock).toVar()
-      const g = ground(at, n.y, rock, false, { alpine: !!layers.alpine, snow: !!layers.alpine, lava: !!layers.fire, volcanicBands: false })
+      const n = vec3(reading.normal)
       const atN = shadeAt(at).toVar()
-      const cliff = float(g.cliff).toVar(), big = float(g.big).toVar(), mid = float(g.mid).toVar(), fine = float(g.grit).toVar()
       const above = aboveWaterAt(at).toVar()
+      // The granitic valley replaces the whole base colour, including its shore. The shared
+      // foot map rebuilds on a turf change, so it need not compile both ground shaders (#1310).
+      if (layers.alpine && plantTurf()) {
+        const big = mx_noise_float(atN.mul(ROCK_NOISE.broad)).toVar()
+        const mid = mx_noise_float(atN.mul(ROCK_NOISE.mid)).toVar()
+        const fine = mx_noise_float(atN.mul(ROCK_NOISE.fine)).toVar()
+        const sunward = smoothstep(0.08, 0.83, n.dot(sunDir)).mul(sunDaylight).toVar()
+        const lying = vec4(0).toVar()
+        If(zSnowOn.greaterThan(0.5), () => {
+          lying.assign(zoneSnow(at, n, zTop, reading.cavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge,
+            uGlacialPhases, float(0.5)))
+        })
+        const land = pbrAlpineSurface(
+          at, atN, vec3(0), vec3(0), n, summit, reading.cavity, big, mid, fine, smoothstep(0, 1, above), sunward,
+          reading.canopy, zTop, zOn, zTalusU, zTintU, lying, false, float(0), inlandWaterAt(at), true,
+        )
+        const turf = mix(land.colour, zoneSnowColour(lying, n, sunDir, mid, fine), lying.x.mul(zSnowOn)).toVar()
+        return coverShade ? coverShade(at, turf) : turf
+      }
+      const g = ground(at, n.y, float(reading.rock).toVar(), false, { alpine: !!layers.alpine, snow: !!layers.alpine, lava: !!layers.fire, volcanicBands: false })
+      const cliff = float(g.cliff).toVar(), big = float(g.big).toVar(), mid = float(g.mid).toVar(), fine = float(g.grit).toVar()
       // The drawn ground's fine grit takes this much of its colour on average.
       const out = vec3(g.col).mul(0.96).toVar()
       const place = { y: at.y, big, mid, fine, cliff, rockAmount: g.rockAmount }
@@ -4353,19 +4374,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // the ground is another function of many of the pixel's own nodes, and the foot keeps the base colour.
         // Under its crowns the ground is shade and needle litter, and a foot without them stands there bright.
         const can = float(reading.canopy).toVar()
-        If(uGranitic.equal(1), () => {
-          const sunward = smoothstep(0.08, 0.83, n.dot(sunDir)).mul(sunDaylight).toVar()
-          const lying = vec4(0).toVar()
-          If(zSnowOn.greaterThan(0.5), () => {
-            lying.assign(zoneSnow(at, n, zTop, reading.cavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge,
-              uGlacialPhases, float(0.5)))
-          })
-          const land = pbrAlpineSurface(
-            at, atN, vec3(0), vec3(0), n, summit, reading.cavity, big, mid, fine, smoothstep(0, 1, above), sunward,
-            can, zTop, zOn, zTalusU, zTintU, lying, false, float(0), inlandWaterAt(at), true,
-          )
-          out.assign(mix(land.colour, zoneSnowColour(lying, n, sunDir, mid, fine), lying.x.mul(zSnowOn)))
-        }).ElseIf(uGranitic.lessThan(0.5), () => {
+        If(uGranitic.lessThan(0.5), () => {
           paintForestFloor(out, can, smoothstep(0.08, 0.72, can).mul(float(1).sub(cliff.clamp(0, 1))).toVar(), mid, fine)
         })
       }

@@ -12,11 +12,11 @@ import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { planCreatureSteps, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
-import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
+import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitSteps, advanceVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
-import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
-import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
-import { applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
+import { creatureRoom, followCreatureTrip, proposeCreatureTrip, sendChosenTrip, type CreatureTripState } from '../events'
+import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
@@ -48,6 +48,7 @@ import type { Whereabouts } from '../meet'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
+import { beaverSteps, besideDeer, besideOtters } from './lakeTraffic'
 import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 import {
   evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
@@ -364,6 +365,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
   }),mobile)
+  // Fit shields on a level bank. At play time the muzzle and hooves follow the lake terrain.
+  let fitting: number | undefined
+  const deerGround: Ground = (x, z) => fitting ?? ground(x, z)
   const herd: Deer[] = [], small: Small[] = [], ripples: THREE.Mesh[] = []
   partial.drop = () => {
     group.removeFromParent()
@@ -385,7 +389,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     root.position.set(member.x, land(member.x, member.z), member.z)
     root.scale.setScalar(member.spec.scale)
     const {rig,animate} = yield* muleDeerSteps({...ctx,random:randomStream(seed ^ salt)},root,kind,
-      member.spec.species.legs,trunkHeight(member),land)
+      member.spec.species.legs,trunkHeight(member),deerGround)
     const patch = new THREE.Mesh(shade,shadeMaterial)
     patch.name = 'Deer shade'
     patch.position.y = .012
@@ -424,10 +428,16 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // The small residents: their own plan, on the same clock and the same rules as the deer.
   // Each group keeps within a few metres of home, so a group out of range skips its pose work.
   const smallSpecs = smallGroupsIn(frame)
-  const smallPlan = yield* planCreatureSteps({
+  const smallWorld = {
     seed, ground: land, water: lakeWaterY, cover,
-    clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }, smallSpecs)
+    clear: (x: number, z: number, r: number) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
+  }
+  const smallPlan = yield* planCreatureSteps(smallWorld, smallSpecs.slice(0, 2))
+  const bankSpace = yield* besideDeer(plan.groups[0], smallSpecs[2], wrapSize)
+  const bank = yield* beaverSteps(smallWorld, smallSpecs[2], bankSpace)
+  smallSpecs[2].home = bank.home
+  smallPlan.groups.push(bank.group)
+  plan.groups[0].tripNeighbours = bank.group
   for (const [g,planned] of smallPlan.groups.entries()) {
     for (const [m,member] of planned.members.entries()) {
       const [name,kind,salt,length] = SMALL[g][m]
@@ -473,7 +483,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     return y !== undefined && Number.isFinite(y) && y > lakeWaterY - 2 ? y : lakeWaterY
   }
   // The swimmer's plan: open water round its cove and beaver lodge, on the room clock like everything else.
-  const swimPlan = lane ? yield* planCreatureSteps({ seed, ground: land, water: lakeWaterY, clear }, [swimmingBeaverGroup(lane)]) : undefined
+  const cove = lane ? yield* beaverSteps({ seed, ground: land, water: lakeWaterY, clear },
+    swimmingBeaverGroup(lane), besideOtters(freshwater, wrapSize)) : undefined
+  const swimPlan = cove && { groups: [cove.group] }
   if (lane && swimPlan) {
     const name = 'Swimming beaver'
     const root = joint(group,name,lane.x,lakeWaterY,lane.z)
@@ -731,6 +743,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
+  let thinking: {
+    began: number; since: number; offer: number; until: number; who: number
+    room: ReturnType<typeof creatureRoom>
+    search: ReturnType<typeof visitSteps>
+    answer?: ReturnType<typeof advanceVisit>
+  } | undefined
   const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
   const bounceOut = createShieldBounce()
   // Shared per-vehicle bounce cooldown across every animal so two adjacent creatures (such as
@@ -934,37 +952,52 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       if (!frozen) followCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,shown,deer)
       // The fawn is the curious one: it walks over to a person who has waited quietly nearby,
       // looks, and comes back to its place before the family moves on.
+      if (!frozen && index === 1 && (deer.trip || pose.moving)) thinking = undefined
       let visiting = -1
       if (deer.trip) {
         visiting = visitPose(plan.groups[0],deer.trip,shown,land,pose)
         // Hooves as it steps off, once per trip, and not for a trip joined part way through.
-        if (!frozen && deer.trip !== deer.stepped && shown >= deer.trip.start) {
+        const firstStep = deer.trip.start + (deer.trip.delay ?? 0)
+        if (!frozen && deer.trip !== deer.stepped && shown >= firstStep) {
           deer.stepped = deer.trip
-          if (shown < deer.trip.start + 1.5) emitCreatureSound(CREATURE_SOUND_HOOVES, pose.x, pose.y, pose.z)
+          if (shown < firstStep + 1.5) emitCreatureSound(CREATURE_SOUND_HOOVES, pose.x, pose.y, pose.z)
         }
         if (!frozen && shown >= deer.trip.end) { deer.tripEnd = deer.trip.end; deer.trip = undefined }
-      } else if (!frozen && index === 1 && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
-        const spare = creatureStanding(plan,0,index,shown,standing)-3
+      } else if (!frozen && index === 1 && !pose.moving && pose.since > .5 && shown + 1.5 > (deer.settled ?? 0)) {
+        // Use the last part of the visitor's quiet wait to consider the
+        // routes. Freeze the start, target and hoof prints across frames.
         let guest: WorldPerson | undefined, best = VISIT_FAR
-        if (spare > 9) for (const person of people) {
+        for (const person of people) {
           if (!Number.isFinite(person.x + person.z)) continue
-          const d = distW(standing.x,standing.z,person.x,person.z)
+          const d = distW(pose.x,pose.z,person.x,person.z)
           if (agreeing && !agreeing.speaksFor(person.id)) continue
-          if (d > VISIT_NEAR && d < best && simTime-(calm.get(person.id)?.since ?? simTime) > 3) { best = d; guest = person }
+          if (d > VISIT_NEAR && d < best && simTime-(calm.get(person.id)?.since ?? simTime) > 1.5) { best = d; guest = person }
         }
-        if (guest) {
-          const gx = standing.x + dxW(standing.x, guest.x), gz = standing.z + dxW(standing.z, guest.z)
-          // Planning searches the ground, so it is not repeated every frame: one visit per stop,
-          // and a few seconds before trying again when the ground would not allow one. In a room
-          // the visit is proposed instead, and plays only once the room's record comes back.
-          let planned: boolean
-          if (agreeing) planned = Boolean(proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_VISIT,shown,gx,gz,guest.id))
-          else {
-            deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,gx,gz,spare)
-            deer.visitor = guest.id
-            planned = Boolean(deer.trip)
+        if (!guest) thinking = undefined
+        else {
+          const since = calm.get(guest.id)!.since
+          if (thinking && (guest.id !== thinking.who || since !== thinking.since || thinking.room !== agreeing
+            || shown < thinking.began || shown > thinking.offer + .5)) thinking = undefined
+          if (!thinking) {
+            const offer = Math.ceil((shown + 1.5)*2)/2
+            const start = offer + (agreeing ? CREATURE_EVENT_LEAD : 0)
+            const spare = creatureStanding(plan,0,index,start,standing) - 3
+            if (spare > 9) {
+              const gx = standing.x + dxW(standing.x, guest.x), gz = standing.z + dxW(standing.z, guest.z)
+              thinking = { began: shown, since, offer, who: guest.id, room: agreeing, until: start + spare,
+                search: visitSteps(plan.groups[0], index, { ...standing }, start, gx, gz, spare) }
+            }
           }
-          deer.settled = planned ? shown+spare : shown+4
+          if (thinking) {
+            if (!thinking.answer?.done) thinking.answer = advanceVisit(thinking.search)
+            if (thinking.answer.done && shown >= thinking.offer && simTime - since > 3 && pose.since > 2) {
+              const trip = thinking.answer.value
+              if (trip && agreeing) sendChosenTrip(agreeing, CREATURE_PLANS.sierraDeer, 0, CREATURE_VISIT, guest.id, trip)
+              else if (trip) { deer.trip = trip; deer.visitor = guest.id }
+              deer.settled = trip ? thinking.until : thinking.offer + 4
+              thinking = undefined
+            }
+          }
         }
       }
       // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
@@ -1048,8 +1081,11 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const turn = deer.way = calmly(deer.way,curiosity > .02 ? toward : scan,TURN*dt)
       deer.animate(shown%3600+phase,{
         feed, alert, turn, rest,
+        drink: Math.min(feed, pose.drink), waterY: lakeWaterY,
+        gait: pose.gait, since: pose.since, until: pose.until,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })
+      applyCreatureLegs(deer.rig, member, pose)
     }
     for (const animal of small) {
       const { member, root, pose, phase, range } = animal
@@ -1374,13 +1410,23 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const deer = herd[i]
     savedPos.copy(deer.root.position)
     creaturePose(plan, 0, i, 0, flatGround, deer.pose)
+    // Keep the level survey out of the hoof cache used on the real bank.
+    deer.rig.tread = flatGround
     applyCreaturePose(deer.rig, deer.member, deer.pose)
-    applyFittedShield(deer, deer.root, [
-      () => deer.animate(0, { feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-    ])
+    const still = { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }
+    const samples: [Partial<DeerLook>, number?][] = [
+      [{ alert: 1 }], [{ alert: 1, turn: .64 }], [{ alert: 1, turn: -.64 }],
+      // The antlers reach furthest partway down, before the muzzle gets to the water.
+      [{ feed: .5 }], [{ feed: .5 }, 5.7], [{ feed: .5 }, 11.5], [{ feed: 1 }],
+      [{ feed: 1, drink: 1, waterY: -.15 }],
+    ]
+    applyFittedShield(deer, deer.root, samples.map(([look, time = 0]) => () => {
+      fitting = look.waterY ?? 0
+      deer.animate(time, { ...still, ...look })
+      applyCreatureLegs(deer.rig, deer.member, deer.pose)
+      fitting = undefined
+    }))
+    deer.rig.tread = deerGround
     deer.root.position.copy(savedPos)
     yield
   }

@@ -5,7 +5,7 @@
  *  1. Massive timber trunks (Cathedral Fig, Sunvault, Araucaria, Frost Bristlecone) stream
  *     bounded low-friction Rapier capsules within 65 m that physically deflect a driving
  *     vehicle instead of letting it ghost through the trunk.
- *  2. Flexible stems, cacti, mega-succulents, rosettes, chimes, and floating lagoon pads/lotuses
+ *  2. Flexible stems, cacti, mega-succulents, rosettes and chimes (lily pads slide instead, #1011)
  *     register onto Mira's shared SpringFlora + PlantChain solver, visibly bend on vehicle
  *     contact or blast without trapping or flipping the vehicle, and spring back upright.
  *  3. Rebuilding onto another biome or disposing leaves zero leaked Rapier bodies or colliders.
@@ -59,7 +59,7 @@ function makeDynamicVehicle(world: RAPIER.World, x: number, y: number, z: number
 }
 
 describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
-  it('Tropic: Cathedral Fig trunks physically block/deflect vehicles; Sunscroll Ferns and lagoon pads bend and recover', () => {
+  it('Tropic: Cathedral Fig trunks physically block/deflect vehicles; Sunscroll Ferns bend and recover', () => {
     applyPlanet('archipelago', 17)
     snapSeaLevel()
     const data = sharedTerrain(17, currentTerrainSettings())
@@ -124,17 +124,18 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
     world.free()
   })
 
-  it('Mire: mega-succulent spires/crowns/lanterns and floating pads register on SpringFlora and respond without leaks', () => {
+  it('Mire: mega-succulent spires/crowns/lanterns register on SpringFlora and respond without leaks', () => {
     applyPlanet('swamp', 9)
     snapSeaLevel()
     const data = sharedTerrain(9, currentTerrainSettings())
     const sampler = new HeightSampler(data)
     const scene = new THREE.Scene()
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    const grove = createGrove(scene, sampler, () => 0, [], () => 0, world)
+    const grove = createGrove(scene, sampler, () => 0, [], world)
     expect(grove).not.toBeNull()
     try {
-      expect(grove!.springPlantCount).toBe(grove!.sites.length)
+      // Lily pads and lotuses slide aside instead (floating-pads-1011.test.ts).
+      expect(grove!.springPlantCount).toBe(grove!.sites.filter(s => !s.floating).length)
       expect(grove!.floraSprings).toBeDefined()
       // A spring can sway even if the grove forgot to stream the solid roots.
       // Probe each rib at bumper height. Some of the ribs also overlap the trunk.

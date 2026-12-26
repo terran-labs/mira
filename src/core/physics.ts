@@ -26,6 +26,8 @@ export const GROUP_LIQUID = 0x0004
 export const GROUP_PROJECTILE = 0x0008
 /** A wheel, track, skirt or landing gear feeling for ground to stand on. Only ever a probe: no collider is one. */
 export const GROUP_WHEEL = 0x0010
+/** Someone on foot, beside being a vehicle like any other: what only they are stopped by filters for this. */
+export const GROUP_WALKER = 0x0020
 export const GROUP_ALL = 0xffff
 
 /** Pack Rapier interaction groups: what I am, and what I interact with. */
@@ -46,6 +48,11 @@ export function groups(membership: number, filter: number): number {
  * and other vehicles accept every probe, as they always did.
  */
 export const TIMBER_GROUPS = groups(GROUP_TERRAIN, GROUP_ALL & ~GROUP_WHEEL)
+
+/** The bark of a stem that gives under a bumper: solid to someone on foot, and nothing to a vehicle or its wheels. */
+export const WALKER_ONLY_GROUPS = groups(GROUP_TERRAIN, GROUP_WALKER)
+/** What someone on foot casts to feel a wall ahead of them, timber and such bark with it. */
+export const WALKER_WALL_GROUPS = groups(GROUP_WALKER, GROUP_TERRAIN)
 
 /**
  * What a wheel, track, hover skirt or landing gear casts to find the ground under it. Every

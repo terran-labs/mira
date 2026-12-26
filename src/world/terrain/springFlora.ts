@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN, TIMBER_GROUPS } from '../../core/physics'
+import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN, TIMBER_GROUPS, WALKER_ONLY_GROUPS } from '../../core/physics'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import {
   floraBend, floraLaunch, floraFlip, floraWakeStrength, floraGearForce,
@@ -37,7 +37,8 @@ export interface FloraPlant {
 }
 interface Active {
   pressure?: RAPIER.Collider
-  bark?: { centre: THREE.Vector3; bent: THREE.Vector3; band: RAPIER.Cylinder }[]
+  /** The stem in level slices to bonnet height. `wall` is the slice as someone on foot meets it. */
+  bark?: { centre: THREE.Vector3; bent: THREE.Vector3; band: RAPIER.Cylinder; wall: RAPIER.Collider }[]
   joints?: THREE.Vector3[]
   plant: FloraPlant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
   x: number; z: number; yawSin: number; yawCos: number; touchingBodies: Set<number>
@@ -144,8 +145,9 @@ const stemStart = new THREE.Vector3(), stemEnd = new THREE.Vector3(), stemUp = n
 // solid. Follow the mushroom curve with a capsule between each pair of joints.
 function poseStem(entry: Active, world?: RAPIER.World) {
   const { hinge, lean, chain, joints, colliders } = entry
-  for (const { centre, bent } of entry.bark!) {
+  for (const { centre, bent, wall } of entry.bark!) {
     chainBentPoint(chain!, lean.x, lean.z, centre, bent)
+    wall.setTranslationWrtParent(bent)
     bent.x += entry.x; bent.y += entry.plant.y; bent.z += entry.z
   }
   const samples = entry.plant.stem!.points
@@ -199,7 +201,10 @@ function wakeStem(world: RAPIER.World, entry: Active) {
     const x = at(0), z = at(2)
     const centre = new THREE.Vector3(x * c + z * s, y, z * c - x * s)
     const radius = top < 2.5 ? Math.max(points[i + 3], points[i + 7]) * girth : at(3)
-    entry.bark.push({ centre, bent: new THREE.Vector3(), band: new RAPIER.Cylinder(half, radius) })
+    // A spring that gives way to a bumper would let someone run into the wood. Only they meet these
+    // slices as walls: upright, so nobody is kicked off the ground, and without the leaves.
+    const wall = world.createCollider(RAPIER.ColliderDesc.cylinder(half, at(3)).setFriction(.05).setCollisionGroups(WALKER_ONLY_GROUPS), entry.hinge)
+    entry.bark.push({ centre, bent: new THREE.Vector3(), band: new RAPIER.Cylinder(half, radius), wall })
   }
   poseStem(entry, world)
   entry.pressure = world.createCollider(RAPIER.ColliderDesc.cylinder((top + 1) / 2, core)
@@ -223,13 +228,15 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
     nz = hit.normal1.z / length
   }
   if (!near) return false
-  let clearance = travel
+  let clearance = travel, inside = false
   for (const { band, bent } of entry.bark!) {
     for (const chassis of chassisScratch) {
       const hit = chassis.contactShape(band, bent, upright, travel)
       if (!hit || hit.distance >= clearance) continue
       const length = Math.hypot(hit.normal1.x, hit.normal1.z)
-      if (length < .7) continue
+      // Deep in the wood the shortest way out can be up. It has no level
+      // direction to give, but the hull is not clear of the bark.
+      if (length < .7) { inside ||= hit.distance < 0; continue }
       clearance = hit.distance
       nx = hit.normal1.x / length
       nz = hit.normal1.z / length
@@ -241,10 +248,13 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
   const v = body.linvel(point)
   const speed = v.x * nx + v.z * nz
   const inward = Math.max(0, speed)
-  const load = Math.min(1, Math.max(depth / travel, .42 - clearance / (2 * core)))
+  // The foot's push fades once the bark is clear of the hull, or a car
+  // held on the throttle stands off from a stalk that has bent away.
+  const foot = depth / travel
+  const load = Math.min(1, Math.max(foot * (inside ? 1 : THREE.MathUtils.clamp((.15 - clearance) / .15, 0, 1)), .42 - clearance / (2 * core)))
   // A fast hull needs the whole stroke for damping, even on the side
   // where the wood leans into its path. The damper cannot push at rest.
-  const stroke = Math.max(load, 1 - clearance / travel)
+  const stroke = Math.max(foot, load, 1 - clearance / travel)
   if (!load && !(stroke && inward)) return false
   // Let the bark compress by up to five centimetres. Spread braking
   // over the approach so the last fraction of a step cannot take it all.
@@ -641,8 +651,7 @@ export class SpringFlora {
       const colliders: RAPIER.Collider[] = new Array(shapes.length)
       for (let s = 0; s < shapes.length; s++) {
         colliders[s] = this.world.createCollider(shapes[s].setFriction(0.45)
-          // Upright stems should never act as ground for tyres or hover pads.
-          .setCollisionGroups(chain && !chain.soft ? TIMBER_GROUPS : groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
+          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
       }
       const entry: Active = {
         plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),
