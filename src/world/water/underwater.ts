@@ -275,12 +275,10 @@ const callCausticPattern = (proj: N, sunDisp: N, tNow: N): N => Fn((_: unknown[]
  */
 const riverSegLevelFn = Fn(([pxz, segA, segD]: [N, N, N]) => {
   const out = float(CAUSTIC_NO_LEVEL).toVar()
-  const rx = pxz.x.sub(segA.x).toVar()
-  const rz = pxz.y.sub(segA.z).toVar()
-  const t = rx.mul(segD.x).add(rz.mul(segD.z)).mul(segD.w).clamp(0, 1).toVar()
-  const cx = rx.sub(segD.x.mul(t))
-  const cz = rz.sub(segD.z.mul(t))
-  If(cx.mul(cx).add(cz.mul(cz)).lessThan(segA.w), () => {
+  const relative = pxz.sub(segA.xz).toVar()
+  const t = relative.dot(segD.xz).mul(segD.w).clamp(0, 1).toVar()
+  const offset = relative.sub(segD.xz.mul(t)).toVar()
+  If(offset.dot(offset).lessThan(segA.w), () => {
     out.assign(segA.y.add(segD.y.mul(t)))
   })
   return out
@@ -547,6 +545,7 @@ export class Underwater {
   private fogNode!: T.Node
   private readonly savedFog: T.Scene['fogNode']
   private mireInGraph = false
+  private marshMistInGraph = false
   private waterInGraph = true
   private lavaInGraph = true
   private readonly installFogNode: (includeWater: boolean, includeLava: boolean, includeMire: boolean) => void
@@ -637,10 +636,10 @@ export class Underwater {
       // exactly where the drawn sea (water or lava) does. While the Ride camera sits inside a dry
       // cockpit (#424, #1328), keep cockpit interior fragments dry while every outside pixel below
       // the waterline receives full per-pixel underwater shading.
-      const here = mediumHere(blend, undefined, includeWater || includeLava).toVar()
-      If(lensCockpitDryNode.greaterThan(0.5), () => {
-        here.mulAssign(outsideCockpit(p, float(0)))
-      })
+      // One rounded-box test serves the lens, caustics and column absorption.
+      const outside = outsideCockpit(p, float(0)).toVar()
+      const here = mediumHere(blend, undefined, includeWater || includeLava)
+        .mul(mix(float(1), outside, lensCockpitDryNode)).toVar()
       const distSq = positionView.dot(positionView).toVar()
       const lit = vec3(output.rgb).toVar()
       // A material that says it never lies under the water (sea ice) carries no caustics and no water column
@@ -654,20 +653,14 @@ export class Underwater {
       // that body's true horizontal footprint so dry hillsides near waterfalls never receive caustics.
       const bedLevel = float(bedSeaLevel).toVar()
       if (includeWater && !neverSubmerged) {
-        If(causticDisc.z.greaterThan(0), () => {
-          const dx = p.x.sub(causticDisc.x)
-          const dz = p.z.sub(causticDisc.y)
-          If(dx.mul(dx).add(dz.mul(dz)).lessThan(causticDisc.z), () => {
-            bedLevel.assign(max(bedLevel, causticDisc.w))
-          })
+        // An inactive disc or segment has zero squared radius and cannot pass '<'.
+        const delta = p.xz.sub(causticDisc.xy).toVar()
+        If(delta.dot(delta).lessThan(causticDisc.z), () => {
+          bedLevel.assign(max(bedLevel, causticDisc.w))
         })
         If(riverSegCount.greaterThan(0.5), () => {
           for (let i = 0; i < CAUSTIC_RIVER_SLOTS; i++) {
-            const evalSeg = () => {
-              bedLevel.assign(max(bedLevel, riverSegLevelFn(p.xz, riverSegA[i], riverSegD[i])))
-            }
-            if (i === 0) evalSeg()
-            else If(riverSegCount.greaterThan(i + 0.5), evalSeg)
+            bedLevel.assign(max(bedLevel, riverSegLevelFn(p.xz, riverSegA[i], riverSegD[i])))
           }
         })
       }
@@ -684,7 +677,7 @@ export class Underwater {
           const dpy = p.dFdy()
           // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level, inside a dry cockpit (#424), and past 160 m.
           // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
-          If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
+          If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)).and(outside.greaterThan(0.5)), () => {
             if (useShaderF16(builder)) {
               enableF16(builder)
               lit.mulAssign(applyCausticF16({
@@ -758,7 +751,7 @@ export class Underwater {
       // Guard column absorption so dry-land pixels above sea level skip inverseSqrt() and vec3 exp().
       // Reuse positionView distSq (identical to world-space camera-to-pixel distance squared).
       const seen = vec3(lit).toVar()
-      if (includeWater && !neverSubmerged) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
+      if (includeWater && !neverSubmerged) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outside.greaterThan(0.5)), () => {
         const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
         const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
         const absorb = exp(column.mul(columnAbsorbRate))
@@ -972,6 +965,7 @@ export class Underwater {
     this.waterInGraph = (!initDry && initSeaKind === 1 && (!initFrozen || seaLeadsWanted())) || initCamKind === 'water'
     this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava'
     this.mireInGraph = this.waterInGraph && initLook === MIRE_LOOK && waterMireNightGlow.value > 0
+    this.marshMistInGraph = initLook === MIRE_LOOK
     this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
     setLensCamera(game.camera)
   }
@@ -979,8 +973,12 @@ export class Underwater {
   private ensureMediaInGraph(needWater: boolean, needLava: boolean, needMire: boolean) {
     const nextWater = this.waterInGraph || needWater || needMire
     const nextLava = this.lavaInGraph || needLava
-    const nextMire = this.mireInGraph || needMire
-    if (nextWater === this.waterInGraph && nextLava === this.lavaInGraph && nextMire === this.mireInGraph) return
+    // The air graph changes on both legs of a Mire trip, even with night glow off.
+    // Reinstall the scene fog and invalidate shared materials before covered draws.
+    const marsh = this.look === MIRE_LOOK
+    const nextMire = marsh && (this.mireInGraph || needMire)
+    if (marsh === this.marshMistInGraph && nextWater === this.waterInGraph && nextLava === this.lavaInGraph && nextMire === this.mireInGraph) return
+    this.marshMistInGraph = marsh
     this.waterInGraph = nextWater
     this.lavaInGraph = nextLava
     this.mireInGraph = nextMire
@@ -1547,6 +1545,9 @@ export class Underwater {
       this.riverSegD[segCount].value.set(dx, by - ay, dz, 1 / lenSq)
       segCount++
     }
+    // Clear stale widths when the active reach shrinks. With no river the
+    // uniform guard skips the whole group, including after an early return.
+    for (let i = segCount; i < CAUSTIC_RIVER_SLOTS; i++) this.riverSegA[i].value.w = 0
     this.riverSegCount.value = segCount
   }
 

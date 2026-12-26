@@ -241,7 +241,12 @@ describe('snow-indentation normal mapping (#1286)', () => {
               expect(r.wgslTextures, `${profLabel} ${biomeLabel} ${variant} wgsl textures`).toBeLessThanOrEqual(16)
               expect(r.wgslSamplers, `${profLabel} ${biomeLabel} ${variant} wgsl samplers`).toBeLessThanOrEqual(16)
               if (biomeLabel === 'glacial' || biomeLabel === 'alpine') {
-                expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} binds snow-indent storage`).toBeGreaterThanOrEqual(1)
+                if (prof === 1 && level <= 3) {
+                  // Lean mobile tiers (Minimal..High) skip snow-indent WGSL to keep cold compile fast (#1286).
+                  expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} skips snow-indent storage on lean mobile`).toBe(0)
+                } else {
+                  expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} binds snow-indent storage`).toBeGreaterThanOrEqual(1)
+                }
               } else {
                 // Volcanic / Fire Ultra must remain completely untouched.
                 expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} zero snow-indent storage`).toBe(0)

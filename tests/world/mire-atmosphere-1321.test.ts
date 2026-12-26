@@ -12,6 +12,9 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
+import { Underwater } from '../../src/world/water/underwater'
 import { defaultForChannel, params, spindrift } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { CLOUD_STRATA, cloudPalette, strataFor } from '../../src/fx/post/cloudLook'
@@ -47,6 +50,36 @@ function mireSpindriftFixture(look: number, waterHeight = -Infinity) {
 }
 
 describe('Mire Bioluminescent Spore-Veil atmosphere (#1321)', () => {
+  it('refreshes shared materials on both legs of a Mire trip even with underwater glow off', () => {
+    params.set('terrain.look', LOOK_ALPINE)
+    params.set('world.seaKind', 1)
+    params.set('water.mireNightGlow', 0)
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+    const mesh = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardNodeMaterial())
+    scene.add(mesh)
+    const terrain = { heightAt: () => -20, liquidKindAt: () => 'water', liquidHeightAt: () => 0 } as unknown as Terrain
+    camera.position.y = 20
+    const effect = new Underwater({ scene, camera } as Game, terrain)
+    try {
+      effect.update(0)
+      for (const look of [MIRE_LOOK, LOOK_ALPINE]) {
+        const fog = scene.fogNode, version = mesh.material.version
+        params.set('terrain.look', look)
+        effect.reset()
+        effect.update(0)
+        expect(scene.fogNode).not.toBe(fog)
+        expect(mesh.material.version).toBeGreaterThan(version)
+        const settled = scene.fogNode
+        effect.update(0)
+        expect(scene.fogNode).toBe(settled)
+      }
+    } finally {
+      effect.dispose()
+      mesh.material.dispose()
+      mesh.geometry.dispose()
+    }
+  })
+
   it('activates by default on Mire identically across beta and production (#680)', () => {
     expect('betaDefault' in mireSporeVeil.def).toBe(false)
     expect(mireSporeVeil.def.default).toBe(1)
