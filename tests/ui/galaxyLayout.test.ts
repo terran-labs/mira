@@ -937,8 +937,8 @@ describe('galaxy layout', () => {
   it('never calls a pose clear when the selected world is not drawn', () => {
     const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
     const tiny = chooseFollowHeading({
-      bodies, index: bodies.findIndex(body => body.id === 'ice'), clock: 1797490444.424, pose: { yaw: 0.6, pitch: 0.16, distance: 4 },
-      yawMax: 0.35, pitchMax: 0.16, width: 40, height: 40, framing: [0.5, 0.5, 1], compression: 1, squeezeWidth: undefined, landscape: false,
+      bodies, index: bodies.findIndex(body => body.id === 'ice'), clock: 1797490444.424, pose: { yaw: 0.6, pitch: 0.16, distance: 16.263 },
+      yawMax: 0.35, pitchMax: 0.16, width: 40, height: 40, framing: [2.5, 0.5, 1], compression: 1, squeezeWidth: undefined, landscape: false,
     })
     expect(tiny.selectedShown).toBe(false)
     expect(tiny.rule).toBe('least-bad')
