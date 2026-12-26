@@ -67,6 +67,17 @@ export function innerBody(parts: StockParts, spec: OmegaShapeSpec) {
       ]
     }), 32)
   }
+  // Wrap the lining over the reflective firewall flange. Turn up the
+  // outer ends for steering. The longer track needs this entire recess.
+  if (!tracks) {
+    parts.rings('matte', [-0.815, -0.66, 0.66, 0.815].map(x => {
+      const bend = Math.abs(x) > 0.7 ? 0.042 : 0
+      return [
+        [x, 1.073, -0.016 + bend], [x, 1.148 - bend, -0.016 + bend],
+        [x, 1.161 - bend / 2, 0.062], [x, 1.073, 0.096],
+      ]
+    }), 30)
+  }
   // Two closed channels run through both wells. The lower stamping rises
   // from the rails into the back of the existing silver recovery plate.
   const rail = tracks ? 0.245 : 0.107
