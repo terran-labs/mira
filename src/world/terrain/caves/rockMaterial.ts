@@ -322,7 +322,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const glowHue = mix(vec3(1.25, .28, .03), ice, biomeA.y)
         const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
         const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
-          .add(float(1).sub(dayCover).mul(blend).mul(1.25))
+          .add(float(1).sub(dayCover).mul(blend).mul(2.1))
         out.assign(glowHue.mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
       })
     })
@@ -374,12 +374,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form))
     // Two narrow, interlocking rows cut into the ice. Keep the etching
     // on the wall material so it follows the ribs at either detail level.
-    If(mouthW.lessThan(-.01), () => {
+    If(mouthW.greaterThan(1.01), () => {
       const along = p.x.add(p.z).mul(1.15)
       const across = p.y.mul(1.85)
       const thread = abs(fract(along).sub(.5)).add(abs(fract(across).sub(.5)))
       const cut = float(1).sub(smoothstep(.025, .11, abs(thread.sub(.47))))
-      out.addAssign(vec3(.046, .068, .081).mul(cut).mul(mouthW.negate()))
+      out.addAssign(vec3(.046, .068, .081).mul(cut).mul(mouthW.sub(1)))
     })
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
@@ -424,7 +424,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // light's irradiance, the sky reflection's irradiance and its radiance, before the lighting
   // model uses them. Nothing on arches; nothing with light.caveMouthSky at 0.
   if (!isArch) {
-    const w0 = mouthW.mul(mouthShare).clamp(0, 1)
+    const w0 = mouthW.min(1).mul(mouthShare).clamp(0, 1)
     const m = vec3(mouthSky)
     // Where no mouth colour is set (black), keep the ambient: the mix weight drops to 0.
     const mLum = m.x.mul(0.2126).add(m.y.mul(0.7152)).add(m.z.mul(0.0722))

@@ -32,8 +32,10 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import {
   CLEAR_LANE_HALF, CLEAR_LANE_TOP, FLOOR_LIFT,
-  centreline, floorAt, rockField, toWorld,
+  centreline, floorAt, rockField, toLocal, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
+import { shapeYetiVault } from '../../src/world/terrain/caves/yetiVault'
+import { caveRockGeometry } from '../../src/world/terrain/caves/rockMaterial'
 import { nearVoxel } from '../../src/world/terrain/caves/Caverns'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, realHoleSkinFor, supportBelowAt, surfaceField } from '../../src/world/terrain/caves/realHoles'
@@ -307,6 +309,25 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     for (let i = 0; i < vol.rock.glow.length; i++) if (vol.rock.glow[i] > maxGlow) maxGlow = vol.rock.glow[i]
     expect(maxGlow).toBeGreaterThan(0.1)
     expect(maxGlow).toBeLessThanOrEqual(0.5)
+
+    // Rendered relief must not move the snow under a guest or the roof
+    // over a vehicle. Check the original volume as well as its draw mesh.
+    const geometry = caveRockGeometry('hall', { ...vol.rock, light: vol.rock.occlusion })
+    const original = vol.rock.positions.slice()
+    shapeYetiVault(geometry, yc)
+    const positions = geometry.getAttribute('position')
+    let lowest = Infinity
+    const local = { s: 0, t: 0 }
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i)
+      if (!Number.isFinite(x + y + z)) throw Error('Non-finite rock surface')
+      if (x === original[i*3] && y === original[i*3+1] && z === original[i*3+2]) continue
+      toLocal(yc, x + yc.centreX, z + yc.centreZ, local)
+      lowest = Math.min(lowest, y - floorAt(yc, local.s) - FLOOR_LIFT)
+    }
+    expect(lowest).toBeGreaterThan(CLEAR_LANE_TOP)
+    expect(vol.rock.positions.every((v, i) => v === original[i])).toBe(true)
+    geometry.dispose()
 
     // A snow-coloured bevel still needs triangles. Losing them opens
     // a gap between the terrain cut and the shaft, visible from the ridge.

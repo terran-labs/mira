@@ -35,11 +35,11 @@ export function shapeYetiVault(geometry: BufferGeometry, cave: CavernPlacement) 
     if (!wall) continue
     const seam = 1 - smoothstep(.52, 1.85, h)
     fill.setX(i, fill.getX(i) * (1 - .92 * wall * seam))
-    // The inner wall has no view of the horizon. Reserve the negative
-    // side of its mouth weight for two short panels of carved weaving.
-    if (Math.abs(dt) > 12 && Math.abs(ds) < 5 && h < 5 && mouth.getX(i) === 0) {
+    // The deep wall has full mouth tint. Use the range above one
+    // for two panels of weaving, clamping the tint before lighting.
+    if (Math.abs(dt) > 12 && Math.abs(ds) < 5 && h < 5 && mouth.getX(i) === 1) {
       const panel = (1 - smoothstep(2, 5, Math.abs(ds))) * (1 - smoothstep(.65, 1.8, Math.abs(h - 3)))
-      mouth.setX(i, -wall * panel)
+      mouth.setX(i, 1 + wall * panel)
     }
     // Ribs fan from the smoke hole. Two tilted beds interrupt them
     // with shelves, tapering away at the floor and inside the flue.
@@ -56,7 +56,8 @@ export function shapeYetiVault(geometry: BufferGeometry, cave: CavernPlacement) 
     }
     // A trace of snow in the folds and a shadow where the wall meets
     // the floor. Bake it once so the folds read even at night.
-    const shade = 1 + wall * ((.54 * rib + .56 * shelf - .59) * (1 - seam) - .84 * seam)
+    const fold = smoothstep(.58, .94, rib) * .64 + shelf * .39 - .5
+    const shade = 1 + wall * (fold * (1 - seam) - .84 * seam)
     data.setY(i, data.getY(i) * shade)
     data.setZ(i, data.getZ(i) * shade)
   }
