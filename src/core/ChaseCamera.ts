@@ -991,6 +991,7 @@ export class ChaseCamera implements System {
   }
   private readonly aheadPivot = new THREE.Vector3()
   private readonly aheadDesired = new THREE.Vector3()
+  private readonly previousBoom = new THREE.Vector3()
   private readonly constrained = new THREE.Vector3()
   private lastProjFov = Number.NaN
   private lastProjNear = Number.NaN
@@ -2433,7 +2434,7 @@ export class ChaseCamera implements System {
       this.pivot.y = Math.max(this.pivot.y, target.position.y + radius)
       this.lowerPivot(corridor, distance, radius, dt, skipHistory)
     }
-    const previousLensX = this.desired.x, previousLensZ = this.desired.z
+    const previousLensX = this.previousBoom.x, previousLensZ = this.previousBoom.z
     if (mode === CAMERA_MODE.roam && !first) {
       const rx = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
       const ry = Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))
@@ -2456,6 +2457,10 @@ export class ChaseCamera implements System {
     const armRadius = rigidCurve.value && (first || mode === CAMERA_MODE.orbit)
       ? curveRadius(this.terrain.size, curveParam.value) : Infinity
     placeCurvedCamera(target.position, this.desired, armRadius)
+    // Predict the swing of the requested boom, before the solver moves its
+    // tip. Using the corrected tip feeds each pitch escape into the next
+    // frame's prediction and sends it swinging back the other way.
+    this.previousBoom.copy(this.desired)
     const clearance = camClearance.value
     // A hillside cut extends past the labelled exit. The eye can already
     // be in the open while the middle of the arm is still below that hill.
@@ -2493,7 +2498,7 @@ export class ChaseCamera implements System {
       }
       // The lens can swing sideways while the car barely moves. Anticipate the
       // clearance ring along the lens path as well as the arm along the car path.
-      if (!corridor && !skipHistory && dt > 0 && mode === CAMERA_MODE.orbit) {
+      if (!skipHistory && dt > 0 && mode === CAMERA_MODE.orbit) {
         const dx = this.desired.x - previousLensX, dz = this.desired.z - previousLensZ
         // Limit extrapolation to one arm length on abrupt changes of view or zoom.
         const look = Math.min(horizon / dt, distance / Math.max(1e-6, Math.sqrt(dx * dx + dz * dz)))
