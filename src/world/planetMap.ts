@@ -23,7 +23,10 @@ import {
   BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
   badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
 } from './terrain/regionalGeology'
-import { defaultTerrainSettings, KIND_VOLCANIC, type TerrainSettings } from './terrain/settings'
+import { defaultTerrainSettings, KIND_VOLCANIC, TERRAIN_PARAMS, type TerrainSettings } from './terrain/settings'
+import { HeightSampler } from './terrain/sampler'
+import { designedArrival } from './terrain/spawn'
+import { planetMapSite, primarySite } from './planetMapSite'
 
 /** Grid resolution of the island generated for the map. */
 export const MAP_RESOLUTION = 129
@@ -73,10 +76,9 @@ export interface PlanetCard {
 /** Terrain settings for a recipe: the defaults overridden by its 'terrain.*' values. */
 export function settingsForRecipe(recipe: PlanetRecipe): TerrainSettings {
   const s = defaultTerrainSettings()
-  for (const [id, value] of Object.entries(recipe.values)) {
-    if (!id.startsWith('terrain.')) continue
-    const key = id.slice('terrain.'.length) as keyof TerrainSettings
-    if (key in s && typeof value === 'number') s[key] = value
+  for (const key of Object.keys(TERRAIN_PARAMS) as (keyof TerrainSettings)[]) {
+    const value = recipe.values[TERRAIN_PARAMS[key].def.id]
+    if (typeof value === 'number') s[key] = value
   }
   return s
 }
@@ -237,7 +239,8 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   const base = planetById(recipeId) ?? PLANETS[0]
   const recipe = { ...base, values: { ...base.values, ...overrides } }
   // A base is a few pixels on a globe, so the lobby maps do not pay to fit one.
-  const settings = { ...settingsForRecipe(recipe), spaceBases: 0 }
+  const actual = settingsForRecipe(recipe)
+  const settings = { ...actual, spaceBases: 0 }
   const data = generateTerrain(seed, settings, { resolution })
   const kind = settings.kind
   const isKalraith = settings.look === LOOK_KALRAITH
@@ -691,10 +694,11 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2]; out[o + 3] = (255 * (1 - clamp01(wet)) + 0.5) | 0
     }
   }
-  const pad = data.layout.spawns[0]
-  const lon = pad.x / perRadian, lat = -pad.z / perRadian
-  const site: PlanetMap['site'] = [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)]
-  if (!relief) return { width, height, data: out, site }
+  // Sky tiles only read the pixels. Only a lobby worker asking for a custom
+  // world's site needs its full terrain, once across small and close paintings.
+  let site = primarySite(base.id, seed, overrides)
+  const map: PlanetMap = { width, height, data: out, get site() { return site ??= customSite(seed, actual) } }
+  if (!relief) return map
 
   // Relief (#747): a separate pass at half size, read the way the colour is, so it never changes
   // the RGBA above. Base and span from the generated heights.
@@ -747,5 +751,17 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       rdata[ry * rw + rx] = (clamp01(r / spanM) * 255 + 0.5) | 0
     }
   }
-  return { width, height, data: out, site, relief: { data: rdata, width: rw, height: rh, base: heightBase, spanM, worldRadiusM: perRadian } }
+  map.relief = { data: rdata, width: rw, height: rh, base: heightBase, spanM, worldRadiusM: perRadian }
+  return map
+}
+
+let lastSite: { key: string; site: PlanetMap['site'] } | undefined
+function customSite(seed: number, settings: TerrainSettings): PlanetMap['site'] {
+  const key = JSON.stringify([seed, settings])
+  if (lastSite?.key === key) return [...lastSite.site]
+  const terrain = generateTerrain(seed, settings)
+  const pad = designedArrival(new HeightSampler(terrain))
+  const site = planetMapSite(pad.x, pad.z, terrain.size)
+  lastSite = { key, site }
+  return [...site]
 }
