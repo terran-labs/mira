@@ -54,7 +54,7 @@ import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
 import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentFloeHomes, floeHomesSteps, type FloeHomes } from '../../terrain/floes/mount'
-import { BELUGA_BLOW, BELUGA_CALF, BELUGA_NOTICE, belugaAt, belugaTime, planBelugaSteps, type BelugaHome } from './belugas'
+import { BELUGA_BLOW, BELUGA_CALF, BELUGA_NOTICE, BELUGA_SURFACE, belugaAt, belugaTime, planBelugaSteps, type BelugaHome } from './belugas'
 import { BelugaRings } from './belugaRings'
 import { rippleField } from '../../water/ripples'
 import { belugaSteps, buildBeluga, buildBelugaCalf } from './models/beluga'
@@ -469,16 +469,19 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       const strength = belugaAt(family, m, shown, a.body, a.pose, people, vehicles)
       if (!place(a, NARWHAL_LEVELS, reach, size)) continue
       a.model.pose(a.pose, shown)
-      if (m === 0) {
-        rings.draw(family, shown, a.model.nose, a.x, a.z, lift, strength)
-        // Two gentle displacements of the actual water as she comes
-        // to rest and then bows. Never replay a missed rise on a jump.
-        const elapsed = shown - previous
-        if (placedPlan === p && elapsed > 0 && elapsed < .5 && (a.pose.shelfRise ?? 0) > .8 &&
-            (eye.x - a.x)**2 + (eye.z - a.z)**2 < 32**2) {
-          const s = belugaTime(family, shown)
-          if (s >= 1.8 && s - elapsed < 1.8) rippleField.splash(a.x, a.z, 1.02, .41*strength)
+      if (m === 0) rings.draw(family, shown, a.model.nose, a.x, a.z, lift, strength)
+      // A ring as each back clears the water and a second as the
+      // watcher bows. Never replay a missed rise on a clock jump.
+      const elapsed = shown - previous
+      if (placedPlan === p && elapsed > 0 && elapsed < .5 && (eye.x - a.x)**2 + (eye.z - a.z)**2 < 32**2) {
+        const s = belugaTime(family, shown), at = BELUGA_SURFACE[m]
+        const surfaced = s >= at && s - elapsed < at
+        if (m === 0 && (a.pose.shelfRise ?? 0) > .8) {
+          if (surfaced) rippleField.splash(a.x, a.z, 1.02, .41*strength)
           if (s >= 3.05 && s - elapsed < 3.05) rippleField.splash(a.x, a.z, .86, .32*strength)
+        } else if (surfaced && a.body.act === 'breathe' && a.pose.blowhole > .8) {
+          const scale = m === 2 ? BELUGA_CALF : 1
+          rippleField.splash(a.x, a.z, 1.1*scale, .32*scale*strength)
         }
       }
     }

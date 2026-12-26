@@ -33,6 +33,8 @@ const R = BELUGA_RADIUS, ROOM = R + 3, DEPTH = 3.55
 // track at the foot of the shelf. She can come back for another look
 // without hurrying the climb or swimming the long way round.
 const WATCH_RADIUS = 6, CALF_RADIUS = R - 3.3, PASS = 23.5
+// First instant at full height for the watcher, mother and calf.
+export const BELUGA_SURFACE = [1.8, PASS - 2.5, PASS] as const
 // The spyhop and the slope check use the same vertical travel.
 const WAIT_DEPTH = 2.24, STAND = -.61
 // Allow .82 m for the belly and .11 m as the tail swings across
@@ -225,7 +227,7 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
 
   // Give up the surface well before a hull reaches this part of the
   // swim. Only the animal moves, never the car or the ice it rests on.
-  const rise = m === 0 ? pulse(s, -5, 1.8, 6.6, 11.9) : 0
+  const rise = m === 0 ? pulse(s, -5, BELUGA_SURFACE[0], 6.6, 11.9) : 0
   let duck = 0
   for (const v of vehicles) {
     // Test the whole climb so a dive cannot pull her back through a hull.
@@ -244,8 +246,8 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
   b.z = wrapCoord(b.z + nz*approach, size)
   // Breathe in turn across the driver's view. The calf surfaces just
   // before the mother's back slips under, then follows her down.
-  const air = m === 1 ? pulse(s, PASS-7, PASS-2.5, PASS+.75, PASS+5)
-    : m === 2 ? pulse(s, PASS-4, PASS, PASS+3.75, PASS+8) : 0
+  const air = m === 1 ? pulse(s, PASS-7, BELUGA_SURFACE[1], PASS+.75, PASS+5)
+    : m === 2 ? pulse(s, PASS-4, BELUGA_SURFACE[2], PASS+3.75, PASS+8) : 0
   const breath = air*(1 - duck)
   const hold = m === 0 ? pulse(s,-6,0,REST,REST + RAMP) : 0
   const rest = 2.05 + .4*Math.sin(phase*2 + m)
