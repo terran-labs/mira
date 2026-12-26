@@ -359,7 +359,9 @@ export class FaunaBatch {
       const { bones, inverses, slots } = skeletons.get(root)!
       // The seal trail, den stones and sand circles share animal materials.
       // Their single rigid bone is only distinguishable before padding.
-      const articulated = bones.length > 1
+      // Slow-moving heavy bodies (e.g. basalt tortoises, #1318) opt into ordinary
+      // temporal accumulation via `steadyTemporal` so fine seams keep TAAU AA.
+      const articulated = bones.length > 1 && !root.userData.steadyTemporal
       while (bones.length < maxBones) { bones.push(root); inverses.push(IDENTITY.clone()) }
       const skeleton = new THREE.Skeleton(bones as unknown as THREE.Bone[], inverses)
       const animal: Animal = { root, parts, meshes: [] }

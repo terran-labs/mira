@@ -45,6 +45,10 @@ function packHide(surface: THREE.BufferGeometry) {
 }
 
 export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
+  // Slow, heavy basalt carapace (<= 0.31 m/s) stays well inside Zero-MRT TAAU's variance
+  // clamp; dropping 92% of temporal history (#1307, meant for fast thin wings) strips AA
+  // off the emissive shell seams on High (#1318).
+  root.userData.steadyTemporal = true
   const trunk = joint(root,'Basalt trunk',0,.44)
   const torso = joint(trunk,'Shell bed',0,-.44)
   const shell = pillowBasalt(ctx,torso,variant)
