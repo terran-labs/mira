@@ -335,8 +335,9 @@ function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCave
   const foot = toWorld(c, startS, startT, { x: 0, z: 0 })
   const bottom = new HeightSampler(data).heightAt(foot.x, foot.z)
   const rise = floorAt(c, 0) + FLOOR_LIFT - bottom
-  if (!(rise > 2.5)) return
+  // Walkers and lanterns also follow an approach that needs no fill.
   home.snowApproach = { startS, startT, halfWidth }
+  if (!(rise > 2.5)) return
 
   const { resolution: n, cell, heights, roadDist } = data
   const half = data.size / 2

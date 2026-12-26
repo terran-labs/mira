@@ -284,6 +284,10 @@ export function* gatheringSiteSteps(seed: number, home: ResidentHome | undefined
       const length = Math.sqrt(u * u + v * v), ax = u / length, az = v / length
       const x = stops[stop].x - d * ax, z = stops[stop].z - d * az
       if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
+      if (cave && sanctuary) {
+        const back = Math.hypot(x - nearestImage(cave.x, x, data.size), z - nearestImage(cave.z, z, data.size))
+        if (back < 40 - 1e-8 || back > 60 + 1e-8) continue
+      }
       if (stops.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < d * d - .001)) continue
       if (original && !snowy(x, z)) continue
       if (!apron(world, x, z)) continue

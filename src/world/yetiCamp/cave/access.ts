@@ -47,13 +47,16 @@ export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, '
   const lane: ReturnType<typeof point>[] = []
   for (let s = startS; s < 0; s++) lane.push(point(s, startT * s / startS))
   const sillIndex = lane.length
-  const turn = home.hearthS - 4
+  const turn = home.hearthS - 7
   for (let s = 0; s < turn; s++) lane.push(point(s))
   lane.push(point(turn))
 
   // Farthest first. Each visitor follows the shared aisle, then turns off
   // towards the fire without crossing the seats of earlier arrivals.
-  const seats = [3.15, 0, -3.15].map(offset => {
+  // A bend can bring an end seat too close to a seated villager. In
+  // that case continue down the same side of the aisle by one place.
+  const seats = []
+  for (const offset of [0, 3.15, -3.15, 6.3, -6.3]) {
     const s = home.hearthS + offset
     const path = [lane[lane.length - 1]]
     for (let u = turn + 1; u < s; u++) path.push(point(u))
@@ -63,8 +66,11 @@ export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, '
     const seat = point(s, t + across * home.side)
     path.push(seat)
     const dx = hearth.x - seat.x, dz = hearth.z - seat.z, length = Math.hypot(dx, dz)
-    return { ...seat, hx: dx / length, hz: dz / length, path }
-  })
+    if (path.some(p => !clear(p.x, p.z, 1.425))) continue
+    seats.push({ ...seat, hx: dx / length, hz: dz / length, path, offset })
+    if (seats.length === 3) break
+  }
+  seats.sort((a, b) => b.offset - a.offset)
   return { lane, sillIndex, sill: lane[sillIndex], halfWidth: CLEAR_LANE_HALF,
     headroom: CLEAR_LANE_TOP - FLOOR_LIFT, hearth, seats, inside, floorAt, clear }
 }
