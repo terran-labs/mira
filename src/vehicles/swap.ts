@@ -116,6 +116,29 @@ export interface PlayerSwapPose extends SwapPose {
   atRest: boolean
 }
 
+/** Rey stands upright on a bank. A slight downhill slide counts as a moving
+ * swap even with no input, so use foot support to decide when to align. */
+function alignWheelSwap(rey: Rey, pose: PlayerSwapPose, terrain: Terrain, place: SwapPlacement, rotation: THREE.Quaternion): void {
+  if (rey.zorbed || rey.isHoverboarding || rey.isGliding || (!pose.atRest && !rey.wheelsGrounded)) return
+  const { x, y, z } = pose.position
+  const ground = terrain.heightAt(x, z)
+  // normalAt describes the exterior. Keep the original pose on other supports,
+  // including a cave floor, a bridge or the surface of a liquid.
+  if (!(Math.abs(y - rey.restHeight() - ground) <= .24) || (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > ground
+    || (terrain.supportBelow?.(x, y, z) ?? ground) !== ground) return
+
+  // An accepted climb has its own checked landing beside Rey.
+  const { position, heading } = place
+  const up = terrain.normalAt(position.x, position.z, new THREE.Vector3())
+  if (!(up.y > .5) || !Number.isFinite(up.x + up.y + up.z)) return
+  // Intersect the vertical heading plane with the bank. Projecting the nose
+  // onto the slope directly would turn the vehicle on diagonal approaches.
+  const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading))
+  const back = new THREE.Vector3().crossVectors(right, up).normalize()
+  right.crossVectors(up, back)
+  rotation.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, back))
+}
+
 const hasMotion = ({ x, y, z }: SwapPose['linvel']): boolean => x !== 0 || y !== 0 || z !== 0
 
 /** Sample before cancelling a scan, releasing a Zorb, or parking the outgoing rig. */
@@ -351,6 +374,7 @@ export function createVehicleSwapper(
           if (mark) position.copy(mark)
           else animateTransfer = false
         }
+        if (previous instanceof Rey && next.getWaterWheels().length > 0) alignWheelSwap(previous, pose, terrain, place, rotation)
         next.teleport(position, place.heading)
         next.setParked(false)
         // Teleport resets the cached controller. Seed the exact pose and interpolation before
