@@ -327,7 +327,7 @@ export function buildBiosphereButterflyGeometry(domes: readonly BiosphereDomeAnc
   for (const d of domes) totalCount += Math.max(0, d.butterflies)
   if (totalCount === 0) return null
 
-  const hues = palette?.id === 'moon' ? [palette.glow, palette.blossom, palette.glass] : BUTTERFLY_HUES
+  const colors = palette?.id === 'moon' ? [palette.glow, palette.blossom, palette.glass] : BUTTERFLY_HUES
   // Sculpted 4-triangle butterfly wingspan (~0.52 m so clearly visible from outside the glass dome!)
   const wingPositions = new Float32Array([
     // Right forewing
@@ -388,7 +388,7 @@ export function buildBiosphereButterflyGeometry(domes: readonly BiosphereDomeAnc
       motions[cursor * 4 + 2] = baseAlt
       motions[cursor * 4 + 3] = flapRate
 
-      tmpCol.set(hues[Math.floor(next() * hues.length) % hues.length])
+      tmpCol.set(colors[Math.floor(next() * colors.length) % colors.length])
       hues[cursor * 3] = tmpCol.r
       hues[cursor * 3 + 1] = tmpCol.g
       hues[cursor * 3 + 2] = tmpCol.b

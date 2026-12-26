@@ -104,6 +104,9 @@ export function applySpaceBaseHolidayPalette(
 ): void {
   // These two mixes are constant across a frame. Keep them off the fragment path,
   // and restore both when a world rebuild changes the biome in the same system.
+  const n = Number.isFinite(nightStrength) ? Math.max(0, Math.min(1, nightStrength)) : 0
+  const strength = cycle ? Math.max(0, Math.min(1, n * cycle.intensity)) : 0
+  if (lunar === uniforms.lunar && uniforms.strength.value === strength && uniforms.activeId === (cycle?.id ?? null)) return
   const { beacon, window } = uniforms
   const moon = ARCH_PALETTES.moon
   if (lunar !== uniforms.lunar) {
@@ -117,14 +120,12 @@ export function applySpaceBaseHolidayPalette(
     beacon.value.setRGB(1, 0.93, 0.78)
     window.value.setRGB(1, 0.72, 0.42)
   }
-  const n = Number.isFinite(nightStrength) ? Math.max(0, Math.min(1, nightStrength)) : 0
+  uniforms.strength.value = strength
   if (!cycle || n <= 0) {
-    uniforms.strength.value = 0
-    if (!cycle) uniforms.activeId = null
+    uniforms.activeId = null
     return
   }
 
-  uniforms.strength.value = Math.max(0, Math.min(1, n * cycle.intensity))
   // Keep the holiday pulse on Moon, using its own three shades of light.
   if (lunar && uniforms.activeId !== cycle.id) {
     uniforms.primary.value.set(moon.glow)
