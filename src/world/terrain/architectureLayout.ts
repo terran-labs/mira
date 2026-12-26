@@ -11,13 +11,13 @@ import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import type { MonumentPlacement } from "./monumentLayout"
 import { hash2, rng, smoothstep, subSeed } from './noise'
-import { distanceToPolylineCapped, withinPolyline } from './raster'
+import { TURN_GENTLE, TURN_HAIRPIN, distanceToPolylineCapped, normalize2, steer, withinPolyline } from './raster'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import { poolLayoutDiscs, ROAD_CLEARANCE as RIVER_ROAD_CLEARANCE } from './lava'
 import { archPierPositions } from './archLayout'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
 import { PALETTES } from './palettes'
-import type { Road } from './roads'
+import type { Road, RoadPoint } from './roads'
 import { HeightSampler } from './sampler'
 
 export const worldArchitecture = defineParam({
@@ -840,7 +840,13 @@ function planRampRoad(data: TerrainData, sampler: HeightSampler, site: Architect
   return { ox, oz, dx, dz, start, end, flatEnd, y0, y1, landing }
 }
 
-function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNullable<ReturnType<typeof planRampRoad>>, surface?: Road['surface']): void {
+function gradeRampRoad(
+  data: TerrainData,
+  sampler: HeightSampler,
+  plan: NonNullable<ReturnType<typeof planRampRoad>>,
+  surface?: Road['surface'],
+  connectedEnd = false,
+): void {
   const { ox, oz, dx, dz, start, end, flatEnd, y0, y1, landing } = plan
   const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
   const profile = (dist: number) => y0 + (y1 - y0) * smoothstep(flatEnd, end, dist)
@@ -863,7 +869,9 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
       if (!data.settings.dry && heights[i] < 1) continue
       const edge = 1 - smoothstep(ROAD_FLAT_HALF, reach, distance)
       const join = smoothstep(ROAD_FLAT_HALF, reach, roadDist[i])
-      const ends = surface ? 1 : (1 - smoothstep(end - RAMP_ROAD_END_BLEND, end, along)) * (landing ? smoothstep(start, start + 10, along) : 1)
+      const ends = surface || connectedEnd
+        ? (landing ? smoothstep(start, start + 10, along) : 1)
+        : (1 - smoothstep(end - RAMP_ROAD_END_BLEND, end, along)) * (landing ? smoothstep(start, start + 10, along) : 1)
       heights[i] += (profile(along) - heights[i]) * edge * join * ends
       roadDist[i] = Math.min(roadDist[i], distance)
       // The last row and column duplicate the first in Rapier's wrapped heightfield.
@@ -886,6 +894,492 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
     points.push({ x: bx, y: sampler.heightAt(bx, bz), z: bz })
   }
   data.roads.push({ ...(surface && { surface }), kind: surface ? 'plain' : 'ramp', width: ROAD_WIDTH, closed: false, points, fords: [] })
+}
+
+const CONN_STEP = 4
+const CONN_ANGLES: readonly [number, number][] = [
+  [1, 0],
+  [0.9135454576426009, 0.40673664307580015],
+  [0.9135454576426009, -0.40673664307580015],
+  [0.6691306063588582, 0.7431448254773941],
+  [0.6691306063588582, -0.7431448254773941],
+  [0.30901699437494745, 0.9510565162951535],
+  [0.30901699437494745, -0.9510565162951535],
+  [-0.10452846326765333, 0.9945218953682733],
+  [-0.10452846326765333, -0.9945218953682733],
+  [-0.5, 0.8660254037844386],
+  [-0.5, -0.8660254037844386],
+]
+
+function profileConnector(pts: RoadPoint[], startY: number, endY: number): void {
+  const n = pts.length
+  if (n < 2) return
+  const y = new Float64Array(n)
+  const buf = new Float64Array(n)
+  for (let i = 0; i < n; i++) y[i] = pts[i].y
+  // Tent filter matches roads.ts profile() so connector vertical curvature stays smooth.
+  const W = 6
+  for (let pass = 0; pass < 3; pass++) {
+    y[0] = startY
+    y[n - 1] = endY
+    for (let i = 0; i < n; i++) {
+      if (i === 0 || i === n - 1) { buf[i] = y[i]; continue }
+      let sum = 0, wSum = 0
+      for (let k = -W; k <= W; k++) {
+        const j = i + k < 0 ? 0 : i + k >= n ? n - 1 : i + k
+        const w = W + 1 - (k < 0 ? -k : k)
+        sum += y[j] * w
+        wSum += w
+      }
+      buf[i] = sum / wSum
+    }
+    for (let i = 0; i < n; i++) y[i] = buf[i]
+  }
+  const maxConnGrade = MAX_GRADE * 0.90
+  const edgeLim = new Float64Array(n - 1)
+  for (let i = 0; i < n - 1; i++) {
+    const dx = pts[i + 1].x - pts[i].x, dz = pts[i + 1].z - pts[i].z
+    edgeLim[i] = maxConnGrade * Math.sqrt(dx * dx + dz * dz)
+  }
+  const enforce = () => {
+    y[0] = startY
+    for (let i = 1; i < n; i++) {
+      const lim = edgeLim[i - 1]
+      if (y[i] > y[i - 1] + lim) y[i] = y[i - 1] + lim
+      else if (y[i] < y[i - 1] - lim) y[i] = y[i - 1] - lim
+    }
+    y[n - 1] = endY
+    for (let i = n - 2; i >= 0; i--) {
+      const lim = edgeLim[i]
+      if (y[i] > y[i + 1] + lim) y[i] = y[i + 1] + lim
+      else if (y[i] < y[i + 1] - lim) y[i] = y[i + 1] - lim
+    }
+    for (let i = 1; i < n; i++) {
+      const lim = edgeLim[i - 1]
+      if (y[i] > y[i - 1] + lim) y[i] = y[i - 1] + lim
+      else if (y[i] < y[i - 1] - lim) y[i] = y[i - 1] - lim
+    }
+  }
+  for (let outer = 0; outer < 3; outer++) {
+    enforce()
+    for (let pass = 0; pass < 4; pass++) {
+      buf[0] = y[0]
+      buf[n - 1] = y[n - 1]
+      for (let i = 1; i < n - 1; i++) buf[i] = 0.25 * y[i - 1] + 0.5 * y[i] + 0.25 * y[i + 1]
+      for (let i = 0; i < n; i++) y[i] = buf[i]
+    }
+  }
+  enforce()
+  for (let i = 0; i < n; i++) pts[i].y = y[i]
+}
+
+/**
+ * Trace a graded terrain-following continuation from the outer end of a ramp runway
+ * smoothly into the existing road network (or a specified target point for island loops),
+ * so ramp runways never terminate in bare terrain or box canyons (#1325, #1324).
+ */
+function planRampConnector(
+  data: TerrainData,
+  sampler: HeightSampler,
+  fromPt: RoadPoint,
+  fromDirX: number,
+  fromDirZ: number,
+  site: ArchitecturePlacement,
+  others: readonly ArchitecturePlacement[],
+  poolGrid: LiquidGrid | null,
+  piers: readonly ArchPier[],
+  targetRoads: readonly { points: readonly RoadPoint[]; closed: boolean }[],
+  explicitGoal?: RoadPoint,
+): RoadPoint[] | null {
+  const half = data.size * 0.5
+  const dry = data.settings.dry > 0
+  const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
+  const siteClearSq = (site.radius + ROAD_FLAT_HALF + 2) ** 2
+
+  // Check if fromPt already lands within road width of a target road.
+  if (!explicitGoal) {
+    let nearD = Infinity
+    let nearPt: RoadPoint | null = null
+    for (const tr of targetRoads) {
+      for (let i = 0; i < tr.points.length; i++) {
+        const p = tr.points[i]
+        const d = Math.hypot(p.x - fromPt.x, p.z - fromPt.z)
+        if (d < nearD) { nearD = d; nearPt = p }
+      }
+    }
+    if (nearPt && nearD <= ROAD_WIDTH) {
+      return nearD < 1 ? [] : [fromPt, { ...nearPt }]
+    }
+  }
+
+  // Gather ranked candidate goals on targetRoads (spread across distinct azimuths & distances).
+  const goals: { pt: RoadPoint; score: number }[] = []
+  if (explicitGoal) {
+    goals.push({ pt: explicitGoal, score: 0 })
+  } else {
+    const raw: { pt: RoadPoint; dist: number; score: number }[] = []
+    for (const tr of targetRoads) {
+      const step = tr.points.length > 60 ? 4 : 2
+      for (let i = 0; i < tr.points.length; i += step) {
+        const p = tr.points[i]
+        if (Math.abs(p.x) > half - 24 || Math.abs(p.z) > half - 24) continue
+        const dx = p.x - fromPt.x, dz = p.z - fromPt.z
+        const dist = Math.hypot(dx, dz)
+        if (dist < 14 || dist > 860) continue
+        const dy = Math.abs(p.y - fromPt.y)
+        if (dy > dist * (MAX_GRADE * 0.85)) continue
+        const align = (dx * fromDirX + dz * fromDirZ) / dist
+        // Favor continuing forward along the valley corridor while keeping distance short.
+        const score = dist * (1.25 - 0.35 * align) + dy * 2.5
+        raw.push({ pt: p, dist, score })
+      }
+    }
+    raw.sort((a, b) => a.score - b.score)
+    for (const cand of raw) {
+      if (goals.every(g => Math.hypot(g.pt.x - cand.pt.x, g.pt.z - cand.pt.z) > 65)) {
+        goals.push({ pt: cand.pt, score: cand.score })
+        if (goals.length >= 8) break
+      }
+    }
+  }
+  if (goals.length === 0) return null
+
+  const clearStep = (x: number, z: number, stepIdx: number, nearGoal: boolean): boolean => {
+    if (Math.abs(x) > half - 24 || Math.abs(z) > half - 24) return false
+    const h = sampler.heightAt(x, z)
+    if (!dry) {
+      if (h < 1.8) return false
+      // Keep both sides of the flat carriageway dry so coastal edges never tilt one tyre.
+      if (sampler.heightAt(x + 6, z) < 1.3 || sampler.heightAt(x - 6, z) < 1.3
+          || sampler.heightAt(x, z + 6) < 1.3 || sampler.heightAt(x, z - 6) < 1.3) return false
+    }
+    if (!liquidClear(data, x, z, ROAD_FLAT_HALF, poolGrid)) return false
+    if (data.lava.rivers.some(r => {
+      const b = r.bounds, lim = RIVER_ROAD_CLEARANCE + 2
+      if (x < b.minX - lim || x > b.maxX + lim || z < b.minZ - lim || z > b.maxZ + lim) return false
+      return withinPolyline(r.points, false, x, z, lim)
+    })) return false
+    if (stepIdx >= 4 && !nearGoal) {
+      // Do not skim along an existing road's shoulder at a mismatched elevation.
+      if (sampleRoadDist(data, x, z) <= reach) return false
+      const sdx = x - site.x, sdz = z - site.z
+      if (sdx * sdx + sdz * sdz < siteClearSq) return false
+      if (obstacleInCorridor(data, others, x, z, reach)) return false
+      if (piers.some(p => {
+        const wx = wrapDelta(x, p.x, data.size), wz = wrapDelta(z, p.z, data.size)
+        const lim = p.radius + ROAD_FLAT_HALF
+        return wx * wx + wz * wz < lim * lim
+      })) return false
+      if (data.layout.spawns.some(p => {
+        const wx = wrapDelta(x, p.x, data.size), wz = wrapDelta(z, p.z, data.size)
+        const lim = SPAWN_BLEND_RADIUS + ROAD_FLAT_HALF
+        return wx * wx + wz * wz < lim * lim
+      })) return false
+      // Also avoid skimming earlier committed ramp connectors before snapping to them.
+      for (let ti = 0; ti < targetRoads.length; ti++) {
+        if (targetRoads[ti] === data.roads[ti]) continue
+        if (withinPolyline(targetRoads[ti].points, targetRoads[ti].closed, x, z, reach + ROAD_FLAT_HALF)) return false
+      }
+    }
+    return true
+  }
+
+  const findEarlySnap = (x: number, z: number, curY: number): RoadPoint | null => {
+    if (explicitGoal) return null
+    let bestD = 14
+    let hit: RoadPoint | null = null
+    for (const tr of targetRoads) {
+      for (let i = 0; i < tr.points.length; i += 2) {
+        const p = tr.points[i]
+        const d = Math.hypot(p.x - x, p.z - z)
+        if (d < bestD && Math.abs(p.y - curY) <= Math.min(2.0, d * 0.16)) {
+          bestD = d
+          hit = p
+        }
+      }
+    }
+    return hit
+  }
+
+  for (const { pt: goal } of goals) {
+    const pts: RoadPoint[] = [{ ...fromPt }]
+    let px = fromPt.x, pz = fromPt.z, curY = fromPt.y
+    let hx = fromDirX, hz = fromDirZ
+    let reached: RoadPoint | null = null
+    let divSteps = 0
+
+    for (let step = 0; step < 220; step++) {
+      const toX = goal.x - px, toZ = goal.z - pz
+      const distGoal = Math.hypot(toX, toZ)
+      if (distGoal < 18) {
+        reached = goal
+        pts.push({ ...goal })
+        break
+      }
+      if (step >= 5) {
+        const snap = findEarlySnap(px, pz, curY)
+        if (snap) {
+          reached = snap
+          pts.push({ ...snap })
+          break
+        }
+      }
+
+      const gx = toX / distGoal, gz = toZ / distGoal
+      const turn = distGoal < 56 ? TURN_HAIRPIN : TURN_GENTLE
+      let bestScore = -Infinity
+      let bestHx = 0, bestHz = 0, bestNx = 0, bestNz = 0
+
+      for (let ai = 0; ai < CONN_ANGLES.length; ai++) {
+        const [ca, sa] = CONN_ANGLES[ai]
+        const cdx = gx * ca - gz * sa
+        const cdz = gx * sa + gz * ca
+        const [nhx, nhz] = steer(hx, hz, cdx, cdz, turn)
+        const nx = px + nhx * CONN_STEP
+        const nz = pz + nhz * CONN_STEP
+        const nearGoal = Math.hypot(nx - goal.x, nz - goal.z) < 28
+        if (!clearStep(nx, nz, step, nearGoal)) continue
+
+        // Avoid self-crossing earlier segments of this connector.
+        let selfHit = false
+        for (let j = 0; j < pts.length - 12; j++) {
+          const d2 = (nx - pts[j].x) ** 2 + (nz - pts[j].z) ** 2
+          if (d2 < 24 * 24) { selfHit = true; break }
+        }
+        if (selfHit) continue
+
+        const nh = sampler.heightAt(nx, nz)
+        const lx = px + nhx * 16, lz = pz + nhz * 16
+        const lh = Math.abs(lx) < half - 16 && Math.abs(lz) < half - 16 ? sampler.heightAt(lx, lz) : nh
+        const dh = Math.abs(lh - curY)
+        const excess = dh > 16 * 0.14 ? dh - 16 * 0.14 : 0
+        const wallPen = dh > 20 ? 120 + (dh - 20) * 5 : 0
+        const stepJump = Math.abs(nh - curY) > 4 ? 35 : 0
+        const score = (cdx * gx + cdz * gz) * 10 + (nhx * hx + nhz * hz) * 3.5 - excess * 2.4 - wallPen - stepJump
+        if (score > bestScore) {
+          bestScore = score
+          bestHx = nhx; bestHz = nhz; bestNx = nx; bestNz = nz
+        }
+      }
+
+      if (bestScore === -Infinity) break
+      hx = bestHx; hz = bestHz; px = bestNx; pz = bestNz
+      const gHere = sampler.heightAt(px, pz)
+      const stepLim = 0.17 * CONN_STEP
+      const diff = gHere - curY
+      curY += diff > stepLim ? stepLim : diff < -stepLim ? -stepLim : diff
+      if (Math.abs(curY - gHere) > 22) {
+        divSteps++
+        if (divSteps > 5) break
+      } else {
+        divSteps = 0
+      }
+      pts.push({ x: px, y: gHere, z: pz })
+    }
+
+    if (!reached || pts.length < 3) continue
+    // Smooth horizontal plan while keeping both endpoints pinned.
+    const n = pts.length
+    const nxArr = new Float64Array(n)
+    const nzArr = new Float64Array(n)
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < n; i++) {
+        if (i === 0 || i === n - 1) { nxArr[i] = pts[i].x; nzArr[i] = pts[i].z; continue }
+        nxArr[i] = 0.2 * pts[i - 1].x + 0.6 * pts[i].x + 0.2 * pts[i + 1].x
+        nzArr[i] = 0.2 * pts[i - 1].z + 0.6 * pts[i].z + 0.2 * pts[i + 1].z
+      }
+      for (let i = 0; i < n; i++) { pts[i].x = nxArr[i]; pts[i].z = nzArr[i] }
+    }
+    for (let i = 1; i < n - 1; i++) pts[i].y = sampler.heightAt(pts[i].x, pts[i].z)
+    profileConnector(pts, fromPt.y, reached.y)
+
+    // Strict geometric & curvature validation before accepting.
+    let valid = true
+    if (Math.abs(pts[0].y - fromPt.y) > 0.45 || Math.abs(pts[n - 1].y - reached.y) > 0.45) valid = false
+    for (let i = 0; valid && i < n; i++) {
+      const p = pts[i]
+      if (!dry && p.y < 1.5) { valid = false; break }
+      if (i > 0 && i < n - 1) {
+        if (Math.abs(p.x) > half - 22 || Math.abs(p.z) > half - 22) { valid = false; break }
+        if (Math.abs(p.y - sampler.heightAt(p.x, p.z)) > 14) { valid = false; break }
+        if (!liquidClear(data, p.x, p.z, ROAD_FLAT_HALF, poolGrid)) { valid = false; break }
+      }
+      if (i > 0) {
+        const q = pts[i - 1]
+        const ds = Math.hypot(p.x - q.x, p.z - q.z)
+        if (ds < 1e-4 || Math.abs(p.y - q.y) > (MAX_GRADE + 1e-3) * ds) { valid = false; break }
+      }
+      if (i >= 2 && i + 2 < n) {
+        const d0 = Math.hypot(p.x - pts[i - 2].x, p.z - pts[i - 2].z)
+        const d1 = Math.hypot(pts[i + 2].x - p.x, pts[i + 2].z - p.z)
+        if (d0 >= 1 && d1 >= 1) {
+          const g0 = (p.y - pts[i - 2].y) / d0
+          const g1 = (pts[i + 2].y - p.y) / d1
+          if (Math.abs(g1 - g0) > 0.115) { valid = false; break }
+        }
+      }
+    }
+    if (valid) return pts
+  }
+  return null
+}
+
+type RampRoadPlan = NonNullable<ReturnType<typeof planRampRoad>>
+
+/** Build the centerline polyline for a straight ramp runway plan. */
+function runwayPolyline(plan: RampRoadPlan): RoadPoint[] {
+  const { ox, oz, dx, dz, start, end, flatEnd, y0, y1 } = plan
+  const pts: RoadPoint[] = []
+  for (let dist = start; dist <= end; dist += 4) {
+    const y = y0 + (y1 - y0) * smoothstep(flatEnd, end, dist)
+    pts.push({ x: ox + dx * dist, y, z: oz + dz * dist })
+  }
+  return pts
+}
+
+/**
+ * Grade all straight runways and curved connectors of one architecture site together in a
+ * single pass (or dry-run transactionally to verify collider grade & cross-slope). Grading
+ * runways and connectors jointly ensures a runway's roadDist never blocks flattening its
+ * own continuation connector, while still protecting all pre-existing road carriageways (#1325).
+ */
+function applySiteRoads(
+  data: TerrainData,
+  sampler: HeightSampler,
+  runways: readonly RampRoadPlan[],
+  connectors: readonly RoadPoint[][],
+  commit: boolean,
+): boolean {
+  const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
+  const r2 = reach * reach
+  const { size, cell, resolution, heights, roadDist } = data
+  const half = size * 0.5
+  const period = resolution - 1
+  const shoulderBlend = Math.min(ROAD_SHOULDER, Math.SQRT2 * cell)
+
+  const allPolys: { pts: RoadPoint[]; isRunway: boolean; landing: boolean; start: number }[] = [
+    ...runways.map(r => ({ pts: runwayPolyline(r), isRunway: true, landing: r.landing, start: r.start })),
+    ...connectors.filter(c => c.length >= 2).map(pts => ({ pts, isRunway: false, landing: false, start: 0 })),
+  ]
+  if (allPolys.length === 0) return true
+
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+  for (const poly of allPolys) {
+    for (const p of poly.pts) {
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.z < minZ) minZ = p.z
+      if (p.z > maxZ) maxZ = p.z
+    }
+  }
+  const ix0 = Math.floor((minX - reach + half) / cell)
+  const ix1 = Math.ceil((maxX + reach + half) / cell)
+  const iz0 = Math.floor((minZ - reach + half) / cell)
+  const iz1 = Math.ceil((maxZ + reach + half) / cell)
+
+  const savedH = commit ? null : new Map<number, number>()
+  const savedD = commit ? null : new Map<number, number>()
+  const touches: { i: number; row: number; col: number; dist: number; targetY: number; ends: number }[] = []
+
+  for (let iz = iz0; iz <= iz1; iz++) {
+    for (let ix = ix0; ix <= ix1; ix++) {
+      const wx = ix * cell - half, wz = iz * cell - half
+      let bestD2 = r2
+      let targetY = 0
+      let ends = 1
+      for (let pi = 0; pi < allPolys.length; pi++) {
+        const poly = allPolys[pi]
+        const pts = poly.pts
+        for (let s = 0; s < pts.length - 1; s++) {
+          const a = pts[s], b = pts[s + 1]
+          const dx = b.x - a.x, dz = b.z - a.z
+          const len2 = dx * dx + dz * dz
+          let t = len2 > 0 ? ((wx - a.x) * dx + (wz - a.z) * dz) / len2 : 0
+          t = t < 0 ? 0 : t > 1 ? 1 : t
+          const px = a.x + dx * t - wx, pz = a.z + dz * t - wz
+          const d2 = px * px + pz * pz
+          if (d2 < bestD2) {
+            bestD2 = d2
+            targetY = a.y + (b.y - a.y) * t
+            ends = poly.isRunway && poly.landing ? smoothstep(0, 2.5, s + t) : 1
+          }
+        }
+      }
+      if (bestD2 >= r2) continue
+      const row = ((iz % period) + period) % period
+      const col = ((ix % period) + period) % period
+      const i = row * resolution + col
+      if (!data.settings.dry && heights[i] < 1) continue
+      touches.push({ i, row, col, dist: Math.sqrt(bestD2), targetY, ends })
+    }
+  }
+
+  try {
+    for (let ti = 0; ti < touches.length; ti++) {
+      const { i, row, col, dist, targetY, ends } = touches[ti]
+      const stripWeight = smoothstep(reach, ROAD_FLAT_HALF, dist)
+      const oldBlendEnd = reach - (ROAD_SHOULDER - shoulderBlend) * stripWeight
+      const oldWeight = smoothstep(ROAD_FLAT_HALF, oldBlendEnd, roadDist[i])
+      const nextY = heights[i] + (targetY - heights[i]) * stripWeight * oldWeight * ends
+      const nextD = Math.min(roadDist[i], dist)
+      if (!commit) {
+        if (!savedH!.has(i)) { savedH!.set(i, heights[i]); savedD!.set(i, roadDist[i]) }
+      }
+      heights[i] = nextY
+      roadDist[i] = nextD
+      if (row === 0 || col === 0) {
+        const copy = (to: number) => {
+          if (!commit && !savedH!.has(to)) { savedH!.set(to, heights[to]); savedD!.set(to, roadDist[to]) }
+          heights[to] = nextY
+          roadDist[to] = nextD
+        }
+        if (row === 0) copy(period * resolution + col)
+        if (col === 0) copy(row * resolution + period)
+        if (row === 0 && col === 0) copy(heights.length - 1)
+      }
+    }
+
+    if (!commit) {
+      const maxGrade = 0.252 // ~14.1 deg, safely below 15 deg cap
+      const maxCross = 0.060 // ~3.4 deg, safely below 4 deg cap
+      for (const poly of allPolys) {
+        const pts = poly.pts
+        for (let i = 2; i < pts.length; i++) {
+          const a = pts[i - 2], b = pts[i]
+          const len = Math.hypot(b.x - a.x, b.z - a.z)
+          if (len < 0.5) continue
+          const ha = sampler.heightAt(a.x, a.z), hb = sampler.heightAt(b.x, b.z)
+          if (Math.abs(hb - ha) / len > maxGrade) return false
+          // Match roads.test.ts interior() span (i >= 8 && i <= pts.length - 9) with 1-pt margin.
+          if (i >= 7 && i <= pts.length - 8) {
+            if (Math.abs(ha - a.y) > 0.65) return false
+            const nx = -(b.z - a.z) / len, nz = (b.x - a.x) / len
+            const cross = Math.abs(
+              sampler.heightAt(a.x + nx * 3.5, a.z + nz * 3.5) - sampler.heightAt(a.x - nx * 3.5, a.z - nz * 3.5),
+            ) / 7
+            if (cross > maxCross) return false
+          }
+        }
+      }
+      return true
+    }
+
+    // Commit: emit each straight runway and each curved connector onto data.roads.
+    for (const poly of allPolys) {
+      const pts = poly.pts.map((p, idx) => {
+        if (!poly.isRunway && (idx === 0 || idx === poly.pts.length - 1)) return { ...p }
+        const h = sampler.heightAt(p.x, p.z)
+        return { x: p.x, y: poly.isRunway ? h : (Math.abs(h - p.y) < 0.7 ? p.y * 0.5 + h * 0.5 : p.y), z: p.z }
+      })
+      data.roads.push({ kind: 'ramp', width: ROAD_WIDTH, closed: false, points: pts, fords: [] })
+    }
+    return true
+  } finally {
+    if (!commit) {
+      for (const [i, h] of savedH!) heights[i] = h
+      for (const [i, d] of savedD!) roadDist[i] = d
+    }
+  }
 }
 
 /** Choose the shortest dry avenue with the least earthwork. Stay on the
@@ -947,7 +1441,10 @@ export const architecturePass: TerrainPass = {
     const half = size / 2
     const targetCount = size < 1400 ? 4 : size > 3000 ? 8 : 6
     const placed: ArchitecturePlacement[] = []
-    const plans = new Map<ArchitecturePlacement, NonNullable<ReturnType<typeof planRampRoad>>[]>()
+    const plans = new Map<ArchitecturePlacement, {
+      runways: NonNullable<ReturnType<typeof planRampRoad>>[]
+      connectors: RoadPoint[][]
+    }>()
 
     const n = { x: 0, y: 0, z: 0 }
     const poolGrid = buildLiquidGrid(data)
@@ -1229,8 +1726,13 @@ export const architecturePass: TerrainPass = {
           ? Infinity
           : 12
 
-      let bestScore = -Infinity
-      let best: ArchitecturePlacement | null = null
+      const topCandidates: {
+        score: number
+        site: ArchitecturePlacement
+        entry: NonNullable<ReturnType<typeof planRampRoad>>
+        reverse?: NonNullable<ReturnType<typeof planRampRoad>>
+        landing?: NonNullable<ReturnType<typeof planRampRoad>>
+      }[] = []
 
       for (let i = 0; i < candidates.length; i++) {
         const c = candidates[i]
@@ -1240,9 +1742,9 @@ export const architecturePass: TerrainPass = {
         const flatBonus = (c.ny - minNy) * 18
         const jitter = unit(hash2(i, seed, 919 + slotIdx)) * 3.0
         const clusterPenalty = c.clusterPenalty
-        // Exact upper-bound prune: skip clearsDynamic, orientationClear, and clearLaunchLane when
-        // even the maximum possible orientation score cannot beat bestScore.
-        if (maxOrient !== Infinity && maxOrient + discoverBonus + flatBonus + jitter - clusterPenalty + 1e-9 <= bestScore) {
+        const floorScore = topCandidates.length >= 24 ? topCandidates[topCandidates.length - 1].score : -Infinity
+        // Exact upper-bound prune when the top-K pool is already full of better candidates.
+        if (maxOrient !== Infinity && maxOrient + discoverBonus + flatBonus + jitter - clusterPenalty + 1e-9 <= floorScore) {
           continue
         }
 
@@ -1262,11 +1764,9 @@ export const architecturePass: TerrainPass = {
         let bestOrient = -Infinity
         const rotOffset = hash2(i, slotIdx, seed) & 15
         if (kind === 'launch-ramp') {
-          // Evaluate clearLaunchLane strictly in descending score order (tie-breaking by smallest k),
-          // stopping as soon as the highest surviving direction passes or no remaining direction can beat bestScore.
-          const minNeeded = bestScore === -Infinity
+          const minNeeded = floorScore === -Infinity
             ? -Infinity
-            : bestScore - (discoverBonus + flatBonus + jitter - clusterPenalty) - 1e-9
+            : floorScore - (discoverBonus + flatBonus + jitter - clusterPenalty) - 1e-9
           let triedMask = 0
           for (;;) {
             let pickK = -1
@@ -1310,43 +1810,108 @@ export const architecturePass: TerrainPass = {
         if (!bestDir || !Number.isFinite(bestOrient)) continue
 
         const score = bestOrient + discoverBonus + flatBonus + jitter - clusterPenalty
-        if (score > bestScore) {
-          const site: ArchitecturePlacement = {
-            x: c.cx,
-            y: c.y,
-            z: c.cz,
-            dirX: bestDir[0],
-            dirZ: bestDir[1],
-            kind,
-            look,
-            radius,
-            scale,
-            seed: (subSeed(data.seed, 250 + slotIdx * 17) ^ hash2(i, slotIdx, 0x9e3779b9)) >>> 0,
+        if (score <= floorScore) continue
+
+        const site: ArchitecturePlacement = {
+          x: c.cx,
+          y: c.y,
+          z: c.cz,
+          dirX: bestDir[0],
+          dirZ: bestDir[1],
+          kind,
+          look,
+          radius,
+          scale,
+          seed: (subSeed(data.seed, 250 + slotIdx * 17) ^ hash2(i, slotIdx, 0x9e3779b9)) >>> 0,
+        }
+        if (kind === 'chevron-arcade') {
+          if (score > (topCandidates[0]?.score ?? -Infinity)) {
+            plans.set(site, { runways: [], connectors: [] })
+            return site
           }
-          // Pick a site only if its actual road fits. The natural candidate score
-          // alone cannot guarantee room for grading beside a river or cliff.
-          const offset = kind === 'split-kickers' ? 5.8 * scale : 0
-          const roads = []
-          if (kind !== 'chevron-arcade') {
-            const entry = planRampRoad(data, s, site, placed, -1, -offset, false, poolGrid, archPiers)
-            if (!entry || entry.end - entry.start < 32) continue
-            roads.push(entry)
-            if (kind === 'spine-ramp' || kind === 'split-kickers') {
-              const reverse = planRampRoad(data, s, site, placed, 1, offset, false, poolGrid, archPiers)
-              if (!reverse || reverse.end - reverse.start < 32) continue
-              roads.push(reverse)
-            } else if (kind === 'launch-ramp') {
-              const landing = planRampRoad(data, s, site, placed, 1, 0, true, poolGrid, archPiers)
-              if (landing) roads.push(landing)
+          continue
+        }
+        const offset = kind === 'split-kickers' ? 5.8 * scale : 0
+        const entry = planRampRoad(data, s, site, placed, -1, -offset, false, poolGrid, archPiers)
+        if (!entry || entry.end - entry.start < 32) continue
+        let reverse: NonNullable<ReturnType<typeof planRampRoad>> | undefined
+        let landing: NonNullable<ReturnType<typeof planRampRoad>> | undefined
+        if (kind === 'spine-ramp' || kind === 'split-kickers') {
+          reverse = planRampRoad(data, s, site, placed, 1, offset, false, poolGrid, archPiers)
+          if (!reverse || reverse.end - reverse.start < 32) continue
+        } else if (kind === 'launch-ramp') {
+          landing = planRampRoad(data, s, site, placed, 1, 0, true, poolGrid, archPiers)
+        }
+        // Maintain top-24 candidates sorted by descending score so we only trace connectors on the best sites.
+        let ins = topCandidates.length
+        while (ins > 0 && topCandidates[ins - 1].score < score) ins--
+        topCandidates.splice(ins, 0, { score, site, entry, reverse, landing })
+        if (topCandidates.length > 24) topCandidates.pop()
+      }
+
+      const targetRoads: { points: readonly RoadPoint[]; closed: boolean }[] = data.roads
+      const endPointOf = (p: NonNullable<ReturnType<typeof planRampRoad>>): RoadPoint => ({
+        x: p.ox + p.dx * p.end,
+        y: p.y1,
+        z: p.oz + p.dz * p.end,
+      })
+
+      for (const cand of topCandidates) {
+        const { site, entry, reverse, landing } = cand
+        const entryEnd = endPointOf(entry)
+        const entryConn = planRampConnector(
+          data, s, entryEnd, entry.dx, entry.dz, site, placed, poolGrid, archPiers, targetRoads,
+        )
+        const runways = [entry]
+        const connectors: RoadPoint[][] = []
+        if (entryConn !== null) {
+          if (entryConn.length >= 2) connectors.push(entryConn)
+          if (reverse) {
+            const revEnd = endPointOf(reverse)
+            const localTargets = entryConn.length >= 2
+              ? [...targetRoads, { points: entryConn, closed: false }]
+              : targetRoads
+            const revConn = planRampConnector(
+              data, s, revEnd, reverse.dx, reverse.dz, site, placed, poolGrid, archPiers, localTargets,
+            )
+            if (revConn === null) continue
+            runways.push(reverse)
+            if (revConn.length >= 2) connectors.push(revConn)
+          } else if (landing) {
+            const landEnd = endPointOf(landing)
+            const localTargets = entryConn.length >= 2
+              ? [...targetRoads, { points: entryConn, closed: false }]
+              : targetRoads
+            const landConn = planRampConnector(
+              data, s, landEnd, landing.dx, landing.dz, site, placed, poolGrid, archPiers, localTargets,
+            )
+            // Keep the painted landing strip only when its exit continues cleanly into the road network.
+            if (landConn !== null) {
+              runways.push(landing)
+              if (landConn.length >= 2) connectors.push(landConn)
             }
           }
-          if (best) plans.delete(best)
-          plans.set(site, roads)
-          bestScore = score
-          best = site
+          // Verify the full site (runways + connectors) jointly on the real collider before accepting.
+          if (!applySiteRoads(data, s, runways, connectors, false)) continue
+          plans.set(site, { runways, connectors })
+          return site
+        }
+        // Island-loop fallback for two-way ramps on isolated archipelago isles: loop reverse back to entry.
+        if (reverse) {
+          const revEnd = endPointOf(reverse)
+          const loopConn = planRampConnector(
+            data, s, revEnd, reverse.dx, reverse.dz, site, placed, poolGrid, archPiers, [], entryEnd,
+          )
+          if (loopConn && loopConn.length >= 2) {
+            runways.push(reverse)
+            connectors.push(loopConn)
+            if (!applySiteRoads(data, s, runways, connectors, false)) continue
+            plans.set(site, { runways, connectors })
+            return site
+          }
         }
       }
-      return best
+      return null
     }
 
     const fallbackKinds: readonly ArchitectureKind[] = [
@@ -1355,6 +1920,7 @@ export const architecturePass: TerrainPass = {
       'spine-ramp',
       'split-kickers',
     ]
+    if (mon) shapeApron(data, mon)
     for (let slot = 0; slot < targetCount; slot++) {
       const kind = PLAN_SEQUENCE[slot % PLAN_SEQUENCE.length]
       let pick = findBest(kind, slot, true) ?? findBest(kind, slot, false)
@@ -1367,14 +1933,11 @@ export const architecturePass: TerrainPass = {
       }
       if (pick) {
         placed.push(pick)
+        shapeApron(data, pick)
+        const bundle = plans.get(pick)
+        if (bundle) applySiteRoads(data, s, bundle.runways, bundle.connectors, true)
         invalidateNear(pick.x, pick.z)
       }
-    }
-
-    if (mon) shapeApron(data, mon)
-    for (const site of placed) shapeApron(data, site)
-    for (const site of placed) {
-      for (const plan of plans.get(site) ?? []) gradeRampRoad(data, s, plan)
     }
     data.architectures = placed
   },

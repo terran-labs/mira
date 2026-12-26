@@ -26,10 +26,12 @@
 import {
   FOOT_RING, ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
 } from './generate'
+import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive } from './alpineValley'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
+import { KIND_VOLCANIC, hasMarsOceans } from './settings'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 
@@ -504,7 +506,7 @@ function rayWithin2D(px: number, pz: number, dx: number, dz: number, dist: numbe
  * between adjacent spawn corridors while keeping the central foot/caldera, spawn pads,
  * tile seams, and river spillway clear. Uses integer/IEEE arithmetic only.
  */
-function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: readonly Road[], main: Road): Road[] {
+function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: readonly Road[], main: Road, extraAvoid: readonly Road[] = []): Road[] {
   const sset = data.settings
   if (sset.hillRoads <= 0) return []
   const L = data.layout
@@ -536,7 +538,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
   }
 
   const footBox = makeRoadBox(foot)
-  const allBoxes: RoadBox[] = [makeRoadBox(main), footBox, ...approaches.map(makeRoadBox)]
+  const allBoxes: RoadBox[] = [makeRoadBox(main), footBox, ...approaches.map(makeRoadBox), ...extraAvoid.map(makeRoadBox)]
 
   const clearOfSpawns = (x: number, z: number, padClear: number): boolean => {
     const lim2 = sq(SPAWN_BLEND_RADIUS + padClear)
@@ -1227,6 +1229,179 @@ function chooseSpillway(
   return bestDir
 }
 
+/**
+ * Keep only approach segments that form continuous loops with hill roads (or carry the
+ * active Alpine valley arrival pad), trimming any dead-end outer tail past the outermost
+ * junction so no road ever terminates at an unused route anchor or box canyon (#1325).
+ */
+function trimApproachesToNetwork(
+  data: TerrainData,
+  rawApproaches: readonly Road[],
+  hills: readonly Road[],
+  foot: Road,
+): Road[] {
+  const hillEnds: RoadPoint[] = []
+  for (const h of hills) {
+    if (h.points.length < 2) continue
+    hillEnds.push(h.points[0], h.points[h.points.length - 1])
+  }
+  const valleyActive = alpineValleyActive(data)
+  const kept: Road[] = []
+  for (const app of rawApproaches) {
+    const pts = app.points
+    if (pts.length < 2) continue
+    const tolSq = sq(app.width)
+    let minIdx = Infinity
+    if (valleyActive) {
+      let bestPadD = Infinity
+      let bestPadIdx = -1
+      for (let i = 0; i < pts.length; i++) {
+        const d = sq(pts[i].x - ALPINE_VALLEY_START.x) + sq(pts[i].z - ALPINE_VALLEY_START.z)
+        if (d < bestPadD) { bestPadD = d; bestPadIdx = i }
+      }
+      if (bestPadD <= tolSq && bestPadIdx >= 0 && bestPadIdx < minIdx) minIdx = bestPadIdx
+    }
+    for (const hp of hillEnds) {
+      let bestD = Infinity
+      let bestIdx = -1
+      for (let i = 0; i < pts.length; i++) {
+        const d = sq(pts[i].x - hp.x) + sq(pts[i].z - hp.z)
+        if (d < bestD) { bestD = d; bestIdx = i }
+      }
+      if (bestD <= tolSq && bestIdx >= 0 && bestIdx < minIdx) minIdx = bestIdx
+    }
+    if (!Number.isFinite(minIdx)) continue
+    const startIdx = Math.min(minIdx, pts.length - 2)
+    const trimmed = pts.slice(startIdx)
+    // Skip a tiny sliver if the hill junction already sits directly on the foot ring.
+    if (trimmed.length <= 2) {
+      const p0 = trimmed[0]
+      if (withinPolyline(foot.points, foot.closed, p0.x, p0.z, app.width)) continue
+    }
+    kept.push({ ...app, points: trimmed })
+  }
+  return kept
+}
+
+/**
+ * Close both ends of a spillway-opened C-arc (rim or lava-world foot ring) with smooth
+ * scenic turnaround loops strictly on the safe side of the spillway clearance zone (#1325).
+ */
+function closeArcEndsWithLoops(
+  data: TerrainData,
+  s: HeightSampler,
+  arc: Road,
+  vx: number,
+  vz: number,
+  sx: number,
+  sz: number,
+  clearance: number,
+  loopRadius: number,
+  avoidRoads: readonly Road[] = [],
+): Road[] {
+  const pts = arc.points
+  const n = pts.length
+  if (arc.closed || n < 12) return []
+  const half = data.size / 2
+  const dry = data.settings.dry > 0
+  const loops: Road[] = []
+  const avoidBoxes = avoidRoads.map(makeRoadBox)
+  const avoidDist = ROAD_FLAT_HALF + ROAD_SHOULDER + 2
+
+  const buildEndLoop = (isStart: boolean): Road | null => {
+    const endIdx = isStart ? 0 : n - 1
+    const stepDir = isStart ? 1 : -1
+    const p0 = pts[endIdx]
+    const targetSpan = loopRadius * 2.5
+    let rejoinIdx = endIdx
+    let acc = 0
+    while (rejoinIdx + stepDir >= 1 && rejoinIdx + stepDir <= n - 2 && acc < targetSpan) {
+      const cur = pts[rejoinIdx]
+      const nxt = pts[rejoinIdx + stepDir]
+      acc += Math.sqrt(sq(nxt.x - cur.x) + sq(nxt.z - cur.z))
+      rejoinIdx += stepDir
+    }
+    if (rejoinIdx === endIdx) return null
+    const q = pts[rejoinIdx]
+    const [ix, iz] = normalize2(q.x - p0.x, q.z - p0.z)
+    // Radial outward vector from volcano centre, orthogonalised to chord I.
+    let nx = p0.x - vx
+    let nz = p0.z - vz
+    const proj = nx * ix + nz * iz
+    nx -= proj * ix
+    nz -= proj * iz
+    ;[nx, nz] = normalize2(nx, nz)
+
+    const signs = arc.kind === 'rim' ? [1] : [1, -1]
+    const scales = arc.kind === 'rim' ? [1.0, 0.82] : [1.25, 1.0, 0.85]
+    // First pass avoids other roads cleanly; fallback relaxes road keepout near junctions
+    // so an open spillway end is never left unconnected (#1325).
+    for (const checkAvoid of [true, false]) {
+      for (const sign of signs) {
+        for (const sc of scales) {
+          const bulge = loopRadius * sc
+          const c1x = p0.x + sign * nx * bulge + ix * (loopRadius * 0.28)
+          const c1z = p0.z + sign * nz * bulge + iz * (loopRadius * 0.28)
+          const c2x = q.x + sign * nx * bulge - ix * (loopRadius * 0.28)
+          const c2z = q.z + sign * nz * bulge - iz * (loopRadius * 0.28)
+          const approxLen =
+            Math.sqrt(sq(c1x - p0.x) + sq(c1z - p0.z)) +
+            Math.sqrt(sq(c2x - c1x) + sq(c2z - c1z)) +
+            Math.sqrt(sq(q.x - c2x) + sq(q.z - c2z))
+          const count = Math.max(10, Math.ceil(approxLen / STEP))
+          const loopPts: RoadPoint[] = []
+          let ok = true
+          for (let j = 0; j <= count; j++) {
+            const t = j / count
+            const u = 1 - t
+            const a = u * u * u
+            const b = 3 * u * u * t
+            const c = 3 * u * t * t
+            const d = t * t * t
+            const x = j === 0 ? p0.x : j === count ? q.x : a * p0.x + b * c1x + c * c2x + d * q.x
+            const z = j === 0 ? p0.z : j === count ? q.z : a * p0.z + b * c1z + c * c2z + d * q.z
+            if (j > 0 && j < count) {
+              if (Math.abs(x) > half - 22 || Math.abs(z) > half - 22) { ok = false; break }
+              if (rayDist2D(x - vx, z - vz, sx, sz) < clearance) { ok = false; break }
+              if (checkAvoid && avoidBoxes.length > 0 && pointNearBoxes(avoidBoxes, x, z, avoidDist)) { ok = false; break }
+            }
+            // On the flat summit rim, interpolate smoothly between the two rim heights so the
+            // turnaround loop stays level on the summit shelf without dipping over the outer slope.
+            const y = j === 0 ? p0.y
+              : j === count ? q.y
+              : arc.kind === 'rim' ? p0.y + (q.y - p0.y) * t
+              : s.heightAt(x, z)
+            if (!dry && arc.kind !== 'rim' && j > 0 && j < count && y < 2.0) { ok = false; break }
+            loopPts.push({ x, y, z })
+          }
+          if (!ok) continue
+          profile(loopPts, false, p0.y, q.y)
+          // Verify pinned junctions held within 0.5 m and vertical curvature stays smooth.
+          if (Math.abs(loopPts[0].y - p0.y) > 0.5 || Math.abs(loopPts[loopPts.length - 1].y - q.y) > 0.5) continue
+          let smooth = true
+          for (let j = 0; j < loopPts.length - 4; j++) {
+            const d0 = Math.sqrt(sq(loopPts[j + 2].x - loopPts[j].x) + sq(loopPts[j + 2].z - loopPts[j].z))
+            const d1 = Math.sqrt(sq(loopPts[j + 4].x - loopPts[j + 2].x) + sq(loopPts[j + 4].z - loopPts[j + 2].z))
+            if (d0 < 1 || d1 < 1) continue
+            const g0 = (loopPts[j + 2].y - loopPts[j].y) / d0
+            const g1 = (loopPts[j + 4].y - loopPts[j + 2].y) / d1
+            if (Math.abs(g1 - g0) > 0.12) { smooth = false; break }
+          }
+          if (!smooth) continue
+          return { kind: arc.kind, closed: false, width: ROAD_WIDTH, points: loopPts, fords: [] }
+        }
+      }
+    }
+    return null
+  }
+
+  const startLoop = buildEndLoop(true)
+  const endLoop = buildEndLoop(false)
+  if (startLoop) loops.push(startLoop)
+  if (endLoop) loops.push(endLoop)
+  return loops
+}
+
 /** Open the closed rim ring into a single continuous C-arc around the breached spillway ray. */
 function openRimSpillway(rimFull: Road, vx: number, vz: number, sx: number, sz: number, gapClearance: number): Road | null {
   const pts = rimFull.points
@@ -1370,22 +1545,92 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   points = [{ ...last }]
   const side = turns % 2 === 0 ? 1 : -1
   curve(u, side * 0.11 * R, u + 0.035 * R, side * 0.2 * R, u + 0.06 * R, side * 0.29 * R)
-  profile(points, false, last.y)
+  if (alpineAscentActive(data)) {
+    // The surveyed Alpine ascent valley extends and closes the summit rim in alpineAscentPass.
+    profile(points, false, last.y)
+  } else {
+    // Close the summit overlook into a continuous loop back onto the upper climb so the
+    // massif summit never terminates in a dead end (#1325).
+    const apex = points[points.length - 1]
+    const sideX = -hand * v.gentleZ * side
+    const sideZ = hand * v.gentleX * side
+    let rejoinPt: RoadPoint | null = null
+    let rejoinScore = Infinity
+    const minRejoinIdx = Math.max(8, Math.floor(main.points.length * 0.25))
+    const maxRejoinIdx = Math.max(minRejoinIdx, main.points.length - 14)
+    for (let i = maxRejoinIdx; i >= minRejoinIdx; i--) {
+      const mp = main.points[i]
+      const dLast = Math.sqrt(sq(mp.x - last.x) + sq(mp.z - last.z))
+      if (dLast < 36) continue
+      const dApex = Math.sqrt(sq(mp.x - apex.x) + sq(mp.z - apex.z))
+      if (dApex < 24 || dApex > R * 0.95) continue
+      const sideProj = (mp.x - v.x) * sideX + (mp.z - v.z) * sideZ
+      if (sideProj < 0) continue
+      const dy = Math.abs(mp.y - apex.y)
+      if (dy > dApex * 1.15 * (MAX_GRADE * 0.82)) continue
+      const sc = dApex + dy * 1.5
+      if (sc < rejoinScore) { rejoinScore = sc; rejoinPt = mp }
+    }
+    if (rejoinPt) {
+      const prevA = points[Math.max(0, points.length - 2)]
+      const [tx, tz] = normalize2(apex.x - prevA.x, apex.z - prevA.z)
+      const spanR = Math.sqrt(sq(rejoinPt.x - apex.x) + sq(rejoinPt.z - apex.z))
+      const c1x = apex.x + tx * (spanR * 0.34)
+      const c1z = apex.z + tz * (spanR * 0.34)
+      const c2x = rejoinPt.x + (apex.x - rejoinPt.x) * 0.32 + v.gentleX * (spanR * 0.14)
+      const c2z = rejoinPt.z + (apex.z - rejoinPt.z) * 0.32 + v.gentleZ * (spanR * 0.14)
+      const approx =
+        Math.sqrt(sq(c1x - apex.x) + sq(c1z - apex.z)) +
+        Math.sqrt(sq(c2x - c1x) + sq(c2z - c1z)) +
+        Math.sqrt(sq(rejoinPt.x - c2x) + sq(rejoinPt.z - c2z))
+      const cnt = Math.max(8, Math.ceil(approx / STEP))
+      for (let j = 1; j <= cnt; j++) {
+        const t = j / cnt, q = 1 - t
+        const a = q * q * q, b = 3 * q * q * t, c = 3 * q * t * t, d = t * t * t
+        const rx = j === cnt ? rejoinPt.x : a * apex.x + b * c1x + c * c2x + d * rejoinPt.x
+        const rz = j === cnt ? rejoinPt.z : a * apex.z + b * c1z + c * c2z + d * rejoinPt.z
+        points.push({ x: rx, z: rz, y: j === cnt ? rejoinPt.y : s.heightAt(rx, rz) })
+      }
+      profile(points, false, last.y, rejoinPt.y)
+    } else {
+      // Compact level summit turnaround loop strictly above the lower switchback, keeping
+      // outbound and return legs at matching summit elevation to avoid shoulder crossfall.
+      const outLen = points.length
+      curve(u + 0.08 * R, side * 0.38 * R, u + 0.13 * R, side * 0.18 * R, u + 0.05 * R, side * 0.08 * R)
+      const back = points[points.length - 1]
+      const dBack = Math.sqrt(sq(last.x - back.x) + sq(last.z - back.z))
+      const steps = Math.max(4, Math.ceil(dBack / STEP))
+      for (let j = 1; j <= steps; j++) {
+        const t = j / steps
+        const rx = back.x + (last.x - back.x) * t
+        const rz = back.z + (last.z - back.z) * t
+        points.push({ x: rx, z: rz, y: last.y })
+      }
+      for (let j = outLen; j < points.length; j++) {
+        points[j].y = last.y + Math.max(-4, Math.min(2, points[j].y - last.y)) * 0.35
+      }
+      profile(points, false, last.y, last.y)
+    }
+  }
   const rim: Road = { kind: 'rim', points, width: ROAD_WIDTH, closed: false, fords: [] }
 
-  // Open the foot road and remove any approach that would cross the outflow.
-  // The upstream road keeps the established road kinds for map and bot routing.
+  // Keep the foot ring closed on dry/Mars worlds; on worlds with a spillway outflow,
+  // keep the spillway gap clear for rivers/lava and close both ends with turnaround loops (#1325).
   const sx = -v.gentleX, sz = -v.gentleZ
   data.layout.spillway = { dirX: sx, dirZ: sz }
   const clearance = Math.max(48, R * 0.34)
   const ring = footRoad(data, s)
-  const arc = openRimSpillway(ring, v.x, v.z, sx, sz, clearance)
+  const mustOpenFoot = data.settings.dry === 0 && !hasMarsOceans(data.settings)
+  const arc = mustOpenFoot ? openRimSpillway(ring, v.x, v.z, sx, sz, clearance) : null
   const foot = arc ? { ...arc, kind: 'plain' as const } : ring
   alignCrossing(main, foot)
-  const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
-  const approaches = approachRoads(data, s, foot).filter(outsideOutlet)
-  const hills = hillRoads(data, s, foot, approaches, main).filter(outsideOutlet)
-  return [main, rim, foot, ...approaches, ...hills]
+  const outsideOutlet = (road: Road) =>
+    !mustOpenFoot || road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
+  const rawApproaches = approachRoads(data, s, foot).filter(outsideOutlet)
+  const hills = hillRoads(data, s, foot, rawApproaches, main).filter(outsideOutlet)
+  const approaches = trimApproachesToNetwork(data, rawApproaches, hills, foot)
+  const footLoops = arc ? closeArcEndsWithLoops(data, s, foot, v.x, v.z, sx, sz, clearance, 22, [main, ...approaches, ...hills]) : []
+  return [main, rim, foot, ...footLoops, ...approaches, ...hills]
 }
 
 /** Cut daylight above the switchback and spread fill below it. The road paint
@@ -1482,8 +1727,9 @@ export const roadsPass: TerrainPass = {
     const rimFull = rimRoad(data, s)
     const main = volcanoRoad(data, s, rimFull)
     let rim = rimFull
+    let rimLoops: Road[] = []
     data.layout.spillway = null
-    if (data.settings.dry === 0) {
+    if (data.settings.dry === 0 && !hasMarsOceans(data.settings)) {
       const ringR = rimRoadRadius(data)
       const gapClearance = Math.max(ROAD_FLAT_HALF + ROAD_SHOULDER + 15.6, Math.min(ROAD_FLAT_HALF + ROAD_SHOULDER + 25.6, ringR * 0.85))
       const spillway = chooseSpillway(data, main, gapClearance)
@@ -1492,14 +1738,16 @@ export const roadsPass: TerrainPass = {
         if (breached) {
           rim = breached
           data.layout.spillway = spillway
+          rimLoops = closeArcEndsWithLoops(data, s, rim, data.layout.volcano.x, data.layout.volcano.z, spillway.dirX, spillway.dirZ, gapClearance, 11)
         }
       }
     }
     const foot = footRoad(data, s)
     alignCrossing(main, foot)
-    const approaches = approachRoads(data, s, foot)
-    const hills = hillRoads(data, s, foot, approaches, main)
-    data.roads = [main, rim, foot, ...approaches, ...hills]
+    const rawApproaches = approachRoads(data, s, foot)
+    const hills = hillRoads(data, s, foot, rawApproaches, main)
+    const approaches = trimApproachesToNetwork(data, rawApproaches, hills, foot)
+    data.roads = [main, rim, ...rimLoops, foot, ...approaches, ...hills]
     flattenRoads(data, data.roads)
   },
 }

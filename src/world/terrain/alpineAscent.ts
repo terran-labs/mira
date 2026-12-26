@@ -531,6 +531,52 @@ function forwardRunoutDistance(x: number, z: number, end: Point, fx: number, fz:
   return Math.hypot(x - end.x - t * fx, z - end.z - t * fz)
 }
 
+/** Close the graded circular turnaround pad at the end of an Alpine ascent spur into a
+ * continuous return loop back onto the stem so zero open spurs end without a loop (#1325). */
+function addTurnaroundLoop(
+  data: TerrainData,
+  sampler: HeightSampler,
+  road: Road,
+  turnaround: { x: number; z: number; turnRadius: number },
+): void {
+  const pts = road.points
+  if (pts.length < 3) return
+  const tip = pts[pts.length - 1]
+  // Find the stem point sitting just inside the turnaround rim to close the loop smoothly.
+  const loopR = Math.max(5.5, turnaround.turnRadius - ROAD_FLAT_HALF)
+  let rejoinIdx = pts.length - 2
+  for (let i = pts.length - 2; i >= 1; i--) {
+    rejoinIdx = i
+    if (distance(pts[i], turnaround) >= loopR) break
+  }
+  const rejoin = pts[rejoinIdx]
+  const startAng = Math.atan2(tip.z - turnaround.z, tip.x - turnaround.x)
+  const endAng = Math.atan2(rejoin.z - turnaround.z, rejoin.x - turnaround.x)
+  let delta = endAng - startAng
+  while (delta <= 0) delta += Math.PI * 2
+  if (delta < Math.PI * 0.75) delta += Math.PI * 2
+  const steps = Math.max(10, Math.ceil((delta * loopR) / 3))
+  const loopPts: RoadPoint[] = [{ ...tip, y: sampler.heightAt(tip.x, tip.z) }]
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps
+    const r = Math.hypot(tip.x - turnaround.x, tip.z - turnaround.z) * (1 - t) + loopR * Math.sin(t * Math.PI) * 0.85 + distance(rejoin, turnaround) * t
+    const clampedR = Math.min(turnaround.turnRadius - data.cell, Math.max(loopR * 0.75, r))
+    const ang = startAng + delta * t
+    const x = turnaround.x + Math.cos(ang) * clampedR
+    const z = turnaround.z + Math.sin(ang) * clampedR
+    loopPts.push({ x, y: sampler.heightAt(x, z), z })
+  }
+  loopPts.push({ ...rejoin, y: sampler.heightAt(rejoin.x, rejoin.z) })
+  data.roads.push({
+    kind: road.kind,
+    surface: road.surface,
+    closed: false,
+    width: ROAD_WIDTH,
+    points: loopPts,
+    fords: [],
+  })
+}
+
 /** The surveyed spine leaves the east side of the upper road. Give the other
  * ridge its own earlier departure and wrap it west around the spine's turn. */
 function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: AlpineAscentRegion, preserve: (p: Point) => boolean) {
@@ -906,5 +952,21 @@ export const alpineAscentPass: TerrainPass = {
     data.alpineAscent = { crest, lookout, lake, frozenShore: null, road, route, stations, length: stations[stations.length - 1], branches: [], lookoutStation }
     addRidges(data, sampler, data.alpineAscent)
     data.alpineAscent.frozenShore = placeFrozenShore(data, sampler, data.alpineAscent)
+    // Close all ascent spur turnarounds and any open stock rim tip after ridge and shore
+    // placement so ridge conflict checks see the original surveyed roads (#1325).
+    if (reveal || fallback?.addedRoad) addTurnaroundLoop(data, sampler, road, crest)
+    for (const branch of data.alpineAscent.branches) {
+      const branchRoad = data.roads.find(
+        r => r.kind === 'hill' && r.surface === 'granite' && r.points.length === branch.points.length
+          && distance(r.points[r.points.length - 1], branch.turnaround) < 1,
+      )
+      if (branchRoad) addTurnaroundLoop(data, sampler, branchRoad, branch.turnaround)
+    }
+    const stockRim = data.roads.find(r => r.kind === 'rim' && r !== road && !r.closed)
+    if (stockRim && stockRim.points.length >= 3) {
+      const tip = stockRim.points[stockRim.points.length - 1]
+      const joined = data.roads.some(o => o !== stockRim && roadSample(o.points, tip.x, tip.z).distance <= stockRim.width)
+      if (!joined) addTurnaroundLoop(data, sampler, stockRim, { x: tip.x, z: tip.z, turnRadius: 15 })
+    }
   },
 }

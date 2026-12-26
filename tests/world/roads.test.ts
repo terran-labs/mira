@@ -46,20 +46,20 @@ describe('roads', () => {
     }
   })
 
-  it('give every scenic overlook a road to the ring round the volcano', () => {
+  it('connects every outer approach road cleanly to the foot ring and road network with zero dead ends (#1325)', () => {
     for (const seed of SEEDS) {
       const d = sharedTerrain(seed, { ...settings, massifStyle: 0 })
       const ring = d.roads.find((r) => r.kind === 'plain' && r.closed)!
       expect(ring).toBeTruthy()
       const approaches = d.roads.filter((r) => r.kind === 'plain' && !r.closed)
       expect(d.layout.spawns).toHaveLength(1)
-      expect(approaches.length).toBe(d.layout.routeAnchors.length - 1)
-      for (let i = 1; i < d.layout.routeAnchors.length; i++) {
-        const pad = d.layout.routeAnchors[i]
-        const road = approaches.find((r) => Math.hypot(r.points[0].x - pad.x, r.points[0].z - pad.z) < SPAWN_FLAT_RADIUS)!
-        expect(road).toBeTruthy()
+      for (const road of approaches) {
+        const start = road.points[0]
         const end = road.points[road.points.length - 1]
+        // Inner end joins the foot ring; outer end joins another road (never an unused routeAnchor dead end).
         expect(distanceToPolyline(ring.points, true, end.x, end.z)).toBeLessThan(8)
+        const joinsNetwork = d.roads.some((o) => o !== road && distanceToPolyline(o.points, o.closed, start.x, start.z) <= road.width)
+        expect(joinsNetwork, `seed ${seed} approach outer start connects to road network`).toBe(true)
       }
     }
   })
