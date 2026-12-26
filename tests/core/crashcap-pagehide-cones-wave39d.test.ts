@@ -64,33 +64,6 @@ async function bootController(opts: {
   return { c, local, session, listeners, events, fire }
 }
 
-function buildWgslF16(mesh: THREE.Mesh): { vertex: string; fragment: string } {
-  const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
-  Object.assign(renderer, { _bindings: undefined })
-  Object.assign(renderer.backend, { renderer })
-  renderer.hasFeature = (feature: string) => feature === 'shader-f16'
-  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), sky = new THREE.HemisphereLight()
-  scene.add(mesh, sky)
-  try {
-    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
-      scene: THREE.Scene
-      camera: THREE.Camera
-      lightsNode: THREE.LightsNode
-      build(): void
-      vertexShader: string
-      fragmentShader: string
-    }
-    b.scene = scene
-    b.camera = camera
-    b.lightsNode = new THREE.LightsNode().setLights([sky])
-    b.build()
-    return { vertex: b.vertexShader, fragment: b.fragmentShader }
-  } finally {
-    scene.remove(mesh)
-  }
-}
-
 describe('crashCap pagehide protection, mobile cones depth prune, and X-Ray material names (Wave 39D, #445 / #151)', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -161,8 +134,8 @@ describe('crashCap pagehide protection, mobile cones depth prune, and X-Ray mate
     try {
       const desktopF32 = buildStages(desktopBatch, THREE.WGSLNodeBuilder)
       const mobileF32 = buildStages(mobileBatch, THREE.WGSLNodeBuilder)
-      const desktopF16 = buildWgslF16(desktopBatch)
-      const mobileF16 = buildWgslF16(mobileBatch)
+      const desktopF16 = buildStages(desktopBatch, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+      const mobileF16 = buildStages(mobileBatch, THREE.WGSLNodeBuilder, [], ['shader-f16'])
       const desktopGlsl = buildStages(desktopBatch, THREE.GLSLNodeBuilder)
       const mobileGlsl = buildStages(mobileBatch, THREE.GLSLNodeBuilder)
 
