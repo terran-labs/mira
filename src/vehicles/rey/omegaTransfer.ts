@@ -15,7 +15,7 @@ import type { Rey } from './Rey'
 type TransferEffect = Pick<Materialize, 'depart' | 'cancel'>
 type Point = readonly [number, number, number]
 type Leg = Rey['rig']['leftLeg']
-type TerrainSample = Pick<Terrain, 'heightAt' | 'liquidHeightAt'>
+type TerrainSample = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow'>
 type Beat = {
   time: number
   hips: Point
@@ -106,6 +106,14 @@ function dryGround(terrain: TerrainSample, x: number, z: number): number {
   return liquid !== undefined && liquid > ground + .015 ? NaN : ground
 }
 
+// The climb samples the exterior heightfield throughout. Under a hill it can
+// put both feet on the roof. Reject the mark and keep the in-place swap.
+function boardingGround(terrain: TerrainSample, x: number, y: number, z: number): number {
+  const ground = dryGround(terrain, x, z)
+  const support = terrain.supportBelow?.(x, y, z) ?? ground
+  return Math.abs(ground - support) <= .5 && Math.abs(y - ground) <= 2 ? ground : NaN
+}
+
 /** Invert the same step offset on the return trip. Reject a bank or wet
  * patch before committing either camera or the network to the new pose. */
 export function boardingPosition(pose: PlayerSwapPose, rotation: T.Quaternion, entering: boolean,
@@ -113,15 +121,15 @@ export function boardingPosition(pose: PlayerSwapPose, rotation: T.Quaternion, e
   const origin = new T.Vector3().copy(pose.position)
   const step = new T.Vector3(STEP_X, 0, STEP_Z).applyQuaternion(rotation)
   const target = origin.clone().addScaledVector(step, entering ? -1 : 1)
-  const ground = dryGround(terrain, target.x, target.z)
-  const start = dryGround(terrain, origin.x, origin.z)
+  const ground = boardingGround(terrain, target.x, origin.y, target.z)
+  const start = boardingGround(terrain, origin.x, origin.y, origin.z)
   if (!Number.isFinite(start + ground) || Math.abs(ground - start) > .28) return null
   const truck = entering ? target : origin
   const sole = new T.Vector3()
   let last = entering ? start : ground
   for (const [x, z] of [[-1.36, -.39], [-1.58, -.12]]) {
     sole.set(x, 0, z).applyQuaternion(rotation).add(truck)
-    const floor = dryGround(terrain, sole.x, sole.z)
+    const floor = boardingGround(terrain, sole.x, origin.y, sole.z)
     if (!Number.isFinite(floor) || Math.abs(floor - last) > .18) return null
     last = floor
   }
@@ -140,7 +148,7 @@ export function canTransfer(pose: PlayerSwapPose, vehicle: Vehicle, terrain: Ter
     && Math.hypot(linvel.x, linvel.y, linvel.z) < .16
     && Math.hypot(angvel.x, angvel.y, angvel.z) < .15
     && Number.isFinite(y) && Number.isFinite(w) && 1 - 2 * (x * x + z * z) > .96
-    && Number.isFinite(dryGround(terrain, position.x, position.z))
+    && Math.abs(position.y - vehicle.restHeight() - boardingGround(terrain, position.x, position.y, position.z)) <= .5
 }
 
 /** The cached truck or rider is still owned by the swapper throughout the pose. */
