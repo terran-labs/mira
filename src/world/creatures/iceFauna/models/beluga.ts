@@ -73,7 +73,7 @@ function smile(x: number) {
 
 const chin = -.153, crownX = 1.12
 const lipRadius = (y: number, z: number) => Math.hypot((y-chin)/.024,z/.059)
-const crescent = (z: number) => .011*Math.min(1,(z/.075)**2)
+const crescent = (z: number) => .014*Math.min(1,(z/.07)**2)
 
 function belugaLatitude(angle: number, around: number, x: number, y: number, h: number) {
   if (x <= .81 || x >= 1.75) return angle
@@ -85,28 +85,34 @@ function belugaLatitude(angle: number, around: number, x: number, y: number, h: 
   const n = Math.max(2,Math.round(.1*around))
   const crown = i <= n ? i*.26/n : .26+(Math.PI-.26)*(i-n)/(last-n)
   const t = a+(crown-a)*smooth(x,.81,1.08)
-  if (x <= 1.16) return sign*t
+  if (x <= 1.04) return sign*t
   const lip = Math.round(.32*around)
   const jaw = Math.acos(signed((smile(x)-y)/h))
-  let theta = i < lip ? jaw*i/lip : jaw+(Math.PI-jaw)*(i-lip)/(last-lip)
-  if (around >= 20) {
-    const upper = jaw-Math.min(.026/h,.22*jaw)
-    const lower = jaw+Math.min(.03/h,.42*(Math.PI-jaw))
-    if (i < lip) theta = upper*i/(lip-1)
-    if (i > lip) theta = lower+(Math.PI-lower)*(i-lip-1)/(last-lip-1)
-    if (i < lip && x < 1.51) {
-      const pupil = lip-2, centre = Math.acos(signed((eyeY-y)/h))
-      const arc = i < pupil ? (centre-.031/h)*i/(pupil-1) : i === pupil ? centre : centre+.029/h
-      theta += (arc-theta)*(1-smooth(x,1.36,1.51))
-    }
+  // Keep the cheek round. On coarse rings the upper lip's neighbour
+  // also holds the eye, leaving four full spans for the forehead.
+  const fine = around >= 24
+  const upper = jaw-Math.min((fine ? .026 : .044)/h,.23*jaw)
+  const lower = jaw+Math.min((fine ? .03 : .047)/h,.43*(Math.PI-jaw))
+  let theta = i < lip ? upper*i/(lip-1) : i === lip ? jaw
+    : lower+(Math.PI-lower)*(i-lip-1)/(last-lip-1)
+  if (i < lip && x < 1.51) {
+    const centre = Math.acos(signed((eyeY-y)/h))
+    const pupil = lip-2
+    const arc = !fine ? centre*i/(lip-1) : i < pupil ? (centre-.031/h)*i/(pupil-1)
+      : i === pupil ? centre : centre+.029/h
+    theta += (arc-theta)*(1-smooth(x,1.36,1.51))
   }
   theta += (a-theta)*smooth(x,1.615,1.75)
-  return sign*(t+(theta-t)*smooth(x,1.16,1.29))
+  return sign*(t+(theta-t)*smooth(x,i <= n ? 1.16 : 1.04,1.29))
 }
 
 function belugaContour(p: Vector3, top: number, side: number) {
   const { x, y, z } = p
-  if (x < 1.33) sculptCheek(p,top,side)
+  if (x < 1.08) sculptCheek(p,top,side)
+  if (x > 1.16 && x < 1.42) {
+    const r = Math.hypot((x-eyeX)/.08,(y-eyeY)/.061)
+    p.z += side*.007*(1-smooth(r,.28,1.5))
+  }
   if (y > .24 && x > .99 && x < 1.224) {
     const u = x-crownX
     const local = (1-smooth(Math.abs(u),.032,.09))*(1-smooth(Math.abs(z),.059,.116))
@@ -280,7 +286,7 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
     flex:melon && [
       {bone:vent,weight:(x,y,z)=>.94*smooth(y,.27,.32)*(1-smooth(Math.abs(x-crownX),.038,.083))
         *(1-smooth(Math.abs(z),.047,.126))},
-      {bone:lips,weight:(x,y,z)=>.97*smooth(x,1.6,1.766)*(1-smooth(lipRadius(y,z),1,3.45))},
+      {bone:lips,weight:(x,y,z)=>smooth(x,1.6,1.766)*(1-smooth(lipRadius(y,z),1.3,3.6))},
       {bone:melon,weight:(x,y)=>smooth(x,1.18,1.398)*smooth(y,.015,.273)},
     ],
   })
@@ -294,7 +300,7 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
   const [,centre,radius,width] = face[2]
   const height = centre-eyeY
   const cheek = width*Math.sqrt(1-(height/radius)**2)
-  for (const s of sides) glass.oval([0,0,s*(cheek+.006)],[.037,.025,.016],0x15212a,0,12)
+  for (const s of sides) glass.oval([0,0,s*(cheek+(tusk ? .006 : .001))],[.037,.025,.016],0x15212a,0,12)
   // The dark, wet middle sits below a pale upper fold. The far side
   // of this lens is buried so it vanishes into the cheek on a blink.
   const iris = color(0x694d37)
