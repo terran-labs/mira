@@ -53,6 +53,7 @@ import {
   cyberHullPoints, cyberShapeFor, levelRun, type CyberShape,
 } from './shape'
 import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
+import { mountSkin } from '../skins/mountSkin'
 import type { CyberSkin } from './CyberSkin'
 
 function cyberAxlePair(axle: number, front: boolean, steerShare = 1): [WheelSpec, WheelSpec] {
@@ -499,12 +500,10 @@ export class Cyber extends Vehicle {
   get currentSkin(): CyberSkin | null { return this.skin }
   /** True once the real sculpted skin is mounted. */
   get bodyReady(): boolean { return this.skinReady }
-  /** Wait for the real skin to finish attaching (for covered warm-up draws). */
-  async waitForCoveredBody(): Promise<boolean> {
-    const skin = this.skin
-    if (!skin || this.disposed) return false
-    try { await skin.ready } catch { return false }
-    return !this.disposed && this.skin === skin && this.skinReady
+  private readonly mounting?: ReturnType<typeof mountSkin>
+  override get mountsUnseen(): boolean { return !!this.mounting }
+  override async waitForCoveredBody(): Promise<boolean> {
+    return !!(await this.mounting?.ready) && !this.disposed
   }
 
   /** Expose hidden mechanisms (thruster plumes, solar tonneau) for covered shader warm-up. */
@@ -682,7 +681,16 @@ export class Cyber extends Vehicle {
     this.fbBody = new THREE.MeshBasicMaterial()
     this.buildFallback()
     this.object.add(this.fallback)
-    if (skinFactory) this.attachSkin(skinFactory)
+    if (skinFactory) this.mounting = mountSkin(this.object, skinFactory, skin => {
+      this.skin = skin as CyberSkin | null
+    }, skin => {
+      skin.setTyreScale?.(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
+      this.applyColors()
+      this.placeWheels(1, undefined, this.skin)
+      this.skinReady = true
+      this.showBody()
+      this.object.userData.ridePartsVersion = ((this.object.userData.ridePartsVersion as number) || 0) + 1
+    })
     this.placeWheels(1)
   }
 
@@ -716,33 +724,6 @@ export class Cyber extends Vehicle {
       this.fbWheels.push(g)
       this.fbSpinners.push(spinner)
     }
-  }
-
-  private attachSkin(skinFactory: SkinFactory): void {
-    const skin = skinFactory() as CyberSkin
-    this.skin = skin
-    // Mount synchronously so CyberSkin.registerDetail() walks parent up to Vehicle before ready resolves.
-    this.object.add(skin.object)
-    skin.setTyreScale?.(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
-    this.applyColors()
-    skin.ready.then(() => {
-      if (this.disposed || this.skin !== skin) {
-        skin.object.removeFromParent()
-        skin.dispose()
-        return
-      }
-      this.skinReady = true
-      this.showBody()
-      if (skin.ownLamps) this.object.userData.ownLamps = true
-      skin.setTyreScale?.(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
-      this.applyColors()
-      this.placeWheels(1)
-      this.object.userData.ridePartsVersion = ((this.object.userData.ridePartsVersion as number) || 0) + 1
-    }).catch(() => {
-      if (this.skin === skin) this.skin = null
-      skin.object.removeFromParent()
-      skin.dispose()
-    })
   }
 
   private showBody(): void {
@@ -1521,11 +1502,10 @@ export class Cyber extends Vehicle {
   }
 
   /** Place each drawn wheel or track pod at its blended suspension pose, optionally seated on drawn ground. */
-  private placeWheels(alpha: number, support?: WheelRenderSupport): void {
+  private placeWheels(alpha: number, support?: WheelRenderSupport, skin = this.skinReady ? this.skin : null): void {
     const hubX = this.hubX
     const bumpY = this.bumpY
     const minY = bumpY - this.build.travel - this.build.droop
-    const skin = this.skinReady ? this.skin : null
     if (skin) skin.setSuspensionRestY(this.build.restHubY - this.lift)
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i]
@@ -1680,6 +1660,7 @@ export class Cyber extends Vehicle {
 
   override dispose(): void {
     this.disposed = true
+    this.mounting?.cancel()
     this.rays.dispose()
     this.shapes.dispose()
     this.skin?.dispose()
