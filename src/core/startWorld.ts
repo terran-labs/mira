@@ -13,6 +13,7 @@
 import { params, worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed, worldLinkIsNewer } from '../world/planets'
+import { directMeet } from '../world/meetLinks'
 import { noteNewerWorld } from './newerLink'
 import { linkSeed, prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
@@ -71,6 +72,7 @@ export function applyStartWorld(
   // ?world=... opens a shared world exactly; ?planet=alpine picks a kind (with ?seed= or a
   // fresh seed). Both go through the parameter registry, so the room shares them.
   const shared = query.get('world')
+  const direct = directMeet(query)
   const roomRecipe = publicRecipeOf(query.get('room'))
   const created = createdPublicRoom(query.get('room'))
   const asked = roomFromQuery(query)
@@ -85,6 +87,10 @@ export function applyStartWorld(
   if (linkedPreviewValues || namedAlpine) { /* The world link is applied above. A named selection waits for resume. */ }
   else if (created && publicWorld) {
     applyPlanet(created.recipeId, publicWorld.seed, { nameSeed: publicWorld.nameSeed, source: 'preset' })
+  }
+  else if (direct) {
+    // No explicit seed in the URL. It would make EntryWorld open a private parallel room.
+    applyPlanet(direct.planet, canonicalSeed(direct.planet), { nameSeed: canonicalNameSeed(direct.planet), source: 'preset' })
   }
   else if (ordinaryAlpine && parsedSeed === null) {
     applyPlanet('alpine', canonicalSeed('alpine'), { nameSeed: canonicalNameSeed('alpine'), source: 'preset' })
@@ -104,7 +110,8 @@ export function applyStartWorld(
   }
   // A reload keeps the world it was on: the session in this tab outranks the fresh draw.
   // In a named room the planet is a proposal. The same room can already hold a different planet.
-  const resumeQuery = namedAlpine ? new URLSearchParams(query) : query
+  const resumeQuery = namedAlpine || direct ? new URLSearchParams(query) : query
+  if (direct) resumeQuery.set('planet', direct.planet)
   if (namedAlpine) resumeQuery.delete('planet')
   const saved = prepareResume(resumeQuery, storage)
   if (saved?.wasHost && (namedAlpine || source === 'fresh')) {
