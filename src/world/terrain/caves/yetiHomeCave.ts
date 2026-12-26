@@ -337,7 +337,6 @@ function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCave
   const rise = floorAt(c, 0) + FLOOR_LIFT - bottom
   // Walkers and lanterns also follow an approach that needs no fill.
   home.snowApproach = { startS, startT, halfWidth }
-  if (!(rise > 2.5)) return
 
   const { resolution: n, cell, heights, roadDist } = data
   const half = data.size / 2
@@ -347,18 +346,18 @@ function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCave
     for (let i = lo(foot.x, c.x); i <= hi(foot.x, c.x); i++) {
       const k = j * n + i
       toLocal(c, i * cell - half, j * cell - half, p)
-      if (p.s < startS || p.s > 0 || roadDist[k] <= 10) continue
-      const u = 1 - p.s / startS
-      // Round the last ten metres into the sill. A straight grade meets
-      // the steeper natural slope just below the opening and launches cars.
-      const crest = 10, run = Math.max(0, -p.s - cell)
+      if (p.s < startS - cell * 2 || p.s > 0 || roadDist[k] <= 10) continue
+      const crest = 6
+      const run = Math.max(0, -p.s - cell)
       const drop = run < crest ? run * run / (2 * crest) : run - crest / 2
       const fill = bottom + rise * (1 - drop / (-startS - cell - crest / 2)) - heights[k]
-      if (fill <= 0) continue
-      const offset = Math.abs(p.t - startT * (1 - u))
-      // Spread deep drifts farther into the hillside and keep the old road level.
-      const bank = Math.min(18, 6 + 3 * fill)
-      heights[k] += fill * (1 - smoothstep(halfWidth, halfWidth + bank, offset)) * smoothstep(10, 15, roadDist[k])
+      // Cut bumps as well as filling dips along the track. Blend into
+      // the foot and leave the hillside intact over the carved opening.
+      const footBlend = smoothstep(startS - 2 * cell, startS, p.s)
+      const cut = fill < 0 ? smoothstep(0, cell, -p.s) : 1
+      const offset = Math.abs(p.t - startT * p.s / startS)
+      const bank = Math.min(18, 6 + 3 * Math.abs(fill))
+      heights[k] += fill * cut * footBlend * (1 - smoothstep(halfWidth, halfWidth + bank, offset)) * smoothstep(10, 15, roadDist[k])
     }
   }
 }

@@ -202,6 +202,13 @@ function snowSurvey(seed: number, size: number, world: CreatureWorld) {
   return { snowy, covered }
 }
 
+/** Keep the sill out of the driver's 30 degree arrival fan. */
+function facesMouth(cave: { x: number; z: number } | undefined, x: number, z: number, size: number, ax: number, az: number) {
+  if (!cave) return false
+  const dx = nearestImage(cave.x, x, size) - x, dz = nearestImage(cave.z, z, size) - z
+  return dx * ax + dz * az >= Math.sqrt(.75 * (dx * dx + dz * dz))
+}
+
 function byMouth(cave: { x: number; z: number }, x: number, z: number, size: number) {
   const distance = Math.hypot(x - nearestImage(cave.x, x, size), z - nearestImage(cave.z, z, size))
   return distance >= 40 - 1e-8 && distance <= 60 + 1e-8
@@ -251,7 +258,7 @@ export function* gatheringSiteSteps(seed: number, home: ResidentHome | undefined
           const front = Math.sqrt(1 - side * side)
           const fx = front * ox + side * oz, fz = front * oz - side * ox
           const parking = { x: x + PARK * fx, z: z + PARK * fz }
-          if (!openApproach(world, x, z, fx, fz) || !missesRound(round, x, z, fx, fz)) continue
+          if (facesMouth(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz) || !missesRound(round, x, z, fx, fz)) continue
           const seats = circle(home, world, x, z, fx, fz)
           if (!seats) continue
           const stopOrder = stops.map((st, si) => {
@@ -297,7 +304,7 @@ export function* gatheringSiteSteps(seed: number, home: ResidentHome | undefined
         yield
         const front = side === 0 ? 1 : .8
         const fx = front * ax + side * az, fz = front * az - side * ax
-        if (!openApproach(world, x, z, fx, fz) || !missesRound(round, x, z, fx, fz)) continue
+        if (facesMouth(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz) || !missesRound(round, x, z, fx, fz)) continue
         const seats = circle(home, world, x, z, fx, fz)
         if (!seats) continue
         const parking = { x: x + PARK * fx, z: z + PARK * fz }
@@ -365,7 +372,7 @@ export function* nearbySiteSteps(seed: number, home: ResidentHome, survey: Creat
       for (const [front, side] of turns) {
         yield
         const fx = front * ax + side * az, fz = front * az - side * ax
-        if (!openApproach(world, x, z, fx, fz)) continue
+        if (facesMouth(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz)) continue
         const seats = circle(home, world, x, z, fx, fz)
         if (!seats) continue
         const site: YetiGathering = { seed, phase, stop, seats, approach: { x: fx, z: fz },
