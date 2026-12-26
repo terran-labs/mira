@@ -41,6 +41,7 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { curveFactor } from '../../world/curve'
 import { hazeNow } from '../../world/weather/fog'
+import { cameraInWater } from '../../world/water/daylight'
 import { atmosphereValue } from '../../world/weather/params'
 import type { FogBanksInput } from '../../world/weather/fog'
 import { fogValleyFalloff } from '../../../shared/previewParams'
@@ -57,6 +58,17 @@ import { postFroxelLampGain, postFroxelLampForward } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+/**
+ * Smooth underwater suppression for dry-air froxel headlight injection (#1336): 1 when the camera
+ * is in air, easing smoothly to 0 as the camera submerges so dry-air beams above the water never
+ * leak across the waterline or through Snell's window while skipping the 8-lamp loop underwater.
+ */
+export function froxelAirLampShare(camWater: number): number {
+  if (!Number.isFinite(camWater) || camWater <= 0) return 1
+  if (camWater >= 1) return 0
+  return 1 - camWater * camWater * (3 - 2 * camWater)
+}
 
 const LOG_SPAN = Math.log(FROXEL_FAR / FROXEL_NEAR)
 /** Where in a cell the sample is taken, frame after frame: a low-discrepancy walk through its depth. */
@@ -473,7 +485,9 @@ export class FroxelFogNode extends Node {
     if (!renderer) return undefined
     const camera = this.camera, u = this.u
     const { lamps, count } = froxelLampsNow()
-    const gain = Math.max(0, postFroxelLampGain.value)
+    const airLampShare = froxelAirLampShare(cameraInWater.value)
+    const activeLampCount = airLampShare > 1e-4 ? count : 0
+    const gain = Math.max(0, postFroxelLampGain.value) * airLampShare
     const air = this.sun ? Math.max(0, atmosphereValue()) : 1
     const covered = !!this.sun?.inputs.covered?.()
     const h = hazeNow(this.hazeState)
@@ -482,9 +496,9 @@ export class FroxelFogNode extends Node {
     const inAir = !this.sun || air > 0
     const scattering = this.sun && air > 0 && (h.density > 0 || this.sun.mist.value > 0 || this.sun.weatherSlope.value > 0 ||
       (banks && banks.detail.value > 0.5 && banks.weights.value.x + banks.weights.value.y + (this.mistMatch ? banks.bridge?.value ?? 0 : 0) > 0))
-    const lit = !!(inAir && (count > 0 && gain > 0 || scattering))
-    this.stats.lamps = count
-    if (count > 0) { const l = lamps[0]; this.stats.first = [l.x, l.y, l.z, l.reach, l.r, l.g, l.b] }
+    const lit = !!(inAir && (activeLampCount > 0 && gain > 0 || scattering))
+    this.stats.lamps = activeLampCount
+    if (activeLampCount > 0) { const l = lamps[0]; this.stats.first = [l.x, l.y, l.z, l.reach, l.r, l.g, l.b] }
     // Nothing shining: no draw. One more frame is drawn after the last lamp goes out, so the history clears.
     if (!lit && (!this.lit || this.sun) && !covered) {
       this.active.value = 0
@@ -499,20 +513,20 @@ export class FroxelFogNode extends Node {
     // and adaptive change blending handle moving lamps cleanly without suspension-pitch strobing.
     if (this.sun && (covered || froxelTurnCut(camera.matrixWorld, this.prevView))) this.valid = false
     for (let i = 0; i < FROXEL_LAMPS; i++) {
-      const l = lamps[i], on = i < count
+      const l = lamps[i], on = i < activeLampCount
       this.lampPlace[i].set(on ? l.x : 0, on ? l.y : 0, on ? l.z : 0, on ? l.reach : 0)
       this.lampAim[i].set(on ? l.dx : 0, on ? l.dy : 0, on ? l.dz : 1, on ? l.slope : 0)
       this.lampLight[i].set(on ? l.r : 0, on ? l.g : 0, on ? l.b : 0, on ? (l.waterY ?? FROXEL_NO_WATER_CEIL) : FROXEL_NO_WATER_CEIL)
     }
-    u.lampCount.value = lit ? count : 0
+    u.lampCount.value = lit ? activeLampCount : 0
     u.gain.value = gain
     u.forward.value = Math.min(0.95, Math.max(0, postFroxelLampForward.value))
     ;(u.projInv.value as Matrix4).copy(camera.projectionMatrixInverse)
     ;(u.camWorld.value as Matrix4).copy(camera.matrixWorld)
     const camPos = (u.camPos.value as Vector3).setFromMatrixPosition(camera.matrixWorld)
     let maxLampDist = 0
-    if (lit && count > 0) {
-      for (let i = 0; i < count && i < FROXEL_LAMPS; i++) {
+    if (lit && activeLampCount > 0) {
+      for (let i = 0; i < activeLampCount && i < FROXEL_LAMPS; i++) {
         const l = lamps[i]
         const d = Math.hypot(l.x - camPos.x, l.y - camPos.y, l.z - camPos.z) + l.reach + 2
         if (d > maxLampDist) maxLampDist = d

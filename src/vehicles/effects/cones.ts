@@ -25,6 +25,7 @@ import { GatedViewportDepthTexture, midPassCopyAllowed, midPassCopyNode } from '
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { defineParam } from '../../../shared/params'
 import { cameraInWaterNode } from '../../world/water/daylight'
+import { waterFieldParams } from '../../world/water/localSurface'
 import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
@@ -114,6 +115,66 @@ export const CONE_SOFT_DEPTH = 1.5
  * fade against the scene behind (CONE_SOFT_DEPTH) cannot soften a beam's end on it.
  */
 export const CONE_WATERLINE_SOFT = 0.75
+/**
+ * Metres below the water surface over which a submerged beam eases out as it rises toward the
+ * air-water boundary (#1336): symmetric with CONE_WATERLINE_SOFT so wide underwater cones never
+ * slice a hard geometric arc across the rippled surface.
+ */
+export const CONE_UNDERWATER_SURFACE_SOFT = 0.75
+
+/**
+ * Pure CPU mirror of the per-fragment water crossing weights in `buildConeMaterial` (#1336).
+ * Computes the near/far water-half weight (`halfWeight`), medium-ownership fade (`kept`), and
+ * their product (`weight = halfWeight * kept`) for a cone fragment.
+ */
+export function coneWaterCrossingWeights(input: {
+  cameraInWater: number
+  hasWaterSurface: number
+  surfaceOffsetY: number
+  lampWetness: number
+  seaFlag: number
+  waterFieldLive: number
+  inlandGap?: number
+  isFar: boolean
+}): { halfWeight: number; kept: number; weight: number } {
+  const herm = (x: number, lo: number, span: number): number => {
+    const t = Math.min(1, Math.max(0, (x - lo) / span))
+    return t * t * (3 - 2 * t)
+  }
+  const camWater = Math.min(1, Math.max(0, input.cameraInWater))
+  const sideX = Math.min(1, Math.max(0, input.hasWaterSurface))
+  const sideY = input.surfaceOffsetY
+  const wet = Math.min(1, Math.max(0, input.lampWetness))
+  const sea = Math.min(1, Math.max(0, input.seaFlag))
+  const fieldLive = Math.min(1, Math.max(0, input.waterFieldLive))
+  const below = sideY < SIDE_BAND ? (sideY > -SIDE_BAND ? 1 - herm(sideY, -SIDE_BAND, 2 * SIDE_BAND) : 1) : 0
+  const inWater = below * sideX
+  const beyond = inWater + (1 - 2 * inWater) * camWater
+  const halfWeight = input.isFar ? beyond * (1 - camWater) : 1 - beyond
+  const hasWaterClip = sideX * Math.max(sea, fieldLive)
+  let airKept = 1
+  if (hasWaterClip > 0.001) {
+    const airSide = sideY > 0 ? (sideY < CONE_WATERLINE_SOFT ? herm(sideY, 0, CONE_WATERLINE_SOFT) : 1) : 0
+    airKept = 1 + (airSide - 1) * hasWaterClip
+  }
+  let waterKept = 0
+  if (wet > 0.001) {
+    if (sideX > 0.001) {
+      const underDepth = -sideY
+      if (underDepth > 0) {
+        waterKept = (underDepth < CONE_UNDERWATER_SURFACE_SOFT ? herm(underDepth, 0, CONE_UNDERWATER_SURFACE_SOFT) : 1) * sideX
+      }
+    } else if (fieldLive < 0.5 && sea < 0.5) {
+      waterKept = 1
+    }
+  }
+  let kept = airKept + (waterKept - airKept) * wet
+  const inlandGap = input.inlandGap ?? 1e9
+  if (inlandGap < CONE_UNDERWATER_SURFACE_SOFT) {
+    kept = inlandGap > 0 ? kept * herm(inlandGap, 0, CONE_UNDERWATER_SURFACE_SOFT) : 0
+  }
+  return { halfWeight, kept, weight: halfWeight * kept }
+}
 /** Most cones drawn (two per vehicle). */
 export const MAX_CONES = 128
 
@@ -257,7 +318,7 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
         const fall = pow(float(1).sub(along), float(2.6)).mul(rootFade)
         const rf = rim.mul(fall).toVar()
         If(rf.greaterThan(0.0001), () => {
-          // The sea surface here: whether one is live, and how far above it this fragment is.
+          // The water surface here: whether one is live, and how far above it this fragment is.
           const side = surfaceOffsetNode(positionWorld, haze.sea).toVar() as N
           const below = float(0).toVar()
           // >98% of beam pixels lie outside the narrow [-SIDE_BAND, +SIDE_BAND] band: skip Hermite.
@@ -268,18 +329,28 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
               below.assign(1)
             })
           })
-          // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
-          const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
-          // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
+          // Fragment water membership: 1 strictly below a live water surface, 0 everywhere in air
+          // (including over dry shores and above maxWater + swellMargin where side.x == 0, #1336).
+          const inWater = below.mul(side.x).toVar() as N
+          // The half beyond the surface from the camera: when submerged, every air fragment
+          // (including dry-land and high-altitude beams with side.x == 0) is beyond the surface.
+          const beyond = mix(inWater, float(1).sub(inWater), cameraInWaterNode).toVar() as N
+          // And nothing above the water is drawn for a camera under it: a passing vehicle's beam in
           // the air must not glow through a dark sea. The near half there is the water's own side.
           const halfWeight = mix(float(1).sub(beyond), beyond.mul(float(1).sub(cameraInWaterNode)), isFar).toVar() as N
           // Skip depth copy fetch, fog-bank fetch, and 2x exp on the inactive water half.
           If(halfWeight.greaterThan(0.001), () => {
-            // A beam belongs to its lamp's side of the water (#277): air beam stops at water, underwater stays under.
-            // Skip ownSide Hermite when beam never meets sea (side.x * water.y == 0) or outside [0, CONE_WATERLINE_SOFT].
-            const kept = float(1).toVar()
-            const seaClip = side.x.mul(water.y).toVar()
-            If(seaClip.greaterThan(0.001), () => {
+            // A beam belongs to its lamp's side of the water (#277, #1336):
+            // - Dry-air beams ease out smoothly over CONE_WATERLINE_SOFT above any live water
+            //   surface (sea or inland lake when waterField is live; sea otherwise; dry craters/worlds
+            //   keep side.x == 0 and stay untouched).
+            // - Submerged beams ease out smoothly over CONE_UNDERWATER_SURFACE_SOFT approaching the
+            //   rippled water surface from below and stay strictly 0 wherever side.x == 0 on a
+            //   water world so wide underwater cones never reappear above maxWater + swellMargin
+            //   or over dry shores.
+            const hasWaterClip = side.x.mul(max(water.y, waterFieldParams.x)).toVar()
+            const airKept = float(1).toVar()
+            If(hasWaterClip.greaterThan(0.001), () => {
               const airSide = float(0).toVar()
               If(side.y.greaterThan(0), () => {
                 If(side.y.lessThan(CONE_WATERLINE_SOFT), () => {
@@ -288,12 +359,29 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
                   airSide.assign(1)
                 })
               })
-              kept.assign(mix(float(1), mix(airSide, below, water.x), seaClip))
+              airKept.assign(mix(float(1), airSide, hasWaterClip))
             })
+            const waterKept = float(0).toVar()
+            If(water.x.greaterThan(0.001), () => {
+              If(side.x.greaterThan(0.001), () => {
+                const underDepth = side.y.negate().toVar()
+                If(underDepth.greaterThan(0), () => {
+                  If(underDepth.lessThan(CONE_UNDERWATER_SURFACE_SOFT), () => {
+                    waterKept.assign(hermite(underDepth, 0, 1 / CONE_UNDERWATER_SURFACE_SOFT).mul(side.x))
+                  }).Else(() => {
+                    waterKept.assign(side.x)
+                  })
+                })
+              }).ElseIf(waterFieldParams.x.lessThan(0.5).and(water.y.lessThan(0.5)), () => {
+                // Standalone lab / unit scene without a water split surface: preserve wet cones.
+                waterKept.assign(1)
+              })
+            })
+            const kept = mix(airKept, waterKept, water.x).toVar()
             const inlandGap = water.z.sub(positionWorld.y).toVar()
-            If(inlandGap.lessThan(SIDE_BAND), () => {
+            If(inlandGap.lessThan(CONE_UNDERWATER_SURFACE_SOFT), () => {
               If(inlandGap.greaterThan(0), () => {
-                kept.mulAssign(hermite(inlandGap, 0, 1 / SIDE_BAND))
+                kept.mulAssign(hermite(inlandGap, 0, 1 / CONE_UNDERWATER_SURFACE_SOFT))
               }).Else(() => {
                 kept.assign(0)
               })
@@ -422,7 +510,7 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
     if (lampWater) {
       const sea = water?.[k * 2 + 1] ?? 0
-      const inlandLevel = !sea && depth > 0 && underwaterReachScale.value > 1 ? points[i].matrixWorld.elements[13] + depth : 1e9
+      const inlandLevel = !sea && depth > 0 ? points[i].matrixWorld.elements[13] + depth : 1e9
       const wetRoot = Math.min(CONE_ROOT, rootMetres / length)
       lampWater.setXYZW(index, wet, sea, inlandLevel, T.MathUtils.lerp(CONE_ROOT, wetRoot, wet))
     }
