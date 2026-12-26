@@ -115,13 +115,13 @@ const leafFillU = uniform(leafNightFill.value).setGroup(renderGroup).onRenderUpd
  * 1 on leaves and 0 on wood. `form` is its light and dark places round 1; give 1 for a low plant painted in its ground's
  * colours, which is then held exactly as the ground is. Call it once the material has its lighting.
  */
-export function holdPlantAtNight(material: T.MeshStandardNodeMaterial, leaf: N, form?: N): void {
+export function holdPlantAtNight(material: T.MeshStandardNodeMaterial, leaf: N, form?: N, groundBounce = 0, leafFill: N = leafFillU): void {
   const make = material.setupLightingModel
   material.setupLightingModel = function (this: T.MeshStandardNodeMaterial, ...args) {
     const model = make.apply(this, args), indirect = model.indirect
     model.indirect = function (this: T.PhysicalLightingModel, builder: T.NodeBuilder) {
       indirect.call(this, builder)
-      fillBarkToGround(builder, mix(float(1), leafFillU, float(leaf).clamp(0, 1)), form ?? paintForm())
+      fillBarkToGround(builder, mix(float(1), leafFill, float(leaf).clamp(0, 1)), form ?? paintForm(), groundBounce)
     }
     return model
   }

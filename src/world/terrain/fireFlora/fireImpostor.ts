@@ -232,6 +232,7 @@ export function fireImpostorMaterial(
   views: 2 | 3 = 3,
   keep?: THREE.Node<'bool'>,
   own?: (lights: THREE.Node<'float'>, colour: THREE.Node<'vec3'>, leaf: THREE.Node<'float'>, variant: THREE.Node<'float'>) => THREE.Node<'vec3'>,
+  night?: { bounce?: number; leafFill?: number },
 ): THREE.MeshStandardNodeMaterial {
   const n = IMPOSTOR_GRID
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide })
@@ -357,7 +358,13 @@ export function fireImpostorMaterial(
   if (own) {
     material.emissiveNode = own(normalTex.a, albedo, normalTex.z, tinted.y)
     useLeafLighting(material, normalTex.z)
-    holdPlantAtNight(material, normalTex.z)
+    holdPlantAtNight(
+      material,
+      normalTex.z,
+      undefined,
+      night?.bounce ?? 0,
+      night?.leafFill !== undefined ? float(night.leafFill) : undefined,
+    )
   }
   return material
 }

@@ -1,6 +1,6 @@
 import { timberSite, timberOf, growTimber } from '../timber'
 import * as T from 'three/webgpu'
-import { attribute, normalView, positionGeometry, smoothstep, vec3 } from 'three/tsl'
+import { attribute, positionGeometry, smoothstep } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
@@ -23,7 +23,6 @@ import { bakeFireImpostors, fireImpostorMaterial } from './fireImpostor'
 import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
-import { outdoorMinimum } from '../alpineCliffs/surface'
 import { firePlantAboveSea, fireSites } from './layout'
 import { grow, species, type Level } from './plants'
 import { atlas, bakedLights, FIRE_FLORA_NIGHT_BOUNCE, fireSurface } from './surface'
@@ -171,19 +170,17 @@ export function createFireFlora(
   shares.setUsage(T.StreamDrawUsage)
   const far = { value: 0 }
   // Classify each root once on the CPU: a tree is a mesh, an impostor, or both while one hands
-  // over to the other, and then each pixel belongs to one of the two.
+  // over to the other, and then each pixel belongs to one of the two. Keep a single night floor
+  // fill inside `holdPlantAtNight` matching near meshes (0.55 warm ground bounce, 0.8 leaf fill,
+  // #1015 + #1317) rather than stacking an unconditional emissive floor on top.
   const farMaterial = fireImpostorMaterial(
     baked,
     { near: { value: 0 }, band: { value: 1 }, worldSize: { value: size }, far },
     mobile ? 2 : 3,
     lodDitherKeep(attribute<'float'>('lodFade', 'float')),
     surface.flatLight,
+    { bounce: FIRE_FLORA_NIGHT_BOUNCE, leafFill: 0.8 },
   )
-  // Align distant Fire canopy impostors with the same Fire night floor and warm ground bounce
-  // as nearby Fire meshes so trees do not drop to black across the mesh-to-impostor boundary (#1317).
-  farMaterial.userData.ownNightMinimum = true
-  const farNightFloor = outdoorMinimum(normalView, farMaterial.colorNode, null, FIRE_FLORA_NIGHT_BOUNCE).floor.mul(0.82)
-  farMaterial.emissiveNode = farMaterial.emissiveNode ? vec3(farMaterial.emissiveNode as never).add(farNightFloor) : farNightFloor
   prepare(farMaterial)
   const impostors = new T.Mesh(farGeometry, farMaterial)
   impostors.name = 'Fire canopy impostors'
