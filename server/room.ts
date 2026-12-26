@@ -70,6 +70,7 @@ import {
   cleanKind,
   cleanVehicleConfig,
   cleanBotKind,
+  shiftBotOverrides,
   cleanZone,
   inZone,
   decodeState,
@@ -900,8 +901,7 @@ export class Room {
         if (!this.locked || player.info.id === this.host) this.resetWorld('host', player.info.id)
         break
       case 'bot':
-        this.onBotKind(player, msg.id, msg.kind)
-        this.onBotBase(player, msg.id, msg.traits)
+        this.onBot(player, msg.id, msg.kind, msg.traits)
         break
       case 'bot-leave':
         this.onBotLeave(player, msg.bot)
@@ -1951,17 +1951,29 @@ export class Room {
   /** Persistent host vehicle overrides per bot id; kept across host changes and hibernation. */
   private readonly botKindOverrides = new Map<number, BotVehicleKind>()
 
-  /** The host says which vehicle a bot is. Guests are told when it changes for a bot they see. */
-  private onBotKind(sender: Player, id: unknown, kind: unknown): void {
+  /**
+   * The host announces a bot's vehicle kind and personality nature. Updates `botKinds` / `botBase`
+   * and, when a live roster entry already exists at `id`, atomically syncs its effective kind,
+   * traits, and nature in a single `profile` broadcast (so shifted slots after an eject converge
+   * cleanly without intermediate mismatched profiles, #976).
+   */
+  private onBot(sender: Player, id: unknown, kind: unknown, rawTraits: unknown): void {
     if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS) return
     const clean = cleanKind(kind)
-    if (!clean || clean === 'rey' || this.botKinds.get(id) === clean) return
-    this.botKinds.set(id, clean)
-    const effective = this.botKindOverrides.get(id) ?? clean
+    if (clean && clean !== 'rey') this.botKinds.set(id, clean)
+    if (rawTraits && typeof rawTraits === 'object' && !Array.isArray(rawTraits)) this.botBase.set(id, cleanTraits(rawTraits))
     const bot = this.bots.get(id)
-    if (!bot || bot.info.kind === effective) return
-    bot.info.kind = effective
-    this.broadcast({ type: 'profile', player: bot.info })
+    if (!bot) return
+    let changed = false
+    const effectiveKind = this.botKindOverrides.get(id) ?? this.botKinds.get(id) ?? 'buggy'
+    if (bot.info.kind !== effectiveKind) { bot.info.kind = effectiveKind; changed = true }
+    const { traits: next, nature } = this.effectiveTraits(id)
+    if (JSON.stringify([next, nature]) !== JSON.stringify([bot.info.traits, bot.info.nature])) {
+      if (next) bot.info.traits = next; else delete bot.info.traits
+      if (nature) bot.info.nature = nature; else delete bot.info.nature
+      changed = true
+    }
+    if (changed) this.broadcast({ type: 'profile', player: bot.info })
   }
 
   /**
@@ -3074,14 +3086,18 @@ export class Room {
     this.noteCreator('eject', actor)
     if (target.info.bot) {
       // A bot: gone from the room, one fewer asked for (so the host does not refill it), and the
-      // host's simulation drops that very bot when it sees the event (src/net/index.ts).
+      // host's simulation drops that very bot when it sees the event (src/net/index.ts). Every
+      // later bot shifts down one wire id, so shift the override/kind/base tables in step now;
+      // leave live higher-id entries in `this.bots` untouched until the host's next `sendBots()`
+      // drops the vacated top slot and re-announces the shifted slots atomically (#976).
       const botId = target.info.id
-      this.botTraits.delete(botId)
-      this.botKindOverrides.delete(botId)
-      this.botBase.delete(botId)
+      shiftBotOverrides(this.botTraits, botId)
+      shiftBotOverrides(this.botKindOverrides, botId)
+      shiftBotOverrides(this.botBase, botId)
+      shiftBotOverrides(this.botKinds, botId)
       this.broadcastGame('eject', actor.info.id, botId)
       const gone = this.bots.get(botId)
-      if (gone) { this.removeBot(botId, gone); this.botKinds.delete(botId) }
+      if (gone) this.removeBot(botId, gone)
       const count = this.values.get('bots.count')
       if (typeof count === 'number' && count > 0) { this.storeParam('bots.count', count - 1); this.broadcast({ type: 'param', id: 'bots.count', value: count - 1, from: actor.info.id }) }
       this.persist()
@@ -3183,11 +3199,6 @@ export class Room {
 
   /** The host's own values for a bot's personality, as it announces the bot (each 0..1). */
   private readonly botBase = new Map<number, BotTraits>()
-  private onBotBase(sender: Player, id: unknown, raw: unknown): void {
-    if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS || !raw || typeof raw !== 'object') return
-    this.botBase.set(id, cleanTraits(raw))
-    this.refreshBotTraits(id)
-  }
   private effectiveTraits(id: number): { traits?: BotTraits; nature?: BotTraits } {
     const nature = this.botBase.get(id), t = { ...nature, ...this.botTraits.get(id) }
     return { ...(Object.keys(t).length ? { traits: t } : {}), ...(nature && Object.keys(nature).length ? { nature } : {}) }
