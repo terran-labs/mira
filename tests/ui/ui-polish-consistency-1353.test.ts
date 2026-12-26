@@ -228,4 +228,22 @@ describe('#1353 Holodeck default Glass Style and lobby hover/press parity', () =
     expect(resIdx).toBeGreaterThan(-1)
     expect(capIdx).toBeGreaterThan(resIdx)
   })
+
+  it('wraps adjacent segmented radio groups in a shared outer highlight track with bolder inner active highlight', () => {
+    const cardChrome = readFileSync('src/ui/card-chrome.css', 'utf8')
+    const perfCss = readFileSync('src/ui/performance-panel.css', 'utf8')
+    const haloCss = readFileSync('src/ui/theme-halo.css', 'utf8')
+    const glassCss = readFileSync('src/ui/glass.css', 'utf8')
+    expect(haloCss).toContain('--seg-track-bg:')
+    expect(haloCss).toContain('--seg-active-bg:')
+    expect(glassCss).toContain('--seg-track-bg:')
+    expect(glassCss).toContain('--seg-active-bg:')
+    expect(cardChrome).toMatch(/:is\(\.wi-seg,\s*\.glass-stops\)\s*\{[^}]*border:\s*1px solid var\(--seg-track-border/)
+    expect(cardChrome).toMatch(/:is\(\.wi-seg\s*>\s*button,\s*\.glass-stops\s*>\s*button\):is\(\.is-on[^)]*\)\s*\{[^}]*background:\s*var\(--seg-active-bg/)
+    expect(perfCss).toMatch(/\.performance-cap-seg\s*\{[^}]*border:\s*1px solid var\(--seg-track-border/)
+    expect(perfCss).toMatch(/\.performance-cap-seg\s*>\s*button\.is-on\s*\{[^}]*background:\s*var\(--seg-active-bg/)
+
+    const uiAgents = readFileSync('src/ui/AGENTS.md', 'utf8')
+    expect(uiAgents).toMatch(/shared outer highlight track/i)
+  })
 })

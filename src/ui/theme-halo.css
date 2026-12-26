@@ -30,6 +30,14 @@
   --btn-active-bg: rgb(255 255 255 / .16);
   --btn-active-border: rgb(255 255 255 / .76);
   --btn-active-glow: 0 0 12px rgb(255 255 255 / .18), inset 0 1px 2px rgb(0 0 0 / .2);
+  /* Unified segmented radio track tokens (global UX rule #1353): shared outer highlight region
+     encompassing all adjacent options, with a bolder inner highlight on the selected option. */
+  --seg-track-bg: rgb(255 255 255 / .045);
+  --seg-track-border: rgb(232 232 232 / .24);
+  --seg-track-shadow: inset 0 1px 2px rgb(0 0 0 / .24);
+  --seg-active-bg: rgb(255 255 255 / .18);
+  --seg-active-border: rgb(255 255 255 / .68);
+  --seg-active-shadow: inset 0 1px 0 rgb(255 255 255 / .24), 0 0 8px rgb(255 255 255 / .12);
   --s3-radius: 16px; --s3-radius-small: 10px; --s3-warn: #ffb08a;
   --halo-r: 16px;
   /* A tight halo on strokes; a dark under-shadow on text. */

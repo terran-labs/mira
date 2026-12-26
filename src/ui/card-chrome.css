@@ -112,29 +112,53 @@ html .mira-shell .world-inspector .wi-row.glass-style-row > small { grid-column:
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.tint-row, html .mira-shell .world-inspector .wi-row.tint-row { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; }
 html .mira-shell .world-inspector .wi-row.tint-row > input[type=range] { width: 100%; min-width: 0; }
 html .mira-shell .world-inspector .wi-row.tint-row > output { min-width: 3.2ch; text-align: right; font-variant-numeric: tabular-nums; }
-/* ---- Segmented choices: one rule for all of them (the owner, 22 November 2026: "make
-   everything consistent") ----
-   Style, Focus display, Reticle, Interface, Units, every other .wi-seg, the vehicle picker and the
-   guide's tabs (updates.css). Content-width pills with no fill and no edge at rest; the pointer's
-   outline and the chosen one's outline are the same and are the only mark (no fill, underline or
-   weight change, so nothing shifts). The keyboard ring is thicker and set off, so focus and
-   chosen read apart. The state stays in aria-pressed, aria-checked or the button's .is-on. */
-html .mira-shell.exploration-ui .world-inspector :is(.wi-seg, .wi-vehicle-picker, .glass-stops) {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; width: auto; margin: 0; padding: 0;
+/* ---- Segmented radio groups (global UX rule #1353): every adjacent radio/segmented option group
+   (.glass-stops, .wi-seg, .performance-cap-seg, .wi-config-picker) renders inside a shared outer
+   highlight track encompassing the full group, with a bolder inner highlight on the selected option. ---- */
+html .mira-shell.exploration-ui .world-inspector :is(.wi-seg, .glass-stops) {
+  display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 2px; width: auto; margin: 0; padding: 3px; box-sizing: border-box;
+  border: 1px solid var(--seg-track-border, var(--s3-line-quiet));
+  border-radius: 20px;
+  background: var(--seg-track-bg, rgb(255 255 255 / .045));
+  box-shadow: var(--seg-track-shadow, inset 0 1px 2px rgb(0 0 0 / .24));
+}
+html .mira-shell.exploration-ui .world-inspector .glass-stops {
+  flex-wrap: nowrap; border-radius: 999px;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-vehicle-picker {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start;
+  gap: 2px 4px; width: auto; margin: 0; padding: 0;
   border: 0; border-radius: 0; background: none; box-shadow: none;
 }
-html .mira-shell.exploration-ui .world-inspector .wi-vehicle-picker { justify-content: flex-start; }
-html .mira-shell.exploration-ui .world-inspector :is(.wi-seg, .glass-stops) { justify-content: flex-end; }
-/* Preserve 12 px vertical row-gap between wrapped segmented rows (outranking theme-halo.css's
-   gap: 2px 4px) so adjacent 32 px pills + 6 px ::after overhangs keep full 44 px touch targets. */
-html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-seg { row-gap: 12px; }
-html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button, .wi-vehicle-option, .glass-stops > button) {
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-seg { row-gap: 6px; }
+html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button, .glass-stops > button) {
+  position: relative; flex: 0 0 auto; box-sizing: border-box; min-width: 0; width: auto; height: 28px; min-height: 28px; margin: 0; padding: 0 11px;
+  font: 400 12.5px/1 system-ui, sans-serif; letter-spacing: .02em; color: var(--s3-soft); text-decoration: none; white-space: nowrap;
+  background: transparent; box-shadow: none; border: 1px solid transparent; border-radius: 999px;
+  outline: 1px solid transparent; outline-offset: -1px;
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle-option {
   position: relative; flex: 0 0 auto; box-sizing: border-box; min-width: 0; width: auto; height: 32px; min-height: 32px; margin: 0; padding: 0 12px;
   font: 400 13px/1 system-ui, sans-serif; letter-spacing: .02em; color: var(--s3-ink); text-decoration: none; white-space: nowrap;
-  background: transparent; box-shadow: none; border: 0; border-radius: var(--glass-control-radius, 24px);
+  background: transparent; box-shadow: none; border: 0; border-radius: 999px;
   outline: 1px solid transparent; outline-offset: -1px; transition: outline-color .18s;
 }
-html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button, .wi-vehicle-option, .glass-stops > button):is(:hover, .is-on, [aria-checked="true"], [aria-pressed="true"]) {
+html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button, .glass-stops > button):hover:not(.is-on, [aria-checked="true"], [aria-pressed="true"], :disabled, [aria-disabled="true"]) {
+  color: #fff; background: var(--btn-hover-bg, rgb(255 255 255 / .09)); border-color: var(--btn-hover-border, rgb(255 255 255 / .42)); box-shadow: var(--btn-hover-glow, none); outline-color: transparent;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button, .glass-stops > button):active:not(:disabled, [aria-disabled="true"]) {
+  transform: scale(.985);
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button, .glass-stops > button):is(.is-on, [aria-checked="true"], [aria-pressed="true"]) {
+  color: #fff; font-weight: 500;
+  background: var(--seg-active-bg, rgb(255 255 255 / .18));
+  border-color: var(--seg-active-border, rgb(255 255 255 / .68));
+  box-shadow: var(--seg-active-shadow, inset 0 1px 0 rgb(255 255 255 / .24));
+  outline-color: transparent; text-shadow: inherit;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle-option:is(:hover, .is-on, [aria-checked="true"], [aria-pressed="true"]) {
   outline: var(--control-hover-outline); outline-offset: -1px; background: transparent; color: var(--s3-ink); font-weight: 400; box-shadow: none; text-shadow: inherit;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button, .wi-vehicle-option, .glass-stops > button):focus-visible { outline: 2px solid white; outline-offset: 2px; }
@@ -166,7 +190,10 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game
   top: 0; bottom: auto; height: 32px; min-height: 32px;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg {
-  flex: 1 0 100%; width: 100%; margin-left: 0; display: flex; flex-wrap: nowrap; gap: 6px;
+  flex: 1 0 100%; width: 100%; margin-left: 0; display: flex; flex-wrap: nowrap; gap: 4px; padding: 3px;
+  border: 1px solid var(--seg-track-border, var(--s3-line-quiet)); border-radius: 999px;
+  background: var(--seg-track-bg, rgb(255 255 255 / .045));
+  box-shadow: var(--seg-track-shadow, inset 0 1px 2px rgb(0 0 0 / .24));
   justify-content: stretch; container-type: inline-size;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button) {
@@ -207,8 +234,10 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); color: white; font-weight: 500; outline-color: transparent;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker {
-  display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin-top: 8px; padding: 0;
-  border: 0; background: transparent; box-shadow: none;
+  display: flex; flex-wrap: wrap; gap: 4px; width: 100%; margin-top: 8px; padding: 3px; box-sizing: border-box;
+  border: 1px solid var(--seg-track-border, var(--s3-line-quiet)); border-radius: 999px;
+  background: var(--seg-track-bg, rgb(255 255 255 / .045));
+  box-shadow: var(--seg-track-shadow, inset 0 1px 2px rgb(0 0 0 / .24));
 }
 html .mira-shell.exploration-ui .play-help-dialog .wi-config-picker { gap: 8px; margin-top: 10px; }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option {

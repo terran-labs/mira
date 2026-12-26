@@ -297,10 +297,11 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .pe
   align-items: center;
   flex: none;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--s3-line-quiet);
+  padding: 3px;
+  border: 1px solid var(--seg-track-border, var(--s3-line-quiet));
   border-radius: 999px;
-  background: rgb(255 255 255 / .03);
+  background: var(--seg-track-bg, rgb(255 255 255 / .045));
+  box-shadow: var(--seg-track-shadow, inset 0 1px 2px rgb(0 0 0 / .24));
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-cap-seg > button {
   position: relative;
@@ -337,9 +338,9 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .pe
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-cap-seg > button.is-on {
   color: #fff;
-  background: rgb(255 255 255 / .14);
-  border-color: rgb(255 255 255 / .46);
-  box-shadow: 0 0 8px rgb(255 255 255 / .12);
+  background: var(--seg-active-bg, rgb(255 255 255 / .18));
+  border-color: var(--seg-active-border, rgb(255 255 255 / .68));
+  box-shadow: var(--seg-active-shadow, inset 0 1px 0 rgb(255 255 255 / .24));
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-cap-seg > button:focus-visible {
   outline: 2px solid #fff;

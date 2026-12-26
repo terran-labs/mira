@@ -800,3 +800,15 @@ below `Auto resolution` (and below the revealed slider in manual mode).
 **What it changes.** `PerformancePanel.ts` and `performance-panel.css` order the primary Settings
 rows as `Auto quality`, `Auto resolution` (plus conditional `.wi-res-manual`), and `Frame rate cap`
 in both the in-world Settings panel and Lobby Settings Graphics drawer.
+
+## Saturday 26 December, 9:07am Pacific: grouped segmented radio tracks (#1353)
+
+**Decided** by the owner: adjacent radio and segmented selector options across the entire interface
+must display a shared outer highlight region encompassing the full option group, with a bolder inner
+highlight on the selected option so grouped controls read clearly as one selector.
+
+**What it changes.** Shared `--seg-track-*` and `--seg-active-*` tokens in `src/ui/theme-halo.css`
+and `src/ui/glass.css` wrap `.glass-stops` (`Holodeck | Liquid | Flat`), `.performance-cap-seg`
+(`30 | 60 | 90 | Max`), `.wi-seg` (inspector segmented rows, Game mode, Chat tabs), and
+`.wi-config-picker`. Recorded as a permanent UX rule in `src/ui/AGENTS.md` and enforced by
+`tests/ui/ui-polish-consistency-1353.test.ts`.

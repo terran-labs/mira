@@ -604,8 +604,8 @@ export class PerformancePanel {
     range.step = String(percent % step === 0 ? step : 1)
     range.value = String(percent)
     this.resRow.classList.toggle('is-auto', autoOn)
-    this.resAutoSwitch.set(autoOn)
-    this.resManualEl.hidden = autoOn
+    this.resAutoSwitch?.set(autoOn)
+    if (this.resManualEl) this.resManualEl.hidden = autoOn
     this.resValueEl.textContent = `${formatInt(percent)}%`
     this.resolutionReset.set({ changed: state.resolution !== null, defaultText: 'on', name: 'Auto resolution' })
     const [width, height] = renderSize(innerWidth, innerHeight, ratio)

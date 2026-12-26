@@ -485,6 +485,12 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui {
   --btn-active-bg: rgb(152 230 255 / .22);
   --btn-active-border: var(--holo-edge-active);
   --btn-active-glow: 0 0 16px rgb(152 232 255 / .3), inset 0 1px 2px rgb(0 8 18 / .24);
+  --seg-track-bg: rgb(6 13 22 / .52);
+  --seg-track-border: rgb(156 218 242 / .28);
+  --seg-track-shadow: inset 0 1px 2px rgb(0 4 10 / .36), 0 0 10px rgb(120 208 244 / .06);
+  --seg-active-bg: linear-gradient(135deg, rgb(120 214 250 / .26), rgb(128 232 216 / .18));
+  --seg-active-border: rgb(198 242 255 / .84);
+  --seg-active-shadow: 0 0 12px rgb(128 218 252 / .24), inset 0 1px 0 rgb(232 250 255 / .34);
 }
 html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector {
   --s3-ink: #f4f9ff;
@@ -549,25 +555,32 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspect
   backdrop-filter: var(--holo-card-filter, none);
 }
 html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
-:is(.wi-cards > .wi-card:not(.is-open), .rail-command > input, .rail-command > button, .rail-foot > button):not([data-glass-surface="shader"]) {
+:is(.wi-cards > .wi-card:not(.is-open), .rail-foot > button):not([data-glass-surface="shader"]),
+:root[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+.rail-command > :is(input.wi-search, button):not([data-glass-surface="shader"]) {
   background: var(--holo-sheen), var(--holo-surface);
   border: 1px solid var(--holo-edge);
   box-shadow: var(--holo-control-glow);
   -webkit-backdrop-filter: var(--holo-control-filter, none);
   backdrop-filter: var(--holo-control-filter, none);
 }
+:root[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+.rail-command > input.wi-search:hover:not(:focus) {
+  border-color: var(--holo-edge-hover);
+  box-shadow: 0 0 14px rgb(128 218 252 / .18), inset 0 1px 0 rgb(224 246 255 / .24);
+}
 html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 .wi-cards > .wi-card:not(.is-open):hover {
   border-color: var(--holo-edge-hover);
   box-shadow: 0 0 14px rgb(128 218 252 / .18), inset 0 1px 0 rgb(224 246 255 / .24);
 }
-html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+:root[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 .rail-command > button:is(:hover, :focus-visible) {
-  background: linear-gradient(135deg, rgb(120 214 250 / .16), rgb(132 232 218 / .1)), var(--holo-surface);
+  background: linear-gradient(135deg, rgb(120 214 250 / .16), rgb(132 232 218 / .1)), var(--holo-sheen), var(--holo-surface);
   border-color: var(--holo-edge-hover);
   box-shadow: 0 0 14px rgb(130 220 252 / .24), inset 0 1px 0 rgb(230 248 255 / .28);
 }
-html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
+:root[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 .rail-command > button:is(:active, .held):not(:disabled) {
   background: var(--button-held-fill);
   border-color: var(--holo-edge-active);
@@ -603,17 +616,17 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui :is(.world-inspe
 }
 html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector .wi-cards
 :is(.wi-seg > button, .glass-stops > button):is(.is-on, [aria-pressed="true"], [aria-checked="true"]) {
-  background: linear-gradient(135deg, rgb(120 214 250 / .2), rgb(128 232 216 / .13));
-  outline: 1px solid rgb(196 242 255 / .78);
-  outline-offset: -1px;
-  box-shadow: 0 0 10px rgb(128 218 252 / .18), inset 0 1px 0 rgb(232 250 255 / .24);
+  background: var(--seg-active-bg);
+  border-color: var(--seg-active-border);
+  outline: 0;
+  box-shadow: var(--seg-active-shadow);
   color: #fff;
 }
 html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector .wi-cards
 :is(.wi-seg > button, .glass-stops > button):hover:not(.is-on, [aria-pressed="true"], [aria-checked="true"], :disabled) {
   background: var(--btn-hover-bg);
-  outline: 1px solid var(--holo-edge-hover);
-  outline-offset: -1px;
+  border-color: var(--holo-edge-hover);
+  outline: 0;
   box-shadow: var(--btn-hover-glow);
   color: #fff;
 }
