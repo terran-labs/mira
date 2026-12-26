@@ -167,7 +167,8 @@ export function holidaySolidColor(
     const out = baseColor.toVar()
     If(holiday.strength.greaterThan(0.01), () => {
       const hl = holidayLampEval(clock, holiday)
-      const shadedLamp = hl.xyz.mul(hl.w.mul(0.55).add(0.45))
+      // Keep lamp-lens diffuse low so cool night skylight does not chalk out deep red/magenta emissives.
+      const shadedLamp = hl.xyz.mul(hl.w.mul(0.35).add(0.22))
       out.assign(mix(out, shadedLamp, isArchLamp.mul(holiday.strength)))
     })
     return out

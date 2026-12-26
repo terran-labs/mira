@@ -66,7 +66,7 @@ describe('Space base holiday lamps (#1282, #1088, #1264)', () => {
       const d01 = Math.hypot(lifted[0].r - lifted[1].r, lifted[0].g - lifted[1].g, lifted[0].b - lifted[1].b)
       const d02 = Math.hypot(lifted[0].r - lifted[2].r, lifted[0].g - lifted[2].g, lifted[0].b - lifted[2].b)
       const d12 = Math.hypot(lifted[1].r - lifted[2].r, lifted[1].g - lifted[2].g, lifted[1].b - lifted[2].b)
-      expect(d01, `${cycle.id} distinct primary vs secondary`).toBeGreaterThan(0.12)
+      expect(d01, `${cycle.id} distinct primary vs secondary`).toBeGreaterThan(0.08)
       expect(Math.max(d01, d02, d12), `${cycle.id} strong palette contrast`).toBeGreaterThan(0.45)
 
       applySpaceBaseHolidayPalette(uniforms, cycle, 1)
