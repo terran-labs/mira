@@ -99,6 +99,12 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     const { data, sampler } = buildGlacial(seed)
     const cave = findYetiHomeCavern(data)!
     const ramp = cave.yetiSanctuary!.snowApproach!
+    const access = yetiHallAccess(data, sampler)!
+    // Sampling the uncut hillside at the threshold used to drop a walker
+    // several metres in its final five centimetres before the sill.
+    const { x, y, z } = access.sill
+    const before = access.floorAt(x - .05 * cave.dirX, z - .05 * cave.dirZ)
+    expect(Math.abs(before - y)).toBeLessThan(.05)
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     try {
       createTerrainColliders(world, data)
@@ -141,7 +147,7 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     } finally { world.free() }
   })
 
-  it.each([526290, 1, 7, 25, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
+  it.each([526290, 1, 7, 8, 25, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
     const { data, sampler } = buildGlacial(seed)
     const yc = findYetiHomeCavern(data)
     expect(yc, `seed ${seed} upgraded Yeti home cavern`).toBeDefined()
@@ -218,6 +224,12 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
 
     const plans = planResidents(data, sampler, 1)
     expect(plans.gathering).toBeDefined()
+    const { hearth, approach } = plans.gathering!
+    const forward = (x: number, z: number) => (x - hearth.x) * approach.x + (z - hearth.z) * approach.z
+    for (const p of [access.sill, access.lane[0]]) {
+      const across = Math.abs((p.x - hearth.x) * approach.z - (p.z - hearth.z) * approach.x)
+      expect(forward(p.x, p.z)).toBeLessThan(across * Math.sqrt(3))
+    }
     const fromMouth = Math.hypot(plans.gathering!.hearth.x - yc!.x, plans.gathering!.hearth.z - yc!.z)
     expect(fromMouth).toBeGreaterThanOrEqual(40 - 1e-8)
     expect(fromMouth).toBeLessThanOrEqual(60 + 1e-8)

@@ -208,17 +208,19 @@ function snowSurvey(seed: number, size: number, world: CreatureWorld) {
 function facesClimb(cave: CavernPlacement | undefined, x: number, z: number, size: number, ax: number, az: number) {
   if (!cave) return false
   const dx = nearestImage(cave.x, x, size) - x, dz = nearestImage(cave.z, z, size) - z
+  const ahead = dx * ax + dz * az
+  if (ahead <= 0) return false
+  if (ahead >= Math.sqrt(.75 * (dx * dx + dz * dz))) return true
   const bank = cave.yetiSanctuary?.snowApproach
-  if (!bank) return dx * ax + dz * az >= Math.sqrt(.75 * (dx * dx + dz * dz))
+  if (!bank) return false
   const fx = dx + bank.startS * cave.dirX - bank.startT * cave.dirZ
-  const fz = dz + bank.startS * cave.dirX + bank.startT * cave.dirZ
-  const ahead = dx * ax + dz * az, footAhead = fx * ax + fz * az
-  if (Math.max(ahead, footAhead) <= 0) return false
-  // Both ends must clear the same side of the fan, with space for the bank.
-  const cross = (dx * az - dz * ax) * Math.sqrt(.75)
-  const footCross = (fx * az - fz * ax) * Math.sqrt(.75)
-  return Math.min(cross - ahead / 2, footCross - footAhead / 2) < bank.halfWidth &&
-    Math.min(-cross - ahead / 2, -footCross - footAhead / 2) < bank.halfWidth
+  const fz = dz + bank.startS * cave.dirZ + bank.startT * cave.dirX
+  const footAhead = fx * ax + fz * az
+  if (footAhead <= 0) return false
+  // Project the foot onto the inward normal of the nearer boundary ray.
+  const side = Math.sign(dx * az - dz * ax)
+  const clearance = side * (fx * az - fz * ax) * Math.sqrt(.75) - footAhead * .5
+  return clearance < bank.halfWidth + BUGGY
 }
 
 function byMouth(cave: { x: number; z: number }, x: number, z: number, size: number) {
