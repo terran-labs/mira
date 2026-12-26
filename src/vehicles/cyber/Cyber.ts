@@ -1045,7 +1045,7 @@ export class Cyber extends Vehicle {
 
       let side = brushForce(this.windS, i, vS, dt, share, BRUSH)
       let along: number
-      const hold = !freeRoll && (fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED))
+      const hold = this.standHold || (!freeRoll && (fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED)))
       if (this.creep) {
         const diffScale = creepCurvature !== 0
           ? clamp((1 + creepCurvature * lx) * cy + (creepCurvature * -lz) * sy, 0.1, 2.2)
@@ -1115,7 +1115,7 @@ export class Cyber extends Vehicle {
 
     if (grounded > 0) {
       if (serviceBrake) this.motorSpeed = forward * (1 - 0.18 * cyberFrontBrakeBias.value)
-      else if (fullBrake) this.motorSpeed = 0
+      else if (this.standHold || fullBrake) this.motorSpeed = 0
       else if (rawThrottle > DEADZONE) this.motorSpeed = Math.max(0, forward)
       else if (rawThrottle < -DEADZONE) this.motorSpeed = Math.min(0, forward)
       else this.motorSpeed = forward

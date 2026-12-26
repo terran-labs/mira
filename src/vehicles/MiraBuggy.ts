@@ -1088,7 +1088,7 @@ export class MiraBuggy extends Vehicle {
     this.handbrake = i.brakes && humanNextGen && buggyHandbrakeGrip.value > 0 && hasThrottle && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = i.brakes && !this.handbrake && humanNextGen && buggyCreepSpeed.value > 0 && hasThrottle
     this.serviceBrake = i.brakes && humanNextGen && !this.handbrake && !this.creep
-    this.brakes = (i.brakes && !this.handbrake && !this.creep) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
+    this.brakes = (i.brakes && !this.handbrake && !this.creep) || (!buggyNextGen.value && (this.standHold || (buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)))
     this.driftTrial.step(this.chassis === BUGGY_CHASSIS ? 'buggy' : null, this.handbrake, this.serviceBrake, dt)
     this.driftLock = this.driftTrial.lock()
     // Vhicl 266-270.
@@ -2410,7 +2410,7 @@ export class MiraBuggy extends Vehicle {
     }
 
     if (this.drive === 'hold') {
-      this.motorSpeed = moveToward(this.motorSpeed, 0, HOLD_DECEL * dt)
+      this.motorSpeed = this.standHold ? 0 : moveToward(this.motorSpeed, 0, HOLD_DECEL * dt)
     } else if (this.drive === 'regen') {
       const brakeG = Math.max(buggyRegen.value, this.chassis.reverseBrakeG ?? 0)
       const decel = brakeG * 9.81 * Math.abs(y)
@@ -2434,7 +2434,7 @@ export class MiraBuggy extends Vehicle {
 
   /** Which drivetrain state throttle `y` asks for at forward speed `vf` (see drivetrain()). */
   private driveMode(y: number, vf: number): MiraBuggy['drive'] {
-    if (this.brakes) return 'hold'
+    if (this.brakes || this.standHold) return 'hold'
     if (Math.abs(y) <= THROTTLE_DEADZONE) {
       return !this.freeRoll && buggyIdleHold.value && Math.abs(vf) < HOLD_SPEED && this.wheelsGrounded > 0 ? 'hold' : 'coast'
     }
