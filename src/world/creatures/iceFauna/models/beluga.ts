@@ -313,10 +313,10 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
       const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
       const s = Math.sign(z), slope = height*cheek/(radius**2-height**2)
       const r = Math.hypot(x/.037,y/.025)
-      const lid = smooth(r,.73,1)
-      const shade = iris.clone().multiplyScalar((tusk ? 1 : .62)*(.15+.66*smooth(r,.28,.61)))
-      shade.lerp(tusk ? pewter : shadow,lid*(.44+.37*smooth(y,0,.021)))
-      const glint = tusk ? Math.hypot(x-.009,y-.009) : Math.hypot(x-.024,y-.009)
+      const lid = tusk ? smooth(r,.73,1) : smooth(r,.82,1)
+      const shade = iris.clone().multiplyScalar((tusk ? 1 : .28)*(.15+.66*smooth(r,.28,.61)))
+      shade.lerp(pewter,lid*(.44+.37*smooth(y,0,.021)))
+      const glint = tusk ? Math.hypot(x-.009,y-.009) : Math.hypot(x-.013,y-.011)
       shade.lerp(cream,.92*(1-smooth(glint,.002,tusk ? .009 : .012)))
       color.setXYZ(i,shade.r,shade.g,shade.b)
       position.setZ(i,z+s*(-.2*x+slope*y))
@@ -365,7 +365,7 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
       const blink = unit(p.blink)
       // From the bank the driver sees the eyes almost edge on.
       const facing = tusk ? 0 : smooth(down, .7, 1)
-      eyes.scale.set((1+.19*facing)*(1-.1*blink),(1+.25*facing)*(1-.94*blink),(1+.027*facing)*(1-.032*blink))
+      eyes.scale.set((1+.59*facing)*(1-.1*blink),(1+.66*facing)*(1-.94*blink),(1+.032*facing)*(1-.032*blink))
       // Lead the turn with the eyes. The two pupils slide opposite ways
       // along the cheeks and settle as the nose catches up.
       const glance = signed(p.headYaw/limit)

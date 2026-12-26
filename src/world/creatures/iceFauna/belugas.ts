@@ -30,10 +30,10 @@ export const RING_TIMES = [12, 14.25] as const
 export const BELUGA_RADIUS = 17
 const R = BELUGA_RADIUS, ROOM = R + 3, DEPTH = 3.55
 // The spyhop and the slope check use the same vertical travel.
-const WAIT_DEPTH = 2.24, STAND = -.65
-// At the root the trailing belly reaches .82 m below the pivot. The
-// deepest part is farther seaward, checked separately under the stock.
-const CHEST_WATER = .89 - STAND
+const WAIT_DEPTH = 2.24, STAND = -.61
+// Allow .82 m for the belly and .11 m as the tail swings across
+// the slope to present a cheek. Check under the stock separately.
+const CHEST_WATER = .93 - STAND
 export const BELUGA_BLOW = 1.2
 // Equal steps along the four sides of a square. Normalising these
 // headings leaves only a few metres between candidates in a small basin.
@@ -245,22 +245,25 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
   const rest = 2.05 + .4*Math.sin(phase*2 + m)
   const depth = rest + (WAIT_DEPTH - rest)*bank - .94*noise*rise
   b.y = sea - (depth + (2.95 - depth)*duck - (depth - .18)*breath - (depth + STAND)*show)
-  b.pitch = 1.36*show + .12*breath + .24*bank*up*(1 - watch) + .04*Math.sin(phase*4 + m)*(1 - hold)
-  // Stand first. Only then bend the neck, hold the driver's gaze
-  // through two small nods, and straighten before slipping back.
+  // Turn before breaking the surface. The near eye alternates each
+  // round, even for a visitor who first arrives in the middle of a nod.
+  // When the sign changes she has already turned back to the swim.
+  const side = Math.floor((t + home.offset + 8) / BELUGA_PERIOD) % 2 ? -1 : 1
+  const cheek = m === 0 ? side*pulse(s,-3.6,.35,7.3,11.8)*up : 0
   const nod = m === 0 ? pulse(s,1.8,3.05,5.35,6.6)*show : 0
-  const tilt = Math.sin(Math.max(0, Math.min(2, (s - 3.05)/1.15))*Math.PI)
+  const tilt = smooth(s,2.8,4.75)*nod
+  b.pitch = 1.36*show - .095*nod + .12*breath + .24*bank*up*(1 - watch) + .04*Math.sin(phase*4 + m)*(1 - hold)
   const glance = .4*look + .055*Math.sin(s*1.2)*(1 - pulse(s,8,11,15,16))
-  const head = glance*(1 - watch) + .03*tilt*nod
-  b.yaw = -Math.atan2(nz,nx) - turn - Math.PI/2 + bank*(Math.PI/2 - look + head)
+  const head = glance*(1 - watch)
+  b.yaw = -Math.atan2(nz,nx) - turn - Math.PI/2 + bank*(Math.PI/2 - look + head) + cheek*(1.04 + .07*tilt)
   b.roll = .09*Math.sin(phase*5 + m)*(1 - watch)
   const time = s + 8
   const push = m === 0 ? (pulse(s,10.85,12,12.2,13.2) + pulse(s,13.25,14.25,14.45,15.4))*up : 0
   b.act = duck > .5 || bank*noise > .5 ? 'dip' : show > .35 ? 'spyhop' : push > .2 ? 'blow ring' :
     breath > .75 ? 'breathe' : hold > .8 ? 'wait' : 'swim'
   p.headYaw = bank*head
-  p.headPitch = nod*(.98 + .14*tilt*tilt) - .09*push
-  p.headRoll = .09*nod*tilt
+  p.headPitch = nod*1.09 + .04*tilt - .09*push
+  p.headRoll = side*(.035*nod - .13*tilt)
   p.blink = pulse((time + 3*m) % 9, 3,3.2,3.25,3.63)
   p.strokePhase = strokePhase(s, (m === 2 ? 51 : 40)/BELUGA_PERIOD, m*.37)
   p.stroke = .14 + .58*(1 - hold) + .13*show

@@ -56,6 +56,7 @@ import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, 
 import { currentFloeHomes, floeHomesSteps, type FloeHomes } from '../../terrain/floes/mount'
 import { BELUGA_BLOW, BELUGA_CALF, BELUGA_NOTICE, belugaAt, belugaTime, planBelugaSteps, type BelugaHome } from './belugas'
 import { BelugaRings } from './belugaRings'
+import { rippleField } from '../../water/ripples'
 import { belugaSteps, buildBeluga, buildBelugaCalf } from './models/beluga'
 import type { IceModelBuild } from './models/types'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
@@ -421,6 +422,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     if (fieldWarming) { fieldWarming = false; for (const field of fieldPool) field.resetForPool() }
+    const previous = shown
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
     const paused = Boolean(game.isPaused)
@@ -467,7 +469,18 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       const strength = belugaAt(family, m, shown, a.body, a.pose, people, vehicles)
       if (!place(a, NARWHAL_LEVELS, reach, size)) continue
       a.model.pose(a.pose, shown)
-      if (m === 0) rings.draw(family, shown, a.model.nose, a.x, a.z, lift, strength)
+      if (m === 0) {
+        rings.draw(family, shown, a.model.nose, a.x, a.z, lift, strength)
+        // Two gentle displacements of the actual water as she comes
+        // to rest and then bows. Never replay a missed rise on a jump.
+        const elapsed = shown - previous
+        if (placedPlan === p && elapsed > 0 && elapsed < .5 && (a.pose.shelfRise ?? 0) > .8 &&
+            (eye.x - a.x)**2 + (eye.z - a.z)**2 < 32**2) {
+          const s = belugaTime(family, shown)
+          if (s >= 1.8 && s - elapsed < 1.8) rippleField.splash(a.x, a.z, 1.02, .41*strength)
+          if (s >= 3.05 && s - elapsed < 3.05) rippleField.splash(a.x, a.z, .86, .32*strength)
+        }
+      }
     }
     // Narwhals (#1019): the pod's round, and one adult that turns to look at someone waiting quietly
     // nearby, stops short and holds, and eases back into the round when they go.

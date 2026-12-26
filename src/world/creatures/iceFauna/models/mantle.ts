@@ -73,6 +73,19 @@ export const iceColour = Fn(() => {
       .mul(smoothstep(.27,1.14,u).oneMinus()).mul(smoothstep(.026,.089,pixel).oneMinus()).mul(back)
     result.mulAssign(vec4(pigment.sub(1).mul(strength).add(1),1))
   })
-  result.mulAssign(vec4(vec3(.36,.32,.3).mul(belugaFilm()).oneMinus(),1))
+  If(st.y.greaterThan(1.8),()=>{
+    const film = belugaFilm().toVar()
+    const edge = smoothstep(.02,.16,abs(positionWorld.y.sub(water))).oneMinus()
+    const x = st.x, y = st.y.sub(3).toVar()
+    // Follow the actual lip and throat fold in the unbent skin.
+    const lip = smoothstep(1.31,1.61,x).mul(-.066).add(-.092).add(smoothstep(1.61,1.73,x).mul(.005))
+    const line = smoothstep(.006,.029,abs(y.sub(lip))).oneMinus().mul(smoothstep(1.27,1.35,x))
+    const neck = smoothstep(.008,.083,abs(x.add(y.mul(y).mul(.27)).sub(.968))).oneMinus()
+    const socket = vec2(x.sub(1.29).div(.088),y.add(.035).div(.066)).length()
+    const lid = smoothstep(.52,1.16,socket).oneMinus()
+    const soft = max(line.mul(.79),max(neck.mul(.42),lid.mul(.68)))
+    const shade = soft.mul(film).oneMinus().mul(edge.mul(.64).oneMinus())
+    result.mulAssign(vec4(vec3(.36,.32,.3).mul(film).oneMinus().mul(shade),1))
+  })
   return result
 })

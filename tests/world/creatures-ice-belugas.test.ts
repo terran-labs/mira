@@ -54,7 +54,7 @@ function replay(seed: number) {
   const other = newBody(), q = newWhalePose()
   const top = shelfSampler(data, leads)
   let shelf = Infinity, slab = Infinity, spacing = Infinity, horn = Infinity, hop = -Infinity, ring = 0
-  for (let i = 0; i <= 4*BELUGA_PERIOD; i++) {
+  for (let i = 0; i <= 8*BELUGA_PERIOD; i++) {
     const t = 1800000000 + i/4
     for (let m = 0; m < 3; m++) {
       const a = b[m]
@@ -96,8 +96,8 @@ function replay(seed: number) {
     const skin = group.children.find((o): o is SkinnedMesh =>
       o instanceof SkinnedMesh && o.visible && o.material === palette.fur)!
     const pt = new Vector3(), pos = skin.geometry.attributes.position
-    for (let i = -20; i <= 48; i++) {
-      const t = i/4 - home.offset
+    for (const lap of [0, 1]) for (let i = -20; i <= 48; i++) {
+      const t = lap*BELUGA_PERIOD + i/4 - home.offset
       belugaAt(home, 0, t, other, q, [visitor])
       root.rotation.set(other.roll, other.yaw, other.pitch, 'YZX')
       model.pose(q, t)
@@ -135,7 +135,7 @@ it('keeps the calf, the bank and the other pod clear through the round, even for
   }
 })
 
-it('shows the face to a parked driver between rising and sinking', () => {
+it('shows a parked driver alternate cheeks on successive rises', () => {
   // Read the nose on the rig. A requested nod can exceed the neck's reach.
   const home = { x: 0, z: 0, nx: .6, nz: .8, size: 2048, sea: 0, offset: 0, advance: 9,
     bankX: .6*(BELUGA_RADIUS + 9 + 8), bankZ: .8*(BELUGA_RADIUS + 9 + 8) }
@@ -147,8 +147,8 @@ it('shows the face to a parked driver between rising and sinking', () => {
     const top = new Group()
     top.add(root)
     batch.build(top, palette.fur, palette.polished, false)
-    for (const s of [1.8, 3.1, 3.6, 5, 6.6]) {
-      const t = s - home.offset
+    for (const lap of [0, 1]) for (const s of [1.8, 3.1, 3.6, 5, 6.6]) {
+      const t = lap*BELUGA_PERIOD + s - home.offset
       belugaAt(home, 0, t, b, p, [visitor])
       const gap = wrapDistance(home.bankX, home.bankZ, b.x, b.z, home.size)
       expect(gap).toBeLessThanOrEqual(8.001)
@@ -160,7 +160,10 @@ it('shows the face to a parked driver between rising and sinking', () => {
       if (s < 2 || s > 6) expect(nose.y).toBeGreaterThan(Math.sin(Math.PI/3))
       else {
         expect(nose.y).toBeGreaterThan(0)
-        expect(nose.x*home.nx + nose.z*home.nz).toBeGreaterThan(Math.cos(Math.PI/6))
+        expect(nose.y).toBeLessThan(Math.sin(Math.PI/7))
+        const angle = Math.atan2(nose.x*home.nz - nose.z*home.nx, nose.x*home.nx + nose.z*home.nz)
+        expect(angle*(lap ? -1 : 1)).toBeGreaterThan(Math.PI/4)
+        expect(Math.abs(angle)).toBeLessThan(Math.PI/2)
       }
     }
   } finally { batch.dispose(); palette.dispose() }
