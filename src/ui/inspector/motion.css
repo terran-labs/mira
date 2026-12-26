@@ -154,7 +154,7 @@
 /* On narrow touch phones where the right reset slot is 44 px, mirroring that 44 px on the left
    squeezes fine-tune labels under 90 px; reclaim the empty left slot while keeping the 44 px reset target. */
 @media (max-width: 480px) {
-  html .mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-group .wi-row.is-fine { padding-inline-start: 12px; }
+  html .mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-group .wi-row.is-fine:not(.is-switch) { padding-inline-start: 12px; }
 }
 /* Diagnostics flow inside the card's own scroll, not a box of their own. */
 .mira-shell.exploration-ui .world-inspector .wi-cards .performance-diagnostics .performance-body { overflow: visible; min-height: 0; padding: 0 2px 8px; }

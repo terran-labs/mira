@@ -63,7 +63,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-switch > .
   place-items: center stretch; align-self: stretch; width: 100%; height: auto;
   min-height: var(--wi-hit); box-sizing: border-box; padding-inline: var(--reset-slot);
 }
-@media (max-width: 420px) {
+@media (max-width: 420px), (max-width: 480px) and (pointer: coarse) {
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-switch > .wi-hit { padding-inline-start: 12px; }
 }
 .mira-shell .world-inspector .wi-row.is-switch .wi-switch-state { text-align: left; padding-left: 2px; }
