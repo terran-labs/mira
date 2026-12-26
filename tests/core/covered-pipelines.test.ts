@@ -132,6 +132,34 @@ it.each(['WebGL', 'WebGPU'])('finishes only transient WebGL wire links before re
   expect(linked).toEqual([wire, surface])
 })
 
+it('keeps retired WebGL programs alive until their parallel link checks finish', async () => {
+  const scene = {}, world = { pipeline: {}, scene }, helper = { pipeline: {} }, unrelated = {}
+  const finish: (() => void)[] = []
+  const destroy = vi.fn()
+  const backend = {
+    parallel: true, draw: vi.fn(), destroyPipeline: destroy,
+    createRenderPipeline(_object: object, requests: Promise<void>[] | null) {
+      requests!.push(new Promise<void>(resolve => finish.push(resolve)))
+    },
+  }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
+  const first = CoveredPipelines.forRenderer(renderer, scene)!
+  const second = CoveredPipelines.forRenderer(renderer, scene)!
+  first.run(true, () => backend.createRenderPipeline(world, null))
+  second.runHelpers(() => backend.createRenderPipeline(helper, null))
+  backend.destroyPipeline(world.pipeline)
+  backend.destroyPipeline(unrelated)
+  expect(destroy.mock.calls).toEqual([[unrelated]])
+  finish[0]()
+  expect(await first.ready()).toBe(true)
+  backend.destroyPipeline(helper.pipeline)
+  expect(destroy.mock.calls).toEqual([[unrelated], [world.pipeline]])
+  finish[1]()
+  expect(await second.ready()).toBe(true)
+  expect(destroy.mock.calls).toEqual([[unrelated], [world.pipeline], [helper.pipeline]])
+  expect(backend.destroyPipeline).toBe(destroy)
+})
+
 it('reuses only previously submitted geometry and pipelines on the same backend', () => {
   const backend = { parallel: true, draw: vi.fn(), createRenderPipeline: vi.fn() }
   const renderer = { backend, _nodes: { nodeFrame: { frameId: 1 } } } as unknown as WebGPURenderer

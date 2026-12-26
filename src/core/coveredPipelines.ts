@@ -42,7 +42,48 @@ interface CoveredBackend {
   device?: GPUDevice
   parallel?: unknown
   createRenderPipeline(object: RenderObject, promises: Promise<unknown>[] | null): void
+  destroyPipeline?(pipeline: object): void
   draw(object: RenderObject, ...args: unknown[]): void
+}
+
+// A target change can retire the last user of a program before Three's next
+// COMPLETION_STATUS_KHR poll. Keep its backend data alive until that poll finishes.
+// Multiple discovery batches may overlap on the same renderer.
+interface WebGLLinks {
+  pending: Map<object, boolean>
+  destroy: (pipeline: object) => void
+}
+const linking = new WeakMap<CoveredBackend, WebGLLinks>()
+
+function requestPipeline(backend: CoveredBackend, create: CoveredBackend['createRenderPipeline'],
+  object: RenderObject, requests: Promise<unknown>[]) {
+  if (backend.device || !backend.parallel || !backend.destroyPipeline) return create.call(backend, object, requests)
+  const index = requests.length
+  create.call(backend, object, requests)
+  if (index === requests.length) return
+
+  const pipeline = object.pipeline
+  let links = linking.get(backend)
+  if (!links) {
+    const pending = new Map<object, boolean>(), destroy = backend.destroyPipeline
+    links = { pending, destroy }
+    linking.set(backend, links)
+    backend.destroyPipeline = function (target) {
+      if (pending.has(target)) pending.set(target, true)
+      else destroy.call(this, target)
+    }
+  }
+  const { pending, destroy } = links
+  pending.set(pipeline, false)
+  requests[index] = requests[index].finally(() => {
+    const retired = pending.get(pipeline)
+    pending.delete(pipeline)
+    if (!pending.size) {
+      linking.delete(backend)
+      backend.destroyPipeline = destroy
+    }
+    if (retired) destroy.call(backend, pipeline)
+  })
 }
 const POST_QUAD_MATERIAL = /^(Bloom|RTT|Render Pipeline|GTAO|TRAA|TAAU|SSS|SSGI|Denoise|Cloud temporal|Froxel|ride-hull-fallback)/
 
@@ -103,7 +144,7 @@ export class CoveredPipelines {
         if (backend.parallel && !backend.device && (object.material?.type === 'Line2NodeMaterial' ||
           name === 'RTT' || name === 'TAAU.resolve' || name === 'GTAO' || name === 'SSS' || name === 'SSGI'))
           return create.call(this, object, null)
-        return create.call(this, object, promises ?? requests)
+        return requestPipeline(this, create, object, promises ?? requests)
       }
       backend.draw = function (object, ...args) {
         if (!isDeferred(object)) return submit.call(this, object, ...args)
@@ -176,7 +217,7 @@ export class CoveredPipelines {
     const batch = this
     backend.createRenderPipeline = function (object, promises) {
       batch.needsConfirmation = true
-      return create.call(this, object, promises ?? requests)
+      return requestPipeline(this, create, object, promises ?? requests)
     }
     backend.draw = function () {
       batch.needsConfirmation = true
