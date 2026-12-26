@@ -27,7 +27,7 @@ function mesh(rig: ReyRig, name: string): T.Mesh {
 
 /** The oversized right cuff used to cross the swept tail at the sill (#862).
  * Test the animated surfaces, including both directions of edge penetration. */
-function checkTail(rig: ReyRig) {
+function checkTail(rig: ReyRig, omega: Omega) {
   const body = mesh(rig, 'rey-sculpt-body') as T.SkinnedMesh
   const drape = mesh(rig, 'rey-drape').geometry
   const skin = body.geometry.attributes.skinIndex
@@ -41,6 +41,10 @@ function checkTail(rig: ReyRig) {
   expect(boot.length).toBeGreaterThan(0)
   const ray = new T.Ray(), hit = new T.Vector3(), tail = new T.Triangle(), box = new T.Box3()
   const first = cloth.getX(cloth.count - 3)
+  // Test the full sweep across the blue panel below the window, including
+  // the narrow tip that can poke through after the hips have passed inside.
+  const door = new T.Box3(new T.Vector3(-1.02, -.42, -.8), new T.Vector3(-.835, .479, .12))
+  const toCabin = new T.Matrix4()
   function cut(p: T.Vector3, q: T.Vector3, f: T.Triangle) {
     ray.origin.copy(p)
     ray.direction.subVectors(q, p).normalize()
@@ -49,6 +53,8 @@ function checkTail(rig: ReyRig) {
   const pierces = (a: T.Triangle, b: T.Triangle) => cut(a.a, a.b, b) || cut(a.b, a.c, b) || cut(a.c, a.a, b)
   return () => {
     rig.object.updateMatrixWorld(true)
+    omega.object.updateWorldMatrix(true, false)
+    toCabin.copy(omega.object.matrixWorld).invert().multiply(rig.object.matrixWorld)
     box.makeEmpty()
     for (const { face, i } of boot) {
       body.getVertexPosition(index.getX(i), face.a)
@@ -64,6 +70,11 @@ function checkTail(rig: ReyRig) {
       if (box.intersectsTriangle(tail) && boot.some(({ face }) => pierces(face, tail) || pierces(tail, face))) {
         throw Error('Right boot intersects tail at ' + hit.toArray())
       }
+      tail.a.applyMatrix4(toCabin)
+      tail.b.applyMatrix4(toCabin)
+      tail.c.applyMatrix4(toCabin)
+      if (door.intersectsTriangle(tail)) throw Error('Tail through door at ' + tail.a.toArray() +
+        ', hips at ' + hit.setFromMatrixPosition(toCabin).toArray())
     }
   }
 }
@@ -201,11 +212,11 @@ describe('Rey in the cabin and on foot', () => {
     } finally { rig.dispose() }
   })
 
-  it('waits for the scan, takes the wheel, then keeps a solid truck until both boots land', async () => {
+  it.each([1, reyBootSize.def.max!])('waits for the scan, clears the door and keeps a solid truck until both boots land at size %s', async size => {
     const { rey, omega, game, frame, enter, land, exit, materialize, dispose } = await fixture()
     const original = reyBootSize.value
     try {
-      params.set(reyBootSize.def.id, reyBootSize.def.max!)
+      params.set(reyBootSize.def.id, size)
       enter()
       const mark = rey.rig.object.position.clone()
       for (let i = 0; i < 20; i++) frame()
@@ -218,7 +229,7 @@ describe('Rey in the cabin and on foot', () => {
       expect(omega.input.y).toBe(0)
       expect(game.input.state.y).toBe(1)
       game.input.state.y = 0
-      const tail = checkTail(rey.rig)
+      const tail = checkTail(rey.rig, omega)
       const knee = new T.Vector3()
       const clearance = () => {
         tail()

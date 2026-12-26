@@ -87,10 +87,10 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
     // The fixed windshield header and B-pillar bow remain across the opened roof.
     { time: .72, hips: [-1.16, .70, -.25], yaw: -Math.PI / 2, duck: 1.04,
       leftBoot: [-.92, .48, -.38], rightBoot: RIGHT_LIFT, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
-    { time: .98, hips: [-.49, .46, -.25], yaw: -Math.PI / 2, duck: .87,
+    { time: .98, hips: [-.49, .63, -.25], yaw: -Math.PI / 2, duck: .87,
       leftBoot: LEFT_INBOARD, rightBoot: RIGHT_INBOARD, leftHand: [-.48, .56, -.44], rightHand: [-.68, .55, -.02] },
     // Lower inboard before turning. Keep the knees and palms aft of the dash as they come down.
-    { time: 1.19, hips: [-.17, .25, -.23], yaw: -Math.PI / 2, duck: .58,
+    { time: 1.19, hips: [-.09, .28, -.23], yaw: -Math.PI / 2, duck: .58,
       leftBoot: [-.37, -.26, -.34], rightBoot: RIGHT_INBOARD, leftHand: [-.18, .45, -.42], rightHand: [-.22, .46, -.02] },
     { time: 1.44, hips: [-.27, .09, .04], yaw: -.58, duck: .21,
       leftBoot: FLOOR_LEFT, rightBoot: RIGHT_LOWERED, leftHand: [-.48, .38, -.20], rightHand: [-.26, .38, -.14] },
@@ -166,6 +166,7 @@ export class OmegaTransfer {
   private readonly bootPitch = new T.Quaternion()
   private capeGather = 0
   private tailDeflection = 0
+  private tailLift = 0
   private exitRootHeight = 0
   private walkTime = 0
   private settleTime = 0
@@ -388,7 +389,8 @@ export class OmegaTransfer {
     this.rig.boardAnchor.visible = this.boardVisible
     this.rig.pelvis.position.copy(this.pelvisPosition)
     for (const { joint, rotation } of this.joints) joint.quaternion.copy(rotation)
-    this.rig.syncPose(0, this.entering ? 0 : this.capeGather, this.entering ? 0 : this.tailDeflection)
+    if (this.entering) this.rig.syncPose(0)
+    else this.rig.syncPose(0, this.capeGather, this.tailDeflection, 0, 0, this.tailLift)
   }
 
   private groundAt(x: number, z: number): number {
@@ -452,6 +454,10 @@ export class OmegaTransfer {
       - .3 * big * T.MathUtils.smoothstep(time, .55, .68) * (1 - T.MathUtils.smoothstep(time, .80, .95))
     this.capeGather = Math.max(this.capeGather, seated)
     this.tailDeflection = T.MathUtils.lerp(this.tailDeflection, 1.32, seated)
+    // The tail crosses last. Lift it while the hips are still outside and
+    // keep it above the belt moulding until the tip is inside the cabin.
+    this.tailLift = 1.75 * T.MathUtils.smoothstep(time, .61, .82)
+      * (1 - T.MathUtils.smoothstep(time, 1.12, 1.26))
     if (this.entering && this.effect && time < .25) {
       // Turn toward the step while reaching for the ledge. At first contact
       // the IK pose owns both hands and the planted foot completely.
@@ -461,7 +467,7 @@ export class OmegaTransfer {
       for (const { joint, rotation } of this.joints) joint.quaternion.slerp(rotation, rest)
     }
     const holdSill = T.MathUtils.smoothstep(time, .14, .25) * (1 - T.MathUtils.smoothstep(time, .72, .98))
-    rig.syncPose(dt, this.capeGather, this.tailDeflection, 0, Math.max(seated, holdSill * .65))
+    rig.syncPose(dt, this.capeGather, this.tailDeflection, 0, Math.max(seated, holdSill * .65), this.tailLift)
   }
 
   private target(from: Point, to: Point, blend: number, lift = 0): void {

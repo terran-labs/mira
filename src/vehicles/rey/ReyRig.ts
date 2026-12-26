@@ -77,6 +77,7 @@ export class ReyRig {
   private blink = 0
   private transferGather = 0
   private transferTail = 0
+  private transferLift = 0
   private readonly transferPose = {
     dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
     steer: 0, grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0,
@@ -190,20 +191,22 @@ export class ReyRig {
     this.grip = 0
     this.expression(p.dt, p.steer)
     sculpt.update(boardBlend, this.blink, this.gaze)
-    if (this.transferGather > 0 || this.transferTail !== 0) {
+    if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
       const decay = Math.exp(-10 * dt)
       this.transferGather *= decay
       this.transferTail *= decay
+      this.transferLift *= decay
       if (this.transferGather < .005) this.transferGather = 0
+      if (this.transferLift < .005) this.transferLift = 0
       if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
-    drape?.update(p, this.transferGather, this.transferTail)
+    drape?.update(p, this.transferGather, this.transferTail, this.transferLift)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
-  syncPose(dt: number, gather = 0, tailDeflection = 0, gaze = 0, grip = 0): void {
+  syncPose(dt: number, gather = 0, tailDeflection = 0, gaze = 0, grip = 0, tailLift = 0): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeGather = Number.isFinite(gather) ? Math.max(0, Math.min(1, gather)) : 0
     const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
@@ -213,9 +216,10 @@ export class ReyRig {
     sculpt.update(0, this.blink, this.gaze, this.grip)
     this.transferGather = safeGather
     this.transferTail = safeTail
+    this.transferLift = Number.isFinite(tailLift) ? T.MathUtils.clamp(tailLift, 0, 2) : 0
     this.transferPose.dt = safeDt
     this.transferPose.reset = safeDt === 0
-    drape?.update(this.transferPose, safeGather, safeTail)
+    drape?.update(this.transferPose, safeGather, safeTail, this.transferLift)
   }
 
   get triangles(): number {
