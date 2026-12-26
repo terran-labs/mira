@@ -31,6 +31,7 @@ import { campRound, localRound } from './yetiRound'
 import { campPassage, reserveSeats, seatFamily } from './yetiPassage'
 import { yetiCrowd } from './yetiCrowd'
 import { atFire, gatheringSites, nearbySites, type YetiGathering, type YetiPoint } from './yetiLife'
+import { YETI_BASE_MIN_EDGE } from './yetiVista'
 import { yetiGroup } from './yetiSpecies'
 import { campClearing } from '../../yetiCamp/life/site'
 
@@ -65,7 +66,12 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   let gathering: YetiGathering | undefined, round: ReturnType<typeof campRound>
   if (yeti) {
-    const clearSite = campClearing(data.size, plants, survey.trunks)
+    const clearPlants = campClearing(data.size, plants, survey.trunks)
+    // An open walking approach may require a different meadow. Preserve
+    // the space base setback on alternate sites, including the local round.
+    const clearSite = (site: YetiGathering) => clearPlants(site) && !(data.spaceBases ?? []).some(base =>
+      survey.apart(site.hearth.x, site.hearth.z, base.x, base.z) <
+        YETI_BASE_MIN_EDGE + Math.max(base.footprintRadius, base.gradeRadius ?? 0))
     const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
     let local: YetiGathering | undefined, original = true
     // If a plant displaces the old camp, every alternative must pass
