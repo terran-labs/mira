@@ -12,6 +12,8 @@
  *  5. Active indoor Yeti residents inhabit the cavern hall with grounded, finite poses alongside
  *     the outdoor welcome camp.
  */
+import { MAX_ROOM_PLAYERS } from '../../shared/protocol'
+import { campArrivalSlots, meetCampApproach, type MeetGround } from '../../src/world/creatures/meet'
 import { yetiHallAccess } from '../../src/world/yetiCamp/cave/access'
 import * as THREE from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -24,7 +26,7 @@ import { planCaveVillagers } from '../../src/world/creatures/glacialFauna/caveVi
 import { newCreaturePose } from '../../src/world/creatures/pose'
 import { surveyResidents, yetiHome } from '../../src/world/creatures/glacialFauna/habitat'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
-import { YETI_HOME_RADIUS, yetiGroup } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { YETI_HOME_RADIUS, YETI_MAX_SLOPE, yetiGroup } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import {
@@ -40,7 +42,7 @@ import {
   cavernOpeningArea, findYetiHomeCavern, isDryGlacialHomeCandidate,
 } from '../../src/world/terrain/caves/yetiHomeCave'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { caveVillageSteps } from '../../src/world/yetiCamp/cave'
@@ -148,7 +150,25 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     } finally { world.free() }
   })
 
-  it.each([526290, 1, 7, 8, 25, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
+  it.each([17, 32])('fits a room of drivers clear of the bank at a local camp on seed %i', seed => {
+    const { data, sampler } = buildGlacial(seed)
+    const access = yetiHallAccess(data, sampler)!
+    const camp = { ...planResidents(data, sampler).gathering!, seated: true }
+    const up = { x: 0, y: 1, z: 0 }
+    const ground: MeetGround = {
+      size: data.size,
+      heightAt: (x, z) => sampler.heightAt(x, z),
+      upAt: (x, z) => sampler.normalAt(x, z, up).y,
+      liquidHeightAt: () => SEA_LEVEL,
+      lavaAt: () => false,
+    }
+    const hero = meetCampApproach(camp, ground)
+    expect(hero).toBeDefined()
+    const slots = campArrivalSlots(camp, ground, { home: camp.hearth.x, way: access.lane }, undefined, hero)
+    expect(slots.length).toBeGreaterThanOrEqual(MAX_ROOM_PLAYERS)
+  })
+
+  it.each([526290, 1, 4, 7, 8, 25, 30, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
     const { data, sampler } = buildGlacial(seed)
     const yc = findYetiHomeCavern(data)
     expect(yc, `seed ${seed} upgraded Yeti home cavern`).toBeDefined()
@@ -159,6 +179,20 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     expect(access.inside(access.sill.x, access.sill.z)).toBe(true)
     expect(access.inside(access.lane[0].x, access.lane[0].z)).toBe(false)
     expect(access.seats).toHaveLength(3)
+    // The car can climb a bank too steep for guests. Check between lane
+    // points as well, where a restored cliff patch can leave a step.
+    let grade = 0, last = access.lane[0].y
+    for (let i = 1; i <= access.sillIndex; i++) {
+      const a = access.lane[i - 1], b = access.lane[i]
+      const dx = b.x - a.x, dz = b.z - a.z
+      const length = Math.hypot(dx, dz), steps = Math.ceil(length / .05)
+      for (let j = 1; j <= steps; j++) {
+        const y = access.floorAt(a.x + dx * j / steps, a.z + dz * j / steps)
+        grade = Math.max(grade, Math.abs(y - last) * steps / length)
+        last = y
+      }
+    }
+    expect(grade).toBeLessThanOrEqual(YETI_MAX_SLOPE)
     const coat = 1.475
     for (const [i, seat] of access.seats.entries()) {
       for (const p of [...access.lane, ...seat.path]) {
