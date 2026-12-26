@@ -9,7 +9,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics, createWorld, FIXED_DT, RAPIER } from '../../src/core/physics'
-import { addPartingPlants, clearLandHulls, partInMeshes, partingRows, partVertex, publishLandHulls, refreshPartingKeys, type PartHull } from '../../src/world/terrain/landParting'
+import { addPartingPlants, clearLandHulls, landPartGap, partInMeshes, partingRows, partVertex, publishLandHulls, refreshPartingKeys, type PartHull } from '../../src/world/terrain/landParting'
 import { buildFernGeometry } from '../../src/world/terrain/ArchipelagoFerns'
 import { buildSucculentGeometries } from '../../src/world/terrain/SucculentGroves'
 import { treeShape } from '../../src/world/terrain/trees'
@@ -20,7 +20,7 @@ import { SpringFlora } from '../../src/world/terrain/springFlora'
 beforeAll(initPhysics)
 
 const OMEGA: Omit<PartHull, 'x' | 'z'> = { y: 1.25, halfHeight: 0.95, fx: 0, fz: 1, halfLength: 2.4, halfWidth: 1.15 }
-const GAP = 0.6
+const GAP = landPartGap.value
 
 /** Every vertex of `geometry` placed at `root` (yaw, uniform scale), parted round a hull at (hx, hz). */
 function parted(geometry: THREE.BufferGeometry, root: { x: number; y: number; z: number }, yaw: number, scale: number, hx: number, hz: number, mode: 'part' | 'press' = 'part') {

@@ -28,8 +28,10 @@
 export const FERN_LEAN = {
   /** The most a plant leans, radians. */
   most: 1.1,
-  /** A plant leans its most once a hull's edge has come this share of its reach toward its root. */
-  reachShare: 0.5,
+  /** Only the inner arch bears on the whole plant. Long, low tips can brush past independently. */
+  contactShare: 0.65,
+  /** The denser frond bases fold under a bumper as it reaches the root. */
+  baseShare: 0.35,
   /** A plant's height above its root as a share of its reach, at most. */
   height: 0.85,
   /** How far any point of a plant is from its root as a share of its reach, at most. */
@@ -150,17 +152,18 @@ export function plantLean(h: LeanHull, rx: number, ry: number, rz: number, reach
   const ra = qx * fx + qz * fz, rs = qx * sx + qz * sz
   let da = ra - Math.max(-halfL, Math.min(halfL, ra)), ds = rs - Math.max(-halfW, Math.min(halfW, rs))
   const from = Math.hypot(da, ds)
-  const outside = Math.max(from - round, 0)
-  if (outside >= reach) return out
+  const outside = from - round
+  const contact = reach * FERN_LEAN.contactShare
+  if (outside >= contact) return out
   if (from > 1e-4) { da /= from; ds /= from } else { da = 0; ds = 1 }
-  // Laid down as the root enters the gap band (`from <= round`), reaching 1 cleanly `centerPad`
-  // before `from == 0` so there is never a direction singularity or single-frame fold snap on entry.
-  const deepEnd = Math.max(0.05, round - FERN_LEAN.centerPad)
-  const deep = smooth(0, deepEnd, round - from)
+  // Start folding at the frond bases. Keep the full reach for height and floor clearance.
+  // Fade out the side lean before the direction becomes undefined inside the hull.
+  const base = reach * FERN_LEAN.baseShare
+  const deep = smooth(0, base + round - FERN_LEAN.centerPad, base - outside)
   out.x = fx * da + sx * ds
   out.z = fz * da + sz * ds
   // A plant deep under a hull stops leaning, so it does not swing as the hull's middle passes over.
-  out.angle = FERN_LEAN.most * smooth(0, FERN_LEAN.reachShare, (reach - outside) / reach) * low * (1 - deep)
+  out.angle = FERN_LEAN.most * smooth(0, contact, contact - outside) * low * (1 - deep)
   // Lying down: a point r from the root, turned to within `flat` of the lay direction along the
   // ground, is at most r sin(flat) high. The furthest point of the plant sets the angle that clears
   // the floor.
