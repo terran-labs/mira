@@ -73,7 +73,7 @@ export interface PlanetCard {
   sea: 'lava' | 'water'
 }
 
-/** Terrain settings for a recipe: the defaults overridden by its 'terrain.*' values. */
+/** Include world-scoped terrain controls such as world.spaceBases on a saved planet. */
 export function settingsForRecipe(recipe: PlanetRecipe): TerrainSettings {
   const s = defaultTerrainSettings()
   for (const key of Object.keys(TERRAIN_PARAMS) as (keyof TerrainSettings)[]) {
@@ -694,10 +694,8 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2]; out[o + 3] = (255 * (1 - clamp01(wet)) + 0.5) | 0
     }
   }
-  // Sky tiles only read the pixels. Only a lobby worker asking for a custom
-  // world's site needs its full terrain, once across small and close paintings.
-  let site = primarySite(base.id, seed, overrides)
-  const map: PlanetMap = { width, height, data: out, get site() { return site ??= customSite(seed, actual) } }
+  const site = primarySite(base.id, seed, overrides)
+  const map: PlanetMap = site ? { width, height, data: out, site } : customMap(width, height, out, seed, actual)
   if (!relief) return map
 
   // Relief (#747): a separate pass at half size, read the way the colour is, so it never changes
@@ -755,6 +753,14 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   return map
 }
 
+// Sky tiles only read pixels. Defer the full terrain until a worker asks for
+// the arrival, without retaining the painter's terrain and scratch buffers.
+function customMap(width: number, height: number, data: Uint8ClampedArray, seed: number, settings: TerrainSettings): PlanetMap {
+  let site: PlanetMap['site'] | undefined
+  return { width, height, data, get site() { return site ??= customSite(seed, settings) } }
+}
+
+// Reuse the last custom landing across the worker's small and close paintings.
 let lastSite: { key: string; site: PlanetMap['site'] } | undefined
 function customSite(seed: number, settings: TerrainSettings): PlanetMap['site'] {
   const key = JSON.stringify([seed, settings])

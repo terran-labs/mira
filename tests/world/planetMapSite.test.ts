@@ -1,7 +1,8 @@
 import { Quaternion, Vector3 } from 'three'
 import { expect, it } from 'vitest'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
-import { siteMapRotation, siteObserver } from '../../src/ui/galaxy/Galaxy'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { Galaxy, siteMapRotation, siteObserver } from '../../src/ui/galaxy/Galaxy'
 import { paintPlanetMap, settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS, type PlanetRecipe } from '../../src/world/planetRecipes'
 import { solarCoordinates } from '../../src/world/sky/skyMath'
@@ -43,4 +44,21 @@ it('keeps the ordinary pad when the same planet has no base', () => {
 
 it('uses the new landing when a player rolls another seed', () => {
   checkLanding(PLANETS.find(p => p.id === 'volcanic')!, 1)
+})
+
+it('respects the terrain revision of a fresh Sierra world', () => {
+  checkLanding(PLANETS.find(p => p.id === 'alpine')!, canonicalSeed('alpine'), ALPINE_SIERRA_SETTINGS)
+})
+
+it('does not snap to a custom landing when the worker replies during a dive', () => {
+  const world = { id: 'custom', recipe: 'volcanic', seed: 1, overrides: { 'sun.spatialScale': 1, 'sun.tilt': 30 } }
+  const g = Object.assign(Object.create(Galaxy.prototype), {
+    flight: { start: 0, duration: 2400 }, present: { now: 900 }, maps: new Map(),
+  })
+  const before = g.landingObserver(world)
+  const site = [0.6, 0, 0.8]
+  g.maps.set(g.mapKey(world, [512, 256]), { site })
+  expect(g.landingObserver(world)).toEqual(before)
+  g.present.now = 2400
+  expect(g.landingObserver(world)).toEqual(siteObserver(site, 1, 30))
 })
