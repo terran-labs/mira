@@ -407,10 +407,10 @@ export const waterSideCatch = defineParam({ ...WS, id: 'water.skip.sideCatch', l
 const SIDE_CATCH_SLIP_LO = 0.55
 const SIDE_CATCH_SLIP_HI = 0.85
 /** Lateral water-catch drag coefficients at full broadside catch: linear (1/s) and quadratic (1/m). */
-const SIDE_CATCH_LIN = 1.1
-const SIDE_CATCH_QUAD = 0.16
+const SIDE_CATCH_LIN = 1.4
+const SIDE_CATCH_QUAD = 0.25
 /** Lower-sidewall catch drop below `bottom` in tyre radii, matching the suspended tyre tread/sidewall below COM. */
-const SIDE_CATCH_DROP_RADII = 0.95
+const SIDE_CATCH_DROP_RADII = 1.05
 /** Multiple of the planing speed above which each tyre's torque cap eases off (as the square of planing over speed). */
 export const TYRE_TORQUE_SPEED = 3
 /** Seconds a tyre must be clear of the water before touching it again counts as a new strike (splash and sound). */
@@ -521,9 +521,9 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
   const vCatchHi = Math.max(vCatchLo + 4, 1.6 * planing)
   let catchUpright = 0
   if (sideCatch > 0) {
-    if (tyreUp.y >= 0.15) catchUpright = 1
-    else if (tyreUp.y > -0.25) {
-      const tu = (tyreUp.y + 0.25) * 2.5
+    if (tyreUp.y >= 0.05) catchUpright = 1
+    else if (tyreUp.y > -0.35) {
+      const tu = (tyreUp.y + 0.35) * 2.5
       catchUpright = tu * tu * (3 - 2 * tu)
     }
   }
