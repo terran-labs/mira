@@ -13,6 +13,8 @@ import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
+import { terrainGridStep } from '../../shared/previewParams'
+import { flashSwitches } from '../core/flashSwitches'
 import { noteNewerWorld } from '../core/newerLink'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
@@ -32,9 +34,9 @@ import '../fx/params'
 import '../../shared/obsidianFloraParams'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
-// Space bases reset with the recipe: a saved world that has them off must not pass that on to the
-// next world picked in the same visit (#542).
-const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases']
+// Space bases and heightfield spacing reset with the recipe: a previous world must not leak them
+// onto the next world picked in the same visit (#542, #1352).
+const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases', terrainGridStep.def.id]
 const ALPINE_SIERRA_REVISION = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
 /** Use the previous biome when selecting a recipe, including after relief slider edits. */
 export function hasAlpineWorldSettings(): boolean {
@@ -106,6 +108,11 @@ export function applyPlanet(
   Object.assign(values, recipe.values)
   const sierra = options.fresh && recipe.id === 'alpine'
   if (sierra) Object.assign(values, freshAlpineSettings())
+  // Only apply an explicit ?gridStep=2 or ?gridStep=4 visit switch here; fresh worlds and public
+  // rooms stay at 4 m by default so Desktop hosts never force 2 m onto joining phones (#1352).
+  if (flashSwitches.gridStep !== null) {
+    values[terrainGridStep.def.id] = flashSwitches.gridStep
+  }
   if ((!sierra || ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] === undefined)
       && options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)) {
     values['sun.timeOfDay'] = wrapHour(options.timeOfDay)

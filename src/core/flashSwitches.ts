@@ -98,6 +98,8 @@ export interface FlashSwitches {
   /** ?ddgi=0 / ?ddgi=1: disable or force 2-cascade toroidal DDGI outdoor GI (#1339). */
   ddgi0: boolean
   ddgi1: boolean
+  /** Physical heightfield cell spacing override for this visit (2 m or 4 m, #1352). */
+  gridStep: 2 | 4 | null
   /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
   capture: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
@@ -128,6 +130,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
   const q = new URLSearchParams(search)
   const post = q.get('post')
   const shadowMap = q.get('shadowMap')
+  const gridStep = q.get('gridStep')
   return {
     blank: on(q, 'blank'),
     shadows0: on(q, 'shadows', '0'),
@@ -161,6 +164,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
     ddgi0: on(q, 'ddgi', '0'),
     ddgi1: on(q, 'ddgi', '1'),
+    gridStep: gridStep === '2' ? 2 : gridStep === '4' ? 4 : null,
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
     meet: q.get('meet') || undefined,
@@ -215,6 +219,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
   if (s.ddgi0) out.push('ddgi=0')
   if (s.ddgi1) out.push('ddgi=1')
+  if (s.gridStep) out.push('gridStep=' + s.gridStep)
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.meet !== undefined) out.push('meet=' + s.meet)
