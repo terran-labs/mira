@@ -115,7 +115,8 @@ function tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: Creature
   const visitor = herd.members[trip.member].spec
   const a = { ...trip.home }, b = { ...trip.home }
   const left = span(trip.out) + trip.hold, home = left + span(trip.back)
-  const reach = (m: MemberSpec) => 1.4 * m.scale * m.species.radius + .12
+  const reach = (m: MemberSpec) => 1.1 * m.scale * m.species.radius + .06
+  const front = .18 * visitor.scale
   const around = [herd, neighbours]
   for (let i = 0; i <= Math.ceil((trip.end - trip.start) * 10); i++) {
     const elapsed = Math.min(i / 10, trip.end - trip.start)
@@ -128,10 +129,12 @@ function tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: Creature
       const step = roundStep(group, j, trip.start + elapsed, b)
       if (step) seatOnPath(step.leg.path, legDistance(step.leg, step.into - step.leg.pre), b)
       const other = group.members[j].spec
-      // Two deer can stand shoulder to shoulder. Include the head and
-      // half a step of travel in the box, including the turn back home.
-      if (bodiesOverlap(a.x, a.z, a.hx, a.hz, reach(visitor),
-        b.x, b.z, b.hx, b.hz, reach(other))) return false
+      // The deer's muzzle reaches further forward than the rump reaches
+      // back. The beaver has the opposite proportions because of its tail.
+      const lead = group === herd ? .18 * other.scale : -.12
+      const length = group === herd ? reach(other) : .64
+      if (bodiesOverlap(a.x + front*a.hx, a.z + front*a.hz, a.hx, a.hz, reach(visitor),
+        b.x + lead*b.hx, b.z + lead*b.hz, b.hx, b.hz, length)) return false
     }
   }
   return true
