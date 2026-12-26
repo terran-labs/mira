@@ -112,17 +112,20 @@ export function* whaleSharkWorldSteps(data: TerrainData, s: WhaleSharkSea): Gene
     obstacles.add(v.x, v.z, 6, v.y + v.height)
     sites.push({ x: v.x, z: v.z, y: v.y + v.height, kind: 'vent' })
   }
+  yield
   for (const w of buildSunkenLayout(data, sea)) {
     const top = w.y + (SUNKEN_KIND_HEIGHT[w.kind] ?? 20) * w.scale
     obstacles.add(w.x, w.z, w.radius, top)
     sites.push({ x: w.x, z: w.z, y: top, kind: 'sunken' })
   }
   // Reefs: raster every formation; a site at each dense cluster (128 m bins of eight or more).
+  yield
   const reef = worldReefLayout(data, sea).instances
   const bins = new Map<number, { x: number; z: number; top: number; n: number }>()
   const BIN = 128
   const nb = Math.ceil(size / BIN)
   for (let i = 0; i < reef.length; i += BENTHIC_STRIDE) {
+    if (i % (256 * BENTHIC_STRIDE) === 0) yield
     const x = reef[i], y = reef[i + 1], z = reef[i + 2], sc = reef[i + 3], girth = reef[i + 6]
     const top = y + REEF_TOP * sc
     obstacles.add(x, z, 4 * Math.max(1, girth * sc), top)
@@ -138,7 +141,9 @@ export function* whaleSharkWorldSteps(data: TerrainData, s: WhaleSharkSea): Gene
   }
   // Kelp groves: 128 m bins of twelve or more plants; a family circles above the canopy.
   const kbins = new Map<number, { x: number; z: number; top: number; n: number }>()
+  let kelp = 0
   for (const p of layout.kelp) {
+    if (kelp++ % 512 === 0) yield
     const bi = Math.floor((wrapCoord(p.x, size) + size / 2) / BIN), bj = Math.floor((wrapCoord(p.z, size) + size / 2) / BIN)
     const k = bj * nb + bi
     const b = kbins.get(k) ?? { x: 0, z: 0, top: -Infinity, n: 0 }
@@ -154,6 +159,7 @@ export function* whaleSharkWorldSteps(data: TerrainData, s: WhaleSharkSea): Gene
   // obstacles up to the surface without bulldozing open ocean channels with an oversized clearRadius.
   const cw = { x: 0, z: 0 }
   for (const cav of data.caverns ?? []) {
+    yield
     const bore = Math.max(cav.tunnelHalf, cav.chamberWide * 0.5) + 6
     for (let s = 0; s <= cav.length; s += 8) {
       toWorld(cav, s, centreline(cav, s), cw)

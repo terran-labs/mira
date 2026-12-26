@@ -9,7 +9,7 @@ interface Body {
   length: number
   fx: number
   fz: number
-  room: number
+  bed: number
 }
 interface Crossing { upper: number; lower: number; gap: number }
 interface Sounding { bodies: Body[]; crossings: Crossing[] }
@@ -48,8 +48,7 @@ function sounding(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample)
       const x = wrapDelta(before[i].x, after[i].x, size), z = wrapDelta(before[i].z, after[i].z, size)
       const speed = Math.hypot(x, z)
       const bed = plan.sea - grid.depth[cellOf(grid, size, p.x, p.z)]
-      const room = Math.max(0, p.y - bed - .12 * length - BED_CLEARANCE * .25)
-      const b = { p, length, room, fx: speed > .1 ? x / speed : p.fx, fz: speed > .1 ? z / speed : p.fz }
+      const b = { p, length, bed: bed + .12 * length + BED_CLEARANCE * .25, fx: speed > .1 ? x / speed : p.fx, fz: speed > .1 ? z / speed : p.fz }
       for (let j = 0; j < bodies.length; j++) {
         const a = bodies[j], dx = wrapDelta(a.p.x, p.x, size), dz = wrapDelta(a.p.z, p.z, size)
         const reach = .61 * (length + a.length) + .6
@@ -74,23 +73,51 @@ function dive(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample): Fl
   if (held) return held
   const { bodies } = sounding(plan, chart, t, sample)
   const depth = new Float64Array(bodies.length)
+  const limit = new Float64Array(bodies.length)
+  const surface = new Float64Array(bodies.length)
+  for (let i = 0; i < bodies.length; i++) {
+    const { p, length } = bodies[i]
+    surface[i] = Math.min(0, p.y - (plan.sea - 1 - .12 * length))
+    limit[i] = Infinity
+  }
   // Hold the crossing for two seconds on either side, then ease back over
   // four. Resolve earlier swimmers first so three abreast also have room.
   const requests: { upper: number; required: number; weight: number }[][] = []
   for (let d = -5; d <= 5; d++) {
     const u = Math.min(1, (6 - Math.abs(d)) / 4)
     const w = u * u * (3 - 2 * u)
-    for (const c of sounding(plan, chart, t + d, sample).crossings) {
+    const here = sounding(plan, chart, t + d, sample)
+    // The whole spline span must fit over a shelf. Start levelling off
+    // before a shallower cell instead of clipping a dive at its boundary.
+    if (Math.abs(d) <= 2) for (let i = 0; i < bodies.length; i++) {
+      const space = bodies[i].p.y - here.bodies[i].bed
+      limit[i] = Math.min(limit[i], Math.max(0, space - .25))
+    }
+    for (const c of here.crossings) {
       const { upper, lower, gap } = c
       const required = bodies[lower].p.y - bodies[upper].p.y + gap
       const row = requests[lower] ??= []
       row.push({ upper, required, weight: w })
     }
   }
-  for (let i = 0; i < bodies.length; i++) {
+  // Work back from the bed first. On a shelf the swimmer above has to
+  // lift too. Propagate the available depth through the entire group.
+  for (let i = bodies.length - 1; i >= 0; i--) {
     if (!requests[i] || bodies[i].p.mood === 'breach') continue
-    for (const { upper, required, weight } of requests[i]) depth[i] = Math.max(depth[i], weight * (depth[upper] + required))
-    depth[i] = Math.min(bodies[i].room, depth[i])
+    for (const { upper, required, weight } of requests[i]) {
+      const space = limit[i] / weight - required
+      limit[upper] = Math.max(surface[upper], Math.min(limit[upper], space))
+      // Share the change of depth so the lower swimmer needn't dive
+      // the full height of both bodies to get under the other.
+      depth[upper] = Math.max(surface[upper], Math.min(depth[upper], -.5 * weight * required))
+    }
+  }
+  for (let i = 0; i < bodies.length; i++) {
+    if (bodies[i].p.mood === 'breach') { depth[i] = 0; continue }
+    if (requests[i]) for (const { upper, required, weight } of requests[i]) {
+      depth[i] = Math.max(depth[i], weight * (depth[upper] + required))
+    }
+    depth[i] = Math.min(limit[i], depth[i])
   }
   if (chart.dives.size >= 24) chart.dives.delete(chart.dives.keys().next().value!)
   chart.dives.set(t, depth)

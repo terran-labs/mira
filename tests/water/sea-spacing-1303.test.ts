@@ -1,20 +1,51 @@
 import { afterEach, expect, it } from 'vitest'
+import { tropicWhaleLength } from '../../shared/faunaParams'
 import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
+import { WhaleSky, WhaleWatch } from '../../src/world/creatures/seaFauna/whaleWatch'
+import { findWhaleSite, WHALE_REACH } from '../../src/world/creatures/seaFauna/whaleSite'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { effectiveDayLength } from '../../src/world/sky/dayCycle'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
-import { layoutCell, type FaunaWater } from '../../src/world/water/AbyssalFauna'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { AbyssalField, layoutCell, type FaunaWater } from '../../src/world/water/AbyssalFauna'
 import { SWIM_CELL } from '../../src/world/water/seaPassages'
 import { newPose, whaleSharkPose, type WhaleSharkPose } from '../../src/world/water/whaleSharks/pose'
 import { bodySection } from '../../src/world/water/whaleSharks/shape'
-import { planWorldWhaleSharks, whaleSharkOptions } from '../../src/world/water/whaleSharks/world'
+import { planWorldWhaleSharks, whaleSharkOptions, whaleSharkWorldOf } from '../../src/world/water/whaleSharks/world'
 import { sharedTerrain } from '../world/sharedTerrain'
 
 const seeds = [canonicalSeed('archipelago'), 618937]
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
+
+function tropic(seed: number) {
+  applyPlanet('archipelago', seed, { nameSeed: canonicalNameSeed('archipelago'), source: 'preset', fresh: true })
+  snapSeaLevel()
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
+  return { data, sea: { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() } }
+}
+
+it('leaves each great whale its full reach through a day of swims and night watches', () => {
+  for (const seed of seeds) {
+    const { data, sea } = tropic(seed)
+    const site = findWhaleSite(data, whaleSharkWorldOf(data, sea), tropicWhaleLength.value)!
+    const family = [new WhaleWatch(0), new WhaleWatch(1), new WhaleWatch(2)]
+    const sky = new WhaleSky(), start = 1_800_000_000
+    for (let t = start; t < start + effectiveDayLength(); t += .5) {
+      const light = sky.at(site, data.size, t)
+      for (const w of family) {
+        w.update(site, data.size, sea.sea, t, .5, light, undefined, [])
+        for (let j = 0; j < w.index; j++) {
+          const reach = WHALE_REACH * site.scale * (w.index === 2 ? 1.25 : 2)
+          if (family[j].position.distanceTo(w.position) < reach)
+            throw Error(`Seed ${seed}, whales ${j} and ${w.index} at ${t}`)
+        }
+      }
+    }
+  }
+})
 
 // Compare the actual broad head and narrowing body, including a nose passing
 // through another shark when the centres are more than half a length apart.
@@ -31,13 +62,35 @@ function hull(p: WhaleSharkPose, length: number) {
   }))
 }
 
+// Read the game positions at the same room time as each shark. The public
+// survey also samples the animals on independent clocks.
+function neighbour(field: AbyssalField, p: WhaleSharkPose, length: number) {
+  let body: ReturnType<typeof hull> | undefined
+  function touches(dx: number, dy: number, dz: number, r: number) {
+    if (dx * dx + dy * dy + dz * dz > (.55 * length + r) ** 2) return false
+    body ??= hull(p, length)
+    return body.some(b => (dx - b.x) ** 2 + (dy - b.y) ** 2 + (dz - b.z) ** 2 < (r + b.r) ** 2)
+  }
+  for (let k = 0; k < field.jellyCount * 4; k += 4) {
+    const a = field.jellyAt
+    if (touches(a[k] - p.x, a[k + 1] - p.y, a[k + 2] - p.z, .8 * a[k + 3])) return 'bell'
+  }
+  for (let k = 0; k < field.mantaCount * 4; k += 4) {
+    const m = field.mantaAt, angle = field.mantaPose[k], scale = m[k + 3]
+    for (let f = -.75; f <= .75; f += .25) {
+      if (touches(m[k] - p.x + Math.cos(angle) * f * scale, m[k + 1] - p.y,
+        m[k + 2] - p.z - Math.sin(angle) * f * scale, scale * .12 * (1 - Math.abs(f)) + .05)) return 'wing'
+    }
+  }
+}
+
 it('keeps shark bodies apart at ordinary vents and meetings and out of the whale watch all day', () => {
   for (const seed of seeds) {
-    applyPlanet('archipelago', seed, { nameSeed: canonicalNameSeed('archipelago'), source: 'preset', fresh: true })
-    snapSeaLevel()
-    const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
-    const sea = { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() }
+    const { data, sea } = tropic(seed)
     const plan = planWorldWhaleSharks(data, sea, whaleSharkOptions())
+    const sampler = new HeightSampler(data)
+    const field = new AbyssalField({ data, liquidLevelAt: () => sea.sea, liquidKindAt: () => 'water',
+      heightAt: (x, z) => sampler.heightAt(x, z) }, data.size, data.settings.look)
     const sharks = plan.families.flatMap((family, fi) => family.members.map(({ length }, mi) =>
       ({ fi, mi, length, p: newPose(), spine: null as ReturnType<typeof hull> | null })))
     expect(plan.families.length).toBeGreaterThan(1)
@@ -47,6 +100,10 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
       for (let i = 0; i < sharks.length; i++) {
         const a = sharks[i]
         const p = whaleSharkPose(plan, a.fi, a.mi, t, a.p)
+        // One camera per family, without reactions from lenses or vehicles.
+        if (!a.mi) field.step(.1, p, [], 1, data.size, t)
+        const hit = neighbour(field, p, a.length)
+        if (hit) throw Error(`Seed ${seed}, shark ${a.fi}.${a.mi} meets a ${hit} at ${t} in ${p.x},${p.y},${p.z}`)
         a.spine = null
         if (wrapDistance(p.x, p.z, watch.x, watch.z, plan.size) < watch.radius + .5 * a.length)
           throw Error(`Seed ${seed}, shark ${i} enters the great whales' orbit at ${t}`)

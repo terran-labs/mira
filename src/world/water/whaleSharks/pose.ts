@@ -188,7 +188,7 @@ const frame: Frame = { cx: 0, cy: 0, cz: 0, fx: 0, fz: 1 }
 const ringC = { x: 0, z: 0 }
 
 /** Member position at cycle time tau (unwrapped near the leg's frame), without the derivative terms. */
-interface Placed { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number; fx: number; fz: number; gfx: number; gfz: number }
+interface Placed { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number; fx: number; fz: number }
 
 function placeAt(
   plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number,
@@ -244,8 +244,6 @@ function placeAt(
   }
   out.mood = leg.mood
   out.fx = frame.fx; out.fz = frame.fz
-  // The family's own heading, the same for every member at this moment.
-  out.gfx = frame.fx; out.gfz = frame.fz
   if (ringLeg && ring > 0) {
     ringCentre(plan, fam, ringLeg, tau, ringC)
     // Bring the ring centre into the formation's unwrapped frame.
@@ -363,21 +361,12 @@ function curious(
   out.y += (Math.max(out.y - 10, ty) - out.y) * w
 }
 
-const newPlaced = (): Placed => ({ x: 0, y: 0, z: 0, mood: 'migrating', bank: 0, pitch: 0, fx: 0, fz: 1, gfx: 0, gfz: 1 })
+const newPlaced = (): Placed => ({ x: 0, y: 0, z: 0, mood: 'migrating', bank: 0, pitch: 0, fx: 0, fz: 1 })
 const p0 = newPlaced(), qm = newPlaced(), qp = newPlaced(), pm = newPlaced(), pp = newPlaced()
 
-/**
- * Every member of a family at one moment, kept clear of one another, cached: a frame evaluates
- * each member at the same handful of moments, so each family is placed once per moment.
- *
- * Two bodies that would overlap side by side (closer along their shared heading than their
- * half lengths together, and closer across it than their half widths and a margin) are eased
- * apart across the heading, sideways and vertically alike, each by half, weighted smoothly by
- * how much they overlap along it so no one jumps. Three passes over the family settle a crowd
- * of three or more. A pure function of the pose's own inputs: every client separates alike.
- */
+// The undisturbed route. The same coordinates drive the pass planner and
+// the poses, including when a family meets an unscheduled neighbour.
 const familyCaches = new WeakMap<WhaleSharkFamily, Map<string, Placed[]>>()
-const SEPARATION_PASSES = 3
 /**
  * Each member's place round a stop's ring, as a fraction of a turn: dealt in the order the
  * members arrive round the stop in their travelling formation, and turned as a whole to the
@@ -413,27 +402,6 @@ function ringSlots(fam: WhaleSharkFamily, leg: WhaleSharkLeg): Float64Array {
   return slots
 }
 
-/**
- * During a meeting, where the partner family's members are at this moment, before their own
- * separation: what this family keeps clear of. Null when not meeting.
- */
-function partnerAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number): { at: Placed[]; index: number; weight: number } | null {
-  const k = legIndexAt(fam, tau), L = fam.legs.length
-  let meeting: WhaleSharkLeg | null = null
-  let weight = 0
-  for (const leg of [fam.legs[k], fam.legs[(k - 1 + L) % L], fam.legs[(k + 1) % L]]) {
-    if (leg.kind === 'linger' && leg.partner >= 0) {
-      const w = ringWindow(plan, leg, tau)
-      if (w > weight) { meeting = leg; weight = w }
-    }
-  }
-  if (!meeting || weight <= 0) return null
-  const other = plan.families[meeting.partner]
-  if (!other) return null
-  const otau = cycleTime(plan, other, t)
-  return { at: other.members.map((_, mi) => { const p = newPlaced(); placeAt(plan, other, mi, otau, t, null, p); return p }), index: meeting.partner, weight }
-}
-
 function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number, interest: WhaleSharkInterest | null): Placed[] {
   // Keyed by the family object itself, so two plans (two worlds, the same seed) never share.
   let familyCache = familyCaches.get(fam)
@@ -444,64 +412,8 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
   if (familyCache.size > 128) familyCache.clear()
   all = fam.members.map(() => newPlaced())
   for (let mi = 0; mi < fam.members.length; mi++) placeAt(plan, fam, mi, tau, t, interest, all[mi])
-  const n = all.length
-  const shift = new Float64Array(n * 3)
-  const partner = partnerAt(plan, fam, tau, t)
-  const others = partner?.at ?? null, otherIndex = partner?.index ?? 0
-  const size = plan.size
-  for (let pass = 0; pass < SEPARATION_PASSES; pass++) {
-    shift.fill(0)
-    for (let i = 0; i < n; i++) {
-      const me = all[i], Li = fam.members[i].length
-      for (let j = i + 1; j < n; j++) {
-        const o = all[j], Lj = fam.members[j].length
-        // Measured against the family's own heading (shared and smooth), so a push never flips.
-        const hx = me.gfx, hz = me.gfz
-        const dx = wrapDelta(o.x, me.x, size), dy = me.y - o.y, dz = wrapDelta(o.z, me.z, size)
-        const along = dx * hx + dz * hz
-        const reach = 0.5 * (Li + Lj)
-        const w = smooth(reach * 1.1, reach * 0.7, Math.abs(along))
-        if (w <= 0) continue
-        const sx = dx - along * hx, sz = dz - along * hz
-        const across = Math.sqrt(sx * sx + dy * dy + sz * sz)
-        const need = 0.13 * (Li + Lj) + 1.5
-        if (across >= need) continue
-        const push = 0.5 * (need - across) * w
-        // Apart along their whole separation: blend in a deterministic vertical pass-over bias
-        // as dl -> 0 so two sharks crossing paths during a ring exit glide smoothly over/under
-        // each other instead of flipping dx/dl by 180 degrees in one frame (#717).
-        const dl = Math.sqrt(dx * dx + dy * dy + dz * dz)
-        const passBias = (i < j ? 1 : -1) * smooth(need * 0.85, 0, dl) * (need * 0.5)
-        const dyEff = dy + passBias
-        const dlEff = Math.sqrt(dx * dx + dyEff * dyEff + dz * dz)
-        let ux: number, uy: number, uz: number
-        if (dlEff > 1e-6) { ux = dx / dlEff; uy = dyEff / dlEff; uz = dz / dlEff } else { ux = 0; uy = 1; uz = 0 }
-        shift[i * 3] += ux * push; shift[i * 3 + 1] += uy * push; shift[i * 3 + 2] += uz * push
-        shift[j * 3] -= ux * push; shift[j * 3 + 1] -= uy * push; shift[j * 3 + 2] -= uz * push
-      }
-    }
-    // A meeting partner's members: this family moves its whole share clear of them (the
-    // partner does the same from its side, so the two make room together), scaled smoothly
-    // by `partner.weight` so separation never snaps off in one frame when `ringWindow` hits 0.
-    if (others && partner) {
-      const pw = partner.weight
-      for (let i = 0; i < n; i++) {
-        const me = all[i], Li = fam.members[i].length
-        for (let j = 0; j < others.length; j++) {
-          const o = others[j], Lj = plan.families[otherIndex].members[j].length
-          const dx = wrapDelta(o.x, me.x, size), dy = me.y - o.y, dz = wrapDelta(o.z, me.z, size)
-          const dl = Math.sqrt(dx * dx + dy * dy + dz * dz)
-          const need = 0.5 * (Li + Lj) * 0.7 + 1.5
-          if (dl >= need) continue
-          const push = 0.5 * (need - dl) * smooth(need, need * 0.5, dl) * 2 * pw
-          if (dl > 1e-6) { shift[i * 3] += dx / dl * push * 0.5; shift[i * 3 + 1] += dy / dl * push * 0.5; shift[i * 3 + 2] += dz / dl * push * 0.5 }
-        }
-      }
-    }
-    for (let i = 0; i < n; i++) { all[i].x += shift[i * 3]; all[i].y += shift[i * 3 + 1]; all[i].z += shift[i * 3 + 2] }
-  }
-  // A push never lifts a shark out of the water: only a breach leaves it.
-  for (let i = 0; i < n; i++) {
+  // Only a breach leaves the water.
+  for (let i = 0; i < all.length; i++) {
     if (all[i].mood === 'breach') continue
     const top = plan.sea - 1 - 0.12 * fam.members[i].length
     if (all[i].y > top) all[i].y = top
@@ -515,8 +427,12 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
 function passUnder(plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, t: number, p: Placed): number {
   const drop = passingDepth(plan, fam.index, mi, t, (f, time) => familyAt(plan, f, cycleTime(plan, f, time), time, null))
   if (!drop) return 0
+  if (drop < 0) {
+    const top = plan.sea - 1 - .12 * fam.members[mi].length
+    return Math.max(drop, Math.min(0, p.y - top))
+  }
   const bed = plan.sea - plan.grid.depth[cellOf(plan.grid, plan.size, p.x, p.z)]
-  return Math.min(drop, Math.max(0, p.y - bed - .12 * fam.members[mi].length - BED_CLEARANCE * .25))
+  return Math.min(drop, Math.max(0, p.y - bed - .12 * fam.members[mi].length - BED_CLEARANCE * .25 - .01))
 }
 
 /** Borrow the same separated positions as the drawn poses, without sampling velocity or turn. */
@@ -529,7 +445,7 @@ export function familyPositions(plan: WhaleSharkPlan, fi: number, t: number, int
   })
 }
 
-/** Member `mi` of its family at one moment, kept clear of the rest (`familyAt`). */
+/** Copy one sample. Derivatives use their own copies of the cached route. */
 function placeClear(plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number, interest: WhaleSharkInterest | null, out: Placed): void {
   Object.assign(out, familyAt(plan, fam, tau, t, interest)[mi])
 }
@@ -709,7 +625,49 @@ export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
   return drain(vetPlanSteps(plan, step))
 }
 
+// A swimmer travelling underneath another cannot launch straight through it.
+// Find a clear stretch of travel before committing to a breach. Include the
+// approach and recovery so a lower swimmer can ease out of its dive first.
+function* launchWindows(plan: WhaleSharkPlan): Generator<SliceStep, void> {
+  const p = newPlaced(), q = newPlaced()
+  for (const fam of plan.families) {
+    for (const e of fam.events.slice()) {
+      if (e.mood !== 'breach') continue
+      const start = e.start, length = fam.members[e.member].length
+      let clear = false
+      for (let attempt = 0; attempt < 24 && !clear; attempt++) {
+        const when = posMod(start + attempt * plan.cycle / 24, plan.cycle)
+        const leg = fam.legs[legIndexAt(fam, when)]
+        if (leg.kind !== 'travel' || when < leg.start + leg.ramp || when + e.duration > leg.start + leg.duration - leg.ramp) continue
+        if (fam.events.some(o => o !== e && o.member === e.member && when < o.start + o.duration + 20 && o.start < when + e.duration + 20)) continue
+        e.start = when
+        clear = true
+        for (let i = -6; i <= e.duration + 6 && clear; i++) {
+          if (i % 4 === 0) yield
+          const t = when + i - fam.phase
+          placeAt(plan, fam, e.member, cycleTime(plan, fam, t), t, null, p)
+          const bed = plan.sea - plan.grid.depth[cellOf(plan.grid, plan.size, p.x, p.z)]
+          if (p.y - .12 * length < bed + BED_CLEARANCE * .25) { clear = false; break }
+          for (const f of plan.families) {
+            if (f === fam) break
+            for (let j = 0; j < f.members.length; j++) {
+              placeAt(plan, f, j, cycleTime(plan, f, t), t, null, q)
+              // Include a metre of sway on each route in later cycles.
+              const reach = .55 * (length + f.members[j].length) + 2
+              if (Math.hypot(wrapDelta(p.x, q.x, plan.size), wrapDelta(p.z, q.z, plan.size)) < reach) clear = false
+            }
+          }
+        }
+      }
+      if (!clear) fam.events.splice(fam.events.indexOf(e), 1)
+    }
+    fam.events.sort((a, b) => a.start - b.start || a.member - b.member)
+    familyCaches.delete(fam)
+  }
+}
+
 export function* vetPlanSteps(plan: WhaleSharkPlan, step = 2): Generator<SliceStep, WhaleSharkPlan> {
+  yield* launchWindows(plan)
   const pose = newPose()
   const unsound = new Set<number>()
   for (let fi = 0; fi < plan.families.length; fi++) {
@@ -718,6 +676,7 @@ export function* vetPlanSteps(plan: WhaleSharkPlan, step = 2): Generator<SliceSt
     for (let pass = 0; pass < 4; pass++) {
       const bad = yield* firstFaultSteps(plan, fi, step, pose)
       if (!bad) { sound = true; break }
+      familyCaches.delete(fam)
       if (bad.event) fam.events = fam.events.filter(e => e !== bad.event)
       else if (bad.leg) {
         bad.leg.ringR *= 0.6
@@ -754,7 +713,7 @@ function* firstFaultSteps(plan: WhaleSharkPlan, fi: number, step: number, pose: 
   const fam = plan.families[fi]
   let n = 0
   for (let t = 0; t < plan.cycle; t += step) {
-    if (++n % 24 === 0) yield
+    if (++n % 12 === 0) yield
     // Evaluate at room time t - phase so the cycle time runs 0..cycle.
     const room = t - fam.phase
     for (let mi = 0; mi < fam.members.length; mi++) {
