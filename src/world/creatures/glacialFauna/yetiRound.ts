@@ -1,15 +1,15 @@
-/** One day on Glacial. Add a walk from a stop on the original round to the
- * family's seats. Walk the same tracks in reverse to leave in the morning.
- * Both walks are ordinary plan legs so a room can rebuild a visitor's trip. */
+/** Each forager has a private trail beyond the camp and a reserved time
+ * to cross the shared entrance. A visitor can sample any leg on arrival. */
 import { sunSpatialScale } from '../../../../shared/params'
 import { sunDayEpoch, sunNightShare } from '../../sky/dayParams'
 import { sunTimeOfDay } from '../../sky/skyParams'
 import { cyclePhaseFromSolarHour, effectiveDayLength } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
-import { legDistance, legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath } from '../plan'
+import { legOn, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath } from '../plan'
 import { pathSeat } from '../pose'
 import type { ResidentHome } from './habitat'
 import type { YetiGathering } from './yetiLife'
+import { coatRadius } from './yetiCrowd'
 import { outsideTrack } from './yetiPassage'
 import { YETI_MAX_SLOPE } from './yetiSpecies'
 
@@ -21,8 +21,7 @@ const reverse = (path: CreaturePath): CreaturePath => ({
   hx: path.hx.slice().reverse().map(v => -v), hz: path.hz.slice().reverse().map(v => -v),
 })
 
-/** Keep a clear disc around the fire and the parking spot, and enter between
- * the sleds. Keep the same exclusions for subsequent visits and steps aside. */
+/** Keep visits off the fire, the parking spot and the camp furniture. */
 function campGrid(group: CreatureGroup, site: YetiGathering) {
   if (!group.grid) return
   const { n, cell, corner: [x0, z0] } = group.grid
@@ -43,162 +42,139 @@ function campGrid(group: CreatureGroup, site: YetiGathering) {
     // Allow room to walk around the car before turning into the opening.
     const radius = Math.sqrt(d)
     const room = Math.max(5.6 - radius, radius - 9.5, along - 4.9, Math.min(along, 4 - Math.abs(across)))
-    const free = Math.min(room, radius - 1.6, Math.hypot(x - px, z - pz) - 3.3) - corner
+    // Inside the surveyed clearing the outer row uses the cell centre.
+    // Keep the full corner allowance around the fire and parked car.
+    const free = Math.min(room + (radius < 5.6 ? corner : 0), radius - 1.6, Math.hypot(x - px, z - pz) - 3.3) - corner
     clearance[k] = free < shoulder ? 0 : Math.min(clearance[k], free)
   }
   return { ...group.grid, clearance }
 }
 
-interface Walk {
-  into: CreatureLeg
-  outside: Pick<CreaturePath, 'x' | 'z'>
-  face?: CreatureLeg
-  back: CreatureLeg
-  home?: CreatureLeg
-  radius: number
+type Point = { x: number; z: number }
+type Offset = [across: number, along: number]
+
+// Fill from the back. Each side has its own fan of waiting places beyond
+// the lanterns, facing away from the parking space. The two front seats
+// empty first at dawn, leaving the way clear for the rest of the family.
+const file = [1, 4, 2, 6, 7, 9, 8]
+const rows: Record<number, { angle: number; via: Offset[] }> = {
+  1: { angle: 93, via: [[2.86, -2.26], [3.085, -1.6], [3.51, -.68], [3.55, .3], [3.5, 2.1]] },
+  2: { angle: 62, via: [[3.63, 1.6]] },
+  7: { angle: 31, via: [[3.68, 3.14]] },
+  9: { angle: 0, via: [] },
+  4: { angle: 90, via: [[3.99, .65], [3.55, 1.86], [2.92, 2.61], [2.36, 3.1], [2.15, 3.74]] },
+  6: { angle: 45, via: [[3.33, 3.13]] },
+  8: { angle: 0, via: [] },
 }
 
-/** Compare centres throughout both walks including the time spent waiting
- * for another walker. A disc includes the reach of a turn in either direction. */
-function clearOf(a: Pick<Walk, 'into' | 'radius' | 'outside'>, b: Walk, delay: number, parked = false) {
-  const x = a.into, y = b.into
-  const p = parked ? a.outside : x.path, q = parked ? b.outside : y.path
-  if (parked && p === x.path && q === y.path) return true
-  const finish = Math.max(delay + x.move, y.start + y.move)
-  const reach = parked ? a.radius + b.radius + .02 : (a.radius + b.radius) * .93 + .08
-  for (let t = 0; t <= finish; t += .1) {
-    const i = Math.min(x.path.n - 1, Math.round(legDistance(x, t - delay) / x.path.ds))
-    const j = Math.min(y.path.n - 1, Math.round(legDistance(y, t - y.start) / y.path.ds))
-    if (parked && p.x[i] === x.path.x[i] && p.z[i] === x.path.z[i] &&
-      q.x[j] === y.path.x[j] && q.z[j] === y.path.z[j]) continue
-    const dx = p.x[i] - q.x[j], dz = p.z[i] - q.z[j]
-    if (dx*dx + dz*dz < reach*reach) return false
+// Round the corners, then resample by distance so legOn and the feet
+// agree on how far the body has walked even in the bend by the fire.
+function track(points: Point[]): CreaturePath {
+  for (let pass = 0; pass < 3; pass++) {
+    const curve = [points[0]]
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i]
+      for (const t of [.25, .75]) curve.push({ x: a.x + (b.x-a.x)*t, z: a.z + (b.z-a.z)*t })
+    }
+    curve.push(points[points.length - 1])
+    points = curve
+  }
+  const distance = [0]
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i]
+    distance.push(distance[i - 1] + Math.hypot(b.x-a.x, b.z-a.z))
+  }
+  const length = distance[distance.length - 1], n = 1 + Math.ceil(length / .05), ds = length / (n - 1)
+  const x = new Float64Array(n), z = new Float64Array(n), hx = new Float64Array(n), hz = new Float64Array(n)
+  for (let i = 0, k = 1; i < n; i++) {
+    const d = Math.min(length, i * ds)
+    while (distance[k] < d) k++
+    const a = points[k - 1], b = points[k], t = (d-distance[k-1])/(distance[k]-distance[k-1])
+    x[i] = a.x + (b.x-a.x)*t
+    z[i] = a.z + (b.z-a.z)*t
+  }
+  for (let i = 0; i < n; i++) {
+    const l = Math.max(0, i-2), r = Math.min(n-1, i+2)
+    const dx = x[r]-x[l], dz = z[r]-z[l], d = Math.hypot(dx, dz)
+    hx[i] = dx / d
+    hz[i] = dz / d
+  }
+  return { n, x, z, hx, hz, length, ds, u: new Float64Array(n) }
+}
+
+// The nearest point of every segment must clear the reserved disc.
+// Checking only the samples would miss a grazing contact between them.
+function misses(path: Pick<CreaturePath, 'x' | 'z'>, p: Point, r: number) {
+  const { x, z } = path
+  for (let k = 1; k < x.length; k++) {
+    const ax = x[k-1] - p.x, az = z[k-1] - p.z, dx = x[k]-x[k-1], dz = z[k]-z[k-1]
+    const t = Math.max(0, Math.min(1, -(ax*dx + az*dz) / (dx*dx + dz*dz || 1)))
+    if ((ax + dx*t)**2 + (az + dz*t)**2 < r*r) return false
   }
   return true
 }
 
-function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: string) => void) {
+function walks(group: CreatureGroup, site: YetiGathering, ground?: (x: number, z: number) => number,
+  report?: (reason: string) => void) {
   const grid = campGrid(group, site)
   if (!grid || group.members.some(m => !m.legs.length)) return
-  const camp = group.stops.length, routes = new Array<Walk>(group.members.length)
-  const starts = group.members.map(m => end(m.legs.find(leg => leg.to === site.stop)!.path))
-  const sizes = group.members.map(m => m.spec.scale * m.spec.species.radius)
-  const trial = { ...group, grid: { ...grid, clearance: grid.clearance.slice() } }
-  // Fill both sides of the circle from the back. In family order the first
-  // adolescent sat down in the narrow aisle the younger child still needed.
-  // Keep the seats and the room indices fixed, only change who goes first.
-  const { hearth, approach } = site
-  const depth = site.seats.map(s => (s.x - hearth.x)*approach.x + (s.z - hearth.z)*approach.z)
-  const order = starts.map((_, i) => i).sort((a, b) => depth[a] - depth[b] || a - b)
-  let duration = 0
-  for (const i of order) {
-    const member = group.members[i]
-    const { spec } = member, { species, scale } = spec
-    const from = starts[i], seat = site.seats[i]
-    // Those ahead in the file may already be sitting. Those behind it may
-    // not yet have moved. Only reserve their cells in the planning copy.
-    const { n, cell, corner: [x0, z0] } = grid
-    const first = Math.floor((from.z - z0) / cell) * n + Math.floor((from.x - x0) / cell)
-    // The existing stop may be clear of the vehicle by less than half a
-    // cell. Let it step out of its own cell and check the actual prints.
-    const initial = grid.clearance[first]
-    grid.clearance[first] = group.grid!.clearance[first]
-    trial.grid.clearance.set(grid.clearance)
-    for (let j = 0; j < starts.length; j++) {
-      if (i === j) continue
-      const other = routes[j] ? site.seats[j] : starts[j]
-      const cx = (other.x - x0) / cell - .5, cz = (other.z - z0) / cell - .5
-      const r = (sizes[i] + sizes[j] + 1.5) / cell
-      for (let z = Math.ceil(cz-r); z <= cz+r; z++) for (let x = Math.ceil(cx-r); x <= cx+r; x++) {
-        if (x < 0 || x >= n || z < 0 || z >= n) continue
-        const free = Math.hypot(x-cx, z-cz) * cell - sizes[j] - .24
-        const k = z*n + x
-        trial.grid.clearance[k] = free < sizes[i] ? 0 : Math.min(trial.grid.clearance[k], free)
-      }
-    }
-    // A walker starting on the other side crosses in the open space in
-    // front of the fire, never behind the teacher's back.
-    const sideOfSeat = (seat.x - hearth.x)*approach.z - (seat.z - hearth.z)*approach.x
-    const cx = (hearth.x - x0) / cell - .5, cz = (hearth.z - z0) / cell - .5
-    const r = Math.ceil(5.6 / cell)
-    for (let z = Math.ceil(cz-r); z <= cz+r; z++) for (let x = Math.ceil(cx-r); x <= cx+r; x++) {
-      if (x < 0 || x >= n || z < 0 || z >= n) continue
-      const u = (x-cx)*cell, v = (z-cz)*cell
-      if (u*u+v*v < 5.6*5.6 && u*approach.x + v*approach.z < 1.6 &&
-        (u*approach.z - v*approach.x)*sideOfSeat < 0) trial.grid.clearance[z*n+x] = 0
-    }
-    const dx = seat.x - from.x, dz = seat.z - from.z, d = Math.sqrt(dx*dx + dz*dz)
-    // A family standing in a knot can leave a narrow gap between two
-    // neighbours. In that case timing below supplies the missing space.
-    const gait = scale < .8 ? species.fast : species.walk
+  const { hearth: h, approach: a, seats } = site
+  const camp = group.stops.length
+  const routes = file.map(i => {
+    const { spec, seed } = group.members[i], seat = seats[i]
+    const { scale, species } = spec, gait = scale < .8 ? species.fast : species.walk
     const speed = Math.min(.84, gait.speed * scale)
-    // Face the seat first. If the first step would enter a reserved cell,
-    // turn in place before walking out of the group to either side.
-    let walk: Walk | undefined, foundPath = false
-    const blockedBy = report && new Set<number>()
-    const divert = outsideTrack(site, member, i)
-    for (const ground of [trial, { ...group, grid }]) {
-      for (const side of [0, 1, -1, .5, -.5]) {
-        const across = Math.sin(side * Math.PI / 2), along = Math.cos(side * Math.PI / 2)
-        const hx = (along * dx - across * dz) / d, hz = (along * dz + across * dx) / d
-        const path = sideTrip(ground, i, from.x, from.z, hx, hz, seat.x, seat.z)
-        if (!path) continue
-        const { parking, hearth } = site
-        if (path.x.some((x, k) => Math.hypot(x - parking.x, path.z[k] - parking.z) < 3.3 + sizes[i] ||
-          Math.hypot(x - hearth.x, path.z[k] - hearth.z) < 1.6 + sizes[i])) continue
-        const outside = divert ? divert(path) : path
-        if (!outside) continue
-        foundPath = true
-        const into = legOn(path, gait, scale, speed, camp)
-        const candidate = { into, outside, radius: sizes[i] }
-        let delay = spec.lag
-        let latest = Math.max(delay, duration + 2)
-        // One timetable for both paths, independent of traffic on this client.
-        // Allow at most five extra .8 s beats after the first ordinary opening.
-        while (delay <= latest) {
-          if (routes.every((other, j) => {
-            if (clearOf(candidate, other, delay)) return true
-            blockedBy?.add(j)
-            return false
-          })) {
-            latest = Math.min(latest, delay + 4)
-            if (routes.every(other => clearOf(candidate, other, delay, true))) break
-          }
-          delay += .8
-        }
-        if (delay > latest) continue
-        into.start = delay
-        walk = { ...candidate, back: legOn(reverse(path), gait, scale, speed, site.stop) }
-        break
+    const leg = (path: CreaturePath, to: number) => legOn(path, gait, scale, speed, to)
+    const sign = Math.sign((seat.x-h.x)*a.z - (seat.z-h.z)*a.x)
+    const point = (u: number, v: number) => ({ x: h.x + sign*u*a.z + v*a.x, z: h.z + v*a.z - sign*u*a.x })
+    const { angle, via } = rows[i], radians = angle * Math.PI / 180
+    const ray = (d: number) => point(4.55 + d*Math.cos(radians), 8.55 + d*Math.sin(radians))
+    const wait = ray(6)
+    const path = track([seat, ...via.map(([u,v]) => point(u,v)), point(2.52, 4.35), point(2.4, 6.95), ray(0), wait])
+    const back = leg(path, site.stop), into = leg(reverse(path), camp)
+    const face = turnOnSpot(spec, seat.x, seat.z, -path.hx[0], -path.hz[0], seat.hx, seat.hz, camp)
+    back.turn = turnOnSpot(spec, seat.x, seat.z, seat.hx, seat.hz, path.hx[0], path.hz[0], site.stop)
+    const body = species.radius * scale
+    const safe = (p: CreaturePath) => {
+      const { n, cell, corner, clearance, clearPath } = group.grid!
+      if (clearPath && !clearPath(p, body)) return false
+      for (let k = 0; k < p.n; k++) {
+        const x = Math.floor((p.x[k]-corner[0])/cell), z = Math.floor((p.z[k]-corner[1])/cell)
+        if (x < 0 || z < 0 || x >= n || z >= n || clearance[z*n+x] < body) return false
+        if (ground && k && Math.abs(ground(p.x[k], p.z[k])-ground(p.x[k-1], p.z[k-1])) > YETI_MAX_SLOPE*p.ds) return false
       }
-      if (walk) break
+      return misses(p, site.parking, 3.3 + body)
     }
-    grid.clearance[first] = initial
-    if (!walk) {
-      const cause = foundPath ? 'clear departure past ' + Array.from(blockedBy ?? []).join(', ') : 'walkable path'
-      report?.(`Walker ${i} found no ${cause} from ${from.x},${from.z} to ${seat.x},${seat.z}`)
-      return
+    const outside = outsideTrack(site, group.members[i], i)
+    const parked = outside ? outside(into.path) : into.path
+    // Beyond the wait, each trail continues out along its own ray.
+    // Distances to every other ray increase from here on. Stop short
+    // of a trunk, steep ground or the edge of the surveyed range.
+    let forage: CreatureLeg | undefined
+    for (let d = 14 + (seed >>> 0) % 7; d >= 10; d -= 3) {
+      const p = track([wait, ray(d)])
+      if (safe(p)) { forage = leg(p, (site.stop + 1) % camp); break }
     }
-    const { into, back } = walk, { path } = into
-    const arrive = end(path), leave = end(back.path)
-    into.turn = turnOnSpot(spec, from.x, from.z, from.hx, from.hz, path.hx[0], path.hz[0], camp)
-    back.turn = turnOnSpot(spec, seat.x, seat.z, seat.hx, seat.hz, back.path.hx[0], back.path.hz[0], site.stop)
-    walk.face = turnOnSpot(spec, seat.x, seat.z, arrive.hx, arrive.hz, seat.hx, seat.hz, camp)
-    walk.home = turnOnSpot(spec, from.x, from.z, leave.hx, leave.hz, from.hx, from.hz, site.stop)
-    duration = Math.max(duration, into.start + into.move)
-    routes[i] = walk
+    return { i, back, into, face, wait, parked, forage, free: safe(path) }
+  })
+
+  // The waiting places stay clear even when every one of them is occupied.
+  // A neighbor deeper in the circle is already seated on the way in, and
+  // still seated on the way out. An unreachable seat stays occupied too.
+  const home = new Set(group.members.map((_, i) => i))
+  for (let k = routes.length - 1; k >= 0; k--) {
+    const { i, into, parked, free } = routes[k]
+    if (!free || !parked) { report?.('Blocked approach for ' + i); continue }
+    const clear = (p: Point, r: number) => misses(into.path, p, r) && misses(parked, p, r)
+    if (!clear(h, 1.99 + coatRadius(i)) ||
+      routes.some(b => b.i !== i && !clear(b.wait, coatRadius(i) + coatRadius(b.i))) ||
+      seats.some((s,j) => j !== i && home.has(j) && !clear(s, coatRadius(i) + coatRadius(j)))) {
+      report?.('Occupied approach for ' + i)
+      continue
+    }
+    home.delete(i)
   }
-  // Mirror the instant of the first and last moving footfall. Turning and
-  // planting both feet can take different amounts of time at the two ends.
-  const pad = 6
-  for (const { into, face, back, home } of routes) {
-    back.start = pad + duration - (into.start + into.move) - back.pre
-    into.start += pad - into.pre
-    for (const leg of [into, back]) if (leg.turn) leg.turn.start = leg.start - span(leg.turn) - .1
-    if (face) face.start = into.start + span(into) + .1
-    if (home) home.start = back.start + span(back) + .1
-  }
-  return { routes, duration: duration + 2 * pad, grid }
+  return { routes: routes.filter(r => !home.has(r.i)), grid }
 }
 
 function shifted(leg: CreatureLeg, offset: number): CreatureLeg {
@@ -263,77 +239,80 @@ export function localRound(home: ResidentHome, site: YetiGathering, size: number
   })
 }
 
-/** The whole family is seated from arrive to leave, in group cycle seconds.
- * A frozen evening holds them at the hearth. A frozen day keeps the old round. */
+/** Give each transfer sole use of the entrance, including the turn to
+ * sit. All decisions land on the room clock. creaturePose interpolates
+ * each leg analytically, so there is no frame history to replay on join. */
 export function campRound(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void,
-  ground?: (x: number, z: number) => number) {
+  ground?: (x: number, z: number) => number, allowPartial = false) {
   const { group } = home
-  const planned = walks(group, site, report)
-  if (!planned) return
-  const { routes, duration, grid } = planned
-  // Extra sites can be farther from a stop. Check the actual footpath
-  // between grid samples before committing to a different walk.
-  if (ground) for (const { into: { path: p } } of routes) {
-    for (let i = 1; i < p.n; i++) {
-      const rise = Math.abs(ground(p.x[i], p.z[i]) - ground(p.x[i-1], p.z[i-1]))
-      if (rise > YETI_MAX_SLOPE * Math.hypot(p.x[i] - p.x[i-1], p.z[i] - p.z[i-1])) return
-    }
-  }
-  const original = group.members.map(m => ({ ...m }))
-  const slots = group.stops.map((_, i) => {
-    const s = (i + site.stop) % group.stops.length
-    const legs = original.map(m => m.legs[s])
-    const begin = Math.min(...legs.map(l => (l.turn ?? l).start))
-    const finish = Math.max(...legs.map(l => l.start + span(l)))
-    return { legs, begin, span: finish - begin }
-  })
+  const planned = walks(group, site, ground, report)
+  if (!planned?.routes.length || (!allowPartial && planned.routes.length < file.length)) return
+  const { routes, grid } = planned
   const cycle = group.cycle, phase = group.phase
-  const minimum = slots.reduce((sum, slot) => sum + slot.span + 3, 0)
   group.grid = grid
   group.stops.push({ x: site.hearth.x, z: site.hearth.z, activity: 'rest' })
+  const tick = (time: number) => Math.ceil(time * 60) / 60
+  const turnTime = (leg?: CreatureLeg) => leg ? span(leg) + .1 : 0
+  const slot = ({ back, face }: typeof routes[number]) =>
+    tick(span(back) + Math.max(turnTime(back.turn), turnTime(face)) + 2.2)
   return campClock(home, size, (day, daylight, offset, frozenDay, rest) => {
-    const available = daylight - 2 * duration
-    if (frozenDay) {
-      group.cycle = cycle
-      group.phase = phase
-      rest.arrive = rest.leave = 0
-      group.members.forEach((m, i) => Object.assign(m, original[i]))
-      return
-    }
-    group.cycle = day || cycle
-    group.phase = offset
-    rest.arrive = daylight
-    rest.leave = group.cycle
-    // No running to keep up with an artificially short day.
-    if (available < 8) {
-      rest.arrive = 0
-      group.members.forEach((m, i) => {
-        const { x, z, hx, hz } = site.seats[i]
-        Object.assign(m, { x, z, hx, hz, legs: [] })
-      })
-      return
-    }
+    // Use twilight on shorter days, sharing the extra time evenly between
+    // dawn and dusk. Reserve at least two fifths of the day for rest.
+    const need = routes.reduce((sum, route) => sum + 2 * slot(route), 24)
+    const extra = Math.max(0, Math.min(day * .6, need) - daylight)
+    daylight += extra
+    offset += extra / 2
+    group.cycle = frozenDay ? cycle : day || cycle
+    group.phase = frozenDay ? phase : offset
+    rest.arrive = frozenDay ? 0 : daylight
+    rest.leave = frozenDay ? 0 : group.cycle
     group.members.forEach((member, i) => {
-      const { back, home: turnHome, into, face } = routes[i]
-      const legs = [back]
-      if (turnHome) legs.push(turnHome)
-      if (available >= minimum) {
-        // Each travel window keeps all ten original starts and speeds. Spread
-        // surplus daylight across stops, repeating the round on longer days.
-        const laps = Math.max(1, Math.floor(available / cycle))
-        const wait = (available / laps - minimum) / slots.length
-        let time = duration
-        for (let round = 0; round < laps; round++) for (const slot of slots) {
-          time += wait + 3
-          legs.push(shifted(slot.legs[i], time - slot.begin))
-          time += slot.span
+      const { x, z, hx, hz } = site.seats[i]
+      Object.assign(member, { x, z, hx, hz, legs: [] })
+    })
+    let left = 2, right = Math.floor(daylight * 60) / 60 - 2
+    // Reverse order on departure. On a short day the deeper seats stay
+    // occupied instead of shortening the turns or making anyone run.
+    for (let k = routes.length - 1; k >= 0; k--) {
+      const { i, back, into, face, forage } = routes[k]
+      const duration = slot(routes[k])
+      if (!frozenDay && right - left < 2 * duration + 10) break
+      const member = group.members[i], { spec } = member
+      const legs: CreatureLeg[] = []
+      const add = (leg: CreatureLeg, start: number, previous: CreatureLeg) => {
+        const before = end(previous.path)
+        const turn = turnOnSpot(spec, before.x, before.z, before.hx, before.hz,
+          leg.path.hx[0], leg.path.hz[0], leg.to)
+        if (turn) turn.start = start - turnTime(turn)
+        legs.push({ ...leg, start, turn })
+      }
+      if (!frozenDay) {
+        const leave = shifted(back, left + turnTime(back.turn))
+        if (leave.turn) leave.turn.start = left
+        legs.push(leave)
+        left += duration
+        right -= duration
+      }
+      // The meadow stays active on long days and when the sun is held
+      // overhead. Every trip returns to this walker's own starting place.
+      const from = frozenDay ? 0 : left, until = frozenDay ? cycle : right
+      if (forage && until - from > 2 * span(forage) + 28 + spec.lag) {
+        const homeward = legOn(reverse(forage.path), forage.gait, spec.scale, forage.speed, site.stop)
+        const visits = Math.max(1, Math.floor((until - from) / (150 + spec.lag * 2)))
+        const period = (until - from) / visits
+        const pause = 8 + spec.lag / 2
+        for (let j = 0; j < visits; j++) {
+          const out = tick(from + period * j + pause)
+          add(forage, out, legs.at(-1) ?? homeward)
+          add(homeward, tick(from + period * (j + 1) - pause - span(homeward)), forage)
         }
       }
-      legs.push(shifted(into, daylight - duration))
-      if (face) legs.push(shifted(face, daylight - duration))
-      // A short day parked each walker at its seat. On a longer day
-      // restore the same starting place and heading a new arrival gets.
-      Object.assign(member, original[i], { legs })
-    })
+      if (!frozenDay) {
+        add(into, right, legs.at(-1)!)
+        if (face) legs.push(shifted(face, right + span(into) + .1))
+      } else if (!legs.length) Object.assign(member, end(back.path))
+      member.legs = legs
+    }
+    if (left === 2) rest.arrive = 0
   })
 }

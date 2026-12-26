@@ -1,6 +1,7 @@
+import { sleds } from '../../yetiCamp/layout'
 import { settlePose } from '../pose'
+import type { YetiGathering } from './yetiLife'
 import type { Resident } from './residents'
-import { YETI_FAMILY, YETI_RIDER } from './yetiSpecies'
 
 function walkSpeed({ member }: Resident) {
   let speed = 0
@@ -8,16 +9,21 @@ function walkSpeed({ member }: Resident) {
   return speed || member.spec.species.walk.speed * member.spec.scale
 }
 
+// Horizontal reach of the dressed near coat, in metres at the family's
+// actual scales. Include a swinging sleeve, and the carrier's whole transfer
+// from pack to snow. The route planner's radius describes the feet instead.
+const coatReach = [1.38, 1.4, .94, .64, 1.75, .59, .99, 1.4, 1.36, 1.33]
+export function coatRadius(index: number) {
+  return coatReach[index] + .025 // half of the five centimetres between coats
+}
+
 function walker(one: Resident) {
-  const { species, scale } = one.member.spec
   return {
-    // bodiesOverlap uses a rectangle of half-width .32 radius. Its corners
-    // can touch during a turn even when both centre discs are clear.
-    one, radius: Math.hypot(1, .32) * species.radius * scale,
-    time: NaN, legs: one.member.legs, pace: walkSpeed(one),
+    one, radius: coatRadius(one.index),
+    time: NaN, settled: 1, legs: one.member.legs, pace: walkSpeed(one),
     x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
     steerX: 0, steerZ: 0,
-    prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false })),
+    prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false, catchUp: 0, rawX: 0, rawZ: 0 })),
   }
 }
 type Walker = ReturnType<typeof walker>
@@ -53,14 +59,57 @@ function plant(w: Walker, dt: number) {
   pose.x = w.x; pose.z = w.z
   for (let i = 0; i < pose.feet.length; i++) {
     const foot = pose.feet[i], print = w.prints[i]
-    if (dt < 0 || (foot.stance && print.swing)) {
+    // A crowded approach can outlast the scheduled walk. Finish the
+    // detour on alternating feet instead of stretching back to the last
+    // two prints while the body catches up. A coarse tick can also skip
+    // an entire swing between two different planned prints.
+    const skipped = foot.stance && !print.swing &&
+      Math.hypot(foot.x - print.rawX, foot.z - print.rawZ) > .001
+    print.rawX = foot.x; print.rawZ = foot.z
+    if (dt < 0 || skipped || (foot.stance && print.swing && !print.catchUp)) {
       print.x = dx; print.z = dz
+    }
+    if (dt < 0 || !foot.stance) print.catchUp = 0
+    else if (print.catchUp || (!pose.moving && !w.prints[1 - i].catchUp &&
+      Math.hypot(dx - print.x, dz - print.z) > .08 * member.spec.scale)) {
+      print.catchUp += dt / .32
+      if (print.catchUp >= 1) {
+        print.x = dx; print.z = dz; print.catchUp = 0
+      } else {
+        foot.stance = 0
+        foot.swing = print.catchUp
+        foot.lift = member.spec.scale * .1 * Math.sin(Math.PI * foot.swing)
+      }
     }
     print.swing = !foot.stance
     const t = foot.swing * foot.swing * (3 - 2 * foot.swing)
     foot.x += print.x + (dx - print.x) * t
     foot.z += print.z + (dz - print.z) * t
     foot.y = ground(foot.x, foot.z) + foot.lift
+    // The height solve also reads the take-off and landing marks.
+    const led = pose.sway.led
+    if (led?.foot === i) {
+      led.from.x += print.x; led.from.z += print.z
+      led.to.x += dx; led.to.z += dz
+      led.from.y = ground(led.from.x, led.from.z)
+      led.to.y = ground(led.to.x, led.to.z)
+    }
+  }
+  // The room timetable can call for a sit before the last detour
+  // finishes. Keep walking until the actual stop, then ease into it.
+  if (dt < 0) w.settled = 1
+  if (dt > 0) {
+    const pace = Math.hypot(w.x - w.oldX, w.z - w.oldZ) / dt
+    if (!pose.moving && pace > .01 && Math.hypot(dx, dz) > .01) {
+      pose.moving = true
+      pose.speed = pace
+    }
+    w.settled = Math.min(1, Math.max(0, w.settled + (pose.moving ? -dt : dt) / 1.6))
+  }
+  if (w.settled < 1) {
+    pose.graze = Math.min(pose.graze, w.settled)
+    pose.rest = Math.min(pose.rest, w.settled)
+    pose.look = Math.min(pose.look, w.settled)
   }
   if (dt >= 0) {
     const angle = Math.atan2(w.hx * pose.hz - w.hz * pose.hx, w.hx * pose.hx + w.hz * pose.hz)
@@ -81,7 +130,13 @@ function plant(w: Walker, dt: number) {
 function move(w: Walker, others: Disc[], dt: number) {
   const continuous = dt >= 0
   const step = dt * Math.min(w.pace, Math.hypot(w.vx, w.vz) + .46)
-  let x = w.rawX + w.steerX, z = w.rawZ + w.steerZ
+  // Several neighbours in the same file can all request the same
+  // sidestep. Limit the combined request to one stride, and aim back
+  // at the route when the walker is already farther away than that.
+  const stride = w.one.member.spec.scale * w.one.member.spec.species.walk.stride
+  const lead = Math.max(0, stride - Math.hypot(w.rawX - w.x, w.rawZ - w.z))
+  const weight = Math.min(1, lead / Math.max(.001, Math.hypot(w.steerX, w.steerZ)))
+  let x = w.rawX + weight * w.steerX, z = w.rawZ + weight * w.steerZ
   for (let pass = 0; pass < 8; pass++) {
     if (continuous) {
       const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz)
@@ -114,10 +169,24 @@ function move(w: Walker, others: Disc[], dt: number) {
   }
 }
 
-export function yetiCrowd(family: readonly Resident[]) {
+export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
+  const hearth = site?.hearth
+  // Reserve the full stone ring and another 60 cm for swinging sleeves.
+  const fire = hearth && { x: hearth.x, z: hearth.z, oldX: hearth.x, oldZ: hearth.z, radius: 1.99 }
+  const fixed: Disc[] = []
+  if (fire && site) {
+    fixed.push(fire)
+    // Keep the outside shoulder off the upturned sled runners on the
+    // carrier's side of the hearth. The rack on the far side sits farther out.
+    const { approach: a } = site, sled = sleds[0]
+    for (const offset of [-1.1, -.45, .15, .8, 1.45]) {
+      const u = sled.across + offset * Math.sin(sled.angle)
+      const v = sled.along + offset * Math.cos(sled.angle)
+      const x = fire.x + u*a.z + v*a.x, z = fire.z + v*a.z - u*a.x
+      fixed.push({ x, z, oldX: x, oldZ: z, radius: .9 })
+    }
+  }
   const walkers = family.map(walker)
-  const carrier = walkers.find(w => YETI_FAMILY[w.one.index].carries)
-  const baby = { x: 0, z: 0, oldX: 0, oldZ: 0, radius: YETI_RIDER.scale * YETI_RIDER.species.radius }
   const others: Disc[] = []
   let frame = NaN, previous = NaN
   return (one: Resident, shown: number) => {
@@ -129,23 +198,29 @@ export function yetiCrowd(family: readonly Resident[]) {
     const w = walkers[one.index], p = one.pose
     const dt = w.time === previous || w.time === shown ? shown - w.time : -1
     if (w.legs !== one.member.legs) { w.legs = one.member.legs; w.pace = walkSpeed(one) }
-    w.vx = dt > 0 ? (p.x - w.rawX) / dt : 0
-    w.vz = dt > 0 ? (p.z - w.rawZ) / dt : 0
-    w.time = shown; w.rawX = p.x; w.rawZ = p.z
+    // The foot path is allowed closer to the fire than the coat. Aim
+    // around its rim before contact so crossing walkers keep their pace.
+    let x = p.x, z = p.z
+    if (fire) {
+      const dx = x - fire.x, dz = z - fire.z
+      const r = Math.hypot(dx, dz), reach = fire.radius + w.radius
+      if (r > 0 && r < reach) {
+        x = fire.x + dx * reach / r
+        z = fire.z + dz * reach / r
+      }
+    }
+    w.vx = dt > 0 ? (x - w.rawX) / dt : 0
+    w.vz = dt > 0 ? (z - w.rawZ) / dt : 0
+    w.time = shown; w.rawX = x; w.rawZ = z
     w.steerX = w.steerZ = 0
     others.length = 0
+    for (const obstacle of fixed) others.push(obstacle)
     for (const b of walkers) {
       if (b === w || (b.time !== shown && b.time !== previous)) continue
-      if (dt > 0) steer(w, b, shown - b.time)
+      // The spare tracks are synchronised. Steering on top of that arc
+      // sends the outside walker into the screen. Still clamp every pair.
+      if (dt > 0 && !one.yielding && (one.trip || b.one.trip)) steer(w, b, shown - b.time)
       others.push(b)
-    }
-    // The baby is independent once the carrier sets it on the snow.
-    if (carrier && !carrier.one.free && carrier !== w) {
-      const scale = carrier.one.member.spec.scale
-      baby.x = carrier.x + (.57 * carrier.hx - .95 * carrier.hz) * scale
-      baby.z = carrier.z + (.57 * carrier.hz + .95 * carrier.hx) * scale
-      baby.oldX = baby.x; baby.oldZ = baby.z
-      others.push(baby)
     }
     move(w, others, dt)
     plant(w, dt)

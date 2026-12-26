@@ -28,9 +28,10 @@ import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome, type ResidentSurvey } from './habitat'
 import { campRound, localRound } from './yetiRound'
-import { campPassage, reserveSeats } from './yetiPassage'
+import { campPassage, reserveSeats, seatFamily } from './yetiPassage'
 import { yetiCrowd } from './yetiCrowd'
 import { atFire, gatheringSites, nearbySites, type YetiGathering, type YetiPoint } from './yetiLife'
+import { YETI_BASE_MIN_EDGE } from './yetiVista'
 import { yetiGroup } from './yetiSpecies'
 import { campClearing } from '../../yetiCamp/life/site'
 
@@ -65,9 +66,14 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   let gathering: YetiGathering | undefined, round: ReturnType<typeof campRound>
   if (yeti) {
-    const clearSite = campClearing(data.size, plants, survey.trunks)
+    const clearPlants = campClearing(data.size, plants, survey.trunks)
+    // An open walking approach may require a different meadow. Preserve
+    // the space base setback on alternate sites, including the local round.
+    const clearSite = (site: YetiGathering) => clearPlants(site) && !(data.spaceBases ?? []).some(base =>
+      survey.apart(site.hearth.x, site.hearth.z, base.x, base.z) <
+        YETI_BASE_MIN_EDGE + Math.max(base.footprintRadius, base.gradeRadius ?? 0))
     const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
-    let local: YetiGathering | undefined, original = true
+    let local: YetiGathering | undefined, partial: YetiGathering | undefined, original = true
     // If a plant displaces the old camp, every alternative must pass
     // the extra car access and footpath checks, even at the same stop.
     const accept = (site: YetiGathering) => {
@@ -78,9 +84,10 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
     for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
-      round = campRound(yeti, site, data.size, undefined, original ? undefined : world.ground)
+      seatFamily(site, world.ground)
+      round = campRound(yeti, site, data.size, undefined, world.ground)
       if (round) { gathering = site; break }
-      if (reachableByCar) local = site
+      if (reachableByCar) { local = site; partial ??= site }
       original = false
     }
     if (!round) {
@@ -90,9 +97,17 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
         if (!clearSite(site) || !accessible(site)) continue
         local ??= site
         if (!clearRound) continue
+        seatFamily(site, world.ground)
         round = campRound(yeti, site, data.size, undefined, world.ground)
         if (round) { gathering = site; break }
+        partial ??= site
         if (++attempts === 2) break
+      }
+      // Prefer a site that fits every walker. If none does, leave only
+      // the blocked walkers at the fire, with their seats still reserved.
+      if (!round && partial) {
+        round = campRound(yeti, partial, data.size, undefined, world.ground, true)
+        if (round) gathering = partial
       }
       if (!round && !local) {
         const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
@@ -114,6 +129,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       }
       if (!round && local) {
         gathering = { ...local, local: true }
+        seatFamily(gathering, world.ground)
         round = localRound(yeti, gathering, data.size)
       }
     }
@@ -154,6 +170,7 @@ export interface Resident extends CreatureTripState {
   crossingMouth?: boolean
   /** Where this walker is seated while a vehicle occupies the usual place. */
   spareSeat?: YetiPoint
+  yielding?: boolean
 }
 
 /** How fast each vehicle is going and how long it has been unhurried, by id. */
@@ -181,9 +198,9 @@ export class Residents {
         ;(kind === 'yeti' ? this.yeti : this.bears).push(one)
       }
     }
-    // The child who walks fourth in the file is the curious one; among the bears, the first cub.
-    add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 3)
-    this.separate = yetiCrowd(this.yeti)
+    // The first adolescent visits while the small children stay with the elder.
+    add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 2)
+    this.separate = yetiCrowd(this.yeti, plans.gathering)
     if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
     if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {
@@ -227,6 +244,7 @@ export class Residents {
     const { plan, planKey, group, index, pose, ground } = one
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
     one.spareSeat = undefined
+    one.yielding = false
     const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
     if (one.kind === 'yeti') this.passage?.approach(one, byFire, frozen)
     if (byFire && !one.member.legs.length) {
@@ -246,7 +264,10 @@ export class Residents {
       pose.since = shown - returned
       pose[one.activity] *= Math.min(1, pose.since / 1.6)
     }
-    if (byFire && !one.trip && !pose.moving && this.passage?.yieldSeat(one, frozen)) return
+    if (byFire && !one.trip && !pose.moving && this.passage?.yieldSeat(one, frozen)) {
+      one.yielding = true
+      return
+    }
     if (one.trip) {
       const { start, out } = one.trip
       const seated = pose[one.activity]
@@ -298,6 +319,10 @@ export class Residents {
         // Played here even if the room refuses it, so the animal still makes room for this vehicle.
         if (agreeing) one.pending = proposeCreatureTrip(plan, planKey, group, index, CREATURE_ASIDE, shown, vx, vz, person.id)
         else one.trip = planStepAside(herd, index, standing, Math.ceil(shown * 2) / 2, vx, vz, spare)
+        // A circling driver can put the escape point inside a windbreak.
+        // If no walk was booked, try again at the next half-second instead
+        // of ignoring the car for an entire lap.
+        if (byFire && !one.trip && !one.pending) one.aside = shown + .5
       }
       one.visitor = undefined
       break

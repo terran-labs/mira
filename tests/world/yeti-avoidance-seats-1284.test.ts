@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
+import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
 import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { sunDayLength } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -32,7 +33,7 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
     const feet = family.yeti.map(one => one.pose.feet.map(() => ({ x: 0, z: 0, planted: false })))
     // Replay dusk, then join the same camp with a parked car before dawn.
     // The driver leaves five seconds before the first Yeti turns to leave.
-    const depart = Math.min(...group.members.map(({ legs: [leg] }) => (leg.turn ?? leg).start))
+    const depart = Math.min(...group.members.filter(m => m.legs.length).map(({ legs: [leg] }) => (leg.turn ?? leg).start))
     for (let tick = -2400; tick <= 5000; tick++) {
       const morning = tick > 2600
       const t = (morning ? tick - 3000 : tick) * dt
@@ -73,7 +74,7 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
         }
         for (let j = 0; j < i; j++) {
           const q = family.yeti[j].pose
-          const gap = Math.hypot(p.x - q.x, p.z - q.z) - radii[i] - radii[j]
+          const gap = Math.hypot(p.x - q.x, p.z - q.z) - coatRadius(i) - coatRadius(j)
           if (!(gap >= -1e-9)) throw Error(`Walkers ${i} and ${j} at ${t} s, gap ${gap}`)
         }
         for (const [j, seat] of seats.entries()) {
