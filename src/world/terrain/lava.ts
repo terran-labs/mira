@@ -35,6 +35,8 @@ import {
 } from './generate'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
+import { alpineIceLine } from './alpineIce'
+import { LOOK_GLACIAL } from './glacialFields'
 import { ALPINE_VALLEY_SEED } from './alpineValley'
 import { canyonOffset } from './massifCanyon'
 import { TURN_GENTLE, distanceToPolylineCapped, normalize2, sq, steer, visitNearPolyline, withinPolyline } from './raster'
@@ -1200,8 +1202,12 @@ export const lavaPass: TerrainPass = {
     }
     if (data.settings.kind !== KIND_VOLCANIC) {
       const roll = rng(subSeed(data.seed, 224))
-      let placed = 0
-      for (let attempt = 0; attempt < 96 && placed < 4; attempt++) {
+      // Reserve even rejected sites for spacing so the same seed draws the same four
+      // candidates. A frozen spring must never reach carving, contacts or landmarks.
+      const sites = pools.slice()
+      const siteLimit = sites.length + 4
+      const iceLine = Math.fround(alpineIceLine(data))
+      for (let attempt = 0; attempt < 96 && sites.length < siteLimit; attempt++) {
         const [dx, dz] = randomDirection(roll)
         const distance = v.radius * (0.55 + roll() * 1.45)
         const x = v.x + dx * distance, z = v.z + dz * distance
@@ -1213,10 +1219,13 @@ export const lavaPass: TerrainPass = {
         if (Math.hypot(x - lake.x, z - lake.z) < lake.radius + radius) continue
         if (data.roads.some(r => withinPolyline(r.points, r.closed, x, z, radius + ROAD_CLEARANCE))) continue
         if (rivers.some(r => withinPolyline(r.points, false, x, z, radius + CHANNEL_HALF * 2))) continue
-        if (pools.some(p => Math.hypot(x - p.x, z - p.z) < Math.max(p.radius + radius + 20, p.hotSpring ? 128 : 0))) continue
+        if (sites.some(p => Math.hypot(x - p.x, z - p.z) < Math.max(p.radius + radius + 20, p.hotSpring ? 128 : 0))) continue
         if (data.layout.spawns.some(p => Math.hypot(x - p.x, z - p.z) < SPAWN_BLEND_RADIUS + radius)) continue
-        pools.push({ x, z, radius, surface, hotSpring: true })
-        placed++
+        const site = { x, z, radius, surface, hotSpring: true }
+        sites.push(site)
+        // Still-water vertices and the ice line are both float32 in Volcanics.
+        if (data.settings.look !== LOOK_GLACIAL && Math.fround(surface) < iceLine) pools.push(site)
+        else (data.springClearings ??= []).push({ x, z, radius, surface })
       }
     }
     for (const p of pools) {
@@ -1224,11 +1233,7 @@ export const lavaPass: TerrainPass = {
       const floor = p.surface - (broadLake ? 3.2 : 2.5)
       const reach = p.radius + (broadLake ? 22 : SCORCH_RADIUS)
       visitNearPolyline(data, [{ x: p.x, z: p.z }, { x: p.x, z: p.z }], false, reach, (i, d) => {
-        const dx = (i % data.resolution) * data.cell - data.size / 2 - p.x
-        const dz = Math.floor(i / data.resolution) * data.cell - data.size / 2 - p.z
-        const angle = Math.atan2(dz, dx)
-        // Vary the bank inside the liquid disc so the shore follows the exposed bed.
-        const bank = p.radius * (0.91 + 0.12 * Math.sin(2 * angle + p.x) + 0.09 * Math.cos(3 * angle + p.z))
+        const bank = poolBank(data, p, i)
         scorch(data, i, d - bank)
         const roadProtect = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, data.roadDist[i])
         if (broadLake) {
@@ -1240,8 +1245,7 @@ export const lavaPass: TerrainPass = {
           const outerBlend = 1 - smoothstep(bank + 6, reach, d)
           if (target < h[i]) h[i] += (target - h[i]) * outerBlend * roadProtect
         } else {
-          const f = d / bank
-          const target = floor + (p.surface + 1.2 - floor) * f * f
+          const target = poolProfile(p.surface, d / bank)
           if (target < h[i]) h[i] += (target - h[i]) * roadProtect
         }
       })
@@ -1270,17 +1274,49 @@ export const lavaPass: TerrainPass = {
   },
 }
 
+function poolBank(data: TerrainData, p: LavaPool, i: number): number {
+  const dx = (i % data.resolution) * data.cell - data.size / 2 - p.x
+  const dz = Math.floor(i / data.resolution) * data.cell - data.size / 2 - p.z
+  const angle = Math.atan2(dz, dx)
+  return p.radius * (0.91 + 0.12 * Math.sin(2 * angle + p.x) + 0.09 * Math.cos(3 * angle + p.z))
+}
+
+function poolProfile(surface: number, f: number): number {
+  const floor = surface - 2.5
+  return floor + (surface + 1.2 - floor) * f * f
+}
+
+/** The layout planners keep the same clearances even where there is no longer water. */
+export function poolLayoutDiscs(data: TerrainData) {
+  return data.springClearings ? [...data.lava.pools, ...data.springClearings] : data.lava.pools
+}
+
+/** One newly plantable slope changes every subsequent random draw. Survey the old outer
+ * banks for planting eligibility only. Roots and physics use the actual, untouched ground. */
+export function glacialPlantingSurvey(ground: HeightSampler): HeightSampler {
+  const data = ground.data
+  if (!data.springClearings) return ground
+  const heights = data.heights.slice()
+  for (const p of data.springClearings) {
+    visitNearPolyline(data, [p, p], false, p.radius + SCORCH_RADIUS, (i, d) => {
+      if (d < p.radius) return
+      const target = poolProfile(p.surface, d / poolBank(data, p, i))
+      if (target < heights[i]) heights[i] += (target - heights[i]) * smoothstep(ROAD_FLAT_HALF + 1, ROAD_FLAT_HALF + 5.5, data.roadDist[i])
+    })
+  }
+  const survey = { ...data, heights }
+  containBasins(survey, data.springClearings)
+  return new HeightSampler(survey)
+}
+
 /**
  * Enforce natural basin rim containment around every inland lake and pool above sea level (#521).
  * Anywhere a lake or pool perimeter (outside a genuine river inlet/outlet channel or road bed)
  * sits lower than its water surface, smoothly raise the natural earthen rim bank so no still water
  * cell protrudes above surrounding rim terrain into open air as a vertical wall.
  */
-function containBasins(data: TerrainData): void {
-  const { lake, rivers, pools } = data.lava
-  const bodies: { x: number; z: number; radius: number; surface: number; floor?: number }[] = []
-  if (lake) bodies.push(lake)
-  for (const p of pools) bodies.push(p)
+function containBasins(data: TerrainData, bodies: LavaPool[] = data.lava.lake ? [data.lava.lake, ...data.lava.pools] : data.lava.pools): void {
+  const { rivers } = data.lava
   if (!bodies.length) return
 
   const h = data.heights

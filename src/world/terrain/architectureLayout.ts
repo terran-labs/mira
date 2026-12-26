@@ -13,7 +13,7 @@ import type { MonumentPlacement } from "./monumentLayout"
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolylineCapped, withinPolyline } from './raster'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
-import { ROAD_CLEARANCE as RIVER_ROAD_CLEARANCE } from './lava'
+import { poolLayoutDiscs, ROAD_CLEARANCE as RIVER_ROAD_CLEARANCE } from './lava'
 import { archPierPositions } from './archLayout'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
 import { PALETTES } from './palettes'
@@ -181,7 +181,7 @@ function buildLiquidGrid(data: TerrainData): LiquidGrid {
     markWrappedBox(cellMask, wx - r, wx + r, wz - r, wz + r, half, invCellW, LIQUID_BIT_VOLCANO)
   }
 
-  const pools = data.lava.pools
+  const pools = poolLayoutDiscs(data)
   const poolCount = pools.length
   const poolX = new Float64Array(poolCount)
   const poolZ = new Float64Array(poolCount)
@@ -309,7 +309,7 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number, grid:
     const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size), lim = v.calderaRadius * 1.45 + pad + 12
     if (dx * dx + dz * dz < lim * lim) return false
   }
-  const pools = data.lava.pools
+  const pools = poolLayoutDiscs(data)
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i], dx = wrapDelta(x, p.x, size), dz = wrapDelta(z, p.z, size), lim = p.radius + pad
     if (dx * dx + dz * dz < lim * lim) return false
@@ -371,7 +371,7 @@ function poolOrCalderaBlocked(data: TerrainData, x: number, z: number, pad: numb
     const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size), lim = v.calderaRadius * 1.35 + pad
     if (dx * dx + dz * dz < lim * lim) return true
   }
-  const pools = data.lava.pools
+  const pools = poolLayoutDiscs(data)
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i], dx = wrapDelta(x, p.x, size), dz = wrapDelta(z, p.z, size), lim = p.radius + pad
     if (dx * dx + dz * dz < lim * lim) return true

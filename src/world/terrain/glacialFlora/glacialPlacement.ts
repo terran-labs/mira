@@ -3,7 +3,7 @@ import { nearCavern } from '../caves/cavernLayout'
 import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { archPierPositions } from '../archLayout'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../glacialFields'
-import { lavaSurfaceAt } from '../lava'
+import { glacialPlantingSurvey, lavaSurfaceAt, poolLayoutDiscs } from '../lava'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -47,6 +47,7 @@ export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
 export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const data = sampler.data
   if (!isGlacialWorld(data)) return []
+  const survey = glacialPlantingSurvey(sampler)
 
   const size = data.size
   const half = size * 0.5
@@ -91,7 +92,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     const r = data.lava.lake.radius + 5
     excl.push({ x: data.lava.lake.x, z: data.lava.lake.z, r2: r * r })
   }
-  for (const p of data.lava.pools) {
+  for (const p of poolLayoutDiscs(data)) {
     const r = p.radius + 5
     excl.push({ x: p.x, z: p.z, r2: r * r })
   }
@@ -147,7 +148,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling || isExcluded(x, z, y)) return
     // A bell of a clump outside never came up in a yard.
     if (!own && within(yards, x, z)) return
-    sampler.normalAt(x, z, n)
+    survey.normalAt(x, z, n)
     if (n.y < 0.82) return
     const dice = own ?? random, height = 0.73 + 0.47 * dice()
     const bell: PlacedGlacialPlant = {
@@ -189,7 +190,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       const rockPreference = 1 - smoothstep(0.28, 0.56, glacialMask) * 0.65
       if (roll > standMask * 0.82 * rockPreference) continue
 
-      sampler.normalAt(x, z, n)
+      survey.normalAt(x, z, n)
       if (n.y < 0.72) continue
       if (isExcluded(x, z, y)) continue
 
@@ -240,7 +241,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       const shelfAffinity = 0.55 + 0.45 * smoothstep(0.18, 0.55, glacialMask)
       if (roll > colonyMask * 0.78 * shelfAffinity) continue
 
-      sampler.normalAt(x, z, n)
+      survey.normalAt(x, z, n)
       if (n.y < 0.78) continue
       if (isExcluded(x, z, y)) continue
 
