@@ -67,7 +67,7 @@ describe('Wave 39B: gear pipeline merges & mobile headlamp-optics diet (#151, #4
 
       for (const f16 of [true, false]) {
         shaderF16Enabled.value = f16
-        const gWgsl = buildStages(glowMesh, THREE.WGSLNodeBuilder)
+        const gWgsl = buildStages(glowMesh, THREE.WGSLNodeBuilder, [], f16 ? ['shader-f16'] : [])
         expect(shaderScopeErrors(gWgsl.vertex, gWgsl.fragment, 'wgsl')).toEqual([])
       }
       const gGlsl = buildStages(glowMesh, THREE.GLSLNodeBuilder)
@@ -106,18 +106,46 @@ describe('Wave 39B: gear pipeline merges & mobile headlamp-optics diet (#151, #4
     }
   })
 
-  // Full precision only: the shared test builder reports no half precision support, so the housing's
-  // own half precision function is compiled by no test yet (#1147).
-  it('compiles the headlamp housing for phones and for desktop at full precision', () => {
+  it('compiles the headlamp housing and glare for phones and desktop in WGSL (f16 and f32) and GLSL', () => {
     params.set(qualityProfile.def.id, 2)
     const desktopBatch = new HeadlampBatch()
     params.set(qualityProfile.def.id, 1)
     const mobileBatch = new HeadlampBatch()
     try {
-      for (const f16 of [true, false]) {
-        shaderF16Enabled.value = f16
-        expect(validateShaderMesh(mobileBatch.housing)).toEqual([])
-        expect(validateShaderMesh(desktopBatch.housing)).toEqual([])
+      const batches: [string, HeadlampBatch][] = [
+        ['mobile', mobileBatch],
+        ['desktop', desktopBatch],
+      ]
+      for (const [tier, batch] of batches) {
+        // Half-precision WebGPU (shader-f16) path used on phones and f16-capable desktop GPUs (#1147).
+        shaderF16Enabled.value = true
+        expect(validateShaderMesh(batch.housing, { features: ['shader-f16'] }), `${tier} housing f16`).toEqual([])
+        expect(validateShaderMesh(batch.glare, { features: ['shader-f16'] }), `${tier} glare f16`).toEqual([])
+
+        const housingF16 = buildStages(batch.housing, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+        expect(housingF16.fragment, `${tier} housing f16 enable`).toContain('enable f16;')
+        expect(housingF16.fragment, `${tier} housing f16 fn`).toContain('headlampSurfaceF16')
+        expect(shaderScopeErrors(housingF16.vertex, housingF16.fragment, 'wgsl'), `${tier} housing f16`).toEqual([])
+
+        const glareF16 = buildStages(batch.glare, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+        expect(glareF16.fragment, `${tier} glare f16 enable`).toContain('enable f16;')
+        expect(glareF16.fragment, `${tier} glare f16 fn`).toContain('headlampGlareF16')
+        expect(shaderScopeErrors(glareF16.vertex, glareF16.fragment, 'wgsl'), `${tier} glare f16`).toEqual([])
+
+        // Full-precision WGSL and GLSL fallback (device without shader-f16, or runtime flag disabled).
+        const housingNoFeat = buildStages(batch.housing, THREE.WGSLNodeBuilder)
+        expect(housingNoFeat.fragment, `${tier} housing f32`).not.toContain('headlampSurfaceF16')
+        expect(shaderScopeErrors(housingNoFeat.vertex, housingNoFeat.fragment, 'wgsl'), `${tier} housing f32`).toEqual([])
+
+        const glareNoFeat = buildStages(batch.glare, THREE.WGSLNodeBuilder)
+        expect(glareNoFeat.fragment, `${tier} glare f32`).not.toContain('headlampGlareF16')
+        expect(shaderScopeErrors(glareNoFeat.vertex, glareNoFeat.fragment, 'wgsl'), `${tier} glare f32`).toEqual([])
+
+        shaderF16Enabled.value = false
+        expect(validateShaderMesh(batch.housing, { features: ['shader-f16'] }), `${tier} housing f16-off`).toEqual([])
+        expect(validateShaderMesh(batch.glare, { features: ['shader-f16'] }), `${tier} glare f16-off`).toEqual([])
+        const housingDisabled = buildStages(batch.housing, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+        expect(housingDisabled.fragment, `${tier} housing f16-off`).not.toContain('headlampSurfaceF16')
       }
     } finally {
       desktopBatch.dispose()
