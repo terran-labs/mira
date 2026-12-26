@@ -129,7 +129,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     } finally {
       params.set(shaderF16Enabled.def.id, prevF16)
       mesh.dispose()
-      for (const v of variants) for (const g of [v.hero, v.mid, v.far]) g.dispose()
+      for (const v of variants) for (const g of [v.hero, v.mid, v.far, v.cast]) g.dispose()
       mat.dispose()
       atlas.texture.dispose()
     }
@@ -208,7 +208,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     expect(flora.sharedMaterial).not.toBeNull()
     // Verify all InstancedMeshes share the exact 1 material and use StreamDrawUsage
     const instanced = flora.group.children.filter(
-      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh,
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && !c.castShadow,
     )
     expect(instanced.length).toBe(species.length * 3)
     for (const m of instanced) {
@@ -224,7 +224,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
 
     params.set(qualityProfile.def.id, 1) // Mobile
     flora.update()
-    const mobileView = glacialFloraViewFor(true, 1, 900)
+    const mobileView = glacialFloraViewFor(true, 900)
     expect(flora.stats.hero).toBeLessThanOrEqual(mobileView.heroCount)
     expect(flora.stats.hero + flora.stats.mid).toBeGreaterThan(0)
     expect(flora.stats.triangles).toBeLessThanOrEqual(70000)
@@ -236,7 +236,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
 
     params.set(qualityProfile.def.id, 2) // Desktop
     flora.update()
-    const desktopView = glacialFloraViewFor(false, 3, 1800)
+    const desktopView = glacialFloraViewFor(false, 1800)
     expect(desktopView.heroCount).toBeGreaterThan(mobileView.heroCount)
     expect(flora.stats.hero).toBeLessThanOrEqual(desktopView.heroCount)
 
@@ -298,7 +298,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
       flora.prepareCoveredDraw()
       expect(flora.atlasResult?.width).toBe(512)
       const warm = [...flora.precompileMeshes()] as THREE.InstancedMesh[]
-      expect(warm).toHaveLength(2)
+      expect(warm).toHaveLength(1)
       for (const m of warm) expect(m.count).toBe(1)
 
       // warmCpuDuringBatch completes layout + variants behind cover.

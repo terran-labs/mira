@@ -1,79 +1,43 @@
 ---
-name: mira-art-style
-description: How anything a player sees in Mira is made and judged. Load before modeling, rigging, animating, texturing, shading, lighting or reviewing any creature, character, vehicle, plant, rock, structure, water, sky or effect, and before capturing frames for approval. Sets the bar, lists what must never ship and names the reference file for each job.
+name: mira-performance
+description: Hold changes to meshes, materials, shaders, effects, post passes, particles, quality presets, governor, startup, or bundles to Mira's performance standard, measurement tools, and PR reporting rules.
 ---
 
-# Making things for Mira
+# Mira Performance
 
-## The bar, in the owner's words
+Read [docs/PERFORMANCE-STANDARDS.md](../../../docs/PERFORMANCE-STANDARDS.md) in full before adding or changing a mesh, material, TSL shader, effect, post pass, particle system, quality level, the governor, startup, or the bundle. Run `node tools/living-docs.mjs report` first so you see any watched commits that moved the code under the standard.
 
-> If I could devote an unlimited budget to this, I would want Mira's visuals to look every bit as good as Avatar, but with our own completely unique personality. Given that we have a finite budget, I'm trusting you to do the absolute best we can with what we have.
+## Before You Build
 
-Avatar is the bar for quality. It is never a design to copy: no blue people, no banshees, no floating mountains. What we take from it is the standard:
+1. **Know the budget.** On the reference phone at sustained clocks, High in Chrome is already over budget (~19 ms GPU vs ~14 ms). Any cost added at High or below forces the governor to shed render scale and then graphics level. Place features via a `PRESET_TABLE` row in `src/core/quality.ts` backed by `shared/params.ts`. Never branch on the level number.
+2. **Procedural-first, zero runtime binary fetches.** Generate shaders, geometry, and audio (`AGENTS.md` Section 1); keep `dist/` under `tools/build-size-check.mjs` limits.
+3. **Build nothing in view.** Compile materials and pipelines during covered entry preparation (`precompileMeshes`) or behind the settings veil on quality changes (`precompileQualityMeshes`). Production releases fail `tools/gl-error-probe.mjs` on builds seen in play.
+4. **Water draw order.** Register every transparent world mesh via `registerAcrossWater` or `attachWaterHalf` (`AGENTS.md` Section 5; `tests/water/transparent-water-sort-736.test.ts`, `tests/water/underwater-fx-refraction.test.ts`).
+5. **Discrete LODs.** Switch discrete meshes per object by proximity and graphics level. Never thin a single mesh by graphics level. A change of level is a transition: register the kind with `registerLodKind` (`src/world/lod/lodTransitions.ts`), pick its level from its own size on screen, and draw both levels through the hand-over (standard, section 4).
 
-- a dense living world, where every view holds something growing, moving or resting;
-- plants and animals that belong to their ground, in colour, wetness and shape;
-- glow as part of the ecology: small, local, slow, and answering what touches it;
-- creatures with weight and intent, whose skin moves over a body.
+## Measure Before You Claim
 
-What makes it Mira: small round planets, each with its own rock, light and palette. Animals that are gentle, clever and a little funny. Machines among them that never hurt them. The style is whimsical and photorealistic at once (#707), and all of it runs on a phone.
+Measure on the target device class at matched thermal state with fixed scenes and inputs. First-minute cool phone runs, hot uncontrolled runs, and loaded shared-machine runs are not evidence.
 
-## Read this file every time, then open what the job needs
-
-Paths are in this folder.
-
-| Job | Open |
-|---|---|
-| A new type of anything: generate it, or load a prepared mesh | [generate-or-load.md](generate-or-load.md) |
-| Any animal, person or character: form, skeleton, skin | [creatures-and-rigging.md](creatures-and-rigging.md) |
-| Anything that walks, looks, breathes or flies | [animation.md](animation.md) |
-| Fur, skin, stone, bark, glow, transparency, fire and smoke | [materials-and-textures.md](materials-and-textures.md) |
-| Plants, trees, rocks, and where anything meets the ground | [vegetation-and-ground.md](vegetation-and-ground.md) |
-| What it may cost, and what to spend first | [performance-on-phones.md](performance-on-phones.md) |
-| Before you show anyone | [proof-and-review.md](proof-and-review.md) |
-| Why a technique is here, with links | [sources.md](sources.md) |
-
-Then read the section for your subject in [docs/ART-STYLE.md](../../../docs/ART-STYLE.md), which holds the rulings world by world, and [docs/PERFORMANCE-STANDARDS.md](../../../docs/PERFORMANCE-STANDARDS.md). Vehicles also follow `src/vehicles/PATTERN.md`, and every vehicle that is fully generated today stays generated ([why](generate-or-load.md#vehicles-are-already-decided)); world code follows `src/world/AGENTS.md`.
-
-**Every rule here is in force,** with its source beside it: a decision, an issue, a test or a measurement. The owner approved the rules numbered N1 to N26 together on 24 December 2026 (#1065).
-
-## Rules that always hold
-
-1. **Start by generating it.** Meshes, textures and motion are made at run time from code and a seed. For a new type of entity you may test a mesh we prepared ourselves against the generated one and recommend the better ([how](generate-or-load.md)). Shipping any file needs the owner's approval by name. Never a third party's mesh (`AGENTS.md`).
-2. **Nature has no facets.** Rock, plants, animals and hills are smooth, weathered and irregular. In the owner's words, "never ever use poly art style for anything" (#821). Sharp planes and crisp bevels belong to monoliths, ramps, bridges and machines.
-3. **Nothing suffers and nothing threatens.** Animals never show fear (`src/world/creatures/plan.ts`). They notice, get curious, step aside. Everything looks made for play and exploring, never military, violent or evil (#542).
-4. **One skin over a real skeleton (N1).** A creature is rigged properly, never assembled from stiff parts that turn against each other (#1065). No land animal in the game has this yet. The shared layer for it is being built on `feat/1065-creature-skin`; use that one.
-5. **Planted feet do not move.** A foot stands on one fixed point of the world until it lifts (`src/world/creatures/pose.ts`).
-6. **Plants, roots and rocks belong to the ground they stand in.** They blend into the terrain with no visible join (N15). Grass does this today. Trees do not yet (#1067).
-7. **Glow is small and local.** Tips, veins, a core. Never the whole surface (#1056).
-8. **Every transparent mesh declares its place in the water order** in the same change (`src/world/AGENTS.md`; held by `tests/water/transparent-water-sort-736.test.ts`).
-9. **Nothing is built in view.** Materials and pipelines are made under the loading cover (`tools/gl-error-probe.mjs`).
-10. **Separate levels of detail**, switched whole by distance. Never one mesh thinned.
-11. **Fire, smoke, heat and energy are soft volume.** No teardrop sprites, hard cutouts, solid cones or discs, no full-screen flash. A structure's glow fits the structure's shape (`docs/ART-STYLE.md` section 7).
-12. **Three previews before a merge** for any rework of lava, fire or smoke, cockpit geometry or a vehicle's transformation.
-13. **Everything shares the same air.** Fog and haze come from `src/world/weather/atmosphere.ts` at every level ([distance rules](../../../AGENTS.md#distance-fog-and-occlusion)).
-
-## What good looks like
-
-| Look at | Learn this | Do not learn this |
+| What | Tool | Notes |
 |---|---|---|
-| Mountain goats, family C (look approved, #1065) | Form, coat, proportion, ages, face, resting behaviour | Its rig. The neck is one stiff piece and the head another; the long coat hides the joins |
-| Manta rays, the owner's gold standard (#707) | One continuous body, a wave through it, restrained light, almost no cost | Leaving lit animals unlit |
-| Rey's boot and shin (#905) | Skin weights shared by two bones, so a seam closes as it bends | The rest of that body, still mostly one bone a part |
-| Rey's tail and linen cape (#459) | One tapered form, cloth that hangs with weight | Rewriting a mesh on the CPU for a crowd |
-| Weathered granite boulders (#821) | Big rounded mass, joints, lichen, grit at the foot | |
-| Grass and seabed plants (`terrain.vegBlend`, #330) | The root is the ground's own colour and roughness | |
+| Phone A/B frame cost | `node tools/device-bench.mjs --arm a=URL --arm b=URL --scene alpine-drive --levels 3,2 --rounds 2` | ABBA across loads; `--toggle` within load; `--cool N` waits on thermal status; `--target android-chrome` or `android-webview` |
+| Desktop Chrome per-level cost (both backends) | `/Users/vtn/dev/Syn3h/tools/heavy.sh node tools/quality-frame-cost.mjs <checkout>` | Release-notes table; fails on any GL error |
+| In-play builds and GL errors | `/Users/vtn/dev/Syn3h/tools/heavy.sh node tools/gl-error-probe.mjs <checkout>` | Production-tier gate; run whenever materials, pipelines, or passes change |
+| Time to first frame and bytes shipped | `/Users/vtn/dev/Syn3h/tools/heavy.sh node tools/startup-profile.mjs URL --runs 3` | Cold empty-cache runs; `--cpu`, `--latency`, `--down` for phone network; boot total from `tools/boot-bytes.mjs` |
+| Frame-rate cap | `node tests/core/frame-cap-browser.mjs URL` | Headless Chrome; verifies draw pacing under cap |
+| Fresh phone lobby timeline | `node tools/lobby-timeline.mjs URL 70 [--serial S]` | Over adb; per-sample FPS, GPU/main busy time, pipelines, thermal status |
+| Paired release baseline | `ops/RELEASE-PERFORMANCE.md` | `tools/perf-baseline.mjs`, paired AB/BA/AB; reported in notes, never a gate |
 
-## What must never ship
+Wait for frames to settle before reading a toggle's steady GPU cost (pipeline compiles spike frame time without reflecting steady GPU cost). GPU timestamp queries exclude the compositor; compare pairs within each row.
 
-- A neck, limb or tail that reads as a tube pushed into a body, as on the first mountain goats (#1065).
-- Hair or wool drawn as hard flat plates.
-- A tree whose bark does not match the ground it is planted in, glowing trees above all (#1067).
-- A plant that glows all over, or plants scattered evenly: "This looks like a forest painted with a splatter brush" (#1056).
-- A plant or limb that flattens like a sheet of paper when it bends (#710).
-- Structures or caves stamped from a template (#819).
-- Anything that hovers, sinks, slides, pops or shows its first second of start-up on camera.
+## PR Reporting
 
-## Before you hand over
+Report: device and browser/app, thermal state, scene and graphics level, exact tool and arguments, and the three owner metrics where applicable: **bytes shipped**, **time to first frame**, and **frame cost** (GPU time and frame time, before and after). State plainly what was not measured and why. Count from actual tool result lines.
 
-Answer the self-check in [proof-and-review.md](proof-and-review.md). If any answer is no, the work is not ready. If a cost was not measured, write "not measured".
+## Keep the Standard True
+
+- Any change to `LEVELS`, `PRESET_TABLE`, frame cap, resolution axis, or governor thermal constants runs `node tools/living-docs.mjs sync` in the same commit (`tools/release.sh` and `tools/living-docs.test.mjs` fail on stale generated tables).
+- Replace reference-device numbers together with their device, date, and source in the same change.
+- Check open `performance` issues (`gh issue list --label performance`) before measuring so known stalls or builds-in-view are not misattributed.
+- Keep proposals and open questions on issues or with the owner, never in the standard.
