@@ -23,6 +23,8 @@ export class MireFlora implements System {
     private world?: RAPIER.World,
   ) {}
 
+  get geckos() { return this.grove?.geckos }
+
   get floraSprings() {
     return this.grove?.floraSprings
   }

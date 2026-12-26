@@ -250,6 +250,8 @@ export class GameAudio implements System {
   private readonly loadingListeners = new Set<(held: boolean) => void>()
   private worldOut?: GainNode
   private music?: GainNode
+  private scoreBus?: GainNode
+  private geckoMix = 0
   private labMusic?: GainNode
   private effects?: GainNode
   private engineBus?: GainNode
@@ -620,7 +622,9 @@ export class GameAudio implements System {
     this.worldBus = context.createGain(); this.worldBus.connect(this.airMix.filter)
     this.remoteBus = context.createGain(); this.remoteBus.connect(this.airMix.filter)
     // The score first: it is what the lobby plays, so it should be the first thing ready.
-    this.score = new Score(context, this.music, scoreSeed.value || worldSeed.value)
+    this.scoreBus = context.createGain()
+    this.scoreBus.connect(this.music)
+    this.score = new Score(context, this.scoreBus, scoreSeed.value || worldSeed.value)
     this.score.setMatch(this.match)
     this.unlockCost.score = lap()
     await breathe(); if (this.disposed || this.pending !== context) return
@@ -960,7 +964,7 @@ export class GameAudio implements System {
     if (this.musicSilenced) {
       if (this.score) this.scoreTimer = setTimeout(() => { if (!this.disposed && this.musicSilenced && this.score) { this.score.dispose(); this.score = undefined } }, 400)
     } else if (!this.score) {
-      this.score = new Score(context, this.music, scoreSeed.value || worldSeed.value)
+      this.score = new Score(context, this.scoreBus!, scoreSeed.value || worldSeed.value)
       this.score.setMatch(this.match)
       this.score.setActive(true, crossfade.value)
     }
@@ -1542,6 +1546,7 @@ export class GameAudio implements System {
     this.hornUp()
     const hz = this.score?.hornHz ?? HORN_HZ
     this.hornDownAt = performance.now()
+    this.terrain?.geckoConcert?.honk()
     if (running) this.holdHorn(OWN_HORN, hz, this.hornVoice?.() ?? 0, HORN_LONGEST)
     this.onHornDown?.(hz)
   }
@@ -2103,6 +2108,16 @@ export class GameAudio implements System {
     this.engine!.update(this.motion, this.enabled, now, transmission)
     const q = this.rotation
     const qx = q.x, qy = q.y, qz = q.z, qw = q.w
+    const concert = this.terrain?.geckoConcert
+    const mix = this.enabled && concert && this.music && !this.musicSilenced && !this.silenced
+      ? concert.listen(this.context, this.music, this.position, 1 - 2 * (qy * qy + qz * qz),
+          2 * (qx * qz - qw * qy), localAlive ? this.local!.object.position : undefined,
+          localAlive && this.motion.speed < .7)
+      : 0
+    if (mix !== this.geckoMix) {
+      this.geckoMix = mix
+      this.scoreBus?.gain.setTargetAtTime((1 - mix) ** 2, now, .16)
+    }
     const rotChanged = qx !== this.lastCamQx || qy !== this.lastCamQy || qz !== this.lastCamQz || qw !== this.lastCamQw
     if (rotChanged) {
       this.lastCamQx = qx; this.lastCamQy = qy; this.lastCamQz = qz; this.lastCamQw = qw

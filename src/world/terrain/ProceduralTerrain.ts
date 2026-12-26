@@ -482,6 +482,8 @@ export class ProceduralTerrain implements Terrain {
   // Undefined until the first world update after planting, null when no blooms grow.
   private starBlooms?: ReturnType<typeof createStarBlooms>
   private mireFlora!: MireFlora
+  get geckoConcert() { return this.mireFlora?.geckos?.concert }
+  get geckoRaves() { return this.mireFlora?.geckos?.sites }
   private obsidianFlora!: ObsidianFlora
   private badlandsFlora!: BadlandsFlora
   /** The bodies whose hulls part the land's foliage this step (issue 710). */

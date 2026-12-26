@@ -119,7 +119,7 @@ it('warms Mire grove behind entry cover and yields a count=1 precompile mesh', a
   // Every material the grove draws with, so none is built in view.
   const drawn = (scene.children as T.InstancedMesh[]).filter(m => !warm.includes(m)).map(m => m.material)
   expect(new Set(warm.map(m => m.material))).toEqual(new Set(drawn))
-  expect(warm).toHaveLength(2)
+  expect(warm).toHaveLength(new Set(drawn).size)
   for (const mesh of warm) {
     expect(mesh.count).toBe(1)
     expect(mesh.visible).toBe(false)

@@ -20,6 +20,7 @@ import type { HeightSampler, Vec3Like } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { grow, species, type Kind } from './flora'
+import { createGeckos } from './geckos'
 import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
 import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
@@ -28,7 +29,7 @@ import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 export type Water = (x: number, z: number) => number
 export type Site = { x: number; z: number; plants?: readonly unknown[] }
-type Plant = Site & { y: number; kind: Kind; scale: number; yaw: number; floating: boolean }
+export type Plant = Site & { y: number; kind: Kind; scale: number; yaw: number; floating: boolean }
 const tau = 2 * Math.PI
 /** The widest a pad or lotus is drawn, metres at a scale of 1. */
 const LOBE = 1.636
@@ -174,6 +175,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     }
   })
   const field = new LodField(MIRE_LOD, items.length)
+  const geckos = createGeckos(scene, sampler, level, items)
   const physics = new AstraFloraPhysics(world, size)
   const springPlants: SpringPlantSite[] = []
   // Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through.
@@ -232,7 +234,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   const warmMeshes: T.InstancedMesh[] = []
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
-    sites, skin, afloat,
+    sites, skin, afloat, geckos,
     /** Each plant's level and hand-over, in the order of `sites`. */
     field,
     get floraSprings() { return physics.floraSprings },
@@ -266,6 +268,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         warmMesh.instanceMatrix.needsUpdate = true
       }
       yield* warmMeshes
+      yield geckos.warm(matrix)
     },
     update(dt: number, eye: Vec3Like, sun: number, fov = LOD_REFERENCE_FOV, frustum?: T.Frustum) {
       if (dt > 0) {
@@ -323,8 +326,10 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         placeLod(item.tiers, field, item.index, matrix, null)
       }
       for (const b of all) uploadLod(b)
+      geckos.update(dt, eye, small)
     },
     dispose() {
+      geckos.dispose()
       physics.dispose()
       for (const warmMesh of warmMeshes.splice(0)) {
         warmMesh.removeFromParent()

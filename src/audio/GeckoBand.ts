@@ -28,7 +28,8 @@ export class GeckoBand {
   }
   mix(near: number, pan: number, until: number) {
     const ctx = this.context, now = ctx.currentTime
-    this.gain.gain.setTargetAtTime(near, now, .08)
+    // Allow the answering trio to land on top of a kick without clipping.
+    this.gain.gain.setTargetAtTime(.73 * near, now, .08)
     if (!near) return
     this.pan.pan.setTargetAtTime(pan, now, .065)
     this.filter.frequency.setTargetAtTime(Math.min(ctx.sampleRate * .45, 380 + near ** 2 * 10200), now, .09)
@@ -91,6 +92,7 @@ export class GeckoConcert {
     }
     this.distance = d
     const near = Math.max(0, Math.min(1, (76 - d) / 65)) ** 2
+    if (this.band && this.band.context !== ctx) this.dispose()
     if (near && !this.band) this.band = new GeckoBand(ctx, music)
     if (parked && d < 18) this.band?.cheer(.4)
     this.band?.mix(near, pan, ctx.currentTime + .17)

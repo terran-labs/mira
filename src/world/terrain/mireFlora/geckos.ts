@@ -1,0 +1,223 @@
+import * as T from 'three/webgpu'
+import { normalViewGeometry, positionViewDirection, vec3 } from 'three/tsl'
+import { nearestImage } from '../../../../shared/wrap'
+import { GeckoConcert } from '../../../audio/GeckoBand'
+import { pulse, roles, type Pulse, type Role } from '../../../audio/geckoJam'
+import { applyCurve } from '../../curve'
+import { composeTiltedMatrix } from '../astraFloraPhysics'
+import { rng } from '../noise'
+import type { HeightSampler, Vec3Like } from '../sampler'
+import type { Perch } from './flora'
+import type { Plant, Water } from './grove'
+import { circles } from './geckoSites'
+
+const { sin, cos, PI } = Math
+const tau = PI * 2
+const up = new T.Vector3(0, 1, 0)
+const colors = [0x21ffcf, 0xffac45, 0x86ff61, 0xc48aff, 0x43dbff]
+const backs = [0x038f72, 0x27a654, 0x087e89, 0x3154ae, 0x0fb28e]
+const moss = [0x24ffe3, 0x9bff36, 0xb161ff]
+type Host = { p: Plant; tilt: T.Quaternion; tiers: { mesh: T.InstancedMesh }[] }
+
+export function performanceAt(beat: Pulse, role: Role, angle: number) {
+  const hit = beat[role]
+  return {
+    throat: 1 + hit * .68,
+    jaw: hit * (role === 'chirpLead' || role === 'snareClick' ? .112 : .052),
+    hop: beat.bounce ** 4 * (role === 'dancer' ? .24 : .054),
+    glow: .19 + 1.3 * beat.kick + .92 * beat.snareClick + beat.bass * (.5 + .5 * cos(beat.wave - angle)),
+  }
+}
+
+/** One batch for all the moving parts, including the cushions. Bright instance
+ * colours carry light in the cave without allocating a point light per singer. */
+export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Water, items: Host[]) {
+  const { size, seed } = sampler.data
+  const sites = circles(sampler, level, items.map(i => i.p))
+  const concert = new GeckoConcert(sites, size)
+  const random = rng(seed ^ 1388)
+  const climbs: { perch: Perch; host?: Host; phase: number }[] = []
+  for (const site of sites) if (site.wall) climbs.push({ perch: site.wall, phase: random() * tau })
+  for (const host of items) {
+    const paths = host.tiers[0].mesh.geometry.userData.perches as Perch[] | undefined
+    if (!paths?.length || random() > .42) continue
+    climbs.push({ host, perch: paths[Math.floor(random() * paths.length)], phase: random() * tau })
+  }
+  const mat = new T.MeshBasicNodeMaterial()
+  const n = normalViewGeometry
+  const rim = n.dot(positionViewDirection).abs().oneMinus().max(0).pow(3)
+  const light = n.dot(vec3(-.39, .76, .52)).mul(.46).add(.62)
+  mat.colorNode = vec3(light).add(vec3(.12, .48, .57).mul(rim))
+  applyCurve(mat, 'instance')
+  const mesh = new T.InstancedMesh(new T.SphereGeometry(1, 10, 7), mat, 2048)
+  mesh.name = 'Mire geckos and luminous moss'
+  mesh.frustumCulled = mesh.visible = false
+  mesh.count = 0
+  mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
+  const color = new T.Color()
+  mesh.setColorAt(0, color)
+  mesh.instanceColor!.setUsage(T.StreamDrawUsage)
+  scene.add(mesh)
+
+  const root = new T.Matrix4(), local = new T.Matrix4(), head = new T.Matrix4(), m = new T.Matrix4()
+  const pos = new T.Vector3(), scale = new T.Vector3(), q = new T.Quaternion(), angles = new T.Euler()
+  const axis = new T.Vector3(), forward = new T.Vector3(), normal = new T.Vector3(), right = new T.Vector3()
+  const base = new T.Vector3(), parent = new T.Matrix4(), gaze = new T.Vector3()
+  let frame = root
+  function bulb(x: number, y: number, z: number, rx: number, ry: number, rz: number, hex: number, gain = 1, pitch = 0, yaw = 0) {
+    q.setFromEuler(angles.set(pitch, yaw, 0, 'YXZ'))
+    local.compose(pos.set(x, y, z), q, scale.set(rx, ry, rz))
+    mesh.setMatrixAt(mesh.count, m.multiplyMatrices(frame, local))
+    mesh.setColorAt(mesh.count++, color.setHex(hex).multiplyScalar(gain))
+  }
+  function limb(x: number, y: number, z: number, a: number, b: number, c: number, r: number, hex: number) {
+    axis.set(a - x, b - y, c - z)
+    const length = axis.length()
+    q.setFromUnitVectors(up, axis.normalize())
+    local.compose(pos.set((x+a)/2, (y+b)/2, (z+c)/2), q, scale.set(r, length * .56 + r * .48, r))
+    mesh.setMatrixAt(mesh.count, m.multiplyMatrices(frame, local))
+    mesh.setColorAt(mesh.count++, color.setHex(hex))
+  }
+  function gecko(i: number, beat: Pulse, time: number, turn: number, solo = false, detail = true) {
+    const role = roles[i], back = backs[i], accent = colors[i]
+    const { throat, jaw, hop } = performanceAt(beat, role, 0)
+    const sway = solo ? .28 * sin(time * 2) : beat.sway * (i % 2 ? 1 : -1)
+    const bob = solo ? .014 * sin(3 * time) : hop
+    const hip = .068 * sway
+    frame = root
+    bulb(hip, .205 + bob, -.08, .237, .17, .467, back, 1, 0, -hip * 2)
+    bulb(hip, .155 + bob, .025, .212, .104, .4, 0xafffbb)
+    // Bands break up the outline as the tail curls back toward the hip.
+    let x = hip, y = .198 + bob, z = -.38
+    for (let j = 0; j < 13; j++) {
+      const u = j / 13, angle = 4.3 * u * u + .44 * sway * sin(PI * u)
+      const a = x + .096 * sin(angle), b = .183 + bob + .2 * u ** 3, c = z - .096 * cos(angle)
+      limb(x, y, z, a, b, c, .133 - .115 * u, j % 4 === 2 ? accent : back)
+      x = a; y = b; z = c
+    }
+    for (const side of [-1, 1]) {
+      for (const front of [-1, 1]) {
+        const toe = .035 + (solo ? 0 : .11 * Math.max(0, sway * side * front))
+        const knee = -.05 + .145 * front, ankle = -.055 + .365 * front
+        limb(hip, .19 + bob, knee, side * .335, .136 + bob, knee, .078, back)
+        limb(side * .335, .136 + bob, knee, side * .372, toe, ankle, .054, back)
+        for (let k = -1; k <= 1; k++) {
+          const tx = side * (.452 + .048 * k), tz = ankle + front * (.096 - .069 * k)
+          if (detail) limb(side * .372, toe, ankle, tx, toe, tz, .018, 0x65e19a)
+          bulb(tx, toe, tz, .037, .019, .041, accent)
+        }
+      }
+      if (detail) for (let j = 0; j < 7; j++) {
+        const v = j / 6, radius = .018 + .016 * sin(j * 4 + i) ** 2
+        bulb(hip + side * (.094 + .057 * sin(j * 2)), .335 + bob - .086 * (v * 2 - 1) ** 2,
+          -.37 + .5 * v, radius, radius, radius * 1.3, j % 3 ? 0x4bffc5 : 0xffad3c)
+      }
+    }
+    const lift = solo ? .02 * sin(time * 2.5) : .078 * beat[role]
+    head.makeRotationY(turn + sway * .28).setPosition(0, .365 + bob + lift, .327).premultiply(root)
+    frame = head
+    const puff = solo ? 1 + .08 * sin(time * 3) : throat
+    bulb(0, -.137, .087, .123 * puff, .1 * puff, .122 * puff, accent, solo ? .75 : .65 + 2.45 * beat[role])
+    bulb(0, .058, .082, .326, .215, .292, back)
+    bulb(0, -.023, .211, .273, .062, .212, 0x301740)
+    bulb(0, -.06 - (solo ? 0 : jaw), .193, .263, .056, .208, 0xbbffbe, 1, solo ? 0 : jaw * 2)
+    bulb(0, .046, .216, .29, .122, .216, back)
+    for (const side of [-1, 1]) {
+      const ex = side * .212
+      bulb(ex, .146, .173, .147, .151, .144, back)
+      bulb(ex, .146, .207, .133, .138, .136, accent, 1.29)
+      bulb(ex, .148, .23, .125, .13, .133, 0x0b1421)
+      bulb(ex - .031, .211, .339, .029, .026, .023, 0xefffff, 2)
+      bulb(ex + .036, .163, .358, .012, .011, .01, 0x8dfbff)
+      bulb(side * .092, .094, .412, .018, .013, .014, 0x092324)
+      bulb(side * .172, .036, .387, .023, .017, .012, 0xffb53f)
+    }
+    frame = root
+  }
+
+  // Keep the cushions fixed on the sampled ground as a wave travels around them.
+  const stages = sites.map(site => {
+    const floor = (x: number, z: number) => site.ground(site.x + x, site.z + z) - site.y
+    const pads = Array.from({ length: 66 }, (_, j) => {
+      const a = j * 2.39996, r = j < 12 ? .72 * random() : 2.05 + .75 * random()
+      const x = cos(a) * r, z = sin(a) * r
+      return { a, x, y: floor(x, z), z, radius: .185 + .267 * random(), hue: moss[j % 3] }
+    })
+    const players = roles.map((role, i) => {
+      const a = tau * i / roles.length, x = 1.48 * sin(a), z = -1.48 * cos(a)
+      return { x, y: floor(x, z), z, a, role }
+    })
+    return { site, pads, players }
+  })
+  return {
+    sites, stages, climbs, concert,
+    warm(matrix: T.Matrix4) {
+      mesh.setMatrixAt(0, matrix)
+      mesh.instanceMatrix.needsUpdate = true
+      mesh.count = 1
+      mesh.visible = false
+      return mesh
+    },
+    update(dt: number, eye: Vec3Like, small: boolean) {
+      mesh.count = 0
+      const clock = concert.clock(dt)
+      const { seconds, cheering } = clock
+      const beat = pulse(seconds, cheering)
+      for (const { site, pads, players } of stages) {
+        const x = nearestImage(site.x, eye.x, size), z = nearestImage(site.z, eye.z, size)
+        const distance = Math.hypot(x - eye.x, z - eye.z, site.y - eye.y)
+        if (distance > (small ? 47 : 69) || mesh.count > 1150) continue
+        root.makeTranslation(x, site.y, z)
+        for (const pad of pads) {
+          const { x, y, z, a, radius: r, hue } = pad
+          const { glow } = performanceAt(beat, 'bass', a)
+          bulb(x, y, z, r, r * .53, r * .91, 0x146a59, .65 + glow * .26)
+          for (let j = 0; j < (distance > 22 ? 1 : 5); j++) {
+            const u = a + j * 2.4
+            bulb(x + .52*r*cos(u), y + .41*r, z + .52*r*sin(u), .32*r, .28*r, .31*r, hue, glow)
+          }
+        }
+        for (const [i, p] of players.entries()) {
+          root.makeRotationY(-p.a).setPosition(x + p.x, site.y + p.y, z + p.z)
+          gecko(i, beat, seconds, 0, false, distance < 18)
+        }
+      }
+      for (const { host, phase, perch } of climbs) {
+        if (mesh.count > 1940) break
+        const origin = host?.p ?? perch.start
+        const x = nearestImage(origin.x, eye.x, size), z = nearestImage(origin.z, eye.z, size)
+        const d = Math.hypot(x - eye.x, z - eye.z, origin.y - eye.y)
+        if (d > (small ? 18 : 33)) continue
+        if (host) {
+          const { scale: s, yaw, y } = host.p
+          composeTiltedMatrix(parent, x, y, z, yaw, s, s, s, host.tilt)
+        } else parent.makeTranslation(x - origin.x, 0, z - origin.z)
+        const t = seconds + phase
+        const dart = .5 + .5 * Math.tanh(9 * sin(t * .67))
+        base.lerpVectors(perch.start, perch.end, dart).applyMatrix4(parent)
+        forward.subVectors(perch.end, perch.start).transformDirection(parent)
+        normal.copy(perch.normal).transformDirection(parent)
+        right.crossVectors(normal, forward).normalize()
+        normal.crossVectors(forward, right)
+        const s = (host?.p.scale ?? 1) * .68
+        root.makeBasis(right, normal, forward).scale(scale.setScalar(s)).setPosition(base)
+        const target = concert.target ?? eye
+        gaze.set(nearestImage(target.x, base.x, size), target.y, nearestImage(target.z, base.z, size)).sub(base)
+        const turn = gaze.lengthSq() < 225 ? .83 * gaze.normalize().dot(right) : .17 * sin(t)
+        gecko(Math.floor(phase) % roles.length, beat, t, turn, true, d < 14)
+      }
+      mesh.visible = mesh.count > 0
+      if (mesh.visible) {
+        mesh.instanceMatrix.needsUpdate = true
+        mesh.instanceColor!.needsUpdate = true
+      }
+    },
+    dispose() {
+      concert.dispose()
+      mesh.removeFromParent()
+      mesh.dispose()
+      mesh.geometry.dispose()
+      mat.dispose()
+    },
+  }
+}
