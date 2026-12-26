@@ -51,6 +51,8 @@ it.each([true, false])('follows drawn snow in one mesh with no texture sampling 
   data.heights.fill(12)
   const ctx = { data, sampler: new HeightSampler(data), liquidHeightAt: () => SEA_LEVEL,
     drawnGround: { heightAt, patchAt: () => true } }
+  expect(addFootprints(camp, { ...ctx, liquidHeightAt: () => 15 }, site, webgpu)).toBeUndefined()
+  expect(camp.children).toHaveLength(0)
   const layer = addFootprints(camp, ctx, site, webgpu)!
   try {
     expect(camp.children).toHaveLength(1)

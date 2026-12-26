@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
 import { wrapDelta } from '../../shared/wrap'
+import { glacialFissure } from '../../src/world/flora/glacialFissure'
+import { glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -10,9 +12,17 @@ it('leaves drivable gaps between small groups of Glacial plants on the public me
   const data = generateTerrain(526290, settingsForRecipe(planetById('ice')!))
   sealSeam(data)
   const plants = planGlacialFlora(new HeightSampler(data))
-  // Fixed landscape reference from the meadow preview, independent of which
-  // camp the installed resident planner picks. Include both sides of the approach.
+  const phases = glacialFieldPhases(data.seed)
+  for (const p of plants) {
+    if (sampleGlacialField(p.x, p.z, data.size, phases) >= .01) {
+      expect(glacialFissure(p.x, p.z, data.size, phases)).toBe(false)
+    }
+  }
+  // Use the public meadow even on branches that still choose the previous home.
   const meadow = plants.filter(p => Math.hypot(p.x + 580.5, p.z + 199.48) < 150)
+  const arrival = meadow.filter(p => Math.hypot(p.x + 580.5, p.z + 199.48) < 40)
+  expect(arrival.some(p => p.x < -580.5)).toBe(true)
+  expect(arrival.some(p => p.x > -580.5)).toBe(true)
   const remaining = new Set(meadow)
   const distance = (p: typeof plants[number], q: typeof plants[number]) =>
     Math.hypot(wrapDelta(p.x, q.x, data.size), wrapDelta(p.z, q.z, data.size))

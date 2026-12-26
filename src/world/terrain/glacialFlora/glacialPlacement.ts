@@ -1,5 +1,6 @@
 import { glacialGroves } from '../../../../shared/previewParams'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { glacialFissure } from '../../flora/glacialFissure'
 import { nearCavern } from '../caves/cavernLayout'
 import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { archPierPositions } from '../archLayout'
@@ -47,18 +48,22 @@ export const GLACIAL_GROVE = {
   /** One grove at most in each cell of this side, metres. */
   spacing: 49,
   /** The share of cells that may hold a grove. The rest are open ice. */
-  share: 0.84,
+  share: 0.78,
   minRadius: 8,
   maxRadius: 15,
   /** Leave open snow around even the most sheltered patch. */
   maxPlants: 6,
   /** Places a cell tries for its heart. */
-  tries: 2,
+  tries: 3,
   /** The least ground a grove settles for (see `suit` below). */
-  floor: 0.14,
+  floor: 0.12,
   /** The share of today's total the groves take, and the share left for plants that stand alone. */
   fill: 0.86,
   lonerFill: 0.04,
+  /** Isolated sunroses below this height can seed a small group on a snow shelf. */
+  shelfHeight: 7,
+  shelfGap: 15,
+  shelfRadius: 7,
   /** The most places one grove tries, however large its share. */
   mostTries: 900,
   /** Old trees stand inside this share of the radius; flowers begin beyond `feet`. */
@@ -345,6 +350,10 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   if (glacialGroves.value >= 0.5) {
     const G = GLACIAL_GROVE
     const budget = out.length
+    // The original sunrose colonies locate low snow shelves. Keep isolated
+    // flowers there as possible hearts, leaving dense stands to the main pass.
+    const shelves = out.filter(p => p.kind === 'sunrose' && p.y < seaDatum + G.shelfHeight &&
+      sampleGlacialField(p.x, p.z, size, phases) > .9 && sampler.normalAt(p.x, p.z, n).y > .99)
     out.length = 0
     const groveSeed = subSeed(seed, 0x67726f76) // 'grov'
     const heightAt = (x: number, z: number) => sampler.heightAt(x, z)
@@ -460,16 +469,42 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       for (let i = 0; i < points.length && planted < quota; i++) if (points[i].rim < G.heart && plant(points[i])) planted++
       for (let i = 0; i < points.length && planted < quota; i++) if (points[i].rim >= G.heart && plant(points[i])) planted++
     }
+    // Spend the loner allowance on small families on low ground first.
+    // Use the same spacing, grove scatter and all the ordinary exclusions.
+    const allowance = Math.min(budget - out.length, Math.floor(budget * G.lonerFill))
+    const limit = out.length + allowance
+    for (let i = 0; i < shelves.length && out.length < limit; i++) {
+      const { x, z } = shelves[i]
+      if (!spacing.fits(x, z, G.shelfGap) || shelves.some(p => p !== shelves[i] &&
+        wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < 12 ** 2)) continue
+      const roll = hash2(i, 43, groveSeed)
+      if (!flower(x, z, roll)) continue
+      const end = Math.min(limit, out.length + 1 + (roll & 1))
+      const site = { id: roll, x, z, radius: G.shelfRadius, vigor: 1 }
+      for (const p of grovePoints(site, { size, seed: groveSeed, tries: 28, core: .6 })) {
+        if (out.length === end) break
+        flower(p.x, p.z, p.roll)
+      }
+    }
     // A few stand alone on the open ice: a small tree, or a flower.
-    const alone = Math.min(budget - out.length, Math.floor(budget * G.lonerFill))
-    let lone = 0
     for (const p of planLoners({ size, seed: groveSeed + 1, spacing: G.lonerSpacing, share: G.lonerShare })) {
-      if (lone >= alone) break
-      if (unit(hash2(p.roll, 41, groveSeed)) < 0.6 ? tree(p.x, p.z, lerp(0.66, 1.05, unit(hash2(p.roll, 42, groveSeed))), p.roll) : flower(p.x, p.z, p.roll)) lone++
+      if (out.length >= limit) break
+      if (unit(hash2(p.roll, 41, groveSeed)) < 0.6) tree(p.x, p.z, lerp(0.66, 1.05, unit(hash2(p.roll, 42, groveSeed))), p.roll)
+      else flower(p.x, p.z, p.roll)
     }
   }
   const plants = out.concat(yard.slice(0, GLACIAL_MAX_PLANTS - out.length))
   // Where a root shows its underside no ice tree stands (#1056). Taken out of the finished layout, so nothing else moves.
-  return glacialGroves.value < 0.5 ? plants
-    : plants.filter((p) => p.kind !== 'bristlecone' || rootSlope(sampler, p.x, p.z, ROOT_SPREAD * p.girth) < TREE_STEEP)
+  if (glacialGroves.value < .5) return plants
+  return plants.filter(p => {
+    const tree = p.kind === 'bristlecone'
+    if (tree && rootSlope(sampler, p.x, p.z, ROOT_SPREAD * p.girth) >= TREE_STEEP) return false
+    if (sampleGlacialField(p.x, p.z, size, phases) < .01) return true
+    if (glacialFissure(p.x, p.z, size, phases)) return false
+    const radius = (tree ? ROOT_SPREAD : .8) * p.girth
+    for (let i = 0; i < ROUND.length; i += 2) {
+      if (glacialFissure(p.x + ROUND[i][0] * radius, p.z + ROUND[i][1] * radius, size, phases)) return false
+    }
+    return true
+  })
 }

@@ -6,7 +6,8 @@ import { YETI, YETI_FAMILY, YETI_MAX_SLOPE } from '../creatures/glacialFauna/yet
 import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { applyCurve } from '../curve'
 import type { GroundPatch } from '../terrain/groundPatch'
-import { GLACIAL_FIELD, glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain/glacialFields'
+import { glacialFissure } from '../flora/glacialFissure'
+import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain/glacialFields'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { rng, smoothstep as ease } from '../terrain/noise'
 import { shelterBack, shelterFront, sleds } from './layout'
@@ -181,28 +182,15 @@ function snowIndent(webgpu: boolean, warmth?: THREE.Node<'vec3'>) {
   return material
 }
 
-// Mirror the primary fissure and its fork in glacialSurface. These are
-// shader details, so a height query alone would let a foot bridge a crack.
 function snowAt(ctx: Snow) {
   const { size, seed } = ctx.data
   const phases = glacialFieldPhases(seed)
-  const { tau, flowBend } = GLACIAL_FIELD
   const normal = new THREE.Vector3()
   const minY = 1 / Math.hypot(1, YETI_MAX_SLOPE)
-  const offset = (v: number) => Math.abs(v - Math.round(v))
   return (x: number, z: number) => {
     if (ctx.sampler.heightAt(x, z) <= ctx.liquidHeightAt(x, z) || ctx.sampler.normalAt(x, z, normal).y < minY) return false
     if (sampleGlacialField(x, z, size, phases) < .5) return false
-    const diagonal = (x + z) * tau / size + phases[0]
-    const across = (x - z) * tau / size + phases[1] + flowBend * Math.sin(diagonal)
-    const flow = diagonal * 7 + across * 5, shear = diagonal * 16 - across * 8
-    const along = flow * 2 + Math.sin(shear)
-    const run = ease(-.6, .48, Math.sin(along) + Math.cos(shear * 3) * .37)
-    if (run < .12) return true
-    const phase = (across * 19 + Math.sin(flow) * 2.9 + Math.cos(shear) * .77) / tau
-    const fork = ease(.11, .93, Math.cos(shear + along * 3))
-    return offset(phase) > run * .014 + .002 &&
-      (fork > .88 || offset(phase - fork * fork * .09) > run * .014 * (1 - fork) * .66 + .002)
+    return !glacialFissure(x, z, size, phases)
   }
 }
 
