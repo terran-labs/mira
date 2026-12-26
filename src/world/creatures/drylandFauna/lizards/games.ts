@@ -31,7 +31,7 @@ export function matchbook(seed:number) {
 export function square(i:number) { return { u:(i%3-1)*.4,v:(Math.floor(i/3)-1)*.4 } }
 export function toss(t:number,side:number) {
   const f=clamp(t/1.05)
-  return { u:side*(1.42-2.9*f), v:2, height:.21+.05*f+4*1.3*f*(1-f)-.23*ease((t-1.05)*7) }
+  return { f, u:side*(1.99-3.47*f), v:2, height:.12+.14*f+4*1.3*f*(1-f)-.2*ease((t-1.05)*7) }
 }
 
 // Integrate the six pins and the ball once at fixed steps. Each impulse
@@ -101,6 +101,9 @@ export function scatter(m:Move,i:number,t:number,sign:number) {
   if (f<.1) blend(m,from,f*10)
   if (f>=1) {
     const resting=ring(i,1.35)
+    const halt=sit(0,0,0)
+    race(halt,lap,0,sign*(i-1.5)*.34)
+    blend(resting,halt,(t-3.2-i*.028)/.22)
     const back=ease((t-3.51)/.39)
     Object.assign(m,from)
     blend(m,resting,back)
@@ -155,7 +158,7 @@ export function play(s:ReturnType<typeof schedule>,seconds:number) {
       else m.look=-angleDiff(Math.atan2(-.86,pins[0].u-m.u)-m.heading)*.55
       if (i<2) blend(m,ring(i),Math.min(bowl,5-bowl)*1.9)
     } else if (game==='toss') {
-      Object.assign(m,i<2 ? sit(i ? 1.93 : -1.93,2,i ? Math.PI : 0) : sit((i-2.5)*1.4,1.19,1.59))
+      Object.assign(m,i<2 ? sit(i ? 2.37 : -2.37,2,i ? Math.PI : 0) : sit((i-2.5)*1.4,1.19,1.59))
       m.nod=flight<.74 && (i===0 ? -1 : 1)===side ? -Math.sin(flight*6) : Math.sin(clamp((flight-.75)/1.05)*Math.PI)
       if (i>1) m.look=side*(.8-1.6*clamp((flight-.75)/1.05))
       else if ((i ? 1 : -1)===side) {

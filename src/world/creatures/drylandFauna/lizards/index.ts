@@ -16,7 +16,7 @@ import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { court } from './court'
-import { play, scatter, schedule } from './games'
+import { period, play, scatter, schedule } from './games'
 import { desert, territories, type Site } from './habitat'
 import { basilisk, morphs, scales } from './model'
 import { attention, newPose, stand, visit, watch, type Strike } from './motion'
@@ -95,10 +95,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const visitor=visit(site,vehicles.length ? vehicles : worldPeople(),size)
       if (visitor.near && !near) start=t
       near=visitor.near
-      // Freeze the current move for one curious beat. Catch up smoothly
-      // with the room clock so no visitor can shift the next game.
+      // A parked visitor can briefly pause a local game. Keep the pack
+      // running over water and never shift a shared room's timetable.
       const age=t-start
-      const offset=creatureRoom() || !Number.isFinite(age) || start%64<18 ? 0 : Math.max(0,Math.min(age,1.1,(3.3-age)*.5))
+      const offset=creatureRoom() || !Number.isFinite(age) || start%period<18 ? 0 : Math.max(0,Math.min(age,1.1,(3.3-age)*.5))
       const clock=t-offset
       const match=play(games,clock)
       if ((visitor.rush || alarm>stop) && t>=stop) {

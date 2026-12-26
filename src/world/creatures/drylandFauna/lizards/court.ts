@@ -87,8 +87,8 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean, drawn?
       if (age<0 || age>.34) continue
       for (let i=0;i<2;i++) {
         const r=.054+age*.64+i*.038
-        obj.position.set(hit.x,hit.y+.014,hit.z)
-        obj.scale.set(r,.41*(1-age/.34),r*.86)
+        obj.position.set(hit.x,hit.y+.007,hit.z)
+        obj.scale.set(r,.062*(1-age/.34),r*.86)
         obj.rotation.set(0,hit.time%6+i*3,0)
         obj.updateMatrix()
         rims.setMatrixAt(n,obj.matrix)
@@ -146,7 +146,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean, drawn?
       const x=2.42*s, h=sand(x,0)
       for (let i=0;i<4;i++) {
         const r=.24-.041*i
-        put(x+.032*Math.sin(i),h+.075+i*(.219-.021*i),0,r,r*.52,r*.82,i===3 ? jade : i%2 ? quartz : 0x89412a,.06*i,i)
+        put(x+.032*Math.sin(i),h+.075+i*(.207-.019*i),0,r,r*.52,r*.82,i===3 ? jade : i%2 ? quartz : 0x89412a,.06*i,i)
       }
       for (let i=-1;i<=1;i++) {
         const v=s*2.79
@@ -184,7 +184,9 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean, drawn?
     }
     if (m.game==='toss') {
       const a=toss(m.flight-.75,m.side)
-      rock(a.u,a.v,a.height,.083,m.side>0 ? jade : coral)
+      const from=sand(1.99*m.side,2), to=sand(-1.48*m.side,2)
+      const level=from+(to-from)*a.f
+      put(a.u,level+a.height,2,.076,.076,.076,m.side>0 ? jade : coral)
     }
     if (m.game==='grid') {
       const turn=Math.floor((m.t-40)/1.62)

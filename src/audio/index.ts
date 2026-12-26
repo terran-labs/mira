@@ -1707,13 +1707,13 @@ export class GameAudio implements System {
   private stopCreatureSounds?: () => void
   private hoovesAt = -Infinity
   private loonAt = -Infinity
+  private slapAt = -Infinity
   private readonly creatureAt = { x: 0, y: 0, z: 0 }
   /**
    * An animal made a sound (#849, src/world/creatureSounds.ts): played from where it is, if it
    * is within earshot, the game is in play and the listener is not under water. Hooves carry
    * HOOVES_REACH metres and are heard at most every few seconds however many deer move.
    */
-  private slapAt = -Infinity
   private creatureSound(kind: number, x: number, y: number, z: number): void {
     const context = this.context
     if (!this.enabled || this.paused || context?.state !== 'running' || !(wildlifeVolume.value > 0) || this.submergeDepth > 0) return
