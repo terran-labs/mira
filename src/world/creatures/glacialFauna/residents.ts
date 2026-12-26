@@ -319,6 +319,10 @@ export class Residents {
         // Played here even if the room refuses it, so the animal still makes room for this vehicle.
         if (agreeing) one.pending = proposeCreatureTrip(plan, planKey, group, index, CREATURE_ASIDE, shown, vx, vz, person.id)
         else one.trip = planStepAside(herd, index, standing, Math.ceil(shown * 2) / 2, vx, vz, spare)
+        // A circling driver can put the escape point inside a windbreak.
+        // If no walk was booked, try again at the next half-second instead
+        // of ignoring the car for an entire lap.
+        if (byFire && !one.trip && !one.pending) one.aside = shown + .5
       }
       one.visitor = undefined
       break
