@@ -27,8 +27,8 @@ appendFileSync(${JSON.stringify(join(dir, 'starts.txt'))}, 'start\\n')
 createServer((_, res) => res.end('{}')).on('error', () => {}).listen(Number(process.env.MIRA_ROOM_PORT), '127.0.0.1').unref()
 export default { cacheDir: process.env.MIRA_VITE_CACHE }
 `)
-    // The runner takes a file for a check when it reads: from 'playwright-core'.
-    writeFileSync(join(dir, 'tests/ui/late-file.mjs'), `
+    // The runner knows a check by the words in the first line of this one.
+    writeFileSync(join(dir, 'tests/ui/late-file.mjs'), `// a check that needs nothing from 'playwright-core'
 import { appendFileSync } from 'node:fs'
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 await wait(1000)
