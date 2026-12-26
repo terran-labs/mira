@@ -886,15 +886,14 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const at = one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
     if (!one || !at) return undefined
     const { plan, group: g, ground } = one, fire = one.kind === 'yeti' ? plans.gathering : undefined
-    // Asked only when a start is looked for: the way the family walks, and whether it sits at its fire as the visitor first sees it.
+    // Asked only when a start is looked for: the way the family walks, and whether the one asked for sits at the fire as the
+    // visitor first sees it. By day some of the family is always out (#1286), and the elder among its neighbours has no picture of its own.
     const about = (): MeetAbout => {
-      const everybody = plan.groups[g].members.every((_, i) => {
-        creaturePose(plan, g, i, t + MEET_LATER, ground, scratch)
-        return !scratch.moving && atFire(fire, i, scratch.x, scratch.z)
-      })
+      creaturePose(plan, g, one.index, t + MEET_LATER, ground, scratch)
+      const seated = !scratch.moving && atFire(fire, one.index, scratch.x, scratch.z)
       return {
         home: (one.kind === 'yeti' ? plans.yeti : plans.bears[g])?.x ?? at.x, way: planWay(plan, g, t, ground),
-        ...(fire ? { hour: YETI_HOUR, camp: { hearth: fire.hearth, approach: fire.approach, parking: fire.parking, seated: everybody } } : {}),
+        ...(fire ? { hour: YETI_HOUR, camp: { hearth: fire.hearth, approach: fire.approach, parking: fire.parking, seated } } : {}),
       }
     }
     return { ...at, keep: MEET_BIG, about }
