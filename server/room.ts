@@ -985,8 +985,11 @@ export class Room {
         }
         break
       case 'freed':
-        if (this.koth.out[player.info.id]) logEvent('lava_freed', { room: this.tag, player: player.info.id })
-        delete this.koth.out[player.info.id]
+        if (this.koth.out[player.info.id]) {
+          logEvent('lava_freed', { room: this.tag, player: player.info.id })
+          delete this.koth.out[player.info.id]
+          this.broadcastGame(undefined)
+        }
         break
       case 'rescued': {
         // Always a bug: a vehicle left the world or its position stopped being a number.
