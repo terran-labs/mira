@@ -315,6 +315,7 @@ describe('bounded vehicle effects',()=>{
     colors:{body:'#1768b4',accent:'#49e6ff'},
     input:{x:0,y:1,z:1,w:0,brakes:false,special,fire:false,zorb:false},
     body:{linvel:()=>({x:0,y:0,z:vz})},
+    liquidAir:()=>kind==='hovercraft'?'cushion':kind==='jet'?'downwash':null,
     getWingTip:()=>false,
    } as unknown as Vehicle & {zorbed:boolean}
   }
