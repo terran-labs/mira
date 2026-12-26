@@ -175,9 +175,9 @@ function pendant(c: Camp, pivot: THREE.Vector3, lamp: ApproachLamp, far: boolean
 function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Vector3, facing: number[]) {
   const radius = lamp.li === 2 ? 4.6 : 3.1
   const dx = (centre.x - base.x) / radius, dz = (centre.z - base.z) / radius
-  // The outer ring of the drift is buried. Its slope meets the snow
-  // about an eighth of the radius inside the collider on level ground.
-  const rim = .87 * lamp.cairnRadius / radius
+  // The outer ring is buried. Allow for the wash sitting just above
+  // the snow so it does not brighten the bottom edge of the stones.
+  const rim = .91 * lamp.cairnRadius / radius
   const projection = 1 / (rim * Math.hypot(dx, dz))
   c.frame.panel(20, 6, (u, v) => {
     const x = centre.x + cos(tau * u) * v * radius
