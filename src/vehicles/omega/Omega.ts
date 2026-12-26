@@ -961,7 +961,7 @@ export class Omega extends Vehicle {
           this.run[i] += airCmd * top * dt
           this.rimSpeed[i] = airCmd * top
         } else {
-          if (brakes) this.rimSpeed[i] = moveToward(this.rimSpeed[i], 0, 80 * dt)
+          if (brakes) this.rimSpeed[i] = 0
           else if (Math.abs(rawThrottle) > DEADZONE) this.rimSpeed[i] = moveToward(this.rimSpeed[i], rawThrottle * top, 160 * dt)
           else this.rimSpeed[i] *= Math.max(0, 1 - 0.45 * dt)
           this.spin[i] -= this.rimSpeed[i] / radius * dt

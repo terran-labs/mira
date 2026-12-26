@@ -15,6 +15,7 @@ import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import { AIR_ROLL_CLEARANCE_LO } from '../../src/vehicles/chassis/BrushDrivetrain'
+import { ThrusterPack } from '../../src/vehicles/chassis/ThrusterPack'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { harness } from './harness'
 
@@ -129,7 +130,10 @@ describe('fleet-wide wheeled airborne roll control (#1371)', () => {
   })
 
   it.each(fleet)('$label rolls cleanly left and right while airborne after a ramp launch (coasting and under throttle)', entry => {
-    const useQE = entry.usesThrusterRoll
+    // Cyber Standard's cold-gas thrusters moved roll from Q/E to A/D in #1406; probe the live axis.
+    const thrusterRollsOnSteer = entry.usesThrusterRoll
+      && new ThrusterPack().step({ y: 0, x: 1, w: 0, space: false }, false, FIXED_DT, 1, { x: 1, y: 1, z: 1 }).tz !== 0
+    const useQE = entry.usesThrusterRoll && !thrusterRollsOnSteer
 
     // 1. Coasting off-throttle after ramp launch (the exact #1371 Omega Behemoth regression):
     // steering right (+1) rolls right (-Z), steering left (-1) rolls left (+Z), hands-off stays level.
