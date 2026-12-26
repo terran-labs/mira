@@ -64,6 +64,32 @@ export const cyberPower = defineParam({
   default: 1, min: 0.4, max: 2, step: 0.05,
 })
 
+/** Road steering for the wheeled builds. Tracks retain their pod limits. */
+export const cyberTurnShare = defineParam({
+  id: 'cyber.turnShare', label: 'Steering at speed (× grip)', group: 'Cyber', scope: 'world',
+  default: 2.1, min: 0.8, max: 3, step: 0.05,
+})
+export const cyberSteerFloor = defineParam({
+  id: 'cyber.steerFloor', label: 'Least front steering at speed (degrees)', group: 'Cyber', scope: 'world',
+  default: 6, min: 0, max: 10, step: 0.25,
+})
+export const cyberRearSteerFade = defineParam({
+  id: 'cyber.rearSteerFade', label: 'Rear steering gone by (m/s)', group: 'Cyber', scope: 'world',
+  default: 42, min: 16, max: 60, step: 1,
+})
+export const cyberSteerRate = defineParam({
+  id: 'cyber.steerRate', label: 'Steering input response (per second)', group: 'Cyber', scope: 'world',
+  default: 14, min: 5, max: 25, step: 1,
+})
+export const cyberCornerGrip = defineParam({
+  id: 'cyber.cornerGrip', label: '4×4 lateral grip at speed', group: 'Cyber', scope: 'world',
+  default: 2.65, min: 1, max: 4, step: 0.05,
+})
+export const cyberLeviathanCornerGrip = defineParam({
+  id: 'cyber.leviathanCornerGrip', label: 'Leviathan lateral grip at speed', group: 'Cyber', scope: 'world',
+  default: 2.3, min: 1, max: 4, step: 0.05,
+})
+
 /** Cooperative held midair air-roll authority under steer + throttle on non-thruster Cyber configs (#555): rad/s^2. */
 export const cyberAirRoll = defineParam({
   id: 'cyber.airRoll', label: 'Midair held roll control', group: 'Cyber', scope: 'world',
