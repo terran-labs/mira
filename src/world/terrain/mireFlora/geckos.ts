@@ -79,7 +79,10 @@ export function* createGeckoSteps(scene: T.Scene, sampler: HeightSampler, items:
     pathsByHost.push({ host, perch: paths[Math.floor(random() * paths.length)], phase: random() * tau })
   }
   const contacts = new Map<Perch,number[][]>()
-  const climbs = []
+  const climbs: (typeof pathsByHost[number] & {
+    selected: boolean; rank: number; dart: number; matrix: T.Matrix4
+    feet?: number[][]; resident: ReturnType<typeof geckoResident>
+  })[] = []
   for (const c of pathsByHost) {
     const origin = c.host?.p ?? c.perch.start
     if (c.host && !contacts.has(c.perch)) {
