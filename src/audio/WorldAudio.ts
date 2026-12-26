@@ -23,6 +23,7 @@ export interface WorldAudioMix {
   waterfall?: number
   archDraft?: number
   ascent?: AlpineAscentAmbience
+  storm?: { age: number; cycle: number; channel: number }
 }
 
 export interface AlpineAscentAmbience {
@@ -166,7 +167,37 @@ export class WorldAudio {
   private lastFalls=NaN
   private lastShore=NaN
   private lastDraft=NaN
-  constructor(private readonly context:BaseAudioContext,output:AudioNode,noise:AudioBuffer){
+  private lastStrike = NaN
+  private rumble?: { filter: BiquadFilterNode; gain: GainNode; end: number }
+
+  // Tap the existing noise source only while the distant roll is audible. The room
+  // clock carries the delay, so a pause or a world change leaves no scheduled cue.
+  private thunder(storm: WorldAudioMix['storm'], now: number): void {
+    if (this.rumble && (!storm || now >= this.rumble.end)) {
+      this.source.disconnect(this.rumble.filter)
+      this.rumble.filter.disconnect()
+      this.rumble.gain.disconnect()
+      this.rumble = undefined
+    }
+    if (!storm || this.rumble || storm.cycle === this.lastStrike) return
+    const arrival = storm.age - (1.2 + storm.channel * 0.9)
+    if (arrival < 0 || arrival > 0.25) return
+    this.lastStrike = storm.cycle
+    const filter = this.context.createBiquadFilter(), gain = this.context.createGain()
+    filter.type = 'lowpass'
+    filter.Q.value = 1.4
+    filter.frequency.setValueAtTime(210, now)
+    filter.frequency.exponentialRampToValueAtTime(58, now + 1.7)
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(0.17, now + 0.07)
+    gain.gain.exponentialRampToValueAtTime(0.065, now + 0.24)
+    gain.gain.linearRampToValueAtTime(0.105, now + 0.36)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.8)
+    this.source.connect(filter).connect(gain).connect(this.output)
+    this.rumble = { filter, gain, end: now + 2.8 }
+  }
+
+  constructor(private readonly context:BaseAudioContext,private readonly output:AudioNode,noise:AudioBuffer){
     this.source=context.createBufferSource();this.source.buffer=noise;this.source.loop=true
     this.filter=context.createBiquadFilter();this.filter.type='lowpass';this.filter.frequency.value=135;this.filter.Q.value=1.2
     this.gain=context.createGain();this.gain.gain.value=0;this.source.connect(this.filter).connect(this.gain)
@@ -188,6 +219,7 @@ export class WorldAudio {
     if(this.disposed)return
     const now=knownNow ?? this.context.currentTime
     if(!Number.isFinite(now))return
+    if (extras?.storm || this.rumble) this.thunder(enabled ? extras?.storm : undefined, now)
     const prox=unit(proximity),level=enabled?prox*.3:0
     const falls=enabled&&extras?.waterfall?unit(extras.waterfall):0
     const draft=enabled&&extras?.archDraft?unit(extras.archDraft):0
@@ -234,6 +266,7 @@ export class WorldAudio {
   }
   dispose():void{
     if(this.disposed)return;this.disposed=true
+    this.thunder(undefined, 0)
     this.lavaPlug.unplug();this.fallsPlug.unplug();this.archPlug.unplug()
     for(const s of [this.source,this.pulse,this.fallsSource,this.archSource]){try{s.stop()}catch{/* already stopped */}}
     for(const n of [this.source,this.pulse,this.filter,this.gain,this.depth,this.fallsSource,this.fallsFilter,this.fallsGain,this.archSource,this.archFilter,this.archGain])n.disconnect()

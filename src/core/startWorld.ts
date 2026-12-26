@@ -10,7 +10,7 @@
  * first player into an empty room and sends it to everyone after (server/room.ts hello).
  * So the fresh seed only matters when this tab is first in.
  */
-import { params, worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
+import { params, VOLCANIC_SKIES, volcanicSkyRegime, worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
 import { terrainGridStep } from '../../shared/previewParams'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed, worldLinkIsNewer } from '../world/planets'
@@ -186,5 +186,8 @@ export function applyStartWorld(
   if (gridStepOverride !== null) {
     params.set(terrainGridStep.def.id, gridStepOverride, 'preset')
   }
+  const sky = query.get(volcanicSkyRegime.def.id)
+  const choice = VOLCANIC_SKIES.findIndex(name => name === sky)
+  if (choice >= 0 && !shared && !saved) params.set(volcanicSkyRegime.def.id, choice, 'preset')
   return { saved, source, freshAlpineSelection }
 }
