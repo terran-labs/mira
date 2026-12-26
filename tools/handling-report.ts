@@ -40,7 +40,7 @@ import '../src/bots/params'
 import { ride } from '../tests/bots/camera-ride'
 import { HOVER_PRESETS, Hovercraft } from '../src/vehicles/Hovercraft'
 import { Cyber } from '../src/vehicles/cyber/Cyber'
-import { CYBER_CONFIG } from '../src/vehicles/cyber/params'
+import { CYBER_CONFIG, cyberThrusterBurn, cyberThrusterAccel } from '../src/vehicles/cyber/params'
 import { Omega } from '../src/vehicles/omega/Omega'
 import { OMEGA_BUILDS } from '../src/vehicles/omega/omegaChassis'
 import { makeBed } from '../tests/vehicles/harness'
@@ -908,7 +908,10 @@ const cyberReport = wheeledTruckReport(
         const y0 = v.body.translation().y
         v.input.special = true
         let peak = y0
-        bed.run(10, () => { peak = Math.max(peak, v.body.translation().y) })
+        // Allow the truck to coast to apogee after the longer burn. Without drag,
+        // burn time times thrust acceleration divided by gravity bounds time to peak.
+        const window = cyberThrusterBurn.value * cyberThrusterAccel.value / -bed.game.world.gravity.y
+        bed.run(window + 1, () => { peak = Math.max(peak, v.body.translation().y) })
         return peak - y0
       } finally { v.dispose(); bed.game.world.free() }
     })

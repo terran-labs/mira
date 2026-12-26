@@ -146,11 +146,7 @@ export const HORN: Accessory = {
   hold(input, down) { if (down) input.pressHorn('row'); else input.releaseHorn('row') },
 }
 
-/**
- * Cold-gas thrusters on Cyber (Standard, Baja Knobby, Tracks; disabled on 6x6 Leviathan).
- * Shown only while equipped; E fires launch lift, Q trims in flight or boosts on ground,
- * and WASD steers the thrust vector.
- */
+/** Standard alone carries the cold-gas pack. */
 export const COLD_GAS: Accessory = {
   id: 'thrusters', name: 'Thrusters', cap: 'Space', code: 'Space',
   title: 'Cold-gas thrusters: Space to lift, W + Space to boost, S + Space to brake in flight. In the air: Shift belly lift, W / S pitch, A / D roll, Q / E yaw. The ring is the tank, refilling when nothing fires.',

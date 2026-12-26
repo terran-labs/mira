@@ -445,7 +445,6 @@ export class Cyber extends Vehicle {
   private coasting = false
   private impactSpeed = 0
   private sinceImpact = Infinity
-  private spaceWasHeld = false
   private steerInput = 0
   private crabInput = 0
   private throttle = 0
@@ -743,15 +742,8 @@ export class Cyber extends Vehicle {
   }
 
   override fixedUpdate(dt: number): void {
-    // Space and gamepad Y are held (not toggled) for cold-gas thrusters: letting go ends the burn (#970).
-    // In the Zorb the toggle belongs to the ball, which reads every change of it as a hop, so the
-    // release must not write it there.
-    if (this.isLocal && this.hasThrusters) {
-      const controls = this.game.input as { specialHeld?: () => boolean; state: { special: boolean; zorb: boolean } } | undefined
-      const held = controls?.specialHeld?.() ?? false
-      if (this.spaceWasHeld && !held && controls && !controls.state.zorb) controls.state.special = false
-      this.spaceWasHeld = held
-    }
+    // Space and pad Y are holds on Standard. The Zorb still owns its hop toggle.
+    if (this.isLocal && this.hasThrusters) this.game.input?.syncHeldSpecial?.()
     super.fixedUpdate(dt)
   }
 
@@ -1577,7 +1569,6 @@ export class Cyber extends Vehicle {
     this.coasting = false
     this.impactSpeed = 0
     this.sinceImpact = Infinity
-    this.spaceWasHeld = false
     this.inLiquid = false
     this.parkedTime = 0
     this.solarDeploying = false
