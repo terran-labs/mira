@@ -50,6 +50,47 @@ import { freezeMatrix } from '../../staticMatrix'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
 const LOD_DISTANCE = 240
+
+/**
+ * The planet bends toward the camera, so Three's flat frustum test is disabled (curve.ts).
+ * The bend preserves azimuth. Project all four view rays into XZ, including roll and pitch,
+ * and keep the whole view open when looking steeply up or down.
+ */
+class CavernView {
+  private readonly forward = new THREE.Vector3()
+  private readonly ray = new THREE.Vector3()
+  private readonly left = new THREE.Vector2()
+  private readonly right = new THREE.Vector2()
+
+  set(camera: THREE.Camera): void {
+    this.left.set(0, 0)
+    this.right.set(0, 0)
+    if (!(camera as THREE.PerspectiveCamera).isPerspectiveCamera) return
+    const f = this.forward.set(0, 0, -1).applyQuaternion(camera.quaternion)
+    let slope = 0
+    for (let x = -1; x <= 1; x += 2) for (let y = -1; y <= 1; y += 2) {
+      const r = this.ray.set(x, y, 0.5).applyMatrix4(camera.projectionMatrixInverse).applyQuaternion(camera.quaternion)
+      const depth = r.x * f.x + r.z * f.z
+      if (!(depth > 0)) return
+      slope = Math.max(slope, Math.abs(r.x * f.z - r.z * f.x) / depth)
+    }
+    this.left.set(f.x * slope + f.z, f.z * slope - f.x).normalize()
+    this.right.set(f.x * slope - f.z, f.z * slope + f.x).normalize()
+  }
+
+  sees(box: THREE.Box3, dx: number, dz: number): boolean {
+    return reaches(this.left, box, dx, dz) && reaches(this.right, box, dx, dz)
+  }
+}
+
+// Keep a 12 m margin for camera motion, like the far terrain. Reject only if the
+// corner farthest into the view is still outside. An eye in the box always passes.
+function reaches(normal: THREE.Vector2, box: THREE.Box3, dx: number, dz: number): boolean {
+  const x = dx + (normal.x < 0 ? box.min.x : box.max.x)
+  const z = dz + (normal.y < 0 ? box.min.z : box.max.z)
+  return normal.x * x + normal.y * z >= -12
+}
+
 /** Maximum simultaneously built 1 m near-meshes and Rapier trimesh colliders in lazy mode (#705). */
 export const NEAR_LRU_CAP = 4
 /** Protect any built cavern with an active mover within `clearRadius + MOVER_OCCUPIED_MARGIN` from LRU eviction. */
@@ -415,6 +456,9 @@ function buildSplitRockGeometries(
 export class Caverns implements System {
   private readonly group = new THREE.Group()
   private readonly entries: CavernEntry[] = []
+  private readonly view = new CavernView()
+  private readonly placedRotation = new THREE.Quaternion()
+  private readonly placedProjection = new THREE.Matrix4()
   private pendingFar: CavernPlacement[] = []
   private warmRevision = 0
   /** The cave finds' material (#724). */
@@ -469,6 +513,15 @@ export class Caverns implements System {
 
   setDrawDistance(metres: number): void {
     this.drawDistance = metres
+  }
+
+  /** After update, share the rock's visibility at either detail level with interior props.
+   * Pending caverns stay visible. Use the original placement from data.caverns. */
+  interiorVisible(placement: CavernPlacement): boolean {
+    for (const e of this.entries) {
+      if (e.placement === placement) return e.far.rock.visible || !!e.near?.rock.visible
+    }
+    return true
   }
 
   private disposePrepared(prepared: PreparedNearMeshes | null): void {
@@ -582,7 +635,8 @@ export class Caverns implements System {
     }
     for (const mesh of [ground, rock]) {
       const usesClipmap = mesh === ground && Boolean(meshGround)
-      mesh.castShadow = !usesClipmap
+      // The hill casts through terrainShade. Keep local rock shadows for the desktop interior.
+      mesh.castShadow = mesh === rock ? receiveShadow && voxel === 1 : !usesClipmap
       mesh.receiveShadow = usesClipmap ? true : receiveShadow
       mesh.visible = visible
       mesh.position.set(wx, 0, wz)
@@ -1280,11 +1334,15 @@ export class Caverns implements System {
     const hsInvR = hs.invR
     if (
       cam.x === this.placedCamX && cam.y === this.placedCamY && cam.z === this.placedCamZ &&
+      this.placedRotation.equals(this.camera.quaternion) && this.placedProjection.equals(this.camera.projectionMatrix) &&
       hs.x === this.placedHsX && hs.z === this.placedHsZ &&
       hsInvR === this.placedInvR && hs.eyeAngleMargin === this.placedEyeMargin &&
       hs.seaHorizonAngle === this.placedSeaAngle && this.drawDistance === this.placedDrawDist
     ) return
     this.placedCamX = cam.x; this.placedCamY = cam.y; this.placedCamZ = cam.z
+    this.placedRotation.copy(this.camera.quaternion)
+    this.placedProjection.copy(this.camera.projectionMatrix)
+    this.view.set(this.camera)
     this.placedHsX = hs.x; this.placedHsZ = hs.z
     this.placedInvR = hsInvR; this.placedEyeMargin = hs.eyeAngleMargin
     this.placedSeaAngle = hs.seaHorizonAngle; this.placedDrawDist = this.drawDistance
@@ -1347,8 +1405,9 @@ export class Caverns implements System {
             level.rock.updateMatrixWorld(true)
           }
         }
-        if (level.ground.visible !== useNear) level.ground.visible = useNear
-        const rockOn = useNear && rockInRange
+        // Ground can extend past the collar. Cull it separately, leaving LRU and physics alone.
+        level.ground.visible = useNear && this.view.sees(level.ground.geometry.boundingBox!, dx, dz)
+        const rockOn = useNear && rockInRange && this.view.sees(level.rock.geometry.boundingBox!, dx, dz)
         if (level.rock.visible !== rockOn) level.rock.visible = rockOn
         if (entry.wonders) {
           if (rockOn && (entry.wonders.position.x !== wx || entry.wonders.position.z !== wz)) {
@@ -1372,8 +1431,8 @@ export class Caverns implements System {
           entry.far.rock.updateMatrixWorld(true)
         }
       }
-      if (entry.far.ground.visible !== farOn) entry.far.ground.visible = farOn
-      const farRockOn = farOn && rockInRange
+      entry.far.ground.visible = farOn && this.view.sees(entry.far.ground.geometry.boundingBox!, dx, dz)
+      const farRockOn = farOn && rockInRange && this.view.sees(entry.far.rock.geometry.boundingBox!, dx, dz)
       if (entry.far.rock.visible !== farRockOn) entry.far.rock.visible = farRockOn
     }
   }
