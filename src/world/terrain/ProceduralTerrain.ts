@@ -12,7 +12,7 @@ import * as THREE from 'three/webgpu'
 import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
-import { meetReply, type MeetGround, type MeetReply } from '../creatures/meet'
+import { meetReply, meetSteps, type MeetGround, type MeetReply } from '../creatures/meet'
 import { dayNow } from '../sky/dayCycle'
 import { sunWhere } from '../sky/sunWhere'
 import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
@@ -195,6 +195,7 @@ export function configureWorldWater(size: number, seed: number): void {
 export function waterLevelMapWanted(flowsAreLava: boolean, waterSea: boolean, inland: boolean): boolean {
   return waterSea || (!flowsAreLava && inland)
 }
+
 
 export class ProceduralTerrain implements Terrain {
   /** Side of the current tile in metres. Changes with the planet size setting. */
@@ -2524,8 +2525,16 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
-  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetReply | undefined {
-    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others, slot)
+  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetReply | undefined {
+    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
+  }
+
+  /** The same, a view at a time: for a look that no frame waits for. One that the land changes under begins again on the new. */
+  *meetSteps(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Generator<SliceStep, MeetReply | undefined> {
+    for (;;) {
+      const { data } = this, reply = yield* meetSteps(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
+      if (data === this.data) return reply
+    }
   }
 
   /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */
