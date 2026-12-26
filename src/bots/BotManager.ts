@@ -25,7 +25,7 @@ import { BotPacer, BudgetHysteresis } from './pacing'
 import { assignTargets, type Candidate } from './tactics'
 import { difficultyScale, PER_PERSON, skill } from './skills'
 import { wrapDistance } from '../../shared/wrap'
-import { BOT_TRAITS, cleanBotKind, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
+import { BOT_TRAITS, cleanBotKind, shiftBotOverrides, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
 import type { Personality } from './mind/personality'
 import { ChoreoHandle } from './choreoHandle'
 // Choreography's parameters on the registry from the start, to tune before any timeline plays.
@@ -139,6 +139,7 @@ export class BotManager implements System {
       this.raceUnderway = false
       this.races.setHooks(null)
       this.clearBots()
+      this.clearBotOverrides()
       this.botIdBase = this.nextBotId
       this.pacer.restart()
     } else if (was) {
@@ -598,6 +599,11 @@ export class BotManager implements System {
     const mind = this.brains[index]?.mind
     return mind ? natureOf(mind.personality, this.natures) : undefined
   }
+  /** Clear all host-applied bot overrides (on room switch, welcome replay, or host handoff, #976). */
+  clearBotOverrides(): void {
+    this.traitOverrides.clear()
+    this.kindOverrides.clear()
+  }
   /** The room's whole override set for the bot at this place: its nature with these on top. */
   setBotTraits(index: number, traits: BotTraits): void {
     this.traitOverrides.set(index, traits)
@@ -682,8 +688,8 @@ export class BotManager implements System {
     if (!bot || !brain) return
     if (this.creatureTrip?.brain === brain) this.endCreatureTrip()
     if (this.lastIt === bot) this.lastIt = null
-    shiftOverrides(this.traitOverrides, index)
-    shiftOverrides(this.kindOverrides, index)
+    shiftBotOverrides(this.traitOverrides, index)
+    shiftBotOverrides(this.kindOverrides, index)
     this.bots.splice(index, 1); this.brains.splice(index, 1)
     this.syncAllVehicles()
     for (const controller of this.brains) controller.setPeers(this.bots)
@@ -1110,11 +1116,4 @@ function natureOf(p: Personality, natures: WeakMap<object, BotTraits>): BotTrait
   let n = natures.get(p)
   if (!n) { n = { boldness: p.boldness, curiosity: p.curiosity, sociability: p.sociability, mischief: p.mischief, patience: p.patience }; natures.set(p, n) }
   return n
-}
-
-function shiftOverrides<T>(overrides: Map<number, T>, removed: number): void {
-  overrides.delete(removed)
-  for (const [k, v] of [...overrides.entries()].sort((a, b) => a[0] - b[0])) {
-    if (k > removed) { overrides.delete(k); overrides.set(k - 1, v) }
-  }
 }
