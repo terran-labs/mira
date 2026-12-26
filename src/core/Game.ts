@@ -266,7 +266,7 @@ export interface System {
    * frames is finished there.
    */
   prepareClimb?(behindVeil?: boolean): void
-  /** Select or expose the draws the direct Minimal renderer will need, restoring them synchronously. */
+  /** Select or expose the draws Minimal will need, restoring them synchronously. */
   drawCoveredMinimal?(draw: () => void): void
   /** Submit registered equipment geometry on an alternate covered render target. */
   drawCoveredGear?(draw: () => void): void
@@ -2035,7 +2035,7 @@ export class Game {
       }
       const warmReliefLevels = async () => {
         // Match the destination pass for the visible room, reserved bots and departures.
-        // Use exact destination targets, including the direct-to-canvas Minimal path.
+        // Use exact destination targets. Minimal shares Low's (#1252), so it asks only for its own simpler looks.
         if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
         const entryLevel = governor.level
         // Cinematic and Ultra change cascade counts; phones/tablets and severely throttled devices

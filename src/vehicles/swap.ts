@@ -444,7 +444,7 @@ export function createVehicleSwapper(
     },
     drawCoveredMinimal(draw) {
       // An idle buggy can have no sparks during entry. The first live emission
-      // must also have a pipeline for Minimal's direct-to-canvas target.
+      // must also have a pipeline at Minimal.
       const player = slot.current
       if (player instanceof MiraBuggy) player.drawCoveredMotorSparks(draw)
       else if (player instanceof Cyber) player.drawCoveredParts(draw)

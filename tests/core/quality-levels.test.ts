@@ -119,7 +119,9 @@ describe('level presets', () => {
   })
   it('turns finished features on by the level that can afford them, and never off again above it', () => {
     const at = (level: QualityLevel, id: string) => presetFor(level)[id]
-    expect(at(0, 'post.on')).toBe(false); expect(at(1, 'post.on')).toBe(true)
+    // Minimal shares Low's drawing path: drawn straight to the canvas, every shader was built twice at entry (#1252).
+    for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.on')).toBe(true)
+    expect(LEVELS[0].postTier).toBe(LEVELS[1].postTier)
     for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.shafts')).toBeGreaterThan(0)
     expect(at(3, 'post.bloom')).toBeGreaterThan(0); expect(at(2, 'post.bloom')).toBe(0)
     for (const id of ['post.clouds', 'post.flare', 'post.motionBlur']) { expect(at(3, id), id).toBeGreaterThan(0); expect(at(2, id), id).toBe(0) }
@@ -353,12 +355,11 @@ describe('levels, fine-tuning and the governor', () => {
     expect(c.getQualityState()).toMatchObject({ level: 5, pinned: true, postTier: 'full' })
     expect(c.stepUp()).toBe(false)
     for (let level = 4; level >= 0; level--) { expect(c.stepDown()).toBe(true); expect(params.get('lava.particleBudget')!.value).toBe(LEVELS[level].particles) }
-    expect(c.stepDown()).toBe(false); expect(c.getQualityState()).toMatchObject({ level: 0, postTier: 'off' })
+    expect(c.stepDown()).toBe(false); expect(c.getQualityState()).toMatchObject({ level: 0, postTier: 'base' })
     // Every change the player made is on record, and choosing the same level again is not a change.
     expect(c.levelChanges.map(r => [r.from, r.to, r.by, r.covered])).toEqual([[3, 5, 'player', true], [5, 4, 'player', true], [4, 3, 'player', true], [3, 2, 'player', true], [2, 1, 'player', true], [1, 0, 'player', true]])
-    params.set('post.on', true); c.setLevel(0)
-    expect(c.levelChanges).toHaveLength(6); expect(params.get('post.on')!.value).toBe(false); expect(c.getQualityState().overrides).toEqual({})
-    expect(params.get('post.on')!.value).toBe(false)
+    params.set('post.on', false); c.setLevel(0)
+    expect(c.levelChanges).toHaveLength(6); expect(params.get('post.on')!.value).toBe(true); expect(c.getQualityState().overrides).toEqual({})
     c.dispose()
   })
   it('never writes a shared world parameter, at any level', async () => {
