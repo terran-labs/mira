@@ -111,7 +111,7 @@ export const comes = [5, 14] as const
 export const hoverHeight = 1.8
 /** Where it hovers, seen from the visitor: so many radians left of the way ahead. That is behind the car and a little
  * left, near the lens. It hides neither the way nor the buttons, which are on the right. */
-export const beside = 2.83
+export const beside = 2.87
 /** It faces a place this much further back than it hangs, metres, about where the lens is: with both wings open toward
  * the driver. */
 const behind = 5
