@@ -1,0 +1,70 @@
+import type { TerrainData } from '../../terrain/generate'
+import type { HeightSampler } from '../../terrain/sampler'
+import {
+  centreline, chamberPillarLocal, CLEAR_LANE_HALF, CLEAR_LANE_TOP,
+  FLOOR_LIFT, floorAt as caveFloor, toWorld,
+} from '../../terrain/caves/cavernShape'
+import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
+import { planCaveVillagers } from '../../creatures/glacialFauna/caveVillagers'
+import { approachPosts, planInteriorVillage } from './layout'
+
+/** Available to resident planning before the scenery or physics bodies exist.
+ * Use inside and floorAt only along the approach and within this hall. */
+export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt'>) {
+  const c = findYetiHomeCavern(data)
+  if (!c?.yetiSanctuary) return
+  const home = c.yetiSanctuary
+  const village = planInteriorVillage(c)!
+  const residents = planCaveVillagers(c)!
+  const hearth = { x: village.hearthX, y: residents.hearthY, z: village.hearthZ }
+  const depth = (x: number, z: number) => (x - c.x) * c.dirX + (z - c.z) * c.dirZ
+  const inside = (x: number, z: number) => depth(x, z) >= -1e-6
+  const floorAt = (x: number, z: number) => inside(x, z)
+    ? caveFloor(c, depth(x, z)) + FLOOR_LIFT : sampler.heightAt(x, z)
+  const point = (s: number, t = centreline(c, s)) => {
+    const { x, z } = toWorld(c, s, t, { x: 0, z: 0 })
+    return { x, y: floorAt(x, z), z }
+  }
+
+  // Fixed obstacles only. The planner reserves the three guest seats itself.
+  const obstacles = [...village.huts, ...village.posts].map(p => ({ x: p.worldX, z: p.worldZ, radius: p.radius }))
+  obstacles.push({ ...hearth, radius: 1.27 })
+  for (const v of residents.villagers) obstacles.push({ x: v.member.x, z: v.member.z, radius: 1.425 * v.scale })
+  for (const p of approachPosts(c)) obstacles.push({ ...point(p.s, p.t), radius: .65 })
+  const pillar = chamberPillarLocal(c)
+  if (pillar) obstacles.push({ ...point(pillar.s, pillar.t), radius: 5.5 })
+  for (const { pillar: p } of c.chambers ?? []) {
+    if (p) obstacles.push({ ...point(p.s, p.t), radius: p.radius + 2.25 })
+  }
+  const clear = (x: number, z: number, radius: number) => {
+    for (const p of obstacles) {
+      if ((p.x - x) ** 2 + (p.z - z) ** 2 < (radius + p.radius) ** 2) return false
+    }
+    return true
+  }
+
+  const { startS, startT } = home.snowApproach ?? { startS: -c.apron, startT: 0 }
+  const lane = []
+  for (let s = startS; s < 0; s++) lane.push(point(s, startT * s / startS))
+  const sillIndex = lane.length
+  const turn = home.hearthS - 4
+  for (let s = 0; s < turn; s++) lane.push(point(s))
+  lane.push(point(turn))
+
+  // Farthest first. Each visitor follows the shared aisle, then turns off
+  // towards the fire without crossing the seats of earlier arrivals.
+  const seats = [3.15, 0, -3.15].map(offset => {
+    const s = home.hearthS + offset
+    const path = [lane[lane.length - 1]]
+    for (let u = turn + 1; u < s; u++) path.push(point(u))
+    const t = centreline(c, s)
+    const across = Math.max(3.15, (home.hearthT - t) * home.side - 3.4)
+    for (let v = 0; v < across; v++) path.push(point(s, t + v * home.side))
+    const seat = point(s, t + across * home.side)
+    path.push(seat)
+    const dx = hearth.x - seat.x, dz = hearth.z - seat.z, length = Math.hypot(dx, dz)
+    return { ...seat, hx: dx / length, hz: dz / length, path }
+  })
+  return { lane, sillIndex, sill: lane[sillIndex], halfWidth: CLEAR_LANE_HALF,
+    headroom: CLEAR_LANE_TOP - FLOOR_LIFT, hearth, seats, inside, floorAt, clear }
+}

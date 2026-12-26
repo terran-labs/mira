@@ -22,6 +22,7 @@ import { proposeCreatureTrip, receiveCreatureEvent, resetCreatureEvents, setCrea
 import { reachable, surveyResidents, type ResidentSurvey } from '../../src/world/creatures/glacialFauna/habitat'
 import { planResidents, Residents, type Resident, type ResidentPlans } from '../../src/world/creatures/glacialFauna/residents'
 import { gatheringAt } from '../../src/world/creatures/glacialFauna/yetiLife'
+import * as rounds from '../../src/world/creatures/glacialFauna/yetiRound'
 import { campRound } from '../../src/world/creatures/glacialFauna/yetiRound'
 import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
@@ -547,18 +548,30 @@ describe('Glacial residents (#1012)', () => {
     }
   })
 
-  it('greets a parked driver with one wave at noon even when the family stays home', () => {
-    // A change to the planting can open a full walk in a former stay at home world.
-    const settings = settingsForRecipe(planetById('ice')!)
-    function findCamp() {
-      for (let seed = 1; seed <= 24; seed++) {
-        const land = generateTerrain(seed, settings)
-        const snow = new HeightSampler(land)
-        if (planResidents(land, snow).gathering?.local) return { data: land, sampler: snow }
+  it('reuses the obstacle list between bot steering queries at the two fires', async () => {
+    await initPhysics()
+    const { world } = harness(0, false)
+    const game = { world, camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: GlacialResidentsHandle | undefined
+    try {
+      family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE]) as GlacialResidentsHandle
+      const obstacles = family.campObstacles!()
+      const hall = data.caverns!.find(c => c.yetiSanctuary)!.yetiSanctuary!
+      for (const { x, z } of [family.plans.gathering!.hearth, { x: hall.hearthX, z: hall.hearthZ }]) {
+        expect(obstacles!.some(o => apart(x, z, o.x, o.z) < 25)).toBe(true)
       }
-      throw Error('No family staying home among the first 24 worlds')
+      expect(family.campObstacles!()).toBe(obstacles)
+    } finally {
+      family?.dispose()
+      world.free()
     }
-    const camp = findCamp()
+  })
+
+  it('greets a parked driver with one wave at noon even when the family stays home', () => {
+    // Exercise the fallback even when every sampled meadow has a walking route.
+    const noRoute = vi.spyOn(rounds, 'campRoundSteps').mockImplementation(function* () { return undefined })
+    const camp = { data, sampler }
     const camera = new THREE.PerspectiveCamera()
     const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
     const day = sunDayLength.value, hour = sunTimeOfDay.value
@@ -590,6 +603,7 @@ describe('Glacial residents (#1012)', () => {
       expect(waves(12, 0)).toBe(1)
       expect(waves(20, 20)).toBe(0)
     } finally {
+      noRoute.mockRestore()
       family?.dispose()
       sunDayLength.value = day
       sunTimeOfDay.value = hour
