@@ -18,7 +18,7 @@
  * made a tree fern see-through halfway through its change (#1015).
  */
 import type { Node } from 'three/webgpu'
-import { ditherThreshold } from '../terrain/conifers/coniferImpostor'
+import { ditherThreshold } from './ditherThreshold'
 
 /** The value a steady, fully shown instance carries. */
 export const LOD_FADE_SHOWN = 1
