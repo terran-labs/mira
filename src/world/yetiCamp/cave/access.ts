@@ -44,7 +44,7 @@ export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, '
   }
 
   const { startS, startT } = home.snowApproach ?? { startS: -c.apron, startT: 0 }
-  const lane = []
+  const lane: ReturnType<typeof point>[] = []
   for (let s = startS; s < 0; s++) lane.push(point(s, startT * s / startS))
   const sillIndex = lane.length
   const turn = home.hearthS - 4
