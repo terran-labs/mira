@@ -25,7 +25,7 @@ import { glacialGroves, scenerySpringPhysics, terrainClipmap } from '../../../sh
 import { createClipmap } from './clipmap'
 import { ClipmapField, GroundReader } from './clipmapField'
 import { currentFootGround, setFootGround } from './vegBlend'
-import { updateGroundPatch } from './groundPatch'
+import { updateGroundPatch, type GroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
@@ -450,7 +450,7 @@ export class ProceduralTerrain implements Terrain {
       look: this.look,
       drawnGround: {
         heightAt: (x, z) => this.renderHeightAt(x, z),
-        patchAt: (x, z, radius, out) => updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out),
+        patchAt: (x, z, radius, out) => this.updateGroundPatch(x, z, radius, out),
       },
     })
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
@@ -2104,6 +2104,12 @@ export class ProceduralTerrain implements Terrain {
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     return this.sampleHeightWrapped(wx, wz) < top
+  }
+
+  setBurrows(sites: readonly { x: number; z: number; radius: number }[]): void { this.cover.setBurrows(sites) }
+
+  updateGroundPatch(x: number, z: number, radius: number, out: GroundPatch): boolean {
+    return updateGroundPatch(this.clip?.field, this.data.cell, x, z, radius, out)
   }
 
   renderHeightAt(x: number, z: number): number {
