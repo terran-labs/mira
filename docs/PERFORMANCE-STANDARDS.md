@@ -618,6 +618,14 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   day, load 28 to 36). Phones and tablets do not until one has been measured. In
   play Auto only goes back up to a level it has just dropped from (`canClimbVisible`). Held by
   `tests/core/galaxy-draw-hold.test.ts`.
+- **A visit after an automatic drop starts one level higher (25 December 2026, `#1226`;
+  `QualityController`).** Auto saves a level it dropped to, so on a phone, a tablet or WebGL 2, where
+  nothing else raises the level, one hot visit lowered every later one. The next visit starts one above that
+  level, never above the device's normal start (Medium on a phone or tablet). A level the player chose and
+  one held with Auto off stay. The higher level is saved only once a world has loaded at it, and a level whose
+  load did not finish is remembered and not tried again until the player chooses it. A save from before this
+  is raised once too: a device whose level a crash had lowered can crash once more. A device that is always
+  too slow drops once more in each visit, in view. Held by `tests/core/quality-levels.test.ts`.
 - **An entry in the dark prepares shadows too (24 December 2026, `#1046`).** The game draws no sun
   shadow maps while the sun is down (`#808`). Every draw made only to prepare shaders (the covered
   entry, a quality change behind its veil) draws them anyway at zero strength, so no
