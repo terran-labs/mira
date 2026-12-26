@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { texture } from 'three/tsl'
 import { taau } from '../../src/fx/post/TAAUNode'
-import { animalAlpha, animalOutput } from '../../src/fx/post/animalHistory'
+import { ANIMAL_MARK, animalAlpha, animalOutput } from '../../src/fx/post/animalHistory'
+import { WATER_MARK } from '../../src/world/water/refraction'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream, scenery, Sculpt } from '../../src/world/creatures/worldFauna/sculpt'
 
@@ -86,10 +87,32 @@ describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
     expect(shader.match(/\b(?:textureLoad|texelFetch)\(/g)).toHaveLength(5)
     // The override must be conditional. All ordinary coverage, including zero,
     // must retain exactly the preceding temporal result.
-    const guard = shader.replace(/\s/g, '').match(/if\(([^{};]+<0\.0\)+)\{([^{}]+)\}/)
-    expect(guard?.[1], shader.slice(-900)).toBeDefined()
-    expect(new Set(guard![1].match(/\w+\.[wa]\b/g)).size).toBe(5)
+    const reads = (condition: string) => [...new Set(condition.match(/\w+\.[wa]\b/g))]
+    const guard = [...shader.replace(/\s/g, '').matchAll(/if\(([^{};]+)\)\{([^{}]+)\}/g)].find(m => reads(m[1]).length === 5)
+    expect(guard, shader.slice(-900)).toBeDefined()
     expect(guard![2]).toMatch(/(\w+)=mix\(\1,/)
+
+    // The shader's own condition, worked out for five alphas: the pixel and its neighbours.
+    const names = reads(guard![1])
+    const source = names.reduce((text, name, i) => text.replaceAll(name, `alpha[${i}]`), guard![1])
+    const skipsHistory = new Function('alpha', `return ${source}`) as (alpha: number[]) => boolean
+    const around = (here: number, elsewhere: number, at: number) => names.map((_, i) => i === at ? here : elsewhere)
+    // A crack's ice shelf under so much water: its mark, covered by that share.
+    const shelf = (cover: number) => WATER_MARK * (1 - cover) + cover
+    for (let at = 0; at < 5; at++) {
+      for (const plain of [0, 0.5, 1]) {
+        expect(skipsHistory(around(plain, 1, at))).toBe(false)
+        expect(skipsHistory(around(ANIMAL_MARK, plain, at))).toBe(true)
+      }
+      // The shelf is ground: smoothed bare, under water and beside open water (#1019).
+      for (const cover of [0, 0.5, 0.9, 0.96, 0.997, 1]) {
+        expect(skipsHistory(around(shelf(cover), shelf(cover), at)), `shelf under ${cover}`).toBe(false)
+        expect(skipsHistory(around(shelf(cover), 1, at)), `edge of a shelf under ${cover}`).toBe(false)
+        // An animal in front of it still leaves no trail, also half behind glass.
+        expect(skipsHistory(around(ANIMAL_MARK, shelf(cover), at)), `animal over a shelf under ${cover}`).toBe(true)
+        expect(skipsHistory(around(ANIMAL_MARK * 0.5 + 0.5, shelf(cover), at))).toBe(true)
+      }
+    }
     temporal.dispose()
   })
 })
