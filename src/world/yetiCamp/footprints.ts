@@ -18,9 +18,9 @@ import { rng, smoothstep as ease } from '../terrain/noise'
 import { shelterBack, shelterFront, sleds } from './layout'
 
 type Site = Pick<YetiGathering, 'hearth' | 'approach' | 'seed' | 'seats'>
-type Snow = Pick<WorldFaunaContext, 'data' | 'plants' | 'sampler' | 'drawnGround' | 'liquidHeightAt'>
+type Snow = Pick<WorldFaunaContext, 'data' | 'sampler' | 'drawnGround' | 'liquidHeightAt'>
 type Step = { x: number; z: number; heading: number; side: number; scale: number; depth: number; drag: number }
-type Trail = { steps: Step[]; member: CreatureMember; path: CreaturePath; target?: THREE.Vector3 }
+type Trail = { steps: Step[]; member: CreatureMember; path: CreaturePath }
 const fadeEnd = 44
 const printBudget = 245 // 2,940 triangles, the original public meadow mesh.
 
@@ -31,16 +31,9 @@ export function foragingTrails(ctx: Snow, site: Site, members: readonly Creature
   const { hearth: h, approach: a } = site
   const wear = rng(site.seed ^ 0x1286)
   const trails: Trail[] = []
-  const visited: THREE.Vector3[] = []
   const local = (x: number, z: number) => {
     const dx = wrapDelta(h.x, x, ctx.data.size), dz = wrapDelta(h.z, z, ctx.data.size)
     return new THREE.Vector3(dx * a.z - dz * a.x, 0, dx * a.x + dz * a.z)
-  }
-  const blooms = []
-  for (const p of ctx.plants ?? []) {
-    if (p.trunkRadius) continue
-    const centre = local(p.x, p.z)
-    if (centre.lengthSq() < 70 ** 2) blooms.push({ centre, reach: p.reach })
   }
   const pose = newCreaturePose(2)
   const flat = () => 0 // Height never affects a planted foot's horizontal position.
@@ -73,30 +66,9 @@ export function foragingTrails(ctx: Snow, site: Site, members: readonly Creature
           steps.push(last[j])
         }
       }
+      // The shared route already bends around the leaves and ends at the
+      // picking spot. A separate circle here would invent a second outing.
       trails.push({ member, path, steps })
-
-      // Only extend an outward stop within picking distance. Keep the
-      // smaller walkers strictly on their own routes.
-      const end = local(path.x[path.n - 1], path.z[path.n - 1])
-      if (scale < .8 || end.lengthSq() <= local(path.x[0], path.z[0]).lengthSq()) continue
-      const bloom = blooms.filter(b => end.distanceTo(b.centre) <= b.reach + 1.5)
-        .sort((p, q) => end.distanceToSquared(p.centre) - end.distanceToSquared(q.centre))[0]
-      if (!bloom || visited.some(p => p.distanceTo(bloom.centre) < 7)) continue
-      const target = bloom.centre
-      visited.push(target)
-      const radius = Math.max(1.55, Math.min(bloom.reach + .18, end.distanceTo(target)))
-      const angle = Math.atan2(end.z - target.z, end.x - target.x)
-      const turn = Math.sin(steps[steps.length - 1].heading - angle) > 0 ? 1 : -1
-      const loop: Step[] = []
-      const stepLength = .5 * path.length / path.u[path.n - 1]
-      for (let d = 0; d < 2 * Math.PI * radius; d += stepLength) {
-        const theta = angle + turn * d / radius
-        const foot = species.legs[loop.length % 2]
-        const r = radius - turn * foot.footZ * scale + .12 * Math.sin(3 * theta)
-        loop.push(print(target.x + r * Math.cos(theta), target.z + r * Math.sin(theta),
-          theta + turn * Math.PI / 2, Math.sign(foot.footZ)))
-      }
-      trails.push({ member, path, steps: loop, target })
     }
   }
   return trails
@@ -198,30 +170,18 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
     const dx = wrapDelta(h.x, s.x, ctx.data.size), dz = wrapDelta(h.z, s.z, ctx.data.size)
     return { x: dx * a.z - dz * a.x, z: dx * a.x + dz * a.z }
   })
-  // Walkers retrace the same snow. Let a clear stretch of each direction
-  // survive where their soles overlap. Keep a run together for clipmap updates.
-  const first: Step[][] = [], loops: Step[][] = [], rest: Step[][] = []
+  // Several walkers share the approaches. Give each direction a chance to
+  // leave a mark before an earlier walker covers the whole stretch.
   const ring = Math.max(0, ...seats.map(s => Math.hypot(s.x, s.z))) + 2.5
-  for (const trail of trails) {
-    const steps = trail.steps.filter(s => {
-      const r = Math.hypot(s.x, s.z)
-      // Beside a parked car the outermost seats shift away from the lane.
-      if (r < 1.72 || (r < ring && (s.z < 0 || Math.abs(s.x) > 1.35))) return false
-      return !seats.some((seat, i) => Math.hypot(s.x - seat.x, s.z - seat.z) < coatRadius(i) + .47 * s.scale)
-    })
-    if (trail.target) loops.push(steps)
-    else {
-      const split = Math.ceil(steps.length / 2)
-      first.push(steps.slice(0, split))
-      rest.push(steps.slice(split))
-    }
-  }
   const stamped: { x: number; z: number; scale: number }[] = []
-  // Fill any gaps only after both directions and the flower visits have a turn.
-  for (const step of [...first, ...loops, ...rest].flat()) {
-    if (stamped.length >= printBudget) break
-    if (Math.abs(step.x) < 4 && step.z <= shelterFront + .4 && step.z >= shelterBack - .4) continue
-    if (sleds.some(s => Math.hypot(step.x - s.across, step.z - s.along) < 1.4 * s.size)) continue
+  const kept = new Set<Step>()
+  function stamp(step: Step) {
+    const r = Math.hypot(step.x, step.z)
+    // Beside a parked car the outermost seats shift away from the lane.
+    if (r < 1.72 || (r < ring && (step.z < 0 || Math.abs(step.x) > 1.35))) return false
+    if (seats.some((seat, i) => Math.hypot(step.x - seat.x, step.z - seat.z) < coatRadius(i) + .47 * step.scale)) return false
+    if (Math.abs(step.x) < 4 && step.z <= shelterFront + .4 && step.z >= shelterBack - .4) return false
+    if (sleds.some(s => Math.hypot(step.x - s.across, step.z - s.along) < 1.4 * s.size)) return false
     const dx = Math.cos(step.heading) * step.scale, dz = Math.sin(step.heading) * step.scale
     // Sample both sides from the heel to the toes before committing a print.
     const onSnow = (u: number, v: number) => {
@@ -229,10 +189,28 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
       return snow(h.x + x * a.z + z * a.x, h.z - x * a.x + z * a.z)
     }
     if (!onSnow(0, .15) || !onSnow(-.15, -.09 - step.drag) || !onSnow(.15, -.09 - step.drag) ||
-      !onSnow(-.15, .39) || !onSnow(.15, .39)) continue
+      !onSnow(-.15, .39) || !onSnow(.15, .39)) return false
     const x = step.x + .15 * dx, z = step.z + .15 * dz
-    if (stamped.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (.29 * (step.scale + p.scale)) ** 2)) continue
+    if (stamped.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (.29 * (step.scale + p.scale)) ** 2)) return false
     stamped.push({ x, z, scale: step.scale })
+    kept.add(step)
+    return true
+  }
+  // Advance to the next clear print on each leg in turn. Never revisit
+  // a rejected step or spend the budget twice on a shared footprint.
+  const walks = trails.map(({ steps }) => steps.values())
+  while (walks.length && kept.size < printBudget) {
+    for (let i = walks.length - 1; i >= 0 && kept.size < printBudget; i--) {
+      const walk = walks[i]
+      let next = walk.next()
+      while (!next.done && !stamp(next.value)) next = walk.next()
+      if (next.done) walks.splice(i, 1)
+    }
+  }
+  // Keep neighbours in the same clipmap run even though the walks took turns.
+  for (const { steps } of trails) for (const step of steps) {
+    if (!kept.has(step)) continue
+    const dx = Math.cos(step.heading) * step.scale, dz = Math.sin(step.heading) * step.scale
     for (let j = 0; j <= 3; j++) for (let i = 0; i <= 2; i++) {
       const u = (i - 1) * .2, v = (j - 1) * .21
       const k = pos.length / 3

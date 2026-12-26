@@ -30,22 +30,12 @@ function publicMeadow() {
 let meadow: ReturnType<typeof publicMeadow>
 beforeAll(() => { meadow = publicMeadow() })
 
-it('leaves the walkers’ own footprints in both directions and circles flowers at their stops', () => {
+it('leaves the walkers’ own footprints in both directions and stops at the leaves', () => {
   const { ctx, site, plan, members } = meadow
   const { data, plants } = ctx
   const { hearth: h, approach: a } = site
   const delta = (x: number, y: number) => wrapDelta(x, y, data.size)
   const trails = foragingTrails(ctx, site, members)
-  const trips = trails.filter(t => t.target)
-  expect(trips.length).toBeGreaterThan(0)
-  for (const { steps, target, path } of trips) {
-    const { x, z } = target!
-    const wx = h.x + x * a.z + z * a.x, wz = h.z - x * a.x + z * a.z
-    const bloom = plants.find(p => Math.hypot(delta(wx, p.x), delta(wz, p.z)) < .001)!
-    expect(bloom.trunkRadius).toBe(0)
-    expect(Math.hypot(delta(wx, path.x[path.n - 1]), delta(wz, path.z[path.n - 1]))).toBeLessThan(bloom.reach + 2)
-    expect(steps.every((s, i) => !i || s.side === -steps[i - 1].side)).toBe(true)
-  }
   const camp = new THREE.Group()
   const off = { ...data, settings: { ...data.settings, look: 2 } }
   expect(addFootprints(camp, { ...ctx, data: off }, site, members, true)).toBeUndefined()
@@ -57,33 +47,40 @@ it('leaves the walkers’ own footprints in both directions and circles flowers 
   try {
     const p = (camp.children[0] as THREE.Mesh).geometry.getAttribute('position')
     expect(p.count / 12).toBeLessThanOrEqual(245)
-    let nearest = Infinity
+    const nearby = plants.filter(b => Math.hypot(delta(h.x, b.x), delta(h.z, b.z)) < 65)
+    let nearest = Infinity, bloomGap = Infinity
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), z = p.getZ(i)
       const wx = h.x + x * a.z + z * a.x, wz = h.z - x * a.x + z * a.z
+      for (const b of nearby) {
+        const gap = Math.hypot(delta(wx, b.x), delta(wz, b.z)) - b.reach
+        nearest = Math.min(nearest, gap)
+        if (!b.trunkRadius) bloomGap = Math.min(bloomGap, gap)
+      }
       site.seats.forEach((seat, j) => {
         nearest = Math.min(nearest, Math.hypot(delta(wx, seat.x), delta(wz, seat.z)) - coatRadius(j))
       })
     }
     expect(nearest).toBeGreaterThan(0)
+    expect(bloomGap).toBeLessThan(2)
     const printed = (s: { x: number; z: number }) => {
       for (let i = 4; i < p.count; i += 12) {
         if (Math.hypot(p.getX(i) - s.x, p.getZ(i) - s.z) < .0001) return true
       }
       return false
     }
-    // Check the loop that actually survived the snow and overlap filters.
-    for (const { target, steps } of trips) {
-      const around = steps.filter(printed)
-      const quadrants = around.map(s => Number(s.x < target!.x) + 2 * Number(s.z < target!.z))
-      expect(new Set(quadrants).size).toBe(4)
+    // Every printed heel must belong to a planted foot. An invented circle
+    // at a picking stop would leave extra prints beyond the end of the walk.
+    for (let i = 4; i < p.count; i += 12) {
+      const x = p.getX(i), z = p.getZ(i)
+      expect(trails.some(t => t.steps.some(s => Math.hypot(x - s.x, z - s.z) < .0001))).toBe(true)
     }
     // Compare with the live animation at room time. Checking only distance
     // to the centreline would miss a swapped foot or an adult stride on a child.
     const group = plan.groups[0], pose = newCreaturePose(2)
     for (const [index, member] of members.entries()) {
       const paths = new Set(member.legs.filter(l => !l.still).map(l => l.path))
-      const walks = trails.filter(t => t.member === member && !t.target)
+      const walks = trails.filter(t => t.member === member)
       expect(walks.length).toBe(paths.size)
       for (const { path, steps } of walks) {
         const leg = member.legs.find(l => l.path === path)!
@@ -118,7 +115,7 @@ it('drops cancelled walks when the room supplies a shorter day after camp constr
   const positions = () => mesh.geometry.getAttribute('position').array
   const before = positions()
   try {
-    setDay(1035)
+    setDay(360)
     const settled = positions()
     expect(settled).not.toEqual(before)
     const reference = new THREE.Group()
