@@ -1,3 +1,4 @@
+import type { BufferGeometry } from 'three/webgpu'
 import { RAPIER, TIMBER_GROUPS } from '../../core/physics'
 import { BUMPER, HardParts, type HardShape } from './hardParts'
 
@@ -5,18 +6,23 @@ type Grow<K, G> = (kind: K, tier: 0, seed: number, measure?: HardParts) => G
 const measured = new WeakMap<object, Map<string, HardShape>>()
 
 /** Record the wood while growing the close model. Camera distance never changes contact. */
-export function growTimber<K extends string | number, G>(grow: Grow<K, G>, kind: K, seed = 802): G {
+export function growTimber<K extends string | number, G extends BufferGeometry>(grow: Grow<K, G>, kind: K, seed = 802): G {
   let shapes = measured.get(grow)
   if (!shapes) measured.set(grow, shapes = new Map())
   const key = kind + ':' + seed
   if (shapes.has(key)) return grow(kind, 0, seed)
   const sample = new HardParts()
   const geometry = grow(kind, 0, seed, sample)
-  shapes.set(key, sample.shape())
+  const shape = sample.shape()
+  if (shape.struts.some(s => s.role === 'trunk')) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    shape.crownTop = geometry.boundingBox!.max.y
+  }
+  shapes.set(key, shape)
   return geometry
 }
 
-export function timberOf<K extends string | number>(grow: Grow<K, { dispose(): void }>, kind: K, seed = 802): HardShape {
+export function timberOf<K extends string | number>(grow: Grow<K, BufferGeometry>, kind: K, seed = 802): HardShape {
   const key = kind + ':' + seed
   // A physics-only world may not have drawn the plant yet.
   if (!measured.get(grow)?.has(key)) growTimber(grow, kind, seed).dispose()
@@ -42,7 +48,7 @@ export function timberSite(p: { x: number; y: number; z: number; yaw: number }, 
   eachSpan(timber, (x, z, x1, z1, r) => {
     radius = Math.max(radius, Math.hypot(x, z) + r, Math.hypot(x1, z1) + r)
   })
-  return { x: p.x, y: p.y, z: p.z, radius, height: shape.height * scale, timber }
+  return { x: p.x, y: p.y, z: p.z, radius, height: shape.height * scale, crownTop: shape.crownTop && shape.crownTop * scale, timber }
 }
 
 // Clip each piece of wood to the part a vehicle can hit. Bark diving beneath a slope
@@ -138,7 +144,7 @@ export function barkDiscs(wood: Timber): readonly BarkDisc[] {
   return discs
 }
 
-type Site = { y: number; height: number; radius: number; timber?: Timber }
+type Site = { y: number; height: number; crownTop?: number; radius: number; timber?: Timber }
 
 export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: number) {
   const parts = site.timber?.core
@@ -160,6 +166,17 @@ export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: nu
       .setCollisionGroups(TIMBER_GROUPS).setFriction(0.05).setRestitution(0)
     yield world.createCollider(desc)
   }
+  // Continue only the main post into the crown. Prop roots and side branches
+  // must never turn into extra towers. Flexible stems already have a chain.
+  if (site.timber?.core || !site.crownTop) return
+  const leader = parts.find(p => p.bottom === -1 && p.top === site.height)
+  const extra = site.crownTop - site.height
+  if (leader && extra > 0.001) {
+    const half = extra / 2
+    yield world.createCollider(RAPIER.ColliderDesc.cone(half, leader.r)
+      .setTranslation(wx + leader.x + leader.dx / 2, site.y + site.height + half, wz + leader.z + leader.dz / 2)
+      .setCollisionGroups(TIMBER_GROUPS).setFriction(0.05))
+  }
 }
 
 export function plantTimber(world: RAPIER.World, site: Site, wx: number, wz: number) {
@@ -177,7 +194,9 @@ export function struckTimber(body: RAPIER.RigidBody) {
 // Take the fast part of that impact at the centre of mass, horizontally.
 // Leave the final contact, tangential movement and suspension to Rapier.
 const isWood = (c: RAPIER.Collider) => c.collisionGroups() === TIMBER_GROUPS && !c.isSensor()
-export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: number, zorbed = false) {
+export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: number, zorbed = false,
+  strike?: (wood: RAPIER.Collider, ix: number, iz: number) => void,
+) {
   struck.delete(body)
   // The ball must keep its speed until Rapier can bounce it off the bark.
   if (zorbed || !body.isDynamic()) return
@@ -185,6 +204,7 @@ export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: nu
   const limit = 1.5
   if (v.x * v.x + v.z * v.z <= limit * limit) return
   let soonest = Infinity, nx = 0, nz = 0
+  let wood: RAPIER.Collider | undefined
   for (let i = 0; i < body.numColliders(); i++) {
     const c = body.collider(i)
     if (c.isSensor() || !c.isEnabled()) continue
@@ -194,6 +214,7 @@ export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: nu
     const n = hit.normal1, length = Math.hypot(n.x, n.z)
     if (length < 0.5) continue
     soonest = hit.time_of_impact
+    wood = hit.collider
     nx = n.x / length
     nz = n.z / length
   }
@@ -202,5 +223,6 @@ export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: nu
     struck.add(body)
     const j = body.mass() * (closing - limit)
     body.applyImpulse({ x: nx * j, y: 0, z: nz * j }, true)
+    if (wood) strike?.(wood, -nx * j, -nz * j)
   }
 }
