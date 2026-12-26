@@ -33,9 +33,10 @@ export type Profile = readonly (readonly [number, number])[]
 export interface Frame { o: V3; u: V3; v: V3 }
 /**
  * Colour (linear), glow 0..1 (accent emissive inlay), gloss 0..1 (polished obsidian) and
- * course 0..1 (hairline masonry joints, drawn by the material).
+ * course 0..1 (hairline masonry joints) or GLACIAL_ICE (frozen layers instead of masonry).
  */
 export interface Paint { c: RGB; glow?: number; gloss?: number; course?: number }
+export const GLACIAL_ICE = 2
 /**
  * Paint for profile edge `edge` at `t` (0 at the first frame, 1 at the last) on segment `seg`
  * of the sweep. A paint that reads only `seg` is crisp along the sweep; one that reads `t`
@@ -1116,7 +1117,7 @@ const spire: Design = (b, C, ground, seed, R) => {
   const turn = d.f(-0.2, 0.2), cut = d.sign() * d.f(1.05, 1.55)
   const height = d.f(39, 43), width = d.f(3.45, 3.85)
   const basalt = mixc(C.obsidian, rgb(0x1e384c), 0.65), blue = rgb(0x13618a)
-  const ice = rgb(0x76d8ed), frost = rgb(0xd9f6ff), snow = rgb(0xf1fbff)
+  const ice = rgb(0x6edbed), frost = rgb(0xd9f6ff), snow = rgb(0xf1fbff)
   const joint: Paint = { c: basalt, gloss: 0.38, course: 0.55 }
   const rime: Paint = { c: snow, gloss: 0.09 }
   b.drape(R, 11.9, ground, mixc(C.paving, blue, 0.18), C.rim, C.inlay)
@@ -1177,9 +1178,9 @@ const spire: Design = (b, C, ground, seed, R) => {
     if (e === 4) return { c: C.obsidian, gloss: 0.8 }
     if (e === 2 || e === 6) return { c: mixc(basalt, blue, 0.25 + k * 0.6), gloss: 0.68 }
     if (e === 9 || seg === 0) return joint
-    if (e === 0 || e === 8) return { c: mixc(ice, frost, k), gloss: 0.32 }
+    if (e === 0 || e === 8) return { c: mixc(ice, frost, k), gloss: 0.32, course: GLACIAL_ICE }
     const shade = (e === 1 ? 0.15 : 0.35) + (side % 3) * 0.1
-    return { c: mixc(mixc(blue, ice, shade), frost, k * 0.88), gloss: 0.53 - k * 0.32 }
+    return { c: mixc(mixc(blue, ice, shade), frost, k * 0.88), gloss: 0.53 - k * 0.32, course: GLACIAL_ICE }
   }, { sectionAt: i => sections[i], capStart: true, capEnd: true })
 
   // A shorter flanking prism on each corner. Their crowns split along inclined planes,
@@ -1193,26 +1194,29 @@ const spire: Design = (b, C, ground, seed, R) => {
   for (let i = 0; i < 6; i++) {
     const a = turn + (i + 0.5) * Math.PI / 3
     const h = sill + (height - sill) * (heights[(i + offset) % 6] + d.f(-0.045, 0.045))
-    const spread = d.f(0.52, 1.55), breadth = d.f(1.27, 1.73)
+    const spread = d.f(0.6, 2.35), breadth = d.f(1.27, 1.73)
     const slope = d.f(-0.68, 0.68), rake = d.f(0.68, 1.45)
     const prism = (y: number, scale: number, dip: number): Frame => {
       const r = width + 0.54 + spread * (y - sill) / (h - sill)
       const f = level(-Math.sin(a) * r, y, Math.cos(a) * r, breadth * scale, 1.48 * scale, a)
       return { o: f.o, u: [f.u[0], slope * dip * breadth * scale, f.u[2]], v: [f.v[0], -rake * dip * 1.48 * scale, f.v[2]] }
     }
-    const band = sill + (h - sill) * 0.52
+    const band = sill + (h - sill) * 0.43
     const frames = [
-      prism(sill - 0.8, 1, 0), prism(sill + 0.65, 1, 0.14), prism(band, 0.86, 0.38),
-      prism(band + 0.28, 0.88, 0.38), prism(h - 0.83, 0.8, 1),
-      prism(h - 0.25, 0.8, 1), prism(h, 0.68, 1),
+      prism(sill - 0.8, 1, 0), prism(sill + 0.65, 1, 0.14),
+      prism(band - 0.48, 1.12, 0.65), prism(band - 0.19, 1.12, 0.65),
+      prism(band, 0.87, 0.65), prism(band + 0.36, 0.8, 0.65),
+      prism(h - 1.34, 0.92, 1), prism(h - 0.83, 0.91, 1),
+      prism(h - 0.25, 0.76, 1), prism(h, 0.6, 1),
     ]
     b.sweep(frames, shoulder, (e, t, seg) => {
-      if (seg === 5 || t === 1) return rime
+      if (seg === 8 || seg === 3 || t === 1) return rime
       if (seg === 0 || e < 0 || e === 1 || e === 8) return joint
-      if (seg === 2) return { c: mixc(blue, ice, 0.7), gloss: 0.54, glow: 0.035 }
-      if (e === 3 || e === 6) return { c: mixc(ice, frost, 0.25 + t * 0.7), gloss: 0.31 }
-      const tint = e === 4 ? ice : blue
-      return { c: mixc(mixc(basalt, tint, 0.15 + 0.83 * t), frost, seg === 4 ? 0.52 : 0), gloss: 0.48 }
+      if (seg === 4) return joint
+      if (seg === 2 || seg === 7) return { c: mixc(blue, ice, 0.7), gloss: 0.54, glow: 0.035 }
+      const tint = e === 4 || e === 6 ? ice : blue
+      const pale = e === 3 || e === 6 ? 0.25 + t * 0.5 : seg === 6 ? 0.48 : 0
+      return { c: mixc(mixc(basalt, tint, 0.18 + 0.82 * t), frost, pale), gloss: 0.53 - pale * 0.4, course: GLACIAL_ICE }
     }, { capStart: true, capEnd: true })
   }
 
