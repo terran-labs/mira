@@ -282,6 +282,9 @@ it.each([false, true])('the Sunscroll cushions the Buggy and releases it, full t
       }
       h.step(car)
       const p = body.translation()
+      if (since && [1, 4, 8, 16, 25, 50, 80, 99, 103, 110, 120, 135, 150, 190, 220].includes(since)) {
+        console.log('PRESS', full, since, [p.z, -body.linvel().z, -tilt.x * 115, car.input.y].map(x => +x.toFixed(3)).join(' '))
+      }
       rise = Math.max(rise, p.y - rest)
       closest = Math.min(closest, p.z)
       peak = Math.max(peak, -2 * Math.asin(tilt.x))
@@ -325,6 +328,9 @@ it('a parked visitor holds the same steady bow on both screens, then the fronds 
     expect(held.x).toBeLessThan(0)
     for (let i = 0; i < 30; i++) local.stand.stepSprings(car, .02)
     expect(held.angleTo(local.tilt)).toBeLessThan(.001)
+    // Keep the stand in view after the visitor drives off. Outside the
+    // wake distance the spring is correctly discarded in a single step.
+    observer.setTranslation({ x: 8, y: 1, z: 0 }, true)
     let overshoot = false
     for (let i = 0; i < 100; i++) {
       local.stand.stepSprings(observer, .02)

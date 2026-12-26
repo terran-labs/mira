@@ -162,8 +162,8 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
   const remaining = travel - depth
   // A progressively stiffer spring, with a damper that absorbs the
   // approach energy over the remaining travel. No lift or steering torque.
-  const press = 10 * sceneryStemStrength.value * load ** 1.6
-  const brake = inward * load * (3 + inward / Math.max(.05, 2 * remaining))
+  const press = sceneryStemStrength.value * (22 * load + 8 * load ** 3)
+  const brake = inward * load * (4 + inward / Math.max(.05, 2 * remaining))
   const take = Math.min((press + brake) * dt, speed + Math.min(1.15, load * 2))
   if (take > 0) body.applyImpulse(impulse.set(nx, 0, nz).multiplyScalar(-body.mass() * take), true)
 }
