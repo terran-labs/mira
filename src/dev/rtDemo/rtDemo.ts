@@ -341,6 +341,19 @@ async function main(): Promise<void> {
       controls.update()
     },
     setHudVisible: (vis: boolean) => { document.body.classList.toggle('hide-hud', !vis) },
+    exportGlbBase64: async (part: 'vehicle' | 'environment') => {
+      if (!built) throw new Error('Scene not ready')
+      const { exportObjectToGlb } = await import('./exportGlb')
+      const bytes = part === 'vehicle'
+        ? await exportObjectToGlb(built.vehicleRoot)
+        : await exportObjectToGlb(built.scene, o => o === built!.vehicleRoot)
+      let bin = ''
+      const chunk = 0x8000
+      for (let i = 0; i < bytes.length; i += chunk) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + chunk))
+      }
+      return btoa(bin)
+    },
     getStats: () => ({
       mode: mode === 'rt' && rtAvailable ? 'rt' : 'standard',
       sceneId,
