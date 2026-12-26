@@ -57,6 +57,7 @@ import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride, transferTime } from './yetiCarry'
+import { coatRadius } from './yetiCrowd'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
@@ -427,6 +428,18 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
+    // A youngster flings both arms out at play. Ease them down as a
+    // neighbour approaches, sharing the extra reach between two players.
+    if (play > 0) {
+      let room = 1
+      for (const other of residents.yeti) {
+        if (other === one) continue
+        const gap = Math.hypot(pose.x - other.pose.x, pose.z - other.pose.z)
+          - coatRadius(one.index) - coatRadius(other.index)
+        room = Math.min(room, smooth(gap, .1, one.member.spec.scale + other.member.spec.scale))
+      }
+      play *= room
+    }
     look.sit = sit; look.play = play; look.huddle = huddle * at
     // A child that gets up to make room still sits in the first frames of its walk. Take up the pat, or
     // leave it, only while the sit is too shallow for `restHands` to place a palm, or the hand snaps to the snow.

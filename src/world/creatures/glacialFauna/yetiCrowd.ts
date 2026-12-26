@@ -18,7 +18,7 @@ export function coatRadius(index: number) {
 function walker(one: Resident) {
   return {
     one, radius: coatRadius(one.index),
-    time: NaN, legs: one.member.legs, pace: walkSpeed(one),
+    time: NaN, lastStep: -Infinity, legs: one.member.legs, pace: walkSpeed(one),
     x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
     steerX: 0, steerZ: 0,
     prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false, catchUp: 0, rawX: 0, rawZ: 0 })),
@@ -84,6 +84,20 @@ function plant(w: Walker, dt: number) {
     foot.x += print.x + (dx - print.x) * t
     foot.z += print.z + (dz - print.z) * t
     foot.y = ground(foot.x, foot.z) + foot.lift
+  }
+  // The room timetable can call for a sit before the last detour
+  // finishes. Keep walking until the actual stop, then ease into it.
+  if (dt < 0) w.lastStep = -Infinity
+  if (!pose.moving && dt > 0) {
+    const pace = Math.hypot(w.x - w.oldX, w.z - w.oldZ) / dt
+    if (pace > .01 && Math.hypot(dx, dz) > .01) {
+      pose.moving = true
+      pose.speed = pace
+      w.lastStep = w.time
+    }
+    pose.since = Math.min(pose.since, w.time - w.lastStep)
+    const settle = Math.min(1, pose.since / 1.6)
+    pose.graze *= settle; pose.rest *= settle; pose.look *= settle
   }
   if (dt >= 0) {
     const angle = Math.atan2(w.hx * pose.hz - w.hz * pose.hx, w.hx * pose.hx + w.hz * pose.hz)
