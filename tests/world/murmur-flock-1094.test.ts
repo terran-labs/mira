@@ -6,7 +6,7 @@
  * bird from the frame alone, so two clients with equal frames draw equal flocks.
  */
 import { expect, it } from 'vitest'
-import { BoxGeometry, Mesh, Scene } from 'three/webgpu'
+import { BoxGeometry, Mesh, MeshBasicMaterial, Scene } from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { CREATURE_SOURCES } from '../../src/world/guide/creatures'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
@@ -71,7 +71,7 @@ it('uses the current visitor to choose a sea even on the first frame of a turn',
 it('loads just one flock on Mars, tracks it in Search and on the map, and leaves nothing on departure', async () => {
   const scene = new Scene()
   const vehicle = {
-    object: new Mesh(new BoxGeometry(2, 1, 4)),
+    object: new Mesh(new BoxGeometry(2, 1, 4), new MeshBasicMaterial()),
     body: {
       translation: () => ({ x: 0, y: 1, z: 0 }),
       rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }),
