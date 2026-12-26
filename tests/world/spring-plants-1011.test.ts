@@ -264,11 +264,12 @@ it('pressing the brake still holds a Buggy against a lightly loaded stem', () =>
   }
 })
 
+// The bonnet is right over the foot here, so the wood has to go over by more than its own width.
 it('the upper stalk follows the bow and leaves its old place clear', () => {
   const h = harness()
   const { stand, tilt, shape } = sunscroll(h.world)
   try {
-    const car = h.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 1, 2))
+    const car = h.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 1, 1.8))
     h.world.createCollider(RAPIER.ColliderDesc.cuboid(1, .5, 1.8), car)
     const chain = plantChain(shape, 1, 1, 0)
     const p = timberOf(grow, 0).struts.find(t => t.role === 'trunk')!.points
