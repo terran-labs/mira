@@ -1155,7 +1155,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   m.setupSpecular = function rootedSpecular(this: N, ...args: unknown[]) {
     reflects.apply(this, args)
     const own = select(seen.w.greaterThan(1e-4).and(up.lessThan(round)), turned(), float(1)).toVar()
-    for (const share of [specularColor, specularColorBlended, specularF90]) share.mulAssign(own)
+    for (const share of [specularColor, specularColorBlended, specularF90] as N[]) share.mulAssign(own)
   }
   // Round the finished light and not in the lighting model, which the shadows compare with three's own (terminatorNodes.ts).
   m.setupLighting = function rootedLighting(this: N, builder: unknown) {
