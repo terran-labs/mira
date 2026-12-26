@@ -39,13 +39,13 @@ function cairn(c: Camp, lamp: ApproachLamp, base: THREE.Vector3) {
     const a = tau * u
     const radius = r * (1 - .72 * v)
     const x = base.x + radius * cos(a), z = base.z - radius * sin(a)
-    const y = THREE.MathUtils.lerp(c.ground(x, z) - .09, base.y + h, v)
+    const y = THREE.MathUtils.lerp(c.ground(x, z) - .09, base.y + h * .88, v)
     return new V(x, y + .045 * sin(a * 3 + phase) * sin(v * PI), z)
   }, (_, v) => snow.clone().lerp(slate, .42 * (1 - v)), true)
   // Allocate unequal sectors around the buried core. A broad slab anchors
   // one side, with smaller stones set at different depths between slabs.
   const random = rng(Math.floor(phase * 1e8))
-  const spans = [2.1, .5 + random(), .8 + random(), .6 + 1.5 * random(), .6 + random()]
+  const spans = [2.1, .6 + random(), .85 + random(), .7 + 1.4 * random(), .8 + random(), .6 + .7 * random()]
   const scale = tau / spans.reduce((a, b) => a + b)
   let edge = phase
   for (const size of spans) {
@@ -58,13 +58,13 @@ function cairn(c: Camp, lamp: ApproachLamp, base: THREE.Vector3) {
     const reach = rim - depth
     const foot = c.ground(base.x + reach * cos(angle), base.z - reach * sin(angle))
     const tilt = (random() - .5) * .12
-    const top = base.y + h * (.14 + .67 * bulk + .13 * random())
+    const top = base.y + h * (.1 + .68 * bulk + .14 * random())
     const frost = .18 + .52 * random()
     c.frame.panel(12, 5, (u, v) => {
       const a = tau * u
-      const span = .28 + .72 * sin(PI * v)
+      const span = .27 + .73 * sin(PI * v)
       // Polar coordinates bound even the long ends by the solid radius.
-      const azimuth = angle + .49 * arc * sin(a) * span
+      const azimuth = angle + .5 * arc * sin(a) * span
       const radius = reach + depth * cos(a) * span
       const y = THREE.MathUtils.lerp(foot - .18, top, v) + tilt * sin(a) * span
       return new V(base.x + radius * cos(azimuth), Math.min(base.y + h, y),
@@ -172,13 +172,18 @@ function pendant(c: Camp, pivot: THREE.Vector3, lamp: ApproachLamp, far: boolean
 
 /** Project a unit disc onto the drift. Carry the two offsets to the pixel
  * so the small bright centre and the long tail need no extra rings. */
-function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3) {
+function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Vector3) {
   const radius = lamp.li === 2 ? 4.6 : 3.1
   c.frame.panel(20, 6, (u, v) => {
     const x = centre.x + cos(tau * u) * v * radius
     const z = centre.z + sin(tau * u) * v * radius
     return new V(x, c.ground(x, z) + .036, z)
-  }, (u, v) => new THREE.Color(cos(tau * u) * v, sin(tau * u) * v, 0))
+  }, (u, v) => {
+    const x = cos(tau * u) * v, z = sin(tau * u) * v
+    const distance = Math.hypot(centre.x + radius * x - base.x, centre.z + radius * z - base.z)
+    const contact = THREE.MathUtils.smoothstep(distance, .65 * lamp.cairnRadius, 1.15)
+    return new THREE.Color(x, z, contact)
+  })
 }
 
 export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, seed: number,
@@ -207,8 +212,8 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       const pivot = post(camp, p, base, lean, far)
       const start = camp.frame.vertexCount
       const shape = pendant(camp, pivot, p, far)
-      pendants.push({ ...shape, pivot, foot, start, end: camp.frame.vertexCount, phase: p.phase })
-      if (!far) pool(pools, p, shape.centre)
+      pendants.push({ ...shape, pivot, base, foot, start, end: camp.frame.vertexCount, phase: p.phase })
+      if (!far) pool(pools, p, shape.centre, base)
     }
   }
   yield
@@ -232,7 +237,12 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       const delta = vertex.fromBufferAttribute(positions, i).negate().add(p.centre)
       const d2 = delta.lengthSq()
       const facing = Math.max(0, normal.fromBufferAttribute(normals, i).dot(delta.normalize()))
-      const spill = i >= p.start ? .28 : .013 + (.055 + .94 * facing) / (1 + 1.22 * d2)
+      // Snow bounces light back onto the foot, especially on the stones
+      // that face the bright patch. Keep the back of the post in shade.
+      const reflected = 1 - THREE.MathUtils.smoothstep(y - p.base.y, .2, .92)
+      const towardSnow = Math.max(0, normal.x * delta.x + normal.z * delta.z)
+      const bounce = reflected * (.018 + .18 * towardSnow + .06 * facing)
+      const spill = i >= p.start ? .28 : .012 + (.035 + facing) / (1 + 1.25 * d2) + bounce
       weights.setXYZW(i, drop * a, drop * b, glow, spill)
     }
   }
@@ -265,10 +275,10 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   // contrast. Draw before the footprints and contact shadows.
   wash.lights = false
   const intensity = uniform(0)
-  const xy = attribute('color', 'vec3').xy
-  const r2 = xy.dot(xy)
+  const patch = attribute('color', 'vec3')
+  const r2 = patch.xy.dot(patch.xy)
   const fade = r2.oneMinus().clamp().div(r2.mul(12).add(1))
-  wash.colorNode = vec3(34, 15, 4.2).mul(intensity).mul(fade.mul(fade))
+  wash.colorNode = vec3(50, 24, 6).mul(intensity).mul(fade.mul(fade)).mul(patch.z)
   const light = new THREE.Mesh(pools.frame.geometry(), wash)
   light.name = 'Lantern pools'
   light.renderOrder = -1
