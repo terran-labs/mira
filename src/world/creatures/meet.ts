@@ -979,6 +979,8 @@ function seatRules(ground: MeetGround, { met, its, opens, spare, begins = [] }: 
   }
   return { near, off, family, firsts, lenses, free, firm, price, from: firsts[0]?.pose ?? firsts[0] ?? met }
 }
+/** The order in which few places are dealt out. A link is mostly opened by two or three, so the first friends have three times the choice. */
+const DEAL = [1, 2, 3, 4, 5, 6, 1, 2, 7, 8, 9, 10, 1, 2, 11, 0]
 /**
  * The places round where several herds live, each given to one number and to no other. They are given by the ground alone, so two who ask
  * never have the same, whenever each of them asks and whoever else either has heard of. Where there are many round a herd each number has
@@ -993,7 +995,7 @@ function herdSeats(ground: MeetGround, homes: readonly { x: number; z: number }[
   return homes.map(home => {
     const all = groundPlaces(home, SEAT_REACH, size).flatMap(at => { const place = settle(at); return place ? [{ ...place, of: at.number }] : [] }), few = all.length < 2 * SEATS
     const here = all.filter(at => !given.some(one => off(one, at) < 1)).sort((a, b) => worth(off(a, home)) - worth(off(b, home)) || a.of - b.of)
-    if (few) for (const seat of here) seat.of = ++turn % SEATS
+    if (few) for (const seat of here) seat.of = DEAL[turn++ % DEAL.length]
     given.push(...here)
     return all.map(at => given.find(one => off(one, at) < 1)!)
   })
