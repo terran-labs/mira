@@ -2,6 +2,10 @@ import { expect, it } from 'vitest'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
 import { outsideTrack } from '../../src/world/creatures/glacialFauna/yetiPassage'
+import { glacialFissure } from '../../src/world/flora/glacialFissure'
+import { glacialFieldPhases } from '../../src/world/terrain/glacialFields'
+import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { sunDayLength } from '../../src/world/sky/skyParams'
@@ -23,8 +27,9 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
     sealSeam(data)
     applyRealHoleOpenings(data)
     const sampler = new HeightSampler(data)
-    const plans = planResidents(data, sampler)
-    const { seats } = plans.gathering!
+    const plants = planGlacialFlora(sampler).map(glacialFootprint)
+    const plans = planResidents(data, sampler, 1, undefined, undefined, plants)
+    const { seats, hearth } = plans.gathering!
     const group = plans.yeti!.group
     // Check the whole timetable, including a local family that only turns.
     // These three hosts never leave their places to forage.
@@ -66,6 +71,31 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
         }
       }
     }
+    // A path that clears the trunk can still trample an entire flower bed.
+    // Check the exact segments against the scaled leaf spread, including
+    // the trips beyond the wait and the feet on the way home.
+    const nearby = plants.filter(p => Math.hypot(p.x-hearth.x, p.z-hearth.z) < 70)
+    const phases = glacialFieldPhases(seed)
+    let picked = false
+    for (const { i } of file) {
+      const legs = group.members[i].legs.filter(l => !l.still)
+      for (const path of new Set(legs.map(l => l.path))) {
+        const line = Array.from(path.x, (x, k) => ({ x, z: path.z[k] }))
+        for (const p of nearby) {
+          const gap = distanceToPolyline(line, false, p.x, p.z) - p.reach - coatRadius(i)
+          if (gap < -1e-8) throw Error(`Walker ${i} crossed foliage at ${p.x}, ${p.z}`)
+        }
+        for (const p of line) if (glacialFissure(p.x, p.z, data.size, phases))
+          throw Error(`Walker ${i} crossed a crack at ${p.x}, ${p.z}`)
+      }
+      // A walker can wait at the plant itself or take a private leg to it.
+      const out = legs[legs.length > 2 ? 1 : 0].path, k = out.n - 1
+      picked ||= nearby.some(p => {
+        const dx = p.x - out.x[k], dz = p.z - out.z[k], d = Math.hypot(dx, dz)
+        return !p.trunkRadius && d - p.reach - coatRadius(i) < .2 && dx*out.hx[k] + dz*out.hz[k] > .99*d
+      })
+    }
+    if (seed === 526290) expect(picked, 'The public family forages facing a real plant').toBe(true)
     const dusk = group.cycle + plans.campRest!.arrive - group.phase
     // A long visit includes the previous foraging leg. A late walker
     // could get trapped outside the waiting group for the entire evening.

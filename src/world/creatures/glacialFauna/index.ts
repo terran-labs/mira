@@ -890,7 +890,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     // visitor first sees it. By day some of the family is always out (#1286), and the elder among its neighbours has no picture of its own.
     const about = (): MeetAbout => {
       creaturePose(plan, g, one.index, t + MEET_LATER, ground, scratch)
-      const seated = !scratch.moving && atFire(fire, one.index, scratch.x, scratch.z)
+      // Turning at its own seat it is still at the fire, though its pose counts that as moving.
+      const seated = atFire(fire, one.index, scratch.x, scratch.z)
       return {
         home: (one.kind === 'yeti' ? plans.yeti : plans.bears[g])?.x ?? at.x, way: planWay(plan, g, t, ground),
         ...(fire ? { hour: YETI_HOUR, camp: { hearth: fire.hearth, approach: fire.approach, parking: fire.parking, seated } } : {}),

@@ -72,7 +72,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   fire.warm(objects.root, 13)
   fire.warm(celebration.root, 13)
   fire.warm(family.group)
-  const prints = addFootprints(camp, ctx, plan, game.backend === 'webgpu', fire.warmth)
+  const prints = addFootprints(camp, ctx, plan, home.group?.members ?? [],
+    game.backend === 'webgpu', fire.warmth, family.plans.syncCamp)
   markStaticCurveTree(camp)
   game.scene.add(camp)
 
