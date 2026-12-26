@@ -3,6 +3,7 @@ import { attribute, diffuseColor, mix, positionGeometry, smoothstep, uniform, ve
 import { scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { rng } from '../../terrain/noise'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
 import { bark, Camp, cord, cos, fleece, path, PI, sin, V } from '../objects/surface'
 import { planApproachLamps, type ApproachLamp } from './approachLamps'
@@ -298,6 +299,7 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   const light = new THREE.Mesh(surface, wash)
   light.name = 'Lantern pools'
   light.renderOrder = -1
+  registerAcrossWater(light, 'above')
   group.add(posts, light)
   return {
     update(seconds: number, night: number, eye?: THREE.Vector3) {
@@ -315,6 +317,7 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       intensity.value = night ** 4
     },
     dispose() {
+      unregisterAcrossWater(light)
       timber.dispose()
       wash.dispose()
     },
