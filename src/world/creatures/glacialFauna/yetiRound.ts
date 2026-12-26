@@ -214,9 +214,9 @@ export function campRound(home: ResidentHome, site: YetiGathering, size: number,
     tick(span(back) + Math.max(turnTime(back.turn), turnTime(face)) + 2.2)
   return campClock(home, size, (day, daylight, offset, frozenDay, rest) => {
     // Use twilight on shorter days, sharing the extra time evenly between
-    // dawn and dusk. Reserve at least two fifths of the day for rest.
+    // dawn and dusk. Keep a third of the day for rest even on long detours.
     const need = routes.reduce((sum, route) => sum + 2 * slot(route), 24)
-    const extra = Math.max(0, Math.min(day * .6, need) - daylight)
+    const extra = Math.max(0, Math.min(day * 2 / 3, need) - daylight)
     daylight += extra
     offset += extra / 2
     group.cycle = frozenDay ? cycle : day || cycle
