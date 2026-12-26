@@ -93,7 +93,7 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
   const { hearth, approach } = site
   const depth = site.seats.map(s => (s.x - hearth.x)*approach.x + (s.z - hearth.z)*approach.z)
   const order = starts.map((_, i) => i).sort((a, b) => depth[a] - depth[b] || a - b)
-  let duration = 0
+  let duration = 0, previous = -1
   for (const i of order) {
     const member = group.members[i]
     const { spec } = member, { species, scale } = spec
@@ -154,9 +154,12 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
         foundPath = true
         const into = legOn(path, gait, scale, speed, camp)
         const candidate = { into, outside, radius: sizes[i] }
-        // The front pair close the entrance. Give the last shoulders
-        // passing through it a whole body length before filling that row.
-        const row = depth[i] > 3 ? duration + 4 - into.move : 0
+        // Reserve the entrance in depth order. A shorter outside path
+        // cannot let a front sitter overtake the neighbour behind it.
+        // Check both ordinary and parked tracks with this delay in place.
+        const gap = previous < 0 ? 0 : 2 + (coatRadius(i) + coatRadius(previous)) /
+          Math.min(into.speed, routes[previous].into.speed)
+        const row = duration + gap - into.move
         let delay = Math.max(spec.lag, row)
         let latest = Math.max(delay, duration + 2)
         // One timetable for both paths, independent of traffic on this client.
@@ -193,19 +196,6 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     walk.home = turnOnSpot(spec, from.x, from.z, leave.hx, leave.hz, from.hx, from.hz, site.stop)
     duration = Math.max(duration, into.start + into.move)
     routes[i] = walk
-  }
-  // Reserve the entrance in seat order too. A shorter path on the
-  // outside of the file must not let a front sitter overtake somebody
-  // who still needs to pass their place. Leave a full coat between turns.
-  let previous = -1
-  for (const i of order) {
-    const { into } = routes[i]
-    if (previous >= 0) {
-      const lead = routes[previous].into
-      const gap = (coatRadius(i) + coatRadius(previous)) / Math.min(into.speed, lead.speed)
-      into.start = Math.max(into.start, lead.start + lead.move + gap + 2 - into.move)
-    }
-    duration = Math.max(duration, into.start + into.move)
     previous = i
   }
   // Mirror the instant of the first and last moving footfall. Turning and

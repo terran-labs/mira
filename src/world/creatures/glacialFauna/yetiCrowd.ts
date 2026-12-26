@@ -205,7 +205,9 @@ function yieldTrack(w: Walker, family: Walker[], dt: number) {
   }
 }
 
-export function yetiCrowd(family: readonly Resident[]) {
+export function yetiCrowd(family: readonly Resident[], hearth?: { x: number; z: number }) {
+  // Reserve the full stone ring and another 60 cm for swinging sleeves.
+  const fire = hearth && { x: hearth.x, z: hearth.z, oldX: hearth.x, oldZ: hearth.z, radius: 1.99 }
   const walkers = family.map(walker)
   const others: Disc[] = []
   let frame = NaN, previous = NaN
@@ -223,6 +225,7 @@ export function yetiCrowd(family: readonly Resident[]) {
     w.time = shown; w.rawX = p.x; w.rawZ = p.z
     w.steerX = w.steerZ = 0
     others.length = 0
+    if (fire) others.push(fire)
     for (const b of walkers) {
       if (b === w || (b.time !== shown && b.time !== previous)) continue
       if (dt > 0) steer(w, b, shown - b.time)

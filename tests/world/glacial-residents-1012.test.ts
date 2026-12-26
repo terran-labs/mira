@@ -459,11 +459,15 @@ describe('Glacial residents (#1012)', () => {
       // The link changes the sun and asks again before the family has drawn a single daylight frame.
       sunTimeOfDay.value = (10 - shift + 24) % 24
       const start = family.whereabouts!('yeti', BASE)!
+      const forager = family.whereabouts!('yeti:1', BASE)!
       camera.position.set(gathering.parking.x, gathering.hearth.y + 2, gathering.parking.z)
       family.update(1)
       const elder = family.residents.yeti[0].pose
       expect(family.shownSeconds).toBe(BASE)
-      expect(apart(elder.x, elder.z, seat.x, seat.z)).toBeGreaterThan(.01)
+      expect(apart(elder.x, elder.z, seat.x, seat.z)).toBeLessThan(.01)
+      const walker = family.residents.yeti[1].pose, away = gathering.seats[1]
+      expect(apart(walker.x, walker.z, away.x, away.z)).toBeGreaterThan(.01)
+      expect(apart(forager.x, forager.z, walker.x, walker.z)).toBeLessThan(.01)
       expect(apart(start.x, start.z, elder.x, elder.z)).toBeLessThan(.01)
     } finally {
       family?.dispose()
