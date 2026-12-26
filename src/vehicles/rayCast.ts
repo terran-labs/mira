@@ -16,6 +16,7 @@
  * cast into another slot (a track pod compares three hits).
  */
 import { RAPIER } from '../core/physics'
+import { restoredOverlapFilter } from '../core/restoredOverlap'
 
 type Raw = RAPIER.World['broadPhase']['raw']
 type RawVector = ReturnType<typeof RAPIER.VectorOps.intoRaw>
@@ -62,12 +63,14 @@ export class RayCaster {
       this.ray.origin = origin; this.ray.dir = dir
       return world.castRayAndGetNormal(this.ray, maxToi, solid, flags, groups, undefined, exclude)
     }
+    // Undefined (so no call backs) unless this body was restored inside something (#830).
+    const keeps = restoredOverlapFilter(exclude)
     const o = this.origin ??= RAPIER.VectorOps.intoRaw(origin), d = this.dir ??= RAPIER.VectorOps.intoRaw(dir)
     o.x = origin.x; o.y = origin.y; o.z = origin.z
     d.x = dir.x; d.y = dir.y; d.z = dir.z
     const raw = broad.raw.castRayAndGetNormal(
       world.narrowPhase.raw, world.bodies.raw, world.colliders.raw, o, d, maxToi, solid, flags,
-      groups, null, exclude ? exclude.handle : null, undefined as unknown as () => boolean,
+      groups, null, exclude ? exclude.handle : null, keeps as () => boolean,
     )
     return raw ? RAPIER.RayColliderIntersection.fromBuffer(world.colliders, raw, this.hits[slot]) : null
   }
@@ -185,7 +188,7 @@ export class ShapeCaster {
         groups,
         null,
         exclude ? exclude.handle : null,
-        undefined as unknown as () => boolean,
+        restoredOverlapFilter(exclude) as () => boolean,
       )
     } finally {
       r.free()
