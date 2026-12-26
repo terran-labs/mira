@@ -58,6 +58,7 @@ import {groundColour,markRatio,terrainDustColour,type RGB} from './groundTone'
 import {deckBelow,dustSourceAt,type DustTerrain} from './dustSource'
 import {terrainMarsRealism} from '../../../shared/previewParams'
 import {marsRealismActive} from '../../world/terrain/marsRegolith'
+import {clearDynamicSnowIndents,recordSnowIndent,setSnowIndentClock,shiftDynamicSnowIndents,SNOW_INDENT_KIND_PRINT,SNOW_INDENT_KIND_RUT} from '../../world/terrain/snowIndents'
 import {MARK_END_FADE,bootprintStrength,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
 import {baseGround} from '../../world/terrain/surface'
 import type {SurfaceKind} from '../../world/terrain/surface'
@@ -492,6 +493,7 @@ class EffectWorld implements System {
       if(item!==source)item.reset()
     }
     this.dust.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)
+    shiftDynamicSnowIndents(dx,dz)
   }
   postPhysics(){const list=this.vehicleList;for(let i=0;i<list.length;i++)list[i].captureLanding()}
   update(dt:number){
@@ -501,6 +503,7 @@ class EffectWorld implements System {
     this.coneFrame=-1;this.lampFrame=-1;this.lampBatchFrame=-1
     if(this.level!==graphicsLevel.value)this.rebudget()
     const clock=this.clock;this.dust.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
+    setSnowIndentClock(clock)
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value;this.marks.shoulder.value=tyreMarkShoulder.value;this.marks.wallShade.value=tyreMarkWallShade.value
     // The trail ring in use grows with the trail's life, so the shipped 0.8 s draws what it always did (issue 650).
@@ -593,7 +596,7 @@ class EffectWorld implements System {
     this.stats.emitted=this.dust.emitted+this.sparks.emitted+this.redSparks.emitted+this.fire.emitted+this.embers.emitted+this.crustSparks.emitted
     this.stats.updateMs=performance.now()-start;this.stats.peakUpdateMs=Math.max(this.stats.peakUpdateMs,this.stats.updateMs)
   }
-  dispose(){this.unwarm?.();this.pools.dispose();this.headlamps.dispose();this.lamps.removeFromParent();this.lamps.dispose();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.dispose();this.conesBeyond.dispose();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].dispose();this.vehicles.clear();this.vehicleList.length=0;this.vehicleKeys.length=0;for(const b of [this.dust,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
+  dispose(){clearDynamicSnowIndents();this.unwarm?.();this.pools.dispose();this.headlamps.dispose();this.lamps.removeFromParent();this.lamps.dispose();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.dispose();this.conesBeyond.dispose();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].dispose();this.vehicles.clear();this.vehicleList.length=0;this.vehicleKeys.length=0;for(const b of [this.dust,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
 }
 function worldFor(game:Game){let w=worlds.get(game);if(!w){w=new EffectWorld(game);worlds.set(game,w);game.add(w, 'Vehicle effects');w.registerWarm()}return w}
 
@@ -686,6 +689,7 @@ class VehicleEffects {
   private readonly lastAlpha=Array.from({length:MARK_WHEELS},()=>0)
   private readonly lastBorn=Array.from({length:MARK_WHEELS},()=>0)
   private readonly head=Array.from({length:MARK_WHEELS},()=>-1)
+  private readonly snowIndentHead=Array.from({length:MARK_WHEELS},()=>-1)
   private readonly lastTint=Array.from({length:MARK_WHEELS},()=>new T.Color())
   private readonly lastSide=Array.from({length:MARK_WHEELS},()=>new T.Vector3())
   private readonly hasLastSide=Array.from({length:MARK_WHEELS},()=>false)
@@ -781,7 +785,7 @@ class VehicleEffects {
         this.spots.push(spot);this.spotX.push(x);this.headlightRig.add(spot,spot.target)
       }
     }
-    this.unlisten=terrain.onRegenerate?.(()=>{this.reset();world.marks.clear();world.trails.clear()})
+    this.unlisten=terrain.onRegenerate?.(()=>{this.reset();world.marks.clear();world.trails.clear();clearDynamicSnowIndents()})
     // A world seam. The terrain moves the local player a whole tile and redraws the world around
     // it, so everything already drawn moves the same way, and so does this vehicle's history, so
     // its marks and trails carry on unbroken. Any other vehicle shifted here is being re-imaged
@@ -1104,11 +1108,13 @@ class VehicleEffects {
     w.marks.mark(bootHeel,markWp,side,width,life,alpha,alpha,markColor,markColor,laid.tread,BOOT_END_RUN,MARK_END_FADE,w.clock,-1,laid.tint,bootJoin)
     const toe=w.marks.mark(markWp,bootToe,side,width*.9,life,alpha,alpha,markColor,markColor,laid.tread,OPEN_END,OPEN_END,w.clock,-1,laid.tint)
     if(toe>=0)w.marks.endAt(toe,MARK_END_FADE,BOOT_END_RUN)
+    if(kind==='snow')recordSnowIndent(bootHeel.x,bootHeel.z,bootToe.x,bootToe.z,width*.55,Math.min(1,alpha*1.1),life,w.clock,SNOW_INDENT_KIND_PRINT)
   }
   private endMark(i:number){
     if(!this.hasMark[i])return
     this.hasMark[i]=false
     this.hasLastSide[i]=false
+    this.snowIndentHead[i]=-1
     // The head quad, if one is drawn, is the mark's last stretch.
     if(this.head[i]>=0){this.remember(i,this.head[i],this.runLength[i],this.headEnd[i]);this.head[i]=-1}
     const end=this.headEnd[i]
@@ -1129,7 +1135,7 @@ class VehicleEffects {
   /** Start a fresh track run for wheel `i` at anchored position `pos`. */
   private seedMark(i:number,pos:T.Vector3,alpha:number,color:T.Color,width:number,tread:number,tintMode:number,born:number){
     this.previousMarks[i].copy(pos);this.hasMark[i]=true;this.hasLastSide[i]=false
-    this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
+    this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1;this.snowIndentHead[i]=-1
     this.lastAlpha[i]=alpha;this.lastTint[i].copy(color);this.lastBorn[i]=born
     this.lastWidth[i]=width;this.lastTread[i]=tread;this.lastTintMode[i]=tintMode
   }
@@ -1382,8 +1388,13 @@ class VehicleEffects {
                   }else{
                     this.head[i]=id;this.headEnd[i]=end
                     this.syncLiveEnd(i,end)
+                    if(kind==='snow'){
+                      this.snowIndentHead[i]=recordSnowIndent(prev.x,prev.z,markWp.x,markWp.z,endWidth,Math.min(1,endAlpha*1.15),laid.life*lifeScale,w.clock,SNOW_INDENT_KIND_RUT,this.snowIndentHead[i])
+                    }else{
+                      this.snowIndentHead[i]=-1
+                    }
                     if(step>=clamp(speed*.1,.75,2.5)){
-                      this.remember(i,id,start,end);this.head[i]=-1
+                      this.remember(i,id,start,end);this.head[i]=-1;this.snowIndentHead[i]=-1
                       this.runLength[i]=end;this.lastAlpha[i]=endAlpha;this.lastTint[i].copy(blendedMarkColor);this.lastBorn[i]=w.clock
                       this.lastWidth[i]=endWidth;this.lastTread[i]=endTread;this.lastTintMode[i]=endTintMode
                       this.lastSide[i].copy(side);this.hasLastSide[i]=true;prev.copy(markWp)

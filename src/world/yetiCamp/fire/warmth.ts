@@ -5,6 +5,7 @@ import { applyFireBlend } from '../../../vehicles/effects/sprites'
 import { applyCurve } from '../../curve'
 import type { WorldFaunaContext } from '../../creatures/worldFauna'
 import { perlin, smoothstep } from '../../terrain/noise'
+import { snowIndentFireRake } from '../../terrain/snowIndents'
 import type { Ground } from './hearth'
 
 const reach = 6
@@ -74,7 +75,10 @@ export function snowGrid(ground: Ground, radius: number, surface?: SnowSurface, 
 }
 
 /** Broken lobes of light escape between the stones. */
-export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>, surface?: SnowSurface) {
+export function snowPool(
+  ground: Ground, seed: number, light: THREE.Node<'vec3'>, surface?: SnowSurface,
+  fireSource?: THREE.Node<'vec3'>, worldSize = 0,
+) {
   const { g, followSnow } = snowGrid(ground, reach, surface)
   const p = g.getAttribute('position'), spill = []
   for (let i = 0; i < p.count; i++) {
@@ -91,7 +95,8 @@ export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>
   applyFireBlend(m)
   applyCurve(m)
   const pool = attribute('spill', 'vec2')
-  m.colorNode = light.mul(pool.x)
+  const rake = fireSource ? snowIndentFireRake(fireSource, worldSize) : null
+  m.colorNode = rake ? light.mul(pool.x).mul(rake) : light.mul(pool.x)
   m.opacityNode = pool.y
   const mesh = new THREE.Mesh(g, m)
   // Light the snow before blending the residents' soft contact shadows.
@@ -162,7 +167,7 @@ export function fireLight(root: THREE.Group, worldSize: number) {
   }
 
   return {
-    warm, warmth, tint,
+    warm, warmth, tint, source,
     update(height: number, strength: number, green: number, blue: number) {
       source.value.set(0, height, 0).applyMatrix4(root.matrixWorld)
       for (let obj: THREE.Object3D | null = root; obj; obj = obj.parent) {

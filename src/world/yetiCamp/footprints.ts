@@ -15,6 +15,7 @@ import { applyCurve } from '../curve'
 import type { GroundPatch } from '../terrain/groundPatch'
 import { glacialFissure } from '../flora/glacialFissure'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain/glacialFields'
+import { registerSnowFootprints, SNOW_INDENT_KIND_PRINT, unregisterSnowFootprints, type SnowIndentInput } from '../terrain/snowIndents'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { rng, smoothstep as ease } from '../terrain/noise'
 import { shelterBack, shelterFront, sleds } from './layout'
@@ -173,6 +174,7 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
   const { approach: a, hearth: h } = site
   const snow = snowAt(ctx)
   const pos: number[] = [], coords: number[] = [], axes: number[] = [], indices: number[] = []
+  const snowIndents: SnowIndentInput[] = []
   const seats = site.seats.map(s => {
     const dx = wrapDelta(h.x, s.x, ctx.data.size), dz = wrapDelta(h.z, s.z, ctx.data.size)
     return { x: dx * a.z - dz * a.x, z: dx * a.x + dz * a.z }
@@ -222,6 +224,19 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
   for (const { steps } of trails) for (const step of steps) {
     if (!kept.has(step)) continue
     const dx = Math.cos(step.heading) * step.scale, dz = Math.sin(step.heading) * step.scale
+    const heelL = .04 - step.drag * .6, toeL = .24
+    const hx = step.x + heelL * dx, hz = step.z + heelL * dz
+    const tx = step.x + toeL * dx, tz = step.z + toeL * dz
+    snowIndents.push({
+      ax: h.x + hx * a.z + hz * a.x,
+      az: h.z - hx * a.x + hz * a.z,
+      bx: h.x + tx * a.z + tz * a.x,
+      bz: h.z - tx * a.x + tz * a.z,
+      halfWidth: .132 * step.scale,
+      depth: step.depth * .65,
+      rim: .95,
+      kind: SNOW_INDENT_KIND_PRINT,
+    })
     for (let j = 0; j <= 3; j++) for (let i = 0; i <= 2; i++) {
       const u = (i - 1) * .2, v = (j - 1) * .21
       const k = pos.length / 3
@@ -264,7 +279,7 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
   seat(h.x, h.z, 0, positions.count)
   geometry.computeBoundingSphere()
   const reach = geometry.boundingSphere!.center.length() + geometry.boundingSphere!.radius
-  return { geometry, reach, runs, seat }
+  return { geometry, reach, runs, seat, snowIndents }
 }
 
 export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members: readonly CreatureMember[],
@@ -279,6 +294,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
   mesh.visible = tracks.runs.length > 0
   camp.add(mesh)
   registerAcrossWater(mesh, 'above')
+  registerSnowFootprints(mesh, tracks.snowIndents)
 
   // The room can shorten the provisional day after camp construction and
   // cancel an outing. Keep the warmed material and replace only the snow.
@@ -290,10 +306,12 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
     tracks = trackGeometry(ctx, site, members, hall)
     if (!tracks) {
       mesh.visible = false
+      unregisterSnowFootprints(mesh)
       return
     }
     mesh.geometry.dispose()
     mesh.geometry = tracks.geometry
+    registerSnowFootprints(mesh, tracks.snowIndents)
   })
 
   const surface = ctx.drawnGround
@@ -312,6 +330,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
     },
     dispose() {
       unsubscribe?.()
+      unregisterSnowFootprints(mesh)
       unregisterAcrossWater(mesh)
       mesh.geometry.dispose()
       mesh.material.dispose()
