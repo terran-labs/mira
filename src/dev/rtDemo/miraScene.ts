@@ -201,8 +201,8 @@ function buildMiraFloraGroup(
         const rad = spec.minR + rand() * (spec.maxR - spec.minR)
         const x = Math.cos(ang) * rad
         const z = Math.sin(ang) * rad
-        // Keep clear of Space Base footprint at (-14, -22)
-        if (Math.hypot(x + 14, z + 22) < 16) continue
+        // Keep clear of Space Base footprint at (-18, -36)
+        if (Math.hypot(x + 18, z + 36) < 20) continue
         const y = heightAt(x, z) - 0.35
         const sc = spec.minS + rand() * (spec.maxS - spec.minS)
         dummy.position.set(x, y, z)
@@ -463,8 +463,8 @@ export async function buildMiraDemoScene(
   if (Number.isFinite(vBox.min.y)) {
     vehicle.object.position.y -= vBox.min.y
   }
-  // Angle vehicle into a classic hero 3/4 stance facing toward the foreground camera & Space Base.
-  const baseHeading = 0.52
+  // Angle vehicle into a classic hero FRONT 3/4 stance facing diagonally toward the foreground camera!
+  const baseHeading = Math.PI - 0.56
   vehicleRoot.rotation.y = baseHeading
   scene.add(vehicleRoot)
 
@@ -512,13 +512,13 @@ export async function buildMiraDemoScene(
     scene.add(terrainMesh)
 
     // Real Mira Space Base (Spiral Skydeck with Buckminster geodesic glass dome & glowing beacons)
+    // Placed cleanly behind the sun-drenched arrival pad so pillars never obstruct the hero vehicle.
     const plan = generateWorldSpaceBase('spiral-skydeck', 2, 7711)
     const built = buildSpaceBaseGeometry(plan, 0)
     const baseGroup = buildSpaceBaseThreeGroup(built)
-    // Scale slightly to create a dramatic hero architectural backdrop right behind the courtyard.
-    baseGroup.scale.setScalar(0.38)
-    baseGroup.position.set(-13.5, -0.05, -21.0)
-    baseGroup.rotation.y = 0.62
+    baseGroup.scale.setScalar(0.32)
+    baseGroup.position.set(-18.0, -0.05, -36.0)
+    baseGroup.rotation.y = 0.48
     scene.add(baseGroup)
 
     // Real Mira procedural Alpine conifers & pines
@@ -702,7 +702,8 @@ export async function buildMiraDemoScene(
   sunLight.shadow.camera.right = 36
   sunLight.shadow.camera.top = 36
   sunLight.shadow.camera.bottom = -36
-  sunLight.shadow.bias = -0.0005
+  sunLight.shadow.bias = -0.0003
+  sunLight.shadow.normalBias = 0.045
   scene.add(sunLight)
   scene.add(sunLight.target)
 

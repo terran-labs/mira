@@ -10,6 +10,8 @@
  * running natively on Chrome WebGPU.
  */
 import * as THREE from 'three/webgpu'
+import { mergedSurfaces } from '../../vehicles/skins/mergeStatic'
+import { showroomSourcesOf } from '../../vehicles/skins/showroom'
 
 export interface ThreeRtWasmModule {
   default(input?: string | URL): Promise<unknown>
@@ -163,7 +165,7 @@ function computeSmoothNormals(pos: Float32Array, idx: Uint32Array, count: number
   return n
 }
 
-function extractGeometry(geo: THREE.BufferGeometry, multiMaterial: boolean): {
+function extractGeometry(geo: THREE.BufferGeometry, multiMaterial: boolean, useSurfaceIdGroups = false, maxMatIdx = 0): {
   positions: Float32Array
   normals: Float32Array
   uvs: Float32Array
@@ -227,7 +229,16 @@ function extractGeometry(geo: THREE.BufferGeometry, multiMaterial: boolean): {
 
   const triCount = (triAligned / 3) | 0
   let groups: Uint32Array | null = null
-  if (multiMaterial && geo.groups.length > 0) {
+  const surfaceIdAttr = useSurfaceIdGroups
+    ? (geo.getAttribute('surfaceId') as THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined)
+    : undefined
+  if (surfaceIdAttr && maxMatIdx > 0) {
+    groups = new Uint32Array(triCount)
+    for (let t = 0; t < triCount; t++) {
+      const sid = Math.round(surfaceIdAttr.getX(indices[t * 3]))
+      groups[t] = Math.max(0, Math.min(maxMatIdx, sid))
+    }
+  } else if (multiMaterial && geo.groups.length > 0) {
     groups = new Uint32Array(triCount)
     for (const g of geo.groups) {
       const mIdx = g.materialIndex ?? 0
@@ -269,10 +280,11 @@ function buildMaterialDesc(
   let emissiveIntensity = typeof std.emissiveIntensity === 'number' ? std.emissiveIntensity : 0
 
   // Map Mira's procedural showroom roles to authentic physical path-traced materials.
-  if (role === 'paint') {
-    const isMetallic = mat.userData?.metallicPaint === true
-    metalness = isMetallic ? 0.76 : Math.max(metalness, 0.35)
-    roughness = isMetallic ? 0.22 : Math.min(roughness, 0.28)
+  const isPaintHeuristic = !role && metalness >= 0.15 && roughness <= 0.55 && (tmpColor.r + tmpColor.g + tmpColor.b) > 0.25 && opacity >= 0.99 && emissiveIntensity <= 0.01
+  if (role === 'paint' || isPaintHeuristic) {
+    const isMetallic = mat.userData?.metallicPaint === true || metalness >= 0.45
+    metalness = isMetallic ? Math.max(metalness, 0.72) : Math.max(metalness, 0.32)
+    roughness = isMetallic ? Math.min(roughness, 0.22) : Math.min(roughness, 0.26)
     clearcoat = 1.0
     clearcoatRoughness = 0.025
   } else if (role === 'chrome') {
@@ -292,7 +304,7 @@ function buildMaterialDesc(
     emissiveIntensity = Math.min(emissiveIntensity, 0.05)
   } else if (role === 'tyre' || role === 'track') {
     metalness = 0.0
-    roughness = 0.84
+    roughness = 0.86
   } else if (role === 'lamp' || role === 'glow') {
     if (tmpEmissive.r + tmpEmissive.g + tmpEmissive.b < 0.01) tmpEmissive.copy(tmpColor)
     emissiveIntensity = Math.max(emissiveIntensity, role === 'lamp' ? 14 : 6)
@@ -522,11 +534,16 @@ export class ThreeRtWebBridge {
     return id
   }
 
-  private syncGeometry(geo: THREE.BufferGeometry, multiMaterial: boolean): number | null {
-    const key = `${geo.uuid}:${multiMaterial ? 1 : 0}:${geo.drawRange.start}:${geo.drawRange.count}`
+  private syncGeometry(
+    geo: THREE.BufferGeometry,
+    multiMaterial: boolean,
+    useSurfaceIdGroups = false,
+    maxMatIdx = 0,
+  ): number | null {
+    const key = `${geo.uuid}:${multiMaterial ? 1 : 0}:${useSurfaceIdGroups ? maxMatIdx : 0}:${geo.drawRange.start}:${geo.drawRange.count}`
     const hit = this.sharedGeos.get(key)
     if (hit) return hit.id
-    const ex = extractGeometry(geo, multiMaterial)
+    const ex = extractGeometry(geo, multiMaterial, useSurfaceIdGroups, maxMatIdx)
     if (!ex) return null
     const id = this.allocId()
     this.wasm!.geometry(id, ex.positions, ex.normals, ex.uvs, ex.indices, ex.groups, ex.colors)
@@ -577,6 +594,11 @@ export class ThreeRtWebBridge {
 
       if ((obj as THREE.InstancedMesh).isInstancedMesh) {
         const im = obj as THREE.InstancedMesh
+        const rawMats = Array.isArray(im.material) ? im.material : [im.material]
+        if (rawMats.length === 1 && (rawMats[0].blending === THREE.AdditiveBlending || /plume|flame|exhaust|halo|beam/i.test(im.name))) {
+          for (const child of obj.children) visit(child, vis)
+          return
+        }
         let b = this.nodes.get(im)
         if (!b) {
           const mats = Array.isArray(im.material) ? im.material : [im.material]
@@ -616,12 +638,29 @@ export class ThreeRtWebBridge {
         }
       } else if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh
+        const rawMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        // Skip additive thruster/boost flame cones and zero-opacity FX proxies that rely on custom TSL opacity nodes.
+        const isFxFlame = rawMats.length === 1 && (
+          rawMats[0].blending === THREE.AdditiveBlending ||
+          (rawMats[0].transparent && rawMats[0].depthWrite === false && !rawMats[0].userData?.showroom &&
+            (rawMats[0].opacity <= 0.05 || /flame|exhaust|plume|jet|thruster|glow|aura|halo|beam/i.test(mesh.name)))
+        )
+        if (isFxFlame) {
+          for (const child of obj.children) visit(child, vis)
+          return
+        }
         let b = this.nodes.get(mesh)
         if (!b) {
-          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+          const showroomSources = showroomSourcesOf(mesh) ??
+            (!Array.isArray(mesh.material) ? mergedSurfaces.get(mesh.material) : undefined)
+          const hasSurfaceId = Boolean(mesh.geometry.getAttribute('surfaceId'))
+          const mats: readonly THREE.Material[] = showroomSources && showroomSources.length > 0
+            ? showroomSources
+            : rawMats
           const hasCol = Boolean(mesh.geometry.getAttribute('color'))
           const matIds = mats.map(m => this.syncMaterial(m, hasCol))
-          const geoId = this.syncGeometry(mesh.geometry, matIds.length > 1)
+          const useSurfaceGroups = hasSurfaceId && matIds.length > 1
+          const geoId = this.syncGeometry(mesh.geometry, matIds.length > 1, useSurfaceGroups, matIds.length - 1)
           if (geoId !== null) {
             const id = this.allocId()
             const name = `mesh_${id}`
