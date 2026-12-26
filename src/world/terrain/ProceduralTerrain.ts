@@ -9,7 +9,7 @@ import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
 import { publishLandHulls } from './landParting'
 import * as THREE from 'three/webgpu'
-import { params, worldSeed } from '../../../shared/params'
+import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { meetReply, type MeetGround, type MeetReply } from '../creatures/meet'
@@ -99,7 +99,7 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 /** A landlocked world's sea, metres: under any ground or carve. */
 const LANDLOCKED_SEA = -10_000
 import { paletteFor } from './palettes'
-import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
+import { bakeMapColours, mapColourSteps, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
@@ -688,6 +688,7 @@ export class ProceduralTerrain implements Terrain {
         if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
         // No veil to wait for, or it was given up before the terrain's turn: the change is still taken, a little a frame.
         if (this.light && !game.isApplyingQuality) this.stepLight(4)
+        this.stepMapColours()
         if (!this.cameraLed) this.followCamera()
         ensureStarBlooms()
         this.starBlooms?.update(dt, game.camera.position, this.seam?.player.body.translation(),
@@ -2258,28 +2259,73 @@ export class ProceduralTerrain implements Terrain {
     return (this.riversCacheLines = waterRiverLines(this.data, this.sampler, sea))
   }
 
-  /**
-   * The world from straight above, for maps: see Terrain.mapColourAt. Returns 0xRRGGBB.
-   *
-   * Cost: the first call after the world or its sea changes bakes a 256 x 256 grid (65,536
-   * height, slope and liquid reads, about 15 to 40 ms on a desktop); every call after that
-   * is one array read, so a 160 x 160 minimap redraw costs well under a millisecond. The
-   * bake is keyed on the terrain's version, sea level, sea kind and frozen flag, so a new
-   * seed or a frozen sea is picked up on the next call.
-   */
-  mapColourAt(x: number, z: number, layers?: MapSurface): number {
-    const key = this.mapColourKey()
-    if (key !== this.mapKey || layers !== this.mapLayers) {
-      const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
-      this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight(), open: (x, z) => this.iceTopHere(x, z) < this.iceTop - LEAD_WATER_EPS }, this.waterRivers(sea), layers)
-      this.mapKey = key
-      this.mapLayers = layers
+  private pictureAt(sea: number) {
+    const version = this.version, kind = worldSeaKind.value, frozen = this.iceTop > -Infinity
+    const { key: leads, tops, plan } = this.leads
+    // The lead grid is in the plan's coordinates. Its live vertical lift cancels the ice's motion.
+    const open = tops ? (x: number, z: number) => iceTopAt(this.data, tops, x, z) < plan.sea - LEAD_WATER_EPS : undefined
+    const water = { sea, lava: kind === 0, frozen, snow: this.snowHeight(), open }
+    return { version, kind, frozen, leads, water, key: `${version}:${sea}:${kind}:${frozen}:${leads}` }
+  }
+  private picture?: ReturnType<ProceduralTerrain['pictureAt']>
+  private pendingMap?: { sea: number; leads: string; steps: Generator<void, Uint32Array> }
+  private mapGrid?: Uint32Array
+  private filteredMap?: { layers: MapSurface; grid: Uint32Array }
+
+  /** Neither the map readers nor a single pixel can advance the glide or fire its listeners. */
+  mapPictureKey(): string {
+    const p = this.picture
+    const newWorld = !p || p.version !== this.version
+    if (newWorld || p.kind !== worldSeaKind.value || p.frozen !== (this.iceTop > -Infinity)
+      || (p.leads !== this.leads.key && this.leads.plan.sea === p.water.sea)) {
+      this.picture = this.pictureAt(newWorld ? this.seaHere() : p.water.sea)
+      this.pendingMap = this.mapGrid = this.filteredMap = undefined
     }
+    return this.picture!.key
+  }
+
+  /** Keep the previous picture visible until all 256 rows of its replacement are ready. */
+  private stepMapColours(): void {
+    if (!this.picture) return
+    this.mapPictureKey()
+    const p = this.picture
+    if (p.water.sea === worldLavaAltitude.value || isLandlocked(this.data.settings) || !seaSettled()) {
+      this.pendingMap = undefined
+      return
+    }
+    const sea = seaLevel()
+    // The physics step replans frozen leads on settlement. Wait for that same coastline.
+    if (p.frozen && this.leads.plan.sea !== sea) return
+    const start = performance.now()
+    if (this.pendingMap?.sea !== sea || this.pendingMap.leads !== this.leads.key) {
+      const { water, leads } = this.pictureAt(sea)
+      this.pendingMap = { sea, leads, steps: mapColourSteps(this.data, this.sampler, water, this.waterRivers(sea)) }
+    }
+    do {
+      const row = this.pendingMap.steps.next()
+      if (row.done) {
+        this.picture = this.pictureAt(sea)
+        this.mapGrid = row.value
+        this.pendingMap = this.filteredMap = undefined
+        return
+      }
+    } while (performance.now() - start < 3)
+  }
+
+  /** The sky and the default minimap share a grid. A custom palette cannot evict it. */
+  mapColourAt(x: number, z: number, layers?: MapSurface): number {
+    this.mapPictureKey()
+    const { water } = this.picture!
+    if (layers && this.filteredMap?.layers !== layers) {
+      this.filteredMap = { layers, grid: bakeMapColours(this.data, this.sampler, water, this.waterRivers(water.sea), layers) }
+    }
+    const grid = layers ? this.filteredMap!.grid
+      : this.mapGrid ??= bakeMapColours(this.data, this.sampler, water, this.waterRivers(water.sea))
     const n = MAP_GRID, size = this.data.size, half = size * 0.5, invSize = 1 / size
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const ix = Math.min(n - 1, Math.floor((wx * invSize + 0.5) * n)), iz = Math.min(n - 1, Math.floor((wz * invSize + 0.5) * n))
-    return this.mapGrid![iz * n + ix]
+    return grid[iz * n + ix]
   }
   private mapColourKeyVer = -1
   private mapColourKeySea = Number.NaN
@@ -2287,7 +2333,7 @@ export class ProceduralTerrain implements Terrain {
   private mapColourKeyIce = Number.NaN
   private mapColourKeyStr = ''
   private mapColourKeyLeads = ''
-  /** See Terrain.mapColourKey: the inputs of mapColourAt's bake, read without baking. */
+  /** Keep the live sea and ice levels here so deep-water animals clear as the sea moves. */
   mapColourKey(): string {
     const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop
     if (
@@ -2300,9 +2346,6 @@ export class ProceduralTerrain implements Terrain {
     }
     return this.mapColourKeyStr
   }
-  private mapLayers?: MapSurface
-  private mapGrid: Uint32Array | null = null
-  private mapKey = ''
   /** Velocity of the water or lava at (x, z), m/s: rivers flow, the sea, lake and pools do not. */
   liquidFlowAt(x: number, z: number, out: { x: number; z: number }): { x: number; z: number } {
     const size = this.data.size, half = size * 0.5
