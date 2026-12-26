@@ -24,7 +24,7 @@ import { harness } from '../vehicles2/harness'
 import { sharedTerrain } from './sharedTerrain'
 
 const SIZE = 2048
-const open = { level: () => 0, fits: () => true }
+const open = { level: () => 0, afloat: () => true, taken: () => false }
 type Hull = Pick<PadMover, 'halfLength' | 'halfWidth' | 'air'> & { name: string }
 
 /** A hull on the water at (x, z), heading along `turn` at `speed`. */
@@ -152,6 +152,26 @@ describe.each(['archipelago', 'swamp'] as const)('on the public %s', planet => {
       for (const p of [...all].sort((a, b) => crowd(b) - crowd(a))) {
         if (pools.length < 6 && pools.every(o => Math.hypot(wrapDelta(p.x, o.x, SIZE_NOW), wrapDelta(p.z, o.z, SIZE_NOW)) > 40)) pools.push(p)
       }
+      // Three weaving through each pool: along a shore a pad may turn from room to none, and must not jump.
+      let jump = 0
+      const was = new Map<Pad, [number, number]>()
+      for (const dt of [1 / 60, 1 / 25]) for (const pool of all.filter((_, i) => i % 9 === 0)) {
+        for (let t = 0; t < 7; t += dt) {
+          const cars = fleet.slice(0, 3).map((hull, i) => ({ ...mover(hull, pool.x + 11 * Math.sin(t * 0.9 + i * 2), pool.z + 11 * Math.sin(t * 0.7 + i),
+            Math.atan2(Math.cos(t * 0.9 + i * 2) * 0.9, Math.cos(t * 0.7 + i) * 0.7), 10), bottom: sea - 0.2, top: sea + 1.5 }))
+          pads.step(dt, cars)
+          for (const p of all) {
+            if (!p.moving) continue
+            const [ox, oz] = was.get(p) ?? [0, 0]
+            jump = Math.max(jump, Math.hypot(p.ox - ox, p.oz - oz) / dt)
+            was.set(p, [p.ox, p.oz])
+          }
+        }
+        for (let t = 0; t < padReturn.value * 12 && pads.movingCount; t += dt) pads.step(dt, [])
+        expect(pads.movingCount).toBe(0)
+        was.clear()
+      }
+      expect(jump, 'a pad jumped, metres a second').toBeLessThan(8.01)
       const dt = 1 / 50, lines: string[] = []
       let most = 0, slowest = 0, before = 0, after = 0
       for (const hull of fleet) {
@@ -182,7 +202,7 @@ describe.each(['archipelago', 'swamp'] as const)('on the public %s', planet => {
         before += still; after += slid
         lines.push(`${hull.name} ${still}->${slid}`)
       }
-      console.log('PADS', planet, seed, { pads: all.length, pools: pools.length, runOver: lines.join(', '), before, after, most, slowestMs: +slowest.toFixed(2) })
+      console.log('PADS', planet, seed, { pads: all.length, pools: pools.length, runOver: lines.join(', '), before, after, jump: +jump.toFixed(2), most, slowestMs: +slowest.toFixed(2) })
       expect(after, `pads run over: ${before} if they held still`).toBeLessThan(before / 3)
       pads.step(dt, [])
       expect(pads.looked).toBe(0)
