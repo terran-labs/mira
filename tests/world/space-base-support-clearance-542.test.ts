@@ -45,11 +45,11 @@ it('relocates the bridge pylon away from the lower plaza and lets Leviathan driv
   }
   const h = harness(9.81, true)
   try {
-    const collider = attachSpaceBaseCollider(h.world, built, { x: 0, y: 0, z: 0 }, 0)
+    attachSpaceBaseCollider(h.world, built)
     h.world.step()
     const lateralRay = (x: number) => new RAPIER.Ray({ x, y: 2, z: -3 }, { x: 0, y: 0, z: 1 })
-    expect(collider.castRay(lateralRay(0), 6, true)).toBeLessThan(0)
-    expect(supports.some(x => collider.castRay(lateralRay(x), 6, true) > 0)).toBe(true)
+    expect(h.world.castRay(lateralRay(0), 6, true)).toBeNull()
+    expect(supports.some(x => h.world.castRay(lateralRay(x), 6, true) !== null)).toBe(true)
     expect(followRoute(h, [[0, 0.4, -10], [0, 0.4, 10]], 'lower plaza', 'cyber', 3, 9.81)).toBeNull()
   } finally {
     h.world.free()
