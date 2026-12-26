@@ -53,9 +53,9 @@ class Gusts {
       }
     }
     this.geometry.setIndex(indices)
-    this.geometry.setAttribute('position', this.points.setUsage(T.DynamicDrawUsage))
-    this.geometry.setAttribute('strand', this.shapes.setUsage(T.DynamicDrawUsage))
-    this.geometry.setAttribute('gustCentre', this.centres.setUsage(T.DynamicDrawUsage))
+    this.geometry.setAttribute('position', this.points.setUsage(T.StreamDrawUsage))
+    this.geometry.setAttribute('strand', this.shapes.setUsage(T.StreamDrawUsage))
+    this.geometry.setAttribute('gustCentre', this.centres.setUsage(T.StreamDrawUsage))
   }
 
   reset() { for (const slot of this.slots) slot.x = NaN }
