@@ -305,8 +305,9 @@ export function baseParts({ data }: HeightSampler): readonly Standing[] {
  */
 function baseHeading(sampler: HeightSampler, { x, z, heading, terrace }: { x: number; z: number; heading: number; terrace?: object }): number {
   if (!arrivalWelcome.value) return heading
-  // A landing made for its view was made for that heading (#1251).
-  const view = arrivalView(sampler, x, z, terrace ? heading : designedHeading(sampler.data, x, z).heading, baseParts(sampler))
+  // A coastal balcony landing was placed and verified specifically to face its sea view (#1251).
+  if (terrace) return heading
+  const view = arrivalView(sampler, x, z, designedHeading(sampler.data, x, z).heading, baseParts(sampler))
   return view.hemmed ? heading : view.heading
 }
 

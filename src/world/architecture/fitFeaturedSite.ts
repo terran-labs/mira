@@ -219,7 +219,7 @@ export function fitFeaturedSite(
     // beach naturally while the level terrace deck itself stays well above sea level (#1251).
     const lane = grade.landing
     const free = (u: number, v: number) => Math.abs(u) < half && Math.abs(v) < half
-      && sampler.heightAt(u, v) > sea + 0.1 && (!available || available(u, v))
+      && sampler.heightAt(u, v) > sea - 0.5 && (!available || available(u, v))
       && gradeAt(grade, u, v).w === 0 && !(lane && Math.hypot(u - lane.x, v - lane.z) < lane.radius + 10)
       && !standing.some(p => Math.abs(p.x - u) < 7 && Math.abs(p.z - v) < 7)
     const landing = planShoreLanding(sampler, { x, z }, standing, sea, free, at => joins({ grade: at.grade, at }), working)

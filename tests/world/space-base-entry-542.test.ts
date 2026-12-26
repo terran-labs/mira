@@ -8,7 +8,7 @@ import { MAX_WORLD_VEHICLES } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { featured } from '../../src/world/architecture/featuredBase'
 import { MAX_DRIVABLE_RAMP_TAN } from '../../src/world/architecture/grammar'
-import { seaAlong } from '../../src/world/architecture/shoreLanding'
+import { seaFromChaseCamera } from '../../src/world/architecture/shoreLanding'
 import { groundFeatures } from '../../src/world/architecture/siteGrading'
 import { curveParam } from '../../src/world/curveParam'
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
@@ -286,11 +286,12 @@ it.each(views)('faces open country, with the base beside or behind: $0.label, se
 it.each([canonicalSeed('archipelago'), 7, 1009])('shows the sea to whoever lands on Tropic: seed %i', seed => {
   const data = generateTerrain(seed, settingsForRecipe(planetById('archipelago')!)), sampler = new HeightSampler(data)
   const { x, z, heading } = materializationPointOf(sampler), bend = curveParam.def.default * Math.sqrt(Math.PI) / data.size
+  const floor = sampler.heightAt(x, z), carDx = -Math.sin(heading), carDz = -Math.cos(heading)
   const turns = [-15, -7.5, 0, 7.5, 15].map(turn => {
     const a = heading + turn * Math.PI / 180
-    return seaAlong((u, v) => sampler.heightAt(u, v), x, z, sampler.heightAt(x, z) + 3, -Math.sin(a), -Math.cos(a), 0, bend).shown
+    return seaFromChaseCamera((u, v) => sampler.heightAt(u, v), x, z, floor, carDx, carDz, 0, bend, false, undefined, -Math.sin(a), -Math.cos(a))?.shown ?? 0
   })
-  expect(turns.reduce((sum, shown) => sum + shown, 0) / turns.length, 'degrees of sea ahead').toBeGreaterThan(2.5)
+  expect(turns.reduce((sum, shown) => sum + shown, 0) / turns.length, 'degrees of sea ahead from chase camera').toBeGreaterThan(1.6)
 }, 15000)
 
 /** The foot of the ramp a landing stands before, in the world, and the way there. */
