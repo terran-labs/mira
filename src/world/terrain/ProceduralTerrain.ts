@@ -312,6 +312,7 @@ export class ProceduralTerrain implements Terrain {
     this.cameraLed = true
     this.followCamera()
     this.volcanics.afterCamera()
+    this.caverns.afterCamera()
     this.fauna?.update(this.game.time)
   }
   private fauna?: CastHandle
