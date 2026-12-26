@@ -47,5 +47,5 @@ export async function deerWorld(seed: number) {
     Math.hypot(wrapDelta(x, pad.x, terrain.size), wrapDelta(z, pad.z, terrain.size)) > pad.radius + r && open(x, z, r)
   const lake = floor.habitat()
   const water = lake?.waterY ?? frame.waterY ?? 0
-  return { frame, ground, water, world: { seed, ground, water, clear } }
+  return { frame, ground, water, lake, open, size: terrain.size, world: { seed, ground, water, clear } }
 }

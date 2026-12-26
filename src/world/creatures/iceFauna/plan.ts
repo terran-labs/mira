@@ -339,10 +339,23 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
 }
 
 /** The usual resting places on flat ice near the first file's home. */
-function planSeals(world: IceWorld, near: [number, number] | undefined): SealMember[] {
+function planSeals(world: IceWorld, files: PenguinFile[], foxes: FoxRound[]): SealMember[] {
+  const near = files[0]?.home
   const seed = subSeed(world.seed, 0x5ea1)
   const seals: SealMember[] = []
   if (!near) return seals
+  // Check the whole five metre hitch. The foxes also leave the centre
+  // line by a body length on the trot and by a leap at their stops.
+  const paths = files.flatMap(file => [file.up, file.slide, file.back])
+  function beside(route: IceRoute, a: [number, number], b: [number, number], room: number) {
+    const dx = b[0] - a[0], dz = b[1] - a[1]
+    for (let i = 0; i < route.pts.length; i += 3) {
+      const u = wrapDelta(a[0], route.pts[i], world.size), v = wrapDelta(a[1], route.pts[i+2], world.size)
+      const f = Math.max(0, Math.min(1, (u*dx + v*dz) / (dx*dx + dz*dz)))
+      if ((u - dx*f)**2 + (v - dz*f)**2 < room*room) return true
+    }
+    return false
+  }
   const spots: [number, number][] = []
   const dir: [number, number] = [0, 0]
   for (let i = 0; i < 64 && seals.length < SEALS; i++) {
@@ -354,6 +367,7 @@ function planSeals(world: IceWorld, near: [number, number] | undefined): SealMem
     direction(seed ^ 0x77, i, turn)
     const b: [number, number] = [a[0] + turn[0] * 5, a[1] + turn[1] * 5]
     if (!flatIce(world, b[0], b[1])) continue
+    if (paths.some(path => beside(path, a, b, 3.5)) || foxes.some(fox => beside(fox.route, a, b, 6))) continue
     const ha: [number, number] = [0, 0], hb: [number, number] = [0, 0]
     direction(seed ^ 0x91, i, ha)
     direction(seed ^ 0x93, i, hb)
@@ -583,14 +597,13 @@ export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[
     if (f) files.push(f)
     yield
   }
-  const first = files[0]?.home
   const foxes: FoxRound[] = []
   for (let i = 0; i < FOXES; i++) {
     const r = planFoxes(world, files, i)
     if (r) foxes.push(r)
     yield
   }
-  const seals = planSeals(world, first)
+  const seals = planSeals(world, files, foxes)
   yield
   const shore = byBreathingHole(world, files, foxes, crossings, seals)
   if (shore) {
